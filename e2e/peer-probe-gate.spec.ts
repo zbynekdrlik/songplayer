@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
+  fxPushFailures,
+  type FxPushView,
   peerSetupFailures,
   probeFailures,
   transferFailures,
@@ -219,5 +221,41 @@ test.describe("PP's identity and its peer (#229)", () => {
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain("no Cloudflare Access service token");
     expect(failures[0]).toContain("cf_client_id + cf_client_secret");
+  });
+});
+
+test.describe("playlist sound push gate (#355)", () => {
+  const taken: FxPushView = {
+    peer: "snv",
+    at_ms: 1,
+    ok: true,
+    sent: 6,
+    matched: 6,
+    unmatched: [],
+    error: null,
+    paused: false,
+  };
+
+  test("a push SNV took passes", () => {
+    expect(fxPushFailures(taken, "snv")).toEqual([]);
+  });
+
+  test("no push yet, another peer, a refusal, nothing sent or nothing matched each fail", () => {
+    expect(fxPushFailures(null, "snv")).toEqual(["no playlist sound push to snv yet"]);
+    expect(fxPushFailures({ ...taken, peer: "x" }, "snv")).toEqual([
+      "the push went to x, not snv",
+    ]);
+    expect(
+      fxPushFailures({ ...taken, ok: false, error: "paused there (HTTP 503)", paused: true }, "snv"),
+    ).toEqual(["the push to snv was not taken: paused there (HTTP 503)"]);
+    expect(fxPushFailures({ ...taken, ok: false, error: null }, "snv")).toEqual([
+      "the push to snv was not taken: no error text",
+    ]);
+    expect(fxPushFailures({ ...taken, sent: 0, matched: 0 }, "snv")).toEqual([
+      "the push to snv carried no playlist",
+    ]);
+    expect(fxPushFailures({ ...taken, matched: 0 }, "snv")).toEqual([
+      "snv matched none of the 6 playlists pushed",
+    ]);
   });
 });

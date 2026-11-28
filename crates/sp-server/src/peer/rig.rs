@@ -60,7 +60,9 @@ impl TestNode {
         .await
         .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let ex = Exchange::new(pool, dir.path().to_path_buf());
+        // #355: each test node has its own playlist-sound register.
+        let fx = Box::leak(Box::new(crate::playback::playlist_fx::FxRegister::default()));
+        let ex = Exchange::with_fx(pool, dir.path().to_path_buf(), fx);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         let app = super::router(ex.clone());

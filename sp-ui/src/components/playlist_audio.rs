@@ -23,6 +23,11 @@
 //! server's 50 ms crossfade. All drawing numbers come from
 //! `sp_core::audio_fx` / `audio_fx_view`, the server's own formulas.
 //!
+//! #355: while the node plays PP's set (`audio_fx_profile` = `pp`) and PP
+//! sent this playlist, the panel shows PP's copy READ-ONLY ("nastavenie z
+//! PP", `pp_view`): it is edited on PP. A playlist PP did not send stays
+//! editable (its own set plays), with a note saying so.
+//!
 //! The cards and the handles are keyed by a band id that lives only here
 //! (`EqEdit::ids`, parallel to `fx.eq`), so an edit never re-creates the
 //! control under the operator and a new order moves the cards.
@@ -36,11 +41,12 @@ use serde::Deserialize;
 use sp_core::audio_fx::{
     BandKind, EqBand, GAIN_MAX_DB, GAIN_MIN_DB, MAX_BANDS, PlaylistFx, default_band, validate,
 };
+use sp_core::audio_fx_profile::{FxProfile, PANEL_NO_COPY_SK, PANEL_PP_SK};
 use sp_core::audio_fx_send::{
     ANSWER_TIMEOUT_MS, LateAnswer, NO_ANSWER_SK, SAVED_SK, SAVING_SK, SendGate, SendStep,
     answer_sk, late_answer,
 };
-use sp_core::audio_fx_view::{display_order, gain_label, snap_gain};
+use sp_core::audio_fx_view::{display_order, freq_label, gain_label, q_label, snap_gain};
 use wasm_bindgen::JsCast;
 
 use crate::api;
@@ -53,6 +59,72 @@ use crate::components::playlist_audio_curve::eq_curve;
 struct AudioView {
     gain_db: f64,
     eq: Vec<EqBand>,
+    /// #355: the node's profile and the set this playlist plays.
+    #[serde(default)]
+    active_profile: FxProfile,
+    #[serde(default)]
+    source: FxProfile,
+    #[serde(default)]
+    pp: Option<PpCopy>,
+}
+
+/// #355: PP's copy of this playlist's sound.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct PpCopy {
+    gain_db: f64,
+    eq: Vec<EqBand>,
+}
+
+/// Where the panel's sound comes from (the load's answer).
+#[derive(Debug, Clone, PartialEq)]
+enum Shown {
+    /// The node's own set, editable; `no_copy`: PP's set plays elsewhere,
+    /// this playlist has no copy.
+    Own { no_copy: bool },
+    /// PP's copy plays: read-only.
+    Pp(PpCopy),
+}
+
+/// PP's copy, read-only: its volume and each band in words.
+fn pp_view(copy: PpCopy) -> impl IntoView {
+    let bands = copy
+        .eq
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let gain = if b.kind.uses_gain() {
+                format!(", {}", gain_label(b.gain_db))
+            } else {
+                String::new()
+            };
+            let off = if b.enabled { "" } else { " (vypnuté)" };
+            view! {
+                <li data-testid="playlist-audio-pp-band">
+                    {format!(
+                        "{}. {} {}{gain}, {}{off}",
+                        i + 1,
+                        b.kind.label_sk(),
+                        freq_label(b.freq_hz),
+                        q_label(b.q)
+                    )}
+                </li>
+            }
+        })
+        .collect_view();
+    view! {
+        <div class="playlist-audio-body" data-testid="playlist-audio-pp">
+            <span class="playlist-audio-status" data-testid="playlist-audio-pp-note">
+                {PANEL_PP_SK}
+            </span>
+            <div class="eq-param eq-volume">
+                <span class="eq-param-label">"Hlasitosť"</span>
+                <span class="eq-param-value" data-testid="playlist-audio-pp-gain">
+                    {gain_label(copy.gain_db)}
+                </span>
+            </div>
+            <ul class="playlist-audio-pp-bands">{bands}</ul>
+        </div>
+    }
 }
 
 /// The panel's edit state, shared by the curve and the band cards. Every
@@ -370,9 +442,15 @@ fn add_row(edit: EqEdit) -> impl IntoView {
 pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
     let open = RwSignal::new(false);
     let loaded = RwSignal::new(false);
+    let shown = RwSignal::new(Shown::Own { no_copy: false });
     let edit = EqEdit::new(playlist_id);
+    // #355: each open loads anew; only the newest load may land (a slower
+    // one from an earlier open carries an older sound).
+    let loads = StoredValue::new(0_u32);
 
     let load = move || {
+        let this_load = loads.get_value().wrapping_add(1);
+        loads.set_value(this_load);
         leptos::task::spawn_local(async move {
             let path = format!("/api/v1/playlists/{playlist_id}/audio");
             match api::get::<AudioView>(&path).await {
@@ -380,9 +458,18 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
                     // Gone (navigation), or a load started earlier (the
                     // panel closed and opened again before it landed)
                     // already landed: never overwrite what was edited since.
-                    if loaded.try_get_untracked() != Some(false) {
+                    if loaded.try_get_untracked() != Some(false)
+                        || loads.try_get_value() != Some(this_load)
+                    {
                         return;
                     }
+                    let now_shown = match (view.source, view.pp) {
+                        (FxProfile::Pp, Some(copy)) => Shown::Pp(copy),
+                        _ => Shown::Own {
+                            no_copy: view.active_profile == FxProfile::Pp,
+                        },
+                    };
+                    let _ = shown.try_set(now_shown);
                     edit.take_stored(PlaylistFx {
                         gain_db: view.gain_db,
                         eq: view.eq,
@@ -399,7 +486,10 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
     let toggle = move |_| {
         let now = !open.get_untracked();
         open.set(now);
-        if now && !loaded.get_untracked() {
+        if now {
+            // #355: read the sound again at every open — the set that plays
+            // (SNV's own or PP's copy) may have changed since the last one.
+            loaded.set(false);
             load();
         }
     };
@@ -429,10 +519,22 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
                     })
             }}
             {move || {
-                (open.get() && loaded.get())
+                match (open.get() && loaded.get()).then(|| shown.get()) {
+                    Some(Shown::Pp(copy)) => Some(pp_view(copy).into_any()),
+                    _ => None,
+                }
+            }}
+            {move || {
+                (open.get() && loaded.get() && !matches!(shown.get(), Shown::Pp(_)))
                     .then(|| {
+                        let no_copy = matches!(shown.get_untracked(), Shown::Own { no_copy: true });
                         view! {
                             <div class="playlist-audio-body">
+                                {no_copy.then(|| view! {
+                                    <span class="playlist-audio-status" data-testid="playlist-audio-pp-missing">
+                                        {PANEL_NO_COPY_SK}
+                                    </span>
+                                })}
                                 {volume_row(edit)}
                                 {eq_curve(edit)}
                                 <div class="curve-legend">

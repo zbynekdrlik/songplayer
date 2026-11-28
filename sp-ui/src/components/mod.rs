@@ -21,6 +21,7 @@ pub mod player;
 pub mod playlist_audio; // #242 a playlist's own volume + EQ (#278: live, a real curve)
 pub mod playlist_audio_band; // #278 one EQ band's card
 pub mod playlist_audio_curve; // #278 the EQ's curve, grid and draggable handles
+pub mod playlist_audio_profile; // #355 Nastavenia "Zvuk playlistov" (SNV own / PP's set)
 pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;

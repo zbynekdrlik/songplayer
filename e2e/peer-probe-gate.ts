@@ -162,3 +162,33 @@ export function transferFailures(results: TransferProbe[], peer: string, viaHost
   }
   return failures;
 }
+
+/** #355: the last push of PP's playlist sound to SNV
+ *  (`/api/v1/status.audio_fx_profile.push`, sp-core `FxPushStatus`). */
+export interface FxPushView {
+  peer: string;
+  at_ms: number;
+  ok: boolean;
+  sent: number;
+  matched: number;
+  unmatched: string[];
+  error: string | null;
+  paused?: boolean;
+}
+
+/** #355: why PP's last push of its playlist sound did not reach `peer`
+ *  ([] = it did): none yet, another peer, refused (the key, Cloudflare,
+ *  SNV paused or held), nothing sent, or nothing matched at SNV. */
+export function fxPushFailures(push: FxPushView | null | undefined, peer: string): string[] {
+  if (!push) return [`no playlist sound push to ${peer} yet`];
+  const failures: string[] = [];
+  if (push.peer !== peer) failures.push(`the push went to ${push.peer}, not ${peer}`);
+  if (!push.ok) {
+    failures.push(`the push to ${peer} was not taken: ${push.error ?? "no error text"}`);
+  } else if (push.sent < 1) {
+    failures.push(`the push to ${peer} carried no playlist`);
+  } else if (push.matched < 1) {
+    failures.push(`${peer} matched none of the ${push.sent} playlists pushed`);
+  }
+  return failures;
+}

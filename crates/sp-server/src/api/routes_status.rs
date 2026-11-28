@@ -58,6 +58,18 @@ pub async fn node_name(pool: &sqlx::SqlitePool) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
+/// #355: `/api/v1/status.audio_fx_profile` — the active set, PP's last
+/// push received here, and the last push this node sent
+/// (`peer::playlist_fx_push::last`, PP only).
+pub async fn audio_fx_profile(
+    pool: &sqlx::SqlitePool,
+) -> sp_core::audio_fx_profile::FxProfileStatus {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut status = crate::playback::playlist_fx_profile::status(pool, now_ms).await;
+    status.push = crate::peer::playlist_fx_push::last();
+    status
+}
+
 /// `(active_scene, active_playlist_ids)` of `/api/v1/status` (module doc).
 pub fn on_air_fields(bus: &ProgramBus) -> (Option<String>, Vec<i64>) {
     let on_air = bus.on_air_now();

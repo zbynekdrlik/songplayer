@@ -7,6 +7,7 @@ pub mod asio_resampling; // #233: a running ASIO output's chips (the owner's res
 pub mod audio_faults; // #257: the audio fault ledger's answer, the HealthBar segment, the panel's texts
 pub mod audio_faults_timeline; // #257: the panel's timeline (buckets, bars, axis)
 pub mod audio_fx; // #242: a playlist's own volume + parametric EQ (model, filters, curve)
+pub mod audio_fx_profile; // #355: which set of playlist sounds plays (SNV own / PP copy)
 pub mod audio_fx_send; // #278: the EQ panel's live sends (50 ms throttle, one in flight)
 pub mod audio_fx_view; // #278: the EQ panel's view maths (drag, sliders, labels, grid, order)
 pub mod audio_latency; // #289: the `audio_low_latency` switch (read, check, send, texts)

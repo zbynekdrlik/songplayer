@@ -70,10 +70,12 @@ pub(crate) mod pipeline_paced_submit; // #168 the paced heartbeat over the outpu
 pub(crate) mod pipeline_stub;
 pub mod playlist_fx; // #242: every playlist's live sound + the stream wrapper
 pub mod playlist_fx_dsp; // #242: the volume ramp + biquad EQ on the samples
+pub mod playlist_fx_profile; // #355: the register plays the active set (SNV own / PP copy)
 mod playlist_mode; // #225 unit 2: a mode the playlist's row holds — applied + told
 mod position_update;
 pub mod preview; // #15 part 2: live low-res video preview tap
 pub mod proc_mem; // #147 r9: SongPlayer's own page faults/min + working set on the paced loop-stats line
+pub mod program_audio; // #289 step 2: the program audio side on its own thread, the line
 mod program_authority; // #221 L4b: SP-program's playlist drives playback
 pub mod program_burn; // #228: SP-program's burn-id QR 911014 (payload, place, paint; pure)
 pub mod program_bus; // #209: the program bus (SongPlayer = master switcher, NDI SP-program)
