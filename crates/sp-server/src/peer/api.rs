@@ -8,6 +8,8 @@
 //! - `peer_transfers_paused` answers 503 `Retry-After: 600` on every route,
 //!   after the key check (a caller without the key learns nothing).
 //! - Every answer is `Cache-Control: no-store` (Cloudflare never caches it).
+//! - #355: `PUT /api/v1/peer/playlist-fx` (`peer::playlist_fx_receive`): a
+//!   peer's playlists' sound, behind the same guard.
 //! - Files go through tower-http `ServeFile` (Range → 206, HEAD, 416) and a
 //!   body throttled to `peer_serve_max_mbps`: SNV's uplink also carries the
 //!   live stream.
@@ -39,7 +41,7 @@ use crate::downloader::cache::is_valid_video_id;
 /// The header a peer sends this node's `peer_api_key` in.
 pub const PEER_KEY_HEADER: &str = "x-sp-peer-key";
 /// How long a paused node asks a peer to wait, in seconds.
-const PAUSED_RETRY_AFTER: &str = "600";
+pub(crate) const PAUSED_RETRY_AFTER: &str = "600";
 /// #230: why a 503 pauses (`super::PAUSED_BY_OPERATOR` / `PAUSED_BY_HOLD`).
 pub const PAUSED_WHY_HEADER: &str = "x-sp-paused";
 
@@ -51,6 +53,11 @@ pub fn router(ex: Arc<Exchange>) -> Router {
             "/api/v1/peer/artifact/{youtube_id}/{kind}",
             get(artifact_route),
         )
+        // #355: a peer's playlist sound (PP's set, profile `pp`).
+        .route(
+            super::playlist_fx_wire::PATH,
+            axum::routing::put(super::playlist_fx_receive::route),
+        )
         .route_layer(middleware::from_fn_with_state(ex.clone(), guard))
         .with_state(ex)
 }
@@ -61,8 +68,15 @@ pub fn keys_match(given: &str, expected: &str) -> bool {
     Sha256::digest(given.as_bytes()) == Sha256::digest(expected.as_bytes())
 }
 
+/// #355: PP's playlist sound push passes #230's background hold (a few
+/// hundred bytes, the very thing a joint event's operator changes during
+/// the service); the operator's own pause still refuses it.
+fn passes_the_hold(why: &str, path: &str) -> bool {
+    why == super::PAUSED_BY_HOLD && path == super::playlist_fx_wire::PATH
+}
+
 /// 404 when this node does not serve, 401 without its key, 503 while
-/// transfers are paused; otherwise the route.
+/// transfers are paused (PP's sound push not by the hold); otherwise the route.
 async fn guard(State(ex): State<Arc<Exchange>>, req: Request, next: Next) -> Response {
     let cfg = match NodeConfig::load(&ex.pool).await {
         Ok(cfg) => cfg,
@@ -83,7 +97,9 @@ async fn guard(State(ex): State<Arc<Exchange>>, req: Request, next: Next) -> Res
         warn!(path = %req.uri().path(), "peer API: refused a request without this node's key");
         return no_store(StatusCode::UNAUTHORIZED.into_response());
     }
-    if let Some(why) = ex.pause_reason().await {
+    if let Some(why) = ex.pause_reason().await
+        && !passes_the_hold(why, req.uri().path())
+    {
         info!(path = %req.uri().path(), why, "peer API: transfers are paused - answering 503");
         let paused = (
             StatusCode::SERVICE_UNAVAILABLE,

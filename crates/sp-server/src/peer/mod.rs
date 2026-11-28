@@ -21,6 +21,9 @@ pub mod kind;
 pub mod lan;
 pub mod leftovers; // #261: the records of a video no row has any more go, daily
 pub mod lyrics;
+pub mod playlist_fx_push; // #355: PP pushes its playlists' sound to SNV
+pub mod playlist_fx_receive; // #355: SNV stores PP's set as profile `pp`
+pub mod playlist_fx_wire; // #355: the push's body, parsed strictly
 pub mod queued;
 pub mod repair;
 pub mod song_swap; // #304: a held job takes the peer's song first
@@ -58,10 +61,22 @@ pub struct Exchange {
     pub(crate) follow: std::sync::Mutex<follow::FollowState>,
     /// #269: the title follow's memory and status (`follow_title`).
     pub(crate) title_follow: std::sync::Mutex<follow::FollowState<follow_title::TitleWhy>>,
+    /// #355: the live register of the playlists' sound a push from PP
+    /// updates (the process-wide one; a test node's own).
+    pub(crate) fx: &'static crate::playback::playlist_fx::FxRegister,
 }
 
 impl Exchange {
     pub fn new(pool: SqlitePool, cache_dir: PathBuf) -> Arc<Self> {
+        Self::with_fx(pool, cache_dir, crate::playback::playlist_fx::global())
+    }
+
+    /// [`Self::new`] with its own playlist-sound register (#355).
+    pub(crate) fn with_fx(
+        pool: SqlitePool,
+        cache_dir: PathBuf,
+        fx: &'static crate::playback::playlist_fx::FxRegister,
+    ) -> Arc<Self> {
         Arc::new(Self {
             pool,
             cache_dir,
@@ -70,6 +85,7 @@ impl Exchange {
             transfer_probe: tokio::sync::Mutex::new(()),
             follow: std::sync::Mutex::new(follow::FollowState::default()),
             title_follow: std::sync::Mutex::new(follow::FollowState::default()),
+            fx,
         })
     }
 

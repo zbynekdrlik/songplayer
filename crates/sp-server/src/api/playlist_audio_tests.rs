@@ -175,3 +175,68 @@ async fn a_put_writes_the_row_and_the_register_under_one_lock() {
     );
     assert_eq!(global().slot(id).read(), (before + 1, shaped()));
 }
+
+/// #355: under `audio_fx_profile` = `pp` with PP's copy, GET names the copy
+/// and `source` `pp`; a PUT writes SNV's own row but the copy keeps playing.
+/// Back under `snv` the row plays as before.
+#[tokio::test]
+async fn under_pp_a_put_writes_the_row_and_the_copy_keeps_playing() {
+    use sp_core::audio_fx_profile::SETTING_AUDIO_FX_PROFILE;
+    let id = 355_001;
+    let state = state_with(id).await;
+    let uri = format!("/api/v1/playlists/{id}/audio");
+    let (_, body) = send(&state, "GET", &uri, "").await;
+    let view: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(view["active_profile"], "snv");
+    assert_eq!(view["source"], "snv");
+    assert!(view["pp"].is_null());
+
+    let copy = PlaylistFx {
+        gain_db: -12.0,
+        eq: Vec::new(),
+    };
+    crate::db::models_playlist_fx_profiles::replace_profile(
+        &state.pool,
+        "pp",
+        "pp",
+        4_242,
+        &[(id, copy.clone())],
+        &[],
+    )
+    .await
+    .unwrap();
+    crate::db::models::set_setting(&state.pool, SETTING_AUDIO_FX_PROFILE, "pp")
+        .await
+        .unwrap();
+    global().set(id, copy.clone());
+    let before = global().slot(id).generation();
+    let shelf =
+        r#"{"gain_db":-7.5,"eq":[{"kind":"low_shelf","freq_hz":150,"gain_db":-18,"q":0.707}]}"#;
+    let (status, _) = send(&state, "PUT", &uri, shelf).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        get_playlist_fx(&state.pool, id).await.unwrap(),
+        Some(shaped())
+    );
+    assert_eq!(
+        global().slot(id).read(),
+        (before, copy),
+        "PP's copy keeps playing"
+    );
+
+    let (_, body) = send(&state, "GET", &uri, "").await;
+    let view: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(view["active_profile"], "pp");
+    assert_eq!(view["source"], "pp");
+    assert_eq!(view["gain_db"], -7.5, "the row: SNV's own set");
+    assert_eq!(view["pp"]["gain_db"], -12.0);
+    assert_eq!(view["pp"]["received_at_ms"], 4_242);
+    assert_eq!(view["pp"]["from_node"], "pp");
+
+    crate::db::models::set_setting(&state.pool, SETTING_AUDIO_FX_PROFILE, "snv")
+        .await
+        .unwrap();
+    let (status, _) = send(&state, "PUT", &uri, shelf).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(global().slot(id).read(), (before + 1, shaped()));
+}

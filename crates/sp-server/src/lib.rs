@@ -338,6 +338,15 @@ pub async fn start(
     // its hasher fills the catalog's sha256 cache while the node serves.
     let exchange = peer::Exchange::new(pool.clone(), config.cache_dir.clone());
     tokio::spawn(peer::hasher::run(exchange.clone(), shutdown_tx.subscribe()));
+    // #355: the push of this node's playlist sound to its peer `snv` (PP).
+    use peer::playlist_fx_push::{FIRST_AFTER, wake};
+    let fx_push = peer::playlist_fx_push::run(
+        exchange.clone(),
+        shutdown_tx.subscribe(),
+        FIRST_AFTER,
+        wake(),
+    );
+    tokio::spawn(fx_push);
     // #223 S12a: the in-place video upgrade, behind `video_upgrade_enabled`.
     let upgrade_dir = config.cache_dir.clone();
     let upgrade = video_upgrade::worker::run(
@@ -710,6 +719,17 @@ pub async fn start(
         .unwrap_or_default();
     // #242: every playlist's own sound, before a pipeline opens a song.
     playback::playlist_fx::load_all(&pool, playback::playlist_fx::global()).await;
+    let fx_sync = (
+        playback::playlist_fx::global(),
+        playback::playlist_fx_profile::SYNC_EVERY,
+    ); // #355
+    let fx_sync = playback::playlist_fx_profile::run(
+        pool.clone(),
+        fx_sync.0,
+        fx_sync.1,
+        shutdown_tx.subscribe(),
+    );
+    tokio::spawn(fx_sync);
     engine.create_startup_pipelines(&active_playlists);
     let program_max = program_bus.max().clone(); // #243: waited for at shutdown
     engine.start_program(program_bus, &shutdown_tx).await;

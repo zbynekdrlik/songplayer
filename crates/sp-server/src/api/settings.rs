@@ -26,6 +26,8 @@
 //! - #229 item C: `paid_ai_enabled` takes `true`, `false` or `""` only
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
 //! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
+//! - #355: `audio_fx_profile` takes `snv`, `pp` or `""` only
+//!   (`sp_core::audio_fx_profile::checked`).
 //!
 //! The workers read the settings from the database, never through this API,
 //! so they always see the secrets in clear.
@@ -96,6 +98,7 @@ pub async fn prepare(
         let value = crate::paid_ai::checked(key, &value)?;
         let value = sp_core::ai_tasks::checked_setting(key, &value)?; // #321
         let value = sp_core::audio_latency::checked(key, &value)?;
+        let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));

@@ -118,6 +118,9 @@ pub struct StatusResponse {
     /// network, per listener (`crate::dante_guard`). Missing key → zero.
     #[serde(default)]
     pub dante_refusals: crate::dante_guard::DanteRefusals,
+    /// #355: which set of playlist sounds plays, PP's last push (`routes_status`).
+    #[serde(default)]
+    pub audio_fx_profile: sp_core::audio_fx_profile::FxProfileStatus,
 }
 
 // #136 / #223 S3b: moved to `routes_status` for the 1000-line cap.
@@ -758,6 +761,7 @@ pub async fn status(State(state): State<AppState>) -> impl IntoResponse {
         environment,
         data_size: crate::data_size::current(),
         dante_refusals: crate::dante_guard::global().refusals(),
+        audio_fx_profile: super::routes_status::audio_fx_profile(&state.pool).await,
     })
 }
 

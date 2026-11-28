@@ -147,3 +147,33 @@ async fn the_low_latency_switch_takes_true_false_or_blank_only() {
         "false"
     );
 }
+
+/// #355: `audio_fx_profile` takes `snv`, `pp` or `""` only (stored lower
+/// case); anything else refuses the whole PATCH and writes nothing.
+#[tokio::test]
+async fn the_playlist_sound_profile_takes_snv_pp_or_blank_only() {
+    use sp_core::audio_fx_profile::SETTING_AUDIO_FX_PROFILE;
+    let state = test_state().await;
+    let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_FX_PROFILE, " PP ")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        stored(&state.pool, SETTING_AUDIO_FX_PROFILE).await.unwrap(),
+        "pp"
+    );
+    let (status, text) = patch(
+        &state,
+        &body(&[
+            (SETTING_AUDIO_FX_PROFILE, "joint"),
+            (SETTING_GEMINI_MODEL, "model-x"),
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(text, "audio_fx_profile must be snv or pp");
+    assert_eq!(
+        stored(&state.pool, SETTING_AUDIO_FX_PROFILE).await.unwrap(),
+        "pp",
+        "the refused value wrote nothing"
+    );
+    assert_eq!(stored(&state.pool, SETTING_GEMINI_MODEL).await, None);
+}

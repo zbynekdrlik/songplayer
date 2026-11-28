@@ -1,0 +1,228 @@
+//! #355: the register plays the active set; a switch moves only the
+//! playlists whose sound differs.
+
+use sp_core::audio_fx::PlaylistFx;
+use sp_core::audio_fx_profile::{FxProfile, SETTING_AUDIO_FX_PROFILE};
+
+use super::{active_fx, active_set, announce, apply, pp_count, run, source_of, status, sync};
+use crate::db::models_playlist_fx::set_playlist_fx;
+use crate::db::models_playlist_fx_profiles::{PROFILE_PP, replace_profile};
+use crate::playback::playlist_fx::{FxRegister, load_all};
+
+fn gain(db: f64) -> PlaylistFx {
+    PlaylistFx {
+        gain_db: db,
+        eq: Vec::new(),
+    }
+}
+
+async fn set_profile(pool: &sqlx::SqlitePool, value: &str) {
+    crate::db::models::set_setting(pool, SETTING_AUDIO_FX_PROFILE, value)
+        .await
+        .unwrap();
+}
+
+/// Three playlists: 1 and 2 with a sound of their own, 3 untouched; PP's
+/// copy for 1 (another sound) and 3 (one), none for 2.
+async fn pool() -> sqlx::SqlitePool {
+    let pool = crate::db::create_memory_pool().await.unwrap();
+    crate::db::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO playlists (id, name, youtube_url) \
+         VALUES (1, 'ytfast', 'u1'), (2, 'ytslow', 'u2'), (3, 'ytlive', 'u3')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    set_playlist_fx(&pool, 1, &gain(-2.0)).await.unwrap();
+    set_playlist_fx(&pool, 2, &gain(-4.0)).await.unwrap();
+    let copies = [(1, gain(-8.0)), (3, gain(3.0))];
+    replace_profile(
+        &pool,
+        PROFILE_PP,
+        "pp",
+        1_000,
+        &copies,
+        &["yt90s".to_string()],
+    )
+    .await
+    .unwrap();
+    pool
+}
+
+#[test]
+fn a_copy_plays_only_under_pp() {
+    let (own, copy) = (gain(-1.0), gain(-9.0));
+    assert_eq!(
+        active_fx(FxProfile::Pp, own.clone(), Some(copy.clone())),
+        (FxProfile::Pp, copy.clone())
+    );
+    assert_eq!(
+        active_fx(FxProfile::Pp, own.clone(), None),
+        (FxProfile::Snv, own.clone())
+    );
+    assert_eq!(
+        active_fx(FxProfile::Snv, own.clone(), Some(copy)),
+        (FxProfile::Snv, own)
+    );
+}
+
+#[tokio::test]
+async fn snv_is_the_default_and_pp_takes_the_copies() {
+    let pool = pool().await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(set.profile, FxProfile::Snv);
+    assert_eq!(
+        set.playlists,
+        vec![
+            (1, FxProfile::Snv, gain(-2.0)),
+            (2, FxProfile::Snv, gain(-4.0)),
+            (3, FxProfile::Snv, PlaylistFx::default()),
+        ]
+    );
+    set_profile(&pool, "pp").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(set.profile, FxProfile::Pp);
+    assert_eq!(
+        set.playlists,
+        vec![
+            (1, FxProfile::Pp, gain(-8.0)),
+            (2, FxProfile::Snv, gain(-4.0)),
+            (3, FxProfile::Pp, gain(3.0)),
+        ]
+    );
+    assert_eq!(pp_count(&set), 2);
+}
+
+#[tokio::test]
+async fn startup_under_pp_loads_pps_copies() {
+    let pool = pool().await;
+    set_profile(&pool, "pp").await;
+    let register = FxRegister::default();
+    assert_eq!(load_all(&pool, &register).await, 3);
+    assert_eq!(register.slot(1).read().1, gain(-8.0));
+    assert_eq!(register.slot(2).read().1, gain(-4.0));
+    assert_eq!(register.slot(3).read().1, gain(3.0));
+}
+
+#[tokio::test]
+async fn a_switch_moves_only_the_playlists_whose_sound_differs() {
+    let pool = pool().await;
+    let register = FxRegister::default();
+    load_all(&pool, &register).await;
+    let generations = |r: &FxRegister| [1, 2, 3].map(|id| r.slot(id).generation());
+    let before = generations(&register);
+    // Nothing changed: no slot moves.
+    assert_eq!(sync(&pool, &register).await.unwrap().1, 0);
+    assert_eq!(generations(&register), before);
+
+    set_profile(&pool, "pp").await;
+    let (set, changed) = sync(&pool, &register).await.unwrap();
+    assert_eq!((set.profile, changed), (FxProfile::Pp, 2));
+    let after = generations(&register);
+    assert_eq!(after[0], before[0] + 1);
+    assert_eq!(
+        after[1], before[1],
+        "no copy: playlist 2 keeps its own, untouched"
+    );
+    assert_eq!(after[2], before[2] + 1);
+    assert_eq!(register.slot(1).read().1, gain(-8.0));
+
+    set_profile(&pool, "snv").await;
+    assert_eq!(sync(&pool, &register).await.unwrap().1, 2);
+    assert_eq!(register.slot(1).read().1, gain(-2.0));
+    assert_eq!(register.slot(3).read().1, PlaylistFx::default());
+}
+
+#[tokio::test]
+async fn apply_counts_and_skips_an_unchanged_slot() {
+    let register = FxRegister::default();
+    register.set(5, gain(1.0));
+    let generation = register.slot(5).generation();
+    let set = super::ActiveSet {
+        profile: FxProfile::Snv,
+        playlists: vec![
+            (5, FxProfile::Snv, gain(1.0)),
+            (6, FxProfile::Snv, gain(2.0)),
+        ],
+    };
+    assert_eq!(apply(&register, &set), 1);
+    assert_eq!(register.slot(5).generation(), generation);
+    assert!(!register.set_if_changed(6, gain(2.0)));
+    assert!(register.set_if_changed(6, gain(2.5)));
+}
+
+#[tokio::test]
+async fn the_source_of_a_playlist_follows_the_profile_and_its_copy() {
+    let pool = pool().await;
+    assert_eq!(source_of(&pool, 1).await.unwrap(), FxProfile::Snv);
+    set_profile(&pool, "pp").await;
+    assert_eq!(source_of(&pool, 1).await.unwrap(), FxProfile::Pp);
+    assert_eq!(source_of(&pool, 2).await.unwrap(), FxProfile::Snv);
+}
+
+#[tokio::test]
+async fn the_status_names_the_set_the_receipt_and_the_playlists_without_a_copy() {
+    let pool = pool().await;
+    set_profile(&pool, "pp").await;
+    let s = status(&pool, 5_000).await;
+    assert_eq!(s.active, FxProfile::Pp);
+    assert_eq!(s.pp_received_at_ms, Some(1_000));
+    assert_eq!(s.pp_from_node.as_deref(), Some("pp"));
+    assert_eq!(s.pp_copies, 2);
+    assert_eq!(s.pp_unmatched, vec!["yt90s".to_string()]);
+    assert_eq!(s.without_pp_copy, vec!["ytslow".to_string()]);
+    assert_eq!(s.now_ms, 5_000);
+    assert!(s.push.is_none());
+}
+
+#[tokio::test]
+async fn a_status_with_nothing_pushed_says_so() {
+    let pool = crate::db::create_memory_pool().await.unwrap();
+    crate::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO playlists (id, name, youtube_url) VALUES (1, 'ytfast', 'u1')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let s = status(&pool, 1).await;
+    assert_eq!(s.active, FxProfile::Snv);
+    assert_eq!((s.pp_received_at_ms, s.pp_copies), (None, 0));
+    assert!(
+        s.without_pp_copy.is_empty(),
+        "nothing came: no playlist lacks a copy"
+    );
+}
+
+#[test]
+fn a_pass_is_announced_at_the_first_and_at_each_change() {
+    assert!(announce(None, FxProfile::Snv));
+    assert!(!announce(Some(FxProfile::Snv), FxProfile::Snv));
+    assert!(announce(Some(FxProfile::Snv), FxProfile::Pp));
+    assert!(!announce(Some(FxProfile::Pp), FxProfile::Pp));
+}
+
+/// The pass itself: a switch to `pp` reaches the register within a pass,
+/// and a shutdown ends it.
+#[tokio::test]
+async fn the_pass_follows_a_switch_and_ends_on_shutdown() {
+    let pool = pool().await;
+    let register: &'static FxRegister = Box::leak(Box::new(FxRegister::default()));
+    load_all(&pool, register).await;
+    let (tx, rx) = tokio::sync::broadcast::channel::<()>(1);
+    let every = std::time::Duration::from_millis(10);
+    let task = tokio::spawn(run(pool.clone(), register, every, rx));
+    set_profile(&pool, "pp").await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while register.slot(1).read().1 != gain(-8.0) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the switch never reached the register"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    tx.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("the pass ends on shutdown")
+        .unwrap();
+}

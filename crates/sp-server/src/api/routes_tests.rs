@@ -463,6 +463,45 @@ async fn status_json_shape() {
     assert!(json.lan_ip.is_none());
 }
 
+/// #355: `/api/v1/status.audio_fx_profile` names the active set and PP's
+/// last push received here.
+#[tokio::test]
+async fn status_names_the_playlist_sound_profile() {
+    use sp_core::audio_fx_profile::FxProfile;
+    let state = test_state().await;
+    let s = get_status(state.clone()).await;
+    assert_eq!(s.audio_fx_profile.active, FxProfile::Snv);
+    assert_eq!(s.audio_fx_profile.pp_received_at_ms, None);
+    assert!(s.audio_fx_profile.now_ms > 0);
+    sqlx::query("INSERT INTO playlists (id, name, youtube_url) VALUES (355002, 'ytfast', 'u')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let unmatched = ["yt90s".to_string()];
+    crate::db::models_playlist_fx_profiles::replace_profile(
+        &state.pool,
+        "pp",
+        "pp",
+        77,
+        &[],
+        &unmatched,
+    )
+    .await
+    .unwrap();
+    crate::db::models::set_setting(&state.pool, "audio_fx_profile", "pp")
+        .await
+        .unwrap();
+    let s = get_status(state).await;
+    assert_eq!(s.audio_fx_profile.active, FxProfile::Pp);
+    assert_eq!(s.audio_fx_profile.pp_received_at_ms, Some(77));
+    assert_eq!(s.audio_fx_profile.pp_unmatched, unmatched.to_vec());
+    assert!(
+        s.audio_fx_profile
+            .without_pp_copy
+            .contains(&"ytfast".to_string())
+    );
+}
+
 async fn get_status(state: AppState) -> StatusResponse {
     let resp = app(state)
         .oneshot(

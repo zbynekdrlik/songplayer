@@ -45,7 +45,8 @@ type Band = {
   q: number;
   enabled: boolean;
 };
-type AudioView = { gain_db: number; eq: Band[]; generation: number };
+// #355: `source` = the set the playlist plays (`pp` = PP's copy, read-only).
+type AudioView = { gain_db: number; eq: Band[]; generation: number; source?: string };
 
 /** The band "+ Pásmo (zvon)" adds (`sp_core::audio_fx::default_band(Peak)`). */
 const UNITY_PEAK: Band = { kind: "peak", freq_hz: 1000, gain_db: 0, q: 1, enabled: true };
@@ -100,7 +101,14 @@ test.describe("playlist audio post-deploy verification (#242, #278)", () => {
     for (const list of lists) {
       stores.set(list.id, await readAudio(request, `/api/v1/playlists/${list.id}/audio`));
     }
-    const roomy = lists.filter((l) => stores.get(l.id)!.eq.length < 8);
+    // #355: only a playlist that plays SNV's own set: under the joint-event
+    // profile (`audio_fx_profile` = `pp`) one with PP's copy is read-only.
+    const own = lists.filter((l) => (stores.get(l.id)!.source ?? "snv") === "snv");
+    expect(
+      own.length,
+      "every playlist plays PP's copy (audio_fx_profile = pp, a joint event's setting left on): switch Nastavenia \"Zvuk playlistov\" back to SNV",
+    ).toBeGreaterThan(0);
+    const roomy = own.filter((l) => stores.get(l.id)!.eq.length < 8);
     expect(roomy.length, "every playlist already has 8 bands").toBeGreaterThan(0);
     const chosen = roomy.find((l) => !decoding.has(l.id)) ?? roomy[0];
     const pid = chosen.id;
