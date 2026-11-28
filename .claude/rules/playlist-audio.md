@@ -228,7 +228,8 @@ job; a per-output fx chain).
   per new failure, else DEBUG. The last push is
   `/api/v1/status.audio_fx_profile.push` (`last`, written only by `run`).
 - **SNV receives it** (`peer::playlist_fx_receive`, behind the peer API's
-  guard: 404 not serving, 401 key, 503 paused / #230's hold, `no-store`).
+  guard: 404 not serving, 401 key, 503 while the operator paused transfers,
+  `no-store`; #230's background hold lets THIS route through, `api::passes_the_hold`).
   The body is parsed strictly (`peer::playlist_fx_wire::parse`: `{node,
   playlists: [RawValue]}` then each entry typed, `deny_unknown_fields`,
   ≤ 256 KiB, ≤ 256 playlists, names 1..=200 characters with no control
@@ -284,12 +285,12 @@ job; a per-output fx chain).
   PP copy, which plays on every output under `pp`; `node` in the body is
   the sender's own word (recorded as `from_node`, never checked: SNV lists
   no peer to check it against).
-- **Known limits**: SNV's background hold (#230) and its operator pause
-  answer the push 503 (the peer API's contract, as the dispatch asked), so
-  PP's edits made while SNV's hold runs (a service: up to 4 h) reach SNV
-  only after it ends (PP retries after the 600 s `Retry-After`; SNV keeps
-  the copy it stored last). Whether this one small settings push should
-  pass the hold is the main session's / owner's call.
+- **The hold**: SNV's background hold (#230, a service, up to 4 h) does NOT
+  stop the push (main session at integration, 28.11.2026: a few hundred
+  bytes, and a joint event's operator changes PP's EQ exactly during the
+  service); every other peer route stays held. Only the operator's pause
+  (`peer_transfers_paused`) answers it 503: PP retries after the 600 s
+  `Retry-After` and SNV keeps the copy it stored last.
 - **The gates**: SNV's `post-deploy-playlist-audio.spec.ts` picks only a
   playlist whose `source` is `snv` (every playlist on PP's copy = a named
   failure: switch Nastavenia back); PP's subset
