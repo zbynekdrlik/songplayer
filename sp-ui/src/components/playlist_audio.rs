@@ -444,8 +444,13 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
     let loaded = RwSignal::new(false);
     let shown = RwSignal::new(Shown::Own { no_copy: false });
     let edit = EqEdit::new(playlist_id);
+    // #355: each open loads anew; only the newest load may land (a slower
+    // one from an earlier open carries an older sound).
+    let loads = StoredValue::new(0_u32);
 
     let load = move || {
+        let this_load = loads.get_value().wrapping_add(1);
+        loads.set_value(this_load);
         leptos::task::spawn_local(async move {
             let path = format!("/api/v1/playlists/{playlist_id}/audio");
             match api::get::<AudioView>(&path).await {
@@ -453,7 +458,9 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
                     // Gone (navigation), or a load started earlier (the
                     // panel closed and opened again before it landed)
                     // already landed: never overwrite what was edited since.
-                    if loaded.try_get_untracked() != Some(false) {
+                    if loaded.try_get_untracked() != Some(false)
+                        || loads.try_get_value() != Some(this_load)
+                    {
                         return;
                     }
                     let now_shown = match (view.source, view.pp) {

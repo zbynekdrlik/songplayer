@@ -41,7 +41,7 @@ use crate::downloader::cache::is_valid_video_id;
 /// The header a peer sends this node's `peer_api_key` in.
 pub const PEER_KEY_HEADER: &str = "x-sp-peer-key";
 /// How long a paused node asks a peer to wait, in seconds.
-const PAUSED_RETRY_AFTER: &str = "600";
+pub(crate) const PAUSED_RETRY_AFTER: &str = "600";
 /// #230: why a 503 pauses (`super::PAUSED_BY_OPERATOR` / `PAUSED_BY_HOLD`).
 pub const PAUSED_WHY_HEADER: &str = "x-sp-paused";
 

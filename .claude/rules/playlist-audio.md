@@ -294,7 +294,7 @@ job; a per-output fx chain).
   playlist whose `source` is `snv` (every playlist on PP's copy = a named
   failure: switch Nastavenia back); PP's subset
   `post-deploy-pp.spec.ts` "PP pushes its playlist sound to SNV through
-  Cloudflare" waits ≤ 90 s for `status.audio_fx_profile.push` and fails on
+  Cloudflare" reads `status.audio_fx_profile.push` ≤ 150 s (the first push and one retry) until one is taken or SNV answers paused, and fails on
   any refusal (`peer-probe-gate.ts::fxPushFailures`, unit spec
   `peer-probe-gate.spec.ts`).
 - **Tests**: `audio_fx_profile_tests.rs` (the switch, the id, the matcher,

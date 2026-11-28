@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::{
     DEBOUNCE, EVERY, LogKind, MAX_DEBOUNCE, Outcome, RETRY, changed, last, log_kind, news,
-    next_after, next_push, push_once, pushed_playlists, run, store, wake,
+    next_after, next_push, push_once, pushed_playlists, run, wake,
 };
 use crate::db::models_playlist_fx::set_playlist_fx;
 use crate::db::models_playlist_fx_profiles::{PROFILE_PP, copies};
@@ -93,7 +93,7 @@ async fn a_push_reaches_snv_matched_by_id_then_name_and_plays_under_pp() {
 }
 
 #[tokio::test]
-async fn a_refused_key_or_a_paused_snv_is_a_failed_push_retried_soon() {
+async fn a_refused_key_is_retried_soon_a_paused_snv_after_its_retry_after() {
     let (_snv, pp) = two_nodes(OTHER_KEY).await;
     let outcome = push_once(&pp.ex).await;
     let Outcome::Sent(status) = &outcome else {
@@ -312,15 +312,11 @@ async fn the_push_loop_pushes_at_its_start_and_after_an_edit() {
         .unwrap();
 }
 
+/// The 600 s a paused SNV is waited out IS the peer API's `Retry-After`.
 #[test]
-fn the_last_push_reads_what_was_stored() {
-    let status = FxPushStatus {
-        peer: "snv".to_string(),
-        at_ms: 42,
-        ok: true,
-        ..Default::default()
-    };
-    *store().lock().unwrap() = Some(status.clone());
-    let read = last().expect("stored");
-    assert_eq!((read.peer.as_str(), read.at_ms), ("snv", 42));
+fn a_paused_snv_is_waited_out_by_its_retry_after() {
+    assert_eq!(
+        EVERY.as_secs().to_string(),
+        crate::peer::api::PAUSED_RETRY_AFTER
+    );
 }

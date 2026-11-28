@@ -338,15 +338,13 @@ pub async fn start(
     // its hasher fills the catalog's sha256 cache while the node serves.
     let exchange = peer::Exchange::new(pool.clone(), config.cache_dir.clone());
     tokio::spawn(peer::hasher::run(exchange.clone(), shutdown_tx.subscribe()));
-    let fx_push = (
-        peer::playlist_fx_push::FIRST_AFTER,
-        peer::playlist_fx_push::wake(),
-    ); // #355
+    // #355: the push of this node's playlist sound to its peer `snv` (PP).
+    use peer::playlist_fx_push::{FIRST_AFTER, wake};
     let fx_push = peer::playlist_fx_push::run(
         exchange.clone(),
         shutdown_tx.subscribe(),
-        fx_push.0,
-        fx_push.1,
+        FIRST_AFTER,
+        wake(),
     );
     tokio::spawn(fx_push);
     // #223 S12a: the in-place video upgrade, behind `video_upgrade_enabled`.

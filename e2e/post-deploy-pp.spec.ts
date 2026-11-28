@@ -194,26 +194,24 @@ test.describe("PP post-deploy (#229)", () => {
 
   test("PP pushes its playlist sound to SNV through Cloudflare (#355)", async ({ request }) => {
     // PP pushes its playlists' volume + EQ 30 s after its start, then every
-    // 10 min (`peer::playlist_fx_push`); SNV keeps it as profile `pp` for a
-    // joint event. The gate waits for the first push (90 s) and fails on any
-    // refusal — a paused / held SNV too: no push can land then.
-    test.setTimeout(120_000);
+    // 10 min, a failure again after 60 s (`peer::playlist_fx_push`); SNV
+    // keeps it as profile `pp` for a joint event. The gate reads the status
+    // for up to 150 s (the first push and one retry) until a push was taken,
+    // or SNV answered paused / held (no push can land then: a failure), then
+    // judges the last one it read.
+    test.setTimeout(180_000);
     let push: FxPushView | null = null;
-    await expect
-      .poll(
-        async () => {
-          try {
-            const s = await (await request.get("/api/v1/status", { timeout: 10_000 })).json();
-            push = (s.audio_fx_profile?.push ?? null) as FxPushView | null;
-          } catch {
-            return false;
-          }
-          return push !== null;
-        },
-        { timeout: 90_000, intervals: [2_000] },
-      )
-      .toBe(true)
-      .catch(() => {});
+    const deadline = Date.now() + 150_000;
+    while (Date.now() < deadline) {
+      try {
+        const s = await (await request.get("/api/v1/status", { timeout: 10_000 })).json();
+        push = (s.audio_fx_profile?.push ?? null) as FxPushView | null;
+      } catch {
+        // a restart in progress: read again
+      }
+      if (push?.ok || push?.paused) break;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
     console.log(`[#355 pp] playlist sound push: ${JSON.stringify(push)}`);
     expect(fxPushFailures(push, PEER)).toEqual([]);
   });
