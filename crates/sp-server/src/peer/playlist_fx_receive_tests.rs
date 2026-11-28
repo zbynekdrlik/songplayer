@@ -176,3 +176,39 @@ fn an_id_match_wins_over_an_earlier_name_match() {
     assert_eq!(taken, vec![(1, gain(-1.0)), (2, gain(-2.0))]);
     assert_eq!(unmatched, vec!["nothing".to_string(), "ytfast".to_string()]);
 }
+
+/// #230's background hold (SNV's service, up to 4 h) holds heavy work and
+/// every other peer route, but not PP's sound: the push is a few hundred
+/// bytes and is exactly what a joint event's operator changes during the
+/// service. The operator's own pause still refuses it (the test above).
+#[tokio::test]
+async fn the_background_hold_lets_the_push_through_and_holds_the_rest() {
+    let snv = TestNode::start("snv", Some(SNV_KEY)).await;
+    let until = crate::peer::wire::now_ms() + 3_600_000;
+    set(
+        snv.pool(),
+        sp_core::background_hold::SETTING_BACKGROUND_HOLD_UNTIL,
+        &until.to_string(),
+    )
+    .await;
+    assert!(snv.ex.pause_reason().await.is_some(), "the hold is armed");
+    let (status, _, _) = put(&snv, Some(SNV_KEY), TWO).await;
+    assert_eq!(status, StatusCode::OK, "the push passes the hold");
+    assert_eq!(copies(snv.pool(), PROFILE_PP).await.unwrap().len(), 1);
+
+    let catalog = crate::peer::router(snv.ex.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/peer/catalog")
+                .header(crate::peer::api::PEER_KEY_HEADER, SNV_KEY)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        catalog.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "every other route is held"
+    );
+}
