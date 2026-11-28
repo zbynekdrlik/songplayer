@@ -145,12 +145,13 @@ fn the_status_reads_in_slovak() {
     assert_eq!(missing_sk(&never), "");
     let came = FxProfileStatus {
         active: FxProfile::Pp,
-        pp_received_at_ms: Some(1_000),
+        pp_received_at_ms: Some(600_000),
         pp_from_node: Some("pp".to_string()),
         pp_copies: 5,
         pp_unmatched: vec!["yt90s".to_string(), "ytx".to_string()],
         without_pp_copy: vec!["ytlive".to_string()],
-        now_ms: 1_000 + 5 * 60_000,
+        // `-` and not `+`: a `+` would read 25 min.
+        now_ms: 600_000 + 5 * 60_000,
         push: None,
     };
     assert_eq!(
@@ -196,15 +197,16 @@ fn the_push_line_says_what_was_sent() {
     assert_eq!(push_sk(&none), "");
     let ok = FxPushStatus {
         peer: "snv".to_string(),
-        at_ms: 0,
+        at_ms: 600_000,
         ok: true,
         sent: 6,
         matched: 5,
         unmatched: vec!["ytx".to_string()],
         error: None,
+        paused: false,
     };
     let status = FxProfileStatus {
-        now_ms: 2 * 60_000,
+        now_ms: 600_000 + 2 * 60_000,
         push: Some(ok.clone()),
         ..Default::default()
     };

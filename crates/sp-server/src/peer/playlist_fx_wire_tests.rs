@@ -106,3 +106,13 @@ fn a_raw_value_key_is_an_unknown_field() {
     let err = parse(crafted).unwrap_err();
     assert!(err.starts_with("playlists[0] does not read"), "{err}");
 }
+
+/// A body of exactly the bound is taken; one byte more is refused.
+#[test]
+fn a_body_of_exactly_the_bound_is_taken() {
+    let mut body = br#"{"node":"pp","playlists":[]}"#.to_vec();
+    body.resize(MAX_BODY, b' ');
+    assert!(parse(&body).is_ok());
+    body.push(b' ');
+    assert!(parse(&body).is_err());
+}

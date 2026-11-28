@@ -11,7 +11,7 @@
 //! its receipt (`models_playlist_fx_profiles::replace_profile`), then the
 //! live register takes the active set (`playlist_fx_profile::sync`: under
 //! `pp` the matched playlists crossfade to PP's sound at once). All of it
-//! under the playlist sounds' one write lock (`api::playlist_audio::WRITES`).
+//! under the playlist sounds' one write lock (`playback::playlist_fx::WRITES`).
 //! The answer names what matched: `{matched, unmatched}`.
 
 use std::sync::Arc;
@@ -26,20 +26,44 @@ use sp_core::audio_fx_profile::{LocalPlaylist, match_playlist};
 use tracing::{info, warn};
 
 use super::Exchange;
-use super::playlist_fx_wire::{Push, PushAnswer, parse};
+use super::playlist_fx_wire::{Push, PushAnswer, PushedPlaylist, parse};
 use crate::db::models_playlist_fx_profiles::{PROFILE_PP, local_playlists, replace_profile};
 
 /// Which local playlist each pushed one is: (matched (id, sound), the names
-/// of the unmatched ones). A local playlist is taken by its first entry only.
+/// of the unmatched ones, in the push's order). Two passes: first every
+/// entry whose YouTube playlist id names a local playlist, then the rest by
+/// name, so an entry matched by its id is never beaten by an earlier one
+/// matched by name. A local playlist is taken once (a later entry for it
+/// is unmatched).
 pub fn matched(push: &Push, local: &[LocalPlaylist]) -> (Vec<(i64, PlaylistFx)>, Vec<String>) {
+    let by_id = |p: &PushedPlaylist| {
+        p.youtube_playlist_id.as_deref().is_some_and(|id| {
+            local
+                .iter()
+                .any(|l| l.youtube_playlist_id.as_deref() == Some(id))
+        })
+    };
+    let mut ids: Vec<Option<i64>> = vec![None; push.playlists.len()];
     let mut taken: Vec<(i64, PlaylistFx)> = Vec::new();
-    let mut unmatched = Vec::new();
-    for p in &push.playlists {
-        match match_playlist(p.youtube_playlist_id.as_deref(), &p.name, local) {
-            Some(id) if !taken.iter().any(|(t, _)| *t == id) => taken.push((id, p.fx())),
-            _ => unmatched.push(p.name.clone()),
+    for pass_by_id in [true, false] {
+        for (i, p) in push.playlists.iter().enumerate() {
+            if by_id(p) != pass_by_id {
+                continue;
+            }
+            let found = match_playlist(p.youtube_playlist_id.as_deref(), &p.name, local);
+            if let Some(id) = found.filter(|id| !taken.iter().any(|(t, _)| t == id)) {
+                taken.push((id, p.fx()));
+                ids[i] = Some(id);
+            }
         }
     }
+    let unmatched = push
+        .playlists
+        .iter()
+        .zip(&ids)
+        .filter(|(_, id)| id.is_none())
+        .map(|(p, _)| p.name.clone())
+        .collect();
     (taken, unmatched)
 }
 
@@ -51,7 +75,7 @@ pub(super) async fn route(State(ex): State<Arc<Exchange>>, body: Bytes) -> Respo
             return (StatusCode::BAD_REQUEST, why).into_response();
         }
     };
-    let _held = crate::api::playlist_audio::WRITES.lock().await;
+    let _held = crate::playback::playlist_fx::WRITES.lock().await;
     let local = match local_playlists(&ex.pool).await {
         Ok(local) => local,
         Err(e) => {

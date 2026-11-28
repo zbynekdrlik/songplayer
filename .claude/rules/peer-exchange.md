@@ -348,8 +348,11 @@ wait for a peer that has the song", below).
   its body `peer::playlist_fx_wire`, the sender `peer::playlist_fx_push`
   on the node whose `peers` lists `snv`, through `PeerClient::put_json`).
   The ONE route a node PUSHES to instead of reading: SNV lists no peer, so
-  it can never fetch PP's set. Same guard, same 404 / 401 / 503 contract.
-  The whole mechanism is in `playlist-audio.md` "#355".
+  it can never fetch PP's set. Same guard, same 404 / 401 / 503 contract
+  (PP waits the 503's `Retry-After`). It is the first WRITE the peer key
+  grants. PP's post-deploy subset gates the push ("PP pushes its playlist
+  sound to SNV through Cloudflare", `fxPushFailures`). The whole mechanism
+  is in `playlist-audio.md` "#355".
 - The guard (a `route_layer`, in this order): 404 when this node does not
   serve (no name, no key, or settings that do not hold, WARNed); 401
   without `X-SP-Peer-Key` = this node's `peer_api_key` (sha256 digests

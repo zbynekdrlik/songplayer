@@ -163,6 +163,7 @@ pub fn match_playlist(
 
 /// The last push this node SENT (a PP-side fact).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FxPushStatus {
     /// The peer it went to (`snv`).
     pub peer: String,
@@ -175,6 +176,9 @@ pub struct FxPushStatus {
     pub unmatched: Vec<String>,
     /// Why it failed (never a key).
     pub error: Option<String>,
+    /// The peer answered 503: its transfers are paused or its background
+    /// hold runs; the next push waits its `Retry-After`.
+    pub paused: bool,
 }
 
 /// `/api/v1/status.audio_fx_profile`.

@@ -145,3 +145,34 @@ async fn a_push_is_stored_as_profile_pp_and_plays_only_under_pp() {
         "no copy: its own"
     );
 }
+
+/// An entry matched by its YouTube playlist id wins over an EARLIER entry
+/// that matched the same playlist by name only; the unmatched names keep
+/// the push's order.
+#[test]
+fn an_id_match_wins_over_an_earlier_name_match() {
+    let local = [
+        LocalPlaylist {
+            id: 1,
+            youtube_playlist_id: Some("PLa1".to_string()),
+            name: "ytfast".to_string(),
+        },
+        LocalPlaylist {
+            id: 2,
+            youtube_playlist_id: None,
+            name: "ytlive".to_string(),
+        },
+    ];
+    let push = Push {
+        node: "pp".to_string(),
+        playlists: vec![
+            pushed("nothing", None, 0.0),
+            pushed("ytfast", Some("PLother"), -9.0),
+            pushed("pp fast", Some("PLa1"), -1.0),
+            pushed("ytlive", None, -2.0),
+        ],
+    };
+    let (taken, unmatched) = matched(&push, &local);
+    assert_eq!(taken, vec![(1, gain(-1.0)), (2, gain(-2.0))]);
+    assert_eq!(unmatched, vec!["nothing".to_string(), "ytfast".to_string()]);
+}

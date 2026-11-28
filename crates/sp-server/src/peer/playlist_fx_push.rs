@@ -8,12 +8,14 @@
 //! `PUT /api/v1/peer/playlist-fx` (`peer::playlist_fx_receive`), with its
 //! peer key and Cloudflare token, like a catalog read.
 //!
-//! When ([`run`]): [`FIRST_AFTER`] after the start, [`DEBOUNCE`] after an
-//! accepted `PUT /api/v1/playlists/{id}/audio` here ([`changed`]), and
-//! every [`EVERY`]; a failed push again after [`RETRY`]. A node that lists
-//! no `snv` peer (SNV itself) sends nothing. SNV answers 503 while its
-//! transfers are paused or its background hold runs (#230): the push is
-//! retried, and SNV keeps the copy it last stored.
+//! When ([`run`]): [`FIRST_AFTER`] after the start, once the edits here
+//! went quiet for [`DEBOUNCE`] after an accepted
+//! `PUT /api/v1/playlists/{id}/audio` ([`changed`]; a drag that never stops
+//! still pushes every [`MAX_DEBOUNCE`]), and every [`EVERY`]; a failed push
+//! again after [`RETRY`]. A node that lists no `snv` peer (SNV itself)
+//! sends nothing. SNV answers 503 while its transfers are paused or its
+//! background hold runs (#230): the push waits SNV's `Retry-After` (600 s
+//! = [`EVERY`]), and SNV keeps the copy it last stored.
 //!
 //! The last push is on `/api/v1/status.audio_fx_profile.push` ([`last`]).
 
@@ -34,8 +36,10 @@ use crate::db::models_playlist_fx::row_fx;
 pub const PEER: &str = "snv";
 /// The first push after the start.
 pub const FIRST_AFTER: Duration = Duration::from_secs(30);
-/// A push after an edit here waits this long for the next edit.
+/// A push after an edit here waits until the edits went quiet this long.
 pub const DEBOUNCE: Duration = Duration::from_secs(2);
+/// ... but never longer than this after the first edit.
+pub const MAX_DEBOUNCE: Duration = Duration::from_secs(10);
 /// The regular push.
 pub const EVERY: Duration = Duration::from_secs(600);
 /// A failed push is tried again after this.
@@ -43,7 +47,8 @@ pub const RETRY: Duration = Duration::from_secs(60);
 /// The largest answer read.
 pub const MAX_ANSWER_BYTES: usize = 64 << 10;
 
-fn wake() -> &'static Notify {
+/// The edits' wake-up [`changed`] rings (`lib.rs` hands it to [`run`]).
+pub fn wake() -> &'static Notify {
     static WAKE: OnceLock<Notify> = OnceLock::new();
     WAKE.get_or_init(Notify::new)
 }
@@ -144,7 +149,10 @@ pub async fn push_once(ex: &Exchange) -> Outcome {
                 e.column()
             ));
         }
-        Err(e) => status.error = Some(e.to_string()),
+        Err(e) => {
+            status.paused = e == super::client::PeerError::Paused;
+            status.error = Some(e.to_string());
+        }
     }
     Outcome::Sent(status)
 }
@@ -157,42 +165,78 @@ pub fn news(before: Option<&FxPushStatus>, now: &FxPushStatus) -> bool {
     })
 }
 
-/// When the next push is due after `outcome`.
+/// When the next push is due after `outcome`: a failure soon, a paused
+/// SNV after its `Retry-After` (600 s), else the regular push.
 pub fn next_after(outcome: &Outcome) -> Duration {
     match outcome {
-        Outcome::Sent(s) if !s.ok => RETRY,
+        Outcome::Sent(s) if !s.ok && !s.paused => RETRY,
         _ => EVERY,
     }
 }
 
-/// Push at the start, after each change here and every [`EVERY`], until shutdown.
-pub async fn run(ex: std::sync::Arc<Exchange>, mut shutdown: broadcast::Receiver<()>) {
-    let mut wait = FIRST_AFTER;
+/// How a push is logged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogKind {
+    /// A new failure.
+    Warn,
+    /// A push taken that says something new.
+    Info,
+    /// As before (DEBUG).
+    Quiet,
+}
+
+/// How `now` is logged after `before`: once per change, never per push.
+pub fn log_kind(before: Option<&FxPushStatus>, now: &FxPushStatus) -> LogKind {
+    match (now.ok, news(before, now)) {
+        (false, true) => LogKind::Warn,
+        (true, true) => LogKind::Info,
+        _ => LogKind::Quiet,
+    }
+}
+
+/// Wait for the next push: `wait` passes, or an edit here (`wake`) and then
+/// [`DEBOUNCE`] of quiet (at most [`MAX_DEBOUNCE`]); `false` on shutdown.
+async fn next_push(wait: Duration, wake: &Notify, shutdown: &mut broadcast::Receiver<()>) -> bool {
+    tokio::select! {
+        _ = shutdown.recv() => return false,
+        _ = tokio::time::sleep(wait) => return true,
+        _ = wake.notified() => {}
+    }
+    let deadline = tokio::time::Instant::now() + MAX_DEBOUNCE;
     loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let quiet = tokio::time::sleep(DEBOUNCE.min(left));
         tokio::select! {
-            _ = shutdown.recv() => return,
-            _ = tokio::time::sleep(wait) => {}
-            _ = wake().notified() => {
-                tokio::select! {
-                    _ = shutdown.recv() => return,
-                    _ = tokio::time::sleep(DEBOUNCE) => {}
-                }
-            }
+            _ = shutdown.recv() => return false,
+            _ = quiet => return true,
+            _ = wake.notified() => {}
         }
+    }
+}
+
+/// Push `first_after` the start (production: [`FIRST_AFTER`]), after the
+/// edits `wake` rings ([`wake`]) and every [`EVERY`], until shutdown.
+pub async fn run(
+    ex: std::sync::Arc<Exchange>,
+    mut shutdown: broadcast::Receiver<()>,
+    first_after: Duration,
+    wake: &'static Notify,
+) {
+    let mut wait = first_after;
+    while next_push(wait, wake, &mut shutdown).await {
         let outcome = push_once(&ex).await;
         wait = next_after(&outcome);
         let Outcome::Sent(status) = outcome else {
             continue;
         };
-        let before = last();
-        if !status.ok && news(before.as_ref(), &status) {
-            warn!(peer = PEER, error = ?status.error, sent = status.sent,
-                "playlist sound push: not taken - trying again in a minute");
-        } else if status.ok && news(before.as_ref(), &status) {
-            info!(peer = PEER, sent = status.sent, matched = status.matched,
-                unmatched = ?status.unmatched, "playlist sound push: taken");
-        } else {
-            debug!(peer = PEER, ok = status.ok, error = ?status.error, "playlist sound push: as before");
+        let (peer, sent) = (PEER, status.sent);
+        match log_kind(last().as_ref(), &status) {
+            LogKind::Warn => warn!(peer, sent, error = ?status.error, paused = status.paused,
+                "playlist sound push: not taken - trying again later"),
+            LogKind::Info => info!(peer, sent, matched = status.matched,
+                unmatched = ?status.unmatched, "playlist sound push: taken"),
+            LogKind::Quiet => debug!(peer, ok = status.ok, error = ?status.error,
+                "playlist sound push: as before"),
         }
         *store().lock().unwrap_or_else(|p| p.into_inner()) = Some(status);
     }

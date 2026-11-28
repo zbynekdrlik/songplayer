@@ -81,12 +81,16 @@ test("the profile is SNV's own, PP's set is chosen, sent once and survives a rel
   await expect(page.getByTestId("settings-audio-fx-profile-received")).toHaveText(
     "Nastavenie z PP ešte neprišlo.",
   );
+  // Nothing came: no playlist "lacks" PP's copy (the server's rule too).
+  await expect(page.getByTestId("settings-audio-fx-profile-missing")).toHaveText("");
+  let status = await (await request.get("/api/v1/status")).json();
+  expect(status.audio_fx_profile.without_pp_copy).toEqual([]);
 
   await select.selectOption("pp");
   await saveForm(page);
   expect(patches).toHaveLength(1);
   expect(patches[0]["audio_fx_profile"]).toBe("pp");
-  let status = await (await request.get("/api/v1/status")).json();
+  status = await (await request.get("/api/v1/status")).json();
   expect(status.audio_fx_profile.active).toBe("pp");
 
   await page.reload();
@@ -208,5 +212,21 @@ test("under SNV's own set the panel is as before, no PP note (#355)", async ({ p
   await expect(page.getByTestId("playlist-audio-curve")).toBeVisible({ timeout: 10000 });
   await expect(page.getByTestId("playlist-audio-pp")).toHaveCount(0);
   await expect(page.getByTestId("playlist-audio-pp-missing")).toHaveCount(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a switch made while the panel is closed shows at its next open (#355)", async ({ page, request }) => {
+  await request.post("/__mock/playlist-fx-pp", {
+    data: { copies: { "1": { gain_db: -6, eq: [] } } },
+  });
+  await openPanel(page);
+  await expect(page.getByTestId("playlist-audio-curve")).toBeVisible({ timeout: 10000 });
+  const toggle = page.getByTestId("playlist-audio-toggle");
+  await toggle.click();
+  await expect(toggle).toHaveText("▶ Zvuk playlistu");
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
+  await toggle.click();
+  await expect(page.getByTestId("playlist-audio-pp-gain")).toHaveText("−6,0 dB", { timeout: 10000 });
+  await expect(page.getByTestId("playlist-audio-curve")).toHaveCount(0);
   expect(realConsoleErrors()).toEqual([]);
 });

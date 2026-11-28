@@ -4,7 +4,15 @@ use sp_core::audio_fx::{BandKind, EqBand, PlaylistFx};
 use sp_core::audio_fx_profile::{FxPushStatus, SETTING_AUDIO_FX_PROFILE};
 use sp_core::config::SETTING_PEER_TRANSFERS_PAUSED;
 
-use super::{EVERY, Outcome, RETRY, news, next_after, push_once, pushed_playlists};
+use std::time::Duration;
+
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use super::{
+    DEBOUNCE, EVERY, LogKind, MAX_DEBOUNCE, Outcome, RETRY, changed, last, log_kind, news,
+    next_after, next_push, push_once, pushed_playlists, run, store, wake,
+};
 use crate::db::models_playlist_fx::set_playlist_fx;
 use crate::db::models_playlist_fx_profiles::{PROFILE_PP, copies};
 use crate::peer::rig::{OTHER_KEY, SNV_KEY, TestNode, set};
@@ -68,6 +76,8 @@ async fn a_push_reaches_snv_matched_by_id_then_name_and_plays_under_pp() {
         panic!("PP lists snv: it pushes");
     };
     assert!(status.ok, "{:?}", status.error);
+    let now = crate::peer::wire::now_ms();
+    assert!((now - 60_000..=now).contains(&status.at_ms), "stamped now");
     // PP's p1 is SNV's ytslow by its YouTube id (another name); PP's p2 has
     // no id and SNV no playlist named p2 (it is ytslow there): unmatched.
     assert_eq!(
@@ -102,6 +112,13 @@ async fn a_refused_key_or_a_paused_snv_is_a_failed_push_retried_soon() {
         panic!("sent");
     };
     assert_eq!(status.error.as_deref(), Some("paused there (HTTP 503)"));
+    assert!(status.paused);
+    let paused = Outcome::Sent(status);
+    assert_eq!(
+        next_after(&paused),
+        EVERY,
+        "a paused SNV: its Retry-After, 600 s"
+    );
     assert!(copies(snv.pool(), PROFILE_PP).await.unwrap().is_empty());
 }
 
@@ -126,6 +143,7 @@ fn only_a_push_that_says_something_new_is_news() {
         matched: 3,
         unmatched: vec![],
         error: None,
+        paused: false,
     };
     assert!(news(None, &ok));
     let later = FxPushStatus {
@@ -168,4 +186,141 @@ fn only_a_push_that_says_something_new_is_news() {
         }
     ));
     assert_eq!(next_after(&Outcome::Sent(ok)), EVERY);
+}
+
+#[test]
+fn a_push_is_logged_once_per_change() {
+    let ok = FxPushStatus {
+        peer: "snv".to_string(),
+        ok: true,
+        sent: 2,
+        matched: 2,
+        ..Default::default()
+    };
+    let failed = FxPushStatus {
+        ok: false,
+        error: Some("e".into()),
+        ..ok.clone()
+    };
+    assert_eq!(log_kind(None, &ok), LogKind::Info);
+    assert_eq!(log_kind(Some(&ok), &ok), LogKind::Quiet);
+    assert_eq!(log_kind(Some(&ok), &failed), LogKind::Warn);
+    assert_eq!(log_kind(None, &failed), LogKind::Warn);
+    assert_eq!(
+        log_kind(Some(&failed), &failed),
+        LogKind::Quiet,
+        "no WARN per retry"
+    );
+    assert_eq!(log_kind(Some(&failed), &ok), LogKind::Info);
+}
+
+/// The edits' wake-up keeps a ring for the next wait (a permit), so an edit
+/// made while a push runs is never lost.
+#[tokio::test]
+async fn an_edit_rings_the_wake_up() {
+    changed();
+    tokio::time::timeout(Duration::from_secs(5), wake().notified())
+        .await
+        .expect("changed() rang the wake-up");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_push_waits_for_quiet_edits_but_not_forever() {
+    let (_tx, mut rx) = tokio::sync::broadcast::channel::<()>(1);
+    let ring: &'static Notify = Box::leak(Box::new(Notify::new()));
+    // No edit: the wait.
+    let start = Instant::now();
+    assert!(next_push(Duration::from_secs(7), ring, &mut rx).await);
+    assert_eq!(start.elapsed(), Duration::from_secs(7));
+    // One edit: DEBOUNCE after it.
+    ring.notify_one();
+    let start = Instant::now();
+    assert!(next_push(EVERY, ring, &mut rx).await);
+    assert_eq!(start.elapsed(), DEBOUNCE);
+    // An edit every second never goes quiet: MAX_DEBOUNCE after the first.
+    let ringer = tokio::spawn(async move {
+        for _ in 0..30 {
+            ring.notify_one();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    tokio::task::yield_now().await;
+    let start = Instant::now();
+    assert!(next_push(EVERY, ring, &mut rx).await);
+    assert_eq!(start.elapsed(), MAX_DEBOUNCE);
+    ringer.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_push_ends_on_shutdown() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<()>(1);
+    let ring: &'static Notify = Box::leak(Box::new(Notify::new()));
+    tx.send(()).unwrap();
+    assert!(!next_push(EVERY, ring, &mut rx).await);
+    // And while it waits for quiet edits.
+    ring.notify_one();
+    let stop = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tx.send(()).unwrap();
+    });
+    assert!(!next_push(EVERY, ring, &mut rx).await);
+    stop.await.unwrap();
+}
+
+/// The loop itself over real HTTP: the first push at once (`first_after`
+/// zero), an edit pushes again, the last push is kept for the status, and
+/// a shutdown ends it.
+#[tokio::test]
+async fn the_push_loop_pushes_at_its_start_and_after_an_edit() {
+    let (snv, pp) = two_nodes(SNV_KEY).await;
+    let (tx, rx) = tokio::sync::broadcast::channel::<()>(1);
+    let ring: &'static Notify = Box::leak(Box::new(Notify::new()));
+    let task = tokio::spawn(run(pp.ex.clone(), rx, Duration::ZERO, ring));
+    let receipt_at = || async {
+        crate::db::models_playlist_fx_profiles::receipt(snv.pool(), PROFILE_PP)
+            .await
+            .unwrap()
+            .map(|r| r.received_at_ms)
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let first = loop {
+        // The loop stores its status after SNV's answer: wait for both.
+        let stored = last().is_some_and(|s| s.peer == "snv" && s.ok && s.sent == 2);
+        if let (Some(at), true) = (receipt_at().await, stored) {
+            break at;
+        }
+        assert!(std::time::Instant::now() < deadline, "no first push");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    ring.notify_one();
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        if receipt_at().await.is_some_and(|at| at > first) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no push after the edit"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tx.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the loop ends on shutdown")
+        .unwrap();
+}
+
+#[test]
+fn the_last_push_reads_what_was_stored() {
+    let status = FxPushStatus {
+        peer: "snv".to_string(),
+        at_ms: 42,
+        ok: true,
+        ..Default::default()
+    };
+    *store().lock().unwrap() = Some(status.clone());
+    let read = last().expect("stored");
+    assert_eq!((read.peer.as_str(), read.at_ms), ("snv", 42));
 }

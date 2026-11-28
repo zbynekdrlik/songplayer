@@ -44,6 +44,8 @@ import { healthRow } from "./box-api";
 import { discoverableState, type ProgramReceiverView } from "./ndi-health-gate";
 import { ObsDriver } from "./obs-driver";
 import {
+  fxPushFailures,
+  type FxPushView,
   peerSetupFailures,
   probeFailures,
   transferFailures,
@@ -188,6 +190,32 @@ test.describe("PP post-deploy (#229)", () => {
     const results = JSON.parse(body) as ProbeResult[];
     console.log(`[#229 pp] probe: ${body}`);
     expect(probeFailures(results, PEER, PEER_HOST)).toEqual([]);
+  });
+
+  test("PP pushes its playlist sound to SNV through Cloudflare (#355)", async ({ request }) => {
+    // PP pushes its playlists' volume + EQ 30 s after its start, then every
+    // 10 min (`peer::playlist_fx_push`); SNV keeps it as profile `pp` for a
+    // joint event. The gate waits for the first push (90 s) and fails on any
+    // refusal — a paused / held SNV too: no push can land then.
+    test.setTimeout(120_000);
+    let push: FxPushView | null = null;
+    await expect
+      .poll(
+        async () => {
+          try {
+            const s = await (await request.get("/api/v1/status", { timeout: 10_000 })).json();
+            push = (s.audio_fx_profile?.push ?? null) as FxPushView | null;
+          } catch {
+            return false;
+          }
+          return push !== null;
+        },
+        { timeout: 90_000, intervals: [2_000] },
+      )
+      .toBe(true)
+      .catch(() => {});
+    console.log(`[#355 pp] playlist sound push: ${JSON.stringify(push)}`);
+    expect(fxPushFailures(push, PEER)).toEqual([]);
   });
 
   test("PP transfers a real artifact from SNV through Cloudflare", async ({ request }) => {

@@ -12,7 +12,7 @@
 //!   2400-frame ramp and moves nothing else.
 //! - [`run`] re-reads it every [`SYNC_EVERY`] (the setting is read live),
 //!   under the one write lock of the playlist sounds
-//!   (`api::playlist_audio::WRITES`): the PUT of a row, a push from PP and
+//!   (`playlist_fx::WRITES`): the PUT of a row, a push from PP and
 //!   this pass never interleave.
 //! - [`status`]: the `/api/v1/status` block.
 
@@ -129,20 +129,32 @@ pub fn pp_count(set: &ActiveSet) -> usize {
         .count()
 }
 
-/// Keep the register on the active set, every [`SYNC_EVERY`], until shutdown.
-/// One INFO when the profile changes (and at the first pass).
-pub async fn run(pool: SqlitePool, mut shutdown: broadcast::Receiver<()>) {
+/// Whether a pass that read `now` is announced (an INFO): the first one,
+/// and every one whose profile differs from the last announced.
+pub fn announce(last: Option<FxProfile>, now: FxProfile) -> bool {
+    last != Some(now)
+}
+
+/// Keep `register` (production: `playlist_fx::global()`) on the active set,
+/// every `every` (production: [`SYNC_EVERY`]), until shutdown. One INFO
+/// when the profile changes (and at the first pass).
+pub async fn run(
+    pool: SqlitePool,
+    register: &'static FxRegister,
+    every: Duration,
+    mut shutdown: broadcast::Receiver<()>,
+) {
     let mut last: Option<FxProfile> = None;
     loop {
         tokio::select! {
             _ = shutdown.recv() => return,
-            _ = tokio::time::sleep(SYNC_EVERY) => {}
+            _ = tokio::time::sleep(every) => {}
         }
-        let held = crate::api::playlist_audio::WRITES.lock().await;
-        let outcome = sync(&pool, crate::playback::playlist_fx::global()).await;
+        let held = crate::playback::playlist_fx::WRITES.lock().await;
+        let outcome = sync(&pool, register).await;
         drop(held);
         if let Some((set, changed)) = outcome
-            && last != Some(set.profile)
+            && announce(last, set.profile)
         {
             info!(
                 profile = set.profile.as_str(),
@@ -176,11 +188,14 @@ pub async fn status(pool: &SqlitePool, now_ms: i64) -> FxProfileStatus {
     match (local, copies) {
         (Ok(local), Ok(copies)) => {
             status.pp_copies = copies.len();
-            status.without_pp_copy = local
-                .into_iter()
-                .filter(|p| !copies.iter().any(|c| c.playlist_id == p.id))
-                .map(|p| p.name)
-                .collect();
+            // Only once PP's set came: before, no playlist "lacks" a copy.
+            if status.pp_received_at_ms.is_some() {
+                status.without_pp_copy = local
+                    .into_iter()
+                    .filter(|p| !copies.iter().any(|c| c.playlist_id == p.id))
+                    .map(|p| p.name)
+                    .collect();
+            }
         }
         (Err(e), _) | (_, Err(e)) => warn!(%e, "playlist sound: reading the copies failed"),
     }

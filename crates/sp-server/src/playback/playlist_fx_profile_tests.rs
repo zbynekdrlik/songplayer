@@ -4,7 +4,7 @@
 use sp_core::audio_fx::PlaylistFx;
 use sp_core::audio_fx_profile::{FxProfile, SETTING_AUDIO_FX_PROFILE};
 
-use super::{active_fx, active_set, apply, pp_count, source_of, status, sync};
+use super::{active_fx, active_set, announce, apply, pp_count, run, source_of, status, sync};
 use crate::db::models_playlist_fx::set_playlist_fx;
 use crate::db::models_playlist_fx_profiles::{PROFILE_PP, replace_profile};
 use crate::playback::playlist_fx::{FxRegister, load_all};
@@ -180,7 +180,49 @@ async fn the_status_names_the_set_the_receipt_and_the_playlists_without_a_copy()
 async fn a_status_with_nothing_pushed_says_so() {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO playlists (id, name, youtube_url) VALUES (1, 'ytfast', 'u1')")
+        .execute(&pool)
+        .await
+        .unwrap();
     let s = status(&pool, 1).await;
     assert_eq!(s.active, FxProfile::Snv);
     assert_eq!((s.pp_received_at_ms, s.pp_copies), (None, 0));
+    assert!(
+        s.without_pp_copy.is_empty(),
+        "nothing came: no playlist lacks a copy"
+    );
+}
+
+#[test]
+fn a_pass_is_announced_at_the_first_and_at_each_change() {
+    assert!(announce(None, FxProfile::Snv));
+    assert!(!announce(Some(FxProfile::Snv), FxProfile::Snv));
+    assert!(announce(Some(FxProfile::Snv), FxProfile::Pp));
+    assert!(!announce(Some(FxProfile::Pp), FxProfile::Pp));
+}
+
+/// The pass itself: a switch to `pp` reaches the register within a pass,
+/// and a shutdown ends it.
+#[tokio::test]
+async fn the_pass_follows_a_switch_and_ends_on_shutdown() {
+    let pool = pool().await;
+    let register: &'static FxRegister = Box::leak(Box::new(FxRegister::default()));
+    load_all(&pool, register).await;
+    let (tx, rx) = tokio::sync::broadcast::channel::<()>(1);
+    let every = std::time::Duration::from_millis(10);
+    let task = tokio::spawn(run(pool.clone(), register, every, rx));
+    set_profile(&pool, "pp").await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while register.slot(1).read().1 != gain(-8.0) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the switch never reached the register"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    tx.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("the pass ends on shutdown")
+        .unwrap();
 }

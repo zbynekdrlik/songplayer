@@ -479,7 +479,10 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
     let toggle = move |_| {
         let now = !open.get_untracked();
         open.set(now);
-        if now && !loaded.get_untracked() {
+        if now {
+            // #355: read the sound again at every open — the set that plays
+            // (SNV's own or PP's copy) may have changed since the last one.
+            loaded.set(false);
             load();
         }
     };

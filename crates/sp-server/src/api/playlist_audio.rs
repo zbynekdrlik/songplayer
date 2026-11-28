@@ -34,11 +34,9 @@ use crate::db::models_playlist_fx_profiles::{PROFILE_PP, copy_of};
 use crate::playback::playlist_fx_profile::{read_profile, source_of};
 
 /// #278: every PUT writes the row and the live register under this one
-/// lock, so the register always holds what the row was last written with.
-/// The live panel gives a send up after 10 s and its successor may overlap
-/// it; unlocked, the earlier PUT could set the register after the later one
-/// wrote the row, a step behind until the panel sent again.
-pub(crate) static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// lock (#355: it lives with the register, `playback::playlist_fx::WRITES`,
+/// shared with a push from PP and the active-set pass).
+pub(crate) use crate::playback::playlist_fx::WRITES;
 
 /// The answer of `GET …/audio`.
 #[derive(Debug, Serialize)]

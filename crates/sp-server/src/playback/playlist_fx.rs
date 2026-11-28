@@ -81,6 +81,15 @@ impl FxRegister {
     }
 }
 
+/// #278: every write of a playlist's sound — its row and then the live
+/// register — happens under this one lock, so the register always holds
+/// what the rows say. The live panel gives a send up after 10 s and its
+/// successor may overlap it; unlocked, the earlier PUT could set the
+/// register after the later one wrote the row. #355: a push from PP
+/// (`peer::playlist_fx_receive`) and the active-set pass
+/// (`playlist_fx_profile::run`) take it too; nobody nests it.
+pub(crate) static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The process-wide register.
 pub fn global() -> &'static FxRegister {
     static REGISTER: OnceLock<FxRegister> = OnceLock::new();

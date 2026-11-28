@@ -218,10 +218,14 @@ job; a per-output fx chain).
   `list=` value of the row's `youtube_url`, `youtube_playlist_id`; a sound
   that does not read goes as the default) to `PUT /api/v1/peer/playlist-fx`
   (`PeerClient::put_json`: the key + Cloudflare headers, 30 s, the answer
-  bounded at 64 KiB) 30 s after the start, 2 s after an accepted
-  `PUT …/audio` here (`playlist_fx_push::changed`, a `Notify`), every 10 min,
-  a failure again after 60 s. One INFO per push that says something new
-  (`news`), one WARN per new failure, else DEBUG. The last push is
+  bounded at 64 KiB) 30 s after the start (`run`'s `first_after`), once the
+  edits here went quiet for 2 s after an accepted `PUT …/audio`
+  (`playlist_fx_push::changed` rings `wake()`, a `Notify`, both handed to
+  `run` by `lib.rs`; a drag that never stops pushes every 10 s,
+  `MAX_DEBOUNCE`), every 10 min, a failure again after 60 s, a 503 (SNV
+  paused or held, `FxPushStatus::paused`) after its `Retry-After` 600 s.
+  `log_kind`: one INFO per push that says something new (`news`), one WARN
+  per new failure, else DEBUG. The last push is
   `/api/v1/status.audio_fx_profile.push` (`last`, written only by `run`).
 - **SNV receives it** (`peer::playlist_fx_receive`, behind the peer API's
   guard: 404 not serving, 401 key, 503 paused / #230's hold, `no-store`).
@@ -231,9 +235,13 @@ job; a per-output fx chain).
   character, a playlist id 2..=64 of `A-Za-z0-9_-`, `validate` per entry;
   a refusal names `playlists[i]` and line / column, never the input). Each
   entry matches ONE local playlist (`match_playlist`: the YouTube playlist
-  id, several with it decided by the exact name, else the exact name; a
-  local playlist taken once, a later entry for it is unmatched; the
-  `test` kind is never matched). Under the one write lock (`WRITES`) the
+  id, several with it decided by the exact name, else the exact name — over
+  ALL local playlists, also for a pushed id no local playlist has: the
+  design's "id, else name"; the `test` kind is never matched). Two passes
+  (`playlist_fx_receive::matched`): every entry whose id names a local
+  playlist first, then the rest by name, so an id match is never beaten by
+  an earlier name-only one; a local playlist is taken once (a later entry
+  for it is unmatched). Under the one write lock (`WRITES`) the
   profile is REPLACED whole (`replace_profile`, one transaction: a playlist
   PP no longer sends loses its copy) with its receipt, then the register
   syncs. The answer `{matched, unmatched}`.
@@ -245,8 +253,11 @@ job; a per-output fx chain).
   (`row_fx`, WARN). The copy persists: joint mode works with PP's PC off.
 - **The register plays the ACTIVE set** (`playback::playlist_fx_profile`):
   `active_fx` = PP's copy under `pp` when the playlist has one, else its
-  own row. `load_all` at startup takes it; `run` re-reads the setting and
-  the sets every 2 s under `WRITES` and `apply`s them through
+  own row. `load_all` at startup takes it; `run(pool, register, every)`
+  re-reads the setting and the sets every 2 s (`SYNC_EVERY`) under the one
+  write lock, which lives with the register since #355
+  (`playback::playlist_fx::WRITES`, re-exported where the PUT took it) and
+  `apply`s them through
   `FxRegister::set_if_changed`, so a switch (or a push under `pp`)
   crossfades only the playlists whose sound differs, through the DSP's
   2400-frame ramp, and leaves every other slot's generation as it was.
@@ -265,13 +276,27 @@ job; a per-output fx chain).
   panel is open shows at its next open).
 - **Visible**: `/api/v1/status.audio_fx_profile` = `sp_core::audio_fx_profile::FxProfileStatus`
   `{active, pp_received_at_ms, pp_from_node, pp_copies, pp_unmatched,
-  without_pp_copy, now_ms, push}`; Nastavenia's lines `received_sk`,
-  `missing_sk`, `push_sk`.
+  without_pp_copy, now_ms, push}` (`without_pp_copy` only once PP's set
+  came: before, no playlist lacks one); Nastavenia's lines `received_sk`,
+  `missing_sk`, `push_sk`. The panel reads `…/audio` again at every open.
+- **The peer key now grants a write**: whoever holds SNV's `peer_api_key`
+  (behind Cloudflare Access on the public path) can set every playlist's
+  PP copy, which plays on every output under `pp`; `node` in the body is
+  the sender's own word (recorded as `from_node`, never checked: SNV lists
+  no peer to check it against).
 - **Known limits**: SNV's background hold (#230) and its operator pause
-  answer the push 503 (the peer API's contract), so PP's edits made while
-  SNV's hold runs reach SNV only after it ends (PP retries every 60 s; SNV
-  keeps the copy it stored last). The post-deploy `post-deploy-playlist-audio.spec.ts`
-  edits the panel: it assumes SNV's own set plays on the playlist it picks.
+  answer the push 503 (the peer API's contract, as the dispatch asked), so
+  PP's edits made while SNV's hold runs (a service: up to 4 h) reach SNV
+  only after it ends (PP retries after the 600 s `Retry-After`; SNV keeps
+  the copy it stored last). Whether this one small settings push should
+  pass the hold is the main session's / owner's call.
+- **The gates**: SNV's `post-deploy-playlist-audio.spec.ts` picks only a
+  playlist whose `source` is `snv` (every playlist on PP's copy = a named
+  failure: switch Nastavenia back); PP's subset
+  `post-deploy-pp.spec.ts` "PP pushes its playlist sound to SNV through
+  Cloudflare" waits ≤ 90 s for `status.audio_fx_profile.push` and fails on
+  any refusal (`peer-probe-gate.ts::fxPushFailures`, unit spec
+  `peer-probe-gate.spec.ts`).
 - **Tests**: `audio_fx_profile_tests.rs` (the switch, the id, the matcher,
   the texts), `models_playlist_fx_profiles_tests.rs`, `mod_tests_v46.rs`,
   `playlist_fx_profile_tests.rs` (the active set, a switch moves only the
