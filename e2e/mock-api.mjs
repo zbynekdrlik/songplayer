@@ -588,7 +588,16 @@ app.get("/api/v1/playlists/:id/audio", async (req, res) => {
     res.status(404).end();
     return;
   }
-  res.json(playlistAudioOf(id));
+  // #355: as the server — the node's profile, the set this playlist plays
+  // (`pp` only with PP's copy) and PP's copy.
+  const activeProfile = fxProfile(settings.audio_fx_profile);
+  const copy = playlistFxPp.get(id) ?? null;
+  res.json({
+    ...playlistAudioOf(id),
+    active_profile: activeProfile,
+    source: activeProfile === "pp" && copy ? "pp" : "snv",
+    pp: copy,
+  });
 });
 app.put("/api/v1/playlists/:id/audio", async (req, res) => {
   const id = Number(req.params.id);
@@ -623,7 +632,10 @@ app.put("/api/v1/playlists/:id/audio", async (req, res) => {
     q: b.q ?? Math.SQRT1_2,
     enabled: b.enabled ?? true,
   }));
-  const generation = playlistAudioOf(id).generation + 1;
+  // #355: under `pp` with PP's copy the row is written, the copy keeps
+  // playing (the live register's generation stays).
+  const copyPlays = fxProfile(settings.audio_fx_profile) === "pp" && playlistFxPp.has(id);
+  const generation = playlistAudioOf(id).generation + (copyPlays ? 0 : 1);
   playlistAudio.set(id, { gain_db: req.body.gain_db ?? 0, eq, generation });
   res.status(204).end();
 });
@@ -634,8 +646,26 @@ app.get("/__mock/playlist-audio", (_req, res) => {
     stored: Object.fromEntries(playlistAudio),
   });
 });
+// #355: PP's copies (profile `pp`) and their receipt, as SNV stores a push
+// (`/__mock/playlist-fx-pp {copies: {<id>: {gain_db, eq}}, received_at_ms,
+// unmatched}`; `/__mock/playlist-audio-reset` clears them too).
+let playlistFxPp = new Map();
+let playlistFxPpReceipt = null;
+app.post("/__mock/playlist-fx-pp", (req, res) => {
+  const { copies = {}, received_at_ms = Date.now(), unmatched = [] } = req.body ?? {};
+  playlistFxPp = new Map(
+    Object.entries(copies).map(([id, fx]) => [
+      Number(id),
+      { gain_db: fx.gain_db ?? 0, eq: fx.eq ?? [], received_at_ms, from_node: "pp" },
+    ]),
+  );
+  playlistFxPpReceipt = { received_at_ms, from_node: "pp", unmatched };
+  res.status(204).end();
+});
 app.post("/__mock/playlist-audio-reset", (_req, res) => {
   playlistAudio = new Map();
+  playlistFxPp = new Map();
+  playlistFxPpReceipt = null;
   playlistAudioPuts = [];
   playlistAudioDelayMs = 0;
   playlistAudioPutDelayMs = 0;
@@ -1422,6 +1452,18 @@ function lowLatencyRefusal(body) {
   return ["", "true", "false"].includes(v) ? null : "audio_low_latency must be true or false";
 }
 
+// #355: as `sp_core::audio_fx_profile::profile` — "pp" (trimmed, any case)
+// is PP's set; unset, blank or anything else SNV's own.
+function fxProfile(raw) {
+  return raw !== undefined && raw !== null && String(raw).trim().toLowerCase() === "pp" ? "pp" : "snv";
+}
+// As `sp_core::audio_fx_profile::checked`: snv / pp / "" only, stored lowercase.
+function fxProfileRefusal(body) {
+  if (body.audio_fx_profile === undefined) return null;
+  const v = String(body.audio_fx_profile).trim().toLowerCase();
+  return ["", "snv", "pp"].includes(v) ? null : "audio_fx_profile must be snv or pp";
+}
+
 // #229: as the server — a value exactly the mask for a secret setting keeps
 // the stored one (nothing written), any other value replaces it (`""` clears
 // it), and the answer is 204 with NO body.
@@ -1473,6 +1515,7 @@ app.patch("/api/v1/settings", (req, res) => {
     paidAiRefusal(req.body) ??
     retiredAiRefusal(req.body) ??
     lowLatencyRefusal(req.body) ??
+    fxProfileRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -1482,7 +1525,7 @@ app.patch("/api/v1/settings", (req, res) => {
     if (value === SECRET_MASK && isSecretSetting(key)) {
       continue;
     }
-    if (key === "paid_ai_enabled" || key === "audio_low_latency") {
+    if (key === "paid_ai_enabled" || key === "audio_low_latency" || key === "audio_fx_profile") {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
@@ -1889,6 +1932,19 @@ app.get("/api/v1/status", (_req, res) => {
     environment,
     // #261: the data dir's size, at the status's top level as the server's.
     ...dataSize,
+    // #355: which set of playlist sounds plays, PP's last push received.
+    audio_fx_profile: {
+      active: fxProfile(settings.audio_fx_profile),
+      pp_received_at_ms: playlistFxPpReceipt?.received_at_ms ?? null,
+      pp_from_node: playlistFxPpReceipt?.from_node ?? null,
+      pp_copies: playlistFxPp.size,
+      pp_unmatched: playlistFxPpReceipt?.unmatched ?? [],
+      without_pp_copy: playlistFxPpReceipt
+        ? playlists.filter((p) => !playlistFxPp.has(p.id)).map((p) => p.name)
+        : [],
+      now_ms: Date.now(),
+      push: null,
+    },
   });
 });
 

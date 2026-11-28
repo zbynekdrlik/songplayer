@@ -17,6 +17,7 @@ use sp_core::config;
 
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
+use crate::components::playlist_audio_profile::{FxProfileChoice, FxProfileSection};
 use crate::components::video_settings::VideoSettings;
 use crate::store::DashboardStore;
 
@@ -92,6 +93,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let gemini_model = RwSignal::new(String::new());
     // #229 item C: this node's paid-AI switch (on unless it says off).
     let paid_ai = RwSignal::new(true);
+    // #355: which set of playlist sounds plays (SNV's own / PP's).
+    let fx_profile = FxProfileChoice::new(store);
     // #321: each text AI task's OpenRouter model, as shown.
     let ai_tasks = RwSignal::new(HashMap::<String, String>::new());
     let cache_dir = RwSignal::new(String::new());
@@ -242,6 +245,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         if let Some(value) = config::paid_ai_to_send(loaded_paid_ai.as_deref(), paid_ai.get()) {
             settings.insert(config::SETTING_PAID_AI_ENABLED.to_string(), value);
         }
+        fx_profile.add(&mut settings); // #355: only when changed here
         // #321: each text AI task setting only when it was changed here.
         let loaded_ai = store
             .settings
@@ -397,6 +401,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             </fieldset>
 
             <AiTaskSettings values=ai_tasks />
+
+            <FxProfileSection state=fx_profile />
 
             <fieldset>
                 <legend>"Dabing"</legend>

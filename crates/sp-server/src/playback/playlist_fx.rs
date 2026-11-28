@@ -68,6 +68,17 @@ impl FxRegister {
     pub fn set(&self, playlist_id: i64, fx: PlaylistFx) {
         self.slot(playlist_id).store(fx);
     }
+
+    /// #355: [`Self::set`] only when `fx` is not what the slot holds; whether
+    /// it changed (an unchanged slot keeps its generation: no crossfade).
+    pub fn set_if_changed(&self, playlist_id: i64, fx: PlaylistFx) -> bool {
+        let slot = self.slot(playlist_id);
+        if slot.read().1 == fx {
+            return false;
+        }
+        slot.store(fx);
+        true
+    }
 }
 
 /// The process-wide register.
@@ -76,17 +87,24 @@ pub fn global() -> &'static FxRegister {
     REGISTER.get_or_init(FxRegister::default)
 }
 
-/// Startup: every playlist row's settings into `register`; returns how many
-/// playlists have a sound of their own (not the untouched default). A
-/// failed read leaves every playlist at the default sound, with a WARN.
+/// Startup: every playlist's ACTIVE sound into `register` (#355: its own
+/// row, or PP's copy under `audio_fx_profile` = `pp`,
+/// `playlist_fx_profile::active_set`); returns how many playlists have a
+/// sound (not the untouched default). A failed read leaves every playlist
+/// at the default sound, with a WARN.
 pub async fn load_all(pool: &SqlitePool, register: &FxRegister) -> usize {
-    match crate::db::models_playlist_fx::all_playlist_fx(pool).await {
-        Ok(all) => {
-            let shaped = all.iter().filter(|(_, fx)| !fx.is_identity()).count();
-            for (id, fx) in all {
+    match crate::playback::playlist_fx_profile::active_set(pool).await {
+        Ok(set) => {
+            let shaped = set.playlists.iter().filter(|p| !p.2.is_identity()).count();
+            let pp_copies = crate::playback::playlist_fx_profile::pp_count(&set);
+            for (id, _, fx) in set.playlists {
                 register.set(id, fx);
             }
-            info!(shaped, "playlist audio: own volume / EQ loaded");
+            let profile = set.profile.as_str();
+            info!(
+                shaped,
+                profile, pp_copies, "playlist audio: volume / EQ loaded"
+            );
             shaped
         }
         Err(e) => {

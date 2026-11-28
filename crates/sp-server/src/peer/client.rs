@@ -153,6 +153,36 @@ impl PeerClient {
         req
     }
 
+    /// #355: PUT `body` (JSON) to `path` on `peer` with its key and token;
+    /// the answer's body (bounded at `max` bytes) on a 200, else the error
+    /// its status means (`status_error`), a transport error `Unreachable`.
+    pub(crate) async fn put_json(
+        &self,
+        peer: &PeerConfig,
+        path: &str,
+        body: Vec<u8>,
+        max: usize,
+    ) -> Result<Vec<u8>, PeerError> {
+        let url = format!("{}{path}", peer.base_url.trim_end_matches('/'));
+        let mut req = self
+            .http
+            .put(url)
+            .header(PEER_KEY_HEADER, &peer.key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .timeout(REQUEST_TIMEOUT)
+            .body(body);
+        if let (Some(id), Some(secret)) = (&peer.cf_client_id, &peer.cf_client_secret) {
+            req = req
+                .header(CF_ACCESS_CLIENT_ID, id)
+                .header(CF_ACCESS_CLIENT_SECRET, secret);
+        }
+        let resp = req.send().await.map_err(unreachable_err)?;
+        if let Some(e) = status_error(resp.status().as_u16()) {
+            return Err(e);
+        }
+        read_bounded(resp, max).await
+    }
+
     /// `peer`'s catalog, read now; a good one refreshes the cache. The
     /// outcome is kept for the status ([`PeerClient::last_reads`]).
     pub async fn read_catalog(&self, peer: &PeerConfig) -> Result<Arc<Catalog>, PeerError> {

@@ -6,6 +6,7 @@ pub mod models_dabing; // #180 dubbing D1 queries (own module, 1000-line cap)
 pub mod models_membership; // #260 a row's membership in its YouTube playlist (V40)
 pub mod models_peer; // #229 the node exchange's tables (own module, models.rs is at the cap)
 pub mod models_playlist_fx; // #242 a playlist's own volume + EQ (V33 columns)
+pub mod models_playlist_fx_profiles; // #355 another node's copy of each playlist's sound (V46)
 pub mod models_playlists; // #225 every playlist id, for the WS on-connect replay (own module, 1000-line cap)
 pub mod models_register; // #250 a lyrics track's register check (V36 columns)
 pub mod models_set_list; // #261 a set list stays numbered 0..N-1 (removal, a playlist's DELETE)
@@ -110,6 +111,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (43, MIGRATION_V43),
     (44, MIGRATION_V44),
     (45, MIGRATION_V45),
+    (46, MIGRATION_V46),
 ];
 
 const MIGRATION_V1: &str = "
@@ -754,6 +756,27 @@ DELETE FROM settings
 WHERE key IN ('ai_model', 'ai_api_url') OR key GLOB 'ai_provider_*'
 ";
 
+/// V46 (#355): another node's copy of each playlist's sound (profile `pp`,
+/// pushed by PP) + one receipt per profile (when, from whom, what matched).
+const MIGRATION_V46: &str = "
+CREATE TABLE IF NOT EXISTS playlist_fx_profiles (
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    profile TEXT NOT NULL,
+    audio_gain_db REAL NOT NULL,
+    audio_eq TEXT NOT NULL,
+    received_at_ms INTEGER NOT NULL,
+    from_node TEXT NOT NULL,
+    PRIMARY KEY (playlist_id, profile)
+);
+CREATE TABLE IF NOT EXISTS playlist_fx_receipts (
+    profile TEXT PRIMARY KEY,
+    from_node TEXT NOT NULL,
+    received_at_ms INTEGER NOT NULL,
+    matched INTEGER NOT NULL,
+    unmatched TEXT NOT NULL DEFAULT '[]'
+)
+";
+
 /// Connection-pool tuning for the FILE-backed pool (#184 round A).
 ///
 /// WAL + NORMAL synchronous remove reader/writer blocking for this
@@ -962,6 +985,9 @@ mod tests_v44;
 #[path = "mod_tests_v45.rs"]
 #[cfg(test)]
 mod tests_v45;
+#[path = "mod_tests_v46.rs"]
+#[cfg(test)]
+mod tests_v46;
 
 #[path = "mod_tests_pool.rs"]
 #[cfg(test)]

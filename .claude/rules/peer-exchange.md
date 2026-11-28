@@ -148,9 +148,11 @@ wait for a peer that has the song", below).
 ## Wiring
 
 - `peer::Exchange { pool, cache_dir, board, client, transfer_probe,
-  follow, title_follow }` (`client`, `transfer_probe`, `follow` and
+  follow, title_follow, fx }` (`client`, `transfer_probe`, `follow` and
   `title_follow`, the lyrics' and the titles' follow memory, are
-  `pub(crate)`; `cache_dir` holds the `{yt}_lyrics.json` the catalog names
+  `pub(crate)`; #355: `fx` = the playlist-sound register a push updates,
+  `playlist_fx::global()` in production, a test node's own through
+  `Exchange::with_fx`, which `rig::TestNode` uses; `cache_dir` holds the `{yt}_lyrics.json` the catalog names
   and the fetch parts dir `<cache>/peer/`; `board` = the jobs announced as
   running, below), built once by `lib.rs` right after `AppState`:
   `Exchange::new(pool, cache_dir) -> Arc<Exchange>` (it builds the board and
@@ -340,7 +342,14 @@ wait for a peer that has the song", below).
 ## The peer API (`peer::api`)
 
 - `GET /api/v1/peer/catalog[?since=<RFC 3339>]`, `GET
-  /api/v1/peer/videos/{id}`, `GET /api/v1/peer/artifact/{id}/{kind}`.
+  /api/v1/peer/videos/{id}`, `GET /api/v1/peer/artifact/{id}/{kind}`,
+  and (#355) `PUT /api/v1/peer/playlist-fx`: a peer's playlists' sound
+  (PP's volume + EQ, stored as profile `pp`; `peer::playlist_fx_receive`,
+  its body `peer::playlist_fx_wire`, the sender `peer::playlist_fx_push`
+  on the node whose `peers` lists `snv`, through `PeerClient::put_json`).
+  The ONE route a node PUSHES to instead of reading: SNV lists no peer, so
+  it can never fetch PP's set. Same guard, same 404 / 401 / 503 contract.
+  The whole mechanism is in `playlist-audio.md` "#355".
 - The guard (a `route_layer`, in this order): 404 when this node does not
   serve (no name, no key, or settings that do not hold, WARNed); 401
   without `X-SP-Peer-Key` = this node's `peer_api_key` (sha256 digests

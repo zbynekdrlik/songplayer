@@ -8,6 +8,8 @@
 //! - `peer_transfers_paused` answers 503 `Retry-After: 600` on every route,
 //!   after the key check (a caller without the key learns nothing).
 //! - Every answer is `Cache-Control: no-store` (Cloudflare never caches it).
+//! - #355: `PUT /api/v1/peer/playlist-fx` (`peer::playlist_fx_receive`): a
+//!   peer's playlists' sound, behind the same guard.
 //! - Files go through tower-http `ServeFile` (Range → 206, HEAD, 416) and a
 //!   body throttled to `peer_serve_max_mbps`: SNV's uplink also carries the
 //!   live stream.
@@ -50,6 +52,11 @@ pub fn router(ex: Arc<Exchange>) -> Router {
         .route(
             "/api/v1/peer/artifact/{youtube_id}/{kind}",
             get(artifact_route),
+        )
+        // #355: a peer's playlist sound (PP's set, profile `pp`).
+        .route(
+            super::playlist_fx_wire::PATH,
+            axum::routing::put(super::playlist_fx_receive::route),
         )
         .route_layer(middleware::from_fn_with_state(ex.clone(), guard))
         .with_state(ex)
