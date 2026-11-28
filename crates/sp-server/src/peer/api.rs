@@ -68,8 +68,15 @@ pub fn keys_match(given: &str, expected: &str) -> bool {
     Sha256::digest(given.as_bytes()) == Sha256::digest(expected.as_bytes())
 }
 
+/// #355: PP's playlist sound push passes #230's background hold (a few
+/// hundred bytes, the very thing a joint event's operator changes during
+/// the service); the operator's own pause still refuses it.
+fn passes_the_hold(why: &str, path: &str) -> bool {
+    why == super::PAUSED_BY_HOLD && path == super::playlist_fx_wire::PATH
+}
+
 /// 404 when this node does not serve, 401 without its key, 503 while
-/// transfers are paused; otherwise the route.
+/// transfers are paused (PP's sound push not by the hold); otherwise the route.
 async fn guard(State(ex): State<Arc<Exchange>>, req: Request, next: Next) -> Response {
     let cfg = match NodeConfig::load(&ex.pool).await {
         Ok(cfg) => cfg,
@@ -90,7 +97,9 @@ async fn guard(State(ex): State<Arc<Exchange>>, req: Request, next: Next) -> Res
         warn!(path = %req.uri().path(), "peer API: refused a request without this node's key");
         return no_store(StatusCode::UNAUTHORIZED.into_response());
     }
-    if let Some(why) = ex.pause_reason().await {
+    if let Some(why) = ex.pause_reason().await
+        && !passes_the_hold(why, req.uri().path())
+    {
         info!(path = %req.uri().path(), why, "peer API: transfers are paused - answering 503");
         let paused = (
             StatusCode::SERVICE_UNAVAILABLE,

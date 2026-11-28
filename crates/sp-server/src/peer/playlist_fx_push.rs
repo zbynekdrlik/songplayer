@@ -13,8 +13,8 @@
 //! `PUT /api/v1/playlists/{id}/audio` ([`changed`]; a drag that never stops
 //! still pushes every [`MAX_DEBOUNCE`]), and every [`EVERY`]; a failed push
 //! again after [`RETRY`]. A node that lists no `snv` peer (SNV itself)
-//! sends nothing. SNV answers 503 while its transfers are paused or its
-//! background hold runs (#230): the push waits SNV's `Retry-After` (600 s
+//! sends nothing. SNV answers 503 while the operator paused its transfers (its
+//! background hold #230 lets this push through): the push waits SNV's `Retry-After` (600 s
 //! = [`EVERY`]), and SNV keeps the copy it last stored.
 //!
 //! The last push is on `/api/v1/status.audio_fx_profile.push` ([`last`]).
