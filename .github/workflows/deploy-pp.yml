@@ -24,6 +24,11 @@ on:
         description: "CI run id whose tauri-installer + dist artifacts PP gets (a completed, green push run)"
         required: true
         type: string
+      snv_away:
+        description: "resolume-snv is away (#325): take a dev run whose only missing jobs are the two on resolume-snv (cancelled before a runner took the deploy)"
+        required: false
+        default: false
+        type: boolean
 
 # A release deploys only while it is main's tip: GitHub fires `completed`
 # for EVERY attempt of a CI run, and a re-run of an older main run (the SNV
@@ -70,6 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID_INPUT: ${{ inputs.ci_run_id }}
+          SNV_AWAY: ${{ inputs.snv_away }}
           EVENT_RUN: ${{ toJSON(github.event.workflow_run) }}
         run: |
           set -euo pipefail
@@ -84,7 +90,15 @@ jobs:
           fi
           # A release and a dispatch go through the same check: a completed,
           # green push run of CI in this repository, else exit 1 here.
-          python3 scripts/pp_deploy_pick.py --repo "$GITHUB_REPOSITORY" "$RUN_JSON" >> "$GITHUB_OUTPUT"
+          # Only a dispatch with snv_away (#325, resolume-snv dismantled) is
+          # judged by its jobs instead: all but the two on resolume-snv.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SNV_AWAY" = "true" ]; then
+            JOBS_JSON="$RUNNER_TEMP/ci-jobs.json"
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID_INPUT/jobs?per_page=30" | jq -s . > "$JOBS_JSON"
+            python3 scripts/pp_deploy_pick.py --repo "$GITHUB_REPOSITORY" --snv-away-jobs "$JOBS_JSON" "$RUN_JSON" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/pp_deploy_pick.py --repo "$GITHUB_REPOSITORY" "$RUN_JSON" >> "$GITHUB_OUTPUT"
+          fi
 
   deploy-pp:
     name: Deploy to resolume-pp

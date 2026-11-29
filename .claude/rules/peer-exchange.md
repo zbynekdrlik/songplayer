@@ -438,6 +438,20 @@ wait for a peer that has the song", below).
   `push` run of `CI` (`.github/workflows/ci.yml`) in this repository, else
   the `resolve` job fails and nothing touches PP. Both triggers need the
   workflow on `main` (the default branch).
+- resolume-snv away (#325, the owner 29.11.2026: "a pp ti na teraz
+  nestaci"): its runner is off, so a dev run's SNV deploy stays queued and
+  the run never ends green. Then: push dev, wait until `Gate` is green and
+  only "Deploy to win-resolume" is queued, cancel the run (no runner took
+  the job, so nothing was touched), and dispatch the DEV workflow file:
+  `gh workflow run deploy-pp.yml --ref dev -f ci_run_id=<run> -f
+  snv_away=true`. `pick_snv_away` takes it only as a cancelled dev run with
+  Gate and both builds `success`, every other job `success` / `skipped`,
+  the SNV deploy cancelled with no runner and no step (an unserved job
+  reads `runner_id: null`, `steps: []`), its E2E never run, and every job
+  read (`total_count`). It warns that SNV was not tested; PP's own suite is
+  the live gate. Never for main: its required SNV checks stay, so the
+  release PR waits until resolume-snv is back and green. Cancel the queued
+  run in any case: left alone it deploys the moment resolume-snv powers on.
 - GitHub fires `workflow_run` `completed` for EVERY attempt of a run. A
   re-run of an OLDER main CI run (the SNV restart recipe, `gh run rerun
   --job <Deploy>`, ci-workflows.md) is skipped: its `head_sha` is not

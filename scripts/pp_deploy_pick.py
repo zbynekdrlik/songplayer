@@ -17,7 +17,17 @@ Input: one workflow run as GitHub returns it (`GET
 one log line on stderr; a refusal is one `FAIL:` line on stderr, nothing on
 stdout, exit 1.
 
-Usage: python3 scripts/pp_deploy_pick.py --repo OWNER/NAME RUN_JSON
+One exception, only on an explicit dispatch with `snv_away` (the owner,
+29.11.2026, #325: while resolume-snv is dismantled, PP is enough): CI's two
+resolume-snv jobs cannot run, so a dev run never ends green. `--snv-away-jobs
+JOBS_JSON` (the run's jobs, every page: a list of `GET .../jobs` answers)
+takes a dev run cancelled while its SNV deploy still waited for a runner.
+Everything else must be as green as ever (`pick_snv_away`); PP's own
+post-deploy suite is then the live gate. Never a main run: main's required
+SNV checks stay as they are.
+
+Usage: python3 scripts/pp_deploy_pick.py --repo OWNER/NAME
+           [--snv-away-jobs JOBS_JSON] RUN_JSON
 """
 
 from __future__ import annotations
@@ -35,12 +45,75 @@ WORKFLOW_PATH = ".github/workflows/ci.yml"
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 
+# CI's two jobs on resolume-snv, the only ones `snv_away` may miss.
+SNV_DEPLOY = "Deploy to win-resolume"
+SNV_E2E = "E2E Tests (win-resolume)"
+# The jobs that must have run and passed (a skip is not enough).
+MUST_PASS = ("Gate", "Build Tauri (Windows)", "Build WASM (trunk)")
+
+
 class Refused(Exception):
     """Why a run's build may not go to PP."""
 
 
 def pick(run: Any, repo: str) -> tuple[int, str]:
     """`(run id, head sha)` of a run whose build PP may take; else `Refused`."""
+    return _pick(run, repo, "success")
+
+
+def pick_snv_away(run: Any, pages: Any, repo: str) -> tuple[int, str]:
+    """`pick` for a dev run that misses only its resolume-snv jobs."""
+    picked = _pick(run, repo, "cancelled")
+    branch = run.get("head_branch")
+    if branch != "dev":
+        raise Refused(f"snv_away takes a dev run only, not one of {branch!r}")
+    jobs = _all_jobs(pages)
+    for name in (*MUST_PASS, SNV_DEPLOY):
+        if name not in jobs:
+            raise Refused(f"the run has no job {name!r}")
+    for name, job in jobs.items():
+        conclusion = job.get("conclusion")
+        if name == SNV_DEPLOY:
+            # A job a runner took may have stopped SongPlayer on resolume-snv
+            # or failed there: that is a result, not an absent PC.
+            if conclusion != "cancelled" or job.get("runner_id") or job.get("steps"):
+                raise Refused(
+                    f"the job {name!r} was not cancelled while it waited for a runner"
+                )
+        elif name == SNV_E2E:
+            if conclusion not in ("cancelled", "skipped") or job.get("runner_id"):
+                raise Refused(f"the job {name!r} ran ({conclusion!r})")
+        elif name in MUST_PASS:
+            if conclusion != "success":
+                raise Refused(f"the job {name!r} is {conclusion!r}, not success")
+        elif conclusion not in ("success", "skipped"):
+            raise Refused(f"the job {name!r} is {conclusion!r}")
+    return picked
+
+
+def _all_jobs(pages: Any) -> dict[str, dict[str, Any]]:
+    """The jobs of every page by name; `Refused` when one could be missing."""
+    if not isinstance(pages, list) or not pages:
+        raise Refused("the run's jobs are not a list of pages")
+    jobs: dict[str, dict[str, Any]] = {}
+    count = 0
+    for page in pages:
+        listed = page.get("jobs") if isinstance(page, dict) else None
+        if not isinstance(listed, list):
+            raise Refused("a page of the run's jobs has no job list")
+        for job in listed:
+            name = job.get("name") if isinstance(job, dict) else None
+            if not isinstance(name, str) or name in jobs:
+                raise Refused(f"a job without a name of its own ({name!r})")
+            jobs[name] = job
+            count += 1
+    total = pages[0].get("total_count")
+    if total != count:
+        raise Refused(f"the run has {total!r} jobs, {count} were read")
+    return jobs
+
+
+def _pick(run: Any, repo: str, wanted: str) -> tuple[int, str]:
     if not isinstance(run, dict):
         raise Refused("the run is not a JSON object")
     name = run.get("name")
@@ -57,8 +130,8 @@ def pick(run: Any, repo: str) -> tuple[int, str]:
     if status != "completed":
         raise Refused(f"the run's status {status!r}, not completed")
     conclusion = run.get("conclusion")
-    if conclusion != "success":
-        raise Refused(f"the run's conclusion {conclusion!r}, not success")
+    if conclusion != wanted:
+        raise Refused(f"the run's conclusion {conclusion!r}, not {wanted}")
     head_repo = run.get("head_repository")
     head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
     if head_name != repo:
@@ -72,20 +145,37 @@ def pick(run: Any, repo: str) -> tuple[int, str]:
     return run_id, head_sha
 
 
+def _read(path: Path, what: str) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        # The position only: the text could be anything.
+        raise Refused(f"{what} not JSON (line {e.lineno} column {e.colno})") from None
+
+
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--repo", required=True, help="OWNER/NAME of this repository")
+    parser.add_argument(
+        "--snv-away-jobs",
+        type=Path,
+        metavar="JOBS_JSON",
+        help="resolume-snv is away: the run's jobs, as a JSON list of pages",
+    )
     parser.add_argument("run_json", type=Path, help="the workflow run, as JSON")
     args = parser.parse_args(argv)
     try:
-        try:
-            run = json.loads(args.run_json.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as e:
-            # The position only: the text could be anything.
-            raise Refused(
-                f"the run is not JSON (line {e.lineno} column {e.colno})"
-            ) from None
-        run_id, head_sha = pick(run, args.repo)
+        run = _read(args.run_json, "the run is")
+        if args.snv_away_jobs is None:
+            run_id, head_sha = pick(run, args.repo)
+        else:
+            pages = _read(args.snv_away_jobs, "the run's jobs are")
+            run_id, head_sha = pick_snv_away(run, pages, args.repo)
+            print(
+                "::warning::resolume-snv is away: this build was NOT deployed "
+                "or tested there; PP's post-deploy suite is its live gate",
+                file=sys.stderr,
+            )
     except Refused as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
