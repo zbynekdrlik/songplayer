@@ -102,6 +102,9 @@ def test_snv_away_is_off_by_default_and_for_a_dispatch_only():
     guard = (
         'if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SNV_AWAY" = "true" ]; then'
     )
+    # Wired to the input itself: a literal would switch it on for everyone.
+    assert "          SNV_AWAY: ${{ inputs.snv_away }}\n" in text
+    assert text.count("SNV_AWAY:") == 1
     assert resolve.count("--snv-away-jobs") == 1
     away = resolve.split(guard, 1)[1].split("else", 1)[0]
     assert "--snv-away-jobs" in away

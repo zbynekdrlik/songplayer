@@ -160,7 +160,9 @@ def jobs(**over):
 
 
 def away(**over):
-    return run(**{"head_branch": "dev", "conclusion": "cancelled", **over})
+    return run(
+        **{"head_branch": "dev", "conclusion": "cancelled", "run_attempt": 1, **over}
+    )
 
 
 def test_snv_away_takes_a_dev_run_that_misses_only_the_snv_jobs():
@@ -216,6 +218,37 @@ def test_snv_away_still_checks_the_run_itself(over, reason):
 def test_snv_away_refuses_any_other_gap(name, change):
     with pytest.raises(Refused, match=re.escape(repr(name))):
         pick_snv_away(away(), jobs(change={name: change}), REPO)
+
+
+@pytest.mark.parametrize("attempt", [2, 0, None, True, "1"])
+def test_snv_away_takes_a_first_attempt_only(attempt):
+    # A re-run's jobs hide the earlier attempt's: one may have failed on SNV.
+    with pytest.raises(Refused, match="first attempt"):
+        pick_snv_away(away(run_attempt=attempt), jobs(), REPO)
+
+
+def test_snv_away_takes_both_unserved_runner_ids():
+    for unserved in (0, None):
+        change = {"Deploy to win-resolume": {"runner_id": unserved}}
+        picked = pick_snv_away(away(), jobs(change=change), REPO)
+        assert picked == (37600000001, SHA)
+
+
+@pytest.mark.parametrize("field", ["runner_id", "steps"])
+def test_snv_away_needs_the_proof_that_no_runner_took_the_deploy(field):
+    pages = jobs()
+    for page in pages:
+        for job in page["jobs"]:
+            if job["name"] == "Deploy to win-resolume":
+                del job[field]
+    with pytest.raises(Refused, match="'Deploy to win-resolume'"):
+        pick_snv_away(away(), pages, REPO)
+
+
+def test_snv_away_refuses_an_e2e_with_steps():
+    change = {"E2E Tests (win-resolume)": {"steps": [{"name": "Set up job"}]}}
+    with pytest.raises(Refused, match=re.escape("'E2E Tests (win-resolume)'")):
+        pick_snv_away(away(), jobs(change=change), REPO)
 
 
 def test_snv_away_refuses_jobs_it_could_not_read_whole():
