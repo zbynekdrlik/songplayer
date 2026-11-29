@@ -444,14 +444,25 @@ wait for a peer that has the song", below).
   only "Deploy to win-resolume" is queued, cancel the run (no runner took
   the job, so nothing was touched), and dispatch the DEV workflow file:
   `gh workflow run deploy-pp.yml --ref dev -f ci_run_id=<run> -f
-  snv_away=true`. `pick_snv_away` takes it only as a cancelled dev run with
-  Gate and both builds `success`, every other job `success` / `skipped`,
-  the SNV deploy cancelled with no runner and no step (an unserved job
-  reads `runner_id: null`, `steps: []`), its E2E never run, and every job
-  read (`total_count`). It warns that SNV was not tested; PP's own suite is
-  the live gate. Never for main: its required SNV checks stay, so the
-  release PR waits until resolume-snv is back and green. Cancel the queued
-  run in any case: left alone it deploys the moment resolume-snv powers on.
+  snv_away=true`. `pick_snv_away` takes it only as a cancelled dev run on
+  its FIRST attempt (a re-run's job list hides an earlier attempt that may
+  have failed on SNV: push again, never re-run), with Gate and both builds
+  `success`, every other job `success` / `skipped`, the SNV deploy
+  cancelled with no runner and no step (an unserved job reads `runner_id`
+  0 or `null`, `steps: []`; a missing field is refused), its E2E never
+  run, and every job read (`total_count`). It warns that SNV was not
+  tested. Never for main: its required SNV checks stay, so the release PR
+  waits until resolume-snv is back and green. Cancel the queued run in any
+  case: left alone it deploys the moment resolume-snv powers on.
+  - PP's suite then ends RED by design, never green: `sp.newlevel.media`
+    is SNV's own tunnel, so exactly three tests fail while SNV is off —
+    "PP reads SNV's catalog live through Cloudflare", "PP pushes its
+    playlist sound to SNV through Cloudflare (#355)" and "PP transfers a
+    real artifact from SNV through Cloudflare". They are NOT skipped (a
+    test whose dependency is down fails). Read the job's list: every other
+    test must pass, a fourth failure is a real one, and the deploy is
+    reported as "red, those three expected", never as a green gate. Once
+    SNV is back, re-dispatch or run them again: only then are they proven.
 - GitHub fires `workflow_run` `completed` for EVERY attempt of a run. A
   re-run of an OLDER main CI run (the SNV restart recipe, `gh run rerun
   --job <Deploy>`, ci-workflows.md) is skipped: its `head_sha` is not

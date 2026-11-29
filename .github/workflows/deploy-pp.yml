@@ -5,7 +5,8 @@ name: Deploy to PP
 # here (never re-run an OLD deploy-pp run: it is refused once main moved on).
 # A dev build, or an older one, reaches PP only on purpose: dispatch this
 # workflow with the id of the CI run whose build PP gets (it must be a
-# completed, green push run of CI, scripts/pp_deploy_pick.py). PP's settings
+# completed, green push run of CI, scripts/pp_deploy_pick.py; `snv_away`,
+# #325, is the one exception). PP's settings
 # live in PP's DB and no deploy step writes it (the server does: its
 # migrations, and the gate's presses save the program source and a started
 # song's play history, as any press does), nor the phase-0 scheduled task,

@@ -23,8 +23,9 @@ resolume-snv jobs cannot run, so a dev run never ends green. `--snv-away-jobs
 JOBS_JSON` (the run's jobs, every page: a list of `GET .../jobs` answers)
 takes a dev run cancelled while its SNV deploy still waited for a runner.
 Everything else must be as green as ever (`pick_snv_away`); PP's own
-post-deploy suite is then the live gate. Never a main run: main's required
-SNV checks stay as they are.
+post-deploy suite then runs live, but its three tests that read SNV fail
+while SNV is off (`peer-exchange.md`, "PP deploy"). Never a main run: main's
+required SNV checks stay as they are.
 
 Usage: python3 scripts/pp_deploy_pick.py --repo OWNER/NAME
            [--snv-away-jobs JOBS_JSON] RUN_JSON
@@ -67,6 +68,12 @@ def pick_snv_away(run: Any, pages: Any, repo: str) -> tuple[int, str]:
     branch = run.get("head_branch")
     if branch != "dev":
         raise Refused(f"snv_away takes a dev run only, not one of {branch!r}")
+    # The jobs read are the latest attempt's: a re-run would hide an earlier
+    # attempt that reached resolume-snv and failed there. The run's own field:
+    # jobs carried over from an earlier attempt get the new number.
+    attempt = run.get("run_attempt")
+    if isinstance(attempt, bool) or attempt != 1:
+        raise Refused(f"snv_away takes a run's first attempt only, not {attempt!r}")
     jobs = _all_jobs(pages)
     for name in (*MUST_PASS, SNV_DEPLOY):
         if name not in jobs:
@@ -76,12 +83,16 @@ def pick_snv_away(run: Any, pages: Any, repo: str) -> tuple[int, str]:
         if name == SNV_DEPLOY:
             # A job a runner took may have stopped SongPlayer on resolume-snv
             # or failed there: that is a result, not an absent PC.
-            if conclusion != "cancelled" or job.get("runner_id") or job.get("steps"):
+            # An unserved job reads `runner_id` 0 or null and no steps; a
+            # missing field proves nothing.
+            unserved = job.get("runner_id", -1) in (0, None) and job.get("steps") == []
+            if conclusion != "cancelled" or not unserved:
                 raise Refused(
                     f"the job {name!r} was not cancelled while it waited for a runner"
                 )
         elif name == SNV_E2E:
-            if conclusion not in ("cancelled", "skipped") or job.get("runner_id"):
+            ran = job.get("runner_id") or job.get("steps")
+            if conclusion not in ("cancelled", "skipped") or ran:
                 raise Refused(f"the job {name!r} ran ({conclusion!r})")
         elif name in MUST_PASS:
             if conclusion != "success":
@@ -173,7 +184,7 @@ def main(argv: Sequence[str]) -> int:
             run_id, head_sha = pick_snv_away(run, pages, args.repo)
             print(
                 "::warning::resolume-snv is away: this build was NOT deployed "
-                "or tested there; PP's post-deploy suite is its live gate",
+                "or tested there; PP's three tests that read SNV will fail",
                 file=sys.stderr,
             )
     except Refused as e:
