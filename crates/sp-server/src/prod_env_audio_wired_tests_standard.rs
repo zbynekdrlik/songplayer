@@ -331,27 +331,24 @@ fn an_adapter_naming_no_device_is_unreadable() {
     );
 }
 
-/// Until #346 part 2 moves the script to the same file, what it writes on
-/// the RTL8156 must be what the standard wants: its hardware id, its pairs,
-/// and #337's blocker under the gate's own code.
+/// #346 part 2: the setup script reads the same standard (fetched at the
+/// pinned tag, `scripts/tests/test_setup_prod_pc_dstack_tag.py`) and keeps
+/// no copy of it: no chip's hardware id, no transmit-queue value, no driver
+/// version of its own. Its blockers carry the gate's own codes.
 #[test]
-fn the_setup_scripts_rtl8156_values_are_the_standards() {
+fn the_setup_script_reads_the_standard_and_blocks_under_the_gates_codes() {
     let script = include_str!("../../../scripts/setup-prod-pc.ps1");
-    let std = embedded().unwrap();
-    assert!(script.contains(r"'USB\VID_0BDA&PID_8156'"));
-    let entry = std.values_for(RTL8156).unwrap();
-    for keyword in ["PendingTransmits", "TransmitBufferLen"] {
-        let want = &entry.iter().find(|v| v.keyword == keyword).unwrap().want;
-        let pair = format!(
-            "[pscustomobject]@{{ Keyword = '{keyword}'; Wanted = '{}' }}",
-            want.expected[0]
-        );
-        assert!(script.contains(&pair), "{pair}");
+    for copy in ["PID_8156", "PendingTransmits", "TransmitBufferLen", "11.19"] {
+        assert!(!script.contains(copy), "the script still names {copy}");
     }
-    let code = driver_old().code();
-    assert_eq!(code, "dante_nic_driver_old");
-    let blocker = format!("New-ProdPcBlocker '{code}' ");
-    assert!(script.contains(&blocker), "{blocker}");
+    assert!(script.contains("docs/nic-standard.json"));
+    let no_entry = EnvProblem::DanteNicNoStandard {
+        nic: "Dante".to_string(),
+    };
+    for code in [driver_old().code(), no_entry.code()] {
+        let blocker = format!("New-ProdPcBlocker '{code}' ");
+        assert!(script.contains(&blocker), "{blocker}");
+    }
 }
 
 /// The entry is matched by the device's first hardware id, as dstack reads
