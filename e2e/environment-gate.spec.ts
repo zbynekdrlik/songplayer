@@ -450,10 +450,11 @@ test.describe("production environment gate (#233)", () => {
   // A contract pin of what the gate prints for the code (the gate has no
   // per-code list: it fails on every problem). The code and the text
   // themselves are pinned in sp-core's and sp-server's tests.
-  test("#337: a Dante adapter on a driver too old fails by its code and its adapter", () => {
+  test("#337 / #346: a Dante adapter on a driver not the standard's fails by its code and its adapter", () => {
     const text =
-      "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač je príliš starý: neponúka " +
-      "nastavenie vysielacej fronty — nainštaluj ovládač Realtek RTL8156 verzie 11.19 alebo novšej";
+      "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač nie je podľa štandardu sieťových " +
+      "kariet (dstack) — nainštaluj ovládač rtucx22x64.sys 11.19.602.2025 alebo novší / " +
+      "rtu56cx22x64.sys 1156.22.113.2026 alebo novší (RTL8156B)";
     const status = holds({
       ok: false,
       problems: [{ code: "dante_nic_driver_old", text_sk: text }],
