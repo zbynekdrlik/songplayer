@@ -257,7 +257,7 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
             keyword,
             rule,
             offered: !matches!(rule, Rule::Leg(_)) || offered_by(params.as_deref(), keyword),
-            value: reading_of(reg.value(&key, keyword)).unwrap_or_else(|code| {
+            value: value_of(reg, &key, keyword, rule).unwrap_or_else(|code| {
                 errors.push(format!(
                     "the network adapter {guid}'s {keyword} could not be read (error {code})"
                 ));
@@ -267,6 +267,24 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
         .collect();
     driver_facts(reg, &key, &mut nic, errors);
     nic
+}
+
+/// A keyword's value in the adapter's class key. An every-NIC EEE keyword
+/// with none there is judged by the default its driver declares
+/// (`Ndi\Params\<keyword>\default`), as dstack's checker judges it: a
+/// driver that defaults EEE on fails even with nothing written. Absent
+/// passes only when the driver declares no such keyword.
+fn value_of(
+    reg: &dyn RegistryRead,
+    key: &str,
+    keyword: &str,
+    rule: Rule,
+) -> Result<Reading<String>, u32> {
+    let value = reading_of(reg.value(key, keyword))?;
+    if value != Reading::Absent || !matches!(rule, Rule::Every(_)) {
+        return Ok(value);
+    }
+    reading_of(reg.value(&format!(r"{key}\Ndi\Params\{keyword}"), "default"))
 }
 
 /// The adapter's driver as dstack's verdict reads it: the class key's
@@ -344,9 +362,10 @@ pub fn wired_nics(
 }
 
 /// The driver problem of an adapter that carries a Dante leg (#337 /
-/// #346), at most one: the standard's verdict on its driver, else a judged
-/// keyword the driver does not offer (named as the driver the entry wants).
-fn driver_problem(nic: &WiredNicFacts, verdicts: &[Verdict]) -> Option<EnvProblem> {
+/// #346), at most one: the standard's verdict on its driver. A standard
+/// driver that does not offer a keyword is named by that keyword
+/// ([`EnvProblem::WiredNicNotOffered`]), never as a driver to install.
+fn driver_problem(nic: &WiredNicFacts) -> Option<EnvProblem> {
     let standard = nic_standard::embedded().ok()?;
     let name = nic.label();
     match standard.driver(&nic.driver) {
@@ -354,18 +373,7 @@ fn driver_problem(nic: &WiredNicFacts, verdicts: &[Verdict]) -> Option<EnvProble
             Some(EnvProblem::DanteNicDriverOld { nic: name, wanted })
         }
         DriverCheck::NoEntry => Some(EnvProblem::DanteNicNoStandard { nic: name }),
-        DriverCheck::Holds => {
-            verdicts
-                .contains(&Verdict::NotOffered)
-                .then(|| EnvProblem::DanteNicDriverOld {
-                    nic: name,
-                    wanted: nic
-                        .device
-                        .as_deref()
-                        .and_then(|d| standard.wanted_driver(d))
-                        .unwrap_or_default(),
-                })
-        }
+        DriverCheck::Holds => None,
     }
 }
 
@@ -403,10 +411,12 @@ pub fn problems_besides(
             .map(|v| (v.keyword, verdict(v)))
             .collect();
         let only: Vec<Verdict> = verdicts.iter().map(|(_, v)| v.clone()).collect();
+        let mut driver_named = false;
         if unreadable(nic, &only, on_leg) {
             problems.push(EnvProblem::WiredNicUnreadable { nic: name.clone() });
-        } else if on_leg {
-            problems.extend(driver_problem(nic, &only));
+        } else if on_leg && let Some(driver) = driver_problem(nic) {
+            problems.push(driver);
+            driver_named = true;
         }
         for (keyword, verdict) in verdicts {
             let judged_elsewhere = elsewhere
@@ -418,6 +428,14 @@ pub fn problems_besides(
             let value = match verdict {
                 Verdict::Wrong(value) => Some(value),
                 Verdict::Missing => None,
+                // A driver not the standard's explains it (named above).
+                Verdict::NotOffered if !driver_named => {
+                    problems.push(EnvProblem::WiredNicNotOffered {
+                        nic: name.clone(),
+                        keyword: keyword.to_string(),
+                    });
+                    continue;
+                }
                 Verdict::Holds | Verdict::Unread | Verdict::NotOffered => continue,
             };
             problems.push(EnvProblem::WiredNicValue {
@@ -444,7 +462,7 @@ pub fn view_on(nic: &WiredNicFacts, carriers: &[String]) -> WiredNicView {
     let ok = if unreadable(nic, &verdicts, on_leg) {
         None
     } else {
-        let driver_holds = !on_leg || driver_problem(nic, &verdicts).is_none();
+        let driver_holds = !on_leg || driver_problem(nic).is_none();
         Some(driver_holds && verdicts.iter().all(|v| *v == Verdict::Holds))
     };
     WiredNicView {

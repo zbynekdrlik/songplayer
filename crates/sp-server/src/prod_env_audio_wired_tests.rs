@@ -142,6 +142,25 @@ fn an_eee_keyword_of_the_standard_counts_only_where_the_adapter_has_it() {
         RegValue::Dword(0),
     );
     assert_eq!(problems(&read(&reg)), []);
+    // A keyword the driver declares and the registry lacks is judged by
+    // the driver's default, as dstack's checker reads it.
+    let params = format!(r"{}\Ndi\Params\GreenEthernet", class_key("0014"));
+    reg.set(&class_key("0014"), "GreenEthernet", RegValue::Absent);
+    reg.set(&params, "default", t("1"));
+    assert_eq!(
+        problems(&read(&reg)),
+        [value_problem("GreenEthernet", Some("1"))]
+    );
+    reg.set(&params, "default", t("0"));
+    assert_eq!(problems(&read(&reg)), []);
+    reg.set(&params, "default", RegValue::Failed(5));
+    assert_eq!(
+        problems(&read(&reg)),
+        [EnvProblem::WiredNicUnreadable {
+            nic: "Dante".to_string()
+        }]
+    );
+    reg.set(&params, "default", RegValue::Absent);
     // #346: dropped with `WHERE_PRESENT` (an entry's value now, on a leg).
     reg.set(&class_key("0014"), "*InterruptModeration", t("1"));
     assert_eq!(problems(&read(&reg)), []);

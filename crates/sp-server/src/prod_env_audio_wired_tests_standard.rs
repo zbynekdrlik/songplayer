@@ -145,7 +145,8 @@ fn an_rtl8156_off_the_dante_leg_is_not_judged() {
 /// #337 / #346: PP's Dante leg ran Microsoft's inbox `rtucx21x64`
 /// 11.4.211.2022, which the standard names bad; an older `rtucx22x64`, or
 /// a service whose file is not read, is not the standard's driver either.
-/// Named once for the adapter, with the driver the standard wants.
+/// Named once for the adapter, with the driver the standard wants; a
+/// keyword that driver does not offer is not named again.
 #[test]
 fn a_driver_the_standard_does_not_allow_is_named_once() {
     let inbox = |reg: &mut Fake| {
@@ -172,6 +173,7 @@ fn a_driver_the_standard_does_not_allow_is_named_once() {
     for change in changes {
         let mut reg = standard_box();
         change(&mut reg);
+        offering(&mut reg, &["PendingReceives"]);
         let nics = read(&reg);
         assert_eq!(problems(&nics), [driver_old()]);
         assert_eq!(view(&nics.unwrap()[0]).ok, Some(false));
@@ -201,12 +203,13 @@ fn a_realtek_chip_the_standard_does_not_know_fails_on_the_dante_leg() {
     assert_eq!(problems_besides(&nics, &[], &[]), []);
 }
 
-/// #337: a keyword the standard sets that the driver does not offer (no
-/// `Ndi\Params` entry) names the driver once, whatever the registry holds:
-/// a value a newer driver left behind is no evidence the driver reads it.
-/// One the standard lets be absent holds when not offered.
+/// #337 / #346: a keyword the standard sets that the standard's driver
+/// does not offer (no `Ndi\Params` entry) is named by its keyword, never
+/// as a driver to install, whatever the registry holds: a value a newer
+/// driver left behind is no evidence the driver reads it. One the standard
+/// lets be absent holds when not offered.
 #[test]
-fn a_keyword_the_driver_does_not_offer_names_the_driver_once() {
+fn a_keyword_the_driver_does_not_offer_is_named() {
     let all: Vec<&str> = leg_values().into_iter().map(|(k, _)| k).collect();
     let mut reg = standard_box();
     let without = |gone: &[&str]| -> Vec<&str> {
@@ -217,7 +220,17 @@ fn a_keyword_the_driver_does_not_offer_names_the_driver_once() {
         &without(&["PendingTransmits", "TransmitBufferLen"]),
     );
     let nics = read(&reg);
-    assert_eq!(problems(&nics), [driver_old()]);
+    let not_offered = |keyword: &str| EnvProblem::WiredNicNotOffered {
+        nic: "Dante".to_string(),
+        keyword: keyword.to_string(),
+    };
+    assert_eq!(
+        problems(&nics),
+        [
+            not_offered("PendingTransmits"),
+            not_offered("TransmitBufferLen")
+        ]
+    );
     let shown = view(&nics.unwrap()[0]);
     assert_eq!(shown.ok, Some(false));
     let urbs = shown

@@ -199,21 +199,31 @@ fn the_adapter_carrying_the_dante_leg_is_judged() {
     let wired = status.audio.wired_nics.unwrap();
     assert_eq!(wired[1].ok, Some(false));
     assert_eq!(wired[1].values.len(), leg_count());
-    // #337: a driver that offers neither keyword is too old for the leg,
-    // named once with the adapter, as is the inbox driver the standard names
-    // bad (#346); one the driver offers and the registry lacks is named by
-    // its keyword.
+    // #337 / #346: the inbox driver the standard names bad is named once
+    // with the adapter; under the standard's driver a keyword it does not
+    // offer is named by its keyword, and one it offers that the registry
+    // lacks by its value.
     let old = EnvProblem::DanteNicDriverOld {
         nic: "Ethernet 4".to_string(),
         wanted: embedded().unwrap().wanted_driver(PP_RTL8156).unwrap(),
     };
     let mut lacking = super::production();
     with_rtl8156(&mut lacking, Reading::Absent, false, REALTEK);
-    assert_eq!(verdict(&lacking).problems.first(), Some(&old));
-    assert_eq!(verdict(&lacking).problems.len(), 1);
+    let codes: Vec<String> = verdict(&lacking)
+        .problems
+        .iter()
+        .map(EnvProblem::code)
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "wired_nic_not_offered:PendingTransmits",
+            "wired_nic_not_offered:TransmitBufferLen"
+        ]
+    );
     let mut inbox = super::production();
-    with_rtl8156(&mut inbox, Reading::Value("8".to_string()), true, INBOX);
-    assert_eq!(verdict(&inbox).problems.first(), Some(&old));
+    with_rtl8156(&mut inbox, Reading::Absent, false, INBOX);
+    assert_eq!(verdict(&inbox).problems, [old]);
     let (status, _) = status_of(&Check::Read(lacking), 1);
     assert!(!status.ok);
     assert_eq!(status.audio.wired_nics.unwrap()[1].ok, Some(false));

@@ -174,6 +174,9 @@ pub enum EnvProblem {
     /// names the standard's driver. No deploy repairs it: the driver is
     /// installed by hand.
     DanteNicDriverOld { nic: String, wanted: String },
+    /// #346: on a Dante leg, the standard's driver does not offer a keyword
+    /// the standard sets (no `Ndi\Params` entry): no deploy can write it.
+    WiredNicNotOffered { nic: String, keyword: String },
     /// #346: a Realtek adapter that carries a Dante leg is a chip dstack's
     /// NIC standard has no entry for: it fails until dstack measures it and
     /// adds one (the standard's scope).
@@ -236,6 +239,7 @@ impl EnvProblem {
             Self::WiredNicUnreadable { .. } => "unreadable:wired_nic".to_string(),
             Self::DanteNicDriverOld { .. } => "dante_nic_driver_old".to_string(),
             Self::DanteNicNoStandard { .. } => "dante_nic_no_standard".to_string(),
+            Self::WiredNicNotOffered { keyword, .. } => format!("wired_nic_not_offered:{keyword}"),
             Self::AutoUpdateOn => "windows_auto_update_on".to_string(),
             Self::DriversNotExcluded => "windows_update_drivers_on".to_string(),
             Self::StoreAutoUpdatesOn => "store_auto_updates_on".to_string(),
@@ -369,6 +373,10 @@ impl EnvProblem {
             Self::DanteNicDriverOld { nic, wanted } => format!(
                 "sieťová karta „{nic}“ nesie Dante a jej ovládač nie je podľa štandardu \
                  sieťových kariet (dstack) — nainštaluj {wanted}"
+            ),
+            Self::WiredNicNotOffered { nic, keyword } => format!(
+                "sieťová karta „{nic}“ nesie Dante a jej ovládač neponúka nastavenie „{keyword}“, \
+                 ktoré štandard sieťových kariet (dstack) vyžaduje"
             ),
             Self::DanteNicNoStandard { nic } => format!(
                 "sieťová karta „{nic}“ nesie Dante a štandard sieťových kariet (dstack) tento \

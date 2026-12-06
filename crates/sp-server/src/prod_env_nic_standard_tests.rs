@@ -122,6 +122,10 @@ fn a_shape_the_gate_does_not_know_is_an_error() {
     };
     let ok = NicStandard::parse(&file(r#"{"key": "A", "expected": "1"}"#)).unwrap();
     assert_eq!(ok.values_for(r"USB\VID_1\2").map(<[_]>::len), Some(1));
+    let any = NicStandard::parse(&file(r#"{"key": "A", "expected": ["1", "2"]}"#)).unwrap();
+    let want = &any.values_for(r"USB\VID_1\2").unwrap()[0].want;
+    assert!(want.holds("2"));
+    assert!(!want.holds("3"));
     for bad in [
         r#"{"key": "A", "expected": "1", "compare": "lt"}"#,
         r#"{"key": "A", "expected": "1", "absent": "skip"}"#,
@@ -184,4 +188,39 @@ fn the_driver_is_judged_by_the_files_rule() {
         DriverCheck::Holds
     );
     assert_eq!(std.wanted_driver(r"PCI\VEN_8086&DEV_15F3\1"), None);
+}
+
+/// SongPlayer's every-NIC rule (`ALWAYS` at 0, `PnPCapabilities` with 0x08)
+/// is listed first and an entry's value of the same keyword is then not
+/// read again: every entry must agree with it, or a change of the standard
+/// would go unseen.
+#[test]
+fn every_entry_agrees_with_songplayers_own_every_nic_rule() {
+    use super::super::{ALWAYS, PNP_CAPABILITIES};
+    let std = embedded().unwrap();
+    for id in [
+        r"USB\VID_0BDA&PID_8156\1",
+        r"USB\VID_0BDA&PID_8153\1",
+        r"PCI\VEN_10EC&DEV_8125&1",
+        r"PCI\VEN_10EC&DEV_8168&1",
+    ] {
+        for v in std.values_for(id).unwrap() {
+            if ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword)) {
+                assert_eq!(
+                    v.want,
+                    want(&["0"], Compare::Equals, false),
+                    "{id} {}",
+                    v.keyword
+                );
+            }
+            if v.keyword.eq_ignore_ascii_case(PNP_CAPABILITIES) {
+                assert_eq!(v.want, want(&["8"], Compare::Bits, false), "{id}");
+            }
+        }
+    }
+    for v in std.eee() {
+        if ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword)) {
+            assert!(v.want.holds("0") && !v.want.holds("1"), "{}", v.keyword);
+        }
+    }
 }
