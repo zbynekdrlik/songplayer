@@ -46,7 +46,8 @@ use std::net::Ipv4Addr;
 
 use sp_core::prod_env::EnvProblem;
 use sp_core::prod_env::network::{
-    Binding, DANTE_LEG_METRIC, DanteLegView, NETBIOS_DISABLED, NetProblem, TwoNetworksView,
+    Binding, DANTE_LEG_METRIC, DanteLegView, NETBIOS_DISABLED, NetProblem, NicLinkView,
+    TwoNetworksView,
 };
 
 use super::audio::Reading;
@@ -117,6 +118,10 @@ pub struct AdapterRow {
     pub state: Option<u32>,
     /// `InterfaceOperationalStatus` (1 up, 2 down).
     pub oper: Option<u32>,
+    /// #346: `Speed`, the negotiated link in bits per second.
+    pub speed: Option<u64>,
+    /// #346: `FullDuplex`.
+    pub full_duplex: Option<bool>,
 }
 
 /// One physical adapter as §6.1 judges it.
@@ -127,6 +132,10 @@ pub struct PhysicalNic {
     pub enabled: bool,
     /// Connected (`InterfaceOperationalStatus` up).
     pub up: bool,
+    /// #346: the negotiated link, bits per second (`None`: not read).
+    pub speed: Option<u64>,
+    /// #346: the link is full duplex (`None`: not read).
+    pub full_duplex: Option<bool>,
 }
 
 /// The physical adapters among `rows`: a connector and not virtual (`Err`:
@@ -153,6 +162,8 @@ pub fn physical_nics(rows: &[AdapterRow]) -> Result<Vec<PhysicalNic>, String> {
             name,
             enabled: state != ADAPTER_DISABLED,
             up: oper == ADAPTER_OPER_UP,
+            speed: row.speed,
+            full_duplex: row.full_duplex,
         });
     }
     Ok(nics)
@@ -683,6 +694,16 @@ pub fn view(f: &NetworkFacts) -> TwoNetworksView {
                 .collect()
         }),
         legs,
+        links: f.physical.as_ref().map(|nics| {
+            nics.iter()
+                .filter(|i| i.enabled)
+                .map(|i| NicLinkView {
+                    nic: i.name.clone(),
+                    speed: i.speed.map(link::speed_text),
+                    full_duplex: i.full_duplex,
+                })
+                .collect()
+        }),
     }
 }
 
@@ -745,15 +766,24 @@ pub fn snv_adapter_rows() -> Vec<AdapterRow> {
         is_virtual: Some(is_virtual),
         state: Some(state),
         oper: Some(oper),
+        ..AdapterRow::default()
     };
     vec![
-        row("Ethernet 4", true, false, 2, 1),
+        // #346: read with dstack's checker on 6.12.2026, 2.5 Gbps full.
+        AdapterRow {
+            speed: Some(2_500_000_000),
+            full_duplex: Some(true),
+            ..row("Ethernet 4", true, false, 2, 1)
+        },
         row("Ethernet", true, false, 3, 2),
         row("Dante70", false, true, 2, 1),
         row("Wi-Fi", true, false, 3, 2),
         row("Bluetooth Network Connection", false, true, 2, 2),
     ]
 }
+
+#[path = "prod_env_network_link.rs"]
+pub mod link;
 
 #[cfg(windows)]
 #[path = "prod_env_network_win.rs"]

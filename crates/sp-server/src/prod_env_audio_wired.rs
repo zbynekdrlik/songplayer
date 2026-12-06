@@ -418,6 +418,20 @@ fn driver_problem(nic: &WiredNicFacts) -> Option<EnvProblem> {
     }
 }
 
+/// #346: the negotiated link the entry of the wired adapter named `name`
+/// wants (`link:speed`, `link:duplex`), by its hardware id; `None` when no
+/// adapter of that name was read, its hardware id is unknown, or no entry
+/// matches it.
+pub fn link_wants(nics: &Option<Vec<WiredNicFacts>>, name: &str) -> Option<&'static [EntryValue]> {
+    let nic = nics.as_ref()?.iter().find(|n| {
+        n.name
+            .as_deref()
+            .is_some_and(|n| n.trim().eq_ignore_ascii_case(name.trim()))
+    })?;
+    let hardware_id = nic.driver.hardware_id.as_deref()?;
+    nic_standard::embedded().ok()?.link_for(hardware_id)
+}
+
 /// Whether an adapter cannot be judged: no class instance, no device, a
 /// value unread, or (on a Dante leg, where the driver is judged) a driver
 /// fact unread.

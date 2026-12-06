@@ -3,7 +3,8 @@
 
 use super::super::EnvProblem;
 use super::{
-    Binding, DANTE_LEG_METRIC, DanteLegView, NETBIOS_DISABLED, NetProblem, TwoNetworksView, list_sk,
+    Binding, DANTE_LEG_METRIC, DanteLegView, NETBIOS_DISABLED, NetProblem, NicLinkView,
+    TwoNetworksView, list_sk,
 };
 
 fn s(v: &str) -> String {
@@ -108,6 +109,25 @@ fn every_problem() -> Vec<(NetProblem, &'static str, &'static str)> {
              vypnuté)",
         ),
         (
+            NetProblem::LinkSlow {
+                nic: s("Ethernet 4"),
+                speed: s("100 Mbps"),
+                wanted: vec![s("2.5 Gbps"), s("1 Gbps")],
+            },
+            "dante_leg_link_slow",
+            "sieťová karta „Ethernet 4“, ktorá nesie sieť Dante, sa pripojila rýchlosťou 100 \
+             Mbps (podľa štandardu sieťových kariet dstack má mať 2.5 Gbps alebo 1 Gbps) — \
+             skontroluj kábel, port prepínača a kartu",
+        ),
+        (
+            NetProblem::LinkHalfDuplex {
+                nic: s("Ethernet 4"),
+            },
+            "dante_leg_link_half_duplex",
+            "sieťová karta „Ethernet 4“, ktorá nesie sieť Dante, sa pripojila v polovičnom \
+             duplexe (má byť plný duplex) — skontroluj kábel, port prepínača a kartu",
+        ),
+        (
             NetProblem::UnreadableDanteOutputs,
             "unreadable:dante_outputs",
             "zvukové výstupy sa nepodarilo prečítať (nevie sa, či má počítač sieť Dante)",
@@ -187,6 +207,11 @@ fn the_view_serializes_every_field_by_name() {
             file_sharing_bound: Some(false),
             client_bound: Some(false),
         }],
+        links: Some(vec![NicLinkView {
+            nic: s("Ethernet 4"),
+            speed: Some(s("2.5 Gbps")),
+            full_duplex: Some(true),
+        }]),
     };
     let json = serde_json::to_value(&view).unwrap();
     assert_eq!(
@@ -207,6 +232,7 @@ fn the_view_serializes_every_field_by_name() {
                 "file_sharing_bound": false,
                 "client_bound": false,
             }],
+            "links": [{"nic": "Ethernet 4", "speed": "2.5 Gbps", "full_duplex": true}],
         })
     );
     let back: TwoNetworksView = serde_json::from_value(json).unwrap();

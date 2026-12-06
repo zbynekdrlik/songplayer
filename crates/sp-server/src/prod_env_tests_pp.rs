@@ -97,6 +97,8 @@ fn pp() -> EnvFacts {
         name: name.to_string(),
         enabled: true,
         up,
+        speed: None,
+        full_duplex: None,
     };
     let mut facts = EnvFacts {
         network: NetworkFacts {
@@ -243,6 +245,54 @@ fn the_adapter_carrying_the_dante_leg_is_judged() {
     );
 }
 
+/// #346 part 2, end to end: resolume-pp's 28.11.2026 boot (dstack#425),
+/// its `Ethernet 4` RTL8156 carrying the leg at 100 Mbps half duplex, is
+/// named by the whole verdict after every other problem, by the adapter's
+/// entry of the standard (found through its hardware id); at 2.5 Gbps full
+/// it holds. With no Dante leg nothing of the link is judged.
+#[test]
+fn a_slow_half_duplex_link_on_the_leg_is_named() {
+    let mut snv = super::production();
+    with_rtl8156(&mut snv, Reading::Value("8".to_string()), true, REALTEK);
+    let mut slow = snv.clone();
+    let adapter = &mut slow.network.physical.as_mut().unwrap()[0];
+    assert_eq!(adapter.name, "Ethernet 4");
+    (adapter.speed, adapter.full_duplex) = (Some(100_000_000), Some(false));
+    let problems = verdict(&slow).problems;
+    let codes: Vec<String> = problems.iter().map(EnvProblem::code).collect();
+    assert!(
+        codes.ends_with(&[
+            "dante_leg_link_slow".to_string(),
+            "dante_leg_link_half_duplex".to_string()
+        ]),
+        "{codes:?}"
+    );
+    assert!(
+        problems.contains(&EnvProblem::Network(
+            sp_core::prod_env::network::NetProblem::LinkSlow {
+                nic: "Ethernet 4".to_string(),
+                speed: "100 Mbps".to_string(),
+                wanted: vec!["2.5 Gbps".to_string()],
+            }
+        )),
+        "{problems:?}"
+    );
+    let shown = status_of(&Check::Read(slow.clone()), 1).0;
+    let links = shown.two_networks.unwrap().links.unwrap();
+    assert_eq!(links[0].speed.as_deref(), Some("100 Mbps"));
+    assert_eq!(links[0].full_duplex, Some(false));
+    let mut no_leg = slow;
+    no_leg.network.dante_ips = Some(Vec::new());
+    assert!(
+        !verdict(&no_leg)
+            .problems
+            .iter()
+            .any(|p| p.code().starts_with("dante_leg_link")),
+        "{:?}",
+        verdict(&no_leg).problems
+    );
+}
+
 /// The carriers: each leg's own interface, and behind a VLAN the one
 /// physical adapter up; with two up, which one carries it is not known.
 #[test]
@@ -254,11 +304,15 @@ fn the_leg_s_carriers_are_its_interface_and_the_one_adapter_up() {
             name: "Ethernet 4".to_string(),
             enabled: true,
             up: true,
+            speed: None,
+            full_duplex: None,
         },
         PhysicalNic {
             name: "Ethernet".to_string(),
             enabled: true,
             up: true,
+            speed: None,
+            full_duplex: None,
         },
     ]);
     assert_eq!(network::leg_carriers(&two_up), ["Dante70".to_string()]);

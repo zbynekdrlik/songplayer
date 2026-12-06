@@ -8,7 +8,7 @@
 use std::net::Ipv4Addr;
 
 use sp_core::prod_env::EnvProblem;
-use sp_core::prod_env::network::{Binding, DanteLegView, NetProblem, TwoNetworksView};
+use sp_core::prod_env::network::{Binding, DanteLegView, NetProblem, NicLinkView, TwoNetworksView};
 
 use super::super::audio::Reading;
 use super::super::audio::read::RegValue;
@@ -168,6 +168,7 @@ fn adapter(name: &str, state: u32, oper: u32) -> AdapterRow {
         is_virtual: Some(false),
         state: Some(state),
         oper: Some(oper),
+        ..AdapterRow::default()
     }
 }
 
@@ -260,6 +261,11 @@ fn snv_s_view_names_every_fact() {
                 file_sharing_bound: Some(false),
                 client_bound: Some(false),
             }],
+            links: Some(vec![NicLinkView {
+                nic: s("Ethernet 4"),
+                speed: Some(s("2.5 Gbps")),
+                full_duplex: Some(true),
+            }]),
         }
     );
 }
@@ -392,6 +398,8 @@ fn an_adapter_is_physical_by_its_connector_and_not_virtual() {
         name: s("x"),
         enabled: true,
         up: true,
+        speed: None,
+        full_duplex: None,
     };
     assert_eq!(physical_nics(&[row(true, false)]), Ok(vec![one]));
     assert_eq!(physical_nics(&[row(true, true)]), Ok(Vec::new()));
@@ -404,16 +412,22 @@ fn an_adapter_is_physical_by_its_connector_and_not_virtual() {
                 name: s("Ethernet 4"),
                 enabled: true,
                 up: true,
+                speed: Some(2_500_000_000),
+                full_duplex: Some(true),
             },
             PhysicalNic {
                 name: s("Ethernet"),
                 enabled: false,
                 up: false,
+                speed: None,
+                full_duplex: None,
             },
             PhysicalNic {
                 name: s("Wi-Fi"),
                 enabled: false,
                 up: false,
+                speed: None,
+                full_duplex: None,
             },
         ])
     );
