@@ -298,7 +298,9 @@ fn value_of(
 /// class key's `MatchingDeviceId`, else the device instance id (a PCI or USB
 /// instance id starts with its hardware id; a software adapter's,
 /// `ROOT\NET\0000`, does not, which is why the instance is the last
-/// resort). One that cannot be read marks the driver unread.
+/// resort). Only the FIRST entry counts, as dstack's checker takes it (a
+/// blank one reads as none). One that cannot be read marks the driver
+/// unread.
 fn hardware_id(
     reg: &dyn RegistryRead,
     key: &str,
@@ -306,14 +308,14 @@ fn hardware_id(
     errors: &mut Vec<String>,
 ) -> Option<String> {
     let device = nic.device.clone()?;
-    let listed = match reg.value(&format!(r"{DEVICE_ENUM}\{device}"), "HardwareID") {
+    let mut read = |key: &str, name: &str| match reg.value(key, name) {
         RegValue::Multi(ids) => ids
-            .into_iter()
+            .first()
             .map(|id| id.trim().to_string())
-            .find(|id| !id.is_empty()),
+            .filter(|id| !id.is_empty()),
         RegValue::Failed(code) => {
             errors.push(format!(
-                "the network adapter {}'s HardwareID could not be read (error {code})",
+                "the network adapter {}'s {name} could not be read (error {code})",
                 nic.guid
             ));
             nic.driver_unread = true;
@@ -321,8 +323,8 @@ fn hardware_id(
         }
         value => text_of(value),
     };
-    listed
-        .or_else(|| text_of(reg.value(key, "MatchingDeviceId")))
+    read(&format!(r"{DEVICE_ENUM}\{device}"), "HardwareID")
+        .or_else(|| read(key, "MatchingDeviceId"))
         .or(Some(device))
 }
 

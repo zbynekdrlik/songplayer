@@ -411,12 +411,30 @@ fn the_entry_is_matched_by_the_first_hardware_id() {
             nic: "Dante".to_string()
         }]
     );
-    // Unreadable: unreadable on the leg, never a wrong driver.
-    reg.set(&device, "HardwareID", RegValue::Failed(5));
+    // Only the first entry counts, as dstack's checker reads it.
+    reg.set(
+        &device,
+        "HardwareID",
+        RegValue::Multi(vec![" ".to_string(), "RTK_VLANMP".to_string()]),
+    );
     assert_eq!(
         problems(&read(&reg)),
-        [EnvProblem::WiredNicUnreadable {
+        [EnvProblem::DanteNicNoStandard {
             nic: "Dante".to_string()
         }]
     );
+    // Unreadable (HardwareID, or MatchingDeviceId when that is absent, alone
+    // or with another driver fact): unreadable on the leg, never a wrong
+    // driver.
+    let unread = [EnvProblem::WiredNicUnreadable {
+        nic: "Dante".to_string(),
+    }];
+    reg.set(&device, "HardwareID", RegValue::Failed(5));
+    assert_eq!(problems(&read(&reg)), unread);
+    reg.set(&key, "DriverVersion", RegValue::Failed(5));
+    assert_eq!(problems(&read(&reg)), unread);
+    reg.set(&key, "DriverVersion", t("10.4.1117.2020"));
+    reg.set(&device, "HardwareID", RegValue::Absent);
+    reg.set(&key, "MatchingDeviceId", RegValue::Failed(5));
+    assert_eq!(problems(&read(&reg)), unread);
 }
