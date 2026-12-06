@@ -353,3 +353,70 @@ fn the_setup_scripts_rtl8156_values_are_the_standards() {
     let blocker = format!("New-ProdPcBlocker '{code}' ");
     assert!(script.contains(&blocker), "{blocker}");
 }
+
+/// The entry is matched by the device's first hardware id, as dstack reads
+/// it: a software adapter's instance id (`ROOT\NET\0000`) is not its
+/// hardware id. resolume-snv's `Dante70` is Realtek's VLAN adapter
+/// (`RTK_VLANMP`, `RtVlan640.sys`), which the standard allows from
+/// 10.4.1117.2020; the class key's `MatchingDeviceId` is the fallback.
+#[test]
+fn the_entry_is_matched_by_the_first_hardware_id() {
+    let vlan = r"ROOT\NET\0000";
+    let mut reg = dante_box();
+    let key = class_key("0014");
+    reg.set(&key, "DeviceInstanceID", t(vlan));
+    reg.set(
+        &key,
+        "DriverDesc",
+        t("Realtek Virtual Miniport Driver for Dante70"),
+    );
+    reg.set(&key, "DriverVersion", t("10.4.1117.2020"));
+    let device = format!(r"{DEVICE_ENUM}\{vlan}");
+    reg.set(
+        &device,
+        "HardwareID",
+        RegValue::Multi(vec!["RTK_VLANMP".to_string(), String::new()]),
+    );
+    reg.set(&device, "Service", t("RtVlan640"));
+    let nics = read(&reg);
+    assert_eq!(
+        nics.as_ref().unwrap()[0].driver.hardware_id.as_deref(),
+        Some("RTK_VLANMP")
+    );
+    assert_eq!(
+        nics.as_ref().unwrap()[0].driver.file.as_deref(),
+        Some("RtVlan640.sys")
+    );
+    assert_eq!(problems(&nics), []);
+    reg.set(&key, "DriverVersion", t("10.4.1000.2019"));
+    let wanted = embedded().unwrap().wanted_driver("RTK_VLANMP").unwrap();
+    assert_eq!(
+        problems(&read(&reg)),
+        [EnvProblem::DanteNicDriverOld {
+            nic: "Dante".to_string(),
+            wanted
+        }]
+    );
+    // No HardwareID: the class key's MatchingDeviceId.
+    reg.set(&key, "DriverVersion", t("10.4.1117.2020"));
+    reg.set(&device, "HardwareID", RegValue::Absent);
+    reg.set(&key, "MatchingDeviceId", t("rtk_vlanmp"));
+    assert_eq!(problems(&read(&reg)), []);
+    // Neither: the instance id, which no entry matches (a Realtek adapter
+    // by its description, so the standard does not know it).
+    reg.set(&key, "MatchingDeviceId", RegValue::Absent);
+    assert_eq!(
+        problems(&read(&reg)),
+        [EnvProblem::DanteNicNoStandard {
+            nic: "Dante".to_string()
+        }]
+    );
+    // Unreadable: unreadable on the leg, never a wrong driver.
+    reg.set(&device, "HardwareID", RegValue::Failed(5));
+    assert_eq!(
+        problems(&read(&reg)),
+        [EnvProblem::WiredNicUnreadable {
+            nic: "Dante".to_string()
+        }]
+    );
+}

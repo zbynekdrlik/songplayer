@@ -16,7 +16,8 @@
 //! #346: beyond SongPlayer's own every-NIC values ([`ALWAYS`], decided to
 //! stay until dstack#465 covers them), what an adapter must hold is dstack's
 //! NIC standard ([`nic_standard`], the pinned crate's file): its every-NIC
-//! EEE rule on every adapter, and on the adapter that carries a Dante leg
+//! EEE rule on every adapter (its keyword list; its display-name pattern
+//! is not read yet), and on the adapter that carries a Dante leg
 //! the entry matching its hardware id (values and driver). A Realtek
 //! adapter there with no entry fails.
 
@@ -232,7 +233,12 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
             return nic;
         }
     };
-    let entry = nic.device.as_deref().and_then(|d| standard.values_for(d));
+    nic.driver.hardware_id = hardware_id(reg, &key, &mut nic, errors);
+    let entry = nic
+        .driver
+        .hardware_id
+        .as_deref()
+        .and_then(|h| standard.values_for(h));
     let params = entry
         .is_some_and(|values| !values.is_empty())
         .then(|| reg.subkeys(&format!(r"{key}\Ndi\Params")).ok())
@@ -287,9 +293,42 @@ fn value_of(
     reading_of(reg.value(&format!(r"{key}\Ndi\Params\{keyword}"), "default"))
 }
 
+/// The device's first hardware id, as dstack's checkers read it and its
+/// entries match it: `Enum\<device>\HardwareID`'s first entry, else the
+/// class key's `MatchingDeviceId`, else the device instance id (a PCI or USB
+/// instance id starts with its hardware id; a software adapter's,
+/// `ROOT\NET\0000`, does not, which is why the instance is the last
+/// resort). One that cannot be read marks the driver unread.
+fn hardware_id(
+    reg: &dyn RegistryRead,
+    key: &str,
+    nic: &mut WiredNicFacts,
+    errors: &mut Vec<String>,
+) -> Option<String> {
+    let device = nic.device.clone()?;
+    let listed = match reg.value(&format!(r"{DEVICE_ENUM}\{device}"), "HardwareID") {
+        RegValue::Multi(ids) => ids
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .find(|id| !id.is_empty()),
+        RegValue::Failed(code) => {
+            errors.push(format!(
+                "the network adapter {}'s HardwareID could not be read (error {code})",
+                nic.guid
+            ));
+            nic.driver_unread = true;
+            None
+        }
+        value => text_of(value),
+    };
+    listed
+        .or_else(|| text_of(reg.value(key, "MatchingDeviceId")))
+        .or(Some(device))
+}
+
 /// The adapter's driver as dstack's verdict reads it: the class key's
-/// `ProviderName`, `DriverVersion` and `DriverDesc`, the device instance as
-/// its hardware id, and the file its service loads (`Enum\<device>\Service`,
+/// `ProviderName`, `DriverVersion` and `DriverDesc`, its hardware id
+/// ([`hardware_id`]), and the file its service loads (`Enum\<device>\Service`,
 /// then that service's `ImagePath`). A value that cannot be read marks the
 /// driver unread, never a wrong driver.
 fn driver_facts(
@@ -320,10 +359,10 @@ fn driver_facts(
         let image = text(&format!(r"{SERVICES}\{service}"), "ImagePath");
         driver_file(&service, image.as_deref())
     });
-    nic.driver_unread = unread;
+    nic.driver_unread |= unread;
     nic.driver = DriverFacts {
         provider,
-        hardware_id: nic.device.clone(),
+        hardware_id: nic.driver.hardware_id.clone(),
         file,
         version,
         description: nic.description.clone(),

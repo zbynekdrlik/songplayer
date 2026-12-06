@@ -17,7 +17,9 @@
 //! status but `report` (an `open` value is the standard's value until its
 //! measurement decides). Left out: the `low_latency` profile (SongPlayer's
 //! PCs run the normal one) and the negotiated link (`link:speed`,
-//! `link:duplex`: not a registry value, #346 part 2).
+//! `link:duplex`: not a registry value, #346 part 2) and the `eee` rule's
+//! display-name pattern (a keyword outside its list judged by the driver's
+//! display name: no `Ndi\Params` description is read yet).
 
 use std::sync::OnceLock;
 

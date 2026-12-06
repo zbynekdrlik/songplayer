@@ -223,4 +223,22 @@ fn every_entry_agrees_with_songplayers_own_every_nic_rule() {
             assert!(v.want.holds("0") && !v.want.holds("1"), "{}", v.keyword);
         }
     }
+    // An entry naming one of the EEE rule's other keywords must not be
+    // stricter than it (the every-NIC rule is listed first and wins).
+    for id in [
+        r"USB\VID_0BDA&PID_8156\1",
+        r"USB\VID_0BDA&PID_8153\1",
+        r"PCI\VEN_10EC&DEV_8125&1",
+    ] {
+        for v in std.values_for(id).unwrap() {
+            if let Some(e) = std
+                .eee()
+                .iter()
+                .find(|e| e.keyword.eq_ignore_ascii_case(&v.keyword))
+                && !ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword))
+            {
+                assert_eq!(v.want, e.want, "{id} {}", v.keyword);
+            }
+        }
+    }
 }
