@@ -93,6 +93,9 @@ pub enum NetProblem {
     },
     /// #346: the adapter that carries the leg negotiated half duplex.
     LinkHalfDuplex { nic: String },
+    /// #346: the negotiated speed or duplex of the adapter that carries the
+    /// leg could not be read (WMI gave none).
+    UnreadableLink { nic: String },
     /// The audio outputs could not be read: whether the PC has a Dante leg
     /// is unknown.
     UnreadableDanteOutputs,
@@ -123,6 +126,7 @@ impl NetProblem {
             }
             Self::LinkSlow { .. } => "dante_leg_link_slow".to_string(),
             Self::LinkHalfDuplex { .. } => "dante_leg_link_half_duplex".to_string(),
+            Self::UnreadableLink { .. } => "unreadable:dante_leg_link".to_string(),
             Self::UnreadableDanteOutputs => "unreadable:dante_outputs".to_string(),
             Self::UnreadableInterfaces => "unreadable:network_interfaces".to_string(),
             Self::UnreadableRoutes => "unreadable:default_routes".to_string(),
@@ -191,6 +195,10 @@ impl NetProblem {
             Self::LinkHalfDuplex { nic } => format!(
                 "sieťová karta „{nic}“, ktorá nesie sieť Dante, sa pripojila v polovičnom duplexe \
                  (má byť plný duplex) — skontroluj kábel, port prepínača a kartu"
+            ),
+            Self::UnreadableLink { nic } => format!(
+                "rýchlosť a duplex pripojenia sieťovej karty „{nic}“, ktorá nesie sieť Dante, sa \
+                 nepodarilo zistiť"
             ),
             Self::UnreadableDanteOutputs => {
                 "zvukové výstupy sa nepodarilo prečítať (nevie sa, či má počítač sieť Dante)"

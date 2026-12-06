@@ -254,6 +254,41 @@ fn a_keyword_the_driver_does_not_offer_is_named() {
     assert_eq!(problems(&read(&reg)), []);
 }
 
+/// #346 part 2, the precedence on the leg: the RTL8156B entry also names
+/// the every-NIC keywords (`*SelectiveSuspend`, `GigaLite`, …, its own
+/// `absent: fail`), and the every-NIC rule judges them: the standard
+/// driver 11.19 offers none of the power keywords (dstack's `every_nic`
+/// evidence), so with no value written they pass; a value written is
+/// judged, and a driver default on fails.
+#[test]
+fn the_every_nic_rule_judges_the_entrys_every_nic_keywords_on_the_leg() {
+    let all: Vec<&str> = leg_values().into_iter().map(|(k, _)| k).collect();
+    let power = ["EnableExtraPowerSaving", "GigaLite", "*SelectiveSuspend"];
+    let entry = embedded().unwrap().values_for(RTL8156).unwrap();
+    for keyword in power {
+        let named = entry.iter().find(|v| v.keyword == keyword);
+        assert!(named.is_some_and(|v| !v.want.absent_passes), "{keyword}");
+    }
+    let mut reg = standard_box();
+    offering(&mut reg, &all);
+    for keyword in power {
+        reg.set(&class_key("0014"), keyword, RegValue::Absent);
+    }
+    assert_eq!(problems(&read(&reg)), []);
+    reg.set(&class_key("0014"), "*SelectiveSuspend", t("1"));
+    assert_eq!(
+        problems(&read(&reg)),
+        [value_problem("*SelectiveSuspend", Some("1"))]
+    );
+    reg.set(&class_key("0014"), "*SelectiveSuspend", RegValue::Absent);
+    let params = format!(r"{}\Ndi\Params\GigaLite", class_key("0014"));
+    reg.set(&params, "default", t("1"));
+    assert_eq!(
+        problems(&read(&reg)),
+        [value_problem("GigaLite", Some("1"))]
+    );
+}
+
 /// The keyword list unread: taken as offered (a missing value is named,
 /// never the driver); a value that cannot be read stays unreadable.
 #[test]

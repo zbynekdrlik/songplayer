@@ -47,32 +47,28 @@ pub fn duplex_text(full: bool) -> &'static str {
 /// One carrier's link problems, in order: unread, too slow, half duplex.
 fn carrier_problems(nic: &PhysicalNic, wants: &[EntryValue]) -> Vec<NetProblem> {
     let want = |key: &str| wants.iter().find(|v| v.keyword == key).map(|v| &v.want);
+    let (speed, duplex) = (want(LINK_SPEED), want(LINK_DUPLEX));
     let mut problems = Vec::new();
-    let unread = NetProblem::UnreadableLeg {
-        nic: nic.name.clone(),
-    };
-    if let Some(want) = want(LINK_SPEED) {
-        match nic.speed {
-            None => problems.push(unread.clone()),
-            Some(bps) if !want.holds(&speed_text(bps)) => problems.push(NetProblem::LinkSlow {
-                nic: nic.name.clone(),
-                speed: speed_text(bps),
-                wanted: want.expected.clone(),
-            }),
-            Some(_) => {}
-        }
+    if (speed.is_some() && nic.speed.is_none()) || (duplex.is_some() && nic.full_duplex.is_none()) {
+        problems.push(NetProblem::UnreadableLink {
+            nic: nic.name.clone(),
+        });
     }
-    if let Some(want) = want(LINK_DUPLEX) {
-        match nic.full_duplex {
-            None if !problems.contains(&unread) => problems.push(unread),
-            None => {}
-            Some(full) if !want.holds(duplex_text(full)) => {
-                problems.push(NetProblem::LinkHalfDuplex {
-                    nic: nic.name.clone(),
-                })
-            }
-            Some(_) => {}
-        }
+    if let (Some(want), Some(bps)) = (speed, nic.speed)
+        && !want.holds(&speed_text(bps))
+    {
+        problems.push(NetProblem::LinkSlow {
+            nic: nic.name.clone(),
+            speed: speed_text(bps),
+            wanted: want.expected.clone(),
+        });
+    }
+    if let (Some(want), Some(full)) = (duplex, nic.full_duplex)
+        && !want.holds(duplex_text(full))
+    {
+        problems.push(NetProblem::LinkHalfDuplex {
+            nic: nic.name.clone(),
+        });
     }
     problems
 }

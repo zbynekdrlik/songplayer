@@ -110,7 +110,7 @@ fn any_speed_the_entry_lists_holds() {
 /// A speed or duplex WMI did not give is unreadable, named once.
 #[test]
 fn an_unread_link_is_unreadable_once() {
-    let unread = EnvProblem::Network(NetProblem::UnreadableLeg {
+    let unread = EnvProblem::Network(NetProblem::UnreadableLink {
         nic: "Ethernet 4".to_string(),
     });
     for (speed, full) in [

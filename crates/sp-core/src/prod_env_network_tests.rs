@@ -128,6 +128,14 @@ fn every_problem() -> Vec<(NetProblem, &'static str, &'static str)> {
              duplexe (má byť plný duplex) — skontroluj kábel, port prepínača a kartu",
         ),
         (
+            NetProblem::UnreadableLink {
+                nic: s("Ethernet 4"),
+            },
+            "unreadable:dante_leg_link",
+            "rýchlosť a duplex pripojenia sieťovej karty „Ethernet 4“, ktorá nesie sieť Dante, \
+             sa nepodarilo zistiť",
+        ),
+        (
             NetProblem::UnreadableDanteOutputs,
             "unreadable:dante_outputs",
             "zvukové výstupy sa nepodarilo prečítať (nevie sa, či má počítač sieť Dante)",
