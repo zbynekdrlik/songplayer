@@ -8,18 +8,20 @@
 //!
 //! dstack's own [`standard::Standard`] parses the entries' match and driver
 //! rule (and [`dstack::lso::driver_verdict`] judges a driver as dstack's
-//! checkers do); an entry's `values[]` and the every-NIC `eee` rule are not
-//! in it, so this module parses them from the same text and finds an entry
-//! through dstack's [`standard::Standard::windows_entry`].
+//! checkers do) and the two every-NIC rules (`eee`, `every_nic`, dstack
+//! v0.6.251, standard version 10); an entry's `values[]` are not in it, so
+//! this module parses them from the same text and finds an entry through
+//! dstack's [`standard::Standard::windows_entry`].
 //!
 //! Judged from an entry (`tools/windows/nic-standard-check.ps1`'s rules):
 //! `compare` equals (any case) / bits / contains, `absent: pass`, every
 //! status but `report` (an `open` value is the standard's value until its
 //! measurement decides). Left out: the `low_latency` profile (SongPlayer's
-//! PCs run the normal one) and the negotiated link (`link:speed`,
-//! `link:duplex`: not a registry value, #346 part 2) and the `eee` rule's
-//! display-name pattern (a keyword outside its list judged by the driver's
-//! display name: no `Ndi\Params` description is read yet).
+//! PCs run the normal one) and the every-NIC rules' display-name pattern (a
+//! keyword outside their lists judged by the driver's display name: no
+//! `Ndi\Params` description is read yet). The negotiated link
+//! (`link:speed`, `link:duplex`) is no registry value: [`NicStandard::link_for`]
+//! gives it to the two-network check, which reads it from WMI.
 
 use std::sync::OnceLock;
 
@@ -80,17 +82,20 @@ pub struct EntryValue {
 pub struct NicStandard {
     /// dstack's own parse: the entries' match and driver rule.
     dstack: standard::Standard,
-    /// Each entry's judged values, by entry id.
+    /// Each entry's judged registry values, by entry id.
     values: Vec<(String, Vec<EntryValue>)>,
-    /// The every-NIC EEE rule: its Windows keywords, each at a value in
-    /// its `off` list, absent passes.
-    eee: Vec<EntryValue>,
+    /// Each entry's negotiated link values (`link:speed`, `link:duplex`),
+    /// by entry id.
+    links: Vec<(String, Vec<EntryValue>)>,
+    /// The two every-NIC rules (`eee`, then `every_nic`): each Windows
+    /// keyword at a value in its rule's `off` list; a keyword the driver
+    /// does not offer passes (absent passes).
+    wired: Vec<EntryValue>,
 }
 
 #[derive(Deserialize)]
 struct FileShape {
     adapters: Vec<FileEntry>,
-    eee: FileEee,
 }
 
 #[derive(Deserialize)]
@@ -118,22 +123,15 @@ enum Expected {
     Any(Vec<String>),
 }
 
-#[derive(Deserialize)]
-struct FileEee {
-    windows: FileEeeWindows,
-}
-
-#[derive(Deserialize)]
-struct FileEeeWindows {
-    keywords: Vec<String>,
-    off: Vec<String>,
-}
+/// The prefix of an entry's negotiated-link keys (`link:speed`,
+/// `link:duplex`).
+pub const LINK: &str = "link:";
 
 /// A value the gate judges, or `None` for one it leaves out (above).
 fn judged(value: FileValue) -> Result<Option<EntryValue>, String> {
     let status = value.status.as_deref().unwrap_or("settled");
     let profile = value.profile.as_deref().unwrap_or("normal");
-    if status == "report" || profile != "normal" || value.key.starts_with("link:") {
+    if status == "report" || profile != "normal" {
         return Ok(None);
     }
     let compare = match value.compare.as_deref().unwrap_or("equals") {
@@ -169,35 +167,48 @@ impl NicStandard {
         let dstack = standard::Standard::parse(text).map_err(|e| e.to_string())?;
         let shape: FileShape = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mut values = Vec::new();
+        let mut links = Vec::new();
         for entry in shape.adapters.into_iter().filter(|e| e.os == "windows") {
-            let mut judged_values = Vec::new();
+            let (mut registry, mut link) = (Vec::new(), Vec::new());
             for value in entry.values {
-                if let Some(v) = judged(value).map_err(|e| format!("{}: {e}", entry.id))? {
-                    judged_values.push(v);
+                match judged(value).map_err(|e| format!("{}: {e}", entry.id))? {
+                    Some(v) if v.keyword.starts_with(LINK) => link.push(v),
+                    Some(v) => registry.push(v),
+                    None => {}
                 }
             }
-            values.push((entry.id, judged_values));
+            links.push((entry.id.clone(), link));
+            values.push((entry.id, registry));
         }
-        let off = shape.eee.windows.off;
-        let eee = shape
-            .eee
-            .windows
-            .keywords
+        let wired = [&dstack.eee, &dstack.every_nic]
             .into_iter()
-            .map(|keyword| EntryValue {
-                keyword,
-                want: Want {
-                    expected: off.clone(),
-                    compare: Compare::Equals,
-                    absent_passes: true,
-                },
+            .flat_map(|rule| {
+                rule.windows.keywords.iter().map(|keyword| EntryValue {
+                    keyword: keyword.clone(),
+                    want: Want {
+                        expected: rule.windows.off.clone(),
+                        compare: Compare::Equals,
+                        absent_passes: true,
+                    },
+                })
             })
             .collect();
         Ok(Self {
             dstack,
             values,
-            eee,
+            links,
+            wired,
         })
+    }
+
+    /// The negotiated link the entry matching `hardware_id` wants
+    /// (`link:speed`, `link:duplex`; `None`: no entry).
+    pub fn link_for(&self, hardware_id: &str) -> Option<&[EntryValue]> {
+        let entry = self.dstack.windows_entry(hardware_id)?;
+        self.links
+            .iter()
+            .find(|(id, _)| *id == entry.id)
+            .map(|(_, values)| values.as_slice())
     }
 
     /// The values the entry matching `hardware_id` judges (`None`: no
@@ -211,9 +222,10 @@ impl NicStandard {
             .map(|(_, values)| values.as_slice())
     }
 
-    /// The every-NIC EEE rule's keywords.
-    pub fn eee(&self) -> &[EntryValue] {
-        &self.eee
+    /// The every-NIC rules' keywords (`eee`'s, then `every_nic`'s: dstack's
+    /// [`standard::Standard::wired_windows_keywords`] order).
+    pub fn wired(&self) -> &[EntryValue] {
+        &self.wired
     }
 
     /// The driver judged against the standard (dstack's own verdict).

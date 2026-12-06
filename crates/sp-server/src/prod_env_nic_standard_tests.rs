@@ -40,8 +40,8 @@ fn the_pinned_standard_parses_and_names_the_rtl8156s_queue() {
     );
 }
 
-/// Left out: `report` values, the `low_latency` profile, the negotiated
-/// link (part 2).
+/// Left out of the registry values: `report` values, the `low_latency`
+/// profile, the negotiated link (its own list, [`NicStandard::link_for`]).
 #[test]
 fn report_values_another_profile_and_the_link_are_not_judged() {
     let std = embedded().unwrap();
@@ -63,6 +63,35 @@ fn report_values_another_profile_and_the_link_are_not_judged() {
     assert!(keys.contains(&"ASPM"), "{keys:?}");
 }
 
+/// The negotiated link is the entry's own list (the two-network check reads
+/// it from WMI): RTL8156B 2.5 Gbps full, RTL8125 / RTL8168 2.5 or 1 Gbps; an
+/// entry with none (the Realtek VLAN adapter) gives an empty list, no entry
+/// none.
+#[test]
+fn the_link_is_the_entrys_own_list() {
+    let std = embedded().unwrap();
+    let link = std.link_for(RTL8156).unwrap();
+    let of = |key: &str| link.iter().find(|v| v.keyword == key).map(|v| &v.want);
+    assert_eq!(
+        of("link:speed"),
+        Some(&want(&["2.5 Gbps"], Compare::Equals, false))
+    );
+    assert_eq!(
+        of("link:duplex"),
+        Some(&want(&["Full"], Compare::Equals, false))
+    );
+    assert_eq!(link.len(), 2, "{link:?}");
+    let pci = std.link_for(r"PCI\VEN_10EC&DEV_8125&SUBSYS_0").unwrap();
+    assert_eq!(
+        pci.iter()
+            .find(|v| v.keyword == "link:speed")
+            .map(|v| &v.want),
+        Some(&want(&["2.5 Gbps", "1 Gbps"], Compare::Equals, false))
+    );
+    assert_eq!(std.link_for("RTK_VLANMP\\0").map(<[_]>::len), Some(0));
+    assert!(std.link_for(r"PCI\VEN_8086&DEV_15F3\3&1").is_none());
+}
+
 #[test]
 fn an_entry_is_matched_by_its_hardware_id_prefix_in_any_case() {
     let std = embedded().unwrap();
@@ -72,16 +101,27 @@ fn an_entry_is_matched_by_its_hardware_id_prefix_in_any_case() {
     assert_eq!(std.values_for("RTK_VLANMP\\0").map(<[_]>::len), Some(0));
 }
 
+/// The two every-NIC rules (`eee`, `every_nic`, standard version 10) are
+/// the file's, in dstack's own order, each at its rule's off value; a
+/// keyword the driver does not offer passes.
 #[test]
-fn the_every_nic_eee_rule_is_the_files() {
+fn the_every_nic_rules_are_the_files() {
     let std = embedded().unwrap();
-    let keys: Vec<&str> = std.eee().iter().map(|v| v.keyword.as_str()).collect();
-    assert!(keys.contains(&"*EEE"), "{keys:?}");
-    assert!(keys.contains(&"GreenEthernet"), "{keys:?}");
-    assert!(keys.contains(&"EEELinkAdvertisement"), "{keys:?}");
-    assert!(std.eee().iter().all(|v| v.want.absent_passes));
-    assert!(std.eee()[0].want.holds("0"));
-    assert!(!std.eee()[0].want.holds("1"));
+    let keys: Vec<&str> = std.wired().iter().map(|v| v.keyword.as_str()).collect();
+    let dstack = dstack::lso::standard::embedded().expect("dstack's file parses");
+    let theirs: Vec<&str> = dstack.wired_windows_keywords().collect();
+    assert_eq!(keys, theirs);
+    for key in ["*EEE", "GreenEthernet", "*FlowControl", "*SelectiveSuspend"] {
+        assert!(keys.contains(&key), "{key} in {keys:?}");
+    }
+    assert!(std.wired().iter().all(|v| v.want.absent_passes));
+    assert!(std.wired().iter().all(|v| v.want.holds("0")));
+    assert!(std.wired().iter().all(|v| !v.want.holds("1")));
+    let flow = std.wired().iter().find(|v| v.keyword == "*FlowControl");
+    assert_eq!(
+        flow.map(|v| &v.want.expected),
+        Some(&dstack.every_nic.windows.off)
+    );
 }
 
 #[test]
@@ -111,9 +151,17 @@ fn equals_bits_and_contains_compare_as_the_file_says() {
 /// A file the gate cannot read whole is an error, never "nothing to judge".
 #[test]
 fn a_shape_the_gate_does_not_know_is_an_error() {
+    let rule = |keyword: &str| {
+        format!(
+            r#"{{"windows": {{"keywords": ["{keyword}"], "off": ["0"], "display_name": "x",
+            "display_off": "off", "display_on": "on"}}, "linux": {{"off": ["off"]}},
+            "evidence": "e"}}"#
+        )
+    };
+    let (eee, every_nic) = (rule("*EEE"), rule("*FlowControl"));
     let file = |value: &str| {
         format!(
-            r#"{{"version": 1, "eee": {{"windows": {{"keywords": ["*EEE"], "off": ["0"]}}}},
+            r#"{{"version": 1, "eee": {eee}, "every_nic": {every_nic},
             "adapters": [{{"id": "x", "chip": "X", "os": "windows",
             "match": {{"hardware_id": ["USB\\VID_1"]}},
             "driver": {{"status": "settled", "evidence": "e"}},
@@ -190,14 +238,17 @@ fn the_driver_is_judged_by_the_files_rule() {
     assert_eq!(std.wanted_driver(r"PCI\VEN_8086&DEV_15F3\1"), None);
 }
 
-/// SongPlayer's every-NIC rule (`ALWAYS` at 0, `PnPCapabilities` with 0x08)
-/// is listed first and an entry's value of the same keyword is then not
-/// read again: every entry must agree with it, or a change of the standard
-/// would go unseen.
+/// The every-NIC rules (`eee`, `every_nic`) and SongPlayer's
+/// `PnPCapabilities` with 0x08 are listed first and an entry's value of the
+/// same keyword is then not read again: every entry must agree with them on
+/// the value, or a change of the standard would go unseen. Only `absent`
+/// may differ (an entry's own `fail`): the standard's `every_nic` passes a
+/// keyword the driver does not offer.
 #[test]
-fn every_entry_agrees_with_songplayers_own_every_nic_rule() {
-    use super::super::{ALWAYS, PNP_CAPABILITIES};
+fn every_entry_agrees_with_the_every_nic_rules() {
+    use super::super::PNP_CAPABILITIES;
     let std = embedded().unwrap();
+    let mut compared = 0;
     for id in [
         r"USB\VID_0BDA&PID_8156\1",
         r"USB\VID_0BDA&PID_8153\1",
@@ -205,40 +256,23 @@ fn every_entry_agrees_with_songplayers_own_every_nic_rule() {
         r"PCI\VEN_10EC&DEV_8168&1",
     ] {
         for v in std.values_for(id).unwrap() {
-            if ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword)) {
+            if let Some(e) = std
+                .wired()
+                .iter()
+                .find(|e| e.keyword.eq_ignore_ascii_case(&v.keyword))
+            {
                 assert_eq!(
-                    v.want,
-                    want(&["0"], Compare::Equals, false),
+                    (&v.want.expected, v.want.compare),
+                    (&e.want.expected, e.want.compare),
                     "{id} {}",
                     v.keyword
                 );
+                compared += 1;
             }
             if v.keyword.eq_ignore_ascii_case(PNP_CAPABILITIES) {
                 assert_eq!(v.want, want(&["8"], Compare::Bits, false), "{id}");
             }
         }
     }
-    for v in std.eee() {
-        if ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword)) {
-            assert!(v.want.holds("0") && !v.want.holds("1"), "{}", v.keyword);
-        }
-    }
-    // An entry naming one of the EEE rule's other keywords must not be
-    // stricter than it (the every-NIC rule is listed first and wins).
-    for id in [
-        r"USB\VID_0BDA&PID_8156\1",
-        r"USB\VID_0BDA&PID_8153\1",
-        r"PCI\VEN_10EC&DEV_8125&1",
-    ] {
-        for v in std.values_for(id).unwrap() {
-            if let Some(e) = std
-                .eee()
-                .iter()
-                .find(|e| e.keyword.eq_ignore_ascii_case(&v.keyword))
-                && !ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword))
-            {
-                assert_eq!(v.want, e.want, "{id} {}", v.keyword);
-            }
-        }
-    }
+    assert!(compared > 10, "{compared}");
 }
