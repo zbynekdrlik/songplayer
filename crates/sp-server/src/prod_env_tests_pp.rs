@@ -8,20 +8,29 @@
 //! disconnected, every firewall profile off. And resolume-snv's RTL8156,
 //! the adapter carrying its Dante leg, still judged (dstack two-networks
 //! §6); #337: a driver there that does not offer a keyword is too old.
+//! #346: what the RTL8156 must hold is dstack's NIC standard's entry.
 
 use sp_core::prod_env::EnvProblem;
 
 use super::super::audio::Reading;
-use super::super::audio::read::wired::{RTL8156_VALUES, WiredNicFacts, WiredValue};
+use super::super::audio::read::wired::nic_standard::embedded;
+use super::super::audio::read::wired::{Rule, WiredNicFacts, WiredValue};
 use super::super::network::{self, Holder, NetIf, NetworkFacts, PhysicalNic};
 use super::super::{Check, EnvFacts, status_of, verdict};
 
 /// PP's `Ethernet 4` (`PnPDeviceID`, 11.11.2026).
 const PP_RTL8156: &str = r"USB\VID_0BDA&PID_8156\4F1300131B";
 
-/// The production audio facts with `Ethernet 4` an RTL8156 whose two
-/// transmit values read `value`, offered by its driver or not.
-fn with_rtl8156(facts: &mut EnvFacts, value: Reading<String>, offered: bool) {
+/// Realtek's driver the standard allows (resolume-snv, and PP since #337).
+const REALTEK: (&str, &str) = ("rtucx22x64.sys", "11.19.602.2025");
+
+/// Microsoft's inbox driver PP ran on 11.11.2026 (the standard names it bad).
+const INBOX: (&str, &str) = ("rtucx21x64.sys", "11.4.211.2022");
+
+/// The production audio facts with `Ethernet 4` an RTL8156 on `driver`,
+/// every value of the standard's entry at its expected value but the two
+/// transmit values, which read `value`, offered by its driver or not.
+fn with_rtl8156(facts: &mut EnvFacts, value: Reading<String>, offered: bool, driver: (&str, &str)) {
     let nics = facts
         .audio
         .wired_nics
@@ -33,13 +42,49 @@ fn with_rtl8156(facts: &mut EnvFacts, value: Reading<String>, offered: bool) {
         .expect("the example has Ethernet 4");
     usb.description = Some("Realtek Gaming USB 2.5GbE Family Controller".to_string());
     usb.device = Some(PP_RTL8156.to_string());
-    for keyword in ["PendingTransmits", "TransmitBufferLen"] {
+    usb.driver.hardware_id = usb.device.clone();
+    usb.driver.file = Some(driver.0.to_string());
+    usb.driver.version = Some(driver.1.to_string());
+    usb.values.retain(|v| !matches!(v.rule, Rule::Leg(_)));
+    let entry = embedded().unwrap().values_for(PP_RTL8156).unwrap();
+    for v in entry {
+        if usb
+            .values
+            .iter()
+            .any(|w| w.keyword.eq_ignore_ascii_case(&v.keyword))
+        {
+            continue;
+        }
+        let transmit = ["PendingTransmits", "TransmitBufferLen"].contains(&v.keyword.as_str());
         usb.values.push(WiredValue {
-            keyword,
-            value: value.clone(),
-            offered,
+            keyword: v.keyword.as_str(),
+            rule: Rule::Leg(&v.want),
+            value: if transmit {
+                value.clone()
+            } else {
+                Reading::Value(v.want.expected[0].clone())
+            },
+            offered: offered || !transmit,
         });
     }
+}
+
+/// The values of `Ethernet 4` the status shows on a Dante leg: the
+/// every-NIC ones and the standard's entry.
+fn leg_count() -> usize {
+    let entry = embedded().unwrap().values_for(PP_RTL8156).unwrap();
+    let example = super::super::audio::read::wired::example("{G}", "x");
+    let every = example.values.len();
+    every
+        + entry
+            .iter()
+            .filter(|v| {
+                !example
+                    .values
+                    .iter()
+                    .any(|w| w.keyword.eq_ignore_ascii_case(&v.keyword))
+            })
+            .count()
 }
 
 fn pp() -> EnvFacts {
@@ -79,7 +124,7 @@ fn pp() -> EnvFacts {
     };
     // As PP read it: the two values not in the registry (the driver's
     // keyword list as the check reads it: unread, so taken as offered).
-    with_rtl8156(&mut facts, Reading::Absent, true);
+    with_rtl8156(&mut facts, Reading::Absent, true, INBOX);
     facts
 }
 
@@ -112,10 +157,7 @@ fn pp_with_no_dante_leg_holds_whatever_its_rtl8156_lacks() {
 #[test]
 fn pp_s_old_rtl8156_driver_is_not_judged_with_no_leg() {
     let mut facts = pp();
-    facts.audio.wired_nics.as_mut().unwrap()[1]
-        .values
-        .retain(|v| !RTL8156_VALUES.iter().any(|(k, _)| *k == v.keyword));
-    with_rtl8156(&mut facts, Reading::Absent, false);
+    with_rtl8156(&mut facts, Reading::Absent, false, INBOX);
     assert_eq!(verdict(&facts).problems, Vec::<EnvProblem>::new());
     let (status, _) = status_of(&Check::Read(facts), 1);
     assert!(status.ok);
@@ -127,10 +169,7 @@ fn pp_s_old_rtl8156_driver_is_not_judged_with_no_leg() {
 #[test]
 fn pp_s_rtl8156_at_wrong_values_is_not_judged_with_no_leg() {
     let mut facts = pp();
-    facts.audio.wired_nics.as_mut().unwrap()[1]
-        .values
-        .retain(|v| !RTL8156_VALUES.iter().any(|(k, _)| *k == v.keyword));
-    with_rtl8156(&mut facts, Reading::Value("3".to_string()), true);
+    with_rtl8156(&mut facts, Reading::Value("3".to_string()), true, INBOX);
     assert!(verdict(&facts).ok);
 }
 
@@ -143,7 +182,7 @@ fn the_adapter_carrying_the_dante_leg_is_judged() {
         network::leg_carriers(&snv.network),
         ["Dante70".to_string(), "Ethernet 4".to_string()]
     );
-    with_rtl8156(&mut snv, Reading::Value("3".to_string()), true);
+    with_rtl8156(&mut snv, Reading::Value("3".to_string()), true, REALTEK);
     let codes: Vec<String> = verdict(&snv)
         .problems
         .iter()
@@ -159,23 +198,27 @@ fn the_adapter_carrying_the_dante_leg_is_judged() {
     let (status, _) = status_of(&Check::Read(snv.clone()), 1);
     let wired = status.audio.wired_nics.unwrap();
     assert_eq!(wired[1].ok, Some(false));
-    assert_eq!(wired[1].values.len(), 15);
+    assert_eq!(wired[1].values.len(), leg_count());
     // #337: a driver that offers neither keyword is too old for the leg,
-    // named once with the adapter; one the driver offers and the registry
-    // lacks is named by its keyword.
+    // named once with the adapter, as is the inbox driver the standard names
+    // bad (#346); one the driver offers and the registry lacks is named by
+    // its keyword.
+    let old = EnvProblem::DanteNicDriverOld {
+        nic: "Ethernet 4".to_string(),
+        wanted: embedded().unwrap().wanted_driver(PP_RTL8156).unwrap(),
+    };
     let mut lacking = super::production();
-    with_rtl8156(&mut lacking, Reading::Absent, false);
-    assert_eq!(
-        verdict(&lacking).problems,
-        [EnvProblem::DanteNicDriverOld {
-            nic: "Ethernet 4".to_string()
-        }]
-    );
+    with_rtl8156(&mut lacking, Reading::Absent, false, REALTEK);
+    assert_eq!(verdict(&lacking).problems.first(), Some(&old));
+    assert_eq!(verdict(&lacking).problems.len(), 1);
+    let mut inbox = super::production();
+    with_rtl8156(&mut inbox, Reading::Value("8".to_string()), true, INBOX);
+    assert_eq!(verdict(&inbox).problems.first(), Some(&old));
     let (status, _) = status_of(&Check::Read(lacking), 1);
     assert!(!status.ok);
     assert_eq!(status.audio.wired_nics.unwrap()[1].ok, Some(false));
     let mut offered = super::production();
-    with_rtl8156(&mut offered, Reading::Absent, true);
+    with_rtl8156(&mut offered, Reading::Absent, true, REALTEK);
     let codes: Vec<String> = verdict(&offered)
         .problems
         .iter()
