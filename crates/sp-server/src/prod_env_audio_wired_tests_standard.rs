@@ -30,6 +30,22 @@ fn leg_values() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The RTL8156 entry's values an every-NIC rule also names, at the
+/// entry's value.
+fn shared_values() -> Vec<(&'static str, &'static str)> {
+    let std = embedded().unwrap();
+    std.values_for(RTL8156)
+        .unwrap()
+        .iter()
+        .filter(|v| {
+            std.wired()
+                .iter()
+                .any(|w| w.keyword.eq_ignore_ascii_case(&v.keyword))
+        })
+        .map(|v| (v.keyword.as_str(), v.want.expected[0].as_str()))
+        .collect()
+}
+
 /// resolume-snv's Dante NIC as the standard wants it: every value of the
 /// RTL8156 entry at its expected value, Realtek's `rtucx22x64`
 /// 11.19.602.2025 (#337: what PP runs since 18.11.2026).
@@ -45,6 +61,12 @@ fn standard_box() -> Fake {
     reg.set(&key, "ProviderName", t("Realtek"));
     reg.set(&key, "DriverVersion", t("11.19.602.2025"));
     for (keyword, expected) in leg_values() {
+        reg.set(&key, keyword, t(expected));
+    }
+    // dstack#551: the entry's keywords an every-NIC rule also names are
+    // written too (setup-prod-pc writes them, offered or not: resolume-snv
+    // holds 0 for each, the 11.19 driver declaring none of them).
+    for (keyword, expected) in shared_values() {
         reg.set(&key, keyword, t(expected));
     }
     reg.set(
@@ -254,14 +276,18 @@ fn a_keyword_the_driver_does_not_offer_is_named() {
     assert_eq!(problems(&read(&reg)), []);
 }
 
-/// #346 part 2, the precedence on the leg: the RTL8156B entry also names
-/// the every-NIC keywords (`*SelectiveSuspend`, `GigaLite`, …, its own
-/// `absent: fail`), and the every-NIC rule judges them: the standard
-/// driver 11.19 offers none of the power keywords (dstack's `every_nic`
-/// evidence), so with no value written they pass; a value written is
-/// judged, and a driver default on fails.
+/// #346 / dstack#551 (dstack v0.6.257, standard version 13): a keyword the
+/// RTL8156B entry ALSO names (`*SelectiveSuspend`, `GigaLite`, …, its own
+/// `absent: fail`) is judged on the leg by the every-NIC rule AND the entry,
+/// and the ENTRY's absent decides an absent keyword: no value written and
+/// no declared default FAILS there (dstack's checker: "absent" = nothing
+/// written, hidden registry-only keywords included). A value written is
+/// judged, offered or not (the 11.19 driver declares none of them and
+/// resolume-snv holds 0 for each: it passes), and a driver default on
+/// fails. Off the leg the entry is not judged: the every-NIC rule alone,
+/// absent passes.
 #[test]
-fn the_every_nic_rule_judges_the_entrys_every_nic_keywords_on_the_leg() {
+fn the_entrys_absent_decides_an_every_nic_keyword_on_the_leg() {
     let all: Vec<&str> = leg_values().into_iter().map(|(k, _)| k).collect();
     let power = ["EnableExtraPowerSaving", "GigaLite", "*SelectiveSuspend"];
     let entry = embedded().unwrap().values_for(RTL8156).unwrap();
@@ -269,18 +295,30 @@ fn the_every_nic_rule_judges_the_entrys_every_nic_keywords_on_the_leg() {
         let named = entry.iter().find(|v| v.keyword == keyword);
         assert!(named.is_some_and(|v| !v.want.absent_passes), "{keyword}");
     }
+    // Written, hidden (the driver declares none of them): judged, holds.
     let mut reg = standard_box();
-    offering(&mut reg, &all);
+    let declared: Vec<&str> = all.iter().copied().filter(|k| !power.contains(k)).collect();
+    offering(&mut reg, &declared);
+    assert_eq!(problems(&read(&reg)), []);
+    // Nothing written: missing on the leg, each one.
     for keyword in power {
         reg.set(&class_key("0014"), keyword, RegValue::Absent);
     }
-    assert_eq!(problems(&read(&reg)), []);
+    assert_eq!(problems(&read(&reg)), power.map(|k| value_problem(k, None)));
+    // Off the leg the every-NIC rule alone: absent passes.
+    let nics = read(&reg);
+    assert_eq!(problems_besides(&nics, &[], &[]), []);
+    // A value written is judged; a driver default on fails.
+    for keyword in power {
+        reg.set(&class_key("0014"), keyword, t("0"));
+    }
     reg.set(&class_key("0014"), "*SelectiveSuspend", t("1"));
     assert_eq!(
         problems(&read(&reg)),
         [value_problem("*SelectiveSuspend", Some("1"))]
     );
-    reg.set(&class_key("0014"), "*SelectiveSuspend", RegValue::Absent);
+    reg.set(&class_key("0014"), "*SelectiveSuspend", t("0"));
+    reg.set(&class_key("0014"), "GigaLite", RegValue::Absent);
     let params = format!(r"{}\Ndi\Params\GigaLite", class_key("0014"));
     reg.set(&params, "default", t("1"));
     assert_eq!(
