@@ -8,7 +8,8 @@
 //! `db::queue_row!`); a YouTube item is downloaded like any video.
 
 pub mod convert; // the ffmpeg runs into the split video + FLAC layout
-pub mod probe; // what an upload is, from ffmpeg's description of it
+pub mod probe;
+pub mod upload; // an upload in 8 MiB parts (Cloudflare caps a body at 100 MB) // what an upload is, from ffmpeg's description of it
 
 /// The `playlists.kind` of a presentation.
 pub const PRESENTATION_KIND: &str = "presentation";
