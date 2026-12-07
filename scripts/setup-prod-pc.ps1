@@ -318,7 +318,7 @@ function Get-ProdPcNicGroups {
 
 # The dstack tag the standard is read at (the same as the crates' pin).
 function Get-ProdPcDstackTag {
-    return 'v0.6.251'
+    return 'v0.6.257'
 }
 
 # The sha256 of that file at that tag (the fixture's: the gate's Rust test
@@ -328,7 +328,7 @@ function Get-ProdPcDstackTag {
 # hash is refused, so the script never sets a standard the gate does not
 # judge by.
 function Get-ProdPcNicStandardSha256 {
-    return '96a0043c2fcff761735754895f9b569dcbe8408e28d430176668663e02381a54'
+    return '31b70d7ace5bfa549b162d5fef58310329c0677f4bde1877a57621015403b4dd'
 }
 
 function Get-ProdPcNicStandardUrl {
