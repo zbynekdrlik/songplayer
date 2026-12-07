@@ -169,7 +169,19 @@
       },
       "media": "802.3",
       "status": "Disconnected",
-      "pnp_device_id": "PCI\\VEN_10EC&DEV_8168&SUBSYS_0"
+      "pnp_device_id": "PCI\\VEN_10EC&DEV_8168&SUBSYS_0",
+      "driver_keywords": [
+        "*InterruptModeration",
+        "*FlowControl",
+        "*EEE",
+        "EnableGreenEthernet",
+        "PowerSavingMode",
+        "GigaLite",
+        "EEE",
+        "AdvancedEEE",
+        "EnableExtraPowerSaving",
+        "*SelectiveSuspend"
+      ]
     },
     {
       "name": "Ethernet 4",
@@ -184,8 +196,23 @@
       "driver_keywords": [
         "*FlowControl",
         "*EEE",
+        "EEE",
+        "AdvancedEEE",
+        "EnableGreenEthernet",
         "PendingReceives",
-        "ReceiveBufferLen"
+        "ReceiveBufferLen",
+        "*InterruptModeration",
+        "*LsoV2IPv4",
+        "*LsoV2IPv6",
+        "*JumboPacket",
+        "*SpeedDuplex",
+        "*PriorityVLANTag",
+        "*IPChecksumOffloadIPv4",
+        "*TCPChecksumOffloadIPv4",
+        "*UDPChecksumOffloadIPv4",
+        "*TCPChecksumOffloadIPv6",
+        "*UDPChecksumOffloadIPv6",
+        "EnableUSBInterrupt"
       ],
       "settings": {
         "*FlowControl": "0",
@@ -196,7 +223,21 @@
         "EnableExtraPowerSaving": "0",
         "GigaLite": "0",
         "*SelectiveSuspend": "0",
-        "PnPCapabilities": "24"
+        "PnPCapabilities": "24",
+        "PendingReceives": "6",
+        "ReceiveBufferLen": "16",
+        "*InterruptModeration": "0",
+        "*LsoV2IPv4": "0",
+        "*LsoV2IPv6": "0",
+        "*JumboPacket": "1514",
+        "*SpeedDuplex": "0",
+        "*PriorityVLANTag": "3",
+        "*IPChecksumOffloadIPv4": "3",
+        "*TCPChecksumOffloadIPv4": "3",
+        "*UDPChecksumOffloadIPv4": "3",
+        "*TCPChecksumOffloadIPv6": "3",
+        "*UDPChecksumOffloadIPv6": "3",
+        "EnableUSBInterrupt": "0"
       }
     }
   ]

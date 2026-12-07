@@ -99,12 +99,15 @@ fn every_limit_is_checked() {
 
 /// The body is never read through `serde_json::Value` (`rust-workspace.md`):
 /// a `$serde_json::private::RawValue` key in an entry is just an unknown
-/// field, refused.
+/// field, refused. Since serde_json 1.0.157 (RUSTSEC-2026-0649) the crafted
+/// key is refused already where the body's `RawValue` list is read, so the
+/// whole body does not read; before it, the entry's own read refused it.
+/// Either way it never reaches a playlist.
 #[test]
 fn a_raw_value_key_is_an_unknown_field() {
     let crafted = br#"{"node":"pp","playlists":[{"$serde_json::private::RawValue":"[[[[1]]]]"}]}"#;
     let err = parse(crafted).unwrap_err();
-    assert!(err.starts_with("playlists[0] does not read"), "{err}");
+    assert!(err.starts_with("push body does not read"), "{err}");
 }
 
 /// A body of exactly the bound is taken; one byte more is refused.

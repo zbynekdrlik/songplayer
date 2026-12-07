@@ -93,6 +93,25 @@ def test_a_dispatched_run_goes_through_the_same_pick_as_a_release():
     assert "toJSON(github.event.workflow_run)" in resolve
 
 
+def test_snv_away_is_off_by_default_and_for_a_dispatch_only():
+    text = _deploy_pp()
+    declared = text.split("      snv_away:\n", 1)[1].split("\n\n", 1)[0]
+    assert "default: false" in declared
+    assert "type: boolean" in declared
+    resolve = _step(text, "Resolve the CI run and its commit")
+    guard = (
+        'if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SNV_AWAY" = "true" ]; then'
+    )
+    # Wired to the input itself: a literal would switch it on for everyone.
+    assert "          SNV_AWAY: ${{ inputs.snv_away }}\n" in text
+    assert text.count("SNV_AWAY:") == 1
+    assert resolve.count("--snv-away-jobs") == 1
+    away = resolve.split(guard, 1)[1].split("else", 1)[0]
+    assert "--snv-away-jobs" in away
+    assert "gh api --paginate" in away
+    assert "| jq -s . >" in away
+
+
 def test_every_pp_job_runs_on_the_pp_runner_and_no_other_workflow_does():
     text = _deploy_pp()
     assert text.count(_PP_RUNNER) == 2

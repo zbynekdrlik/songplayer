@@ -8,11 +8,9 @@ use super::*;
 
 const GUID: &str = "{AAAAAAAA-0000-4000-8000-000000000001}";
 
-/// A Realtek RTL8153 (USB GbE): no RTL8156, so none of its values.
-const RTL8153: &str = r"USB\VID_0BDA&PID_8153\000001";
-
-/// resolume-snv's `Ethernet 4` (PnPDeviceID as read on 10.11.2026).
-const RTL8156: &str = r"USB\VID_0BDA&PID_8156\4F13005C8C";
+/// An Intel adapter: no entry of dstack's NIC standard judges it (#346),
+/// so only the every-NIC values apply, leg or not.
+const INTEL: &str = r"PCI\VEN_8086&DEV_15F3&SUBSYS_00008086\3&11583659&0&E0";
 
 fn wired_row(guid: &str) -> IfRow {
     IfRow {
@@ -28,17 +26,28 @@ fn wired_row(guid: &str) -> IfRow {
     }
 }
 
-/// resolume-snv's Dante NIC after the script: the eight always-values as
-/// REG_SZ "0", `PnPCapabilities` 24.
-fn dante_box() -> Fake {
+/// The every-NIC keywords a Realtek driver names (resolume-snv, resolume-pp:
+/// `EEELinkAdvertisement` is Intel's, the other two only some drivers').
+const OTHER_VENDORS: [&str; 3] = [
+    "*EnableGreenEthernet",
+    "GreenEthernet",
+    "EEELinkAdvertisement",
+];
+
+/// A Dante NIC after the script: the every-NIC keywords a Realtek driver
+/// names as REG_SZ "0", `PnPCapabilities` 24 (an Intel one: no entry of the
+/// standard).
+pub(super) fn dante_box() -> Fake {
     let mut reg = Fake::default();
     reg.add_instance("0014");
     let key = class_key("0014");
     reg.set(&key, "NetCfgInstanceId", t(GUID));
-    reg.set(&key, "DriverDesc", t("Realtek USB GbE Family Controller"));
-    reg.set(&key, "DeviceInstanceID", t(RTL8153));
-    for keyword in ALWAYS {
-        reg.set(&key, keyword, t("0"));
+    reg.set(&key, "DriverDesc", t("Intel(R) Ethernet Controller I225-V"));
+    reg.set(&key, "DeviceInstanceID", t(INTEL));
+    for v in nic_standard::embedded().unwrap().wired() {
+        if !OTHER_VENDORS.contains(&v.keyword.as_str()) {
+            reg.set(&key, &v.keyword, t("0"));
+        }
     }
     reg.set(&key, PNP_CAPABILITIES, RegValue::Dword(24));
     reg.set(&connection(GUID), "Name", t("Dante"));
@@ -48,7 +57,7 @@ fn dante_box() -> Fake {
 /// The problems of every wired adapter: one "cannot be read" per adapter,
 /// then each value in the order read; every adapter taken as carrying a
 /// Dante leg (the tests' resolume-snv: each value judged).
-fn problems(nics: &Option<Vec<WiredNicFacts>>) -> Vec<EnvProblem> {
+pub(super) fn problems(nics: &Option<Vec<WiredNicFacts>>) -> Vec<EnvProblem> {
     let carriers: Vec<String> = nics
         .iter()
         .flatten()
@@ -59,15 +68,15 @@ fn problems(nics: &Option<Vec<WiredNicFacts>>) -> Vec<EnvProblem> {
 
 /// One adapter on the status, every adapter taken as carrying a Dante leg
 /// (the tests').
-fn view(nic: &WiredNicFacts) -> WiredNicView {
+pub(super) fn view(nic: &WiredNicFacts) -> WiredNicView {
     view_on(nic, &nic.name.clone().into_iter().collect::<Vec<_>>())
 }
 
-fn read(reg: &Fake) -> Option<Vec<WiredNicFacts>> {
+pub(super) fn read(reg: &Fake) -> Option<Vec<WiredNicFacts>> {
     wired_nics(reg, &Ok(vec![wired_row(GUID)]), &mut Vec::new())
 }
 
-fn value_problem(keyword: &str, value: Option<&str>) -> EnvProblem {
+pub(super) fn value_problem(keyword: &str, value: Option<&str>) -> EnvProblem {
     EnvProblem::WiredNicValue {
         nic: "Dante".to_string(),
         keyword: keyword.to_string(),
@@ -82,21 +91,55 @@ fn a_configured_usb_adapter_holds_with_the_optional_values_absent() {
     let view = view(&nics.unwrap()[0]);
     assert_eq!(view.ok, Some(true));
     assert_eq!(view.name.as_deref(), Some("Dante"));
-    assert_eq!(view.values.len(), 13, "8 + 4 + PnPCapabilities");
+    assert_eq!(
+        view.values.len(),
+        12,
+        "dstack's 7 EEE + 4 every-NIC keywords + PnPCapabilities"
+    );
 }
 
+/// #346 (dstack v0.6.251, `every_nic`): a keyword the driver does not offer
+/// (no value, no declared default) passes, where SongPlayer's old `ALWAYS`
+/// failed it; only `PnPCapabilities`, SongPlayer's own rule, is missed.
 #[test]
-fn a_driver_install_that_deleted_the_values_names_each_of_them() {
+fn a_driver_install_that_deleted_the_values_misses_only_pnp_capabilities() {
     let mut reg = Fake::default();
     reg.add_instance("0014");
     reg.set(&class_key("0014"), "NetCfgInstanceId", t(GUID));
-    reg.set(&class_key("0014"), "DeviceInstanceID", t(RTL8153));
+    reg.set(&class_key("0014"), "DeviceInstanceID", t(INTEL));
     reg.set(&connection(GUID), "Name", t("Dante"));
-    let mut wanted: Vec<EnvProblem> = ALWAYS.iter().map(|k| value_problem(k, None)).collect();
-    wanted.push(value_problem(PNP_CAPABILITIES, None));
     let nics = read(&reg);
-    assert_eq!(problems(&nics), wanted);
+    assert_eq!(problems(&nics), [value_problem(PNP_CAPABILITIES, None)]);
     assert_eq!(view(&nics.unwrap()[0]).ok, Some(false));
+}
+
+/// #346: the four `every_nic` keywords are judged on every adapter like
+/// EEE's: a value on fails, a driver default on fails, none passes.
+#[test]
+fn flow_control_and_power_saving_are_the_files_every_nic_rule() {
+    for keyword in [
+        "*FlowControl",
+        "EnableExtraPowerSaving",
+        "GigaLite",
+        "*SelectiveSuspend",
+    ] {
+        let mut reg = dante_box();
+        reg.set(&class_key("0014"), keyword, t("1"));
+        assert_eq!(
+            problems(&read(&reg)),
+            [value_problem(keyword, Some("1"))],
+            "{keyword}"
+        );
+        reg.set(&class_key("0014"), keyword, RegValue::Absent);
+        assert_eq!(problems(&read(&reg)), [], "{keyword} not offered");
+        let params = format!(r"{}\Ndi\Params\{keyword}", class_key("0014"));
+        reg.set(&params, "default", t("1"));
+        assert_eq!(
+            problems(&read(&reg)),
+            [value_problem(keyword, Some("1"))],
+            "{keyword} by its default"
+        );
+    }
 }
 
 #[test]
@@ -108,22 +151,59 @@ fn a_value_on_is_named_with_what_was_read() {
     assert_eq!(
         problems(&read(&reg)),
         [
-            value_problem("*FlowControl", Some("3")),
             value_problem("*EEE", Some("1")),
+            value_problem("*FlowControl", Some("3")),
             value_problem("GigaLite", Some("off")),
         ]
     );
 }
 
+/// #346: dstack's every-NIC EEE keywords of other vendors count only where
+/// the adapter has them, at a value in the file's `off`.
 #[test]
-fn an_optional_value_counts_only_where_the_adapter_has_it() {
+fn an_eee_keyword_of_the_standard_counts_only_where_the_adapter_has_it() {
     let mut reg = dante_box();
-    reg.set(&class_key("0014"), "*InterruptModeration", t("1"));
+    reg.set(&class_key("0014"), "GreenEthernet", t("1"));
+    reg.set(
+        &class_key("0014"),
+        "EEELinkAdvertisement",
+        RegValue::Dword(1),
+    );
     assert_eq!(
         problems(&read(&reg)),
-        [value_problem("*InterruptModeration", Some("1"))]
+        [
+            value_problem("GreenEthernet", Some("1")),
+            value_problem("EEELinkAdvertisement", Some("1")),
+        ]
     );
-    reg.set(&class_key("0014"), "*InterruptModeration", t("0"));
+    reg.set(&class_key("0014"), "GreenEthernet", t("0"));
+    reg.set(
+        &class_key("0014"),
+        "EEELinkAdvertisement",
+        RegValue::Dword(0),
+    );
+    assert_eq!(problems(&read(&reg)), []);
+    // A keyword the driver declares and the registry lacks is judged by
+    // the driver's default, as dstack's checker reads it.
+    let params = format!(r"{}\Ndi\Params\GreenEthernet", class_key("0014"));
+    reg.set(&class_key("0014"), "GreenEthernet", RegValue::Absent);
+    reg.set(&params, "default", t("1"));
+    assert_eq!(
+        problems(&read(&reg)),
+        [value_problem("GreenEthernet", Some("1"))]
+    );
+    reg.set(&params, "default", t("0"));
+    assert_eq!(problems(&read(&reg)), []);
+    reg.set(&params, "default", RegValue::Failed(5));
+    assert_eq!(
+        problems(&read(&reg)),
+        [EnvProblem::WiredNicUnreadable {
+            nic: "Dante".to_string()
+        }]
+    );
+    reg.set(&params, "default", RegValue::Absent);
+    // #346: dropped with `WHERE_PRESENT` (an entry's value now, on a leg).
+    reg.set(&class_key("0014"), "*InterruptModeration", t("1"));
     assert_eq!(problems(&read(&reg)), []);
 }
 
@@ -301,341 +381,30 @@ fn a_check_reads_every_wired_adapter_into_the_gate() {
     assert_eq!(shown[0].name.as_deref(), Some("Dante"));
 }
 
-/// The script writes what this check reads: the same two lists.
+/// #346 part 2: the setup script's tests plan from a copy of the standard
+/// (`scripts/tests/fixtures/prod-pc/nic-standard.json`, the script itself
+/// fetches the file at the pinned tag): it must be the pinned crate's file,
+/// byte for byte, so a tag bump moves the fixture with it.
 #[test]
-fn the_lists_are_the_setup_scripts() {
-    let script = include_str!("../../../scripts/setup-prod-pc.ps1");
-    let line = |names: &[&str]| {
-        let quoted: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
-        format!("return @({})", quoted.join(", "))
-    };
-    assert!(script.contains(&line(&ALWAYS)), "{}", line(&ALWAYS));
+fn the_setup_scripts_test_standard_is_the_pinned_file() {
+    // The script refuses a fetched file whose sha256 is not the fixture's
+    // (Get-ProdPcNicStandardSha256), and GitHub serves dstack's LF bytes: the
+    // fixture must be exactly those, never CRLF (`.gitattributes` keeps git
+    // from converting it on a Windows checkout). The crate's copy is compared
+    // with its line ends normalised, since cargo's own checkout of it may
+    // convert them there.
+    let fixture: &[u8] =
+        include_bytes!("../../../scripts/tests/fixtures/prod-pc/nic-standard.json");
     assert!(
-        script.contains(&line(&WHERE_PRESENT)),
-        "{}",
-        line(&WHERE_PRESENT)
+        !fixture.contains(&b'\r'),
+        "scripts/tests/fixtures/prod-pc/nic-standard.json must keep dstack's LF line ends"
+    );
+    assert!(
+        fixture == dstack::lso::standard::FILE.replace("\r\n", "\n").as_bytes(),
+        "scripts/tests/fixtures/prod-pc/nic-standard.json is not the pinned dstack's \
+         docs/nic-standard.json: copy it from the tag in crates/sp-server/Cargo.toml"
     );
 }
 
-/// resolume-snv's `Ethernet 4` before dstack's A/B (10.11.2026): the
-/// configured values of every adapter, and "Transmit URBs" 3 / "Transmit
-/// Buffers" 18 as its driver had them.
-fn rtl8156_box() -> Fake {
-    let mut reg = dante_box();
-    let key = class_key("0014");
-    reg.set(
-        &key,
-        "DriverDesc",
-        t("Realtek Gaming USB 2.5GbE Family Controller"),
-    );
-    reg.set(&key, "DeviceInstanceID", t(RTL8156));
-    reg.set(&key, "PendingTransmits", t("3"));
-    reg.set(&key, "TransmitBufferLen", t("18"));
-    reg
-}
-
-#[test]
-fn an_rtl8156_is_known_by_its_hardware_id() {
-    for (id, is) in [
-        (RTL8156, true),
-        (r"usb\vid_0bda&pid_8156\4f13005c8c", true),
-        (r" USB\VID_0BDA&PID_8156 ", true),
-        (r"USB\VID_0BDA&PID_8156&MI_00\7&1", true),
-        (r"USB\VID_0BDA&PID_81560\1", false),
-        (RTL8153, false),
-        (r"PCI\VEN_10EC&DEV_8125&SUBSYS_0", false),
-        (r"XUSB\VID_0BDA&PID_8156\1", false),
-        ("", false),
-    ] {
-        assert_eq!(is_rtl8156(id), is, "{id:?}");
-    }
-}
-
-#[test]
-fn the_rtl8156s_values_are_dstacks_and_every_other_value_is_0() {
-    assert_eq!(wanted("PendingTransmits"), 8);
-    assert_eq!(wanted("TransmitBufferLen"), 64);
-    assert_eq!(wanted("*EEE"), 0);
-    assert_eq!(wanted("PendingReceives"), 0);
-}
-
-#[test]
-fn an_rtl8156_at_its_drivers_values_names_both() {
-    let nics = read(&rtl8156_box());
-    assert_eq!(
-        problems(&nics),
-        [
-            value_problem("PendingTransmits", Some("3")),
-            value_problem("TransmitBufferLen", Some("18")),
-        ]
-    );
-    let shown = view(&nics.unwrap()[0]);
-    assert_eq!(shown.ok, Some(false));
-    assert_eq!(shown.values.len(), 15, "13 + the RTL8156's 2");
-    assert_eq!(shown.values[13].keyword, "PendingTransmits");
-    assert_eq!(shown.values[13].ok, Some(false));
-    assert_eq!(shown.values[14].keyword, "TransmitBufferLen");
-}
-
-#[test]
-fn an_rtl8156_at_8_and_64_holds() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", t("8"));
-    reg.set(&class_key("0014"), "TransmitBufferLen", RegValue::Dword(64));
-    let nics = read(&reg);
-    assert_eq!(problems(&nics), []);
-    let shown = view(&nics.unwrap()[0]);
-    assert_eq!(shown.ok, Some(true));
-    assert_eq!(shown.values[13].value.as_deref(), Some("8"));
-    assert_eq!(shown.values[14].value.as_deref(), Some("64"));
-}
-
-/// Exactly the value: more is not the measured setting either, and 0 (every
-/// other value's production one) is wrong here.
-#[test]
-fn an_rtl8156_value_is_exact() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", t("0"));
-    reg.set(&class_key("0014"), "TransmitBufferLen", t("128"));
-    assert_eq!(
-        problems(&read(&reg)),
-        [
-            value_problem("PendingTransmits", Some("0")),
-            value_problem("TransmitBufferLen", Some("128")),
-        ]
-    );
-}
-
-/// The driver offers both, so one that is gone is a problem (the deploy's
-/// setup sets it through the driver).
-#[test]
-fn an_rtl8156_value_that_is_missing_is_named() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", RegValue::Absent);
-    reg.set(&class_key("0014"), "TransmitBufferLen", t("64"));
-    assert_eq!(
-        problems(&read(&reg)),
-        [value_problem("PendingTransmits", None)]
-    );
-}
-
-#[test]
-fn another_adapter_never_carries_the_rtl8156s_values() {
-    let mut reg = dante_box();
-    reg.set(&class_key("0014"), "PendingTransmits", t("3"));
-    let nics = read(&reg);
-    assert_eq!(problems(&nics), []);
-    assert_eq!(view(&nics.unwrap()[0]).values.len(), 13);
-}
-
-/// PP's Dante adapter names its device in the connection only.
-#[test]
-fn the_connection_names_the_device_when_the_class_does_not() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "DeviceInstanceID", RegValue::Absent);
-    reg.set(&connection(GUID), "PnPInstanceId", t(RTL8156));
-    let nics = read(&reg);
-    assert_eq!(nics.as_ref().unwrap()[0].device.as_deref(), Some(RTL8156));
-    assert_eq!(problems(&nics).len(), 2, "{:?}", problems(&nics));
-}
-
-/// With no device instance it is not known whether the RTL8156's values
-/// apply: unreadable, never fine.
-#[test]
-fn an_adapter_naming_no_device_is_unreadable() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "DeviceInstanceID", RegValue::Absent);
-    reg.set(&class_key("0014"), "PendingTransmits", t("8"));
-    reg.set(&class_key("0014"), "TransmitBufferLen", t("64"));
-    let mut errors = Vec::new();
-    let nics = wired_nics(&reg, &Ok(vec![wired_row(GUID)]), &mut errors);
-    assert_eq!(
-        problems(&nics),
-        [EnvProblem::WiredNicUnreadable {
-            nic: "Dante".to_string()
-        }]
-    );
-    assert_eq!(view(&nics.unwrap()[0]).ok, None);
-    assert_eq!(
-        errors,
-        [format!(
-            "the network adapter {GUID} names no device instance"
-        )]
-    );
-}
-
-/// The script sets what this check reads: the same hardware id and pairs.
-#[test]
-fn the_rtl8156_rule_is_the_setup_scripts() {
-    let script = include_str!("../../../scripts/setup-prod-pc.ps1");
-    let id = RTL8156_DEVICE;
-    assert!(script.contains(&format!("'{id}'")), "{id}");
-    for (keyword, value) in RTL8156_VALUES {
-        let pair = format!("[pscustomobject]@{{ Keyword = '{keyword}'; Wanted = '{value}' }}");
-        assert!(script.contains(&pair), "{pair}");
-    }
-    // #255: only on the adapter carrying the Dante leg, only where the
-    // driver offers the keyword.
-    for function in [
-        "function Get-ProdPcDanteCarrier",
-        "function Test-ProdPcDriverOffers",
-    ] {
-        assert!(script.contains(function), "{function}");
-    }
-    // #337: a keyword the carrier's driver does not offer blocks under the
-    // gate's own code.
-    let code = EnvProblem::DanteNicDriverOld { nic: String::new() }.code();
-    assert_eq!(code, "dante_nic_driver_old");
-    let blocker = format!("New-ProdPcBlocker '{code}' ");
-    assert!(script.contains(&blocker), "{blocker}");
-}
-
-/// #255 (the owner, 11.11.2026; dstack two-networks §6, dstack PR 179): the
-/// RTL8156's transmit values are judged only on the adapter carrying a
-/// Dante leg. Off it (PP, no leg) they are neither a problem nor shown.
-#[test]
-fn an_rtl8156_off_the_dante_leg_is_not_judged() {
-    let nics = read(&rtl8156_box());
-    let nic = &nics.as_ref().unwrap()[0];
-    for carriers in [vec![], vec!["Ethernet 4".to_string()]] {
-        assert_eq!(problems_besides(&nics, &[], &carriers), []);
-        let shown = view_on(nic, &carriers);
-        assert_eq!(shown.ok, Some(true));
-        assert_eq!(shown.values.len(), 13, "the 2 RTL8156 values left out");
-    }
-    let on_the_leg = [" dante ".to_string()];
-    assert_eq!(
-        problems_besides(&nics, &[], &on_the_leg),
-        [
-            value_problem("PendingTransmits", Some("3")),
-            value_problem("TransmitBufferLen", Some("18")),
-        ]
-    );
-    assert_eq!(view_on(nic, &on_the_leg).values.len(), 15);
-    assert!(carries_a_leg(nic, &on_the_leg));
-    assert!(!judged(nic, "PendingTransmits", &[]));
-    assert!(judged(nic, "*EEE", &[]));
-}
-
-/// The adapter's one "driver too old" problem.
-fn driver_old() -> EnvProblem {
-    EnvProblem::DanteNicDriverOld {
-        nic: "Dante".to_string(),
-    }
-}
-
-/// `rtl8156_box` with its driver's keyword list as given.
-fn offering(reg: &mut Fake, keywords: &[&str]) {
-    reg.subkeys_of(
-        &format!(r"{}\Ndi\Params", class_key("0014")),
-        Ok(keywords.iter().map(|k| k.to_string()).collect()),
-    );
-}
-
-/// #337: PP's driver 11.4.211.2022 offers neither keyword (no `Ndi\Params`
-/// entry). On an adapter that carries a Dante leg that is the driver being
-/// too old, named once for the adapter, never once per keyword.
-#[test]
-fn a_driver_that_offers_no_transmit_keyword_is_too_old_for_a_dante_leg() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", RegValue::Absent);
-    reg.set(&class_key("0014"), "TransmitBufferLen", RegValue::Absent);
-    offering(&mut reg, &["PendingReceives", "*EEE"]);
-    let nics = read(&reg);
-    assert_eq!(problems(&nics), [driver_old()]);
-    let shown = view(&nics.as_ref().unwrap()[0]);
-    assert_eq!(shown.ok, Some(false));
-    assert_eq!(shown.values.len(), 15);
-    assert_eq!(shown.values[13].ok, Some(false));
-    assert_eq!(shown.values[14].ok, Some(false));
-    assert_eq!(shown.values[12].ok, Some(true), "PnPCapabilities holds");
-}
-
-/// #337 (the owner: a PC without Dante passes clean): the same driver on an
-/// adapter that carries no leg is not judged at all.
-#[test]
-fn a_driver_that_offers_no_transmit_keyword_passes_off_the_dante_leg() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", RegValue::Absent);
-    reg.set(&class_key("0014"), "TransmitBufferLen", RegValue::Absent);
-    offering(&mut reg, &["PendingReceives"]);
-    let nics = read(&reg);
-    for carriers in [vec![], vec!["Ethernet 4".to_string()]] {
-        assert_eq!(problems_besides(&nics, &[], &carriers), []);
-        let shown = view_on(&nics.as_ref().unwrap()[0], &carriers);
-        assert_eq!(shown.ok, Some(true));
-        assert_eq!(shown.values.len(), 13);
-    }
-}
-
-/// #337: a driver that offers both, at 8 / 64 on the leg, holds; and the
-/// keyword list is matched trimmed, ASCII case ignored.
-#[test]
-fn a_driver_that_offers_both_at_8_and_64_holds_on_the_dante_leg() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", t("8"));
-    reg.set(&class_key("0014"), "TransmitBufferLen", t("64"));
-    offering(&mut reg, &[" pendingtransmits", "TRANSMITBUFFERLEN "]);
-    let nics = read(&reg);
-    assert_eq!(problems(&nics), []);
-    assert_eq!(view(&nics.unwrap()[0]).ok, Some(true));
-}
-
-/// #337: one keyword offered and one not is still the one driver problem,
-/// next to the offered keyword's own verdict (missing, or wrong as read).
-#[test]
-fn one_keyword_not_offered_names_the_driver_once_and_the_other_by_its_value() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", RegValue::Absent);
-    reg.set(&class_key("0014"), "TransmitBufferLen", RegValue::Absent);
-    offering(&mut reg, &["PendingTransmits"]);
-    assert_eq!(
-        problems(&read(&reg)),
-        [driver_old(), value_problem("PendingTransmits", None)]
-    );
-    offering(&mut reg, &["TransmitBufferLen"]);
-    reg.set(&class_key("0014"), "TransmitBufferLen", t("18"));
-    assert_eq!(
-        problems(&read(&reg)),
-        [driver_old(), value_problem("TransmitBufferLen", Some("18"))]
-    );
-}
-
-/// #337: a value a newer driver left in the registry is no evidence under
-/// a driver that does not declare its keyword (nothing shows it reads it):
-/// 8 / 64 there is still the driver being too old.
-#[test]
-fn a_leftover_value_under_a_driver_that_does_not_offer_it_is_not_judged_by_its_number() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", t("8"));
-    reg.set(&class_key("0014"), "TransmitBufferLen", t("64"));
-    offering(&mut reg, &["PendingReceives"]);
-    let nics = read(&reg);
-    assert_eq!(problems(&nics), [driver_old()]);
-    assert_eq!(view(&nics.unwrap()[0]).ok, Some(false));
-}
-
-/// The keyword list unread: taken as offered (a missing value is named,
-/// never the driver); a value that cannot be read stays unreadable whatever
-/// the driver offers.
-#[test]
-fn an_unread_keyword_list_is_taken_as_offered() {
-    let mut reg = rtl8156_box();
-    reg.set(&class_key("0014"), "PendingTransmits", RegValue::Absent);
-    reg.set(&class_key("0014"), "TransmitBufferLen", RegValue::Absent);
-    let params = format!(r"{}\Ndi\Params", class_key("0014"));
-    reg.subkeys_of(&params, Err(5));
-    assert_eq!(
-        problems(&read(&reg)),
-        [
-            value_problem("PendingTransmits", None),
-            value_problem("TransmitBufferLen", None),
-        ]
-    );
-    let unread = WiredValue {
-        keyword: "PendingTransmits",
-        value: Reading::Unread,
-        offered: false,
-    };
-    assert_eq!(verdict(&unread), Verdict::Unread);
-}
+#[path = "prod_env_audio_wired_tests_standard.rs"]
+mod standard;
