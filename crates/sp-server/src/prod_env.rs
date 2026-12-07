@@ -216,6 +216,9 @@ pub fn verdict(facts: &EnvFacts) -> EnvVerdict {
         &network::leg_carriers(&facts.network),
     ));
     problems.extend(network::problems(&facts.network));
+    problems.extend(network::link::problems(&facts.network, &|nic| {
+        audio::read::wired::link_wants(&facts.audio.wired_nics, nic)
+    }));
     EnvVerdict {
         ok: problems.is_empty(),
         ltsc: edition.map(is_ltsc),

@@ -21,9 +21,18 @@ BeforeAll {
         . ([scriptblock]::Create($definition.Extent.Text))
     }
 
+    # dstack's NIC standard at the pinned tag (issue 346): the script fetches
+    # it, the tests read the copy the Rust test keeps byte-equal to the
+    # pinned crate's file (prod_env_audio_wired_tests.rs).
+    $script:NicStandardPath = Join-Path $script:FixtureDir 'nic-standard.json'
+    $script:NicStandard = Read-ProdPcNicStandard -Source $script:NicStandardPath
+    $script:Rtl8156Drivers = 'ovladac rtucx22x64.sys 11.19.602.2025 alebo novsi / rtu56cx22x64.sys 1156.22.113.2026 alebo novsi (RTL8156B)'
+
+    # A fixture's facts with the standard the plan judges by.
     function Read-Fixture {
         param([string]$Name)
-        return (Get-Content -Raw -LiteralPath (Join-Path $script:FixtureDir "$Name.json") | ConvertFrom-Json)
+        $facts = Get-Content -Raw -LiteralPath (Join-Path $script:FixtureDir "$Name.json") | ConvertFrom-Json
+        return (Add-ProdPcFactsStandard -Facts $facts -Standard $script:NicStandard)
     }
 
     # The facts through the JSON round trip every live read takes.
@@ -456,7 +465,113 @@ Describe 'Get-ProdPcPlan: the SoundGrid adapter' {
     }
 }
 
-Describe 'Get-ProdPcPlan: every wired adapter (issue 285, the owner''s rule)' {
+Describe 'dstack''s NIC standard (issue 346: read, never copied)' {
+    It 'is read at the pinned dstack tag, from its docs' {
+        Get-ProdPcDstackTag | Should -Match '^v\d+\.\d+\.\d+$'
+        Get-ProdPcNicStandardUrl | Should -BeExactly "https://raw.githubusercontent.com/zbynekdrlik/dstack/$(Get-ProdPcDstackTag)/docs/nic-standard.json"
+    }
+
+    It 'takes only the pinned file''s bytes from the fetch (a moved tag is refused)' {
+        $bytes = [System.IO.File]::ReadAllBytes($script:NicStandardPath)
+        { Assert-ProdPcNicStandardBytes -Bytes $bytes -Source 'pinned' } | Should -Not -Throw
+        $changed = [byte[]]$bytes.Clone()
+        $changed[$changed.Length - 2] = $changed[$changed.Length - 2] -bxor 1
+        { Assert-ProdPcNicStandardBytes -Bytes $changed -Source 'moved' } | Should -Throw '*sha256*not the pinned*'
+    }
+
+    It 'refuses a file of another shape (never "nothing to set")' {
+        $text = Get-Content -Raw -LiteralPath $script:NicStandardPath
+        { ConvertFrom-ProdPcNicStandard -Text $text.Replace('dstack-nic-standard/2', 'dstack-nic-standard/3') } | Should -Throw '*schema*'
+        foreach ($rule in @('eee', 'every_nic')) {
+            $standard = $text | ConvertFrom-Json
+            $standard.PSObject.Properties.Remove($rule)
+            { ConvertFrom-ProdPcNicStandard -Text ($standard | ConvertTo-Json -Depth 20) } | Should -Throw "*no $rule rule*"
+        }
+        $standard = $text | ConvertFrom-Json
+        $standard.adapters = @()
+        { ConvertFrom-ProdPcNicStandard -Text ($standard | ConvertTo-Json -Depth 20) } | Should -Throw '*no adapters*'
+    }
+
+    It 'gives the two every-NIC rules'' keywords in the file''s order, each at its rule''s off values' {
+        $raw = Get-Content -Raw -LiteralPath $script:NicStandardPath | ConvertFrom-Json
+        $rules = @(Get-ProdPcWiredRules $script:NicStandard)
+        @($rules | ForEach-Object { $_.Keyword }) | Should -Be (@($raw.eee.windows.keywords) + @($raw.every_nic.windows.keywords))
+        @($rules | Where-Object { $_.Rule -eq 'every_nic' } | ForEach-Object { $_.Keyword }) | Should -Be @('*FlowControl', 'EnableExtraPowerSaving', 'GigaLite', '*SelectiveSuspend')
+        foreach ($rule in $rules) { $rule.Off | Should -Be @($raw.($rule.Rule).windows.off) }
+    }
+
+    It 'finds an entry by its hardware id prefix, any case, Windows entries only' {
+        foreach ($case in @(
+                @('USB\VID_0BDA&PID_8156&REV_3104', 'rtl8156b-windows'),
+                @('usb\vid_0bda&pid_8156\4f13005c8c', 'rtl8156b-windows'),
+                @('USB\VID_0BDA&PID_8153\000001', 'rtl8153-windows'),
+                @('PCI\VEN_10EC&DEV_8168&SUBSYS_0', 'rtl8125-rtl8168-windows'),
+                @('RTK_VLANMP', 'realtek-vlan-windows'))) {
+            (Find-ProdPcNicEntry -Standard $script:NicStandard -HardwareId $case[0]).id | Should -BeExactly $case[1] -Because $case[0]
+        }
+        foreach ($id in @('USB\VID_0BDA&PID_8157\1', 'PCI\VEN_8086&DEV_15F3\3', 'ROOT\NET\0000', '', '   ')) {
+            Find-ProdPcNicEntry -Standard $script:NicStandard -HardwareId $id | Should -BeNullOrEmpty -Because $id
+        }
+        foreach ($case in @(@('USB\VID_0BDA&PID_8157\1', $true), @('PCI\VEN_10EC&DEV_1234', $true), @('RTK_X', $true), @('PCI\VEN_8086&DEV_15F3', $false), @('ROOT\NET\0000', $false))) {
+            Test-ProdPcRealtek $case[0] | Should -Be $case[1] -Because $case[0]
+        }
+        # dstack's realtek() also knows one by its description: a hardware id
+        # not read leaves the PnP device id, which may name no vendor.
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'Realtek Gaming USB 2.5GbE Family Controller' | Should -BeTrue
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'Intel(R) Ethernet Controller I225-V' | Should -BeFalse
+        Test-ProdPcRealtek -HardwareId '' | Should -BeFalse
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'USB Ethernet' -Provider 'Realtek' | Should -BeTrue
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'USB Ethernet' -Provider 'Microsoft' | Should -BeFalse
+    }
+
+    It 'takes an entry''s registry values: every status but report, the normal profile, never the link' {
+        $entry = Find-ProdPcNicEntry -Standard $script:NicStandard -HardwareId 'PCI\VEN_10EC&DEV_8125'
+        $keys = @(Get-ProdPcEntryValues $entry | ForEach-Object { $_.Keyword })
+        foreach ($left in @('link:speed', 'link:duplex', '*RSS', '*ReceiveBuffers', '*PriorityVlanTag', 'CLKREQ')) {
+            $keys | Should -Not -Contain $left
+        }
+        $keys | Should -Contain 'ASPM'
+        $pnp = @(Get-ProdPcEntryValues $entry | Where-Object { $_.Keyword -eq 'PnPCapabilities' })[0]
+        $pnp.Compare | Should -BeExactly 'bits'
+        $pnp.Expected | Should -Be @('8')
+        $pnp.AbsentPasses | Should -BeFalse
+        $rtl8156 = Find-ProdPcNicEntry -Standard $script:NicStandard -HardwareId 'USB\VID_0BDA&PID_8156'
+        @(Get-ProdPcEntryValues $rtl8156 | Where-Object { $_.Keyword -eq '*JumboPacket' })[0].AbsentPasses | Should -BeTrue
+    }
+
+    It 'compares equals (any case, trimmed), bits and contains as the file says' {
+        $want = { param($expected, $compare) [pscustomobject]@{ Expected = @($expected); Compare = $compare } }
+        Test-ProdPcEntryValueHolds -Want (& $want @('2.5 Gbps', '1 Gbps') 'equals') -Value ' 1 GBPS ' | Should -BeTrue
+        Test-ProdPcEntryValueHolds -Want (& $want @('8') 'equals') -Value '80' | Should -BeFalse
+        foreach ($case in @(@('24', $true), @('8', $true), @('280', $true), @('16', $false), @('0', $false), @('on', $false))) {
+            Test-ProdPcEntryValueHolds -Want (& $want @('8') 'bits') -Value $case[0] | Should -Be $case[1] -Because $case[0]
+        }
+        Test-ProdPcEntryValueHolds -Want (& $want @('Gbps') 'contains') -Value '2.5 gbps' | Should -BeTrue
+        Test-ProdPcEntryValueHolds -Want (& $want @('Gbps') 'contains') -Value '100 Mbps' | Should -BeFalse
+    }
+
+    It 'names the drivers an entry allows, for the operator' {
+        $entry = Find-ProdPcNicEntry -Standard $script:NicStandard -HardwareId 'USB\VID_0BDA&PID_8156'
+        Format-ProdPcEntryDrivers $entry | Should -BeExactly $script:Rtl8156Drivers
+    }
+
+    It 'reads every keyword the standard names on Windows, and never a link' {
+        $keywords = @(Get-ProdPcStandardKeywords $script:NicStandard)
+        foreach ($keyword in @('*FlowControl', '*SelectiveSuspend', 'GreenEthernet', 'PendingTransmits', 'TransmitBufferLen', 'ASPM', 'PnPCapabilities')) {
+            $keywords | Should -Contain $keyword
+        }
+        @($keywords | Where-Object { $_ -like 'link:*' }) | Should -HaveCount 0
+        @($keywords | Sort-Object -Unique -CaseSensitive).Count | Should -Be $keywords.Count
+    }
+
+    It 'refuses to plan without the standard' {
+        $facts = Read-Fixture 'fresh'
+        $facts.PSObject.Properties.Remove('nic_standard')
+        { Get-ProdPcPlan -Facts $facts } | Should -Throw '*NIC standard was not read*'
+    }
+}
+
+Describe 'Get-ProdPcPlan: every wired adapter (issue 285, dstack''s NIC standard since issue 346)' {
     BeforeAll {
         function New-Adapter {
             param([string]$Name, [string]$Guid, [string]$Media = '802.3', [string]$Status = 'Up', $Settings = $null, [string]$PnpDeviceId = 'USB\VID_0BDA&PID_8153\000001')
@@ -472,270 +587,52 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, the owner''s rule)' {
             param($Facts)
             return @(Get-ProdPcPlan -Facts $Facts | Where-Object { $_.Area -eq 'nic' })
         }
-        $script:Always = @('*FlowControl', '*EEE', 'EEE', 'EnableGreenEthernet', 'AdvancedEEE', 'EnableExtraPowerSaving', 'GigaLite', '*SelectiveSuspend')
-        # resolume-snv's 'Ethernet 4' (PnPDeviceID as read on 10.11.2026).
-        $script:Rtl8156 = 'USB\VID_0BDA&PID_8156\4F13005C8C'
-        function Get-Rtl8156Actions {
+        function Get-EntryActions {
             param($Facts)
             return @(Get-NicActions $Facts | Where-Object { $_.Kind -eq 'nic_advanced' })
         }
-    }
-
-    It 'knows an RTL8156 by its hardware id' {
-        foreach ($case in @(
-                @($script:Rtl8156, $true),
-                @('usb\vid_0bda&pid_8156\4f13005c8c', $true),
-                @(' USB\VID_0BDA&PID_8156 ', $true),
-                @('USB\VID_0BDA&PID_8156&MI_00\7&1', $true),
-                @('USB\VID_0BDA&PID_81560\1', $false),
-                @('USB\VID_0BDA&PID_8153\000001', $false),
-                @('PCI\VEN_10EC&DEV_8125&SUBSYS_0', $false),
-                @('XUSB\VID_0BDA&PID_8156\1', $false),
-                @('', $false))) {
-            Test-ProdPcRtl8156 $case[0] | Should -Be $case[1] -Because $case[0]
+        $script:Wired = @(Get-ProdPcWiredRules $script:NicStandard | ForEach-Object { $_.Keyword })
+        # resolume-snv's 'Ethernet 4' (PnPDeviceID as read on 10.11.2026).
+        $script:Rtl8156 = 'USB\VID_0BDA&PID_8156\4F13005C8C'
+        # The RTL8156B entry's values the leg review sets: not an every-NIC
+        # keyword, not PnPCapabilities, in the file's order.
+        $entry = Find-ProdPcNicEntry -Standard $script:NicStandard -HardwareId $script:Rtl8156
+        $script:LegValues = @(Get-ProdPcEntryValues $entry | Where-Object { $script:Wired -notcontains $_.Keyword -and $_.Keyword -ne 'PnPCapabilities' })
+        # The entry's values a fresh driver must hold (absent fails), as planned.
+        $script:LegRequired = @($script:LegValues | Where-Object { -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
+        # A carrier whose every leg value is at the standard's.
+        function New-StandardSettings {
+            $settings = [ordered]@{}
+            foreach ($value in $script:LegValues) { $settings[$value.Keyword] = $value.Expected[0] }
+            foreach ($keyword in $script:Wired) { $settings[$keyword] = '0' }
+            $settings['PnPCapabilities'] = '24'
+            return [pscustomobject]$settings
         }
     }
 
-    It 'sets an RTL8156 to 8 transmit URBs and 64 transmit buffers through its driver' {
-        $settings = [pscustomobject]@{ PendingTransmits = '3'; TransmitBufferLen = '18' }
-        $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156) -Force
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        $own = Get-Rtl8156Actions $facts
-        @($own | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('PendingTransmits 3 8', 'TransmitBufferLen 18 64')
-        $own[0].Adapter | Should -BeExactly 'Ethernet 4'
-        $own[0].AdapterGuid | Should -BeExactly '0014'
-        # after every other value of the adapter, its restart covers both
-        @(Get-NicActions $facts)[-1].Name | Should -BeExactly 'TransmitBufferLen'
-    }
-
-    It 'leaves an RTL8156 already at 8 and 64 alone, and sets one that is missing' {
-        $settings = [pscustomobject]@{ PendingTransmits = '8'; TransmitBufferLen = '64' }
-        $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156) -Force
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        Get-Rtl8156Actions $facts | Should -HaveCount 0
-        $settings.PSObject.Properties.Remove('TransmitBufferLen')
-        $settings.PendingTransmits = '128'
-        @(Get-Rtl8156Actions $facts | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('PendingTransmits 128 8', 'TransmitBufferLen (none) 64')
-    }
-
-    It 'never sets the RTL8156 values on another adapter' {
-        $settings = [pscustomobject]@{ PendingTransmits = '3'; TransmitBufferLen = '18' }
-        $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(
-            (New-Adapter 'Dante' '0014' -Settings $settings),
-            (New-Adapter 'NoId' '0015' -Settings $settings -PnpDeviceId '')
-        ) -Force
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        Get-Rtl8156Actions $facts | Should -HaveCount 0
-        @(Get-NicActions $facts | Where-Object { $_.Name -in @('PendingTransmits', 'TransmitBufferLen') }) | Should -HaveCount 0
-    }
-
-    It 'sets the RTL8156 values on an adapter whose PnPCapabilities the SoundGrid review sets' {
-        $facts = Read-Fixture 'pp'
-        $sg = $facts.soundgrid.adapters[0]
-        $sg.settings.PSObject.Properties.Remove('PnPCapabilities')
-        $copy = $sg | ConvertTo-Json -Depth 5 | ConvertFrom-Json
-        $copy | Add-Member -NotePropertyName media -NotePropertyValue '802.3' -Force
-        $copy | Add-Member -NotePropertyName status -NotePropertyValue 'Up' -Force
-        $copy | Add-Member -NotePropertyName pnp_device_id -NotePropertyValue $script:Rtl8156 -Force
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($copy) -Force
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        @(Get-ProdPcPlan -Facts $facts | Where-Object { $_.Name -eq 'PnPCapabilities' }) | Should -HaveCount 1
-        @(Get-Rtl8156Actions $facts | ForEach-Object { $_.Name }) | Should -Be @('PendingTransmits', 'TransmitBufferLen')
-    }
-
-    It 'plans no RTL8156 value on the second run' {
-        $settings = [pscustomobject]@{ PendingTransmits = '3' }
-        $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156) -Force
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        $facts = Copy-Facts $facts
-        $own = Get-Rtl8156Actions $facts
-        $own | Should -HaveCount 2
-        Set-FactsAsApplied -Facts $facts -Actions $own
-        Get-Rtl8156Actions (Copy-Facts $facts) | Should -HaveCount 0
-    }
-
-    It 'knows a Dante leg only by the facts'' dante_leg true' {
-        foreach ($case in @(@($true, $true), @($false, $false), @('true', $false), @($null, $false))) {
-            $facts = [pscustomobject]@{ dante_leg = $case[0] }
-            Test-ProdPcDanteLeg $facts | Should -Be $case[1] -Because "$($case[0])"
-        }
-        Test-ProdPcDanteLeg ([pscustomobject]@{}) | Should -BeFalse
-    }
-
-    # PP (issue 255, deploy run 42981086181, 11.11.2026): its 'Ethernet 4' is an
-    # RTL8156 on driver 11.4.211.2022, which offers neither keyword, and PP
-    # has no Dante leg: the values are dstack's Dante-TX tuning, so nothing.
-    It 'leaves an RTL8156 alone on a PC with no Dante leg (PP: its driver offers neither keyword)' {
-        $facts = Read-Fixture 'pp'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -PnpDeviceId 'USB\VID_0BDA&PID_8156\4F1300131B') -Force
-        $facts.adapters[0] | Add-Member -NotePropertyName driver_keywords -NotePropertyValue @('*FlowControl', 'PendingReceives', 'ReceiveBufferLen') -Force
-        foreach ($read in @($facts, (Copy-Facts $facts))) {
-            Get-Rtl8156Actions $read | Should -HaveCount 0
-            @(Get-NicActions $read | Where-Object { $_.Name -in @('PendingTransmits', 'TransmitBufferLen') }) | Should -HaveCount 0
-            @(Get-ProdPcBlockers -Facts $read | Where-Object { $_.Code -like 'wired_nic*' }) | Should -HaveCount 0
-        }
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $false -Force
-        Get-Rtl8156Actions $facts | Should -HaveCount 0
-    }
-
-    # Issue 337: on the adapter carrying the Dante leg a keyword the driver
-    # does not offer is the driver being too old: a blocker (the script never
-    # installs a driver), and that keyword is never set.
-    It 'blocks an RTL8156 driver that lacks a transmit keyword on the adapter carrying the Dante leg, once' {
-        $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -PnpDeviceId $script:Rtl8156) -Force
-        # Matched like the gate's list: trimmed, case ignored.
-        $facts.adapters[0] | Add-Member -NotePropertyName driver_keywords -NotePropertyValue @(' pendingtransmits ', 'PendingReceives') -Force
-        foreach ($read in @($facts, (Copy-Facts $facts))) {
-            @(Get-Rtl8156Actions $read | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('PendingTransmits (none) 8')
-            $old = @(Get-ProdPcBlockers -Facts $read | Where-Object { $_.Code -eq 'dante_nic_driver_old' })
-            $old | Should -HaveCount 1
-            $old[0].Text | Should -Match "^sietova karta 'Ethernet 4' nesie Dante a jej ovladac je prilis stary: neponuka TransmitBufferLen - nainstaluj ovladac Realtek RTL8156 verzie 11\.19 alebo novsej"
-            $old[0].AdapterGuid | Should -BeExactly '0014'
-            @(Get-ProdPcBlockers -Facts $read | Where-Object { $_.Code -like 'wired_nic*' }) | Should -HaveCount 0
-        }
-        Get-ProdPcRtl8156Lacking $facts.adapters[0] | Should -Be @('TransmitBufferLen')
-        # A value left in the registry is not set through a driver that does
-        # not offer its keyword (it would refuse it): still only the blocker.
-        $facts.adapters[0].settings | Add-Member -NotePropertyName TransmitBufferLen -NotePropertyValue '18' -Force
-        @(Get-Rtl8156Actions $facts | ForEach-Object { $_.Name }) | Should -Be @('PendingTransmits')
-        @(Get-ProdPcBlockers -Facts $facts | ForEach-Object { $_.Code }) | Should -Contain 'dante_nic_driver_old'
-        # Neither offered: one blocker naming both, nothing set.
-        $facts.adapters[0].driver_keywords = @('PendingReceives')
-        Get-Rtl8156Actions $facts | Should -HaveCount 0
-        $old = @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'dante_nic_driver_old' })
-        $old | Should -HaveCount 1
-        $old[0].Text | Should -Match 'neponuka PendingTransmits, TransmitBufferLen - '
-        # Both offered: no blocker, both set.
-        $facts.adapters[0].driver_keywords = @('PendingTransmits', 'TransmitBufferLen')
-        @(Get-Rtl8156Actions $facts | ForEach-Object { $_.Name }) | Should -Be @('PendingTransmits', 'TransmitBufferLen')
-        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'dante_nic_driver_old' }) | Should -HaveCount 0
-        Get-ProdPcRtl8156Lacking $facts.adapters[0] | Should -HaveCount 0
-        # The keyword list not read (an older capture): taken as offered.
-        $facts.adapters[0].PSObject.Properties.Remove('driver_keywords')
-        @(Get-Rtl8156Actions $facts | ForEach-Object { $_.Name }) | Should -Be @('PendingTransmits', 'TransmitBufferLen')
-        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'dante_nic_driver_old' }) | Should -HaveCount 0
-    }
-
-    It 'never blocks the old driver off the Dante leg or on another adapter (issue 337)' {
-        $facts = Read-Fixture 'pp-dante-old-driver'
-        $facts.dante_leg = $false
-        @(Get-ProdPcBlockers -Facts $facts) | Should -HaveCount 0
-        @(Get-ProdPcPlan -Facts $facts) | Should -HaveCount 0
-        # The same keyword list on an adapter that is no RTL8156: only the
-        # firewall's blocker is left (issue 340: a leg, every profile off).
-        $facts = Read-Fixture 'pp-dante-old-driver'
-        $facts.adapters[1].pnp_device_id = 'USB\VID_0BDA&PID_8153\000001'
-        @(Get-ProdPcBlockers -Facts $facts | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg')
-    }
-
-    It 'blocks PP with a Dante leg on the inbox driver 11.4.211.2022 and plans nothing (issue 337)' {
-        $facts = Read-Fixture 'pp-dante-old-driver'
-        foreach ($read in @($facts, (Copy-Facts $facts))) {
-            Get-ProdPcDanteCarrier $read | Should -BeExactly '{0B5E0000-0000-4000-8000-000000000002}'
-            @(Get-ProdPcPlan -Facts $read) | Should -HaveCount 0
-            # Issue 340: PP ran that leg with every firewall profile off too.
-            $blockers = @(Get-ProdPcBlockers -Facts $read)
-            @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg', 'dante_nic_driver_old')
-            $blockers[1].Text | Should -BeExactly "sietova karta 'Ethernet 4' nesie Dante a jej ovladac je prilis stary: neponuka PendingTransmits, TransmitBufferLen - nainstaluj ovladac Realtek RTL8156 verzie 11.19 alebo novsej (this script never installs a driver)"
-        }
-    }
-
-    It 'sets the transmit values only on the adapter carrying the Dante leg' {
-        $settings = [pscustomobject]@{ PendingTransmits = '3'; TransmitBufferLen = '18' }
-        $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(
-            (New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156),
-            (New-Adapter 'Ethernet 5' '0015' -Status 'Disconnected' -Settings ($settings | ConvertTo-Json | ConvertFrom-Json) -PnpDeviceId 'USB\VID_0BDA&PID_8156\2')
-        ) -Force
-        Get-ProdPcDanteCarrier $facts | Should -BeExactly '0014'
-        @(Get-Rtl8156Actions $facts | ForEach-Object { "$($_.AdapterGuid) $($_.Name)" }) | Should -Be @('0014 PendingTransmits', '0014 TransmitBufferLen')
-        # Two adapters up: which one carries the leg is not known, none is set.
-        $facts.adapters[1].status = 'Up'
-        Get-ProdPcDanteCarrier $facts | Should -BeNullOrEmpty
-        Get-Rtl8156Actions $facts | Should -HaveCount 0
-        # The leg's own adapter (a native NIC named Dante70) carries it.
-        $facts.adapters[1].name = 'Dante70'
-        Get-ProdPcDanteCarrier $facts | Should -BeExactly '0015'
-        @(Get-Rtl8156Actions $facts | ForEach-Object { $_.AdapterGuid }) | Should -Be @('0015', '0015')
-        # No leg: none.
-        $facts.dante_leg = $false
-        Get-ProdPcDanteCarrier $facts | Should -BeNullOrEmpty
-    }
-
-    # PP as read on 11.11.2026 (issue 255, deploy run 42981086181): no Dante
-    # output and no Dante70, soundgrid-pcie (Realtek PCIe, rt640x64)
-    # Disconnected, 'Ethernet 4' an RTL8156 on driver 11.4.211.2022 without
-    # PendingTransmits / TransmitBufferLen, Up (its LAN, the default route),
-    # Wi-Fi Disconnected, every firewall profile off. Dante is only one audio
-    # path (the owner): nothing of Dante, the VLAN or the two networks acts.
-    It 'plans nothing and blocks nothing on PP (no Dante leg)' {
-        $facts = Read-Fixture 'pp'
-        $zero = [ordered]@{}
-        foreach ($k in $script:Always) { $zero[$k] = '0' }
-        $zero['PnPCapabilities'] = '24'
-        $sg = $facts.soundgrid.adapters[0] | ConvertTo-Json -Depth 5 | ConvertFrom-Json
-        $sg | Add-Member -NotePropertyName media -NotePropertyValue '802.3' -Force
-        $sg | Add-Member -NotePropertyName status -NotePropertyValue 'Disconnected' -Force
-        $sg | Add-Member -NotePropertyName pnp_device_id -NotePropertyValue 'PCI\VEN_10EC&DEV_8168&SUBSYS_0' -Force
-        foreach ($k in $script:Always) { $sg.settings | Add-Member -NotePropertyName $k -NotePropertyValue '0' -Force }
-        $usb = New-Adapter 'Ethernet 4' '{0B5E0000-0000-4000-8000-000000000002}' -Settings ([pscustomobject]$zero) -PnpDeviceId 'USB\VID_0BDA&PID_8156\4F1300131B'
-        $usb | Add-Member -NotePropertyName driver_keywords -NotePropertyValue @('*FlowControl', '*EEE', 'PendingReceives', 'ReceiveBufferLen') -Force
-        $wifi = New-Adapter 'Wi-Fi' '{F1000000-0000-4000-8000-000000000003}' -Media 'Native 802.11' -Status 'Disconnected'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($sg, $usb, $wifi) -Force
-        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $false -Force
-        foreach ($read in @($facts, (Copy-Facts $facts))) {
-            Get-ProdPcDanteCarrier $read | Should -BeNullOrEmpty
-            @(Get-ProdPcPlan -Facts $read) | Should -HaveCount 0
-            @(Get-ProdPcBlockers -Facts $read) | Should -HaveCount 0
-        }
-        # Even with the driver's keyword list unread, nothing of Dante acts.
-        $usb.PSObject.Properties.Remove('driver_keywords')
-        @(Get-ProdPcPlan -Facts $facts) | Should -HaveCount 0
-    }
-
-    It 'reads a Dante leg only from a Dante70 that is there and on' {
-        foreach ($case in @(
-                @('Up', $true), @('Disconnected', $true), @('Not Present', $false), @('Disabled', $false))) {
-            $script:Status = $case[0]
-            function Get-NetAdapter {
-                param([switch]$IncludeHidden)
-                [pscustomobject]@{ Name = 'Ethernet 4'; Status = 'Up' }
-                [pscustomobject]@{ Name = 'Dante70'; Status = $script:Status }
-            }
-            Read-ProdPcDanteLeg | Should -Be $case[1] -Because $case[0]
-        }
-        function Get-NetAdapter { param([switch]$IncludeHidden) [pscustomobject]@{ Name = 'Ethernet 4'; Status = 'Up' } }
-        Read-ProdPcDanteLeg | Should -BeFalse
-    }
-
-    It 'applies an RTL8156 value through the driver, never around it' {
-        $script:Set = @()
-        function Set-NetAdapterAdvancedProperty {
-            param([string]$Name, [string]$RegistryKeyword, [string]$RegistryValue, [switch]$NoRestart)
-            $script:Set += "$Name|$RegistryKeyword|$RegistryValue|$NoRestart"
-        }
-        $action = New-ProdPcAction -Area 'nic' -Name 'PendingTransmits' -Current '3' -Wanted '8' -Reason 'r' -Kind 'nic_advanced' -Target @{ Adapter = 'Ethernet 4'; AdapterGuid = '0014'; Path = 'HKLM:\x'; Type = 'String' }
-        Invoke-ProdPcAction -Action $action
-        $script:Set | Should -Be @('Ethernet 4|PendingTransmits|8|True')
-    }
-
-    It 'turns off the values a USB driver hides, on a PC with no SoundGrid, and stops Windows turning it off' {
+    It 'turns off every every-NIC keyword where the driver keyword list is unread, and stops Windows turning it off' {
         $facts = Read-Fixture 'fresh'
         $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Dante' '0014') -Force
         $actions = Get-NicActions $facts
         $values = @($actions | Where-Object { $_.Kind -eq 'nic_value' })
-        @($values | ForEach-Object { $_.Name }) | Should -Be $script:Always
+        @($values | ForEach-Object { $_.Name }) | Should -Be $script:Wired
         @($values | Where-Object { $_.Wanted -ne '0' }) | Should -HaveCount 0
         $values[0].Adapter | Should -BeExactly 'Dante'
         $values[0].Path | Should -BeLike '*\0014'
         @($actions | Where-Object { $_.Kind -eq 'nic_pnp' -and $_.Name -eq 'PnPCapabilities' -and $_.Wanted -eq 24 }) | Should -HaveCount 1
+    }
+
+    # dstack v0.6.251's every_nic: a keyword the driver does not offer
+    # passes (SongPlayer's old list wrote it into the class key regardless).
+    It 'passes a keyword the driver does not offer and that has no value, and sets one that has a value' {
+        $settings = [pscustomobject]@{ GigaLite = '1'; '*SelectiveSuspend' = '0' }
+        $facts = Read-Fixture 'fresh'
+        $adapter = New-Adapter 'Dante' '0014' -Settings $settings
+        $adapter | Add-Member -NotePropertyName driver_keywords -NotePropertyValue @(' *eee ', '*FlowControl') -Force
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($adapter) -Force
+        foreach ($read in @($facts, (Copy-Facts $facts))) {
+            @(Get-NicActions $read | Where-Object { $_.Kind -eq 'nic_value' } | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('*EEE (none) 0', '*FlowControl (none) 0', 'GigaLite 1 0')
+        }
     }
 
     It 'sets a value that is on, and leaves one already off' {
@@ -748,17 +645,11 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, the owner''s rule)' {
         @($actions | Where-Object { $_.Name -eq 'PnPCapabilities' }) | Should -HaveCount 0
     }
 
-    It 'turns off the where-present values only where the driver has them' {
-        $settings = [pscustomobject]@{ '*InterruptModeration' = '1' }
+    It 'no longer turns off the old where-present values (they are no every-NIC rule of the standard)' {
+        $settings = [pscustomobject]@{ '*InterruptModeration' = '1'; PowerSavingMode = '1' }
         $facts = Read-Fixture 'fresh'
-        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(
-            (New-Adapter 'Ethernet' '0001' -Settings $settings),
-            (New-Adapter 'Dante' '0014')
-        ) -Force
-        $moderation = @(Get-NicActions $facts | Where-Object { $_.Name -eq '*InterruptModeration' })
-        $moderation | Should -HaveCount 1
-        $moderation[0].Adapter | Should -BeExactly 'Ethernet'
-        @(Get-NicActions $facts | Where-Object { $_.Name -in @('GreenEthernet', 'PowerSavingMode', '*PowerSavingMode') }) | Should -HaveCount 0
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet' '0001' -Settings $settings) -Force
+        @(Get-NicActions $facts | Where-Object { $_.Name -in @('*InterruptModeration', 'PowerSavingMode', '*PowerSavingMode') }) | Should -HaveCount 0
     }
 
     It 'leaves a radio and a disabled adapter alone' {
@@ -821,6 +712,233 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, the owner''s rule)' {
         $eee = @(Get-ProdPcPlan -Facts $facts | Where-Object { $_.Name -eq '*EEE' })
         $eee | Should -HaveCount 1
         $eee[0].Area | Should -BeExactly 'soundgrid_nic'
+    }
+
+    It 'sets every value of the RTL8156B entry on the adapter carrying the Dante leg, through its driver, last' {
+        $settings = [pscustomobject]@{ PendingTransmits = '3'; TransmitBufferLen = '18' }
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $own = Get-EntryActions $facts
+        @($own | ForEach-Object { $_.Name }) | Should -Be @(@('PendingTransmits', 'TransmitBufferLen') + @($script:LegRequired | Where-Object { $_ -notin @('PendingTransmits', 'TransmitBufferLen') }))
+        @($own | Select-Object -First 2 | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('PendingTransmits 3 8', 'TransmitBufferLen 18 64')
+        $own[0].Adapter | Should -BeExactly 'Ethernet 4'
+        $own[0].AdapterGuid | Should -BeExactly '0014'
+        # An absent value the standard lets be absent is left to the driver.
+        @($own | Where-Object { $_.Name -in @('*JumboPacket', '*LsoV2IPv4', 'EnableUSBInterrupt', '*InterruptModeration') }) | Should -HaveCount 0
+        # after every other value of the adapter, its restart covers them
+        @(Get-NicActions $facts)[-1].Kind | Should -BeExactly 'nic_advanced'
+    }
+
+    It 'plans nothing on a carrier at the standard, and sets a value off it' {
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings (New-StandardSettings) -PnpDeviceId $script:Rtl8156) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        Get-NicActions $facts | Should -HaveCount 0
+        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -ne 'firewall_off_with_dante_leg' }) | Should -HaveCount 0
+        $facts.adapters[0].settings.PendingTransmits = '128'
+        $facts.adapters[0].settings.'*JumboPacket' = '9014'
+        @(Get-EntryActions $facts | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('PendingTransmits 128 8', '*JumboPacket 9014 1514')
+    }
+
+    It 'matches the entry by the first hardware id before the PnP device id' {
+        $facts = Read-Fixture 'fresh'
+        $adapter = New-Adapter 'Ethernet 4' '0014' -Settings ([pscustomobject]@{ PendingTransmits = '3' }) -PnpDeviceId 'ROOT\NET\0000'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($adapter) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        Get-EntryActions $facts | Should -HaveCount 0
+        $adapter | Add-Member -NotePropertyName hardware_id -NotePropertyValue 'USB\VID_0BDA&PID_8156&REV_3104' -Force
+        @(Get-EntryActions $facts | ForEach-Object { $_.Name })[0] | Should -BeExactly 'PendingTransmits'
+        # Realtek's VLAN adapter: an entry with no values, nothing to set or block.
+        $adapter.hardware_id = 'RTK_VLANMP'
+        Get-EntryActions $facts | Should -HaveCount 0
+        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -ne 'firewall_off_with_dante_leg' }) | Should -HaveCount 0
+    }
+
+    It 'blocks a Realtek adapter the standard has no entry for, on the leg only' {
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -PnpDeviceId 'USB\VID_0BDA&PID_8157\1') -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $none = @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'dante_nic_no_standard' })
+        $none | Should -HaveCount 1
+        $none[0].Text | Should -BeExactly "sietova karta 'Ethernet 4' nesie Dante a standard sietovych kariet (dstack) pre jej cip (USB\VID_0BDA&PID_8157\1) nema zaznam - dstack ju musi zmerat a doplnit"
+        $facts.adapters[0].pnp_device_id = 'PCI\VEN_8086&DEV_15F3\3'
+        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -ne 'firewall_off_with_dante_leg' }) | Should -HaveCount 0
+        $facts.adapters[0].pnp_device_id = 'USB\VID_0BDA&PID_8157\1'
+        $facts.dante_leg = $false
+        @(Get-ProdPcBlockers -Facts $facts) | Should -HaveCount 0
+    }
+
+    It 'never sets an entry''s value on another adapter, off the leg, or with two adapters up' {
+        $settings = [pscustomobject]@{ PendingTransmits = '3'; TransmitBufferLen = '18' }
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(
+            (New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156),
+            (New-Adapter 'Ethernet 5' '0015' -Status 'Disconnected' -Settings ($settings | ConvertTo-Json | ConvertFrom-Json) -PnpDeviceId 'USB\VID_0BDA&PID_8156\2')
+        ) -Force
+        Get-ProdPcDanteCarrier $facts | Should -BeExactly '0014'
+        @(Get-EntryActions $facts | ForEach-Object { $_.AdapterGuid } | Sort-Object -Unique) | Should -Be @('0014')
+        # Two adapters up: which one carries the leg is not known, none is set.
+        $facts.adapters[1].status = 'Up'
+        Get-ProdPcDanteCarrier $facts | Should -BeNullOrEmpty
+        Get-EntryActions $facts | Should -HaveCount 0
+        # The leg's own adapter (a native NIC named Dante70) carries it.
+        $facts.adapters[1].name = 'Dante70'
+        Get-ProdPcDanteCarrier $facts | Should -BeExactly '0015'
+        @(Get-EntryActions $facts | ForEach-Object { $_.AdapterGuid } | Sort-Object -Unique) | Should -Be @('0015')
+        # No leg: none.
+        $facts.dante_leg = $false
+        Get-ProdPcDanteCarrier $facts | Should -BeNullOrEmpty
+        Get-EntryActions $facts | Should -HaveCount 0
+    }
+
+    It 'knows a Dante leg only by the facts'' dante_leg true' {
+        foreach ($case in @(@($true, $true), @($false, $false), @('true', $false), @($null, $false))) {
+            $facts = [pscustomobject]@{ dante_leg = $case[0] }
+            Test-ProdPcDanteLeg $facts | Should -Be $case[1] -Because "$($case[0])"
+        }
+        Test-ProdPcDanteLeg ([pscustomobject]@{}) | Should -BeFalse
+    }
+
+    # Issue 337: on the adapter carrying the Dante leg a keyword the driver
+    # does not offer is a driver not the standard's: a blocker naming the
+    # standard's drivers (the script never installs a driver), and that
+    # keyword is never set.
+    It 'blocks a driver that lacks an entry keyword on the adapter carrying the Dante leg, once' {
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $settings = New-StandardSettings
+        $settings.PSObject.Properties.Remove('PendingTransmits')
+        $settings.PSObject.Properties.Remove('TransmitBufferLen')
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156) -Force
+        # Matched like the gate's list: trimmed, case ignored.
+        $offered = @(@($script:LegValues | ForEach-Object { $_.Keyword } | Where-Object { $_ -ne 'TransmitBufferLen' }) | ForEach-Object { " $($_.ToLowerInvariant()) " })
+        $facts.adapters[0] | Add-Member -NotePropertyName driver_keywords -NotePropertyValue $offered -Force
+        foreach ($read in @($facts, (Copy-Facts $facts))) {
+            @(Get-EntryActions $read | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('PendingTransmits (none) 8')
+            $old = @(Get-ProdPcBlockers -Facts $read | Where-Object { $_.Code -eq 'dante_nic_driver_old' })
+            $old | Should -HaveCount 1
+            $old[0].Text | Should -BeExactly "sietova karta 'Ethernet 4' nesie Dante a jej ovladac nie je podla standardu sietovych kariet (dstack): neponuka TransmitBufferLen - nainstaluj $script:Rtl8156Drivers (this script never installs a driver)"
+            $old[0].AdapterGuid | Should -BeExactly '0014'
+        }
+        # A value left in the registry is not set through a driver that does
+        # not offer its keyword (it would refuse it): still only the blocker.
+        $facts.adapters[0].settings | Add-Member -NotePropertyName TransmitBufferLen -NotePropertyValue '18' -Force
+        @(Get-EntryActions $facts | ForEach-Object { $_.Name }) | Should -Be @('PendingTransmits')
+        # A keyword the standard lets be absent and the driver does not offer: nothing.
+        $facts.adapters[0].driver_keywords = @($offered | Where-Object { $_.Trim() -ne '*jumbopacket' })
+        $facts.adapters[0].settings.PSObject.Properties.Remove('*JumboPacket')
+        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'dante_nic_driver_old' })[0].Text | Should -Match 'neponuka TransmitBufferLen - '
+        # The keyword list not read (an older capture): taken as offered.
+        $facts.adapters[0].PSObject.Properties.Remove('driver_keywords')
+        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'dante_nic_driver_old' }) | Should -HaveCount 0
+    }
+
+    It 'ORs an entry''s bits into the value read, and blocks a contains value it cannot write' {
+        $standard = Copy-Facts $script:NicStandard
+        $entry = @($standard.adapters | Where-Object { $_.id -eq 'rtl8156b-windows' })[0]
+        $entry.values = @($entry.values) + @(
+            [pscustomobject]@{ key = 'BitsKey'; expected = '8'; compare = 'bits' },
+            [pscustomobject]@{ key = 'TextKey'; expected = 'Auto'; compare = 'contains' })
+        $settings = New-StandardSettings
+        $settings | Add-Member -NotePropertyName BitsKey -NotePropertyValue '16'
+        $settings | Add-Member -NotePropertyName TextKey -NotePropertyValue 'Off'
+        $facts = Read-Fixture 'fresh'
+        $facts.nic_standard = $standard
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156) -Force
+        @(Get-EntryActions $facts | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @('BitsKey 16 24')
+        $text = @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -eq 'wired_nic_value:TextKey' })
+        $text | Should -HaveCount 1
+        $text[0].Text | Should -BeExactly "sietova karta 'Ethernet 4': TextKey je 'Off', standard chce hodnotu s 'Auto' - nastav ju rucne"
+        $settings.BitsKey = '24'
+        $settings.TextKey = 'Auto Negotiation'
+        Get-EntryActions $facts | Should -HaveCount 0
+        @(Get-ProdPcBlockers -Facts $facts | Where-Object { $_.Code -ne 'firewall_off_with_dante_leg' }) | Should -HaveCount 0
+    }
+
+    It 'never blocks the old driver off the Dante leg or on an adapter with no entry values' {
+        $facts = Read-Fixture 'pp-dante-old-driver'
+        $facts.dante_leg = $false
+        @(Get-ProdPcBlockers -Facts $facts) | Should -HaveCount 0
+        @(Get-ProdPcPlan -Facts $facts) | Should -HaveCount 0
+        # The same keyword list on an adapter that is no Realtek chip: only
+        # the firewall's blocker is left (issue 340: a leg, every profile off).
+        $facts = Read-Fixture 'pp-dante-old-driver'
+        $facts.adapters[1].pnp_device_id = 'PCI\VEN_8086&DEV_15F3\3'
+        $facts.adapters[1].description = 'Intel(R) Ethernet Controller I225-V'
+        @(Get-ProdPcBlockers -Facts $facts | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg')
+        # A Realtek chip by its description alone (dstack's realtek()) with no
+        # entry is the operator's: the gate names it, so does the script.
+        $facts.adapters[1].description = 'Realtek Gaming USB 2.5GbE Family Controller'
+        @(Get-ProdPcBlockers -Facts $facts | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg', 'dante_nic_no_standard')
+    }
+
+    It 'blocks PP with a Dante leg on the inbox driver and plans nothing (issue 337)' {
+        $facts = Read-Fixture 'pp-dante-old-driver'
+        foreach ($read in @($facts, (Copy-Facts $facts))) {
+            Get-ProdPcDanteCarrier $read | Should -BeExactly '{0B5E0000-0000-4000-8000-000000000002}'
+            @(Get-ProdPcPlan -Facts $read) | Should -HaveCount 0
+            # Issue 340: PP ran that leg with every firewall profile off too.
+            $blockers = @(Get-ProdPcBlockers -Facts $read)
+            @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg', 'dante_nic_driver_old')
+            $blockers[1].Text | Should -BeExactly "sietova karta 'Ethernet 4' nesie Dante a jej ovladac nie je podla standardu sietovych kariet (dstack): neponuka PendingTransmits, TransmitBufferLen - nainstaluj $script:Rtl8156Drivers (this script never installs a driver)"
+        }
+    }
+
+    # PP as read on 11.11.2026 (issue 255, deploy run 42981086181): no Dante
+    # output and no Dante70, soundgrid-pcie (Realtek PCIe, rt640x64)
+    # Disconnected, 'Ethernet 4' an RTL8156 on driver 11.4.211.2022 without
+    # PendingTransmits / TransmitBufferLen, Up (its LAN, the default route),
+    # Wi-Fi Disconnected, every firewall profile off. Dante is only one audio
+    # path (the owner): nothing of Dante, the VLAN or the two networks acts.
+    It 'plans nothing and blocks nothing on PP (no Dante leg)' {
+        $facts = Read-Fixture 'pp'
+        $zero = [ordered]@{}
+        foreach ($k in @('*FlowControl', '*EEE', 'EEE', 'EnableGreenEthernet', 'AdvancedEEE')) { $zero[$k] = '0' }
+        $zero['PnPCapabilities'] = '24'
+        $sg = $facts.soundgrid.adapters[0] | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+        $sg | Add-Member -NotePropertyName media -NotePropertyValue '802.3' -Force
+        $sg | Add-Member -NotePropertyName status -NotePropertyValue 'Disconnected' -Force
+        $sg | Add-Member -NotePropertyName pnp_device_id -NotePropertyValue 'PCI\VEN_10EC&DEV_8168&SUBSYS_0' -Force
+        foreach ($k in $script:Wired) { $sg.settings | Add-Member -NotePropertyName $k -NotePropertyValue '0' -Force }
+        $usb = New-Adapter 'Ethernet 4' '{0B5E0000-0000-4000-8000-000000000002}' -Settings ([pscustomobject]$zero) -PnpDeviceId 'USB\VID_0BDA&PID_8156\4F1300131B'
+        $usb | Add-Member -NotePropertyName driver_keywords -NotePropertyValue @('*FlowControl', '*EEE', 'EEE', 'EnableGreenEthernet', 'AdvancedEEE', 'PendingReceives', 'ReceiveBufferLen') -Force
+        $wifi = New-Adapter 'Wi-Fi' '{F1000000-0000-4000-8000-000000000003}' -Media 'Native 802.11' -Status 'Disconnected'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($sg, $usb, $wifi) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $false -Force
+        foreach ($read in @($facts, (Copy-Facts $facts))) {
+            Get-ProdPcDanteCarrier $read | Should -BeNullOrEmpty
+            @(Get-ProdPcPlan -Facts $read) | Should -HaveCount 0
+            @(Get-ProdPcBlockers -Facts $read) | Should -HaveCount 0
+        }
+    }
+
+    It 'reads a Dante leg only from a Dante70 that is there and on' {
+        foreach ($case in @(
+                @('Up', $true), @('Disconnected', $true), @('Not Present', $false), @('Disabled', $false))) {
+            $script:Status = $case[0]
+            function Get-NetAdapter {
+                param([switch]$IncludeHidden)
+                [pscustomobject]@{ Name = 'Ethernet 4'; Status = 'Up' }
+                [pscustomobject]@{ Name = 'Dante70'; Status = $script:Status }
+            }
+            Read-ProdPcDanteLeg | Should -Be $case[1] -Because $case[0]
+        }
+        function Get-NetAdapter { param([switch]$IncludeHidden) [pscustomobject]@{ Name = 'Ethernet 4'; Status = 'Up' } }
+        Read-ProdPcDanteLeg | Should -BeFalse
+    }
+
+    It 'applies an entry value through the driver, never around it' {
+        $script:Set = @()
+        function Set-NetAdapterAdvancedProperty {
+            param([string]$Name, [string]$RegistryKeyword, [string]$RegistryValue, [switch]$NoRestart)
+            $script:Set += "$Name|$RegistryKeyword|$RegistryValue|$NoRestart"
+        }
+        $action = New-ProdPcAction -Area 'nic' -Name 'PendingTransmits' -Current '3' -Wanted '8' -Reason 'r' -Kind 'nic_advanced' -Target @{ Adapter = 'Ethernet 4'; AdapterGuid = '0014'; Path = 'HKLM:\x'; Type = 'String' }
+        Invoke-ProdPcAction -Action $action
+        $script:Set | Should -Be @('Ethernet 4|PendingTransmits|8|True')
     }
 }
 
@@ -1138,7 +1256,7 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
 
 Describe 'setup-prod-pc.ps1 itself' {
     It 'plans from a facts file and changes nothing (-Plan -FactsJson), exit 0' {
-        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'snv.json') 2>&1
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'snv.json') -NicStandard $script:NicStandardPath 2>&1
         $LASTEXITCODE | Should -Be 0
         $text = ($output | ForEach-Object { "$_" }) -join "`n"
         $text | Should -Match 'PLAN  windows_update ExcludeWUDriversInQualityUpdate: \(none\) -> 1  \['
@@ -1146,30 +1264,30 @@ Describe 'setup-prod-pc.ps1 itself' {
     }
 
     It "says there is nothing to change on PP" {
-        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp.json') 2>&1
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp.json') -NicStandard $script:NicStandardPath 2>&1
         $LASTEXITCODE | Should -Be 0
         (($output | ForEach-Object { "$_" }) -join "`n") | Should -Match 'nothing to change'
     }
 
     It 'prints every fresh action and still exits 0 in -Plan' {
-        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'fresh.json') 2>&1
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'fresh.json') -NicStandard $script:NicStandardPath 2>&1
         $LASTEXITCODE | Should -Be 0
         @($output | Where-Object { "$_" -like 'PLAN  *' }) | Should -HaveCount 26
         (($output | ForEach-Object { "$_" }) -join "`n") | Should -Match "PLAN  soundgrid_nic adapter 'Ethernet' \*FlowControl: 3 -> 0"
     }
 
     It 'names the driver blocker in -Plan and still exits 0 (issue 337)' {
-        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp-dante-old-driver.json') 2>&1
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp-dante-old-driver.json') -NicStandard $script:NicStandardPath 2>&1
         $LASTEXITCODE | Should -Be 0
         $text = ($output | ForEach-Object { "$_" }) -join "`n"
-        $text | Should -Match "BLOCKED dante_nic_driver_old: sietova karta 'Ethernet 4' nesie Dante"
+        $text | Should -Match "BLOCKED dante_nic_driver_old: sietova karta 'Ethernet 4' nesie Dante a jej ovladac nie je podla standardu sietovych kariet \(dstack\): neponuka PendingTransmits, TransmitBufferLen - "
         # Issue 340: that fixture's firewall is off with the leg.
         $text | Should -Match 'plan: 0 change\(s\), 2 blocker\(s\)'
         $text | Should -Not -Match 'PLAN  nic'
     }
 
     It 'names the Dante leg with the firewall off in -Plan and still exits 0 (issue 340)' {
-        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp-dante-firewall-off.json') 2>&1
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp-dante-firewall-off.json') -NicStandard $script:NicStandardPath 2>&1
         $LASTEXITCODE | Should -Be 0
         $text = ($output | ForEach-Object { "$_" }) -join "`n"
         $text | Should -Match 'BLOCKED firewall_off_with_dante_leg: brana firewall je vypnuta a siet Dante \(Dante70\) nie je filtrovana'
@@ -1183,7 +1301,7 @@ Describe 'setup-prod-pc.ps1 itself' {
         $path = Join-Path ([System.IO.Path]::GetTempPath()) "setup-prod-pc-fw-$PID.json"
         try {
             ConvertTo-Json -InputObject $facts -Depth 20 | Set-Content -LiteralPath $path -Encoding UTF8
-            $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson $path 2>&1
+            $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson $path -NicStandard $script:NicStandardPath 2>&1
             $LASTEXITCODE | Should -Be 0
             $text = ($output | ForEach-Object { "$_" }) -join "`n"
             $text | Should -Match 'BLOCKED firewall_off:public: '
@@ -1191,6 +1309,19 @@ Describe 'setup-prod-pc.ps1 itself' {
         } finally {
             Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
         }
+    }
+
+    It 'refuses -FactsJson without the NIC standard''s file (it never fetches for a fixture), exit 2' {
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'snv.json') 2>&1
+        $LASTEXITCODE | Should -Be 2
+        (($output | ForEach-Object { "$_" }) -join "`n") | Should -Match '-FactsJson needs -NicStandard'
+    }
+
+    It 'names the standard it judged by' {
+        $output = & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'pp.json') -NicStandard $script:NicStandardPath 2>&1
+        $LASTEXITCODE | Should -Be 0
+        $version = (Get-Content -Raw -LiteralPath $script:NicStandardPath | ConvertFrom-Json).version
+        (($output | ForEach-Object { "$_" }) -join "`n") | Should -Match "dstack's NIC standard version $version from "
     }
 
     It 'refuses -FactsJson without -Plan (a fixture is never applied), exit 2' {
@@ -1208,10 +1339,12 @@ Describe 'setup-prod-pc.ps1 itself' {
     It 'saves the facts it planned from (-SaveFacts) in the shape it reads' {
         $saved = Join-Path ([System.IO.Path]::GetTempPath()) "setup-prod-pc-facts-$PID.json"
         try {
-            & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'fresh.json') -SaveFacts $saved | Out-Null
+            & $script:Pwsh -NoProfile -NonInteractive -File $script:ScriptPath -Plan -FactsJson (Join-Path $script:FixtureDir 'fresh.json') -NicStandard $script:NicStandardPath -SaveFacts $saved | Out-Null
             $LASTEXITCODE | Should -Be 0
             $again = Get-Content -Raw -LiteralPath $saved | ConvertFrom-Json
-            Get-PlanLines $again | Should -Be (Get-PlanLines (Read-Fixture 'fresh'))
+            # The standard is never part of the captured facts.
+            @($again.PSObject.Properties | ForEach-Object { $_.Name }) | Should -Not -Contain 'nic_standard'
+            Get-PlanLines (Add-ProdPcFactsStandard -Facts $again -Standard $script:NicStandard) | Should -Be (Get-PlanLines (Read-Fixture 'fresh'))
         } finally {
             Remove-Item -LiteralPath $saved -ErrorAction SilentlyContinue
         }

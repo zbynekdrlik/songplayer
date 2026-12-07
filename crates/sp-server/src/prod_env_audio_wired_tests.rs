@@ -26,8 +26,17 @@ fn wired_row(guid: &str) -> IfRow {
     }
 }
 
-/// A Dante NIC after the script: the eight always-values as REG_SZ "0",
-/// `PnPCapabilities` 24 (an Intel one: no entry of the standard).
+/// The every-NIC keywords a Realtek driver names (resolume-snv, resolume-pp:
+/// `EEELinkAdvertisement` is Intel's, the other two only some drivers').
+const OTHER_VENDORS: [&str; 3] = [
+    "*EnableGreenEthernet",
+    "GreenEthernet",
+    "EEELinkAdvertisement",
+];
+
+/// A Dante NIC after the script: the every-NIC keywords a Realtek driver
+/// names as REG_SZ "0", `PnPCapabilities` 24 (an Intel one: no entry of the
+/// standard).
 pub(super) fn dante_box() -> Fake {
     let mut reg = Fake::default();
     reg.add_instance("0014");
@@ -35,8 +44,10 @@ pub(super) fn dante_box() -> Fake {
     reg.set(&key, "NetCfgInstanceId", t(GUID));
     reg.set(&key, "DriverDesc", t("Intel(R) Ethernet Controller I225-V"));
     reg.set(&key, "DeviceInstanceID", t(INTEL));
-    for keyword in ALWAYS {
-        reg.set(&key, keyword, t("0"));
+    for v in nic_standard::embedded().unwrap().wired() {
+        if !OTHER_VENDORS.contains(&v.keyword.as_str()) {
+            reg.set(&key, &v.keyword, t("0"));
+        }
     }
     reg.set(&key, PNP_CAPABILITIES, RegValue::Dword(24));
     reg.set(&connection(GUID), "Name", t("Dante"));
@@ -83,22 +94,52 @@ fn a_configured_usb_adapter_holds_with_the_optional_values_absent() {
     assert_eq!(
         view.values.len(),
         12,
-        "8 + dstack's 3 other EEE keywords + PnPCapabilities"
+        "dstack's 7 EEE + 4 every-NIC keywords + PnPCapabilities"
     );
 }
 
+/// #346 (dstack v0.6.251, `every_nic`): a keyword the driver does not offer
+/// (no value, no declared default) passes, where SongPlayer's old `ALWAYS`
+/// failed it; only `PnPCapabilities`, SongPlayer's own rule, is missed.
 #[test]
-fn a_driver_install_that_deleted_the_values_names_each_of_them() {
+fn a_driver_install_that_deleted_the_values_misses_only_pnp_capabilities() {
     let mut reg = Fake::default();
     reg.add_instance("0014");
     reg.set(&class_key("0014"), "NetCfgInstanceId", t(GUID));
     reg.set(&class_key("0014"), "DeviceInstanceID", t(INTEL));
     reg.set(&connection(GUID), "Name", t("Dante"));
-    let mut wanted: Vec<EnvProblem> = ALWAYS.iter().map(|k| value_problem(k, None)).collect();
-    wanted.push(value_problem(PNP_CAPABILITIES, None));
     let nics = read(&reg);
-    assert_eq!(problems(&nics), wanted);
+    assert_eq!(problems(&nics), [value_problem(PNP_CAPABILITIES, None)]);
     assert_eq!(view(&nics.unwrap()[0]).ok, Some(false));
+}
+
+/// #346: the four `every_nic` keywords are judged on every adapter like
+/// EEE's: a value on fails, a driver default on fails, none passes.
+#[test]
+fn flow_control_and_power_saving_are_the_files_every_nic_rule() {
+    for keyword in [
+        "*FlowControl",
+        "EnableExtraPowerSaving",
+        "GigaLite",
+        "*SelectiveSuspend",
+    ] {
+        let mut reg = dante_box();
+        reg.set(&class_key("0014"), keyword, t("1"));
+        assert_eq!(
+            problems(&read(&reg)),
+            [value_problem(keyword, Some("1"))],
+            "{keyword}"
+        );
+        reg.set(&class_key("0014"), keyword, RegValue::Absent);
+        assert_eq!(problems(&read(&reg)), [], "{keyword} not offered");
+        let params = format!(r"{}\Ndi\Params\{keyword}", class_key("0014"));
+        reg.set(&params, "default", t("1"));
+        assert_eq!(
+            problems(&read(&reg)),
+            [value_problem(keyword, Some("1"))],
+            "{keyword} by its default"
+        );
+    }
 }
 
 #[test]
@@ -110,14 +151,14 @@ fn a_value_on_is_named_with_what_was_read() {
     assert_eq!(
         problems(&read(&reg)),
         [
-            value_problem("*FlowControl", Some("3")),
             value_problem("*EEE", Some("1")),
+            value_problem("*FlowControl", Some("3")),
             value_problem("GigaLite", Some("off")),
         ]
     );
 }
 
-/// #346: dstack's every-NIC EEE keywords beyond [`ALWAYS`] count only where
+/// #346: dstack's every-NIC EEE keywords of other vendors count only where
 /// the adapter has them, at a value in the file's `off`.
 #[test]
 fn an_eee_keyword_of_the_standard_counts_only_where_the_adapter_has_it() {
@@ -340,13 +381,29 @@ fn a_check_reads_every_wired_adapter_into_the_gate() {
     assert_eq!(shown[0].name.as_deref(), Some("Dante"));
 }
 
-/// The script writes what this check reads: the same every-NIC list.
+/// #346 part 2: the setup script's tests plan from a copy of the standard
+/// (`scripts/tests/fixtures/prod-pc/nic-standard.json`, the script itself
+/// fetches the file at the pinned tag): it must be the pinned crate's file,
+/// byte for byte, so a tag bump moves the fixture with it.
 #[test]
-fn the_list_is_the_setup_scripts() {
-    let script = include_str!("../../../scripts/setup-prod-pc.ps1");
-    let quoted: Vec<String> = ALWAYS.iter().map(|n| format!("'{n}'")).collect();
-    let line = format!("return @({})", quoted.join(", "));
-    assert!(script.contains(&line), "{line}");
+fn the_setup_scripts_test_standard_is_the_pinned_file() {
+    // The script refuses a fetched file whose sha256 is not the fixture's
+    // (Get-ProdPcNicStandardSha256), and GitHub serves dstack's LF bytes: the
+    // fixture must be exactly those, never CRLF (`.gitattributes` keeps git
+    // from converting it on a Windows checkout). The crate's copy is compared
+    // with its line ends normalised, since cargo's own checkout of it may
+    // convert them there.
+    let fixture: &[u8] =
+        include_bytes!("../../../scripts/tests/fixtures/prod-pc/nic-standard.json");
+    assert!(
+        !fixture.contains(&b'\r'),
+        "scripts/tests/fixtures/prod-pc/nic-standard.json must keep dstack's LF line ends"
+    );
+    assert!(
+        fixture == dstack::lso::standard::FILE.replace("\r\n", "\n").as_bytes(),
+        "scripts/tests/fixtures/prod-pc/nic-standard.json is not the pinned dstack's \
+         docs/nic-standard.json: copy it from the tag in crates/sp-server/Cargo.toml"
+    );
 }
 
 #[path = "prod_env_audio_wired_tests_standard.rs"]

@@ -1,8 +1,9 @@
 //! #285 (the owner, 7.11.2026: "to je vseobecne pravidlo vsade kde mame
 //! nejaku sietovku"): every wired adapter of the box carries the profile, not
 //! only SoundGrid's. `scripts/setup-prod-pc.ps1` writes these values at every
-//! deploy (`Get-ProdPcEveryNicValues`); this check catches them gone BETWEEN
-//! deploys: a driver's INF deletes them at install.
+//! deploy (from the same standard file, fetched at the same dstack tag); this
+//! check catches them gone BETWEEN deploys: a driver's INF deletes them at
+//! install.
 //!
 //! Which adapters: what `GetIfTable2` lists as hardware, no filter module's
 //! row, medium 802.3 (USB ones too), present and turned on: a removed or a
@@ -13,13 +14,15 @@
 //! obeys: a driver may hide a keyword and ignore it (resolume-snv's RTL8153
 //! offers none of them), so this gates the setting, not the PHY.
 //!
-//! #346: beyond SongPlayer's own every-NIC values ([`ALWAYS`], decided to
-//! stay until dstack#465 covers them), what an adapter must hold is dstack's
-//! NIC standard ([`nic_standard`], the pinned crate's file): its every-NIC
-//! EEE rule on every adapter (its keyword list; its display-name pattern
-//! is not read yet), and on the adapter that carries a Dante leg
-//! the entry matching its hardware id (values and driver). A Realtek
-//! adapter there with no entry fails.
+//! #346: what an adapter must hold is dstack's NIC standard
+//! ([`nic_standard`], the pinned crate's file): its two every-NIC rules
+//! (`eee`, `every_nic`: EEE, flow control and power saving off) on every
+//! adapter, a keyword the driver does not offer passing (their keyword
+//! lists; their display-name pattern is not read yet), and on the adapter
+//! that carries a Dante leg the entry matching its hardware id (values and
+//! driver). A Realtek adapter there with no entry fails. SongPlayer's own
+//! rule is only [`PNP_CAPABILITIES`] (#285: Windows never turns an adapter
+//! off).
 
 use dstack::lso::DriverFacts;
 use dstack::lso::standard::driver_file;
@@ -35,7 +38,7 @@ use crate::prod_env::audio::{NDIS_DEVICE_DISABLE_PM, Reading};
 #[path = "prod_env_nic_standard.rs"]
 pub mod nic_standard;
 
-use nic_standard::{DriverCheck, Want};
+use nic_standard::{DriverCheck, EntryValue, NicStandard, Want};
 
 /// `NDIS_PHYSICAL_MEDIUM`'s `NdisPhysicalMedium802_3`.
 pub const MEDIUM_802_3: i32 = 14;
@@ -43,27 +46,12 @@ pub const MEDIUM_802_3: i32 = 14;
 /// `IF_TYPE_ETHERNET_CSMACD`: what the script's `MediaType` 802.3 is.
 pub const IF_TYPE_ETHERNET: u32 = 6;
 
-/// The values every wired adapter must hold at 0, offered by its driver or
-/// not (`Get-ProdPcEveryNicValues`, the same order: a test compares them).
-pub const ALWAYS: [&str; 8] = [
-    "*FlowControl",
-    "*EEE",
-    "EEE",
-    "EnableGreenEthernet",
-    "AdvancedEEE",
-    "EnableExtraPowerSaving",
-    "GigaLite",
-    "*SelectiveSuspend",
-];
-
 /// How a value is judged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    /// [`ALWAYS`]: exactly 0, a missing one is a problem.
-    Zero,
     /// [`PNP_CAPABILITIES`]: [`NDIS_DEVICE_DISABLE_PM`] set.
     PnP,
-    /// dstack's every-NIC rule (its EEE keywords), on every adapter.
+    /// dstack's every-NIC rules (`eee`, `every_nic`), on every adapter.
     Every(&'static Want),
     /// The matched entry's value: judged only on an adapter that carries a
     /// Dante leg ([`judged`]).
@@ -74,7 +62,7 @@ impl Rule {
     /// A driver without the keyword passes.
     fn absent_passes(self) -> bool {
         match self {
-            Rule::Zero | Rule::PnP => false,
+            Rule::PnP => false,
             Rule::Every(want) | Rule::Leg(want) => want.absent_passes,
         }
     }
@@ -82,7 +70,6 @@ impl Rule {
     /// Whether a value read as `text` holds.
     fn holds(self, text: &str) -> bool {
         match self {
-            Rule::Zero => text.parse::<u32>() == Ok(0),
             Rule::PnP => text
                 .parse::<u32>()
                 .is_ok_and(|n| (n & NDIS_DEVICE_DISABLE_PM) != 0),
@@ -243,21 +230,7 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
         .is_some_and(|values| !values.is_empty())
         .then(|| reg.subkeys(&format!(r"{key}\Ndi\Params")).ok())
         .flatten();
-    let mut rules: Vec<(&'static str, Rule)> = ALWAYS.iter().map(|&k| (k, Rule::Zero)).collect();
-    let listed =
-        |rules: &[(&str, Rule)], k: &str| rules.iter().any(|(r, _)| r.eq_ignore_ascii_case(k));
-    for v in standard.eee() {
-        if !listed(&rules, &v.keyword) {
-            rules.push((v.keyword.as_str(), Rule::Every(&v.want)));
-        }
-    }
-    rules.push((PNP_CAPABILITIES, Rule::PnP));
-    for v in entry.unwrap_or(&[]) {
-        if !listed(&rules, &v.keyword) {
-            rules.push((v.keyword.as_str(), Rule::Leg(&v.want)));
-        }
-    }
-    nic.values = rules
+    nic.values = rules(standard, entry.unwrap_or(&[]))
         .into_iter()
         .map(|(keyword, rule)| WiredValue {
             keyword,
@@ -275,7 +248,34 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
     nic
 }
 
-/// A keyword's value in the adapter's class key. An every-NIC EEE keyword
+/// The values an adapter is judged on, in order: the every-NIC rules'
+/// keywords (each once), [`PNP_CAPABILITIES`], then the matched entry's
+/// values not listed yet. A keyword both an entry and an every-NIC rule name
+/// is judged by the every-NIC rule (the entry's values agree on the value, a
+/// test keeps them so; only `absent` differs: the standard's `every_nic`
+/// passes a keyword the driver does not offer).
+fn rules(
+    standard: &'static NicStandard,
+    entry: &'static [EntryValue],
+) -> Vec<(&'static str, Rule)> {
+    let mut rules: Vec<(&'static str, Rule)> = Vec::new();
+    let listed =
+        |rules: &[(&str, Rule)], k: &str| rules.iter().any(|(r, _)| r.eq_ignore_ascii_case(k));
+    for v in standard.wired() {
+        if !listed(&rules, &v.keyword) {
+            rules.push((v.keyword.as_str(), Rule::Every(&v.want)));
+        }
+    }
+    rules.push((PNP_CAPABILITIES, Rule::PnP));
+    for v in entry {
+        if !listed(&rules, &v.keyword) {
+            rules.push((v.keyword.as_str(), Rule::Leg(&v.want)));
+        }
+    }
+    rules
+}
+
+/// A keyword's value in the adapter's class key. An every-NIC keyword
 /// with none there is judged by the default its driver declares
 /// (`Ndi\Params\<keyword>\default`), as dstack's checker judges it: a
 /// driver that defaults EEE on fails even with nothing written. Absent
@@ -418,6 +418,20 @@ fn driver_problem(nic: &WiredNicFacts) -> Option<EnvProblem> {
     }
 }
 
+/// #346: the negotiated link the entry of the wired adapter named `name`
+/// wants (`link:speed`, `link:duplex`), by its hardware id; `None` when no
+/// adapter of that name was read, its hardware id is unknown, or no entry
+/// matches it.
+pub fn link_wants(nics: &Option<Vec<WiredNicFacts>>, name: &str) -> Option<&'static [EntryValue]> {
+    let nic = nics.as_ref()?.iter().find(|n| {
+        n.name
+            .as_deref()
+            .is_some_and(|n| n.trim().eq_ignore_ascii_case(name.trim()))
+    })?;
+    let hardware_id = nic.driver.hardware_id.as_deref()?;
+    nic_standard::embedded().ok()?.link_for(hardware_id)
+}
+
 /// Whether an adapter cannot be judged: no class instance, no device, a
 /// value unread, or (on a Dante leg, where the driver is judged) a driver
 /// fact unread.
@@ -540,14 +554,7 @@ pub fn example(guid: &str, name: &str) -> WiredNicFacts {
     };
     nic.driver.hardware_id = nic.device.clone();
     let standard = nic_standard::embedded().expect("the standard parses");
-    let mut rules: Vec<(&'static str, Rule)> = ALWAYS.iter().map(|&k| (k, Rule::Zero)).collect();
-    for v in standard.eee() {
-        if !ALWAYS.iter().any(|k| k.eq_ignore_ascii_case(&v.keyword)) {
-            rules.push((v.keyword.as_str(), Rule::Every(&v.want)));
-        }
-    }
-    rules.push((PNP_CAPABILITIES, Rule::PnP));
-    nic.values = rules
+    nic.values = rules(standard, &[])
         .into_iter()
         .map(|(keyword, rule)| WiredValue {
             keyword,

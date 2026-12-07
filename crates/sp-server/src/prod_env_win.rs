@@ -406,6 +406,19 @@ fn u32_of(row: &windows::Win32::System::Wmi::IWbemClassObject, name: &str) -> Op
         .and_then(|v| u32::try_from(&v).ok())
 }
 
+/// A 64-bit unsigned property (#346: `MSFT_NetAdapter.Speed`), `None` with
+/// no value. WMI hands a `uint64` over as a decimal string (VT_BSTR), so a
+/// string is parsed when the VARIANT is no number.
+#[cfg_attr(test, mutants::skip)] // Windows glue
+fn u64_of(row: &windows::Win32::System::Wmi::IWbemClassObject, name: &str) -> Option<u64> {
+    let value = property(row, name).ok()?;
+    u64::try_from(&value).ok().or_else(|| {
+        windows::core::BSTR::try_from(&value)
+            .ok()
+            .and_then(|s| s.to_string().trim().parse().ok())
+    })
+}
+
 /// A string property, `None` with no value or an empty one.
 #[cfg_attr(test, mutants::skip)] // Windows glue
 fn string_of(row: &windows::Win32::System::Wmi::IWbemClassObject, name: &str) -> Option<String> {
@@ -563,8 +576,8 @@ fn query_adapters(
     let services = connect(locator, r"ROOT\StandardCimv2")?;
     let found = rows(
         &services,
-        "SELECT Name, ConnectorPresent, Virtual, State, InterfaceOperationalStatus \
-         FROM MSFT_NetAdapter",
+        "SELECT Name, ConnectorPresent, Virtual, State, InterfaceOperationalStatus, Speed, \
+         FullDuplex FROM MSFT_NetAdapter",
         None,
     )?;
     if found.len() >= MAX_ROWS {
@@ -578,6 +591,8 @@ fn query_adapters(
             is_virtual: bool_of(row, "Virtual"),
             state: u32_of(row, "State"),
             oper: u32_of(row, "InterfaceOperationalStatus"),
+            speed: u64_of(row, "Speed"),
+            full_duplex: bool_of(row, "FullDuplex"),
         })
         .collect())
 }

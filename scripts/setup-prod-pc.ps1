@@ -50,21 +50,21 @@
 #      changes: it is turned off by hand in Windows Security (Virus & threat
 #      protection > Manage settings), and this script says so and fails.
 #   6. Every wired adapter, USB ones included (issue 285, the owner's rule of
-#      7.11.2026), not disabled: the power-saving values written as REG_SZ "0"
-#      in its class key whether its driver offers them or not (a USB driver
-#      hides them, and its INF deletes them at every install), the
-#      where-present ones 0 where they exist, PnPCapabilities with 0x08, then
-#      ONE restart. The effect of a value a driver hides is not provable from
-#      Windows. A Realtek RTL8156 (USB\VID_0BDA&PID_8156, "Realtek Gaming
-#      USB 2.5GbE Family Controller") also gets "Transmit URBs"
-#      (PendingTransmits) 8 and "Transmit Buffers" (TransmitBufferLen) 64
-#      through its driver (issue 255 / 285, dstack's receiver A/B of
-#      10.11.2026), only on the adapter that carries a Dante leg (issue
-#      255, 11.11.2026; dstack docs/two-networks.md section 6): a PC with no
-#      Dante leg passes, nothing is set. A driver there that does not offer
-#      a keyword (Microsoft's inbox 11.4.211.2022) is too old for a Dante
-#      leg: a blocker, dante_nic_driver_old (issue 337); this script never
-#      installs a driver.
+#      7.11.2026), not disabled, by dstack's NIC standard (issue 346: one
+#      standard for every project, dstack docs/nic-standard.json fetched at
+#      the dstack tag SongPlayer's crates pin, Get-ProdPcDstackTag): the two
+#      every-NIC rules (eee, every_nic: EEE, flow control and power saving
+#      off) written as REG_SZ in its class key where its driver offers the
+#      keyword or a value is there (a keyword the driver does not offer
+#      passes, as the standard says), PnPCapabilities with 0x08 (SongPlayer's
+#      own rule), then ONE restart. On the adapter that carries a Dante leg
+#      (issue 255, 11.11.2026; dstack docs/two-networks.md section 6) also
+#      every value of its entry in the standard (matched by its first
+#      hardware id), through its driver: a PC with no Dante leg passes,
+#      nothing is set. A keyword the driver there does not offer is the
+#      blocker dante_nic_driver_old naming the standard's driver (issue 337),
+#      a Realtek adapter the standard has no entry for dante_nic_no_standard;
+#      this script never installs a driver.
 # Not here: the NIC driver swap (lane 3), a radio (a PC may use it on purpose),
 # CPU reservation (unmeasured), the Windows edition.
 #
@@ -78,8 +78,12 @@
 # Modes:
 #   (default)          apply. Must run elevated (as Administrator).
 #   -Plan              read and print the plan, change nothing, exit 0.
-#   -Plan -FactsJson f plan from a facts file instead of reading this PC
-#                      (the tests' fixtures; never used by a deploy).
+#   -Plan -FactsJson f -NicStandard s
+#                      plan from a facts file instead of reading this PC,
+#                      with dstack's NIC standard from the file s (the tests'
+#                      fixtures; never used by a deploy).
+#   -NicStandard s     read dstack's NIC standard from s (a path or a URL)
+#                      instead of the pinned tag's copy on GitHub.
 #   -SaveFacts f       also write the facts as read to f (JSON), e.g. to
 #                      capture a box for a fixture.
 # Exit codes: 0 done (or nothing to change), 1 failed, 2 wrong arguments,
@@ -100,7 +104,8 @@
 param(
     [switch]$Plan,
     [string]$FactsJson = '',
-    [string]$SaveFacts = ''
+    [string]$SaveFacts = '',
+    [string]$NicStandard = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -302,46 +307,190 @@ function Get-ProdPcNicGroups {
     [pscustomobject]@{ Setting = 'gigalite'; Keywords = @('GigaLite'); Required = $false; Reason = $why }
 }
 
-# Every wired adapter's values (issue 285): always written, offered or not.
-function Get-ProdPcEveryNicValues {
-    return @('*FlowControl', '*EEE', 'EEE', 'EnableGreenEthernet', 'AdvancedEEE', 'EnableExtraPowerSaving', 'GigaLite', '*SelectiveSuspend')
+# ---------------------------------------------------------------------------
+# dstack's NIC standard (issue 346, the owner 20.11.2026: one Realtek NIC
+# standard for every project, never a copy per project). The file is
+# dstack's docs/nic-standard.json at the dstack tag SongPlayer's crates pin
+# (crates/sp-server/Cargo.toml: scripts/tests/test_setup_prod_pc_dstack_tag.py
+# fails CI when the two differ); the gate reads the same file embedded in the
+# pinned crate. Nothing of it is copied here.
+# ---------------------------------------------------------------------------
+
+# The dstack tag the standard is read at (the same as the crates' pin).
+function Get-ProdPcDstackTag {
+    return 'v0.6.251'
 }
 
-# ...and those turned off only where the adapter has them.
-function Get-ProdPcEveryNicValuesWherePresent {
-    return @('*InterruptModeration', 'GreenEthernet', 'PowerSavingMode', '*PowerSavingMode')
+# The sha256 of that file at that tag (the fixture's: the gate's Rust test
+# keeps the fixture byte-equal to the file the pinned crate embeds, and
+# scripts/tests/test_setup_prod_pc_dstack_tag.py keeps this hash the
+# fixture's). A tag is a name that can move; a fetched file with another
+# hash is refused, so the script never sets a standard the gate does not
+# judge by.
+function Get-ProdPcNicStandardSha256 {
+    return '96a0043c2fcff761735754895f9b569dcbe8408e28d430176668663e02381a54'
 }
 
-# A Realtek RTL8156 USB 2.5GbE adapter: its PnP device id starts with this
-# hardware id (resolume-snv's 'Ethernet 4': USB\VID_0BDA&PID_8156\<serial>).
-function Test-ProdPcRtl8156 {
-    param([string]$PnpDeviceId)
-    $id = $PnpDeviceId.Trim().ToUpperInvariant()
-    $prefix = 'USB\VID_0BDA&PID_8156'
-    if (-not $id.StartsWith($prefix, [System.StringComparison]::Ordinal)) { return $false }
-    $rest = $id.Substring($prefix.Length)
-    return ($rest -eq '' -or $rest.StartsWith('\') -or $rest.StartsWith('&'))
+function Get-ProdPcNicStandardUrl {
+    return "https://raw.githubusercontent.com/zbynekdrlik/dstack/$(Get-ProdPcDstackTag)/docs/nic-standard.json"
 }
 
-# The RTL8156's own values (issue 255 / 285, dstack's receiver A/B of
-# 10.11.2026: "Transmit URBs" 3 -> 8 and "Transmit Buffers" 18 -> 64 took the
-# receivers' reorders from ~9/h to ~3/h and the FOH card's peak from 9.6 to
-# 4.7 ms), by the keywords its driver names them (read live on resolume-snv
-# with Get-NetAdapterAdvancedProperty). Its driver offers them, so they are
-# set through it (Set-NetAdapterAdvancedProperty checks the value's range);
-# SongPlayer's check gates the same pairs (prod_env_audio_wired.rs).
-function Get-ProdPcRtl8156Values {
-    [pscustomobject]@{ Keyword = 'PendingTransmits'; Wanted = '8' }
-    [pscustomobject]@{ Keyword = 'TransmitBufferLen'; Wanted = '64' }
+# The standard from its text; a shape this script does not know throws
+# (never "nothing to set").
+function ConvertFrom-ProdPcNicStandard {
+    param([string]$Text)
+    $standard = $Text | ConvertFrom-Json
+    if ([string](Get-ProdPcField $standard 'schema') -ne 'dstack-nic-standard/2') {
+        throw "dstack's NIC standard has the schema '$(Get-ProdPcField $standard 'schema')', not dstack-nic-standard/2"
+    }
+    foreach ($rule in @('eee', 'every_nic')) {
+        $windows = Get-ProdPcField (Get-ProdPcField $standard $rule) 'windows'
+        if (@(Get-ProdPcList $windows 'keywords').Count -eq 0 -or @(Get-ProdPcList $windows 'off').Count -eq 0) {
+            throw "dstack's NIC standard has no $rule rule with Windows keywords and off values"
+        }
+    }
+    if (@(Get-ProdPcList $standard 'adapters').Count -eq 0) { throw "dstack's NIC standard has no adapters" }
+    return $standard
+}
+
+# The standard's two every-NIC rules (eee, then every_nic), one row per
+# Windows keyword (each once) with its rule's off values: on every wired
+# adapter, at a value in Off where its driver offers the keyword.
+function Get-ProdPcWiredRules {
+    param($Standard)
+    $seen = @{}
+    foreach ($rule in @('eee', 'every_nic')) {
+        $windows = Get-ProdPcField (Get-ProdPcField $Standard $rule) 'windows'
+        $off = @(Get-ProdPcList $windows 'off' | ForEach-Object { [string]$_ })
+        foreach ($keyword in @(Get-ProdPcList $windows 'keywords')) {
+            $key = ([string]$keyword).ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            [pscustomobject]@{ Keyword = [string]$keyword; Off = $off; Rule = $rule }
+        }
+    }
+}
+
+# The standard's Windows entry for a hardware id (an entry's match is a
+# prefix of the device's first hardware id, any case), $null with none.
+function Find-ProdPcNicEntry {
+    param($Standard, [string]$HardwareId)
+    $id = $HardwareId.Trim().ToUpperInvariant()
+    if ($id -eq '') { return $null }
+    foreach ($entry in @(Get-ProdPcList $Standard 'adapters')) {
+        if ([string](Get-ProdPcField $entry 'os') -ne 'windows') { continue }
+        foreach ($prefix in @(Get-ProdPcList (Get-ProdPcField $entry 'match') 'hardware_id')) {
+            if ($id.StartsWith(([string]$prefix).ToUpperInvariant(), [System.StringComparison]::Ordinal)) { return $entry }
+        }
+    }
+    return $null
+}
+
+# A Realtek adapter, as dstack's checker knows one (dstack lso.rs realtek(),
+# the gate's own test): by its hardware id (USB, PCI, or Realtek's own
+# virtual adapters), or a description or driver provider (the class key's
+# ProviderName) naming Realtek (a hardware id that was not read leaves the
+# PnP device id, which may name neither): the standard covers every one.
+function Test-ProdPcRealtek {
+    param([string]$HardwareId, [string]$Description = '', [string]$Provider = '')
+    if ($HardwareId.Trim() -match '^(USB\\VID_0BDA&|PCI\\VEN_10EC&|RTK_)') { return $true }
+    return ($Description -match 'Realtek' -or $Provider -match 'Realtek')
+}
+
+# An entry's registry values this script sets (the gate's own choice,
+# prod_env_nic_standard.rs): every status but report, the normal profile,
+# never the negotiated link (link:speed, link:duplex: no registry value).
+# Each: Keyword, Expected (a list, any passes), Compare (equals, bits,
+# contains), AbsentPasses.
+function Get-ProdPcEntryValues {
+    param($Entry)
+    foreach ($value in @(Get-ProdPcList $Entry 'values')) {
+        $key = [string](Get-ProdPcField $value 'key')
+        $status = Get-ProdPcField $value 'status'
+        $profileName = Get-ProdPcField $value 'profile'
+        if ($status -eq 'report') { continue }
+        if ($null -ne $profileName -and $profileName -ne 'normal') { continue }
+        if ($key.StartsWith('link:')) { continue }
+        $compare = Get-ProdPcField $value 'compare'
+        if ($null -eq $compare) { $compare = 'equals' }
+        if ($compare -notin @('equals', 'bits', 'contains')) { throw "dstack's NIC standard: $key compares by '$compare'" }
+        $expected = @(Get-ProdPcList $value 'expected' | ForEach-Object { [string]$_ })
+        if ($expected.Count -eq 0) { throw "dstack's NIC standard: $key has no expected value" }
+        [pscustomobject]@{ Keyword = $key; Expected = $expected; Compare = $compare; AbsentPasses = ((Get-ProdPcField $value 'absent') -eq 'pass') }
+    }
+}
+
+# Whether a value holds an entry's want (trimmed, any case; bits: every bit
+# of an expected number set).
+function Test-ProdPcEntryValueHolds {
+    param($Want, [string]$Value)
+    $text = $Value.Trim()
+    foreach ($expected in $Want.Expected) {
+        switch ($Want.Compare) {
+            'equals' { if ($text -ieq $expected.Trim()) { return $true } }
+            'contains' { if ($text.ToLowerInvariant().Contains($expected.Trim().ToLowerInvariant())) { return $true } }
+            'bits' {
+                $number = ConvertTo-ProdPcUInt32 $text
+                $bits = ConvertTo-ProdPcUInt32 $expected
+                if ($null -ne $number -and $null -ne $bits -and ($number -band $bits) -eq $bits) { return $true }
+            }
+        }
+    }
+    return $false
+}
+
+# The drivers an entry allows, for the operator (ASCII: "ovladac <file>
+# <min_version> alebo novsi / ... (<chip>)").
+function Format-ProdPcEntryDrivers {
+    param($Entry)
+    $allowed = @(Get-ProdPcList (Get-ProdPcField $Entry 'driver') 'allowed' | ForEach-Object {
+            $min = Get-ProdPcField $_ 'min_version'
+            if ($null -ne $min) { "$(Get-ProdPcField $_ 'file') $min alebo novsi" } else { [string](Get-ProdPcField $_ 'file') }
+        })
+    return "ovladac $($allowed -join ' / ') ($(Get-ProdPcField $Entry 'chip'))"
+}
+
+# An adapter's first hardware id (the fact hardware_id), else its PnP device
+# id (an older capture; a USB or PCI instance id starts with its hardware id).
+function Get-ProdPcHardwareId {
+    param($Adapter)
+    $id = [string](Get-ProdPcField $Adapter 'hardware_id')
+    if ($id.Trim() -ne '') { return $id }
+    return [string](Get-ProdPcField $Adapter 'pnp_device_id')
+}
+
+# Every keyword the standard names on Windows (the every-NIC rules and every
+# entry's values): what the read takes from each adapter's class key.
+function Get-ProdPcStandardKeywords {
+    param($Standard)
+    $keywords = New-Object System.Collections.Generic.List[string]
+    foreach ($rule in @(Get-ProdPcWiredRules $Standard)) { $keywords.Add($rule.Keyword) }
+    foreach ($entry in @(Get-ProdPcList $Standard 'adapters')) {
+        if ([string](Get-ProdPcField $entry 'os') -ne 'windows') { continue }
+        foreach ($value in @(Get-ProdPcList $entry 'values')) {
+            $key = [string](Get-ProdPcField $value 'key')
+            if (-not $key.StartsWith('link:') -and -not $keywords.Contains($key)) { $keywords.Add($key) }
+        }
+    }
+    return $keywords.ToArray()
+}
+
+# The standard the plan judges by: the facts' nic_standard (Invoke-ProdPcSetup
+# adds it after the read; it is never part of a -SaveFacts capture).
+function Get-ProdPcFactsStandard {
+    param($Facts)
+    $standard = Get-ProdPcField $Facts 'nic_standard'
+    if ($null -eq $standard) { throw "dstack's NIC standard was not read (the facts carry no nic_standard)" }
+    return $standard
 }
 
 # Whether this PC has a Dante leg: the facts' dante_leg, read as the Dante
 # network adapter Dante70 being present (dstack's two-network standard: the
-# leg its firewall group is bound to). The RTL8156's transmit
-# values are dstack's Dante-TX tuning, so they apply only there (issue 255,
-# 11.11.2026, the owner: Dante is one audio path, a PC without it passes
-# clean; PP had no Dante leg then, and its RTL8156 driver 11.4.211.2022
-# offered neither keyword). SongPlayer's own check asks the same of an enabled Dante
+# leg its firewall group is bound to). The values of the leg adapter's entry
+# in dstack's NIC standard (its transmit queue among them) are dstack's
+# Dante tuning, so they apply only there (issue 255, 11.11.2026, the owner:
+# Dante is one audio path, a PC without it passes clean; PP had no Dante leg
+# then). SongPlayer's own check asks the same of an enabled Dante
 # output (prod_env_network.rs has_leg, which leg_carriers and issue 340's
 # firewall rule share). Facts with no dante_leg (an
 # older capture) read as no leg.
@@ -371,7 +520,8 @@ function Get-ProdPcDanteCarrier {
 # Ndi\Params (the adapter's driver_keywords). Not read (null, an older
 # capture): taken as offered, so setting it through the driver reports its
 # own error. On the adapter carrying the Dante leg a driver that does not
-# offer an RTL8156 value is too old (issue 337, Get-ProdPcRtl8156Lacking).
+# offer a value of its entry is not the standard's (issue 337,
+# Get-ProdPcEntryLacking).
 function Test-ProdPcDriverOffers {
     param($Adapter, [string]$Keyword)
     $member = Find-ProdPcMember -Object $Adapter -Name 'driver_keywords'
@@ -379,13 +529,13 @@ function Test-ProdPcDriverOffers {
     return (@($member.Value | Where-Object { ([string]$_).Trim() -eq $Keyword }).Count -gt 0)
 }
 
-# The RTL8156 keywords an adapter's driver does not offer (issue 337):
-# Microsoft's inbox driver 11.4.211.2022 offers neither and runs a 3 / 18
-# transmit queue (dstack, issue 334: 6400-9700 late Dante packets in a busy
-# minute, against 198 an hour on 11.19.602.2025 at 8 / 64).
-function Get-ProdPcRtl8156Lacking {
-    param($Adapter)
-    return @(Get-ProdPcRtl8156Values | Where-Object { -not (Test-ProdPcDriverOffers -Adapter $Adapter -Keyword $_.Keyword) } | ForEach-Object { $_.Keyword })
+# The entry's keywords the adapter's driver does not offer and the standard
+# does not let be absent (issue 337: Microsoft's inbox RTL8156 driver
+# 11.4.211.2022 offers no transmit-queue keyword and ran a 3 / 18 queue,
+# 6400-9700 late Dante packets in a busy minute, issue 334).
+function Get-ProdPcEntryLacking {
+    param($Adapter, $Values)
+    return @($Values | Where-Object { -not $_.AbsentPasses -and -not (Test-ProdPcDriverOffers -Adapter $Adapter -Keyword $_.Keyword) } | ForEach-Object { $_.Keyword })
 }
 
 # Whether a registry fact holds what a want sets: a DWORD of that value (a
@@ -532,13 +682,15 @@ function Add-ProdPcSoundGridReview {
     }
 }
 
-# Every wired adapter's actions and blockers (issue 285). What the SoundGrid
-# review already acts on is not acted on twice, and a keyword it blocked on
-# (its driver lacks a required one) is never written around. An adapter that
-# is disabled or not present (unplugged) is left alone, as the gate does.
+# Every wired adapter's actions and blockers (issue 285, by dstack's NIC
+# standard since issue 346). What the SoundGrid review already acts on is not
+# acted on twice, and a keyword it blocked on (its driver lacks a required
+# one) is never written around. An adapter that is disabled or not present
+# (unplugged) is left alone, as the gate does.
 function Add-ProdPcEveryNicReview {
     param($Facts, $Actions, $Blockers)
-    $why = 'every network adapter is configured: no power saving (the owner, issue 285)'
+    $standard = Get-ProdPcFactsStandard $Facts
+    $rules = @(Get-ProdPcWiredRules $standard)
     $carrier = Get-ProdPcDanteCarrier $Facts
     foreach ($adapter in @(Get-ProdPcList $Facts 'adapters')) {
         if ([string](Get-ProdPcField $adapter 'media') -ne '802.3') { continue }
@@ -559,42 +711,76 @@ function Add-ProdPcEveryNicReview {
         foreach ($blocker in $Blockers) {
             if ($blocker.AdapterGuid -eq $guid -and $blocker.Keyword) { $taken[$blocker.Keyword] = $true }
         }
-        $names = @(Get-ProdPcEveryNicValues)
-        foreach ($keyword in @(Get-ProdPcEveryNicValuesWherePresent)) {
-            if ($null -ne (Find-ProdPcMember -Object $settings -Name $keyword)) { $names += $keyword }
-        }
-        foreach ($keyword in $names) {
+        # The two every-NIC rules: a keyword the driver does not offer and
+        # the registry does not hold passes (the standard's every_nic); one
+        # there is written in the class key, offered or not (the old
+        # undeclared values written before issue 346 are kept at 0).
+        foreach ($rule in $rules) {
+            $keyword = $rule.Keyword
             if ($taken.ContainsKey($keyword)) { continue }
-            $present = $null -ne (Find-ProdPcMember -Object $settings -Name $keyword)
-            $value = if ($present) { ([string](Get-ProdPcField $settings $keyword)).Trim() } else { '(none)' }
-            $number = if ($present) { ConvertTo-ProdPcUInt32 $value } else { $null }
-            if ($null -ne $number -and $number -eq 0) { continue }
-            $Actions.Add((New-ProdPcAction -Area 'nic' -Name $keyword -Current $value -Wanted '0' -Reason $why -Kind 'nic_value' -Target $target))
+            $member = Find-ProdPcMember -Object $settings -Name $keyword
+            if ($null -eq $member -and -not (Test-ProdPcDriverOffers -Adapter $adapter -Keyword $keyword)) { continue }
+            $value = if ($null -ne $member) { ([string]$member.Value).Trim() } else { '(none)' }
+            if ($null -ne $member -and @($rule.Off | Where-Object { $_ -ieq $value }).Count -gt 0) { continue }
+            $Actions.Add((New-ProdPcAction -Area 'nic' -Name $keyword -Current $value -Wanted $rule.Off[0] -Reason "dstack's NIC standard, $($rule.Rule) on every wired adapter (issue 285 / 346)" -Kind 'nic_value' -Target $target))
         }
         $pnp = Get-ProdPcField $settings 'PnPCapabilities'
         $pnpWanted = Get-PnPCapabilitiesWanted $pnp
         if ($null -ne $pnpWanted -and -not $taken.ContainsKey('PnPCapabilities')) {
             $current = if ($null -eq $pnp) { '(none)' } else { ([string]$pnp).Trim() }
-            $Actions.Add((New-ProdPcAction -Area 'nic' -Name 'PnPCapabilities' -Current $current -Wanted $pnpWanted -Reason $why -Kind 'nic_pnp' -Target $target))
+            $Actions.Add((New-ProdPcAction -Area 'nic' -Name 'PnPCapabilities' -Current $current -Wanted $pnpWanted -Reason 'Windows never turns a network adapter off (the owner, issue 285)' -Kind 'nic_pnp' -Target $target))
         }
         if ($guid -ne $carrier) { continue }
-        if (-not (Test-ProdPcRtl8156 ([string](Get-ProdPcField $adapter 'pnp_device_id')))) { continue }
-        # Issue 337: a keyword the driver does not offer is never set
-        # (nothing shows the driver reads it, whatever the registry holds):
-        # the driver is too old for a Dante leg, and installing one is the
-        # operator's.
-        $lacking = @(Get-ProdPcRtl8156Lacking $adapter)
-        if ($lacking.Count -gt 0) {
-            $Blockers.Add((New-ProdPcBlocker 'dante_nic_driver_old' "sietova karta '$name' nesie Dante a jej ovladac je prilis stary: neponuka $($lacking -join ', ') - nainstaluj ovladac Realtek RTL8156 verzie 11.19 alebo novsej (this script never installs a driver)" -AdapterGuid $guid))
+        Add-ProdPcLegEntryReview -Adapter $adapter -Standard $standard -Rules $rules -Taken $taken -Target $target -Actions $Actions -Blockers $Blockers
+    }
+}
+
+# The adapter carrying the Dante leg: every value of its entry in dstack's
+# NIC standard that the every-NIC rules and PnPCapabilities do not already
+# set (the gate judges the same, prod_env_audio_wired.rs), through its
+# driver (Set-NetAdapterAdvancedProperty checks the value's range), after
+# every other value of the adapter so its one restart covers them. Issue 337:
+# a keyword the driver does not offer is never set (nothing shows the driver
+# reads it, whatever the registry holds): the driver is not the standard's,
+# and installing one is the operator's. A Realtek adapter with no entry is
+# the operator's too (dstack measures one and adds it).
+function Add-ProdPcLegEntryReview {
+    param($Adapter, $Standard, $Rules, $Taken, $Target, $Actions, $Blockers)
+    $name = [string](Get-ProdPcField $Adapter 'name')
+    $guid = [string](Get-ProdPcField $Adapter 'guid')
+    $settings = Get-ProdPcField $Adapter 'settings'
+    $hardwareId = Get-ProdPcHardwareId $Adapter
+    $entry = Find-ProdPcNicEntry -Standard $Standard -HardwareId $hardwareId
+    if ($null -eq $entry) {
+        if (Test-ProdPcRealtek -HardwareId $hardwareId -Description ([string](Get-ProdPcField $Adapter 'description')) -Provider ([string](Get-ProdPcField $Adapter 'provider_name'))) {
+            $Blockers.Add((New-ProdPcBlocker 'dante_nic_no_standard' "sietova karta '$name' nesie Dante a standard sietovych kariet (dstack) pre jej cip ($hardwareId) nema zaznam - dstack ju musi zmerat a doplnit" -AdapterGuid $guid))
         }
-        foreach ($own in @(Get-ProdPcRtl8156Values)) {
-            if ($lacking -contains $own.Keyword) { continue }
-            $present = $null -ne (Find-ProdPcMember -Object $settings -Name $own.Keyword)
-            $value = if ($present) { ([string](Get-ProdPcField $settings $own.Keyword)).Trim() } else { '(none)' }
-            $number = if ($present) { ConvertTo-ProdPcUInt32 $value } else { $null }
-            if ($null -ne $number -and $number -eq [uint32]$own.Wanted) { continue }
-            $Actions.Add((New-ProdPcAction -Area 'nic' -Name $own.Keyword -Current $value -Wanted $own.Wanted -Reason "the RTL8156's transmit queue: dstack's receiver A/B of 10.11.2026 (issue 255 / 285)" -Kind 'nic_advanced' -Target $target))
+        return
+    }
+    $listed = @($Rules | ForEach-Object { $_.Keyword }) + @('PnPCapabilities')
+    $values = @(Get-ProdPcEntryValues $entry | Where-Object { $listed -notcontains $_.Keyword -and -not $Taken.ContainsKey($_.Keyword) })
+    $lacking = @(Get-ProdPcEntryLacking -Adapter $Adapter -Values $values)
+    if ($lacking.Count -gt 0) {
+        $Blockers.Add((New-ProdPcBlocker 'dante_nic_driver_old' "sietova karta '$name' nesie Dante a jej ovladac nie je podla standardu sietovych kariet (dstack): neponuka $($lacking -join ', ') - nainstaluj $(Format-ProdPcEntryDrivers $entry) (this script never installs a driver)" -AdapterGuid $guid))
+    }
+    foreach ($want in $values) {
+        if ($lacking -contains $want.Keyword) { continue }
+        if (-not (Test-ProdPcDriverOffers -Adapter $Adapter -Keyword $want.Keyword)) { continue }
+        $member = Find-ProdPcMember -Object $settings -Name $want.Keyword
+        if ($null -eq $member -and $want.AbsentPasses) { continue }
+        $value = if ($null -ne $member) { ([string]$member.Value).Trim() } else { '(none)' }
+        if ($null -ne $member -and (Test-ProdPcEntryValueHolds -Want $want -Value $value)) { continue }
+        if ($want.Compare -eq 'contains') {
+            $Blockers.Add((New-ProdPcBlocker "wired_nic_value:$($want.Keyword)" "sietova karta '$name': $($want.Keyword) je '$value', standard chce hodnotu s '$($want.Expected -join "' alebo '")' - nastav ju rucne" -AdapterGuid $guid -Keyword $want.Keyword))
+            continue
         }
+        $wanted = $want.Expected[0]
+        if ($want.Compare -eq 'bits') {
+            $number = ConvertTo-ProdPcUInt32 $value
+            $bits = ConvertTo-ProdPcUInt32 $wanted
+            if ($null -ne $number -and $null -ne $bits) { $wanted = [string]($number -bor $bits) }
+        }
+        $Actions.Add((New-ProdPcAction -Area 'nic' -Name $want.Keyword -Current $value -Wanted $wanted -Reason "dstack's NIC standard, $(Get-ProdPcField $entry 'chip') on the Dante leg (issue 255 / 346)" -Kind 'nic_advanced' -Target $Target))
     }
 }
 
@@ -892,17 +1078,17 @@ function Read-ProdPcRegistryValue {
 }
 
 # A network adapter instance's settings (only the keywords the profile
-# reads, each as text: a DWORD in decimal, a multi-string joined).
+# reads: the SoundGrid ones and every one dstack's NIC standard names, each
+# as text: a DWORD in decimal, a multi-string joined).
 function Read-ProdPcNicSettings {
-    param([string]$KeyPath)
+    param([string]$KeyPath, [string[]]$StandardKeywords)
     $key = Get-Item -LiteralPath $KeyPath
     $names = @($key.GetValueNames())
     $keywords = New-Object System.Collections.Generic.List[string]
     foreach ($group in @(Get-ProdPcNicGroups)) { foreach ($keyword in $group.Keywords) { $keywords.Add($keyword) } }
-    foreach ($keyword in @(Get-ProdPcEveryNicValues) + @(Get-ProdPcEveryNicValuesWherePresent) + @(Get-ProdPcRtl8156Values | ForEach-Object { $_.Keyword })) {
+    foreach ($keyword in @($StandardKeywords) + @('PnPCapabilities')) {
         if (-not $keywords.Contains($keyword)) { $keywords.Add($keyword) }
     }
-    $keywords.Add('PnPCapabilities')
     $settings = [ordered]@{}
     foreach ($keyword in $keywords) {
         if ($names -notcontains $keyword) { continue }
@@ -922,8 +1108,10 @@ function Read-ProdPcNicSettings {
 # Every physical adapter: names, addresses, its instance key in the network
 # class (found by NetCfgInstanceId; only the 4-digit keys are opened: the
 # class key also holds a 'Properties' key an administrator cannot read) and
-# its settings.
+# its settings (the SoundGrid keywords and $StandardKeywords), its first
+# hardware id (dstack's NIC standard matches an entry by it).
 function Read-ProdPcAdapters {
+    param([string[]]$StandardKeywords = @())
     $classPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
     $class = Get-Item -LiteralPath $classPath
     $instances = @{}
@@ -943,9 +1131,20 @@ function Read-ProdPcAdapters {
         $keyPath = $instances[$guid.ToUpperInvariant()]
         $settings = $null
         $driverKeywords = $null
+        $provider = $null
         if ($null -ne $keyPath) {
-            $settings = Read-ProdPcNicSettings -KeyPath $keyPath
+            $settings = Read-ProdPcNicSettings -KeyPath $keyPath -StandardKeywords $StandardKeywords
             $driverKeywords = Read-ProdPcDriverKeywords -KeyPath $keyPath
+            $provider = [string]((Get-Item -LiteralPath $keyPath).GetValue('ProviderName', ''))
+        }
+        $hardwareId = $null
+        try {
+            $ids = @((Get-PnpDeviceProperty -InstanceId $adapter.PnPDeviceID -KeyName 'DEVPKEY_Device_HardwareIds' -ErrorAction Stop).Data)
+            if ($ids.Count -gt 0 -and "$($ids[0])" -ne '') { $hardwareId = [string]$ids[0] }
+        } catch {
+            # No hardware id read: the PnP device id stands in (Get-ProdPcHardwareId).
+            Write-Host "setup-prod-pc: no hardware id read for '$($adapter.Name)' ($($_.Exception.Message)): its PnP device id stands in"
+            $hardwareId = $null
         }
         [pscustomobject][ordered]@{
             name = [string]$adapter.Name
@@ -956,6 +1155,8 @@ function Read-ProdPcAdapters {
             mac = [string]$adapter.MacAddress
             permanent_mac = [string]$adapter.PermanentAddress
             pnp_device_id = [string]$adapter.PnPDeviceID
+            hardware_id = $hardwareId
+            provider_name = $provider
             class_key = $keyPath
             settings = $settings
             driver_keywords = $driverKeywords
@@ -1157,9 +1358,54 @@ function Read-ProdPcFirewallStandard {
     return [ordered]@{ defaults = $defaults; block_rules = $blockRules.ToArray(); group_rules = $groupRules.ToArray() }
 }
 
+# dstack's NIC standard from a path or a URL (default: the pinned tag's copy
+# on GitHub, Get-ProdPcNicStandardUrl). Not read = an error: the plan never
+# runs without it.
+function Read-ProdPcNicStandard {
+    param([string]$Source)
+    if ($Source -match '^https?://') {
+        # Windows PowerShell 5.1 may not offer TLS 1.2 by default.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $client = New-Object System.Net.WebClient
+        try {
+            $bytes = $client.DownloadData($Source)
+        } finally {
+            $client.Dispose()
+        }
+        Assert-ProdPcNicStandardBytes -Bytes $bytes -Source $Source
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+    } else {
+        $text = Get-Content -Raw -LiteralPath $Source
+    }
+    return (ConvertFrom-ProdPcNicStandard -Text ([string]$text))
+}
+
+# The fetched standard's bytes must be the pinned file (Get-ProdPcNicStandardSha256).
+function Assert-ProdPcNicStandardBytes {
+    param([byte[]]$Bytes, [string]$Source)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = -join ($sha.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $sha.Dispose()
+    }
+    if ($hash -ne (Get-ProdPcNicStandardSha256)) {
+        throw "dstack's NIC standard from $Source has the sha256 $hash, not the pinned $(Get-ProdPcNicStandardSha256) (the tag $(Get-ProdPcDstackTag) moved?)"
+    }
+}
+
+# The facts with dstack's NIC standard the plan judges by (nic_standard).
+function Add-ProdPcFactsStandard {
+    param($Facts, $Standard)
+    $Facts | Add-Member -NotePropertyName nic_standard -NotePropertyValue $Standard -Force
+    return $Facts
+}
+
 # Every fact the plan needs, read from this PC, in the same shape as a
 # -FactsJson file (a JSON round trip: the plan always reads that shape).
+# Each adapter's settings: every keyword dstack's NIC standard names.
 function Read-ProdPcFacts {
+    param($Standard)
     # Windows PowerShell 5.1's System.Array type data makes ConvertTo-Json
     # write a wrapped array as {"value": [...], "Count": n}: drop it (the
     # documented workaround; PowerShell 6+ has none).
@@ -1173,7 +1419,7 @@ function Read-ProdPcFacts {
     $facts = [ordered]@{
         registry = $registry.ToArray()
         soundgrid = Read-ProdPcSoundGrid
-        adapters = @(Read-ProdPcAdapters)
+        adapters = @(Read-ProdPcAdapters -StandardKeywords @(Get-ProdPcStandardKeywords $Standard))
         dante_leg = Read-ProdPcDanteLeg
         power = Read-ProdPcPower
         defender = Read-ProdPcDefender
@@ -1244,13 +1490,18 @@ function Write-ProdPcReview {
 
 # The whole run; returns the exit code.
 function Invoke-ProdPcSetup {
-    param([bool]$PlanOnly, [string]$FactsPath, [string]$SavePath)
+    param([bool]$PlanOnly, [string]$FactsPath, [string]$SavePath, [string]$StandardSource = '')
     try {
         if ($FactsPath -ne '') {
             if (-not $PlanOnly) {
                 Write-Host 'setup-prod-pc: -FactsJson plans from a facts file and never applies: add -Plan'
                 return 2
             }
+            if ($StandardSource -eq '') {
+                Write-Host "setup-prod-pc: -FactsJson needs -NicStandard <file> (dstack's NIC standard the facts are judged by)"
+                return 2
+            }
+            $standard = Read-ProdPcNicStandard -Source $StandardSource
             $facts = Get-Content -Raw -LiteralPath $FactsPath | ConvertFrom-Json
             Write-Host "setup-prod-pc: the production PC profile (issue 255), planned from $FactsPath"
         } else {
@@ -1263,12 +1514,16 @@ function Invoke-ProdPcSetup {
                 return 3
             }
             Write-Host "setup-prod-pc: the production PC profile (issue 255) on $env:COMPUTERNAME"
-            $facts = Read-ProdPcFacts
+            if ($StandardSource -eq '') { $StandardSource = Get-ProdPcNicStandardUrl }
+            $standard = Read-ProdPcNicStandard -Source $StandardSource
+            $facts = Read-ProdPcFacts -Standard $standard
         }
+        Write-Host "setup-prod-pc: dstack's NIC standard version $(Get-ProdPcField $standard 'version') from $StandardSource"
         if ($SavePath -ne '') {
             ConvertTo-Json -InputObject $facts -Depth 20 | Set-Content -LiteralPath $SavePath -Encoding UTF8
             Write-Host "setup-prod-pc: the facts are in $SavePath"
         }
+        $facts = Add-ProdPcFactsStandard -Facts $facts -Standard $standard
         $soundgrid = Get-ProdPcField $facts 'soundgrid'
         if ($true -eq (Get-ProdPcField $soundgrid 'installed')) {
             Write-Host "setup-prod-pc: SoundGrid's preferences: $(Get-ProdPcField $soundgrid 'preferences_path') (user $(Get-ProdPcField $soundgrid 'preferences_user'))"
@@ -1328,7 +1583,7 @@ function Invoke-ProdPcSetup {
         $leftBlockers = @()
         $afterFacts = $null
         for ($read = 1; $read -le 3; $read++) {
-            $afterFacts = Read-ProdPcFacts
+            $afterFacts = Add-ProdPcFactsStandard -Facts (Read-ProdPcFacts -Standard $standard) -Standard $standard
             $after = Get-ProdPcReview -Facts $afterFacts
             $left = @($after.Actions)
             $leftBlockers = @($after.Blockers)
@@ -1384,7 +1639,7 @@ function Invoke-ProdPcSetup {
 # ---------------------------------------------------------------------------
 # The run's return code is its last output (nothing else is written to the
 # output stream; a stray object would only precede it).
-$exitCode = [int](@(Invoke-ProdPcSetup -PlanOnly $Plan.IsPresent -FactsPath $FactsJson -SavePath $SaveFacts)[-1])
+$exitCode = [int](@(Invoke-ProdPcSetup -PlanOnly $Plan.IsPresent -FactsPath $FactsJson -SavePath $SaveFacts -StandardSource $NicStandard)[-1])
 $scriptFile = Get-Variable -Name PSCommandPath -ValueOnly -ErrorAction SilentlyContinue
 if ($scriptFile) { exit $exitCode }
 # Run through iex or a scriptblock: never `exit` (it would close the

@@ -254,6 +254,41 @@ fn a_keyword_the_driver_does_not_offer_is_named() {
     assert_eq!(problems(&read(&reg)), []);
 }
 
+/// #346 part 2, the precedence on the leg: the RTL8156B entry also names
+/// the every-NIC keywords (`*SelectiveSuspend`, `GigaLite`, …, its own
+/// `absent: fail`), and the every-NIC rule judges them: the standard
+/// driver 11.19 offers none of the power keywords (dstack's `every_nic`
+/// evidence), so with no value written they pass; a value written is
+/// judged, and a driver default on fails.
+#[test]
+fn the_every_nic_rule_judges_the_entrys_every_nic_keywords_on_the_leg() {
+    let all: Vec<&str> = leg_values().into_iter().map(|(k, _)| k).collect();
+    let power = ["EnableExtraPowerSaving", "GigaLite", "*SelectiveSuspend"];
+    let entry = embedded().unwrap().values_for(RTL8156).unwrap();
+    for keyword in power {
+        let named = entry.iter().find(|v| v.keyword == keyword);
+        assert!(named.is_some_and(|v| !v.want.absent_passes), "{keyword}");
+    }
+    let mut reg = standard_box();
+    offering(&mut reg, &all);
+    for keyword in power {
+        reg.set(&class_key("0014"), keyword, RegValue::Absent);
+    }
+    assert_eq!(problems(&read(&reg)), []);
+    reg.set(&class_key("0014"), "*SelectiveSuspend", t("1"));
+    assert_eq!(
+        problems(&read(&reg)),
+        [value_problem("*SelectiveSuspend", Some("1"))]
+    );
+    reg.set(&class_key("0014"), "*SelectiveSuspend", RegValue::Absent);
+    let params = format!(r"{}\Ndi\Params\GigaLite", class_key("0014"));
+    reg.set(&params, "default", t("1"));
+    assert_eq!(
+        problems(&read(&reg)),
+        [value_problem("GigaLite", Some("1"))]
+    );
+}
+
 /// The keyword list unread: taken as offered (a missing value is named,
 /// never the driver); a value that cannot be read stays unreadable.
 #[test]
@@ -331,27 +366,24 @@ fn an_adapter_naming_no_device_is_unreadable() {
     );
 }
 
-/// Until #346 part 2 moves the script to the same file, what it writes on
-/// the RTL8156 must be what the standard wants: its hardware id, its pairs,
-/// and #337's blocker under the gate's own code.
+/// #346 part 2: the setup script reads the same standard (fetched at the
+/// pinned tag, `scripts/tests/test_setup_prod_pc_dstack_tag.py`) and keeps
+/// no copy of it: no chip's hardware id, no transmit-queue value, no driver
+/// version of its own. Its blockers carry the gate's own codes.
 #[test]
-fn the_setup_scripts_rtl8156_values_are_the_standards() {
+fn the_setup_script_reads_the_standard_and_blocks_under_the_gates_codes() {
     let script = include_str!("../../../scripts/setup-prod-pc.ps1");
-    let std = embedded().unwrap();
-    assert!(script.contains(r"'USB\VID_0BDA&PID_8156'"));
-    let entry = std.values_for(RTL8156).unwrap();
-    for keyword in ["PendingTransmits", "TransmitBufferLen"] {
-        let want = &entry.iter().find(|v| v.keyword == keyword).unwrap().want;
-        let pair = format!(
-            "[pscustomobject]@{{ Keyword = '{keyword}'; Wanted = '{}' }}",
-            want.expected[0]
-        );
-        assert!(script.contains(&pair), "{pair}");
+    for copy in ["PID_8156", "PendingTransmits", "TransmitBufferLen", "11.19"] {
+        assert!(!script.contains(copy), "the script still names {copy}");
     }
-    let code = driver_old().code();
-    assert_eq!(code, "dante_nic_driver_old");
-    let blocker = format!("New-ProdPcBlocker '{code}' ");
-    assert!(script.contains(&blocker), "{blocker}");
+    assert!(script.contains("docs/nic-standard.json"));
+    let no_entry = EnvProblem::DanteNicNoStandard {
+        nic: "Dante".to_string(),
+    };
+    for code in [driver_old().code(), no_entry.code()] {
+        let blocker = format!("New-ProdPcBlocker '{code}' ");
+        assert!(script.contains(&blocker), "{blocker}");
+    }
 }
 
 /// The entry is matched by the device's first hardware id, as dstack reads
