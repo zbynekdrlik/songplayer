@@ -249,3 +249,52 @@ async fn items_are_reordered_renamed_and_removed() {
     let (_, view) = json(&state, "GET", &format!("/api/v1/presentations/{id}"), "").await;
     assert_eq!(view["items"].as_array().unwrap().len(), 1);
 }
+
+/// An import's state is listed on its own presentation only; a failure
+/// stays [`super::FAILED_KEPT`], then leaves the list.
+#[test]
+fn an_imports_state_is_listed_on_its_presentation_and_a_failure_ages_out() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let state = |uid: &str, pid: i64, failed: Option<Instant>| super::ImportState {
+        upload_id: uid.to_string(),
+        presentation_id: pid,
+        name: format!("{uid}.mp4"),
+        state: if failed.is_some() {
+            "failed"
+        } else {
+            "importing"
+        },
+        error: failed.map(|_| "boom".to_string()),
+        failed_at: failed,
+    };
+    {
+        let mut all = super::imports().lock().unwrap();
+        all.insert("t-a".into(), state("t-a", 9_901, None));
+        all.insert("t-b".into(), state("t-b", 9_901, Some(now)));
+        all.insert("t-c".into(), state("t-c", 9_902, None));
+    }
+    let listed: Vec<String> = super::imports_of(9_901, now)
+        .into_iter()
+        .map(|i| i.upload_id)
+        .collect();
+    assert_eq!(listed, ["t-a", "t-b"]);
+    let later = now + super::FAILED_KEPT - Duration::from_secs(1);
+    assert_eq!(
+        super::imports_of(9_901, later).len(),
+        2,
+        "still within the time kept"
+    );
+    let aged = super::imports_of(9_901, now + super::FAILED_KEPT);
+    assert_eq!(
+        aged.iter()
+            .map(|i| i.upload_id.as_str())
+            .collect::<Vec<_>>(),
+        ["t-a"]
+    );
+    assert_eq!(super::imports_of(9_902, now).len(), 1);
+    super::imports()
+        .lock()
+        .unwrap()
+        .retain(|k, _| !k.starts_with("t-"));
+}

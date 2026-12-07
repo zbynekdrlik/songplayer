@@ -2,8 +2,9 @@
 //! every SongPlayer item plays from (`<name>_video.mp4` + `<name>_audio.flac`,
 //! the Media Foundation reader + the FLAC reader).
 //!
-//! - a video: its first video stream COPIED when it is H.264 (Media
-//!   Foundation reads it everywhere), else one H.264 transcode; its first
+//! - a video: its first video stream COPIED when it is H.264 with no
+//!   rotation (Media Foundation reads it everywhere), else one H.264
+//!   transcode (ffmpeg turns a phone's rotated picture upright); its first
 //!   audio stream loudness-normalised (−14 LUFS, as every song) into FLAC,
 //!   or silence of its length when it has none;
 //! - an audio file: the same FLAC, with a black 1920×1080 picture of its
@@ -56,16 +57,24 @@ pub fn video_args(input: &Path, probe: &Probe, out: &Path) -> Vec<OsString> {
             args.push("-i".into());
             args.push(input.into());
             args.extend(os(&["-map", "0:v:0"]));
-            if probe.video_codec.as_deref() == Some("h264") {
+            // A copy keeps a phone's rotation tag, which Media Foundation
+            // does not apply; a transcode turns the picture upright.
+            if probe.video_codec.as_deref() == Some("h264") && !probe.rotated {
                 args.extend(os(&["-c:v", "copy"]));
             } else {
                 args.extend(os(&X264));
             }
         }
         MediaKind::Image => {
-            args.extend(os(&["-loop", "1", "-framerate", "1", "-i"]));
+            // `-loop 1` is image2's alone (a GIF has none): hold the first
+            // picture with `tpad` instead, which takes any input.
+            args.push("-i".into());
             args.push(input.into());
-            args.extend(os(&["-t", &seconds(STILL_MS), "-vf", SCALE_PAD, "-r", "1"]));
+            let hold = format!(
+                "{SCALE_PAD},fps=1,tpad=stop_mode=clone:stop_duration={}",
+                seconds(STILL_MS)
+            );
+            args.extend(os(&["-t", &seconds(STILL_MS), "-vf", &hold, "-r", "1"]));
             args.extend(os(&X264));
             args.extend(os(&["-tune", "stillimage", "-g", "60"]));
         }

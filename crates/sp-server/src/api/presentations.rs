@@ -36,10 +36,9 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
-use crate::presentation::import::import;
+use crate::presentation::import::{ContainedFfmpeg, import};
 use crate::presentation::store;
 use crate::presentation::upload::{CHUNK, Finished, Uploads, parts};
-use crate::test_item::Ffmpeg;
 use crate::{AppState, EngineCommand};
 
 /// The uploads in progress (one per process, under `<data dir>/uploads`).
@@ -50,8 +49,35 @@ fn uploads(state: &AppState) -> &'static Uploads {
             .cache_dir
             .parent()
             .unwrap_or(state.cache_dir.as_path());
-        Uploads::new(data.join("uploads"))
+        let up = Uploads::new(data.join("uploads"));
+        // A restart forgets its uploads: what an earlier process left (part
+        // files, an import's temps) is an orphan.
+        let parts = up.clear_orphans();
+        let temps = clear_import_temps(&state.cache_dir);
+        if parts + temps > 0 {
+            info!(
+                parts,
+                temps, "presentation: an earlier run's uploads and import temps removed"
+            );
+        }
+        up
     })
+}
+
+/// Delete the `pres-*.importing-*` temps an import that never ended left in
+/// the cache; how many went.
+fn clear_import_temps(cache_dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("pres-") && name.contains(".importing-")
+        })
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
 }
 
 /// An upload being turned into an item, by upload id.
@@ -64,15 +90,25 @@ pub struct ImportState {
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// When it failed: a failure is listed [`FAILED_KEPT`], then dropped.
+    #[serde(skip)]
+    pub failed_at: Option<Instant>,
 }
+
+/// How long a failed import stays listed.
+pub const FAILED_KEPT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn imports() -> &'static Mutex<HashMap<String, ImportState>> {
     static IMPORTS: OnceLock<Mutex<HashMap<String, ImportState>>> = OnceLock::new();
     IMPORTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn imports_of(id: i64) -> Vec<ImportState> {
-    let all = imports().lock().unwrap_or_else(|p| p.into_inner());
+fn imports_of(id: i64, now: Instant) -> Vec<ImportState> {
+    let mut all = imports().lock().unwrap_or_else(|p| p.into_inner());
+    all.retain(|_, i| {
+        i.failed_at
+            .is_none_or(|at| now.saturating_duration_since(at) < FAILED_KEPT)
+    });
     let mut list: Vec<ImportState> = all
         .values()
         .filter(|i| i.presentation_id == id)
@@ -179,7 +215,7 @@ pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response
             id,
             name,
             items,
-            imports: imports_of(id),
+            imports: imports_of(id, Instant::now()),
         })
         .into_response(),
         (Err(e), _) | (_, Err(e)) => store_error(e),
@@ -214,7 +250,7 @@ pub async fn upload_start(
     };
     let up = uploads(&state);
     up.sweep(Instant::now());
-    match up.start(&body.name, body.size, Instant::now()) {
+    match up.start(id, &body.name, body.size, Instant::now()) {
         Ok(upload_id) => {
             info!(id, %upload_id, name = %body.name, size = body.size, "presentation: an upload starts");
             Json(Started {
@@ -237,7 +273,8 @@ pub async fn upload_part(
         return *r;
     }
     let up = uploads(&state);
-    let written = tokio::task::spawn_blocking(move || up.put(&uid, n, &body, Instant::now())).await;
+    let written =
+        tokio::task::spawn_blocking(move || up.put(id, &uid, n, &body, Instant::now())).await;
     let Ok(written) = written else {
         error!("presentation: the part writer died");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -275,7 +312,10 @@ pub async fn upload_done(
         Ok(b) => b,
         Err(r) => return *r,
     };
-    let finished = match uploads(&state).finish(&uid, body.sha256.as_deref()).await {
+    let finished = match uploads(&state)
+        .finish(id, &uid, body.sha256.as_deref())
+        .await
+    {
         Ok(f) => f,
         Err(crate::presentation::upload::UploadError::Unknown) => {
             return (StatusCode::NOT_FOUND, "no such upload").into_response();
@@ -283,7 +323,7 @@ pub async fn upload_done(
         Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     };
     let ffmpeg = match state.tool_paths.read().await.as_ref() {
-        Some(t) => Arc::new(Ffmpeg(t.ffmpeg.clone())),
+        Some(t) => Arc::new(ContainedFfmpeg(t.ffmpeg.clone())),
         None => {
             let _ = std::fs::remove_file(&finished.path);
             return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response();
@@ -297,11 +337,17 @@ pub async fn upload_done(
             name: finished.name.clone(),
             state: "importing",
             error: None,
+            failed_at: None,
         },
     );
     tokio::spawn(run_import(state, id, uid, finished, ffmpeg));
     StatusCode::ACCEPTED.into_response()
 }
+
+/// One import at a time, process-wide: an import's ffmpeg is a heavy child
+/// next to live playback, and one at a time also keeps two imports of one
+/// file from racing (`presentation::import`).
+static ONE_IMPORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg_attr(test, mutants::skip)] // glue over `presentation::import::import` (tested)
 async fn run_import(
@@ -309,8 +355,17 @@ async fn run_import(
     id: i64,
     uid: String,
     finished: Finished,
-    ffmpeg: Arc<Ffmpeg>,
+    ffmpeg: Arc<ContainedFfmpeg>,
 ) {
+    let _one = ONE_IMPORT.lock().await;
+    // The heavy slot (stems, lyrics, dub take it too): at most one heavy
+    // child on the box, and only with memory to spare; wait for both.
+    let _slot = loop {
+        match crate::lyrics::heavy_slot::acquire_slot_for_spawn("presentation import").await {
+            Ok(slot) => break slot,
+            Err(_) => tokio::time::sleep(std::time::Duration::from_secs(15)).await,
+        }
+    };
     let now = chrono::Utc::now().timestamp_millis();
     let done = import(
         &state.pool,
@@ -333,6 +388,7 @@ async fn run_import(
             if let Some(s) = all.get_mut(&uid) {
                 s.state = "failed";
                 s.error = Some(e.to_string());
+                s.failed_at = Some(Instant::now());
             }
         }
     }

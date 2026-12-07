@@ -35,6 +35,9 @@ impl VideoSelector {
 
         match kind.as_str() {
             "custom" => Self::select_next_custom(pool, playlist_id, mode, current_video_id).await,
+            // #362: a presentation plays only what the operator taps; a cut
+            // to its scene (or a song's end) never starts an item by itself.
+            crate::presentation::PRESENTATION_KIND => Ok(None),
             _ => match mode {
                 PlaybackMode::Loop => {
                     if let Some(id) = current_video_id {

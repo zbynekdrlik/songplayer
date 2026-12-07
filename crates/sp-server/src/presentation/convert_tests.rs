@@ -10,6 +10,7 @@ fn probe(kind: MediaKind, codec: Option<&str>, ms: Option<u64>) -> Probe {
         kind,
         video_codec: codec.map(str::to_string),
         duration_ms: ms,
+        rotated: false,
     }
 }
 
@@ -53,7 +54,7 @@ fn an_image_is_a_still_clip_at_1080p() {
         &probe(MediaKind::Image, Some("png"), None),
         Path::new(OUT),
     ));
-    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -loop 1 -framerate 1 -i /up/in.bin -t 7200.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p -r 1 -c:v libx264"), "{a}");
+    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -i /up/in.bin -t 7200.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p,fps=1,tpad=stop_mode=clone:stop_duration=7200.000 -r 1 -c:v libx264"), "{a}");
     assert!(a.contains("-tune stillimage -g 60 -an"));
     assert_eq!(STILL_MS, 7_200_000);
 }
@@ -135,4 +136,13 @@ fn only_a_listed_audio_stream_counts_as_a_videos_sound() {
         &probe(MediaKind::Image, Some("png"), None),
         "  Stream #0:1: Audio: aac"
     ));
+}
+
+#[test]
+fn a_rotated_h264_video_is_transcoded_upright() {
+    let mut rotated = probe(MediaKind::Video, Some("h264"), Some(5_000));
+    rotated.rotated = true;
+    let a = joined(video_args(Path::new(IN), &rotated, Path::new(OUT)));
+    assert!(a.contains("-c:v libx264"), "{a}");
+    assert!(!a.contains("copy"), "{a}");
 }

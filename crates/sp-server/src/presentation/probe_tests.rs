@@ -80,3 +80,20 @@ fn the_kinds_are_the_v47_names() {
     let names = [MediaKind::Image, MediaKind::Video, MediaKind::Audio].map(MediaKind::as_str);
     assert_eq!(names, ["image", "video", "audio"]);
 }
+
+#[test]
+fn an_animated_picture_is_a_video_and_a_rotation_is_named() {
+    let gif = "  Duration: 00:00:03.20, start: 0.0\n  Stream #0:0: Video: gif, bgra, 480x270";
+    assert_eq!(classify(gif).unwrap().kind, MediaKind::Video);
+    let one_gif = "  Duration: 00:00:00.20, start: 0.0\n  Stream #0:0: Video: gif, bgra, 480x270";
+    assert_eq!(
+        classify(one_gif).unwrap().kind,
+        MediaKind::Image,
+        "200 ms is still one picture"
+    );
+    assert!(!classify(PHONE_VIDEO).unwrap().rotated);
+    let upright = format!(
+        "{PHONE_VIDEO}\n      Side data:\n        displaymatrix: rotation of -90.00 degrees"
+    );
+    assert!(classify(&upright).unwrap().rotated);
+}

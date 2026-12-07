@@ -147,3 +147,31 @@ async fn items_go_last_move_and_close_their_gap() {
     assert_eq!(videos, 2, "the item's video row went with it");
     assert!(!remove(&pool, id, item_ids[0]).await.unwrap());
 }
+
+/// The same file or YouTube video added twice is ONE video row and two
+/// items: removing one item keeps the other and its video; removing the last
+/// one takes the video too.
+#[tokio::test]
+async fn removing_one_of_two_items_on_one_video_keeps_the_other() {
+    let pool = pool().await;
+    let id = create(&pool, "s").await.unwrap();
+    let v = video(&pool, id, "upshared01", true).await;
+    let a = add_item(&pool, id, v, "image", "a", "a.png", 1)
+        .await
+        .unwrap();
+    let b = add_item(&pool, id, v, "image", "b", "b.png", 2)
+        .await
+        .unwrap();
+    assert!(remove(&pool, id, a).await.unwrap());
+    assert_eq!(titles(&pool, id).await, [(0, "b".to_string())]);
+    let videos = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM videos WHERE id = ?")
+            .bind(v)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(videos().await, 1, "the other item still plays it");
+    assert!(remove(&pool, id, b).await.unwrap());
+    assert_eq!(videos().await, 0, "the last item takes its video");
+}

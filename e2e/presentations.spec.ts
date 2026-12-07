@@ -105,6 +105,21 @@ test("a presentation is made, filled with files in parts, reordered, played and 
 
   // The shared Player is under the list.
   await expect(page.getByTestId("player")).toBeVisible();
+
+  // ROZHODNUTÉ: the tap played OFF program; "Na program" cuts the program
+  // to the presentation through the program control's own route.
+  const cut = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/v1/program/cut"));
+  await page.getByTestId("presentation-to-program").click();
+  expect((await cut).postDataJSON()).toEqual({ source: Number(id) });
+  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia je na programe.");
+
+  // Deleting asks once more, then the presentation is gone.
+  await page.getByTestId("presentation-delete").click();
+  await expect(page.getByTestId("presentation-delete")).toHaveText("Naozaj zmazať?");
+  await page.getByTestId("presentation-delete").click();
+  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia zmazaná.");
+  await expect(page.getByTestId("presentation-none")).toBeVisible();
+  expect((await (await request.get("/__mock/presentations")).json()).presentations).toEqual({});
   expect(realConsoleErrors()).toEqual([]);
 });
 

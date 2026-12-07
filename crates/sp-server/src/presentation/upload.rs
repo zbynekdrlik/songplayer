@@ -88,6 +88,9 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 struct Upload {
+    /// The presentation it was started for: a part or a finish for another
+    /// one is refused as an unknown upload.
+    owner: i64,
     name: String,
     size: u64,
     got: Vec<bool>,
@@ -123,7 +126,13 @@ impl Uploads {
     }
 
     /// Announce a file; its upload id.
-    pub fn start(&self, name: &str, size: u64, now: Instant) -> Result<String, UploadError> {
+    pub fn start(
+        &self,
+        owner: i64,
+        name: &str,
+        size: u64,
+        now: Instant,
+    ) -> Result<String, UploadError> {
         if size == 0 || size > MAX_SIZE {
             return Err(UploadError::Size);
         }
@@ -135,6 +144,7 @@ impl Uploads {
         let uid = format!("u{}-{n}", std::process::id());
         std::fs::File::create(self.path(&uid)).map_err(|e| UploadError::Io(e.to_string()))?;
         let upload = Upload {
+            owner,
             name: name.to_string(),
             size,
             got: vec![false; parts(size) as usize],
@@ -151,6 +161,7 @@ impl Uploads {
     /// Write part `index` (its exact length, [`part_len`]).
     pub fn put(
         &self,
+        owner: i64,
         uid: &str,
         index: u64,
         bytes: &[u8],
@@ -158,7 +169,8 @@ impl Uploads {
     ) -> Result<(), UploadError> {
         let size = {
             let open = self.lock();
-            open.get(uid).ok_or(UploadError::Unknown)?.size
+            let upload = open.get(uid).filter(|u| u.owner == owner);
+            upload.ok_or(UploadError::Unknown)?.size
         };
         if part_len(size, index) != Some(bytes.len() as u64) {
             return Err(UploadError::Part);
@@ -180,10 +192,18 @@ impl Uploads {
 
     /// Take the whole file once every part came and `sha256` (hex), when
     /// given, is what the parts make.
-    pub async fn finish(&self, uid: &str, sha256: Option<&str>) -> Result<Finished, UploadError> {
+    pub async fn finish(
+        &self,
+        owner: i64,
+        uid: &str,
+        sha256: Option<&str>,
+    ) -> Result<Finished, UploadError> {
         let (name, size) = {
             let open = self.lock();
-            let upload = open.get(uid).ok_or(UploadError::Unknown)?;
+            let upload = open
+                .get(uid)
+                .filter(|u| u.owner == owner)
+                .ok_or(UploadError::Unknown)?;
             let missing = upload.got.iter().filter(|g| !**g).count() as u64;
             if missing > 0 {
                 return Err(UploadError::Missing(missing));
@@ -226,6 +246,23 @@ impl Uploads {
             }
         }
         gone.len()
+    }
+
+    /// Delete every part file left in the directory (a restart forgets its
+    /// uploads, so each one there is an orphan); how many went.
+    pub fn clear_orphans(&self) -> usize {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return 0;
+        };
+        let mut gone = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "part") && std::fs::remove_file(&path).is_ok()
+            {
+                gone += 1;
+            }
+        }
+        gone
     }
 
     /// The directory the parts are written in.

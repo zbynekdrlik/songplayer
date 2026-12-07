@@ -180,9 +180,10 @@ pub async fn rename(
     Ok(done.rows_affected() == 1)
 }
 
-/// Remove item `item` of presentation `id` with its video row (its files
-/// go with the cache sweep's "no row records it"), closing the gap;
-/// `false` = no such item.
+/// Remove item `item` of presentation `id`, closing the gap; its video row
+/// goes too once no item points at it any more (the same file or YouTube
+/// video added twice is ONE row and two items), its files then with the
+/// cache sweep's "no row records it". `false` = no such item.
 pub async fn remove(pool: &SqlitePool, id: i64, item: i64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let found: Option<(i64, i64)> = sqlx::query_as(
@@ -195,10 +196,18 @@ pub async fn remove(pool: &SqlitePool, id: i64, item: i64) -> Result<bool, sqlx:
     let Some((video_id, position)) = found else {
         return Ok(false);
     };
-    sqlx::query("DELETE FROM videos WHERE id = ?")
-        .bind(video_id)
+    sqlx::query("DELETE FROM presentation_items WHERE id = ?")
+        .bind(item)
         .execute(&mut *tx)
         .await?;
+    sqlx::query(
+        "DELETE FROM videos WHERE id = ? \
+         AND NOT EXISTS (SELECT 1 FROM presentation_items WHERE video_id = ?)",
+    )
+    .bind(video_id)
+    .bind(video_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "UPDATE presentation_items SET position = position - 1 \
          WHERE playlist_id = ? AND position > ?",

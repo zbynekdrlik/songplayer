@@ -7,7 +7,10 @@
 //!    imported once, and a second item points at it.
 //! 3. ffmpeg makes the two sidecars into temp names in the cache
 //!    ([`convert`]), renamed into the cache layout's names once both are
-//!    made; the temps go on every path.
+//!    made; the temps go on every path. A pair already there (the same file
+//!    in another presentation, same title) is taken as it is. The caller
+//!    runs ONE import at a time ([`ContainedFfmpeg`] in the heavy slot), so
+//!    two imports of one file never race.
 //! 4. Its row (`normalized = 1`, its files, its length, its title as an
 //!    operator's) and its item (last) are written; the upload is deleted.
 
@@ -57,6 +60,51 @@ impl Describe for crate::test_item::Ffmpeg {
                 .await
                 .map_err(|e| format!("ffmpeg did not start: {e}"))?;
             Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+        })
+    }
+}
+
+/// The box's ffmpeg as a heavy child (#203): each run in a Job Object with
+/// the heavy workers' CPU cap, affinity and low memory priority
+/// (`lyrics::heavy_slot::assign_child_job`), killed when its task ends.
+pub struct ContainedFfmpeg(pub PathBuf);
+
+impl Transcoder for ContainedFfmpeg {
+    /// Runs the real ffmpeg: no Linux test has one, the arguments are
+    /// [`convert`]'s (tested).
+    #[cfg_attr(test, mutants::skip)]
+    fn run(&self, args: Vec<OsString>) -> crate::test_item::TranscodeRun<'_> {
+        Box::pin(async move {
+            let mut cmd = tokio::process::Command::new(&self.0);
+            cmd.args(&args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            crate::downloader::hide_console_window(&mut cmd);
+            let child = cmd
+                .spawn()
+                .map_err(|e| format!("ffmpeg did not start: {e}"))?;
+            let _job = crate::lyrics::heavy_slot::assign_child_job(&child);
+            let out = child
+                .wait_with_output()
+                .await
+                .map_err(|e| format!("ffmpeg did not finish: {e}"))?;
+            if out.status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(format!("ffmpeg failed ({}): {}", out.status, stderr.trim()))
+        })
+    }
+}
+
+impl Describe for ContainedFfmpeg {
+    #[cfg_attr(test, mutants::skip)] // as `Ffmpeg`'s: a short read, no containment needed
+    fn describe(&self, input: &Path) -> DescribeRun<'_> {
+        let input = input.to_path_buf();
+        Box::pin(async move {
+            let ffmpeg = crate::test_item::Ffmpeg(self.0.clone());
+            ffmpeg.describe(&input).await
         })
     }
 }
@@ -173,14 +221,19 @@ async fn import_file(
                 cache_dir.join(format!("pres-{id}.importing-video")),
                 cache_dir.join(format!("pres-{id}.importing-audio")),
             );
-            let sound = has_audio(&probe, &text);
-            let made = make(&upload.path, &probe, sound, &temps, &finals, transcoder).await;
-            for temp in [&temps.0, &temps.1] {
-                if let Err(e) = remove_temp(temp) {
-                    tracing::warn!(%e, path = %temp.display(), "presentation: a temp file could not be removed");
+            // The same file in another presentation under the same title:
+            // its pair is made already (and may be playing) — never made
+            // again over it.
+            if !(finals.0.is_file() && finals.1.is_file()) {
+                let sound = has_audio(&probe, &text);
+                let made = make(&upload.path, &probe, sound, &temps, &finals, transcoder).await;
+                for temp in [&temps.0, &temps.1] {
+                    if let Err(e) = remove_temp(temp) {
+                        tracing::warn!(%e, path = %temp.display(), "presentation: a temp file could not be removed");
+                    }
                 }
+                made?;
             }
-            made?;
             let length = match probe.kind {
                 MediaKind::Image => Some(super::convert::STILL_MS),
                 _ => probe.duration_ms,

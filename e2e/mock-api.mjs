@@ -495,7 +495,14 @@ app.get("/api/v1/playlists/:id", (req, res) => {
   else res.status(404).json({ error: "not found" });
 });
 
-app.delete("/api/v1/playlists/:id", (_req, res) => {
+app.delete("/api/v1/playlists/:id", (req, res) => {
+  // #362: a presentation is a playlist; its DELETE removes it.
+  const id = Number(req.params.id);
+  if (presentations.has(id)) {
+    presentations.delete(id);
+    const i = playlists.findIndex((p) => p.id === id);
+    if (i >= 0) playlists.splice(i, 1);
+  }
   res.status(204).end();
 });
 

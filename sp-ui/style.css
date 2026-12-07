@@ -1927,3 +1927,6 @@ body {
 .presentation-imports { list-style: none; padding: 0; margin: 6px 0 0; font-size: 0.9em; }
 .presentation-files { display: flex; flex-direction: column; gap: 6px; }
 .presentation-add { display: flex; flex-direction: column; gap: 10px; }
+.presentation-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.presentation-to-program { min-height: 44px; font-weight: 600; }
+.presentation-delete { min-height: 44px; margin-left: auto; }

@@ -759,11 +759,10 @@ DELETE FROM settings
 WHERE key IN ('ai_model', 'ai_api_url') OR key GLOB 'ai_provider_*'
 ";
 
-/// V46 (#355): another node's copy of each playlist's sound (profile `pp`,
-/// pushed by PP) + one receipt per profile (when, from whom, what matched).
 #[path = "migration_v47.rs"]
 mod migration_v47;
-
+/// V46 (#355): another node's copy of each playlist's sound (profile `pp`,
+/// pushed by PP) + one receipt per profile (when, from whom, what matched).
 const MIGRATION_V46: &str = "
 CREATE TABLE IF NOT EXISTS playlist_fx_profiles (
     playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,

@@ -27,31 +27,58 @@ with pause and seek. Design: #362 comment.
   downloaded. A new queue that should skip items uses `queue_row!`.
 - **What a file is** comes from ffmpeg's own `-i` description
   (`probe::classify`, no ffprobe on the box): a still-image codec with no
-  audio = image, any other video stream = video, an `(attached pic)` is no
-  video (an MP3's cover), audio alone = audio, nothing readable = refused.
-- **Conversion** (`convert`): H.264 copied, other video one libx264; every
-  sound `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3
-  gets a black 1080p picture of its length; an image = a **2 h still at 1
-  picture a second** (`STILL_MS`, `-g 60`) so it stays on program until the
-  next click with no engine change.
+  audio and ONE picture long (no duration or ≤ 200 ms: an animated GIF or an
+  MJPEG clip is a video) = image, any other video stream = video, an
+  `(attached pic)` is no video (an MP3's cover), audio alone = audio,
+  nothing readable = refused; `rotated` = a `displaymatrix` / `rotate`.
+- **Conversion** (`convert`): H.264 with no rotation copied (a copy keeps a
+  phone's rotation tag, which Media Foundation ignores), other video one
+  libx264 (ffmpeg turns it upright); every sound one-pass
+  `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3 gets
+  a black 1080p picture of its length; an image = a **2 h still at 1
+  picture a second** (`STILL_MS`, `-g 60`, held by `fps=1,tpad=
+  stop_mode=clone` — never `-loop 1`, which only image2 has, so a GIF
+  failed) so it stays on until the next click with no engine change. The 1
+  fps still is checked LIVE on SNV (audio fault ledger) by the post-deploy
+  gate's play.
+- **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
+  time (`ONE_IMPORT`), in the heavy slot (`acquire_slot_for_spawn`, waits
+  15 s on low memory), in the heavy Job Object (`assign_child_job`: CPU
+  cap, affinity, low memory priority), `kill_on_drop`. Ten phone videos
+  never run ten encodes next to live playback.
 - **Upload in 8 MiB parts** (`upload::Uploads`; Cloudflare caps a body at
   100 MB): start → each part at its index (exact length, any order, a resend
   rewrites, written in place into `<data dir>/uploads/<uid>.part`) → done
-  (every part, optional sha256 — the browser sends none); idle 1 h = swept.
+  (every part, optional sha256 — the browser sends none); an upload belongs
+  to the presentation it was started for (another one's part / done = 404);
+  idle 1 h = swept; the first use after a start deletes every `.part` and
+  `pres-*.importing-*` an earlier process left.
   The part route has its own `DefaultBodyLimit` (8 MiB + 1 KiB).
 - **Import** (`import`): id `up` + 9 hex of the file's sha256 (11 chars, the
   cache layout's id shape; the same file twice = one video row, two items),
   temps `pres-<id>.importing-{video,audio}` in the cache, renamed when both
   are made, removed on every path, the upload deleted. It runs AFTER the 202
   (`api/presentations.rs::run_import`); its state (`importing` / `failed` +
-  reason) is listed on `GET /api/v1/presentations/{id}` `imports`.
-- **Playing** is the existing `POST /api/v1/playlists/{id}/play-video` (a
-  presentation's video belongs to it and is normalized); pause / seek are the
-  shared Player's.
+  reason) is listed on `GET /api/v1/presentations/{id}` `imports`, a
+  failure for `FAILED_KEPT` (10 min). A pair already in the cache (the same
+  file in another presentation, same title) is taken, never made over a
+  file that may be playing. Removing an item deletes its video row only
+  when no other item points at it.
+- **Playing** (ROZHODNUTÉ, owner 7.12.2026: "1"): a tap plays the item OFF
+  program through the existing `POST /api/v1/playlists/{id}/play-video`;
+  "Na program" cuts the program to the presentation (`POST
+  /api/v1/program/cut`, the program control's route, its 409 reasons in
+  Slovak); then a tap plays on the wall. A cut never starts an item by
+  itself: `VideoSelector::select_next` returns `None` for kind
+  `presentation`. Pause / seek are the shared Player's. "Zmazať
+  prezentáciu" asks once more in the page, then `DELETE
+  /api/v1/playlists/{id}`.
 - **UI** `/prezentacie` (tab "Prezentácie", class event-prep): the shared
   `PlaylistPicker(kinds=["presentation"])`, a tap plays, ↑/↓/✕, files
   (`accept="image/*,video/*,audio/*"`, a phone's camera roll), a YouTube
-  link, the shared Player; read again every 2 s.
+  link, "Na program", delete, the shared Player; read again every 2 s, the
+  view set only when it changed (a tap is never lost to a rebuild), every
+  read in a task that may outlive the page a `try_*`.
 - **Mock:** `/api/v1/presentations*` in `e2e/mock-api.mjs` (kind from the
   file name's extension; the item appears at `done`), `/__mock/presentations`
   + `/__mock/presentations-reset` (also removes their playlists from the

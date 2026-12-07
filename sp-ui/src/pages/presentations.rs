@@ -3,9 +3,12 @@
 //! - The ONE playlist chooser (`PlaylistPicker`) filtered to kind
 //!   `presentation`, and "Nová prezentácia" (a name, `POST
 //!   /api/v1/presentations`).
-//! - The items in order: a tap plays it (`POST /api/v1/playlists/{id}/play-
-//!   video`, the existing route), ↑ / ↓ move it (`PUT …/order`), ✕ removes
-//!   it. An item not yet made (a YouTube video still downloading) reads
+//! - The items in order: a tap plays it OFF program (`POST
+//!   /api/v1/playlists/{id}/play-video`, the existing route; #362
+//!   ROZHODNUTÉ), ↑ / ↓ move it (`PUT …/order`), ✕ removes it. "Na program"
+//!   cuts the program to the presentation (`POST /api/v1/program/cut`, the
+//!   program control's route); from then a tap plays on the wall. "Zmazať
+//!   prezentáciu" asks once more in the page, then deletes the playlist. An item not yet made (a YouTube video still downloading) reads
 //!   "pripravuje sa" and does not play.
 //! - "Pridať súbory": images, videos, MP3s (on a phone, the camera roll).
 //!   Each file goes in 8 MiB parts (Cloudflare caps a body at 100 MB),
@@ -160,14 +163,19 @@ pub fn PresentationsPage() -> impl IntoView {
         )
     });
 
+    // Called from tasks that outlive the page (an upload ending after the
+    // operator left): every read is a `try_*` (sp-ui-frontend.md), and the
+    // view is set only when it changed, so the 2 s poll rebuilds no button
+    // under a finger.
     let reload = move || {
-        let Some(id) = pid.get_untracked() else {
+        let Some(Some(id)) = pid.try_get_untracked() else {
             let _ = view.try_set(None);
             return;
         };
         leptos::task::spawn_local(async move {
             if let Ok(v) = api::get::<View>(&format!("/api/v1/presentations/{id}")).await
                 && pid.try_get_untracked() == Some(Some(id))
+                && view.try_get_untracked() != Some(Some(v.clone()))
             {
                 let _ = view.try_set(Some(v));
             }
@@ -319,6 +327,58 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
+    // #362 ROZHODNUTÉ: a tap plays off program; this cuts the program to the
+    // presentation (the program control's own cut route).
+    let to_program = move |_| {
+        let Some(id) = pid.get_untracked() else { return };
+        leptos::task::spawn_local(async move {
+            #[derive(Serialize)]
+            struct Body {
+                source: i64,
+            }
+            let path = "/api/v1/program/cut";
+            let body = Body { source: id };
+            let cut = api::post_json_status::<_, serde::de::IgnoredAny>(path, &body);
+            let text = match cut.await {
+                Ok(_) => "Prezentácia je na programe.".to_string(),
+                Err((409, answer)) => {
+                    let reason = serde_json::from_str::<crate::components::program_control::CutRefused>(&answer)
+                        .map(|r| r.reason)
+                        .unwrap_or_default();
+                    format!("Prepnutie odmietnuté: {}", sp_core::program_refusal::refusal_text(&reason))
+                }
+                Err(e) => format!("Prepnutie zlyhalo: {}", api::post_error(path, e)),
+            };
+            let _ = status.try_set(text);
+        });
+    };
+
+    // Deleting asks once more in the page (no browser dialog).
+    let confirm_delete = RwSignal::new(false);
+    let delete_presentation = move |_| {
+        let Some(id) = pid.get_untracked() else { return };
+        if !confirm_delete.get_untracked() {
+            confirm_delete.set(true);
+            return;
+        }
+        confirm_delete.set(false);
+        leptos::task::spawn_local(async move {
+            match api::delete(&format!("/api/v1/playlists/{id}")).await {
+                Ok(()) => {
+                    if let Ok(all) =
+                        api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
+                    {
+                        let _ = store.playlists.try_set(all);
+                    }
+                    let _ = status.try_set("Prezentácia zmazaná.".to_string());
+                }
+                Err(e) => {
+                    let _ = status.try_set(format!("Zmazanie zlyhalo: {e}"));
+                }
+            }
+        });
+    };
+
     let remove = move |item: i64| {
         let Some(id) = pid.get_untracked() else { return };
         leptos::task::spawn_local(async move {
@@ -424,6 +484,23 @@ pub fn PresentationsPage() -> impl IntoView {
                                     "Pridať YouTube"
                                 </button>
                             </div>
+                        </section>
+                        <section class="presentation-actions">
+                            <button
+                                class="presentation-to-program"
+                                data-testid="presentation-to-program"
+                                title="Prepne program (stenu a zvuk do sály) na túto prezentáciu"
+                                on:click=to_program
+                            >
+                                "Na program"
+                            </button>
+                            <button
+                                class="presentation-delete"
+                                data-testid="presentation-delete"
+                                on:click=delete_presentation
+                            >
+                                {move || if confirm_delete.get() { "Naozaj zmazať?" } else { "Zmazať prezentáciu" }}
+                            </button>
                         </section>
                         <section class="presentation-player">
                             <Player playlist_id=id />

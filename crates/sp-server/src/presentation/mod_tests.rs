@@ -83,3 +83,27 @@ async fn no_song_worker_takes_a_presentations_item() {
         Some(21)
     );
 }
+
+/// #362 ROZHODNUTÉ: a cut to a presentation's scene (or an item's end)
+/// never starts an item by itself — the selector picks nothing for it,
+/// while a YouTube playlist with the same row picks it.
+#[tokio::test]
+async fn the_selector_never_starts_a_presentation_item() {
+    use crate::playlist::selector::VideoSelector;
+    use sp_core::playback::PlaybackMode;
+    let pool = pool().await;
+    video(&pool, 30, 2, true).await;
+    video(&pool, 31, 1, true).await;
+    for mode in [
+        PlaybackMode::Single,
+        PlaybackMode::Continuous,
+        PlaybackMode::Loop,
+    ] {
+        let picked = VideoSelector::select_next(&pool, 2, mode, None, &[])
+            .await
+            .unwrap();
+        assert_eq!(picked, None, "{mode:?}");
+    }
+    let youtube = VideoSelector::select_next(&pool, 1, PlaybackMode::Single, None, &[]).await;
+    assert_eq!(youtube.unwrap(), Some(31));
+}

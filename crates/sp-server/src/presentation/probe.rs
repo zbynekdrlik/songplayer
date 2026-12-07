@@ -2,7 +2,8 @@
 //! its input (`ffmpeg -hide_banner -i <file>` writes it to stderr), never
 //! from the file name or its extension.
 //!
-//! - an image: one video stream of a still-image codec, no audio;
+//! - an image: one video stream of a still-image codec, no audio, one
+//!   picture long (no duration, or at most [`STILL_MAX_MS`]);
 //! - a video: a video stream of any other codec (its audio optional);
 //! - an audio file: no video stream but an audio one — a cover picture an
 //!   MP3 carries (`(attached pic)`) is not a video;
@@ -35,7 +36,14 @@ pub struct Probe {
     pub video_codec: Option<String>,
     /// The duration, when ffmpeg names one (`Duration: 00:01:02.50`).
     pub duration_ms: Option<u64>,
+    /// The picture carries a rotation (a phone held upright: ffmpeg names
+    /// a `displaymatrix` / `rotate` side data).
+    pub rotated: bool,
 }
+
+/// The longest file a still-image codec may last to count as ONE picture
+/// (an animated GIF or an MJPEG clip is a video).
+const STILL_MAX_MS: u64 = 200;
 
 /// Codecs ffmpeg reports for a still picture.
 const IMAGE_CODECS: [&str; 7] = ["png", "mjpeg", "webp", "bmp", "tiff", "hevc_image", "gif"];
@@ -72,8 +80,12 @@ pub fn classify(ffmpeg_stderr: &str) -> Option<Probe> {
     let video_codec = video
         .and_then(|l| codec_after(l, "Video: "))
         .map(str::to_string);
+    let duration = duration_ms(ffmpeg_stderr);
+    let one_picture = duration.is_none_or(|ms| ms <= STILL_MAX_MS);
     let kind = match (&video_codec, audio) {
-        (Some(codec), false) if IMAGE_CODECS.contains(&codec.as_str()) => MediaKind::Image,
+        (Some(codec), false) if IMAGE_CODECS.contains(&codec.as_str()) && one_picture => {
+            MediaKind::Image
+        }
         (Some(_), _) => MediaKind::Video,
         (None, true) => MediaKind::Audio,
         (None, false) => return None,
@@ -81,7 +93,8 @@ pub fn classify(ffmpeg_stderr: &str) -> Option<Probe> {
     Some(Probe {
         kind,
         video_codec,
-        duration_ms: duration_ms(ffmpeg_stderr),
+        duration_ms: duration,
+        rotated: ffmpeg_stderr.contains("displaymatrix") || ffmpeg_stderr.contains("rotate"),
     })
 }
 
