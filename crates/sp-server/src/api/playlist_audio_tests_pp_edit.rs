@@ -170,3 +170,56 @@ async fn under_pp_without_a_copy_from_pp_the_edit_starts_from_snvs_set() {
     assert_eq!(v["source"], "pp");
     assert_eq!(v["edited"], true);
 }
+
+#[tokio::test]
+async fn under_pp_an_unknown_playlist_is_404_and_writes_no_edit() {
+    let state = state_with(358_004).await;
+    switch(&state, "pp").await;
+    let (status, _) = send(
+        &state,
+        "PUT",
+        "/api/v1/playlists/358999/audio",
+        r#"{"gain_db":-5,"eq":[]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let edits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlist_fx_profiles")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(edits, 0);
+}
+
+/// A save that names the profile its values were loaded under is refused
+/// (409, nothing written) once the profile switched; a matching one and one
+/// that names none are taken.
+#[tokio::test]
+async fn a_save_loaded_under_another_profile_is_refused() {
+    let id = 358_005;
+    let state = state_with(id).await;
+    set_playlist_fx(&state.pool, id, &gain(-2.0)).await.unwrap();
+    let uri = format!("/api/v1/playlists/{id}/audio");
+    let body = r#"{"gain_db":-5,"eq":[]}"#;
+    switch(&state, "pp").await;
+    let before = global().slot(id).generation();
+    let (status, text) = send(&state, "PUT", &format!("{uri}?profile=snv"), body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(text, super::PROFILE_SWITCHED);
+    assert_eq!(global().slot(id).generation(), before, "nothing played");
+    assert_eq!(view(&state, id).await["edited"], false, "nothing written");
+
+    switch(&state, "snv").await;
+    let (status, _) = send(&state, "PUT", &format!("{uri}?profile=pp"), body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        get_playlist_fx(&state.pool, id).await.unwrap(),
+        Some(gain(-2.0)),
+        "SNV's row untouched"
+    );
+    let (status, _) = send(&state, "PUT", &format!("{uri}?profile=snv"), body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        get_playlist_fx(&state.pool, id).await.unwrap(),
+        Some(gain(-5.0))
+    );
+}

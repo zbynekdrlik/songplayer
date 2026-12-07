@@ -18,7 +18,7 @@
 //!
 //! #358: under `pp` the set is EDITABLE here. A playlist plays its edit made
 //! under `pp` (profile `pp_edit`) when it has one, else PP's copy, else its
-//! own row ([`pp_working`]); the switch into `pp` drops the edits
+//! own row ([`active_set`]); the switch into `pp` drops the edits
 //! ([`switch_loads`]), so PP's last stored copy is loaded again.
 
 use std::time::Duration;
@@ -31,15 +31,16 @@ use tracing::{info, warn};
 
 use crate::db::models_playlist_fx::all_playlist_fx;
 use crate::db::models_playlist_fx_profiles::{
-    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, copy_of, local_playlists, receipt,
+    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, local_playlists, receipt,
 };
 use crate::playback::playlist_fx::FxRegister;
 
 /// How often the setting and the sets are read again.
 pub const SYNC_EVERY: Duration = Duration::from_secs(2);
 
-/// The sound a playlist plays, and which set it comes from: PP's copy while
-/// the profile is `pp` and the playlist has one, else its own.
+/// The sound a playlist plays, and which set it comes from: under `pp` its
+/// PP working set (#358: its edit made here, else PP's copy) when it has
+/// one, else its own.
 pub fn active_fx(
     profile: FxProfile,
     own: PlaylistFx,
@@ -107,30 +108,6 @@ pub fn apply(register: &FxRegister, set: &ActiveSet) -> usize {
         .count()
 }
 
-/// The set the playlist `playlist_id` plays now (its own when nothing else
-/// says so).
-pub async fn source_of(pool: &SqlitePool, playlist_id: i64) -> Result<FxProfile, sqlx::Error> {
-    if read_profile(pool).await == FxProfile::Snv {
-        return Ok(FxProfile::Snv);
-    }
-    Ok(match pp_working(pool, playlist_id).await? {
-        Some(_) => FxProfile::Pp,
-        None => FxProfile::Snv,
-    })
-}
-
-/// #358: the playlist's sound under `pp` when it is not its own row: its
-/// edit made here under `pp`, else PP's copy.
-pub async fn pp_working(
-    pool: &SqlitePool,
-    playlist_id: i64,
-) -> Result<Option<PlaylistFx>, sqlx::Error> {
-    if let Some(edit) = copy_of(pool, playlist_id, PROFILE_PP_EDIT).await? {
-        return Ok(Some(edit.fx));
-    }
-    Ok(copy_of(pool, playlist_id, PROFILE_PP).await?.map(|c| c.fx))
-}
-
 /// #358: whether storing `writes` (a settings PATCH) moves the profile INTO
 /// `pp` from another one — that switch loads PP's copy afresh.
 pub fn enters_pp(before: FxProfile, writes: &[(String, String)]) -> bool {
@@ -142,7 +119,7 @@ pub fn enters_pp(before: FxProfile, writes: &[(String, String)]) -> bool {
 
 /// #358: the switch into `pp` drops this node's edits made under `pp`, so
 /// every playlist plays PP's last stored copy again (its own row where PP
-/// sent none). Called under the write lock, after the setting was stored.
+/// sent none). Called under the write lock, before the setting is stored.
 pub async fn switch_loads(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
     let dropped = clear_profile(pool, PROFILE_PP_EDIT).await?;
     info!(
@@ -167,7 +144,7 @@ pub async fn sync(pool: &SqlitePool, register: &FxRegister) -> Option<(ActiveSet
     }
 }
 
-/// How many playlists play PP's copy.
+/// How many playlists play the PP set (PP's copy or an edit of it, #358).
 pub fn pp_count(set: &ActiveSet) -> usize {
     set.playlists
         .iter()
@@ -204,7 +181,7 @@ pub async fn run(
         {
             info!(
                 profile = set.profile.as_str(),
-                pp_copies = pp_count(&set),
+                pp_set = pp_count(&set),
                 playlists = set.playlists.len(),
                 changed,
                 "playlist sound: the active set"

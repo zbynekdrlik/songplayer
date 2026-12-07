@@ -181,9 +181,11 @@ test("under PP's set the panel loads PP's copy EDITABLE and a change plays it, S
   await expect(page.getByTestId("playlist-audio-curve")).toBeVisible();
   await expect(page.getByTestId("playlist-audio-gain")).toBeVisible();
   // A double-click resets the volume to 0 dB: sent at once, it plays.
-  const put = page.waitForRequest((r) => r.method() === "PUT" && /\/playlists\/1\/audio$/.test(r.url()));
+  const put = page.waitForRequest((r) => r.method() === "PUT" && /\/playlists\/1\/audio/.test(r.url()));
   await page.getByTestId("playlist-audio-gain-value").dblclick();
-  expect((await put).postDataJSON().gain_db).toBe(0);
+  const sent = await put;
+  expect(new URL(sent.url()).searchParams.get("profile"), "the save names the loaded profile").toBe("pp");
+  expect(sent.postDataJSON().gain_db).toBe(0);
   await expect(page.getByTestId("playlist-audio-status")).toHaveText("Uložené");
   const mock = await (await request.get("/__mock/playlist-audio")).json();
   expect(mock.pp_edit["1"].gain_db).toBe(0);
@@ -216,6 +218,42 @@ test("under PP's set a playlist PP did not send is editable from SNV's values, w
   );
   await expect(page.getByTestId("playlist-audio-curve")).toBeVisible();
   await expect(page.getByTestId("playlist-audio-pp-note")).toHaveCount(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a playlist PP did not send keeps its note after an edit under PP (#358)", async ({ page, request }) => {
+  await request.post("/__mock/playlist-fx-pp", {
+    data: { copies: { "2": { gain_db: -6, eq: [] } } },
+  });
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
+  await openPanel(page);
+  await expect(page.getByTestId("playlist-audio-pp-missing")).toBeVisible();
+  await page.getByTestId("playlist-audio-add-peak").click();
+  await expect(page.getByTestId("playlist-audio-status")).toHaveText("Uložené");
+  const toggle = page.getByTestId("playlist-audio-toggle");
+  await toggle.click();
+  await toggle.click();
+  await expect(page.getByTestId("playlist-audio-pp-missing")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("playlist-audio-pp-note")).toHaveCount(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a panel opened before a profile switch saves nothing and says so (#358)", async ({ page, request }) => {
+  await request.post("/__mock/playlist-audio-set", {
+    data: { id: 1, fx: { gain_db: -2, eq: [] } },
+  });
+  await openPanel(page);
+  await expect(page.getByTestId("playlist-audio-curve")).toBeVisible({ timeout: 10000 });
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
+  await page.getByTestId("playlist-audio-gain-value").dblclick();
+  await expect(page.getByTestId("playlist-audio-status")).toHaveText(
+    "Neuložené: profil zvuku playlistov sa medzitým prepol — zavri a otvor panel.",
+  );
+  const mock = await (await request.get("/__mock/playlist-audio")).json();
+  expect(mock.stored["1"].gain_db).toBe(-2);
+  expect(mock.pp_edit).toEqual({});
+  // The 409 is an expected answer the browser logs as a failed resource.
+  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*409/.test(m));
   expect(realConsoleErrors()).toEqual([]);
 });
 

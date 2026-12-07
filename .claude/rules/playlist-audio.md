@@ -281,11 +281,19 @@ job; a per-output fx chain).
   {gain_db, eq, received_at_ms, from_node}` | null (PP's copy as sent). A
   `PUT …/audio` under `snv` writes the row; under `pp` the playlist's
   `pp_edit` row (`from_node` `local`; 404 for an unknown playlist), never
-  the row; the register always (`write_set`).
-- **The panel**: always the editable panel. Under `pp` with an edit or a
-  copy the note `PANEL_PP_SK` (`playlist-audio-pp-note`), under `pp`
-  without either `PANEL_NO_COPY_SK` (`playlist-audio-pp-missing`, it
-  starts from SNV's values). Loaded once per open (a switch while the
+  the row; the register always (`write_set`). The panel's PUT names the
+  profile it LOADED under (`?profile=snv|pp`): a profile switched since is
+  409 (`PROFILE_SWITCHED`, nothing written; the panel says
+  `audio_fx_send::PROFILE_SWITCHED_SK`), so a panel opened before a switch
+  never writes SNV's values into the PP set or the other way. A PUT
+  without the query (a script) writes the active set.
+  - The settings PATCH drops the edits BEFORE it stores the setting: a
+    failed drop leaves the profile as it was, so the next PATCH loads again.
+- **The panel**: always the editable panel. Under `pp` the note follows
+  whether PP SENT the playlist (GET's `pp` present), never `source` (an
+  edit of a playlist PP never sent plays the PP set too): `PANEL_PP_SK`
+  (`playlist-audio-pp-note`) or `PANEL_NO_COPY_SK`
+  (`playlist-audio-pp-missing`, it started from SNV's values). Loaded once per open (a switch while the
   panel is open shows at its next open).
 - **Visible**: `/api/v1/status.audio_fx_profile` = `sp_core::audio_fx_profile::FxProfileStatus`
   `{active, pp_received_at_ms, pp_from_node, pp_copies, pp_unmatched,
@@ -303,8 +311,9 @@ job; a per-output fx chain).
   service); every other peer route stays held. Only the operator's pause
   (`peer_transfers_paused`) answers it 503: PP retries after the 600 s
   `Retry-After` and SNV keeps the copy it stored last.
-- **The gates**: SNV's `post-deploy-playlist-audio.spec.ts` picks only a
-  playlist whose `source` is `snv` (every playlist on PP's copy = a named
+- **The gates**: SNV's `post-deploy-playlist-audio.spec.ts` runs only
+  under `active_profile` `snv` (#358: under `pp` its PUTs would write
+  `pp_edit` rows that pin a playlist against PP's next push — a named
   failure: switch Nastavenia back); PP's subset
   `post-deploy-pp.spec.ts` "PP pushes its playlist sound to SNV through
   Cloudflare" reads `status.audio_fx_profile.push` ≤ 150 s (the first push and one retry) until one is taken or SNV answers paused, and fails on

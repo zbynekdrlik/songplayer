@@ -62,8 +62,9 @@ struct AudioView {
     /// #355: the node's profile and the set this playlist plays.
     #[serde(default)]
     active_profile: FxProfile,
+    /// PP's copy as sent (only whether it exists is read, #358).
     #[serde(default)]
-    source: FxProfile,
+    pp: Option<serde::de::IgnoredAny>,
 }
 
 /// The note over the panel (the load's answer, #358).
@@ -71,9 +72,10 @@ struct AudioView {
 enum Shown {
     /// SNV's own set plays: no note.
     Own,
-    /// The PP set plays (its copy or an edit of it made here).
+    /// The PP set plays and PP sent this playlist (its copy or an edit of it).
     Pp,
-    /// The PP set plays elsewhere; PP did not send this playlist.
+    /// The PP set plays; PP did not send this playlist (it started from
+    /// SNV's values, edited here or not).
     NoCopy,
 }
 
@@ -94,6 +96,9 @@ pub(crate) struct EqEdit {
     gate: StoredValue<SendGate>,
     /// The status line under the panel.
     pub(crate) status: RwSignal<String>,
+    /// #358: the profile the stored sound was loaded under; every PUT names
+    /// it, so a switch since the load is refused (409), never written over.
+    profile: StoredValue<FxProfile>,
 }
 
 impl EqEdit {
@@ -106,6 +111,7 @@ impl EqEdit {
             next_id: StoredValue::new(0),
             gate: StoredValue::new(SendGate::default()),
             status: RwSignal::new(String::new()),
+            profile: StoredValue::new(FxProfile::Snv),
         }
     }
 
@@ -279,7 +285,14 @@ impl EqEdit {
             let _ = self.status.try_set(refusal.sk());
             return;
         }
-        let path = format!("/api/v1/playlists/{}/audio", self.playlist_id);
+        let Some(profile) = self.profile.try_get_value() else {
+            return;
+        };
+        let path = format!(
+            "/api/v1/playlists/{}/audio?profile={}",
+            self.playlist_id,
+            profile.as_str()
+        );
         let sent = fx.clone();
         leptos::task::spawn_local(async move {
             // An answer that never comes must not hold the gate in flight:
@@ -413,11 +426,13 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
                     {
                         return;
                     }
-                    let now_shown = match (view.active_profile, view.source) {
-                        (FxProfile::Pp, FxProfile::Pp) => Shown::Pp,
-                        (FxProfile::Pp, FxProfile::Snv) => Shown::NoCopy,
+                    let now_shown = match (view.active_profile, view.pp.is_some()) {
+                        (FxProfile::Pp, true) => Shown::Pp,
+                        (FxProfile::Pp, false) => Shown::NoCopy,
                         _ => Shown::Own,
                     };
+                    // #358: every save names the profile this load was under.
+                    edit.profile.set_value(view.active_profile);
                     let _ = shown.try_set(now_shown);
                     edit.take_stored(PlaylistFx {
                         gain_db: view.gain_db,

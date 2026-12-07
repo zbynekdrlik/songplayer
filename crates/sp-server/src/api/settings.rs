@@ -149,16 +149,19 @@ pub async fn update_settings(
     // playlist sounds' write lock so no PUT lands between the two.
     use crate::playback::playlist_fx_profile::{enters_pp, read_profile, switch_loads};
     let _held = crate::playback::playlist_fx::WRITES.lock().await;
-    let loads = enters_pp(read_profile(&state.pool).await, &writes);
+    // The edits go BEFORE the setting is stored: a failed drop leaves the
+    // profile where it was, so the next PATCH loads again.
+    if enters_pp(read_profile(&state.pool).await, &writes)
+        && let Err(e) = switch_loads(&state.pool).await
+    {
+        warn!("settings: loading PP's playlist sound failed: {e}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     for (key, value) in &writes {
         if let Err(e) = crate::db::models::set_setting(&state.pool, key, value).await {
             warn!("update_settings error for key {key}: {e}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-    }
-    if loads && let Err(e) = switch_loads(&state.pool).await {
-        warn!("settings: loading PP's playlist sound failed: {e}");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     StatusCode::NO_CONTENT.into_response()
 }

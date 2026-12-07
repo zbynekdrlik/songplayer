@@ -18,7 +18,10 @@
 //!   values that play (the edit made here under `pp`, else PP's copy, else
 //!   the row; `edited` says an edit exists), and a PUT under `pp` writes the
 //!   playlist's edit (profile `pp_edit`) and the register, never the row:
-//!   SNV's own set stays for the switch back.
+//!   SNV's own set stays for the switch back. A PUT may say the profile its
+//!   values were loaded under (`?profile=snv|pp`, the panel always does): a
+//!   profile switched since is 409 and nothing written, so a panel opened
+//!   before a switch never writes its values into the other set.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -110,9 +113,17 @@ pub async fn get_playlist_audio(State(state): State<AppState>, Path(id): Path<i6
     .into_response()
 }
 
+/// #358: `PUT …/audio?profile=snv|pp` — the profile the values were
+/// loaded under (optional: a script without it writes the active set).
+#[derive(Debug, serde::Deserialize)]
+pub struct PutQuery {
+    pub profile: Option<String>,
+}
+
 pub async fn put_playlist_audio(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    axum::extract::Query(query): axum::extract::Query<PutQuery>,
     body: Bytes,
 ) -> Response {
     let fx: PlaylistFx = match serde_json::from_slice(&body) {
@@ -124,6 +135,17 @@ pub async fn put_playlist_audio(
     }
     let _held = WRITES.lock().await;
     let profile = read_profile(&state.pool).await;
+    if let Some(loaded) = query.profile.as_deref()
+        && sp_core::audio_fx_profile::profile(Some(loaded)) != profile
+    {
+        info!(
+            id,
+            loaded,
+            now = profile.as_str(),
+            "playlist audio: refused, the profile switched since the load"
+        );
+        return (StatusCode::CONFLICT, PROFILE_SWITCHED).into_response();
+    }
     match write_set(&state.pool, id, profile, &fx).await {
         Ok(true) => {
             info!(
@@ -145,6 +167,9 @@ pub async fn put_playlist_audio(
         }
     }
 }
+
+/// The 409's text (the panel names it in Slovak, `audio_fx_send::answer_sk`).
+pub const PROFILE_SWITCHED: &str = "the playlist sound profile switched since the load";
 
 /// Write `fx` into the set `profile` edits: the row under `snv`, the
 /// playlist's edit under `pp` (#358). `false` = no such playlist.

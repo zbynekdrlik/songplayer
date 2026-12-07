@@ -639,6 +639,14 @@ app.put("/api/v1/playlists/:id/audio", async (req, res) => {
     q: b.q ?? Math.SQRT1_2,
     enabled: b.enabled ?? true,
   }));
+  // #358: a save made under a profile switched since the load is refused.
+  if (
+    req.query.profile !== undefined &&
+    fxProfile(String(req.query.profile)) !== fxProfile(settings.audio_fx_profile)
+  ) {
+    res.status(409).type("text/plain").send("the playlist sound profile switched since the load");
+    return;
+  }
   // #358: under `pp` the edit is written (it plays), SNV's own row stays.
   const generation = playlistAudioOf(id).generation + 1;
   if (fxProfile(settings.audio_fx_profile) === "pp") {

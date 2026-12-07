@@ -27,11 +27,17 @@ pub const SAVED_SK: &str = "Uložené";
 /// The status line when a send was given up after [`ANSWER_TIMEOUT_MS`].
 pub const NO_ANSWER_SK: &str = "Uloženie zlyhalo: server neodpovedá";
 
-/// The status line for a send's answer: its error, else "Ukladám…" while
-/// the gate is still `busy` (a newer change waits or goes out), else
-/// "Uložené".
+/// #358: the status line when the server refused a save because the
+/// playlist sound profile switched since the panel loaded (409).
+pub const PROFILE_SWITCHED_SK: &str =
+    "Neuložené: profil zvuku playlistov sa medzitým prepol — zavri a otvor panel.";
+
+/// The status line for a send's answer: its error (#358: a 409 is the
+/// profile switched since the load), else "Ukladám…" while the gate is
+/// still `busy` (a newer change waits or goes out), else "Uložené".
 pub fn answer_sk(answer: &Result<(), String>, busy: bool) -> String {
     match answer {
+        Err(e) if e.ends_with("→ 409") => PROFILE_SWITCHED_SK.to_string(),
         Err(e) => format!("Uloženie zlyhalo: {e}"),
         Ok(()) if busy => SAVING_SK.to_string(),
         Ok(()) => SAVED_SK.to_string(),

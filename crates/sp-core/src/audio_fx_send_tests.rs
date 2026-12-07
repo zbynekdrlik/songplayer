@@ -5,8 +5,8 @@
 //! Wired via `#[cfg(test)] #[path = "audio_fx_send_tests.rs"] mod tests;`.
 
 use super::{
-    ANSWER_TIMEOUT_MS, LateAnswer, NO_ANSWER_SK, SAVED_SK, SAVING_SK, SendGate, SendStep,
-    THROTTLE_MS, answer_sk, late_answer,
+    ANSWER_TIMEOUT_MS, LateAnswer, NO_ANSWER_SK, PROFILE_SWITCHED_SK, SAVED_SK, SAVING_SK,
+    SendGate, SendStep, THROTTLE_MS, answer_sk, late_answer,
 };
 
 /// The clock starts away from 0 so a time that is wrongly multiplied or
@@ -176,4 +176,15 @@ fn a_late_answer_resends_changed_settings_and_confirms_unchanged_ones() {
             "landed_ok {landed_ok}, changed_since {changed_since}, busy {busy}"
         );
     }
+}
+
+/// #358: a 409 (the profile switched since the load) is named in Slovak,
+/// busy or not; another status keeps the generic text.
+#[test]
+fn a_profile_switch_refusal_is_named() {
+    let switched = Err("PUT /api/v1/playlists/1/audio → 409".to_string());
+    assert_eq!(answer_sk(&switched, false), PROFILE_SWITCHED_SK);
+    assert_eq!(answer_sk(&switched, true), PROFILE_SWITCHED_SK);
+    let other = Err("PUT /api/v1/playlists/1/audio → 4090".to_string());
+    assert!(answer_sk(&other, false).starts_with("Uloženie zlyhalo: "));
 }

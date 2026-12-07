@@ -4,7 +4,7 @@
 use sp_core::audio_fx::PlaylistFx;
 use sp_core::audio_fx_profile::{FxProfile, SETTING_AUDIO_FX_PROFILE};
 
-use super::{active_fx, active_set, announce, apply, pp_count, run, source_of, status, sync};
+use super::{active_fx, active_set, announce, apply, pp_count, run, status, sync};
 use crate::db::models_playlist_fx::set_playlist_fx;
 use crate::db::models_playlist_fx_profiles::{PROFILE_PP, replace_profile};
 use crate::playback::playlist_fx::{FxRegister, load_all};
@@ -150,15 +150,6 @@ async fn apply_counts_and_skips_an_unchanged_slot() {
     assert_eq!(register.slot(5).generation(), generation);
     assert!(!register.set_if_changed(6, gain(2.0)));
     assert!(register.set_if_changed(6, gain(2.5)));
-}
-
-#[tokio::test]
-async fn the_source_of_a_playlist_follows_the_profile_and_its_copy() {
-    let pool = pool().await;
-    assert_eq!(source_of(&pool, 1).await.unwrap(), FxProfile::Snv);
-    set_profile(&pool, "pp").await;
-    assert_eq!(source_of(&pool, 1).await.unwrap(), FxProfile::Pp);
-    assert_eq!(source_of(&pool, 2).await.unwrap(), FxProfile::Snv);
 }
 
 #[tokio::test]
