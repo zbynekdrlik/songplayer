@@ -38,9 +38,11 @@ with pause and seek. Design: #362 comment.
   a black 1080p picture of its length; an image = a **2 h still at 1
   picture a second** (`STILL_MS`, `-g 60`, held by `fps=1,tpad=
   stop_mode=clone` — never `-loop 1`, which only image2 has, so a GIF
-  failed) so it stays on until the next click with no engine change. The 1
-  fps still is checked LIVE on SNV (audio fault ledger) by the post-deploy
-  gate's play.
+  failed) so it stays on until the next click with no engine change. The
+  post-deploy gate plays the still OFF program (the pipeline decodes it);
+  ON program its effect on the audio fault ledger (one picture a second
+  hands the pacer a second of audio at a time) is read live on SNV after
+  the first deploy — #362's checklist line, never assumed.
 - **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
   time (`ONE_IMPORT`), in the heavy slot (`acquire_slot_for_spawn`, waits
   15 s on low memory), in the heavy Job Object (`assign_child_job`: CPU
