@@ -30,6 +30,8 @@ macro_rules! queue_row {
     () => {
         concat!(
             crate::test_item::not_test_item!(),
+            " AND ",
+            crate::presentation::not_presentation_item!(), // #362
             " AND removed_at IS NULL"
         )
     };
@@ -112,6 +114,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (44, MIGRATION_V44),
     (45, MIGRATION_V45),
     (46, MIGRATION_V46),
+    (47, migration_v47::MIGRATION_V47),
 ];
 
 const MIGRATION_V1: &str = "
@@ -758,6 +761,9 @@ WHERE key IN ('ai_model', 'ai_api_url') OR key GLOB 'ai_provider_*'
 
 /// V46 (#355): another node's copy of each playlist's sound (profile `pp`,
 /// pushed by PP) + one receipt per profile (when, from whom, what matched).
+#[path = "migration_v47.rs"]
+mod migration_v47;
+
 const MIGRATION_V46: &str = "
 CREATE TABLE IF NOT EXISTS playlist_fx_profiles (
     playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
