@@ -7,6 +7,7 @@
 //! but the download takes them ([`not_presentation_item!`] in
 //! `db::queue_row!`); a YouTube item is downloaded like any video.
 
+pub mod convert; // the ffmpeg runs into the split video + FLAC layout
 pub mod probe; // what an upload is, from ffmpeg's description of it
 
 /// The `playlists.kind` of a presentation.
