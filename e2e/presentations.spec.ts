@@ -148,3 +148,27 @@ test("a presentation name that is taken is refused in Slovak (#362)", async ({ p
   consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*409/.test(m));
   expect(realConsoleErrors()).toEqual([]);
 });
+
+test("on a phone the page fits the screen and a camera-roll file becomes an item (#362)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openPage(page);
+  await makePresentation(page, "Z telefónu");
+  await page.getByTestId("presentation-files").setInputFiles([
+    { name: "IMG_0042.MOV", mimeType: "video/quicktime", buffer: Buffer.alloc(5000, 3) },
+  ]);
+  const item = page.getByTestId("presentation-item");
+  await expect(item).toHaveCount(1, { timeout: 15000 });
+  await expect(item.locator(".presentation-item-title")).toHaveText("IMG_0042");
+  for (const id of ["presentation-item-play", "presentation-to-program", "presentation-files"]) {
+    await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.5 });
+  }
+  const box = await item.getByTestId("presentation-item-play").boundingBox();
+  expect(box!.height, "a finger-sized tap target").toBeGreaterThanOrEqual(44);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, "no sideways scroll on a phone").toBeLessThanOrEqual(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
