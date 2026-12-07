@@ -471,6 +471,14 @@ Describe 'dstack''s NIC standard (issue 346: read, never copied)' {
         Get-ProdPcNicStandardUrl | Should -BeExactly "https://raw.githubusercontent.com/zbynekdrlik/dstack/$(Get-ProdPcDstackTag)/docs/nic-standard.json"
     }
 
+    It 'takes only the pinned file''s bytes from the fetch (a moved tag is refused)' {
+        $bytes = [System.IO.File]::ReadAllBytes($script:NicStandardPath)
+        { Assert-ProdPcNicStandardBytes -Bytes $bytes -Source 'pinned' } | Should -Not -Throw
+        $changed = [byte[]]$bytes.Clone()
+        $changed[$changed.Length - 2] = $changed[$changed.Length - 2] -bxor 1
+        { Assert-ProdPcNicStandardBytes -Bytes $changed -Source 'moved' } | Should -Throw '*sha256*not the pinned*'
+    }
+
     It 'refuses a file of another shape (never "nothing to set")' {
         $text = Get-Content -Raw -LiteralPath $script:NicStandardPath
         { ConvertFrom-ProdPcNicStandard -Text $text.Replace('dstack-nic-standard/2', 'dstack-nic-standard/3') } | Should -Throw '*schema*'
@@ -507,6 +515,11 @@ Describe 'dstack''s NIC standard (issue 346: read, never copied)' {
         foreach ($case in @(@('USB\VID_0BDA&PID_8157\1', $true), @('PCI\VEN_10EC&DEV_1234', $true), @('RTK_X', $true), @('PCI\VEN_8086&DEV_15F3', $false), @('ROOT\NET\0000', $false))) {
             Test-ProdPcRealtek $case[0] | Should -Be $case[1] -Because $case[0]
         }
+        # dstack's realtek() also knows one by its description: a hardware id
+        # not read leaves the PnP device id, which may name no vendor.
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'Realtek Gaming USB 2.5GbE Family Controller' | Should -BeTrue
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'Intel(R) Ethernet Controller I225-V' | Should -BeFalse
+        Test-ProdPcRealtek -HardwareId '' | Should -BeFalse
     }
 
     It 'takes an entry''s registry values: every status but report, the normal profile, never the link' {
@@ -852,7 +865,12 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, dstack''s NIC standard
         # the firewall's blocker is left (issue 340: a leg, every profile off).
         $facts = Read-Fixture 'pp-dante-old-driver'
         $facts.adapters[1].pnp_device_id = 'PCI\VEN_8086&DEV_15F3\3'
+        $facts.adapters[1].description = 'Intel(R) Ethernet Controller I225-V'
         @(Get-ProdPcBlockers -Facts $facts | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg')
+        # A Realtek chip by its description alone (dstack's realtek()) with no
+        # entry is the operator's: the gate names it, so does the script.
+        $facts.adapters[1].description = 'Realtek Gaming USB 2.5GbE Family Controller'
+        @(Get-ProdPcBlockers -Facts $facts | ForEach-Object { $_.Code }) | Should -Be @('firewall_off_with_dante_leg', 'dante_nic_no_standard')
     }
 
     It 'blocks PP with a Dante leg on the inbox driver and plans nothing (issue 337)' {

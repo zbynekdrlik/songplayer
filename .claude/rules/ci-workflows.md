@@ -115,7 +115,9 @@ process the same way as `taskkill /F`.
 ## Every start after a stop applies the production PC profile first (#255 lane 2)
 
 `scripts/setup-prod-pc.ps1` (`prod-environment.md`, "The setup script")
-runs while SongPlayer is stopped, before every start: ci.yml's "Apply the
+runs while SongPlayer is stopped, before every start (#346: it fetches
+dstack's NIC standard from raw.githubusercontent.com at the pinned tag,
+sha256-checked; unreachable = the step fails, SongPlayer still starts): ci.yml's "Apply the
 production PC profile" step (between "Deploy SongPlayer" and "Configure
 auto-start and launch"), ci.yml's E2E "Restart SongPlayer" (after its stop
 and again in its fallback), deploy-pp.yml's own step (after the install,

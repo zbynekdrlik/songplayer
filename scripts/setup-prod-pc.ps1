@@ -321,6 +321,16 @@ function Get-ProdPcDstackTag {
     return 'v0.6.251'
 }
 
+# The sha256 of that file at that tag (the fixture's: the gate's Rust test
+# keeps the fixture byte-equal to the file the pinned crate embeds, and
+# scripts/tests/test_setup_prod_pc_dstack_tag.py keeps this hash the
+# fixture's). A tag is a name that can move; a fetched file with another
+# hash is refused, so the script never sets a standard the gate does not
+# judge by.
+function Get-ProdPcNicStandardSha256 {
+    return '96a0043c2fcff761735754895f9b569dcbe8408e28d430176668663e02381a54'
+}
+
 function Get-ProdPcNicStandardUrl {
     return "https://raw.githubusercontent.com/zbynekdrlik/dstack/$(Get-ProdPcDstackTag)/docs/nic-standard.json"
 }
@@ -376,11 +386,14 @@ function Find-ProdPcNicEntry {
     return $null
 }
 
-# A Realtek adapter by its hardware id (USB, PCI, or Realtek's own virtual
-# adapters), as dstack's checker knows one: the standard covers every one.
+# A Realtek adapter, as dstack's checker knows one (dstack lso.rs realtek()):
+# by its hardware id (USB, PCI, or Realtek's own virtual adapters), or a
+# description naming Realtek (a hardware id that was not read leaves the
+# PnP device id, which may name neither): the standard covers every one.
 function Test-ProdPcRealtek {
-    param([string]$HardwareId)
-    return ($HardwareId.Trim() -match '^(USB\\VID_0BDA&|PCI\\VEN_10EC&|RTK_)')
+    param([string]$HardwareId, [string]$Description = '')
+    if ($HardwareId.Trim() -match '^(USB\\VID_0BDA&|PCI\\VEN_10EC&|RTK_)') { return $true }
+    return ($Description -match 'Realtek')
 }
 
 # An entry's registry values this script sets (the gate's own choice,
@@ -738,7 +751,7 @@ function Add-ProdPcLegEntryReview {
     $hardwareId = Get-ProdPcHardwareId $Adapter
     $entry = Find-ProdPcNicEntry -Standard $Standard -HardwareId $hardwareId
     if ($null -eq $entry) {
-        if (Test-ProdPcRealtek $hardwareId) {
+        if (Test-ProdPcRealtek -HardwareId $hardwareId -Description ([string](Get-ProdPcField $Adapter 'description'))) {
             $Blockers.Add((New-ProdPcBlocker 'dante_nic_no_standard' "sietova karta '$name' nesie Dante a standard sietovych kariet (dstack) pre jej cip ($hardwareId) nema zaznam - dstack ju musi zmerat a doplnit" -AdapterGuid $guid))
         }
         return
@@ -1127,6 +1140,7 @@ function Read-ProdPcAdapters {
             if ($ids.Count -gt 0 -and "$($ids[0])" -ne '') { $hardwareId = [string]$ids[0] }
         } catch {
             # No hardware id read: the PnP device id stands in (Get-ProdPcHardwareId).
+            Write-Host "setup-prod-pc: no hardware id read for '$($adapter.Name)' ($($_.Exception.Message)): its PnP device id stands in"
             $hardwareId = $null
         }
         [pscustomobject][ordered]@{
@@ -1348,12 +1362,32 @@ function Read-ProdPcNicStandard {
     if ($Source -match '^https?://') {
         # Windows PowerShell 5.1 may not offer TLS 1.2 by default.
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $text = (Invoke-WebRequest -Uri $Source -UseBasicParsing -TimeoutSec 60).Content
-        if ($text -is [byte[]]) { $text = [System.Text.Encoding]::UTF8.GetString($text) }
+        $client = New-Object System.Net.WebClient
+        try {
+            $bytes = $client.DownloadData($Source)
+        } finally {
+            $client.Dispose()
+        }
+        Assert-ProdPcNicStandardBytes -Bytes $bytes -Source $Source
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
     } else {
         $text = Get-Content -Raw -LiteralPath $Source
     }
     return (ConvertFrom-ProdPcNicStandard -Text ([string]$text))
+}
+
+# The fetched standard's bytes must be the pinned file (Get-ProdPcNicStandardSha256).
+function Assert-ProdPcNicStandardBytes {
+    param([byte[]]$Bytes, [string]$Source)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = -join ($sha.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $sha.Dispose()
+    }
+    if ($hash -ne (Get-ProdPcNicStandardSha256)) {
+        throw "dstack's NIC standard from $Source has the sha256 $hash, not the pinned $(Get-ProdPcNicStandardSha256) (the tag $(Get-ProdPcDstackTag) moved?)"
+    }
 }
 
 # The facts with dstack's NIC standard the plan judges by (nic_standard).
