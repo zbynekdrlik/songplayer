@@ -145,3 +145,6 @@ pub async fn put_playlist_audio(
 #[cfg(test)]
 #[path = "playlist_audio_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "playlist_audio_tests_pp_edit.rs"]
+mod tests_pp_edit;
