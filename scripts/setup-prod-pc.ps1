@@ -714,12 +714,22 @@ function Add-ProdPcEveryNicReview {
         # The two every-NIC rules: a keyword the driver does not offer and
         # the registry does not hold passes (the standard's every_nic); one
         # there is written in the class key, offered or not (the old
-        # undeclared values written before issue 346 are kept at 0).
+        # undeclared values written before issue 346 are kept at 0). On the
+        # adapter carrying the Dante leg a keyword its entry names too with
+        # absent fail is written whether offered or not (dstack#551: the
+        # entry's absent decides, absent = no value written).
+        $legShared = @()
+        if ($guid -eq $carrier) {
+            $legEntry = Find-ProdPcNicEntry -Standard $standard -HardwareId (Get-ProdPcHardwareId $adapter)
+            if ($null -ne $legEntry) {
+                $legShared = @(Get-ProdPcEntryValues $legEntry | Where-Object { -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
+            }
+        }
         foreach ($rule in $rules) {
             $keyword = $rule.Keyword
             if ($taken.ContainsKey($keyword)) { continue }
             $member = Find-ProdPcMember -Object $settings -Name $keyword
-            if ($null -eq $member -and -not (Test-ProdPcDriverOffers -Adapter $adapter -Keyword $keyword)) { continue }
+            if ($null -eq $member -and $legShared -notcontains $keyword -and -not (Test-ProdPcDriverOffers -Adapter $adapter -Keyword $keyword)) { continue }
             $value = if ($null -ne $member) { ([string]$member.Value).Trim() } else { '(none)' }
             if ($null -ne $member -and @($rule.Off | Where-Object { $_ -ieq $value }).Count -gt 0) { continue }
             $Actions.Add((New-ProdPcAction -Area 'nic' -Name $keyword -Current $value -Wanted $rule.Off[0] -Reason "dstack's NIC standard, $($rule.Rule) on every wired adapter (issue 285 / 346)" -Kind 'nic_value' -Target $target))
