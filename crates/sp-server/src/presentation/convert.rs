@@ -67,11 +67,15 @@ pub fn video_args(input: &Path, probe: &Probe, out: &Path) -> Vec<OsString> {
         }
         MediaKind::Image => {
             // `-loop 1` is image2's alone (a GIF has none): hold the first
-            // picture with `tpad` instead, which takes any input.
+            // picture with `tpad` instead, which takes any input — BEFORE
+            // `fps`: with one input picture `fps=1` first emits nothing at
+            // the end of the file, `tpad` then has nothing to clone, and
+            // ffmpeg writes a file with no picture and exits 0 (measured,
+            // ffmpeg 6.1: 262 bytes; this order: 60 pictures in 60 s).
             args.push("-i".into());
             args.push(input.into());
             let hold = format!(
-                "{SCALE_PAD},fps=1,tpad=stop_mode=clone:stop_duration={}",
+                "{SCALE_PAD},tpad=stop_mode=clone:stop_duration={},fps=1",
                 seconds(STILL_MS)
             );
             args.extend(os(&["-t", &seconds(STILL_MS), "-vf", &hold, "-r", "1"]));

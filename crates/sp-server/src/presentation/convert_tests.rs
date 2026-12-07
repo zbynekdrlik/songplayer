@@ -54,7 +54,7 @@ fn an_image_is_a_still_clip_at_1080p() {
         &probe(MediaKind::Image, Some("png"), None),
         Path::new(OUT),
     ));
-    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -i /up/in.bin -t 7200.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p,fps=1,tpad=stop_mode=clone:stop_duration=7200.000 -r 1 -c:v libx264"), "{a}");
+    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -i /up/in.bin -t 7200.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p,tpad=stop_mode=clone:stop_duration=7200.000,fps=1 -r 1 -c:v libx264"), "{a}");
     assert!(a.contains("-tune stillimage -g 60 -an"));
     assert_eq!(STILL_MS, 7_200_000);
 }

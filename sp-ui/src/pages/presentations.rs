@@ -353,12 +353,21 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    // Deleting asks once more in the page (no browser dialog).
+    // Deleting asks once more in the page (no browser dialog); the question
+    // is forgotten on another presentation and after 5 s.
     let confirm_delete = RwSignal::new(false);
+    Effect::new(move |_| {
+        pid.track();
+        confirm_delete.set(false);
+    });
     let delete_presentation = move |_| {
         let Some(id) = pid.get_untracked() else { return };
         if !confirm_delete.get_untracked() {
             confirm_delete.set(true);
+            leptos::task::spawn_local(async move {
+                gloo_timers::future::TimeoutFuture::new(5_000).await;
+                let _ = confirm_delete.try_set(false);
+            });
             return;
         }
         confirm_delete.set(false);
@@ -446,9 +455,10 @@ pub fn PresentationsPage() -> impl IntoView {
                             </ol>
                             <ul class="presentation-imports">
                                 {move || view.get().map(|v| v.imports).unwrap_or_default().into_iter().map(|imp| {
-                                    let text = match imp.error {
-                                        Some(e) => format!("{} — nepodarilo sa: {e}", imp.name),
-                                        None => format!("{} — spracúva sa…", imp.name),
+                                    let text = match (imp.error, imp.state.as_str()) {
+                                        (Some(e), _) => format!("{} — nepodarilo sa: {e}", imp.name),
+                                        (None, "waiting") => format!("{} — čaká, kým dobehne iné spracovanie…", imp.name),
+                                        (None, _) => format!("{} — spracúva sa…", imp.name),
                                     };
                                     view! { <li data-testid="presentation-import" data-state=imp.state.clone() data-upload=imp.upload_id.clone()>{text}</li> }
                                 }).collect_view()}

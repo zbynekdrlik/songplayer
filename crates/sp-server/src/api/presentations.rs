@@ -5,7 +5,8 @@
 //!   `{id}`; the engine is told to make its pipeline.
 //! - `GET /api/v1/presentations/{id}` → `{id, name, items: [Item]}`, items in
 //!   order (`ready` = its files are made), `imports` = the uploads being
-//!   turned into items `{upload_id, name, state: importing | failed, error?}`.
+//!   turned into items `{upload_id, name, state: waiting | importing |
+//!   failed, error?}`.
 //! - `POST …/{id}/uploads` `{name, size}` → `{upload_id, chunk_size, parts}`;
 //!   `PUT …/{id}/uploads/{uid}/{n}` the part's bytes (≤ 8 MiB) → 204;
 //!   `POST …/{id}/uploads/{uid}/done` `{sha256?}` → 202: the import runs in
@@ -86,7 +87,8 @@ pub struct ImportState {
     pub upload_id: String,
     pub presentation_id: i64,
     pub name: String,
-    /// `importing` | `failed`.
+    /// `waiting` (behind another import or a heavy job: stems, lyrics, a
+    /// dub) | `importing` | `failed`.
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -335,7 +337,7 @@ pub async fn upload_done(
             upload_id: uid.clone(),
             presentation_id: id,
             name: finished.name.clone(),
-            state: "importing",
+            state: "waiting",
             error: None,
             failed_at: None,
         },
@@ -360,12 +362,20 @@ async fn run_import(
     let _one = ONE_IMPORT.lock().await;
     // The heavy slot (stems, lyrics, dub take it too): at most one heavy
     // child on the box, and only with memory to spare; wait for both.
+    crate::lyrics::heavy_slot::refresh_containment(&state.pool).await;
     let _slot = loop {
         match crate::lyrics::heavy_slot::acquire_slot_for_spawn("presentation import").await {
             Ok(slot) => break slot,
             Err(_) => tokio::time::sleep(std::time::Duration::from_secs(15)).await,
         }
     };
+    if let Some(s) = imports()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get_mut(&uid)
+    {
+        s.state = "importing";
+    }
     let now = chrono::Utc::now().timestamp_millis();
     let done = import(
         &state.pool,

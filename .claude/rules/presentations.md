@@ -30,22 +30,31 @@ with pause and seek. Design: #362 comment.
   audio and ONE picture long (no duration or ≤ 200 ms: an animated GIF or an
   MJPEG clip is a video) = image, any other video stream = video, an
   `(attached pic)` is no video (an MP3's cover), audio alone = audio,
-  nothing readable = refused; `rotated` = a `displaymatrix` / `rotate`.
+  nothing readable = refused; an iPhone HEIC (`hevc`, no duration) = image;
+  `rotated` = a `displaymatrix` / `rotation of` line. A phone JPEG's EXIF
+  orientation is NOT seen by ffmpeg 6.1 (review round 2): the box's
+  ffmpeg is checked live (#362 checklist).
 - **Conversion** (`convert`): H.264 with no rotation copied (a copy keeps a
   phone's rotation tag, which Media Foundation ignores), other video one
   libx264 (ffmpeg turns it upright); every sound one-pass
   `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3 gets
   a black 1080p picture of its length; an image = a **2 h still at 1
-  picture a second** (`STILL_MS`, `-g 60`, held by `fps=1,tpad=
-  stop_mode=clone` — never `-loop 1`, which only image2 has, so a GIF
-  failed) so it stays on until the next click with no engine change. The
+  picture a second** (`STILL_MS`, `-g 60`, held by `tpad=stop_mode=clone`
+  THEN `fps=1` — never `-loop 1`, which only image2 has, so a GIF failed;
+  and never `fps` before `tpad`: with one input picture it emits nothing,
+  ffmpeg writes a file with NO picture and exits 0 (measured 6.1, review
+  round 2). The import reads the made video back through ffmpeg and fails
+  when it has no video stream) so it stays on until the next click with no engine change. The
   post-deploy gate plays the still OFF program (the pipeline decodes it);
   ON program its effect on the audio fault ledger (one picture a second
   hands the pacer a second of audio at a time) is read live on SNV after
   the first deploy — #362's checklist line, never assumed.
 - **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
   time (`ONE_IMPORT`), in the heavy slot (`acquire_slot_for_spawn`, waits
-  15 s on low memory), in the heavy Job Object (`assign_child_job`: CPU
+  15 s on low memory; the import reads `waiting` meanwhile, the page "čaká,
+  kým dobehne iné spracovanie"), the containment refreshed first
+  (`refresh_containment`), BELOW_NORMAL + CREATE_NO_WINDOW, `-threads 3`
+  (`IMPORT_THREADS`), in the heavy Job Object (`assign_child_job`: CPU
   cap, affinity, low memory priority), `kill_on_drop`. Ten phone videos
   never run ten encodes next to live playback.
 - **Upload in 8 MiB parts** (`upload::Uploads`; Cloudflare caps a body at
@@ -70,9 +79,10 @@ with pause and seek. Design: #362 comment.
   program through the existing `POST /api/v1/playlists/{id}/play-video`;
   "Na program" cuts the program to the presentation (`POST
   /api/v1/program/cut`, the program control's route, its 409 reasons in
-  Slovak); then a tap plays on the wall. A cut never starts an item by
-  itself: `VideoSelector::select_next` returns `None` for kind
-  `presentation`. Pause / seek are the shared Player's. "Zmazať
+  Slovak); then a tap plays on the wall. A cut never starts an item the
+  operator did not tap: `VideoSelector::select_next` returns the CURRENT
+  (last tapped) item for kind `presentation` — it starts again from its
+  start, now on the wall — and `None` with nothing tapped. Pause / seek are the shared Player's. "Zmazať
   prezentáciu" asks once more in the page, then `DELETE
   /api/v1/playlists/{id}`.
 - **UI** `/prezentacie` (tab "Prezentácie", class event-prep): the shared

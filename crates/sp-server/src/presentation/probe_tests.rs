@@ -97,3 +97,19 @@ fn an_animated_picture_is_a_video_and_a_rotation_is_named() {
     );
     assert!(classify(&upright).unwrap().rotated);
 }
+
+#[test]
+fn an_iphone_heic_photo_is_an_image() {
+    let heic = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'IMG_1.HEIC':\n  Duration: N/A, bitrate: N/A\n  Stream #0:0: Video: hevc (Main Still Picture), yuv420p, 512x512";
+    assert_eq!(classify(heic).unwrap().kind, MediaKind::Image);
+    assert_eq!(
+        classify(PHONE_VIDEO).unwrap().kind,
+        MediaKind::Video,
+        "hevc with a length is a video"
+    );
+    let tagged = format!("{PHONE_VIDEO}\n    encoder: Lavf rotate-free");
+    assert!(
+        !classify(&tagged).unwrap().rotated,
+        "the word alone is no rotation"
+    );
+}

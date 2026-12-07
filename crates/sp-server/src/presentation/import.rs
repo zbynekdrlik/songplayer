@@ -64,10 +64,15 @@ impl Describe for crate::test_item::Ffmpeg {
     }
 }
 
-/// The box's ffmpeg as a heavy child (#203): each run in a Job Object with
+/// The box's ffmpeg as a heavy child (#203): each run at BELOW_NORMAL
+/// priority with [`IMPORT_THREADS`] encoder threads, in a Job Object with
 /// the heavy workers' CPU cap, affinity and low memory priority
 /// (`lyrics::heavy_slot::assign_child_job`), killed when its task ends.
 pub struct ContainedFfmpeg(pub PathBuf);
+
+/// The encoder threads of an import's ffmpeg (x264 would size itself to
+/// every logical core, crowded onto the heavy block's few).
+pub const IMPORT_THREADS: &str = "3";
 
 impl Transcoder for ContainedFfmpeg {
     /// Runs the real ffmpeg: no Linux test has one, the arguments are
@@ -75,12 +80,18 @@ impl Transcoder for ContainedFfmpeg {
     #[cfg_attr(test, mutants::skip)]
     fn run(&self, args: Vec<OsString>) -> crate::test_item::TranscodeRun<'_> {
         Box::pin(async move {
+            let mut args = args;
+            let out_at = args.len().saturating_sub(1);
+            args.splice(out_at..out_at, ["-threads".into(), IMPORT_THREADS.into()]);
             let mut cmd = tokio::process::Command::new(&self.0);
             cmd.args(&args)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
                 .kill_on_drop(true);
-            crate::downloader::hide_console_window(&mut cmd);
+            // No console, and below the program's own threads (SongPlayer
+            // runs HIGH; a child would start at NORMAL).
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000 | 0x0000_4000);
             let child = cmd
                 .spawn()
                 .map_err(|e| format!("ffmpeg did not start: {e}"))?;
@@ -226,7 +237,8 @@ async fn import_file(
             // again over it.
             if !(finals.0.is_file() && finals.1.is_file()) {
                 let sound = has_audio(&probe, &text);
-                let made = make(&upload.path, &probe, sound, &temps, &finals, transcoder).await;
+                let tools = (describe, transcoder);
+                let made = make(&upload.path, &probe, sound, &temps, &finals, tools).await;
                 for temp in [&temps.0, &temps.1] {
                     if let Err(e) = remove_temp(temp) {
                         tracing::warn!(%e, path = %temp.display(), "presentation: a temp file could not be removed");
@@ -275,13 +287,25 @@ async fn make(
     sound: bool,
     temps: &(PathBuf, PathBuf),
     finals: &(PathBuf, PathBuf),
-    transcoder: &dyn Transcoder,
+    tools: (&dyn Describe, &dyn Transcoder),
 ) -> Result<(), ImportError> {
+    let (describe, transcoder) = tools;
     let video: Vec<OsString> = video_args(input, probe, &temps.0);
     transcoder
         .run(video)
         .await
         .map_err(ImportError::Transcode)?;
+    // ffmpeg can exit 0 with no picture written (a filter that emitted
+    // nothing): the made video must itself read as a video.
+    let made = describe
+        .describe(&temps.0)
+        .await
+        .map_err(ImportError::Describe)?;
+    if probe::classify(&made).is_none_or(|p| p.video_codec.is_none()) {
+        return Err(ImportError::Transcode(
+            "ffmpeg wrote no picture into the video".to_string(),
+        ));
+    }
     let audio = audio_args(input, probe, sound, &temps.1);
     transcoder
         .run(audio)

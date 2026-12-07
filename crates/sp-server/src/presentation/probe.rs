@@ -86,6 +86,9 @@ pub fn classify(ffmpeg_stderr: &str) -> Option<Probe> {
         (Some(codec), false) if IMAGE_CODECS.contains(&codec.as_str()) && one_picture => {
             MediaKind::Image
         }
+        // An iPhone HEIC photo reads as `hevc` with no duration at all
+        // (a video always names one).
+        (Some(codec), false) if codec == "hevc" && duration.is_none() => MediaKind::Image,
         (Some(_), _) => MediaKind::Video,
         (None, true) => MediaKind::Audio,
         (None, false) => return None,
@@ -94,7 +97,7 @@ pub fn classify(ffmpeg_stderr: &str) -> Option<Probe> {
         kind,
         video_codec,
         duration_ms: duration,
-        rotated: ffmpeg_stderr.contains("displaymatrix") || ffmpeg_stderr.contains("rotate"),
+        rotated: ffmpeg_stderr.contains("displaymatrix") || ffmpeg_stderr.contains("rotation of"),
     })
 }
 

@@ -298,3 +298,34 @@ fn an_imports_state_is_listed_on_its_presentation_and_a_failure_ages_out() {
         .unwrap()
         .retain(|k, _| !k.starts_with("t-"));
 }
+
+/// Only an import's own temps (`pres-*.importing-*`) are cleared; a song
+/// file or any other name stays.
+#[test]
+fn only_an_imports_temps_are_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [
+        "pres-up012345678.importing-video",
+        "pres-up012345678.importing-audio",
+        "Song_Artist_abc_normalized_video.mp4",
+        "song.importing-video",
+        "pres-notes.txt",
+    ] {
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+    }
+    assert_eq!(super::clear_import_temps(dir.path()), 2);
+    let mut left: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "Song_Artist_abc_normalized_video.mp4",
+            "pres-notes.txt",
+            "song.importing-video"
+        ]
+    );
+    assert_eq!(super::clear_import_temps(&dir.path().join("none")), 0);
+}

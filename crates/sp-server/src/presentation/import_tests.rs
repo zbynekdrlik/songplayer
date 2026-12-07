@@ -213,3 +213,77 @@ async fn a_file_ffmpeg_cannot_read_is_refused() {
     assert!(fake.runs.lock().unwrap().is_empty());
     assert!(!up.path.exists());
 }
+
+/// The same file in another presentation under the same title takes the
+/// pair already made (it may be playing) and runs no ffmpeg; with only one
+/// of the two files there, both are made again.
+#[tokio::test]
+async fn a_pair_already_made_is_taken_and_a_half_pair_is_made_again() {
+    let (dir, pool, a) = rig().await;
+    let b = create(&pool, "p2").await.unwrap();
+    let c = create(&pool, "p3").await.unwrap();
+    let cache = dir.path().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let fake = Fake::default();
+    let first = upload(dir.path(), "Klip.mp4", b"same video");
+    let made = import(&pool, &cache, a, &first, &Says(VIDEO), &fake, 1)
+        .await
+        .unwrap();
+    assert_eq!(fake.runs.lock().unwrap().len(), 2);
+    let again = upload(dir.path(), "Klip.mp4", b"same video");
+    let taken = import(&pool, &cache, b, &again, &Says(VIDEO), &fake, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.runs.lock().unwrap().len(),
+        2,
+        "no ffmpeg for a pair already made"
+    );
+    assert_ne!(
+        taken.video_id, made.video_id,
+        "presentation B has its own row"
+    );
+    let audio: String = sqlx::query_scalar("SELECT audio_file_path FROM videos WHERE id = ?")
+        .bind(made.video_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(&audio).unwrap();
+    let third = upload(dir.path(), "Klip.mp4", b"same video");
+    import(&pool, &cache, c, &third, &Says(VIDEO), &fake, 3)
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.runs.lock().unwrap().len(),
+        4,
+        "a half pair is made again"
+    );
+}
+
+/// ffmpeg that exits 0 with no picture written is a failed import.
+#[tokio::test]
+async fn a_made_video_with_no_picture_is_a_failed_import() {
+    struct Empty;
+    impl Describe for Empty {
+        fn describe(&self, input: &Path) -> DescribeRun<'_> {
+            let made = input.to_string_lossy().contains(".importing-video");
+            Box::pin(async move {
+                Ok(if made {
+                    "Input #0, mov, from 'x':\n".to_string()
+                } else {
+                    PNG.to_string()
+                })
+            })
+        }
+    }
+    let (dir, pool, id) = rig().await;
+    let up = upload(dir.path(), "a.png", b"png");
+    let err = import(&pool, dir.path(), id, &up, &Empty, &Fake::default(), 1)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, ImportError::Transcode(t) if t.contains("no picture")),
+        "{err}"
+    );
+    assert!(items(&pool, id).await.unwrap().is_empty());
+}
