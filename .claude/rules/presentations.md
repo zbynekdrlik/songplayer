@@ -30,7 +30,9 @@ with pause and seek. Design: #362 comment.
   audio and ONE picture long (no duration or ≤ 200 ms: an animated GIF or an
   MJPEG clip is a video) = image, any other video stream = video, an
   `(attached pic)` is no video (an MP3's cover), audio alone = audio,
-  nothing readable = refused; an iPhone HEIC (`hevc`, no duration) = image;
+  nothing readable = refused; an iPhone HEIC (`hevc` in its `Still
+  Picture` profile, one picture) = image — never `hevc` + no duration alone
+  (a raw `.hevc` video reads `Duration: N/A` too);
   `rotated` = a `displaymatrix` / `rotation of` line. A phone JPEG's EXIF
   orientation is NOT seen by ffmpeg 6.1 (review round 2): the box's
   ffmpeg is checked live (#362 checklist).
@@ -79,10 +81,13 @@ with pause and seek. Design: #362 comment.
   program through the existing `POST /api/v1/playlists/{id}/play-video`;
   "Na program" cuts the program to the presentation (`POST
   /api/v1/program/cut`, the program control's route, its 409 reasons in
-  Slovak); then a tap plays on the wall. A cut never starts an item the
-  operator did not tap: `VideoSelector::select_next` returns the CURRENT
-  (last tapped) item for kind `presentation` — it starts again from its
-  start, now on the wall — and `None` with nothing tapped. Pause / seek are the shared Player's. "Zmazať
+  Slovak); an item already playing off program goes on, now on the wall,
+  and from then a tap plays on the wall. NOTHING starts an item by itself:
+  `VideoSelector::select_next` returns `None` for kind `presentation` (a
+  cut, an item's end, ⏭, a failed item). Review round 3 measured why not
+  "the current item": a failed item retried forever, a paused item
+  restarted from 0:00 on a cut back, Continuous / ⏭ repeated it. A paused
+  item resumes from its own point with ▶ (`handle_engine_play`'s snapshot). Pause / seek are the shared Player's. "Zmazať
   prezentáciu" asks once more in the page, then `DELETE
   /api/v1/playlists/{id}`.
 - **UI** `/prezentacie` (tab "Prezentácie", class event-prep): the shared

@@ -235,7 +235,9 @@ async fn import_file(
             // The same file in another presentation under the same title:
             // its pair is made already (and may be playing) — never made
             // again over it.
-            if !(finals.0.is_file() && finals.1.is_file()) {
+            let reusable =
+                finals.0.is_file() && finals.1.is_file() && has_picture(describe, &finals.0).await;
+            if !reusable {
                 let sound = has_audio(&probe, &text);
                 let tools = (describe, transcoder);
                 let made = make(&upload.path, &probe, sound, &temps, &finals, tools).await;
@@ -279,6 +281,15 @@ async fn import_file(
         video_id,
         kind: probe.kind,
     })
+}
+
+/// Whether `video` reads as a video (ffmpeg names a video stream in it):
+/// a pair already in the cache is taken only then.
+async fn has_picture(describe: &dyn Describe, video: &Path) -> bool {
+    match describe.describe(video).await {
+        Ok(text) => probe::classify(&text).is_some_and(|p| p.video_codec.is_some()),
+        Err(_) => false,
+    }
 }
 
 async fn make(

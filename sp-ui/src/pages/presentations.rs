@@ -356,6 +356,8 @@ pub fn PresentationsPage() -> impl IntoView {
     // Deleting asks once more in the page (no browser dialog); the question
     // is forgotten on another presentation and after 5 s.
     let confirm_delete = RwSignal::new(false);
+    // Only the newest question's timer may forget it.
+    let confirm_gen = StoredValue::new(0_u32);
     Effect::new(move |_| {
         pid.track();
         confirm_delete.set(false);
@@ -364,9 +366,13 @@ pub fn PresentationsPage() -> impl IntoView {
         let Some(id) = pid.get_untracked() else { return };
         if !confirm_delete.get_untracked() {
             confirm_delete.set(true);
+            let asked = confirm_gen.get_value().wrapping_add(1);
+            confirm_gen.set_value(asked);
             leptos::task::spawn_local(async move {
                 gloo_timers::future::TimeoutFuture::new(5_000).await;
-                let _ = confirm_delete.try_set(false);
+                if confirm_gen.try_get_value() == Some(asked) {
+                    let _ = confirm_delete.try_set(false);
+                }
             });
             return;
         }

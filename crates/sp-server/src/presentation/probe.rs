@@ -82,13 +82,15 @@ pub fn classify(ffmpeg_stderr: &str) -> Option<Probe> {
         .map(str::to_string);
     let duration = duration_ms(ffmpeg_stderr);
     let one_picture = duration.is_none_or(|ms| ms <= STILL_MAX_MS);
+    let still_picture = video.is_some_and(|l| l.contains("Still Picture"));
     let kind = match (&video_codec, audio) {
         (Some(codec), false) if IMAGE_CODECS.contains(&codec.as_str()) && one_picture => {
             MediaKind::Image
         }
-        // An iPhone HEIC photo reads as `hevc` with no duration at all
-        // (a video always names one).
-        (Some(codec), false) if codec == "hevc" && duration.is_none() => MediaKind::Image,
+        // An iPhone HEIC photo is HEVC's still-picture profile (a raw .hevc
+        // video stream reads `Duration: N/A` too, so never the duration
+        // alone).
+        (Some(codec), false) if codec == "hevc" && still_picture && one_picture => MediaKind::Image,
         (Some(_), _) => MediaKind::Video,
         (None, true) => MediaKind::Audio,
         (None, false) => return None,

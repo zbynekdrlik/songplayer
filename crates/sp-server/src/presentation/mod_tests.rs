@@ -84,10 +84,10 @@ async fn no_song_worker_takes_a_presentations_item() {
     );
 }
 
-/// #362 ROZHODNUTÉ: a cut to a presentation's scene never starts an item
-/// the operator did not tap — the selector picks nothing with nothing
-/// tapped, and the tapped item itself after a tap (it starts again on the
-/// wall), while a YouTube playlist with the same row picks it.
+/// #362 ROZHODNUTÉ: a cut to a presentation's scene, an item's end, a skip
+/// or a failed item never start an item by themselves — the selector picks
+/// nothing, even with a current item — while a YouTube playlist with the
+/// same row picks it.
 #[tokio::test]
 async fn the_selector_never_starts_a_presentation_item() {
     use crate::playlist::selector::VideoSelector;
@@ -100,16 +100,12 @@ async fn the_selector_never_starts_a_presentation_item() {
         PlaybackMode::Continuous,
         PlaybackMode::Loop,
     ] {
-        let picked = VideoSelector::select_next(&pool, 2, mode, None, &[])
-            .await
-            .unwrap();
-        assert_eq!(picked, None, "{mode:?}");
-    }
-    for mode in [PlaybackMode::Single, PlaybackMode::Continuous] {
-        let again = VideoSelector::select_next(&pool, 2, mode, Some(30), &[30])
-            .await
-            .unwrap();
-        assert_eq!(again, Some(30), "the tapped item, {mode:?}");
+        for current in [None, Some(30)] {
+            let picked = VideoSelector::select_next(&pool, 2, mode, current, &[])
+                .await
+                .unwrap();
+            assert_eq!(picked, None, "{mode:?} {current:?}");
+        }
     }
     let youtube = VideoSelector::select_next(&pool, 1, PlaybackMode::Single, None, &[]).await;
     assert_eq!(youtube.unwrap(), Some(31));

@@ -287,3 +287,40 @@ async fn a_made_video_with_no_picture_is_a_failed_import() {
     );
     assert!(items(&pool, id).await.unwrap().is_empty());
 }
+
+/// A pair already in the cache whose video has no picture (made by a build
+/// before the read-back) is made again, never taken.
+#[tokio::test]
+async fn a_pair_with_no_picture_is_made_again() {
+    struct NoPictureInCache;
+    impl Describe for NoPictureInCache {
+        fn describe(&self, input: &Path) -> DescribeRun<'_> {
+            let cached = input.to_string_lossy().ends_with("_video.mp4");
+            Box::pin(async move {
+                Ok(if cached {
+                    String::new()
+                } else {
+                    VIDEO.to_string()
+                })
+            })
+        }
+    }
+    let (dir, pool, a) = rig().await;
+    let b = create(&pool, "p2").await.unwrap();
+    let cache = dir.path().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let fake = Fake::default();
+    let first = upload(dir.path(), "Klip.mp4", b"same video");
+    import(&pool, &cache, a, &first, &Says(VIDEO), &fake, 1)
+        .await
+        .unwrap();
+    let again = upload(dir.path(), "Klip.mp4", b"same video");
+    import(&pool, &cache, b, &again, &NoPictureInCache, &fake, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.runs.lock().unwrap().len(),
+        4,
+        "the broken pair is made again"
+    );
+}

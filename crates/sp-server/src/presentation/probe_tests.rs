@@ -113,3 +113,31 @@ fn an_iphone_heic_photo_is_an_image() {
         "the word alone is no rotation"
     );
 }
+
+#[test]
+fn a_raw_hevc_video_and_a_silent_video_stay_videos() {
+    let raw = "Input #0, hevc, from 'clip.hevc':\n  Duration: N/A, bitrate: N/A\n  Stream #0:0: Video: hevc (Main), yuv420p, 1920x1080, 25 fps";
+    assert_eq!(
+        classify(raw).unwrap().kind,
+        MediaKind::Video,
+        "no still-picture profile"
+    );
+    let silent =
+        "  Duration: 00:00:05.00, start: 0.0\n  Stream #0:0: Video: hevc (Main), 1920x1080";
+    assert_eq!(classify(silent).unwrap().kind, MediaKind::Video);
+    let long_still =
+        "  Duration: 00:00:05.00\n  Stream #0:0: Video: hevc (Main Still Picture), 512x512";
+    assert_eq!(
+        classify(long_still).unwrap().kind,
+        MediaKind::Video,
+        "five seconds is no one picture"
+    );
+}
+
+#[test]
+fn either_rotation_line_alone_names_a_rotation() {
+    let matrix = format!("{PHONE_VIDEO}\n      Side data:\n        displaymatrix");
+    assert!(classify(&matrix).unwrap().rotated);
+    let words = format!("{PHONE_VIDEO}\n        rotation of 90.00 degrees");
+    assert!(classify(&words).unwrap().rotated);
+}
