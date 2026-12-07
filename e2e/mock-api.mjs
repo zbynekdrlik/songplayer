@@ -819,6 +819,129 @@ app.post("/api/v1/playlists/:id/play-video", (req, res) => {
   // NowPlaying updates, so the dashboard sees activity without us replaying.
   res.status(204).end();
 });
+// #362: presentations, as the server (`api/presentations.rs`): a presentation
+// is a playlist of kind `presentation` (listed in /api/v1/playlists too); an
+// upload goes in parts of `chunk_size` (8 MiB) and its item appears at
+// `done` (the server imports it in the background; the mock at once, with
+// the kind read from the file's MIME type). `/__mock/presentations-reset`
+// clears them; `/__mock/presentations` shows the parts each upload got.
+const PRES_CHUNK = 8 * 1024 * 1024;
+let presentations = new Map(); // id -> {name, items: [{id, video_id, kind, title, source_name, duration_ms, ready}]}
+let presUploads = new Map(); // uid -> {id, name, size, got: Set, bytes}
+let presNext = 7000;
+function presOf(req, res) {
+  const p = presentations.get(Number(req.params.id));
+  if (!p) res.status(404).type("text/plain").send("no such presentation");
+  return p;
+}
+app.get("/api/v1/presentations", (_req, res) => {
+  res.json([...presentations.entries()].map(([id, p]) => ({ id, name: p.name, items: p.items.length })));
+});
+app.post("/api/v1/presentations", (req, res) => {
+  const name = String(req.body?.name ?? "").trim();
+  if (!name) return res.status(400).type("text/plain").send("the name must be 1 to 200 characters");
+  if (playlists.some((p) => p.name === name)) {
+    return res.status(409).type("text/plain").send("a playlist of that name exists");
+  }
+  const id = presNext++;
+  presentations.set(id, { name, items: [] });
+  playlists.push({
+    id,
+    name,
+    youtube_url: "",
+    ndi_output_name: `SP-pres${id}`,
+    playback_mode: "single",
+    is_active: true,
+    kind: "presentation",
+    created_at: "2026-01-01 00:00:00",
+    updated_at: "2026-01-01 00:00:00",
+  });
+  res.status(201).json({ id });
+});
+app.get("/api/v1/presentations/:id", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  res.json({ id: Number(req.params.id), name: p.name, items: p.items.map((it, position) => ({ ...it, position })), imports: [] });
+});
+app.post("/api/v1/presentations/:id/uploads", (req, res) => {
+  if (!presOf(req, res)) return;
+  const size = Number(req.body?.size);
+  if (!(size >= 1)) return res.status(400).type("text/plain").send("the size must be 1 byte to 4 GiB");
+  const uid = `u${presNext++}`;
+  presUploads.set(uid, { id: Number(req.params.id), name: req.body.name, size, got: new Set(), type: "" });
+  res.json({ upload_id: uid, chunk_size: PRES_CHUNK, parts: Math.max(1, Math.ceil(size / PRES_CHUNK)) });
+});
+app.put(
+  "/api/v1/presentations/:id/uploads/:uid/:n",
+  express.raw({ type: () => true, limit: PRES_CHUNK + 1024 }),
+  (req, res) => {
+    const up = presUploads.get(req.params.uid);
+    if (!up) return res.status(404).type("text/plain").send("no such upload");
+    const n = Number(req.params.n);
+    const want = Math.min(PRES_CHUNK, up.size - n * PRES_CHUNK);
+    if (!(want > 0) || req.body.length !== want) {
+      return res.status(400).type("text/plain").send("the part does not fit the announced size");
+    }
+    up.got.add(n);
+    up.type = req.get("content-type") || up.type;
+    res.status(204).end();
+  },
+);
+app.post("/api/v1/presentations/:id/uploads/:uid/done", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const up = presUploads.get(req.params.uid);
+  if (!up) return res.status(404).type("text/plain").send("no such upload");
+  const parts = Math.max(1, Math.ceil(up.size / PRES_CHUNK));
+  if (up.got.size !== parts) return res.status(400).type("text/plain").send(`${parts - up.got.size} part(s) missing`);
+  presUploads.delete(req.params.uid);
+  const ext = up.name.split(".").pop().toLowerCase();
+  const kind = ["png", "jpg", "jpeg", "webp", "heic"].includes(ext) ? "image" : ["mp3", "wav", "m4a", "flac"].includes(ext) ? "audio" : "video";
+  const title = up.name.includes(".") ? up.name.slice(0, up.name.lastIndexOf(".")) : up.name;
+  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true });
+  res.status(202).end();
+});
+app.post("/api/v1/presentations/:id/youtube", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const url = String(req.body?.url ?? "");
+  if (!/youtu\.?be/.test(url)) return res.status(400).type("text/plain").send("URL does not look like a YouTube video link");
+  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false };
+  p.items.push(item);
+  res.status(201).json({ item_id: item.id, video_id: item.video_id, title: item.title });
+});
+app.put("/api/v1/presentations/:id/order", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const order = req.body?.items ?? [];
+  const have = p.items.map((i) => i.id).sort();
+  if (JSON.stringify([...order].sort()) !== JSON.stringify(have)) {
+    return res.status(400).type("text/plain").send("the order must name every item once");
+  }
+  p.items = order.map((id) => p.items.find((i) => i.id === id));
+  res.status(204).end();
+});
+app.delete("/api/v1/presentations/:id/items/:item", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const before = p.items.length;
+  p.items = p.items.filter((i) => i.id !== Number(req.params.item));
+  if (p.items.length === before) return res.status(404).type("text/plain").send("no such item");
+  res.status(204).end();
+});
+app.get("/__mock/presentations", (_req, res) => {
+  res.json({ presentations: Object.fromEntries(presentations) });
+});
+app.post("/__mock/presentations-reset", (_req, res) => {
+  for (const id of presentations.keys()) {
+    const i = playlists.findIndex((p) => p.id === id);
+    if (i >= 0) playlists.splice(i, 1);
+  }
+  presentations = new Map();
+  presUploads = new Map();
+  playVideoCalls = [];
+  res.status(204).end();
+});
 app.get("/__mock/play-video-calls", (_req, res) => {
   res.json({ calls: playVideoCalls });
 });

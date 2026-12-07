@@ -1911,3 +1911,19 @@ body {
 .block-btn:disabled { opacity: 0.45; cursor: default; }
 .block-btn-undo { background: transparent; color: var(--text); border-color: var(--text-dim); }
 .block-message { min-height: 1.4em; color: var(--text-dim); }
+
+/* #362: Prezentácie — prepare and play by a click (big touch targets). */
+.presentations-page { display: flex; flex-direction: column; gap: 12px; }
+.presentation-new, .presentation-youtube { display: flex; gap: 8px; flex-wrap: wrap; }
+.presentation-new input, .presentation-youtube input { flex: 1 1 220px; min-width: 0; }
+.presentation-status { min-height: 1.2em; color: var(--text-dim, #9aa); }
+.presentation-items ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.presentation-item { display: flex; gap: 6px; align-items: stretch; }
+.presentation-item-play { flex: 1 1 auto; min-width: 0; min-height: 52px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; padding: 8px 12px; }
+.presentation-item-play:disabled { opacity: 0.55; }
+.presentation-item-title { font-weight: 600; overflow-wrap: anywhere; }
+.presentation-item-meta { font-size: 0.85em; color: var(--text-dim, #9aa); }
+.presentation-item > button:not(.presentation-item-play) { min-width: 44px; }
+.presentation-imports { list-style: none; padding: 0; margin: 6px 0 0; font-size: 0.9em; }
+.presentation-files { display: flex; flex-direction: column; gap: 6px; }
+.presentation-add { display: flex; flex-direction: column; gap: 10px; }

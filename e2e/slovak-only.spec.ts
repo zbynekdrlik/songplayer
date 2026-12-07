@@ -144,7 +144,7 @@ async function assertSlovakOnly(page: Page) {
   const navLabels = await page
     .locator("nav.navbar button")
     .evaluateAll((els) => els.map((e) => (e.textContent || "").trim()));
-  expect(navLabels.length, "the five nav tabs render").toBe(5);
+  expect(navLabels.length, "the six nav tabs render (#362: Prezentácie)").toBe(6);
   for (const banned of BANNED_NAV) {
     expect(navLabels, `English nav tab "${banned}" must not appear`).not.toContain(banned);
   }
@@ -179,6 +179,11 @@ test.describe("#194 H: the operator UI is Slovak on every page", () => {
 
   test("Dabing has no English UI chrome", async ({ page }) => {
     await page.goto("/dabing");
+    await assertSlovakOnly(page);
+  });
+
+  test("Prezentácie has no English UI chrome (#362)", async ({ page }) => {
+    await page.goto("/prezentacie");
     await assertSlovakOnly(page);
   });
 

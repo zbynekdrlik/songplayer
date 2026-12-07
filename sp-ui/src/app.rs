@@ -13,6 +13,8 @@ pub enum Page {
     Settings,
     Lyrics,
     Dabing,
+    /// #362: `/prezentacie`, prepare a presentation and play it by a click.
+    Presentations,
     /// #265: `/blok`, the phone page to block a song on this node. No tab:
     /// it is reached by its short address.
     Block,
@@ -33,6 +35,7 @@ impl Page {
             Self::Live => "/live",
             Self::Lyrics => "/lyrics",
             Self::Dabing => "/dabing",
+            Self::Presentations => "/prezentacie",
             Self::Settings => "/settings",
             Self::Block => "/blok",
         }
@@ -46,6 +49,7 @@ impl Page {
             "/live" => Self::Live,
             "/lyrics" => Self::Lyrics,
             "/dabing" => Self::Dabing,
+            "/prezentacie" => Self::Presentations,
             "/settings" => Self::Settings,
             "/blok" => Self::Block,
             _ => Self::Dashboard,
@@ -176,6 +180,13 @@ pub fn App() -> impl IntoView {
                 "Dabing"
             </button>
             <button
+                class:active=move || page.get() == Page::Presentations
+                data-testid="nav-presentations"
+                on:click=move |_| go(Page::Presentations)
+            >
+                "Prezentácie"
+            </button>
+            <button
                 class:active=move || page.get() == Page::Settings
                 data-testid="nav-settings"
                 on:click=move |_| go(Page::Settings)
@@ -196,6 +207,7 @@ pub fn App() -> impl IntoView {
                 Page::Settings => pages::settings::SettingsPage().into_any(),
                 Page::Lyrics => pages::lyrics::LyricsPage().into_any(),
                 Page::Dabing => pages::dabing::DabingPage().into_any(),
+                Page::Presentations => pages::presentations::PresentationsPage().into_any(),
                 Page::Block => pages::block::BlockPage().into_any(),
             }}
         </main>
