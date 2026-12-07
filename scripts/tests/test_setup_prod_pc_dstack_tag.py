@@ -53,9 +53,7 @@ def test_the_script_fetches_the_standard_by_that_tag():
 
 def test_a_differing_tag_is_seen():
     script = "function Get-ProdPcDstackTag {\n    return 'v0.6.250'\n}\n"
-    cargo = (
-        'dstack = { git = "https://github.com/zbynekdrlik/dstack", '
-        'tag = "v0.6.251" }\n'
-    )
+    url = "https://github.com/zbynekdrlik/dstack"
+    cargo = f'dstack = {{ git = "{url}", tag = "v0.6.251" }}\n'
     assert script_tag(script) != crate_tags(cargo)["dstack"]
     assert script_tag(script) == "v0.6.250"
