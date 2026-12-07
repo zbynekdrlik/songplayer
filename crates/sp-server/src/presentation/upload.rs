@@ -5,9 +5,11 @@
 //!
 //! - The parts are written in place into `<dir>/<uid>.part` (one file,
 //!   each part at `index × CHUNK`), so no part is held in memory.
-//! - `finish` takes the file only when every part came, the size is the
-//!   one announced and the sha256 is the browser's; else it says why and
-//!   keeps the parts (a resend completes it).
+//! - `finish` takes the file only when every part came (each one checked
+//!   to its exact length against the announced size) and, when the client
+//!   sends one, the sha256 is its; else it says why and keeps the parts (a
+//!   resend completes it). The browser sends no sha256 (it would have to
+//!   read a whole video into memory to make one); a script may.
 //! - An upload not touched for [`IDLE`] is dropped with its file
 //!   ([`Uploads::sweep`]).
 
@@ -176,9 +178,9 @@ impl Uploads {
         Ok(())
     }
 
-    /// Take the whole file once every part came and `sha256` (lowercase
-    /// hex) is what the parts make.
-    pub async fn finish(&self, uid: &str, sha256: &str) -> Result<Finished, UploadError> {
+    /// Take the whole file once every part came and `sha256` (hex), when
+    /// given, is what the parts make.
+    pub async fn finish(&self, uid: &str, sha256: Option<&str>) -> Result<Finished, UploadError> {
         let (name, size) = {
             let open = self.lock();
             let upload = open.get(uid).ok_or(UploadError::Unknown)?;
@@ -189,11 +191,13 @@ impl Uploads {
             (upload.name.clone(), upload.size)
         };
         let path = self.path(uid);
-        let found = crate::peer::hash::sha256_file(&path, 0)
-            .await
-            .map_err(|e| UploadError::Io(e.to_string()))?;
-        if !found.eq_ignore_ascii_case(sha256) {
-            return Err(UploadError::Checksum);
+        if let Some(sha256) = sha256 {
+            let found = crate::peer::hash::sha256_file(&path, 0)
+                .await
+                .map_err(|e| UploadError::Io(e.to_string()))?;
+            if !found.eq_ignore_ascii_case(sha256) {
+                return Err(UploadError::Checksum);
+            }
         }
         self.lock().remove(uid);
         Ok(Finished { path, name, size })

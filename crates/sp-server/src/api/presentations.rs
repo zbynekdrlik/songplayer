@@ -8,7 +8,7 @@
 //!   turned into items `{upload_id, name, state: importing | failed, error?}`.
 //! - `POST …/{id}/uploads` `{name, size}` → `{upload_id, chunk_size, parts}`;
 //!   `PUT …/{id}/uploads/{uid}/{n}` the part's bytes (≤ 8 MiB) → 204;
-//!   `POST …/{id}/uploads/{uid}/done` `{sha256}` → 202: the import runs in
+//!   `POST …/{id}/uploads/{uid}/done` `{sha256?}` → 202: the import runs in
 //!   the background (ffmpeg can take longer than Cloudflare's 100 s) and
 //!   its item appears in `GET …/{id}`; a failed import stays listed there.
 //! - `POST …/{id}/youtube` `{url}` → 201 `{item_id, video_id, title}`: the
@@ -258,7 +258,9 @@ pub async fn upload_part(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DoneBody {
-    pub sha256: String,
+    /// Optional: the browser sends none (`upload.rs`).
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 pub async fn upload_done(
@@ -273,7 +275,7 @@ pub async fn upload_done(
         Ok(b) => b,
         Err(r) => return *r,
     };
-    let finished = match uploads(&state).finish(&uid, &body.sha256).await {
+    let finished = match uploads(&state).finish(&uid, body.sha256.as_deref()).await {
         Ok(f) => f,
         Err(crate::presentation::upload::UploadError::Unknown) => {
             return (StatusCode::NOT_FOUND, "no such upload").into_response();

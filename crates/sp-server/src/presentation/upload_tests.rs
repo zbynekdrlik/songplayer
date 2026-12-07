@@ -52,23 +52,26 @@ async fn parts_in_any_order_and_a_resend_make_the_file() {
     let uid = up.start("clip.mp4", bytes.len() as u64, now).unwrap();
     up.put(&uid, 2, part(&bytes, 2), now).unwrap();
     assert_eq!(
-        up.finish(&uid, &sha(&bytes)).await,
+        up.finish(&uid, Some(&sha(&bytes))).await,
         Err(UploadError::Missing(2))
     );
     let wrong = vec![0u8; CHUNK as usize];
     up.put(&uid, 0, &wrong, now).unwrap();
     up.put(&uid, 1, part(&bytes, 1), now).unwrap();
     assert_eq!(
-        up.finish(&uid, &sha(&bytes)).await,
+        up.finish(&uid, Some(&sha(&bytes))).await,
         Err(UploadError::Checksum)
     );
     up.put(&uid, 0, part(&bytes, 0), now).unwrap(); // the resend rewrites
-    let done = up.finish(&uid, &sha(&bytes).to_uppercase()).await.unwrap();
+    let done = up
+        .finish(&uid, Some(&sha(&bytes).to_uppercase()))
+        .await
+        .unwrap();
     assert_eq!(done.name, "clip.mp4");
     assert_eq!(done.size, bytes.len() as u64);
     assert_eq!(std::fs::read(&done.path).unwrap(), bytes);
     assert_eq!(
-        up.finish(&uid, &sha(&bytes)).await,
+        up.finish(&uid, Some(&sha(&bytes))).await,
         Err(UploadError::Unknown),
         "a finished upload is gone"
     );
@@ -85,7 +88,12 @@ async fn a_part_must_fit_the_announced_size() {
     assert_eq!(up.put(&uid, 1, &[1; 10], now), Err(UploadError::Part));
     assert_eq!(up.put("nope", 0, &[1; 10], now), Err(UploadError::Unknown));
     up.put(&uid, 0, &[1; 10], now).unwrap();
-    assert!(up.finish(&uid, &sha(&[1; 10])).await.is_ok());
+    let done = up.finish(&uid, None).await.unwrap();
+    assert_eq!(
+        std::fs::read(done.path).unwrap(),
+        vec![1; 10],
+        "no sha256: whole parts suffice"
+    );
 }
 
 #[test]
