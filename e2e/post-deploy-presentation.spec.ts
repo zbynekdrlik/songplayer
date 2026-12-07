@@ -1,0 +1,148 @@
+/**
+ * Post-deploy gate (#362): a presentation on the REAL box, through the
+ * real "Prezentácie" page — the box's own ffmpeg makes the items, the
+ * presentation's own pipeline plays one OFF program.
+ *
+ * It never cuts the program (`post-deploy-program-state.md`): a
+ * presentation's pipeline is not SP-program's source unless an operator
+ * cuts to it, so nothing it plays reaches the wall or the hall.
+ *
+ * 1. Make a presentation named `E2E prezentácia <time>` on the page.
+ * 2. Add a picture (a 1×1 PNG) and a sound (a 2 s 48 kHz WAV, 440 Hz) with
+ *    the page's file input — each goes in parts and the box imports it.
+ * 3. Both items become ready (`GET /api/v1/presentations/{id}`), the
+ *    picture as `image` held 2 h, the sound as `audio` of ~2 s; no import
+ *    failed.
+ * 4. A tap on the picture plays it: the presentation's pipeline decodes
+ *    (`/api/v1/ndi/health` `transport == "Playing"` — never the frame count,
+ *    which genlock pacing keeps up on an idle output too).
+ * 5. `finally`: pause it and delete the presentation (`DELETE
+ *    /api/v1/playlists/{id}`), whatever failed.
+ *
+ * Zero console errors is the last assertion.
+ */
+
+import { test, expect, type APIRequestContext } from "@playwright/test";
+
+import { healthRow } from "./box-api";
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** A 2 s 48 kHz 16-bit stereo WAV of a 440 Hz tone at −12 dBFS. */
+function wav(): Buffer {
+  const rate = 48_000;
+  const frames = rate * 2;
+  const data = Buffer.alloc(frames * 4);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 0.25 * 32767);
+    data.writeInt16LE(v, i * 4);
+    data.writeInt16LE(v, i * 4 + 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(2, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 4, 28);
+  head.writeUInt16LE(4, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+type Item = { id: number; video_id: number; kind: string; ready: boolean; duration_ms: number | null };
+type Pres = { items: Item[]; imports: { name: string; state: string; error?: string }[] };
+
+async function read(request: APIRequestContext, id: number): Promise<Pres> {
+  const resp = await request.get(`/api/v1/presentations/${id}`);
+  expect(resp.status(), `GET /api/v1/presentations/${id}`).toBe(200);
+  return (await resp.json()) as Pres;
+}
+
+test("a presentation's picture and sound are made on the box and play off program (#362)", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") {
+      consoleErrors.push(`[${msg.type()}] ${msg.text()}`);
+    }
+  });
+  const name = `E2E prezentácia ${Date.now()}`;
+  let id: number | undefined;
+  try {
+    await page.goto("/prezentacie");
+    await page.getByTestId("presentation-new-name").fill(name);
+    await page.getByTestId("presentation-create").click();
+    await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia vytvorená.", {
+      timeout: 15_000,
+    });
+    const list = (await (await request.get("/api/v1/presentations")).json()) as {
+      id: number;
+      name: string;
+    }[];
+    id = list.find((p) => p.name === name)?.id;
+    expect(id, "the new presentation is listed").toBeDefined();
+
+    await page.getByTestId("presentation-files").setInputFiles([
+      { name: "e2e-obrazok.png", mimeType: "image/png", buffer: PNG_1X1 },
+      { name: "e2e-ton.wav", mimeType: "audio/wav", buffer: wav() },
+    ]);
+    await expect
+      .poll(
+        async () => {
+          let p: Pres;
+          try {
+            p = await read(request, id!);
+          } catch {
+            return ["unreadable"];
+          }
+          const failed = p.imports.filter((i) => i.state === "failed");
+          if (failed.length > 0) return failed.map((f) => `failed ${f.name}: ${f.error}`);
+          return p.items.filter((i) => i.ready).map((i) => i.kind).sort();
+        },
+        { timeout: 180_000, intervals: [2_000] },
+      )
+      .toEqual(["audio", "image"]);
+    const items = (await read(request, id!)).items;
+    const image = items.find((i) => i.kind === "image")!;
+    const sound = items.find((i) => i.kind === "audio")!;
+    expect(image.duration_ms, "a picture is held 2 h").toBe(7_200_000);
+    expect(sound.duration_ms ?? 0, "the sound's own length").toBeGreaterThan(1_500);
+    expect(sound.duration_ms ?? 0).toBeLessThan(2_500);
+    await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10_000 });
+
+    await page
+      .locator('[data-testid="presentation-item"][data-kind="image"]')
+      .getByTestId("presentation-item-play")
+      .click();
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await healthRow(request, id!))?.transport ?? "none";
+          } catch {
+            return "unreadable";
+          }
+        },
+        { timeout: 60_000, message: "the presentation's pipeline must decode the picture" },
+      )
+      .toBe("Playing");
+  } finally {
+    if (id !== undefined) {
+      await request.post(`/api/v1/playlists/${id}/pause`);
+      const gone = await request.delete(`/api/v1/playlists/${id}`);
+      console.log(`presentation ${id} deleted: ${gone.status()}`);
+    }
+  }
+  expect(consoleErrors).toEqual([]);
+});
