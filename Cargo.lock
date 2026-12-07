@@ -480,8 +480,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "0.6.215"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.215#83b67668ffb05fcf031551f1a8383a9ab9f60cda"
+version = "0.6.251"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.251#544ea14cd9bdbc7787c4db36c3d8c6dc012d73e9"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -498,8 +498,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dstack"
-version = "0.6.215"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.215#83b67668ffb05fcf031551f1a8383a9ab9f60cda"
+version = "0.6.251"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.251#544ea14cd9bdbc7787c4db36c3d8c6dc012d73e9"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -521,21 +521,21 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.215"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.215#83b67668ffb05fcf031551f1a8383a9ab9f60cda"
+version = "0.6.251"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.251#544ea14cd9bdbc7787c4db36c3d8c6dc012d73e9"
 
 [[package]]
 name = "dstack-resample"
-version = "0.6.215"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.215#83b67668ffb05fcf031551f1a8383a9ab9f60cda"
+version = "0.6.251"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.251#544ea14cd9bdbc7787c4db36c3d8c6dc012d73e9"
 dependencies = [
  "rubato",
 ]
 
 [[package]]
 name = "dsync-ptp"
-version = "1.35.14"
-source = "git+https://github.com/zbynekdrlik/dsync?tag=v1.35.14#10b75f07456c99886ac873beaf0094f266b23ead"
+version = "1.35.20"
+source = "git+https://github.com/zbynekdrlik/dsync?tag=v1.35.20#b19e021c1e3f27c15f49eaa19ad770f9ec0abbe9"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -1392,7 +1392,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.215#83b67668ffb05fcf031551f1a8383a9ab9f60cda"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.251#544ea14cd9bdbc7787c4db36c3d8c6dc012d73e9"
 dependencies = [
  "fastrand",
  "flume",
@@ -2318,7 +2318,7 @@ dependencies = [
 
 [[package]]
 name = "sp-core"
-version = "0.101.0"
+version = "0.102.0-dev.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "sp-decoder"
-version = "0.101.0"
+version = "0.102.0-dev.1"
 dependencies = [
  "crossbeam-channel",
  "mutants",
@@ -2341,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "sp-gpu"
-version = "0.101.0"
+version = "0.102.0-dev.1"
 dependencies = [
  "cc",
  "mutants",
@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "sp-ndi"
-version = "0.101.0"
+version = "0.102.0-dev.1"
 dependencies = [
  "libloading",
  "mutants",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "sp-server"
-version = "0.101.0"
+version = "0.102.0-dev.1"
 dependencies = [
  "anyhow",
  "async-trait",

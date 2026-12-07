@@ -90,6 +90,14 @@ fn every_audio_problem() -> Vec<EnvProblem> {
     all.push(EnvProblem::WiredNicUnreadable { nic: nic() });
     all.push(EnvProblem::DanteNicDriverOld {
         nic: "Ethernet 4".to_string(),
+        wanted: "ovládač rtucx22x64.sys 11.19.602.2025 alebo novší (RTL8156B)".to_string(),
+    });
+    all.push(EnvProblem::DanteNicNoStandard {
+        nic: "Ethernet 5".to_string(),
+    });
+    all.push(EnvProblem::WiredNicNotOffered {
+        nic: "Ethernet 4".to_string(),
+        keyword: "*SpeedDuplex".to_string(),
     });
     all
 }
@@ -128,6 +136,8 @@ fn every_audio_problem_has_its_stable_code() {
             "wired_nic_value:*SelectiveSuspend",
             "unreadable:wired_nic",
             "dante_nic_driver_old",
+            "dante_nic_no_standard",
+            "wired_nic_not_offered:*SpeedDuplex",
         ]
     );
 }
@@ -182,9 +192,13 @@ fn every_audio_problem_reads_in_slovak() {
             "sieťová karta „soundgrid-pcie“: hodnota „*SelectiveSuspend“ v registri chýba \
              (ovládač ju mohol pri inštalácii zmazať, najbližší deploy ju zapíše)",
             "nastavenia sieťovej karty „soundgrid-pcie“ sa nepodarilo zistiť",
-            "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač je príliš starý: neponúka \
-             nastavenie vysielacej fronty — nainštaluj ovládač Realtek RTL8156 verzie 11.19 \
-             alebo novšej",
+            "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač nie je podľa štandardu \
+             sieťových kariet (dstack) — nainštaluj ovládač rtucx22x64.sys 11.19.602.2025 alebo \
+             novší (RTL8156B)",
+            "sieťová karta „Ethernet 5“ nesie Dante a štandard sieťových kariet (dstack) tento \
+             čip Realtek nepozná — pre Dante ju nepoužívaj, kým ho dstack nezmeria a nepridá",
+            "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač neponúka nastavenie \
+             „*SpeedDuplex“, ktoré štandard sieťových kariet (dstack) vyžaduje",
         ]
     );
 }

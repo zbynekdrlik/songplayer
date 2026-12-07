@@ -526,3 +526,19 @@ only IPv4 + QoS + Npcap bound, metric 900; `Ethernet` metric 10). Before
 - Measuring a Dante sender: `~/.claude/work-products/songplayer/dante/`
   (`dante_tx_timing.py` reads each packet's media time, payload[1:5] seconds
   + payload[5:9] samples; `icmp_pair.py` compares a routed and a direct path).
+
+## The SNV E2E needs the NewLevel deck and a running look (28.11.2026, release 0.101.0)
+
+Arena's REST `/composition` lists only the SELECTED deck's clips. The wall gates read it:
+- An operator deck with no `#sp-title` / `#sp-subs` / `#sp-subs-next` / `#sp-subssk` clips (e.g. "Vianočný koncert SL") fails the E2E at "zero #sp-title clips". It is not a SongPlayer fault.
+- A freshly started Arena has no look running, so `post-deploy-wall-frames` fails at "no connected Arena clip receives SP-program-MAX".
+
+Outside an event, run the gate like this:
+1. Ask the owner before you change his deck.
+2. Select NewLevel: `POST /api/v1/composition/decks/by-id/1681477814115/select`.
+3. Press ytfast through Companion (`POST http://10.77.9.205:8000/api/location/10/0/0/press`).
+4. Rerun the failed job.
+5. Select the operator's deck again once the main CI and the SNV gates are done.
+
+An Arena that is not running = start it by hand (App launch), set it to Normal priority, report it.
+Every dev push deploys and runs these gates. While the operator's deck is selected, a version-bump push only restarts SongPlayer and fails, so cancel that run.

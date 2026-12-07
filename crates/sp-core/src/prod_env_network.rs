@@ -83,6 +83,19 @@ pub enum NetProblem {
     LegNetbios { nic: String, value: Option<u32> },
     /// §6.3: a component is bound to the leg.
     LegBinding { nic: String, binding: Binding },
+    /// #346: the adapter that carries the leg negotiated a link slower
+    /// than its entry of dstack's NIC standard wants (`speed` as
+    /// `Get-NetAdapter`'s `LinkSpeed` shows it; `wanted`: any of these).
+    LinkSlow {
+        nic: String,
+        speed: String,
+        wanted: Vec<String>,
+    },
+    /// #346: the adapter that carries the leg negotiated half duplex.
+    LinkHalfDuplex { nic: String },
+    /// #346: the negotiated speed or duplex of the adapter that carries the
+    /// leg could not be read (WMI gave none).
+    UnreadableLink { nic: String },
     /// The audio outputs could not be read: whether the PC has a Dante leg
     /// is unknown.
     UnreadableDanteOutputs,
@@ -111,6 +124,9 @@ impl NetProblem {
             Self::LegBinding { binding, .. } => {
                 format!("dante_leg_binding:{}", binding.component())
             }
+            Self::LinkSlow { .. } => "dante_leg_link_slow".to_string(),
+            Self::LinkHalfDuplex { .. } => "dante_leg_link_half_duplex".to_string(),
+            Self::UnreadableLink { .. } => "unreadable:dante_leg_link".to_string(),
             Self::UnreadableDanteOutputs => "unreadable:dante_outputs".to_string(),
             Self::UnreadableInterfaces => "unreadable:network_interfaces".to_string(),
             Self::UnreadableRoutes => "unreadable:default_routes".to_string(),
@@ -169,6 +185,20 @@ impl NetProblem {
             Self::LegBinding { nic, binding } => format!(
                 "na sieti Dante „{nic}“ je zapnuté „{}“ (má byť vypnuté)",
                 binding.name()
+            ),
+            Self::LinkSlow { nic, speed, wanted } => format!(
+                "sieťová karta „{nic}“, ktorá nesie sieť Dante, sa pripojila rýchlosťou {speed} \
+                 (podľa štandardu sieťových kariet dstack má mať {}) — skontroluj kábel, port \
+                 prepínača a kartu",
+                wanted.join(" alebo ")
+            ),
+            Self::LinkHalfDuplex { nic } => format!(
+                "sieťová karta „{nic}“, ktorá nesie sieť Dante, sa pripojila v polovičnom duplexe \
+                 (má byť plný duplex) — skontroluj kábel, port prepínača a kartu"
+            ),
+            Self::UnreadableLink { nic } => format!(
+                "rýchlosť a duplex pripojenia sieťovej karty „{nic}“, ktorá nesie sieť Dante, sa \
+                 nepodarilo zistiť"
             ),
             Self::UnreadableDanteOutputs => {
                 "zvukové výstupy sa nepodarilo prečítať (nevie sa, či má počítač sieť Dante)"
@@ -249,6 +279,22 @@ pub struct TwoNetworksView {
     /// Each Dante leg, in the order of the outputs.
     #[serde(default)]
     pub legs: Vec<DanteLegView>,
+    /// #346: the negotiated link of each physical adapter turned on
+    /// (`None`: not listed).
+    #[serde(default)]
+    pub links: Option<Vec<NicLinkView>>,
+}
+
+/// #346: one physical adapter's negotiated link (`None`: not read).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NicLinkView {
+    #[serde(default)]
+    pub nic: String,
+    /// As `Get-NetAdapter`'s `LinkSpeed` shows it ("2.5 Gbps").
+    #[serde(default)]
+    pub speed: Option<String>,
+    #[serde(default)]
+    pub full_duplex: Option<bool>,
 }
 
 #[cfg(test)]

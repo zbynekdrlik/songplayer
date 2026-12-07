@@ -1,8 +1,9 @@
 //! #285 (the owner, 7.11.2026: "to je vseobecne pravidlo vsade kde mame
 //! nejaku sietovku"): every wired adapter of the box carries the profile, not
 //! only SoundGrid's. `scripts/setup-prod-pc.ps1` writes these values at every
-//! deploy (`Get-ProdPcEveryNicValues`); this check catches them gone BETWEEN
-//! deploys: a driver's INF deletes them at install.
+//! deploy (from the same standard file, fetched at the same dstack tag); this
+//! check catches them gone BETWEEN deploys: a driver's INF deletes them at
+//! install.
 //!
 //! Which adapters: what `GetIfTable2` lists as hardware, no filter module's
 //! row, medium 802.3 (USB ones too), present and turned on: a removed or a
@@ -12,13 +13,32 @@
 //! A value in the registry is what the driver was told, never proof that it
 //! obeys: a driver may hide a keyword and ignore it (resolume-snv's RTL8153
 //! offers none of them), so this gates the setting, not the PHY.
+//!
+//! #346: what an adapter must hold is dstack's NIC standard
+//! ([`nic_standard`], the pinned crate's file): its two every-NIC rules
+//! (`eee`, `every_nic`: EEE, flow control and power saving off) on every
+//! adapter, a keyword the driver does not offer passing (their keyword
+//! lists; their display-name pattern is not read yet), and on the adapter
+//! that carries a Dante leg the entry matching its hardware id (values and
+//! driver). A Realtek adapter there with no entry fails. SongPlayer's own
+//! rule is only [`PNP_CAPABILITIES`] (#285: Windows never turns an adapter
+//! off).
 
+use dstack::lso::DriverFacts;
+use dstack::lso::standard::driver_file;
 use sp_core::prod_env::EnvProblem;
 use sp_core::prod_env::Unreadable;
 use sp_core::prod_env::audio::{WiredNicView, WiredValueView, nic_label};
 
-use super::{IfRow, RegistryRead, class_instance, reading_of, text_of};
+use super::{
+    DEVICE_ENUM, IfRow, RegValue, RegistryRead, SERVICES, class_instance, reading_of, text_of,
+};
 use crate::prod_env::audio::{NDIS_DEVICE_DISABLE_PM, Reading};
+
+#[path = "prod_env_nic_standard.rs"]
+pub mod nic_standard;
+
+use nic_standard::{DriverCheck, EntryValue, NicStandard, Want};
 
 /// `NDIS_PHYSICAL_MEDIUM`'s `NdisPhysicalMedium802_3`.
 pub const MEDIUM_802_3: i32 = 14;
@@ -26,56 +46,36 @@ pub const MEDIUM_802_3: i32 = 14;
 /// `IF_TYPE_ETHERNET_CSMACD`: what the script's `MediaType` 802.3 is.
 pub const IF_TYPE_ETHERNET: u32 = 6;
 
-/// The values every wired adapter must hold at 0, offered by its driver or
-/// not (`Get-ProdPcEveryNicValues`, the same order: a test compares them).
-pub const ALWAYS: [&str; 8] = [
-    "*FlowControl",
-    "*EEE",
-    "EEE",
-    "EnableGreenEthernet",
-    "AdvancedEEE",
-    "EnableExtraPowerSaving",
-    "GigaLite",
-    "*SelectiveSuspend",
-];
+/// How a value is judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// [`PNP_CAPABILITIES`]: [`NDIS_DEVICE_DISABLE_PM`] set.
+    PnP,
+    /// dstack's every-NIC rules (`eee`, `every_nic`), on every adapter.
+    Every(&'static Want),
+    /// The matched entry's value: judged only on an adapter that carries a
+    /// Dante leg ([`judged`]).
+    Leg(&'static Want),
+}
 
-/// Those at 0 only where the adapter has them
-/// (`Get-ProdPcEveryNicValuesWherePresent`).
-pub const WHERE_PRESENT: [&str; 4] = [
-    "*InterruptModeration",
-    "GreenEthernet",
-    "PowerSavingMode",
-    "*PowerSavingMode",
-];
+impl Rule {
+    /// A driver without the keyword passes.
+    fn absent_passes(self) -> bool {
+        match self {
+            Rule::PnP => false,
+            Rule::Every(want) | Rule::Leg(want) => want.absent_passes,
+        }
+    }
 
-/// A Realtek RTL8156 USB 2.5GbE adapter ("Realtek Gaming USB 2.5GbE Family
-/// Controller", resolume-snv's `Ethernet 4`): its device instance starts
-/// with this hardware id (`USB\VID_0BDA&PID_8156\<serial>`).
-pub const RTL8156_DEVICE: &str = r"USB\VID_0BDA&PID_8156";
-
-/// The RTL8156's own values (#255 / #285, dstack's receiver A/B of
-/// 10.11.2026: "Transmit URBs" 3 to 8 and "Transmit Buffers" 18 to 64 took
-/// the receivers' reorders from ~9/h to ~3/h and the FOH card's peak from
-/// 9.6 to 4.7 ms). The keywords the driver names them by, read live on
-/// resolume-snv (`Get-NetAdapterAdvancedProperty`); its driver offers them,
-/// so a missing one is a problem (`Get-ProdPcRtl8156Values`, the same pairs:
-/// a test compares them).
-///
-/// #255 (11.11.2026, the owner: Dante is one audio path, a PC without it
-/// passes clean; dstack two-networks §6): judged only on an adapter that
-/// carries a Dante leg ([`judged`]).
-///
-/// #337: on that adapter a keyword its driver does not offer
-/// ([`WiredValue::offered`]) is the driver being too old for a Dante leg
-/// ([`Verdict::NotOffered`], one `dante_nic_driver_old` per adapter). dstack
-/// PR 179 let it pass while PP had no leg; PP then ran Dante on Microsoft's
-/// inbox 11.4.211.2022 (a 3 / 18 queue) with a clean gate, 6400–9700 late
-/// packets in a busy minute against 198 an hour on 11.19.602.2025 at 8 / 64.
-pub const RTL8156_VALUES: [(&str, u32); 2] = [("PendingTransmits", 8), ("TransmitBufferLen", 64)];
-
-/// Whether a keyword is one of the RTL8156's own values.
-fn is_rtl8156_value(keyword: &str) -> bool {
-    RTL8156_VALUES.iter().any(|(k, _)| *k == keyword)
+    /// Whether a value read as `text` holds.
+    fn holds(self, text: &str) -> bool {
+        match self {
+            Rule::PnP => text
+                .parse::<u32>()
+                .is_ok_and(|n| (n & NDIS_DEVICE_DISABLE_PM) != 0),
+            Rule::Every(want) | Rule::Leg(want) => want.holds(text),
+        }
+    }
 }
 
 /// Whether an adapter carries a Dante leg: its connection name is one of
@@ -88,31 +88,16 @@ pub fn carries_a_leg(nic: &WiredNicFacts, carriers: &[String]) -> bool {
     })
 }
 
-/// Whether a value is judged on an adapter: the RTL8156's own values only
-/// on one that carries a Dante leg (#255), every other value everywhere.
-pub fn judged(nic: &WiredNicFacts, keyword: &str, carriers: &[String]) -> bool {
-    !is_rtl8156_value(keyword) || carries_a_leg(nic, carriers)
+/// Whether a value is judged on an adapter: the entry's values only on one
+/// that carries a Dante leg (#255), every other value everywhere.
+pub fn judged(nic: &WiredNicFacts, value: &WiredValue, carriers: &[String]) -> bool {
+    !matches!(value.rule, Rule::Leg(_)) || carries_a_leg(nic, carriers)
 }
 
 /// Whether the driver offers a keyword, from its `Ndi\Params` subkeys
 /// (`None`: not read, taken as offered).
 fn offered_by(params: Option<&[String]>, keyword: &str) -> bool {
     params.is_none_or(|names| names.iter().any(|n| n.trim().eq_ignore_ascii_case(keyword)))
-}
-
-/// Whether a device instance id is an RTL8156's (ASCII case ignored).
-pub fn is_rtl8156(device_instance: &str) -> bool {
-    let id = device_instance.trim().to_ascii_uppercase();
-    id.strip_prefix(RTL8156_DEVICE)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || rest.starts_with('&'))
-}
-
-/// The value a keyword must hold: an RTL8156 value's own, else 0.
-pub fn wanted(keyword: &str) -> u32 {
-    RTL8156_VALUES
-        .iter()
-        .find(|(k, _)| *k == keyword)
-        .map_or(0, |&(_, value)| value)
 }
 
 /// "Allow the computer to turn off this device": must carry
@@ -125,14 +110,15 @@ pub struct WiredValue {
     pub keyword: &'static str,
     pub value: Reading<String>,
     /// #255: the adapter's driver offers it (its class key's `Ndi\Params`
-    /// lists it); read for the RTL8156's values only, `true` for the rest
-    /// (written to the class key whether offered or not) and when the list
-    /// could not be read. #337: one the driver does not offer is
-    /// [`Verdict::NotOffered`], whatever the registry holds. `false` only
-    /// for an RTL8156's own values ([`RTL8156_VALUES`], `wired_nic`), which
-    /// are judged only on a Dante leg ([`judged`]): the problem's text
-    /// names both, so no other keyword may ever be built not offered.
+    /// lists it); read for an entry's values only ([`Rule::Leg`]), `true`
+    /// for the rest (written to the class key whether offered or not) and
+    /// when the list could not be read. #337: one the driver does not offer
+    /// is [`Verdict::NotOffered`], whatever the registry holds, unless the
+    /// standard lets the keyword be absent. `false` only for a
+    /// [`Rule::Leg`] value, judged only on a Dante leg ([`judged`]), where
+    /// it names the driver ([`EnvProblem::DanteNicDriverOld`]).
     pub offered: bool,
+    pub rule: Rule,
 }
 
 /// One wired adapter as read.
@@ -143,10 +129,16 @@ pub struct WiredNicFacts {
     pub description: Option<String>,
     /// Its device instance id (the class instance's `DeviceInstanceID`, else
     /// the connection's `PnPInstanceId`); `None`: neither names one, so
-    /// whether it is an RTL8156 is not known (unreadable).
+    /// which entry of the standard applies is not known (unreadable).
     pub device: Option<String>,
     /// Empty: its instance in the network class was not found.
     pub values: Vec<WiredValue>,
+    /// #346: what dstack's driver verdict reads (the device instance id as
+    /// the hardware id: an entry matches it by prefix).
+    pub driver: DriverFacts,
+    /// A driver fact could not be read (why: the read errors); judged as
+    /// unreadable only on a Dante leg, where the driver is judged.
+    pub driver_unread: bool,
 }
 
 impl WiredNicFacts {
@@ -170,30 +162,24 @@ pub enum Verdict {
     Missing,
     /// #337: the driver does not declare the keyword, so nothing shows it
     /// reads it: a value left in the registry by a newer driver is no
-    /// evidence of an 8 / 64 queue (not measured on 11.4.211.2022).
+    /// evidence of the standard's value (not measured on 11.4.211.2022).
     NotOffered,
     Unread,
 }
 
-/// A value's verdict. Absent holds only for [`WHERE_PRESENT`]; a value that
-/// is no number is wrong; one the driver does not offer is never judged by
-/// what the registry holds.
+/// A value's verdict. Absent holds only where the standard says `absent:
+/// pass`; one the driver does not offer is never judged by what the
+/// registry holds (it holds as absent there, else it names the driver).
 pub fn verdict(value: &WiredValue) -> Verdict {
     let text = match &value.value {
         Reading::Unread => return Verdict::Unread,
+        _ if !value.offered && value.rule.absent_passes() => return Verdict::Holds,
         _ if !value.offered => return Verdict::NotOffered,
-        Reading::Absent if WHERE_PRESENT.contains(&value.keyword) => return Verdict::Holds,
+        Reading::Absent if value.rule.absent_passes() => return Verdict::Holds,
         Reading::Absent => return Verdict::Missing,
         Reading::Value(text) => text.trim(),
     };
-    let holds = text.parse::<u32>().is_ok_and(|n| {
-        if value.keyword == PNP_CAPABILITIES {
-            (n & NDIS_DEVICE_DISABLE_PM) != 0
-        } else {
-            n == wanted(value.keyword)
-        }
-    });
-    if holds {
+    if value.rule.holds(text) {
         Verdict::Holds
     } else {
         Verdict::Wrong(text.to_string())
@@ -227,20 +213,30 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
             "the network adapter {guid} names no device instance"
         ));
     }
-    let rtl8156 = nic.device.as_deref().is_some_and(is_rtl8156);
-    let own: &[(&'static str, u32)] = if rtl8156 { &RTL8156_VALUES } else { &[] };
-    let params = rtl8156
+    let standard = match nic_standard::embedded() {
+        Ok(standard) => standard,
+        Err(why) => {
+            errors.push(format!("dstack's NIC standard could not be read: {why}"));
+            return nic;
+        }
+    };
+    nic.driver.hardware_id = hardware_id(reg, &key, &mut nic, errors);
+    let entry = nic
+        .driver
+        .hardware_id
+        .as_deref()
+        .and_then(|h| standard.values_for(h));
+    let params = entry
+        .is_some_and(|values| !values.is_empty())
         .then(|| reg.subkeys(&format!(r"{key}\Ndi\Params")).ok())
         .flatten();
-    nic.values = ALWAYS
-        .iter()
-        .chain(WHERE_PRESENT.iter())
-        .chain([&PNP_CAPABILITIES])
-        .chain(own.iter().map(|(keyword, _)| keyword))
-        .map(|&keyword| WiredValue {
+    nic.values = rules(standard, entry.unwrap_or(&[]))
+        .into_iter()
+        .map(|(keyword, rule)| WiredValue {
             keyword,
-            offered: !is_rtl8156_value(keyword) || offered_by(params.as_deref(), keyword),
-            value: reading_of(reg.value(&key, keyword)).unwrap_or_else(|code| {
+            rule,
+            offered: !matches!(rule, Rule::Leg(_)) || offered_by(params.as_deref(), keyword),
+            value: value_of(reg, &key, keyword, rule).unwrap_or_else(|code| {
                 errors.push(format!(
                     "the network adapter {guid}'s {keyword} could not be read (error {code})"
                 ));
@@ -248,7 +244,131 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
             }),
         })
         .collect();
+    driver_facts(reg, &key, &mut nic, errors);
     nic
+}
+
+/// The values an adapter is judged on, in order: the every-NIC rules'
+/// keywords (each once), [`PNP_CAPABILITIES`], then the matched entry's
+/// values not listed yet. A keyword both an entry and an every-NIC rule name
+/// is judged by the every-NIC rule (the entry's values agree on the value, a
+/// test keeps them so; only `absent` differs: the standard's `every_nic`
+/// passes a keyword the driver does not offer).
+fn rules(
+    standard: &'static NicStandard,
+    entry: &'static [EntryValue],
+) -> Vec<(&'static str, Rule)> {
+    let mut rules: Vec<(&'static str, Rule)> = Vec::new();
+    let listed =
+        |rules: &[(&str, Rule)], k: &str| rules.iter().any(|(r, _)| r.eq_ignore_ascii_case(k));
+    for v in standard.wired() {
+        if !listed(&rules, &v.keyword) {
+            rules.push((v.keyword.as_str(), Rule::Every(&v.want)));
+        }
+    }
+    rules.push((PNP_CAPABILITIES, Rule::PnP));
+    for v in entry {
+        if !listed(&rules, &v.keyword) {
+            rules.push((v.keyword.as_str(), Rule::Leg(&v.want)));
+        }
+    }
+    rules
+}
+
+/// A keyword's value in the adapter's class key. An every-NIC keyword
+/// with none there is judged by the default its driver declares
+/// (`Ndi\Params\<keyword>\default`), as dstack's checker judges it: a
+/// driver that defaults EEE on fails even with nothing written. Absent
+/// passes only when the driver declares no such keyword.
+fn value_of(
+    reg: &dyn RegistryRead,
+    key: &str,
+    keyword: &str,
+    rule: Rule,
+) -> Result<Reading<String>, u32> {
+    let value = reading_of(reg.value(key, keyword))?;
+    if value != Reading::Absent || !matches!(rule, Rule::Every(_)) {
+        return Ok(value);
+    }
+    reading_of(reg.value(&format!(r"{key}\Ndi\Params\{keyword}"), "default"))
+}
+
+/// The device's first hardware id, as dstack's checkers read it and its
+/// entries match it: `Enum\<device>\HardwareID`'s first entry, else the
+/// class key's `MatchingDeviceId`, else the device instance id (a PCI or USB
+/// instance id starts with its hardware id; a software adapter's,
+/// `ROOT\NET\0000`, does not, which is why the instance is the last
+/// resort). Only the FIRST entry counts, as dstack's checker takes it (a
+/// blank one reads as none). One that cannot be read marks the driver
+/// unread.
+fn hardware_id(
+    reg: &dyn RegistryRead,
+    key: &str,
+    nic: &mut WiredNicFacts,
+    errors: &mut Vec<String>,
+) -> Option<String> {
+    let device = nic.device.clone()?;
+    let mut read = |key: &str, name: &str| match reg.value(key, name) {
+        RegValue::Multi(ids) => ids
+            .first()
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty()),
+        RegValue::Failed(code) => {
+            errors.push(format!(
+                "the network adapter {}'s {name} could not be read (error {code})",
+                nic.guid
+            ));
+            nic.driver_unread = true;
+            None
+        }
+        value => text_of(value),
+    };
+    read(&format!(r"{DEVICE_ENUM}\{device}"), "HardwareID")
+        .or_else(|| read(key, "MatchingDeviceId"))
+        .or(Some(device))
+}
+
+/// The adapter's driver as dstack's verdict reads it: the class key's
+/// `ProviderName`, `DriverVersion` and `DriverDesc`, its hardware id
+/// ([`hardware_id`]), and the file its service loads (`Enum\<device>\Service`,
+/// then that service's `ImagePath`). A value that cannot be read marks the
+/// driver unread, never a wrong driver.
+fn driver_facts(
+    reg: &dyn RegistryRead,
+    key: &str,
+    nic: &mut WiredNicFacts,
+    errors: &mut Vec<String>,
+) {
+    let guid = nic.guid.clone();
+    let mut unread = false;
+    let mut text = |key: &str, name: &str| match reg.value(key, name) {
+        RegValue::Failed(code) => {
+            errors.push(format!(
+                "the network adapter {guid}'s {name} could not be read (error {code})"
+            ));
+            unread = true;
+            None
+        }
+        value => text_of(value),
+    };
+    let provider = text(key, "ProviderName");
+    let version = text(key, "DriverVersion");
+    let service = nic
+        .device
+        .as_deref()
+        .and_then(|device| text(&format!(r"{DEVICE_ENUM}\{device}"), "Service"));
+    let file = service.map(|service| {
+        let image = text(&format!(r"{SERVICES}\{service}"), "ImagePath");
+        driver_file(&service, image.as_deref())
+    });
+    nic.driver_unread |= unread;
+    nic.driver = DriverFacts {
+        provider,
+        hardware_id: nic.driver.hardware_id.clone(),
+        file,
+        version,
+        description: nic.description.clone(),
+    };
 }
 
 /// Every wired adapter, by GUID (a stable order: a change of problems is
@@ -282,11 +402,51 @@ pub fn wired_nics(
     )
 }
 
+/// The driver problem of an adapter that carries a Dante leg (#337 /
+/// #346), at most one: the standard's verdict on its driver. A standard
+/// driver that does not offer a keyword is named by that keyword
+/// ([`EnvProblem::WiredNicNotOffered`]), never as a driver to install.
+fn driver_problem(nic: &WiredNicFacts) -> Option<EnvProblem> {
+    let standard = nic_standard::embedded().ok()?;
+    let name = nic.label();
+    match standard.driver(&nic.driver) {
+        DriverCheck::NotStandard { wanted } => {
+            Some(EnvProblem::DanteNicDriverOld { nic: name, wanted })
+        }
+        DriverCheck::NoEntry => Some(EnvProblem::DanteNicNoStandard { nic: name }),
+        DriverCheck::Holds => None,
+    }
+}
+
+/// #346: the negotiated link the entry of the wired adapter named `name`
+/// wants (`link:speed`, `link:duplex`), by its hardware id; `None` when no
+/// adapter of that name was read, its hardware id is unknown, or no entry
+/// matches it.
+pub fn link_wants(nics: &Option<Vec<WiredNicFacts>>, name: &str) -> Option<&'static [EntryValue]> {
+    let nic = nics.as_ref()?.iter().find(|n| {
+        n.name
+            .as_deref()
+            .is_some_and(|n| n.trim().eq_ignore_ascii_case(name.trim()))
+    })?;
+    let hardware_id = nic.driver.hardware_id.as_deref()?;
+    nic_standard::embedded().ok()?.link_for(hardware_id)
+}
+
+/// Whether an adapter cannot be judged: no class instance, no device, a
+/// value unread, or (on a Dante leg, where the driver is judged) a driver
+/// fact unread.
+fn unreadable(nic: &WiredNicFacts, verdicts: &[Verdict], on_leg: bool) -> bool {
+    nic.values.is_empty()
+        || nic.device.is_none()
+        || verdicts.contains(&Verdict::Unread)
+        || (on_leg && nic.driver_unread)
+}
+
 /// The problems, leaving out each `(guid, keyword)` another check already
 /// judges on that adapter (the SoundGrid adapter's own settings), so one
-/// wrong value is named once, and each value not [`judged`] there (the
-/// RTL8156's off the adapters in `carriers`). #337: an adapter whose driver
-/// does not offer a judged keyword is named once, as a driver too old.
+/// wrong value is named once, and each value not [`judged`] there (an
+/// entry's off the adapters in `carriers`). #337 / #346: on an adapter in
+/// `carriers` the driver is judged against the standard, named once.
 pub fn problems_besides(
     nics: &Option<Vec<WiredNicFacts>>,
     elsewhere: &[(String, String)],
@@ -298,20 +458,20 @@ pub fn problems_besides(
     let mut problems = Vec::new();
     for nic in nics {
         let name = nic.label();
+        let on_leg = carries_a_leg(nic, carriers);
         let verdicts: Vec<(&str, Verdict)> = nic
             .values
             .iter()
-            .filter(|v| judged(nic, v.keyword, carriers))
+            .filter(|v| judged(nic, v, carriers))
             .map(|v| (v.keyword, verdict(v)))
             .collect();
-        if nic.values.is_empty()
-            || nic.device.is_none()
-            || verdicts.iter().any(|(_, v)| *v == Verdict::Unread)
-        {
+        let only: Vec<Verdict> = verdicts.iter().map(|(_, v)| v.clone()).collect();
+        let mut driver_named = false;
+        if unreadable(nic, &only, on_leg) {
             problems.push(EnvProblem::WiredNicUnreadable { nic: name.clone() });
-        }
-        if verdicts.iter().any(|(_, v)| *v == Verdict::NotOffered) {
-            problems.push(EnvProblem::DanteNicDriverOld { nic: name.clone() });
+        } else if on_leg && let Some(driver) = driver_problem(nic) {
+            problems.push(driver);
+            driver_named = true;
         }
         for (keyword, verdict) in verdicts {
             let judged_elsewhere = elsewhere
@@ -323,6 +483,14 @@ pub fn problems_besides(
             let value = match verdict {
                 Verdict::Wrong(value) => Some(value),
                 Verdict::Missing => None,
+                // A driver not the standard's explains it (named above).
+                Verdict::NotOffered if !driver_named => {
+                    problems.push(EnvProblem::WiredNicNotOffered {
+                        nic: name.clone(),
+                        keyword: keyword.to_string(),
+                    });
+                    continue;
+                }
                 Verdict::Holds | Verdict::Unread | Verdict::NotOffered => continue,
             };
             problems.push(EnvProblem::WiredNicValue {
@@ -336,19 +504,21 @@ pub fn problems_besides(
 }
 
 /// One adapter on the status: the values [`judged`] there (`carriers`).
-/// `ok` is `None` while anything is unread.
+/// `ok` is `None` while anything is unread; on a Dante leg it also needs
+/// the standard's driver.
 pub fn view_on(nic: &WiredNicFacts, carriers: &[String]) -> WiredNicView {
+    let on_leg = carries_a_leg(nic, carriers);
     let shown: Vec<&WiredValue> = nic
         .values
         .iter()
-        .filter(|v| judged(nic, v.keyword, carriers))
+        .filter(|v| judged(nic, v, carriers))
         .collect();
     let verdicts: Vec<Verdict> = shown.iter().map(|v| verdict(v)).collect();
-    let ok = if nic.values.is_empty() || nic.device.is_none() || verdicts.contains(&Verdict::Unread)
-    {
+    let ok = if unreadable(nic, &verdicts, on_leg) {
         None
     } else {
-        Some(verdicts.iter().all(|v| *v == Verdict::Holds))
+        let driver_holds = !on_leg || driver_problem(nic).is_none();
+        Some(driver_holds && verdicts.iter().all(|v| *v == Verdict::Holds))
     };
     WiredNicView {
         guid: nic.guid.clone(),
@@ -371,30 +541,29 @@ pub fn view_on(nic: &WiredNicFacts, carriers: &[String]) -> WiredNicView {
     }
 }
 
-/// A wired adapter whose every value holds (the tests' fixture).
+/// A wired adapter whose every value holds (the tests' fixture): an Intel
+/// adapter, which no entry of the standard judges.
 #[cfg(test)]
 pub fn example(guid: &str, name: &str) -> WiredNicFacts {
-    let zero = |keyword| WiredValue {
-        keyword,
-        value: Reading::Value("0".to_string()),
-        offered: true,
-    };
-    WiredNicFacts {
+    let device = r"PCI\VEN_8086&DEV_15F3&SUBSYS_00008086\3&11583659&0&E0";
+    let mut nic = WiredNicFacts {
         guid: guid.to_string(),
         name: Some(name.to_string()),
-        description: None,
-        device: Some(r"PCI\VEN_10EC&DEV_8125\0".to_string()),
-        values: ALWAYS
-            .iter()
-            .chain(WHERE_PRESENT.iter())
-            .map(|&k| zero(k))
-            .chain([WiredValue {
-                keyword: PNP_CAPABILITIES,
-                value: Reading::Value("24".to_string()),
-                offered: true,
-            }])
-            .collect(),
-    }
+        device: Some(device.to_string()),
+        ..WiredNicFacts::default()
+    };
+    nic.driver.hardware_id = nic.device.clone();
+    let standard = nic_standard::embedded().expect("the standard parses");
+    nic.values = rules(standard, &[])
+        .into_iter()
+        .map(|(keyword, rule)| WiredValue {
+            keyword,
+            rule,
+            value: Reading::Value(if rule == Rule::PnP { "24" } else { "0" }.to_string()),
+            offered: true,
+        })
+        .collect();
+    nic
 }
 
 #[cfg(test)]
