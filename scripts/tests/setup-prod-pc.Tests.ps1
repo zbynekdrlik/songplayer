@@ -600,6 +600,8 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, dstack''s NIC standard
         $script:LegValues = @(Get-ProdPcEntryValues $entry | Where-Object { $script:Wired -notcontains $_.Keyword -and $_.Keyword -ne 'PnPCapabilities' })
         # The entry's values a fresh driver must hold (absent fails), as planned.
         $script:LegRequired = @($script:LegValues | Where-Object { -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
+        # The entry's keywords an every-NIC rule also names, absent failing.
+        $script:LegRequiredShared = @(Get-ProdPcEntryValues $entry | Where-Object { $script:Wired -contains $_.Keyword -and -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
         # A carrier whose every leg value is at the standard's.
         function New-StandardSettings {
             $settings = [ordered]@{}
@@ -728,6 +730,38 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, dstack''s NIC standard
         @($own | Where-Object { $_.Name -in @('*JumboPacket', '*LsoV2IPv4', 'EnableUSBInterrupt', '*InterruptModeration') }) | Should -HaveCount 0
         # after every other value of the adapter, its restart covers them
         @(Get-NicActions $facts)[-1].Kind | Should -BeExactly 'nic_advanced'
+    }
+
+    # dstack#551 (standard version 13): on the leg the entry's absent decides
+    # a keyword an every-NIC rule also names; absent = no value written. The
+    # 11.19 RTL8156B driver declares none of them, so they are written to the
+    # class key there (resolume-snv holds 0 for each); off the leg the
+    # every-NIC rule alone lets them be absent.
+    It 'writes the entry''s every-NIC keywords on the leg even where the driver does not offer them' {
+        $shared = @($script:Wired | Where-Object { $script:LegRequiredShared -contains $_ })
+        $shared.Count | Should -BeGreaterThan 0
+        $settings = New-StandardSettings
+        foreach ($keyword in $script:Wired) { $settings.PSObject.Properties.Remove($keyword) }
+        $adapter = New-Adapter 'Ethernet 4' '0014' -Settings $settings -PnpDeviceId $script:Rtl8156
+        $adapter | Add-Member -NotePropertyName driver_keywords -NotePropertyValue @($script:LegValues | ForEach-Object { $_.Keyword }) -Force
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($adapter) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        @(Get-NicActions $facts | Where-Object { $_.Kind -eq 'nic_value' } | ForEach-Object { "$($_.Name) $($_.Current) $($_.Wanted)" }) | Should -Be @($shared | ForEach-Object { "$_ (none) 0" })
+        $facts.dante_leg = $false
+        @(Get-NicActions $facts | Where-Object { $_.Kind -eq 'nic_value' }) | Should -HaveCount 0
+    }
+
+    It 'refuses a standard whose every-NIC off value the leg entry does not take' {
+        $standard = $script:NicStandard | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $entry = Find-ProdPcNicEntry -Standard $standard -HardwareId $script:Rtl8156
+        @($entry.values | Where-Object { $_.key -eq '*EEE' })[0].expected = '1'
+        $adapter = New-Adapter 'Ethernet 4' '0014' -Settings (New-StandardSettings) -PnpDeviceId $script:Rtl8156
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($adapter) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $facts | Add-Member -NotePropertyName nic_standard -NotePropertyValue $standard -Force
+        { Get-ProdPcPlan -Facts $facts } | Should -Throw "*`*EEE is 0 by*entry wants '1'*"
     }
 
     It 'plans nothing on a carrier at the standard, and sets a value off it' {

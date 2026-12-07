@@ -588,14 +588,21 @@ app.get("/api/v1/playlists/:id/audio", async (req, res) => {
     res.status(404).end();
     return;
   }
-  // #355: as the server — the node's profile, the set this playlist plays
-  // (`pp` only with PP's copy) and PP's copy.
+  // #355 / #358: as the server — the node's profile, the set this playlist
+  // plays, the values that play (under PP: the edit made here, else PP's
+  // copy, else the row) and PP's copy.
   const activeProfile = fxProfile(settings.audio_fx_profile);
   const copy = playlistFxPp.get(id) ?? null;
+  const edit = playlistFxPpEdit.get(id) ?? null;
+  const working = activeProfile === "pp" ? (edit ?? copy) : null;
+  const row = playlistAudioOf(id);
   res.json({
-    ...playlistAudioOf(id),
+    gain_db: working ? working.gain_db : row.gain_db,
+    eq: working ? working.eq : row.eq,
+    generation: row.generation,
     active_profile: activeProfile,
-    source: activeProfile === "pp" && copy ? "pp" : "snv",
+    source: working ? "pp" : "snv",
+    edited: activeProfile === "pp" && edit !== null,
     pp: copy,
   });
 });
@@ -632,11 +639,22 @@ app.put("/api/v1/playlists/:id/audio", async (req, res) => {
     q: b.q ?? Math.SQRT1_2,
     enabled: b.enabled ?? true,
   }));
-  // #355: under `pp` with PP's copy the row is written, the copy keeps
-  // playing (the live register's generation stays).
-  const copyPlays = fxProfile(settings.audio_fx_profile) === "pp" && playlistFxPp.has(id);
-  const generation = playlistAudioOf(id).generation + (copyPlays ? 0 : 1);
-  playlistAudio.set(id, { gain_db: req.body.gain_db ?? 0, eq, generation });
+  // #358: a save made under a profile switched since the load is refused.
+  if (
+    req.query.profile !== undefined &&
+    fxProfile(String(req.query.profile)) !== fxProfile(settings.audio_fx_profile)
+  ) {
+    res.status(409).type("text/plain").send("the playlist sound profile switched since the load");
+    return;
+  }
+  // #358: under `pp` the edit is written (it plays), SNV's own row stays.
+  const generation = playlistAudioOf(id).generation + 1;
+  if (fxProfile(settings.audio_fx_profile) === "pp") {
+    playlistFxPpEdit.set(id, { gain_db: req.body.gain_db ?? 0, eq });
+    playlistAudio.set(id, { ...playlistAudioOf(id), generation });
+  } else {
+    playlistAudio.set(id, { gain_db: req.body.gain_db ?? 0, eq, generation });
+  }
   res.status(204).end();
 });
 app.get("/__mock/playlist-audio", (_req, res) => {
@@ -644,6 +662,7 @@ app.get("/__mock/playlist-audio", (_req, res) => {
     puts: playlistAudioPuts,
     last: playlistAudioPuts.length > 0 ? playlistAudioPuts[playlistAudioPuts.length - 1].body : null,
     stored: Object.fromEntries(playlistAudio),
+    pp_edit: Object.fromEntries(playlistFxPpEdit),
   });
 });
 // #355: PP's copies (profile `pp`) and their receipt, as SNV stores a push
@@ -651,6 +670,8 @@ app.get("/__mock/playlist-audio", (_req, res) => {
 // unmatched}`; `/__mock/playlist-audio-reset` clears them too).
 let playlistFxPp = new Map();
 let playlistFxPpReceipt = null;
+// #358: the edits made under the PP profile (`pp_edit`).
+let playlistFxPpEdit = new Map();
 app.post("/__mock/playlist-fx-pp", (req, res) => {
   const { copies = {}, received_at_ms = Date.now(), unmatched = [] } = req.body ?? {};
   playlistFxPp = new Map(
@@ -666,6 +687,7 @@ app.post("/__mock/playlist-audio-reset", (_req, res) => {
   playlistAudio = new Map();
   playlistFxPp = new Map();
   playlistFxPpReceipt = null;
+  playlistFxPpEdit = new Map();
   playlistAudioPuts = [];
   playlistAudioDelayMs = 0;
   playlistAudioPutDelayMs = 0;
@@ -1521,6 +1543,13 @@ app.patch("/api/v1/settings", (req, res) => {
     res.status(400).send(refusal);
     return;
   }
+  // #358: a switch INTO the PP profile loads PP's copy afresh (the edits
+  // made under PP are dropped), as `playlist_fx_profile::switch_loads`.
+  const entersPp =
+    req.body.audio_fx_profile !== undefined &&
+    fxProfile(settings.audio_fx_profile) !== "pp" &&
+    fxProfile(req.body.audio_fx_profile) === "pp";
+  if (entersPp) playlistFxPpEdit = new Map();
   for (const [key, value] of Object.entries(req.body)) {
     if (value === SECRET_MASK && isSecretSetting(key)) {
       continue;

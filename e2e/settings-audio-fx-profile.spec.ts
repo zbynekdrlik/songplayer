@@ -6,10 +6,11 @@ import { test, expect, type Page } from "@playwright/test";
 // picks "Spoločná akcia s PP" and saves: ONE PATCH carries
 // `audio_fx_profile: "pp"`, the choice survives a reload, a save that does
 // not touch it never sends it, a bad value is refused. Under the select:
-// when PP's set last came and what it left out. The Dashboard's "Zvuk
-// playlistu" panel then shows PP's copy READ-ONLY for a playlist PP sent,
-// and stays editable (with a note) for one it did not. Zero console errors
-// is each test's last assertion.
+// when PP's set last came and what it left out. #358: the Dashboard's "Zvuk
+// playlistu" panel then LOADS PP's copy as an editable set (a change plays
+// at once, SNV's own set is kept; a switch into PP loads PP's copy again),
+// and a playlist PP did not send starts from SNV's values, with a note.
+// Zero console errors is each test's last assertion.
 
 const ALLOWED_CONSOLE = [
   /WebSocket connection/,
@@ -153,7 +154,7 @@ async function openPanel(page: Page) {
   await toggle.click();
 }
 
-test("under PP's set the panel shows PP's copy read-only and saves nothing (#355)", async ({
+test("under PP's set the panel loads PP's copy EDITABLE and a change plays it, SNV's own set kept (#358)", async ({
   page,
   request,
 }) => {
@@ -173,21 +174,37 @@ test("under PP's set the panel shows PP's copy read-only and saves nothing (#355
   await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
   await openPanel(page);
   await expect(page.getByTestId("playlist-audio-pp-note")).toHaveText(
-    "Nastavenie z PP (spoločná akcia) — len na čítanie, upravuje sa na PP.",
+    "Spoločná akcia s PP: hrá nastavenie z PP, načítané pri prepnutí. Úpravy platia len pre spoločnú akciu, nastavenie SNV ostáva.",
   );
-  await expect(page.getByTestId("playlist-audio-pp-gain")).toHaveText("−6,0 dB");
-  await expect(page.getByTestId("playlist-audio-pp-band")).toHaveCount(1);
-  await expect(page.getByTestId("playlist-audio-pp-band")).toContainText("80 Hz");
-  // Nothing to edit: no curve, no volume slider, no add buttons.
-  await expect(page.getByTestId("playlist-audio-curve")).toHaveCount(0);
-  await expect(page.getByTestId("playlist-audio-gain")).toHaveCount(0);
-  await expect(page.locator('[data-testid^="playlist-audio-add-"]')).toHaveCount(0);
+  // PP's values are loaded into the ordinary editable panel.
+  await expect(page.getByTestId("playlist-audio-gain-value")).toHaveText("−6,0 dB");
+  await expect(page.getByTestId("playlist-audio-curve")).toBeVisible();
+  await expect(page.getByTestId("playlist-audio-gain")).toBeVisible();
+  // A double-click resets the volume to 0 dB: sent at once, it plays.
+  const put = page.waitForRequest((r) => r.method() === "PUT" && /\/playlists\/1\/audio/.test(r.url()));
+  await page.getByTestId("playlist-audio-gain-value").dblclick();
+  const sent = await put;
+  expect(new URL(sent.url()).searchParams.get("profile"), "the save names the loaded profile").toBe("pp");
+  expect(sent.postDataJSON().gain_db).toBe(0);
+  await expect(page.getByTestId("playlist-audio-status")).toHaveText("Uložené");
   const mock = await (await request.get("/__mock/playlist-audio")).json();
-  expect(mock.puts).toHaveLength(0);
+  expect(mock.pp_edit["1"].gain_db).toBe(0);
+  expect(mock.stored["1"].gain_db).toBe(-2);
+  // The next open shows the edit, not PP's copy again.
+  const toggle = page.getByTestId("playlist-audio-toggle");
+  await toggle.click();
+  await toggle.click();
+  await expect(page.getByTestId("playlist-audio-gain-value")).toHaveText("0,0 dB", { timeout: 10000 });
+  // Back to SNV and into PP again: PP's copy is loaded afresh.
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "snv" } });
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
+  await toggle.click();
+  await toggle.click();
+  await expect(page.getByTestId("playlist-audio-gain-value")).toHaveText("−6,0 dB", { timeout: 10000 });
   expect(realConsoleErrors()).toEqual([]);
 });
 
-test("under PP's set a playlist PP did not send stays editable, with a note (#355)", async ({
+test("under PP's set a playlist PP did not send is editable from SNV's values, with a note (#358)", async ({
   page,
   request,
 }) => {
@@ -197,10 +214,46 @@ test("under PP's set a playlist PP did not send stays editable, with a note (#35
   await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
   await openPanel(page);
   await expect(page.getByTestId("playlist-audio-pp-missing")).toHaveText(
-    "Spoločná akcia s PP: PP tento playlist neposlalo — hrá nastavenie SNV.",
+    "Spoločná akcia s PP: PP tento playlist neposlalo — úpravy platia len pre spoločnú akciu, nastavenie SNV ostáva.",
   );
   await expect(page.getByTestId("playlist-audio-curve")).toBeVisible();
-  await expect(page.getByTestId("playlist-audio-pp")).toHaveCount(0);
+  await expect(page.getByTestId("playlist-audio-pp-note")).toHaveCount(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a playlist PP did not send keeps its note after an edit under PP (#358)", async ({ page, request }) => {
+  await request.post("/__mock/playlist-fx-pp", {
+    data: { copies: { "2": { gain_db: -6, eq: [] } } },
+  });
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
+  await openPanel(page);
+  await expect(page.getByTestId("playlist-audio-pp-missing")).toBeVisible();
+  await page.getByTestId("playlist-audio-add-peak").click();
+  await expect(page.getByTestId("playlist-audio-status")).toHaveText("Uložené");
+  const toggle = page.getByTestId("playlist-audio-toggle");
+  await toggle.click();
+  await toggle.click();
+  await expect(page.getByTestId("playlist-audio-pp-missing")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("playlist-audio-pp-note")).toHaveCount(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a panel opened before a profile switch saves nothing and says so (#358)", async ({ page, request }) => {
+  await request.post("/__mock/playlist-audio-set", {
+    data: { id: 1, fx: { gain_db: -2, eq: [] } },
+  });
+  await openPanel(page);
+  await expect(page.getByTestId("playlist-audio-curve")).toBeVisible({ timeout: 10000 });
+  await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
+  await page.getByTestId("playlist-audio-gain-value").dblclick();
+  await expect(page.getByTestId("playlist-audio-status")).toHaveText(
+    "Neuložené: profil zvuku playlistov sa medzitým prepol — zavri a otvor panel.",
+  );
+  const mock = await (await request.get("/__mock/playlist-audio")).json();
+  expect(mock.stored["1"].gain_db).toBe(-2);
+  expect(mock.pp_edit).toEqual({});
+  // The 409 is an expected answer the browser logs as a failed resource.
+  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*409/.test(m));
   expect(realConsoleErrors()).toEqual([]);
 });
 
@@ -210,7 +263,7 @@ test("under SNV's own set the panel is as before, no PP note (#355)", async ({ p
   });
   await openPanel(page);
   await expect(page.getByTestId("playlist-audio-curve")).toBeVisible({ timeout: 10000 });
-  await expect(page.getByTestId("playlist-audio-pp")).toHaveCount(0);
+  await expect(page.getByTestId("playlist-audio-pp-note")).toHaveCount(0);
   await expect(page.getByTestId("playlist-audio-pp-missing")).toHaveCount(0);
   expect(realConsoleErrors()).toEqual([]);
 });
@@ -226,7 +279,7 @@ test("a switch made while the panel is closed shows at its next open (#355)", as
   await expect(toggle).toHaveText("▶ Zvuk playlistu");
   await request.patch("/api/v1/settings", { data: { audio_fx_profile: "pp" } });
   await toggle.click();
-  await expect(page.getByTestId("playlist-audio-pp-gain")).toHaveText("−6,0 dB", { timeout: 10000 });
-  await expect(page.getByTestId("playlist-audio-curve")).toHaveCount(0);
+  await expect(page.getByTestId("playlist-audio-gain-value")).toHaveText("−6,0 dB", { timeout: 10000 });
+  await expect(page.getByTestId("playlist-audio-pp-note")).toBeVisible();
   expect(realConsoleErrors()).toEqual([]);
 });

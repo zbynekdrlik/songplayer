@@ -285,7 +285,7 @@ test("dragging a peak's handle moves its frequency and gain live, throttled, bef
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-      if (method === "PUT" && url.endsWith("/audio")) sends.push(performance.now());
+      if (method === "PUT" && /\/audio(\?|$)/.test(url)) sends.push(performance.now());
       return original(input, init);
     };
   });
@@ -649,7 +649,7 @@ test("a save the server refuses says so, and the next change goes out (#278)", a
   try {
     await page.getByTestId("playlist-audio-add-peak").click();
     await expect(page.getByTestId("playlist-audio-status")).toHaveText(
-      `Uloženie zlyhalo: PUT /api/v1/playlists/${PID}/audio → 500`,
+      `Uloženie zlyhalo: PUT /api/v1/playlists/${PID}/audio?profile=snv → 500`,
     );
     await request.post("/__mock/playlist-audio-put-status", { data: { status: 0 } });
     await page.getByTestId("playlist-audio-add-low_shelf").click();

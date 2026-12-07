@@ -318,7 +318,7 @@ function Get-ProdPcNicGroups {
 
 # The dstack tag the standard is read at (the same as the crates' pin).
 function Get-ProdPcDstackTag {
-    return 'v0.6.251'
+    return 'v0.6.257'
 }
 
 # The sha256 of that file at that tag (the fixture's: the gate's Rust test
@@ -328,7 +328,7 @@ function Get-ProdPcDstackTag {
 # hash is refused, so the script never sets a standard the gate does not
 # judge by.
 function Get-ProdPcNicStandardSha256 {
-    return '96a0043c2fcff761735754895f9b569dcbe8408e28d430176668663e02381a54'
+    return '31b70d7ace5bfa549b162d5fef58310329c0677f4bde1877a57621015403b4dd'
 }
 
 function Get-ProdPcNicStandardUrl {
@@ -714,12 +714,33 @@ function Add-ProdPcEveryNicReview {
         # The two every-NIC rules: a keyword the driver does not offer and
         # the registry does not hold passes (the standard's every_nic); one
         # there is written in the class key, offered or not (the old
-        # undeclared values written before issue 346 are kept at 0).
+        # undeclared values written before issue 346 are kept at 0). On the
+        # adapter carrying the Dante leg a keyword its entry names too with
+        # absent fail is written whether offered or not (dstack#551: the
+        # entry's absent decides, absent = no value written).
+        $legShared = @()
+        if ($guid -eq $carrier) {
+            $legEntry = Find-ProdPcNicEntry -Standard $standard -HardwareId (Get-ProdPcHardwareId $adapter)
+            if ($null -ne $legEntry) {
+                $legWants = @(Get-ProdPcEntryValues $legEntry)
+                $legShared = @($legWants | Where-Object { -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
+                # The rule's off value is what is written: it must hold the
+                # entry too (the gate judges both there), never a value the
+                # gate would refuse.
+                foreach ($rule in $rules) {
+                    foreach ($want in @($legWants | Where-Object { $_.Keyword -eq $rule.Keyword })) {
+                        if (-not (Test-ProdPcEntryValueHolds -Want $want -Value $rule.Off[0])) {
+                            throw "dstack's NIC standard: $($rule.Keyword) is $($rule.Off[0]) by $($rule.Rule) but the entry wants '$($want.Expected -join "' or '")'"
+                        }
+                    }
+                }
+            }
+        }
         foreach ($rule in $rules) {
             $keyword = $rule.Keyword
             if ($taken.ContainsKey($keyword)) { continue }
             $member = Find-ProdPcMember -Object $settings -Name $keyword
-            if ($null -eq $member -and -not (Test-ProdPcDriverOffers -Adapter $adapter -Keyword $keyword)) { continue }
+            if ($null -eq $member -and $legShared -notcontains $keyword -and -not (Test-ProdPcDriverOffers -Adapter $adapter -Keyword $keyword)) { continue }
             $value = if ($null -ne $member) { ([string]$member.Value).Trim() } else { '(none)' }
             if ($null -ne $member -and @($rule.Off | Where-Object { $_ -ieq $value }).Count -gt 0) { continue }
             $Actions.Add((New-ProdPcAction -Area 'nic' -Name $keyword -Current $value -Wanted $rule.Off[0] -Reason "dstack's NIC standard, $($rule.Rule) on every wired adapter (issue 285 / 346)" -Kind 'nic_value' -Target $target))

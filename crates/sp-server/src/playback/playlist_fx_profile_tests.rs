@@ -4,7 +4,7 @@
 use sp_core::audio_fx::PlaylistFx;
 use sp_core::audio_fx_profile::{FxProfile, SETTING_AUDIO_FX_PROFILE};
 
-use super::{active_fx, active_set, announce, apply, pp_count, run, source_of, status, sync};
+use super::{active_fx, active_set, announce, apply, pp_count, run, status, sync};
 use crate::db::models_playlist_fx::set_playlist_fx;
 use crate::db::models_playlist_fx_profiles::{PROFILE_PP, replace_profile};
 use crate::playback::playlist_fx::{FxRegister, load_all};
@@ -153,15 +153,6 @@ async fn apply_counts_and_skips_an_unchanged_slot() {
 }
 
 #[tokio::test]
-async fn the_source_of_a_playlist_follows_the_profile_and_its_copy() {
-    let pool = pool().await;
-    assert_eq!(source_of(&pool, 1).await.unwrap(), FxProfile::Snv);
-    set_profile(&pool, "pp").await;
-    assert_eq!(source_of(&pool, 1).await.unwrap(), FxProfile::Pp);
-    assert_eq!(source_of(&pool, 2).await.unwrap(), FxProfile::Snv);
-}
-
-#[tokio::test]
 async fn the_status_names_the_set_the_receipt_and_the_playlists_without_a_copy() {
     let pool = pool().await;
     set_profile(&pool, "pp").await;
@@ -225,4 +216,17 @@ async fn the_pass_follows_a_switch_and_ends_on_shutdown() {
         .await
         .expect("the pass ends on shutdown")
         .unwrap();
+}
+
+/// #358: only a PATCH that stores `pp` while another profile was active
+/// loads PP's copy; keeping `pp`, another key, or `snv` does not.
+#[test]
+fn only_a_switch_into_pp_loads_the_copy() {
+    use super::enters_pp;
+    let w = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+    assert!(enters_pp(FxProfile::Snv, &w("audio_fx_profile", "pp")));
+    assert!(!enters_pp(FxProfile::Pp, &w("audio_fx_profile", "pp")));
+    assert!(!enters_pp(FxProfile::Snv, &w("audio_fx_profile", "snv")));
+    assert!(!enters_pp(FxProfile::Snv, &w("gemini_model", "pp")));
+    assert!(!enters_pp(FxProfile::Pp, &w("audio_fx_profile", "snv")));
 }
