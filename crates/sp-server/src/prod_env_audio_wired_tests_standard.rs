@@ -345,7 +345,7 @@ fn an_unread_keyword_list_is_taken_as_offered() {
         offered: false,
         rule: Rule::Leg(want),
     };
-    assert_eq!(verdict(&unread), Verdict::Unread);
+    assert_eq!(verdict(&unread, true), Verdict::Unread);
 }
 
 /// A driver fact that cannot be read leaves the leg's adapter unreadable,

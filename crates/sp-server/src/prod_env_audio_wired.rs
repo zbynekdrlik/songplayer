@@ -51,30 +51,45 @@ pub const IF_TYPE_ETHERNET: u32 = 6;
 pub enum Rule {
     /// [`PNP_CAPABILITIES`]: [`NDIS_DEVICE_DISABLE_PM`] set.
     PnP,
-    /// dstack's every-NIC rules (`eee`, `every_nic`), on every adapter.
-    Every(&'static Want),
+    /// dstack's every-NIC rules (`eee`, `every_nic`), on every adapter,
+    /// with the matched entry's own value when it names the keyword too
+    /// (dstack#551: on a Dante leg, where SongPlayer judges the entry, the
+    /// value must hold both and the ENTRY's absent decides an absent one).
+    Every(&'static Want, Option<&'static Want>),
     /// The matched entry's value: judged only on an adapter that carries a
     /// Dante leg ([`judged`]).
     Leg(&'static Want),
 }
 
 impl Rule {
-    /// A driver without the keyword passes.
-    fn absent_passes(self) -> bool {
+    /// The entry's value judged beside an every-NIC rule: only on a
+    /// Dante leg, the one adapter SongPlayer judges an entry on.
+    fn entry_on(self, on_leg: bool) -> Option<&'static Want> {
         match self {
-            Rule::PnP => false,
-            Rule::Every(want) | Rule::Leg(want) => want.absent_passes,
+            Rule::Every(_, entry) if on_leg => entry,
+            _ => None,
         }
     }
 
-    /// Whether a value read as `text` holds.
-    fn holds(self, text: &str) -> bool {
-        match self {
+    /// A keyword with no value written passes (dstack#551: absent = no
+    /// value written; the entry's absent decides where it is judged).
+    fn absent_passes(self, on_leg: bool) -> bool {
+        match (self, self.entry_on(on_leg)) {
+            (_, Some(entry)) => entry.absent_passes,
+            (Rule::PnP, None) => false,
+            (Rule::Every(want, _) | Rule::Leg(want), None) => want.absent_passes,
+        }
+    }
+
+    /// Whether a value read as `text` holds: either FAIL fails.
+    fn holds(self, text: &str, on_leg: bool) -> bool {
+        let own = match self {
             Rule::PnP => text
                 .parse::<u32>()
                 .is_ok_and(|n| (n & NDIS_DEVICE_DISABLE_PM) != 0),
-            Rule::Every(want) | Rule::Leg(want) => want.holds(text),
-        }
+            Rule::Every(want, _) | Rule::Leg(want) => want.holds(text),
+        };
+        own && self.entry_on(on_leg).is_none_or(|entry| entry.holds(text))
     }
 }
 
@@ -167,19 +182,21 @@ pub enum Verdict {
     Unread,
 }
 
-/// A value's verdict. Absent holds only where the standard says `absent:
-/// pass`; one the driver does not offer is never judged by what the
-/// registry holds (it holds as absent there, else it names the driver).
-pub fn verdict(value: &WiredValue) -> Verdict {
+/// A value's verdict on an adapter (`on_leg`: it carries a Dante leg).
+/// Absent holds only where the standard says `absent: pass`; one the
+/// driver does not offer is never judged by what the registry holds (it
+/// holds as absent there, else it names the driver).
+pub fn verdict(value: &WiredValue, on_leg: bool) -> Verdict {
+    let absent_passes = value.rule.absent_passes(on_leg);
     let text = match &value.value {
         Reading::Unread => return Verdict::Unread,
-        _ if !value.offered && value.rule.absent_passes() => return Verdict::Holds,
+        _ if !value.offered && absent_passes => return Verdict::Holds,
         _ if !value.offered => return Verdict::NotOffered,
-        Reading::Absent if value.rule.absent_passes() => return Verdict::Holds,
+        Reading::Absent if absent_passes => return Verdict::Holds,
         Reading::Absent => return Verdict::Missing,
         Reading::Value(text) => text.trim(),
     };
-    if value.rule.holds(text) {
+    if value.rule.holds(text, on_leg) {
         Verdict::Holds
     } else {
         Verdict::Wrong(text.to_string())
@@ -251,9 +268,9 @@ fn wired_nic(reg: &dyn RegistryRead, guid: &str, errors: &mut Vec<String>) -> Wi
 /// The values an adapter is judged on, in order: the every-NIC rules'
 /// keywords (each once), [`PNP_CAPABILITIES`], then the matched entry's
 /// values not listed yet. A keyword both an entry and an every-NIC rule name
-/// is judged by the every-NIC rule (the entry's values agree on the value, a
-/// test keeps them so; only `absent` differs: the standard's `every_nic`
-/// passes a keyword the driver does not offer).
+/// is ONE value judged by both (dstack#551, standard version 13): the
+/// every-NIC rule everywhere, and on a Dante leg the entry beside it, whose
+/// absent decides a keyword with no value written.
 fn rules(
     standard: &'static NicStandard,
     entry: &'static [EntryValue],
@@ -261,9 +278,15 @@ fn rules(
     let mut rules: Vec<(&'static str, Rule)> = Vec::new();
     let listed =
         |rules: &[(&str, Rule)], k: &str| rules.iter().any(|(r, _)| r.eq_ignore_ascii_case(k));
+    let named = |k: &str| {
+        entry
+            .iter()
+            .find(|v| v.keyword.eq_ignore_ascii_case(k))
+            .map(|v| &v.want)
+    };
     for v in standard.wired() {
         if !listed(&rules, &v.keyword) {
-            rules.push((v.keyword.as_str(), Rule::Every(&v.want)));
+            rules.push((v.keyword.as_str(), Rule::Every(&v.want, named(&v.keyword))));
         }
     }
     rules.push((PNP_CAPABILITIES, Rule::PnP));
@@ -287,7 +310,7 @@ fn value_of(
     rule: Rule,
 ) -> Result<Reading<String>, u32> {
     let value = reading_of(reg.value(key, keyword))?;
-    if value != Reading::Absent || !matches!(rule, Rule::Every(_)) {
+    if value != Reading::Absent || !matches!(rule, Rule::Every(..)) {
         return Ok(value);
     }
     reading_of(reg.value(&format!(r"{key}\Ndi\Params\{keyword}"), "default"))
@@ -463,7 +486,7 @@ pub fn problems_besides(
             .values
             .iter()
             .filter(|v| judged(nic, v, carriers))
-            .map(|v| (v.keyword, verdict(v)))
+            .map(|v| (v.keyword, verdict(v, on_leg)))
             .collect();
         let only: Vec<Verdict> = verdicts.iter().map(|(_, v)| v.clone()).collect();
         let mut driver_named = false;
@@ -513,7 +536,7 @@ pub fn view_on(nic: &WiredNicFacts, carriers: &[String]) -> WiredNicView {
         .iter()
         .filter(|v| judged(nic, v, carriers))
         .collect();
-    let verdicts: Vec<Verdict> = shown.iter().map(|v| verdict(v)).collect();
+    let verdicts: Vec<Verdict> = shown.iter().map(|v| verdict(v, on_leg)).collect();
     let ok = if unreadable(nic, &verdicts, on_leg) {
         None
     } else {
