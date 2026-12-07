@@ -752,6 +752,18 @@ Describe 'Get-ProdPcPlan: every wired adapter (issue 285, dstack''s NIC standard
         @(Get-NicActions $facts | Where-Object { $_.Kind -eq 'nic_value' }) | Should -HaveCount 0
     }
 
+    It 'refuses a standard whose every-NIC off value the leg entry does not take' {
+        $standard = $script:NicStandard | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $entry = Find-ProdPcNicEntry -Standard $standard -HardwareId $script:Rtl8156
+        @($entry.values | Where-Object { $_.key -eq '*EEE' })[0].expected = '1'
+        $adapter = New-Adapter 'Ethernet 4' '0014' -Settings (New-StandardSettings) -PnpDeviceId $script:Rtl8156
+        $facts = Read-Fixture 'fresh'
+        $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @($adapter) -Force
+        $facts | Add-Member -NotePropertyName dante_leg -NotePropertyValue $true -Force
+        $facts | Add-Member -NotePropertyName nic_standard -NotePropertyValue $standard -Force
+        { Get-ProdPcPlan -Facts $facts } | Should -Throw "*`*EEE is 0 by*entry wants '1'*"
+    }
+
     It 'plans nothing on a carrier at the standard, and sets a value off it' {
         $facts = Read-Fixture 'fresh'
         $facts | Add-Member -NotePropertyName adapters -NotePropertyValue @(New-Adapter 'Ethernet 4' '0014' -Settings (New-StandardSettings) -PnpDeviceId $script:Rtl8156) -Force

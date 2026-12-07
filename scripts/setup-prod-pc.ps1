@@ -722,7 +722,18 @@ function Add-ProdPcEveryNicReview {
         if ($guid -eq $carrier) {
             $legEntry = Find-ProdPcNicEntry -Standard $standard -HardwareId (Get-ProdPcHardwareId $adapter)
             if ($null -ne $legEntry) {
-                $legShared = @(Get-ProdPcEntryValues $legEntry | Where-Object { -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
+                $legWants = @(Get-ProdPcEntryValues $legEntry)
+                $legShared = @($legWants | Where-Object { -not $_.AbsentPasses } | ForEach-Object { $_.Keyword })
+                # The rule's off value is what is written: it must hold the
+                # entry too (the gate judges both there), never a value the
+                # gate would refuse.
+                foreach ($rule in $rules) {
+                    foreach ($want in @($legWants | Where-Object { $_.Keyword -eq $rule.Keyword })) {
+                        if (-not (Test-ProdPcEntryValueHolds -Want $want -Value $rule.Off[0])) {
+                            throw "dstack's NIC standard: $($rule.Keyword) is $($rule.Off[0]) by $($rule.Rule) but the entry wants '$($want.Expected -join "' or '")'"
+                        }
+                    }
+                }
             }
         }
         foreach ($rule in $rules) {

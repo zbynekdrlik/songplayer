@@ -508,3 +508,33 @@ fn the_entry_is_matched_by_the_first_hardware_id() {
     reg.set(&key, "MatchingDeviceId", RegValue::Failed(5));
     assert_eq!(problems(&read(&reg)), unread);
 }
+
+/// dstack#551: on the leg a shared keyword must hold the every-NIC rule AND
+/// the entry (either FAIL fails); off the leg the rule alone. The file's
+/// shared values agree today, so the pin uses two wants that differ.
+#[test]
+fn a_shared_keyword_must_hold_both_on_the_leg() {
+    use super::super::nic_standard::{Compare, Want};
+    let want = |v: &str, absent_passes| -> &'static Want {
+        Box::leak(Box::new(Want {
+            expected: vec![v.to_string()],
+            compare: Compare::Equals,
+            absent_passes,
+        }))
+    };
+    let value = |text: &str| WiredValue {
+        keyword: "*EEE",
+        value: Reading::Value(text.to_string()),
+        offered: true,
+        rule: Rule::Every(want("0", true), Some(want("1", false))),
+    };
+    assert_eq!(verdict(&value("0"), true), Verdict::Wrong("0".to_string()));
+    assert_eq!(verdict(&value("1"), true), Verdict::Wrong("1".to_string()));
+    assert_eq!(verdict(&value("0"), false), Verdict::Holds);
+    let absent = WiredValue {
+        value: Reading::Absent,
+        ..value("0")
+    };
+    assert_eq!(verdict(&absent, true), Verdict::Missing);
+    assert_eq!(verdict(&absent, false), Verdict::Holds);
+}
