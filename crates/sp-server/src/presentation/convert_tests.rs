@@ -53,9 +53,9 @@ fn an_image_is_a_still_clip_at_1080p() {
         &probe(MediaKind::Image, Some("png"), None),
         Path::new(OUT),
     ));
-    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -loop 1 -framerate 25 -i /up/in.bin -t 10.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p -r 25 -c:v libx264"), "{a}");
-    assert!(a.contains("-tune stillimage -an"));
-    assert_eq!(STILL_MS, 10_000);
+    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -loop 1 -framerate 1 -i /up/in.bin -t 7200.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p -r 1 -c:v libx264"), "{a}");
+    assert!(a.contains("-tune stillimage -g 60 -an"));
+    assert_eq!(STILL_MS, 7_200_000);
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn an_audio_file_gets_a_black_picture_of_its_length() {
         &probe(MediaKind::Audio, None, None),
         Path::new(OUT),
     ));
-    assert!(unknown.contains("-t 10.000"), "{unknown}");
+    assert!(unknown.contains("-t 7200.000"), "{unknown}");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn no_sound_is_silence_as_long_as_the_picture() {
         Path::new(OUT),
     ));
     assert!(
-        image.contains("-t 10.000"),
+        image.contains("-t 7200.000"),
         "an image's silence is the still's length: {image}"
     );
 }

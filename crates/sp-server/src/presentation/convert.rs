@@ -8,9 +8,11 @@
 //!   or silence of its length when it has none;
 //! - an audio file: the same FLAC, with a black 1920×1080 picture of its
 //!   length (25 fps), so the pipeline plays it like any video;
-//! - an image: a still clip of [`STILL_MS`] at 1920×1080 (aspect kept,
-//!   black bars) and silence of the same length; the presentation plays it
-//!   looping, so it stays on until the next click.
+//! - an image: a still clip of [`STILL_MS`] (2 h) at 1920×1080 (aspect
+//!   kept, black bars), ONE picture a second with a key picture every
+//!   minute (a few MB, encoded in seconds; the program repeats each picture
+//!   at its own rate), and silence of the same length — so it stays on
+//!   until the next click.
 //!
 //! Each fn only builds the argument list (pure, tested); the import runs it.
 
@@ -19,8 +21,8 @@ use std::path::Path;
 
 use super::probe::{MediaKind, Probe};
 
-/// The length of an image's still clip, ms.
-pub const STILL_MS: u64 = 10_000;
+/// The length of an image's still clip, ms (2 h).
+pub const STILL_MS: u64 = 7_200_000;
 
 /// The loudness every presentation sound is brought to (as the songs').
 pub const LOUDNORM: &str = "loudnorm=I=-14:TP=-1:LRA=11";
@@ -61,18 +63,11 @@ pub fn video_args(input: &Path, probe: &Probe, out: &Path) -> Vec<OsString> {
             }
         }
         MediaKind::Image => {
-            args.extend(os(&["-loop", "1", "-framerate", "25", "-i"]));
+            args.extend(os(&["-loop", "1", "-framerate", "1", "-i"]));
             args.push(input.into());
-            args.extend(os(&[
-                "-t",
-                &seconds(STILL_MS),
-                "-vf",
-                SCALE_PAD,
-                "-r",
-                "25",
-            ]));
+            args.extend(os(&["-t", &seconds(STILL_MS), "-vf", SCALE_PAD, "-r", "1"]));
             args.extend(os(&X264));
-            args.extend(os(&["-tune", "stillimage"]));
+            args.extend(os(&["-tune", "stillimage", "-g", "60"]));
         }
         MediaKind::Audio => {
             let length = seconds(probe.duration_ms.unwrap_or(STILL_MS));
