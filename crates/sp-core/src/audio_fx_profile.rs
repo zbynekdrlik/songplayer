@@ -59,16 +59,19 @@ pub const LABEL_SK: &str = "Zvuk playlistov";
 
 /// Nastavenia's tooltip.
 pub const TOOLTIP_SK: &str = "Hlasitosť a ekvalizér každého playlistu. Pri spoločnej akcii s PP \
-     hrá SongPlayer na všetky výstupy s nastavením, ktoré má PP; playlist, ktorý PP neposlalo, \
-     hrá s nastavením SNV.";
+     hrá SongPlayer na všetky výstupy s nastavením, ktoré má PP; prepnutie ho načíta a dá sa \
+     ďalej upravovať (nastavenie SNV ostáva). Playlist, ktorý PP neposlalo, začína od \
+     nastavenia SNV.";
 
-/// The note on the Dashboard's sound panel while PP's copy plays.
-pub const PANEL_PP_SK: &str =
-    "Nastavenie z PP (spoločná akcia) — len na čítanie, upravuje sa na PP.";
+/// #358: the note on the Dashboard's sound panel while the PP set plays
+/// (PP's copy, loaded at the switch, or an edit of it made here).
+pub const PANEL_PP_SK: &str = "Spoločná akcia s PP: hrá nastavenie z PP, načítané pri prepnutí. \
+     Úpravy platia len pre spoločnú akciu, nastavenie SNV ostáva.";
 
-/// The note on the panel while PP's set plays but this playlist has no copy.
-pub const PANEL_NO_COPY_SK: &str =
-    "Spoločná akcia s PP: PP tento playlist neposlalo — hrá nastavenie SNV.";
+/// #358: the note on the panel under the PP set for a playlist PP did not
+/// send (it starts from SNV's values).
+pub const PANEL_NO_COPY_SK: &str = "Spoločná akcia s PP: PP tento playlist neposlalo — úpravy \
+     platia len pre spoločnú akciu, nastavenie SNV ostáva.";
 
 /// The stored `audio_fx_profile` read: `pp` (trimmed, any case) = [`FxProfile::Pp`];
 /// unset, blank or any other value = [`FxProfile::Snv`].

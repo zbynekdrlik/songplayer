@@ -9,6 +9,10 @@
 //!
 //! A push REPLACES its profile whole ([`replace_profile`], one transaction):
 //! a playlist PP no longer sends loses its copy.
+//!
+//! #358: profile [`PROFILE_PP_EDIT`] holds this node's edits under the PP
+//! profile ([`set_copy`]); a switch into `pp` drops them ([`clear_profile`]),
+//! so PP's copy is loaded again. A push never touches them.
 
 use sp_core::audio_fx::PlaylistFx;
 use sp_core::audio_fx_profile::{LocalPlaylist, youtube_playlist_id};
@@ -19,6 +23,10 @@ use super::models_playlist_fx::row_fx;
 
 /// The profile PP's pushed set is stored as.
 pub const PROFILE_PP: &str = "pp";
+
+/// #358: this node's own edits made while the PP profile plays (the
+/// working set the switch into `pp` loads afresh from PP's copy).
+pub const PROFILE_PP_EDIT: &str = "pp_edit";
 
 /// One playlist's copy of a profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +134,44 @@ pub async fn replace_profile(
     .execute(&mut *tx)
     .await?;
     tx.commit().await
+}
+
+/// #358: write `playlist_id`'s copy of `profile` (one row, replaced).
+pub async fn set_copy(
+    pool: &SqlitePool,
+    playlist_id: i64,
+    profile: &str,
+    fx: &PlaylistFx,
+    at_ms: i64,
+    from_node: &str,
+) -> Result<(), sqlx::Error> {
+    let eq = serde_json::to_string(&fx.eq).unwrap_or_else(|_| "[]".to_string());
+    sqlx::query(
+        "INSERT INTO playlist_fx_profiles \
+         (playlist_id, profile, audio_gain_db, audio_eq, received_at_ms, from_node) \
+         VALUES (?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(playlist_id, profile) DO UPDATE SET audio_gain_db = excluded.audio_gain_db, \
+         audio_eq = excluded.audio_eq, received_at_ms = excluded.received_at_ms, \
+         from_node = excluded.from_node",
+    )
+    .bind(playlist_id)
+    .bind(profile)
+    .bind(fx.gain_db)
+    .bind(eq)
+    .bind(at_ms)
+    .bind(from_node)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// #358: drop every copy of `profile`; how many went.
+pub async fn clear_profile(pool: &SqlitePool, profile: &str) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query("DELETE FROM playlist_fx_profiles WHERE profile = ?")
+        .bind(profile)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected())
 }
 
 /// `profile`'s last push, if one came.

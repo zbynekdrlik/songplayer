@@ -23,10 +23,10 @@
 //! server's 50 ms crossfade. All drawing numbers come from
 //! `sp_core::audio_fx` / `audio_fx_view`, the server's own formulas.
 //!
-//! #355: while the node plays PP's set (`audio_fx_profile` = `pp`) and PP
-//! sent this playlist, the panel shows PP's copy READ-ONLY ("nastavenie z
-//! PP", `pp_view`): it is edited on PP. A playlist PP did not send stays
-//! editable (its own set plays), with a note saying so.
+//! #355 / #358: while the node plays PP's set (`audio_fx_profile` = `pp`)
+//! the panel edits the values that play — PP's copy loaded at the switch,
+//! or an edit of it made here — with a note that SNV's own set stays. A
+//! playlist PP did not send starts from SNV's values, with its own note.
 //!
 //! The cards and the handles are keyed by a band id that lives only here
 //! (`EqEdit::ids`, parallel to `fx.eq`), so an edit never re-creates the
@@ -46,7 +46,7 @@ use sp_core::audio_fx_send::{
     ANSWER_TIMEOUT_MS, LateAnswer, NO_ANSWER_SK, SAVED_SK, SAVING_SK, SendGate, SendStep,
     answer_sk, late_answer,
 };
-use sp_core::audio_fx_view::{display_order, freq_label, gain_label, q_label, snap_gain};
+use sp_core::audio_fx_view::{display_order, gain_label, snap_gain};
 use wasm_bindgen::JsCast;
 
 use crate::api;
@@ -64,67 +64,17 @@ struct AudioView {
     active_profile: FxProfile,
     #[serde(default)]
     source: FxProfile,
-    #[serde(default)]
-    pp: Option<PpCopy>,
 }
 
-/// #355: PP's copy of this playlist's sound.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct PpCopy {
-    gain_db: f64,
-    eq: Vec<EqBand>,
-}
-
-/// Where the panel's sound comes from (the load's answer).
-#[derive(Debug, Clone, PartialEq)]
+/// The note over the panel (the load's answer, #358).
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Shown {
-    /// The node's own set, editable; `no_copy`: PP's set plays elsewhere,
-    /// this playlist has no copy.
-    Own { no_copy: bool },
-    /// PP's copy plays: read-only.
-    Pp(PpCopy),
-}
-
-/// PP's copy, read-only: its volume and each band in words.
-fn pp_view(copy: PpCopy) -> impl IntoView {
-    let bands = copy
-        .eq
-        .iter()
-        .enumerate()
-        .map(|(i, b)| {
-            let gain = if b.kind.uses_gain() {
-                format!(", {}", gain_label(b.gain_db))
-            } else {
-                String::new()
-            };
-            let off = if b.enabled { "" } else { " (vypnuté)" };
-            view! {
-                <li data-testid="playlist-audio-pp-band">
-                    {format!(
-                        "{}. {} {}{gain}, {}{off}",
-                        i + 1,
-                        b.kind.label_sk(),
-                        freq_label(b.freq_hz),
-                        q_label(b.q)
-                    )}
-                </li>
-            }
-        })
-        .collect_view();
-    view! {
-        <div class="playlist-audio-body" data-testid="playlist-audio-pp">
-            <span class="playlist-audio-status" data-testid="playlist-audio-pp-note">
-                {PANEL_PP_SK}
-            </span>
-            <div class="eq-param eq-volume">
-                <span class="eq-param-label">"Hlasitosť"</span>
-                <span class="eq-param-value" data-testid="playlist-audio-pp-gain">
-                    {gain_label(copy.gain_db)}
-                </span>
-            </div>
-            <ul class="playlist-audio-pp-bands">{bands}</ul>
-        </div>
-    }
+    /// SNV's own set plays: no note.
+    Own,
+    /// The PP set plays (its copy or an edit of it made here).
+    Pp,
+    /// The PP set plays elsewhere; PP did not send this playlist.
+    NoCopy,
 }
 
 /// The panel's edit state, shared by the curve and the band cards. Every
@@ -442,7 +392,7 @@ fn add_row(edit: EqEdit) -> impl IntoView {
 pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
     let open = RwSignal::new(false);
     let loaded = RwSignal::new(false);
-    let shown = RwSignal::new(Shown::Own { no_copy: false });
+    let shown = RwSignal::new(Shown::Own);
     let edit = EqEdit::new(playlist_id);
     // #355: each open loads anew; only the newest load may land (a slower
     // one from an earlier open carries an older sound).
@@ -463,11 +413,10 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
                     {
                         return;
                     }
-                    let now_shown = match (view.source, view.pp) {
-                        (FxProfile::Pp, Some(copy)) => Shown::Pp(copy),
-                        _ => Shown::Own {
-                            no_copy: view.active_profile == FxProfile::Pp,
-                        },
+                    let now_shown = match (view.active_profile, view.source) {
+                        (FxProfile::Pp, FxProfile::Pp) => Shown::Pp,
+                        (FxProfile::Pp, FxProfile::Snv) => Shown::NoCopy,
+                        _ => Shown::Own,
                     };
                     let _ = shown.try_set(now_shown);
                     edit.take_stored(PlaylistFx {
@@ -519,18 +468,17 @@ pub fn PlaylistAudio(playlist_id: i64) -> impl IntoView {
                     })
             }}
             {move || {
-                match (open.get() && loaded.get()).then(|| shown.get()) {
-                    Some(Shown::Pp(copy)) => Some(pp_view(copy).into_any()),
-                    _ => None,
-                }
-            }}
-            {move || {
-                (open.get() && loaded.get() && !matches!(shown.get(), Shown::Pp(_)))
+                (open.get() && loaded.get())
                     .then(|| {
-                        let no_copy = matches!(shown.get_untracked(), Shown::Own { no_copy: true });
+                        let note = shown.get_untracked();
                         view! {
                             <div class="playlist-audio-body">
-                                {no_copy.then(|| view! {
+                                {(note == Shown::Pp).then(|| view! {
+                                    <span class="playlist-audio-status" data-testid="playlist-audio-pp-note">
+                                        {PANEL_PP_SK}
+                                    </span>
+                                })}
+                                {(note == Shown::NoCopy).then(|| view! {
                                     <span class="playlist-audio-status" data-testid="playlist-audio-pp-missing">
                                         {PANEL_NO_COPY_SK}
                                     </span>

@@ -263,17 +263,29 @@ job; a per-output fx chain).
   crossfades only the playlists whose sound differs, through the DSP's
   2400-frame ramp, and leaves every other slot's generation as it was.
   One INFO per profile change (`playlist sound: the active set`).
-- **The dashboard API**: `GET …/audio` adds `active_profile`, `source`
-  (`pp` only with PP's copy) and `pp {gain_db, eq, received_at_ms,
-  from_node}` | null; `gain_db` / `eq` stay the row (SNV's own set). A
-  `PUT …/audio` writes the row always, the register only while the
-  playlist's `source` is `snv` (`source_of`; a failed read WARNs and
-  plays the row).
-- **The panel**: under `pp` with a copy, PP's copy READ-ONLY
-  (`playlist-audio-pp`: the note `PANEL_PP_SK`, the volume, one line per
-  band; no curve, no slider, nothing sent); under `pp` without a copy the
-  editable panel with the note `PANEL_NO_COPY_SK`
-  (`playlist-audio-pp-missing`). Loaded once per open (a switch while the
+- **#358 (the owner reversed the read-only copy, 5.12.2026): under `pp`
+  the set is EDITABLE here, and the switch LOADS.** Design: #358 comment.
+  - A local working set, profile **`pp_edit`** in the same V46 table (no
+    migration). Under `pp` a playlist plays its `pp_edit` row, else PP's
+    copy, else its own row (`active_set`, `pp_working`).
+  - The settings PATCH that moves `audio_fx_profile` INTO `pp` from
+    another value drops every `pp_edit` row (`enters_pp` +
+    `switch_loads`, under `WRITES`, after the setting is stored): PP's
+    last STORED copy plays again, so PP may be switched off. A PATCH that
+    keeps `pp` loads nothing.
+  - A push from PP replaces only profile `pp`: it never overwrites an
+    edit; an unedited playlist follows PP's newest copy.
+- **The dashboard API**: `GET …/audio` → `gain_db` / `eq` = the values
+  that PLAY (under `pp`: edit, else copy, else row), `active_profile`,
+  `source` (`pp` under `pp` with an edit or a copy), `edited`, and `pp
+  {gain_db, eq, received_at_ms, from_node}` | null (PP's copy as sent). A
+  `PUT …/audio` under `snv` writes the row; under `pp` the playlist's
+  `pp_edit` row (`from_node` `local`; 404 for an unknown playlist), never
+  the row; the register always (`write_set`).
+- **The panel**: always the editable panel. Under `pp` with an edit or a
+  copy the note `PANEL_PP_SK` (`playlist-audio-pp-note`), under `pp`
+  without either `PANEL_NO_COPY_SK` (`playlist-audio-pp-missing`, it
+  starts from SNV's values). Loaded once per open (a switch while the
   panel is open shows at its next open).
 - **Visible**: `/api/v1/status.audio_fx_profile` = `sp_core::audio_fx_profile::FxProfileStatus`
   `{active, pp_received_at_ms, pp_from_node, pp_copies, pp_unmatched,
@@ -301,13 +313,19 @@ job; a per-output fx chain).
 - **Tests**: `audio_fx_profile_tests.rs` (the switch, the id, the matcher,
   the texts), `models_playlist_fx_profiles_tests.rs`, `mod_tests_v46.rs`,
   `playlist_fx_profile_tests.rs` (the active set, a switch moves only the
-  changed slots), `playlist_audio_tests.rs::under_pp_a_put_writes_the_row_and_the_copy_keeps_playing`,
+  changed slots, `only_a_switch_into_pp_loads_the_copy`),
+  `playlist_audio_tests_pp_edit.rs` (#358 through the real router: a PUT
+  under `pp` plays at once and keeps SNV's row, a push never overwrites an
+  edit, the next switch loads again, no copy = start from SNV's values),
   `routes_tests.rs::status_names_the_playlist_sound_profile`,
   `settings_tests_audio.rs`, `peer/playlist_fx_{wire,receive,push}_tests.rs`
   (the push over real HTTP between two `TestNode`s, each with its own
   register: `Exchange::with_fx`); mock E2E `e2e/settings-audio-fx-profile.spec.ts`
   (mock knob `/__mock/playlist-fx-pp {copies, received_at_ms, unmatched}`,
-  cleared by `/__mock/playlist-audio-reset`).
+  cleared by `/__mock/playlist-audio-reset`; #358: the mock keeps the
+  `pp_edit` map, shown as `pp_edit` on `/__mock/playlist-audio`, and its
+  settings PATCH drops it on a switch into `pp`). Locally the mock E2E
+  needs `node e2e/mock-api.mjs &` on 8920 and a `trunk build` first.
 
 ## Tests
 

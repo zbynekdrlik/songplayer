@@ -27,7 +27,8 @@
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
 //! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
 //! - #355: `audio_fx_profile` takes `snv`, `pp` or `""` only
-//!   (`sp_core::audio_fx_profile::checked`).
+//!   (`sp_core::audio_fx_profile::checked`); #358: a PATCH that switches it
+//!   INTO `pp` drops the edits made under `pp`, so PP's copy loads afresh.
 //!
 //! The workers read the settings from the database, never through this API,
 //! so they always see the secrets in clear.
@@ -144,11 +145,20 @@ pub async fn update_settings(
             return (StatusCode::BAD_REQUEST, reason).into_response();
         }
     };
+    // #358: a switch into the PP profile loads PP's copy afresh, under the
+    // playlist sounds' write lock so no PUT lands between the two.
+    use crate::playback::playlist_fx_profile::{enters_pp, read_profile, switch_loads};
+    let _held = crate::playback::playlist_fx::WRITES.lock().await;
+    let loads = enters_pp(read_profile(&state.pool).await, &writes);
     for (key, value) in &writes {
         if let Err(e) = crate::db::models::set_setting(&state.pool, key, value).await {
             warn!("update_settings error for key {key}: {e}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+    }
+    if loads && let Err(e) = switch_loads(&state.pool).await {
+        warn!("settings: loading PP's playlist sound failed: {e}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     StatusCode::NO_CONTENT.into_response()
 }

@@ -226,3 +226,16 @@ async fn the_pass_follows_a_switch_and_ends_on_shutdown() {
         .expect("the pass ends on shutdown")
         .unwrap();
 }
+
+/// #358: only a PATCH that stores `pp` while another profile was active
+/// loads PP's copy; keeping `pp`, another key, or `snv` does not.
+#[test]
+fn only_a_switch_into_pp_loads_the_copy() {
+    use super::enters_pp;
+    let w = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+    assert!(enters_pp(FxProfile::Snv, &w("audio_fx_profile", "pp")));
+    assert!(!enters_pp(FxProfile::Pp, &w("audio_fx_profile", "pp")));
+    assert!(!enters_pp(FxProfile::Snv, &w("audio_fx_profile", "snv")));
+    assert!(!enters_pp(FxProfile::Snv, &w("gemini_model", "pp")));
+    assert!(!enters_pp(FxProfile::Pp, &w("audio_fx_profile", "snv")));
+}

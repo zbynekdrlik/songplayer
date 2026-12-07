@@ -10,13 +10,15 @@
 //!   then the live register, so a restart never loses a change the stream
 //!   already played. #278: both under ONE lock ([`WRITES`]).
 //! - #355: the row is the node's OWN set. GET also says which set plays
-//!   (`active_profile`, the node setting; `source`, this playlist's: `pp`
-//!   only while it has PP's copy) and PP's copy (`pp`, with when it came).
-//!   A PUT writes the row always, but the live register only while the
-//!   playlist plays its own set (`source` `snv`): under `pp` with a copy,
-//!   the copy keeps playing. Every accepted PUT asks the push to PP's peer
-//!   to send again (`peer::playlist_fx_push::changed`; a node that pushes
-//!   nowhere ignores it).
+//!   (`active_profile`, the node setting; `source`, this playlist's) and
+//!   PP's copy (`pp`, with when it came). Every accepted PUT asks the push
+//!   to PP's peer to send again (`peer::playlist_fx_push::changed`; a node
+//!   that pushes nowhere ignores it).
+//! - #358: under `pp` the sound is EDITABLE. GET's `gain_db` / `eq` are the
+//!   values that play (the edit made here under `pp`, else PP's copy, else
+//!   the row; `edited` says an edit exists), and a PUT under `pp` writes the
+//!   playlist's edit (profile `pp_edit`) and the register, never the row:
+//!   SNV's own set stays for the switch back.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -26,12 +28,12 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use sp_core::audio_fx::{EqBand, PlaylistFx, validate};
 use sp_core::audio_fx_profile::FxProfile;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 use super::AppState;
 use crate::db::models_playlist_fx::{get_playlist_fx, set_playlist_fx};
-use crate::db::models_playlist_fx_profiles::{PROFILE_PP, copy_of};
-use crate::playback::playlist_fx_profile::{read_profile, source_of};
+use crate::db::models_playlist_fx_profiles::{PROFILE_PP, PROFILE_PP_EDIT, copy_of, set_copy};
+use crate::playback::playlist_fx_profile::{active_fx, read_profile};
 
 /// #278: every PUT writes the row and the live register under this one
 /// lock (#355: it lives with the register, `playback::playlist_fx::WRITES`,
@@ -46,8 +48,11 @@ pub struct PlaylistAudioView {
     pub generation: u64,
     /// #355: the node's `audio_fx_profile`.
     pub active_profile: FxProfile,
-    /// #355: the set this playlist plays (`pp` only with PP's copy).
+    /// #355: the set this playlist plays (`pp` under the PP profile with an
+    /// edit or PP's copy).
     pub source: FxProfile,
+    /// #358: an edit made here under `pp` plays (not PP's copy as sent).
+    pub edited: bool,
     /// #355: PP's copy, if one came.
     pub pp: Option<PpCopyView>,
 }
@@ -77,19 +82,24 @@ pub async fn get_playlist_audio(State(state): State<AppState>, Path(id): Path<i6
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let edit = match copy_of(&state.pool, id, PROFILE_PP_EDIT).await {
+        Ok(edit) => edit.map(|e| e.fx),
+        Err(e) => {
+            error!(id, %e, "playlist audio: reading the edit under PP failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
     let active_profile = read_profile(&state.pool).await;
-    let source = crate::playback::playlist_fx_profile::active_fx(
-        active_profile,
-        PlaylistFx::default(),
-        copy.as_ref().map(|c| c.fx.clone()),
-    )
-    .0;
+    let edited = active_profile == FxProfile::Pp && edit.is_some();
+    let working = edit.or_else(|| copy.as_ref().map(|c| c.fx.clone()));
+    let (source, plays) = active_fx(active_profile, fx, working);
     Json(PlaylistAudioView {
-        gain_db: fx.gain_db,
-        eq: fx.eq,
+        gain_db: plays.gain_db,
+        eq: plays.eq,
         generation: crate::playback::playlist_fx::global().slot(id).generation(),
         active_profile,
         source,
+        edited,
         pp: copy.map(|c| PpCopyView {
             gain_db: c.fx.gain_db,
             eq: c.fx.eq,
@@ -113,24 +123,18 @@ pub async fn put_playlist_audio(
         return (StatusCode::BAD_REQUEST, e.to_string()).into_response();
     }
     let _held = WRITES.lock().await;
-    match set_playlist_fx(&state.pool, id, &fx).await {
+    let profile = read_profile(&state.pool).await;
+    match write_set(&state.pool, id, profile, &fx).await {
         Ok(true) => {
-            // #355: under `pp` with PP's copy, the copy keeps playing.
-            let source = source_of(&state.pool, id).await.unwrap_or_else(|e| {
-                warn!(id, %e, "playlist audio: reading the active set failed - the row plays");
-                FxProfile::Snv
-            });
             info!(
                 id,
                 gain_db = fx.gain_db,
                 bands = fx.eq.len(),
                 enabled = fx.eq.iter().filter(|b| b.enabled).count(),
-                plays = source.as_str(),
+                set = profile.as_str(),
                 "playlist audio set"
             );
-            if source == FxProfile::Snv {
-                crate::playback::playlist_fx::global().set(id, fx);
-            }
+            crate::playback::playlist_fx::global().set(id, fx);
             crate::peer::playlist_fx_push::changed();
             StatusCode::NO_CONTENT.into_response()
         }
@@ -138,6 +142,27 @@ pub async fn put_playlist_audio(
         Err(e) => {
             error!(id, %e, "playlist audio: the row was not written");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Write `fx` into the set `profile` edits: the row under `snv`, the
+/// playlist's edit under `pp` (#358). `false` = no such playlist.
+async fn write_set(
+    pool: &sqlx::SqlitePool,
+    id: i64,
+    profile: FxProfile,
+    fx: &PlaylistFx,
+) -> Result<bool, sqlx::Error> {
+    match profile {
+        FxProfile::Snv => set_playlist_fx(pool, id, fx).await,
+        FxProfile::Pp => {
+            if get_playlist_fx(pool, id).await?.is_none() {
+                return Ok(false);
+            }
+            let now = chrono::Utc::now().timestamp_millis();
+            set_copy(pool, id, PROFILE_PP_EDIT, fx, now, "local").await?;
+            Ok(true)
         }
     }
 }
