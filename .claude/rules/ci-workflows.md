@@ -185,7 +185,11 @@ message to worker` before blaming a person.
   baseline FAILS there on `dante_device::tests::dropping_a_running_device_stops_its_stack`
   (`ARC on UDP 4440: Address already in use`: another account on the shared box holds the
   port) and cargo-mutants then tests nothing. `git diff <base> -- crates > diff.patch`,
-  `-j 3`: ~170 mutants in ~30 min. Wait on the real `cargo-mutants` pid, not a `setsid`
+  `CARGO_BUILD_JOBS=2 cargo mutants -j 1 …` ONLY (#346: a parallel run — the old `-j 3` —
+  froze the whole account at ~4 × 4 GiB rustc and airuleset killed it; the same
+  `CARGO_BUILD_JOBS=2` for cargo test / clippy): 58 mutants in 39 min. Its log shows no
+  progress when detached: count `<output>/mutants.out/{caught,missed,timeout,unviable}.txt`.
+  Wait on the real `cargo-mutants` pid, not a `setsid`
   wrapper's (it exits at once, so `tail --pid` returns immediately).
   In a worktree WORKER lane a Bash call running past ~180 s is moved to the
   background and its completion goes to the parent (#321 flip lane): start the
