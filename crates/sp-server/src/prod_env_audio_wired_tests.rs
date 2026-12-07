@@ -387,9 +387,20 @@ fn a_check_reads_every_wired_adapter_into_the_gate() {
 /// byte for byte, so a tag bump moves the fixture with it.
 #[test]
 fn the_setup_scripts_test_standard_is_the_pinned_file() {
-    let fixture = include_str!("../../../scripts/tests/fixtures/prod-pc/nic-standard.json");
+    // The script refuses a fetched file whose sha256 is not the fixture's
+    // (Get-ProdPcNicStandardSha256), and GitHub serves dstack's LF bytes: the
+    // fixture must be exactly those, never CRLF (`.gitattributes` keeps git
+    // from converting it on a Windows checkout). The crate's copy is compared
+    // with its line ends normalised, since cargo's own checkout of it may
+    // convert them there.
+    let fixture: &[u8] =
+        include_bytes!("../../../scripts/tests/fixtures/prod-pc/nic-standard.json");
     assert!(
-        fixture.replace("\r\n", "\n") == dstack::lso::standard::FILE.replace("\r\n", "\n"),
+        !fixture.contains(&b'\r'),
+        "scripts/tests/fixtures/prod-pc/nic-standard.json must keep dstack's LF line ends"
+    );
+    assert!(
+        fixture == dstack::lso::standard::FILE.replace("\r\n", "\n").as_bytes(),
         "scripts/tests/fixtures/prod-pc/nic-standard.json is not the pinned dstack's \
          docs/nic-standard.json: copy it from the tag in crates/sp-server/Cargo.toml"
     );

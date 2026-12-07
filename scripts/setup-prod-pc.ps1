@@ -386,14 +386,15 @@ function Find-ProdPcNicEntry {
     return $null
 }
 
-# A Realtek adapter, as dstack's checker knows one (dstack lso.rs realtek()):
-# by its hardware id (USB, PCI, or Realtek's own virtual adapters), or a
-# description naming Realtek (a hardware id that was not read leaves the
+# A Realtek adapter, as dstack's checker knows one (dstack lso.rs realtek(),
+# the gate's own test): by its hardware id (USB, PCI, or Realtek's own
+# virtual adapters), or a description or driver provider (the class key's
+# ProviderName) naming Realtek (a hardware id that was not read leaves the
 # PnP device id, which may name neither): the standard covers every one.
 function Test-ProdPcRealtek {
-    param([string]$HardwareId, [string]$Description = '')
+    param([string]$HardwareId, [string]$Description = '', [string]$Provider = '')
     if ($HardwareId.Trim() -match '^(USB\\VID_0BDA&|PCI\\VEN_10EC&|RTK_)') { return $true }
-    return ($Description -match 'Realtek')
+    return ($Description -match 'Realtek' -or $Provider -match 'Realtek')
 }
 
 # An entry's registry values this script sets (the gate's own choice,
@@ -751,7 +752,7 @@ function Add-ProdPcLegEntryReview {
     $hardwareId = Get-ProdPcHardwareId $Adapter
     $entry = Find-ProdPcNicEntry -Standard $Standard -HardwareId $hardwareId
     if ($null -eq $entry) {
-        if (Test-ProdPcRealtek -HardwareId $hardwareId -Description ([string](Get-ProdPcField $Adapter 'description'))) {
+        if (Test-ProdPcRealtek -HardwareId $hardwareId -Description ([string](Get-ProdPcField $Adapter 'description')) -Provider ([string](Get-ProdPcField $Adapter 'provider_name'))) {
             $Blockers.Add((New-ProdPcBlocker 'dante_nic_no_standard' "sietova karta '$name' nesie Dante a standard sietovych kariet (dstack) pre jej cip ($hardwareId) nema zaznam - dstack ju musi zmerat a doplnit" -AdapterGuid $guid))
         }
         return
@@ -1130,9 +1131,11 @@ function Read-ProdPcAdapters {
         $keyPath = $instances[$guid.ToUpperInvariant()]
         $settings = $null
         $driverKeywords = $null
+        $provider = $null
         if ($null -ne $keyPath) {
             $settings = Read-ProdPcNicSettings -KeyPath $keyPath -StandardKeywords $StandardKeywords
             $driverKeywords = Read-ProdPcDriverKeywords -KeyPath $keyPath
+            $provider = [string]((Get-Item -LiteralPath $keyPath).GetValue('ProviderName', ''))
         }
         $hardwareId = $null
         try {
@@ -1153,6 +1156,7 @@ function Read-ProdPcAdapters {
             permanent_mac = [string]$adapter.PermanentAddress
             pnp_device_id = [string]$adapter.PnPDeviceID
             hardware_id = $hardwareId
+            provider_name = $provider
             class_key = $keyPath
             settings = $settings
             driver_keywords = $driverKeywords

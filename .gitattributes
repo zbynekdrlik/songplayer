@@ -1,0 +1,3 @@
+# #346: the setup script sha256-pins dstack's NIC standard; its test copy
+# keeps dstack's exact LF bytes on every checkout.
+scripts/tests/fixtures/prod-pc/nic-standard.json -text

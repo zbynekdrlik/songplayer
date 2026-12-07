@@ -520,6 +520,8 @@ Describe 'dstack''s NIC standard (issue 346: read, never copied)' {
         Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'Realtek Gaming USB 2.5GbE Family Controller' | Should -BeTrue
         Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'Intel(R) Ethernet Controller I225-V' | Should -BeFalse
         Test-ProdPcRealtek -HardwareId '' | Should -BeFalse
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'USB Ethernet' -Provider 'Realtek' | Should -BeTrue
+        Test-ProdPcRealtek -HardwareId 'ROOT\NET\0000' -Description 'USB Ethernet' -Provider 'Microsoft' | Should -BeFalse
     }
 
     It 'takes an entry''s registry values: every status but report, the normal profile, never the link' {
