@@ -36,6 +36,31 @@ pub trait Describe: Send + Sync {
     fn describe(&self, input: &Path) -> DescribeRun<'_>;
 }
 
+impl Describe for crate::test_item::Ffmpeg {
+    /// `ffmpeg -hide_banner -i <file>`: it exits non-zero (no output named)
+    /// after writing the description to stderr, which is the answer. No
+    /// Linux test runs a real ffmpeg; [`probe::classify`] reads its text.
+    #[cfg_attr(test, mutants::skip)]
+    fn describe(&self, input: &Path) -> DescribeRun<'_> {
+        let input = input.to_path_buf();
+        Box::pin(async move {
+            let mut cmd = tokio::process::Command::new(&self.0);
+            cmd.arg("-nostdin")
+                .arg("-hide_banner")
+                .arg("-i")
+                .arg(&input);
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped());
+            crate::downloader::hide_console_window(&mut cmd);
+            let out = cmd
+                .output()
+                .await
+                .map_err(|e| format!("ffmpeg did not start: {e}"))?;
+            Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+        })
+    }
+}
+
 /// Why an upload did not become an item.
 #[derive(Debug)]
 pub enum ImportError {

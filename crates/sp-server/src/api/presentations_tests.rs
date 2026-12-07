@@ -1,0 +1,251 @@
+//! #362: `/api/v1/presentations` through the real router.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+
+use crate::AppState;
+use crate::api::routes::tests::{app, test_state};
+
+async fn send(state: &AppState, method: &str, uri: &str, body: Vec<u8>) -> (StatusCode, String) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let response = app(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).to_string())
+}
+
+async fn json(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    body: &str,
+) -> (StatusCode, serde_json::Value) {
+    let (status, text) = send(state, method, uri, body.as_bytes().to_vec()).await;
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+async fn made(state: &AppState, name: &str) -> i64 {
+    let (status, body) = json(
+        state,
+        "POST",
+        "/api/v1/presentations",
+        &format!(r#"{{"name":"{name}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn a_presentation_is_made_listed_and_read() {
+    let state = test_state().await;
+    let id = made(&state, "Kázeň").await;
+    let (status, all) = json(&state, "GET", "/api/v1/presentations", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        all,
+        serde_json::json!([{"id": id, "name": "Kázeň", "items": 0}])
+    );
+    let (status, one) = json(&state, "GET", &format!("/api/v1/presentations/{id}"), "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one["items"], serde_json::json!([]));
+    assert_eq!(one["imports"], serde_json::json!([]));
+    let (status, _) = json(&state, "GET", "/api/v1/presentations/999", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_bad_name_or_body_is_refused() {
+    let state = test_state().await;
+    let (status, _) = send(
+        &state,
+        "POST",
+        "/api/v1/presentations",
+        br#"{"name":"  "}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, text) = send(
+        &state,
+        "POST",
+        "/api/v1/presentations",
+        br#"{"name":"a","x":1}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains("unknown field"), "{text}");
+    made(&state, "dup").await;
+    let (status, _) = send(
+        &state,
+        "POST",
+        "/api/v1/presentations",
+        br#"{"name":"dup"}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_upload_goes_in_parts_and_waits_for_ffmpeg() {
+    let state = test_state().await;
+    let id = made(&state, "u").await;
+    let bytes = b"tiny clip".to_vec();
+    let (status, start) = json(
+        &state,
+        "POST",
+        &format!("/api/v1/presentations/{id}/uploads"),
+        &format!(r#"{{"name":"klip.mp4","size":{}}}"#, bytes.len()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{start}");
+    assert_eq!(start["chunk_size"], 8 * 1024 * 1024);
+    assert_eq!(start["parts"], 1);
+    let uid = start["upload_id"].as_str().unwrap().to_string();
+    let part = format!("/api/v1/presentations/{id}/uploads/{uid}/0");
+    let (status, _) = send(&state, "PUT", &part, b"short".to_vec()).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a part of the wrong length"
+    );
+    let (status, _) = send(&state, "PUT", &part, bytes.clone()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &state,
+        "PUT",
+        &format!("/api/v1/presentations/{id}/uploads/nope/0"),
+        bytes.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let done = format!("/api/v1/presentations/{id}/uploads/{uid}/done");
+    let (status, _) = send(&state, "POST", &done, br#"{"sha256":"00"}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a wrong sha256");
+    let sha = crate::test_item::hex(&Sha256::digest(&bytes));
+    let (status, text) = send(
+        &state,
+        "POST",
+        &done,
+        format!(r#"{{"sha256":"{sha}"}}"#).into_bytes(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "no tools in the test state: {text}"
+    );
+    let (status, _) = send(
+        &state,
+        "POST",
+        &done,
+        format!(r#"{{"sha256":"{sha}"}}"#).into_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a finished upload is gone");
+    let (status, _) = json(
+        &state,
+        "POST",
+        "/api/v1/presentations/999/uploads",
+        r#"{"name":"a","size":1}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_bad_youtube_link_is_refused() {
+    let state = test_state().await;
+    let id = made(&state, "y").await;
+    let (status, _) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/presentations/{id}/youtube"),
+        br#"{"url":"https://example.com/x"}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn items_are_reordered_renamed_and_removed() {
+    let state = test_state().await;
+    let id = made(&state, "i").await;
+    let mut ids = Vec::new();
+    for n in 0..2 {
+        let video: i64 = sqlx::query_scalar(
+            "INSERT INTO videos (playlist_id, youtube_id, normalized) VALUES (?, ?, 1) RETURNING id",
+        )
+        .bind(id)
+        .bind(format!("up00000000{n}"))
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        ids.push(
+            crate::presentation::store::add_item(
+                &state.pool,
+                id,
+                video,
+                "image",
+                &format!("t{n}"),
+                "f",
+                1,
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    let order = format!("/api/v1/presentations/{id}/order");
+    let (status, _) = send(
+        &state,
+        "PUT",
+        &order,
+        format!(r#"{{"items":[{}]}}"#, ids[1]).into_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &state,
+        "PUT",
+        &order,
+        format!(r#"{{"items":[{},{}]}}"#, ids[1], ids[0]).into_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let item = format!("/api/v1/presentations/{id}/items/{}", ids[0]);
+    let (status, _) = send(
+        &state,
+        "PATCH",
+        &item,
+        r#"{"title":"Kázeň 14/12"}"#.as_bytes().to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&state, "PATCH", &item, br#"{"title":""}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, view) = json(&state, "GET", &format!("/api/v1/presentations/{id}"), "").await;
+    let titles: Vec<&str> = view["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["t1", "Kázeň 14/12"]);
+    let (status, _) = send(&state, "DELETE", &item, Vec::new()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&state, "DELETE", &item, Vec::new()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, view) = json(&state, "GET", &format!("/api/v1/presentations/{id}"), "").await;
+    assert_eq!(view["items"].as_array().unwrap().len(), 1);
+}

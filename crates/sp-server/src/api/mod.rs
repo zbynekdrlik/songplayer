@@ -15,6 +15,7 @@ pub mod metadata; // #136: status.metadata + POST /api/v1/metadata/probe
 pub mod mix; // #184 round G — the ONE live mixer console
 pub mod mix_apply; // #184 live-first mix apply seam
 pub mod playlist_audio; // #242: GET/PUT /api/v1/playlists/{id}/audio (own volume + EQ)
+pub mod presentations; // #362: /api/v1/presentations
 pub mod preview;
 pub mod program; // #209 program bus: GET /api/v1/program + POST /api/v1/program/cut
 pub mod routes;
@@ -355,6 +356,43 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/playlists/{id}/play-video",
             axum::routing::post(live::post_play_video),
+        )
+        // #362: presentations (prepared images / videos / MP3s / YouTube)
+        .route(
+            "/api/v1/presentations",
+            axum::routing::get(presentations::list).post(presentations::create),
+        )
+        .route(
+            "/api/v1/presentations/{id}",
+            axum::routing::get(presentations::get),
+        )
+        .route(
+            "/api/v1/presentations/{id}/uploads",
+            axum::routing::post(presentations::upload_start),
+        )
+        .route(
+            "/api/v1/presentations/{id}/uploads/{uid}/{n}",
+            axum::routing::put(presentations::upload_part).layer(
+                axum::extract::DefaultBodyLimit::max(
+                    crate::presentation::upload::CHUNK as usize + 1024,
+                ),
+            ),
+        )
+        .route(
+            "/api/v1/presentations/{id}/uploads/{uid}/done",
+            axum::routing::post(presentations::upload_done),
+        )
+        .route(
+            "/api/v1/presentations/{id}/youtube",
+            axum::routing::post(presentations::add_youtube),
+        )
+        .route(
+            "/api/v1/presentations/{id}/order",
+            axum::routing::put(presentations::reorder),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}",
+            axum::routing::patch(presentations::rename).delete(presentations::remove),
         )
         // Middleware
         .layer(CorsLayer::permissive())

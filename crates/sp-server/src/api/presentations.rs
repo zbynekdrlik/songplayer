@@ -1,0 +1,469 @@
+//! #362: `/api/v1/presentations` — the presentation editor's API.
+//!
+//! - `GET /api/v1/presentations` → `[{id, name, items}]`.
+//! - `POST /api/v1/presentations` `{name}` (1..=200 characters) → 201
+//!   `{id}`; the engine is told to make its pipeline.
+//! - `GET /api/v1/presentations/{id}` → `{id, name, items: [Item]}`, items in
+//!   order (`ready` = its files are made), `imports` = the uploads being
+//!   turned into items `{upload_id, name, state: importing | failed, error?}`.
+//! - `POST …/{id}/uploads` `{name, size}` → `{upload_id, chunk_size, parts}`;
+//!   `PUT …/{id}/uploads/{uid}/{n}` the part's bytes (≤ 8 MiB) → 204;
+//!   `POST …/{id}/uploads/{uid}/done` `{sha256}` → 202: the import runs in
+//!   the background (ffmpeg can take longer than Cloudflare's 100 s) and
+//!   its item appears in `GET …/{id}`; a failed import stays listed there.
+//! - `POST …/{id}/youtube` `{url}` → 201 `{item_id, video_id, title}`: the
+//!   video imported like `POST /api/v1/videos/import` (the download worker
+//!   takes it), its item last.
+//! - `PUT …/{id}/order` `{items: [item ids]}` → 204 (every item once, else
+//!   400); `PATCH …/{id}/items/{item}` `{title}` → 204;
+//!   `DELETE …/{id}/items/{item}` → 204.
+//! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
+//!   (a presentation's video belongs to it and is normalized); pause and
+//!   seek are the Player's.
+//!
+//! 404 for an id that is no presentation; bodies are typed structs read from
+//! bytes (unknown fields refused), never `serde_json::Value`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use tracing::{error, info, warn};
+
+use crate::presentation::import::import;
+use crate::presentation::store;
+use crate::presentation::upload::{CHUNK, Finished, Uploads, parts};
+use crate::test_item::Ffmpeg;
+use crate::{AppState, EngineCommand};
+
+/// The uploads in progress (one per process, under `<data dir>/uploads`).
+fn uploads(state: &AppState) -> &'static Uploads {
+    static UPLOADS: OnceLock<Uploads> = OnceLock::new();
+    UPLOADS.get_or_init(|| {
+        let data = state
+            .cache_dir
+            .parent()
+            .unwrap_or(state.cache_dir.as_path());
+        Uploads::new(data.join("uploads"))
+    })
+}
+
+/// An upload being turned into an item, by upload id.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportState {
+    pub upload_id: String,
+    pub presentation_id: i64,
+    pub name: String,
+    /// `importing` | `failed`.
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn imports() -> &'static Mutex<HashMap<String, ImportState>> {
+    static IMPORTS: OnceLock<Mutex<HashMap<String, ImportState>>> = OnceLock::new();
+    IMPORTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn imports_of(id: i64) -> Vec<ImportState> {
+    let all = imports().lock().unwrap_or_else(|p| p.into_inner());
+    let mut list: Vec<ImportState> = all
+        .values()
+        .filter(|i| i.presentation_id == id)
+        .cloned()
+        .collect();
+    list.sort_by(|a, b| a.upload_id.cmp(&b.upload_id));
+    list
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Box<Response>> {
+    serde_json::from_slice(body)
+        .map_err(|e| Box::new((StatusCode::BAD_REQUEST, format!("body: {e}")).into_response()))
+}
+
+fn store_error(e: sqlx::Error) -> Response {
+    error!(%e, "presentations: the store failed");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+/// 404 unless `id` is a presentation.
+async fn presentation(state: &AppState, id: i64) -> Result<(), Box<Response>> {
+    match store::is_presentation(&state.pool, id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Box::new(
+            (StatusCode::NOT_FOUND, "no such presentation").into_response(),
+        )),
+        Err(e) => Err(Box::new(store_error(e))),
+    }
+}
+
+pub async fn list(State(state): State<AppState>) -> Response {
+    match store::list(&state.pool).await {
+        Ok(all) => Json(all).into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateBody {
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct Created {
+    pub id: i64,
+}
+
+pub async fn create(State(state): State<AppState>, body: Bytes) -> Response {
+    let body: CreateBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let name = body.name.trim();
+    if !(1..=200).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the name must be 1 to 200 characters",
+        )
+            .into_response();
+    }
+    let taken: Result<i64, _> = sqlx::query_scalar("SELECT COUNT(*) FROM playlists WHERE name = ?")
+        .bind(name)
+        .fetch_one(&state.pool)
+        .await;
+    match taken {
+        Ok(0) => {}
+        Ok(_) => return (StatusCode::CONFLICT, "a playlist of that name exists").into_response(),
+        Err(e) => return store_error(e),
+    }
+    let id = match store::create(&state.pool, name).await {
+        Ok(id) => id,
+        Err(e) => return store_error(e),
+    };
+    info!(id, name, "presentation: made");
+    if let Err(e) = state
+        .engine_tx
+        .send(EngineCommand::EnsurePipeline { playlist_id: id })
+        .await
+    {
+        warn!(%e, "presentation: the engine is not listening");
+    }
+    (StatusCode::CREATED, Json(Created { id })).into_response()
+}
+
+#[derive(Serialize)]
+pub struct PresentationView {
+    pub id: i64,
+    pub name: String,
+    pub items: Vec<store::Item>,
+    pub imports: Vec<ImportState>,
+}
+
+pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let name: Result<String, _> = sqlx::query_scalar("SELECT name FROM playlists WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await;
+    match (name, store::items(&state.pool, id).await) {
+        (Ok(name), Ok(items)) => Json(PresentationView {
+            id,
+            name,
+            items,
+            imports: imports_of(id),
+        })
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartBody {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Serialize)]
+pub struct Started {
+    pub upload_id: String,
+    pub chunk_size: u64,
+    pub parts: u64,
+}
+
+pub async fn upload_start(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: StartBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let up = uploads(&state);
+    up.sweep(Instant::now());
+    match up.start(&body.name, body.size, Instant::now()) {
+        Ok(upload_id) => {
+            info!(id, %upload_id, name = %body.name, size = body.size, "presentation: an upload starts");
+            Json(Started {
+                upload_id,
+                chunk_size: CHUNK,
+                parts: parts(body.size),
+            })
+            .into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
+pub async fn upload_part(
+    State(state): State<AppState>,
+    Path((id, uid, n)): Path<(i64, String, u64)>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let up = uploads(&state);
+    let written = tokio::task::spawn_blocking(move || up.put(&uid, n, &body, Instant::now())).await;
+    let Ok(written) = written else {
+        error!("presentation: the part writer died");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match written {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(crate::presentation::upload::UploadError::Unknown) => {
+            (StatusCode::NOT_FOUND, "no such upload").into_response()
+        }
+        Err(crate::presentation::upload::UploadError::Io(e)) => {
+            error!(%e, "presentation: writing a part failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoneBody {
+    pub sha256: String,
+}
+
+pub async fn upload_done(
+    State(state): State<AppState>,
+    Path((id, uid)): Path<(i64, String)>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: DoneBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let finished = match uploads(&state).finish(&uid, &body.sha256).await {
+        Ok(f) => f,
+        Err(crate::presentation::upload::UploadError::Unknown) => {
+            return (StatusCode::NOT_FOUND, "no such upload").into_response();
+        }
+        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    };
+    let ffmpeg = match state.tool_paths.read().await.as_ref() {
+        Some(t) => Arc::new(Ffmpeg(t.ffmpeg.clone())),
+        None => {
+            let _ = std::fs::remove_file(&finished.path);
+            return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response();
+        }
+    };
+    imports().lock().unwrap_or_else(|p| p.into_inner()).insert(
+        uid.clone(),
+        ImportState {
+            upload_id: uid.clone(),
+            presentation_id: id,
+            name: finished.name.clone(),
+            state: "importing",
+            error: None,
+        },
+    );
+    tokio::spawn(run_import(state, id, uid, finished, ffmpeg));
+    StatusCode::ACCEPTED.into_response()
+}
+
+#[cfg_attr(test, mutants::skip)] // glue over `presentation::import::import` (tested)
+async fn run_import(
+    state: AppState,
+    id: i64,
+    uid: String,
+    finished: Finished,
+    ffmpeg: Arc<Ffmpeg>,
+) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let done = import(
+        &state.pool,
+        &state.cache_dir,
+        id,
+        &finished,
+        ffmpeg.as_ref(),
+        ffmpeg.as_ref(),
+        now,
+    )
+    .await;
+    let mut all = imports().lock().unwrap_or_else(|p| p.into_inner());
+    match done {
+        Ok(item) => {
+            all.remove(&uid);
+            info!(id, item_id = item.item_id, "presentation: imported");
+        }
+        Err(e) => {
+            warn!(id, %uid, %e, "presentation: the import failed");
+            if let Some(s) = all.get_mut(&uid) {
+                s.state = "failed";
+                s.error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct YoutubeBody {
+    pub url: String,
+}
+
+#[derive(Serialize)]
+pub struct YoutubeAdded {
+    pub item_id: i64,
+    pub video_id: i64,
+    pub title: String,
+}
+
+pub async fn add_youtube(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: YoutubeBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let imported = match crate::api::routes_import::import_video_core(&state, &body.url, id).await {
+        Ok(v) => v,
+        Err((status, msg)) => return (status, msg).into_response(),
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let item = store::add_item(
+        &state.pool,
+        id,
+        imported.video_id,
+        "youtube",
+        &imported.title,
+        &body.url,
+        now,
+    )
+    .await;
+    match item {
+        Ok(item_id) => {
+            info!(
+                id,
+                item_id,
+                video_id = imported.video_id,
+                "presentation: a YouTube item"
+            );
+            (
+                StatusCode::CREATED,
+                Json(YoutubeAdded {
+                    item_id,
+                    video_id: imported.video_id,
+                    title: imported.title,
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrderBody {
+    pub items: Vec<i64>,
+}
+
+pub async fn reorder(State(state): State<AppState>, Path(id): Path<i64>, body: Bytes) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: OrderBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    match store::reorder(&state.pool, id, &body.items).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::BAD_REQUEST,
+            "the order must name every item once",
+        )
+            .into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameBody {
+    pub title: String,
+}
+
+pub async fn rename(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Response {
+    let body: RenameBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let title = body.title.trim();
+    if !(1..=200).contains(&title.chars().count()) || title.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the title must be 1 to 200 characters",
+        )
+            .into_response();
+    }
+    match store::rename(&state.pool, id, item, body.title.trim()).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+pub async fn remove(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Response {
+    match store::remove(&state.pool, id, item).await {
+        Ok(true) => {
+            info!(id, item, "presentation: an item removed");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[cfg(test)]
+#[path = "presentations_tests.rs"]
+mod tests;
