@@ -267,10 +267,10 @@ job; a per-output fx chain).
   the set is EDITABLE here, and the switch LOADS.** Design: #358 comment.
   - A local working set, profile **`pp_edit`** in the same V46 table (no
     migration). Under `pp` a playlist plays its `pp_edit` row, else PP's
-    copy, else its own row (`active_set`, `pp_working`).
+    copy, else its own row (`active_set`).
   - The settings PATCH that moves `audio_fx_profile` INTO `pp` from
     another value drops every `pp_edit` row (`enters_pp` +
-    `switch_loads`, under `WRITES`, after the setting is stored): PP's
+    `switch_loads`, under `WRITES`, before the setting is stored): PP's
     last STORED copy plays again, so PP may be switched off. A PATCH that
     keeps `pp` loads nothing.
   - A push from PP replaces only profile `pp`: it never overwrites an
