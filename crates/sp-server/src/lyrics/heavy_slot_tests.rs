@@ -429,3 +429,68 @@ async fn resolve_containment_reads_the_patched_working_set_cap() {
         );
     }
 }
+
+/// #362: a presentation import waiting for the heavy slot is an operator's
+/// job: while any import waits, background work yields; the last one to take
+/// the slot (or give up) withdraws it. Serialised with the dub flag's tests
+/// (both feed `slot_wanted_by_operator`).
+#[tokio::test]
+async fn an_import_waiting_for_the_slot_makes_background_work_yield() {
+    let _lk = DUB_FLAG_SERIAL.lock().await;
+    set_dub_slot_wanted(false);
+    assert!(!slot_wanted_by_operator(), "nobody waits");
+    let first = operator_slot_want_guard();
+    assert!(slot_wanted_by_operator(), "an import waits");
+    let second = operator_slot_want_guard();
+    drop(first);
+    assert!(slot_wanted_by_operator(), "another import still waits");
+    drop(second);
+    assert!(
+        !slot_wanted_by_operator(),
+        "every import holds the slot now"
+    );
+    let _dub = dub_slot_want_guard();
+    assert!(
+        slot_wanted_by_operator(),
+        "a queued dub is an operator's job too"
+    );
+}
+
+/// #362: every background step that yields to a dub yields to an import:
+/// the stem worker's tick and running separation and the lyrics worker's heavy
+/// tick read `slot_wanted_by_operator`, and the import publishes its want
+/// before it queues for the slot.
+#[test]
+fn background_work_reads_the_operators_want_and_the_import_publishes_it() {
+    let read = |p: &str| {
+        std::fs::read_to_string(format!("{}/src/{p}", env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    for file in [
+        "stems/worker.rs",
+        "stems/worker_yield.rs",
+        "lyrics/worker.rs",
+    ] {
+        let src = read(file);
+        assert!(
+            src.contains("slot_wanted_by_operator"),
+            "{file} must read slot_wanted_by_operator"
+        );
+        assert!(
+            !src.contains("heavy_slot::dub_slot_wanted"),
+            "{file} must not read the dub flag alone"
+        );
+    }
+    let api = read("api/presentations.rs");
+    let want = api
+        .find("operator_slot_want_guard()")
+        .expect("the import publishes its want");
+    let slot = api
+        .find("acquire_slot_for_spawn(\"presentation import\")")
+        .expect("the import takes the heavy slot");
+    assert!(
+        want < slot,
+        "the want is published before the import queues"
+    );
+}
