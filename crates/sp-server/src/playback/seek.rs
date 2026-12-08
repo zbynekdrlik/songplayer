@@ -40,8 +40,10 @@ impl PlaybackEngine {
     /// difference. A seek sent before the song's `Started` is applied by the
     /// pipeline after it, so its report moves the new clock.
     ///
+    /// A paused song's report moves only its resume point (`paused_at`, the
+    /// ▶'s snapshot, #362): its resume's `Started` fixes a new clock.
+    ///
     /// Ignored, with nothing sent:
-    /// - for a paused song: its resume's `Started` fixes a new clock;
     /// - with no clock: a newer Play cleared it (`begin_play`), so the report
     ///   is an earlier song's (the pipeline sends it before the next song's
     ///   `Started`, never after).
@@ -50,10 +52,13 @@ impl PlaybackEngine {
         let Some(pp) = self.pipelines.get_mut(&playlist_id) else {
             return;
         };
-        if pp.paused_at.is_some() {
-            debug!(
+        if let Some((video_id, _)) = pp.paused_at {
+            // #362: the pipeline already sits at the reported position, so
+            // the ▶'s resume plays on from it, never from the pause.
+            pp.paused_at = Some((video_id, position_ms));
+            info!(
                 playlist_id,
-                position_ms, "seek report of a paused song — ignored"
+                video_id, position_ms, "seek of a paused song: the resume point follows its report"
             );
             return;
         }
