@@ -675,7 +675,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                         let kind = item.kind.clone();
                                         let title = item.title.clone();
                                         let thumb = (ready && kind != "audio")
-                                            .then(|| format!("/api/v1/presentations/{id}/items/{item_id}/thumb"));
+                                            .then(|| sp_core::presentation_view::thumb_url(id, item_id, video_id));
                                         let thumb_failed = RwSignal::new(false);
                                         let length = if ready {
                                             length_sk(item.duration_ms, &kind)
