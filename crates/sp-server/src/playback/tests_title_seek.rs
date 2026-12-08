@@ -275,3 +275,25 @@ async fn a_resume_whose_seek_failed_hides_the_title_by_the_song_s_real_start() {
     );
     engine.pipelines.get_mut(&7).unwrap().cancel_title_timers();
 }
+
+/// #362 (live on SNV, 8.12.2026): a seek made while paused moves the resume
+/// point to where the pipeline reports the song now is, so ▶ plays on from
+/// the seek, never from the pause. Before, the report was dropped and ▶
+/// replayed the pause snapshot (pause at 5766 ms, seek to 20000, resume at
+/// 5766).
+#[tokio::test]
+async fn a_seek_of_a_paused_song_moves_its_resume_point() {
+    let (mut engine, _rx) = test_engine(&[(7, 42, "Song")]).await;
+    play(&mut engine, 7, 42, Window::Due);
+    engine.pipelines.get_mut(&7).unwrap().paused_at = Some((42, 60_000));
+
+    engine.seek(7, 120_000);
+    seeked(&mut engine, 119_960).await;
+
+    assert_eq!(
+        engine.pipelines[&7].paused_at,
+        Some((42, 119_960)),
+        "the resume point is the pipeline's reported position"
+    );
+    engine.pipelines.get_mut(&7).unwrap().cancel_title_timers();
+}
