@@ -538,7 +538,7 @@ fn an_import_never_queues_behind_background_heavy_work() {
     let floor = body
         .find("heavy_slot::memory_floor_ok(\"presentation import\")")
         .expect("the import checks the memory floor");
-    let run = body.find("import(\n").expect("the import itself");
+    let run = body.find("let done = import(").expect("the import itself");
     assert!(floor < run, "the floor is checked before the import runs");
     assert!(
         body.contains("refresh_containment"),
