@@ -94,12 +94,15 @@ pub async fn ensure(
 }
 
 /// Delete video `video_id`'s thumbnail (its row is gone). A missing file is
-/// no error.
-pub fn forget(dir: &Path, video_id: i64) {
+/// no error; `false` = a thumbnail is still there (WARN).
+pub fn forget(dir: &Path, video_id: i64) -> bool {
     match std::fs::remove_file(path(dir, video_id)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!(video_id, %e, "presentation: a thumbnail not deleted"),
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            tracing::warn!(video_id, %e, "presentation: a thumbnail not deleted");
+            false
+        }
     }
 }
 

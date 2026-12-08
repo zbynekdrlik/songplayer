@@ -490,3 +490,27 @@ async fn a_thumbnail_of_a_video_another_item_still_uses_is_kept() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(file.exists(), "the other item still shows it");
 }
+
+#[tokio::test]
+async fn the_first_thumbnail_asked_sweeps_thumbnails_of_videos_that_are_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state =
+        crate::api::routes::tests::test_state_with_cache_dir(tmp.path().join("cache")).await;
+    let (id, item, video) = one_item(&state, "audio", true).await;
+    let thumbs = tmp.path().join("thumbs");
+    std::fs::create_dir_all(&thumbs).unwrap();
+    let kept = crate::presentation::thumb::path(&thumbs, video);
+    let orphan = crate::presentation::thumb::path(&thumbs, video + 1000);
+    std::fs::write(&kept, b"jpeg").unwrap();
+    std::fs::write(&orphan, b"jpeg").unwrap();
+    let uri = format!("/api/v1/presentations/{id}/items/{item}/thumb");
+    let (status, _) = send(&state, "GET", &uri, vec![]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a sound has no picture");
+    assert!(!orphan.exists(), "a thumbnail whose video is gone is swept");
+    assert!(kept.exists(), "a thumbnail of a living video is kept");
+    // Once per folder: a later orphan stays until the next start.
+    std::fs::write(&orphan, b"jpeg").unwrap();
+    let (status, _) = send(&state, "GET", &uri, vec![]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(orphan.exists());
+}

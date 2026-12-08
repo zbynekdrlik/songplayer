@@ -116,9 +116,18 @@ async fn a_run_that_wrote_nothing_is_an_error_never_an_empty_thumbnail() {
 fn forget_deletes_the_thumbnail_and_a_missing_one_is_fine() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(path(dir.path(), 5), b"x").unwrap();
-    forget(dir.path(), 5);
+    assert!(forget(dir.path(), 5));
     assert!(names(dir.path()).is_empty());
-    forget(dir.path(), 5);
+    assert!(forget(dir.path(), 5), "a missing thumbnail is no error");
+}
+
+#[test]
+fn a_thumbnail_that_cannot_be_deleted_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder where the file should be: removing it as a file fails, and
+    // not because it is missing.
+    std::fs::create_dir(path(dir.path(), 6)).unwrap();
+    assert!(!forget(dir.path(), 6));
 }
 
 #[test]

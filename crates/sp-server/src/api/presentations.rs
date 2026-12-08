@@ -535,7 +535,7 @@ pub async fn remove(State(state): State<AppState>, Path((id, item)): Path<(i64, 
             if let Some(video_id) = video
                 && !video_row_exists(&state, video_id).await
             {
-                thumb::forget(&thumbs_dir(&state), video_id);
+                let _ = thumb::forget(&thumbs_dir(&state), video_id);
             }
             info!(id, item, "presentation: an item removed");
             StatusCode::NO_CONTENT.into_response()
@@ -555,22 +555,27 @@ async fn video_row_exists(state: &AppState, video_id: i64) -> bool {
         .map_or(true, |row| row.is_some())
 }
 
-/// At the first thumbnail asked in this process: delete the thumbnails of
-/// videos that are gone ([`thumb::sweep`]). An unreadable store sweeps
-/// nothing.
+/// At the first thumbnail asked in this process (per thumbnail folder):
+/// delete the thumbnails of videos that are gone ([`thumb::sweep`]). An
+/// unreadable store sweeps nothing and is tried again at the next ask.
 async fn sweep_thumbs_once(state: &AppState) {
-    static SWEPT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-    SWEPT
-        .get_or_init(|| async {
-            let ids: Result<Vec<i64>, _> = sqlx::query_scalar("SELECT id FROM videos")
-                .fetch_all(&state.pool)
-                .await;
-            if let Ok(ids) = ids {
-                let gone = thumb::sweep(&thumbs_dir(state), &ids.into_iter().collect());
-                info!(gone, "presentation: thumbnails of deleted videos removed");
-            }
-        })
+    static SWEPT: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+    let dir = thumbs_dir(state);
+    if SWEPT
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(&dir)
+    {
+        return;
+    }
+    let ids: Result<Vec<i64>, _> = sqlx::query_scalar("SELECT id FROM videos")
+        .fetch_all(&state.pool)
         .await;
+    if let Ok(ids) = ids {
+        let gone = thumb::sweep(&dir, &ids.into_iter().collect());
+        info!(gone, "presentation: thumbnails of deleted videos removed");
+        SWEPT.lock().unwrap_or_else(|p| p.into_inner()).push(dir);
+    }
 }
 
 /// `<data dir>/thumbs`, next to `uploads`.
@@ -591,6 +596,7 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
     if let Err(r) = presentation(&state, id).await {
         return *r;
     }
+    sweep_thumbs_once(&state).await;
     type Row = (i64, String, Option<String>, bool);
     let row: Result<Option<Row>, _> = sqlx::query_as(
         "SELECT i.video_id, i.item_kind, v.file_path, v.normalized = 1 \
@@ -616,7 +622,6 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
         Some(t) => ContainedFfmpeg(t.ffmpeg.clone()),
         None => return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response(),
     };
-    sweep_thumbs_once(&state).await;
     let dir = thumbs_dir(&state);
     let made = thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await;
     match made.map(std::fs::read) {
