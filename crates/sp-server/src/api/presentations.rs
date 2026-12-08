@@ -364,7 +364,8 @@ async fn run_import(
     // hour): one import at a time, the memory floor checked here, its ffmpeg
     // in the heavy children's containment (CPU cap, affinity, BELOW_NORMAL).
     crate::lyrics::heavy_slot::refresh_containment(&state.pool).await;
-    while !crate::lyrics::heavy_slot::memory_floor_ok("presentation import") {
+    let floor = crate::lyrics::heavy_slot::IMPORT_MIN_FREE_BYTES;
+    while !crate::lyrics::heavy_slot::memory_floor_ok("presentation import", floor) {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
     }
     if let Some(s) = imports()

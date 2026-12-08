@@ -536,10 +536,14 @@ fn an_import_never_queues_behind_background_heavy_work() {
     );
     assert!(body.contains("ONE_IMPORT.lock()"), "one import at a time");
     let floor = body
-        .find("heavy_slot::memory_floor_ok(\"presentation import\")")
+        .find("heavy_slot::memory_floor_ok(\"presentation import\", floor)")
         .expect("the import checks the memory floor");
     let run = body.find("let done = import(").expect("the import itself");
     assert!(floor < run, "the floor is checked before the import runs");
+    assert!(
+        body.contains("let floor = crate::lyrics::heavy_slot::IMPORT_MIN_FREE_BYTES;"),
+        "an import's own floor, not the ML one"
+    );
     assert!(
         body.contains("refresh_containment"),
         "its ffmpeg stays contained"

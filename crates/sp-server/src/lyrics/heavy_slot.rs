@@ -312,8 +312,19 @@ pub(crate) fn memory_ok_for(name: &str, reading: Option<Headroom>) -> bool {
 /// heavy slot (a presentation import): `true` = enough headroom to spawn now
 /// (`false` WARNs with the numbers, like a slot holder's check).
 #[cfg_attr(test, mutants::skip)] // wires the real read_headroom; the decision is memory_ok_for
-pub(crate) fn memory_floor_ok(name: &str) -> bool {
-    memory_ok_for(name, read_headroom())
+pub(crate) fn memory_floor_ok(name: &str, min: u64) -> bool {
+    memory_ok_at(name, read_headroom(), min)
+}
+
+/// #362: the free physical RAM AND free commit an import's ffmpeg needs
+/// (an x264 encode at 3 threads, a few hundred MiB) — not the 4 GiB an ML
+/// child grows into. Measured 8.12.2026: SNV's free commit sits at ~1.8 GiB
+/// while a lyrics isolation runs, so the ML floor held every upload.
+pub(crate) const IMPORT_MIN_FREE_BYTES: u64 = 1 << 30;
+
+/// Pure: [`memory_ok_for`] against `min` instead of the ML floor.
+pub(crate) fn memory_ok_at(name: &str, reading: Option<Headroom>, min: u64) -> bool {
+    memory_ok_for(name, reading)
 }
 
 /// Read free physical RAM + free commit via `GlobalMemoryStatusEx`. `None` on
