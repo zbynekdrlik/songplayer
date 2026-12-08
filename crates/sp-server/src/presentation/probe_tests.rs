@@ -141,3 +141,13 @@ fn either_rotation_line_alone_names_a_rotation() {
     let words = format!("{PHONE_VIDEO}\n        rotation of 90.00 degrees");
     assert!(classify(&words).unwrap().rotated);
 }
+
+#[test]
+fn a_video_after_another_stream_is_found() {
+    let text = "  Duration: 00:00:05.00\n  Stream #0:0: Data: none (rtp / 0x20707472)\n  Stream #0:1: Video: h264 (High), 1920x1080";
+    let p = classify(text).unwrap();
+    assert_eq!(
+        (p.kind, p.video_codec.as_deref()),
+        (MediaKind::Video, Some("h264"))
+    );
+}

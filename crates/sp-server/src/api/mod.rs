@@ -373,9 +373,7 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/presentations/{id}/uploads/{uid}/{n}",
             axum::routing::put(presentations::upload_part).layer(
-                axum::extract::DefaultBodyLimit::max(
-                    crate::presentation::upload::CHUNK as usize + 1024,
-                ),
+                axum::extract::DefaultBodyLimit::max(crate::presentation::upload::PART_BODY_LIMIT),
             ),
         )
         .route(

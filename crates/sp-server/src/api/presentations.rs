@@ -55,12 +55,10 @@ fn uploads(state: &AppState) -> &'static Uploads {
         // files, an import's temps) is an orphan.
         let parts = up.clear_orphans();
         let temps = clear_import_temps(&state.cache_dir);
-        if parts + temps > 0 {
-            info!(
-                parts,
-                temps, "presentation: an earlier run's uploads and import temps removed"
-            );
-        }
+        info!(
+            parts,
+            temps, "presentation: an earlier run's uploads and import temps removed"
+        );
         up
     })
 }

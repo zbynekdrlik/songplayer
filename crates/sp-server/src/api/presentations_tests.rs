@@ -329,3 +329,41 @@ fn only_an_imports_temps_are_cleared() {
     );
     assert_eq!(super::clear_import_temps(&dir.path().join("none")), 0);
 }
+
+/// A store that fails answers 500 (never an empty 200).
+#[tokio::test]
+async fn a_failing_store_answers_500() {
+    let state = test_state().await;
+    let id = made(&state, "f").await;
+    sqlx::query("DROP TABLE presentation_items")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (status, _) = json(&state, "GET", "/api/v1/presentations", "").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, _) = json(&state, "GET", &format!("/api/v1/presentations/{id}"), "").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+/// A whole 8 MiB part passes the part route's body limit; a body over it
+/// is refused before the handler (413).
+#[tokio::test]
+async fn a_whole_part_passes_the_body_limit_and_more_is_refused() {
+    use crate::presentation::upload::{CHUNK, PART_BODY_LIMIT};
+    assert_eq!((CHUNK, PART_BODY_LIMIT), (8_388_608, 8_389_632));
+    let state = test_state().await;
+    let id = made(&state, "big").await;
+    let (_, start) = json(
+        &state,
+        "POST",
+        &format!("/api/v1/presentations/{id}/uploads"),
+        &format!(r#"{{"name":"big.mp4","size":{}}}"#, CHUNK + 10),
+    )
+    .await;
+    let uid = start["upload_id"].as_str().unwrap().to_string();
+    let part = format!("/api/v1/presentations/{id}/uploads/{uid}/0");
+    let (status, _) = send(&state, "PUT", &part, vec![5u8; CHUNK as usize]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "a whole part");
+    let (status, _) = send(&state, "PUT", &part, vec![5u8; PART_BODY_LIMIT + 1]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}

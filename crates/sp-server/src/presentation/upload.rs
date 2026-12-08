@@ -20,13 +20,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// One part's size (the last one may be shorter).
-pub const CHUNK: u64 = 8 * 1024 * 1024;
+pub const CHUNK: u64 = 8_388_608; // 8 MiB
+
+/// The body limit of the part route: one part and 1 KiB to spare.
+pub const PART_BODY_LIMIT: usize = 8_389_632;
 
 /// The largest file taken.
-pub const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
+pub const MAX_SIZE: u64 = 4_294_967_296; // 4 GiB
 
 /// How long an upload may wait between two parts.
-pub const IDLE: Duration = Duration::from_secs(60 * 60);
+pub const IDLE: Duration = Duration::from_secs(3_600);
 
 /// Why an upload step was refused.
 #[derive(Debug, PartialEq, Eq)]
@@ -239,9 +242,7 @@ impl Uploads {
             gone
         };
         for uid in &gone {
-            if let Err(e) = std::fs::remove_file(self.path(uid))
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
+            if let Err(e) = crate::test_item::remove_temp(&self.path(uid)) {
                 tracing::warn!(uid, %e, "presentation upload: an idle part file could not be removed");
             }
         }

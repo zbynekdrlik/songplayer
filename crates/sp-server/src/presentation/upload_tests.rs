@@ -155,3 +155,10 @@ async fn an_upload_belongs_to_its_presentation_and_orphans_are_cleared() {
     assert!(dir.path().join("keep.txt").exists(), "only part files go");
     assert_eq!(Uploads::new(dir.path().join("none")).clear_orphans(), 0);
 }
+
+#[test]
+fn the_limits_are_the_ones_named() {
+    assert_eq!(CHUNK, 8 * 1024 * 1024);
+    assert_eq!(MAX_SIZE, 4 * 1024 * 1024 * 1024);
+    assert_eq!(IDLE, Duration::from_secs(3_600));
+}
