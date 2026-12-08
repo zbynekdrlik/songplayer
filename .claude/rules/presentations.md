@@ -87,7 +87,9 @@ with pause and seek. Design: #362 comment.
   cut, an item's end, ⏭, a failed item). Review round 3 measured why not
   "the current item": a failed item retried forever, a paused item
   restarted from 0:00 on a cut back, Continuous / ⏭ repeated it. A paused
-  item resumes from its own point with ▶ (`handle_engine_play`'s snapshot). Pause / seek are the shared Player's. "Zmazať
+  item resumes from its own point with ▶ (`handle_engine_play`'s snapshot); a seek while paused moves that point to
+  the pipeline's `Seeked` report (`seek.rs::seeked`; live SNV 8.12.2026: ▶
+  replayed the pause point). Pause / seek are the shared Player's. "Zmazať
   prezentáciu" asks once more in the page, then `DELETE
   /api/v1/playlists/{id}`.
 - **UI** `/prezentacie` (tab "Prezentácie", class event-prep): the shared
