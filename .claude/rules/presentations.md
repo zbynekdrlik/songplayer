@@ -54,11 +54,7 @@ with pause and seek. Design: #362 comment.
 - **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
   time (`ONE_IMPORT`), in the heavy slot (`acquire_slot_for_spawn`, waits
   15 s on low memory; the import reads `waiting` meanwhile, the page "čaká,
-  kým dobehne iné spracovanie"), an operator's job like a dub: while it waits it
-  holds `heavy_slot::operator_slot_want_guard` (a counter), so a running
-  stem separation yields within ~1 s and the stem / lyrics workers start
-  nothing new (`slot_wanted_by_operator`; measured 8.12.2026: an upload sat
-  180 s+ behind a CPU-idle separation of a 2 h video), the containment refreshed first
+  kým dobehne iné spracovanie"), the containment refreshed first
   (`refresh_containment`), BELOW_NORMAL + CREATE_NO_WINDOW, `-threads 3`
   (`IMPORT_THREADS`), in the heavy Job Object (`assign_child_job`: CPU
   cap, affinity, low memory priority), `kill_on_drop`. Ten phone videos
