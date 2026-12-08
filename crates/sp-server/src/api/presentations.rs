@@ -1,0 +1,657 @@
+//! #362: `/api/v1/presentations` — the presentation editor's API.
+//!
+//! - `GET /api/v1/presentations` → `[{id, name, items}]`.
+//! - `POST /api/v1/presentations` `{name}` (1..=200 characters) → 201
+//!   `{id}`; the engine is told to make its pipeline.
+//! - `GET /api/v1/presentations/{id}` → `{id, name, items: [Item]}`, items in
+//!   order (`ready` = its files are made), `imports` = the uploads being
+//!   turned into items `{upload_id, name, state: waiting | importing |
+//!   failed, error?}`.
+//! - `POST …/{id}/uploads` `{name, size}` → `{upload_id, chunk_size, parts}`;
+//!   `PUT …/{id}/uploads/{uid}/{n}` the part's bytes (≤ 8 MiB) → 204;
+//!   `POST …/{id}/uploads/{uid}/done` `{sha256?}` → 202: the import runs in
+//!   the background (ffmpeg can take longer than Cloudflare's 100 s) and
+//!   its item appears in `GET …/{id}`; a failed import stays listed there.
+//! - `POST …/{id}/youtube` `{url}` → 201 `{item_id, video_id, title}`: the
+//!   video imported like `POST /api/v1/videos/import` (the download worker
+//!   takes it), its item last.
+//! - `PUT …/{id}/order` `{items: [item ids]}` → 204 (every item once, else
+//!   400); `PATCH …/{id}/items/{item}` `{title}` → 204;
+//!   `DELETE …/{id}/items/{item}` → 204.
+//! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
+//!   (a presentation's video belongs to it and is normalized); pause and
+//!   seek are the Player's.
+//!
+//! 404 for an id that is no presentation; bodies are typed structs read from
+//! bytes (unknown fields refused), never `serde_json::Value`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use tracing::{error, info, warn};
+
+use crate::presentation::import::{ContainedFfmpeg, import};
+use crate::presentation::store;
+use crate::presentation::thumb;
+use crate::presentation::upload::{CHUNK, Finished, Uploads, parts};
+use crate::{AppState, EngineCommand};
+
+/// The uploads in progress (one per process, under `<data dir>/uploads`).
+fn uploads(state: &AppState) -> &'static Uploads {
+    static UPLOADS: OnceLock<Uploads> = OnceLock::new();
+    UPLOADS.get_or_init(|| {
+        let data = state
+            .cache_dir
+            .parent()
+            .unwrap_or(state.cache_dir.as_path());
+        let up = Uploads::new(data.join("uploads"));
+        // A restart forgets its uploads: what an earlier process left (part
+        // files, an import's temps) is an orphan.
+        let parts = up.clear_orphans();
+        let temps = clear_import_temps(&state.cache_dir);
+        info!(
+            parts,
+            temps, "presentation: an earlier run's uploads and import temps removed"
+        );
+        up
+    })
+}
+
+/// Delete the `pres-*.importing-*` temps an import that never ended left in
+/// the cache; how many went.
+fn clear_import_temps(cache_dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("pres-") && name.contains(".importing-")
+        })
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
+}
+
+/// An upload being turned into an item, by upload id.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportState {
+    pub upload_id: String,
+    pub presentation_id: i64,
+    pub name: String,
+    /// `waiting` (behind another import, or for the memory floor) |
+    /// `importing` | `failed`.
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// When it failed: a failure is listed [`FAILED_KEPT`], then dropped.
+    #[serde(skip)]
+    pub failed_at: Option<Instant>,
+}
+
+/// How long a failed import stays listed.
+pub const FAILED_KEPT: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn imports() -> &'static Mutex<HashMap<String, ImportState>> {
+    static IMPORTS: OnceLock<Mutex<HashMap<String, ImportState>>> = OnceLock::new();
+    IMPORTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn imports_of(id: i64, now: Instant) -> Vec<ImportState> {
+    let mut all = imports().lock().unwrap_or_else(|p| p.into_inner());
+    all.retain(|_, i| {
+        i.failed_at
+            .is_none_or(|at| now.saturating_duration_since(at) < FAILED_KEPT)
+    });
+    let mut list: Vec<ImportState> = all
+        .values()
+        .filter(|i| i.presentation_id == id)
+        .cloned()
+        .collect();
+    list.sort_by(|a, b| a.upload_id.cmp(&b.upload_id));
+    list
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Box<Response>> {
+    serde_json::from_slice(body)
+        .map_err(|e| Box::new((StatusCode::BAD_REQUEST, format!("body: {e}")).into_response()))
+}
+
+fn store_error(e: sqlx::Error) -> Response {
+    error!(%e, "presentations: the store failed");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+/// 404 unless `id` is a presentation.
+async fn presentation(state: &AppState, id: i64) -> Result<(), Box<Response>> {
+    match store::is_presentation(&state.pool, id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Box::new(
+            (StatusCode::NOT_FOUND, "no such presentation").into_response(),
+        )),
+        Err(e) => Err(Box::new(store_error(e))),
+    }
+}
+
+pub async fn list(State(state): State<AppState>) -> Response {
+    match store::list(&state.pool).await {
+        Ok(all) => Json(all).into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateBody {
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct Created {
+    pub id: i64,
+}
+
+pub async fn create(State(state): State<AppState>, body: Bytes) -> Response {
+    let body: CreateBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let name = body.name.trim();
+    if !(1..=200).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the name must be 1 to 200 characters",
+        )
+            .into_response();
+    }
+    let taken: Result<i64, _> = sqlx::query_scalar("SELECT COUNT(*) FROM playlists WHERE name = ?")
+        .bind(name)
+        .fetch_one(&state.pool)
+        .await;
+    match taken {
+        Ok(0) => {}
+        Ok(_) => return (StatusCode::CONFLICT, "a playlist of that name exists").into_response(),
+        Err(e) => return store_error(e),
+    }
+    let id = match store::create(&state.pool, name).await {
+        Ok(id) => id,
+        Err(e) => return store_error(e),
+    };
+    info!(id, name, "presentation: made");
+    if let Err(e) = state
+        .engine_tx
+        .send(EngineCommand::EnsurePipeline { playlist_id: id })
+        .await
+    {
+        warn!(%e, "presentation: the engine is not listening");
+    }
+    (StatusCode::CREATED, Json(Created { id })).into_response()
+}
+
+#[derive(Serialize)]
+pub struct PresentationView {
+    pub id: i64,
+    pub name: String,
+    pub items: Vec<store::Item>,
+    pub imports: Vec<ImportState>,
+}
+
+pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let name: Result<String, _> = sqlx::query_scalar("SELECT name FROM playlists WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await;
+    match (name, store::items(&state.pool, id).await) {
+        (Ok(name), Ok(items)) => Json(PresentationView {
+            id,
+            name,
+            items,
+            imports: imports_of(id, Instant::now()),
+        })
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartBody {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Serialize)]
+pub struct Started {
+    pub upload_id: String,
+    pub chunk_size: u64,
+    pub parts: u64,
+}
+
+pub async fn upload_start(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: StartBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let up = uploads(&state);
+    up.sweep(Instant::now());
+    match up.start(id, &body.name, body.size, Instant::now()) {
+        Ok(upload_id) => {
+            info!(id, %upload_id, name = %body.name, size = body.size, "presentation: an upload starts");
+            Json(Started {
+                upload_id,
+                chunk_size: CHUNK,
+                parts: parts(body.size),
+            })
+            .into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
+pub async fn upload_part(
+    State(state): State<AppState>,
+    Path((id, uid, n)): Path<(i64, String, u64)>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let up = uploads(&state);
+    let written =
+        tokio::task::spawn_blocking(move || up.put(id, &uid, n, &body, Instant::now())).await;
+    let Ok(written) = written else {
+        error!("presentation: the part writer died");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match written {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(crate::presentation::upload::UploadError::Unknown) => {
+            (StatusCode::NOT_FOUND, "no such upload").into_response()
+        }
+        Err(crate::presentation::upload::UploadError::Io(e)) => {
+            error!(%e, "presentation: writing a part failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoneBody {
+    /// Optional: the browser sends none (`upload.rs`).
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+pub async fn upload_done(
+    State(state): State<AppState>,
+    Path((id, uid)): Path<(i64, String)>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: DoneBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let finished = match uploads(&state)
+        .finish(id, &uid, body.sha256.as_deref())
+        .await
+    {
+        Ok(f) => f,
+        Err(crate::presentation::upload::UploadError::Unknown) => {
+            return (StatusCode::NOT_FOUND, "no such upload").into_response();
+        }
+        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    };
+    let ffmpeg = match state.tool_paths.read().await.as_ref() {
+        Some(t) => Arc::new(ContainedFfmpeg(t.ffmpeg.clone())),
+        None => {
+            let _ = std::fs::remove_file(&finished.path);
+            return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response();
+        }
+    };
+    imports().lock().unwrap_or_else(|p| p.into_inner()).insert(
+        uid.clone(),
+        ImportState {
+            upload_id: uid.clone(),
+            presentation_id: id,
+            name: finished.name.clone(),
+            state: "waiting",
+            error: None,
+            failed_at: None,
+        },
+    );
+    tokio::spawn(run_import(state, id, uid, finished, ffmpeg));
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// One import at a time, process-wide: an import's ffmpeg is a heavy child
+/// next to live playback, and one at a time also keeps two imports of one
+/// file from racing (`presentation::import`).
+static ONE_IMPORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg_attr(test, mutants::skip)] // glue over `presentation::import::import` (tested)
+async fn run_import(
+    state: AppState,
+    id: i64,
+    uid: String,
+    finished: Finished,
+    ffmpeg: Arc<ContainedFfmpeg>,
+) {
+    let _one = ONE_IMPORT.lock().await;
+    // An operator waits for this, so it never queues behind background heavy
+    // work (a stem separation of a 2 h video holds the heavy slot for an
+    // hour): one import at a time, the memory floor checked here, its ffmpeg
+    // in the heavy children's containment (CPU cap, affinity, BELOW_NORMAL).
+    crate::lyrics::heavy_slot::refresh_containment(&state.pool).await;
+    let floor = crate::lyrics::heavy_slot::IMPORT_MIN_FREE_BYTES;
+    let low = crate::lyrics::heavy_slot::wait_for_memory_floor("presentation import", floor).await;
+    if low > 0 {
+        info!(id, %uid, low, "presentation: memory headroom back, the import runs");
+    }
+    if let Some(s) = imports()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get_mut(&uid)
+    {
+        s.state = "importing";
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let done = import(
+        &state.pool,
+        &state.cache_dir,
+        id,
+        &finished,
+        ffmpeg.as_ref(),
+        ffmpeg.as_ref(),
+        now,
+    )
+    .await;
+    let mut all = imports().lock().unwrap_or_else(|p| p.into_inner());
+    match done {
+        Ok(item) => {
+            all.remove(&uid);
+            info!(id, item_id = item.item_id, "presentation: imported");
+        }
+        Err(e) => {
+            warn!(id, %uid, %e, "presentation: the import failed");
+            if let Some(s) = all.get_mut(&uid) {
+                s.state = "failed";
+                s.error = Some(e.to_string());
+                s.failed_at = Some(Instant::now());
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct YoutubeBody {
+    pub url: String,
+}
+
+#[derive(Serialize)]
+pub struct YoutubeAdded {
+    pub item_id: i64,
+    pub video_id: i64,
+    pub title: String,
+}
+
+pub async fn add_youtube(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: YoutubeBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let imported = match crate::api::routes_import::import_video_core(&state, &body.url, id).await {
+        Ok(v) => v,
+        Err((status, msg)) => return (status, msg).into_response(),
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let item = store::add_item(
+        &state.pool,
+        id,
+        imported.video_id,
+        "youtube",
+        &imported.title,
+        &body.url,
+        now,
+    )
+    .await;
+    match item {
+        Ok(item_id) => {
+            info!(
+                id,
+                item_id,
+                video_id = imported.video_id,
+                "presentation: a YouTube item"
+            );
+            (
+                StatusCode::CREATED,
+                Json(YoutubeAdded {
+                    item_id,
+                    video_id: imported.video_id,
+                    title: imported.title,
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrderBody {
+    pub items: Vec<i64>,
+}
+
+pub async fn reorder(State(state): State<AppState>, Path(id): Path<i64>, body: Bytes) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    let body: OrderBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    match store::reorder(&state.pool, id, &body.items).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::BAD_REQUEST,
+            "the order must name every item once",
+        )
+            .into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameBody {
+    pub title: String,
+}
+
+pub async fn rename(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Response {
+    let body: RenameBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let title = body.title.trim();
+    if !(1..=200).contains(&title.chars().count()) || title.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the title must be 1 to 200 characters",
+        )
+            .into_response();
+    }
+    match store::rename(&state.pool, id, item, body.title.trim()).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+pub async fn remove(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Response {
+    let video: Option<i64> = sqlx::query_scalar(
+        "SELECT video_id FROM presentation_items WHERE id = ? AND playlist_id = ?",
+    )
+    .bind(item)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    match store::remove(&state.pool, id, item).await {
+        Ok(true) => {
+            if let Some(video_id) = video
+                && !video_row_exists(&state, video_id).await
+            {
+                let _ = thumb::forget(&thumbs_dir(&state), video_id);
+            }
+            info!(id, item, "presentation: an item removed");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+/// Whether video row `video_id` still exists (an unreadable store reads as
+/// "exists": a thumbnail is never deleted on a guess).
+async fn video_row_exists(state: &AppState, video_id: i64) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM videos WHERE id = ?")
+        .bind(video_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_or(true, |row| row.is_some())
+}
+
+/// At the first thumbnail asked in this process (per thumbnail folder):
+/// delete the thumbnails of videos that are gone ([`thumb::sweep`]). An
+/// unreadable store sweeps nothing and is tried again at the next ask.
+async fn sweep_thumbs_once(state: &AppState) {
+    static SWEPT: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+    let dir = thumbs_dir(state);
+    if SWEPT
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(&dir)
+    {
+        return;
+    }
+    let ids: Result<Vec<i64>, _> = sqlx::query_scalar("SELECT id FROM videos")
+        .fetch_all(&state.pool)
+        .await;
+    if let Ok(ids) = ids {
+        // Its file listing and deletes are blocking I/O: off the runtime's
+        // workers. A thumbnail made meanwhile for a video newer than `ids`
+        // may go too; its next ask makes it again.
+        let at = dir.clone();
+        let gone =
+            tokio::task::spawn_blocking(move || thumb::sweep(&at, &ids.into_iter().collect()))
+                .await
+                .unwrap_or(0);
+        info!(gone, "presentation: thumbnails of deleted videos removed");
+        SWEPT.lock().unwrap_or_else(|p| p.into_inner()).push(dir);
+    }
+}
+
+/// `<data dir>/thumbs`, next to `uploads`.
+fn thumbs_dir(state: &AppState) -> std::path::PathBuf {
+    let data = state
+        .cache_dir
+        .parent()
+        .unwrap_or(state.cache_dir.as_path());
+    data.join("thumbs")
+}
+
+/// `GET /api/v1/presentations/{id}/items/{item}/thumb` (#362 page redesign):
+/// the item's thumbnail JPEG, made at the first ask ([`thumb::ensure`]).
+/// 404 for no such item, a sound (its picture is black) or an item not made
+/// yet; 503 before the tools are ready; 500 when ffmpeg made none (the
+/// page then shows the kind's sign).
+pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    sweep_thumbs_once(&state).await;
+    type Row = (i64, String, Option<String>, bool);
+    let row: Result<Option<Row>, _> = sqlx::query_as(
+        "SELECT i.video_id, i.item_kind, v.file_path, v.normalized = 1 \
+         FROM presentation_items i JOIN videos v ON v.id = i.video_id \
+         WHERE i.id = ? AND i.playlist_id = ?",
+    )
+    .bind(item)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await;
+    let (video_id, kind, file, ready) = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => return (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => return store_error(e),
+    };
+    if kind == "audio" {
+        return (StatusCode::NOT_FOUND, "a sound has no picture").into_response();
+    }
+    let Some(file) = file.filter(|_| ready) else {
+        return (StatusCode::NOT_FOUND, "the item is not made yet").into_response();
+    };
+    let ffmpeg = match state.tool_paths.read().await.as_ref() {
+        Some(t) => ContainedFfmpeg(t.ffmpeg.clone()),
+        None => return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response(),
+    };
+    let dir = thumbs_dir(&state);
+    let made = thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await;
+    match made.map(std::fs::read) {
+        Ok(Ok(bytes)) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "image/jpeg"),
+                (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(e)) => {
+            warn!(id, item, video_id, %e, "presentation: the thumbnail could not be read");
+            (StatusCode::INTERNAL_SERVER_ERROR, "no thumbnail").into_response()
+        }
+        Err(e) => {
+            warn!(id, item, video_id, %e, "presentation: no thumbnail made");
+            (StatusCode::INTERNAL_SERVER_ERROR, "no thumbnail").into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "presentations_tests.rs"]
+mod tests;

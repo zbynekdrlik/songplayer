@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SongPlayer — návrh v2</title>
+<style>
+:root{
+  --bg:#12131f; --panel:#191b2b; --panel2:#20233a; --raised:#272b47; --line:#2c3050;
+  --text:#e6e7ee; --dim:#8c90aa; --faint:#5d617d;
+  --accent:#7c74ff; --accent-soft:rgba(124,116,255,.16);
+  --air:#ef4b67; --air-soft:rgba(239,75,103,.16);
+  --ok:#4cc38a; --warn:#f0b43c; --r:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#0b0c14;color:var(--text);font:14px/1.45 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:20px 16px 40px}
+code{font-size:12px;color:#b9b4ff}
+.intro{max-width:1100px;margin:0 0 14px}
+.intro h1{font-size:18px;margin:0 0 4px}
+.intro p{color:var(--dim);margin:0}
+.screens{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
+.screens button{all:unset;cursor:pointer;padding:7px 12px;border-radius:999px;border:1px solid var(--line);color:var(--dim);font-size:13px}
+.screens button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.stage{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+.frame{background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.frame.desk{width:min(1440px,100%)}
+.frame.phone{width:390px}
+.cap{font-size:11px;color:var(--faint);padding:5px 12px;border-bottom:1px solid var(--line);background:#0f1019;letter-spacing:.04em}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:64px 1fr;min-height:860px}
+.rail{background:#0f1019;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:4px}
+.rail .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#b06cff);display:grid;place-items:center;font-weight:800;margin-bottom:12px}
+.rail a{width:52px;padding:8px 0;border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--dim);font-size:10px;text-decoration:none;cursor:pointer}
+.rail a .i{font-size:18px;line-height:1}
+.rail a.on{background:var(--accent-soft);color:#fff}
+.rail .sp{flex:1}
+.top{display:flex;align-items:center;gap:10px;padding:10px 18px;border-bottom:1px solid var(--line);min-height:52px}
+.top .t{font-size:16px;font-weight:700;margin-right:auto}
+.sys{display:flex;gap:6px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--dim);white-space:nowrap;cursor:pointer}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.dot.w{background:var(--warn)} .dot.r{background:var(--air)} .dot.g{background:var(--faint)}
+.pill.bad{border-color:var(--warn);color:var(--warn)}
+.ver{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+.body{padding:16px 18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 12px;border-radius:8px;background:var(--raised);border:1px solid var(--line);font-weight:600;font-size:13px;white-space:nowrap}
+.btn:hover{border-color:var(--dim)}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.air{background:var(--air);border-color:var(--air);color:#fff}
+.btn.ghost{background:none;border-color:transparent;color:var(--dim)}
+.btn.sm{padding:4px 8px;font-size:12px}
+input.f,select.f{background:#0f1019;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:7px 10px;font:inherit;min-width:0}
+.h{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700;margin:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.chip.ok{border-color:rgba(76,195,138,.4);color:var(--ok)}
+.chip.star{border-color:rgba(240,180,60,.5);color:var(--warn)}
+.chip.run{border-color:rgba(124,116,255,.5);color:#b9b4ff}
+.badge{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.04em;padding:2px 7px;border-radius:4px}
+.b-air{background:var(--air);color:#fff}
+.b-off{background:var(--accent-soft);color:#c9c5ff}
+.b-pause{background:rgba(240,180,60,.15);color:var(--warn)}
+.muted{color:var(--dim)}
+.screen{display:none}
+.screen.on{display:block}
+
+/* ---------- program bar ---------- */
+.program{display:flex;align-items:stretch;gap:12px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);flex-wrap:wrap}
+.pgm-now{display:flex;flex-direction:column;justify-content:center;min-width:180px;padding-right:12px;border-right:1px solid var(--line)}
+.pgm-now .l{font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--air)}
+.pgm-now .n{font-size:17px;font-weight:800}
+.pgm-now .s{font-size:12px;color:var(--dim)}
+.cuts{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.cutrow{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.cutrow .lab{font-size:10px;color:var(--faint);width:74px;text-transform:uppercase;letter-spacing:.06em}
+.cut{all:unset;cursor:pointer;padding:6px 11px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);font-size:13px;font-weight:600}
+.cut.on{background:var(--air);border-color:var(--air);color:#fff}
+.cut.pv{box-shadow:inset 0 -2px 0 var(--accent)}
+.cut.ghost{color:var(--dim)}
+
+/* ---------- prehľad ---------- */
+.ov{display:grid;grid-template-columns:250px minmax(0,1fr) 380px;gap:14px;align-items:start}
+.srcs{padding:10px;display:flex;flex-direction:column;gap:2px}
+.src{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:8px 10px;border-radius:8px;cursor:pointer}
+.src:hover{background:var(--panel2)}
+.src.sel{background:var(--panel2);box-shadow:inset 3px 0 0 var(--accent)}
+.src .n{font-weight:600}
+.src .st{grid-column:1/2;font-size:12px;color:var(--dim)}
+.src .lk{grid-row:1/3;grid-column:2;align-self:center}
+.grp{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:10px 10px 4px;font-weight:700}
+.now{padding:14px;display:flex;flex-direction:column;gap:12px}
+.now .hd{display:flex;align-items:flex-start;gap:10px}
+.now .hd .tt{flex:1;min-width:0}
+.now .hd .tt b{font-size:18px;display:block}
+.now .hd .tt span{color:var(--dim);font-size:13px}
+.pv{aspect-ratio:16/9;border-radius:8px;background:linear-gradient(160deg,#1b2350,#0b0c14 60%),#000;position:relative;display:grid;place-items:center;color:var(--dim)}
+.pv .ov2{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+.pv .lyr{position:absolute;left:0;right:0;bottom:44px;text-align:center;font-weight:700;font-size:20px;color:#fff;text-shadow:0 2px 8px #000}
+.pv .lyr small{display:block;font-size:14px;font-weight:600;color:#ffd77a}
+.scrub{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums;font-size:12px;color:var(--dim)}
+.track{flex:1;height:6px;border-radius:3px;background:var(--line);position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;width:72%;border-radius:3px;background:var(--accent)}
+.track b{position:absolute;left:72%;top:50%;width:14px;height:14px;border-radius:50%;background:#fff;transform:translate(-50%,-50%)}
+.tp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tp .sep{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg span{padding:6px 10px;font-size:12px;color:var(--dim);cursor:pointer}
+.seg span.on{background:var(--accent-soft);color:#fff}
+.mix{display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;align-items:center;font-size:12px}
+.mix .lab{color:var(--dim);width:70px}
+.mix .v{font-variant-numeric:tabular-nums;color:var(--dim);width:42px;text-align:right}
+.mix .track{height:5px}
+.vol{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line);font-size:12px}
+.vol .track i{width:62%;background:var(--ok)} .vol .track b{left:62%}
+.lyrs{padding:4px 0;max-height:190px;overflow:hidden;border-top:1px solid var(--line)}
+.lyrs div{padding:6px 14px;font-size:13px;cursor:pointer}
+.lyrs div small{display:block;color:#9fd8b8;font-size:12px}
+.lyrs div.cur{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent);font-weight:700}
+.songs{display:flex;flex-direction:column;min-height:0}
+.songs .sh{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.songs .sh input{flex:1}
+.song{display:grid;grid-template-columns:28px 1fr auto;gap:2px 8px;align-items:center;padding:7px 12px;border-bottom:1px solid #22253d}
+.song:hover{background:var(--panel2)}
+.song .pl{width:28px;height:28px;border-radius:7px;background:var(--panel2);display:grid;place-items:center;font-size:11px;cursor:pointer;grid-row:1/3}
+.song .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song .a{font-size:12px;color:var(--dim);grid-column:2}
+.song .ch{grid-row:1/3;grid-column:3;display:flex;gap:4px;align-items:center}
+.song.cur{background:var(--air-soft)}
+.song.cur .pl{background:var(--air);color:#fff}
+.icons{display:flex;gap:4px}
+.ico{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;font-size:10px;font-weight:800;background:var(--panel2);color:var(--faint)}
+.ico.ok{color:var(--ok)} .ico.st{color:var(--warn)} .ico.run{color:#b9b4ff}
+.legend{font-size:11px;color:var(--faint);padding:8px 12px;display:flex;gap:10px;flex-wrap:wrap}
+
+/* ---------- drawer (EQ) ---------- */
+.drawer{padding:12px 14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+.eq{height:120px;border-radius:8px;background:#0f1019;position:relative;overflow:hidden}
+.eq svg{width:100%;height:100%}
+
+/* ---------- settings ---------- */
+.set{display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;align-items:start}
+.snav{padding:8px;display:flex;flex-direction:column;gap:2px}
+.snav a{padding:8px 10px;border-radius:7px;color:var(--dim);cursor:pointer;display:flex;justify-content:space-between}
+.snav a.on{background:var(--panel2);color:#fff}
+.sec{padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+.sec h3{margin:0;font-size:15px}
+.row{display:grid;grid-template-columns:260px minmax(0,1fr);gap:12px;align-items:center;padding:10px 0;border-top:1px solid #22253d}
+.row .k b{display:block;font-weight:600}
+.row .k span{font-size:12px;color:var(--dim)}
+.sw{width:36px;height:20px;border-radius:999px;background:var(--accent);position:relative;display:inline-block}
+.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}
+.sw.off{background:var(--line)} .sw.off::after{left:3px;right:auto}
+.saved{font-size:12px;color:var(--ok)}
+.outs{display:flex;flex-direction:column;gap:8px}
+.out{display:grid;grid-template-columns:70px 1fr auto auto;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.out .ty{font-size:11px;font-weight:800;color:#b9b4ff}
+
+/* ---------- texty ---------- */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.stat{padding:12px 14px}
+.stat b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--dim)}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-size:11px;color:var(--dim);font-weight:600;padding:8px 12px;border-bottom:1px solid var(--line)}
+.tbl td{padding:8px 12px;border-bottom:1px solid #22253d}
+.tbl tr:hover td{background:var(--panel2)}
+.filters{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+
+/* ---------- naživo ---------- */
+.live{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:start}
+.set-i{display:grid;grid-template-columns:18px 26px 1fr auto auto;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid #22253d}
+.set-i .num{color:var(--faint);font-variant-numeric:tabular-nums;text-align:right}
+.handle{color:var(--faint);cursor:grab}
+
+/* ---------- presentations ---------- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.tile{background:var(--panel);border:2px solid transparent;border-radius:var(--r);overflow:hidden;cursor:pointer}
+.tile.live{border-color:var(--accent)} .tile.air{border-color:var(--air)}
+.thumb{aspect-ratio:16/9;display:grid;place-items:center;font-size:26px;position:relative;color:#fff}
+.thumb .k{position:absolute;left:6px;top:6px;font-size:10px;font-weight:800;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+.thumb .d{position:absolute;right:6px;bottom:6px;font-size:11px;background:rgba(0,0,0,.6);padding:1px 5px;border-radius:4px}
+.tcap{padding:7px 9px;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.add{border:2px dashed var(--line);border-radius:var(--r);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px;color:var(--dim);min-height:140px;text-align:center}
+
+/* ---------- phone ---------- */
+.ph{display:flex;flex-direction:column;min-height:780px}
+.ph .top{padding:10px 12px}
+.ph .body{padding:12px;gap:10px;flex:1}
+.tabbar{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:#0f1019}
+.tabbar a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0;font-size:10px;color:var(--dim)}
+.tabbar a .i{font-size:17px}
+.tabbar a.on{color:#fff}
+.pcuts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.pcuts .cut{text-align:center;padding:10px 4px}
+
+ul.why{max-width:1100px;color:var(--dim);padding-left:18px;margin:22px 0 0}
+ul.why li{margin:5px 0}
+ul.why b{color:var(--text)}
+
+@media (max-width:900px){.ov,.live,.set{grid-template-columns:1fr}.app{grid-template-columns:1fr}.rail{display:none}}
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>SongPlayer — návrh v2 (celé rozhranie, #248)</h1>
+  <p>Postavené z merania používania (#256: SNV 543 akcií, PP 69 od 20.10.) a zo súpisu všetkých ~150 ovládacích prvkov. Najčastejšie: ▶ skladby (60), strih programu (49), výber playlistu (48), hlasitosť / EQ playlistu (48 + 37 + 31). Prepínaj obrazovky tlačidlami nižšie. Len obrázok — nič nie je naostro.</p>
+</div>
+<div class="screens" id="tabs">
+  <button data-s="ov" class="on">Prehľad (program)</button>
+  <button data-s="live">Naživo (set list)</button>
+  <button data-s="pres">Prezentácie</button>
+  <button data-s="lyr">Texty</button>
+  <button data-s="dub">Dabing</button>
+  <button data-s="set">Nastavenia</button>
+  <button data-s="sys">Stav systému (rozbalený)</button>
+</div>
+
+<div class="stage">
+<div class="frame desk">
+<div class="cap">POČÍTAČ · 1440 px</div>
+<div class="app">
+  <nav class="rail">
+    <div class="logo">SP</div>
+    <a class="on" data-s="ov"><span class="i">◉</span>Program</a>
+    <a data-s="live"><span class="i">☰</span>Naživo</a>
+    <a data-s="pres"><span class="i">▦</span>Prezent.</a>
+    <a data-s="lyr"><span class="i">¶</span>Texty</a>
+    <a data-s="dub"><span class="i">🎙</span>Dabing</a>
+    <span class="sp"></span>
+    <a data-s="sys"><span class="i">♥</span>Stav</a>
+    <a data-s="set"><span class="i">⚙</span>Nastav.</a>
+  </nav>
+  <div>
+    <header class="top">
+      <span class="t" id="ptitle">Program</span>
+      <div class="sys">
+        <span class="pill" data-s="sys"><span class="dot"></span>Zvuk bez chyby 1 d 12 h</span>
+        <span class="pill" data-s="sys"><span class="dot"></span>Genlock</span>
+        <span class="pill" data-s="sys"><span class="dot"></span>Stena</span>
+        <span class="pill" data-s="sys"><span class="dot"></span>OBS</span>
+        <span class="pill bad" data-s="sys"><span class="dot w"></span>Pozadie stojí 2 h</span>
+        <span class="ver">snv · v0.104.0</span>
+      </div>
+    </header>
+
+    <!-- ===== PREHĽAD ===== -->
+    <section class="screen on" data-screen="ov"><div class="body">
+      <div class="program">
+        <div class="pgm-now"><span class="l">● NA PROGRAME</span><span class="n">ytvianoce</span><span class="s">Lift High — Gateway Worship · prelínanie 2 s</span></div>
+        <div class="cuts">
+          <div class="cutrow"><span class="lab">Hudba</span>
+            <span class="cut">ytwarmup</span><span class="cut">ytworship</span><span class="cut">ytfast</span><span class="cut">ytslow</span><span class="cut">ytpresence</span><span class="cut">yt90s</span><span class="cut on">ytvianoce</span><span class="cut">ytyouth</span><span class="cut">ytalex</span><span class="cut">ytlive</span><span class="cut">Dabing</span>
+          </div>
+          <div class="cutrow"><span class="lab">Prezentácie</span><span class="cut">Nedeľa – oznamy</span><span class="cut">Krst 14.12.</span>
+            <span class="lab" style="margin-left:16px">Ostatné</span><span class="cut">OBS manuál</span><span class="cut ghost">Blank</span></div>
+        </div>
+      </div>
+      <div class="ov">
+        <div class="card srcs">
+          <div class="grp">Hudba</div>
+          <div class="src sel"><span class="n">ytvianoce</span><span class="lk"><span class="badge b-air">PROGRAM</span></span><span class="st">Lift High · 3:34 / 4:55</span></div>
+          <div class="src"><span class="n">ytwarmup</span><span class="lk"><span class="badge b-pause">PAUZA</span></span><span class="st">Way Maker</span></div>
+          <div class="src"><span class="n">ytslow</span><span class="lk"><span class="badge b-pause">PAUZA</span></span><span class="st">Goodness of God</span></div>
+          <div class="src"><span class="n">ytfast</span><span class="lk"><span class="badge b-pause">PAUZA</span></span><span class="st">Praise</span></div>
+          <div class="src"><span class="n">ytworship</span><span class="st">nehrá</span></div>
+          <div class="src"><span class="n">ytpresence</span><span class="st">nehrá</span></div>
+          <div class="src"><span class="n">yt90s</span><span class="st">nehrá</span></div>
+          <div class="src"><span class="n">ytyouth</span><span class="st">nehrá</span></div>
+          <div class="src"><span class="n">ytalex</span><span class="st">nehrá</span></div>
+          <div class="grp">Prezentácie</div>
+          <div class="src"><span class="n">Nedeľa – oznamy</span><span class="lk"><span class="badge b-off">MIMO</span></span><span class="st">Oznamy december</span></div>
+          <div class="src"><span class="n">Krst 14.12.</span><span class="st">nehrá</span></div>
+          <div class="legend">Technické údaje (SP-vianoce, LOCKED) sú v ⓘ pri zdroji a v Stave systému.</div>
+        </div>
+
+        <div class="card">
+          <div class="now">
+            <div class="hd"><div class="tt"><b>Lift High</b><span>Gateway Worship · ytvianoce</span></div><span class="badge b-air">NA PROGRAME</span><span class="btn sm ghost">ⓘ</span></div>
+            <div class="pv"><div class="lyr">To the Prince of Peace eternal<small>Večnému Kniežaťu pokoja</small></div>Živý náhľad<div class="ov2"><span class="btn sm">🔊</span><span class="btn sm">⛶</span></div></div>
+            <div class="scrub"><span>3:34</span><div class="track"><i></i><b></b></div><span>4:55</span></div>
+            <div class="tp"><span class="btn">⏮</span><span class="btn">−10 s</span><span class="btn p" style="min-width:96px">❚❚ Pauza</span><span class="btn">+10 s</span><span class="btn">⏭</span><span class="sep"></span>
+              <span class="seg"><span class="on">Plynulo</span><span>Jedna</span><span>Opakovať</span></span></div>
+            <div class="mix">
+              <span class="lab">Vokály</span><div class="track"><i style="width:100%"></i></div><span class="v">100 %</span>
+              <span class="lab">Podklad</span><div class="track"><i style="width:100%"></i></div><span class="v">100 %</span>
+            </div>
+            <div class="tp"><span class="seg"><span class="on">Plný mix</span><span>Karaoke</span><span>Iba vokály</span><span>Iba hudba</span></span><span class="sep"></span><span class="muted" style="font-size:12px">stemy hotové</span></div>
+          </div>
+          <div class="vol"><span style="width:118px;font-weight:600">Hlasitosť playlistu</span><div class="track"><i></i><b></b></div><span class="v" style="width:52px;text-align:right">−2.0 dB</span><span class="btn sm">EQ ▾</span></div>
+          <div class="drawer">
+            <div class="eq"><svg viewBox="0 0 800 120" preserveAspectRatio="none"><path d="M0,95 C60,70 110,62 200,60 S400,58 520,62 640,52 700,48 780,70 800,90" fill="none" stroke="#7c74ff" stroke-width="3"/><circle cx="120" cy="64" r="7" fill="#7c74ff"/><circle cx="430" cy="59" r="7" fill="#7c74ff"/><circle cx="690" cy="49" r="7" fill="#7c74ff"/></svg></div>
+            <div class="tp"><span class="chip">Basy (šelf) 120 Hz +1.5 dB</span><span class="chip">Pásmo 1 kHz −1 dB</span><span class="chip">Výšky 8 kHz +2 dB</span><span class="sep"></span><span class="btn sm">+ pásmo</span></div>
+          </div>
+          <div class="lyrs">
+            <div>Hallelujah to the saving Son of Heaven<small>Haleluja zachraňujúcemu Synovi nebies</small></div>
+            <div class="cur">To the Prince of Peace eternal<small>Večnému Kniežaťu pokoja</small></div>
+            <div>His name is Jesus<small>Jeho meno je Ježiš</small></div>
+          </div>
+        </div>
+
+        <div class="card songs">
+          <div class="sh"><input class="f" placeholder="Hľadať v ytvianoce…"><span class="btn sm ghost">Filter ▾</span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Sing We The Song Of Emmanuel</span><span class="a">M. Boswell, Keith & Kristyn Getty</span><span class="ch"><span class="icons"><span class="ico ok" title="stemy">S</span><span class="ico st" title="★ overený text">★</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">The Joy / Joy to the World</span><span class="a">The Belonging Co</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico ok">T</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Christmas Worship Medley</span><span class="a">Gateway Worship</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico ok">T</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Gloria</span><span class="a">C. Gayle</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico ok">T</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">The First Noel</span><span class="a">Gateway Worship</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico st">★</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song cur"><span class="pl">♪</span><span class="n">Lift High</span><span class="a">Gateway Worship · hrá</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico st">★</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Count Your Blessings</span><span class="a">C. Gayle</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico ok">T</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Jesus Is The Reason</span><span class="a">C. Gayle</span><span class="ch"><span class="icons"><span class="ico run">S</span><span class="ico">T</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Noel</span><span class="a">Tommee Profitt × Stanaj</span><span class="ch"><span class="icons"><span class="ico ok">S</span><span class="ico ok">T</span></span><span class="btn sm ghost">⋯</span></span></div>
+          <div class="legend"><span>S = stemy</span><span>T = text (★ overený)</span><span>⋯ = upraviť názov, dabing, znova spracovať</span></div>
+        </div>
+      </div>
+    </div></section>
+
+    <!-- ===== NAŽIVO ===== -->
+    <section class="screen" data-screen="live"><div class="body">
+      <div class="live">
+        <div class="card">
+          <div class="sh" style="display:flex;gap:8px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)"><b style="font-size:16px;margin-right:auto">Set list · ytlive</b><span class="chip">11 skladieb · 47 min</span><span class="btn sm air">● Na program</span></div>
+          <div class="set-i"><span class="handle">⠿</span><span class="num">1</span><span><b>All For Jesus</b> <span class="muted">· Lindy Cofer</span></span><span class="chip ok">text</span><span class="btn sm ghost">▶</span></div>
+          <div class="set-i" style="background:var(--air-soft)"><span class="handle">⠿</span><span class="num">2</span><span><b>Have To Have You</b> <span class="muted">· Circuit Rider Music · hrá</span></span><span class="chip ok">text</span><span class="btn sm ghost">❚❚</span></div>
+          <div class="set-i"><span class="handle">⠿</span><span class="num">3</span><span><b>Jesús</b> <span class="muted">· Yadah</span></span><span class="chip ok">text</span><span class="btn sm ghost">▶</span></div>
+          <div class="set-i"><span class="handle">⠿</span><span class="num">4</span><span><b>Your Word</b> <span class="muted">· Awakening Music</span></span><span class="chip ok">text</span><span class="btn sm ghost">▶</span></div>
+          <div class="set-i"><span class="handle">⠿</span><span class="num">5</span><span><b>My Worth Is Not In What I Own</b> <span class="muted">· Keith & Kristyn Getty</span></span><span class="chip star">★ text</span><span class="btn sm ghost">▶</span></div>
+          <div class="legend">Poradie potiahnutím · pri riadku v ⋯: „bez EN riadku na stene“, odobrať</div>
+        </div>
+        <div class="card">
+          <div style="padding:12px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px"><b>Pridať do set listu</b><input class="f" placeholder="Hľadať v katalógu (342 skladieb)…"><div class="tp"><input class="f" style="flex:1" placeholder="alebo YouTube odkaz"><span class="btn sm">Pridať</span></div></div>
+          <div class="song"><span class="pl">+</span><span class="n">Goodness of God</span><span class="a">Bethel Music</span><span class="ch"><span class="chip star">★</span></span></div>
+          <div class="song"><span class="pl">+</span><span class="n">Gratitude</span><span class="a">Brandon Lake</span><span class="ch"><span class="chip ok">text</span></span></div>
+          <div class="song"><span class="pl">+</span><span class="n">Holy Forever</span><span class="a">Chris Tomlin</span><span class="ch"><span class="chip ok">text</span></span></div>
+        </div>
+      </div>
+      <div class="card" style="padding:10px 14px;display:flex;gap:12px;align-items:center"><span class="badge b-air">NA PROGRAME</span><b>Have To Have You</b><div class="scrub" style="flex:1"><span>1:12</span><div class="track"><i style="width:30%"></i><b style="left:30%"></b></div><span>4:03</span></div><span class="btn sm">⏮</span><span class="btn sm p">❚❚</span><span class="btn sm">⏭</span></div>
+      <div class="legend" style="padding:0">Ten istý prehrávač ako v Programe, tu zbalený do jedného riadku (náhľad, mixér a text sa rozbalia).</div>
+    </div></section>
+
+    <!-- ===== PREZENTÁCIE ===== -->
+    <section class="screen" data-screen="pres"><div class="body">
+      <div style="display:flex;gap:10px;align-items:center"><select class="f"><option>Nedeľa – oznamy</option><option>Krst 14.12.</option></select><span class="btn sm">+ Nová</span><span style="flex:1"></span><span class="btn air">● Na program</span><span class="btn ghost">⋯</span></div>
+      <div class="grid">
+        <div class="tile live"><div class="thumb" style="background:linear-gradient(135deg,#2b3d7a,#7c74ff)"><span class="k">OBRÁZOK</span>Oznamy</div><div class="tcap">Oznamy december</div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#7a3b2b,#d98b3a)"><span class="k">VIDEO</span><span class="d">1:42</span>▶</div><div class="tcap">Misijná cesta – video</div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#1f5f4a,#3ad99b)"><span class="k">FOTO</span>📷</div><div class="tcap">Foto z tábora</div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#333,#555)"><span class="k">ZVUK</span><span class="d">3:05</span>♪</div><div class="tcap">Podmaz pod oznamy</div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#8a1c1c,#ef4b67)"><span class="k">YOUTUBE</span><span class="d">4:12</span>▶</div><div class="tcap">Pozvánka na konferenciu</div></div>
+        <div class="add"><span style="font-size:26px;color:var(--accent)">＋</span>Pretiahni súbory<span class="btn sm">Vybrať súbory</span><input class="f" style="width:100%" placeholder="YouTube odkaz"></div>
+      </div>
+      <div class="card" style="padding:10px 14px;display:flex;gap:12px;align-items:center"><span class="badge b-off">MIMO PROGRAMU</span><b>Oznamy december</b><span class="muted" style="flex:1">obrázok — drží sa do ďalšieho ťuknutia</span><span class="btn sm">⏮</span><span class="btn sm">⏭</span><span class="btn sm ghost">■</span></div>
+      <div class="legend" style="padding:0">Schválený vzhľad v1 (#362), zasadený do spoločného rámu.</div>
+    </div></section>
+
+    <!-- ===== TEXTY ===== -->
+    <section class="screen" data-screen="lyr"><div class="body">
+      <div class="stats">
+        <div class="card stat"><b>342</b><span>skladieb s textom</span></div>
+        <div class="card stat"><b style="color:var(--warn)">31</b><span>★ overený text</span></div>
+        <div class="card stat"><b>6</b><span>čaká na spracovanie</span></div>
+        <div class="card stat"><b>0</b><span>zastarané (verzia 22)</span></div>
+      </div>
+      <div class="card" style="padding:10px 14px;display:flex;gap:10px;align-items:center"><span class="chip run">spracúva sa</span><b>Gratitude — Brandon Lake</b><span class="muted">· fáza: zarovnanie textu (mtl)</span><span style="flex:1"></span><span class="btn sm ghost">Vyprázdniť ručnú frontu</span><span class="btn sm">Spracovať zastarané</span></div>
+      <div class="card">
+        <div class="filters"><input class="f" style="flex:1" placeholder="Hľadať skladbu…"><span class="seg"><span class="on">Všetky</span><span>★ overené</span><span>základné</span><span>chýba</span></span><select class="f"><option>Všetky playlisty</option><option>ytvianoce</option></select></div>
+        <table class="tbl"><thead><tr><th>Skladba</th><th>Playlisty</th><th>Text</th><th>Zdroj</th><th>Rod</th><th></th></tr></thead><tbody>
+          <tr><td><b>Lift High</b> <span class="muted">· Gateway Worship</span></td><td class="muted">ytvianoce</td><td><span class="chip star">★ overený</span></td><td class="muted">lrclib + mtl</td><td>♂♀</td><td><span class="btn sm ghost">Detail</span><span class="btn sm ghost">Znova</span></td></tr>
+          <tr><td><b>Gloria</b> <span class="muted">· C. Gayle</span></td><td class="muted">ytvianoce</td><td><span class="chip ok">základný</span></td><td class="muted">gemini-3-5-transcribe</td><td>♂♀</td><td><span class="btn sm ghost">Detail</span><span class="btn sm ghost">Znova</span></td></tr>
+          <tr><td><b>Holy Forever</b> <span class="muted">· Chris Tomlin</span></td><td class="muted">ytworship, ytslow</td><td><span class="chip ok">základný</span></td><td class="muted">gemini-3-5-transcribe</td><td>♂</td><td><span class="btn sm ghost">Detail</span><span class="btn sm ghost">Znova</span></td></tr>
+          <tr><td><b>Jesús</b> <span class="muted">· Yadah</span></td><td class="muted">ytlive</td><td><span class="chip">chýba</span></td><td class="muted">—</td><td>♂♀</td><td><span class="btn sm ghost">Detail</span><span class="btn sm ghost">Znova</span></td></tr>
+        </tbody></table>
+        <div class="legend">Jedna tabuľka namiesto 12 sekcií pod sebou; Detail otvorí panel vpravo (text, zdroj, audit, „Nesedí“).</div>
+      </div>
+    </div></section>
+
+    <!-- ===== DABING ===== -->
+    <section class="screen" data-screen="dub"><div class="body">
+      <div class="live">
+        <div class="card now">
+          <div class="hd"><div class="tt"><b>Morning Prayer & Devotion</b><span>Jonathan · 35:51</span></div><span class="badge b-pause">PAUZA · MIMO</span></div>
+          <div class="pv">Náhľad sa zobrazí po ▶</div>
+          <div class="scrub"><span>0:45</span><div class="track"><i style="width:3%"></i><b style="left:3%"></b></div><span>35:51</span></div>
+          <div class="tp"><span class="btn">⏮</span><span class="btn">−10 s</span><span class="btn p">▶ Prehrať</span><span class="btn">+10 s</span><span class="btn">⏭</span></div>
+          <div class="mix">
+            <span class="lab">Dabing</span><div class="track"><i style="width:100%"></i></div><span class="v">100 %</span>
+            <span class="lab">Vokály</span><div class="track"><i style="width:0%"></i></div><span class="v">0 %</span>
+            <span class="lab">Podklad</span><div class="track"><i style="width:100%"></i></div><span class="v">100 %</span>
+          </div>
+          <div class="tp"><span class="seg"><span class="on">Len dabing</span><span>50 : 50</span><span>Originál</span></span></div>
+        </div>
+        <div class="card">
+          <div style="padding:12px 14px;border-bottom:1px solid var(--line);display:flex;gap:6px"><input class="f" style="flex:1" placeholder="YouTube odkaz na dabovanie"><span class="btn sm p">Pridať</span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Morning Prayer & Devotion</span><span class="a">hlas Charon · dabing hotový</span><span class="ch"><span class="chip ok">hotový</span></span></div>
+          <div class="song"><span class="pl">▶</span><span class="n">Sunday Sermon – Hope</span><span class="a">hlas Charon · preklad 62 %</span><span class="ch"><span class="chip run">beží</span></span></div>
+        </div>
+      </div>
+    </div></section>
+
+    <!-- ===== NASTAVENIA ===== -->
+    <section class="screen" data-screen="set"><div class="body">
+      <div class="set">
+        <div class="card snav">
+          <a class="on">Program a prechody</a><a>Zvukové výstupy <span class="dot"></span></a><a>Zvuk playlistov</a><a>Video a výstupy Spout</a><a>Texty a AI</a><a>Dabing</a><a>Vstupy (NDI, Companion)</a><a>Pripojenia (OBS, Resolume)</a><a>Systém a dáta</a>
+        </div>
+        <div class="card sec">
+          <h3>Program a prechody</h3>
+          <div class="row"><div class="k"><b>Prechod programu</b><span>Ako sa mení zdroj na stene a v sále</span></div><div><span class="seg"><span class="on">Prelínanie</span><span>Strih</span></span></div></div>
+          <div class="row"><div class="k"><b>Dĺžka prelínania</b><span>milisekundy</span></div><div class="tp"><input class="f" style="width:110px" value="2000"><span class="saved">✓ uložené</span></div></div>
+          <h3 style="margin-top:8px">Zvukové výstupy</h3>
+          <div class="row"><div class="k"><b>Vzorkovacia frekvencia siete</b><span>Dante, VBAN</span></div><div><select class="f"><option>96 kHz</option></select></div></div>
+          <div class="row"><div class="k"><b>Nízka latencia (~15 ms)</b><span>len VBAN výstupy</span></div><div><span class="sw off"></span></div></div>
+          <div class="outs">
+            <div class="out"><span class="ty">DANTE</span><span><b>Dante natívny (out-4)</b> <span class="muted">· 10.77.7.31 · 2 kanály</span></span><span class="chip ok">beží · 0 chýb</span><span class="btn sm ghost">Upraviť</span></div>
+            <div class="out"><span class="ty">VBAN</span><span><b>lv1</b> <span class="muted">· 10.77.9.50:6980 · 24 bit</span></span><span class="chip ok">beží</span><span class="btn sm ghost">Upraviť</span></div>
+            <div class="tp"><span class="btn sm">+ Dante</span><span class="btn sm">+ VBAN</span><span class="btn sm">+ ASIO</span></div>
+          </div>
+          <div class="legend" style="padding:0">Každá zmena sa uloží sama (✓ uložené). Kľúče a heslá ostanú skryté ako dnes.</div>
+        </div>
+      </div>
+    </div></section>
+
+    <!-- ===== STAV ===== -->
+    <section class="screen" data-screen="sys"><div class="body">
+      <div class="stats">
+        <div class="card stat"><b style="color:var(--ok);font-size:18px">Zvuk bez chyby</b><span>1 d 12 h · 17 ciest · 0 strát / 30 d</span></div>
+        <div class="card stat"><b style="color:var(--ok);font-size:18px">Genlock 1/1</b><span>SP-program · LOCKED</span></div>
+        <div class="card stat"><b style="color:var(--ok);font-size:18px">Stena OK</b><span>Arena-Bridge · klip SP-program-MAX</span></div>
+        <div class="card stat"><b style="color:var(--warn);font-size:18px">Pozadie stojí</b><span>sp-90s · ešte 2 h</span></div>
+      </div>
+      <div class="card" style="padding:12px 14px"><b>Zvuk — história chýb</b> <span class="seg" style="margin-left:10px"><span>1 h</span><span class="on">24 h</span><span>7 d</span><span>30 d</span></span><div style="height:80px;margin-top:10px;border-radius:6px;background:repeating-linear-gradient(90deg,#20233a 0 22px,#191b2b 22px 24px)"></div></div>
+      <div class="card"><table class="tbl"><tbody>
+        <tr><td>OBS</td><td><span class="chip ok">pripojené</span></td><td class="muted">sp-vianoce</td></tr>
+        <tr><td>Resolume</td><td><span class="chip ok">OK</span></td><td class="muted">127.0.0.1:8090 · klipy #sp-subs, #sp-title</td></tr>
+        <tr><td>Nástroje</td><td><span class="chip ok">OK</span></td><td class="muted">yt-dlp 2026.11.30 · ffmpeg · deno</td></tr>
+        <tr><td>Prostredie PC</td><td><span class="chip ok">produkčné</span></td><td class="muted">Windows IoT LTSC · Defender vyp.</td></tr>
+        <tr><td>Platené AI</td><td><span class="chip ok">zapnuté</span></td><td class="muted">uzol snv</td></tr>
+        <tr><td>Adresa v sieti</td><td colspan="2" class="muted">http://sp.local:8920 (10.77.9.201)</td></tr>
+      </tbody></table></div>
+      <div class="legend" style="padding:0">Hore v lište ostanú len farebné bodky; text a čísla tu. Červené / oranžové veci sa v lište vypíšu celé, zelené nie.</div>
+    </div></section>
+  </div>
+</div>
+</div>
+
+<div class="frame phone">
+<div class="cap">MOBIL · 390 px</div>
+<div class="ph">
+  <header class="top"><span class="t">Program</span><span class="pill"><span class="dot"></span><span class="dot"></span><span class="dot w"></span></span></header>
+  <div class="body">
+    <div class="pgm-now" style="border:0;padding:0"><span class="l">● NA PROGRAME</span><span class="n">ytvianoce</span><span class="s">Lift High · 3:34 / 4:55</span></div>
+    <div class="pcuts"><span class="cut">ytwarmup</span><span class="cut">ytworship</span><span class="cut on">ytvianoce</span><span class="cut">ytslow</span><span class="cut">ytfast</span><span class="cut">Oznamy</span><span class="cut">OBS manuál</span><span class="cut ghost">Blank</span><span class="cut ghost">viac…</span></div>
+    <div class="card now" style="padding:12px">
+      <div class="hd"><div class="tt"><b>Lift High</b><span>Gateway Worship</span></div></div>
+      <div class="scrub"><span>3:34</span><div class="track"><i></i><b></b></div><span>4:55</span></div>
+      <div class="tp" style="justify-content:space-between"><span class="btn">⏮</span><span class="btn">−10</span><span class="btn p">❚❚</span><span class="btn">+10</span><span class="btn">⏭</span></div>
+      <div class="vol" style="padding:6px 0 0;border:0"><span>Hlasitosť</span><div class="track"><i></i><b></b></div><span>−2 dB</span></div>
+    </div>
+    <div class="card"><div class="song"><span class="pl">▶</span><span class="n">Gloria</span><span class="a">C. Gayle</span></div><div class="song cur"><span class="pl">♪</span><span class="n">Lift High</span><span class="a">hrá</span></div><div class="song"><span class="pl">▶</span><span class="n">Noel</span><span class="a">Tommee Profitt</span></div></div>
+  </div>
+  <nav class="tabbar"><a class="on"><span class="i">◉</span>Program</a><a><span class="i">☰</span>Naživo</a><a><span class="i">▦</span>Prezent.</a><a><span class="i">⊘</span>Blok</a><a><span class="i">⋯</span>Viac</a></nav>
+</div>
+</div>
+</div>
+
+<ul class="why">
+  <li><b>Jeden rám pre všetko:</b> ľavý pás s ikonami (Program, Naživo, Prezentácie, Texty, Dabing; dole Stav a Nastavenia) namiesto 6 tlačidiel hore; na mobile spodná lišta. Každá stránka má rovnaké tlačidlá, polia, karty — dnes má každá iné (prezentácie a Texty žiadne štýly).</li>
+  <li><b>Program hore vždy:</b> veľký „NA PROGRAME“ a strihy zoskupené Hudba / Prezentácie / Ostatné. Dnes sú prezentácie a „test zbynek“ pomiešané medzi playlistami.</li>
+  <li><b>Prehľad = 3 stĺpce na jednej obrazovke:</b> zdroje | čo hrá (náhľad s textom, transport, mixér, hlasitosť) | skladby s hľadaním. Dnes je to 2 500 px na rolovanie a zoznam skladieb až pod náhľadom.</li>
+  <li><b>Hlasitosť playlistu viditeľná stále</b> (druhá najčastejšia vec), EQ sa rozbalí pod ňou; dnes schované pod „▶ Zvuk playlistu“.</li>
+  <li><b>Skladba = jeden riadok</b> s dvoma ikonkami (S stemy, T/★ text) a ⋯ pre zriedkavé veci (dabing, premenovať, znova). Dnes 4 farebné štítky + checkbox + ✎ na každom riadku.</li>
+  <li><b>Technické veci preč z očí:</b> SP-vianoce, LOCKED, NDI mená sú v ⓘ a v Stave systému; v lište len farebné bodky, celý text iba keď niečo nie je v poriadku.</li>
+  <li><b>Texty = jedna tabuľka s filtrom</b> namiesto 12 sekcií (26 000 px). <b>Naživo</b> = set list s ťahaním + katalóg vedľa. <b>Nastavenia</b> = kategórie vľavo, ukladanie každej zmeny hneď, výstupy ako karty.</li>
+  <li>Zachované: všetky dnešné funkcie a čísla (súpis ~150 prvkov), slovenčina, tmavý vzhľad, Blok pieseň na mobile.</li>
+</ul>
+
+<script>
+const titles={ov:"Program",live:"Naživo",pres:"Prezentácie",lyr:"Texty",dub:"Dabing",set:"Nastavenia",sys:"Stav systému"};
+function show(s){
+  document.querySelectorAll('[data-screen]').forEach(e=>e.classList.toggle('on',e.dataset.screen===s));
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
+  document.querySelectorAll('.rail a').forEach(a=>a.classList.toggle('on',a.dataset.s===s));
+  document.getElementById('ptitle').textContent=titles[s];
+}
+document.querySelectorAll('[data-s]').forEach(e=>e.addEventListener('click',()=>show(e.dataset.s)));
+document.querySelectorAll('.cut').forEach(c=>c.addEventListener('click',()=>{c.parentElement.parentElement.querySelectorAll('.cut').forEach(x=>x.classList.remove('on'));c.classList.add('on')}));
+</script>
+</body>
+</html>

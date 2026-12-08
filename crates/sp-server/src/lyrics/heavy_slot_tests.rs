@@ -429,3 +429,79 @@ async fn resolve_containment_reads_the_patched_working_set_cap() {
         );
     }
 }
+
+/// #362: an import's ffmpeg needs 1 GiB free, not the ML floor: the reading
+/// SNV gave while a lyrics isolation ran (8.12.2026) lets it run; under
+/// 1 GiB of either it waits.
+#[test]
+fn an_import_needs_one_gib_free_not_the_ml_floor() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(IMPORT_MIN_FREE_BYTES, GIB);
+    let snv = Headroom {
+        free_phys: 5_871_702_016,
+        free_commit: 1_831_124_992,
+    };
+    assert!(
+        !memory_ok_for("isolation", Some(snv)),
+        "the ML floor holds it"
+    );
+    assert!(memory_ok_at(Some(snv), GIB));
+    let at = |p, c| {
+        memory_ok_at(
+            Some(Headroom {
+                free_phys: p,
+                free_commit: c,
+            }),
+            GIB,
+        )
+    };
+    assert!(at(GIB, GIB), "exactly the floor is enough");
+    assert!(!at(GIB - 1, 8 * GIB));
+    assert!(!at(8 * GIB, GIB - 1));
+    assert!(memory_ok_at(None, GIB), "unreadable never wedges");
+}
+
+/// #362 review: the import's wait re-reads until the floor holds, pausing
+/// between readings, and counts the low ones; an unreadable reading never
+/// holds it.
+#[tokio::test]
+async fn the_imports_wait_rereads_until_the_floor_holds() {
+    const GIB: u64 = 1 << 30;
+    let low = Headroom {
+        free_phys: 8 * GIB,
+        free_commit: GIB / 2,
+    };
+    let ok = Headroom {
+        free_phys: 8 * GIB,
+        free_commit: 2 * GIB,
+    };
+    let mut readings = vec![Some(ok), Some(low), Some(low)];
+    let pauses = std::cell::Cell::new(0);
+    let waited = wait_for_memory(
+        "presentation import",
+        GIB,
+        || readings.pop().unwrap(),
+        || {
+            pauses.set(pauses.get() + 1);
+            async {}
+        },
+    )
+    .await;
+    assert_eq!((waited, pauses.get()), (2, 2));
+    assert!(readings.is_empty(), "it read until the floor held");
+    let none = wait_for_memory(
+        "presentation import",
+        GIB,
+        || None,
+        || async { panic!("an unreadable reading never pauses") },
+    )
+    .await;
+    assert_eq!(none, 0);
+}
+
+#[test]
+fn a_memory_wait_warns_at_its_first_low_reading_only() {
+    assert!(warns_at(0));
+    assert!(!warns_at(1));
+    assert!(!warns_at(7));
+}

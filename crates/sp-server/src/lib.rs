@@ -31,6 +31,7 @@ pub mod panic_hook;
 pub mod peer; // #229: the node exchange (serve what this node has, ask peers first)
 pub mod playback;
 pub mod playlist;
+pub mod presentation; // #362: prepared images / videos / MP3s / YouTube played by a click
 pub mod presenter;
 pub mod process_start; // #196: process-start instant for /api/v1/status.uptime_s
 pub mod prod_env; // #233: the production environment (edition, Defender, firewall) guard

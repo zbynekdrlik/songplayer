@@ -1,3 +1,4 @@
+pub mod ai_task_settings; // #321 Nastavenia "Textové AI (OpenRouter)"
 pub mod audio_faults; // #257 the audio fault history (HealthBar segment + panel)
 pub mod audio_outputs; // #233 Nastavenia "Zvukové výstupy" (the output list)
 pub mod dabing_list;
@@ -29,7 +30,6 @@ pub mod preview_video;
 pub mod program_control; // #209 the Program control (NDI SP-program)
 pub mod resolume_hosts;
 pub mod selection;
-pub mod ai_task_settings; // #321 Nastavenia "Textové AI (OpenRouter)"
 pub mod settings_form;
 pub mod song_row;
 pub mod state_block;

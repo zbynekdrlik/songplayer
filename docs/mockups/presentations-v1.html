@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prezentácie — návrh v1</title>
+<style>
+:root{
+  --bg:#1a1a2e; --bg-card:#16213e; --bg-input:#0f3460; --bg-raised:#1d2a4d;
+  --text:#e0e0e0; --text-dim:#8a8fa8; --accent:#6c63ff; --success:#4caf50;
+  --error:#e94560; --warning:#f8b400; --border:#2a2a4a; --radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#0d0d1a;color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px 16px}
+h1.page{font-size:15px;color:var(--text-dim);font-weight:500;margin:0 0 6px}
+p.note{color:var(--text-dim);max-width:900px;margin:0 0 24px}
+.frames{display:flex;gap:32px;flex-wrap:wrap;align-items:flex-start}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.frame.desk{width:min(1200px,100%)}
+.frame.phone{width:390px}
+.cap{font-size:12px;color:var(--text-dim);padding:6px 12px;border-bottom:1px solid var(--border);background:#14142a}
+
+/* app chrome (as today) */
+.top{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--border)}
+.logo{color:var(--accent);font-weight:700;font-size:18px;margin-right:auto}
+.tab{padding:5px 12px;border:1px solid var(--border);border-radius:6px;color:var(--text-dim);font-size:13px}
+.tab.on{border-color:var(--accent);color:var(--text)}
+
+/* page */
+.pres{display:grid;grid-template-columns:230px 1fr;min-height:640px}
+.side{border-right:1px solid var(--border);padding:14px;display:flex;flex-direction:column;gap:6px}
+.side h2,.main h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim);margin:0 0 4px;font-weight:600}
+.plist button{all:unset;display:flex;flex-direction:column;gap:2px;padding:9px 10px;border-radius:8px;cursor:pointer;width:100%;box-sizing:border-box}
+.plist button:hover{background:var(--bg-card)}
+.plist button.sel{background:var(--bg-card);box-shadow:inset 3px 0 0 var(--accent)}
+.plist .n{font-weight:600}
+.plist .m{font-size:12px;color:var(--text-dim)}
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px}
+.b-air{background:var(--error);color:#fff}
+.b-off{border:1px solid var(--accent);color:#b9b4ff}
+.new{margin-top:auto;display:flex;gap:6px}
+input.txt{flex:1;min-width:0;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 10px;font:inherit}
+input.txt::placeholder{color:#6d7596}
+.btn{all:unset;cursor:pointer;padding:8px 14px;border-radius:8px;background:var(--bg-raised);border:1px solid var(--border);font-weight:600;white-space:nowrap;text-align:center}
+.btn:hover{border-color:var(--text-dim)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.air{background:var(--error);border-color:var(--error);color:#fff;padding:10px 22px;font-size:15px}
+.btn.ghost{background:none}
+.main{padding:16px 20px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.head .title{font-size:20px;font-weight:700;margin-right:auto}
+.more{color:var(--text-dim);font-size:20px;padding:4px 8px;cursor:pointer}
+
+/* item grid */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.tile{position:relative;background:var(--bg-card);border:2px solid transparent;border-radius:var(--radius);overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.tile:hover{border-color:var(--border)}
+.tile.live{border-color:var(--accent)}
+.tile.air{border-color:var(--error)}
+.thumb{aspect-ratio:16/9;display:grid;place-items:center;font-size:28px;color:#fff;position:relative}
+.thumb .k{position:absolute;left:6px;top:6px;font-size:10px;font-weight:700;letter-spacing:.05em;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+.thumb .d{position:absolute;right:6px;bottom:6px;font-size:11px;background:rgba(0,0,0,.6);padding:1px 5px;border-radius:4px;font-variant-numeric:tabular-nums}
+.thumb .now{position:absolute;left:6px;bottom:6px;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:var(--accent)}
+.tile.air .thumb .now{background:var(--error)}
+.cap2{padding:7px 9px;display:flex;align-items:center;gap:6px}
+.cap2 .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:13px}
+.cap2 .n0{color:var(--text-dim);font-size:12px;font-variant-numeric:tabular-nums}
+.handle{color:var(--text-dim);cursor:grab}
+.add{border:2px dashed var(--border);border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;text-align:center;color:var(--text-dim);min-height:140px}
+.add .big{font-size:28px;color:var(--accent)}
+.add .row{display:flex;flex-direction:column;gap:6px;width:100%}
+.upl{font-size:12px;color:var(--warning)}
+.bar{height:4px;background:var(--border);border-radius:2px;overflow:hidden;width:100%}
+.bar i{display:block;height:100%;width:62%;background:var(--warning)}
+
+/* transport */
+.tp{background:var(--bg-card);border-radius:var(--radius);padding:12px 14px;display:grid;grid-template-columns:200px 1fr;gap:14px;align-items:center}
+.pv{aspect-ratio:16/9;border-radius:6px;background:linear-gradient(135deg,#2b3d7a,#6c63ff);display:grid;place-items:center;font-weight:700}
+.tp .info{display:flex;flex-direction:column;gap:8px;min-width:0}
+.tp .row1{display:flex;align-items:center;gap:8px}
+.tp .row1 .t{font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scrub{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums;color:var(--text-dim);font-size:12px}
+.scrub .bar{height:6px}
+.scrub .bar i{background:var(--accent);width:38%}
+.ctl{display:flex;gap:6px;flex-wrap:wrap}
+.ctl .btn{padding:7px 12px}
+
+/* phone */
+.phone .pres{display:block}
+.phone .main{padding:12px}
+.phone .grid{grid-template-columns:1fr 1fr;gap:8px}
+.phone .tp{grid-template-columns:1fr;position:sticky;bottom:0}
+.phone .pick{display:flex;gap:6px;align-items:center}
+.phone .pick select{flex:1;background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit}
+ul.why{max-width:900px;color:var(--text-dim);margin:24px 0 0;padding-left:18px}
+ul.why li{margin:4px 0}
+ul.why b{color:var(--text)}
+</style>
+</head>
+<body>
+<h1 class="page">SongPlayer · #362 Prezentácie · návrh v1 (len obrázok, nič nefunguje naostro)</h1>
+<p class="note">Vľavo počítač (Nastavenia/Prehľad ostávajú ako sú), vpravo mobil. Položky sú dlaždice s náhľadom; ťuk = hrá mimo programu (fialový rám), „Na program“ = na stenu (červený rám). Ťuknutie na dlaždice nižšie mení stav, len pre predstavu.</p>
+
+<div class="frames">
+<div class="frame desk">
+  <div class="cap">Počítač 1600 px</div>
+  <div class="top"><span class="logo">SongPlayer</span><span class="tab">Prehľad</span><span class="tab">Naživo</span><span class="tab">Texty</span><span class="tab">Dabing</span><span class="tab on">Prezentácie</span><span class="tab">Nastavenia</span></div>
+  <div class="pres">
+    <aside class="side">
+      <h2>Prezentácie</h2>
+      <div class="plist">
+        <button class="sel"><span class="n">Nedeľa – oznamy</span><span class="m">6 položiek · <span class="badge b-off">hrá mimo programu</span></span></button>
+        <button><span class="n">Krst 14.12.</span><span class="m">12 položiek</span></button>
+        <button><span class="n">Mládež – úvod</span><span class="m">3 položky</span></button>
+      </div>
+      <div class="new"><input class="txt" placeholder="Nová prezentácia…"><span class="btn primary">+</span></div>
+    </aside>
+    <section class="main">
+      <div class="head"><span class="title">Nedeľa – oznamy</span><span class="btn air" id="air">● Na program</span><span class="more" title="Premenovať · Zmazať">⋯</span></div>
+      <div class="grid" id="grid">
+        <div class="tile live"><div class="thumb" style="background:linear-gradient(135deg,#2b3d7a,#6c63ff)"><span class="k">OBRÁZOK</span><span class="now">HRÁ</span>Oznamy</div><div class="cap2"><span class="handle">⠿</span><span class="t">Oznamy december</span><span class="n0">1</span></div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#7a3b2b,#d98b3a)"><span class="k">VIDEO</span><span class="d">1:42</span>▶</div><div class="cap2"><span class="handle">⠿</span><span class="t">Misijná cesta – video</span><span class="n0">2</span></div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#1f5f4a,#3ad99b)"><span class="k">FOTO</span>📷</div><div class="cap2"><span class="handle">⠿</span><span class="t">Foto z tábora</span><span class="n0">3</span></div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#333,#555)"><span class="k">ZVUK</span><span class="d">3:05</span>♪</div><div class="cap2"><span class="handle">⠿</span><span class="t">Podmaz pod oznamy</span><span class="n0">4</span></div></div>
+        <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#8a1c1c,#e94560)"><span class="k">YOUTUBE</span><span class="d">4:12</span>▶</div><div class="cap2"><span class="handle">⠿</span><span class="t">Pozvánka na konferenciu</span><span class="n0">5</span></div></div>
+        <div class="tile"><div class="thumb" style="background:#24243e;color:var(--text-dim);font-size:13px">spracúva sa…</div><div class="cap2" style="flex-direction:column;align-items:stretch;gap:5px"><span class="t">IMG_4471.MOV</span><div class="bar"><i></i></div></div></div>
+        <div class="add"><span class="big">＋</span><span>Pretiahni sem súbory<br>alebo</span><span class="btn">Vybrať súbory</span><div class="row"><input class="txt" placeholder="YouTube odkaz"><span class="btn">Pridať</span></div></div>
+      </div>
+      <div class="tp">
+        <div class="pv">Oznamy</div>
+        <div class="info">
+          <div class="row1"><span class="t">Oznamy december</span><span class="badge b-off">mimo programu</span></div>
+          <div style="color:var(--text-dim);font-size:13px">Obrázok — drží sa, kým neťukneš na ďalšiu položku.</div>
+          <div class="ctl"><span class="btn">⏮ Predošlá</span><span class="btn">Ďalšia ⏭</span><span class="btn ghost">■ Stop</span></div>
+        </div>
+      </div>
+      <div class="tp">
+        <div class="pv" style="background:linear-gradient(135deg,#7a3b2b,#d98b3a)">▶</div>
+        <div class="info">
+          <div class="row1"><span class="t">Misijná cesta – video</span><span class="badge b-air">NA PROGRAME</span></div>
+          <div class="scrub"><span>0:39</span><div class="bar"><i></i></div><span>1:42</span></div>
+          <div class="ctl"><span class="btn">⏮</span><span class="btn">−10 s</span><span class="btn primary">❚❚ Pauza</span><span class="btn">+10 s</span><span class="btn">⏭</span></div>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-dim)">(dva stavy prehrávača pod sebou len v návrhu: hore obrázok, dole video na programe)</div>
+    </section>
+  </div>
+</div>
+
+<div class="frame phone">
+  <div class="cap">Mobil 390 px</div>
+  <div class="top"><span class="logo">SongPlayer</span><span class="tab on">Prezentácie</span></div>
+  <div class="pres"><section class="main">
+    <div class="pick"><select><option>Nedeľa – oznamy</option><option>Krst 14.12.</option></select><span class="btn primary">+</span></div>
+    <span class="btn air" style="display:block">● Na program</span>
+    <div class="grid">
+      <div class="tile live"><div class="thumb" style="background:linear-gradient(135deg,#2b3d7a,#6c63ff)"><span class="k">OBRÁZOK</span><span class="now">HRÁ</span></div><div class="cap2"><span class="t">Oznamy december</span></div></div>
+      <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#7a3b2b,#d98b3a)"><span class="k">VIDEO</span><span class="d">1:42</span></div><div class="cap2"><span class="t">Misijná cesta</span></div></div>
+      <div class="tile"><div class="thumb" style="background:linear-gradient(135deg,#1f5f4a,#3ad99b)"><span class="k">FOTO</span></div><div class="cap2"><span class="t">Foto z tábora</span></div></div>
+      <div class="add" style="min-height:0"><span class="big">＋</span><span class="btn">Z galérie</span></div>
+    </div>
+    <div class="tp"><div class="info"><div class="row1"><span class="t">Oznamy december</span><span class="badge b-off">mimo</span></div><div class="ctl"><span class="btn">⏮</span><span class="btn">⏭</span><span class="btn ghost">■</span></div></div></div>
+  </section></div>
+</div>
+</div>
+
+<ul class="why">
+  <li><b>Dlaždice s náhľadom</b> (prvý obrázok videa / fotka) namiesto sivých riadkov s menom súboru; druh a dĺžka na náhľade.</li>
+  <li><b>Názov z telefónu</b> (<code>rn_image_picker_lib_temp_…</code>, <code>20261021_152805</code>) sa dá premenovať ťuknutím na názov; poradie = potiahnutie (na mobile podržať), žiadne ↑ ↓.</li>
+  <li><b>Jeden veľký „Na program“</b> hore, červený keď je prezentácia na stene; „Zmazať“ a „Premenovať“ v ⋯.</li>
+  <li><b>Prehrávač podľa druhu</b>: obrázok bez posuvníka a bez „120:00“; video/zvuk s posuvníkom, ±10 s, pauzou; žiadne „Jedna skladba“, Predošlá/Ďalšia = ďalšia položka.</li>
+  <li><b>Pridávanie v mriežke</b>: pretiahnutie súborov, „Vybrať súbory“ / „Z galérie“, YouTube odkaz; spracovanie s priebehom priamo na dlaždici.</li>
+  <li>Žiadna prázdna plocha: stránka je zoznam vľavo + obsah vpravo; na mobile výber prezentácie hore.</li>
+</ul>
+<script>
+document.querySelectorAll('.frame.desk .tile').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.frame.desk .tile').forEach(x=>{x.classList.remove('live','air');const n=x.querySelector('.now');if(n)n.remove()});
+  const on=document.getElementById('air').dataset.on==='1';
+  t.classList.add(on?'air':'live');
+  const s=document.createElement('span');s.className='now';s.textContent=on?'NA PROGRAME':'HRÁ';t.querySelector('.thumb').appendChild(s);
+}));
+document.getElementById('air').addEventListener('click',e=>{
+  const b=e.currentTarget;const on=b.dataset.on!=='1';b.dataset.on=on?'1':'0';
+  b.textContent=on?'● Na programe — vziať z programu':'● Na program';
+  document.querySelectorAll('.frame.desk .tile.live,.frame.desk .tile.air').forEach(t=>{t.classList.toggle('air',on);t.classList.toggle('live',!on);const n=t.querySelector('.now');if(n)n.textContent=on?'NA PROGRAME':'HRÁ'});
+});
+</script>
+</body>
+</html>

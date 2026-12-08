@@ -308,6 +308,70 @@ pub(crate) fn memory_ok_for(name: &str, reading: Option<Headroom>) -> bool {
     }
 }
 
+/// #362: wait until there is `min` free RAM AND commit, for an operator's
+/// step that does not take the heavy slot (a presentation import): the real
+/// reader, re-read every 15 s ([`wait_for_memory`]).
+///
+/// A gate, not a reservation: a heavy ML child may start after it passes,
+/// and then checks ITS 4 GiB floor against a box with the import already
+/// running — the accepted overlap (an import's ffmpeg is a few hundred MiB).
+#[cfg_attr(test, mutants::skip)] // wires the real reader + clock; the loop is wait_for_memory
+pub(crate) async fn wait_for_memory_floor(name: &str, min: u64) -> u32 {
+    wait_for_memory(name, min, read_headroom, || {
+        tokio::time::sleep(std::time::Duration::from_secs(15))
+    })
+    .await
+}
+
+/// Pure: a wait WARNs at its first low reading only.
+pub(crate) fn warns_at(low_so_far: u32) -> bool {
+    low_so_far == 0
+}
+
+/// [`wait_for_memory_floor`]'s loop, reader and pause injected: returns how
+/// many readings were too low (the caller names a wait that happened). One
+/// WARN at the first low reading ([`warns_at`]) — never one every pause.
+pub(crate) async fn wait_for_memory<R, P, F>(name: &str, min: u64, mut read: R, mut pause: P) -> u32
+where
+    R: FnMut() -> Option<Headroom>,
+    P: FnMut() -> F,
+    F: std::future::Future<Output = ()>,
+{
+    let mut low = 0;
+    loop {
+        let reading = read();
+        if memory_ok_at(reading, min) {
+            return low;
+        }
+        if warns_at(low)
+            && let Some(h) = reading
+        {
+            warn!(
+                "heavy step {name} waits — memory headroom low \
+                 (free_phys={}, free_commit={}, needs {min})",
+                h.free_phys, h.free_commit
+            );
+        }
+        low += 1;
+        pause().await;
+    }
+}
+
+/// #362: the free physical RAM AND free commit an import's ffmpeg needs
+/// (an x264 encode at 3 threads, a few hundred MiB) — not the 4 GiB an ML
+/// child grows into. Measured 8.12.2026: SNV's free commit sits at ~1.8 GiB
+/// while a lyrics isolation runs, so the ML floor held every upload.
+pub(crate) const IMPORT_MIN_FREE_BYTES: u64 = 1 << 30;
+
+/// Pure: enough headroom against `min` instead of the ML floor; an
+/// unreadable reading allows (it must never wedge the import).
+pub(crate) fn memory_ok_at(reading: Option<Headroom>, min: u64) -> bool {
+    match reading {
+        Some(h) => headroom_ok(h.free_phys, h.free_commit, min),
+        None => true,
+    }
+}
+
 /// Read free physical RAM + free commit via `GlobalMemoryStatusEx`. `None` on
 /// any failure (treated as "allow"). Integration-only.
 #[cfg(windows)]

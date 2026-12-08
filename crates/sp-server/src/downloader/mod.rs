@@ -530,7 +530,10 @@ impl DownloadWorker {
 pub(crate) const DOWNLOAD_DUE: &str = concat!(
     "v.normalized = 0 AND p.is_active = 1 \
      AND (v.next_attempt_at IS NULL OR v.next_attempt_at <= ?) AND ",
-    crate::db::queue_row!() // #228 the test item (imported), #260 a song that left its playlist
+    // #228 the test item (imported), #260 a song that left its playlist; NOT
+    // `queue_row!`: a presentation's YouTube item is downloaded (#362).
+    crate::test_item::not_test_item!(),
+    " AND removed_at IS NULL"
 );
 
 /// Fetch the next video that needs processing ([`DOWNLOAD_DUE`]). Rows with
