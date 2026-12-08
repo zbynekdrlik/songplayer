@@ -56,7 +56,7 @@ with pause and seek. Design: #362 comment.
   and a CPU-idle stem separation / lyrics isolation of a 2 h video holds
   the slot for an hour (measured 8.12.2026, the post-deploy upload timed
   out twice); the memory floor checked on its own
-  (`heavy_slot::memory_floor_ok` against `IMPORT_MIN_FREE_BYTES` = 1 GiB
+  (`heavy_slot::wait_for_memory_floor` against `IMPORT_MIN_FREE_BYTES` = 1 GiB
   of free RAM and commit — never the 4 GiB ML floor: SNV's free commit
   sits at ~1.8 GiB while a lyrics isolation runs; 15 s re-checks; the import reads
   `waiting` meanwhile, the page "čaká, kým dobehne iné spracovanie"), the containment refreshed first

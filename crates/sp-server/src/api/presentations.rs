@@ -365,8 +365,9 @@ async fn run_import(
     // in the heavy children's containment (CPU cap, affinity, BELOW_NORMAL).
     crate::lyrics::heavy_slot::refresh_containment(&state.pool).await;
     let floor = crate::lyrics::heavy_slot::IMPORT_MIN_FREE_BYTES;
-    while !crate::lyrics::heavy_slot::memory_floor_ok("presentation import", floor) {
-        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+    let low = crate::lyrics::heavy_slot::wait_for_memory_floor("presentation import", floor).await;
+    if low > 0 {
+        info!(id, %uid, low, "presentation: memory headroom back, the import runs");
     }
     if let Some(s) = imports()
         .lock()
@@ -572,7 +573,14 @@ async fn sweep_thumbs_once(state: &AppState) {
         .fetch_all(&state.pool)
         .await;
     if let Ok(ids) = ids {
-        let gone = thumb::sweep(&dir, &ids.into_iter().collect());
+        // Its file listing and deletes are blocking I/O: off the runtime's
+        // workers. A thumbnail made meanwhile for a video newer than `ids`
+        // may go too; its next ask makes it again.
+        let at = dir.clone();
+        let gone =
+            tokio::task::spawn_blocking(move || thumb::sweep(&at, &ids.into_iter().collect()))
+                .await
+                .unwrap_or(0);
         info!(gone, "presentation: thumbnails of deleted videos removed");
         SWEPT.lock().unwrap_or_else(|p| p.into_inner()).push(dir);
     }

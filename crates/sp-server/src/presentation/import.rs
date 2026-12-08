@@ -9,7 +9,8 @@
 //!    ([`convert`]), renamed into the cache layout's names once both are
 //!    made; the temps go on every path. A pair already there (the same file
 //!    in another presentation, same title) is taken as it is. The caller
-//!    runs ONE import at a time ([`ContainedFfmpeg`] in the heavy slot), so
+//!    runs ONE import at a time ([`ContainedFfmpeg`], outside the heavy slot
+//!    with its own memory floor), so
 //!    two imports of one file never race.
 //! 4. Its row (`normalized = 1`, its files, its length, its title as an
 //!    operator's) and its item (last) are written; the upload is deleted.

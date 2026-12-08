@@ -536,7 +536,7 @@ fn an_import_never_queues_behind_background_heavy_work() {
     );
     assert!(body.contains("ONE_IMPORT.lock()"), "one import at a time");
     let floor = body
-        .find("heavy_slot::memory_floor_ok(\"presentation import\", floor)")
+        .find("heavy_slot::wait_for_memory_floor(\"presentation import\", floor)")
         .expect("the import checks the memory floor");
     let run = body.find("let done = import(").expect("the import itself");
     assert!(floor < run, "the floor is checked before the import runs");
