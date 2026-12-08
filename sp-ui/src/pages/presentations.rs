@@ -38,7 +38,7 @@ use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::selection;
 use crate::store::DashboardStore;
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 struct Item {
     id: i64,
     video_id: i64,
@@ -220,9 +220,15 @@ pub fn PresentationsPage() -> impl IntoView {
             }
         });
     };
-    Effect::new(move |_| {
-        pid.track();
+    // Another presentation picked: its tiles wait for its own view, so no
+    // tile of the old one asks the new one for a thumbnail or plays.
+    Effect::new(move |prev: Option<Option<i64>>| {
+        let now = pid.get();
+        if prev.is_some_and(|p| p != now) {
+            view.set(None);
+        }
         reload();
+        now
     });
     let alive = RwSignal::new(true);
     on_cleanup(move || alive.set(false));
@@ -334,10 +340,14 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    let play = move |video_id: i64| {
+    // The tile last tapped or stepped to: one file twice is ONE video, two
+    // tiles (`presentation_view::current_item`).
+    let last_item = RwSignal::new(None::<i64>);
+    let play = move |item: i64, video_id: i64| {
         let Some(id) = pid.get_untracked() else {
             return;
         };
+        last_item.set(Some(item));
         leptos::task::spawn_local(async move {
             #[derive(Serialize)]
             struct Body {
@@ -350,7 +360,7 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    let move_item = move |index: usize, up: bool| {
+    let move_item = move |item: i64, up: bool| {
         let Some(id) = pid.get_untracked() else {
             return;
         };
@@ -358,6 +368,9 @@ pub fn PresentationsPage() -> impl IntoView {
             return;
         };
         let mut order: Vec<i64> = v.items.iter().map(|i| i.id).collect();
+        let Some(index) = order.iter().position(|x| *x == item) else {
+            return;
+        };
         let other = if up {
             index.checked_sub(1)
         } else {
@@ -471,8 +484,8 @@ pub fn PresentationsPage() -> impl IntoView {
 
     // A tile dragged onto another takes its place (desktop); the tile's ⋯
     // moves it one step (a phone has no drag and drop).
-    let dragged = RwSignal::new(None::<usize>);
-    let move_to = move |from: usize, to: usize| {
+    let dragged = RwSignal::new(None::<i64>);
+    let move_to = move |from_item: i64, to_item: i64| {
         let Some(id) = pid.get_untracked() else {
             return;
         };
@@ -480,7 +493,13 @@ pub fn PresentationsPage() -> impl IntoView {
             return;
         };
         let mut order: Vec<i64> = v.items.iter().map(|i| i.id).collect();
-        if from == to || from >= order.len() || to >= order.len() {
+        let (Some(from), Some(to)) = (
+            order.iter().position(|x| *x == from_item),
+            order.iter().position(|x| *x == to_item),
+        ) else {
+            return;
+        };
+        if from == to {
             return;
         }
         let moved = order.remove(from);
@@ -532,57 +551,71 @@ pub fn PresentationsPage() -> impl IntoView {
     let menu = RwSignal::new(None::<i64>);
     let page_menu = RwSignal::new(false);
 
-    // What this presentation plays: its video id and whether on program
-    // (the Player badge's own rule: the WS state). Memos: a position tick
+    // What this presentation plays (`presentation_view::Now`, the Player
+    // badge's own WS state) and which tile it is. Memos: a position tick
     // touches no tile.
     let playing = Memo::new(move |_| {
+        use sp_core::playback::{PlaybackState, TransportState};
         let id = pid.get()?;
         let np = store.now_playing.get().get(&id).cloned()?;
-        if !np.state_known || np.video_id == 0 {
-            return None;
-        }
-        let decoding = np.transport == sp_core::playback::TransportState::Playing
-            || np.state == sp_core::playback::PlaybackState::Playing;
-        decoding.then_some((
+        sp_core::presentation_view::now_of(
+            np.state_known,
             np.video_id,
-            np.state == sp_core::playback::PlaybackState::Playing,
-        ))
+            np.transport == TransportState::Playing || np.state == PlaybackState::Playing,
+            np.transport == TransportState::Paused,
+            np.state == PlaybackState::Playing,
+        )
     });
+    let pairs = move |ready_only: bool| -> Vec<(i64, i64)> {
+        view.with(|v| {
+            v.as_ref()
+                .map(|v| {
+                    v.items
+                        .iter()
+                        .filter(|i| !ready_only || i.ready)
+                        .map(|i| (i.id, i.video_id))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+    };
+    let current = Memo::new(move |_| {
+        let video = playing.get().map(|(v, _)| v);
+        sp_core::presentation_view::current_item(&pairs(false), video, last_item.get())
+    });
+    let on_air = move || {
+        matches!(
+            playing.get(),
+            Some((_, sp_core::presentation_view::Now::Air))
+        )
+    };
     let still = Memo::new(move |_| {
-        let Some((vid, _)) = playing.get() else {
+        let Some(item) = current.get() else {
             return false;
         };
         view.with(|v| {
-            v.as_ref().is_some_and(|v| {
-                v.items
-                    .iter()
-                    .any(|i| i.video_id == vid && i.kind == "image")
-            })
+            v.as_ref()
+                .is_some_and(|v| v.items.iter().any(|i| i.id == item && i.kind == "image"))
         })
     });
-    // ⏮ / ⏭ of the presentation: the tile before / after the playing one.
+    // ⏮ / ⏭ of the presentation: the tile before / after the current one.
     let step = move |forward: bool| {
-        let Some(v) = view.get_untracked() else {
-            return;
-        };
-        let ready: Vec<i64> = v
-            .items
-            .iter()
-            .filter(|i| i.ready)
-            .map(|i| i.video_id)
-            .collect();
-        if ready.is_empty() {
-            return;
+        let ready = view.with_untracked(|v| {
+            v.as_ref()
+                .map(|v| {
+                    v.items
+                        .iter()
+                        .filter(|i| i.ready)
+                        .map(|i| (i.id, i.video_id))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        });
+        if let Some((item, video)) =
+            sp_core::presentation_view::step_target(&ready, current.get_untracked(), forward)
+        {
+            play(item, video);
         }
-        let at = playing
-            .get_untracked()
-            .and_then(|(vid, _)| ready.iter().position(|x| *x == vid));
-        let next = match (at, forward) {
-            (None, _) => 0,
-            (Some(i), true) => (i + 1).min(ready.len() - 1),
-            (Some(i), false) => i.saturating_sub(1),
-        };
-        play(ready[next]);
     };
 
     view! {
@@ -634,12 +667,12 @@ pub fn PresentationsPage() -> impl IntoView {
                                 </h1>
                                 <button
                                     class="pres-btn pres-btn-air presentation-to-program"
-                                    class:on=move || playing.get().is_some_and(|(_, on)| on)
+                                    class:on=on_air
                                     data-testid="presentation-to-program"
                                     title="Prepne program (stenu a zvuk do sály) na túto prezentáciu"
                                     on:click=to_program
                                 >
-                                    {move || if playing.get().is_some_and(|(_, on)| on) {
+                                    {move || if on_air() {
                                         "● Na programe"
                                     } else {
                                         "● Na program"
@@ -666,9 +699,11 @@ pub fn PresentationsPage() -> impl IntoView {
                                 </div>
                             </div>
                             <ol class="pres-grid" data-testid="presentation-items">
-                                {move || {
-                                    let items = view.get().map(|v| v.items).unwrap_or_default();
-                                    items.into_iter().enumerate().map(|(i, item)| {
+                                <For
+                                    each=move || view.get().map(|v| v.items).unwrap_or_default()
+                                    key=|item| item.clone()
+                                    children=move |item| {
+
                                         let video_id = item.video_id;
                                         let item_id = item.id;
                                         let ready = item.ready;
@@ -682,25 +717,29 @@ pub fn PresentationsPage() -> impl IntoView {
                                         } else {
                                             "pripravuje sa".to_string()
                                         };
-                                        let state = move || playing.get().and_then(|(vid, on)| (vid == video_id).then_some(on));
+                                        let state = move || {
+                                            (current.get() == Some(item_id))
+                                                .then(|| playing.get().map(|(_, now)| now))
+                                                .flatten()
+                                        };
                                         view! {
                                             <li
                                                 class="pres-tile presentation-item"
-                                                class:live=move || state() == Some(false)
-                                                class:air=move || state() == Some(true)
+                                                class:live=move || state() == Some(sp_core::presentation_view::Now::Plays)
+                                                class:air=move || state() == Some(sp_core::presentation_view::Now::Air)
                                                 class:pending=!ready
-                                                class:drop-target=move || dragged.get().is_some_and(|d| d != i)
+                                                class:drop-target=move || dragged.get().is_some_and(|d| d != item_id)
                                                 data-testid="presentation-item"
                                                 data-kind=kind.clone()
                                                 draggable="true"
-                                                on:dragstart=move |_| dragged.set(Some(i))
+                                                on:dragstart=move |_| dragged.set(Some(item_id))
                                                 on:dragend=move |_| dragged.set(None)
                                                 on:dragover=move |ev| ev.prevent_default()
                                                 on:drop=move |ev| {
                                                     ev.prevent_default();
                                                     if let Some(from) = dragged.get_untracked() {
                                                         dragged.set(None);
-                                                        move_to(from, i);
+                                                        move_to(from, item_id);
                                                     }
                                                 }
                                             >
@@ -709,7 +748,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                                     data-testid="presentation-item-play"
                                                     title=format!("{} — {}", title, kind_sk(&kind))
                                                     disabled=!ready
-                                                    on:click=move |_| play(video_id)
+                                                    on:click=move |_| play(item_id, video_id)
                                                 >
                                                     {match thumb {
                                                         Some(src) => view! {
@@ -729,8 +768,9 @@ pub fn PresentationsPage() -> impl IntoView {
                                                     {(!length.is_empty()).then(|| view! { <span class="pres-len">{length.clone()}</span> })}
                                                     <span class="pres-now">
                                                         {move || match state() {
-                                                            Some(true) => "NA PROGRAME",
-                                                            Some(false) => "HRÁ",
+                                                            Some(sp_core::presentation_view::Now::Air) => "NA PROGRAME",
+                                                            Some(sp_core::presentation_view::Now::Plays) => "HRÁ",
+                                                            Some(sp_core::presentation_view::Now::Paused) => "POZASTAVENÉ",
                                                             None => "",
                                                         }}
                                                     </span>
@@ -781,9 +821,9 @@ pub fn PresentationsPage() -> impl IntoView {
                                                         </button>
                                                         <div class="pres-menu" class:open=move || menu.get() == Some(item_id)>
                                                             <button class="pres-menu-item" data-testid="presentation-item-up"
-                                                                on:click=move |_| { menu.set(None); move_item(i, true) }>"← Skôr"</button>
+                                                                on:click=move |_| { menu.set(None); move_item(item_id, true) }>"← Skôr"</button>
                                                             <button class="pres-menu-item" data-testid="presentation-item-down"
-                                                                on:click=move |_| { menu.set(None); move_item(i, false) }>"Neskôr →"</button>
+                                                                on:click=move |_| { menu.set(None); move_item(item_id, false) }>"Neskôr →"</button>
                                                             <button class="pres-menu-item danger" data-testid="presentation-item-remove"
                                                                 on:click=move |_| { menu.set(None); remove(item_id) }>"Odstrániť"</button>
                                                         </div>
@@ -791,8 +831,8 @@ pub fn PresentationsPage() -> impl IntoView {
                                                 </div>
                                             </li>
                                         }
-                                    }).collect_view()
-                                }}
+                                    }
+                                />
                                 {move || view.get().map(|v| v.imports).unwrap_or_default().into_iter().map(|imp| {
                                     let (text, failed) = match (imp.error, imp.state.as_str()) {
                                         (Some(e), _) => (format!("nepodarilo sa: {e}"), true),

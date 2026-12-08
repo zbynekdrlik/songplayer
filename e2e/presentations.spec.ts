@@ -204,6 +204,9 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
       .toBeGreaterThan(0);
   }
   await expect(sound.locator("img")).toHaveCount(0);
+  // The URL carries the video id: a reused item id never shows a removed
+  // item's cached picture (deep review).
+  expect(await image.locator("img.pres-thumb-img").getAttribute("src")).toMatch(/\/thumb\?v=\d+$/);
   await expect(sound.locator(".pres-sign")).toHaveText("♪");
   const mock = await (await request.get("/__mock/presentations")).json();
   const items = (Object.values(mock.presentations)[0] as { items: { id: number; kind: string }[] }).items;
@@ -216,8 +219,16 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
   await clip.getByTestId("presentation-item-rename").fill("Misijná cesta");
   await clip.getByTestId("presentation-item-rename").press("Enter");
   await expect(clip.getByTestId("presentation-item-title")).toHaveText("Misijná cesta");
+  // Another one by leaving the field: a click elsewhere saves it, once.
+  await sound.getByTestId("presentation-item-title").click();
+  await sound.getByTestId("presentation-item-rename").fill("Záverečná");
+  await page.getByTestId("presentation-status").click();
+  await expect(sound.getByTestId("presentation-item-title")).toHaveText("Záverečná");
   const renames = (await (await request.get("/__mock/presentations")).json()).renames;
-  expect(renames).toEqual([{ item: items.find((i) => i.kind === "video")!.id, title: "Misijná cesta" }]);
+  expect(renames).toEqual([
+    { item: items.find((i) => i.kind === "video")!.id, title: "Misijná cesta" },
+    { item: items.find((i) => i.kind === "audio")!.id, title: "Záverečná" },
+  ]);
 
   // A tile dragged onto the first takes its place.
   const before = await titles(page).allTextContents();
@@ -230,9 +241,20 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
   await expect(page.getByTestId("player")).toBeVisible();
   await expect(page.getByTestId("player-mode")).toBeHidden();
   await expect(page.getByTestId("player-skip")).toBeHidden();
+  // A tap plays the tile; ⏭ plays the one after IT, ⏮ the one before.
+  const order = (Object.values((await (await request.get("/__mock/presentations")).json()).presentations)[0] as {
+    items: { video_id: number }[];
+  }).items.map((i) => i.video_id);
+  const calls = async () =>
+    ((await (await request.get("/__mock/play-video-calls")).json()).calls as { video_id: number }[]).map(
+      (c) => c.video_id,
+    );
+  await page.getByTestId("presentation-item").nth(1).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("presentation-item").nth(1).locator(".pres-now")).toHaveText("HRÁ");
   await page.getByTestId("presentation-next").click();
-  await expect
-    .poll(async () => (await (await request.get("/__mock/play-video-calls")).json()).calls.length)
-    .toBe(1);
+  await expect.poll(calls).toEqual([order[1], order[2]]);
+  await expect(page.getByTestId("presentation-item").nth(2).locator(".pres-now")).toHaveText("HRÁ");
+  await page.getByTestId("presentation-prev").click();
+  await expect.poll(calls).toEqual([order[1], order[2], order[1]]);
   expect(realConsoleErrors()).toEqual([]);
 });

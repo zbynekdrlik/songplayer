@@ -11,6 +11,7 @@ use crate::test_item::{TranscodeRun, Transcoder};
 struct Fake {
     bytes: &'static [u8],
     fail: bool,
+    hang: bool,
     runs: Mutex<Vec<Vec<OsString>>>,
 }
 
@@ -19,6 +20,7 @@ impl Fake {
         Self {
             bytes,
             fail,
+            hang: false,
             runs: Mutex::new(Vec::new()),
         }
     }
@@ -34,6 +36,9 @@ impl Transcoder for Fake {
         Box::pin(async move {
             if !self.bytes.is_empty() {
                 std::fs::write(&out, self.bytes).unwrap();
+            }
+            if self.hang {
+                std::future::pending::<()>().await;
             }
             if self.fail {
                 Err("ffmpeg failed (exit 1): boom".into())
@@ -150,4 +155,25 @@ fn the_sweep_deletes_only_thumbnails_of_videos_that_are_gone() {
         ["notes.txt", "v2.jpg", "v4.making.jpg", "vx.jpg"]
     );
     assert_eq!(sweep(&dir.path().join("missing"), &keep), 0);
+}
+
+/// Deep review: an ffmpeg that hangs is given up after [`MAKE_TIMEOUT`],
+/// leaves no file, and the next thumbnail is made.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_hangs_is_given_up_and_frees_the_next() {
+    assert_eq!(MAKE_TIMEOUT, std::time::Duration::from_secs(30));
+    let dir = tempfile::tempdir().unwrap();
+    let mut hung = Fake::new(b"half", false);
+    hung.hang = true;
+    let err = ensure(dir.path(), 8, Path::new("v.mp4"), &hung)
+        .await
+        .unwrap_err();
+    assert_eq!(err, "ffmpeg took over 30 s");
+    assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
+    let fine = Fake::new(b"\xff\xd8jpeg", false);
+    assert!(
+        ensure(dir.path(), 9, Path::new("v.mp4"), &fine)
+            .await
+            .is_ok()
+    );
 }

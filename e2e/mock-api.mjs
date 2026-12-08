@@ -824,6 +824,21 @@ app.post("/api/v1/playlists/:id/play-video", (req, res) => {
     res.status(204).end();
     return;
   }
+  // #362: a presentation's tile plays off program, as the server's engine
+  // tells it (the page's ⏮ / ⏭ step from the tile that plays).
+  const pres = presentations.get(playlist_id);
+  const presItem = pres && pres.items.find((i) => i.video_id === video_id);
+  if (presItem) {
+    playingOffAir.add(playlist_id);
+    broadcastPlaybackState(playlist_id, "WaitingForScene", "Playing");
+    const now = JSON.stringify({
+      type: "NowPlaying",
+      data: { playlist_id, video_id, song: presItem.title, artist: "", position_ms: 0, duration_ms: 200000 },
+    });
+    for (const ws of wsClients) sendLive(ws, now);
+    res.status(204).end();
+    return;
+  }
   // Any other playlist: a no-op for the mock — the WS interval already streams
   // NowPlaying updates, so the dashboard sees activity without us replaying.
   res.status(204).end();

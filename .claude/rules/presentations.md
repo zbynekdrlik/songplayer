@@ -125,3 +125,18 @@ with pause and seek. Design: #362 comment.
   file name's extension; the item appears at `done`), `/__mock/presentations`
   + `/__mock/presentations-reset` (also removes their playlists from the
   shared fixture). Spec `e2e/presentations.spec.ts`.
+
+## The page's view rules (deep review, 8.12.2026)
+
+- The rules live in `sp_core::presentation_view` (sp-ui has no test job):
+  `thumb_url` carries `?v=<video id>` (an item id is reused, the picture is
+  cached a day), `now_of` (Plays / Air / Paused), `current_item` (the tile
+  last tapped when it still carries the playing video — one file twice is
+  ONE video, two tiles), `step_target` (⏮ / ⏭ from that tile).
+- Tiles are a keyed `<For>` (key = the whole item): a poll that changes an
+  import's state never rebuilds an unchanged tile (an open rename keeps its
+  focus, a drag its target). Drag / move work on item ids, never indices.
+- Picking another presentation clears the view first: no tile of the old
+  one asks the new one for a thumbnail or plays.
+- `thumb::ensure` gives an ffmpeg run `MAKE_TIMEOUT` (30 s), so a hang never
+  holds `MAKING` for the next tile.

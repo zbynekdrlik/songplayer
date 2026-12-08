@@ -564,7 +564,7 @@ async fn video_row_exists(state: &AppState, video_id: i64) -> bool {
 
 /// At the first thumbnail asked in this process (per thumbnail folder):
 /// delete the thumbnails of videos that are gone ([`thumb::sweep`]). An
-/// unreadable store sweeps nothing and is tried again at the next ask.
+/// unreadable store sweeps nothing until the next start.
 async fn sweep_thumbs_once(state: &AppState) {
     static SWEPT: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let dir = thumbs_dir(state);
@@ -645,8 +645,11 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
         None => return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response(),
     };
     let dir = thumbs_dir(&state);
-    let made = thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await;
-    match made.map(std::fs::read) {
+    let made = match thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await {
+        Ok(p) => Ok(tokio::fs::read(p).await),
+        Err(e) => Err(e),
+    };
+    match made {
         Ok(Ok(bytes)) => (
             [
                 (axum::http::header::CONTENT_TYPE, "image/jpeg"),
