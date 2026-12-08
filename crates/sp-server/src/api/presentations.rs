@@ -536,7 +536,13 @@ pub async fn remove(State(state): State<AppState>, Path((id, item)): Path<(i64, 
             if let Some(video_id) = video
                 && !video_row_exists(&state, video_id).await
             {
-                let _ = thumb::forget(&thumbs_dir(&state), video_id);
+                // `false` (WARNed inside) = the file stays: the next start's
+                // sweep takes it once its row is gone.
+                let deleted = thumb::forget(&thumbs_dir(&state), video_id);
+                info!(
+                    id,
+                    item, video_id, deleted, "presentation: the item's thumbnail forgotten"
+                );
             }
             info!(id, item, "presentation: an item removed");
             StatusCode::NO_CONTENT.into_response()
@@ -558,21 +564,30 @@ async fn video_row_exists(state: &AppState, video_id: i64) -> bool {
 
 /// At the first thumbnail asked in this process (per thumbnail folder):
 /// delete the thumbnails of videos that are gone ([`thumb::sweep`]). An
-/// unreadable store sweeps nothing and is tried again at the next ask.
+/// unreadable store sweeps nothing until the next start.
 async fn sweep_thumbs_once(state: &AppState) {
     static SWEPT: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let dir = thumbs_dir(state);
-    if SWEPT
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .contains(&dir)
+    // Claimed before the work, so two first asks never both sweep. A failed
+    // read of the ids sweeps nothing until the next start (only a clean-up).
     {
-        return;
+        let mut swept = SWEPT.lock().unwrap_or_else(|p| p.into_inner());
+        if swept.contains(&dir) {
+            return;
+        }
+        swept.push(dir.clone());
     }
-    let ids: Result<Vec<i64>, _> = sqlx::query_scalar("SELECT id FROM videos")
+    let ids: Vec<i64> = match sqlx::query_scalar("SELECT id FROM videos")
         .fetch_all(&state.pool)
-        .await;
-    if let Ok(ids) = ids {
+        .await
+    {
+        Ok(ids) => ids,
+        Err(e) => {
+            warn!(%e, "presentation: the thumbnail sweep could not read the videos - none this run");
+            return;
+        }
+    };
+    {
         // Its file listing and deletes are blocking I/O: off the runtime's
         // workers. A thumbnail made meanwhile for a video newer than `ids`
         // may go too; its next ask makes it again.
@@ -582,7 +597,6 @@ async fn sweep_thumbs_once(state: &AppState) {
                 .await
                 .unwrap_or(0);
         info!(gone, "presentation: thumbnails of deleted videos removed");
-        SWEPT.lock().unwrap_or_else(|p| p.into_inner()).push(dir);
     }
 }
 
@@ -631,8 +645,11 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
         None => return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response(),
     };
     let dir = thumbs_dir(&state);
-    let made = thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await;
-    match made.map(std::fs::read) {
+    let made = match thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await {
+        Ok(p) => Ok(tokio::fs::read(p).await),
+        Err(e) => Err(e),
+    };
+    match made {
         Ok(Ok(bytes)) => (
             [
                 (axum::http::header::CONTENT_TYPE, "image/jpeg"),

@@ -25,6 +25,11 @@ pub const WIDTH: u32 = 320;
 /// the most typical one from.
 pub const CANDIDATES: u32 = 25;
 
+/// How long one ffmpeg run may take: a run that hangs on a bad file is
+/// killed (its child `kill_on_drop`) and never holds [`MAKING`] for the
+/// next tile.
+pub const MAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// One thumbnail made at a time.
 static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -66,31 +71,42 @@ pub async fn ensure(
     transcoder: &dyn Transcoder,
 ) -> Result<PathBuf, String> {
     let done = path(dir, video_id);
-    if done.is_file() {
+    if is_file(&done).await {
         return Ok(done);
     }
     let _one = MAKING.lock().await;
     // Another ask may have made it while this one waited.
-    if done.is_file() {
+    if is_file(&done).await {
         return Ok(done);
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("the thumbnail folder: {e}"))?;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("the thumbnail folder: {e}"))?;
     let temp = temp_path(dir, video_id);
-    let made = transcoder.run(args(video, &temp)).await;
-    let written = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
+    let made = tokio::time::timeout(MAKE_TIMEOUT, transcoder.run(args(video, &temp)))
+        .await
+        .unwrap_or_else(|_| Err(format!("ffmpeg took over {} s", MAKE_TIMEOUT.as_secs())));
+    let written = tokio::fs::metadata(&temp)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
     if let Err(e) = made {
-        let _ = std::fs::remove_file(&temp);
+        let _ = tokio::fs::remove_file(&temp).await;
         return Err(e);
     }
     if written == 0 {
-        let _ = std::fs::remove_file(&temp);
+        let _ = tokio::fs::remove_file(&temp).await;
         return Err("ffmpeg wrote no thumbnail".into());
     }
-    std::fs::rename(&temp, &done).map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        format!("placing the thumbnail: {e}")
-    })?;
+    if let Err(e) = tokio::fs::rename(&temp, &done).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(format!("placing the thumbnail: {e}"));
+    }
     Ok(done)
+}
+
+async fn is_file(p: &Path) -> bool {
+    tokio::fs::metadata(p).await.is_ok_and(|m| m.is_file())
 }
 
 /// Delete video `video_id`'s thumbnail (its row is gone). A missing file is

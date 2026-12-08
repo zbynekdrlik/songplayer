@@ -204,6 +204,9 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
       .toBeGreaterThan(0);
   }
   await expect(sound.locator("img")).toHaveCount(0);
+  // The URL carries the video id: a reused item id never shows a removed
+  // item's cached picture (deep review).
+  expect(await image.locator("img.pres-thumb-img").getAttribute("src")).toMatch(/\/thumb\?v=\d+$/);
   await expect(sound.locator(".pres-sign")).toHaveText("♪");
   const mock = await (await request.get("/__mock/presentations")).json();
   const items = (Object.values(mock.presentations)[0] as { items: { id: number; kind: string }[] }).items;
@@ -216,8 +219,16 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
   await clip.getByTestId("presentation-item-rename").fill("Misijná cesta");
   await clip.getByTestId("presentation-item-rename").press("Enter");
   await expect(clip.getByTestId("presentation-item-title")).toHaveText("Misijná cesta");
+  // Another one by leaving the field: a click elsewhere saves it, once.
+  await sound.getByTestId("presentation-item-title").click();
+  await sound.getByTestId("presentation-item-rename").fill("Záverečná");
+  await page.getByTestId("presentation-status").click();
+  await expect(sound.getByTestId("presentation-item-title")).toHaveText("Záverečná");
   const renames = (await (await request.get("/__mock/presentations")).json()).renames;
-  expect(renames).toEqual([{ item: items.find((i) => i.kind === "video")!.id, title: "Misijná cesta" }]);
+  expect(renames).toEqual([
+    { item: items.find((i) => i.kind === "video")!.id, title: "Misijná cesta" },
+    { item: items.find((i) => i.kind === "audio")!.id, title: "Záverečná" },
+  ]);
 
   // A tile dragged onto the first takes its place.
   const before = await titles(page).allTextContents();
@@ -230,9 +241,74 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
   await expect(page.getByTestId("player")).toBeVisible();
   await expect(page.getByTestId("player-mode")).toBeHidden();
   await expect(page.getByTestId("player-skip")).toBeHidden();
+  // A tap plays the tile; ⏭ plays the one after IT, ⏮ the one before.
+  const order = (Object.values((await (await request.get("/__mock/presentations")).json()).presentations)[0] as {
+    items: { video_id: number }[];
+  }).items.map((i) => i.video_id);
+  const calls = async () =>
+    ((await (await request.get("/__mock/play-video-calls")).json()).calls as { video_id: number }[]).map(
+      (c) => c.video_id,
+    );
+  await page.getByTestId("presentation-item").nth(1).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("presentation-item").nth(1).locator(".pres-now")).toHaveText("HRÁ");
   await page.getByTestId("presentation-next").click();
-  await expect
-    .poll(async () => (await (await request.get("/__mock/play-video-calls")).json()).calls.length)
-    .toBe(1);
+  await expect.poll(calls).toEqual([order[1], order[2]]);
+  await expect(page.getByTestId("presentation-item").nth(2).locator(".pres-now")).toHaveText("HRÁ");
+  await page.getByTestId("presentation-prev").click();
+  await expect.poll(calls).toEqual([order[1], order[2], order[1]]);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a share from a phone (Android Web Share Target) becomes items of the picked presentation (#362)", async ({
+  page,
+  request,
+}) => {
+  // The installable app declares the share target; its icons are served.
+  const manifest = await (await request.get("/manifest.webmanifest")).json();
+  expect(manifest.share_target).toMatchObject({
+    action: "/share-target",
+    method: "POST",
+    enctype: "multipart/form-data",
+  });
+  expect(manifest.share_target.params.files[0]).toEqual({
+    name: "files",
+    accept: ["image/*", "video/*", "audio/*"],
+  });
+  for (const icon of manifest.icons as { src: string }[]) {
+    expect((await request.get(icon.src)).status(), icon.src).toBe(200);
+  }
+
+  await openPage(page);
+  await makePresentation(page, "Zdieľané");
+  // The service worker takes the page over (it claims its clients).
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+
+  // Android POSTs the shared files to the target: the worker keeps them and
+  // redirects to the page — nothing reaches the server whole.
+  const answer = await page.evaluate(async () => {
+    const fd = new FormData();
+    fd.append("files", new File([new Uint8Array(2000).fill(1)], "Fotka.png", { type: "image/png" }));
+    fd.append("files", new File([new Uint8Array(1000).fill(4)], "Hlas.mp3", { type: "audio/mpeg" }));
+    const r = await fetch("/share-target", { method: "POST", body: fd, redirect: "manual" });
+    return r.type;
+  });
+  expect(answer).toBe("opaqueredirect");
+
+  await page.goto("/prezentacie?share=1");
+  await expect(page.getByTestId("share-inbox-text")).toHaveText("Zdieľané súbory (2) — pridať do „Zdieľané“?");
+  await page.getByTestId("share-inbox-add").click();
+  await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 15000 });
+  await expect(titles(page)).toHaveText(["Fotka", "Hlas"]);
+  await expect(page.getByTestId("share-inbox")).toHaveCount(0);
+  expect(new URL(page.url()).search, "the share is forgotten in the address").toBe("");
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const uploads = (Object.values(mock.presentations)[0] as { items: unknown[] }).items;
+  expect(uploads).toHaveLength(2);
+
+  // Opened again with ?share=1, the emptied inbox offers nothing.
+  await page.goto("/prezentacie?share=1");
+  await expect(page.getByTestId("presentations-page")).toBeVisible();
+  await expect(page.getByTestId("share-inbox")).toHaveCount(0);
   expect(realConsoleErrors()).toEqual([]);
 });

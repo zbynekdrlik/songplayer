@@ -1,0 +1,80 @@
+//! #362: the presentations page's view rules (WASM-safe, tested here; the
+//! sp-ui crate has no test job).
+
+/// A tile's thumbnail URL. The item id alone is no cache key: SQLite gives a
+/// removed newest item's id to the next one (`presentation_items` has no
+/// AUTOINCREMENT), and the picture is cached a day — so the URL carries the
+/// video id, which never repeats.
+pub fn thumb_url(presentation: i64, item: i64, video_id: i64) -> String {
+    format!("/api/v1/presentations/{presentation}/items/{item}/thumb?v={video_id}")
+}
+
+/// What a presentation's pipeline does with its current video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Now {
+    /// Decoding, off program.
+    Plays,
+    /// Decoding, on program.
+    Air,
+    /// Paused: its tile keeps its place for ⏮ / ⏭ (and a picture its
+    /// "held" line), never a frame.
+    Paused,
+}
+
+/// [`Now`] from the WS state (`decoding` = transport Playing or state
+/// Playing; `paused` = transport Paused). `None` while unknown or idle.
+pub fn now_of(
+    known: bool,
+    video_id: i64,
+    decoding: bool,
+    paused: bool,
+    on_program: bool,
+) -> Option<(i64, Now)> {
+    if !known || video_id == 0 {
+        return None;
+    }
+    let now = match (decoding, paused) {
+        (true, _) if on_program => Now::Air,
+        (true, _) => Now::Plays,
+        (false, true) => Now::Paused,
+        (false, false) => return None,
+    };
+    Some((video_id, now))
+}
+
+/// The tile that plays: the one last tapped / stepped to when it still
+/// carries the playing video (one file twice is ONE video row, two items),
+/// else the first tile of that video. `items` = (item id, video id) in order.
+pub fn current_item(items: &[(i64, i64)], playing: Option<i64>, last: Option<i64>) -> Option<i64> {
+    let video = playing?;
+    if let Some(last) = last
+        && items.iter().any(|&(i, v)| i == last && v == video)
+    {
+        return Some(last);
+    }
+    items.iter().find(|&&(_, v)| v == video).map(|&(i, _)| i)
+}
+
+/// ⏮ / ⏭: the ready tile before / after `current` (the first with none,
+/// held at either end). `ready` = (item id, video id) of the ready tiles in
+/// order. `None` = nothing to play.
+pub fn step_target(
+    ready: &[(i64, i64)],
+    current: Option<i64>,
+    forward: bool,
+) -> Option<(i64, i64)> {
+    if ready.is_empty() {
+        return None;
+    }
+    let at = current.and_then(|c| ready.iter().position(|&(i, _)| i == c));
+    let next = match (at, forward) {
+        (None, _) => 0,
+        (Some(i), true) => (i + 1).min(ready.len() - 1),
+        (Some(i), false) => i.saturating_sub(1),
+    };
+    Some(ready[next])
+}
+
+#[cfg(test)]
+#[path = "presentation_view_tests.rs"]
+mod tests;

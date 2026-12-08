@@ -125,3 +125,35 @@ with pause and seek. Design: #362 comment.
   file name's extension; the item appears at `done`), `/__mock/presentations`
   + `/__mock/presentations-reset` (also removes their playlists from the
   shared fixture). Spec `e2e/presentations.spec.ts`.
+
+## The page's view rules (deep review, 8.12.2026)
+
+- The rules live in `sp_core::presentation_view` (sp-ui has no test job):
+  `thumb_url` carries `?v=<video id>` (an item id is reused, the picture is
+  cached a day), `now_of` (Plays / Air / Paused), `current_item` (the tile
+  last tapped when it still carries the playing video — one file twice is
+  ONE video, two tiles), `step_target` (⏮ / ⏭ from that tile).
+- Tiles are a keyed `<For>` (key = the whole item): a poll that changes an
+  import's state never rebuilds an unchanged tile (an open rename keeps its
+  focus, a drag its target). Drag / move work on item ids, never indices.
+- Picking another presentation clears the view first: no tile of the old
+  one asks the new one for a thumbnail or plays.
+- `thumb::ensure` gives an ffmpeg run `MAKE_TIMEOUT` (30 s), so a hang never
+  holds `MAKING` for the next tile.
+
+## Android "Zdieľať → SongPlayer" (Web Share Target)
+
+- The share POSTs whole files, and Cloudflare caps a body at 100 MB, so the
+  SERVER never takes it. `sp-ui/sw.js` (scope `/`) answers only `POST
+  /share-target`. It keeps the files in Cache Storage `sp-share` and
+  redirects 303 to `/prezentacie?share=1`.
+- `components/share_inbox.rs` + `share_inbox.js` (callback API: sp-ui has
+  no js-sys / wasm-bindgen-futures) offer the files to the picked
+  presentation, and the page's own `send_files` (8 MiB parts) sends them.
+- `manifest.webmanifest` is linked `crossorigin="use-credentials"`: behind
+  Cloudflare Access a cookie-less manifest fetch gets the login page.
+- A service worker needs a secure context: it registers on https
+  (sp.newlevel.media) and on localhost (the app window, the mock E2E),
+  never on `http://resolume-snv:8920`. The registration failure is caught.
+- `e2e/presentations.spec.ts`: a page `fetch` POST to `/share-target`
+  answered by the worker (`opaqueredirect`), then the banner.
