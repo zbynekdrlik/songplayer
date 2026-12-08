@@ -128,6 +128,22 @@ test("a presentation's picture and sound are made on the box and play off progra
     expect(sound.duration_ms ?? 0).toBeLessThan(2_500);
     await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10_000 });
 
+    // The page redesign: the box's ffmpeg makes the picture's thumbnail
+    // (a JPEG) and the tile shows it; a sound has none.
+    const thumb = await request.get(`/api/v1/presentations/${id}/items/${image.id}/thumb`);
+    expect(thumb.status(), await thumb.text().catch(() => "")).toBe(200);
+    expect(thumb.headers()["content-type"]).toBe("image/jpeg");
+    expect((await thumb.body()).subarray(0, 2).toString("hex"), "a JPEG").toBe("ffd8");
+    const noThumb = await request.get(`/api/v1/presentations/${id}/items/${sound.id}/thumb`);
+    expect(noThumb.status()).toBe(404);
+    await expect
+      .poll(() =>
+        page
+          .locator('[data-testid="presentation-item"][data-kind="image"] img.pres-thumb-img')
+          .evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+
     await page
       .locator('[data-testid="presentation-item"][data-kind="image"]')
       .getByTestId("presentation-item-play")

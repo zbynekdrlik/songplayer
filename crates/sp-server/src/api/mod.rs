@@ -392,6 +392,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/presentations/{id}/items/{item}",
             axum::routing::patch(presentations::rename).delete(presentations::remove),
         )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/thumb",
+            axum::routing::get(presentations::thumb),
+        )
         // Middleware
         .layer(CorsLayer::permissive())
         .with_state(state);

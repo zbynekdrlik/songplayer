@@ -838,6 +838,8 @@ const PRES_CHUNK = 8 * 1024 * 1024;
 let presentations = new Map(); // id -> {name, items: [{id, video_id, kind, title, source_name, duration_ms, ready}]}
 let presUploads = new Map(); // uid -> {id, name, size, got: Set, bytes}
 let presNext = 7000;
+let presRenames = []; // {item, title} per rename, for the specs
+let presThumbAsks = []; // item ids whose thumbnail the page asked
 function presOf(req, res) {
   const p = presentations.get(Number(req.params.id));
   if (!p) res.status(404).type("text/plain").send("no such presentation");
@@ -934,6 +936,34 @@ app.put("/api/v1/presentations/:id/order", (req, res) => {
   p.items = order.map((id) => p.items.find((i) => i.id === id));
   res.status(204).end();
 });
+// The page renames a tile in place (the server's 1..=200 characters rule).
+app.patch("/api/v1/presentations/:id/items/:item", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const title = String(req.body?.title ?? "").trim();
+  if (title.length < 1 || title.length > 200) return res.status(400).type("text/plain").send("the title must be 1 to 200 characters");
+  const it = p.items.find((i) => i.id === Number(req.params.item));
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  it.title = title;
+  presRenames.push({ item: it.id, title });
+  res.status(204).end();
+});
+// A tile's thumbnail: a sound has none (404), an item not made yet neither,
+// a picture / video gets a small PNG (the server's is a JPEG).
+const PRES_THUMB = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAE0lEQVR4nGPQsOkhCTGMahgUGgAXxYcBGMb6PgAAAABJRU5ErkJggg==",
+  "base64",
+);
+app.get("/api/v1/presentations/:id/items/:item/thumb", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const it = p.items.find((i) => i.id === Number(req.params.item));
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  if (it.kind === "audio") return res.status(404).type("text/plain").send("a sound has no picture");
+  if (!it.ready) return res.status(404).type("text/plain").send("the item is not made yet");
+  presThumbAsks.push(it.id);
+  res.type("image/png").send(PRES_THUMB);
+});
 app.delete("/api/v1/presentations/:id/items/:item", (req, res) => {
   const p = presOf(req, res);
   if (!p) return;
@@ -943,7 +973,7 @@ app.delete("/api/v1/presentations/:id/items/:item", (req, res) => {
   res.status(204).end();
 });
 app.get("/__mock/presentations", (_req, res) => {
-  res.json({ presentations: Object.fromEntries(presentations) });
+  res.json({ presentations: Object.fromEntries(presentations), renames: presRenames, thumbAsks: presThumbAsks });
 });
 app.post("/__mock/presentations-reset", (_req, res) => {
   for (const id of presentations.keys()) {
@@ -952,6 +982,8 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   }
   presentations = new Map();
   presUploads = new Map();
+  presRenames = [];
+  presThumbAsks = [];
   playVideoCalls = [];
   res.status(204).end();
 });

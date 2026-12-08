@@ -1930,3 +1930,115 @@ body {
 .presentation-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .presentation-to-program { min-height: 44px; font-weight: 600; }
 .presentation-delete { min-height: 44px; margin-left: auto; }
+
+/* #362 page redesign (owner 8.12.2026, docs/mockups/presentations-v1.html):
+   presentations left, the chosen one right — tiles with a thumbnail, one big
+   "Na program", the Player in its presentation variant. */
+.player-hidden { display: none !important; }
+.player-still { color: var(--text-dim); font-size: 13px; padding: 6px 0; }
+
+.pres-page { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
+.pres-side { display: flex; flex-direction: column; gap: 10px; position: sticky; top: 12px; }
+.pres-h { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); margin: 0; }
+.pres-side .sel-ndi, .pres-side .lock-badge { display: none; }
+.pres-new { display: flex; gap: 6px; }
+.pres-input {
+    flex: 1; min-width: 0; padding: 8px 10px; font: inherit; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.pres-input::placeholder { color: var(--text-dim); }
+.pres-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 40px; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+    background: var(--bg-input); color: var(--text); border: 1px solid var(--border);
+    font: inherit; font-weight: 600; white-space: nowrap;
+}
+.pres-btn:hover:not(:disabled) { border-color: var(--text-dim); }
+.pres-btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pres-btn-ghost { background: none; border-color: transparent; color: var(--text-dim); font-size: 20px; }
+.pres-btn-air { background: var(--error); border-color: var(--error); color: #fff; font-size: 15px; padding: 10px 22px; }
+.pres-btn-air.on { box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.35); }
+
+.pres-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pres-status:empty { display: none; }
+.pres-status { color: var(--text-dim); font-size: 13px; }
+.pres-none { color: var(--text-dim); }
+.pres-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pres-title { font-size: 22px; margin: 0 auto 0 0; }
+
+.pres-menu-wrap { position: relative; }
+.pres-menu {
+    display: none; position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 170px;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.pres-menu.open { display: flex; flex-direction: column; }
+.pres-menu-item {
+    all: unset; cursor: pointer; padding: 9px 12px; border-radius: 6px; white-space: nowrap; font-size: 14px;
+}
+.pres-menu-item:hover { background: var(--bg-input); }
+.pres-menu-item.danger { color: var(--error); }
+
+.pres-grid {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px;
+}
+.pres-tile {
+    display: flex; flex-direction: column; background: var(--bg-card);
+    border: 2px solid transparent; border-radius: 10px; min-width: 0;
+}
+.pres-tile:hover { border-color: var(--border); }
+.pres-tile.live { border-color: var(--accent); }
+.pres-tile.air { border-color: var(--error); }
+.pres-tile.drop-target { outline: 2px dashed var(--border); outline-offset: 2px; }
+.pres-thumb {
+    all: unset; position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9;
+    background: linear-gradient(135deg, #22284a, #0f3460); border-radius: 8px 8px 0 0;
+    overflow: hidden; cursor: pointer; box-sizing: border-box; width: 100%;
+}
+.pres-thumb:disabled { cursor: default; }
+.pres-tile.pending .pres-thumb { opacity: 0.6; }
+.pres-thumb-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pres-sign { font-size: 28px; color: rgba(255, 255, 255, 0.85); }
+.pres-thumb-img:not(.player-hidden) + .pres-sign { display: none; }
+.pres-kind, .pres-len, .pres-now {
+    position: absolute; font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    padding: 2px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: #fff;
+}
+.pres-kind { left: 6px; top: 6px; }
+.pres-len { right: 6px; bottom: 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pres-now { left: 6px; bottom: 6px; background: var(--accent); }
+.pres-now:empty { display: none; }
+.pres-tile.air .pres-now { background: var(--error); }
+.pres-cap { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 10px; min-width: 0; }
+.pres-name {
+    all: unset; flex: 1; min-width: 0; cursor: text; font-weight: 600; font-size: 13px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pres-name.static { cursor: default; }
+.pres-rename { padding: 4px 6px; font-size: 13px; }
+.pres-dots { all: unset; cursor: pointer; color: var(--text-dim); padding: 2px 8px; border-radius: 6px; font-size: 16px; }
+.pres-dots:hover { background: var(--bg-input); color: var(--text); }
+.pres-work .pres-thumb { cursor: default; background: var(--bg-input); flex-direction: column; gap: 8px; padding: 10px; }
+.pres-work-text { font-size: 12px; color: var(--warning); text-align: center; }
+.pres-work.failed .pres-work-text { color: var(--error); }
+.pres-bar { width: 80%; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.pres-bar i { display: block; height: 100%; background: var(--warning); }
+.pres-add {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    padding: 14px; min-height: 150px; border: 2px dashed var(--border); border-radius: 10px;
+    color: var(--text-dim); text-align: center;
+}
+.pres-add-plus { font-size: 26px; color: var(--accent); line-height: 1; }
+.pres-add-hint { font-size: 12px; }
+.presentation-files input[type="file"] { display: none; }
+.pres-yt { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.pres-player { display: flex; flex-direction: column; gap: 8px; }
+.pres-step { display: flex; gap: 6px; }
+
+@media (max-width: 700px) {
+    .pres-page { grid-template-columns: 1fr; }
+    .pres-side { position: static; }
+    .pres-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .pres-btn-air { flex: 1 1 100%; order: 3; }
+}

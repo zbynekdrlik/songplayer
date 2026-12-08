@@ -39,6 +39,7 @@ use tracing::{error, info, warn};
 
 use crate::presentation::import::{ContainedFfmpeg, import};
 use crate::presentation::store;
+use crate::presentation::thumb;
 use crate::presentation::upload::{CHUNK, Finished, Uploads, parts};
 use crate::{AppState, EngineCommand};
 
@@ -520,13 +521,121 @@ pub async fn rename(
 }
 
 pub async fn remove(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Response {
+    let video: Option<i64> = sqlx::query_scalar(
+        "SELECT video_id FROM presentation_items WHERE id = ? AND playlist_id = ?",
+    )
+    .bind(item)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
     match store::remove(&state.pool, id, item).await {
         Ok(true) => {
+            if let Some(video_id) = video
+                && !video_row_exists(&state, video_id).await
+            {
+                thumb::forget(&thumbs_dir(&state), video_id);
+            }
             info!(id, item, "presentation: an item removed");
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
         Err(e) => store_error(e),
+    }
+}
+
+/// Whether video row `video_id` still exists (an unreadable store reads as
+/// "exists": a thumbnail is never deleted on a guess).
+async fn video_row_exists(state: &AppState, video_id: i64) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM videos WHERE id = ?")
+        .bind(video_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_or(true, |row| row.is_some())
+}
+
+/// At the first thumbnail asked in this process: delete the thumbnails of
+/// videos that are gone ([`thumb::sweep`]). An unreadable store sweeps
+/// nothing.
+async fn sweep_thumbs_once(state: &AppState) {
+    static SWEPT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    SWEPT
+        .get_or_init(|| async {
+            let ids: Result<Vec<i64>, _> = sqlx::query_scalar("SELECT id FROM videos")
+                .fetch_all(&state.pool)
+                .await;
+            if let Ok(ids) = ids {
+                let gone = thumb::sweep(&thumbs_dir(state), &ids.into_iter().collect());
+                info!(gone, "presentation: thumbnails of deleted videos removed");
+            }
+        })
+        .await;
+}
+
+/// `<data dir>/thumbs`, next to `uploads`.
+fn thumbs_dir(state: &AppState) -> std::path::PathBuf {
+    let data = state
+        .cache_dir
+        .parent()
+        .unwrap_or(state.cache_dir.as_path());
+    data.join("thumbs")
+}
+
+/// `GET /api/v1/presentations/{id}/items/{item}/thumb` (#362 page redesign):
+/// the item's thumbnail JPEG, made at the first ask ([`thumb::ensure`]).
+/// 404 for no such item, a sound (its picture is black) or an item not made
+/// yet; 503 before the tools are ready; 500 when ffmpeg made none (the
+/// page then shows the kind's sign).
+pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Response {
+    if let Err(r) = presentation(&state, id).await {
+        return *r;
+    }
+    type Row = (i64, String, Option<String>, bool);
+    let row: Result<Option<Row>, _> = sqlx::query_as(
+        "SELECT i.video_id, i.item_kind, v.file_path, v.normalized = 1 \
+         FROM presentation_items i JOIN videos v ON v.id = i.video_id \
+         WHERE i.id = ? AND i.playlist_id = ?",
+    )
+    .bind(item)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await;
+    let (video_id, kind, file, ready) = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => return (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => return store_error(e),
+    };
+    if kind == "audio" {
+        return (StatusCode::NOT_FOUND, "a sound has no picture").into_response();
+    }
+    let Some(file) = file.filter(|_| ready) else {
+        return (StatusCode::NOT_FOUND, "the item is not made yet").into_response();
+    };
+    let ffmpeg = match state.tool_paths.read().await.as_ref() {
+        Some(t) => ContainedFfmpeg(t.ffmpeg.clone()),
+        None => return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response(),
+    };
+    sweep_thumbs_once(&state).await;
+    let dir = thumbs_dir(&state);
+    let made = thumb::ensure(&dir, video_id, std::path::Path::new(&file), &ffmpeg).await;
+    match made.map(std::fs::read) {
+        Ok(Ok(bytes)) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "image/jpeg"),
+                (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(e)) => {
+            warn!(id, item, video_id, %e, "presentation: the thumbnail could not be read");
+            (StatusCode::INTERNAL_SERVER_ERROR, "no thumbnail").into_response()
+        }
+        Err(e) => {
+            warn!(id, item, video_id, %e, "presentation: no thumbnail made");
+            (StatusCode::INTERNAL_SERVER_ERROR, "no thumbnail").into_response()
+        }
     }
 }
 

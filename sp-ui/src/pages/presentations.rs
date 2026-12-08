@@ -1,5 +1,14 @@
 //! #362: `/prezentacie` — prepare a presentation and play it by a click.
 //!
+//! Layout (owner 8.12.2026, mockup `docs/mockups/presentations-v1.html`):
+//! the presentations on the left (the shared picker), the chosen one on the
+//! right — its name, ONE big "Na program", a ⋯ menu with "Zmazať", then its
+//! items as TILES (a thumbnail from `…/items/{item}/thumb`, the kind and the
+//! length on it, a purple frame for the one playing off program, red on
+//! program; a tap plays it, the title is renamed in place, a drag or the
+//! tile's ⋯ moves it), an "add" tile (files / YouTube link) with each upload's
+//! progress, and the shared Player in its presentation variant.
+//!
 //! - The ONE playlist chooser (`PlaylistPicker`) filtered to kind
 //!   `presentation`, and "Nová prezentácia" (a name, `POST
 //!   /api/v1/presentations`).
@@ -50,6 +59,7 @@ struct ImportState {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct View {
+    name: String,
     items: Vec<Item>,
     imports: Vec<ImportState>,
 }
@@ -84,9 +94,28 @@ fn kind_sk(kind: &str) -> &'static str {
     }
 }
 
+fn kind_badge(kind: &str) -> &'static str {
+    match kind {
+        "image" => "OBRÁZOK",
+        "video" => "VIDEO",
+        "audio" => "ZVUK",
+        "youtube" => "YOUTUBE",
+        _ => "",
+    }
+}
+
+/// The sign a tile shows where it has no thumbnail.
+fn kind_sign(kind: &str) -> &'static str {
+    match kind {
+        "audio" => "♪",
+        "image" => "▣",
+        _ => "▶",
+    }
+}
+
 fn length_sk(ms: Option<i64>, kind: &str) -> String {
     if kind == "image" {
-        return "drží do ďalšieho kliku".to_string();
+        return String::new();
     }
     match ms {
         Some(ms) if ms > 0 => format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60),
@@ -440,125 +469,401 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
+    // A tile dragged onto another takes its place (desktop); the tile's ⋯
+    // moves it one step (a phone has no drag and drop).
+    let dragged = RwSignal::new(None::<usize>);
+    let move_to = move |from: usize, to: usize| {
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
+        let Some(v) = view.get_untracked() else {
+            return;
+        };
+        let mut order: Vec<i64> = v.items.iter().map(|i| i.id).collect();
+        if from == to || from >= order.len() || to >= order.len() {
+            return;
+        }
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        leptos::task::spawn_local(async move {
+            #[derive(Serialize)]
+            struct Body {
+                items: Vec<i64>,
+            }
+            let path = format!("/api/v1/presentations/{id}/order");
+            if let Err(e) = api::put_json_empty(&path, &Body { items: order }).await {
+                let _ = status.try_set(format!("Presun zlyhal: {e}"));
+            }
+            reload();
+        });
+    };
+
+    // Renaming a tile in place: the item being edited and its text.
+    let editing = RwSignal::new(None::<i64>);
+    let edit_text = RwSignal::new(String::new());
+    let save_title = move |item: i64| {
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
+        // Enter saves and removes the field, whose blur then asks again:
+        // only the edit still open is saved.
+        if editing.get_untracked() != Some(item) {
+            return;
+        }
+        let title = edit_text.get_untracked().trim().to_string();
+        editing.set(None);
+        if title.is_empty() {
+            return;
+        }
+        leptos::task::spawn_local(async move {
+            #[derive(Serialize)]
+            struct Body {
+                title: String,
+            }
+            let path = format!("/api/v1/presentations/{id}/items/{item}");
+            if let Err(e) = api::patch_json_empty(&path, &Body { title }).await {
+                let _ = status.try_set(format!("Premenovanie zlyhalo: {e}"));
+            }
+            reload();
+        });
+    };
+
+    // The tile whose ⋯ menu is open, and the page's own ⋯ menu.
+    let menu = RwSignal::new(None::<i64>);
+    let page_menu = RwSignal::new(false);
+
+    // What this presentation plays: its video id and whether on program
+    // (the Player badge's own rule: the WS state). Memos: a position tick
+    // touches no tile.
+    let playing = Memo::new(move |_| {
+        let id = pid.get()?;
+        let np = store.now_playing.get().get(&id).cloned()?;
+        if !np.state_known || np.video_id == 0 {
+            return None;
+        }
+        let decoding = np.transport == sp_core::playback::TransportState::Playing
+            || np.state == sp_core::playback::PlaybackState::Playing;
+        decoding.then_some((
+            np.video_id,
+            np.state == sp_core::playback::PlaybackState::Playing,
+        ))
+    });
+    let still = Memo::new(move |_| {
+        let Some((vid, _)) = playing.get() else {
+            return false;
+        };
+        view.with(|v| {
+            v.as_ref().is_some_and(|v| {
+                v.items
+                    .iter()
+                    .any(|i| i.video_id == vid && i.kind == "image")
+            })
+        })
+    });
+    // ⏮ / ⏭ of the presentation: the tile before / after the playing one.
+    let step = move |forward: bool| {
+        let Some(v) = view.get_untracked() else {
+            return;
+        };
+        let ready: Vec<i64> = v
+            .items
+            .iter()
+            .filter(|i| i.ready)
+            .map(|i| i.video_id)
+            .collect();
+        if ready.is_empty() {
+            return;
+        }
+        let at = playing
+            .get_untracked()
+            .and_then(|(vid, _)| ready.iter().position(|x| *x == vid));
+        let next = match (at, forward) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1).min(ready.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+        };
+        play(ready[next]);
+    };
+
     view! {
-        <div class="presentations-page" data-testid="presentations-page">
-            <section class="presentation-new">
-                <input
-                    type="text"
-                    placeholder="Názov novej prezentácie"
-                    data-testid="presentation-new-name"
-                    prop:value=move || new_name.get()
-                    on:input=move |ev| new_name.set(event_target_value(&ev))
-                />
-                <button data-testid="presentation-create" on:click=create>
-                    "Nová prezentácia"
-                </button>
-            </section>
-            <PlaylistPicker kinds=vec!["presentation".to_string()] />
-            <span class="presentation-status" data-testid="presentation-status">
-                {move || status.get()}
-            </span>
-            {move || match pid.get() {
-                None => view! {
-                    <p data-testid="presentation-none">"Zatiaľ žiadna prezentácia — vytvor si ju vyššie."</p>
-                }.into_any(),
-                Some(id) => view! {
-                    <>
-                        <section class="presentation-items">
-                            <ol data-testid="presentation-items">
+        <div class="pres-page presentations-page" data-testid="presentations-page">
+            <aside class="pres-side">
+                <h2 class="pres-h">"Prezentácie"</h2>
+                <form
+                    class="pres-new"
+                    on:submit=move |ev| {
+                        ev.prevent_default();
+                        create(());
+                    }
+                >
+                    <input
+                        class="pres-input"
+                        type="text"
+                        placeholder="Nová prezentácia…"
+                        data-testid="presentation-new-name"
+                        prop:value=move || new_name.get()
+                        on:input=move |ev| new_name.set(event_target_value(&ev))
+                    />
+                    <button
+                        type="button"
+                        class="pres-btn pres-btn-primary"
+                        data-testid="presentation-create"
+                        title="Nová prezentácia"
+                        on:click=move |_| create(())
+                    >
+                        "+ Nová"
+                    </button>
+                </form>
+                <PlaylistPicker kinds=vec!["presentation".to_string()] />
+            </aside>
+            <section class="pres-main">
+                <span class="pres-status" data-testid="presentation-status">
+                    {move || status.get()}
+                </span>
+                {move || match pid.get() {
+                    None => view! {
+                        <p class="pres-none" data-testid="presentation-none">
+                            "Zatiaľ žiadna prezentácia — vytvor si ju vľavo."
+                        </p>
+                    }.into_any(),
+                    Some(id) => view! {
+                        <>
+                            <div class="pres-head">
+                                <h1 class="pres-title">
+                                    {move || view.get().map(|v| v.name).unwrap_or_default()}
+                                </h1>
+                                <button
+                                    class="pres-btn pres-btn-air presentation-to-program"
+                                    class:on=move || playing.get().is_some_and(|(_, on)| on)
+                                    data-testid="presentation-to-program"
+                                    title="Prepne program (stenu a zvuk do sály) na túto prezentáciu"
+                                    on:click=to_program
+                                >
+                                    {move || if playing.get().is_some_and(|(_, on)| on) {
+                                        "● Na programe"
+                                    } else {
+                                        "● Na program"
+                                    }}
+                                </button>
+                                <div class="pres-menu-wrap">
+                                    <button
+                                        class="pres-btn pres-btn-ghost"
+                                        data-testid="presentation-menu"
+                                        title="Ďalšie"
+                                        on:click=move |_| page_menu.update(|m| *m = !*m)
+                                    >
+                                        "⋯"
+                                    </button>
+                                    <div class="pres-menu" class:open=move || page_menu.get()>
+                                        <button
+                                            class="pres-menu-item danger"
+                                            data-testid="presentation-delete"
+                                            on:click=delete_presentation
+                                        >
+                                            {move || if confirm_delete.get() { "Naozaj zmazať?" } else { "Zmazať prezentáciu" }}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <ol class="pres-grid" data-testid="presentation-items">
                                 {move || {
                                     let items = view.get().map(|v| v.items).unwrap_or_default();
                                     items.into_iter().enumerate().map(|(i, item)| {
                                         let video_id = item.video_id;
                                         let item_id = item.id;
                                         let ready = item.ready;
+                                        let kind = item.kind.clone();
+                                        let title = item.title.clone();
+                                        let thumb = (ready && kind != "audio")
+                                            .then(|| format!("/api/v1/presentations/{id}/items/{item_id}/thumb"));
+                                        let thumb_failed = RwSignal::new(false);
+                                        let length = if ready {
+                                            length_sk(item.duration_ms, &kind)
+                                        } else {
+                                            "pripravuje sa".to_string()
+                                        };
+                                        let state = move || playing.get().and_then(|(vid, on)| (vid == video_id).then_some(on));
                                         view! {
-                                            <li class="presentation-item" data-testid="presentation-item" data-kind=item.kind.clone()>
+                                            <li
+                                                class="pres-tile presentation-item"
+                                                class:live=move || state() == Some(false)
+                                                class:air=move || state() == Some(true)
+                                                class:pending=!ready
+                                                class:drop-target=move || dragged.get().is_some_and(|d| d != i)
+                                                data-testid="presentation-item"
+                                                data-kind=kind.clone()
+                                                draggable="true"
+                                                on:dragstart=move |_| dragged.set(Some(i))
+                                                on:dragend=move |_| dragged.set(None)
+                                                on:dragover=move |ev| ev.prevent_default()
+                                                on:drop=move |ev| {
+                                                    ev.prevent_default();
+                                                    if let Some(from) = dragged.get_untracked() {
+                                                        dragged.set(None);
+                                                        move_to(from, i);
+                                                    }
+                                                }
+                                            >
                                                 <button
-                                                    class="presentation-item-play"
+                                                    class="pres-thumb presentation-item-play"
                                                     data-testid="presentation-item-play"
+                                                    title=format!("{} — {}", title, kind_sk(&kind))
                                                     disabled=!ready
                                                     on:click=move |_| play(video_id)
                                                 >
-                                                    <span class="presentation-item-title">{item.title.clone()}</span>
-                                                    <span class="presentation-item-meta">
-                                                        {format!("{} · {}", kind_sk(&item.kind),
-                                                            if ready { length_sk(item.duration_ms, &item.kind) } else { "pripravuje sa".to_string() })}
+                                                    {match thumb {
+                                                        Some(src) => view! {
+                                                            <img
+                                                                class="pres-thumb-img"
+                                                                class:player-hidden=move || thumb_failed.get()
+                                                                src=src
+                                                                alt=""
+                                                                loading="lazy"
+                                                                on:error=move |_| thumb_failed.set(true)
+                                                            />
+                                                        }.into_any(),
+                                                        None => view! { <span></span> }.into_any(),
+                                                    }}
+                                                    <span class="pres-sign">{kind_sign(&kind)}</span>
+                                                    <span class="pres-kind">{kind_badge(&kind)}</span>
+                                                    {(!length.is_empty()).then(|| view! { <span class="pres-len">{length.clone()}</span> })}
+                                                    <span class="pres-now">
+                                                        {move || match state() {
+                                                            Some(true) => "NA PROGRAME",
+                                                            Some(false) => "HRÁ",
+                                                            None => "",
+                                                        }}
                                                     </span>
                                                 </button>
-                                                <button data-testid="presentation-item-up" title="Vyššie" on:click=move |_| move_item(i, true)>"↑"</button>
-                                                <button data-testid="presentation-item-down" title="Nižšie" on:click=move |_| move_item(i, false)>"↓"</button>
-                                                <button data-testid="presentation-item-remove" title="Odstrániť" on:click=move |_| remove(item_id)>"✕"</button>
+                                                <div class="pres-cap">
+                                                    {move || if editing.get() == Some(item_id) {
+                                                        view! {
+                                                            <input
+                                                                class="pres-input pres-rename"
+                                                                data-testid="presentation-item-rename"
+                                                                prop:value=move || edit_text.get()
+                                                                on:input=move |ev| edit_text.set(event_target_value(&ev))
+                                                                on:keydown=move |ev| match ev.key().as_str() {
+                                                                    "Enter" => save_title(item_id),
+                                                                    "Escape" => editing.set(None),
+                                                                    _ => {}
+                                                                }
+                                                                on:blur=move |_| save_title(item_id)
+                                                            />
+                                                        }.into_any()
+                                                    } else {
+                                                        let shown = title.clone();
+                                                        let start = title.clone();
+                                                        view! {
+                                                            <button
+                                                                class="pres-name"
+                                                                data-testid="presentation-item-title"
+                                                                title="Premenovať"
+                                                                on:click=move |_| {
+                                                                    edit_text.set(start.clone());
+                                                                    editing.set(Some(item_id));
+                                                                }
+                                                            >
+                                                                {shown}
+                                                            </button>
+                                                        }.into_any()
+                                                    }}
+                                                    <div class="pres-menu-wrap">
+                                                        <button
+                                                            class="pres-dots"
+                                                            data-testid="presentation-item-menu"
+                                                            title="Ďalšie"
+                                                            on:click=move |_| menu.update(|m| {
+                                                                *m = if *m == Some(item_id) { None } else { Some(item_id) }
+                                                            })
+                                                        >
+                                                            "⋯"
+                                                        </button>
+                                                        <div class="pres-menu" class:open=move || menu.get() == Some(item_id)>
+                                                            <button class="pres-menu-item" data-testid="presentation-item-up"
+                                                                on:click=move |_| { menu.set(None); move_item(i, true) }>"← Skôr"</button>
+                                                            <button class="pres-menu-item" data-testid="presentation-item-down"
+                                                                on:click=move |_| { menu.set(None); move_item(i, false) }>"Neskôr →"</button>
+                                                            <button class="pres-menu-item danger" data-testid="presentation-item-remove"
+                                                                on:click=move |_| { menu.set(None); remove(item_id) }>"Odstrániť"</button>
+                                                        </div>
+                                                    </div>
+                                                </div>
                                             </li>
                                         }
                                     }).collect_view()
                                 }}
-                            </ol>
-                            <ul class="presentation-imports">
                                 {move || view.get().map(|v| v.imports).unwrap_or_default().into_iter().map(|imp| {
-                                    let text = match (imp.error, imp.state.as_str()) {
-                                        (Some(e), _) => format!("{} — nepodarilo sa: {e}", imp.name),
-                                        (None, "waiting") => format!("{} — čaká, kým dobehne iné spracovanie…", imp.name),
-                                        (None, _) => format!("{} — spracúva sa…", imp.name),
+                                    let (text, failed) = match (imp.error, imp.state.as_str()) {
+                                        (Some(e), _) => (format!("nepodarilo sa: {e}"), true),
+                                        (None, "waiting") => ("čaká, kým dobehne iné spracovanie…".to_string(), false),
+                                        (None, _) => ("spracúva sa…".to_string(), false),
                                     };
-                                    view! { <li data-testid="presentation-import" data-state=imp.state.clone() data-upload=imp.upload_id.clone()>{text}</li> }
+                                    view! {
+                                        <li class="pres-tile pres-work" class:failed=failed
+                                            data-testid="presentation-import" data-state=imp.state.clone() data-upload=imp.upload_id.clone()>
+                                            <div class="pres-thumb"><span class="pres-work-text">{text}</span></div>
+                                            <div class="pres-cap"><span class="pres-name static">{imp.name.clone()}</span></div>
+                                        </li>
+                                    }
                                 }).collect_view()}
                                 {move || sending.get().into_iter().map(|s| {
+                                    let pct = s.percent;
                                     let text = match &s.error {
-                                        Some(e) => format!("{} — nahrávanie zlyhalo: {e}", s.name),
-                                        None => format!("{} — nahrávam {} %", s.name, s.percent),
+                                        Some(e) => format!("nahrávanie zlyhalo: {e}"),
+                                        None => format!("nahrávam {pct} %"),
                                     };
-                                    view! { <li data-testid="presentation-sending">{text}</li> }
+                                    view! {
+                                        <li class="pres-tile pres-work" class:failed=s.error.is_some() data-testid="presentation-sending">
+                                            <div class="pres-thumb">
+                                                <span class="pres-work-text">{text}</span>
+                                                <span class="pres-bar"><i style=format!("width:{pct}%")></i></span>
+                                            </div>
+                                            <div class="pres-cap"><span class="pres-name static">{s.name.clone()}</span></div>
+                                        </li>
+                                    }
                                 }).collect_view()}
-                            </ul>
-                        </section>
-                        <section class="presentation-add">
-                            <label class="presentation-files">
-                                "Pridať súbory (obrázky, videá, MP3)"
-                                <input
-                                    type="file"
-                                    multiple=true
-                                    accept="image/*,video/*,audio/*"
-                                    data-testid="presentation-files"
-                                    on:change=on_files
-                                />
-                            </label>
-                            <div class="presentation-youtube">
-                                <input
-                                    type="url"
-                                    placeholder="YouTube odkaz"
-                                    data-testid="presentation-youtube-url"
-                                    prop:value=move || yt_url.get()
-                                    on:input=move |ev| yt_url.set(event_target_value(&ev))
-                                />
-                                <button data-testid="presentation-youtube-add" on:click=add_yt>
-                                    "Pridať YouTube"
-                                </button>
+                                <li class="pres-add">
+                                    <span class="pres-add-plus">"＋"</span>
+                                    <label class="pres-btn presentation-files">
+                                        "Pridať súbory"
+                                        <input
+                                            type="file"
+                                            multiple=true
+                                            accept="image/*,video/*,audio/*"
+                                            data-testid="presentation-files"
+                                            on:change=on_files
+                                        />
+                                    </label>
+                                    <span class="pres-add-hint">"obrázky, videá, MP3"</span>
+                                    <div class="pres-yt">
+                                        <input
+                                            class="pres-input"
+                                            type="url"
+                                            placeholder="YouTube odkaz"
+                                            data-testid="presentation-youtube-url"
+                                            prop:value=move || yt_url.get()
+                                            on:input=move |ev| yt_url.set(event_target_value(&ev))
+                                        />
+                                        <button class="pres-btn" data-testid="presentation-youtube-add" on:click=add_yt>
+                                            "Pridať"
+                                        </button>
+                                    </div>
+                                </li>
+                            </ol>
+                            <div class="pres-player">
+                                <div class="pres-step">
+                                    <button class="pres-btn" data-testid="presentation-prev" title="Predošlá položka"
+                                        on:click=move |_| step(false)>"⏮ Predošlá"</button>
+                                    <button class="pres-btn" data-testid="presentation-next" title="Ďalšia položka"
+                                        on:click=move |_| step(true)>"Ďalšia ⏭"</button>
+                                </div>
+                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) />
                             </div>
-                        </section>
-                        <section class="presentation-actions">
-                            <button
-                                class="presentation-to-program"
-                                data-testid="presentation-to-program"
-                                title="Prepne program (stenu a zvuk do sály) na túto prezentáciu"
-                                on:click=to_program
-                            >
-                                "Na program"
-                            </button>
-                            <button
-                                class="presentation-delete"
-                                data-testid="presentation-delete"
-                                on:click=delete_presentation
-                            >
-                                {move || if confirm_delete.get() { "Naozaj zmazať?" } else { "Zmazať prezentáciu" }}
-                            </button>
-                        </section>
-                        <section class="presentation-player">
-                            <Player playlist_id=id />
-                        </section>
-                    </>
-                }.into_any(),
-            }}
+                        </>
+                    }.into_any(),
+                }}
+            </section>
         </div>
     }
 }

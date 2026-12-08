@@ -92,6 +92,24 @@ with pause and seek. Design: #362 comment.
   replayed the pause point). Pause / seek are the shared Player's. "Zmazať
   prezentáciu" asks once more in the page, then `DELETE
   /api/v1/playlists/{id}`.
+- **Thumbnails** (`thumb.rs`, the page redesign): `GET
+  /api/v1/presentations/{id}/items/{item}/thumb` = one JPEG of the made
+  video (`thumbnail=25,scale=320:-2`), made at the first ask through
+  `ContainedFfmpeg`, ONE at a time, under `<data dir>/thumbs/v<video id>.jpg`
+  (temp `.making.jpg` renamed; nothing written = an error, never an empty
+  file); 404 for a sound / an item not made yet, 503 before the tools. The
+  file goes with its last item (`forget` in the remove route) and, for a
+  presentation deleted whole, at the first thumbnail asked after a start
+  (`sweep_thumbs_once`). The SNV gate fetches the picture's thumbnail live.
+- **UI layout (owner 8.12.2026, mockup `docs/mockups/presentations-v1.html`,
+  approved; the whole web follows #248's v2):** presentations on the left,
+  tiles on the right (thumbnail, kind + length badges, purple frame = plays
+  off program, red = on program — read from the WS now-playing in a Memo),
+  rename by tapping the title (Enter saves; the field's later blur must not
+  save again — only the edit still open is saved), drag a tile onto
+  another, or ⋯ (← Skôr / Neskôr → / Odstrániť); "Zmazať" in the page's ⋯;
+  the shared Player with `presentation=` (no ⏮ ⏭ mode mixer lyrics, no seek
+  row for a still) and the page's own ⏮ / ⏭ = the tile before / after.
 - **UI** `/prezentacie` (tab "Prezentácie", class event-prep): the shared
   `PlaylistPicker(kinds=["presentation"])`, a tap plays, ↑/↓/✕, files
   (`accept="image/*,video/*,audio/*"`, a phone's camera roll), a YouTube

@@ -367,3 +367,126 @@ async fn a_whole_part_passes_the_body_limit_and_more_is_refused() {
     let (status, _) = send(&state, "PUT", &part, vec![5u8; PART_BODY_LIMIT + 1]).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+/// One item of `kind` in a new presentation; its video row `ready` or not.
+async fn one_item(state: &AppState, kind: &str, ready: bool) -> (i64, i64, i64) {
+    let id = made(state, &format!("t-{kind}")).await;
+    let video: i64 = sqlx::query_scalar(
+        "INSERT INTO videos (playlist_id, youtube_id, normalized, file_path) \
+         VALUES (?, 'up000000077', ?, '/nowhere/v.mp4') RETURNING id",
+    )
+    .bind(id)
+    .bind(ready as i64)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    let item = crate::presentation::store::add_item(&state.pool, id, video, kind, "t", "f", 1)
+        .await
+        .unwrap();
+    (id, item, video)
+}
+
+#[tokio::test]
+async fn a_thumbnail_is_asked_only_of_an_item_with_a_made_picture() {
+    let state = test_state().await;
+    let (id, item, _) = one_item(&state, "image", true).await;
+    let (status, text) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/presentations/{id}/items/{item}/thumb"),
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "no tools yet: {text}"
+    );
+    let (status, _) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/presentations/{id}/items/999/thumb"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no such item");
+    let (status, _) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/presentations/999/items/{item}/thumb"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no such presentation");
+
+    let (id, item, _) = one_item(&state, "audio", true).await;
+    let (status, text) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/presentations/{id}/items/{item}/thumb"),
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        (status, text.as_str()),
+        (StatusCode::NOT_FOUND, "a sound has no picture")
+    );
+
+    let (id, item, _) = one_item(&state, "youtube", false).await;
+    let (status, text) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/presentations/{id}/items/{item}/thumb"),
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        (status, text.as_str()),
+        (StatusCode::NOT_FOUND, "the item is not made yet")
+    );
+}
+
+#[tokio::test]
+async fn removing_an_items_last_reference_deletes_its_thumbnail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state =
+        crate::api::routes::tests::test_state_with_cache_dir(tmp.path().join("cache")).await;
+    let (id, item, video) = one_item(&state, "image", true).await;
+    let thumbs = tmp.path().join("thumbs");
+    std::fs::create_dir_all(&thumbs).unwrap();
+    let file = crate::presentation::thumb::path(&thumbs, video);
+    std::fs::write(&file, b"jpeg").unwrap();
+    let (status, _) = send(
+        &state,
+        "DELETE",
+        &format!("/api/v1/presentations/{id}/items/{item}"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!file.exists(), "the thumbnail went with its video row");
+}
+
+#[tokio::test]
+async fn a_thumbnail_of_a_video_another_item_still_uses_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state =
+        crate::api::routes::tests::test_state_with_cache_dir(tmp.path().join("cache")).await;
+    let (id, item, video) = one_item(&state, "image", true).await;
+    crate::presentation::store::add_item(&state.pool, id, video, "image", "again", "f", 1)
+        .await
+        .unwrap();
+    let thumbs = tmp.path().join("thumbs");
+    std::fs::create_dir_all(&thumbs).unwrap();
+    let file = crate::presentation::thumb::path(&thumbs, video);
+    std::fs::write(&file, b"jpeg").unwrap();
+    let (status, _) = send(
+        &state,
+        "DELETE",
+        &format!("/api/v1/presentations/{id}/items/{item}"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(file.exists(), "the other item still shows it");
+}

@@ -79,8 +79,17 @@ fn preview_slot_memo(
     })
 }
 
+/// `presentation` (#362 page redesign, mockup `presentations-v1.html`): the
+/// Player of a presentation — no ⏮ / ⏭ / play mode (nothing starts an item by
+/// itself; the page plays the next tile), no mixer and no lyrics; while the
+/// playing item is a still (`Signal` true) no seek row, one line instead.
 #[component]
-pub fn Player(playlist_id: i64) -> impl IntoView {
+pub fn Player(
+    playlist_id: i64,
+    #[prop(optional)] presentation: Option<Signal<bool>>,
+) -> impl IntoView {
+    let is_presentation = presentation.is_some();
+    let still = move || presentation.is_some_and(|s| s.get());
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
     let pid = playlist_id;
 
@@ -392,8 +401,11 @@ pub fn Player(playlist_id: i64) -> impl IntoView {
                     })
             }}
 
+            <div class="player-still" data-testid="player-still" class:player-hidden=move || !still()>
+                "Obrázok — drží sa, kým neťukneš na ďalšiu položku."
+            </div>
             // --- seek row (the range IS the progress; no second bar) ---
-            <div class="player-seek-row">
+            <div class="player-seek-row" class:player-hidden=still>
                 <input
                     type="range"
                     class="player-seek"
@@ -494,6 +506,7 @@ pub fn Player(playlist_id: i64) -> impl IntoView {
                 <button
                     type="button"
                     class="player-btn"
+                    class:player-hidden=is_presentation
                     data-testid="player-prev"
                     title="Predošlá"
                     on:click=do_prev
@@ -515,6 +528,7 @@ pub fn Player(playlist_id: i64) -> impl IntoView {
                 <button
                     type="button"
                     class="player-btn"
+                    class:player-hidden=is_presentation
                     data-testid="player-skip"
                     title="Ďalšia"
                     on:click=do_skip
@@ -523,6 +537,7 @@ pub fn Player(playlist_id: i64) -> impl IntoView {
                 </button>
                 <select
                     class="player-mode"
+                    class:player-hidden=is_presentation
                     data-testid="player-mode"
                     title="Režim prehrávania"
                     // #225 review round 4: "—", disabled, until the mode is
@@ -604,7 +619,7 @@ pub fn Player(playlist_id: i64) -> impl IntoView {
             // #225, while the playlist's state / song is not known yet); the
             // faders/presets appear only with a playing item, and the adapter
             // follows that item (dub row → dub mixer, else stems mixer) ---
-            <div class="player-mixer">
+            <div class="player-mixer" class:player-hidden=is_presentation>
                 {move || match np_view.get() {
                     NowPlayingView::Song => {
                         // #184 round G: the ONE LiveMixer follows the playing item
@@ -633,7 +648,7 @@ pub fn Player(playlist_id: i64) -> impl IntoView {
             // --- lyrics slot: the ONE shared LyricsView (compact karaoke
             // preview) — identical on Dashboard, Live and Dabing; the dub's
             // subtitles arrive over the same now-playing WS lines (#194 r3c).
-            <div class="player-lyrics">
+            <div class="player-lyrics" class:player-hidden=is_presentation>
                 <LyricsView playlist_id=pid />
             </div>
         </div>
