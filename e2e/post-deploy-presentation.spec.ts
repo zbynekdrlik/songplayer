@@ -74,6 +74,9 @@ test("a presentation's picture and sound are made on the box and play off progra
   const consoleErrors: string[] = [];
   page.on("console", (msg) => {
     if (msg.type() === "error" || msg.type() === "warning") {
+      // Chrome's notice about Trunk's preload `integrity` attribute, the
+      // allowance every post-deploy spec makes — not a page fault.
+      if (/integrity.*attribute.*ignored/i.test(msg.text())) return;
       consoleErrors.push(`[${msg.type()}] ${msg.text()}`);
     }
   });
