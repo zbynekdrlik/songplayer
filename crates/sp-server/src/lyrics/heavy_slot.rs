@@ -238,29 +238,6 @@ pub(crate) fn dub_slot_want_guard() -> DubSlotWant {
     DubSlotWant
 }
 
-// ---------------------------------------------------------------------------
-// #362 — an operator's presentation import is foreground work like a dub: a
-// background step yields the heavy slot to it. A counter, not a bool: each
-// waiting import holds one [`OperatorSlotWant`].
-// ---------------------------------------------------------------------------
-
-/// RAII "an operator's import waits for the heavy slot" signal.
-pub(crate) struct OperatorSlotWant;
-
-/// Publish "an operator's import waits for the heavy slot"; the guard's Drop
-/// withdraws it. Created before the import's `acquire_slot_for_spawn` and
-/// dropped the moment the import holds the slot.
-pub(crate) fn operator_slot_want_guard() -> OperatorSlotWant {
-    OperatorSlotWant
-}
-
-/// Whether an operator's job — a dub or a presentation import — waits for the
-/// heavy slot: the stem worker defers its tick and yields a running
-/// separation, the lyrics worker defers its heavy tick.
-pub(crate) fn slot_wanted_by_operator() -> bool {
-    dub_slot_wanted()
-}
-
 /// Test-only serialization for the process-global [`DUB_SLOT_WANTED`] flag —
 /// shared by EVERY test in the crate that sets or reads it (heavy_slot flag
 /// tests + the stem/lyrics `process_next` tick-defer tests), so parallel test
