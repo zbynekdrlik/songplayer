@@ -99,14 +99,15 @@ async fn send_file(id: i64, file: web_sys::File, progress: impl Fn(u32)) -> Resu
     #[derive(Serialize)]
     struct Start {
         name: String,
-        size: f64,
+        // The server reads a u64: an f64 is sent as `68.0` and refused (400).
+        size: u64,
     }
     let size = file.size();
     let started: Started = api::post_json(
         &format!("/api/v1/presentations/{id}/uploads"),
         &Start {
             name: file.name(),
-            size,
+            size: size as u64,
         },
     )
     .await?;
@@ -118,7 +119,10 @@ async fn send_file(id: i64, file: web_sys::File, progress: impl Fn(u32)) -> Resu
         let blob = file
             .slice_with_f64_and_f64(start, end)
             .map_err(|_| "súbor sa nedá prečítať".to_string())?;
-        let url = format!("/api/v1/presentations/{id}/uploads/{}/{n}", started.upload_id);
+        let url = format!(
+            "/api/v1/presentations/{id}/uploads/{}/{n}",
+            started.upload_id
+        );
         let resp = gloo_net::http::Request::put(&url)
             .body(blob)
             .map_err(|e| e.to_string())?
@@ -132,7 +136,10 @@ async fn send_file(id: i64, file: web_sys::File, progress: impl Fn(u32)) -> Resu
     }
     #[derive(Serialize)]
     struct Done {}
-    let url = format!("/api/v1/presentations/{id}/uploads/{}/done", started.upload_id);
+    let url = format!(
+        "/api/v1/presentations/{id}/uploads/{}/done",
+        started.upload_id
+    );
     let resp = gloo_net::http::Request::post(&url)
         .json(&Done {})
         .map_err(|e| e.to_string())?
@@ -140,7 +147,10 @@ async fn send_file(id: i64, file: web_sys::File, progress: impl Fn(u32)) -> Resu
         .await
         .map_err(|e| e.to_string())?;
     if resp.status() != 202 {
-        return Err(resp.text().await.unwrap_or_else(|_| resp.status().to_string()));
+        return Err(resp
+            .text()
+            .await
+            .unwrap_or_else(|_| resp.status().to_string()));
     }
     Ok(())
 }
@@ -224,7 +234,9 @@ pub fn PresentationsPage() -> impl IntoView {
     };
 
     let on_files = move |ev: leptos::ev::Event| {
-        let Some(id) = pid.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
         let Some(input) = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
@@ -266,7 +278,9 @@ pub fn PresentationsPage() -> impl IntoView {
     };
 
     let add_yt = move |_| {
-        let Some(id) = pid.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
         let url = yt_url.get_untracked().trim().to_string();
         if url.is_empty() {
             return;
@@ -292,7 +306,9 @@ pub fn PresentationsPage() -> impl IntoView {
     };
 
     let play = move |video_id: i64| {
-        let Some(id) = pid.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
         leptos::task::spawn_local(async move {
             #[derive(Serialize)]
             struct Body {
@@ -306,10 +322,18 @@ pub fn PresentationsPage() -> impl IntoView {
     };
 
     let move_item = move |index: usize, up: bool| {
-        let Some(id) = pid.get_untracked() else { return };
-        let Some(v) = view.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
+        let Some(v) = view.get_untracked() else {
+            return;
+        };
         let mut order: Vec<i64> = v.items.iter().map(|i| i.id).collect();
-        let other = if up { index.checked_sub(1) } else { Some(index + 1) };
+        let other = if up {
+            index.checked_sub(1)
+        } else {
+            Some(index + 1)
+        };
         let Some(other) = other.filter(|o| *o < order.len()) else {
             return;
         };
@@ -330,7 +354,9 @@ pub fn PresentationsPage() -> impl IntoView {
     // #362 ROZHODNUTÉ: a tap plays off program; this cuts the program to the
     // presentation (the program control's own cut route).
     let to_program = move |_| {
-        let Some(id) = pid.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
         leptos::task::spawn_local(async move {
             #[derive(Serialize)]
             struct Body {
@@ -342,10 +368,15 @@ pub fn PresentationsPage() -> impl IntoView {
             let text = match cut.await {
                 Ok(_) => "Prezentácia je na programe.".to_string(),
                 Err((409, answer)) => {
-                    let reason = serde_json::from_str::<crate::components::program_control::CutRefused>(&answer)
-                        .map(|r| r.reason)
-                        .unwrap_or_default();
-                    format!("Prepnutie odmietnuté: {}", sp_core::program_refusal::refusal_text(&reason))
+                    let reason = serde_json::from_str::<
+                        crate::components::program_control::CutRefused,
+                    >(&answer)
+                    .map(|r| r.reason)
+                    .unwrap_or_default();
+                    format!(
+                        "Prepnutie odmietnuté: {}",
+                        sp_core::program_refusal::refusal_text(&reason)
+                    )
                 }
                 Err(e) => format!("Prepnutie zlyhalo: {}", api::post_error(path, e)),
             };
@@ -363,7 +394,9 @@ pub fn PresentationsPage() -> impl IntoView {
         confirm_delete.set(false);
     });
     let delete_presentation = move |_| {
-        let Some(id) = pid.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
         if !confirm_delete.get_untracked() {
             confirm_delete.set(true);
             let asked = confirm_gen.get_value().wrapping_add(1);
@@ -395,7 +428,9 @@ pub fn PresentationsPage() -> impl IntoView {
     };
 
     let remove = move |item: i64| {
-        let Some(id) = pid.get_untracked() else { return };
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
         leptos::task::spawn_local(async move {
             let path = format!("/api/v1/presentations/{id}/items/{item}");
             if let Err(e) = api::delete(&path).await {

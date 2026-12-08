@@ -106,6 +106,10 @@ test("a presentation's picture and sound are made on the box and play off progra
           } catch {
             return ["unreadable"];
           }
+          // A refused upload never reaches an import: the page names it.
+          const sent = await page.getByTestId("presentation-sending").allTextContents();
+          const refused = sent.filter((t) => t.includes("zlyhalo"));
+          if (refused.length > 0) return refused;
           const failed = p.imports.filter((i) => i.state === "failed");
           if (failed.length > 0) return failed.map((f) => `failed ${f.name}: ${f.error}`);
           return p.items.filter((i) => i.ready).map((i) => i.kind).sort();
