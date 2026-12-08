@@ -36,6 +36,7 @@ use crate::api;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::selection;
+use crate::components::share_inbox::ShareInbox;
 use crate::store::DashboardStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -268,19 +269,8 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    let on_files = move |ev: leptos::ev::Event| {
-        let Some(id) = pid.get_untracked() else {
-            return;
-        };
-        let Some(input) = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
-        else {
-            return;
-        };
-        let Some(list) = input.files() else { return };
-        let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
-        input.set_value("");
+    // Send each file in parts, with its progress tile.
+    let send_files = move |id: i64, files: Vec<web_sys::File>| {
         for file in files {
             let key = next_key.get_value();
             next_key.set_value(key + 1);
@@ -312,6 +302,27 @@ pub fn PresentationsPage() -> impl IntoView {
         }
     };
 
+    let on_files = move |ev: leptos::ev::Event| {
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
+        let Some(input) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(list) = input.files() else { return };
+        let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+        input.set_value("");
+        send_files(id, files);
+    };
+    // #362: files a share left (Android "Zdieľať → SongPlayer") go the same way.
+    let on_shared = Callback::new(move |files: Vec<web_sys::File>| {
+        if let Some(id) = pid.get_untracked() {
+            send_files(id, files);
+        }
+    });
     let add_yt = move |_| {
         let Some(id) = pid.get_untracked() else {
             return;
@@ -653,6 +664,10 @@ pub fn PresentationsPage() -> impl IntoView {
                 <span class="pres-status" data-testid="presentation-status">
                     {move || status.get()}
                 </span>
+                <ShareInbox
+                    target=Signal::derive(move || pid.get().and(view.get().map(|v| v.name)))
+                    on_add=on_shared
+                />
                 {move || match pid.get() {
                     None => view! {
                         <p class="pres-none" data-testid="presentation-none">

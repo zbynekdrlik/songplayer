@@ -66,6 +66,23 @@ async function read(request: APIRequestContext, id: number): Promise<Pres> {
   return (await resp.json()) as Pres;
 }
 
+test("the box serves the installable app and its share target (#362, Android Web Share Target)", async ({
+  request,
+}) => {
+  const manifest = await request.get("/manifest.webmanifest");
+  expect(manifest.status()).toBe(200);
+  expect((await manifest.json()).share_target?.action).toBe("/share-target");
+  const sw = await request.get("/sw.js");
+  expect(sw.status()).toBe(200);
+  expect(sw.headers()["content-type"]).toMatch(/javascript/);
+  expect(await sw.text()).toContain("/share-target");
+  for (const icon of ["/icon-192.png", "/icon-512.png"]) {
+    const r = await request.get(icon);
+    expect(r.status(), icon).toBe(200);
+    expect(r.headers()["content-type"], icon).toBe("image/png");
+  }
+});
+
 test("a presentation's picture and sound are made on the box and play off program (#362)", async ({
   page,
   request,

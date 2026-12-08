@@ -140,3 +140,20 @@ with pause and seek. Design: #362 comment.
   one asks the new one for a thumbnail or plays.
 - `thumb::ensure` gives an ffmpeg run `MAKE_TIMEOUT` (30 s), so a hang never
   holds `MAKING` for the next tile.
+
+## Android "Zdieľať → SongPlayer" (Web Share Target)
+
+- The share POSTs whole files, and Cloudflare caps a body at 100 MB, so the
+  SERVER never takes it. `sp-ui/sw.js` (scope `/`) answers only `POST
+  /share-target`. It keeps the files in Cache Storage `sp-share` and
+  redirects 303 to `/prezentacie?share=1`.
+- `components/share_inbox.rs` + `share_inbox.js` (callback API: sp-ui has
+  no js-sys / wasm-bindgen-futures) offer the files to the picked
+  presentation, and the page's own `send_files` (8 MiB parts) sends them.
+- `manifest.webmanifest` is linked `crossorigin="use-credentials"`: behind
+  Cloudflare Access a cookie-less manifest fetch gets the login page.
+- A service worker needs a secure context: it registers on https
+  (sp.newlevel.media) and on localhost (the app window, the mock E2E),
+  never on `http://resolume-snv:8920`. The registration failure is caught.
+- `e2e/presentations.spec.ts`: a page `fetch` POST to `/share-target`
+  answered by the worker (`opaqueredirect`), then the banner.

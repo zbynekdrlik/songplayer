@@ -3,9 +3,24 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#151a2e" />
     <title>SongPlayer Dashboard</title>
+    <!-- #362: the installable app + Android's "Zdieľať → SongPlayer".
+         use-credentials: behind Cloudflare Access a manifest fetched
+         without the cookie gets the login page, and no install is offered. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="icon" href="/icon-192.png" />
+    <link data-trunk rel="copy-file" href="manifest.webmanifest" />
+    <link data-trunk rel="copy-file" href="sw.js" />
+    <link data-trunk rel="copy-file" href="icon-192.png" />
+    <link data-trunk rel="copy-file" href="icon-512.png" />
     <link data-trunk rel="css" href="style.css" />
     <link data-trunk rel="rust" data-wasm-opt="z" />
+    <script>
+        if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+        }
+    </script>
 </head>
 <body></body>
 </html>
