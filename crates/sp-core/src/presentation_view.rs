@@ -6,7 +6,7 @@
 /// AUTOINCREMENT), and the picture is cached a day — so the URL carries the
 /// video id, which never repeats.
 pub fn thumb_url(presentation: i64, item: i64, video_id: i64) -> String {
-    format!("/api/v1/presentations/{presentation}/items/{item}/thumb")
+    format!("/api/v1/presentations/{presentation}/items/{item}/thumb?v={video_id}")
 }
 
 #[cfg(test)]
