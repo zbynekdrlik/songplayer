@@ -142,9 +142,12 @@ async function assertSlovakOnly(page: Page) {
   }
   // The nav tabs are Slovak too (exact match on each tab's own text).
   const navLabels = await page
-    .locator("nav.navbar button")
+    .locator("nav.navbar button .nav-label")
     .evaluateAll((els) => els.map((e) => (e.textContent || "").trim()));
-  expect(navLabels.length, "the six nav tabs render (#362: Prezentácie)").toBe(6);
+  // #248: the rail's 8 pages (Blok on the phone bar only) + the phone's "Viac".
+  expect(navLabels, "the nav tabs render (#248 shell)").toEqual([
+    "Program", "Naživo", "Prezent.", "Texty", "Dabing", "Blok", "Stav", "Nastav.", "Viac",
+  ]);
   for (const banned of BANNED_NAV) {
     expect(navLabels, `English nav tab "${banned}" must not appear`).not.toContain(banned);
   }

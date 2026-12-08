@@ -11,6 +11,8 @@ paths:
   - "e2e/playlist-status.spec.ts"
   - "e2e/player-paused.spec.ts"
   - "e2e/dashboard-selector.spec.ts"
+  - "e2e/shell.spec.ts"
+  - "crates/sp-core/src/shell*.rs"
 ---
 
 # sp-ui / e2e mock gotchas
@@ -1175,3 +1177,25 @@ span (trun / tfhd / trex durations) and `mfhd` sequence moved on, the first
 pass every 120 ms, the repeats at real time; the lag beacon is the media
 time sent. A new canned feed (a fixture, a fault knob) keeps that: a mock
 stream that stops is no model of a live one.
+
+## #248 the shared shell (mockup v2, `docs/mockups/songplayer-v2.html`)
+
+- ONE `<nav class="navbar">` for every width: a 72 px icon rail ≥ 901 px, a
+  fixed bottom tab bar ≤ 900 px (Program, Naživo, Prezent., Blok, Viac;
+  `nav-more-item` pages show only in the "Viac" sheet, `nav-phone-only` only
+  on the phone). Same buttons and testids at every width, so a spec's
+  `nav-*` click works at both — except a `nav-more-item` on a phone, which
+  needs `nav-more` first.
+- The top bar's title is a `<span>` (`page-title`), never a heading: pages
+  keep their own `<h1>`/`<h2>` and specs locate them by role + name
+  (`ui-usage.spec.ts` broke on two "Nastavenia" headings).
+- The HealthBar is mounted ONCE: `compact` in the top bar, whole on `/stav`
+  (the top bar's is not mounted there) — two mounts would duplicate every
+  `health-*` testid. A fine segment's compact form hides its text with CSS
+  only (`font-size: 0` + `::after { content: attr(data-short) }`), so
+  `textContent` and every `toContainText` stay as they were; what a spec
+  must SEE (the LAN link) is read on `/stav`.
+- A `fieldset`'s default `min-width` is its content's: one wide form row
+  pushed the 390 px page sideways (`fieldset { min-width: 0 }` globally).
+  `e2e/shell.spec.ts` checks `scrollWidth <= clientWidth` on each page it
+  walks.

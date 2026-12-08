@@ -15,9 +15,11 @@ pub enum Page {
     Dabing,
     /// #362: `/prezentacie`, prepare a presentation and play it by a click.
     Presentations,
-    /// #265: `/blok`, the phone page to block a song on this node. No tab:
-    /// it is reached by its short address.
+    /// #265: `/blok`, the phone page to block a song on this node. #248:
+    /// a tab of the phone's bottom bar only.
     Block,
+    /// #248: `/stav`, the health bar's every text and the audio panel.
+    Status,
 }
 
 impl Default for Page {
@@ -38,6 +40,21 @@ impl Page {
             Self::Presentations => "/prezentacie",
             Self::Settings => "/settings",
             Self::Block => "/blok",
+            Self::Status => "/stav",
+        }
+    }
+
+    /// #248: the title the top bar shows for this page.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Program",
+            Self::Live => "Naživo",
+            Self::Lyrics => "Texty",
+            Self::Dabing => "Dabing",
+            Self::Presentations => "Prezentácie",
+            Self::Settings => "Nastavenia",
+            Self::Block => "Blokovať skladbu",
+            Self::Status => "Stav systému",
         }
     }
 
@@ -52,6 +69,7 @@ impl Page {
             "/prezentacie" => Self::Presentations,
             "/settings" => Self::Settings,
             "/blok" => Self::Block,
+            "/stav" => Self::Status,
             _ => Self::Dashboard,
         }
     }
@@ -148,68 +166,83 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    // #248: the phone's "Viac" sheet (the rail's other pages).
+    let more = RwSignal::new(false);
+    let item = move |target: Page, testid: &'static str, icon: &'static str, label: &'static str, class: &'static str| {
+        view! {
+            <button
+                class=format!("nav-item {class}")
+                class:active=move || page.get() == target
+                data-testid=testid
+                title=target.title()
+                on:click=move |_| {
+                    more.set(false);
+                    go(target);
+                }
+            >
+                <span class="nav-icon" aria-hidden="true">{icon}</span>
+                <span class="nav-label">{label}</span>
+            </button>
+        }
+    };
+
     view! {
-        <nav class="navbar">
-            <span class="logo">"SongPlayer"</span>
-            <button
-                class:active=move || page.get() == Page::Dashboard
-                data-testid="nav-dashboard"
-                on:click=move |_| go(Page::Dashboard)
-            >
-                "Prehľad"
-            </button>
-            <button
-                class:active=move || page.get() == Page::Live
-                data-testid="nav-live"
-                on:click=move |_| go(Page::Live)
-            >
-                "Naživo"
-            </button>
-            <button
-                class:active=move || page.get() == Page::Lyrics
-                data-testid="nav-lyrics"
-                on:click=move |_| go(Page::Lyrics)
-            >
-                "Texty"
-            </button>
-            <button
-                class:active=move || page.get() == Page::Dabing
-                data-testid="nav-dabing"
-                on:click=move |_| go(Page::Dabing)
-            >
-                "Dabing"
-            </button>
-            <button
-                class:active=move || page.get() == Page::Presentations
-                data-testid="nav-presentations"
-                on:click=move |_| go(Page::Presentations)
-            >
-                "Prezentácie"
-            </button>
-            <button
-                class:active=move || page.get() == Page::Settings
-                data-testid="nav-settings"
-                on:click=move |_| go(Page::Settings)
-            >
-                "Nastavenia"
-            </button>
-        </nav>
-        // #194 r3b: ONE status strip on EVERY page (WS, OBS, genlock, Resolume,
-        // tools, LAN, version). Mounted once here above the page switch so the
-        // same strip + same testids render everywhere. It carries the WS badge
-        // and the `version` testid (post-deploy + version-assertion contract)
-        // that used to live in the navbar.
-        <crate::components::health_bar::HealthBar />
-        <main class="content">
-            {move || match page.get() {
-                Page::Dashboard => pages::dashboard::DashboardPage().into_any(),
-                Page::Live => pages::live::LivePage().into_any(),
-                Page::Settings => pages::settings::SettingsPage().into_any(),
-                Page::Lyrics => pages::lyrics::LyricsPage().into_any(),
-                Page::Dabing => pages::dabing::DabingPage().into_any(),
-                Page::Presentations => pages::presentations::PresentationsPage().into_any(),
-                Page::Block => pages::block::BlockPage().into_any(),
-            }}
-        </main>
+        <div class="app-shell">
+            // #248 mockup v2: ONE nav — a rail of icons on a wide screen, a
+            // bottom tab bar (Program, Naživo, Prezent., Blok, Viac) on a phone,
+            // where "Viac" opens the rail's other pages as a sheet. Same
+            // buttons and testids at every width.
+            <nav class="navbar" class:nav-more-open=move || more.get() data-testid="navbar">
+                <span class="logo" aria-hidden="true">"SP"</span>
+                {item(Page::Dashboard, "nav-dashboard", "◉", "Program", "")}
+                {item(Page::Live, "nav-live", "☰", "Naživo", "")}
+                {item(Page::Presentations, "nav-presentations", "▦", "Prezent.", "")}
+                {item(Page::Lyrics, "nav-lyrics", "¶", "Texty", "nav-more-item")}
+                {item(Page::Dabing, "nav-dabing", "🎙", "Dabing", "nav-more-item")}
+                {item(Page::Block, "nav-block", "⊘", "Blok", "nav-phone-only")}
+                <span class="nav-spacer"></span>
+                {item(Page::Status, "nav-status", "♥", "Stav", "nav-more-item")}
+                {item(Page::Settings, "nav-settings", "⚙", "Nastav.", "nav-more-item")}
+                <button
+                    class="nav-item nav-phone-only"
+                    class:active=move || more.get()
+                    data-testid="nav-more"
+                    aria-expanded=move || more.get().to_string()
+                    on:click=move |_| more.update(|m| *m = !*m)
+                >
+                    <span class="nav-icon" aria-hidden="true">"⋯"</span>
+                    <span class="nav-label">"Viac"</span>
+                </button>
+            </nav>
+            <div class="app-main">
+                <header class="topbar" data-testid="topbar">
+                    <span class="brand">"SongPlayer"</span>
+                    <span class="page-title" data-testid="page-title">{move || page.get().title()}</span>
+                    // #194 r3b: ONE status strip on EVERY page; #248: compact
+                    // here (a fine item = its dot + short name), every text on
+                    // the Stav page, which mounts it instead (one instance:
+                    // one set of testids).
+                    {move || (page.get() != Page::Status).then(|| view! {
+                        <crate::components::health_bar::HealthBar compact=true on_open=Callback::new(move |_| go(Page::Status)) />
+                    })}
+                </header>
+                <main class="content">
+                    {move || match page.get() {
+                        Page::Dashboard => pages::dashboard::DashboardPage().into_any(),
+                        Page::Live => pages::live::LivePage().into_any(),
+                        Page::Settings => pages::settings::SettingsPage().into_any(),
+                        Page::Lyrics => pages::lyrics::LyricsPage().into_any(),
+                        Page::Dabing => pages::dabing::DabingPage().into_any(),
+                        Page::Presentations => pages::presentations::PresentationsPage().into_any(),
+                        Page::Block => pages::block::BlockPage().into_any(),
+                        Page::Status => view! {
+                            <section class="status-page" data-testid="status-page">
+                                <crate::components::health_bar::HealthBar compact=false />
+                            </section>
+                        }.into_any(),
+                    }}
+                </main>
+            </div>
+        </div>
     }
 }

@@ -1,60 +1,139 @@
-/* SongPlayer Dashboard — dark theme */
+/* SongPlayer Dashboard — dark theme. #248 mockup v2 (approved 8.12.2026):
+   its palette, one shell (icon rail / phone tab bar + top bar). */
 
 :root {
-    --bg: #1a1a2e;
-    --bg-card: #16213e;
-    --bg-input: #0f3460;
-    --text: #e0e0e0;
-    --text-dim: #888;
-    --accent: #6c63ff;
-    --success: #4caf50;
-    --error: #e94560;
-    --warning: #f8b400;
-    --border: #2a2a4a;
-    --radius: 6px;
+    --bg: #12131f;
+    --bg-card: #191b2b;
+    --bg-input: #0f1019;
+    --bg-raised: #20233a;
+    --bg-shell: #0f1019;
+    --text: #e6e7ee;
+    --text-dim: #8c90aa;
+    --text-faint: #5d617d;
+    --accent: #7c74ff;
+    --accent-soft: rgba(124, 116, 255, 0.16);
+    --success: #4cc38a;
+    --error: #ef4b67;
+    --warning: #f0b43c;
+    --border: #2c3050;
+    --radius: 8px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+/* #248: a fieldset's default min-width is its content's, so a wide form row
+   pushed the phone page sideways (Nastavenia, Zvukové výstupy). */
+fieldset { min-width: 0; }
 
 body {
     background: var(--bg);
     color: var(--text);
-    font-family: system-ui, -apple-system, sans-serif;
-    line-height: 1.5;
+    font: 14px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-/* ---- Navbar ---- */
+/* ---- Shell (#248): rail | (top bar / page) ---- */
+
+.app-shell {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    min-height: 100vh;
+}
+.app-main { min-width: 0; display: flex; flex-direction: column; }
 
 .navbar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
     display: flex;
-    flex-wrap: wrap; /* phone width: buttons + ws dot + version wrap, never overflow (#165) */
-    row-gap: 6px;
+    flex-direction: column;
     align-items: center;
-    gap: 12px;
-    padding: 10px 20px;
-    background: var(--bg-card);
-    border-bottom: 1px solid var(--border);
+    gap: 4px;
+    padding: 12px 0;
+    background: var(--bg-shell);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
 }
-
 .navbar .logo {
-    font-weight: 700;
-    font-size: 1.2rem;
-    color: var(--accent);
-    margin-right: auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), #b06cff);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    margin-bottom: 12px;
+    flex: none;
 }
-
-.navbar button {
+.nav-item {
+    width: 58px;
+    padding: 8px 0;
+    border: none;
+    border-radius: 10px;
     background: none;
-    border: 1px solid var(--border);
     color: var(--text-dim);
-    padding: 6px 14px;
-    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    font: inherit;
+    font-size: 10px;
     cursor: pointer;
-    font-size: 0.9rem;
+    flex: none;
+}
+.nav-item:hover { color: var(--text); background: var(--bg-raised); }
+.nav-item.active { color: #fff; background: var(--accent-soft); }
+.nav-icon { font-size: 18px; line-height: 1; }
+.nav-spacer { flex: 1; }
+.nav-phone-only { display: none; }
+
+.topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 10px 20px;
+    min-height: 52px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+}
+.topbar .brand {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.page-title { font-size: 16px; font-weight: 700; margin-right: auto; }
+
+/* Phone (#248): the rail becomes a bottom tab bar — Program, Naživo,
+   Prezent., Blok, Viac; "Viac" opens the other pages as a sheet above it. */
+@media (max-width: 900px) {
+    .app-shell { grid-template-columns: minmax(0, 1fr); padding-bottom: 64px; }
+    .navbar {
+        position: fixed;
+        top: auto;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: auto;
+        z-index: 50;
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: space-around;
+        padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+        border-right: none;
+        border-top: 1px solid var(--border);
+        overflow: visible;
+    }
+    .navbar .logo, .nav-spacer { display: none; }
+    .nav-item { flex: 1 1 18%; width: auto; min-width: 0; }
+    .nav-phone-only { display: flex; }
+    .nav-more-item { display: none; order: -1; }
+    .navbar { gap: 0; }
+    .navbar.nav-more-open .nav-more-item { display: flex; flex: 0 0 25%; padding: 12px 0; }
+    .topbar { padding: 8px 12px; }
 }
 
-.navbar button:hover { color: var(--text); border-color: var(--text-dim); }
-.navbar button.active { color: var(--accent); border-color: var(--accent); }
 
 .ws-indicator {
     font-size: 0.85rem;
@@ -72,10 +151,11 @@ body {
 /* ---- Content ---- */
 
 .content {
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px;
+    width: 100%;
+    max-width: 1480px;
+    padding: 16px 20px;
 }
+@media (max-width: 900px) { .content { padding: 12px; } }
 
 /* ---- Dashboard ---- */
 
@@ -130,7 +210,20 @@ body {
 .program-source { color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; }
 /* #215: the transition every cut uses (text only, never re-mounted). */
 .program-transition { color: var(--text-dim); font-size: 0.85rem; min-width: 0; overflow-wrap: anywhere; }
-.program-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.program-buttons { display: flex; flex-direction: column; gap: 6px; }
+/* #248: the cuts grouped Hudba / Prezentácie / Ostatné, a label per row. */
+.program-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.program-group-label {
+    width: 84px;
+    flex: none;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.program-title { color: var(--error); font-size: 11px; }
+@media (max-width: 700px) { .program-group-label { width: 100%; } }
 .program-cut {
     background: var(--bg-input);
     color: var(--text);
@@ -590,6 +683,7 @@ body {
 .form-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap; /* #248: a phone wraps its buttons, never scrolls sideways */
     gap: 12px;
 }
 
@@ -1712,6 +1806,85 @@ body {
     border-bottom: 1px solid var(--border);
     font-size: 0.8rem;
 }
+/* #248: in the top bar — pills; a fine segment shows its dot + short name
+   (`data-short`), its text kept in the DOM as the tooltip; anything not fine
+   shows in full. A click opens the Stav page. */
+.health-bar.health-compact {
+    padding: 0;
+    background: none;
+    border: none;
+    gap: 6px;
+    justify-content: flex-end;
+    cursor: pointer;
+    min-width: 0;
+}
+.health-compact .health-seg {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    cursor: pointer;
+}
+.health-compact .health-seg.health-warn { border-color: var(--warning); }
+.health-compact .health-seg.health-error { border-color: var(--error); }
+.health-compact .health-seg.health-ok[data-short],
+.health-compact .health-seg.health-off[data-short],
+.health-compact .health-seg[data-short]:has(.lock-locked) {
+    font-size: 0;
+    gap: 0;
+}
+.health-compact .health-seg.health-ok[data-short]::before,
+.health-compact .health-seg.health-off[data-short]::before,
+.health-compact .health-seg[data-short]:has(.lock-locked)::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-right: 6px;
+}
+.health-compact .health-seg.health-ok[data-short]::after,
+.health-compact .health-seg.health-off[data-short]::after,
+.health-compact .health-seg[data-short]:has(.lock-locked)::after {
+    content: attr(data-short);
+    font-size: 12px;
+    color: var(--text-dim);
+}
+.health-compact .health-seg[data-short]:has(.lock-locked) { color: var(--success); }
+.health-compact .health-seg[data-short] > *,
+.health-compact .health-seg.health-ok[data-short] .health-dot { display: none; }
+.health-compact .health-seg[data-short]:not(.health-ok):not(.health-off):not(:has(.lock-locked)) > * { display: revert; }
+.health-compact [data-testid="health-version"] { background: none; border: none; padding: 0; }
+.health-compact .version-label { padding: 0; margin: 0; font-size: 11px; }
+@media (max-width: 900px) {
+    .health-compact .health-seg.health-ok[data-short]::after,
+    .health-compact .health-seg.health-off[data-short]::after,
+    .health-compact .health-seg[data-short]:has(.lock-locked)::after { content: none; }
+    .health-compact .health-seg.health-ok[data-short],
+    .health-compact .health-seg.health-off[data-short],
+    .health-compact .health-seg[data-short]:has(.lock-locked) { padding: 6px 8px; }
+    .health-compact .health-seg.health-ok[data-short]::before,
+    .health-compact .health-seg.health-off[data-short]::before,
+    .health-compact .health-seg[data-short]:has(.lock-locked)::before { margin-right: 0; }
+    .health-bar.health-compact { flex-basis: 100%; justify-content: flex-start; }
+}
+/* #248: the Stav page — every segment in full, one per row. */
+.status-page .health-bar.health-full {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 14px;
+}
+.health-full .health-seg {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    white-space: normal;
+}
+.health-full .version-label { margin: 0; }
 .health-seg {
     display: inline-flex;
     align-items: center;

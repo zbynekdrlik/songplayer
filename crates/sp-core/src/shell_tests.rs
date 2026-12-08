@@ -1,0 +1,50 @@
+//! #248 the shared shell.
+
+use super::*;
+
+fn pl(id: i64, name: &str, kind: &str) -> Playlist {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "name": name, "youtube_url": "", "kind": kind
+    }))
+    .unwrap()
+}
+
+#[test]
+fn presentations_go_to_their_own_group_and_each_group_is_by_name() {
+    let all = [
+        pl(1, "ytworship", "youtube"),
+        pl(2, "Nedeľa – oznamy", "presentation"),
+        pl(3, "Dabing", "dabing"),
+        pl(4, "alex set", "custom"),
+        pl(5, "Krst 14.12.", "presentation"),
+    ];
+    let g = cut_groups(&all);
+    let ids = |v: &[Playlist]| v.iter().map(|p| p.id).collect::<Vec<_>>();
+    assert_eq!(ids(&g.music), [4, 3, 1]);
+    assert_eq!(ids(&g.presentations), [5, 2]);
+}
+
+#[test]
+fn no_playlists_no_groups() {
+    assert_eq!(cut_groups(&[]), CutGroups::default());
+}
+
+#[test]
+fn every_compact_segment_has_a_short_name_and_others_none() {
+    for id in [
+        "health-ws",
+        "health-obs",
+        "health-genlock",
+        "health-resolume",
+        "health-wall",
+        "health-tools",
+        "health-lan",
+        "health-paid-ai",
+    ] {
+        assert!(!short_name(id).is_empty(), "{id}");
+    }
+    assert_eq!(short_name("health-ws"), "Spojenie");
+    assert_eq!(short_name("health-wall"), "Stena");
+    assert_eq!(short_name("health-version"), "");
+    assert_eq!(short_name("health-environment"), "");
+}
