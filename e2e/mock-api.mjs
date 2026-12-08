@@ -189,7 +189,9 @@ function previewFragmentMs(k, i) {
 }
 
 const app = express();
-app.use(express.json());
+// rawBody: a route that must refuse what serde refuses reads the bytes sent
+// (JSON.parse turns `68.0` into 68; the server's u64 refuses it, #362).
+app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf.toString(); } }));
 
 // Connected WebSocket clients, so a test-only admin endpoint can broadcast a
 // server-push message (e.g. a LyricsUpdate) to the live dashboard. Populated
@@ -872,6 +874,10 @@ app.get("/api/v1/presentations/:id", (req, res) => {
 });
 app.post("/api/v1/presentations/:id/uploads", (req, res) => {
   if (!presOf(req, res)) return;
+  // The server reads `size` as a u64: `68.0` is refused (serde), as here.
+  if (!/"size"\s*:\s*\d+\s*[,}]/.test(req.rawBody ?? "")) {
+    return res.status(400).type("text/plain").send("size: invalid type: floating point, expected u64");
+  }
   const size = Number(req.body?.size);
   if (!(size >= 1)) return res.status(400).type("text/plain").send("the size must be 1 byte to 4 GiB");
   const uid = `u${presNext++}`;
