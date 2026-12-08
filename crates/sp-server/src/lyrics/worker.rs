@@ -404,8 +404,11 @@ impl LyricsWorker {
 
         // #184 G0.1: a dub owns the heavy slot — skip this heavy lyrics tick while
         // one is queued (isolation/mtl are not mid-run yielded; they defer here).
-        if crate::lyrics::heavy_slot::dub_slot_wanted() {
-            debug!("worker: dub waiting for the heavy slot — deferring this lyrics tick");
+        // #362: a presentation import waiting counts as well.
+        if crate::lyrics::heavy_slot::slot_wanted_by_operator() {
+            debug!(
+                "worker: an operator's job waits for the heavy slot — deferring this lyrics tick"
+            );
             return;
         }
 

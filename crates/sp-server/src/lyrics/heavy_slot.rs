@@ -33,7 +33,7 @@
 //! read ([`read_headroom`]) and the Job Object ([`assign_child_job`]) are
 //! `#[cfg(windows)]` integration seams (no-ops off Windows).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
@@ -244,13 +244,23 @@ pub(crate) fn dub_slot_want_guard() -> DubSlotWant {
 // waiting import holds one [`OperatorSlotWant`].
 // ---------------------------------------------------------------------------
 
+/// How many operator imports wait for the heavy slot right now.
+static OPERATOR_WANTS: AtomicUsize = AtomicUsize::new(0);
+
 /// RAII "an operator's import waits for the heavy slot" signal.
 pub(crate) struct OperatorSlotWant;
+
+impl Drop for OperatorSlotWant {
+    fn drop(&mut self) {
+        OPERATOR_WANTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// Publish "an operator's import waits for the heavy slot"; the guard's Drop
 /// withdraws it. Created before the import's `acquire_slot_for_spawn` and
 /// dropped the moment the import holds the slot.
 pub(crate) fn operator_slot_want_guard() -> OperatorSlotWant {
+    OPERATOR_WANTS.fetch_add(1, Ordering::Relaxed);
     OperatorSlotWant
 }
 
@@ -258,7 +268,7 @@ pub(crate) fn operator_slot_want_guard() -> OperatorSlotWant {
 /// heavy slot: the stem worker defers its tick and yields a running
 /// separation, the lyrics worker defers its heavy tick.
 pub(crate) fn slot_wanted_by_operator() -> bool {
-    dub_slot_wanted()
+    dub_slot_wanted() || OPERATOR_WANTS.load(Ordering::Relaxed) > 0
 }
 
 /// Test-only serialization for the process-global [`DUB_SLOT_WANTED`] flag —

@@ -362,12 +362,17 @@ async fn run_import(
     // The heavy slot (stems, lyrics, dub take it too): at most one heavy
     // child on the box, and only with memory to spare; wait for both.
     crate::lyrics::heavy_slot::refresh_containment(&state.pool).await;
+    // An operator waits for this: a background stem separation yields the
+    // slot within ~1 s and the stem / lyrics workers start nothing new until
+    // the import holds it (#362, as a dub does).
+    let want = crate::lyrics::heavy_slot::operator_slot_want_guard();
     let _slot = loop {
         match crate::lyrics::heavy_slot::acquire_slot_for_spawn("presentation import").await {
             Ok(slot) => break slot,
             Err(_) => tokio::time::sleep(std::time::Duration::from_secs(15)).await,
         }
     };
+    drop(want);
     if let Some(s) = imports()
         .lock()
         .unwrap_or_else(|p| p.into_inner())

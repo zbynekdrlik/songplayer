@@ -2,7 +2,8 @@
 //!
 //! A dub job is an explicit operator request with a deadline; a background stem
 //! separation is not. When a dub is queued behind the process-global heavy slot
-//! (`heavy_slot::dub_slot_wanted()`), the stem worker (a) DEFERS its next tick
+//! (`heavy_slot::slot_wanted_by_operator()`; #362: a presentation import
+//! waiting counts too), the stem worker (a) DEFERS its next tick
 //! ([`stem_tick_defers_to_dub`]) and (b) YIELDS a separation already running
 //! ([`run_with_dub_yield`]), so the dub acquires within ~1 s.
 //!
@@ -12,7 +13,7 @@
 //! the tested `AbortPolicy` debounce for the wall arm.
 
 use crate::lyrics::heavy_plan::HeavyStepPlan;
-use crate::lyrics::heavy_slot::dub_slot_wanted;
+use crate::lyrics::heavy_slot::slot_wanted_by_operator;
 use crate::lyrics::idle_gate::WallActivity;
 use crate::lyrics::idle_gate_abort::{ABORT_POLL_INTERVAL, AbortPolicy};
 
@@ -72,7 +73,7 @@ pub(crate) enum SepResult {
 /// a busy wall (GPU plan only, after the #161 2-consecutive-busy debounce).
 /// Returns `Ok(output)` if it finishes first, else `Err(YieldAbort)` — dropping
 /// `fut`, which SIGKILLs the child, so the dub acquires within ~1 s. `dub_wanted`
-/// is injected (the production caller passes `heavy_slot::dub_slot_wanted`); the
+/// is injected (the production caller passes `heavy_slot::slot_wanted_by_operator`); the
 /// decision is the pure [`yield_reason`], this is orchestration only.
 #[cfg_attr(test, mutants::skip)]
 pub(crate) async fn run_with_dub_yield<T, D, W, Fut>(
@@ -103,7 +104,10 @@ where
                 let wall_busy = policy.observe(true, activity.in_use());
                 if let Some(reason) = yield_reason(dub_wanted(), wall_busy, &plan) {
                     let detail = match reason {
-                        Yield::Dub => "dub job waiting for the heavy slot".to_string(),
+                        Yield::Dub => {
+                            "an operator's job (dub or presentation import) waiting for the heavy slot"
+                                .to_string()
+                        }
                         Yield::Wall => activity.reason().unwrap_or("wall in use").to_string(),
                     };
                     return Err(YieldAbort { reason, detail });
@@ -126,7 +130,7 @@ where
     W: FnMut() -> Fut,
     Fut: std::future::Future<Output = WallActivity>,
 {
-    match run_with_dub_yield(sep, plan, dub_slot_wanted, wall).await {
+    match run_with_dub_yield(sep, plan, slot_wanted_by_operator, wall).await {
         Ok(Ok(())) => SepResult::Done,
         Ok(Err(e)) => SepResult::Failed(e),
         Err(y) => SepResult::Yielded {

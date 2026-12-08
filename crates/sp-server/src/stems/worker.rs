@@ -215,9 +215,11 @@ impl StemWorker {
         // pending, no backoff, no DB write). The dub acquires within ~1 s, then
         // the flag clears and the stem queue resumes.
         if crate::stems::worker_yield::stem_tick_defers_to_dub(
-            crate::lyrics::heavy_slot::dub_slot_wanted(),
+            crate::lyrics::heavy_slot::slot_wanted_by_operator(),
         ) {
-            info!("stem worker: a dub job is waiting for the heavy slot — deferring this tick");
+            info!(
+                "stem worker: an operator's job (dub or presentation import) is waiting for the heavy slot — deferring this tick"
+            );
             return;
         }
 
