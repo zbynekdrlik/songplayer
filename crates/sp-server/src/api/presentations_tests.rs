@@ -514,3 +514,34 @@ async fn the_first_thumbnail_asked_sweeps_thumbnails_of_videos_that_are_gone() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(orphan.exists());
 }
+
+/// #362: an import is the operator's — it never queues behind background
+/// heavy work (a CPU-idle stem separation of a 2 h video held the heavy slot
+/// for the whole post-deploy upload, SNV 8.12.2026). It runs one at a time on
+/// its own, checks the memory floor itself and keeps the heavy children's
+/// containment (`ContainedFfmpeg`).
+#[test]
+fn an_import_never_queues_behind_background_heavy_work() {
+    let src = std::fs::read_to_string(format!(
+        "{}/src/api/presentations.rs",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+    .replace("\r\n", "\n");
+    let start = src.find("async fn run_import(").expect("run_import");
+    let body = &src[start..start + src[start..].find("\n}\n").expect("its end")];
+    assert!(
+        !body.contains("acquire_slot_for_spawn"),
+        "an import must not wait for the heavy slot"
+    );
+    assert!(body.contains("ONE_IMPORT.lock()"), "one import at a time");
+    let floor = body
+        .find("heavy_slot::memory_floor_ok(\"presentation import\")")
+        .expect("the import checks the memory floor");
+    let run = body.find("import(\n").expect("the import itself");
+    assert!(floor < run, "the floor is checked before the import runs");
+    assert!(
+        body.contains("refresh_containment"),
+        "its ffmpeg stays contained"
+    );
+}
