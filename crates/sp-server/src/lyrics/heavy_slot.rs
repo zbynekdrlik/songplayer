@@ -324,7 +324,17 @@ pub(crate) const IMPORT_MIN_FREE_BYTES: u64 = 1 << 30;
 
 /// Pure: [`memory_ok_for`] against `min` instead of the ML floor.
 pub(crate) fn memory_ok_at(name: &str, reading: Option<Headroom>, min: u64) -> bool {
-    memory_ok_for(name, reading)
+    match reading {
+        Some(h) if !headroom_ok(h.free_phys, h.free_commit, min) => {
+            warn!(
+                "heavy step {name} deferred — memory headroom low \
+                 (free_phys={}, free_commit={}, needs {min})",
+                h.free_phys, h.free_commit
+            );
+            false
+        }
+        _ => true,
+    }
 }
 
 /// Read free physical RAM + free commit via `GlobalMemoryStatusEx`. `None` on
