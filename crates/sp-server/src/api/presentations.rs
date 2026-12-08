@@ -86,8 +86,8 @@ pub struct ImportState {
     pub upload_id: String,
     pub presentation_id: i64,
     pub name: String,
-    /// `waiting` (behind another import or a heavy job: stems, lyrics, a
-    /// dub) | `importing` | `failed`.
+    /// `waiting` (behind another import, or for the memory floor) |
+    /// `importing` | `failed`.
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -359,15 +359,14 @@ async fn run_import(
     ffmpeg: Arc<ContainedFfmpeg>,
 ) {
     let _one = ONE_IMPORT.lock().await;
-    // The heavy slot (stems, lyrics, dub take it too): at most one heavy
-    // child on the box, and only with memory to spare; wait for both.
+    // An operator waits for this, so it never queues behind background heavy
+    // work (a stem separation of a 2 h video holds the heavy slot for an
+    // hour): one import at a time, the memory floor checked here, its ffmpeg
+    // in the heavy children's containment (CPU cap, affinity, BELOW_NORMAL).
     crate::lyrics::heavy_slot::refresh_containment(&state.pool).await;
-    let _slot = loop {
-        match crate::lyrics::heavy_slot::acquire_slot_for_spawn("presentation import").await {
-            Ok(slot) => break slot,
-            Err(_) => tokio::time::sleep(std::time::Duration::from_secs(15)).await,
-        }
-    };
+    while !crate::lyrics::heavy_slot::memory_floor_ok("presentation import") {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+    }
     if let Some(s) = imports()
         .lock()
         .unwrap_or_else(|p| p.into_inner())

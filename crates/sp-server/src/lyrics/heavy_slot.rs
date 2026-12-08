@@ -308,6 +308,14 @@ pub(crate) fn memory_ok_for(name: &str, reading: Option<Headroom>) -> bool {
     }
 }
 
+/// #362: the memory floor alone, for an operator's step that does not take the
+/// heavy slot (a presentation import): `true` = enough headroom to spawn now
+/// (`false` WARNs with the numbers, like a slot holder's check).
+#[cfg_attr(test, mutants::skip)] // wires the real read_headroom; the decision is memory_ok_for
+pub(crate) fn memory_floor_ok(name: &str) -> bool {
+    memory_ok_for(name, read_headroom())
+}
+
 /// Read free physical RAM + free commit via `GlobalMemoryStatusEx`. `None` on
 /// any failure (treated as "allow"). Integration-only.
 #[cfg(windows)]

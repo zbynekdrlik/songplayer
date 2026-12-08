@@ -52,9 +52,12 @@ with pause and seek. Design: #362 comment.
   hands the pacer a second of audio at a time) is read live on SNV after
   the first deploy — #362's checklist line, never assumed.
 - **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
-  time (`ONE_IMPORT`), in the heavy slot (`acquire_slot_for_spawn`, waits
-  15 s on low memory; the import reads `waiting` meanwhile, the page "čaká,
-  kým dobehne iné spracovanie"), the containment refreshed first
+  time (`ONE_IMPORT`), NEVER in the heavy slot — an operator waits for it,
+  and a CPU-idle stem separation / lyrics isolation of a 2 h video holds
+  the slot for an hour (measured 8.12.2026, the post-deploy upload timed
+  out twice); the memory floor checked on its own
+  (`heavy_slot::memory_floor_ok`, 15 s re-checks; the import reads
+  `waiting` meanwhile, the page "čaká, kým dobehne iné spracovanie"), the containment refreshed first
   (`refresh_containment`), BELOW_NORMAL + CREATE_NO_WINDOW, `-threads 3`
   (`IMPORT_THREADS`), in the heavy Job Object (`assign_child_job`: CPU
   cap, affinity, low memory priority), `kill_on_drop`. Ten phone videos
