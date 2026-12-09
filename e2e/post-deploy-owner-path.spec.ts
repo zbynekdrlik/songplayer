@@ -302,7 +302,7 @@ test("the owner's path: Prehľad → Dabing → play → Živý náhľad → rea
   });
   await plRow.click();
   const card = page.locator(".playlist-card");
-  const row = card.locator(`[data-testid="song-row"][data-video-id="${videoId}"]`);
+  const row = page.getByTestId("ov-songs").locator(`[data-testid="song-row"][data-video-id="${videoId}"]`);
   await expect(row, `video ${videoId} is in the Dabing song list`).toBeVisible({
     timeout: 15000,
   });

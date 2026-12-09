@@ -20,6 +20,9 @@ pub fn PlaylistCard(
     // summary, NOT on the single work area. The workspace renders the card
     // with `show_badge=false`; the default keeps the badge for any other use.
     #[prop(default = true)] show_badge: bool,
+    // #248: on Prehľad the song list is its own column, outside the card
+    // (`PlaylistWorkspace`); elsewhere the card keeps it.
+    #[prop(default = true)] show_songs: bool,
 ) -> impl IntoView {
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
     let pid = playlist.id;
@@ -70,6 +73,7 @@ pub fn PlaylistCard(
             // #242: the playlist's own volume + EQ (collapsed by default).
             <playlist_audio::PlaylistAudio playlist_id=pid />
 
+            {show_songs.then(|| view! {
             <div class="playlist-songs">
                 <button
                     class="playlist-songs-toggle"
@@ -86,6 +90,7 @@ pub fn PlaylistCard(
                     }
                 }}
             </div>
+            })}
         </div>
     }
 }

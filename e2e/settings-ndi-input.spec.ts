@@ -148,7 +148,7 @@ test("turning the NDI input off saves `false`, keeps the source and drops OBS ma
 
   // Disabled: the Program control no longer offers it.
   await page.goto("/");
-  await expect(page.getByTestId("program-source")).toHaveText("Na programe: Worship", {
+  await expect(page.getByTestId("program-source")).toHaveText("Worship", {
     timeout: 10000,
   });
   // The three playlists and Blank (#245), no OBS manuál.

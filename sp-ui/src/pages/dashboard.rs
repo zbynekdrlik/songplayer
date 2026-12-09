@@ -53,10 +53,7 @@ pub fn DashboardPage() -> impl IntoView {
 
     view! {
         <div class="dashboard">
-            <div class="dashboard-header">
-                <h1>"Playlisty"</h1>
-            </div>
-
+            // #248: the page's title is the top bar's ("Program").
             // #209: SongPlayer's own program output (NDI SP-program) — which
             // playlist is on program, and a cut on click.
             <program_control::ProgramControl />
@@ -76,7 +73,7 @@ pub fn DashboardPage() -> impl IntoView {
                 }}
             </div>
 
-            <div class="dashboard-body">
+            <div class="dashboard-body" data-testid="ov-grid">
                 <playlist_picker::PlaylistPicker />
                 <playlist_workspace::PlaylistWorkspace />
             </div>

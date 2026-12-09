@@ -189,6 +189,74 @@ body {
 }
 .playlist-selector-panel { flex: 0 0 260px; }
 
+/* #248 (mockup v2): Prehľad in three columns — sources | now playing (the
+   card: player, mixer, volume) | the song list with its search. The work
+   area's wrapper is `display: contents`, so its two columns are the grid's
+   own items. Narrower notebooks put the song list under the player; a phone
+   stacks everything (the ≤900 px query below). */
+.dashboard-body[data-testid="ov-grid"] {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr) 380px;
+    gap: 14px;
+    align-items: start;
+}
+.dashboard-body[data-testid="ov-grid"] > .playlist-workspace { display: contents; }
+.ov-now, .ov-songs { min-width: 0; }
+.ov-songs {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+}
+.ov-songs .video-list-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.ov-songs .video-list-search { flex: 1 1 160px; min-width: 0; }
+.video-list-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.video-list-search {
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px 10px;
+}
+/* #248: in Prehľad's narrow source column the scene label (SP-…) is a
+   technical detail (Stav has it) and a genlock badge wraps under the name. */
+.dashboard-body[data-testid="ov-grid"] .playlist-selector-row { flex-wrap: wrap; }
+.dashboard-body[data-testid="ov-grid"] .playlist-selector-row .sel-ndi { display: none; }
+.dashboard-body[data-testid="ov-grid"] .playlist-selector-row .sel-main { flex: 1 1 auto; min-width: 0; }
+.picker-group-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    padding: 8px 10px 2px;
+}
+@media (max-width: 1250px) {
+    .dashboard-body[data-testid="ov-grid"] { grid-template-columns: 230px minmax(0, 1fr); }
+    .ov-songs { grid-column: 2; }
+}
+@media (max-width: 900px) {
+    .dashboard-body[data-testid="ov-grid"] { grid-template-columns: minmax(0, 1fr); }
+    .ov-songs { grid-column: auto; }
+    .dashboard-body[data-testid="ov-grid"] .playlist-selector-list { display: none; }
+    .dashboard-body[data-testid="ov-grid"] .playlist-select-mobile {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        padding: 8px;
+        background: var(--bg-card);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+    }
+}
+
 /* #209: the Program control — SongPlayer's own NDI SP-program (the master
    switcher). Always rendered (layout-stable); the on-program source is the
    red "tally" button. Buttons wrap, so a phone never scrolls sideways. */

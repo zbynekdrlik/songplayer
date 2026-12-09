@@ -36,7 +36,10 @@ test("play button on a regular (non-live) playlist's song list dispatches play-v
   page,
 }) => {
   await page.goto("/");
-  const card = page.locator(".playlist-card", { hasText: "Worship" });
+  // #248: the song list is Prehľad's own column (ov-songs), beside
+  // the Worship card.
+  await expect(page.getByTestId("workspace-title")).toHaveText("Worship", { timeout: 10000 });
+  const card = page.getByTestId("ov-songs");
   await expect(card).toBeVisible({ timeout: 10000 });
 
   // #194: the song list is OPEN by default for the selected playlist — the
@@ -64,7 +67,10 @@ test("play button is disabled for a not-yet-normalized song (#134)", async ({
   page,
 }) => {
   await page.goto("/");
-  const card = page.locator(".playlist-card", { hasText: "Worship" });
+  // #248: the song list is Prehľad's own column (ov-songs), beside
+  // the Worship card.
+  await expect(page.getByTestId("workspace-title")).toHaveText("Worship", { timeout: 10000 });
+  const card = page.getByTestId("ov-songs");
   await expect(card).toBeVisible({ timeout: 10000 });
 
   await expect(card.locator(".video-list")).toBeVisible({ timeout: 5000 });

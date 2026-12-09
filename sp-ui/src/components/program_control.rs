@@ -33,7 +33,7 @@
 //! on the error line, `<why>` = the reason code's Slovak text.
 //!
 //! Testids (set here, never by a caller): `program-control`, `program-source`
-//! (the "Na programe: …" line), `program-transition` (the "Prechod: …" line),
+//! (the on-program name beside "● Na programe"), `program-transition` (the "Prechod: …" line),
 //! `program-cut` (one button per source, with `data-playlist-id` (`-1` for the
 //! input, `-2` for Blank) + `aria-pressed` on the on-program one, `disabled` + the reason's
 //! `title` on a refused playlist), `program-error`.
@@ -255,7 +255,7 @@ pub fn ProgramControl() -> impl IntoView {
             <div class="program-head">
                 <span class="program-title">"● Na programe"</span>
                 <span class="program-source" data-testid="program-source">
-                    {move || format!("Na programe: {}", on_program_name())}
+                    {move || on_program_name()}
                 </span>
                 <span class="program-transition" data-testid="program-transition">
                     {move || transition_label.get()}

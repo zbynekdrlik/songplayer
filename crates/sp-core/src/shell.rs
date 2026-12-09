@@ -45,6 +45,39 @@ pub fn short_name(testid: &str) -> &'static str {
     }
 }
 
+/// Lower case with the Slovak (and common Latin) diacritics taken off, so a
+/// search typed without them finds "Ježiš" as "jezis".
+pub fn fold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'ä' | 'à' | 'â' | 'ã' | 'å' => 'a',
+            'č' | 'ç' | 'ć' => 'c',
+            'ď' => 'd',
+            'é' | 'ě' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ľ' | 'ĺ' | 'ł' => 'l',
+            'ň' | 'ñ' | 'ń' => 'n',
+            'ó' | 'ô' | 'ö' | 'ò' | 'õ' | 'ő' => 'o',
+            'ŕ' | 'ř' => 'r',
+            'š' | 'ś' => 's',
+            'ť' => 't',
+            'ú' | 'ů' | 'ü' | 'ù' | 'û' | 'ű' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ž' | 'ź' | 'ż' => 'z',
+            c => c,
+        })
+        .collect()
+}
+
+/// The Prehľad song column's search (#248): every word of the query (split
+/// on whitespace) is found in the song's title or artist, case- and
+/// diacritics-insensitive. A blank query matches every song.
+pub fn song_matches(query: &str, title: &str, artist: &str) -> bool {
+    let hay = fold(&format!("{title} {artist}"));
+    fold(query).split_whitespace().all(|w| hay.contains(w))
+}
+
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;

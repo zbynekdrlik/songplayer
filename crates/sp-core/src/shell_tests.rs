@@ -54,3 +54,22 @@ fn every_compact_segment_has_a_short_name_and_others_none() {
     assert_eq!(short_name("health-version"), "");
     assert_eq!(short_name("health-environment"), "");
 }
+
+#[test]
+fn fold_takes_off_case_and_slovak_diacritics() {
+    assert_eq!(fold("Ježiš Kristus ŇÔĽ"), "jezis kristus nol");
+    assert_eq!(fold("Čierťaď Ľúbý Ŕázô"), "ciertad luby razo");
+    assert_eq!(fold("Gloria"), "gloria");
+}
+
+#[test]
+fn a_song_matches_when_every_query_word_is_in_title_or_artist() {
+    assert!(song_matches("", "Gloria", "C. Gayle"));
+    assert!(song_matches("   ", "Gloria", "C. Gayle"));
+    assert!(song_matches("glo", "Gloria", "C. Gayle"));
+    assert!(song_matches("gayle gloria", "Gloria", "C. Gayle"));
+    assert!(song_matches("JEZIS", "Ježiš je Pán", ""));
+    assert!(song_matches("ježiš", "Jezis je Pan", ""));
+    assert!(!song_matches("gloria noel", "Gloria", "C. Gayle"));
+    assert!(!song_matches("lift", "Gloria", "C. Gayle"));
+}

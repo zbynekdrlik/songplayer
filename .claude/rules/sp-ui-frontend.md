@@ -12,6 +12,7 @@ paths:
   - "e2e/player-paused.spec.ts"
   - "e2e/dashboard-selector.spec.ts"
   - "e2e/shell.spec.ts"
+  - "e2e/overview.spec.ts"
   - "crates/sp-core/src/shell*.rs"
 ---
 
@@ -1200,3 +1201,20 @@ stream that stops is no model of a live one.
   pushed the 390 px page sideways (`fieldset { min-width: 0 }` globally).
   `e2e/shell.spec.ts` checks `scrollWidth <= clientWidth` on each page it
   walks.
+
+### #248 Prehľad (three columns)
+
+- The grid is `.dashboard-body[data-testid="ov-grid"]`: picker | `ov-now`
+  (the `PlaylistCard` with `show_songs=false`) | `ov-songs` (`VideoList`).
+  `.playlist-workspace` is `display: contents`, so the workspace's two
+  children ARE grid items — never give it its own box. ≤ 1250 px the songs
+  go under the player (col 2), ≤ 900 px one column + the picker's `<select>`.
+- The song search is `sp_core::shell::song_matches` (every query word in
+  title or artist, case + Slovak diacritics folded by `shell::fold`); keep
+  matching logic there, tested, never inline in the component.
+- The picker groups rows Hudba / Prezentácie by `cut_groups` only with no
+  `kinds` filter; the row is the `PickerRow` component (one renderer for
+  every group). In the grid the `SP-…` scene label is hidden.
+- `program-source` is the on-program NAME only (no "Na programe:" — the
+  `● Na programe` title stands beside it); the page has no `<h1>`, specs
+  wait on `page-title` "Program".
