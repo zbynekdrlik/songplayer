@@ -1230,3 +1230,18 @@ stream that stops is no model of a live one.
   toggle (it is hidden) — assert it hidden; the phone case lives in
   `e2e/live-layout.spec.ts`.
 - The catalog search is the Prehľad rule, `sp_core::shell::song_matches`.
+
+### #248 Texty (one filtered table)
+
+- `/lyrics` = `LyricsQueueCard`, three counts (`lyrics-stat-text` / `-star` /
+  `-missing`), then ONE table `lyrics-table` of every playlist's songs (one
+  `GET /api/v1/lyrics/songs?playlist_id=N` per playlist the store lists, asked
+  once each), rows keyed `(playlist_id, video_id)` — the mock answers every
+  playlist with the same 2 songs, so it shows 6 rows for its 3 playlists.
+- Filters: `lyrics-search` (the Prehľad rule, `song_matches`), the state
+  buttons `lyrics-filter-{all,star,base,missing}` and the select
+  `lyrics-playlist-filter` ("Všetky playlisty" = 0). The counts follow the
+  playlist filter only; `lyrics-reprocess-playlist` shows only with one
+  playlist chosen. State, filter and counts are `sp_core::lyrics_view`.
+- `LyricsPlaylistSection` and `.lyrics-playlist-section` are gone; Texty has
+  no `PlaylistPicker` (its select is the playlist chooser).

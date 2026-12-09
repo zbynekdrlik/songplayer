@@ -1177,8 +1177,7 @@ body {
 
 /* ---- Lyrics Page ---- */
 
-.lyrics-queue-card,
-.lyrics-playlist-section {
+.lyrics-queue-card {
     border: 1px solid #333;
     padding: 12px;
     margin: 8px 0;
@@ -2327,4 +2326,62 @@ body {
     .live-section-add .live-add-toggle { display: none; }
     .live-section-add .live-add-body { display: block; margin-top: 0; }
     .live-section-add .live-catalog .song-list { max-height: 60vh; overflow-y: auto; }
+}
+
+/* #248 Texty (mockup v2): three counts, then ONE table of every playlist's
+   songs with a search, a state filter and a playlist filter. */
+.lyrics-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 8px 0;
+}
+.lyrics-stat {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    min-width: 0;
+}
+.lyrics-stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.lyrics-stat span { font-size: 0.8rem; color: var(--text-dim); }
+.lyrics-stat-star b { color: var(--warning); }
+.lyrics-table {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.lyrics-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.lyrics-filters .lyrics-search { flex: 1 1 200px; min-width: 0; }
+.lyrics-seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    flex-wrap: wrap;
+}
+.lyrics-seg-btn {
+    background: transparent;
+    color: var(--text-dim);
+    border: 0;
+    padding: 6px 10px;
+    cursor: pointer;
+}
+.lyrics-seg-btn.on { background: var(--accent-soft); color: var(--text); }
+.lyrics-playlist-filter {
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px 8px;
+    max-width: 100%;
+}
+.lyrics-count { font-size: 0.8rem; color: var(--text-dim); margin-bottom: 4px; }
+.lyrics-row-playlist { font-size: 0.8rem; color: var(--text-dim); white-space: nowrap; }
+@media (max-width: 900px) {
+    .lyrics-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .lyrics-stat { padding: 8px; }
+    .lyrics-stat b { font-size: 1.2rem; }
 }

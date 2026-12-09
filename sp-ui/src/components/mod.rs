@@ -10,7 +10,6 @@ pub mod import_box;
 pub mod live_catalog;
 pub mod live_mixer;
 pub mod live_setlist;
-pub mod lyrics_playlist_section;
 pub mod lyrics_queue_card;
 pub mod lyrics_song_detail;
 pub mod lyrics_song_row;

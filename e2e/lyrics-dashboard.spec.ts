@@ -38,21 +38,17 @@ async function navigateToLyrics(page: Page) {
 }
 
 test.describe("Lyrics dashboard — direct deep link (#194 r3)", () => {
-  test("opened directly at /lyrics, playlist sections render SongRow + StatusChips", async ({
+  test("opened directly at /lyrics, the one table renders SongRow + StatusChips", async ({
     page,
   }) => {
     // Regression for the ROUND-2 REVIEW rework #2: the page must NOT depend on
     // the Dashboard having filled store.playlists. A cold /lyrics deep link
-    // must show the per-playlist sections with the shared row + chips.
+    // must show the songs with the shared row + chips (#248: in ONE table).
     await page.goto("/lyrics");
     await expect(page.getByText("Spracovanie textov")).toBeVisible({
       timeout: 10000,
     });
-    // At least one playlist section with at least one shared song row.
-    await expect(page.locator(".lyrics-playlist-section").first()).toBeVisible({
-      timeout: 10000,
-    });
-    const row = page.locator(".lyrics-playlist-section .song-row").first();
+    const row = page.getByTestId("lyrics-table").locator(".song-row").first();
     await expect(row).toBeVisible({ timeout: 10000 });
     await expect(row.locator('[data-testid="status-chips"]')).toBeVisible();
     await expect(row.locator('[data-testid="chip-text"]')).toBeVisible();

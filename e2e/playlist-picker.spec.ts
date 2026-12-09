@@ -66,16 +66,14 @@ test.describe("#194: the shared PlaylistPicker renders on every page", () => {
     await expect(page.getByTestId("player")).toBeVisible({ timeout: 10000 });
   });
 
-  test("Lyrics shows the picker; the per-playlist sections follow the same list", async ({
+  test("Lyrics filters its one table by the same playlist list (#248: a select, no picker)", async ({
     page,
   }) => {
     await page.goto("/lyrics");
-    await expect(page.getByTestId("playlist-picker")).toBeVisible({
-      timeout: 10000,
-    });
-    // Sections are driven by the same playlist list the picker uses.
-    await expect(page.locator(".lyrics-playlist-section").first()).toBeVisible({
-      timeout: 10000,
-    });
+    const select = page.getByTestId("lyrics-playlist-filter");
+    await expect(select.locator("option")).toHaveText(
+      ["Všetky playlisty", "Worship", "Background", "ytlive"],
+      { timeout: 10000 },
+    );
   });
 });

@@ -25,6 +25,7 @@ pub mod genlock;
 pub mod health;
 pub mod lyrics;
 pub mod lyrics_follow;
+pub mod lyrics_view; // #248: Texty's one filtered table (state, filter, counts)
 pub mod metadata;
 pub mod mixer_model;
 pub mod models;

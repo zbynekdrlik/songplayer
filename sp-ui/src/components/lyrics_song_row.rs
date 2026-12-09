@@ -13,7 +13,13 @@ use crate::components::status_chips::ChipView;
 use crate::store::{DashboardStore, LyricsSongEntry, ReprocessOutcome};
 
 #[component]
-pub fn LyricsSongRow(entry: LyricsSongEntry, on_details: Callback<i64>) -> impl IntoView {
+pub fn LyricsSongRow(
+    entry: LyricsSongEntry,
+    /// #248: the playlist the row belongs to, shown in Texty's one table.
+    #[prop(optional)]
+    playlist: String,
+    on_details: Callback<i64>,
+) -> impl IntoView {
     let store = expect_context::<DashboardStore>();
     let last_reprocess = store.last_reprocess;
     // #152: per-song SK translation gender override. Cycles auto → ♂ → ♀ →
@@ -79,6 +85,14 @@ pub fn LyricsSongRow(entry: LyricsSongEntry, on_details: Callback<i64>) -> impl 
 
     view! {
         <SongRow video_id=video_id title=title artist=artist chips=chips>
+            {(!playlist.is_empty())
+                .then(|| {
+                    view! {
+                        <span class="lyrics-row-playlist" data-testid="lyrics-row-playlist">
+                            {playlist.clone()}
+                        </span>
+                    }
+                })}
             <button type="button" class="song-row-btn" on:click=on_details_click>
                 "Detail"
             </button>
