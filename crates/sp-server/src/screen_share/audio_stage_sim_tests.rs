@@ -107,7 +107,8 @@ fn run(net: &Net, seconds: f64, seed: u64) -> Outcome {
         if now >= 10.0 && !in_stall {
             depth_range_s = (depth_range_s.0.min(depth), depth_range_s.1.max(depth));
         }
-        let out = stage.step(now, &mut p);
+        // The stage's clock is the program's: seconds since 1970.
+        let out = stage.step(1.79e9 + now, &mut p);
         let playing = out.ts_us.is_some();
         for f in out.samples.as_chunks::<2>().0 {
             if playing && let Some(q) = prev {
@@ -315,4 +316,19 @@ fn check_ramps(blocks: &[Vec<f32>], case: &str) {
             peak(first)
         );
     }
+}
+
+/// A grown buffer is there to be used: a stall it covers is no gap, even one
+/// over a second, which leaves the depth far under the target.
+#[test]
+fn a_grown_buffer_covers_a_stall_of_over_a_second() {
+    let net = Net {
+        ppm: 0.0,
+        jitter_s: 0.02,
+        stalls: vec![(10.0, 1.6), (40.0, 1.3)],
+    };
+    let o = run(&net, 60.0, 5);
+    assert_eq!(o.target_s, MAX_TARGET_S);
+    assert_eq!((o.underruns, o.skips), (1, 0), "only the first stall");
+    assert!(o.max_step <= ramp_step_bound(), "{}", o.max_step);
 }

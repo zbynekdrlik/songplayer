@@ -26,7 +26,7 @@
 //!   a skip.
 //! - **Last resort:** a depth more than [`HARD_EXCESS_S`] over the target (a
 //!   burst after a long stall) is skipped down to the target under a fade
-//!   (`skips`, a fault); under it by as much is an underrun.
+//!   (`skips`, a fault). Under it nothing is done: what is buffered plays.
 //!
 //! Pure apart from the converter (real code, run in the tests): the share
 //! input thread calls [`AudioStage::step`] once per boundary.
@@ -118,8 +118,6 @@ pub struct AudioStage {
     controller: Controller,
     state: StageState,
     target_s: f64,
-    /// The session's start on the stage's clock (its first step), s.
-    origin_s: Option<f64>,
     last_underrun_s: f64,
     last_shrink_s: f64,
     underruns: u64,
@@ -157,7 +155,6 @@ impl AudioStage {
             controller: controller(),
             state: StageState::Idle,
             target_s: BASE_TARGET_S,
-            origin_s: None,
             last_underrun_s: 0.0,
             last_shrink_s: 0.0,
             underruns: 0,
@@ -194,7 +191,6 @@ impl AudioStage {
         self.controller = controller();
         self.state = StageState::Buffering;
         self.target_s = BASE_TARGET_S;
-        self.origin_s = None;
         self.lag = LagFilter::default();
         Ok(())
     }
@@ -269,8 +265,6 @@ impl AudioStage {
             // A newer session or rate, not applied yet: not this stage's sound.
             return None;
         }
-        let origin = *self.origin_s.get_or_insert(now_s);
-        let since_start = now_s - origin;
         match self.state {
             StageState::Idle => return None,
             StageState::Buffering | StageState::Refilling { .. } => {
@@ -290,7 +284,7 @@ impl AudioStage {
             }
             StageState::Playing => {}
         }
-        if playout.frames() < need || playout.take_ran_out() {
+        if playout.take_ran_out() {
             self.underrun(now_s);
             return None;
         }
@@ -300,17 +294,11 @@ impl AudioStage {
         let produced = playout.produced() as f64 / rate;
         // Until the lag filter is warm the rate point reads "no drift" (the
         // fit restarts on the first warm point).
-        let lag = self
-            .lag
-            .smooth(since_start, since_start - produced)
-            .unwrap_or(0.0);
+        let lag = self.lag.smooth(now_s, now_s - produced).unwrap_or(0.0);
         let mut cut = false;
-        match self
-            .controller
-            .observe(since_start, depth, since_start + lag)
-        {
+        match self.controller.observe(now_s, depth, now_s + lag) {
             Step::Hold(ppm) | Step::Prime { ppm, .. } => self.set_ppm(ppm),
-            Step::Recentre { by_s, ppm } if by_s < 0.0 => {
+            Step::Recentre { by_s, ppm } if by_s.is_sign_negative() => {
                 let excess = ((-by_s) * rate).round() as usize;
                 playout.skip(excess);
                 self.skips += 1;
@@ -318,10 +306,9 @@ impl AudioStage {
                 self.forget();
                 self.set_ppm(ppm);
             }
-            Step::Recentre { .. } => {
-                self.underrun(now_s);
-                return None;
-            }
+            // Far under a grown target: what is buffered still plays. Only a
+            // block that cannot be made is an underrun.
+            Step::Recentre { ppm, .. } => self.set_ppm(ppm),
         }
         // Read last: a forgotten history and the correction both move what
         // the next block takes (a wrong count is a refused block).
@@ -394,8 +381,7 @@ impl AudioStage {
     /// After [`SHRINK_AFTER_S`] clean, one [`SHRINK_STEP_S`] every
     /// [`SHRINK_EVERY_S`] down to the base.
     fn shrink(&mut self, now_s: f64) {
-        if self.target_s > BASE_TARGET_S
-            && now_s - self.last_underrun_s >= SHRINK_AFTER_S
+        if now_s - self.last_underrun_s >= SHRINK_AFTER_S
             && now_s - self.last_shrink_s >= SHRINK_EVERY_S
         {
             self.target_s = (self.target_s - SHRINK_STEP_S).max(BASE_TARGET_S);

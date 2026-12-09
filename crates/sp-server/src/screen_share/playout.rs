@@ -210,10 +210,8 @@ impl Playout {
         self.produced += frames as u64;
         let max = (PLAYOUT_MAX_S * u64::from(self.rate)) as usize;
         let over = self.frames().saturating_sub(max);
-        if over > 0 {
-            self.overflow += over as u64;
-            self.skip(over);
-        }
+        self.overflow += over as u64;
+        self.skip(over);
     }
 
     /// Take `frames` frames (all buffered when fewer) into `out` (cleared

@@ -45,10 +45,10 @@ pub const HEADER_LEN: usize = 9;
 /// The PCM is stereo.
 pub const AUDIO_CHANNELS: usize = 2;
 /// One stereo s16 frame, bytes.
-pub const AUDIO_FRAME_BYTES: usize = AUDIO_CHANNELS * 2;
+pub const AUDIO_FRAME_BYTES: usize = 4;
 /// The largest frame accepted (a 4K key frame at a high rate stays well
 /// under it); a larger one ends the session.
-pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: usize = 4_194_304; // 4 MiB
 /// The sound's rates accepted.
 pub const MIN_AUDIO_RATE: u32 = 8_000;
 pub const MAX_AUDIO_RATE: u32 = 192_000;

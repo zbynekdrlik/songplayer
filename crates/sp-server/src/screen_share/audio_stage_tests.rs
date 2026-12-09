@@ -90,7 +90,7 @@ fn playing(seconds: f64) -> (AudioStage, Playout, f64) {
     s.start(48_000, 0).unwrap();
     let mut p = Playout::new(48_000);
     fill(&mut p, 0, seconds);
-    let mut t = 0.0;
+    let mut t = 10_000.0; // the program clock never starts at 0
     for _ in 0..3 {
         s.step(t, &mut p);
         t += SLOT_S;
@@ -371,4 +371,62 @@ fn a_fill_into_a_nearly_empty_buffer_is_a_faded_underrun() {
     s.step(t + 2.0 * SLOT_S, &mut p);
     assert_eq!(s.state(), StageState::Playing);
     assert_eq!(s.status().underruns, 1);
+}
+
+#[test]
+fn left_and_right_stay_apart() {
+    let mut s = AudioStage::new();
+    s.start(44_100, 0).unwrap();
+    let mut p = Playout::new(44_100);
+    let pcm: Vec<f32> = (0..2 * 22_050)
+        .map(|i| if i % 2 == 0 { 0.5 } else { -0.25 })
+        .collect();
+    p.push(0, &pcm);
+    for k in 0..4 {
+        s.step(f64::from(k) * SLOT_S, &mut p);
+    }
+    let out = s.step(4.0 * SLOT_S, &mut p);
+    for f in out.samples.as_chunks::<2>().0 {
+        assert!(
+            (f[0] - 0.5).abs() < 0.01 && (f[1] + 0.25).abs() < 0.01,
+            "{f:?}"
+        );
+    }
+}
+
+#[test]
+fn exactly_one_block_s_worth_still_plays_one_frame_less_is_an_underrun() {
+    for (short, underruns) in [(0, 0), (1, 1)] {
+        let (mut s, mut p, t) = playing(0.5);
+        let need = s.conv.as_ref().unwrap().input_frames_next();
+        p.skip(p.frames() - need + short);
+        s.step(t, &mut p);
+        assert_eq!(s.status().underruns, underruns, "{short} short of {need}");
+        assert_eq!(p.frames(), if short == 0 { 0 } else { need - 1 });
+    }
+}
+
+/// The servo works through the converter's ratio: 0.3 s too much buffered, on
+/// equal clocks, is played a little faster (never skipped).
+#[test]
+fn a_backlog_is_drained_by_the_ratio() {
+    let (mut s, mut p, mut t) = playing(0.4);
+    fill(&mut p, 0, 0.3);
+    let from = p.depth_s();
+    let mut lowest = 0.0f64;
+    for _ in 0..1_200 {
+        fill_frames(&mut p, 1_600);
+        s.step(t, &mut p);
+        lowest = lowest.min(s.status().ppm);
+        t += SLOT_S;
+    }
+    assert!(lowest < -150.0, "{lowest} ppm");
+    let drained_ms = (from - p.depth_s()) * 1000.0;
+    // 40 s at up to 200 ppm, 5 ppm/s: 4 ms.
+    assert!((2.0..6.0).contains(&drained_ms), "{drained_ms} ms");
+    assert_eq!((s.status().skips, s.status().underruns), (0, 0));
+}
+
+fn fill_frames(p: &mut Playout, n: usize) {
+    p.push(0, &level(n, 0.5));
 }

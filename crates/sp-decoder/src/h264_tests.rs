@@ -36,6 +36,7 @@ fn sizes_that_do_not_fit_the_surface_are_refused() {
     assert_eq!(visible_nv12(&s, 6, 4, 0, 2), None);
     assert_eq!(visible_nv12(&s, 6, 4, 4, 0), None);
     assert_eq!(visible_nv12(&s, 6, 4, 3, 2), None);
+    assert_eq!(visible_nv12(&s, 6, 4, 5, 2), None);
     assert_eq!(visible_nv12(&s, 6, 4, 4, 3), None);
     assert_eq!(visible_nv12(&s, 6, 4, 8, 2), None);
     assert_eq!(visible_nv12(&s, 6, 4, 4, 6), None);
