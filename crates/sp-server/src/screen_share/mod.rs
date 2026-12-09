@@ -15,6 +15,9 @@
 //! - [`video`] + [`decode`]: the access units, decoded just ahead on the
 //!   `share-decode` thread (Media Foundation's H.264 decoder), placed
 //!   against the sound they were captured with;
+//! - [`input`]: the grid thread `share-input` (the NDI input's pattern)
+//!   that owns `-3`'s boundaries on the program bus — its standby black +
+//!   silence while nobody shares, so a cut never fills.
 //!
 //! [`ShareShared`] is what the session, both threads and the API share
 //! (`ProgramBus::share()`). Its locks are held for µs, the playout buffer's
@@ -23,6 +26,7 @@
 
 pub mod audio_stage;
 pub mod decode;
+pub mod input;
 pub mod playout;
 pub mod session;
 pub mod video;

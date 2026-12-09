@@ -530,6 +530,46 @@ async fn a_transition_to_obs_manual_recuts_the_input_and_asks_cg_obs_nothing() {
     assert!(rig.calls().is_empty(), "{:?}", rig.calls());
 }
 
+/// #360: "Zdieľanie NB" is what the facade names -3, so a client that
+/// restores the program presses it: the share while a sharer is connected.
+/// cg OBS is never asked for that name, only parked on Blank (#327).
+#[tokio::test]
+async fn a_press_of_the_screen_share_cuts_to_it_only_while_someone_shares() {
+    let rig = rig().await;
+    let mut ws = connect(rig.addr).await;
+    hello_identify(&mut ws, 0).await;
+    press(&mut ws, "Zdieľanie NB").await;
+    assert_eq!(rig.bus.status().source, None);
+    assert!(rig.calls().is_empty(), "{:?}", rig.calls());
+    let cut = last_cut_json(&rig);
+    assert_eq!(
+        (cut["action"].as_str(), cut["reason"].as_str()),
+        (Some("keep"), Some("share_inactive"))
+    );
+    let hello = r#"{"type":"hello","name":"NB","video":{"codec":"avc1.4","width":2,"height":2}}"#;
+    let hello = sp_core::screen_share::parse_hello(hello).unwrap();
+    rig.bus.share().claim(&hello).unwrap();
+    press(&mut ws, "Zdieľanie NB").await;
+    assert_eq!(rig.bus.status().source, Some(-3));
+    let cut = last_cut_json(&rig);
+    assert_eq!(
+        (cut["action"].as_str(), cut["source"].as_i64()),
+        (Some("share"), Some(-3))
+    );
+    assert_eq!(cut["cg_forward"], Value::Null);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while rig.calls().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "cg OBS was not parked"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let calls = rig.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(format!("{calls:?}").contains("Blank"), "{calls:?}");
+}
+
 #[tokio::test]
 async fn a_playlist_press_cuts_even_when_cg_obs_is_unreachable() {
     let rig = rig_with(None, false).await;

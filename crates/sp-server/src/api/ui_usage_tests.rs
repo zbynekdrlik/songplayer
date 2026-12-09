@@ -212,21 +212,30 @@ async fn the_summary_counts_uses_days_and_playlist_on_air_per_control() {
         batch(&[(base + 2 * DAY + 2, "/live", "nav-lyrics", "click")]),
     )
     .await;
+    // #360: the screen share is no playlist on air either.
+    state
+        .program_bus
+        .select_initial(sp_core::config::PROGRAM_SHARE_ID, None);
+    store(
+        &state,
+        batch(&[(base + 2 * DAY + 3, "/live", "nav-lyrics", "click")]),
+    )
+    .await;
 
     let answer = summary(&state, "/api/v1/ui-usage/summary?days=30").await;
     let answered_now = answer["now_ms"].as_i64().unwrap();
     assert!(answered_now >= now, "{answer}");
     assert_eq!(answer["days"], 30);
     assert_eq!(answer["from_ms"], answered_now - 30 * DAY);
-    assert_eq!(answer["events"], 7);
+    assert_eq!(answer["events"], 8);
     assert_eq!(answer["first_ms"], base);
     assert_eq!(
         answer["rows"],
         serde_json::json!([
             {
                 "page": "/live", "control": "nav-lyrics", "kind": "click",
-                "count": 6, "days_used": 3,
-                "first_ms": base, "last_ms": base + 2 * DAY + 2,
+                "count": 7, "days_used": 3,
+                "first_ms": base, "last_ms": base + 2 * DAY + 3,
                 "on_air": 3
             },
             {

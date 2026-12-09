@@ -50,6 +50,14 @@ pub async fn restore_selected_source(pool: &SqlitePool, bus: &ProgramBus) -> Opt
             return None;
         }
     };
+    if pid == sp_core::config::PROGRAM_SHARE_ID {
+        // #360: no screen is shared at a start.
+        warn!(
+            source = pid,
+            "program bus: the persisted source is the screen share — not restored"
+        );
+        return None;
+    }
     if pid == sp_core::config::PROGRAM_INPUT_ID && !input_active(pool).await {
         warn!(
             source = pid,

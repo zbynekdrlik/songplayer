@@ -23,6 +23,7 @@ pub mod routes_import; // #180 shared bare-URL import core
 pub mod routes_mode; // #225 unit 2: a playlist's mode — the row first, then the engine
 pub mod routes_seek; // #194 unified seek route
 pub mod routes_status; // #221 L4b: /api/v1/status's program fields from SongPlayer's own program
+pub mod screen_share; // #360: the screen share's WebSocket
 pub mod settings; // #229: GET/PATCH /api/v1/settings (secrets masked)
 pub mod stems;
 pub mod test_item; // #228: /api/v1/test-item (camera-box's measurement clip as the test item)
@@ -330,6 +331,11 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::get(video_upgrade::status).post(video_upgrade::upgrade),
         )
         // WebSocket
+        // #360: the notebook screen share (source -3).
+        .route(
+            "/api/v1/share/ws",
+            axum::routing::get(screen_share::get_share_ws),
+        )
         .route("/api/v1/ws", axum::routing::get(websocket::ws_handler))
         // #321: the OpenRouter text path's live gate and the translation A/B
         .route(

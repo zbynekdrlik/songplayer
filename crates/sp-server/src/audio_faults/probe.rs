@@ -30,6 +30,10 @@
 //! - `input` (the NDI input "OBS manuál", while its thread runs): `resync`,
 //!   `no_source` and `unsupported` (boundaries it offered as standby, i.e.
 //!   silence) are losses, gated in while it is on program.
+//! - `input:share` (#360, the notebook screen share, while its thread
+//!   runs): `underrun` (a faded gap), `hard_recentre` (a skipped backlog),
+//!   `overflow` (frames) and `resync` are losses, gated in while it is on
+//!   program with a sharer connected.
 //! - `pipeline:<playlist id>`: `underrun_start` / `underrun` /
 //!   `underrun_end` (#257: a song's audio late at its start, short
 //!   mid-song, cut before its end; the block a song's audio ends in is no
@@ -42,8 +46,9 @@
 
 use std::collections::BTreeSet;
 
-use sp_core::config::PROGRAM_INPUT_ID;
+use sp_core::config::{PROGRAM_INPUT_ID, PROGRAM_SHARE_ID};
 use sp_core::dante_status::DanteFigures;
+use sp_core::screen_share::ShareStatus;
 
 use super::model::{Counter, Event, Meter, Probe, Severity, StateFlag, kinds};
 use crate::playback::asio_loop::{LoopEventKind, LoopState, LoopStatus};
@@ -273,6 +278,31 @@ pub fn input_probe(input: &NdiInputStatus, on_program: &BTreeSet<i64>) -> Option
     })
 }
 
+/// #360: the screen share's probe (`input:share`) while its thread runs.
+/// Gated in while it is on program with a sharer connected (the buffering
+/// at a session's start is no fault): each `underrun` (a faded gap),
+/// `hard_recentre` (a skipped backlog) and `resync`, and the frames of an
+/// `overflow`, are losses.
+pub fn share_probe(
+    share: &ShareStatus,
+    running: bool,
+    on_program: &BTreeSet<i64>,
+) -> Option<Probe> {
+    running.then(|| Probe {
+        path: sp_core::audio_faults::SHARE_PATH.to_string(),
+        detail: share.label.clone(),
+        run: share.boundaries,
+        gated_in: share.connected && on_program.contains(&PROGRAM_SHARE_ID),
+        counters: vec![
+            Counter::loss(kinds::UNDERRUN, share.underruns),
+            Counter::loss(kinds::HARD_RECENTRE, share.skips),
+            Counter::loss(kinds::OVERFLOW, share.overflow_frames),
+            Counter::loss(kinds::RESYNC, share.resyncs),
+        ],
+        ..Probe::default()
+    })
+}
+
 /// Every playlist pipeline's probe (`pipeline:<id>`), gated in while it is
 /// on program.
 pub fn pipeline_probes(snaps: &[PipelineHealthSnapshot], on_program: &BTreeSet<i64>) -> Vec<Probe> {
@@ -330,6 +360,12 @@ pub fn read(bus: &ProgramBus, registry: &NdiHealthRegistry, tally: &mut TraceTal
     let mut probes = vec![program];
     probes.extend(output_probes(&bus.outputs().status()));
     probes.extend(input_probe(&input_status(bus), &on_program));
+    let share = bus.share();
+    probes.extend(share_probe(
+        &share.status(),
+        share.is_running(),
+        &on_program,
+    ));
     probes.extend(pipeline_probes(&registry.snapshots(), &on_program));
     probes
 }
@@ -340,6 +376,12 @@ pub fn live_paths(bus: &ProgramBus, registry: &NdiHealthRegistry) -> Vec<(String
     let mut probes = vec![program_probe(&bus.status(), 0, 0)];
     probes.extend(output_probes(&bus.outputs().status()));
     probes.extend(input_probe(&input_status(bus), &BTreeSet::new()));
+    let share = bus.share();
+    probes.extend(share_probe(
+        &share.status(),
+        share.is_running(),
+        &BTreeSet::new(),
+    ));
     probes.extend(pipeline_probes(&registry.snapshots(), &BTreeSet::new()));
     probes.into_iter().map(|p| (p.path, p.detail)).collect()
 }

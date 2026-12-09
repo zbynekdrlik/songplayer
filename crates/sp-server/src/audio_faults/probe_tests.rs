@@ -671,3 +671,57 @@ fn read_takes_every_path_from_the_bus_and_the_registry() {
         ]
     );
 }
+
+#[test]
+fn the_share_is_a_path_while_its_thread_runs_gated_in_on_program_with_a_sharer() {
+    use sp_core::config::PROGRAM_SHARE_ID;
+    use sp_core::screen_share::ShareStatus;
+    let share = ShareStatus {
+        label: "Zdieľanie NB".into(),
+        connected: true,
+        underruns: 2,
+        skips: 4,
+        overflow_frames: 5,
+        resyncs: 1,
+        boundaries: 77,
+        ..ShareStatus::default()
+    };
+    let on: BTreeSet<i64> = [PROGRAM_SHARE_ID].into();
+    assert_eq!(share_probe(&share, false, &on), None);
+    let p = share_probe(&share, true, &on).unwrap();
+    assert_eq!(p.path, "input:share");
+    assert_eq!(p.detail, "Zdieľanie NB");
+    assert_eq!(p.run, 77);
+    assert!(p.gated_in);
+    assert_eq!(
+        p.counters,
+        vec![
+            Counter::loss(kinds::UNDERRUN, 2),
+            Counter::loss(kinds::HARD_RECENTRE, 4),
+            Counter::loss(kinds::OVERFLOW, 5),
+            Counter::loss(kinds::RESYNC, 1)
+        ]
+    );
+    assert!(
+        !share_probe(&share, true, &BTreeSet::new())
+            .unwrap()
+            .gated_in
+    );
+    let nobody = ShareStatus {
+        connected: false,
+        ..share
+    };
+    assert!(!share_probe(&nobody, true, &on).unwrap().gated_in);
+}
+
+#[test]
+fn read_lists_the_share_while_its_thread_runs() {
+    let bus = ProgramBus::new();
+    bus.share().set_running(true);
+    let registry = NdiHealthRegistry::new();
+    let mut tally = TraceTally::default();
+    let probes = read(&bus, &registry, &mut tally);
+    assert!(probes.iter().any(|p| p.path == "input:share"));
+    let live = live_paths(&bus, &registry);
+    assert!(live.contains(&("input:share".to_string(), "Zdieľanie NB".to_string())));
+}

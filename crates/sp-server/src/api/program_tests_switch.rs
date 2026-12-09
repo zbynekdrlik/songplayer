@@ -113,7 +113,7 @@ async fn a_dashboard_cut_to_blank_needs_no_playlist_and_no_input() {
     );
     assert_eq!(record["cg_forward"], Value::Null, "nothing went to cg OBS");
     // Another negative id is no source.
-    assert_eq!(cut(&state, -3).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(cut(&state, -4).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

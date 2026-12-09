@@ -843,6 +843,7 @@ impl super::PlaybackEngine {
             receive,
             shutdown,
         );
+        crate::screen_share::input::start_share(bus.clone()); // #360
         let upstream =
             crate::remote::Upstream::new(self.obs_cmd_tx.clone(), self.obs_event_tx.clone());
         // #221 L4b: SP-program's playlist drives playback.
@@ -868,6 +869,7 @@ impl super::PlaybackEngine {
             bus.stop();
             bus.outputs().stop_all();
             bus.input().stop();
+            bus.share().stop();
         });
     }
 }
