@@ -1806,9 +1806,10 @@ body {
     border-bottom: 1px solid var(--border);
     font-size: 0.8rem;
 }
-/* #248: in the top bar — pills; a fine segment shows its dot + short name
-   (`data-short`), its text kept in the DOM as the tooltip; anything not fine
-   shows in full. A click opens the Stav page. */
+/* #248: in the top bar — pills; a fine segment (`health-ok`, a locked
+   genlock) and the LAN address show their dot + short name (`data-short`),
+   the text kept in the DOM as the tooltip; anything else — a grey "—" (not
+   known) included — shows in full. A click opens the Stav page. */
 .health-bar.health-compact {
     padding: 0;
     background: none;
@@ -1828,13 +1829,13 @@ body {
 .health-compact .health-seg.health-warn { border-color: var(--warning); }
 .health-compact .health-seg.health-error { border-color: var(--error); }
 .health-compact .health-seg.health-ok[data-short],
-.health-compact .health-seg.health-off[data-short],
+.health-compact .health-seg[data-testid="health-lan"],
 .health-compact .health-seg[data-short]:has(.lock-locked) {
     font-size: 0;
     gap: 0;
 }
 .health-compact .health-seg.health-ok[data-short]::before,
-.health-compact .health-seg.health-off[data-short]::before,
+.health-compact .health-seg[data-testid="health-lan"]::before,
 .health-compact .health-seg[data-short]:has(.lock-locked)::before {
     content: "";
     width: 7px;
@@ -1844,7 +1845,7 @@ body {
     margin-right: 6px;
 }
 .health-compact .health-seg.health-ok[data-short]::after,
-.health-compact .health-seg.health-off[data-short]::after,
+.health-compact .health-seg[data-testid="health-lan"]::after,
 .health-compact .health-seg[data-short]:has(.lock-locked)::after {
     content: attr(data-short);
     font-size: 12px;
@@ -1853,18 +1854,18 @@ body {
 .health-compact .health-seg[data-short]:has(.lock-locked) { color: var(--success); }
 .health-compact .health-seg[data-short] > *,
 .health-compact .health-seg.health-ok[data-short] .health-dot { display: none; }
-.health-compact .health-seg[data-short]:not(.health-ok):not(.health-off):not(:has(.lock-locked)) > * { display: revert; }
+.health-compact .health-seg[data-short]:not(.health-ok):not([data-testid="health-lan"]):not(:has(.lock-locked)) > * { display: revert; }
 .health-compact [data-testid="health-version"] { background: none; border: none; padding: 0; }
 .health-compact .version-label { padding: 0; margin: 0; font-size: 11px; }
 @media (max-width: 900px) {
     .health-compact .health-seg.health-ok[data-short]::after,
-    .health-compact .health-seg.health-off[data-short]::after,
+    .health-compact .health-seg[data-testid="health-lan"]::after,
     .health-compact .health-seg[data-short]:has(.lock-locked)::after { content: none; }
     .health-compact .health-seg.health-ok[data-short],
-    .health-compact .health-seg.health-off[data-short],
+    .health-compact .health-seg[data-testid="health-lan"],
     .health-compact .health-seg[data-short]:has(.lock-locked) { padding: 6px 8px; }
     .health-compact .health-seg.health-ok[data-short]::before,
-    .health-compact .health-seg.health-off[data-short]::before,
+    .health-compact .health-seg[data-testid="health-lan"]::before,
     .health-compact .health-seg[data-short]:has(.lock-locked)::before { margin-right: 0; }
     .health-bar.health-compact { flex-basis: 100%; justify-content: flex-start; }
 }

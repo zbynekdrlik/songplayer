@@ -1191,7 +1191,8 @@ stream that stops is no model of a live one.
   (`ui-usage.spec.ts` broke on two "Nastavenia" headings).
 - The HealthBar is mounted ONCE: `compact` in the top bar, whole on `/stav`
   (the top bar's is not mounted there) — two mounts would duplicate every
-  `health-*` testid. A fine segment's compact form hides its text with CSS
+  `health-*` testid. Entering or leaving `/stav` therefore remounts it: its
+  polls start again and an open audio panel closes (accepted). A fine segment's compact form hides its text with CSS
   only (`font-size: 0` + `::after { content: attr(data-short) }`), so
   `textContent` and every `toContainText` stay as they were; what a spec
   must SEE (the LAN link) is read on `/stav`.

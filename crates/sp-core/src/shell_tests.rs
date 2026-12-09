@@ -44,7 +44,13 @@ fn every_compact_segment_has_a_short_name_and_others_none() {
         assert!(!short_name(id).is_empty(), "{id}");
     }
     assert_eq!(short_name("health-ws"), "Spojenie");
+    assert_eq!(short_name("health-obs"), "OBS");
+    assert_eq!(short_name("health-genlock"), "Genlock");
+    assert_eq!(short_name("health-resolume"), "Resolume");
     assert_eq!(short_name("health-wall"), "Stena");
+    assert_eq!(short_name("health-tools"), "Nástroje");
+    assert_eq!(short_name("health-lan"), "LAN");
+    assert_eq!(short_name("health-paid-ai"), "Platené AI");
     assert_eq!(short_name("health-version"), "");
     assert_eq!(short_name("health-environment"), "");
 }

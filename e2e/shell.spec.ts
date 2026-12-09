@@ -58,7 +58,9 @@ test("notebook: the rail navigates, the title follows, the pills open Stav", asy
   // The program bar's groups.
   await expect(page.getByTestId("program-group-music")).toContainText("Hudba");
   await expect(page.getByTestId("program-group-other")).toContainText("Ostatné");
-  await expect(page.getByTestId("program-group-other").getByTestId("program-cut")).toContainText(["Blank"]);
+  await expect(
+    page.getByTestId("program-group-other").getByTestId("program-cut").filter({ hasText: "Blank" }),
+  ).toHaveCount(1);
   await expect(page.getByTestId("program-group-presentations")).toHaveCount(0);
 
   // A fine segment is a pill with its short name; its text stays the tooltip.
