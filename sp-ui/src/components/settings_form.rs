@@ -18,6 +18,7 @@ use sp_core::config;
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
 use crate::components::playlist_audio_profile::{FxProfileChoice, FxProfileSection};
+use crate::components::settings_cat::SettingsCat;
 use crate::components::video_settings::VideoSettings;
 use crate::store::DashboardStore;
 
@@ -118,6 +119,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let hw_decode = RwSignal::new(false);
     let upgrade_enabled = RwSignal::new(false);
     let save_status = RwSignal::new(String::new());
+    // #248: saves in flight (a spec waits for 0 after a committed change).
+    let pending = RwSignal::new(0_u32);
 
     // Populate fields from store settings when THEIRS change: the outputs
     // section merges its two keys into `store.settings` on its own save.
@@ -224,8 +227,10 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         ));
     });
 
-    let on_save = move |ev: leptos::ev::SubmitEvent| {
-        ev.prevent_default();
+    // #248: every committed change (a field's `change` — blur / Enter / a
+    // checkbox / a select) saves the whole form at once; there is no save
+    // button any more. Each save sends the same payload the button did.
+    let save = move || {
         if loaded.get_untracked() != Some(true) {
             return;
         }
@@ -323,9 +328,12 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
 
         // #229: the server answers the settings PATCH 204 with no body, so it
         // is saved through the helper that reads no body.
+        pending.update(|n| *n += 1);
+        save_status.set("Ukladám…".into());
         leptos::task::spawn_local(async move {
-            save_status.set("Ukladám…".into());
-            match api::patch_json_empty("/api/v1/settings", &settings).await {
+            let result = api::patch_json_empty("/api/v1/settings", &settings).await;
+            pending.update(|n| *n -= 1);
+            match result {
                 Ok(()) => {
                     save_status.set("Uložené".into());
                     // #233: MERGE what this form saved — the outputs section
@@ -339,246 +347,281 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             }
         });
     };
+    let on_submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        save();
+    };
+    let on_change = move |_: leptos::ev::Event| save();
 
     view! {
-        <form autocomplete="off" class="settings-form" on:submit=on_save>
-            <fieldset>
-                <legend>"OBS WebSocket"</legend>
-                <label>
-                    "URL"
-                    <input
-                        type="text"
-                        autocomplete="off"
-                        prop:value=move || obs_url.get()
-                        on:input=move |ev| obs_url.set(event_target_value(&ev))
-                    />
-                </label>
-                <label>
-                    "Heslo"
-                    <input
-                        type="password"
-                        autocomplete="new-password"
-                        prop:value=move || obs_password.get()
-                        on:input=move |ev| obs_password.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+        <form
+            autocomplete="off"
+            class="settings-form"
+            on:submit=on_submit
+            on:change=on_change
+        >
+            <SettingsCat key="connections">
+                <fieldset>
+                    <legend>"OBS WebSocket"</legend>
+                    <label>
+                        "URL"
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            prop:value=move || obs_url.get()
+                            on:input=move |ev| obs_url.set(event_target_value(&ev))
+                        />
+                    </label>
+                    <label>
+                        "Heslo"
+                        <input
+                            type="password"
+                            autocomplete="new-password"
+                            prop:value=move || obs_password.get()
+                            on:input=move |ev| obs_password.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <fieldset>
-                <legend>"Google Gemini"</legend>
-                <label>
-                    "API kľúč"
-                    <input
-                        type="password"
-                        autocomplete="new-password"
-                        prop:value=move || gemini_key.get()
-                        on:input=move |ev| gemini_key.set(event_target_value(&ev))
-                    />
-                </label>
-                <label>
-                    "Model"
-                    <input
-                        type="text"
-                        autocomplete="off"
-                        data-testid="settings-gemini-model"
-                        prop:value=move || gemini_model.get()
-                        on:input=move |ev| gemini_model.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+            <SettingsCat key="ai">
+                <fieldset>
+                    <legend>"Google Gemini"</legend>
+                    <label>
+                        "API kľúč"
+                        <input
+                            type="password"
+                            autocomplete="new-password"
+                            prop:value=move || gemini_key.get()
+                            on:input=move |ev| gemini_key.set(event_target_value(&ev))
+                        />
+                    </label>
+                    <label>
+                        "Model"
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            data-testid="settings-gemini-model"
+                            prop:value=move || gemini_model.get()
+                            on:input=move |ev| gemini_model.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <fieldset data-testid="settings-paid-ai">
-                <legend>"Platené AI"</legend>
-                <label title="Vypnuté: tento uzol nevolá Gemini ani OpenRouter — texty a metadáta berie od susedného uzla, preklad a dabing čakajú, kým sa zapne">
-                    <input
-                        type="checkbox"
-                        data-testid="settings-paid-ai-enabled"
-                        prop:checked=move || paid_ai.get()
-                        on:change=move |ev| paid_ai.set(event_target_checked(&ev))
-                    />
-                    "Povoliť platené AI spracovanie"
-                </label>
-            </fieldset>
+            <SettingsCat key="ai">
+                <fieldset data-testid="settings-paid-ai">
+                    <legend>"Platené AI"</legend>
+                    <label title="Vypnuté: tento uzol nevolá Gemini ani OpenRouter — texty a metadáta berie od susedného uzla, preklad a dabing čakajú, kým sa zapne">
+                        <input
+                            type="checkbox"
+                            data-testid="settings-paid-ai-enabled"
+                            prop:checked=move || paid_ai.get()
+                            on:change=move |ev| paid_ai.set(event_target_checked(&ev))
+                        />
+                        "Povoliť platené AI spracovanie"
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <AiTaskSettings values=ai_tasks />
+            <SettingsCat key="ai">
+                <AiTaskSettings values=ai_tasks />
+            </SettingsCat>
 
-            <FxProfileSection state=fx_profile />
+            <SettingsCat key="playlist-audio">
+                <FxProfileSection state=fx_profile />
+            </SettingsCat>
 
-            <fieldset>
-                <legend>"Dabing"</legend>
-                <label>
-                    "Hlas dabingu"
-                    <select
-                        data-testid="settings-dub-voice"
-                        prop:value=move || dub_voice.get()
-                        on:change=move |ev| dub_voice.set(event_target_value(&ev))
-                    >
-                        {DUB_VOICES
-                            .iter()
-                            .map(|(value, label)| {
-                                view! { <option value=*value>{*label}</option> }
-                            })
-                            .collect_view()}
-                    </select>
-                </label>
-                <label>
-                    "Model dabingu"
-                    <input
-                        type="text"
-                        autocomplete="off"
-                        data-testid="settings-dub-model"
-                        prop:value=move || dub_model.get()
-                        on:input=move |ev| dub_model.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+            <SettingsCat key="dabing">
+                <fieldset>
+                    <legend>"Dabing"</legend>
+                    <label>
+                        "Hlas dabingu"
+                        <select
+                            data-testid="settings-dub-voice"
+                            prop:value=move || dub_voice.get()
+                            on:change=move |ev| dub_voice.set(event_target_value(&ev))
+                        >
+                            {DUB_VOICES
+                                .iter()
+                                .map(|(value, label)| {
+                                    view! { <option value=*value>{*label}</option> }
+                                })
+                                .collect_view()}
+                        </select>
+                    </label>
+                    <label>
+                        "Model dabingu"
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            data-testid="settings-dub-model"
+                            prop:value=move || dub_model.get()
+                            on:input=move |ev| dub_model.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <fieldset data-testid="settings-ndi-input">
-                <legend>"Vstup NDI „OBS manuál“"</legend>
-                <label>
-                    <input
-                        type="checkbox"
-                        data-testid="settings-ndi-input-enabled"
-                        prop:checked=move || ndi_input_enabled.get()
-                        on:change=move |ev| ndi_input_enabled.set(event_target_checked(&ev))
-                    />
-                    "Prijímať zdroj NDI a ponúknuť ho na program"
-                </label>
-                <label>
-                    "Zdroj NDI (STROJ (stream))"
-                    <input
-                        type="text"
-                        autocomplete="off"
-                        data-testid="settings-ndi-input-source"
-                        placeholder="CG-OBS (manual)"
-                        prop:value=move || ndi_input_source.get()
-                        on:input=move |ev| ndi_input_source.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+            <SettingsCat key="inputs">
+                <fieldset data-testid="settings-ndi-input">
+                    <legend>"Vstup NDI „OBS manuál“"</legend>
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="settings-ndi-input-enabled"
+                            prop:checked=move || ndi_input_enabled.get()
+                            on:change=move |ev| ndi_input_enabled.set(event_target_checked(&ev))
+                        />
+                        "Prijímať zdroj NDI a ponúknuť ho na program"
+                    </label>
+                    <label>
+                        "Zdroj NDI (STROJ (stream))"
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            data-testid="settings-ndi-input-source"
+                            placeholder="CG-OBS (manual)"
+                            prop:value=move || ndi_input_source.get()
+                            on:input=move |ev| ndi_input_source.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <fieldset data-testid="settings-remote">
-                <legend>"Diaľkové ovládanie (Companion)"</legend>
-                <label>
-                    <input
-                        type="checkbox"
-                        data-testid="settings-remote-enabled"
-                        prop:checked=move || remote_enabled.get()
-                        on:change=move |ev| remote_enabled.set(event_target_checked(&ev))
-                    />
-                    "Ovládať program zo Stream Decku cez obs-websocket (Companion)"
-                </label>
-                <label>
-                    "Port"
-                    <input
-                        type="number"
-                        autocomplete="off"
-                        min="1"
-                        max="65535"
-                        data-testid="settings-remote-port"
-                        prop:value=move || remote_port.get()
-                        on:input=move |ev| remote_port.set(event_target_value(&ev))
-                    />
-                </label>
-                <label>
-                    "Heslo (nepovinné)"
-                    <input
-                        type="password"
-                        autocomplete="new-password"
-                        data-testid="settings-remote-password"
-                        prop:value=move || remote_password.get()
-                        on:input=move |ev| remote_password.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+            <SettingsCat key="inputs">
+                <fieldset data-testid="settings-remote">
+                    <legend>"Diaľkové ovládanie (Companion)"</legend>
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="settings-remote-enabled"
+                            prop:checked=move || remote_enabled.get()
+                            on:change=move |ev| remote_enabled.set(event_target_checked(&ev))
+                        />
+                        "Ovládať program zo Stream Decku cez obs-websocket (Companion)"
+                    </label>
+                    <label>
+                        "Port"
+                        <input
+                            type="number"
+                            autocomplete="off"
+                            min="1"
+                            max="65535"
+                            data-testid="settings-remote-port"
+                            prop:value=move || remote_port.get()
+                            on:input=move |ev| remote_port.set(event_target_value(&ev))
+                        />
+                    </label>
+                    <label>
+                        "Heslo (nepovinné)"
+                        <input
+                            type="password"
+                            autocomplete="new-password"
+                            data-testid="settings-remote-password"
+                            prop:value=move || remote_password.get()
+                            on:input=move |ev| remote_password.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <fieldset data-testid="settings-program-transition">
-                <legend>"Prechody programu (SP-program)"</legend>
-                <label>
-                    "Prechod"
-                    <select
-                        data-testid="settings-program-transition-kind"
-                        prop:value=move || transition_mode.get()
-                        on:change=move |ev| transition_mode.set(event_target_value(&ev))
-                    >
-                        {PROGRAM_TRANSITIONS
-                            .iter()
-                            .map(|(value, label)| {
-                                view! { <option value=*value>{*label}</option> }
-                            })
-                            .collect_view()}
-                    </select>
-                </label>
-                <label>
-                    "Dĺžka prelínania (ms)"
-                    <input
-                        type="number"
-                        autocomplete="off"
-                        min="1"
-                        max=config::MAX_PROGRAM_TRANSITION_MS.to_string()
-                        data-testid="settings-program-transition-ms"
-                        prop:value=move || transition_ms.get()
-                        on:input=move |ev| transition_ms.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+            <SettingsCat key="program">
+                <fieldset data-testid="settings-program-transition">
+                    <legend>"Prechody programu (SP-program)"</legend>
+                    <label>
+                        "Prechod"
+                        <select
+                            data-testid="settings-program-transition-kind"
+                            prop:value=move || transition_mode.get()
+                            on:change=move |ev| transition_mode.set(event_target_value(&ev))
+                        >
+                            {PROGRAM_TRANSITIONS
+                                .iter()
+                                .map(|(value, label)| {
+                                    view! { <option value=*value>{*label}</option> }
+                                })
+                                .collect_view()}
+                        </select>
+                    </label>
+                    <label>
+                        "Dĺžka prelínania (ms)"
+                        <input
+                            type="number"
+                            autocomplete="off"
+                            min="1"
+                            max=config::MAX_PROGRAM_TRANSITION_MS.to_string()
+                            data-testid="settings-program-transition-ms"
+                            prop:value=move || transition_ms.get()
+                            on:input=move |ev| transition_ms.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
-            <fieldset data-testid="settings-spout">
-                <legend>"Výstupy Spout (Resolume)"</legend>
-                <label>
-                    <input
-                        type="checkbox"
-                        data-testid="settings-max-enabled"
-                        prop:checked=move || max_enabled.get()
-                        on:change=move |ev| max_enabled.set(event_target_checked(&ev))
-                    />
-                    "Posielať SP-program-MAX (3840×2160) cez Spout"
-                </label>
-                <label title="Obraz programu SP-program v rozlíšení 1920×1080, ten istý ako na NDI. Posiela sa len spolu so SP-program-MAX.">
-                    <input
-                        type="checkbox"
-                        data-testid="settings-spout-fhd-enabled"
-                        prop:checked=move || spout_fhd_enabled.get()
-                        prop:disabled=move || !max_enabled.get()
-                        on:change=move |ev| spout_fhd_enabled.set(event_target_checked(&ev))
-                    />
-                    "Posielať SP-program (1920×1080) cez Spout"
-                </label>
-                <span class="settings-hint" data-testid="settings-spout-fhd-hint">
-                    {move || {
-                        if max_enabled.get() {
-                            ""
-                        } else {
-                            "SP-program cez Spout beží len so zapnutým SP-program-MAX."
-                        }
-                    }}
-                </span>
-            </fieldset>
+            <SettingsCat key="video">
+                <fieldset data-testid="settings-spout">
+                    <legend>"Výstupy Spout (Resolume)"</legend>
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="settings-max-enabled"
+                            prop:checked=move || max_enabled.get()
+                            on:change=move |ev| max_enabled.set(event_target_checked(&ev))
+                        />
+                        "Posielať SP-program-MAX (3840×2160) cez Spout"
+                    </label>
+                    <label title="Obraz programu SP-program v rozlíšení 1920×1080, ten istý ako na NDI. Posiela sa len spolu so SP-program-MAX.">
+                        <input
+                            type="checkbox"
+                            data-testid="settings-spout-fhd-enabled"
+                            prop:checked=move || spout_fhd_enabled.get()
+                            prop:disabled=move || !max_enabled.get()
+                            on:change=move |ev| spout_fhd_enabled.set(event_target_checked(&ev))
+                        />
+                        "Posielať SP-program (1920×1080) cez Spout"
+                    </label>
+                    <span class="settings-hint" data-testid="settings-spout-fhd-hint">
+                        {move || {
+                            if max_enabled.get() {
+                                ""
+                            } else {
+                                "SP-program cez Spout beží len so zapnutým SP-program-MAX."
+                            }
+                        }}
+                    </span>
+                </fieldset>
+            </SettingsCat>
 
-            <VideoSettings
-                max_resolution=max_resolution
-                hw_decode=hw_decode
-                upgrade_enabled=upgrade_enabled
-            />
+            <SettingsCat key="video">
+                <VideoSettings
+                    max_resolution=max_resolution
+                    hw_decode=hw_decode
+                    upgrade_enabled=upgrade_enabled
+                />
+            </SettingsCat>
 
-            <fieldset>
-                <legend>"Vyrovnávacia pamäť"</legend>
-                <label>
-                    "Priečinok"
-                    <input
-                        type="text"
-                        autocomplete="off"
-                        prop:value=move || cache_dir.get()
-                        on:input=move |ev| cache_dir.set(event_target_value(&ev))
-                    />
-                </label>
-            </fieldset>
+            <SettingsCat key="system">
+                <fieldset>
+                    <legend>"Vyrovnávacia pamäť"</legend>
+                    <label>
+                        "Priečinok"
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            prop:value=move || cache_dir.get()
+                            on:input=move |ev| cache_dir.set(event_target_value(&ev))
+                        />
+                    </label>
+                </fieldset>
+            </SettingsCat>
 
             <div class="form-actions">
-                <button type="submit" prop:disabled=move || loaded.get() != Some(true)>
-                    "Uložiť nastavenia"
-                </button>
-                <span class="save-status">
+                <span
+                    class="save-status"
+                    data-testid="settings-save-status"
+                    data-pending=move || pending.get().to_string()
+                >
                     {move || {
                         if loaded.get() == Some(false) {
                             NOT_LOADED.to_string()

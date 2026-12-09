@@ -53,7 +53,7 @@ test("the Program control shows the on-program source and cuts on click", async 
   const control = page.getByTestId("program-control");
   await expect(control).toBeVisible({ timeout: 10000 });
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Worship",
+    "Worship",
     { timeout: 5000 },
   );
   const cuts = control.getByTestId("program-cut");
@@ -71,7 +71,7 @@ test("the Program control shows the on-program source and cuts on click", async 
   await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
 
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Background",
+    "Background",
   );
   await expect(background).toHaveAttribute("aria-pressed", "true");
   await expect(worship).toHaveAttribute("aria-pressed", "false");
@@ -97,7 +97,7 @@ test("the Program control follows a cut made elsewhere", async ({
   const consoleMessages = collectConsole(page);
   await page.goto("/");
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Worship",
+    "Worship",
     { timeout: 10000 },
   );
 
@@ -108,7 +108,7 @@ test("the Program control follows a cut made elsewhere", async ({
   expect(resp.status()).toBe(200);
 
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: ytlive",
+    "ytlive",
     { timeout: 5000 },
   );
   await expect(
@@ -129,7 +129,7 @@ test("with the NDI input disabled the Program control offers no OBS manuál", as
   const consoleMessages = collectConsole(page);
   await page.goto("/");
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Worship",
+    "Worship",
     { timeout: 10000 },
   );
   // The three playlists and Blank (#245), no OBS manuál.
@@ -152,7 +152,7 @@ test("an enabled NDI input with no source name is not offered and cannot be cut 
   const consoleMessages = collectConsole(page);
   await page.goto("/");
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Worship",
+    "Worship",
     { timeout: 10000 },
   );
   // Let at least one program poll land (it carries input.enabled = true).
@@ -200,7 +200,7 @@ test("the Program control lists OBS manuál after the playlists and cuts to it a
   expect(box).not.toBeNull();
   await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: OBS manuál",
+    "OBS manuál",
   );
   await expect(input).toHaveAttribute("aria-pressed", "true");
   const worship = control.locator('[data-testid="program-cut"][data-playlist-id="1"]');
@@ -221,7 +221,7 @@ test("the Program control lists OBS manuál after the playlists and cuts to it a
   expect(box).not.toBeNull();
   await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Worship",
+    "Worship",
   );
   await expect(input).toHaveAttribute("aria-pressed", "false");
   last = await (await request.get("/__mock/program-last-cut")).json();
@@ -241,7 +241,7 @@ test("the Program control cuts to Blank and back", async ({ page, request }) => 
   const consoleMessages = collectConsole(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  await expect(page.getByTestId("program-source")).toHaveText("Na programe: Worship", {
+  await expect(page.getByTestId("program-source")).toHaveText("Worship", {
     timeout: 10000,
   });
   const control = page.getByTestId("program-control");
@@ -253,7 +253,7 @@ test("the Program control cuts to Blank and back", async ({ page, request }) => 
   let box = await blank.boundingBox();
   expect(box).not.toBeNull();
   await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
-  await expect(page.getByTestId("program-source")).toHaveText("Na programe: Blank");
+  await expect(page.getByTestId("program-source")).toHaveText("Blank");
   await expect(blank).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("program-error")).toHaveText("");
   let last = await (await request.get("/__mock/program-last-cut")).json();
@@ -266,7 +266,7 @@ test("the Program control cuts to Blank and back", async ({ page, request }) => 
   box = await worship.boundingBox();
   expect(box).not.toBeNull();
   await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
-  await expect(page.getByTestId("program-source")).toHaveText("Na programe: Worship");
+  await expect(page.getByTestId("program-source")).toHaveText("Worship");
   await expect(blank).toHaveAttribute("aria-pressed", "false");
   last = await (await request.get("/__mock/program-last-cut")).json();
   expect(last.body).toEqual({ source: 1 });
@@ -305,7 +305,7 @@ test("the Program control shows the transition a click cut uses and counts its m
   // Cut to Background with the real mouse: one fade of 9 mixed boundaries.
   await clickCut(page, 2);
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Background",
+    "Background",
   );
   let program = await (await request.get("/api/v1/program")).json();
   expect(program.transition.kind).toBe("fade");
@@ -337,7 +337,7 @@ test("the Program control shows the transition a click cut uses and counts its m
   });
   await clickCut(page, 1);
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: Worship",
+    "Worship",
   );
   const last = await (await request.get("/__mock/program-last-cut")).json();
   expect(last.body).toEqual({ source: 1 });
@@ -370,7 +370,7 @@ test("the Program control cuts with the Nastavenia fade and names no cg OBS tran
   });
   await clickCut(page, 184);
   await expect(page.getByTestId("program-source")).toHaveText(
-    "Na programe: ytlive",
+    "ytlive",
   );
   let program = await (await request.get("/api/v1/program")).json();
   expect(program.transition.n_slots).toBe(15);
@@ -426,7 +426,7 @@ test.describe("a playlist the cut refuses", () => {
     await page.goto("/");
     const control = page.getByTestId("program-control");
     await expect(page.getByTestId("program-source")).toHaveText(
-      "Na programe: Worship",
+      "Worship",
       { timeout: 10000 },
     );
     // The five playlists and Blank (#245).
@@ -463,7 +463,7 @@ test.describe("a playlist the cut refuses", () => {
     expect(program.source).toBe(1);
     await expect(page.getByTestId("program-error")).toHaveText("");
     await expect(page.getByTestId("program-source")).toHaveText(
-      "Na programe: Worship",
+      "Worship",
     );
 
     // An active playlist with a scene still cuts, with the real mouse.
@@ -471,7 +471,7 @@ test.describe("a playlist the cut refuses", () => {
     expect(box).not.toBeNull();
     await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
     await expect(page.getByTestId("program-source")).toHaveText(
-      "Na programe: Background",
+      "Background",
     );
     await expect(background).toHaveAttribute("aria-pressed", "true");
     last = await (await request.get("/__mock/program-last-cut")).json();
@@ -505,7 +505,7 @@ test.describe("a playlist the cut refuses", () => {
       { source: 31, reason: "no_scene" },
     ]);
     await expect(page.getByTestId("program-source")).toHaveText(
-      "Na programe: Background",
+      "Background",
     );
     await expect(archiv).toBeDisabled();
 
@@ -528,7 +528,7 @@ test.describe("a playlist the cut refuses", () => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await page.goto("/");
     await expect(page.getByTestId("program-source")).toHaveText(
-      "Na programe: Worship",
+      "Worship",
       { timeout: 10000 },
     );
     await page.waitForResponse((r) => r.url().endsWith("/api/v1/program"));
@@ -545,7 +545,7 @@ test.describe("a playlist the cut refuses", () => {
       "Strih odmietnutý: Playlist je neaktívny — strih by zatemnil celý program (stenu, FOH, Presenter, stream)",
     );
     await expect(page.getByTestId("program-source")).toHaveText(
-      "Na programe: Worship",
+      "Worship",
     );
     // Backend effect: the cut was posted and refused; nothing changed.
     const last = await (await request.get("/__mock/program-last-cut")).json();

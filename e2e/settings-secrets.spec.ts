@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #229 (lane 1 of the node exchange): the settings API never shows a secret.
 // `GET /api/v1/settings` reads every stored secret setting as the mask
@@ -50,6 +51,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "inputs");
   await expect(page.locator('[data-testid="settings-remote"]')).toBeVisible({
     timeout: 10000,
   });
@@ -81,12 +83,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 /** `GET /api/v1/settings`: its raw text and the parsed map. */
@@ -144,7 +141,13 @@ test("every stored secret reads as the mask, in the API and in the Nastavenia fo
 
   await openSettings(page);
   const fields = secretFields(page);
-  for (const field of [fields.obsPassword, fields.geminiKey, fields.remotePassword]) {
+  // #248: each secret lives in its own category.
+  for (const [cat, field] of [
+    ["connections", fields.obsPassword],
+    ["ai", fields.geminiKey],
+    ["inputs", fields.remotePassword],
+  ] as const) {
+    await openCategory(page, cat);
     await expect(field).toHaveValue(MASK);
     await expect(field).toHaveAttribute("type", "password");
   }
@@ -159,6 +162,7 @@ test("a save that changes only a plain setting sends the masks back and keeps th
   const patches = settingsPatches(page);
   await openSettings(page);
   const fields = secretFields(page);
+  await openCategory(page, "ai");
   await expect(fields.geminiKey).toHaveValue(MASK);
 
   const model = page.locator('[data-testid="settings-gemini-model"]');
@@ -196,19 +200,23 @@ test("typing a new secret replaces it and a cleared one is removed; a reload sho
   const patches = settingsPatches(page);
   await openSettings(page);
   const fields = secretFields(page);
-  await expect(fields.geminiKey).toHaveValue(MASK);
   await expect(fields.remotePassword).toHaveValue(MASK);
 
+  // #248: each committed field saves the whole form.
+  await openCategory(page, "ai");
+  await expect(fields.geminiKey).toHaveValue(MASK);
   await fields.geminiKey.click();
   await fields.geminiKey.fill("example-gemini-three");
+  await save(page);
+  await openCategory(page, "inputs");
   await fields.remotePassword.click();
   await fields.remotePassword.fill("");
   await save(page);
 
-  expect(patches).toHaveLength(1);
+  expect(patches).toHaveLength(2);
   expect(patches[0]["gemini_api_key"]).toBe("example-gemini-three");
-  expect(patches[0]["remote_ws_password"]).toBe("");
-  expect(patches[0]["obs_websocket_password"], "an untouched secret goes back masked").toBe(
+  expect(patches[1]["remote_ws_password"]).toBe("");
+  expect(patches[1]["obs_websocket_password"], "an untouched secret goes back masked").toBe(
     MASK,
   );
 
@@ -224,7 +232,9 @@ test("typing a new secret replaces it and a cleared one is removed; a reload sho
   // A fresh load shows the new key masked and the cleared password empty.
   await openSettings(page);
   const reloaded = secretFields(page);
+  await openCategory(page, "ai");
   await expect(reloaded.geminiKey).toHaveValue(MASK);
+  await openCategory(page, "inputs");
   await expect(reloaded.remotePassword).toHaveValue("");
 
   expect(realConsoleErrors()).toEqual([]);

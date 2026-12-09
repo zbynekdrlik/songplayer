@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #239: the Nastavenia "Výstupy Spout (Resolume)" fieldset — the program's
 // two Spout senders, SP-program-MAX (3840×2160) and SP-program (1920×1080),
@@ -35,6 +36,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "video");
   await expect(page.locator('[data-testid="settings-spout"]')).toBeVisible({
     timeout: 10000,
   });
@@ -55,12 +57,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {
@@ -178,6 +175,7 @@ test("a save that changes no Spout switch sends neither, so a stale tab never fl
   expect(off.status()).toBe(204);
 
   // This stale page saves another field: neither switch goes back on.
+  await openCategory(page, "dabing");
   await page.locator('[data-testid="settings-dub-model"]').fill("gemini-live-test");
   await save(page);
   expect(patches).toHaveLength(1);

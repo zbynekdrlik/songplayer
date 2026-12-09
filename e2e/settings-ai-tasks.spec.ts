@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #321: Nastavenia "Textové AI (OpenRouter)" — per text AI task its
 // OpenRouter model (blank = the newest Gemini); every task goes to
@@ -29,6 +30,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "ai");
   await expect(page.locator('[data-testid="settings-ai-tasks"]')).toBeVisible({
     timeout: 10000,
   });
@@ -55,12 +57,7 @@ function aiKeys(patch: Record<string, unknown>): string[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {

@@ -79,7 +79,10 @@ test.describe("#194: the shared SongRow + StatusChips render on every page", () 
     page,
   }) => {
     await page.goto("/");
-    const card = page.locator(".playlist-card", { hasText: "Worship" });
+    // #248: the song list is Prehľad's own column (ov-songs), beside
+    // the Worship card.
+    await expect(page.getByTestId("workspace-title")).toHaveText("Worship", { timeout: 10000 });
+    const card = page.getByTestId("ov-songs");
     await expect(card).toBeVisible({ timeout: 10000 });
     // The song list is OPEN by default for the selected (playing) playlist.
     const row = card.locator('.song-row[data-video-id="1"]');
@@ -158,9 +161,8 @@ test.describe("#194: the shared ImportBox is identical on Live and Dabing", () =
       IMPORT_BUTTON,
     );
 
-    // Live: same box, tucked in the collapsible "Add songs" panel.
+    // Live: same box, in the "add songs" panel beside the set list (#248).
     await page.goto("/live");
-    await page.locator(".live-add-toggle").click();
     const liveBox = page.locator('[data-testid="import-box"]');
     await expect(liveBox).toBeVisible({ timeout: 10000 });
     await expect(liveBox.locator('[data-testid="import-input"]')).toHaveAttribute(

@@ -202,7 +202,8 @@ test("settings tab navigates", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
   await page.click('[data-testid="nav-settings"]');
-  await expect(page.locator("text=OBS WebSocket")).toBeVisible({
+  // #248: Nastavenia opens on its first category, "Program a prechody".
+  await expect(page.getByTestId("settings-program-transition")).toBeVisible({
     timeout: 5000,
   });
 });
@@ -269,12 +270,13 @@ test("navigating away from the Dashboard does not panic a disposed signal", asyn
   // surfaces via console_error_panic_hook as a console.error, which the
   // beforeEach/afterEach console collector asserts is absent.
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Playlisty" })).toBeVisible({
+  await expect(page.getByTestId("page-title")).toHaveText("Program", {
     timeout: 10000,
   });
 
   await page.locator('[data-testid="nav-settings"]').click();
-  await expect(page.locator("text=OBS WebSocket")).toBeVisible({
+  // #248: Nastavenia opens on its first category, "Program a prechody".
+  await expect(page.getByTestId("settings-program-transition")).toBeVisible({
     timeout: 5000,
   });
 
@@ -282,7 +284,7 @@ test("navigating away from the Dashboard does not panic a disposed signal", asyn
   await expect(page).toHaveURL(/\/lyrics$/);
 
   await page.locator('[data-testid="nav-dashboard"]').click();
-  await expect(page.getByRole("heading", { name: "Playlisty" })).toBeVisible({
+  await expect(page.getByTestId("page-title")).toHaveText("Program", {
     timeout: 5000,
   });
 
@@ -353,7 +355,7 @@ test("global genlock summary reports the worst live pacing-enabled output (#164)
   expect(set.ok()).toBeTruthy();
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Playlisty" })).toBeVisible({
+  await expect(page.getByTestId("page-title")).toHaveText("Program", {
     timeout: 10000,
   });
 
@@ -375,7 +377,7 @@ test("global genlock summary flips to LOCKED after an all-locked fixture (#164)"
   expect(start.ok()).toBeTruthy();
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Playlisty" })).toBeVisible({
+  await expect(page.getByTestId("page-title")).toHaveText("Program", {
     timeout: 10000,
   });
 
@@ -469,7 +471,7 @@ test("a live pacing-enabled UNLOCKED output turns the header badge red UNLOCKED 
   expect(set.ok()).toBeTruthy();
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Playlisty" })).toBeVisible({
+  await expect(page.getByTestId("page-title")).toHaveText("Program", {
     timeout: 10000,
   });
 
@@ -484,14 +486,17 @@ test("a live pacing-enabled UNLOCKED output turns the header badge red UNLOCKED 
 
 test("lyrics song row gender toggle cycles auto→♂→♀ and PATCHes (#152)", async ({
   page,
+  request,
 }) => {
+  // The mock keeps the override across tests: start from auto.
+  await request.patch("/api/v1/lyrics/songs/1/translation-gender", { data: { gender: null } });
   // The translator prompt frames first-person lines as spoken by a specific
   // grandparent so gendered Slovak forms come out right; the per-song toggle
   // overrides that gender. Navigate via the Dashboard nav — a direct /lyrics
   // deep link renders no sections (the page iterates store.playlists, seeded
   // by the Dashboard's own fetch — see .claude/rules/sp-ui-frontend.md).
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Playlisty" })).toBeVisible({
+  await expect(page.getByTestId("page-title")).toHaveText("Program", {
     timeout: 10000,
   });
 

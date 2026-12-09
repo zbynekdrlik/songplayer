@@ -38,7 +38,7 @@ test("Dabing page renders with the nav entry and empty state (#180)", async ({
 }) => {
   await page.goto("/");
   await page.locator('[data-testid="nav-dabing"]').click();
-  await expect(page.locator(".dabing-page h2")).toHaveText("Dabing");
+  await expect(page.getByTestId("page-title")).toHaveText("Dabing");
   // #194: the Dabing page uses the shared ImportBox (`import-input`/`import-btn`).
   await expect(page.locator('[data-testid="import-input"]')).toBeVisible();
   await expect(page.getByTestId("state-empty")).toBeVisible();
@@ -48,7 +48,7 @@ test("pasting a URL adds a queued row and ▶ dispatches play (#180/#194)", asyn
   page,
 }) => {
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("page-title")).toBeVisible({ timeout: 10000 });
 
   await page
     .locator('[data-testid="import-input"]')
@@ -166,7 +166,7 @@ test("a dub-ready video WITHOUT stems renders the dub chip hotový (#183 round 2
   });
 
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("page-title")).toBeVisible({ timeout: 10000 });
 
   // The row appears via the 2 s poll; #194: the ready state shows as the dub
   // chip "hotový" and the chain path folds into its tooltip ("pripravené").
@@ -198,7 +198,7 @@ test("the chain tooltip shows stemy + titulky and drops prepis/preklad with stem
     },
   });
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("page-title")).toBeVisible({ timeout: 10000 });
 
   const dubChip = page
     .locator('[data-testid="dabing-list"] [data-testid="song-row"]')
@@ -230,7 +230,7 @@ test("a dub waiting on a problem shows it in the tooltip, not only on failure (#
     },
   });
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("page-title")).toBeVisible({ timeout: 10000 });
 
   const dubChip = page
     .locator('[data-testid="dabing-list"] [data-testid="song-row"]')
@@ -258,7 +258,7 @@ test("an over-cap dub (unsupported stems) shows no stemy step in the tooltip (#1
     },
   });
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("page-title")).toBeVisible({ timeout: 10000 });
 
   const dubChip = page
     .locator('[data-testid="dabing-list"] [data-testid="song-row"]')
@@ -278,7 +278,10 @@ test("the Dabing row toggle flips dub_requested via PATCH (#180)", async ({
   request,
 }) => {
   await page.goto("/");
-  const card = page.locator(".playlist-card", { hasText: "Worship" });
+  // #248: the song list is Prehľad's own column (ov-songs), beside
+  // the Worship card.
+  await expect(page.getByTestId("workspace-title")).toHaveText("Worship", { timeout: 10000 });
+  const card = page.getByTestId("ov-songs");
   await expect(card).toBeVisible({ timeout: 10000 });
 
   // #194: the song list is OPEN by default; rows are `.song-row`.

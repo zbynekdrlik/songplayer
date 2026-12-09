@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #355: a joint SNV + PP event — every playlist plays with the volume + EQ
 // PP's SongPlayer has set (PP pushes it to SNV, stored as profile `pp`).
@@ -30,6 +31,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "playlist-audio");
   await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue("gemini-2.5-flash", {
     timeout: 10000,
   });
@@ -46,12 +48,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function saveForm(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {
@@ -99,12 +96,14 @@ test("the profile is SNV's own, PP's set is chosen, sent once and survives a rel
   await expect(page.getByTestId("settings-audio-fx-profile-select")).toHaveValue("pp");
 
   // A save that does not touch the choice never sends it.
+  await openCategory(page, "ai");
   await page.locator('[data-testid="settings-gemini-model"]').fill("gemini-x");
   await saveForm(page);
   expect(patches).toHaveLength(2);
   expect(patches[1]).not.toHaveProperty("audio_fx_profile");
 
   // Back to SNV: "snv".
+  await openCategory(page, "playlist-audio");
   await page.getByTestId("settings-audio-fx-profile-select").selectOption("snv");
   await saveForm(page);
   expect(patches).toHaveLength(3);

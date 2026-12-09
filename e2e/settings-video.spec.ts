@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory, submitSettings } from "./settings-save";
 
 // #223 S13: the Nastavenia "Video: sťahovanie a 4K" fieldset — the download
 // cap select ("" = Automaticky), GPU decoding and the in-place 4K upgrade,
@@ -30,6 +31,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "video");
   await expect(page.locator('[data-testid="settings-video"]')).toBeVisible({ timeout: 10000 });
   await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue(
     "gemini-2.5-flash",
@@ -48,12 +50,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 /** The video keys a PATCH body carries. */
@@ -111,7 +108,7 @@ test("a picked cap saves only the cap and survives a reload; a save with nothing
 }) => {
   const patches = settingsPatches(page);
   await openSettings(page);
-  await save(page);
+  await submitSettings(page);
   expect(videoKeys(patches[0])).toEqual({});
 
   await page.locator('[data-testid="settings-max-resolution"]').selectOption("1080");
@@ -132,13 +129,15 @@ test("GPU decoding and the 4K upgrade save only when clicked; the status follows
 }) => {
   const patches = settingsPatches(page);
   await openSettings(page);
+  // #248: each click saves at once, and only what it changed.
   await page.locator('[data-testid="settings-video-hw-decode"]').check();
+  await save(page);
   await page.locator('[data-testid="settings-video-upgrade"]').check();
   await save(page);
-  expect(videoKeys(patches[0])).toEqual({
-    video_hw_decode: "true",
-    video_upgrade_enabled: "true",
-  });
+  expect(patches.map(videoKeys)).toEqual([
+    { video_hw_decode: "true" },
+    { video_upgrade_enabled: "true" },
+  ]);
 
   await page.reload();
   await openSettings(page);
@@ -166,7 +165,7 @@ test("a cap set through the API shows as itself and is never overwritten by a sa
   const select = page.locator('[data-testid="settings-max-resolution"]');
   await expect(select).toHaveValue("1800");
   await expect(select.locator("option:checked")).toHaveText("1800 (vlastné)");
-  await save(page);
+  await submitSettings(page);
   expect(videoKeys(patches[0])).toEqual({});
   expect(realConsoleErrors()).toEqual([]);
 });

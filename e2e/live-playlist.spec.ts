@@ -58,8 +58,9 @@ async function gotoLive(page: Page) {
 }
 
 async function openCatalog(page: Page) {
-  // The "Add songs" panel is collapsed by default; expand it.
-  await page.locator(".live-add-toggle").click();
+  // #248: on a notebook the "add songs" panel stands open beside the set
+  // list; only a phone folds it behind its toggle.
+  await expect(page.locator(".live-add-toggle")).toBeHidden();
   await expect(page.locator(".live-catalog")).toBeVisible({ timeout: 5000 });
 }
 

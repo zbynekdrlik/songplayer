@@ -10,7 +10,6 @@ pub mod import_box;
 pub mod live_catalog;
 pub mod live_mixer;
 pub mod live_setlist;
-pub mod lyrics_playlist_section;
 pub mod lyrics_queue_card;
 pub mod lyrics_song_detail;
 pub mod lyrics_song_row;
@@ -30,6 +29,7 @@ pub mod preview_video;
 pub mod program_control; // #209 the Program control (NDI SP-program)
 pub mod resolume_hosts;
 pub mod selection;
+pub mod settings_cat;
 pub mod settings_form;
 pub mod song_row;
 pub mod state_block;

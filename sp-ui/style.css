@@ -1,60 +1,139 @@
-/* SongPlayer Dashboard — dark theme */
+/* SongPlayer Dashboard — dark theme. #248 mockup v2 (approved 8.12.2026):
+   its palette, one shell (icon rail / phone tab bar + top bar). */
 
 :root {
-    --bg: #1a1a2e;
-    --bg-card: #16213e;
-    --bg-input: #0f3460;
-    --text: #e0e0e0;
-    --text-dim: #888;
-    --accent: #6c63ff;
-    --success: #4caf50;
-    --error: #e94560;
-    --warning: #f8b400;
-    --border: #2a2a4a;
-    --radius: 6px;
+    --bg: #12131f;
+    --bg-card: #191b2b;
+    --bg-input: #0f1019;
+    --bg-raised: #20233a;
+    --bg-shell: #0f1019;
+    --text: #e6e7ee;
+    --text-dim: #8c90aa;
+    --text-faint: #5d617d;
+    --accent: #7c74ff;
+    --accent-soft: rgba(124, 116, 255, 0.16);
+    --success: #4cc38a;
+    --error: #ef4b67;
+    --warning: #f0b43c;
+    --border: #2c3050;
+    --radius: 8px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+/* #248: a fieldset's default min-width is its content's, so a wide form row
+   pushed the phone page sideways (Nastavenia, Zvukové výstupy). */
+fieldset { min-width: 0; }
 
 body {
     background: var(--bg);
     color: var(--text);
-    font-family: system-ui, -apple-system, sans-serif;
-    line-height: 1.5;
+    font: 14px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-/* ---- Navbar ---- */
+/* ---- Shell (#248): rail | (top bar / page) ---- */
+
+.app-shell {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    min-height: 100vh;
+}
+.app-main { min-width: 0; display: flex; flex-direction: column; }
 
 .navbar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
     display: flex;
-    flex-wrap: wrap; /* phone width: buttons + ws dot + version wrap, never overflow (#165) */
-    row-gap: 6px;
+    flex-direction: column;
     align-items: center;
-    gap: 12px;
-    padding: 10px 20px;
-    background: var(--bg-card);
-    border-bottom: 1px solid var(--border);
+    gap: 4px;
+    padding: 12px 0;
+    background: var(--bg-shell);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
 }
-
 .navbar .logo {
-    font-weight: 700;
-    font-size: 1.2rem;
-    color: var(--accent);
-    margin-right: auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), #b06cff);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    margin-bottom: 12px;
+    flex: none;
 }
-
-.navbar button {
+.nav-item {
+    width: 58px;
+    padding: 8px 0;
+    border: none;
+    border-radius: 10px;
     background: none;
-    border: 1px solid var(--border);
     color: var(--text-dim);
-    padding: 6px 14px;
-    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    font: inherit;
+    font-size: 10px;
     cursor: pointer;
-    font-size: 0.9rem;
+    flex: none;
+}
+.nav-item:hover { color: var(--text); background: var(--bg-raised); }
+.nav-item.active { color: #fff; background: var(--accent-soft); }
+.nav-icon { font-size: 18px; line-height: 1; }
+.nav-spacer { flex: 1; }
+.nav-phone-only { display: none; }
+
+.topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 10px 20px;
+    min-height: 52px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+}
+.topbar .brand {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.page-title { font-size: 16px; font-weight: 700; margin-right: auto; }
+
+/* Phone (#248): the rail becomes a bottom tab bar — Program, Naživo,
+   Prezent., Blok, Viac; "Viac" opens the other pages as a sheet above it. */
+@media (max-width: 900px) {
+    .app-shell { grid-template-columns: minmax(0, 1fr); padding-bottom: 64px; }
+    .navbar {
+        position: fixed;
+        top: auto;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: auto;
+        z-index: 50;
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: space-around;
+        padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+        border-right: none;
+        border-top: 1px solid var(--border);
+        overflow: visible;
+    }
+    .navbar .logo, .nav-spacer { display: none; }
+    .nav-item { flex: 1 1 18%; width: auto; min-width: 0; }
+    .nav-phone-only { display: flex; }
+    .nav-more-item { display: none; order: -1; }
+    .navbar { gap: 0; }
+    .navbar.nav-more-open .nav-more-item { display: flex; flex: 0 0 25%; padding: 12px 0; }
+    .topbar { padding: 8px 12px; }
 }
 
-.navbar button:hover { color: var(--text); border-color: var(--text-dim); }
-.navbar button.active { color: var(--accent); border-color: var(--accent); }
 
 .ws-indicator {
     font-size: 0.85rem;
@@ -72,10 +151,11 @@ body {
 /* ---- Content ---- */
 
 .content {
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px;
+    width: 100%;
+    max-width: 1480px;
+    padding: 16px 20px;
 }
+@media (max-width: 900px) { .content { padding: 12px; } }
 
 /* ---- Dashboard ---- */
 
@@ -109,6 +189,74 @@ body {
 }
 .playlist-selector-panel { flex: 0 0 260px; }
 
+/* #248 (mockup v2): Prehľad in three columns — sources | now playing (the
+   card: player, mixer, volume) | the song list with its search. The work
+   area's wrapper is `display: contents`, so its two columns are the grid's
+   own items. Narrower notebooks put the song list under the player; a phone
+   stacks everything (the ≤900 px query below). */
+.dashboard-body[data-testid="ov-grid"] {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr) 380px;
+    gap: 14px;
+    align-items: start;
+}
+.dashboard-body[data-testid="ov-grid"] > .playlist-workspace { display: contents; }
+.ov-now, .ov-songs { min-width: 0; }
+.ov-songs {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+}
+.ov-songs .video-list-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.ov-songs .video-list-search { flex: 1 1 160px; min-width: 0; }
+.video-list-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.video-list-search {
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px 10px;
+}
+/* #248: in Prehľad's narrow source column the scene label (SP-…) is a
+   technical detail (Stav has it) and a genlock badge wraps under the name. */
+.dashboard-body[data-testid="ov-grid"] .playlist-selector-row { flex-wrap: wrap; }
+.dashboard-body[data-testid="ov-grid"] .playlist-selector-row .sel-ndi { display: none; }
+.dashboard-body[data-testid="ov-grid"] .playlist-selector-row .sel-main { flex: 1 1 auto; min-width: 0; }
+.picker-group-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    padding: 8px 10px 2px;
+}
+@media (max-width: 1250px) {
+    .dashboard-body[data-testid="ov-grid"] { grid-template-columns: 230px minmax(0, 1fr); }
+    .ov-songs { grid-column: 2; }
+}
+@media (max-width: 900px) {
+    .dashboard-body[data-testid="ov-grid"] { grid-template-columns: minmax(0, 1fr); }
+    .ov-songs { grid-column: auto; }
+    .dashboard-body[data-testid="ov-grid"] .playlist-selector-list { display: none; }
+    .dashboard-body[data-testid="ov-grid"] .playlist-select-mobile {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        padding: 8px;
+        background: var(--bg-card);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+    }
+}
+
 /* #209: the Program control — SongPlayer's own NDI SP-program (the master
    switcher). Always rendered (layout-stable); the on-program source is the
    red "tally" button. Buttons wrap, so a phone never scrolls sideways. */
@@ -130,7 +278,20 @@ body {
 .program-source { color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; }
 /* #215: the transition every cut uses (text only, never re-mounted). */
 .program-transition { color: var(--text-dim); font-size: 0.85rem; min-width: 0; overflow-wrap: anywhere; }
-.program-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.program-buttons { display: flex; flex-direction: column; gap: 6px; }
+/* #248: the cuts grouped Hudba / Prezentácie / Ostatné, a label per row. */
+.program-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.program-group-label {
+    width: 84px;
+    flex: none;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.program-title { color: var(--error); font-size: 11px; }
+@media (max-width: 700px) { .program-group-label { width: 100%; } }
 .program-cut {
     background: var(--bg-input);
     color: var(--text);
@@ -546,7 +707,7 @@ body {
 
 /* ---- Settings ---- */
 
-.settings-page { max-width: 700px; }
+.settings-page { max-width: 1000px; }
 .settings-page h1 { margin-bottom: 16px; }
 .settings-page h2 { margin-top: 8px; margin-bottom: 12px; }
 .settings-page hr { border-color: var(--border); margin: 24px 0; }
@@ -590,6 +751,7 @@ body {
 .form-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap; /* #248: a phone wraps its buttons, never scrolls sideways */
     gap: 12px;
 }
 
@@ -1015,8 +1177,7 @@ body {
 
 /* ---- Lyrics Page ---- */
 
-.lyrics-queue-card,
-.lyrics-playlist-section {
+.lyrics-queue-card {
     border: 1px solid #333;
     padding: 12px;
     margin: 8px 0;
@@ -1471,7 +1632,7 @@ body {
 .lock-off { color: var(--text-dim); }
 
 /* #180 dubbing D1 — Dabing section + per-row toggle. */
-.dabing-page { padding: 16px; max-width: 900px; margin: 0 auto; }
+.dabing-page { padding: 16px; }
 .dabing-empty { color: var(--text-dim); font-style: italic; }
 .dabing-list { display: flex; flex-direction: column; gap: 8px; }
 .dabing-row {
@@ -1712,6 +1873,86 @@ body {
     border-bottom: 1px solid var(--border);
     font-size: 0.8rem;
 }
+/* #248: in the top bar — pills; a fine segment (`health-ok`, a locked
+   genlock) and the LAN address show their dot + short name (`data-short`),
+   the text kept in the DOM as the tooltip; anything else — a grey "—" (not
+   known) included — shows in full. A click opens the Stav page. */
+.health-bar.health-compact {
+    padding: 0;
+    background: none;
+    border: none;
+    gap: 6px;
+    justify-content: flex-end;
+    cursor: pointer;
+    min-width: 0;
+}
+.health-compact .health-seg {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    cursor: pointer;
+}
+.health-compact .health-seg.health-warn { border-color: var(--warning); }
+.health-compact .health-seg.health-error { border-color: var(--error); }
+.health-compact .health-seg.health-ok[data-short],
+.health-compact .health-seg[data-testid="health-lan"],
+.health-compact .health-seg[data-short]:has(.lock-locked) {
+    font-size: 0;
+    gap: 0;
+}
+.health-compact .health-seg.health-ok[data-short]::before,
+.health-compact .health-seg[data-testid="health-lan"]::before,
+.health-compact .health-seg[data-short]:has(.lock-locked)::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-right: 6px;
+}
+.health-compact .health-seg.health-ok[data-short]::after,
+.health-compact .health-seg[data-testid="health-lan"]::after,
+.health-compact .health-seg[data-short]:has(.lock-locked)::after {
+    content: attr(data-short);
+    font-size: 12px;
+    color: var(--text-dim);
+}
+.health-compact .health-seg[data-short]:has(.lock-locked) { color: var(--success); }
+.health-compact .health-seg[data-short] > *,
+.health-compact .health-seg.health-ok[data-short] .health-dot { display: none; }
+.health-compact .health-seg[data-short]:not(.health-ok):not([data-testid="health-lan"]):not(:has(.lock-locked)) > * { display: revert; }
+.health-compact [data-testid="health-version"] { background: none; border: none; padding: 0; }
+.health-compact .version-label { padding: 0; margin: 0; font-size: 11px; }
+@media (max-width: 900px) {
+    .health-compact .health-seg.health-ok[data-short]::after,
+    .health-compact .health-seg[data-testid="health-lan"]::after,
+    .health-compact .health-seg[data-short]:has(.lock-locked)::after { content: none; }
+    .health-compact .health-seg.health-ok[data-short],
+    .health-compact .health-seg[data-testid="health-lan"],
+    .health-compact .health-seg[data-short]:has(.lock-locked) { padding: 6px 8px; }
+    .health-compact .health-seg.health-ok[data-short]::before,
+    .health-compact .health-seg[data-testid="health-lan"]::before,
+    .health-compact .health-seg[data-short]:has(.lock-locked)::before { margin-right: 0; }
+    .health-bar.health-compact { flex-basis: 100%; justify-content: flex-start; }
+}
+/* #248: the Stav page — every segment in full, one per row. */
+.status-page .health-bar.health-full {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 14px;
+}
+.health-full .health-seg {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    white-space: normal;
+}
+.health-full .version-label { margin: 0; }
 .health-seg {
     display: inline-flex;
     align-items: center;
@@ -2056,3 +2297,134 @@ body {
   background: rgba(108, 92, 231, 0.12);
 }
 .pres-share-text { flex: 1 1 240px; min-width: 0; }
+
+/* #248 Naživo (mockup v2): the set list | the "add songs" panel (catalog with
+   its search, then the YouTube link) side by side on a notebook, the panel
+   always open; stacked on a phone, the panel folded behind its toggle. */
+.live-grid { display: flex; flex-direction: column; }
+.live-grid > .live-section { min-width: 0; }
+.live-catalog-search {
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 8px;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+    font-size: 1rem;
+}
+@media (min-width: 901px) {
+    .live-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 380px;
+        gap: 14px;
+        align-items: start;
+    }
+    .live-grid > .live-section { margin-bottom: 0; }
+    .live-grid + .live-section-player { margin-top: 14px; }
+    .live-section-add .live-add-toggle { display: none; }
+    .live-section-add .live-add-body { display: block; margin-top: 0; }
+    .live-section-add .live-catalog .song-list { max-height: 60vh; overflow-y: auto; }
+}
+
+/* #248 Texty (mockup v2): three counts, then ONE table of every playlist's
+   songs with a search, a state filter and a playlist filter. */
+.lyrics-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 8px 0;
+}
+.lyrics-stat {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    min-width: 0;
+}
+.lyrics-stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.lyrics-stat span { font-size: 0.8rem; color: var(--text-dim); }
+.lyrics-stat-star b { color: var(--warning); }
+.lyrics-table {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.lyrics-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.lyrics-filters .lyrics-search { flex: 1 1 200px; min-width: 0; }
+.lyrics-seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    flex-wrap: wrap;
+}
+.lyrics-seg-btn {
+    background: transparent;
+    color: var(--text-dim);
+    border: 0;
+    padding: 6px 10px;
+    cursor: pointer;
+}
+.lyrics-seg-btn.on { background: var(--accent-soft); color: var(--text); }
+.lyrics-playlist-filter {
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px 8px;
+    max-width: 100%;
+}
+.lyrics-count { font-size: 0.8rem; color: var(--text-dim); margin-bottom: 4px; }
+.lyrics-row-playlist { font-size: 0.8rem; color: var(--text-dim); white-space: nowrap; }
+@media (max-width: 900px) {
+    .lyrics-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .lyrics-stat { padding: 8px; }
+    .lyrics-stat b { font-size: 1.2rem; }
+}
+
+/* #248 Dabing: the Naživo frame (`.live-grid`) — the shared Player | the
+   ImportBox + dub list, 380 px; stacked at ≤ 900 px. */
+.dabing-grid > section { min-width: 0; }
+.dabing-add-col { display: flex; flex-direction: column; gap: 10px; }
+
+/* #248 Nastavenia (mockup v2): categories on the left, one shown at a time;
+   on a phone the categories wrap above the content. */
+.settings-layout {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+.settings-cats {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px;
+    position: sticky;
+    top: 8px;
+}
+.settings-cat-btn {
+    text-align: left;
+    background: transparent;
+    color: var(--text-dim);
+    border: 0;
+    border-radius: 6px;
+    padding: 8px 10px;
+    cursor: pointer;
+}
+.settings-cat-btn:hover { background: var(--bg-raised); color: var(--text); }
+.settings-cat-btn.on { background: var(--accent-soft); color: var(--text); }
+.settings-body { min-width: 0; }
+.settings-hidden { display: none; }
+@media (max-width: 900px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    .settings-cats { flex-direction: row; flex-wrap: wrap; position: static; }
+    .settings-cat-btn { padding: 6px 8px; }
+}

@@ -33,7 +33,7 @@
 //! on the error line, `<why>` = the reason code's Slovak text.
 //!
 //! Testids (set here, never by a caller): `program-control`, `program-source`
-//! (the "Na programe: …" line), `program-transition` (the "Prechod: …" line),
+//! (the on-program name beside "● Na programe"), `program-transition` (the "Prechod: …" line),
 //! `program-cut` (one button per source, with `data-playlist-id` (`-1` for the
 //! input, `-2` for Blank) + `aria-pressed` on the on-program one, `disabled` + the reason's
 //! `title` on a refused playlist), `program-error`.
@@ -45,8 +45,8 @@ use sp_core::config::{
     PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL,
 };
 use sp_core::program_refusal::{cut_button_title, refusal_text};
+use sp_core::shell;
 
-use crate::components::selection;
 use crate::store::{DashboardStore, poll_into};
 
 /// The part of `GET /api/v1/program` this control renders.
@@ -216,20 +216,11 @@ pub fn ProgramControl() -> impl IntoView {
         });
     };
 
-    view! {
-        <section class="program-control" data-testid="program-control">
-            <div class="program-head">
-                <span class="program-title">"Program"</span>
-                <span class="program-source" data-testid="program-source">
-                    {move || format!("Na programe: {}", on_program_name())}
-                </span>
-                <span class="program-transition" data-testid="program-transition">
-                    {move || transition_label.get()}
-                </span>
-            </div>
-            <div class="program-buttons">
+    // #248 mockup v2: the cuts grouped Hudba / Prezentácie / Ostatné.
+    let cuts = move |pick: fn(shell::CutGroups) -> Vec<sp_core::models::Playlist>| {
+        view! {
                 <For
-                    each=move || selection::ordered(&store.playlists.get())
+                    each=move || pick(shell::cut_groups(&store.playlists.get()))
                     key=|p| (p.id, p.name.clone())
                     children=move |p| {
                         let pid = p.id;
@@ -256,6 +247,33 @@ pub fn ProgramControl() -> impl IntoView {
                         }
                     }
                 />
+        }
+    };
+
+    view! {
+        <section class="program-control" data-testid="program-control">
+            <div class="program-head">
+                <span class="program-title">"● Na programe"</span>
+                <span class="program-source" data-testid="program-source">
+                    {move || on_program_name()}
+                </span>
+                <span class="program-transition" data-testid="program-transition">
+                    {move || transition_label.get()}
+                </span>
+            </div>
+            <div class="program-buttons">
+                <div class="program-group" data-testid="program-group-music">
+                    <span class="program-group-label">"Hudba"</span>
+                    {cuts(|g: shell::CutGroups| g.music)}
+                </div>
+                <Show when=move || store.playlists.with(|all| all.iter().any(|p| p.kind == shell::PRESENTATION_KIND))>
+                    <div class="program-group" data-testid="program-group-presentations">
+                        <span class="program-group-label">"Prezentácie"</span>
+                        {cuts(|g: shell::CutGroups| g.presentations)}
+                    </div>
+                </Show>
+                <div class="program-group" data-testid="program-group-other">
+                    <span class="program-group-label">"Ostatné"</span>
                 <Show when=move || input_enabled.get()>
                     <button
                         class="program-cut"
@@ -280,6 +298,7 @@ pub fn ProgramControl() -> impl IntoView {
                 >
                     {PROGRAM_BLANK_LABEL}
                 </button>
+                </div>
             </div>
             <div class="program-error" data-testid="program-error">
                 {move || error.get().unwrap_or_default()}

@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #233: Nastavenia "Zvukové výstupy" — the program's audio outputs as ONE
 // list (`audio_outputs`) and the network rate. A real user adds a VBAN
@@ -30,6 +31,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "outputs");
   await expect(page.locator('[data-testid="settings-audio-outputs"]')).toBeVisible({ timeout: 10000 });
   await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue("gemini-2.5-flash", {
     timeout: 10000,
@@ -42,7 +44,7 @@ async function openSettings(page: Page) {
 //   again as it was (Leptos re-applies `prop:disabled` only when its signals,
 //   `loaded` and `load_error`, change — so a later `toBeEnabled()` still
 //   reads what Leptos set);
-// - the form: `requestSubmit()` fires `submit` past the disabled button. It
+// - the form: `requestSubmit()` fires `submit` (it has no button, #248). It
 //   runs constraint validation first, so the helper returns whether `submit`
 //   really fired — a test asserts it, or an invalid default would make the
 //   check pass without reaching the guard.
@@ -227,12 +229,13 @@ test("saving the other settings keeps the outputs list (#233)", async ({ page, r
   // Nastavenia fields read it unscoped (Playwright strict mode).
   await expect(page.locator(".save-status")).toHaveCount(1);
   await expect(page.locator('[data-testid="audio-output-row"]')).toHaveCount(2);
+  await openCategory(page, "ai");
   await page.locator('[data-testid="settings-gemini-model"]').fill("gemini-x");
-  await page.getByRole("button", { name: "Uložiť nastavenia" }).click();
-  await expect.poll(() => patches.length).toBe(1);
+  await commitSettings(page);
+  expect(patches).toHaveLength(1);
   expect(patches[0]).not.toHaveProperty("audio_outputs");
   expect(patches[0]).not.toHaveProperty("vban_targets");
-  await expect(page.locator(".save-status").first()).toHaveText("Uložené");
+  await openCategory(page, "outputs");
   await expect(page.locator('[data-testid="audio-output-row"]')).toHaveCount(2);
   const stored = await (await request.get("/api/v1/settings")).json();
   expect(JSON.parse(stored.audio_outputs)).toHaveLength(2);
@@ -247,26 +250,27 @@ test("neither section's save drops the other's unsaved edits (#233)", async ({ p
   const rows = page.locator('[data-testid="audio-output-row"]');
   await expect(rows).toHaveCount(2);
 
-  // An output added but not saved survives a save of the form above.
+  // An output added but not saved survives a save of the form (#248: the
+  // form saves its field when it is committed, in its own category).
   await page.locator('[data-testid="audio-outputs-add-vban"]').click();
   await expect(rows).toHaveCount(3);
   await rows.nth(2).locator('[data-testid="audio-output-vban-host"]').fill("dev1.lan");
+  await openCategory(page, "ai");
   await page.locator('[data-testid="settings-gemini-model"]').fill("gemini-x");
-  await page.getByRole("button", { name: "Uložiť nastavenia" }).click();
-  await expect.poll(() => patches.length).toBe(1);
-  await expect(page.locator(".save-status").first()).toHaveText("Uložené");
+  await commitSettings(page);
+  expect(patches).toHaveLength(1);
+  await openCategory(page, "outputs");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(2).locator('[data-testid="audio-output-vban-host"]')).toHaveValue("dev1.lan");
 
-  // A field of the form edited but not saved survives a save of the outputs.
-  await page.locator('[data-testid="settings-gemini-model"]').fill("gemini-unsaved");
+  // A field of the form keeps its value through a save of the outputs.
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
   expect(patches).toHaveLength(2);
   // #233 release review: the rate was not touched, so it is not sent.
   expect(Object.keys(patches[1])).toEqual(["audio_outputs"]);
   expect(JSON.parse(patches[1]["audio_outputs"] as string)).toHaveLength(3);
-  await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue("gemini-unsaved");
+  await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue("gemini-x");
   await expect(rows).toHaveCount(3);
   expect(realConsoleErrors()).toEqual([]);
 });
@@ -297,13 +301,13 @@ test("Nastavenia whose settings did not load saves nothing (#233)", async ({ pag
   try {
     await page.goto("/");
     await page.locator('[data-testid="nav-settings"]').click();
+    await openCategory(page, "outputs");
     await expect(page.locator('[data-testid="settings-audio-outputs"]')).toBeVisible({ timeout: 10000 });
     await expect(page.locator('[data-testid="audio-outputs-load-error"]')).toHaveText(
       "Nastavenia sa nenačítali — výstupy sa nedajú uložiť",
       { timeout: 10000 },
     );
     await expect(page.locator('[data-testid="audio-outputs-save"]')).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Uložiť nastavenia" })).toBeDisabled();
     await expect(page.locator(".save-status")).toHaveText("Nastavenia sa nenačítali — uloženie je vypnuté");
     // An output added in this state keeps the save disabled.
     await page.locator('[data-testid="audio-outputs-add-vban"]').click();
@@ -342,11 +346,10 @@ test("Nastavenia saves nothing while its settings are still loading (#233)", asy
   try {
     await page.goto("/");
     await page.locator('[data-testid="nav-settings"]').click();
+    await openCategory(page, "outputs");
     await expect(page.locator('[data-testid="settings-audio-outputs"]')).toBeVisible({ timeout: 10000 });
     const saveOutputs = page.locator('[data-testid="audio-outputs-save"]');
-    const saveForm = page.getByRole("button", { name: "Uložiť nastavenia" });
     await expect(saveOutputs).toBeDisabled();
-    await expect(saveForm).toBeDisabled();
     await expect(page.locator('[data-testid="audio-outputs-load-error"]')).toHaveCount(0);
     // Both handlers reached past their disabled buttons while the load runs
     // (no row yet: an empty list, so only the guard can stop the save).
@@ -358,7 +361,6 @@ test("Nastavenia saves nothing while its settings are still loading (#233)", asy
       timeout: 10000,
     });
     await expect(saveOutputs).toBeEnabled();
-    await expect(saveForm).toBeEnabled();
     expect(patches, "nothing was sent while the settings loaded").toHaveLength(0);
   } finally {
     release();

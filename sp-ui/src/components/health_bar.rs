@@ -44,6 +44,12 @@
 //! with how long (`sp_core::wall::label`; `data-clip-missing`); the bar's
 //! `data-clip` is the clip state the last poll said. It never acts: clips
 //! run only from the operator's Stream Deck.
+//!
+//! #248 (mockup v2): the top bar mounts it `compact` — a fine segment shows
+//! its dot and a short name (`data-short`, `sp_core::shell::short_name`; its
+//! full text stays in the DOM and the tooltip), a segment that is not fine its
+//! whole text, and a click anywhere but the audio segment opens the Stav page
+//! (`on_open`). The Stav page mounts it whole, every text shown.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -51,6 +57,7 @@ use serde::Deserialize;
 use sp_core::background_hold::{self, BackgroundHold};
 use sp_core::health;
 use sp_core::prod_env::{self, EnvironmentStatus};
+use sp_core::shell::short_name;
 use sp_core::wall::{self, WallStatus};
 use sp_core::wall_clip;
 
@@ -89,7 +96,13 @@ fn current_port() -> String {
 }
 
 #[component]
-pub fn HealthBar() -> impl IntoView {
+pub fn HealthBar(
+    /// #248: the top bar's form (dots + short names); `false` on the Stav page.
+    compact: bool,
+    /// #248: a click on the compact bar (not on the audio segment) opens Stav.
+    #[prop(optional)]
+    on_open: Option<Callback<()>>,
+) -> impl IntoView {
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
 
     // Resolume health poll (5 s), through the shared helper. `cancelled` is
@@ -160,8 +173,13 @@ pub fn HealthBar() -> impl IntoView {
         // (`unchecked` / `ok` / `violated`), so a spec can tell "the box
         // holds" from "the poll has not landed".
         <div
-            class="health-bar"
+            class=if compact { "health-bar health-compact" } else { "health-bar health-full" }
             data-testid="health-bar"
+            on:click=move |ev: web_sys::MouseEvent| {
+                if let Some(open) = on_open && !opens_its_own(&ev) {
+                    open.run(());
+                }
+            }
             data-environment=move || prod_env::marker(&environment.get())
             data-wall=move || wall::marker(&wall_status.get())
             data-clip=move || wall_status.get().songplayer_clip.state.name()
@@ -170,8 +188,9 @@ pub fn HealthBar() -> impl IntoView {
             {move || {
                 let (tone, text) = health::ws_label(store.ws_connected.get());
                 let cls = format!("health-seg {}", tone.css_class());
+                let tip = text;
                 view! {
-                    <span class=cls data-testid="health-ws">
+                    <span class=cls title=tip data-short=short_name("health-ws") data-testid="health-ws">
                         <span class="health-dot"></span>
                         {text}
                     </span>
@@ -184,10 +203,11 @@ pub fn HealthBar() -> impl IntoView {
                 let scene = store.obs_scene.get();
                 let (tone, text) = health::obs_label(store.obs_connected.get(), scene.as_deref());
                 let cls = format!("health-seg {}", tone.css_class());
-                view! { <span class=cls data-testid="health-obs">{text}</span> }
+                let tip = text.clone();
+                view! { <span class=cls title=tip data-short=short_name("health-obs") data-testid="health-obs">{text}</span> }
             }}
             // Genlock — the fleet whole-box summary (keeps genlock-global-badge).
-            <span class="health-seg" data-testid="health-genlock">
+            <span class="health-seg" data-short=short_name("health-genlock") data-testid="health-genlock">
                 <GlobalLockBadge />
             </span>
             // Resolume push-chain
@@ -205,7 +225,7 @@ pub fn HealthBar() -> impl IntoView {
                 let (tone, text) = health::resolume_label(hosts.len(), unreachable, clipless);
                 let cls = format!("health-seg {}", tone.css_class());
                 let title = health::resolume_title(&hosts);
-                view! { <span class=cls title=title data-testid="health-resolume">{text}</span> }
+                view! { <span class=cls title=title data-short=short_name("health-resolume") data-testid="health-resolume">{text}</span> }
             }}
             // #259: the LED wall against Resolume's own saved output; #254:
             // `data-guard` = the guard's phase after its last end of Arena;
@@ -223,6 +243,7 @@ pub fn HealthBar() -> impl IntoView {
                         <span
                             class=cls
                             title=tip
+                            data-short=short_name("health-wall")
                             data-testid="health-wall"
                             data-state=state
                             data-guard=guard
@@ -253,10 +274,10 @@ pub fn HealthBar() -> impl IntoView {
                         )
                     })
                     .unwrap_or_default();
-                view! { <span class=cls title=title data-testid="health-tools">{text}</span> }
+                view! { <span class=cls title=title data-short=short_name("health-tools") data-testid="health-tools">{text}</span> }
             }}
             // LAN address
-            <span class="health-seg health-off" data-testid="health-lan">
+            <span class="health-seg health-off" data-short=short_name("health-lan") data-testid="health-lan">
                 {move || {
                     let url = lan_url.get();
                     let ip = lan_ip.get();
@@ -296,7 +317,7 @@ pub fn HealthBar() -> impl IntoView {
             {move || {
                 health::paid_ai_label(paid_ai.get(), &paid_held.get()).map(|(tone, text, tip)| {
                     let cls = format!("health-seg {}", tone.css_class());
-                    view! { <span class=cls title=tip data-testid="health-paid-ai">{text}</span> }
+                    view! { <span class=cls title=tip data-short=short_name("health-paid-ai") data-testid="health-paid-ai">{text}</span> }
                         .into_any()
                 })
             }}
@@ -338,4 +359,14 @@ pub fn HealthBar() -> impl IntoView {
             <AudioFaultsPanel state=audio />
         </div>
     }
+}
+
+/// #248: a click on the audio segment, its panel or a link does its own
+/// thing; any other click on the compact bar opens the Stav page.
+fn opens_its_own(ev: &web_sys::MouseEvent) -> bool {
+    use wasm_bindgen::JsCast;
+    ev.target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest(".health-audio, .audio-faults-panel, a").ok().flatten())
+        .is_some()
 }

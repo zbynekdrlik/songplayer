@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #213 (C of EPIC #174): the Nastavenia "Diaľkové ovládanie (Companion)"
 // fieldset — the enable toggle, the port (default 4456) and the optional
@@ -33,6 +34,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "inputs");
   await expect(page.locator('[data-testid="settings-remote"]')).toBeVisible({
     timeout: 10000,
   });
@@ -53,12 +55,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {
@@ -101,10 +98,13 @@ test("the remote control defaults to off on 4456 without a password; one save se
   await password.fill(SPEC_PASSWORD);
   await save(page);
 
-  expect(patches).toHaveLength(1);
-  expect(patches[0]["remote_ws_enabled"]).toBe("true");
-  expect(patches[0]["remote_ws_port"]).toBe("4460");
-  expect(patches[0]["remote_ws_password"]).toBe(SPEC_PASSWORD);
+  // #248: each committed change saved the whole form — the click, the port
+  // (committed when the password field took the focus), the password.
+  expect(patches).toHaveLength(3);
+  const last = patches[2];
+  expect(last["remote_ws_enabled"]).toBe("true");
+  expect(last["remote_ws_port"]).toBe("4460");
+  expect(last["remote_ws_password"]).toBe(SPEC_PASSWORD);
 
   // Backend effect: the stored settings drive the program's `remote` block.
   const program = await (await request.get("/api/v1/program")).json();

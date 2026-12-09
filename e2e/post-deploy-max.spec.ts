@@ -32,7 +32,13 @@
  */
 
 import { test, expect, APIRequestContext } from "@playwright/test";
-import { MIN_BOUNDARIES, MaxStatus, fhdGateFailures, maxGateFailures } from "./max-gate";
+import {
+  MIN_BOUNDARIES,
+  MaxStatus,
+  fhdGateFailures,
+  maxGateFailures,
+  noDisplayToPaceOn,
+} from "./max-gate";
 
 /** The fields of `GET /api/v1/program` this spec reads: MAX, and the
  *  program's own coalesces and late takes (a burst after a program-side
@@ -119,7 +125,15 @@ test.describe("SP-program-MAX (#223 S2)", () => {
         `p99 own draw ${second.fhd.draw_us_p99} us + send ${second.fhd.send_us_p99} us ` +
         `(#251 step 2: drawn from MAX's upload, in MAX's compose)`,
     );
-    expect(maxGateFailures(first, second), "the SP-program-MAX gate").toEqual([]);
+    // #365: a PC with no display refresh to pace on (its primary dark, Arena
+    // on no display) is not judged on the grid.
+    const wallResp = await request.get("/api/v1/wall");
+    expect(wallResp.status(), "GET /api/v1/wall").toBe(200);
+    const wallState = ((await wallResp.json()) as { state: string | null }).state;
+    console.log(
+      `[#365 max] wall state ${wallState}; grid judged: ${!noDisplayToPaceOn(second, wallState)}`,
+    );
+    expect(maxGateFailures(first, second, wallState), "the SP-program-MAX gate").toEqual([]);
     expect(
       fhdGateFailures(first.fhd, second.fhd),
       "the SP-program (1920x1080) Spout gate",

@@ -84,7 +84,7 @@ test("StateBlock renders the shared empty state on the empty Dabing list", async
   page,
 }) => {
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toHaveText("Dabing");
+  await expect(page.getByTestId("page-title")).toHaveText("Dabing");
   const empty = page.getByTestId("state-empty");
   await expect(empty).toBeVisible({ timeout: 10000 });
   await expect(empty).toContainText("Zatiaľ žiadne dabingové videá");

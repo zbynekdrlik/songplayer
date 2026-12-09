@@ -25,6 +25,7 @@ pub mod genlock;
 pub mod health;
 pub mod lyrics;
 pub mod lyrics_follow;
+pub mod lyrics_view; // #248: Texty's one filtered table (state, filter, counts)
 pub mod metadata;
 pub mod mixer_model;
 pub mod models;
@@ -37,6 +38,7 @@ pub mod prod_env; // #233: the production environment's problems, status and hea
 pub mod program_refusal;
 pub mod query_param; // #256: the one whole-count query parse (hours, days)
 pub mod seek_model;
+pub mod shell; // #248: the shared shell (cut groups, health short names)
 pub mod song_block; // #265: the per-node song block list (the /blok page, the wall title)
 pub mod status_chip;
 pub mod ui_usage; // #256: the dashboard's usage log (wire, client rules, summary, Nastavenia line)

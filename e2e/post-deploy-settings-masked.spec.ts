@@ -112,6 +112,8 @@ test.describe("settings secrets post-deploy verification (#229)", () => {
     // The Nastavenia form shows the stored key as the mask, in a password field.
     await page.goto("/");
     await page.getByTestId("nav-settings").click();
+    // #248: the key lives in the "Texty a AI" category.
+    await page.getByTestId("settings-cat-ai").click();
     const geminiKey = page.getByLabel("API kľúč");
     await expect(geminiKey).toHaveValue(paidAiOff ? "" : SECRET_MASK, { timeout: 10_000 });
     await expect(geminiKey).toHaveAttribute("type", "password");

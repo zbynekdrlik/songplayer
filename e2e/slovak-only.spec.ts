@@ -142,9 +142,12 @@ async function assertSlovakOnly(page: Page) {
   }
   // The nav tabs are Slovak too (exact match on each tab's own text).
   const navLabels = await page
-    .locator("nav.navbar button")
+    .locator("nav.navbar button .nav-label")
     .evaluateAll((els) => els.map((e) => (e.textContent || "").trim()));
-  expect(navLabels.length, "the six nav tabs render (#362: Prezentácie)").toBe(6);
+  // #248: the rail's 8 pages (Blok on the phone bar only) + the phone's "Viac".
+  expect(navLabels, "the nav tabs render (#248 shell)").toEqual([
+    "Program", "Naživo", "Prezent.", "Texty", "Dabing", "Blok", "Stav", "Nastav.", "Viac",
+  ]);
   for (const banned of BANNED_NAV) {
     expect(navLabels, `English nav tab "${banned}" must not appear`).not.toContain(banned);
   }
@@ -167,8 +170,9 @@ test.describe("#194 H: the operator UI is Slovak on every page", () => {
 
   test("Live has no English UI chrome", async ({ page }) => {
     await page.goto("/live");
-    // Open the collapsible add panel so the ImportBox + catalog are scanned too.
-    await page.locator(".live-add-toggle").click();
+    // #248: on a notebook the add panel (ImportBox + catalog) stands open
+    // beside the set list, so it is scanned too.
+    await expect(page.locator(".live-catalog")).toBeVisible({ timeout: 10000 });
     await assertSlovakOnly(page);
   });
 

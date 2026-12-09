@@ -194,7 +194,7 @@ test.describe("#178 live preview <video> post-deploy", () => {
         // Start the ready dub from the Dabing card's song list. Prove that the
         // pipeline decodes (its own transport, #201) before asking for the preview.
         const { pid, videoId } = dub;
-        const row = card.locator(`[data-testid="song-row"][data-video-id="${videoId}"]`);
+        const row = page.getByTestId("ov-songs").locator(`[data-testid="song-row"][data-video-id="${videoId}"]`);
         await expect(row, `video ${videoId} is in the Dabing song list`).toBeVisible({
           timeout: 15_000,
         });

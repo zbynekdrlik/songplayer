@@ -27,11 +27,23 @@ struct VideoRow {
 }
 
 #[component]
-pub fn VideoList(playlist_id: i64) -> impl IntoView {
+pub fn VideoList(
+    playlist_id: i64,
+    /// #248: the playlist's name, for the search field's placeholder.
+    #[prop(optional, into)]
+    playlist_name: String,
+) -> impl IntoView {
     let videos = RwSignal::new(Vec::<VideoRow>::new());
     let error_msg = RwSignal::new(String::new());
     // #177: "len so stemami" filter — keep only stems-ready songs.
     let only_stems = RwSignal::new(false);
+    // #248: the search over title + artist (`sp_core::shell::song_matches`).
+    let query = RwSignal::new(String::new());
+    let placeholder = if playlist_name.is_empty() {
+        "Hľadať skladbu…".to_string()
+    } else {
+        format!("Hľadať v {playlist_name}…")
+    };
 
     // Which row (video id) is currently being edited, and the working
     // song/artist buffers for that row. `None` == no row in edit mode.
@@ -93,6 +105,15 @@ pub fn VideoList(playlist_id: i64) -> impl IntoView {
                         .into_any()
                 }
             }}
+            <div class="video-list-tools">
+            <input
+                type="search"
+                class="video-list-search"
+                data-testid="video-list-search"
+                placeholder=placeholder
+                prop:value=move || query.get()
+                on:input=move |ev| query.set(event_target_value(&ev))
+            />
             <label class="video-list-stems-filter">
                 <input
                     type="checkbox"
@@ -102,6 +123,7 @@ pub fn VideoList(playlist_id: i64) -> impl IntoView {
                 />
                 "len so stemami"
             </label>
+            </div>
             <div class="song-list-head">
                 <span class="song-list-head-name">"Skladba / Interpret"</span>
                 <span class="song-list-head-status">"Stav"</span>
@@ -110,10 +132,17 @@ pub fn VideoList(playlist_id: i64) -> impl IntoView {
                 <For
                     each=move || {
                         let os = only_stems.get();
+                        let q = query.get();
                         videos
                             .get()
                             .into_iter()
                             .filter(|r| passes_stems_filter(os, &r.video))
+                            .filter(|r| {
+                                let v = &r.video;
+                                let title = v.song.as_deref().unwrap_or(&v.title);
+                                let artist = v.artist.as_deref().unwrap_or("");
+                                sp_core::shell::song_matches(&q, title, artist)
+                            })
                             .collect::<Vec<_>>()
                     }
                     // Key on the fields this row RENDERS statically. `For` never

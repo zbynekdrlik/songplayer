@@ -11,6 +11,9 @@ paths:
   - "e2e/playlist-status.spec.ts"
   - "e2e/player-paused.spec.ts"
   - "e2e/dashboard-selector.spec.ts"
+  - "e2e/shell.spec.ts"
+  - "e2e/overview.spec.ts"
+  - "crates/sp-core/src/shell*.rs"
 ---
 
 # sp-ui / e2e mock gotchas
@@ -1175,3 +1178,103 @@ span (trun / tfhd / trex durations) and `mfhd` sequence moved on, the first
 pass every 120 ms, the repeats at real time; the lag beacon is the media
 time sent. A new canned feed (a fixture, a fault knob) keeps that: a mock
 stream that stops is no model of a live one.
+
+## #248 the shared shell (mockup v2, `docs/mockups/songplayer-v2.html`)
+
+- ONE `<nav class="navbar">` for every width: a 72 px icon rail ≥ 901 px, a
+  fixed bottom tab bar ≤ 900 px (Program, Naživo, Prezent., Blok, Viac;
+  `nav-more-item` pages show only in the "Viac" sheet, `nav-phone-only` only
+  on the phone). Same buttons and testids at every width, so a spec's
+  `nav-*` click works at both — except a `nav-more-item` on a phone, which
+  needs `nav-more` first.
+- The top bar's title is a `<span>` (`page-title`), never a heading: pages
+  keep their own `<h1>`/`<h2>` and specs locate them by role + name
+  (`ui-usage.spec.ts` broke on two "Nastavenia" headings).
+- The HealthBar is mounted ONCE: `compact` in the top bar, whole on `/stav`
+  (the top bar's is not mounted there) — two mounts would duplicate every
+  `health-*` testid. Entering or leaving `/stav` therefore remounts it: its
+  polls start again and an open audio panel closes (accepted). A fine segment's compact form hides its text with CSS
+  only (`font-size: 0` + `::after { content: attr(data-short) }`), so
+  `textContent` and every `toContainText` stay as they were; what a spec
+  must SEE (the LAN link) is read on `/stav`.
+- A `fieldset`'s default `min-width` is its content's: one wide form row
+  pushed the 390 px page sideways (`fieldset { min-width: 0 }` globally).
+  `e2e/shell.spec.ts` checks `scrollWidth <= clientWidth` on each page it
+  walks.
+
+### #248 Prehľad (three columns)
+
+- The grid is `.dashboard-body[data-testid="ov-grid"]`: picker | `ov-now`
+  (the `PlaylistCard` with `show_songs=false`) | `ov-songs` (`VideoList`).
+  `.playlist-workspace` is `display: contents`, so the workspace's two
+  children ARE grid items — never give it its own box. ≤ 1250 px the songs
+  go under the player (col 2), ≤ 900 px one column + the picker's `<select>`.
+- The song search is `sp_core::shell::song_matches` (every query word in
+  title or artist, case + Slovak diacritics folded by `shell::fold`); keep
+  matching logic there, tested, never inline in the component.
+- The picker groups rows Hudba / Prezentácie by `cut_groups` only with no
+  `kinds` filter; the row is the `PickerRow` component (one renderer for
+  every group). In the grid the `SP-…` scene label is hidden.
+- `program-source` is the on-program NAME only (no "Na programe:" — the
+  `● Na programe` title stands beside it); the page has no `<h1>`, specs
+  wait on `page-title` "Program".
+
+### #248 Naživo (set list | add panel)
+
+- `/live` wraps the set list (`live-setlist-col`) and the "add songs" panel
+  (`live-add-col`: `LiveCatalog` with its search `live-catalog-search`, then the
+  `ImportBox`) in `.live-grid` (`live-grid`); the shared `Player` sits under it.
+- Above 900 px the grid is `minmax(0,1fr) 380px`, the panel always open and its
+  toggle `display:none`; at ≤ 900 px they stack and the panel folds behind
+  `live-add-toggle`. A spec at the default 1280 viewport must NOT click the
+  toggle (it is hidden) — assert it hidden; the phone case lives in
+  `e2e/live-layout.spec.ts`.
+- The catalog search is the Prehľad rule, `sp_core::shell::song_matches`.
+
+### #248 Texty (one filtered table)
+
+- `/lyrics` = `LyricsQueueCard`, three counts (`lyrics-stat-text` / `-star` /
+  `-missing`), then ONE table `lyrics-table` of every playlist's songs (one
+  `GET /api/v1/lyrics/songs?playlist_id=N` per playlist the store lists, asked
+  once each), rows keyed `(playlist_id, video_id)` — the mock answers every
+  playlist with the same 2 songs, so it shows 6 rows for its 3 playlists.
+- Filters: `lyrics-search` (the Prehľad rule, `song_matches`), the state
+  buttons `lyrics-filter-{all,star,base,missing}` and the select
+  `lyrics-playlist-filter` ("Všetky playlisty" = 0). The counts follow the
+  playlist filter only; `lyrics-reprocess-playlist` shows only with one
+  playlist chosen. State, filter and counts are `sp_core::lyrics_view`.
+- `LyricsPlaylistSection` and `.lyrics-playlist-section` are gone; Texty has
+  no `PlaylistPicker` (its select is the playlist chooser).
+
+### #248 Dabing (the Naživo frame)
+
+- `/dabing` = `.live-grid.dabing-grid` (`dabing-grid`): `dabing-player-col`
+  (the shared `Player`) | `dabing-add-col` (the shared `ImportBox`, then
+  `DabingList`), 380 px above 900 px, stacked below. No `<h2>` — a spec waits
+  on the top bar's `page-title` "Dabing". Layout: `e2e/dabing-layout.spec.ts`.
+
+### #248 Nastavenia (categories, save on change)
+
+- Categories `sp_core::shell::SETTINGS_CATEGORIES` in the left column
+  (`settings-cats`, buttons `settings-cat-<key>`); ONE shown at a time — every
+  block is wrapped in `SettingsCat key=…` and the others get `.settings-hidden`
+  (still in the DOM: the form keeps and sends every field). `/settings#<key>`
+  (and a `hashchange`) opens one; an unknown key opens `program`.
+- A hidden field cannot be clicked/filled and role/label locators skip it:
+  a spec opens the field's category first (`e2e/settings-save.ts`
+  `openCategory`); `toHaveValue` on a hidden field still works.
+  The same holds OUTSIDE `e2e/`: `ci.yml`'s inline "Verify dashboard via
+  Playwright" spec clicks `settings-cat-connections` / `settings-cat-ai`
+  before it looks for "OBS WebSocket" / "Google Gemini" (it failed E2E on
+  ccc54bdd) — grep `.github/workflows` for any text a UI change hides.
+- The main form has NO save button: its `change` (blur / Enter / checkbox /
+  select) saves the whole form (`save`, same payload + "only when changed
+  here" rules). Each committed change = one PATCH, so a spec that clicks a
+  checkbox and types a port sees TWO PATCHes (the last carries both). Wait
+  with `commitSettings` (blurs, waits `settings-save-status` `data-pending`
+  0 + "Uložené"); a save with nothing changed = `submitSettings`
+  (`requestSubmit`). "Zvukové výstupy" and the Resolume hosts keep their own
+  explicit save (a half-typed output saved live would rebuild a running one).
+- No `<h1>`/`data-testid` on the page root: the usage log's `<tag>` fallback
+  spec (`ui-usage.spec.ts`) relies on the Resolume hosts' form having no
+  testid ancestor.
