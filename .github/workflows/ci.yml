@@ -2419,7 +2419,7 @@ jobs:
             });
             await page.goto('http://localhost:8920/');
             // Verify playlists are visible (heading is Slovak since #194 r3b)
-            await expect(page.getByRole('heading', { name: 'Playlisty' })).toBeVisible({ timeout: 15000 });
+            await expect(page.getByTestId('page-title')).toHaveText('Program', { timeout: 15000 });
             // At least one playlist card should be visible
             await expect(page.locator('.playlist-card').first()).toBeVisible({ timeout: 10000 });
             // OBS status should connect within 30s (WebSocket handshake takes time after
