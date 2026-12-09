@@ -237,6 +237,31 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
     ]);
   });
 
+  test("a PC with no display refresh to pace on is not judged on the grid (#365)", () => {
+    const dark = {
+      ...running(160),
+      send_off_grid: 43,
+      vblank_tracking: false,
+      vblank_state: "not_ticking",
+      send_phase_us_p50: 0,
+      slot_repicks: 9,
+    };
+    expect(maxGateFailures(running(100), dark, "no_display_output")).toEqual([]);
+    // The other checks still hold there.
+    expect(maxGateFailures(running(100), { ...dark, failed: 4 }, "no_display_output")).toEqual([
+      "2 boundaries failed",
+    ]);
+    // Arena on a display (SNV's wall output) or any other wall state: judged.
+    for (const wall of ["ok", "display_missing", null]) {
+      expect(maxGateFailures(running(100), dark, wall).join("\n")).toContain("does not tick");
+    }
+    // A ticking primary with Arena on no display is still judged.
+    const ticking = { ...running(160), send_off_grid: 43 };
+    expect(maxGateFailures(running(100), ticking, "no_display_output")).toEqual([
+      "3 boundaries were sent off the display's refresh grid",
+    ]);
+  });
+
   test("at most one new slot pick between the reads", () => {
     expect(MAX_SLOT_REPICKS).toBe(1);
     expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 3 })).toEqual([]);

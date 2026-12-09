@@ -100,6 +100,20 @@ function phaseInRefresh(settingUs: number, periodUs: number): number {
 export const MAX_SLOT_REPICKS = 1;
 
 /**
+ * #365 (owner, 9.12.2026): a PC with NO display refresh to pace on — its
+ * primary does not tick (resolume-pp: a notebook with its lid closed on
+ * purpose) AND Arena draws on no display (`GET /api/v1/wall` state
+ * `no_display_output`: the wall is fed through wall-bridge, which reads
+ * Spout on its own clock). Measured there: DWM composes on demand, its
+ * refresh count moves once per query, so no 60 Hz grid exists to send on.
+ * The grid checks are not judged on such a PC; every other check is.
+ * resolume-snv's wall output ticks, so it keeps the whole gate.
+ */
+export function noDisplayToPaceOn(second: MaxStatus, wallState: string | null): boolean {
+  return second.vblank_state === "not_ticking" && wallState === "no_display_output";
+}
+
+/**
  * Why the box fails the gate between two reads of `max` (`first` before
  * `second`); empty when it passes: the setting on, the 3840×2160 canvas under
  * `SP-program-MAX`, a hardware adapter (never the Basic Render Driver), the
@@ -110,8 +124,13 @@ export const MAX_SLOT_REPICKS = 1;
  * sent on the display's refresh grid, the median at the phase setting,
  * the slot picked anew at most `MAX_SLOT_REPICKS` times; and (#251) while
  * the grid ticks, the median compose start at the compose phase setting.
+ * `wallState` is `GET /api/v1/wall`'s `state` (#365: `noDisplayToPaceOn`).
  */
-export function maxGateFailures(first: MaxStatus, second: MaxStatus): string[] {
+export function maxGateFailures(
+  first: MaxStatus,
+  second: MaxStatus,
+  wallState: string | null = null,
+): string[] {
   const failures: string[] = [];
   if (!second.enabled) failures.push("program_max_enabled is off");
   if (second.width !== 3840 || second.height !== 2160) {
@@ -141,6 +160,7 @@ export function maxGateFailures(first: MaxStatus, second: MaxStatus): string[] {
   if (second.vblank_output === null) {
     failures.push("no display output paces the sends (no vblank tracker)");
   }
+  if (noDisplayToPaceOn(second, wallState)) return failures;
   const offGrid = second.send_off_grid - first.send_off_grid;
   if (offGrid > 0 || !second.vblank_tracking) {
     failures.push(`${offGrid} boundaries were sent off the display's refresh grid`);

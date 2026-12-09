@@ -1071,6 +1071,17 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   INFO). The fallback stays the constant lead: pacing on another output
   was rejected (DWM composes every output on the primary's refresh, the
   measurement above).
+- **No display to pace on = the grid is not judged (#365, owner 9.12.2026).**
+  resolume-pp is a notebook with its lid closed ON PURPOSE (power), Arena
+  draws on no display (wall `no_display_output`, wall-bridge reads Spout).
+  Measured there: `DwmGetCompositionTimingInfo` (pack 1, 292 bytes) reads
+  60 Hz but `cRefresh` moves once per QUERY and `qpcVBlank` lies in the
+  future: DWM composes on demand, no grid exists. dsync is the PC's
+  CLOCK, not a display refresh, and never replaces one. So
+  `max-gate.ts::noDisplayToPaceOn` (primary `not_ticking` AND wall
+  `no_display_output`) skips the grid checks and keeps every other one;
+  resolume-snv has no monitor either but its LED-wall output ticks, so
+  it keeps the whole gate. Never ask the owner to open the lid.
 - **Restarts (owner's old Spout worry, verified 9.10.2026):** a SongPlayer
   restart, clean (4 deploys) or forced (`Stop-Process -Force`), brings
   `SP-program-MAX` back under its exact name in ~10 s (`sender_backoffs`
