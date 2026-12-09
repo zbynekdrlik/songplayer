@@ -3027,8 +3027,60 @@ function remoteBody() {
     last_transition_duration: null,
   };
 }
+// #360: the screen share — mirrors `ShareStatus` (`sp_core::screen_share`)
+// from the mock's one share socket: a hello starts the session, every binary
+// frame is counted by kind (`GET /__mock/share-stats`), a closed socket ends
+// it. The mock sends the status every second like the server.
+let shareSession = null; // { name, has_audio, rate }
+const freshShareStats = () => ({ hellos: 0, key: 0, delta: 0, audio: 0, audio_bytes: 0, refused: 0, first_video: null, silence_frames: 0, taken_back: 0, parts: 0, beats: 0, rates: [] });
+let shareStats = freshShareStats();
+let shareDropped = 7; // since the start; POST /__mock/share-drop: one more
+app.post("/__mock/share-drop", (_req, res) => {
+  shareDropped += 1;
+  res.json({ ok: true });
+});
+function shareBody() {
+  const s = shareSession;
+  return {
+    id: -3,
+    label: "Zdieľanie NB",
+    state: s ? "playing" : "idle",
+    connected: !!s,
+    sharer: s ? s.name : null,
+    has_audio: !!(s && s.has_audio),
+    audio_rate: s && s.has_audio ? s.rate : 0,
+    buffer_ms: s && s.has_audio ? 400 : 0,
+    target_ms: 400,
+    ppm: 0,
+    rate_ppm: 0,
+    locked: false,
+    underruns: 0,
+    decode_errors: 0,
+    video_dropped: shareDropped,
+    fps_in: s ? 30 : 0,
+    pictures: shareStats.key + shareStats.delta,
+    shown: shareStats.key + shareStats.delta,
+    skips: 0,
+    overflow_frames: 0,
+    sound_frames: shareStats.audio_bytes / 4,
+    filled_frames: shareStats.silence_frames - shareStats.taken_back,
+    video_size: null,
+    sessions: shareStats.hellos,
+    refused: shareStats.refused,
+    boundaries: 0,
+    resyncs: 0,
+  };
+}
+app.get("/__mock/share-stats", (_req, res) => {
+  res.json({ ...shareStats, connected: !!shareSession });
+});
+app.post("/__mock/share-reset", (_req, res) => {
+  shareStats = freshShareStats();
+  res.json({ ok: true });
+});
+
 app.get("/api/v1/program", (_req, res) => {
-  res.json({ ...programBody(), input: inputBody(), remote: remoteBody() });
+  res.json({ ...programBody(), input: inputBody(), share: shareBody(), remote: remoteBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
   const source = Number(req.body?.source);
@@ -3036,6 +3088,12 @@ app.post("/api/v1/program/cut", (req, res) => {
     // #212: the NDI input is a source only while it is enabled with a source.
     if (!ndiInputEnabled() || (settings.ndi_input_source || "").trim() === "") {
       res.status(404).send("the NDI input is disabled or has no source");
+      return;
+    }
+  } else if (source === -3) {
+    // #360: the screen share is a source only while a sharer is connected.
+    if (!shareSession) {
+      res.status(404).send("nobody shares a screen");
       return;
     }
   } else if (source !== -2 && !activePlaylists().some((p) => p.id === source)) {
@@ -3048,7 +3106,7 @@ app.post("/api/v1/program/cut", (req, res) => {
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
   // refused (409), nothing changes, and it is recorded as a keep.
-  const refusal = source === -1 || source === -2 ? null : cutRefusal(source);
+  const refusal = source === -1 || source === -2 || source === -3 ? null : cutRefusal(source);
   if (refusal !== null) {
     programLastRemoteCut = {
       scene: String(source),
@@ -3066,8 +3124,14 @@ app.post("/api/v1/program/cut", (req, res) => {
   const playlist = activePlaylists().find((p) => p.id === source);
   programLastRemoteCut = {
     scene:
-      source === -1 ? "OBS manuál" : source === -2 ? "Blank" : asciiLower(playlist.ndi_output_name),
-    action: source === -1 ? "input" : source === -2 ? "blank" : "playlist",
+      source === -1
+        ? "OBS manuál"
+        : source === -2
+          ? "Blank"
+          : source === -3
+            ? "Zdieľanie NB"
+            : asciiLower(playlist.ndi_output_name),
+    action: source === -1 ? "input" : source === -2 ? "blank" : source === -3 ? "share" : "playlist",
     source,
     reason: null,
     cut_boundary_100ns: null,
@@ -3086,7 +3150,7 @@ app.post("/api/v1/program/cut", (req, res) => {
     };
     if (playingOffAir.delete(source)) broadcastPlaybackState(source, "Playing", "Playing");
   }
-  res.json({ ...programBody(), input: inputBody(), remote: remoteBody() });
+  res.json({ ...programBody(), input: inputBody(), share: shareBody(), remote: remoteBody() });
 });
 // #147: mirrors `GET /api/v1/program/trace` (`playback::program_trace::
 // TraceAnswer`): the mock runs no SP-program sender, so the trace holds no
@@ -3718,6 +3782,59 @@ const server = createServer(app);
 // socket before the second server could handle it). #178.
 const wss = new WebSocketServer({ noServer: true });
 const previewWss = new WebSocketServer({ noServer: true });
+const shareWss = new WebSocketServer({ noServer: true });
+shareWss.on("connection", (ws) => {
+  let mine = false;
+  const tick = setInterval(() => {
+    if (mine) ws.send(JSON.stringify(shareBody()));
+  }, 1000);
+  ws.on("message", (data, isBinary) => {
+    if (!mine) {
+      if (isBinary) return ws.close(4400, "the first message must be the hello");
+      let hello;
+      try {
+        hello = JSON.parse(String(data));
+      } catch {
+        return ws.close(4400, "bad hello");
+      }
+      if (hello.type !== "hello" || !String(hello.video?.codec || "").startsWith("avc1.")) {
+        return ws.close(4400, "bad hello");
+      }
+      if (shareSession) {
+        shareStats.refused += 1;
+        return ws.close(4409, `už zdieľa: ${shareSession.name}`);
+      }
+      mine = true;
+      shareStats.hellos += 1;
+      shareSession = { name: hello.name, has_audio: !!hello.audio, rate: hello.audio?.rate || 0 };
+      return;
+    }
+    if (!isBinary) {
+      const msg = JSON.parse(String(data));
+      if (msg.type === "beat") shareStats.beats += 1;
+      if (msg.type === "audio") {
+        shareStats.rates.push(msg.rate);
+        shareSession.rate = msg.rate;
+      }
+      return;
+    }
+    const kind = data[0];
+    if (kind === 6) shareStats.parts += 1;
+    if (kind === 4) shareStats.silence_frames += data.readUInt32LE(9);
+    if (kind === 5) shareStats.taken_back += data.readUInt32LE(9);
+    if ((kind === 1 || kind === 2) && shareStats.first_video === null) shareStats.first_video = kind;
+    if (kind === 1) shareStats.key += 1;
+    else if (kind === 2) shareStats.delta += 1;
+    else if (kind === 3) {
+      shareStats.audio += 1;
+      shareStats.audio_bytes += data.length - 9;
+    }
+  });
+  ws.on("close", () => {
+    clearInterval(tick);
+    if (mine) shareSession = null;
+  });
+});
 const PREVIEW_WS_RE = /^\/api\/v1\/playback\/(\d+)\/preview\.ws$/;
 
 server.on("upgrade", (req, socket, head) => {
@@ -3728,7 +3845,9 @@ server.on("upgrade", (req, socket, head) => {
     socket.destroy();
     return;
   }
-  if (pathname === "/api/v1/ws") {
+  if (pathname === "/api/v1/share/ws") {
+    shareWss.handleUpgrade(req, socket, head, (ws) => shareWss.emit("connection", ws, req));
+  } else if (pathname === "/api/v1/ws") {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   } else if (PREVIEW_WS_RE.test(pathname)) {
     previewWss.handleUpgrade(req, socket, head, (ws) =>

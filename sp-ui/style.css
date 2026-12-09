@@ -314,6 +314,16 @@ body {
     font-weight: 700;
 }
 .program-error { color: var(--error); min-height: 1.2em; font-size: 0.85rem; }
+/* #360: the link to /zdielat and the share page. */
+.program-share-link { display: inline-block; margin-top: 6px; font-size: 0.85rem; color: var(--text-muted, #9aa3c7); }
+.share-page { max-width: 640px; display: flex; flex-direction: column; gap: 12px; }
+.share-page p { margin: 0; }
+.share-choices, .share-intro { color: var(--text-muted, #9aa3c7); font-size: 0.9rem; }
+.share-insecure { color: var(--warning, #f0b429); }
+.share-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.share-buttons button { min-height: 44px; padding: 0 18px; }
+.share-status { min-height: 1.2em; font-weight: 600; }
+.share-error { color: var(--error); min-height: 1.2em; font-size: 0.9rem; }
 .playlist-workspace { flex: 1 1 auto; min-width: 0; }
 
 /* The native dropdown is the mobile control — hidden on desktop, where the
