@@ -1,0 +1,265 @@
+use std::time::Duration;
+
+use sp_core::config::{PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL};
+use sp_core::screen_share::{
+    AudioHello, Hello, STATE_BUFFERING, STATE_IDLE, STATE_PLAYING, VideoHello,
+};
+
+use super::video::AccessUnit;
+use super::{DEFAULT_RATE, InputFigures, ShareShared};
+
+pub(crate) fn hello(name: &str, rate: Option<u32>) -> Hello {
+    Hello {
+        kind: "hello".into(),
+        name: name.into(),
+        video: VideoHello {
+            codec: "avc1.42E028".into(),
+            width: 1920,
+            height: 1080,
+        },
+        audio: rate.map(|rate| AudioHello { rate, channels: 2 }),
+    }
+}
+
+fn key(ts_us: i64) -> AccessUnit {
+    AccessUnit {
+        key: true,
+        ts_us,
+        data: vec![1],
+    }
+}
+
+#[test]
+fn one_sharer_at_a_time_and_a_second_is_refused_by_name() {
+    let s = ShareShared::default();
+    let g1 = s.claim(&hello("Chrome Windows", Some(44_100))).unwrap();
+    assert_eq!(g1, 1);
+    let info = s.session().unwrap();
+    assert_eq!(info.name, "Chrome Windows");
+    assert_eq!(info.audio_rate, Some(44_100));
+    assert_eq!(s.playout().rate(), 44_100);
+    assert_eq!(s.claim(&hello("Mac", None)), Err("Chrome Windows".into()));
+    let status = s.status();
+    assert_eq!(status.refused, 1);
+    assert_eq!(status.sessions, 1);
+    s.release(g1 + 7);
+    assert!(s.session().is_some(), "a stale release keeps the session");
+    s.release(g1);
+    assert!(s.session().is_none());
+    let g2 = s.claim(&hello("Mac", None)).unwrap();
+    assert_eq!(g2, 2);
+    assert_eq!(s.playout().rate(), DEFAULT_RATE);
+    assert_eq!(s.status().sessions, 2);
+}
+
+#[test]
+fn a_stale_session_s_frames_are_dropped() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", Some(48_000))).unwrap();
+    assert!(s.push_audio(g, 0, &[0.1; 4]));
+    assert!(!s.push_audio(g + 1, 0, &[0.1; 4]));
+    assert_eq!(s.playout().frames(), 2);
+    assert!(s.push_video(g, key(5), 100));
+    assert!(!s.push_video(g + 1, key(6), 100));
+    assert_eq!(s.video().queued(), 1);
+    s.release(g);
+    assert!(!s.push_audio(g, 0, &[0.1; 4]));
+    assert!(!s.push_video(g, key(7), 200));
+    assert_eq!(s.video().queued(), 0, "a release drops the queued units");
+}
+
+#[test]
+fn a_new_session_starts_empty() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", Some(48_000))).unwrap();
+    s.push_audio(g, 0, &[0.1; 8]);
+    s.push_video(g, key(0), 1_000);
+    s.release(g);
+    s.claim(&hello("b", Some(48_000))).unwrap();
+    assert_eq!(s.playout().frames(), 0);
+    assert_eq!(s.video().queued(), 0);
+    assert_eq!(s.arrival_play_ts(5_000, 0), None);
+}
+
+#[test]
+fn the_arrival_clock_and_the_fps_follow_the_pictures() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", None)).unwrap();
+    for k in 0..40i64 {
+        // 30 pictures a second, each arriving 80 ms after its capture.
+        s.push_video(g, key(k * 33_333), k * 33_333 + 80_000);
+    }
+    assert_eq!(s.arrival_play_ts(2_000_000, 400_000), Some(1_520_000));
+    // The arrivals less than 1 s before the newest: k = 9..=39.
+    assert_eq!(s.status().fps_in, 31.0);
+}
+
+#[test]
+fn the_status_reports_the_session_and_the_threads_figures() {
+    let s = ShareShared::default();
+    let idle = s.status();
+    assert_eq!(idle.id, PROGRAM_SHARE_ID);
+    assert_eq!(idle.label, PROGRAM_SHARE_LABEL);
+    assert_eq!(idle.state, STATE_IDLE);
+    assert!(!idle.connected && !idle.has_audio);
+    assert_eq!((idle.sharer, idle.audio_rate, idle.fps_in), (None, 0, 0.0));
+    s.set_input(InputFigures {
+        state: STATE_BUFFERING,
+        target_ms: 500.0,
+        ppm: 12.5,
+        rate_ppm: -3.0,
+        locked: true,
+        underruns: 2,
+        skips: 6,
+        shown: 5,
+        boundaries: 99,
+        resyncs: 1,
+    });
+    {
+        let mut d = s.decode_figures();
+        d.pictures = 7;
+        d.decode_errors = 3;
+        d.video_size = Some((1280, 720));
+    }
+    // Still idle while nobody shares, whatever the input says.
+    assert_eq!(s.status().state, STATE_IDLE);
+    let g = s.claim(&hello("NB", Some(48_000))).unwrap();
+    s.push_audio(g, 0, &vec![0.0; 2 * 4_800]);
+    let st = s.status();
+    assert_eq!(st.state, STATE_BUFFERING);
+    assert!(st.connected && st.has_audio);
+    assert_eq!(st.sharer.as_deref(), Some("NB"));
+    assert_eq!(st.audio_rate, 48_000);
+    assert!((st.buffer_ms - 100.0).abs() < 1e-9);
+    assert_eq!(
+        (st.target_ms, st.ppm, st.rate_ppm, st.locked),
+        (500.0, 12.5, -3.0, true)
+    );
+    assert_eq!((st.underruns, st.boundaries, st.resyncs), (2, 99, 1));
+    assert_eq!((st.skips, st.overflow_frames), (6, 0));
+    assert_eq!((st.pictures, st.decode_errors, st.shown), (7, 3, 5));
+    assert_eq!(st.video_size.as_deref(), Some("1280x720"));
+    s.release(g);
+    s.claim(&hello("window", None)).unwrap();
+    let st = s.status();
+    assert_eq!(
+        st.state, STATE_PLAYING,
+        "a share with no sound plays at once"
+    );
+    assert_eq!((st.audio_rate, st.buffer_ms), (0, 0.0));
+}
+
+#[test]
+fn a_wait_for_a_unit_returns_one_pushed_meanwhile_or_times_out() {
+    let s = std::sync::Arc::new(ShareShared::default());
+    let g = s.claim(&hello("a", None)).unwrap();
+    assert!(s.wait_for_unit(Duration::from_millis(1)).is_none());
+    let pusher = s.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        pusher.push_video(g, key(9), 0);
+    });
+    let mut got = None;
+    for _ in 0..200 {
+        got = s.wait_for_unit(Duration::from_millis(50));
+        if got.is_some() {
+            break;
+        }
+    }
+    t.join().unwrap();
+    assert_eq!(got.map(|(_, a)| a.ts_us), Some(9));
+}
+
+#[test]
+fn stop_and_running_flags() {
+    let s = ShareShared::default();
+    assert!(!s.is_stopped() && !s.is_running());
+    s.set_running(true);
+    assert!(s.is_running());
+    s.set_running(false);
+    assert!(!s.is_running());
+    s.stop();
+    assert!(s.is_stopped());
+}
+
+#[test]
+fn late_sound_after_played_silence_counts_as_one_underrun() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", Some(48_000))).unwrap();
+    assert!(s.push_silence(g, 0, 1_000));
+    assert!(!s.push_silence(g + 1, 0, 1_000));
+    assert_eq!(s.playout().frames(), 1_000);
+    assert!(s.take_back_silence(g, 400));
+    assert_eq!(s.status().underruns, 0, "all of it was unplayed");
+    assert_eq!(s.status().filled_frames, 600);
+    s.playout().skip(500);
+    assert!(!s.take_back_silence(g + 1, 300));
+    assert!(s.take_back_silence(g, 300));
+    assert_eq!(s.playout().frames(), 0);
+    assert_eq!(s.status().underruns, 1, "200 frames stood inside the sound");
+}
+
+#[test]
+fn a_new_rate_starts_a_fresh_buffer_the_same_rate_none() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", Some(48_000))).unwrap();
+    s.push_audio(g, 0, &[0.1; 8]);
+    assert!(s.set_audio_rate(g, 48_000));
+    assert_eq!(s.playout().frames(), 4);
+    assert!(!s.set_audio_rate(g + 1, 44_100));
+    assert_eq!(s.playout().rate(), 48_000);
+    assert!(s.set_audio_rate(g, 44_100));
+    assert_eq!(s.playout().frames(), 0);
+    assert_eq!(s.playout().rate(), 44_100);
+    assert_eq!(s.status().audio_rate, 44_100);
+    assert_eq!(s.session().unwrap().generation, g);
+}
+
+#[test]
+fn the_status_counts_the_sound_the_fill_and_what_a_full_buffer_dropped() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", Some(8_000))).unwrap();
+    s.push_audio(g, 0, &[0.1; 2 * 500]);
+    s.push_silence(g, 0, 31_500);
+    let st = s.status();
+    assert_eq!((st.sound_frames, st.filled_frames), (500, 31_500));
+    assert_eq!(st.overflow_frames, 0, "4 s at 8 kHz: exactly full");
+    s.push_silence(g, 0, 7);
+    s.push_audio(g, 0, &[0.1; 2 * 5]);
+    let st = s.status();
+    assert_eq!((st.sound_frames, st.filled_frames), (505, 31_507));
+    assert_eq!(st.overflow_frames, 12);
+    // Since the start, over sessions.
+    s.release(g);
+    s.claim(&hello("b", Some(8_000))).unwrap();
+    assert_eq!(s.status().overflow_frames, 12);
+}
+
+#[test]
+fn every_session_and_rate_has_a_buffer_of_its_own() {
+    let s = ShareShared::default();
+    let g = s.claim(&hello("a", Some(48_000))).unwrap();
+    let first = s.session().unwrap().epoch;
+    assert!(first > 0, "never the buffer from before any session");
+    assert_eq!(s.playout().epoch(), first);
+    s.set_audio_rate(g, 44_100);
+    let second = s.session().unwrap().epoch;
+    assert!(second > first);
+    assert_eq!(s.playout().epoch(), second);
+    s.release(g);
+    s.claim(&hello("b", None)).unwrap();
+    assert!(s.session().unwrap().epoch > second);
+}
+
+#[test]
+fn share_sockets_are_bounded_and_a_closed_one_gives_its_place_free() {
+    use super::MAX_SOCKETS;
+    let s = std::sync::Arc::new(ShareShared::default());
+    let mut seats: Vec<_> = (0..MAX_SOCKETS).map(|_| s.open_socket().unwrap()).collect();
+    assert!(s.open_socket().is_none());
+    assert!(s.open_socket().is_none(), "a refusal takes no place");
+    seats.pop();
+    let again = s.open_socket();
+    assert!(again.is_some());
+    assert!(s.open_socket().is_none());
+}
