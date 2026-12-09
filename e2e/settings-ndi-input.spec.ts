@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #212 (B3 of EPIC #174): the Nastavenia "Vstup NDI „OBS manuál“" fieldset —
 // the enable toggle and the full NDI source name ("MACHINE (stream)"). A real
@@ -29,6 +30,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "inputs");
   await expect(page.locator('[data-testid="settings-ndi-input"]')).toBeVisible({
     timeout: 10000,
   });
@@ -49,12 +51,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {
@@ -93,9 +90,11 @@ test("the NDI input defaults to off with no source; one save sends both and they
   await source.fill("CG-OBS (manual)");
   await save(page);
 
-  expect(patches).toHaveLength(1);
-  expect(patches[0]["ndi_input_enabled"]).toBe("true");
-  expect(patches[0]["ndi_input_source"]).toBe("CG-OBS (manual)");
+  // #248: the click saved at once, the source when it was committed; the
+  // last save carries both.
+  expect(patches).toHaveLength(2);
+  expect(patches[1]["ndi_input_enabled"]).toBe("true");
+  expect(patches[1]["ndi_input_source"]).toBe("CG-OBS (manual)");
 
   // Backend effect: the stored settings drive the program's `input` block.
   const program = await (await request.get("/api/v1/program")).json();

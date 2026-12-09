@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // #229 item C (the owner's ruling, 8.10.2026): Nastavenia "Platené AI" —
 // the node's paid-AI switch `paid_ai_enabled`. A real user opens the
@@ -29,6 +30,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "ai");
   await expect(page.locator('[data-testid="settings-paid-ai"]')).toBeVisible({
     timeout: 10000,
   });
@@ -49,12 +51,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {

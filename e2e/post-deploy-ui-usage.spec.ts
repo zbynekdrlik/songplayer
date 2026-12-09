@@ -114,7 +114,7 @@ test.describe("the dashboard's usage log post-deploy verification (#256)", () =>
     ).toEqual([]);
 
     // Nastavenia's line reads the node's own summary.
-    await page.goto("/settings");
+    await page.goto("/settings#system"); // #248: "Systém a dáta"
     const line = page.getByTestId("ui-usage-line");
     await expect(line).toHaveText(/^Záznam používania: /, { timeout: 15_000 });
     await expect(line).not.toHaveText(/načítavam|nedostupný/, { timeout: 15_000 });

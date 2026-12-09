@@ -202,7 +202,8 @@ test("settings tab navigates", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
   await page.click('[data-testid="nav-settings"]');
-  await expect(page.locator("text=OBS WebSocket")).toBeVisible({
+  // #248: Nastavenia opens on its first category, "Program a prechody".
+  await expect(page.getByTestId("settings-program-transition")).toBeVisible({
     timeout: 5000,
   });
 });
@@ -274,7 +275,8 @@ test("navigating away from the Dashboard does not panic a disposed signal", asyn
   });
 
   await page.locator('[data-testid="nav-settings"]').click();
-  await expect(page.locator("text=OBS WebSocket")).toBeVisible({
+  // #248: Nastavenia opens on its first category, "Program a prechody".
+  await expect(page.getByTestId("settings-program-transition")).toBeVisible({
     timeout: 5000,
   });
 
@@ -484,7 +486,10 @@ test("a live pacing-enabled UNLOCKED output turns the header badge red UNLOCKED 
 
 test("lyrics song row gender toggle cycles auto→♂→♀ and PATCHes (#152)", async ({
   page,
+  request,
 }) => {
+  // The mock keeps the override across tests: start from auto.
+  await request.patch("/api/v1/lyrics/songs/1/translation-gender", { data: { gender: null } });
   // The translator prompt frames first-person lines as spoken by a specific
   // grandparent so gendered Slovak forms come out right; the per-song toggle
   // overrides that gender. Navigate via the Dashboard nav — a direct /lyrics

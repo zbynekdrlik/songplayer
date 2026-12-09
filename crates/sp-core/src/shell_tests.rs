@@ -73,3 +73,17 @@ fn a_song_matches_when_every_query_word_is_in_title_or_artist() {
     assert!(!song_matches("gloria noel", "Gloria", "C. Gayle"));
     assert!(!song_matches("lift", "Gloria", "C. Gayle"));
 }
+
+#[test]
+fn a_settings_hash_opens_its_category_and_anything_else_the_first() {
+    assert_eq!(settings_category("#ai"), "ai");
+    assert_eq!(settings_category("system"), "system");
+    assert_eq!(settings_category("#connections"), "connections");
+    assert_eq!(settings_category(""), "program");
+    assert_eq!(settings_category("#nope"), "program");
+    let keys: Vec<_> = SETTINGS_CATEGORIES.iter().map(|(k, _)| *k).collect();
+    let mut unique = keys.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len());
+}

@@ -100,15 +100,16 @@ test("a person's clicks, change and submit arrive as exactly those events, page 
   await expect(page.getByTestId("settings-gemini-model")).toHaveValue("gemini-2.5-flash", {
     timeout: 10000,
   });
-  // A heading has no `data-testid` (nor does any ancestor): it shows up as
-  // its tag, a gap in the ids.
-  await page.getByRole("heading", { name: "Nastavenia", exact: true }).click();
+  // #248: a category click, then a change (the form saves it at once).
+  await page.getByTestId("settings-cat-program").click();
   await page.getByTestId("settings-program-transition-kind").selectOption("cut");
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.getByRole("button", { name: "Uložiť nastavenia", exact: true }).click();
-  await saved;
+  await expect(page.getByTestId("settings-save-status")).toHaveText("Uložené");
+  // A heading has no `data-testid` (nor does any ancestor): it shows up as
+  // its tag, a gap in the ids. So do the Resolume hosts' add form and its
+  // button, which submits it.
+  await page.getByTestId("settings-cat-connections").click();
+  await page.getByRole("heading", { name: "Hostitelia Resolume", exact: true }).click();
+  await page.getByRole("button", { name: "Pridať hostiteľa", exact: true }).click();
   await page.getByTestId("nav-dashboard").click();
   await expect(page.getByTestId("nav-dashboard")).toHaveClass(/active/);
   await hide(page);
@@ -118,8 +119,10 @@ test("a person's clicks, change and submit arrive as exactly those events, page 
     { page: "/", control: "nav-dashboard", kind: "click" },
     { page: "/", control: "nav-settings", kind: "click" },
     { page: "/settings", control: "", kind: "page" },
-    { page: "/settings", control: "<h1>", kind: "click" },
+    { page: "/settings", control: "settings-cat-program", kind: "click" },
     { page: "/settings", control: "settings-program-transition-kind", kind: "change" },
+    { page: "/settings", control: "settings-cat-connections", kind: "click" },
+    { page: "/settings", control: "<h2>", kind: "click" },
     { page: "/settings", control: "<button>", kind: "click" },
     { page: "/settings", control: "<form>", kind: "submit" },
     { page: "/settings", control: "nav-dashboard", kind: "click" },

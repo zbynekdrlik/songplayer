@@ -29,6 +29,7 @@ pub mod preview_video;
 pub mod program_control; // #209 the Program control (NDI SP-program)
 pub mod resolume_hosts;
 pub mod selection;
+pub mod settings_cat;
 pub mod settings_form;
 pub mod song_row;
 pub mod state_block;

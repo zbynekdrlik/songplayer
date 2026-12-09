@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { commitSettings, openCategory } from "./settings-save";
 
 // E2E coverage for the Nastavenia "Dabing" fieldset (#184 round C, round H step
 // 2): the "Hlas dabingu" select (default `speaker` = the speaker's own voice) and
@@ -36,10 +37,10 @@ test.afterEach(async () => {
   expect(real).toEqual([]);
 });
 
-test("Nastavenia defaults to the speaker's voice + the default model, and one save PATCHes both (#184)", async ({
+test("Nastavenia defaults to the speaker's voice + the default model, and each committed change saves (#184, #248)", async ({
   page,
 }) => {
-  // Count every settings PATCH so we can prove exactly one fires on save.
+  // Count every settings PATCH: one per committed change (#248).
   let settingsPatches = 0;
   let lastPatchBody: Record<string, unknown> | null = null;
   page.on("request", (req) => {
@@ -58,6 +59,7 @@ test("Nastavenia defaults to the speaker's voice + the default model, and one sa
 
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "dabing");
 
   const select = page.locator('[data-testid="settings-dub-voice"]');
   await expect(select).toBeVisible({ timeout: 10000 });
@@ -72,18 +74,16 @@ test("Nastavenia defaults to the speaker's voice + the default model, and one sa
   const model = page.locator('[data-testid="settings-dub-model"]');
   await expect(model).toHaveValue(DEFAULT_MODEL);
 
-  // Pin a prebuilt voice, switch the model, and save the form.
+  // Pin a prebuilt voice (saved at once, #248), then switch the model and
+  // commit it.
   await select.selectOption("Kore");
+  await commitSettings(page);
   await model.fill("gemini-4-live-translate");
-  const patchPromise = page.waitForRequest(
-    (req) =>
-      req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await patchPromise;
+  await commitSettings(page);
 
-  // Exactly ONE PATCH, carrying the chosen dub_voice AND dub_model.
-  expect(settingsPatches).toBe(1);
+  // Two saves, one per committed change; the last carries the chosen
+  // dub_voice AND dub_model.
+  expect(settingsPatches).toBe(2);
   expect(lastPatchBody).not.toBeNull();
   expect(lastPatchBody!["dub_voice"]).toBe("Kore");
   expect(lastPatchBody!["dub_model"]).toBe("gemini-4-live-translate");

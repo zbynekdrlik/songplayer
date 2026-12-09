@@ -78,6 +78,31 @@ pub fn song_matches(query: &str, title: &str, artist: &str) -> bool {
     fold(query).split_whitespace().all(|w| hay.contains(w))
 }
 
+/// #248 Nastavenia's categories (mockup v2), in the left column's order:
+/// the key (`/settings#<key>`, the `data-cat` of each block) and its label.
+pub const SETTINGS_CATEGORIES: [(&str, &str); 9] = [
+    ("program", "Program a prechody"),
+    ("outputs", "Zvukové výstupy"),
+    ("playlist-audio", "Zvuk playlistov"),
+    ("video", "Video a výstupy Spout"),
+    ("ai", "Texty a AI"),
+    ("dabing", "Dabing"),
+    ("inputs", "Vstupy (NDI, Companion)"),
+    ("connections", "Pripojenia (OBS, Resolume)"),
+    ("system", "Systém a dáta"),
+];
+
+/// The category a `/settings` URL hash opens (`#ai`, `ai`); an empty or
+/// unknown one opens the first.
+pub fn settings_category(hash: &str) -> &'static str {
+    let key = hash.trim_start_matches('#');
+    SETTINGS_CATEGORIES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(k, _)| *k)
+        .unwrap_or(SETTINGS_CATEGORIES[0].0)
+}
+
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;

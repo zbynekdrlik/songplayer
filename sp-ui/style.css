@@ -707,7 +707,7 @@ body {
 
 /* ---- Settings ---- */
 
-.settings-page { max-width: 700px; }
+.settings-page { max-width: 1000px; }
 .settings-page h1 { margin-bottom: 16px; }
 .settings-page h2 { margin-top: 8px; margin-bottom: 12px; }
 .settings-page hr { border-color: var(--border); margin: 24px 0; }
@@ -2390,3 +2390,41 @@ body {
    ImportBox + dub list, 380 px; stacked at ≤ 900 px. */
 .dabing-grid > section { min-width: 0; }
 .dabing-add-col { display: flex; flex-direction: column; gap: 10px; }
+
+/* #248 Nastavenia (mockup v2): categories on the left, one shown at a time;
+   on a phone the categories wrap above the content. */
+.settings-layout {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+.settings-cats {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px;
+    position: sticky;
+    top: 8px;
+}
+.settings-cat-btn {
+    text-align: left;
+    background: transparent;
+    color: var(--text-dim);
+    border: 0;
+    border-radius: 6px;
+    padding: 8px 10px;
+    cursor: pointer;
+}
+.settings-cat-btn:hover { background: var(--bg-raised); color: var(--text); }
+.settings-cat-btn.on { background: var(--accent-soft); color: var(--text); }
+.settings-body { min-width: 0; }
+.settings-hidden { display: none; }
+@media (max-width: 900px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    .settings-cats { flex-direction: row; flex-wrap: wrap; position: static; }
+    .settings-cat-btn { padding: 6px 8px; }
+}

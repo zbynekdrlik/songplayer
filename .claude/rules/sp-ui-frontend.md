@@ -1252,3 +1252,25 @@ stream that stops is no model of a live one.
   (the shared `Player`) | `dabing-add-col` (the shared `ImportBox`, then
   `DabingList`), 380 px above 900 px, stacked below. No `<h2>` — a spec waits
   on the top bar's `page-title` "Dabing". Layout: `e2e/dabing-layout.spec.ts`.
+
+### #248 Nastavenia (categories, save on change)
+
+- Categories `sp_core::shell::SETTINGS_CATEGORIES` in the left column
+  (`settings-cats`, buttons `settings-cat-<key>`); ONE shown at a time — every
+  block is wrapped in `SettingsCat key=…` and the others get `.settings-hidden`
+  (still in the DOM: the form keeps and sends every field). `/settings#<key>`
+  (and a `hashchange`) opens one; an unknown key opens `program`.
+- A hidden field cannot be clicked/filled and role/label locators skip it:
+  a spec opens the field's category first (`e2e/settings-save.ts`
+  `openCategory`); `toHaveValue` on a hidden field still works.
+- The main form has NO save button: its `change` (blur / Enter / checkbox /
+  select) saves the whole form (`save`, same payload + "only when changed
+  here" rules). Each committed change = one PATCH, so a spec that clicks a
+  checkbox and types a port sees TWO PATCHes (the last carries both). Wait
+  with `commitSettings` (blurs, waits `settings-save-status` `data-pending`
+  0 + "Uložené"); a save with nothing changed = `submitSettings`
+  (`requestSubmit`). "Zvukové výstupy" and the Resolume hosts keep their own
+  explicit save (a half-typed output saved live would rebuild a running one).
+- No `<h1>`/`data-testid` on the page root: the usage log's `<tag>` fallback
+  spec (`ui-usage.spec.ts`) relies on the Resolume hosts' form having no
+  testid ancestor.

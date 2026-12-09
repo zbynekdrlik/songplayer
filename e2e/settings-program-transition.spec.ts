@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { commitSettings, openCategory, submitSettings } from "./settings-save";
 
 // #215 (B5 of EPIC #174): the Nastavenia "Prechody programu (SP-program)"
 // fieldset — the transition every program cut uses: a fade of N ms (the
@@ -33,6 +34,7 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
+  await openCategory(page, "program");
   await expect(
     page.locator('[data-testid="settings-program-transition"]'),
   ).toBeVisible({ timeout: 10000 });
@@ -53,12 +55,7 @@ function settingsPatches(page: Page): Record<string, unknown>[] {
 }
 
 async function save(page: Page) {
-  const saved = page.waitForRequest(
-    (req) => req.method() === "PATCH" && /\/api\/v1\/settings$/.test(req.url()),
-  );
-  await page.locator('.settings-form button[type="submit"]').click();
-  await saved;
-  await expect(page.locator(".save-status")).toHaveText("Uložené");
+  await commitSettings(page);
 }
 
 test.beforeEach(async ({ page, request }) => {
@@ -179,7 +176,7 @@ test("a stored retired `obs` reads as the default fade and saves as fade (#221 L
   await expect(kind).toHaveValue("fade");
   let program = await (await request.get("/api/v1/program")).json();
   expect(program.transition.source).toBe("fallback");
-  await save(page);
+  await submitSettings(page);
   expect(patches).toHaveLength(1);
   expect(patches[0]["program_transition"]).toBe("fade");
   expect(patches[0]).not.toHaveProperty("program_follow_obs");
