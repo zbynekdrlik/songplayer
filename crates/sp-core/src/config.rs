@@ -453,6 +453,10 @@ pub const PROGRAM_INPUT_LABEL: &str = "OBS manuál";
 pub const PROGRAM_BLANK_ID: i64 = -2;
 /// #245: Blank's scene name (the facade, Companion) and its dashboard label.
 pub const PROGRAM_BLANK_LABEL: &str = "Blank";
+/// #360: the program-bus source id of the notebook screen share.
+pub const PROGRAM_SHARE_ID: i64 = -3;
+/// #360: its label on the dashboard Program control.
+pub const PROGRAM_SHARE_LABEL: &str = "Zdieľanie NB";
 
 /// #245: whether a pressed scene name is Blank (ASCII case ignored, like
 /// the playlist scenes).
@@ -531,6 +535,8 @@ mod tests {
     #[test]
     fn blank_is_its_own_source_and_scene() {
         assert_eq!(PROGRAM_BLANK_ID, -2);
+        assert_eq!(PROGRAM_SHARE_ID, -3);
+        assert_eq!(PROGRAM_SHARE_LABEL, "Zdieľanie NB");
         assert_eq!(PROGRAM_BLANK_LABEL, "Blank");
         for scene in ["Blank", "blank", "BLANK"] {
             assert!(is_blank_scene(scene), "{scene}");
