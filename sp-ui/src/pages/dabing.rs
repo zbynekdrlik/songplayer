@@ -58,15 +58,22 @@ pub fn DabingPage() -> impl IntoView {
 
     view! {
         <div class="dabing-page">
-            <h2>"Dabing"</h2>
-            // #194: the ONE shared player for the Dabing playlist output. The
-            // rows' play action below start a video on this same output, shown here.
-            {move || match player_pid.get() {
-                Some(id) => view! { <Player playlist_id=id /> }.into_any(),
-                None => view! { <span></span> }.into_any(),
-            }}
-            <ImportBox target=ImportTarget::Dabing on_imported=on_imported />
-            <DabingList />
+            // #248 (mockup v2): the Naživo frame — the shared Player on the
+            // left, the "add" column (the shared ImportBox, then the dub list)
+            // 380 px on the right; stacked at ≤ 900 px. The page title is the
+            // top bar's.
+            <div class="live-grid dabing-grid" data-testid="dabing-grid">
+                <section class="dabing-player-col" data-testid="dabing-player-col">
+                    {move || match player_pid.get() {
+                        Some(id) => view! { <Player playlist_id=id /> }.into_any(),
+                        None => view! { <span></span> }.into_any(),
+                    }}
+                </section>
+                <section class="dabing-add-col" data-testid="dabing-add-col">
+                    <ImportBox target=ImportTarget::Dabing on_imported=on_imported />
+                    <DabingList />
+                </section>
+            </div>
         </div>
     }
 }

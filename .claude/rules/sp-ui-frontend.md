@@ -1245,3 +1245,10 @@ stream that stops is no model of a live one.
   playlist chosen. State, filter and counts are `sp_core::lyrics_view`.
 - `LyricsPlaylistSection` and `.lyrics-playlist-section` are gone; Texty has
   no `PlaylistPicker` (its select is the playlist chooser).
+
+### #248 Dabing (the Naživo frame)
+
+- `/dabing` = `.live-grid.dabing-grid` (`dabing-grid`): `dabing-player-col`
+  (the shared `Player`) | `dabing-add-col` (the shared `ImportBox`, then
+  `DabingList`), 380 px above 900 px, stacked below. No `<h2>` — a spec waits
+  on the top bar's `page-title` "Dabing". Layout: `e2e/dabing-layout.spec.ts`.

@@ -122,7 +122,7 @@ test("the Dabing row shows the voice: `hlas: rečník` for the speaker, `hlas: <
   });
 
   await page.goto("/dabing");
-  await expect(page.locator(".dabing-page h2")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("page-title")).toBeVisible({ timeout: 10000 });
 
   const voices = page.locator(
     '[data-testid="dabing-list"] [data-testid="song-row"] [data-testid="dabing-row-voice"]',

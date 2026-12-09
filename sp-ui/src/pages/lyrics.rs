@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use sp_core::lyrics_view::{counts, LyricsFilter, LyricsState};
+use sp_core::lyrics_view::{LyricsFilter, LyricsState, counts};
 
 use crate::api;
 use crate::components::lyrics_queue_card::LyricsQueueCard;

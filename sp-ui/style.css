@@ -1632,7 +1632,7 @@ body {
 .lock-off { color: var(--text-dim); }
 
 /* #180 dubbing D1 — Dabing section + per-row toggle. */
-.dabing-page { padding: 16px; max-width: 900px; margin: 0 auto; }
+.dabing-page { padding: 16px; }
 .dabing-empty { color: var(--text-dim); font-style: italic; }
 .dabing-list { display: flex; flex-direction: column; gap: 8px; }
 .dabing-row {
@@ -2385,3 +2385,8 @@ body {
     .lyrics-stat { padding: 8px; }
     .lyrics-stat b { font-size: 1.2rem; }
 }
+
+/* #248 Dabing: the Naživo frame (`.live-grid`) — the shared Player | the
+   ImportBox + dub list, 380 px; stacked at ≤ 900 px. */
+.dabing-grid > section { min-width: 0; }
+.dabing-add-col { display: flex; flex-direction: column; gap: 10px; }
