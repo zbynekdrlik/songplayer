@@ -161,9 +161,8 @@ test.describe("#194: the shared ImportBox is identical on Live and Dabing", () =
       IMPORT_BUTTON,
     );
 
-    // Live: same box, tucked in the collapsible "Add songs" panel.
+    // Live: same box, in the "add songs" panel beside the set list (#248).
     await page.goto("/live");
-    await page.locator(".live-add-toggle").click();
     const liveBox = page.locator('[data-testid="import-box"]');
     await expect(liveBox).toBeVisible({ timeout: 10000 });
     await expect(liveBox.locator('[data-testid="import-input"]')).toHaveAttribute(

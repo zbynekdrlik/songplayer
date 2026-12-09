@@ -1218,3 +1218,15 @@ stream that stops is no model of a live one.
 - `program-source` is the on-program NAME only (no "Na programe:" — the
   `● Na programe` title stands beside it); the page has no `<h1>`, specs
   wait on `page-title` "Program".
+
+### #248 Naživo (set list | add panel)
+
+- `/live` wraps the set list (`live-setlist-col`) and the "add songs" panel
+  (`live-add-col`: `LiveCatalog` with its search `live-catalog-search`, then the
+  `ImportBox`) in `.live-grid` (`live-grid`); the shared `Player` sits under it.
+- Above 900 px the grid is `minmax(0,1fr) 380px`, the panel always open and its
+  toggle `display:none`; at ≤ 900 px they stack and the panel folds behind
+  `live-add-toggle`. A spec at the default 1280 viewport must NOT click the
+  toggle (it is hidden) — assert it hidden; the phone case lives in
+  `e2e/live-layout.spec.ts`.
+- The catalog search is the Prehľad rule, `sp_core::shell::song_matches`.

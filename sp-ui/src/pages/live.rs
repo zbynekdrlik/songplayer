@@ -1,7 +1,8 @@
 //! /live page: mobile-first layout for operating the live setlist from a phone
-//! during worship. The shared `PlaylistPicker` (live-kind only) is up top, the
-//! set list is the primary control surface, the compact `Player` sits under it,
-//! and adding songs is tucked into a collapsible section at the bottom.
+//! during worship. The shared `PlaylistPicker` (live-kind only) is up top; #248
+//! (mockup v2): the set list and the "add songs" panel (catalog with its search,
+//! then the YouTube link box) side by side on a notebook, stacked on a phone
+//! with the panel folded; the shared `Player` under them.
 //!
 //! #194 ROUND 3c: the live playlist is chosen through the SHARED `PlaylistPicker`
 //! (filtered to the live-kind `"custom"` playlists) — no hardcoded
@@ -57,9 +58,14 @@ pub fn LivePage() -> impl IntoView {
                 None => view! { <StateBlock kind=StateKind::Loading /> }.into_any(),
                 Some(id) => view! {
                     <>
+                        // #248 (mockup v2): on a notebook the set list and the
+                        // "add songs" panel stand side by side (`live-grid`),
+                        // the panel always open; on a phone they stack and the
+                        // panel folds behind its toggle.
+                        <div class="live-grid" data-testid="live-grid">
                         // 1. Primary control surface: tap a song to play it,
                         //    tap ✕ to remove. Big touch targets for finger ops.
-                        <section class="live-section live-section-setlist">
+                        <section class="live-section live-section-setlist" data-testid="live-setlist-col">
                             <LiveSetList
                                 playlist_id=id
                                 refresh=Signal::from(set_list_version)
@@ -67,18 +73,12 @@ pub fn LivePage() -> impl IntoView {
                             />
                         </section>
 
-                        // 2. The ONE shared player (now-playing, badge, seek,
-                        //    transport, mode, preview, mixer) + the lyric line.
-                        <section class="live-section live-section-player">
-                            // The Player now carries the shared LyricsView in its
-                            // own slot — no separate lyric surface on the page.
-                            <Player playlist_id=id />
-                        </section>
-
-                        // 3. "Add songs" is tucked into a collapsible panel.
-                        <section class="live-section live-section-add">
+                        // 2. "Add songs": beside the set list on a notebook,
+                        //    folded on a phone.
+                        <section class="live-section live-section-add" data-testid="live-add-col">
                             <button
                                 class="live-add-toggle"
+                                data-testid="live-add-toggle"
                                 on:click=move |_| add_open.update(|o| *o = !*o)
                             >
                                 {move || if add_open.get() {
@@ -91,19 +91,29 @@ pub fn LivePage() -> impl IntoView {
                                 class="live-add-body"
                                 class:open=move || add_open.get()
                             >
+                                <LiveCatalog
+                                    target_playlist_id=id
+                                    _set_list_version=Signal::from(set_list_version)
+                                    on_added=bump_after_add
+                                />
                                 <ImportBox
                                     target=ImportTarget::Playlist(id)
                                     on_imported=Callback::new(move |_: (i64, String)| {
                                         set_list_version.update(|v| *v += 1);
                                     })
                                 />
-                                <LiveCatalog
-                                    target_playlist_id=id
-                                    _set_list_version=Signal::from(set_list_version)
-                                    on_added=bump_after_add
-                                />
                             </div>
                         </section>
+                        </div>
+
+                        // 3. The ONE shared player (now-playing, badge, seek,
+                        //    transport, mode, preview, mixer) + the lyric line.
+                        <section class="live-section live-section-player">
+                            // The Player now carries the shared LyricsView in its
+                            // own slot — no separate lyric surface on the page.
+                            <Player playlist_id=id />
+                        </section>
+
                     </>
                 }.into_any(),
             }}

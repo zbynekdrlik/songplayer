@@ -2298,3 +2298,33 @@ body {
   background: rgba(108, 92, 231, 0.12);
 }
 .pres-share-text { flex: 1 1 240px; min-width: 0; }
+
+/* #248 Naživo (mockup v2): the set list | the "add songs" panel (catalog with
+   its search, then the YouTube link) side by side on a notebook, the panel
+   always open; stacked on a phone, the panel folded behind its toggle. */
+.live-grid { display: flex; flex-direction: column; }
+.live-grid > .live-section { min-width: 0; }
+.live-catalog-search {
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 8px;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+    font-size: 1rem;
+}
+@media (min-width: 901px) {
+    .live-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 380px;
+        gap: 14px;
+        align-items: start;
+    }
+    .live-grid > .live-section { margin-bottom: 0; }
+    .live-grid + .live-section-player { margin-top: 14px; }
+    .live-section-add .live-add-toggle { display: none; }
+    .live-section-add .live-add-body { display: block; margin-top: 0; }
+    .live-section-add .live-catalog .song-list { max-height: 60vh; overflow-y: auto; }
+}

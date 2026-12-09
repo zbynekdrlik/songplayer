@@ -1,4 +1,5 @@
-//! Left pane of /live: lists all songs from the catalog with an optional
+//! The "add songs" pane of /live: lists all songs from the catalog, with a
+//! search (#248) with an optional
 //! "len s textom" filter and a "+ Pridať" action per row that appends the song
 //! to the given custom playlist's set list. Uses the shared `SongRow` +
 //! `StatusChips` (#194) so a catalog song looks the same as everywhere else.
@@ -25,6 +26,10 @@ pub fn LiveCatalog(
 ) -> impl IntoView {
     let songs = RwSignal::new(Vec::<serde_json::Value>::new());
     let show_only_with_lyrics = RwSignal::new(true);
+    // #248: the catalog's search, the Prehľad song column's own rule
+    // (`sp_core::shell::song_matches`: every word in title or artist, case-
+    // and diacritics-insensitive).
+    let query = RwSignal::new(String::new());
     let error_msg = RwSignal::new(String::new());
 
     // Load the full catalog on mount.
@@ -40,13 +45,15 @@ pub fn LiveCatalog(
     let visible = move || {
         let all = songs.get();
         let filter = show_only_with_lyrics.get();
+        let q = query.get();
         all.into_iter()
+            .filter(|s| !filter || s["has_lyrics"].as_bool().unwrap_or(false))
             .filter(|s| {
-                if filter {
-                    s["has_lyrics"].as_bool().unwrap_or(false)
-                } else {
-                    true
-                }
+                sp_core::shell::song_matches(
+                    &q,
+                    s["song"].as_str().unwrap_or_default(),
+                    s["artist"].as_str().unwrap_or_default(),
+                )
             })
             .collect::<Vec<_>>()
     };
@@ -67,6 +74,14 @@ pub fn LiveCatalog(
                     " Len skladby s textom"
                 </label>
             </div>
+            <input
+                type="search"
+                class="live-catalog-search"
+                data-testid="live-catalog-search"
+                placeholder=move || format!("Hľadať v katalógu ({} skladieb)…", songs.get().len())
+                prop:value=move || query.get()
+                on:input=move |ev| query.set(event_target_value(&ev))
+            />
             <div class="live-catalog-error">
                 {move || {
                     let e = error_msg.get();

@@ -170,8 +170,9 @@ test.describe("#194 H: the operator UI is Slovak on every page", () => {
 
   test("Live has no English UI chrome", async ({ page }) => {
     await page.goto("/live");
-    // Open the collapsible add panel so the ImportBox + catalog are scanned too.
-    await page.locator(".live-add-toggle").click();
+    // #248: on a notebook the add panel (ImportBox + catalog) stands open
+    // beside the set list, so it is scanned too.
+    await expect(page.locator(".live-catalog")).toBeVisible({ timeout: 10000 });
     await assertSlovakOnly(page);
   });
 
