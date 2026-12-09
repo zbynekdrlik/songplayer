@@ -715,8 +715,12 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     // is not ok is demoted to UNLOCKED; LOCKED iff every LIVE (state==="Playing")
     // output is LOCKED and clock ok; else the worst live state
     // UNLOCKED > DEGRADED > LOCKED; no live output → clock-only).
+    // #248: the top bar compacts a LOCKED summary to its dot + "Genlock"
+    // (the badge stays in the DOM, its class and text unchanged); the
+    // segment is what the operator sees, the badge's class is the verdict.
     const global = page.locator(".genlock-status .lock-badge");
-    await expect(global).toBeVisible({ timeout: 15_000 });
+    await expect(global).toBeAttached({ timeout: 15_000 });
+    await expect(page.getByTestId("health-genlock")).toBeVisible();
 
     const sev = (s: string) => (s === "UNLOCKED" ? 2 : s === "DEGRADED" ? 1 : 0);
     const eff = (o: { lock_state: string; clock?: { clock_ok?: boolean } }) =>
