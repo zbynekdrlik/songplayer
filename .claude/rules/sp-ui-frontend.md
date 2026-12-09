@@ -1263,6 +1263,10 @@ stream that stops is no model of a live one.
 - A hidden field cannot be clicked/filled and role/label locators skip it:
   a spec opens the field's category first (`e2e/settings-save.ts`
   `openCategory`); `toHaveValue` on a hidden field still works.
+  The same holds OUTSIDE `e2e/`: `ci.yml`'s inline "Verify dashboard via
+  Playwright" spec clicks `settings-cat-connections` / `settings-cat-ai`
+  before it looks for "OBS WebSocket" / "Google Gemini" (it failed E2E on
+  ccc54bdd) — grep `.github/workflows` for any text a UI change hides.
 - The main form has NO save button: its `change` (blur / Enter / checkbox /
   select) saves the whole form (`save`, same payload + "only when changed
   here" rules). Each committed change = one PATCH, so a spec that clicks a
