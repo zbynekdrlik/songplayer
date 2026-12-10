@@ -86,6 +86,29 @@ test("the box serves the installable app and its share target (#362, Android Web
   }
 });
 
+// #380: the box's own ffmpeg knows every argument of the seek bar's pictures.
+// Two short contained runs that only read a song's file; nothing is played.
+test("the box makes the seek bar's pictures of a song (#380)", async ({ request }) => {
+  test.setTimeout(120_000);
+  type Video = { id: number; normalized: boolean };
+  const playlists: { id: number }[] = await (await request.get("/api/v1/playlists")).json();
+  let song: Video | undefined;
+  for (const p of playlists) {
+    const videos: Video[] = await (await request.get(`/api/v1/playlists/${p.id}/videos`)).json();
+    song ??= videos.find((v) => v.normalized);
+  }
+  expect(song, "a downloaded song").toBeDefined();
+  for (const what of ["5", "at/30000"]) {
+    const started = Date.now();
+    const picture = await request.get(`/api/v1/videos/${song!.id}/scrub/${what}`, { timeout: 40_000 });
+    const took = Date.now() - started;
+    expect(picture.status(), `${what}: 204 = under the memory floor or no picture`).toBe(200);
+    const jpeg = await picture.body();
+    expect(jpeg.subarray(0, 2).toString("hex"), "a JPEG").toBe("ffd8");
+    console.log(`#380 scrub/${what}: ${took} ms, ${jpeg.length} bytes`);
+  }
+});
+
 test("a presentation's picture and sound are made on the box and play off program (#362)", async ({
   page,
   request,

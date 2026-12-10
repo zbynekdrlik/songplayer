@@ -591,6 +591,16 @@ pub fn PresentationsPage() -> impl IntoView {
         let (video, id) = (playing.get()?.0, trim_item.get()?.id);
         pairs(false).contains(&(id, video)).then(|| shown_ms.get())
     });
+    // #380: "Na začiatok" = the start point of the item in the Player.
+    let start_ms = Signal::derive(move || {
+        let playing = playing.get().map(|(v, _)| v);
+        let item = presentation_view::sure_item(&pairs(false), playing, last_item.get());
+        view.with(|v| {
+            let items = v.as_ref().map(|v| v.items.as_slice()).unwrap_or_default();
+            let item = items.iter().find(|i| Some(i.id) == item);
+            item.and_then(|i| i.start_ms).unwrap_or(0)
+        })
+    });
     let pick_trim = move |item: i64| {
         menu.set(None);
         trim_pick.set(Some(item));
@@ -918,7 +928,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                     <button class="pres-btn" data-testid="presentation-next" title="Ďalšia položka"
                                         on:click=move |_| step(true)>"Ďalšia ⏭"</button>
                                 </div>
-                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms>
+                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms start_ms=start_ms>
                                     <PresentationTrim item=trim_item here=here save=save />
                                 </Player>
                             </div>

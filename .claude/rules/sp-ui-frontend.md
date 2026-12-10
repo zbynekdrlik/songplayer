@@ -15,6 +15,8 @@ paths:
   - "e2e/program-bar.spec.ts"
   - "e2e/overview.spec.ts"
   - "crates/sp-core/src/shell*.rs"
+  - "crates/sp-core/src/scrub*.rs"
+  - "e2e/player-scrub.spec.ts"
 ---
 
 # sp-ui / e2e mock gotchas
@@ -659,7 +661,7 @@ which ALWAYS deliver `change`, so they were green on broken code.
 
 Rules now:
 - Commit on `pointerup`/`touchend` from the PENDING drag signal
-  (`seek_drag_ms` / `drag_pct`), with a value-dedup (`committed: Option<T>`)
+  (`drag_pct`; the seek bar's is `Seek::held`, #380 below), with a value-dedup (`committed: Option<T>`)
   so `change` (the keyboard path) never double-commits. `pointercancel` only
   clears the flag.
 - Every draggable control ships a `page.mouse.down/move/up` spec
@@ -860,12 +862,10 @@ miesto"). The fix is a pending-target DISPLAY HOLD:
   SEEK_HOLD_MS` (5000) it returns the TARGET; otherwise `live`. Dragging still
   wins over everything. Both boundaries are exclusive (`live == target − 1500` →
   live; `now − committed_at == 5000` → live).
-- `player.rs`: `seek_pending: RwSignal<Option<PendingSeek>>` set at the commit
-  (`commit_seek`, once the value-dedup passes) with `now_ms()`, read by the
-  `prop:value` binding AND the position readout, and cleared by an Effect on the
-  live position + video id that applies the SAME pure rule (releases the hold
-  once live is within 1500 ms of the target or the 5 s hold expires) and abandons
-  it outright on a song change (its target belongs to the previous song). The
+- `seek_bar.rs` (#380): `Seek::pending` set in `Seek::send` with `now_ms()`,
+  read by `Seek::shown` (the bar, the readout, the bubble), and cleared by an
+  Effect on the live position that applies the SAME pure rule; a song change
+  abandons it outright (its target belongs to the previous song). The
   Effect reads `pending` UNTRACKED so neither the commit nor its own clear
   re-triggers it.
 - **Clock without a new dependency:** `now_ms()` reads the already-present
@@ -877,6 +877,45 @@ miesto"). The fix is a pending-target DISPLAY HOLD:
   a seek POST, then jumps to the target; a real `page.mouse` drag asserts the
   displayed value never drops below the target during the hold, then follows
   live. The box proof is in `post-deploy-preview.spec.ts` (see `preview.md`).
+
+## #380 scrubbing: the seek row, its pictures, the Player's keys
+
+The seek row left `player.rs`: `components/seek_bar.rs` (`Seek` = the state and
+every way to seek, `SeekRow` = the view, `Seek::listen` = the keys) and
+`components/scrub_picture.rs`. The rules are pure, in `sp_core::scrub`.
+
+- **One seek per gesture.** A drag sends its last place at the release. ±10 s
+  and the arrow keys add up from the place SHOWN (from the live one a second
+  quick press was lost) and go out together 250 ms after the last press. So a
+  held arrow never sends a row of seeks. A new way to move goes through
+  `Seek::nudge` / `Seek::send`.
+- **The pointer is read by us** (`knob_hold`, `pointer_ms`, pointer capture);
+  the range's own drag is off (`preventDefault` on `mousedown` / `touchstart`),
+  because not every browser's range jumps to a tap. `input` / `change` are left
+  for assistive technology and `fill()`. A press on the knob moves nothing and
+  sends nothing. `KNOB_PX` = `--knob` in `style.css`: change both.
+- **A song change ends the drag** (`drop_hold`): its place was the last song's.
+- **The pictures:** `<img>`s of `GET /api/v1/videos/{id}/scrub/{strip}`
+  (`presentations.md`), asked for only while the bar is held, one at a time, the
+  one under the finger first (`next_strip`). One that does not come (204, 5xx)
+  ends the asking until the bar is held again; the time alone stays.
+- **The paused picture** (`Seek::picture`): after a seek made on THIS page while
+  paused, over the preview's box; gone at play, at a song change and when the
+  position is no longer that place (another page sought on). An `<img>` only:
+  nothing reaches the pipeline or the program.
+- **Keys:** one `keydown` listener on the window, there as long as the Player.
+  It wins over a focused button (a tile just tapped would start over by its own
+  Space; Enter still presses), and gives way to a modifier, a field
+  (`input` except `.player-seek`, `textarea`, `select`, `contenteditable`) and
+  an open dialog. A new overlay that takes keys is a `<dialog>` or carries
+  `role="dialog"`. Firefox clicks a button at Space's KEYUP, so that is
+  cancelled too.
+- **Space never cuts:** `CutButton` cancels its keyup on every page. Enter cuts.
+- `e2e/player-scrub.spec.ts`: mouse, touch (CDP `Input.dispatchTouchEvent`) and
+  keys with the mock ticking. Mock: numbered strips, `/__mock/scrub {delay_ms,
+  none}`, `GET /__mock/scrub` = the asks. A tick that moves a paused item BACK
+  right after a seek back reads as a stale report for 5 s (the #184 hold): move
+  it below the old place.
 
 ## Running the mock E2E locally for a JS-only sp-ui change (no trunk build)
 
@@ -1226,8 +1265,9 @@ stream that stops is no model of a live one.
   or a long page would narrow the bar and move its buttons; headless
   Chromium hides scrollbars, so a spec sees it only with
   `ignoreDefaultArgs: ["--hide-scrollbars"]`.
-- `CutButton` gives the focus back after a pointer click and takes no key
-  repeat: the bar is on every page, and a later Space would cut again.
+- `CutButton` gives the focus back after a pointer click, takes no key
+  repeat and never cuts by Space (#380: the Player's pause): the bar is on
+  every page.
 - `store.load_playlists()` is the ONE read of the playlists (app start, a
   page opened, an unlisted source on program, a presentation made or
   deleted); only the newest ask's answer lands.
