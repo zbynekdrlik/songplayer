@@ -57,7 +57,7 @@ function formatPosition(ms: number): string {
 
 /** Bring up the Dabing Player with a ready dub PLAYING off-program and the tick
  *  running with a `seek_hold_ms` post-seek stale window. */
-async function setupDabingPlayer(page: Page, request: APIRequestContext) {
+async function setupDabingPlayer(page: Page, request: APIRequestContext, position_ms = 0) {
   await request.post("/__mock/dabing-reset");
   await request.post("/__mock/mix-reset");
   await request.post("/__mock/dabing-add", {
@@ -81,7 +81,7 @@ async function setupDabingPlayer(page: Page, request: APIRequestContext) {
           video_id: DUB_VIDEO_ID,
           song: "Morning Prayer",
           duration_ms: DURATION_MS,
-          position_ms: 0,
+          position_ms,
           state: "Playing",
         },
       ],
@@ -168,5 +168,34 @@ test.describe("#184: the seek bar holds the committed target and never jumps bac
           "once the pipeline caught up the bar must follow the advancing live position past the target",
       })
       .toBeGreaterThan(target);
+  });
+
+  test("a seek back while it plays shows the target through the stale reports, then runs on from it (#380)", async ({
+    page,
+    request,
+  }) => {
+    await setupDabingPlayer(page, request, 120_000);
+    const seek = page.getByTestId("player-seek");
+    await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThanOrEqual(120_000);
+    let target = -1;
+    await page.route("**/api/v1/playback/*/seek", async (route) => {
+      target = route.request().postDataJSON().position_ms;
+      await route.continue();
+    });
+
+    // Every value the bar shows after the release, the stale window (2 s of
+    // reports over 120 s) and the landing included.
+    await mouseDrag(page, '[data-testid="player-seek"]', 0.6, 0.1);
+    const seen: number[] = [];
+    const released = Date.now();
+    while (Date.now() - released < 3500) {
+      seen.push(Number(await seek.inputValue()));
+      await page.waitForTimeout(100);
+    }
+    expect(target).toBeGreaterThan(5_000);
+    expect(target).toBeLessThan(40_000);
+    expect(Math.max(...seen), "never back at the old position").toBeLessThan(60_000);
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(target - 1000);
+    expect(seen.at(-1), "it runs on from the target, not frozen").toBeGreaterThan(target);
   });
 });

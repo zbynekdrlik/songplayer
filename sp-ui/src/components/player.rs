@@ -276,6 +276,7 @@ pub fn Player(
             // #184: remember the target + when we committed so the display holds
             // it while the live position is still stale.
             seek_pending.set(Some(PendingSeek {
+                from_ms: position(),
                 target_ms: ms,
                 committed_at_ms: now_ms(),
             }));

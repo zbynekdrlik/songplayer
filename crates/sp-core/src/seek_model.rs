@@ -25,6 +25,9 @@ pub fn seek_target_ms(current_ms: u64, delta_ms: i64, duration_ms: u64) -> u64 {
 /// forward once the fast-forward lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PendingSeek {
+    /// The live position when the seek was committed (#380): where a seek
+    /// back was still playing.
+    pub from_ms: u64,
     /// The absolute position the seek requested (already clamped to duration).
     pub target_ms: u64,
     /// Wall-clock time the seek was committed, in the same monotonic clock passed
@@ -161,6 +164,7 @@ mod tests {
         // The drag is authoritative even while a pending seek would otherwise
         // hold — the operator's live finger beats the committed target.
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 150_000,
             committed_at_ms: 1_000,
         };
@@ -190,6 +194,7 @@ mod tests {
         // target (> SEEK_CATCH_UP_MS = 1500) and only 1 s has elapsed, so the bar
         // shows the requested TARGET, not the stale live position.
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 100_000,
             committed_at_ms: 1_000,
         };
@@ -202,6 +207,7 @@ mod tests {
         // essentially caught up, so the honest live position drives the display
         // (the catch-up boundary is exclusive).
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 100_000,
             committed_at_ms: 0,
         };
@@ -213,6 +219,7 @@ mod tests {
         // The live position is only 1_000 ms behind (< 1500) → the fast-forward
         // is essentially there, show live.
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 100_000,
             committed_at_ms: 0,
         };
@@ -224,6 +231,7 @@ mod tests {
         // 4_999 ms since commit (< SEEK_HOLD_MS = 5000) and live still far
         // behind → the target hold is still in effect.
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 100_000,
             committed_at_ms: 1_000,
         };
@@ -237,6 +245,7 @@ mod tests {
         // could not honour), so it falls back to the live position (the hold
         // boundary is exclusive).
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 100_000,
             committed_at_ms: 1_000,
         };
@@ -249,10 +258,60 @@ mod tests {
         // target.saturating_sub(1500) == 0, and no u64 live is < 0, so it never
         // holds (the live position is already at/after the target).
         let p = PendingSeek {
+            from_ms: 0,
             target_ms: 1_000,
             committed_at_ms: 0,
         };
         assert_eq!(seek_display_ms(false, 0, 0, Some(p), 100), 0);
+    }
+
+    /// #380 (SNV 10.12.2026): a paused video sought back to its start. The
+    /// live position stays where it was until the pipeline's report, so the
+    /// bar must hold the target as it does for a seek forward.
+    #[test]
+    fn seek_display_a_seek_back_shows_the_target_until_the_report() {
+        let p = PendingSeek {
+            from_ms: 356_000,
+            target_ms: 0,
+            committed_at_ms: 1_000,
+        };
+        assert_eq!(seek_display_ms(false, 0, 356_000, Some(p), 1_000), 0);
+        assert_eq!(seek_display_ms(false, 0, 357_500, Some(p), 5_999), 0);
+        // Landed, and played on before the first report: the live position.
+        assert_eq!(seek_display_ms(false, 0, 355_999, Some(p), 1_000), 355_999);
+        assert_eq!(seek_display_ms(false, 0, 2_500, Some(p), 1_000), 2_500);
+        // A seek the pipeline could not honour falls back after the hold.
+        assert_eq!(seek_display_ms(false, 0, 356_000, Some(p), 6_000), 356_000);
+    }
+
+    #[test]
+    fn seek_display_a_seek_back_within_the_catch_up_window_is_live() {
+        for (from_ms, shown) in [(11_500, 11_500), (11_501, 10_000)] {
+            let p = PendingSeek {
+                from_ms,
+                target_ms: 10_000,
+                committed_at_ms: 0,
+            };
+            assert_eq!(seek_display_ms(false, 0, from_ms, Some(p), 1), shown);
+        }
+    }
+
+    /// A seek back while it PLAYS: the old position's reports go on for a
+    /// while, then the landed one comes. The bar shows the target, then runs.
+    #[test]
+    fn seek_display_a_seek_back_while_playing_holds_then_follows_the_landed_report() {
+        let p = PendingSeek {
+            from_ms: 100_000,
+            target_ms: 20_000,
+            committed_at_ms: 0,
+        };
+        let reports = [(100_000, 0), (100_500, 500), (102_000, 2_000)];
+        for (live, now) in reports {
+            assert_eq!(seek_display_ms(false, 0, live, Some(p), now), 20_000);
+        }
+        for (live, now) in [(20_000, 2_300), (20_500, 2_800), (23_000, 4_900)] {
+            assert_eq!(seek_display_ms(false, 0, live, Some(p), now), live);
+        }
     }
 
     // ---- format_position: "M:SS", minutes may exceed 59 ----
