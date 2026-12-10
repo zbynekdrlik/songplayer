@@ -377,7 +377,10 @@ impl DecodeProducer {
             .as_ref()
             .map_or(self.real_ms, |last| last.timestamp_ms);
         self.real_ms = at_ms;
-        if let Some(early) = EarlyEnd::of(at_ms, decoder.video_duration_ms()) {
+        // #376: an item that reached its end point is over, however long its
+        // last picture stood (a slide in a recording of varying frame rate).
+        let early = EarlyEnd::of(at_ms, decoder.video_duration_ms());
+        if let Some(early) = early.filter(|_| !decoder.reached_end_point()) {
             self.early = Some(early);
             return Ok(Next::End);
         }

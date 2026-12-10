@@ -70,3 +70,26 @@ fn a_step_moves_from_the_current_tile_and_holds_at_the_ends() {
     assert_eq!(step_target(&AXCX, None, false), Some((1, 10)));
     assert_eq!(step_target(&[], Some(1), true), None);
 }
+
+/// #376: one file twice is two tiles of one video.
+#[test]
+fn a_tile_is_sure_when_it_was_tapped_here_or_is_the_videos_only_one() {
+    let items = [(1, 10), (2, 20), (3, 10)];
+    assert_eq!(sure_item(&items, Some(20), None), Some(2));
+    assert_eq!(sure_item(&items, Some(10), Some(3)), Some(3));
+    assert_eq!(sure_item(&items, Some(10), Some(1)), Some(1));
+    assert_eq!(sure_item(&items, Some(10), None), None, "which of the two?");
+    assert_eq!(sure_item(&items, Some(10), Some(2)), None, "tapped another");
+    assert_eq!(sure_item(&items, None, Some(1)), None);
+    assert_eq!(sure_item(&items, Some(30), None), None);
+}
+
+#[test]
+fn each_kind_has_its_words_badge_and_sign() {
+    let all = |kind| (kind_sk(kind), kind_badge(kind), kind_sign(kind));
+    assert_eq!(all("image"), ("obrázok", "OBRÁZOK", "▣"));
+    assert_eq!(all("video"), ("video", "VIDEO", "▶"));
+    assert_eq!(all("audio"), ("zvuk", "ZVUK", "♪"));
+    assert_eq!(all("youtube"), ("YouTube", "YOUTUBE", "▶"));
+    assert_eq!(all("?"), ("", "", "▶"));
+}

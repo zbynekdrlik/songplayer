@@ -617,8 +617,7 @@ impl SplitSyncedDecoder {
             let FramePoll::Ready(frame) = polled else {
                 return Ok(FramePoll::NotReady);
             };
-            let end = self.end_point_ms();
-            let Some(v) = frame.filter(|v| end.is_none_or(|end| v.timestamp_ms < end)) else {
+            let Some(v) = frame.filter(|v| !self.is_past_end_point(v.timestamp_ms)) else {
                 // End-of-stream before reaching the target: no frame left, and
                 // the last one decoded is what the audio past it plays on (#257).
                 if self.pending_video_target_ms.take().is_some() {
@@ -640,6 +639,10 @@ impl SplitSyncedDecoder {
                         self.seek_skipped = None;
                     } else {
                         self.seek_skipped = Some(v);
+                    }
+                    if self.is_trimmed() {
+                        // A long search for the start point is no stall.
+                        self.stall_since = None;
                     }
                     continue;
                 }

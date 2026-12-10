@@ -10,7 +10,7 @@ use sp_core::presentation_trim::{Part, Trim};
 
 use crate::error::DecoderError;
 use crate::split_sync::{MAX_SEEK_DISCARD_FRAMES, SplitSyncedDecoder};
-use crate::stream::{AudioStream, MediaStream, VideoStream};
+use crate::stream::{AudioStream, FramePoll, MediaStream, VideoStream};
 use crate::types::{DecodedAudioFrame, DecodedVideoFrame, PixelFormat};
 
 const CHUNK: u64 = 2300;
@@ -36,10 +36,10 @@ impl VideoStream for Video {
         let k = self.next;
         self.next += 1;
         Ok((k < self.frames).then(|| DecodedVideoFrame {
-            data: vec![216, 216, 216, 216, 128, 128],
+            data: [[216; 8].as_slice(), &[128; 4]].concat(),
             width: 2,
             height: 2,
-            stride: 2,
+            stride: 4,
             timestamp_ms: k * 100,
             pixel_format: PixelFormat::Nv12,
             gpu: None,
@@ -185,6 +185,7 @@ fn a_stereo_frame_fades_as_one_and_is_never_split() {
         part: part(None, Some(1_001), 0),
         file_end_ms: 10_000,
         from_ms: 0,
+        reached_end: false,
         next_sample: None,
     };
     let cut = playing
@@ -196,6 +197,7 @@ fn a_stereo_frame_fades_as_one_and_is_never_split() {
         })
         .expect("1 ms is left");
     assert_eq!(cut.data.len(), 96, "48 stereo frames");
+    assert_eq!(playing.next_sample, Some(48_100), "100 frames read");
     assert_eq!((cut.data[0], cut.data[1]), (0.1, 0.1));
     assert_eq!((cut.data[94], cut.data[95]), (1.0 / 480.0, 1.0 / 480.0));
 }
@@ -258,7 +260,8 @@ fn faded(dec: &mut SplitSyncedDecoder, from_ms: u64) -> (Vec<(u64, u8)>, Vec<f32
     dec.seek(from_ms).unwrap();
     let (mut pictures, mut sound) = (vec![], vec![]);
     while let Some((v, audio)) = dec.next_synced().unwrap() {
-        assert_eq!(v.data[4..], [128, 128]);
+        assert_eq!(v.data[..8], [v.data[0]; 8], "the luma rows, padding too");
+        assert_eq!(v.data[8..], [128; 4], "grey stays grey");
         pictures.push((v.timestamp_ms, v.data[0]));
         sound.extend(audio.into_iter().flat_map(|a| a.data));
     }
@@ -346,6 +349,7 @@ fn a_chunk_is_placed_by_the_count_within_a_ms_and_else_by_its_own_time() {
             part: part(None, Some(100), 0),
             file_end_ms: 10_000,
             from_ms: 0,
+            reached_end: false,
             next_sample: Some(2_300),
         };
         let chunk = DecodedAudioFrame {
@@ -357,5 +361,78 @@ fn a_chunk_is_placed_by_the_count_within_a_ms_and_else_by_its_own_time() {
         let cut = playing.sound(chunk).expect("before the end point");
         assert_eq!(cut.data.len(), 4_800 - first, "{stamp}");
         assert_eq!(playing.next_sample, Some(first as u64 + 9_600));
+    }
+}
+
+#[test]
+fn the_end_point_is_reached_by_a_picture_past_it_not_by_the_files_end() {
+    let mut dec = item(None, Some(5_000));
+    assert!(!dec.reached_end_point());
+    rest(&mut dec);
+    assert!(dec.reached_end_point());
+    dec.seek(6_000).unwrap();
+    assert!(!dec.reached_end_point(), "a seek plays again");
+    rest(&mut dec);
+    assert!(!dec.reached_end_point(), "the file's own end");
+    let mut short = file(30, 30, 7_000);
+    short.set_part(part(None, Some(5_000), 0));
+    rest(&mut short);
+    assert!(!short.reached_end_point(), "the picture ended before it");
+}
+
+/// A search for the start point that takes over 15 s goes on as long as it
+/// finds pictures; a song's fails, as before.
+#[test]
+fn a_long_search_for_the_start_point_is_no_stall() {
+    use std::time::{Duration, Instant};
+    let stalled = |trimmed: bool| {
+        let mut dec = file(100, 100, 10_000);
+        if trimmed {
+            dec.set_part(part(Some(5_000), None, 0));
+        }
+        dec.seek(5_000).unwrap();
+        dec.video = Box::new(OneThenWait(Video {
+            frames: 100,
+            key: 100,
+            next: 10,
+        }));
+        dec.stall_since = Instant::now().checked_sub(Duration::from_secs(20));
+        assert!(dec.stall_since.is_some(), "this machine is up 20 s");
+        dec.next_synced_within(Some(Duration::ZERO)).is_err()
+    };
+    assert!(!stalled(true));
+    assert!(stalled(false));
+}
+
+/// Hands out one picture, then none is ready.
+struct OneThenWait(Video);
+
+impl MediaStream for OneThenWait {
+    fn duration_ms(&self) -> u64 {
+        self.0.duration_ms()
+    }
+    fn seek(&mut self, ms: u64) -> Result<(), DecoderError> {
+        self.0.seek(ms)
+    }
+}
+
+impl VideoStream for OneThenWait {
+    fn next_frame(&mut self) -> Result<Option<DecodedVideoFrame>, DecoderError> {
+        self.0.next_frame()
+    }
+    fn poll_frame(&mut self, _: std::time::Duration) -> Result<FramePoll, DecoderError> {
+        Ok(match self.0.next {
+            10 => FramePoll::Ready(self.0.next_frame()?),
+            _ => FramePoll::NotReady,
+        })
+    }
+    fn width(&self) -> u32 {
+        2
+    }
+    fn height(&self) -> u32 {
+        2
+    }
+    fn frame_rate(&self) -> (u32, u32) {
+        (10, 1)
     }
 }

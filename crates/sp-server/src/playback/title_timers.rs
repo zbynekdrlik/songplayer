@@ -14,6 +14,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use sp_core::presentation_trim::Part;
 use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -143,13 +144,28 @@ impl super::PlaylistPipeline {
         self.title_clock = None;
         self.cancel_title_timers();
         self.play_start_ms = start_ms;
-        self.part = Default::default();
+        self.part = Part::default();
         self.lyrics_state = None;
         self.cached_position_ms = start_ms;
         self.paused_at = None;
         self.failures.cancel_retry();
         self.record_on_start = None;
         self.pending_plays.sent();
+    }
+
+    /// [`begin_play`](Self::begin_play) of a presentation item (#376): from
+    /// `position_ms` (a resume), else from its start point. Returns what its
+    /// Play carries: that start, and the part. A song's default part starts
+    /// where it always did.
+    pub(super) fn begin_item(
+        &mut self,
+        part: Part,
+        position_ms: Option<u64>,
+    ) -> (Option<u64>, Part) {
+        let start_ms = position_ms.or(part.trim.start_ms);
+        self.begin_play(start_ms.unwrap_or(0));
+        self.part = part;
+        (start_ms, part)
     }
 
     /// #281: the song title the stage display may show: this Play's song

@@ -83,12 +83,14 @@ fn preview_slot_memo(
 /// Player of a presentation — no ⏮ / ⏭ / play mode (nothing starts an item by
 /// itself; the page plays the next tile), no mixer and no lyrics; while the
 /// playing item is a still (`Signal` true) no seek row, one line instead.
-/// `shown_ms` (#376) gets the position the seek row shows.
+/// `shown_ms` (#376) gets the position the seek row shows, and the children
+/// stand under the transport, next to the bar they are set by.
 #[component]
 pub fn Player(
     playlist_id: i64,
     #[prop(optional)] presentation: Option<Signal<bool>>,
     #[prop(optional)] shown_ms: Option<RwSignal<u64>>,
+    #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     let is_presentation = presentation.is_some();
     let still = move || presentation.is_some_and(|s| s.get());
@@ -560,6 +562,8 @@ pub fn Player(
                     <option value="loop">"Opakovať"</option>
                 </select>
             </div>
+
+            {children.map(|children| children())}
 
             // --- live A/V preview slot (click-to-start; offered only while the
             // pipeline decodes, incl. an off-program dub on the Dabing page; a

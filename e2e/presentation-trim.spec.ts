@@ -112,7 +112,7 @@ test("a start and an end are set from the Player, typed, refused and cleared; th
   await expect(tile(page, 0).getByTestId("presentation-item-play")).toHaveAttribute("title", /hrá 0:05 – 0:50,5 z 1:05/);
 
   // What cannot play is refused in Slovak, and nothing is sent or changed.
-  const status = page.getByTestId("presentation-status");
+  const note = page.getByTestId("presentation-trim-note");
   for (const [typed, why] of [
     ["0:55", "Začiatok musí byť pred koncom."],
     ["2:00", "Čas je mimo dĺžky položky."],
@@ -120,7 +120,7 @@ test("a start and an end are set from the Player, typed, refused and cleared; th
   ]) {
     await startField.fill(typed);
     await startField.press("Enter");
-    await expect(status).toHaveText(why);
+    await expect(note).toHaveText(why);
     await expect(startField).toHaveValue("0:05");
   }
   expect((await items(request))[0]).toMatchObject({ start_ms: 5_000, end_ms: 50_500 });
@@ -165,7 +165,7 @@ test("the points and the fade belong to the tile, and an item is trimmed without
   await expect(fade).toHaveValue("2,5");
   await fade.fill("11");
   await fade.press("Enter");
-  await expect(page.getByTestId("presentation-status")).toHaveText("Prelínanie je 0 až 10 sekúnd.");
+  await expect(page.getByTestId("presentation-trim-note")).toHaveText("Prelínanie je 0 až 10 sekúnd.");
   await expect(fade).toHaveValue("2,5");
 
   // A tap moves the row to the tile that plays; a picture has none.
@@ -198,4 +198,88 @@ test("on a phone the row fits and every control takes a finger (#376)", async ({
   await page.getByTestId("presentation-trim-end").blur();
   await expect.poll(async () => (await items(request))[0].end_ms).toBe(30_000);
   await expect(tile(page, 0).locator(".pres-len")).toHaveText("✂ 0:30");
+});
+
+test("a save in flight takes neither the next field's text, the next point nor the tap after it (#376)", async ({
+  page,
+  request,
+}) => {
+  await presentation(page, ["Klip.mp4"]);
+  await tap(page, 0);
+  await expect(page.getByTestId("presentation-trim")).toBeVisible();
+  // Every save takes 600 ms, and the order the server got the requests in.
+  const got: string[] = [];
+  await page.route(/\/(trim|play-video)$/, async (route) => {
+    const body = route.request().postDataJSON();
+    if (route.request().method() === "PUT") await new Promise((go) => setTimeout(go, 600));
+    got.push(route.request().method() === "PUT" ? `${body.start_ms}-${body.end_ms}` : "play");
+    await route.continue();
+  });
+  const end = page.getByTestId("presentation-trim-end");
+  await page.getByTestId("presentation-trim-start").fill("0:10");
+  await page.keyboard.press("Tab"); // saved; the focus goes on
+  await end.click();
+  await page.keyboard.type("0:2");
+  await expect(tile(page, 0).locator(".pres-len")).toHaveText("✂ 0:55"); // the first save landed
+  await expect(end).toBeFocused();
+  await page.keyboard.type("0");
+  await expect(end).toHaveValue("0:20");
+  // The press on the tile ends the typing (the save starts) and is a tap.
+  await tile(page, 0).scrollIntoViewIfNeeded();
+  const thumb = (await tile(page, 0).getByTestId("presentation-item-play").boundingBox())!;
+  await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+  await page.mouse.down();
+  await expect(tile(page, 0).locator(".pres-len")).toHaveText("✂ 0:10");
+  await page.mouse.up();
+  await expect.poll(() => got).toEqual(["10000-null", "10000-20000", "play"]);
+  await expect(page.getByTestId("player-pos")).toHaveText("0:10 / 1:05");
+
+  // A tap while the save is still on its way waits for it.
+  await page.getByTestId("presentation-trim-start-clear").click();
+  await tap(page, 0);
+  await expect.poll(() => got.slice(3)).toEqual(["null-20000", "play"]);
+  await expect(page.getByTestId("player-pos")).toHaveText("0:00 / 1:05");
+  expect((await items(request))[0]).toMatchObject({ start_ms: null, end_ms: 20_000 });
+});
+
+test("a failed save is told in the row and the old point comes back (#376)", async ({ page, request }) => {
+  await presentation(page, ["Klip.mp4"]);
+  await tap(page, 0);
+  await page.route(/\/trim$/, (route) => route.fulfill({ status: 500, body: "" }));
+  const start = page.getByTestId("presentation-trim-start");
+  await start.fill("0:10");
+  await start.press("Enter");
+  await expect(page.getByTestId("presentation-trim-note")).toContainText("Uloženie zlyhalo");
+  await expect(start).toHaveValue("");
+  await expect(page.getByTestId("presentation-trim-sum")).toHaveText("hrá celé (1:05)");
+  expect((await items(request))[0].start_ms).toBeNull();
+  // The 500 is the point of the test, not a bug (sp-ui-frontend.md).
+  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*500/.test(m));
+});
+
+test("with one file twice a point never goes to the tile another tab did not tap (#376)", async ({
+  page,
+  context,
+  request,
+}) => {
+  await presentation(page, ["Klip.mp4"]);
+  await request.post("/__mock/presentation-twin"); // the same file once more
+  await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10000 });
+  const other = await context.newPage();
+  await other.goto("/prezentacie");
+  await expect(other.getByTestId("presentation-item")).toHaveCount(2);
+  await tap(page, 1);
+  const [first, second] = await items(request);
+  await expect(page.getByTestId("presentation-trim")).toHaveAttribute("data-item", String(second.id));
+  // The other tab knows the file that plays, not which of its tiles.
+  await expect(other.getByTestId("player-title")).toContainText("Klip");
+  await expect(other.getByTestId("presentation-trim")).toHaveCount(0);
+  await tile(other, 1).getByTestId("presentation-item-menu").click();
+  await tile(other, 1).getByTestId("presentation-item-trim").click();
+  await expect(other.getByTestId("presentation-trim-start-here")).toBeEnabled();
+  await other.getByTestId("presentation-trim-start").fill("7");
+  await other.getByTestId("presentation-trim-start").press("Enter");
+  await expect.poll(async () => (await items(request)).map((i) => i.start_ms)).toEqual([null, 7_000]);
+  expect(first.video_id).toBe(second.video_id);
+  await other.close();
 });

@@ -25,7 +25,7 @@
 //!   and lists it while it does ("spracúva sa") or why it failed.
 //! - "Pridať YouTube": a link, imported like any video.
 //! - The ONE shared Player (pause, seek, the badge) under the list.
-//! - #376: under it the "Strih" row of the item in the Player, or of the one
+//! - #376: in it, under the transport, the "Strih" row of the item in the Player, or of the one
 //!   picked by its ⋯: its start, its end and its fade; a trimmed tile's
 //!   length reads `✂` and the length that plays.
 //!
@@ -34,15 +34,17 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use sp_core::presentation_trim::{Part, Trim, tile_length, tile_points};
+use sp_core::presentation_view::{self, kind_badge, kind_sign, kind_sk};
 use wasm_bindgen::JsCast;
 
 use crate::api;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
-use crate::components::presentation_trim::{PresentationTrim, TrimItem};
+use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
 use crate::components::presentation_upload::send_file;
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
+use crate::components::task_queue::TaskQueue;
 use crate::store::DashboardStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -63,6 +65,17 @@ impl Item {
         Trim {
             start_ms: self.start_ms,
             end_ms: self.end_ms,
+        }
+    }
+
+    /// What its tile is built from. Its points and fade are not in it: a tile
+    /// rebuilt by a save would lose the tap that came right after it.
+    fn tile(&self) -> Self {
+        Self {
+            start_ms: None,
+            end_ms: None,
+            fade_ms: 0,
+            ..self.clone()
         }
     }
 
@@ -103,35 +116,6 @@ struct Sending {
     error: Option<String>,
 }
 
-fn kind_sk(kind: &str) -> &'static str {
-    match kind {
-        "image" => "obrázok",
-        "video" => "video",
-        "audio" => "zvuk",
-        "youtube" => "YouTube",
-        _ => "",
-    }
-}
-
-fn kind_badge(kind: &str) -> &'static str {
-    match kind {
-        "image" => "OBRÁZOK",
-        "video" => "VIDEO",
-        "audio" => "ZVUK",
-        "youtube" => "YOUTUBE",
-        _ => "",
-    }
-}
-
-/// The sign a tile shows where it has no thumbnail.
-fn kind_sign(kind: &str) -> &'static str {
-    match kind {
-        "audio" => "♪",
-        "image" => "▣",
-        _ => "▶",
-    }
-}
-
 #[component]
 pub fn PresentationsPage() -> impl IntoView {
     let store = expect_context::<DashboardStore>();
@@ -158,6 +142,10 @@ pub fn PresentationsPage() -> impl IntoView {
     // the playlists answer it is still picked, and a read of it then is a
     // 404 (a console error): it is not read again.
     let deleting = StoredValue::new(None::<i64>);
+    // #376: the saves of an item's points under way, and how many ended. A
+    // read that overlaps one may carry the points from before it: not taken
+    // (each save reads again once it ended).
+    let saves = StoredValue::new((0_u32, 0_u32));
     let reload = move || {
         let Some(Some(id)) = pid.try_get_untracked() else {
             let _ = view.try_set(None);
@@ -166,8 +154,11 @@ pub fn PresentationsPage() -> impl IntoView {
         if deleting.try_get_value() == Some(Some(id)) {
             return;
         }
+        let before = saves.try_get_value();
         leptos::task::spawn_local(async move {
             if let Ok(v) = api::get::<View>(&format!("/api/v1/presentations/{id}")).await
+                && before.is_some_and(|(under_way, _)| under_way == 0)
+                && saves.try_get_value() == before
                 && pid.try_get_untracked() == Some(Some(id))
                 && view.try_get_untracked() != Some(Some(v.clone()))
             {
@@ -175,12 +166,19 @@ pub fn PresentationsPage() -> impl IntoView {
             }
         });
     };
+    // The tile last tapped or stepped to: one file twice is ONE video, two
+    // tiles (`presentation_view::current_item`).
+    let last_item = RwSignal::new(None::<i64>);
+    // #376: the tile whose points were asked for by its ⋯ (a tap ends it).
+    let trim_pick = RwSignal::new(None::<i64>);
     // Another presentation picked: its tiles wait for its own view, so no
     // tile of the old one asks the new one for a thumbnail or plays.
     Effect::new(move |prev: Option<Option<i64>>| {
         let now = pid.get();
         if prev.is_some_and(|p| p != now) {
             view.set(None);
+            last_item.set(None);
+            trim_pick.set(None);
         }
         reload();
         now
@@ -324,18 +322,26 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    // The tile last tapped or stepped to: one file twice is ONE video, two
-    // tiles (`presentation_view::current_item`).
-    let last_item = RwSignal::new(None::<i64>);
-    // #376: the tile whose points were asked for by its ⋯ (a tap ends it).
-    let trim_pick = RwSignal::new(None::<i64>);
+    // A tap right after a change plays with it.
+    let queue = TaskQueue::new();
+    let save = Callback::new(move |Save { path, body, failed }: Save| {
+        saves.update_value(|s| s.0 += 1);
+        queue.run(async move {
+            let saved = api::put_json_empty(&path, &body).await;
+            let _ = saves.try_update_value(|s| *s = (s.0 - 1, s.1.wrapping_add(1)));
+            if let Err(why) = saved {
+                failed.run(why);
+            }
+            reload();
+        });
+    });
     let play = move |item: i64, video_id: i64| {
         let Some(id) = pid.get_untracked() else {
             return;
         };
         last_item.set(Some(item));
         trim_pick.set(None);
-        leptos::task::spawn_local(async move {
+        queue.run(async move {
             #[derive(Serialize)]
             struct Body {
                 video_id: i64,
@@ -347,7 +353,7 @@ pub fn PresentationsPage() -> impl IntoView {
                 item_id: item,
             };
             if let Err(e) = api::post_json_empty(&path, &body).await {
-                status.set(format!("Prehranie zlyhalo: {e}"));
+                let _ = status.try_set(format!("Prehranie zlyhalo: {e}"));
             }
         });
     };
@@ -594,10 +600,18 @@ pub fn PresentationsPage() -> impl IntoView {
     });
     // #376: whose points the "Strih" row shows: the tile picked by its ⋯, else
     // the one in the Player, else the one played last (its end empties the
-    // Player). "Tu" is the Player's position, so only for the tile in it.
+    // Player). Of one file's two tiles the one tapped in ANOTHER tab is not
+    // known here: then none, until one is picked. "Tu" is the Player's
+    // position, so only for a tile of the file in it.
     let trim_item = Memo::new(move |_| {
         let presentation = pid.get()?;
-        let id = trim_pick.get().or(current.get()).or(last_item.get())?;
+        let playing = playing.get().map(|(v, _)| v);
+        let all = pairs(false);
+        let picked = trim_pick.get().filter(|p| all.iter().any(|i| i.0 == *p));
+        let id = picked.or_else(|| match playing {
+            Some(_) => presentation_view::sure_item(&all, playing, last_item.get()),
+            None => last_item.get(),
+        })?;
         view.with(|v| {
             let item = v.as_ref()?.items.iter().find(|i| i.id == id && i.ready)?;
             (item.length_ms() > 0).then(|| TrimItem {
@@ -614,8 +628,8 @@ pub fn PresentationsPage() -> impl IntoView {
     });
     let shown_ms = RwSignal::new(0_u64);
     let here = Signal::derive(move || {
-        let playing = current.get()?;
-        (trim_item.get()?.id == playing).then(|| shown_ms.get())
+        let (video, id) = (playing.get()?.0, trim_item.get()?.id);
+        pairs(false).contains(&(id, video)).then(|| shown_ms.get())
     });
     let pick_trim = move |item: i64| {
         menu.set(None);
@@ -734,7 +748,7 @@ pub fn PresentationsPage() -> impl IntoView {
                             <ol class="pres-grid" data-testid="presentation-items">
                                 <For
                                     each=move || view.get().map(|v| v.items).unwrap_or_default()
-                                    key=|item| item.clone()
+                                    key=Item::tile
                                     children=move |item| {
 
                                         let video_id = item.video_id;
@@ -745,17 +759,19 @@ pub fn PresentationsPage() -> impl IntoView {
                                         let thumb = (ready && kind != "audio")
                                             .then(|| sp_core::presentation_view::thumb_url(id, item_id, video_id));
                                         let thumb_failed = RwSignal::new(false);
-                                        let length = if ready {
-                                            tile_length(item.trim(), item.length_ms())
-                                        } else {
-                                            "pripravuje sa".to_string()
+                                        let length_ms = item.length_ms();
+                                        let has_points = ready && length_ms > 0;
+                                        let points = Memo::new(move |_| view.with(|v| {
+                                            let items = v.as_ref().map(|v| v.items.as_slice()).unwrap_or_default();
+                                            items.iter().find(|i| i.id == item_id).map(Item::trim).unwrap_or_default()
+                                        }));
+                                        let hover = {
+                                            let what = format!("{title} — {}", kind_sk(&kind));
+                                            move || match tile_points(points.get(), length_ms) {
+                                                Some(part) => format!("{what}, {part}"),
+                                                None => what.clone(),
+                                            }
                                         };
-                                        let hover = tile_points(item.trim(), item.length_ms())
-                                            .map_or_else(
-                                                || format!("{title} — {}", kind_sk(&kind)),
-                                                |points| format!("{title} — {}, {points}", kind_sk(&kind)),
-                                            );
-                                        let has_points = ready && item.length_ms() > 0;
                                         let state = move || {
                                             (current.get() == Some(item_id))
                                                 .then(|| playing.get().map(|(_, now)| now))
@@ -804,7 +820,11 @@ pub fn PresentationsPage() -> impl IntoView {
                                                     }}
                                                     <span class="pres-sign">{kind_sign(&kind)}</span>
                                                     <span class="pres-kind">{kind_badge(&kind)}</span>
-                                                    {(!length.is_empty()).then(|| view! { <span class="pres-len">{length.clone()}</span> })}
+                                                    {(!ready || has_points).then(|| view! {
+                                                        <span class="pres-len">
+                                                            {move || if ready { tile_length(points.get(), length_ms) } else { "pripravuje sa".to_string() }}
+                                                        </span>
+                                                    })}
                                                     <span class="pres-now">
                                                         {move || match state() {
                                                             Some(sp_core::presentation_view::Now::Air) => "NA PROGRAME",
@@ -941,8 +961,9 @@ pub fn PresentationsPage() -> impl IntoView {
                                     <button class="pres-btn" data-testid="presentation-next" title="Ďalšia položka"
                                         on:click=move |_| step(true)>"Ďalšia ⏭"</button>
                                 </div>
-                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms />
-                                <PresentationTrim item=trim_item here=here status=status on_saved=Callback::new(move |()| reload()) />
+                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms>
+                                    <PresentationTrim item=trim_item here=here save=save />
+                                </Player>
                             </div>
                         </>
                     }.into_any(),

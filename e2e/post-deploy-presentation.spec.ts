@@ -8,15 +8,18 @@
  * cuts to it, so nothing it plays reaches the wall or the hall.
  *
  * 1. Make a presentation named `E2E prezentácia <time>` on the page.
- * 2. Add a picture (a 1×1 PNG) and a sound (a 2 s 48 kHz WAV, 440 Hz) with
+ * 2. Add a picture (a 1×1 PNG) and a sound (a 20 s 48 kHz WAV, 440 Hz) with
  *    the page's file input — each goes in parts and the box imports it.
  * 3. Both items become ready (`GET /api/v1/presentations/{id}`), the
- *    picture as `image` held 2 h, the sound as `audio` of ~2 s; no import
+ *    picture as `image` held 2 h, the sound as `audio` of ~20 s; no import
  *    failed.
- * 4. A tap on the picture plays it: the presentation's pipeline decodes
+ * 4. #376: the sound is given a start (5 s) and an end (12 s) in the page;
+ *    its tap plays it off program from the one to the other, then it ends by
+ *    itself and no open failure is counted.
+ * 5. A tap on the picture plays it: the presentation's pipeline decodes
  *    (`/api/v1/ndi/health` `transport == "Playing"` — never the frame count,
  *    which genlock pacing keeps up on an idle output too).
- * 5. `finally`: pause it and delete the presentation (`DELETE
+ * 6. `finally`: pause it and delete the presentation (`DELETE
  *    /api/v1/playlists/{id}`), whatever failed.
  *
  * Zero console errors is the last assertion.
@@ -31,10 +34,10 @@ const PNG_1X1 = Buffer.from(
   "base64",
 );
 
-/** A 2 s 48 kHz 16-bit stereo WAV of a 440 Hz tone at −12 dBFS. */
+/** A 20 s 48 kHz 16-bit stereo WAV of a 440 Hz tone at −12 dBFS. */
 function wav(): Buffer {
   const rate = 48_000;
-  const frames = rate * 2;
+  const frames = rate * 20;
   const data = Buffer.alloc(frames * 4);
   for (let i = 0; i < frames; i++) {
     const v = Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 0.25 * 32767);
@@ -141,8 +144,8 @@ test("a presentation's picture and sound are made on the box and play off progra
     const image = items.find((i) => i.kind === "image")!;
     const sound = items.find((i) => i.kind === "audio")!;
     expect(image.duration_ms, "a picture is held 2 h").toBe(7_200_000);
-    expect(sound.duration_ms ?? 0, "the sound's own length").toBeGreaterThan(1_500);
-    expect(sound.duration_ms ?? 0).toBeLessThan(2_500);
+    expect(sound.duration_ms ?? 0, "the sound's own length").toBeGreaterThan(19_500);
+    expect(sound.duration_ms ?? 0).toBeLessThan(20_500);
     await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10_000 });
 
     // The page redesign: the box's ffmpeg makes the picture's thumbnail
@@ -160,6 +163,41 @@ test("a presentation's picture and sound are made on the box and play off progra
           .evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth),
       )
       .toBeGreaterThan(0);
+
+    // #376: the sound plays from its start point to its end point.
+    const tone = page.locator('[data-testid="presentation-item"][data-kind="audio"]');
+    await tone.getByTestId("presentation-item-menu").click();
+    await tone.getByTestId("presentation-item-trim").click();
+    for (const [field, typed] of [
+      ["presentation-trim-start", "0:05"],
+      ["presentation-trim-end", "0:12"],
+    ]) {
+      await page.getByTestId(field).fill(typed);
+      await page.getByTestId(field).press("Enter");
+      await expect(page.getByTestId(field)).toHaveValue(typed);
+    }
+    await expect(tone.locator(".pres-len")).toHaveText("✂ 0:07", { timeout: 10_000 });
+    // Every position the Player shows while it holds the sound.
+    await page.evaluate(() => {
+      const w = window as unknown as { seen: number[] };
+      w.seen = [];
+      setInterval(() => {
+        const title = document.querySelector('[data-testid="player-title"]')?.textContent ?? "";
+        const bar = document.querySelector<HTMLInputElement>('[data-testid="player-seek"]');
+        if (title.includes("e2e-ton") && bar) w.seen.push(Number(bar.value));
+      }, 50);
+    });
+    await tone.getByTestId("presentation-item-play").click();
+    const toggle = page.getByTestId("player-playpause");
+    await expect(toggle).toContainText("Pauza", { timeout: 30_000 });
+    await expect(toggle, "it ends by itself at its end point").toContainText("Prehrať", { timeout: 20_000 });
+    const seen = await page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+    console.log(`#376 trimmed sound: ${seen.length} reads, ${Math.min(...seen)} to ${Math.max(...seen)} ms`);
+    // The bar's step is 1 s, so a value may read up to 0.5 s off.
+    expect(Math.min(...seen), "nothing from before the start point").toBeGreaterThanOrEqual(4_500);
+    expect(Math.max(...seen), "it played up to the end point").toBeGreaterThanOrEqual(10_500);
+    expect(Math.max(...seen), "and not past it").toBeLessThanOrEqual(12_500);
+    expect((await healthRow(request, id!))?.open_failures ?? null, "no failure counted").toBeNull();
 
     await page
       .locator('[data-testid="presentation-item"][data-kind="image"]')

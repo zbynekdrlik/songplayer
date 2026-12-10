@@ -637,6 +637,7 @@ impl PlaybackEngine {
             return;
         };
 
+        let part = self.item_part(playlist_id, video_id).await;
         match crate::db::models::get_song_paths(&self.pool, video_id).await {
             Ok(Some((video_path, audio_path))) => {
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
@@ -648,12 +649,12 @@ impl PlaybackEngine {
                         video_id, %video_path, %audio_path,
                         "Previous → replaying song from history"
                     );
-                    pp.begin_play(0);
+                    let (start_position_ms, part) = pp.begin_item(part, None);
                     pp.pipeline.send(PipelineCommand::Play {
                         video: video_path.into(),
                         audio: audio_path.into(),
-                        start_position_ms: None,
-                        part: Default::default(),
+                        start_position_ms,
+                        part,
                     });
 
                     // #229 follow-up: Loop plays it after a restart too
@@ -897,12 +898,12 @@ impl PlaybackEngine {
                     debug!(playlist_id, "replaying current video");
                     match crate::db::models::get_song_paths(&self.pool, video_id).await {
                         Ok(Some((video_path, audio_path))) => {
-                            pp.begin_play(0);
+                            let (start_position_ms, part) = pp.begin_item(pp.part, None);
                             pp.pipeline.send(PipelineCommand::Play {
                                 video: video_path.into(),
                                 audio: audio_path.into(),
-                                start_position_ms: None,
-                                part: Default::default(),
+                                start_position_ms,
+                                part,
                             });
                             played = true;
                         }

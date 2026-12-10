@@ -2299,6 +2299,8 @@ body {
 .pres-trim-head { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; font-size: 13px; }
 .pres-trim-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pres-trim-sum { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pres-trim-note { color: var(--warning); }
+.pres-trim-note:empty { display: none; }
 .pres-trim-point, .pres-trim-typed { display: flex; align-items: center; gap: 8px; }
 .pres-trim-label, .pres-trim-unit { font-size: 13px; color: var(--text-dim); }
 .pres-trim .pres-trim-time { width: 84px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }

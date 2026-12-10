@@ -4,8 +4,17 @@ paths:
   - "crates/sp-server/src/api/presentations*.rs"
   - "crates/sp-server/src/db/migration_v47.rs"
   - "crates/sp-server/src/db/mod_tests_v47.rs"
+  - "crates/sp-server/src/db/migration_v48.rs"
+  - "crates/sp-core/src/presentation*.rs"
+  - "crates/sp-decoder/src/split_sync_part.rs"
+  - "crates/sp-decoder/src/split_sync_tests_part.rs"
+  - "crates/sp-decoder/src/nv12_fade*.rs"
+  - "crates/sp-server/src/playback/*tests_trim.rs"
+  - "sp-ui/src/components/presentation_*.rs"
   - "sp-ui/src/pages/presentations.rs"
   - "e2e/presentations.spec.ts"
+  - "e2e/presentation-trim.spec.ts"
+  - "e2e/post-deploy-presentation.spec.ts"
   - "e2e/mock-api.mjs"
 ---
 
@@ -133,6 +142,81 @@ with pause and seek. Design: #362 comment.
   file name's extension; the item appears at `done`), `/__mock/presentations`
   + `/__mock/presentations-reset` (also removes their playlists from the
   shared fixture). Spec `e2e/presentations.spec.ts`.
+
+## An item's start, end and fade (#376)
+
+Design: the two design comments on #376. The file is never cut. V48 gives
+`presentation_items` `start_ms` / `end_ms` (NULL = the file's own) and
+`fade_ms` (NOT NULL, default 1000, 0 = none): they belong to the ITEM, so one
+file twice plays two parts. A picture has none of them.
+
+- **The path:** `sp_core::presentation_trim` (`Trim` = the points, `Part` =
+  points + fade; validation, the end rule, the gain, the page's texts) →
+  play-video's `item_id` → `store::part_of` → `EngineCommand::PlayVideo.part`
+  → `PlaylistPipeline.part` (every other Play clears it, `begin_play`) →
+  `PipelineCommand::Play.part` → `paced_producer::start_song` →
+  `SplitSyncedDecoder::set_part` (`split_sync_part.rs`). A song's part is the
+  default: its decoder never gets one, so nothing of this runs for it.
+- **Start:** the open begins at the point (the Play's start position), never
+  play-then-seek. With a point set, a refused start seek FAILS the Play
+  (one `Error`, its answer) instead of playing from 0:00, and the
+  fast-forward has neither the 600-frame give-up (which hands out a picture
+  from before the target) nor the 15 s stall bound while it finds pictures.
+- **End:** the decoder takes the first picture at or past the armed end
+  point for the video's end and cuts the sound at its sample, so everything
+  after it is the natural end. `video_duration_ms()` is the end point then:
+  #277 sees no early end (one that really stops over 10 s before it still
+  is), and an item that got a picture past its end point is never one
+  (`reached_end_point`: a slide that stood for 15 s before it). The title hides 3.5 s before it.
+- **Seek, pause, resume (the rule):** a seek goes anywhere in the whole file
+  (the bar is the file's). Played from before the end point, the item ends
+  there; from it or past it, it goes on to the file's end; a seek back arms
+  it again (`Trim::end_from`). ▶ after a pause goes on from the pause (or
+  the paused seek) with the same part, never from the start point. Only a
+  tap starts there. Points are read at the tap: a change never moves what
+  already plays.
+- **Fade:** `Part::gain(position, played from, file end)`, the same function
+  for each picture's time and each sample's, so they cannot drift. It depends
+  on the position, never on an event: no new fade-in at a resume or a seek.
+  It ends at the end point, else at the later of sound and picture. A range
+  shorter than both fades gives each half. Played from before the start
+  point there is no fade-in (it would dip). The picture is scaled in the
+  decoded buffer (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
+  so the canvas, the blend, MAX, the preview and a program transition take
+  an ordinary picture. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
+  1080p picture, 0.78 ms for 4K, only inside the fades.
+- **`video_decode` = gpu:** an item with a fade opens in the base mode
+  (`video_hw_decode`): a ring frame has no bytes to scale. Fade 0 stays
+  GPU-resident.
+- **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least
+  (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a tone clicks.
+- **No item named** (a page opened before #376, ⏮ on the Dashboard's
+  Player): the first item of that video. Loop's replay keeps the part.
+- **The bar while paused** (#380): the pipeline reports the picture a pause
+  holds (`PipelineEvent::PausedOn`) and a paused seek's landing is told too
+  (`seek.rs::tell_position`), so "Začiatok tu" is the picture seen. The
+  resume point stays the pause's snapshot.
+- **API:** `PUT …/items/{item}/trim {start_ms, end_ms}` (both replaced),
+  `PUT …/items/{item}/fade {fade_ms}` (≤ 10 000); 400 for a picture.
+- **Page** (`components/presentation_trim.rs`): the "Strih" row inside the
+  Player, under its transport (the Player's children), for the tile picked by
+  its ⋯, else the one in the Player, else the one played last. Of one file's
+  two tiles the one tapped in another tab is not known: no row until one is
+  picked (`presentation_view::sure_item`). "… tu" takes the position the
+  Player SHOWS (`Player(shown_ms=)`) and is off unless the Player holds the
+  item's file. A trimmed tile's length badge reads `✂` + the length that
+  plays.
+- **A save never rebuilds what is under the finger:** the row is keyed on
+  the item (its values are signals) and the tile's `<For>` key leaves the
+  points out (`Item::tile`). Saves and taps go through ONE `TaskQueue`, so a
+  tap right after a change plays with it, and a read of the presentation that
+  overlaps a save is dropped (`saves`): it may carry the old points. A failed
+  save puts the stored value back and says so in the row.
+- **Tests:** `split_sync_tests_part.rs`, `pacer_tests_trim.rs` (through the
+  pacer: what each boundary puts out), `paced_producer_tests_trim.rs`,
+  `tests_trim.rs` (the engine), `presentations_tests_trim.rs` (the router),
+  `e2e/presentation-trim.spec.ts` (the mock keeps the points per item),
+  and step 4 of `post-deploy-presentation.spec.ts` (live, off program).
 
 ## The page's view rules (deep review, 8.12.2026)
 

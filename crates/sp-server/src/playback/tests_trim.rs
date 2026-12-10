@@ -77,6 +77,37 @@ async fn a_tap_starts_at_the_start_point_and_a_resume_keeps_the_points() {
     assert_eq!(played(&cmds), Some((Some(5_000), Part::default())));
 }
 
+/// ⏮ and Loop's replay (the Dashboard's Player of a presentation) start at
+/// the start point too; a song's start where they always did.
+#[tokio::test]
+async fn previous_and_a_replay_play_the_item_s_part() {
+    use crate::playback::state::PlayAction;
+    let (mut engine, cmds) = rig().await;
+    engine.handle_play_item(7, 42, None, PART).await;
+    engine.execute_action(7, PlayAction::ReplayCurrent).await;
+    assert_eq!(played(&cmds), Some((Some(60_000), PART)));
+
+    let whole = Some((None, Part::default()));
+    engine.handle_play_video(7, 42, None).await;
+    engine.execute_action(7, PlayAction::ReplayCurrent).await;
+    assert_eq!(played(&cmds), whole);
+
+    engine.pipelines.get_mut(&7).unwrap().history.push_back(42);
+    engine.handle_previous(7).await;
+    assert_eq!(played(&cmds), whole, "no item: a song");
+    sqlx::query(
+        "INSERT INTO presentation_items \
+         (playlist_id, video_id, position, item_kind, title, added_at_ms, start_ms, end_ms) \
+         VALUES (7, 42, 0, 'video', 't', 1, 60000, 90000)",
+    )
+    .execute(&engine.pool)
+    .await
+    .unwrap();
+    engine.pipelines.get_mut(&7).unwrap().history.push_back(42);
+    engine.handle_previous(7).await;
+    assert_eq!(played(&cmds), Some((Some(60_000), PART)));
+}
+
 #[tokio::test]
 async fn the_title_hides_before_the_end_point_unless_the_item_is_sought_past_it() {
     let (mut engine, _cmds) = rig().await;

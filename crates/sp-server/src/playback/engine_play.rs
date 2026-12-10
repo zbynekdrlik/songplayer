@@ -61,7 +61,6 @@ impl PlaybackEngine {
         position_ms: Option<u64>,
         part: Part,
     ) {
-        let position_ms = position_ms.or(part.trim.start_ms);
         // Resolve paths first — if the video row is unknown, no side-effects.
         let paths = match crate::db::models::get_song_paths(&self.pool, video_id).await {
             Ok(Some(p)) => p,
@@ -129,12 +128,12 @@ impl PlaybackEngine {
                 ?part,
                 "PlayVideo → jumping to clicked song"
             );
-            pp.begin_play(position_ms.unwrap_or(0)); // its Started fixes the title clock
-            pp.part = part;
+            // Its Started fixes the title clock.
+            let (start_position_ms, part) = pp.begin_item(part, position_ms);
             pp.pipeline.send(PipelineCommand::Play {
                 video: video_path.into(),
                 audio: audio_path.into(),
-                start_position_ms: position_ms,
+                start_position_ms,
                 part,
             });
 
@@ -159,6 +158,20 @@ impl PlaybackEngine {
             warn!(playlist_id, video_id, "PlayVideo: no pipeline for playlist");
         }
         self.resync_after_play(playlist_id).await;
+    }
+
+    /// The part a play of `video_id` with no item named takes (Previous,
+    /// #376): its first item's in a presentation, the whole file anywhere
+    /// else, and when the points cannot be read.
+    pub(super) async fn item_part(&self, playlist_id: i64, video_id: i64) -> Part {
+        let part = crate::presentation::store::part_of(&self.pool, playlist_id, video_id, None);
+        match part.await {
+            Ok(part) => part.unwrap_or_default(),
+            Err(e) => {
+                warn!(playlist_id, video_id, %e, "the item's points could not be read - the whole file plays");
+                Part::default()
+            }
+        }
     }
 
     /// Test-only: consume the paused snapshot for `playlist_id`; `None` if

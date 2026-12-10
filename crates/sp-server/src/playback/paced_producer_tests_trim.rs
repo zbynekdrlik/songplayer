@@ -80,3 +80,16 @@ fn a_held_picture_goes_on_fading_with_the_sound() {
     assert_eq!(faded.last().map(|l| l.1 < 21), Some(true), "{faded:?}");
     assert!(luma(0).iter().all(|l| l.1 == 41));
 }
+
+/// A recording whose picture stands from 30 s to 60 s, cut at 45 s: it is
+/// over at its end point, not an early end (#277).
+#[test]
+fn a_picture_that_stands_past_the_end_point_is_no_early_end() {
+    let mut stands = every(0, 30_000, 100);
+    stands.push(60_000);
+    let mut dec = decoder(&stands, &every(0, 60_000, 100), false);
+    let from = start_song(&mut dec, (None, t(None, Some(45_000))), 7).unwrap();
+    let mut p = DecodeProducer::new(from);
+    items(&mut p, &mut dec);
+    assert_eq!(p.early_end(), None);
+}

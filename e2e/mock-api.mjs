@@ -888,6 +888,13 @@ app.put("/api/v1/presentations/:id/items/:item/trim", (req, res) => {
   it.end_ms = end < it.duration_ms ? end : null;
   res.status(204).end();
 });
+// The first presentation's first item once more: one file twice is one video
+// and two items.
+app.post("/__mock/presentation-twin", (_req, res) => {
+  const [p] = presentations.values();
+  p.items.push({ ...p.items[0], id: presNext++ });
+  res.status(204).end();
+});
 app.put("/api/v1/presentations/:id/items/:item/fade", (req, res) => {
   const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
   if (res.headersSent) return;

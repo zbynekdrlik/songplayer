@@ -13,9 +13,12 @@
 //! - [`SplitSyncedDecoder::video_duration_ms`] is the end point, so #277
 //!   measures an early end against it.
 //!
-//! An item with a point set also never gets a picture from before a seek's
-//! target (`MAX_SEEK_DISCARD_FRAMES` does not apply: the file's end bounds
-//! the search).
+//! - #277 asks [`SplitSyncedDecoder::reached_end_point`] first: an item that
+//!   got there is over, however far back its last picture was.
+//!
+//! An item with a point set also never plays on from a picture before a
+//! seek's target: `MAX_SEEK_DISCARD_FRAMES` and the 15 s stall bound do not
+//! end a search that still finds pictures; the file's end does.
 //!
 //! **The fade** is `Part::gain` of the media position: each picture's own
 //! time ([`super::super::nv12_fade`], in the decoded buffer) and each
@@ -42,6 +45,8 @@ pub(super) struct Playing {
     file_end_ms: u64,
     /// Where the item plays from since its start or its last seek.
     from_ms: u64,
+    /// A picture at or past the armed end point came: the item is over.
+    reached_end: bool,
     /// The sample the next chunk starts at, counted on from the last one: a
     /// chunk's own time is rounded down to a ms. A chunk more than that away
     /// (a hole in the sound) counts from its own time again.
@@ -107,6 +112,7 @@ impl SplitSyncedDecoder {
             part,
             file_end_ms: longest,
             from_ms: 0,
+            reached_end: false,
             next_sample: None,
         });
     }
@@ -120,6 +126,7 @@ impl SplitSyncedDecoder {
     pub(super) fn part_seeked(&mut self, position_ms: u64) {
         if let Some(playing) = &mut self.part {
             playing.from_ms = position_ms;
+            playing.reached_end = false;
             playing.next_sample = None;
         }
     }
@@ -132,6 +139,23 @@ impl SplitSyncedDecoder {
     /// The armed end point.
     pub(super) fn end_point_ms(&self) -> Option<u64> {
         self.part.and_then(|p| p.end_ms())
+    }
+
+    /// Whether a picture at `at_ms` lies at or past the armed end point; the
+    /// first one that does ends the item
+    /// ([`reached_end_point`](Self::reached_end_point)).
+    pub(super) fn is_past_end_point(&mut self, at_ms: u64) -> bool {
+        let past = self.end_point_ms().is_some_and(|end| at_ms >= end);
+        if let Some(playing) = &mut self.part {
+            playing.reached_end |= past;
+        }
+        past
+    }
+
+    /// The video ended at the item's end point since its start or its last
+    /// seek (#376), not at the file's own last picture.
+    pub fn reached_end_point(&self) -> bool {
+        self.part.is_some_and(|p| p.reached_end)
     }
 
     /// `video` at its fade's gain.
