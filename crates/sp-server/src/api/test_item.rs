@@ -372,6 +372,7 @@ pub async fn post_start(State(state): State<AppState>, body: Bytes) -> Response 
         playlist_id: item.playlist_id,
         video_id: item.video_id,
         position_ms: Some(0),
+        part: Default::default(),
     };
     tell_engine(&state, play).await;
     StatusCode::NO_CONTENT.into_response()

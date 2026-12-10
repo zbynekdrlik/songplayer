@@ -183,6 +183,7 @@ async fn start_plays_the_item_from_0_and_stop_pauses_it() {
             playlist_id,
             video_id,
             position_ms,
+            ..
         }) => assert_eq!(
             (playlist_id, video_id, position_ms),
             (playlist, video, Some(0))
@@ -319,6 +320,7 @@ async fn start_plays_the_named_clip_and_by_default_camera_box_s() {
                 playlist_id,
                 video_id,
                 position_ms,
+                ..
             }) => assert_eq!(
                 (playlist_id, video_id, position_ms),
                 (playlist, video, Some(0)),

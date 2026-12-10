@@ -251,6 +251,9 @@ struct PlaylistPipeline {
     /// starts (#217: 0 when the start seek failed); this is only logged next
     /// to it.
     play_start_ms: u64,
+    /// #376: the points and fade of the item the current Play is of (none for every
+    /// other Play, `begin_play`); a resume plays on with them.
+    part: sp_core::presentation_trim::Part,
     /// Pause snapshot; consumed on manual /play to resume same song. #88.
     paused_at: Option<(i64, u64)>,
     /// #229: the failed opens in a row and the pending retry
@@ -650,6 +653,7 @@ impl PlaybackEngine {
                         video: video_path.into(),
                         audio: audio_path.into(),
                         start_position_ms: None,
+                        part: Default::default(),
                     });
 
                     // #229 follow-up: Loop plays it after a restart too
@@ -744,10 +748,15 @@ impl PlaybackEngine {
     }
 
     /// Cache the video's song/artist/duration and broadcast `NowPlaying`
-    /// with `position_ms: 0`. Called when a pipeline reports a `Started`
-    /// event (i.e. playback just began).
+    /// at `position_ms`, where `Started` says it plays from (#376: the bar
+    /// read 0 until the first report of a resume).
     #[cfg_attr(test, mutants::skip)] // DB/WS glue
-    async fn broadcast_now_playing_on_start(&mut self, playlist_id: i64, duration_ms: u64) {
+    async fn broadcast_now_playing_on_start(
+        &mut self,
+        playlist_id: i64,
+        duration_ms: u64,
+        position_ms: u64,
+    ) {
         let video_id = match self
             .pipelines
             .get(&playlist_id)
@@ -780,7 +789,7 @@ impl PlaybackEngine {
             video_id,
             song,
             artist,
-            position_ms: 0,
+            position_ms,
             duration_ms,
         });
     }
@@ -845,6 +854,7 @@ impl PlaybackEngine {
                                         video: video_path.into(),
                                         audio: audio_path.into(),
                                         start_position_ms: None,
+                                        part: Default::default(),
                                     });
                                     // #229: played once it starts (`song_started`).
                                     pp.record_on_start = Some(video_id);
@@ -892,6 +902,7 @@ impl PlaybackEngine {
                                 video: video_path.into(),
                                 audio: audio_path.into(),
                                 start_position_ms: None,
+                                part: Default::default(),
                             });
                             played = true;
                         }

@@ -201,6 +201,7 @@ async fn play_video_sends_engine_command() {
             playlist_id,
             video_id,
             position_ms,
+            ..
         } => {
             assert_eq!(playlist_id, ytlive_id);
             assert_eq!(video_id, v1);
@@ -243,6 +244,7 @@ async fn play_video_with_position_ms_forwards_to_engine() {
             playlist_id,
             video_id,
             position_ms,
+            ..
         } => {
             assert_eq!(playlist_id, ytlive_id);
             assert_eq!(video_id, v1);
@@ -288,6 +290,7 @@ async fn play_video_on_youtube_playlist_succeeds() {
             playlist_id,
             video_id,
             position_ms,
+            ..
         } => {
             assert_eq!(playlist_id, yt_id);
             assert_eq!(video_id, v1);
@@ -557,6 +560,7 @@ async fn dabing_playlist_plays_a_dub_requested_video_of_another_playlist() {
             playlist_id,
             video_id,
             position_ms,
+            ..
         }) => {
             assert_eq!(playlist_id, dabing, "plays on the Dabing output");
             assert_eq!(video_id, v1);

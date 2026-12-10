@@ -50,7 +50,7 @@ impl PlaybackEngine {
                 self.song_started(playlist_id).await;
                 // 1) Broadcast NowPlaying to the dashboard first so it
                 //    switches from "Nothing playing" immediately.
-                self.broadcast_now_playing_on_start(playlist_id, *duration_ms)
+                self.broadcast_now_playing_on_start(playlist_id, *duration_ms, *position_ms)
                     .await;
 
                 // A Play that a pause overtook (the #215 hold's end, the
@@ -136,9 +136,11 @@ impl PlaybackEngine {
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     let asked_ms = pp.play_start_ms;
                     debug!(playlist_id, dur, start_ms, asked_ms, "video started");
+                    // #376: a trimmed item's title hides before its end point.
+                    let ends_at = pp.part.trim.ends_at(start_ms, dur);
                     pp.title_clock = pp
                         .current_video_id
-                        .map(|video_id| title::TitleClock::new(video_id, now, dur, start_ms));
+                        .map(|video_id| title::TitleClock::new(video_id, now, ends_at, start_ms));
                 }
                 self.arm_title_timers(playlist_id, now);
             }
@@ -203,6 +205,7 @@ impl PlaybackEngine {
                 self.video_failed(playlist_id, msg).await;
             }
             // #217: the title clock follows where the song really plays on from.
+            PipelineEvent::PausedOn { position_ms } => self.paused_on(playlist_id, *position_ms),
             PipelineEvent::Seeked { position_ms } => {
                 self.mark_item(playlist_id, *position_ms); // #228: the pts start again
                 self.seeked(playlist_id, *position_ms).await

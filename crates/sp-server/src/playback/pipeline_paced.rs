@@ -14,13 +14,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, TryRecvError};
+use sp_core::presentation_trim::Part;
 use tracing::{debug, error, info, warn};
 
 use crate::playback::decode_thread::spawn_decode_thread;
 use crate::playback::ndi_health::{AudioStats, PacingStats, PlaybackStateLabel};
 use crate::playback::paced_output::{InstalledBus, PacedFeed, PipelineOutput, SharedHandoff};
 use crate::playback::paced_producer::{
-    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late,
+    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late, start_song,
 };
 use crate::playback::pacer::{
     Pacer, PrerollGate, ServiceOutcome, Standby, StandbyBlack, open_paced_decoder, plan_sleep_100ns,
@@ -227,7 +228,7 @@ fn ended_early(
 fn run_decode_producer(
     video_path: std::path::PathBuf,
     audio_path: std::path::PathBuf,
-    start_position_ms: Option<u64>,
+    start: (Option<u64>, Part),
     shared: Arc<SharedQueue<QueuedFrame>>,
     open_tx: crossbeam_channel::Sender<Result<(u64, f32, u64), String>>,
     taps: crate::playback::preview::preview_stream::DecodeTaps,
@@ -297,13 +298,15 @@ fn run_decode_producer(
 
     // PTS origin: where the song really starts (#217: 0 when the start seek
     // failed), so decoded PTS is 0-based. It goes to the emit thread with the
-    // open result, and `Started` reports it.
-    let start_ms = super::pipeline::real_start_ms(
-        start_position_ms,
-        |ms| decoder.seek(ms),
-        playlist_id,
-        "paced producer",
-    );
+    // open result, and `Started` reports it. #376: a trimmed item whose start
+    // seek fails is a failed open, never a play from 0:00.
+    let start_ms = match start_song(&mut decoder, start, playlist_id) {
+        Ok(ms) => ms,
+        Err(e) => {
+            let _ = open_tx.send(Err(format!("{}: {e}", video_path.display())));
+            return;
+        }
+    };
     let mut items = DecodeProducer::new(start_ms);
 
     let duration_ms = decoder.duration_ms();
@@ -499,7 +502,8 @@ fn producer_drain_wait(
 struct SongInput<'a> {
     video_path: &'a std::path::Path,
     audio_path: &'a std::path::Path,
-    start_position_ms: Option<u64>,
+    /// The start position and the item's points (#376).
+    start: (Option<u64>, Part),
     playlist_id: i64,
 }
 
@@ -522,12 +526,12 @@ fn spawn_producer(
     let video_path = song.video_path.to_path_buf();
     let audio_path = song.audio_path.to_path_buf();
     let event_tx = event_tx.clone();
-    let (start_position_ms, playlist_id) = (song.start_position_ms, song.playlist_id);
+    let (start, playlist_id) = (song.start, song.playlist_id);
     spawn_decode_thread(format!("paced-decode-{playlist_id}"), move || {
         run_decode_producer(
             video_path,
             audio_path,
-            start_position_ms,
+            start,
             shared,
             open_tx,
             taps,
@@ -560,7 +564,7 @@ pub(crate) fn decode_and_send_paced(
     paused: &mut bool,
     last_heartbeat: &mut Instant,
     consecutive_bad_polls: &mut u32,
-    start_position_ms: Option<u64>,
+    start: (Option<u64>, Part),
     taps: &crate::playback::preview::preview_stream::DecodeTaps,
 ) -> DecodeResult {
     // Spawn the decode producer — it owns the decoder on its own STA thread and
@@ -568,11 +572,16 @@ pub(crate) fn decode_and_send_paced(
     let shared: Arc<SharedQueue<QueuedFrame>> = Arc::new(SharedQueue::new(DECODE_QUEUE_BOUND));
     let (open_tx, open_rx) = crossbeam_channel::bounded::<Result<(u64, f32, u64), String>>(1);
     // #279 P3a: GPU-resident when `video_decode` = gpu takes effect.
-    let mode = output.gpu().song_mode();
+    // #376: an item with a fade needs its pictures in RAM (`Part::fade_ms`).
+    let mode = if start.1.fade_ms > 0 {
+        crate::playback::video_decode::global().mode()
+    } else {
+        output.gpu().song_mode()
+    };
     let song = SongInput {
         video_path,
         audio_path,
-        start_position_ms,
+        start,
         playlist_id,
     };
     let producer = spawn_producer(&song, &shared, open_tx, taps, event_tx, mode);
@@ -714,18 +723,22 @@ pub(crate) fn decode_and_send_paced(
                     video,
                     audio,
                     start_position_ms,
+                    part,
                 }) => {
                     let base = (&summary_base, &pacer.stats());
                     log_song_summary(pacer, base, &audio_base, song_start, playlist_id, "next");
                     break 'emit DecodeResult::NewPlay {
                         video,
                         audio,
-                        start_position_ms,
+                        start: (start_position_ms, part),
                     };
                 }
                 Ok(PipelineCommand::Pause) => {
                     *paused = true;
-                    debug!(playlist_id, "paced: paused");
+                    let position_ms = pacer.shown_position_ms(last_decoded_ms);
+                    let paused_on = PipelineEvent::PausedOn { position_ms };
+                    let _ = event_tx.send((playlist_id, paused_on));
+                    debug!(playlist_id, position_ms, "paced: paused");
                 }
                 Ok(PipelineCommand::Resume) => {
                     *paused = false;

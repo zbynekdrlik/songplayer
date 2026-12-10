@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use sp_core::presentation_trim::Part;
 use tracing::{info, warn};
 
 /// Commands sent from the async engine to the pipeline thread.
@@ -15,11 +16,14 @@ pub enum PipelineCommand {
     /// sidecar (`.flac`) must exist. When `start_position_ms` is `Some(ms)`,
     /// the inner decode loop seeks to that offset BEFORE starting frame
     /// submission — atomic play-from-position eliminating the race between
-    /// a separate Play+Seek dance (see issue #88).
+    /// a separate Play+Seek dance (see issue #88). `part` = the points
+    /// and the fade of a presentation item (#376, `paced_producer::start_song`);
+    /// every other Play carries none.
     Play {
         video: PathBuf,
         audio: PathBuf,
         start_position_ms: Option<u64>,
+        part: Part,
     },
     /// Pause playback (send black frames).
     Pause,
@@ -54,6 +58,9 @@ pub enum PipelineEvent {
     /// by the decode producer right after its seek, so it always comes after
     /// the song's `Started` and before the next song's.
     Seeked { position_ms: u64 },
+    /// #376: a Pause took effect with the song at `position_ms`, the picture
+    /// it holds. Only the dashboard's bar follows it (`seek.rs::paused_on`).
+    PausedOn { position_ms: u64 },
     /// Periodic position update.
     Position { position_ms: u64, duration_ms: u64 },
     /// Video reached its natural end.

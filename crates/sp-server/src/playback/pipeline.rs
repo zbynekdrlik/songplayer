@@ -232,6 +232,7 @@ fn run_loop_windows(
                 video,
                 audio,
                 start_position_ms,
+                part,
             }) => {
                 info!(
                     playlist_id,
@@ -239,6 +240,7 @@ fn run_loop_windows(
                     ?video,
                     ?audio,
                     start_position_ms,
+                    ?part,
                     "pipeline: Play received (paused -> false)"
                 );
                 // Inner loop: decode current song; on NewPlay, restart decode
@@ -246,9 +248,9 @@ fn run_loop_windows(
                 // Error; returns true on Shutdown.
                 let mut current_video = video;
                 let mut current_audio = audio;
-                // `start_position_ms` only applies to the first song of this
-                // Play; a NewPlay brings its own.
-                let mut current_start_ms = start_position_ms;
+                // `start_position_ms` and `part` only apply to the first song
+                // of this Play; a NewPlay brings its own.
+                let mut current_start = (start_position_ms, part);
                 let shutdown_requested = loop {
                     info!(
                         ?current_video,
@@ -269,7 +271,7 @@ fn run_loop_windows(
                         &mut paused,
                         &mut last_heartbeat,
                         &mut consecutive_bad_polls,
-                        current_start_ms,
+                        current_start,
                         &taps,
                     );
                     match decode_result {
@@ -291,12 +293,12 @@ fn run_loop_windows(
                         DecodeResult::NewPlay {
                             video: new_v,
                             audio: new_a,
-                            start_position_ms: new_start_ms,
+                            start: new_start,
                         } => {
                             info!(?new_v, ?new_a, playlist_id, "switching to new song");
                             current_video = new_v;
                             current_audio = new_a;
-                            current_start_ms = new_start_ms;
+                            current_start = new_start;
                             continue;
                         }
                         DecodeResult::Error(msg) => {
@@ -360,7 +362,8 @@ pub(crate) enum DecodeResult {
     NewPlay {
         video: PathBuf,
         audio: PathBuf,
-        start_position_ms: Option<u64>,
+        /// Its start position and its item's points (#376).
+        start: (Option<u64>, sp_core::presentation_trim::Part),
     },
     /// Decoder error.
     Error(String),

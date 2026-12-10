@@ -36,10 +36,14 @@ pub enum EngineCommand {
     /// offset before starting frame submission — atomic play-from-position
     /// that eliminates the race in the old play-video + delayed seek dance
     /// (see issue #88).
+    ///
+    /// `part` = the points and the fade of the presentation item played
+    /// (#376), none for every other video.
     PlayVideo {
         playlist_id: i64,
         video_id: i64,
         position_ms: Option<u64>,
+        part: sp_core::presentation_trim::Part,
     },
     /// Seek the currently-playing song on the given playlist to `position_ms`.
     /// No-op when no pipeline exists or no song is loaded.

@@ -22,6 +22,7 @@
 use std::sync::atomic::Ordering;
 
 use sp_core::playback::{PlaybackMode, PlaybackState, TransportState};
+use sp_core::presentation_trim::Part;
 use sp_core::ws::ServerMsg;
 use tracing::{info, warn};
 
@@ -38,14 +39,29 @@ impl PlaybackEngine {
     /// column is ignored by the selector — only the pipeline command is
     /// relevant. The previously-playing video (if any) is pushed onto the
     /// history stack so `Previous` still walks the history.
-    // mutants::skip: I/O-heavy orchestrator — covered by handle_play_video integration tests in playback/tests.rs.
-    #[cfg_attr(test, mutants::skip)]
     pub async fn handle_play_video(
         &mut self,
         playlist_id: i64,
         video_id: i64,
         position_ms: Option<u64>,
     ) {
+        self.handle_play_item(playlist_id, video_id, position_ms, Part::default())
+            .await;
+    }
+
+    /// [`handle_play_video`](Self::handle_play_video) of a presentation item
+    /// with its points (#376): it starts at its start point, or at
+    /// `position_ms` when one is given (a resume), and ends at its end point.
+    // mutants::skip: I/O-heavy orchestrator — covered by handle_play_video integration tests in playback/tests.rs.
+    #[cfg_attr(test, mutants::skip)]
+    pub async fn handle_play_item(
+        &mut self,
+        playlist_id: i64,
+        video_id: i64,
+        position_ms: Option<u64>,
+        part: Part,
+    ) {
+        let position_ms = position_ms.or(part.trim.start_ms);
         // Resolve paths first — if the video row is unknown, no side-effects.
         let paths = match crate::db::models::get_song_paths(&self.pool, video_id).await {
             Ok(Some(p)) => p,
@@ -110,13 +126,16 @@ impl PlaybackEngine {
                 playlist_id,
                 video_id, %video_path, %audio_path,
                 position_ms,
+                ?part,
                 "PlayVideo → jumping to clicked song"
             );
             pp.begin_play(position_ms.unwrap_or(0)); // its Started fixes the title clock
+            pp.part = part;
             pp.pipeline.send(PipelineCommand::Play {
                 video: video_path.into(),
                 audio: audio_path.into(),
                 start_position_ms: position_ms,
+                part,
             });
 
             // #134: a manually-picked song must count toward "already
@@ -166,10 +185,11 @@ impl PlaybackEngine {
         // Play. A resume whose song lookup fails sends no Play, so the
         // pipeline stays paused and keeps its resume point (release 0.68.0
         // review round 6: an empty one let a queued `Started` through).
-        let snapshot = self.pipelines.get(&playlist_id).and_then(|pp| pp.paused_at);
+        let pp = self.pipelines.get(&playlist_id);
+        let snapshot = pp.and_then(|pp| Some((pp.paused_at?, pp.part)));
         match snapshot {
-            Some((video_id, position_ms)) => {
-                self.handle_play_video(playlist_id, video_id, Some(position_ms))
+            Some(((video_id, position_ms), part)) => {
+                self.handle_play_item(playlist_id, video_id, Some(position_ms), part)
                     .await;
             }
             None => {

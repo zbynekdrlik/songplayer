@@ -232,7 +232,11 @@ struct Played {
 /// Play `frames` frames at `num/den` fps against `samples` of audio as the
 /// paced pipeline does, the commands of `script` read at their boundaries.
 fn play(num: u64, den: u64, frames: u64, samples: i64, script: &[(usize, Cmd)]) -> Played {
-    let mut producer = Producer::new(num, den, frames, samples);
+    play_producer(&mut Producer::new(num, den, frames, samples), script)
+}
+
+/// [`play`] of a producer made by the caller.
+fn play_producer(producer: &mut Producer, script: &[(usize, Cmd)]) -> Played {
     let (mut pacer, clk) = anchored();
     let mut rec = Rec::default();
     let mut audio_ended = false;
@@ -554,3 +558,7 @@ fn a_seek_back_during_the_held_tail_plays_the_picture_again() {
 // #318: a video read that blocks mid-song, on the same mock readers.
 #[path = "pacer_tests_video_stall.rs"]
 mod video_stall;
+
+// #376: a trimmed item, on the same mock readers.
+#[path = "pacer_tests_trim.rs"]
+mod trim;

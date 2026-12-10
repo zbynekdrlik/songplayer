@@ -1,0 +1,82 @@
+//! #376: where a song just opened starts (`start_song`), with and without an
+//! item's points, that #277 measures a trimmed item against its end point,
+//! and that a held picture goes on fading. A child of `paced_producer_tests.rs`, over its mocks.
+
+use sp_core::presentation_trim::{Part, Trim};
+
+use super::{decoder, every, items};
+use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, start_song};
+
+fn t(start_ms: Option<u64>, end_ms: Option<u64>) -> Part {
+    Part {
+        trim: Trim { start_ms, end_ms },
+        fade_ms: 0,
+    }
+}
+
+/// The positions of the items a 30 s file (a picture every 100 ms) gives.
+fn positions(start: (Option<u64>, Part), refuse: bool) -> Result<Vec<u64>, String> {
+    let ms = every(0, 30_000, 100);
+    let mut dec = decoder(&ms, &ms, refuse);
+    let from = start_song(&mut dec, start, 7)?;
+    let mut p = DecodeProducer::new(from);
+    let out = items(&mut p, &mut dec).iter().map(|i| i.1).collect();
+    assert_eq!(p.early_end(), None);
+    Ok(out)
+}
+
+#[test]
+fn a_start_the_decoder_refuses_fails_an_item_and_plays_a_song_from_0() {
+    let song = positions((Some(20_000), t(None, None)), true).unwrap();
+    assert_eq!(song[0], 0, "a song plays from its start, as before (#217)");
+    let fade_only = Part {
+        fade_ms: 1_000,
+        ..Part::default()
+    };
+    let whole = positions((Some(20_000), fade_only), true).unwrap();
+    assert_eq!(whole[0], 0, "an item with no points too");
+    let item = positions((Some(20_000), t(Some(20_000), None)), true);
+    let why = item.expect_err("nothing from before the start point goes out");
+    assert!(
+        why.starts_with("the start point 20000 ms was refused"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_item_is_given_out_between_its_points_and_is_no_early_end() {
+    // The file runs 23 s past the end point: over #277's 10 s.
+    let part = positions((Some(5_000), t(Some(5_000), Some(7_000))), false).unwrap();
+    assert_eq!(part, every(5_000, 6_900, 100));
+    let from_0 = positions((None, t(None, Some(1_000))), false).unwrap();
+    assert_eq!(from_0, every(0, 900, 100));
+    let song = positions((Some(29_000), t(None, None)), false).unwrap();
+    assert_eq!(song, every(29_000, 30_000, 100));
+}
+
+/// The sound outlasts the picture by 1 s and fades to its own end: the held
+/// last picture goes on fading with it, each step a darker copy, and the
+/// picture held itself stays as it was. A song's tail shares one picture.
+#[test]
+fn a_held_picture_goes_on_fading_with_the_sound() {
+    let play = |fade_ms: u64| {
+        let mut dec = decoder(&every(0, 4_000, 100), &every(0, 5_000, 100), false);
+        let part = Part {
+            fade_ms,
+            ..Part::default()
+        };
+        let from = start_song(&mut dec, (None, part), 7).unwrap();
+        items(&mut DecodeProducer::new(from), &mut dec)
+    };
+    // Frame k's bytes are k + 1: the last one's (4 000 ms, full gain) 41.
+    let luma = |fade_ms: u64| -> Vec<(u64, u8)> {
+        let tail = play(fade_ms).split_off(40);
+        let one = |i: &QueuedFrame| (i.1, i.0.video.expect_cpu()[0]);
+        tail.iter().map(one).collect()
+    };
+    let faded = luma(1_000);
+    assert_eq!(faded[0], (4_000, 41));
+    assert_eq!(faded[5], (4_500, 29), "half of 41 - 16, rounded up");
+    assert_eq!(faded.last().map(|l| l.1 < 21), Some(true), "{faded:?}");
+    assert!(luma(0).iter().all(|l| l.1 == 41));
+}

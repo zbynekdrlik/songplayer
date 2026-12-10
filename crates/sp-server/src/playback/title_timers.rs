@@ -136,11 +136,14 @@ impl super::PlaylistPipeline {
     /// here, so only its own `Started` / `Error` acts. #281: the Presenter's
     /// dedup key goes too: a song played again (Loop, the same song picked
     /// again) is pushed again, its title included, after the song-end clear.
+    /// #376: it plays the whole file with no fade until its caller gives it
+    /// its item's part.
     pub(super) fn begin_play(&mut self, start_ms: u64) {
         self.last_presenter_text = None;
         self.title_clock = None;
         self.cancel_title_timers();
         self.play_start_ms = start_ms;
+        self.part = Default::default();
         self.lyrics_state = None;
         self.cached_position_ms = start_ms;
         self.paused_at = None;

@@ -114,6 +114,7 @@ fn install_pipeline(
         cached_position_ms: 0,
         title_clock: None,
         play_start_ms: 0,
+        part: Default::default(),
         paused_at: None,
         failures: Default::default(),
         record_on_start: None,

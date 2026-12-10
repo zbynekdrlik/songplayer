@@ -861,3 +861,7 @@ mod owner;
 /// module for the 1000-line cap.
 #[path = "tests_title_seek.rs"]
 mod title_seek;
+
+/// #376: a trimmed presentation item, a child module over this rig.
+#[path = "tests_trim.rs"]
+mod trim;

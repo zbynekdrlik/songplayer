@@ -549,3 +549,7 @@ fn an_import_never_queues_behind_background_heavy_work() {
         "its ffmpeg stays contained"
     );
 }
+
+/// #376: an item's points (a child module over these helpers).
+#[path = "presentations_tests_trim.rs"]
+mod trim;

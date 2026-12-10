@@ -113,8 +113,9 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (43, MIGRATION_V43),
     (44, MIGRATION_V44),
     (45, MIGRATION_V45),
-    (46, MIGRATION_V46),
+    (46, migration_v46::MIGRATION_V46),
     (47, migration_v47::MIGRATION_V47),
+    (48, migration_v48::MIGRATION_V48),
 ];
 
 const MIGRATION_V1: &str = "
@@ -759,28 +760,12 @@ DELETE FROM settings
 WHERE key IN ('ai_model', 'ai_api_url') OR key GLOB 'ai_provider_*'
 ";
 
+#[path = "migration_v46.rs"]
+mod migration_v46;
 #[path = "migration_v47.rs"]
 mod migration_v47;
-/// V46 (#355): another node's copy of each playlist's sound (profile `pp`,
-/// pushed by PP) + one receipt per profile (when, from whom, what matched).
-const MIGRATION_V46: &str = "
-CREATE TABLE IF NOT EXISTS playlist_fx_profiles (
-    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-    profile TEXT NOT NULL,
-    audio_gain_db REAL NOT NULL,
-    audio_eq TEXT NOT NULL,
-    received_at_ms INTEGER NOT NULL,
-    from_node TEXT NOT NULL,
-    PRIMARY KEY (playlist_id, profile)
-);
-CREATE TABLE IF NOT EXISTS playlist_fx_receipts (
-    profile TEXT PRIMARY KEY,
-    from_node TEXT NOT NULL,
-    received_at_ms INTEGER NOT NULL,
-    matched INTEGER NOT NULL,
-    unmatched TEXT NOT NULL DEFAULT '[]'
-)
-";
+#[path = "migration_v48.rs"]
+mod migration_v48;
 
 /// Connection-pool tuning for the FILE-backed pool (#184 round A).
 ///
