@@ -357,6 +357,13 @@ where
     }
 }
 
+/// #380: whether there is `min` free RAM AND commit now, for a step that is
+/// left out rather than waited for (a picture of the seek bar).
+#[cfg_attr(test, mutants::skip)] // wires the real reader; the rule is memory_ok_at
+pub(crate) fn has_memory(min: u64) -> bool {
+    memory_ok_at(read_headroom(), min)
+}
+
 /// #362: the free physical RAM AND free commit an import's ffmpeg needs
 /// (an x264 encode at 3 threads, a few hundred MiB) — not the 4 GiB an ML
 /// child grows into. Measured 8.12.2026: SNV's free commit sits at ~1.8 GiB
