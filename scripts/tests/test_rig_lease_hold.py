@@ -3,6 +3,8 @@
 The acquire's wait / outage / refusal rules on a fake clock, the heartbeat
 and the release, and every subcommand end to end over a real local HTTP
 server that answers like camera-box's write routes (rig_lease_write.py).
+#370: camera-box issue 1580's contract - a declared `max_hold_s` + `reason`,
+a final 403, the FIFO line's `queue_position`, `over_hold` past the hold.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from rig_lease_hold import (
     EXIT_CONFIG,
     EXIT_LOST,
     EXIT_OK,
+    EXIT_REFUSED,
     EXIT_STILL_HELD,
     acquire,
     heartbeat,
@@ -33,7 +36,8 @@ BODY = {
     "run_id": "43227731000",
     "run_url": "https://github.com/zbynekdrlik/songplayer/actions/runs/43227731000",
     "job": "Deploy to win-resolume",
-    "expected_secs": 3600,
+    "max_hold_s": 900,
+    "reason": "SongPlayer deploy to resolume-snv (run 43227731000)",
     "resources": "resolume-snv",
 }
 HELD = (
@@ -46,6 +50,8 @@ HELD = (
             "run_url": "https://github.com/zbynekdrlik/camera-box/actions/runs/1",
             "expected_release_at": "2026-11-12T08:10:40Z",
         },
+        "queue_position": 2,
+        "queue": [{"repo": "a"}, {"repo": "zbynekdrlik/songplayer"}, {"repo": "b"}],
     },
 )
 TAKEN = (200, {"acquired": True, "lease_id": LEASE})
@@ -101,6 +107,37 @@ def test_another_holder_is_waited_out_every_30_s_then_taken():
     assert code == EXIT_OK and state["lease_id"] == LEASE
     assert clock.sleeps == [30.0, 30.0]
     assert any("zbynekdrlik/camera-box (job full-path" in line for line in logs)
+    # #370: the place in camera-box's FIFO line is in every waiting line
+    waiting = [line for line in logs if "waiting" in line]
+    assert len(waiting) == 2
+    assert all("queue position 2 of 3" in line for line in waiting)
+
+
+def test_a_409_without_a_queue_position_still_waits():
+    held = (409, {"acquired": False, "holder": HELD[1]["holder"]})
+    code, state, clock, logs = run_acquire(scripted(held, TAKEN))
+    assert code == EXIT_OK and state["lease_id"] == LEASE
+    assert clock.sleeps == [30.0]
+    assert not any("queue position" in line for line in logs)
+
+
+@pytest.mark.parametrize(
+    ("payload", "named"),
+    [
+        ({"error": "booking_required"}, "booking_required"),
+        ({"error": "forbidden", "detail": "x"}, "forbidden"),
+        ({}, "403"),
+    ],
+)
+def test_a_403_ends_the_acquire_at_once_naming_the_reason(payload, named):
+    # #370: camera-box's 403 is final (over SongPlayer's ceiling, no booking)
+    post = scripted((403, payload), TAKEN)
+    code, state, clock, logs = run_acquire(post)
+    assert (code, state) == (EXIT_REFUSED, None)
+    assert len(post.calls) == 1 and clock.sleeps == []
+    assert logs[-1].startswith("::error::rig lease hold: camera-box refused")
+    assert named in logs[-1]
+    assert "token" not in logs[-1]  # never misnamed as our misconfiguration
 
 
 def test_a_holder_past_the_bound_fails_the_job():
@@ -201,6 +238,14 @@ def test_a_refused_beat_while_held_is_a_lost_lease(reply):
     assert logs[-1].startswith("::error::rig lease hold: the lease is lost")
 
 
+def test_a_beat_past_the_declared_hold_names_over_hold():
+    # #370: the release is acquire + max_hold_s; past it the beat answers 409
+    code, _, logs = run_heartbeat(scripted((409, {"error": "over_hold"})), [True])
+    assert code == EXIT_LOST
+    assert logs[-1].startswith("::error::rig lease hold: the declared hold ran out")
+    assert "over_hold" in logs[-1]
+
+
 def test_a_refused_beat_right_after_the_release_is_no_loss():
     code, _, logs = run_heartbeat(
         scripted((404, {"error": "not_holder"})), [True, False]
@@ -268,6 +313,10 @@ class FakeLeaseServer:
         if auth != f"Bearer {TOKEN}":
             return 401, {"error": "unauthorized"}
         if path == "/rig-lease/acquire":
+            if "expected_secs" in body or not body.get("reason"):
+                return 400, {"error": "bad_field", "field": "max_hold_s"}
+            if body["max_hold_s"] > 1800:  # SongPlayer's ceiling, no booking
+                return 403, {"error": "booking_required"}
             if self.holder is not None:
                 return 409, {"acquired": False, "holder": self.holder}
             self.holder = {"repo": body["repo"], "lease_id": LEASE}
@@ -305,8 +354,10 @@ def acquire_args(url, state_file, *extra):
         BODY["job"],
         "--resources",
         "resolume-snv",
-        "--expected-secs",
-        "3600",
+        "--max-hold-s",
+        str(BODY["max_hold_s"]),
+        "--reason",
+        BODY["reason"],
         "--state-file",
         str(state_file),
         *extra,
@@ -380,12 +431,51 @@ def test_a_held_lease_past_the_bound_fails_end_to_end(
     assert not state_file.exists()
 
 
-@pytest.mark.parametrize("secs", ["59", "5401"])
-def test_expected_secs_outside_camera_boxs_bounds_is_refused(tmp_path, secs):
+def test_a_hold_over_the_ceiling_is_refused_end_to_end(
+    lease_server, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("RIG_LEASE_TOKEN", TOKEN)
+    state_file = tmp_path / "lease.json"
+    args = acquire_args(lease_server.url, state_file)
+    args[args.index("--max-hold-s") + 1] = "1801"
+    assert main(args) == EXIT_REFUSED
+    assert len(lease_server.requests) == 1  # final: never retried
+    assert not state_file.exists()
+
+
+@pytest.mark.parametrize("secs", ["59", "14401"])
+def test_max_hold_s_outside_the_contracts_bounds_is_refused(tmp_path, secs):
     args = acquire_args("http://dev1:8890", tmp_path / "s.json")
-    args[args.index("--expected-secs") + 1] = secs
+    args[args.index("--max-hold-s") + 1] = secs
     with pytest.raises(SystemExit):
         main(args)
+
+
+@pytest.mark.parametrize("secs", ["60", "14400"])
+def test_max_hold_s_at_the_contracts_bounds_is_sent(
+    lease_server, tmp_path, monkeypatch, secs
+):
+    monkeypatch.setenv("RIG_LEASE_TOKEN", TOKEN)
+    args = acquire_args(lease_server.url, tmp_path / "s.json")
+    args[args.index("--max-hold-s") + 1] = secs
+    main(args)
+    assert lease_server.requests[0][2]["max_hold_s"] == int(secs)
+
+
+@pytest.mark.parametrize("reason", ["", "   ", "a\nb", "x" * 201])
+def test_a_reason_that_is_not_one_line_of_200_is_refused(tmp_path, reason):
+    args = acquire_args("http://dev1:8890", tmp_path / "s.json")
+    args[args.index("--reason") + 1] = reason
+    with pytest.raises(SystemExit):
+        main(args)
+
+
+def test_a_reason_of_exactly_200_is_sent(lease_server, tmp_path, monkeypatch):
+    monkeypatch.setenv("RIG_LEASE_TOKEN", TOKEN)
+    args = acquire_args(lease_server.url, tmp_path / "s.json")
+    args[args.index("--reason") + 1] = "y" * 200
+    assert main(args) == EXIT_OK
+    assert lease_server.requests[0][2]["reason"] == "y" * 200
 
 
 @pytest.mark.parametrize("text", ['{"lease_id": "x", "url": "http://dev1:8890"}', "{"])
@@ -452,8 +542,11 @@ def test_every_job_that_takes_the_lease_releases_it_always_last():
         gate_at = next(
             i for i, s in enumerate(steps) if "rig_lease_gate.py --own-repo" in s
         )
-        # the gate's wait comes first, the hold right after it
-        assert acquire_at == gate_at + 1, job
+        # #370: the acquire IS the wait (its 409 retries keep our place in
+        # camera-box's FIFO line); the gate right after it reads our own
+        # hold, or still waits when the job runs unheld (no token, 404,
+        # an outage)
+        assert gate_at == acquire_at + 1, job
         assert "secrets.RIG_LEASE_TOKEN" in steps[acquire_at], job
         assert "Start-Process" in steps[acquire_at], job
         assert "-Redirect" not in steps[acquire_at], job  # would hang the step
@@ -463,3 +556,22 @@ def test_every_job_that_takes_the_lease_releases_it_always_last():
         assert "rig_lease_hold.py release" in last, job
         assert "if: always()" in last, job
         assert "secrets.RIG_LEASE_TOKEN" in last, job
+
+
+# SongPlayer's ceiling at camera-box (camera-box issue 1580); more needs a booking
+CEILING_S = 1800
+
+
+def test_each_job_declares_a_real_hold_and_a_reason_naming_it():
+    jobs = ci_jobs()
+    expected = {"deploy-resolume": ("900", "deploy"), "e2e-resolume": ("1800", "E2E")}
+    for job, (hold, word) in expected.items():
+        step = next(s for s in jobs[job] if "rig_lease_hold.py acquire" in s)
+        assert "--expected-secs" not in step, job
+        declared = re.search(r"--max-hold-s (\d+)", step)
+        assert declared and declared.group(1) == hold, job
+        assert 60 <= int(hold) <= CEILING_S, job
+        reason = re.search(r'--reason "([^"]+)"', step)
+        assert reason, job
+        assert word in reason.group(1) and "resolume-snv" in reason.group(1), job
+        assert "github.run_id" in reason.group(1), job
