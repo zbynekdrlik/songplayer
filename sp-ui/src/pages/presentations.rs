@@ -342,7 +342,7 @@ pub fn PresentationsPage() -> impl IntoView {
         };
         last_item.set(Some(item));
         trim_pick.set(None);
-        queues.tap(item, async move {
+        queues.tap(item, move |overtaken| async move {
             #[derive(Serialize)]
             struct Body {
                 video_id: i64,
@@ -353,7 +353,8 @@ pub fn PresentationsPage() -> impl IntoView {
                 video_id,
                 item_id: item,
             };
-            if let Err(e) = api::post_json_empty(&path, &body).await {
+            let sent = api::post_json_empty_until(&path, &body, Some(&overtaken)).await;
+            if let Err(e) = sent.or_else(|e| overtaken.aborted().then_some(()).ok_or(e)) {
                 let _ = status.try_set(format!("Prehranie zlyhalo: {e}"));
             }
         });

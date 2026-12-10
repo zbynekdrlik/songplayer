@@ -302,6 +302,27 @@ test("a request that hangs holds back no tap of another tile, and its own tile's
   expect((await items(request))[0].start_ms).toBe(20_000);
 });
 
+test("a tap whose request hangs is given up by the next tap, which plays at once (#376)", async ({ page, request }) => {
+  await presentation(page, ["Prvý.mp4", "Druhý.mp4"]);
+  const [first, second] = await items(request);
+  const givenUp: number[] = [];
+  page.on("requestfailed", (r) => {
+    if (r.url().endsWith("/play-video")) givenUp.push(r.postDataJSON().item_id);
+  });
+  await page.route(/\/play-video$/, (route) =>
+    route.request().postDataJSON().item_id === first.id ? undefined : route.continue(),
+  );
+  await tap(page, 0);
+  await tap(page, 1);
+  await expect(page.getByTestId("player-title")).toContainText("Druhý", { timeout: 2000 });
+  // It can no longer land over the newer one, and is no failure to tell.
+  // (Chromium names an answered 204 "failed" too.)
+  await expect.poll(() => givenUp).toContain(first.id);
+  await expect(page.getByTestId("presentation-status")).not.toContainText("zlyhalo");
+  const calls = (await (await request.get("/__mock/play-video-calls")).json()).calls;
+  expect(calls.map((c: { item_id: number }) => c.item_id)).toEqual([second.id]);
+});
+
 test("a failed save is told in the row and the old point comes back (#376)", async ({ page, request }) => {
   await presentation(page, ["Klip.mp4"]);
   await tap(page, 0);
