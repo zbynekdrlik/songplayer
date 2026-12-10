@@ -242,6 +242,66 @@ test("a save in flight takes neither the next field's text, the next point nor t
   expect((await items(request))[0]).toMatchObject({ start_ms: null, end_ms: 20_000 });
 });
 
+test("a request that hangs holds back no tap of another tile, and its own tile's only for a moment (#376)", async ({
+  page,
+  request,
+}) => {
+  await presentation(page, ["Prvý.mp4", "Druhý.mp4"]);
+  const [first, second] = await items(request);
+  await tap(page, 0);
+  await expect(page.getByTestId("presentation-trim")).toHaveAttribute("data-item", String(first.id));
+  const plays: { item: number; at: number }[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/play-video")) plays.push({ item: r.postDataJSON().item_id, at: Date.now() });
+  });
+  const start = page.getByTestId("presentation-trim-start");
+  let hang = true;
+  await page.route(/\/trim$/, (route) => (hang ? undefined : route.continue())); // no answer, ever
+
+  // Another tile's tap goes out at once.
+  await start.fill("0:10");
+  await start.press("Enter");
+  let tapped = Date.now();
+  await tap(page, 1);
+  await expect.poll(() => plays.map((p) => p.item)).toEqual([second.id]);
+  expect(plays[0].at - tapped).toBeLessThan(1500);
+
+  // The same tile's tap waits for its save, about 3 s; then it plays.
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(page.getByTestId("presentation-trim")).toHaveAttribute("data-item", String(first.id));
+  await start.fill("0:12");
+  await start.press("Enter");
+  await expect(page.getByTestId("presentation-trim-note")).toHaveText("Uloženie zlyhalo: server neodpovedá", { timeout: 10000 });
+  await expect(start, "the old point is back").toHaveValue("");
+  await start.fill("0:14");
+  await start.press("Enter");
+  tapped = Date.now();
+  await tap(page, 0);
+  await expect.poll(() => plays.length, { timeout: 8000 }).toBe(2);
+  expect(plays[1].item).toBe(first.id);
+  expect(plays[1].at - tapped).toBeGreaterThan(1500);
+  expect(plays[1].at - tapped).toBeLessThan(4500);
+
+  // A tap that waits is overtaken by a newer one: it never plays after it.
+  await start.fill("0:16");
+  await start.press("Enter");
+  await tap(page, 0);
+  await tap(page, 1);
+  await expect.poll(() => plays.length).toBe(3);
+  await page.waitForTimeout(3500); // past the wait of the tap before it
+  expect(plays.map((p) => p.item)).toEqual([second.id, first.id, second.id]);
+
+  // Saves go on once the server answers, and the page reads again.
+  hang = false;
+  await tap(page, 0);
+  await expect(page.getByTestId("presentation-trim")).toHaveAttribute("data-item", String(first.id));
+  await start.fill("0:20");
+  await start.press("Enter");
+  await expect(tile(page, 0).locator(".pres-len")).toHaveText("✂ 0:45");
+  expect((await items(request))[0].start_ms).toBe(20_000);
+});
+
 test("a failed save is told in the row and the old point comes back (#376)", async ({ page, request }) => {
   await presentation(page, ["Klip.mp4"]);
   await tap(page, 0);

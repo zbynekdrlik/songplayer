@@ -30,6 +30,7 @@ pub struct TrimItem {
 /// A change to store: a PUT of `body`; `failed` gets the reason.
 #[derive(Clone)]
 pub struct Save {
+    pub item: i64,
     pub path: String,
     pub body: serde_json::Value,
     pub failed: Callback<String>,
@@ -38,7 +39,7 @@ pub struct Save {
 const NO_TIME: &str = "Zadaj čas ako 1:23 alebo 1:23,5.";
 
 /// `here` = the position the Player shows while it holds this item's file;
-/// `save` = the page's one queue of changes (in order, one at a time).
+/// `save` = the page's queue of the item's changes (in order, one at a time).
 #[component]
 pub fn PresentationTrim(
     item: Memo<Option<TrimItem>>,
@@ -64,6 +65,7 @@ pub fn PresentationTrim(
                 move |what: &str, body: serde_json::Value| {
                     note.set(String::new());
                     save.run(Save {
+                        item: id,
                         path: format!("{base}/{what}"),
                         body,
                         failed: Callback::new(move |why| {

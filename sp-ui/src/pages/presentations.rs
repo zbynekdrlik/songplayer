@@ -44,7 +44,7 @@ use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
 use crate::components::presentation_upload::send_file;
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
-use crate::components::task_queue::TaskQueue;
+use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
 use crate::store::DashboardStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -323,11 +323,12 @@ pub fn PresentationsPage() -> impl IntoView {
     };
 
     // A tap right after a change plays with it.
-    let queue = TaskQueue::new();
-    let save = Callback::new(move |Save { path, body, failed }: Save| {
+    let queues = ItemQueues::new();
+    let save = Callback::new(move |change: Save| {
         saves.update_value(|s| s.0 += 1);
-        queue.run(async move {
-            let saved = api::put_json_empty(&path, &body).await;
+        queues.run(change.item, async move {
+            let Save { path, body, failed, .. } = change;
+            let saved = api::put_json_empty_within(&path, &body, TAP_WAITS_MS).await;
             let _ = saves.try_update_value(|s| *s = (s.0 - 1, s.1.wrapping_add(1)));
             if let Err(why) = saved {
                 failed.run(why);
@@ -341,7 +342,7 @@ pub fn PresentationsPage() -> impl IntoView {
         };
         last_item.set(Some(item));
         trim_pick.set(None);
-        queue.run(async move {
+        queues.tap(item, async move {
             #[derive(Serialize)]
             struct Body {
                 video_id: i64,
