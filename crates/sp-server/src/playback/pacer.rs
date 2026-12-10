@@ -72,8 +72,8 @@ pub struct PacedFrame {
 }
 
 impl PacedFrame {
-    /// Presentation time in 100-ns units (0-based): exact for a whole ms, as
-    /// every `pts_ns` but an item's first one (#381) is.
+    /// Presentation time in 100-ns units (0-based): exact for a whole ms; an
+    /// item's first, negative one (#381) is under 100 ns later, toward 0.
     fn pts_100ns(&self) -> i64 {
         self.pts_ns / 100
     }

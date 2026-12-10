@@ -61,6 +61,8 @@ impl Pacer {
         before: Option<&PacedFrame>,
         boundary_100ns: i64,
     ) -> bool {
+        // An item's first picture (#381) is rounded toward 0: the next one then
+        // lands at its boundary or under 100 ns before it, never after.
         let pts = frame.pts_100ns();
         let wait = self.wall_start_100ns.saturating_add(pts) - boundary_100ns;
         let before = before.or(self.last_frame.as_ref());

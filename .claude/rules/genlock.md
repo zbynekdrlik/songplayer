@@ -2025,7 +2025,11 @@ juddered on the LED wall): a boundary between two source frames shows both.
   late seeks in the review's model, 3 806 before). Anchoring on another
   picture would move the sound.
 - **A/V:** `av_frame_offset` may now read down to −1 ms at 30, 50, 60, 29.97
-  and 59.94 fps.
+  and 59.94 fps: a picture shown up to 1 ms before its time moves the
+  readings by up to 1 ms. Telemetry only; nothing reads it back.
+- **Rounding:** an item's first `pts_ns` is negative (up to a slot) and
+  `pts_100ns` rounds it toward 0 on purpose: the next picture then lands at
+  its boundary or under 100 ns before it, so it is never late.
 - **The song's end:** #277's early end is measured in the file's time and does
   not move. The last picture may come one slot earlier where it was late
   before (VP9 at 30 and 60 fps, a drifting rate near a crossing); every sample

@@ -42,7 +42,8 @@ enum Ms {
 #[derive(Clone, Copy, Debug)]
 struct File(u64, u64, Ms);
 
-const RATES: [(u64, u64); 8] = [
+const RATES: [(u64, u64); 11] = [
+    (15, 1),
     (24_000, 1001),
     (24, 1),
     (25, 1),
@@ -51,6 +52,8 @@ const RATES: [(u64, u64); 8] = [
     (50, 1),
     (60_000, 1001),
     (60, 1),
+    (120_000, 1001),
+    (120, 1),
 ];
 
 impl File {
@@ -67,9 +70,10 @@ impl File {
         f64::from(k) * (1000 * self.1) as f64 / self.0 as f64
     }
 
-    /// Slower than the grid: its pictures are blended (#251).
+    /// Slower than the grid and faster than half of it: its pictures are
+    /// blended (#251).
     fn is_blended(self) -> bool {
-        self.0 < 29 * self.1
+        self.0 > 15 * self.1 && self.0 < 29 * self.1
     }
 
     /// The same number of pictures on every boundary.
@@ -315,7 +319,10 @@ fn a_start_at_any_ms_and_a_resume_play_on_smoothly() {
 
 /// The sound of every seek of the sweep, recorded before #381: the sum of its
 /// blocks for times rounded down and to the nearest.
-const SOUGHT_SOUND: [(u64, [u64; 2]); 8] = [
+const SOUGHT_SOUND: [(u64, [u64; 2]); 11] = [
+    (15, [0x4aa4_18c0_78df_a7e4, 0x4aa4_18c0_78df_a7e4]),
+    (120_000, [0xe3b7_6143_1974_6aad, 0x83c5_17d2_af49_4ead]),
+    (120, [0xef9f_0a85_d64c_3c18, 0xe57c_cf7c_c1c8_3c18]),
     (24_000, [0x6966_81a7_a188_5a12, 0x2610_5167_1d10_c583]),
     (24, [0x1b82_3568_31f6_2212, 0x785a_bc7d_9ef3_5a12]),
     (25, [0x3dbe_c79e_6796_2e3e, 0x3dbe_c79e_6796_2e3e]),
@@ -506,17 +513,20 @@ fn a_lag_re_anchor_keeps_the_pictures_even() {
     });
 }
 
-/// A file of varying rate (gaps of 5 to 100 ms): each boundary shows the newest
-/// picture whose time has come, at most 1 ms before it.
+/// A file of varying rate (gaps of 5 to 100 ms, and once a picture 30 ms
+/// before the one ahead of it): each boundary shows the newest picture whose
+/// time has come, at most 1 ms before it, and never one before it again.
 #[test]
 fn a_varying_rate_shows_each_picture_at_its_time() {
     let gap = |k: u64| 5 + k * k * 31 % 96;
-    let times: Vec<u64> = (0..2_000)
+    let mut times: Vec<u64> = (0..2_000)
         .scan(0, |at, k| {
             *at += gap(k);
             Some(*at)
         })
         .collect();
+    // Past every start below (5 200 ms is about picture 100).
+    times[110] = times[109] - 30;
     let length_ms = 60_000;
     for ms in 5_100..5_200 {
         let at = times.clone();
@@ -530,12 +540,20 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
         let mut song = Producer::of(Box::new(video), length_ms as i64 * 48);
         from(&mut song, SONG, ms);
         let mut out = Boundaries::default();
-        emit_loop(&mut song, &[(61, Cmd::Skip)], &mut out);
+        let (pacer, _) = emit_loop(&mut song, &[(61, Cmd::Skip)], &mut out);
+        assert_eq!(underruns(&pacer), (0, 0, 0, 0));
+        assert!(out.0.windows(2).all(|w| w[0].picture <= w[1].picture));
+        assert!(out.0.iter().any(|o| o.picture > 110), "past the step back");
         for o in &out.0 {
             let now = o.sound.expect("sound") as f64 / 48.0;
-            let (this, next) = (times[o.picture as usize], times[o.picture as usize + 1]);
+            let k = o.picture as usize;
+            let this = times[k];
+            let waiting = times[k + 1..k + 6].iter().min().expect("more");
             assert!(this as f64 <= now + 1.02, "from {ms}: {this} at {now}");
-            assert!(next as f64 > now - 0.02, "from {ms}: {next} waits at {now}");
+            assert!(
+                *waiting as f64 > now - 0.02,
+                "from {ms}: {waiting} waits at {now}"
+            );
         }
     }
 }
