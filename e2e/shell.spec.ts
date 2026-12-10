@@ -84,31 +84,36 @@ test("notebook: the rail navigates, the title follows, the pills open Stav", asy
   await noSideScroll(page);
 });
 
-test("phone: the bottom bar, its Viac sheet, no side scroll", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
-  const nav = page.getByTestId("navbar");
-  await expect(nav).toBeVisible({ timeout: 10000 });
-  const box = (await nav.boundingBox())!;
-  // A bar across the bottom.
-  expect(box.width).toBe(390);
-  expect(box.y + box.height).toBeGreaterThan(830);
-  for (const id of ["nav-dashboard", "nav-live", "nav-presentations", "nav-block", "nav-more"]) {
-    await expect(page.getByTestId(id)).toBeVisible();
-  }
-  await expect(page.getByTestId("nav-settings")).toBeHidden();
-  await noSideScroll(page);
+// #379: a real phone has touch and a scrollbar that takes no width; a mouse
+// window this narrow keeps the scrollbar's place, so its bar is not 390 wide.
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  await page.getByTestId("nav-more").click();
-  await expect(page.getByTestId("nav-more")).toHaveAttribute("aria-expanded", "true");
-  await page.getByTestId("nav-settings").click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await expect(page.getByTestId("page-title")).toHaveText("Nastavenia");
-  // Choosing a page closes the sheet.
-  await expect(page.getByTestId("nav-settings")).toBeHidden();
-  await noSideScroll(page);
+  test("phone: the bottom bar, its Viac sheet, no side scroll", async ({ page }) => {
+    await page.goto("/");
+    const nav = page.getByTestId("navbar");
+    await expect(nav).toBeVisible({ timeout: 10000 });
+    const box = (await nav.boundingBox())!;
+    // A bar across the bottom.
+    expect(box.width).toBe(390);
+    expect(box.y + box.height).toBeGreaterThan(830);
+    for (const id of ["nav-dashboard", "nav-live", "nav-presentations", "nav-block", "nav-more"]) {
+      await expect(page.getByTestId(id)).toBeVisible();
+    }
+    await expect(page.getByTestId("nav-settings")).toBeHidden();
+    await noSideScroll(page);
 
-  await page.getByTestId("nav-block").click();
-  await expect(page).toHaveURL(/\/blok$/);
-  await noSideScroll(page);
+    await page.getByTestId("nav-more").click();
+    await expect(page.getByTestId("nav-more")).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("nav-settings").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByTestId("page-title")).toHaveText("Nastavenia");
+    // Choosing a page closes the sheet.
+    await expect(page.getByTestId("nav-settings")).toBeHidden();
+    await noSideScroll(page);
+
+    await page.getByTestId("nav-block").click();
+    await expect(page).toHaveURL(/\/blok$/);
+    await noSideScroll(page);
+  });
 });
