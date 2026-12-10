@@ -10,6 +10,10 @@ use crate::error::DecoderError;
 use crate::stream::{AudioStream, FramePoll, VideoStream};
 use crate::types::{DecodedAudioFrame, DecodedVideoFrame};
 
+#[path = "split_sync_part.rs"]
+mod part;
+pub use part::EDGE_FADE_MS;
+
 /// What [`SplitSyncedDecoder::next_synced_within`] found (#318).
 #[derive(Debug)]
 pub enum Synced {
@@ -213,6 +217,8 @@ pub struct SplitSyncedDecoder {
     /// How long it may stay away before the song fails
     /// ([`AUDIO_PAST_VIDEO_MAX_MS`]; tests shorten it).
     stall_limit: Duration,
+    /// #376: a presentation item's points and fade (`split_sync_part.rs`).
+    part: Option<part::Playing>,
 }
 
 impl std::fmt::Debug for SplitSyncedDecoder {
@@ -294,6 +300,7 @@ impl SplitSyncedDecoder {
             late_counts: (0, 0),
             stall_since: None,
             stall_limit: Duration::from_millis(AUDIO_PAST_VIDEO_MAX_MS),
+            part: None,
         })
     }
 
@@ -347,8 +354,10 @@ impl SplitSyncedDecoder {
     /// The VIDEO reader's own duration (ms), as its container says (#277):
     /// what an early end of the picture is measured against.
     /// [`duration_ms`](Self::duration_ms) is the audio's, the master clock.
+    /// #376: at most a trimmed item's armed end point.
     pub fn video_duration_ms(&self) -> u64 {
-        self.video.duration_ms()
+        let whole = self.video.duration_ms();
+        self.end_point_ms().map_or(whole, |end| end.min(whole))
     }
 
     /// Video width in pixels.
@@ -387,6 +396,7 @@ impl SplitSyncedDecoder {
         );
         self.video.seek(video_ms)?;
         self.audio.seek(position_ms)?;
+        self.part_seeked(position_ms);
         self.pending_audio.clear();
         self.pending_video_target_ms = Some(position_ms);
         self.audio_eos = false;
@@ -438,7 +448,7 @@ impl SplitSyncedDecoder {
         if !matches!(polled, FramePoll::NotReady) {
             self.stall_since = None;
         }
-        let video = match polled {
+        let mut video = match polled {
             FramePoll::Ready(Some(video)) => video,
             FramePoll::Ready(None) => {
                 self.held.video_ended = true;
@@ -448,6 +458,7 @@ impl SplitSyncedDecoder {
         };
         self.held.last_frame_ms = Some(video.timestamp_ms);
         self.held.late_ms = None;
+        self.fade_picture(&mut video);
         let audio_frames = self.take_audio_until(video.timestamp_ms + self.audio_lead_ms)?;
 
         debug!(
@@ -559,7 +570,7 @@ impl SplitSyncedDecoder {
         // bounded at `audio_lead_ms` plus one chunk.
         if self.pending_audio.is_empty() {
             loop {
-                let Some(af) = self.audio.next_samples()? else {
+                let Some(af) = self.next_chunk()? else {
                     // #257: the audio ended; `audio_ended` says so.
                     self.audio_eos = true;
                     break;
@@ -591,6 +602,9 @@ impl SplitSyncedDecoder {
     /// picture not ready returns [`FramePoll::NotReady`] and the fast-forward
     /// goes on where it was at the next call. After a late run a frame at or
     /// before its last step is dropped, the first one past it ends the run.
+    ///
+    /// #376: a trimmed item's picture at or past its armed end point is the
+    /// end-of-stream, and its fast-forward has no frame bound.
     fn next_target_video_frame(
         &mut self,
         wait: Option<Duration>,
@@ -603,7 +617,8 @@ impl SplitSyncedDecoder {
             let FramePoll::Ready(frame) = polled else {
                 return Ok(FramePoll::NotReady);
             };
-            let Some(v) = frame else {
+            let end = self.end_point_ms();
+            let Some(v) = frame.filter(|v| end.is_none_or(|end| v.timestamp_ms < end)) else {
                 // End-of-stream before reaching the target: no frame left, and
                 // the last one decoded is what the audio past it plays on (#257).
                 if self.pending_video_target_ms.take().is_some() {
@@ -619,7 +634,7 @@ impl SplitSyncedDecoder {
                 if v.timestamp_ms < target {
                     // A pre-target frame (a keyframe-landing artefact) — discard it.
                     self.seek_discarded += 1;
-                    if self.seek_discarded == MAX_SEEK_DISCARD_FRAMES {
+                    if self.seek_discarded == MAX_SEEK_DISCARD_FRAMES && !self.is_trimmed() {
                         // Bound reached: deliver whatever comes next rather than spinning.
                         self.pending_video_target_ms = None;
                         self.seek_skipped = None;
