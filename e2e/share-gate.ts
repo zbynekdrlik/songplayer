@@ -6,7 +6,7 @@
  *
  * The share must still play with its sound (`connected`, `playing`,
  * `has_audio`), and over the window: no underrun (the owner: no pop, no
- * dropout), no skip, no overflow, no resync, no refused unit; the capture's
+ * dropout), no break of the sound by the page, no skip, no overflow, no resync, no refused unit; the capture's
  * OWN sound the whole time (Chrome's fake one never goes quiet, so filled
  * silence is lost sound); and the pictures flowing — decoded and placed on
  * the input's boundaries at no less than `MIN_FPS` (the gate's fake capture is
@@ -21,6 +21,7 @@ export interface ShareFigures {
   audio_rate: number;
   underruns: number;
   skips: number;
+  sound_breaks: number;
   overflow_frames: number;
   sound_frames: number;
   filled_frames: number;
@@ -52,6 +53,8 @@ export function shareFailures(start: ShareFigures, end: ShareFigures, windowS: n
   const delta = (k: Count) => end[k] - start[k];
   if (delta("underruns") !== 0) out.push(`${delta("underruns")} underruns (each an audible gap)`);
   if (delta("skips") !== 0) out.push(`${delta("skips")} skips of a backlog`);
+  if (delta("sound_breaks") !== 0)
+    out.push(`${delta("sound_breaks")} breaks of the sound by the page (its link too slow)`);
   if (delta("overflow_frames") !== 0)
     out.push(`${delta("overflow_frames")} frames dropped by a full buffer`);
   if (delta("filled_frames") !== 0)
@@ -78,27 +81,64 @@ export function assertOffProgram(source: unknown): void {
     throw new Error(`program source ${source}: the gate's share would play in the hall`);
 }
 
+/** A read of the source that takes longer is no answer. */
+export const READ_MS = 1000;
+
 /**
- * Watch the program's source every `periodMs` until `done()`; the moment it
- * is the share, or cannot be read, `stop()` ends the share and the watch
- * throws. What it cannot prevent: someone cutting to the share is shown it
- * for one period and the stop's own time.
+ * Run `measure` (it starts the gate's share, and ends it when all is well)
+ * while the program's source is read every `periodMs`. `close` ends the share
+ * whatever state it is in, and is called while the watch still stands:
+ * - the moment the source is the share, or cannot be read within `readMs`;
+ * - when `measure` fails.
+ * The watch's reason is thrown first: its close fails the measurement too.
+ * What this cannot prevent: someone cutting to the share is shown it for one
+ * period, one read and the close.
  */
-export async function watchOffProgram(
+export async function offProgram<T>(
   source: () => Promise<unknown>,
-  stop: () => Promise<unknown>,
-  done: () => boolean,
+  close: () => Promise<unknown>,
+  measure: () => Promise<T>,
   periodMs = 100,
-): Promise<void> {
-  while (!done()) {
+  readMs = READ_MS,
+): Promise<T> {
+  const check = async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise((_, bad) => {
+      timer = setTimeout(() => bad(new Error(`the program's source was not read in ${readMs} ms`)), readMs);
+    });
     try {
-      assertOffProgram(await source());
-    } catch (e) {
-      await stop();
-      throw e;
+      assertOffProgram(await Promise.race([source(), late]));
+    } finally {
+      clearTimeout(timer);
     }
-    await new Promise((go) => setTimeout(go, periodMs));
-  }
+  };
+  await check();
+  let over = false;
+  const measured = (async () => {
+    try {
+      return await measure();
+    } catch (e) {
+      await close();
+      throw e;
+    } finally {
+      over = true;
+    }
+  })();
+  const watched = (async () => {
+    while (!over) {
+      try {
+        await check();
+      } catch (e) {
+        await close();
+        throw e;
+      }
+      await new Promise((go) => setTimeout(go, periodMs));
+    }
+  })();
+  const [m, w] = await Promise.allSettled([measured, watched]);
+  if (w.status === "rejected") throw w.reason;
+  if (m.status === "rejected") throw m.reason;
+  return m.value;
 }
 
 /** In the gate's page, before its own code: every sample the capture gives is

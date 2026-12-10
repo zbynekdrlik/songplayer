@@ -19,7 +19,8 @@
  * hall. The page's samples are read as 0 (`silenceCapture`), it refuses to
  * start while the program is on the share (a sharer who left leaves it
  * there), and the source is read every 100 ms: the moment somebody cuts to
- * the share, the page is closed and the gate fails (`watchOffProgram`). Left:
+ * the share, a read takes over 1 s or the measurement fails, the page is closed
+ * and the gate fails (`offProgram`). Left:
  * that cut shows the test picture, without sound, for that moment. The input
  * services its boundaries and places the pictures off program exactly as on
  * it (`shown`), so the path up to the bus is proven without a cut; the bus
@@ -28,10 +29,9 @@
 
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import {
-  assertOffProgram,
+  offProgram,
   shareFailures,
   silenceCapture,
-  watchOffProgram,
   type ShareFigures,
 } from "./share-gate";
 
@@ -79,7 +79,6 @@ test.describe("screen share post-deploy verification (#360)", () => {
     await page.goto("/zdielat");
     await expect(page.getByTestId("share-insecure")).toHaveCount(0);
     const source = async () => (await share(request)).source;
-    let over = false;
     const measure = async () => {
       await page.getByTestId("share-start").click();
       await expect(page.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 30_000 });
@@ -96,15 +95,7 @@ test.describe("screen share post-deploy verification (#360)", () => {
       await page.getByTestId("share-stop").click();
       return shareFailures(start, end, WINDOW_S);
     };
-    assertOffProgram(await source());
-    const [measured, watched] = await Promise.allSettled([
-      measure().finally(() => (over = true)),
-      watchOffProgram(source, () => page.close(), () => over),
-    ]);
-    // The watch's reason first: its stop fails the measurement too.
-    if (watched.status === "rejected") throw watched.reason;
-    if (measured.status === "rejected") throw measured.reason;
-    const failures = measured.value;
+    const failures = await offProgram(source, () => page.close(), measure);
     expect(failures, failures.join("; ")).toEqual([]);
 
     await expect

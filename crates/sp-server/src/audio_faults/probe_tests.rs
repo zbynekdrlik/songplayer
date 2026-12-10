@@ -680,6 +680,7 @@ fn the_share_is_a_path_while_its_thread_runs_gated_in_on_program_with_a_sharer()
         label: "Zdieľanie NB".into(),
         connected: true,
         underruns: 2,
+        sound_breaks: 6,
         skips: 4,
         overflow_frames: 5,
         resyncs: 1,
@@ -696,7 +697,7 @@ fn the_share_is_a_path_while_its_thread_runs_gated_in_on_program_with_a_sharer()
     assert_eq!(
         p.counters,
         vec![
-            Counter::loss(kinds::UNDERRUN, 2),
+            Counter::loss(kinds::UNDERRUN, 8),
             Counter::loss(kinds::HARD_RECENTRE, 4),
             Counter::loss(kinds::OVERFLOW, 5),
             Counter::loss(kinds::RESYNC, 1)

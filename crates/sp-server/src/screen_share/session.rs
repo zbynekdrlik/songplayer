@@ -8,15 +8,15 @@
 //!   naming who shares (counted as `refused`).
 //! - After it: binary frames only — a picture to the decode queue (stamped
 //!   with its arrival), sound to the playout buffer. A refused frame closes
-//!   with [`CLOSE_BAD`]. A text message names a new sound rate, or is only
-//!   a sign of life (the page's heartbeat).
+//!   with [`CLOSE_BAD`]. A text message names a new sound rate or a
+//!   break of the sound, or is only a sign of life (the page's heartbeat).
 //! - [`Session::end`] (the socket closed, by either side) releases the
 //!   session: the input fades its sound out and shows its standby black.
 
 use std::sync::Arc;
 
 use sp_core::screen_share::{
-    Control, MAX_FRAME_BYTES, ShareFrame, one_line, parse_control, parse_frame, parse_hello,
+    Control, MAX_FRAME_BYTES, ShareFrame, close_reason, parse_control, parse_frame, parse_hello,
     pcm_s16_to_f32,
 };
 use tracing::{info, warn};
@@ -82,11 +82,15 @@ impl Session {
         let bytes = match msg {
             Incoming::Binary(bytes) => bytes,
             Incoming::Text(text) => {
-                if let Control::AudioRate(rate) =
-                    parse_control(text).map_err(|e| bad(e.to_string()))?
-                {
-                    info!(generation, rate, "screen share: the sound's rate changed");
-                    self.shared.set_audio_rate(generation, rate);
+                match parse_control(text).map_err(|e| bad(e.to_string()))? {
+                    Control::AudioRate(rate) => {
+                        info!(generation, rate, "screen share: the sound's rate changed");
+                        self.shared.set_audio_rate(generation, rate);
+                    }
+                    Control::SoundBreak => {
+                        self.shared.note_sound_break(generation);
+                    }
+                    Control::Alive => {}
                 }
                 return Ok(());
             }
@@ -151,7 +155,7 @@ impl Session {
                 warn!(sharer = %hello.name, sharing = %on, "screen share: refused — another sharer is connected");
                 Err(Close {
                     code: CLOSE_BUSY,
-                    reason: format!("už zdieľa: {on}"),
+                    reason: close_reason(&format!("už zdieľa: {on}")),
                 })
             }
         }
@@ -173,12 +177,8 @@ impl Drop for Session {
 }
 
 fn bad(reason: String) -> Close {
-    // A close frame's reason is at most 123 bytes; it can quote the client's
-    // own text, so it is cut before it is logged, too.
-    let mut reason = one_line(&reason, 120);
-    while reason.len() > 120 {
-        reason.pop();
-    }
+    // It can quote the client's own text, so it is cut before it is logged.
+    let reason = close_reason(&reason);
     warn!(%reason, "screen share: closing the session");
     Close {
         code: CLOSE_BAD,

@@ -244,6 +244,8 @@ fn a_text_after_the_hello_is_a_rate_or_a_sign_of_life() {
     );
     assert_eq!(parse_control(r#"{"type":"beat"}"#), Ok(Control::Alive));
     assert_eq!(parse_control("nonsense"), Ok(Control::Alive));
+    let sound_break = parse_control(r#"{"type":"sound_break"}"#);
+    assert_eq!(sound_break, Ok(Control::SoundBreak));
 }
 
 #[test]
@@ -299,4 +301,25 @@ fn a_clients_text_is_one_bounded_line() {
     let name =
         r#"{"type":"hello","name":" a\nb ","video":{"codec":"avc1.42E028","width":2,"height":2}}"#;
     assert_eq!(parse_hello(name).unwrap().name, "a b");
+}
+
+#[test]
+fn a_close_reason_is_cut_between_two_characters() {
+    use super::close_reason;
+    assert_eq!(close_reason("a\nb"), "a b");
+    assert_eq!(close_reason(&"x".repeat(123)), "x".repeat(123));
+    assert_eq!(close_reason(&"x".repeat(124)), "x".repeat(123));
+    assert_eq!(close_reason(&"\u{17e}".repeat(90)), "\u{17e}".repeat(61));
+}
+
+#[test]
+fn the_status_line_counts_the_sharers_own_breaks() {
+    let s = ShareStatus {
+        state: STATE_PLAYING.into(),
+        connected: true,
+        underruns: 1,
+        sound_breaks: 2,
+        ..ShareStatus::default()
+    };
+    assert!(status_line_sk(&s).ends_with(" · 3 výpadky"));
 }

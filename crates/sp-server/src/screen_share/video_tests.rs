@@ -158,3 +158,48 @@ fn a_picture_of_another_session_is_dropped() {
     assert!(q.push_picture(2, pic(5)));
     assert_eq!(q.take_due(10).map(|p| p.ts_us), Some(5));
 }
+
+#[test]
+fn a_key_unit_is_needed_until_one_decodes() {
+    let au = |key| AccessUnit {
+        key,
+        ts_us: 0,
+        data: vec![1],
+    };
+    let mut q = VideoQueue::new(3);
+    let state = |q: &VideoQueue| (q.needs_key(), q.keys_done());
+    assert_eq!(state(&q), (true, 0));
+    q.push(au(true));
+    q.note_decoded(3, true, true);
+    assert_eq!(state(&q), (false, 1));
+    // A refused unit: the good ones after it change nothing, a key unit does.
+    q.note_decoded(3, false, true);
+    assert_eq!(state(&q), (false, 1));
+    q.note_decoded(3, false, false);
+    q.note_decoded(3, false, true);
+    assert_eq!(state(&q), (true, 1));
+    q.note_decoded(3, true, false);
+    assert_eq!(state(&q), (true, 2), "refused itself");
+    q.note_decoded(3, true, true);
+    assert_eq!(state(&q), (false, 3));
+    q.note_decoded(2, true, false);
+    assert_eq!(state(&q), (false, 3), "a stale session's");
+}
+
+#[test]
+fn key_units_dropped_by_a_full_queue_are_done_with() {
+    let mut q = VideoQueue::new(1);
+    let au = |key| AccessUnit {
+        key,
+        ts_us: 0,
+        data: vec![1],
+    };
+    for k in 0..super::MAX_QUEUED_AUS {
+        q.push(au(k % 100 == 0));
+    }
+    assert_eq!((q.needs_key(), q.keys_done()), (false, 0));
+    q.push(au(false));
+    assert_eq!((q.needs_key(), q.keys_done()), (true, 3));
+    q.push(au(true));
+    assert_eq!((q.needs_key(), q.keys_done()), (false, 3));
+}

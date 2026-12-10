@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 // @ts-ignore: the page's own module, no types.
-import { ClockMap, SendPolicy, ShareCapture, SoundTimeline, VideoOutbox } from "../sp-ui/screen_share.js";
+import { ClockMap, SendPolicy, ShareCapture, SocketQueue, SoundTimeline, VideoOutbox } from "../sp-ui/screen_share.js";
 
 // #360: what the page sends for a sound track that is quiet, late or broken
 // off (`screen_share.js` SoundTimeline), node-side with a made-up clock.
@@ -266,12 +266,18 @@ function sender() {
   w.WebSocket = { OPEN: 1 };
   const errors: string[] = [];
   const c = new ShareCapture(() => {}, (e: string) => errors.push(e));
+  const texts: string[] = [];
   const sent: { at: number; kind: number; tsMs: number; bytes: number; frames: number }[] = [];
   const self = {
     c,
     sent,
+    texts,
     errors,
+    pictures: false,
+    keyBytes: 300_000,
+    motion: 1, // the pictures' share of the bitrate
     sound: false,
+    each: (_now: number) => {},
     stampUs: 90e6, // the capture's own clock
     linkBytesPerMs: Infinity,
     get now() {
@@ -288,7 +294,10 @@ function sender() {
           const data = { sampleRate: 48000, numberOfFrames: CHUNK, numberOfChannels: 1 };
           c.sendAudio({ ...data, timestamp: self.stampUs, copyTo() {}, close() {} });
         }
+        if (self.pictures && now % 30 === 0)
+          c.capture({ displayWidth: 1920, displayHeight: 1080, timestamp: now * 1000, close() {} });
         if (now % 50 === 0) c.tick(now);
+        self.each(now);
       }
     },
     stall(ms: number) {
@@ -305,8 +314,16 @@ function sender() {
     bufferedAmount: 0,
     send(m: any) {
       this.bufferedAmount += m.length;
-      if (typeof m === "string") return;
+      if (typeof m === "string") {
+        texts.push(JSON.parse(m).type);
+        return;
+      }
       const v = new DataView(m.buffer);
+      // A fill's or a take-back's count, a chunk's length, no sound otherwise.
+      if (![3, 4, 5].includes(m[0])) {
+        sent.push({ at: now, kind: m[0], tsMs: 0, bytes: m.length, frames: 0 });
+        return;
+      }
       const frames = m[0] === 3 ? (m.length - 9) / 4 : v.getUint32(9, true);
       sent.push({ at: now, kind: m[0], tsMs: Number(v.getBigInt64(1, true)) / 1000, bytes: m.length, frames });
     },
@@ -314,6 +331,17 @@ function sender() {
   c.sound = new SoundTimeline(48000, now);
   c.soundEndUs = now * 1000;
   c.beatMs = now;
+  c.policy = new SendPolicy(now);
+  let bitrate = 0;
+  c.encoder = {
+    encodeQueueSize: 0,
+    state: "configured",
+    configure: (x: any) => (bitrate = x.bitrate),
+    encode(f: any, { keyFrame }: any) {
+      const byteLength = Math.round(keyFrame ? self.keyBytes : (bitrate / 240) * self.motion);
+      c.sendVideo({ type: keyFrame ? "key" : "delta", byteLength, timestamp: f.timestamp, copyTo() {} });
+    },
+  };
   return self;
 }
 
@@ -368,74 +396,218 @@ test("sound stamps that start over are on the page's clock at once (review, find
   }
 });
 
-test("a refusal before the first status asks for a key frame (review, finding 5)", () => {
-  const s = sender();
-  try {
-    s.c.policy = new SendPolicy(0);
-    const st = { has_audio: false, state: "playing", buffer_ms: 0, target_ms: 400, video_dropped: 0 };
-    s.c.needKey = false;
-    s.c.serverStatus({ ...st, decode_errors: 5, broken: 0 });
-    expect(s.c.needKey, "an earlier session's").toBe(false);
-    for (const [broken, key] of [[1, true], [1, false], [2, true]] as const) {
-      s.c.needKey = false;
-      s.c.serverStatus({ ...st, decode_errors: 5 + broken, broken });
-      expect(s.c.needKey).toBe(key);
+/**
+ * The server's side of the pictures: each unit is decoded `delayMs` after the
+ * page sent it (the server's buffer, 0.4 to 1.5 s), `refuse(nth key or 0)`
+ * refuses one, and the status goes back
+ * every second, 20 ms late (`needs_key` / `keys_done`, as in `video.rs`).
+ */
+function decoder(
+  s: ReturnType<typeof sender>,
+  delayMs: number,
+  refuse: (key: number, at: number) => boolean,
+) {
+  const way: { at: number; key: number }[] = [];
+  const back: { at: number; st: object }[] = [];
+  let seen = 0;
+  let keys = 0;
+  let refused = false;
+  let done = 0;
+  s.each = (now) => {
+    for (; seen < s.sent.length; seen++) {
+      const kind = s.sent[seen].kind;
+      if (kind === 1 || kind === 2) way.push({ at: now + delayMs, key: kind === 1 ? ++keys : 0 });
     }
-  } finally {
-    s.done();
-  }
-  const fresh = sender();
-  try {
-    fresh.c.policy = new SendPolicy(0);
-    fresh.c.needKey = false;
-    const st = { has_audio: false, state: "playing", buffer_ms: 0, target_ms: 400, video_dropped: 0 };
-    fresh.c.serverStatus({ ...st, decode_errors: 6, broken: 1 });
-    expect(fresh.c.needKey, "refused before the very first status").toBe(true);
-  } finally {
-    fresh.done();
+    while (way.length && way[0].at <= now) {
+      const u = way.shift()!;
+      if (u.key) [done, refused] = [done + 1, false];
+      if (refuse(u.key, now)) refused = true;
+    }
+    if (now % 1000 === 0)
+      back.push({ at: now + 20, st: { has_audio: false, needs_key: refused, keys_done: done } });
+    while (back.length && back[0].at <= now) s.c.serverStatus(back.shift()!.st);
+  };
+  return { keys: () => keys };
+}
+
+test("one refusal costs one key frame, at any moment (review 3, finding 2)", () => {
+  for (const delayMs of [400, 1500]) {
+    for (let phase = 0; phase < 1000; phase += 70) {
+      const s = sender();
+      try {
+        s.c.sound = null;
+        s.pictures = true;
+        s.linkBytesPerMs = 2500;
+        let hit = false;
+        const d = decoder(s, delayMs, (key, at) => {
+          if (hit || key || at < 6000 + phase) return false;
+          return (hit = true);
+        });
+        s.run(15_000);
+        expect([hit, d.keys()], `${delayMs} ms, refused at ${phase}`).toEqual([true, 2]);
+      } finally {
+        s.done();
+      }
+    }
   }
 });
 
-test("a link under the sound's own rate never falls behind without end (review, finding 7)", () => {
-  for (const mbps of [1.2, 0.8, 0.3]) {
+test("a key frame that is itself refused is asked for again, until one decodes", () => {
+  const s = sender();
+  try {
+    s.c.sound = null;
+    s.pictures = true;
+    const d = decoder(s, 400, (key) => key >= 1 && key <= 3);
+    s.run(15_000);
+    expect(d.keys()).toBe(4);
+  } finally {
+    s.done();
+  }
+});
+
+test("a key frame the encoder dropped is asked for again", () => {
+  const s = sender();
+  try {
+    const asked: boolean[] = [];
+    s.c.encoder.encode = (f: any, { keyFrame }: any) => {
+      asked.push(keyFrame);
+      if (asked.length === 1) return; // dropped
+      s.c.sendVideo({ type: keyFrame ? "key" : "delta", byteLength: 9, timestamp: f.timestamp, copyTo() {} });
+    };
+    s.pictures = true;
+    s.run(150);
+    expect(asked).toEqual([true, false, true, false, false]);
+    // Pictures given to the encoder before the key frame say nothing of it.
+    s.c.keyAskedUs = 5000;
+    s.c.sendVideo({ type: "delta", byteLength: 9, timestamp: 4999, copyTo() {} });
+    expect([s.c.needKey, s.c.keyAskedUs]).toEqual([false, 5000]);
+    // One still owed by the encoder is on its way too.
+    s.c.serverStatus({ has_audio: false, needs_key: true, keys_done: 99 });
+    expect(s.c.needKey).toBe(false);
+  } finally {
+    s.done();
+  }
+});
+
+test("a refusal before the first status asks for a key frame (review, finding 5)", () => {
+  for (const [needs_key, keys_done, key] of [
+    [true, 1, true],
+    [true, 0, false], // the first one is still on its way
+    [false, 1, false],
+  ]) {
     const s = sender();
     try {
-      s.sound = true;
-      s.linkBytesPerMs = (mbps * 1e6) / 8000;
-      let worst = 0;
-      for (let k = 0; k < 1200; k++) {
-        s.run(100);
-        worst = Math.max(worst, s.c.ws.bufferedAmount);
-      }
-      expect(worst / 192, `${mbps} Mb/s`).toBeLessThan(1050); // ms of sound
-      // Every break is silence in real time, and the sound comes back.
-      const total = s.sent.reduce((n, m) => n + (m.kind === 5 ? -m.frames : m.frames), 0);
-      expect(Math.abs(total / 48 - 120_000), `${mbps} Mb/s`).toBeLessThan(400);
-      const breaks = s.sent.filter((m, k) => m.kind === 4 && s.sent[k - 1].kind === 3);
-      const back = s.sent.filter((m, k) => m.kind === 3 && k > 0 && s.sent[k - 1].kind !== 3);
-      expect(breaks.length).toBeGreaterThan(2);
-      expect(back.length).toBeGreaterThanOrEqual(breaks.length - 1);
-      expect(s.errors).toEqual([]);
+      s.pictures = true;
+      s.run(100);
+      expect([s.c.keys, s.c.needKey]).toEqual([1, false]);
+      s.c.serverStatus({ has_audio: false, needs_key, keys_done });
+      expect(s.c.needKey).toBe(key);
     } finally {
       s.done();
     }
   }
 });
 
-test("a short jam breaks the sound off only with silence at the break", () => {
+/** Frames of sound in the socket's queue and beyond: what was sent, ms. */
+const soundMs = (s: ReturnType<typeof sender>) =>
+  s.sent.reduce((n, m) => n + (m.kind === 3 ? m.frames / 48 : 0), 0);
+
+test("a stall the server's grown buffer bridges loses no sound (review 3, finding 1)", () => {
+  for (const pictures of [false, true]) {
+    for (const stall of [900, 1000, 1200, 1400, 2400, 2800]) {
+      const s = sender();
+      try {
+        s.sound = true;
+        s.pictures = pictures;
+        s.linkBytesPerMs = 2500; // 20 Mb/s
+        s.run(5000);
+        s.linkBytesPerMs = 0;
+        s.run(stall);
+        s.linkBytesPerMs = 2500;
+        s.run(5000);
+        const what = `${stall} ms, pictures ${pictures}`;
+        expect(s.sent.filter((m) => m.kind === 4 || m.kind === 5), what).toEqual([]);
+        expect(soundMs(s), what).toBeCloseTo(10_000 + stall, 3);
+        expect(s.texts, what).not.toContain("sound_break");
+      } finally {
+        s.done();
+      }
+    }
+  }
+});
+
+test("a page stall on a quick link breaks nothing off either", () => {
+  const s = sender();
+  try {
+    s.sound = true;
+    s.linkBytesPerMs = 2500;
+    s.run(1000);
+    // 1.4 s of sound Chrome kept, all handled before a byte of it leaves.
+    const from = s.stampUs;
+    s.stall(1400);
+    for (let k = 1; k <= 140; k++) {
+      const data = { sampleRate: 48000, numberOfFrames: CHUNK, numberOfChannels: 1 };
+      s.c.sendAudio({ ...data, timestamp: from + k * 10_000, copyTo() {}, close() {} });
+    }
+    s.run(1000);
+    expect(s.texts).not.toContain("sound_break");
+    expect(soundMs(s)).toBeCloseTo(3400, 3);
+  } finally {
+    s.done();
+  }
+});
+
+test("a link under the sound's own rate never falls behind without end (review, finding 7)", () => {
+  for (const pictures of [false, true]) {
+    for (const mbps of [1.2, 0.8, 0.3]) {
+      const s = sender();
+      try {
+        s.sound = true;
+        s.pictures = pictures;
+        s.linkBytesPerMs = (mbps * 1e6) / 8000;
+        const what = `${mbps} Mb/s, pictures ${pictures}`;
+        let held = 0;
+        let bytes = 0;
+        for (let k = 0; k < 1200; k++) {
+          s.run(100);
+          held = Math.max(held, s.c.queue.settle(s.c.ws.bufferedAmount).heldMs);
+          bytes = Math.max(bytes, s.c.ws.bufferedAmount);
+        }
+        expect(held, what).toBeLessThanOrEqual(3010);
+        // 3 s of sound with its headers, and the pictures' own window.
+        expect(bytes, what).toBeLessThan(301 * 1929 + 57_000 + 5000);
+        // Every break is silence in real time, told once, and the sound comes
+        // back.
+        const total = s.sent.reduce((n, m) => n + (m.kind === 5 ? -m.frames : m.frames), 0);
+        expect(Math.abs(total / 48 - 120_000), what).toBeLessThan(400);
+        const told = s.texts.filter((t) => t === "sound_break").length;
+        expect(told, what).toBeGreaterThan(2);
+        const track = s.sent.filter((m) => m.kind === 3 || m.kind === 4);
+        const back = track.filter((m, k) => k > 0 && m.kind === 3 && track[k - 1].kind === 4);
+        expect(Math.abs(back.length - told), what).toBeLessThanOrEqual(1);
+        expect(s.errors).toEqual([]);
+      } finally {
+        s.done();
+      }
+    }
+  }
+});
+
+test("a jam over the limit breaks the sound off with silence at the break", () => {
   const s = sender();
   try {
     s.sound = true;
     s.linkBytesPerMs = 2500;
     s.run(1000);
     s.linkBytesPerMs = 0;
-    s.run(900);
-    expect(s.c.breakMs, "under a second of sound waits: all of it is sent").toBeNull();
+    s.run(3000);
+    expect(s.c.breakMs, "3 s of sound wait: all of it is sent").toBeNull();
     s.run(150);
     expect(s.c.breakMs).not.toBeNull();
     s.linkBytesPerMs = 2500;
-    s.run(500);
+    s.run(1000);
     expect(s.c.breakMs).toBeNull();
+    expect(s.texts.filter((t) => t === "sound_break").length).toBe(1);
     const sound = s.sent.filter((m) => m.kind === 3);
     const hole = sound.findIndex((m, k) => k > 0 && m.tsMs - sound[k - 1].tsMs > 11);
     expect(hole, "some was not sent").toBeGreaterThan(0);
@@ -444,5 +616,86 @@ test("a short jam breaks the sound off only with silence at the break", () => {
     expect(between.every((m) => m.kind !== 3)).toBe(true);
   } finally {
     s.done();
+  }
+});
+
+test("the socket's queue names what still waits in it, in order", () => {
+  const q = new SocketQueue();
+  q.push(100, { soundMs: 10 });
+  q.push(50, { pictureMs: 7, key: true });
+  q.push(50, {});
+  q.push(100, { soundMs: 10 });
+  expect([q.settle(300).heldMs, q.hasKey(), q.ageMs(10)]).toEqual([20, true, 3]);
+  expect([q.settle(201).heldMs, q.hasKey()], "its last byte still waits").toEqual([20, true]);
+  expect([q.settle(200).heldMs, q.hasKey()]).toEqual([10, true]);
+  expect([q.settle(150).heldMs, q.hasKey(), q.ageMs(10)]).toEqual([10, false, 0]);
+  expect([q.settle(0).heldMs, q.waiting.length]).toEqual([0, 0]);
+});
+
+/** How long a share's first key frame takes to leave at `mbps`, ms. */
+function keyLeaves(mbps: number, sound: boolean): number {
+  const s = sender();
+  try {
+    if (!sound) s.c.sound = null;
+    s.sound = sound;
+    s.pictures = true;
+    s.keyBytes = 700_000;
+    s.motion = 0; // a still page after it
+    s.linkBytesPerMs = (mbps * 1e6) / 8000;
+    const from = s.now;
+    for (;;) {
+      s.run(10);
+      const all = s.sent.some((m) => m.kind === 1);
+      if (all && !s.c.queue.settle(s.c.ws.bufferedAmount).hasKey()) return s.now - from;
+    }
+  } finally {
+    s.done();
+  }
+}
+
+test("a share with no sound uses the whole link (review 3, finding 5)", () => {
+  for (const [mbps, ms] of [[50, 112], [20, 280], [10, 560]]) {
+    expect(keyLeaves(mbps, false), `${mbps} Mb/s`).toBeLessThanOrEqual(ms + 50);
+  }
+});
+
+test("with sound no picture fills the socket ahead of it", () => {
+  for (const sound of [true, false]) {
+    const s = sender();
+    try {
+      if (!sound) s.c.sound = null;
+      s.sound = sound;
+      s.pictures = true;
+      s.keyBytes = 700_000;
+      s.linkBytesPerMs = 1250;
+      let worst = 0;
+      s.each = () => (worst = Math.max(worst, s.c.ws.bufferedAmount));
+      s.run(3000);
+      if (sound) expect(worst).toBeLessThan(48 * 1024 + 8 * 1024 + 2 * 1929);
+      else expect(worst).toBeGreaterThan(600_000);
+    } finally {
+      s.done();
+    }
+  }
+});
+
+test("on a slow link the pictures of a share with no sound give way too", () => {
+  for (const mbps of [4, 2]) {
+    const s = sender();
+    try {
+      s.c.sound = null;
+      s.pictures = true;
+      s.linkBytesPerMs = (mbps * 1e6) / 8000;
+      s.run(30_000);
+      const ages: number[] = [];
+      s.each = () => ages.push(s.c.queue.settle(s.c.ws.bufferedAmount).ageMs(s.now));
+      s.run(60_000);
+      ages.sort((a, b) => a - b);
+      // A raise's key frame may take longer, ordinary pictures not.
+      expect(ages[ages.length * 0.95], `${mbps} Mb/s`).toBeLessThan(250);
+      expect(s.c.policy.bitrate, `${mbps} Mb/s`).toBeLessThan(mbps * 1.05e6);
+    } finally {
+      s.done();
+    }
   }
 });

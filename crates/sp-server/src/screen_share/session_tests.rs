@@ -102,11 +102,11 @@ fn a_long_close_reason_is_cut_to_fit_a_close_frame() {
         "x".repeat(300)
     );
     let e = s.on_message(Incoming::Text(&long), 0).unwrap_err();
-    assert_eq!(e.reason.len(), 120);
+    assert_eq!(e.reason.len(), 123);
     // In bytes, at a whole character; and one line, whatever the client sent.
     let wide = long.replace(&"x".repeat(300), &"\u{17e}".repeat(300));
     let e = s.on_message(Incoming::Text(&wide), 0).unwrap_err();
-    assert!((118..=120).contains(&e.reason.len()), "{}", e.reason);
+    assert!((120..=123).contains(&e.reason.len()), "{}", e.reason);
     let e = super::bad("one\ntwo".to_string());
     assert_eq!(e.reason, "one two");
 }
@@ -179,4 +179,30 @@ fn an_access_unit_in_pieces_is_put_together_with_the_sound_between_them() {
     send(KIND_PART, 9, &half).unwrap();
     send(KIND_PART, 9, &half).unwrap();
     assert_eq!(send(KIND_VIDEO_KEY, 9, b"x").unwrap_err().code, CLOSE_BAD);
+}
+
+/// #360 review 3: a name is 64 characters, up to 256 bytes.
+#[test]
+fn a_busy_reason_fits_a_close_frame_whatever_the_sharers_name() {
+    let shared = Arc::new(ShareShared::default());
+    let mut first = Session::new(shared.clone());
+    let wide = HELLO.replace("Chrome Windows", &"\u{1f3a5}".repeat(100));
+    first.on_message(Incoming::Text(&wide), 0).unwrap();
+    let mut second = Session::new(shared);
+    let e = second.on_message(Incoming::Text(HELLO), 0).unwrap_err();
+    assert_eq!(e.code, CLOSE_BUSY);
+    // 13 bytes and 27 whole characters of 4.
+    assert_eq!(e.reason, format!("už zdieľa: {}", "\u{1f3a5}".repeat(27)));
+}
+
+#[test]
+fn a_sound_break_is_counted_for_its_session() {
+    let shared = Arc::new(ShareShared::default());
+    let mut s = Session::new(shared.clone());
+    s.on_message(Incoming::Text(HELLO), 0).unwrap();
+    s.on_message(Incoming::Text(r#"{"type":"sound_break"}"#), 0)
+        .unwrap();
+    s.on_message(Incoming::Text(r#"{"type":"beat"}"#), 0)
+        .unwrap();
+    assert_eq!(shared.status().sound_breaks, 1);
 }

@@ -65,9 +65,13 @@ const LATE_MAX_MS = 1000;
 // Stamps that go back this far are a capture's that started over.
 const RESTART_MS = 100;
 // The sound the socket may hold, and where it is sent again: a link that
-// carries less than the sound would otherwise fall behind without end. A
-// break lasts long enough to be filled with silence, so its edges fade.
-const SOUND_HELD_MS = 1000;
+// carries less than the sound would otherwise fall behind without end. Over
+// the deepest the server's buffer stands (its largest target 1.5 s + 1 s
+// before it skips), so a stall that buffer bridges never breaks the sound
+// off, and under the 4 s it holds at most: a Rust test reads this line
+// (`the_pages_sound_limit_fits_the_buffer`). A break lasts long enough to be
+// filled with silence, so its edges fade.
+const SOUND_HELD_MS = 3000;
 const SOUND_RESUME_MS = 250;
 const SOUND_BREAK_MS = 250;
 
@@ -132,7 +136,8 @@ export class VideoOutbox {
     u.at += piece.length;
     const last = u.at >= u.data.length;
     if (last) this.units.shift();
-    return { kind: last ? u.kind : KIND_PART, tsUs: u.tsUs, data: piece };
+    const of = { key: u.kind === KIND_KEY, pictureMs: u.nowMs };
+    return { kind: last ? u.kind : KIND_PART, tsUs: u.tsUs, data: piece, of };
   }
 
   // How long the oldest picture has been waiting.
@@ -142,6 +147,45 @@ export class VideoOutbox {
 
   hasKey() {
     return this.units.some((u) => u.kind === KIND_KEY);
+  }
+}
+
+// What of the sent messages still waits in the socket, which says only how
+// many bytes do: it sends in order, so those are the last ones. Pure.
+export class SocketQueue {
+  constructor() {
+    this.waiting = []; // {end: bytes sent up to its last one, …what it is}
+    this.sent = 0;
+    this.heldMs = 0; // the sound among them
+  }
+
+  // A message of `bytes`: `soundMs` of sound, or (a piece of) the picture
+  // that came at `pictureMs`.
+  push(bytes, { soundMs = 0, pictureMs = null, key = false }) {
+    this.sent += bytes;
+    this.heldMs += soundMs;
+    this.waiting.push({ end: this.sent, soundMs, pictureMs, key });
+  }
+
+  settle(buffered) {
+    let gone = 0;
+    while (gone < this.waiting.length && this.waiting[gone].end <= this.sent - buffered) {
+      this.heldMs -= this.waiting[gone].soundMs;
+      gone += 1;
+    }
+    this.waiting.splice(0, gone);
+    if (!this.waiting.length) this.heldMs = 0; // no rounding left over
+    return this;
+  }
+
+  // How long the oldest picture has been waiting.
+  ageMs(nowMs) {
+    const first = this.waiting.find((m) => m.pictureMs !== null);
+    return first ? nowMs - first.pictureMs : 0;
+  }
+
+  hasKey() {
+    return this.waiting.some((m) => m.key);
   }
 }
 
@@ -358,8 +402,10 @@ export class ShareCapture {
     this.owed = false; // it was held back: not sent yet
     this.source = [0, 0]; // the shared surface's size the encoder is set for
     this.outbox = new VideoOutbox();
+    this.queue = new SocketQueue();
     this.needKey = true; // the next picture must stand on its own
-    this.broken = 0; // pictures of this share the server dropped or refused
+    this.keyAskedUs = null; // the key frame the encoder still owes
+    this.keys = 0; // key frames given to the socket's queue
     this.breakMs = null; // since when the sound is not sent: the link is behind
   }
 
@@ -435,7 +481,7 @@ export class ShareCapture {
     // else the track's own, else Chrome's usual one (a first sound at
     // another rate corrects it).
     const rate = audio ? this.rate || audio.getSettings().sampleRate || DEFAULT_RATE : 0;
-    ws.send(
+    this.send(
       JSON.stringify({
         type: "hello",
         name: sharerName(),
@@ -464,9 +510,23 @@ export class ShareCapture {
   serverStatus(s) {
     const nowMs = performance.now();
     // A key frame's own wait says little about the link.
-    this.policy.status(s, this.outbox.hasKey() ? 0 : this.outbox.ageMs(nowMs), nowMs);
-    if (s.broken > this.broken) this.needKey = true;
-    this.broken = s.broken;
+    const pictures = this.pictures();
+    this.policy.status(s, pictures.hasKey() ? 0 : pictures.ageMs(nowMs), nowMs);
+    // The server waits for a key frame. One still on its way answers that;
+    // only when it was done with every one sent is another needed.
+    if (s.needs_key && this.keyAskedUs === null && s.keys_done >= this.keys) this.needKey = true;
+  }
+
+  // The pictures still waiting to leave: in the outbox, or, with no sound to
+  // let through between them, in the socket itself.
+  pictures() {
+    return this.sound ? this.outbox : this.queue.settle(this.ws.bufferedAmount);
+  }
+
+  // Every message goes out here (`of`: SocketQueue.push).
+  send(message, of = {}) {
+    this.ws.send(message);
+    this.queue.push(message.length, of);
   }
 
   config(width, height) {
@@ -509,7 +569,8 @@ export class ShareCapture {
   // Encode one picture, unless the encoder or the link is behind (false).
   encode(videoFrame, nowMs) {
     if (this.encoder.encodeQueueSize > 2) return false;
-    const allowed = this.policy.allow(this.outbox.ageMs(nowMs), this.outbox.hasKey(), nowMs);
+    const pictures = this.pictures();
+    const allowed = this.policy.allow(pictures.ageMs(nowMs), pictures.hasKey(), nowMs);
     const size = [videoFrame.displayWidth, videoFrame.displayHeight];
     if (!this.settled(size, nowMs) || !allowed) return false;
     // Another tab, a resized window, or another bitrate: set the encoder for
@@ -522,6 +583,7 @@ export class ShareCapture {
     }
     const key = this.needKey;
     this.needKey = false;
+    if (key) this.keyAskedUs = videoFrame.timestamp;
     this.sentMs = nowMs;
     // The encoded chunk keeps the frame's stamp: map it at capture.
     this.frameStamps.set(videoFrame.timestamp, this.videoClock.map(videoFrame.timestamp, performance.now()));
@@ -544,6 +606,12 @@ export class ShareCapture {
   sendVideo(chunk) {
     if (this.stopped) return;
     const key = chunk.type === "key";
+    if (key) this.keys += 1;
+    if (this.keyAskedUs !== null && chunk.timestamp >= this.keyAskedUs) {
+      // A realtime encoder may drop a picture, the key frame too: ask again.
+      if (!key) this.needKey = true;
+      this.keyAskedUs = null;
+    }
     const data = new ArrayBuffer(chunk.byteLength);
     chunk.copyTo(data);
     const ts = this.frameStamps.get(chunk.timestamp) ?? this.videoClock.map(chunk.timestamp, performance.now());
@@ -553,14 +621,15 @@ export class ShareCapture {
   }
 
   // Pieces of pictures into the socket while little waits in it: after every
-  // chunk of sound, every beat and every encoded picture.
+  // chunk of sound, every beat and every encoded picture. With no sound at
+  // once: between two beats a window of 48 kB would be all that leaves.
   flush() {
     const ws = this.ws;
     if (ws.readyState !== WebSocket.OPEN) return;
     for (;;) {
-      const piece = this.outbox.next(ws.bufferedAmount);
+      const piece = this.outbox.next(this.sound ? ws.bufferedAmount : 0);
       if (!piece) return;
-      ws.send(frame(piece.kind, piece.tsUs, piece.data));
+      this.send(frame(piece.kind, piece.tsUs, piece.data), piece.of);
     }
   }
 
@@ -575,7 +644,7 @@ export class ShareCapture {
     this.flush();
     if (nowMs - this.beatMs >= BEAT_MS) {
       this.beatMs = nowMs;
-      ws.send(JSON.stringify({ type: "beat" }));
+      this.send(JSON.stringify({ type: "beat" }));
     }
   }
 
@@ -589,16 +658,20 @@ export class ShareCapture {
   }
 
   sendSilence(frames, endUs) {
-    this.ws.send(frame(KIND_SILENCE, endUs - (frames * 1e6) / this.sound.rate, count(frames)));
+    this.send(frame(KIND_SILENCE, endUs - (frames * 1e6) / this.sound.rate, count(frames)));
     this.soundEndUs = endUs;
   }
 
   // Whether the link is too far behind for more sound. What is not sent is a
-  // quiet capture to the SoundTimeline: the beats fill it with silence.
-  soundBreak(rate, nowMs) {
-    const heldMs = this.ws.bufferedAmount / (rate * 4 / 1000);
+  // quiet capture to the SoundTimeline: the beats fill it with silence. The
+  // server is told of each break: it counts them.
+  soundBreak(nowMs) {
+    const { heldMs } = this.queue.settle(this.ws.bufferedAmount);
     if (this.breakMs === null) {
-      if (heldMs > SOUND_HELD_MS) this.breakMs = nowMs;
+      if (heldMs > SOUND_HELD_MS) {
+        this.breakMs = nowMs;
+        this.send(JSON.stringify({ type: "sound_break" }));
+      }
     } else if (heldMs < SOUND_RESUME_MS && nowMs - this.breakMs >= SOUND_BREAK_MS) {
       this.breakMs = null;
     }
@@ -610,18 +683,19 @@ export class ShareCapture {
     const ws = this.ws;
     // Before the hello nothing is sent: the rate is all that is read.
     const nowMs = performance.now();
-    if (this.sound && ws.readyState === WebSocket.OPEN && !this.soundBreak(data.sampleRate, nowMs)) {
+    if (this.sound && ws.readyState === WebSocket.OPEN && !this.soundBreak(nowMs)) {
       if (data.sampleRate !== this.sound.rate) {
-        ws.send(JSON.stringify({ type: "audio", rate: data.sampleRate }));
+        this.send(JSON.stringify({ type: "audio", rate: data.sampleRate }));
         this.sound.reset(data.sampleRate, nowMs);
         this.audioClock = new ClockMap();
       }
       const action = this.sound.data(data.timestamp, data.numberOfFrames, nowMs);
       if (action.anchor) this.audioClock = new ClockMap();
-      if (action.takeBack) ws.send(frame(KIND_TAKE_BACK, 0, count(action.takeBack)));
+      if (action.takeBack) this.send(frame(KIND_TAKE_BACK, 0, count(action.takeBack)));
       const ts = this.audioClock.map(data.timestamp, nowMs);
       if (action.silence) this.sendSilence(action.silence, ts);
-      ws.send(frame(KIND_AUDIO, ts, pcm(data)));
+      const soundMs = (data.numberOfFrames * 1000) / data.sampleRate;
+      this.send(frame(KIND_AUDIO, ts, pcm(data)), { soundMs });
       this.soundEndUs = ts + (data.numberOfFrames * 1e6) / data.sampleRate;
       this.flush();
     }

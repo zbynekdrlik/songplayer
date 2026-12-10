@@ -84,7 +84,10 @@ impl<'a> Decode<'a> {
         let Some((_, decoder)) = self.decoder.as_mut() else {
             return true;
         };
-        match decoder.decode(&au.data, au.ts_us * 10) {
+        let decoded = decoder.decode(&au.data, au.ts_us * 10);
+        let ok = decoded.is_ok();
+        self.shared.video().note_decoded(generation, au.key, ok);
+        match decoded {
             Ok(pictures) => {
                 for p in pictures {
                     self.take(generation, p);

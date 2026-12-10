@@ -271,27 +271,62 @@ fn share_sockets_are_bounded_and_a_closed_one_gives_its_place_free() {
     assert!(s.open_socket().is_none());
 }
 
-/// #360 review: the sharer sends a key frame when `broken` grows, counted per
-/// session from 0: a refusal before its first status was never seen growing.
+/// #360 review: a key unit is needed from the first status on, per session.
 #[test]
-fn broken_counts_this_sessions_dropped_and_refused_units() {
+fn the_status_says_whether_this_session_needs_a_key_unit() {
     let shared = ShareShared::default();
-    shared.decode_figures().decode_errors = 5;
     let g = shared.claim(&hello("a", None)).unwrap();
-    assert_eq!(shared.status().broken, 0);
-    shared.decode_figures().decode_errors += 2;
-    // A delta unit with no key unit before it is dropped.
+    let state = |s: &ShareShared| (s.status().needs_key, s.status().keys_done);
+    assert_eq!(state(&shared), (true, 0));
     let au = AccessUnit {
-        key: false,
+        key: true,
         ts_us: 0,
         data: vec![1],
     };
     shared.push_video(g, au, 0);
-    let s = shared.status();
-    assert_eq!((s.video_dropped, s.decode_errors, s.broken), (1, 7, 3));
+    assert_eq!(state(&shared), (false, 0), "one is queued");
+    shared.video().note_decoded(g, true, false);
+    assert_eq!(state(&shared), (true, 1));
     shared.release(g);
     shared.claim(&hello("b", None)).unwrap();
-    assert_eq!(shared.status().broken, 0);
+    shared.video().note_decoded(g, true, true);
+    assert_eq!(state(&shared), (true, 0), "the old one's key is not its");
+}
+
+#[test]
+fn a_sharers_sound_break_is_counted_and_warned_of() {
+    let shared = ShareShared::default();
+    let g = shared.claim(&hello("a", Some(48_000))).unwrap();
+    let text = logged(|| {
+        assert!(shared.note_sound_break(g));
+        assert!(shared.note_sound_break(g));
+    });
+    assert_eq!(text.matches(" WARN ").count(), 2, "{text}");
+    assert!(text.contains("broke its sound off"), "{text}");
+    assert_eq!(shared.status().sound_breaks, 2);
+    shared.release(g);
+    assert!(!shared.note_sound_break(g), "a stale session's");
+    assert_eq!(shared.status().sound_breaks, 2);
+}
+
+/// #360 review 3: the page broke the sound off at 1 s queued, under what a
+/// grown buffer still plays. Its limit (`sp-ui/screen_share.js`) lies over the
+/// deepest the buffer stands and under what it holds at all.
+#[test]
+fn the_pages_sound_limit_fits_the_buffer() {
+    use super::audio_stage::{HARD_EXCESS_S, MAX_TARGET_S};
+    let page = include_str!("../../../../sp-ui/screen_share.js");
+    let held_ms: f64 = page
+        .split_once("\nconst SOUND_HELD_MS = ")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .unwrap()
+        .0
+        .parse()
+        .unwrap();
+    let deepest_ms = (MAX_TARGET_S + HARD_EXCESS_S) * 1000.0;
+    assert!(held_ms >= deepest_ms + 100.0, "{held_ms} ms");
+    let full_ms = super::playout::PLAYOUT_MAX_S as f64 * 1000.0;
+    assert!(held_ms <= full_ms - 100.0, "{held_ms} ms");
 }
 
 #[test]

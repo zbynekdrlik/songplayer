@@ -280,7 +280,8 @@ pub fn input_probe(input: &NdiInputStatus, on_program: &BTreeSet<i64>) -> Option
 
 /// #360: the screen share's probe (`input:share`) while its thread runs.
 /// Gated in while it is on program with a sharer connected (the buffering
-/// at a session's start is no fault): each `underrun` (a faded gap),
+/// at a session's start is no fault): each `underrun` (a faded gap, or the
+/// sharer's own break of a sound its link cannot carry),
 /// `hard_recentre` (a skipped backlog) and `resync`, and the frames of an
 /// `overflow`, are losses.
 pub fn share_probe(
@@ -294,7 +295,7 @@ pub fn share_probe(
         run: share.boundaries,
         gated_in: share.connected && on_program.contains(&PROGRAM_SHARE_ID),
         counters: vec![
-            Counter::loss(kinds::UNDERRUN, share.underruns),
+            Counter::loss(kinds::UNDERRUN, share.underruns + share.sound_breaks),
             Counter::loss(kinds::HARD_RECENTRE, share.skips),
             Counter::loss(kinds::OVERFLOW, share.overflow_frames),
             Counter::loss(kinds::RESYNC, share.resyncs),

@@ -90,6 +90,12 @@ fn a_refused_unit_is_counted_and_decoding_goes_on() {
     }
     let f = shared.decode_figures().clone();
     assert_eq!((f.decode_errors, f.pictures), (1, 1));
+    let video = (shared.status().needs_key, shared.status().keys_done);
+    assert_eq!(video, (true, 1), "its key unit was refused");
+    shared.push_video(g, au(true, 30, &[2, 2, 3]), 0);
+    assert!(d.step(NO_WAIT));
+    let video = (shared.status().needs_key, shared.status().keys_done);
+    assert_eq!(video, (false, 2));
     let logged: Vec<u64> = (1..=250).filter(|&n| super::is_logged(n)).collect();
     assert_eq!(logged, [1, 101, 201]);
 }
@@ -111,6 +117,7 @@ fn a_decoder_that_cannot_be_made_is_tried_once_a_session() {
     }
     assert_eq!(tries.load(Ordering::SeqCst), 1);
     assert_eq!(shared.decode_figures().decode_errors, 1);
+    assert!(!shared.status().needs_key, "no key unit would help");
     assert_eq!(shared.decode_figures().pictures, 0);
     shared.release(g);
     let g2 = shared.claim(&hello("b", None)).unwrap();

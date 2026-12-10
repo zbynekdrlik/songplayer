@@ -3032,11 +3032,13 @@ function remoteBody() {
 // frame is counted by kind (`GET /__mock/share-stats`), a closed socket ends
 // it. The mock sends the status every second like the server.
 let shareSession = null; // { name, has_audio, rate }
-const freshShareStats = () => ({ hellos: 0, key: 0, delta: 0, audio: 0, audio_bytes: 0, refused: 0, first_video: null, silence_frames: 0, taken_back: 0, parts: 0, beats: 0, rates: [] });
+const freshShareStats = () => ({ hellos: 0, key: 0, delta: 0, audio: 0, audio_bytes: 0, refused: 0, first_video: null, silence_frames: 0, taken_back: 0, parts: 0, beats: 0, sound_breaks: 0, rates: [] });
 let shareStats = freshShareStats();
 let shareDropped = 0; // of this session; POST /__mock/share-drop: one more
+let shareNeedsKey = false; // since the last drop no key unit came
 app.post("/__mock/share-drop", (_req, res) => {
   shareDropped += 1;
+  shareNeedsKey = true;
   res.json({ ok: true });
 });
 function shareBody() {
@@ -3057,7 +3059,9 @@ function shareBody() {
     underruns: 0,
     decode_errors: 0,
     video_dropped: shareDropped,
-    broken: shareDropped,
+    needs_key: shareNeedsKey,
+    keys_done: s ? s.keys : 0,
+    sound_breaks: shareStats.sound_breaks,
     fps_in: s ? 30 : 0,
     pictures: shareStats.key + shareStats.delta,
     shown: shareStats.key + shareStats.delta,
@@ -3078,6 +3082,7 @@ app.get("/__mock/share-stats", (_req, res) => {
 app.post("/__mock/share-reset", (_req, res) => {
   shareStats = freshShareStats();
   shareDropped = 0;
+  shareNeedsKey = false;
   res.json({ ok: true });
 });
 
@@ -3808,12 +3813,13 @@ shareWss.on("connection", (ws) => {
       }
       mine = true;
       shareStats.hellos += 1;
-      shareSession = { name: hello.name, has_audio: !!hello.audio, rate: hello.audio?.rate || 0 };
+      shareSession = { name: hello.name, has_audio: !!hello.audio, rate: hello.audio?.rate || 0, keys: 0 };
       return;
     }
     if (!isBinary) {
       const msg = JSON.parse(String(data));
       if (msg.type === "beat") shareStats.beats += 1;
+      if (msg.type === "sound_break") shareStats.sound_breaks += 1;
       if (msg.type === "audio") {
         shareStats.rates.push(msg.rate);
         shareSession.rate = msg.rate;
@@ -3825,8 +3831,11 @@ shareWss.on("connection", (ws) => {
     if (kind === 4) shareStats.silence_frames += data.readUInt32LE(9);
     if (kind === 5) shareStats.taken_back += data.readUInt32LE(9);
     if ((kind === 1 || kind === 2) && shareStats.first_video === null) shareStats.first_video = kind;
-    if (kind === 1) shareStats.key += 1;
-    else if (kind === 2) shareStats.delta += 1;
+    if (kind === 1) {
+      shareStats.key += 1;
+      shareSession.keys += 1;
+      shareNeedsKey = false;
+    } else if (kind === 2) shareStats.delta += 1;
     else if (kind === 3) {
       shareStats.audio += 1;
       shareStats.audio_bytes += data.length - 9;

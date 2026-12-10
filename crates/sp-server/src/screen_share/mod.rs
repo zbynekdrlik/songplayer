@@ -96,8 +96,8 @@ struct SessionCounts {
     sound_frames: u64,
     filled_frames: u64,
     overflow_frames: u64,
-    /// `decode_errors` when the session started.
-    errors_before: u64,
+    /// Times a sharer broke its sound off ([`ShareShared::note_sound_break`]).
+    sound_breaks: u64,
     /// Arrival instants (µs) of the last second's pictures.
     arrivals: VecDeque<i64>,
 }
@@ -181,10 +181,8 @@ impl ShareShared {
         *lock(&self.video) = VideoQueue::new(generation);
         *lock(&self.arrival) = ArrivalClock::default();
         {
-            let errors = lock(&self.decode).decode_errors;
             let mut counts = lock(&self.counts);
             counts.sessions += 1;
-            counts.errors_before = errors;
             counts.arrivals.clear();
         }
         *session = Some(SessionInfo {
@@ -279,6 +277,17 @@ impl ShareShared {
                 "screen share: late sound — its filled silence was already played"
             );
         }
+        true
+    }
+
+    /// Session `generation`'s sharer breaks its sound off: its link carries
+    /// less than the sound, so silence comes for a while. An audible loss.
+    pub fn note_sound_break(&self, generation: u64) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        lock(&self.counts).sound_breaks += 1;
+        warn!("screen share: the sharer broke its sound off — its link is too slow for it");
         true
     }
 
@@ -420,7 +429,9 @@ impl ShareShared {
             filled_frames: c.filled_frames,
             decode_errors: decode.decode_errors,
             video_dropped: video.dropped(),
-            broken: video.dropped() + decode.decode_errors.saturating_sub(c.errors_before),
+            needs_key: video.needs_key(),
+            keys_done: video.keys_done(),
+            sound_breaks: c.sound_breaks,
             fps_in: if connected {
                 c.arrivals.len() as f64
             } else {

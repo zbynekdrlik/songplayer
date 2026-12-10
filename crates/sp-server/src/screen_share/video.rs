@@ -9,7 +9,9 @@
 //!   [`MAX_QUEUED_AUS`]; past it (a decoder that cannot keep up, or a long
 //!   buffering) or [`MAX_QUEUED_BYTES`] everything queued is dropped and the queue waits for the
 //!   next key unit (`dropped`). A delta unit before the first key unit is
-//!   dropped too: it cannot be decoded.
+//!   dropped too: it cannot be decoded. After a refused unit the decoder
+//!   goes on, but only a key unit that decodes makes the picture whole again
+//!   ([`VideoQueue::needs_key`], which the sharer reads).
 //! - **Placement:** a boundary shows the newest decoded picture whose
 //!   capture stamp is at most the stamp of the sound leaving now
 //!   (`AudioStage`), the same capture clock; it holds the last one when the
@@ -67,6 +69,9 @@ pub struct VideoQueue {
     aus: VecDeque<AccessUnit>,
     pictures: VecDeque<Picture>,
     need_key: bool,
+    /// A unit was refused since the last key unit that decoded.
+    refused: bool,
+    keys_done: u64,
     dropped: u64,
     received: u64,
     bytes: usize,
@@ -89,6 +94,7 @@ impl VideoQueue {
         self.received += 1;
         if self.aus.len() >= MAX_QUEUED_AUS || self.bytes + au.data.len() > MAX_QUEUED_BYTES {
             self.dropped += self.aus.len() as u64;
+            self.keys_done += self.aus.iter().filter(|au| au.key).count() as u64;
             self.aus.clear();
             self.bytes = 0;
             self.need_key = true;
@@ -132,6 +138,29 @@ impl VideoQueue {
             due = self.pictures.pop_front();
         }
         due
+    }
+
+    /// Session `generation`'s unit went through the decoder: `ok`, or
+    /// refused. A stale session's says nothing about this one.
+    pub fn note_decoded(&mut self, generation: u64, key: bool, ok: bool) {
+        if generation != self.generation {
+            return;
+        }
+        if key {
+            self.keys_done += 1;
+            self.refused = false;
+        }
+        self.refused |= !ok;
+    }
+
+    /// Only a key unit makes the picture whole again.
+    pub fn needs_key(&self) -> bool {
+        self.need_key || self.refused
+    }
+
+    /// Key units decoded, refused or dropped.
+    pub fn keys_done(&self) -> u64 {
+        self.keys_done
     }
 
     /// Units dropped unread.

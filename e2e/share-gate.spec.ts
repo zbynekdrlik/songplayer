@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
 import {
   MIN_FPS,
+  READ_MS,
   assertOffProgram,
+  offProgram,
   shareFailures,
-  watchOffProgram,
   type ShareFigures,
 } from "./share-gate";
 
@@ -16,6 +17,7 @@ const start: ShareFigures = {
   audio_rate: 48000,
   underruns: 2,
   skips: 4,
+  sound_breaks: 8,
   overflow_frames: 5,
   sound_frames: 1000,
   filled_frames: 600,
@@ -47,6 +49,7 @@ test("every failure is named", () => {
     has_audio: false,
     underruns: 3,
     skips: 5,
+    sound_breaks: 10,
     overflow_frames: 7,
     sound_frames: 1000,
     filled_frames: 5400,
@@ -60,6 +63,7 @@ test("every failure is named", () => {
     "the share carries no sound",
     "1 underruns (each an audible gap)",
     "1 skips of a backlog",
+    "2 breaks of the sound by the page (its link too slow)",
     "2 frames dropped by a full buffer",
     "4800 frames of filled silence inside a running sound",
     "0 frames of sound received, under 2822400",
@@ -85,21 +89,68 @@ test("the gate never starts while the program is on the share, or unknown", () =
   for (const source of [-2, -1, 7]) assertOffProgram(source);
 });
 
-test("the share is stopped the moment the program is on it, or cannot be read", async () => {
-  for (const last of [async () => -3, async () => Promise.reject(new Error("no answer"))]) {
+const never = () => new Promise<number>(() => {});
+
+test("the share is closed the moment the program is on it, or cannot be read", async () => {
+  for (const last of [async () => -3, async () => Promise.reject(new Error("no answer")), never]) {
     let reads = 0;
-    let stops = 0;
-    const watch = watchOffProgram(
+    let closed = () => {};
+    let closes = 0;
+    const measure = () => new Promise<void>((_, bad) => (closed = () => bad(new Error("the page is gone"))));
+    const from = Date.now();
+    const run = offProgram(
       async () => (++reads < 4 ? 7 : last()),
-      async () => (stops += 1),
-      () => false,
+      async () => {
+        closes += 1;
+        closed();
+      },
+      measure,
       1,
+      200,
     );
-    await expect(watch).rejects.toThrow(/hall|no answer/);
-    expect([reads, stops]).toEqual([4, 1]);
+    await expect(run).rejects.toThrow(/hall|no answer|not read in 200 ms/);
+    expect(reads).toBe(4);
+    expect(closes).toBeGreaterThan(0);
+    expect(Date.now() - from, "a hung read holds nothing up").toBeLessThan(2000);
   }
-  let left = 3;
-  let stops = 0;
-  await watchOffProgram(async () => 7, async () => (stops += 1), () => left-- === 0, 1);
-  expect(stops).toBe(0);
+  expect(READ_MS).toBe(1000);
+});
+
+test("nothing starts while the first read says the share, or nothing", async () => {
+  for (const source of [async () => -3, never]) {
+    let started = false;
+    const measure = async () => (started = true);
+    await expect(offProgram(source, async () => {}, measure, 1, 50)).rejects.toThrow(/hall|not read/);
+    expect(started).toBe(false);
+  }
+});
+
+test("a failed measurement closes the share before the watch ends (review 3, finding 3)", async () => {
+  const seen: string[] = [];
+  const run = offProgram(
+    async () => {
+      seen.push("read");
+      return 7;
+    },
+    async () => {
+      seen.push("close");
+      await new Promise((go) => setTimeout(go, 50));
+      seen.push("closed");
+    },
+    async () => {
+      throw new Error("no picture came");
+    },
+    5,
+  );
+  await expect(run).rejects.toThrow("no picture came");
+  const close = seen.indexOf("close");
+  expect(close).toBeGreaterThan(0);
+  expect(seen.slice(close, seen.indexOf("closed")), "still watched while it closes").toContain("read");
+});
+
+test("a good measurement is handed on, its page left alone", async () => {
+  let closes = 0;
+  const measure = () => new Promise((go) => setTimeout(() => go("fine"), 30));
+  expect(await offProgram(async () => 7, async () => (closes += 1), measure, 1)).toBe("fine");
+  expect(closes).toBe(0);
 });

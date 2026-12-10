@@ -54,6 +54,9 @@ pub const MIN_AUDIO_RATE: u32 = 8_000;
 pub const MAX_AUDIO_RATE: u32 = 192_000;
 /// The largest picture side accepted.
 pub const MAX_VIDEO_SIDE: u32 = 4_096;
+/// A close frame's reason, bytes: a control frame carries 125, two of them
+/// the code.
+pub const MAX_REASON_BYTES: usize = 123;
 /// The longest sharer name kept (characters).
 pub const MAX_NAME_CHARS: usize = 64;
 
@@ -279,18 +282,27 @@ pub fn one_line(text: &str, max: usize) -> String {
     text.chars().take(max).map(plain).collect()
 }
 
+/// [`one_line`] of at most [`MAX_REASON_BYTES`], cut between two characters.
+pub fn close_reason(text: &str) -> String {
+    let mut reason = one_line(text, MAX_REASON_BYTES);
+    reason.truncate(reason.floor_char_boundary(MAX_REASON_BYTES));
+    reason
+}
+
 /// A text message after the hello.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     /// The capture's sound runs at this rate from now on (its first sound
     /// came at another rate than announced, or the shared surface changed).
     AudioRate(u32),
+    /// The sharer breaks its sound off: its link is too far behind.
+    SoundBreak,
     /// The heartbeat, or a message of a later page: only a sign of life.
     Alive,
 }
 
 /// Parse a text message after the hello: `{"type":"audio","rate":N}` with an
-/// accepted rate; anything else is a sign of life.
+/// accepted rate, `{"type":"sound_break"}`; anything else is a sign of life.
 pub fn parse_control(text: &str) -> Result<Control, HelloError> {
     #[derive(Deserialize)]
     struct Wire {
@@ -307,6 +319,7 @@ pub fn parse_control(text: &str) -> Result<Control, HelloError> {
                 Err(HelloError::Rate(w.rate))
             }
         }
+        Ok(w) if w.kind == "sound_break" => Ok(Control::SoundBreak),
         _ => Ok(Control::Alive),
     }
 }
@@ -385,10 +398,18 @@ pub struct ShareStatus {
     /// Access units dropped unread (a queue over its bound, or waiting for
     /// a key frame after one).
     pub video_dropped: u64,
-    /// Access units of THIS session dropped or refused: when it grows, the
-    /// sharer sends a key frame.
+    /// The session's next picture must be a key unit: one was dropped or
+    /// refused since the last key unit that decoded.
     #[serde(default)]
-    pub broken: u64,
+    pub needs_key: bool,
+    /// Key units of the session decoded, refused or dropped. While the
+    /// sharer sent more, one is on its way and no other is needed.
+    #[serde(default)]
+    pub keys_done: u64,
+    /// Times the sharer broke its sound off since the start: its link
+    /// carried less than the sound, so silence was sent (a loss).
+    #[serde(default)]
+    pub sound_breaks: u64,
     /// Pictures received in the last second.
     pub fps_in: f64,
     /// Pictures decoded since the start.
@@ -435,7 +456,8 @@ pub fn status_line_sk(s: &ShareStatus) -> String {
         } else {
             line.push_str(" · bez zvuku");
         }
-        line.push_str(&format!(" · {}", underruns_sk(s.underruns)));
+        let gaps = underruns_sk(s.underruns + s.sound_breaks);
+        line.push_str(&format!(" · {gaps}"));
     }
     line
 }

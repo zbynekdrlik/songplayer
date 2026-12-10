@@ -30,7 +30,7 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   silence filled in, 5 silence taken back (u32 LE frames), 6 a piece of the
   next AU (its last piece comes under its own kind). TEXT after the
   hello: `{type:"audio", rate}` (a fresh buffer + sound stage, the picture
-  stays), `{type:"beat"}` every 2 s. The server answers `ShareStatus` JSON
+  stays), `{type:"sound_break"}`, `{type:"beat"}` every 2 s. The server answers `ShareStatus` JSON
   every second.
 - **A quiet capture** (`SoundTimeline`): a sound track is always announced;
   with no sound for 200 ms over 4 beats the page fills silence in real
@@ -116,11 +116,13 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   and FOH, and nothing of the gate may reach the hall. A sharer who left
   leaves the program on `-3`, and the next one is on program at once, so the
   gate refuses to start on `-3`, reads the source every 100 ms and closes its
-  page the moment it is `-3` or unreadable (`watchOffProgram`), and its
+  page the moment it is `-3`, not read within 1 s, or its measurement fails,
+  the watch standing until the page is closed (`offProgram`), and its
   capture's samples are read as 0 (`silenceCapture`). It proves the path
   through `shown` / `pictures` / `underruns` over 60 s.
 - Text a client sent goes into a log line, a name or a close reason only
-  through `one_line` (bounded, no line breaks).
+  through `one_line` (bounded, no line breaks), a close reason through
+  `close_reason` (123 bytes, cut between two characters).
 
 ## UI
 
@@ -135,13 +137,24 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   page cannot see; a depth that only stands low is an old trouble's mark (the
   servo refills 0.3 ms/s), and reacting to it held 15 fps for minutes. No
   periodic key frame (it stopped a text screen for a third of a second at
-  10 Mb/s): only at the start, for a new size or bitrate, and when `broken`
-  grew (this session's dropped + refused units, from 0). A key unit after a
-  refusal gets a new decoder (`decode.rs`).
-- A link under the sound's own 1.5 Mb/s: over 1 s of sound in the socket the
+  10 Mb/s): only at the start, for a new size or bitrate, and when the status
+  says `needs_key` while `keys_done` (key units decoded, refused or dropped)
+  has caught up with the key frames sent. A state, not a growing count: the
+  units in flight behind a refusal asked for a second key frame. The encoder
+  may drop a key frame too: a later delta out of it asks again. A key unit
+  after a refusal gets a new decoder (`decode.rs`).
+- A link under the sound's own 1.5 Mb/s: over 3 s of SOUND in the socket
+  (`SocketQueue` knows which of the last `bufferedAmount` bytes are sound) the
   page breaks the sound off (`soundBreak`, ≥ 250 ms, until 250 ms are left);
   to `SoundTimeline` that is a quiet capture, so silence with faded edges
-  stands there and the delay stays bounded.
+  stands there and the delay stays bounded. The limit lies over the deepest
+  the server's buffer stands (`MAX_TARGET_S` + `HARD_EXCESS_S` = 2.5 s) and
+  under what it holds (4 s), tied by `the_pages_sound_limit_fits_the_buffer`:
+  at 1 s it cut sound a grown buffer would have played. Each break is a
+  `sound_break`: a WARN, `sound_breaks`, a ledger `underrun`, 0 in the gate.
+- A share with NO sound sends each picture whole: nothing drains the 48 kB
+  window between two 50 ms beats, which held it to about 9 Mb/s. The age of
+  its pictures is then read from the `SocketQueue`.
 - A sound `MediaStreamTrackProcessor` needs `maxBufferSize` (Chrome keeps
   100 ms and drops the rest of a page stall); a changed surface size needs
   `configure` (else a stretched picture); the kept last picture is sent
