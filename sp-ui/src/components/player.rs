@@ -287,7 +287,9 @@ pub fn Player(
     // display uses stops returning the target — the live position has caught up
     // to within SEEK_CATCH_UP_MS of it, or the 5 s hold expired (a seek the
     // pipeline could not honour, e.g. at EOS). A song change abandons the pending
-    // seek outright (its target belongs to the previous song). Reads `pending`
+    // seek outright (its target belongs to the previous song). #380: asked of
+    // the rule itself: a report equal to the target (a paused seek's) is caught
+    // up too, and a target kept past it would come back at the next play. Reads `pending`
     // untracked so neither the commit nor this Effect's own clear re-triggers it;
     // it tracks only the live position + video id (both fire on the WS tick).
     Effect::new(move |prev_vid: Option<i64>| -> i64 {
@@ -296,7 +298,7 @@ pub fn Player(
         if prev_vid.is_some_and(|p| p != vid) {
             seek_pending.set(None);
         } else if let Some(p) = seek_pending.get_untracked() {
-            if seek_display_ms(false, 0, live, Some(p), now_ms()) != p.target_ms {
+            if !p.holds(live, now_ms()) {
                 seek_pending.set(None);
             }
         }

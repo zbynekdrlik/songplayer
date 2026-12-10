@@ -35,6 +35,22 @@ pub struct PendingSeek {
     pub committed_at_ms: u64,
 }
 
+impl PendingSeek {
+    /// Whether the bar still shows the target instead of `live_ms`: fewer than
+    /// `SEEK_HOLD_MS` since the commit, and `live_ms` is a position from
+    /// before the seek. After a seek back (#380) that is one not yet below
+    /// where it was committed, after any other one more than
+    /// `SEEK_CATCH_UP_MS` short of the target.
+    pub fn holds(&self, live_ms: u64, now_ms: u64) -> bool {
+        let stale = if self.from_ms > self.target_ms + SEEK_CATCH_UP_MS {
+            live_ms >= self.from_ms
+        } else {
+            live_ms < self.target_ms.saturating_sub(SEEK_CATCH_UP_MS)
+        };
+        stale && now_ms.saturating_sub(self.committed_at_ms) < SEEK_HOLD_MS
+    }
+}
+
 /// Once the live position gets within this window of a pending seek's target the
 /// pipeline has essentially caught up, so the honest live position drives the
 /// display again (the pending hold releases).
@@ -52,7 +68,8 @@ pub const SEEK_HOLD_MS: u64 = 5000;
 ///   authoritative so a live position tick can't snap it back — dragging wins
 ///   over everything, including a pending seek.
 /// - Otherwise, while a committed `pending` seek is still catching up — the live
-///   position is more than `SEEK_CATCH_UP_MS` behind the target AND fewer than
+///   position is more than `SEEK_CATCH_UP_MS` behind the target (after a seek
+///   back: not yet below where it was committed, #380) AND fewer than
 ///   `SEEK_HOLD_MS` have elapsed since the commit — the committed TARGET is
 ///   displayed, so the bar never jumps back to the stale live position and then
 ///   forward after a seek (#184).
@@ -73,8 +90,7 @@ pub fn seek_display_ms(
         return dragged_ms;
     }
     if let Some(p) = pending
-        && live_ms < p.target_ms.saturating_sub(SEEK_CATCH_UP_MS)
-        && now_ms.saturating_sub(p.committed_at_ms) < SEEK_HOLD_MS
+        && p.holds(live_ms, now_ms)
     {
         return p.target_ms;
     }
