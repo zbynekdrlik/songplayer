@@ -259,6 +259,29 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
   expect(realConsoleErrors()).toEqual([]);
 });
 
+test("files land in the order they were shared, even when the first one uploads slower (#372)", async ({
+  page,
+  request,
+}) => {
+  await openPage(page);
+  await makePresentation(page, "Poradie");
+  // The first file's parts are answered 1.5 s late: sent at the same time,
+  // the second file would finish first and land first.
+  await request.post("/__mock/presentations-part-delay", { data: { name: "Prvá.png", ms: 1500 } });
+  await page.getByTestId("presentation-files").setInputFiles([
+    { name: "Prvá.png", mimeType: "image/png", buffer: Buffer.alloc(2000, 1) },
+    { name: "Druhá.mp3", mimeType: "audio/mpeg", buffer: Buffer.alloc(1000, 4) },
+    { name: "Tretia.png", mimeType: "image/png", buffer: Buffer.alloc(500, 2) },
+  ]);
+  await expect(page.getByTestId("presentation-item")).toHaveCount(3, { timeout: 15000 });
+  await expect(titles(page)).toHaveText(["Prvá", "Druhá", "Tretia"]);
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const stored = (Object.values(mock.presentations)[0] as { items: { title: string }[] }).items.map((i) => i.title);
+  expect(stored, "the server got them in the shared order").toEqual(["Prvá", "Druhá", "Tretia"]);
+  await expect(page.getByTestId("presentation-sending")).toHaveCount(0);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
 test("a share from a phone (Android Web Share Target) becomes items of the picked presentation (#362)", async ({
   page,
   request,

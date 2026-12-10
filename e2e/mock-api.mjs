@@ -855,6 +855,9 @@ let presUploads = new Map(); // uid -> {id, name, size, got: Set, bytes}
 let presNext = 7000;
 let presRenames = []; // {item, title} per rename, for the specs
 let presThumbAsks = []; // item ids whose thumbnail the page asked
+// #372: `/__mock/presentations-part-delay {name, ms}` holds every part answer
+// of the upload with that file name (a slow first file).
+let presPartDelay = null;
 function presOf(req, res) {
   const p = presentations.get(Number(req.params.id));
   if (!p) res.status(404).type("text/plain").send("no such presentation");
@@ -914,6 +917,10 @@ app.put(
     }
     up.got.add(n);
     up.type = req.get("content-type") || up.type;
+    if (presPartDelay && presPartDelay.name === up.name) {
+      setTimeout(() => res.status(204).end(), presPartDelay.ms);
+      return;
+    }
     res.status(204).end();
   },
 );
@@ -999,7 +1006,14 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   presUploads = new Map();
   presRenames = [];
   presThumbAsks = [];
+  presPartDelay = null;
   playVideoCalls = [];
+  res.status(204).end();
+});
+app.post("/__mock/presentations-part-delay", (req, res) => {
+  const name = String(req.body?.name ?? "");
+  const ms = Number(req.body?.ms ?? 0);
+  presPartDelay = name && ms > 0 ? { name, ms } : null;
   res.status(204).end();
 });
 app.get("/__mock/play-video-calls", (_req, res) => {
