@@ -221,13 +221,17 @@ async fn a_sound_a_still_and_a_video_not_made_have_no_pictures() {
             .await
             .unwrap();
     }
-    for change in ["normalized = 0", "normalized = 1, youtube_id = '../x'"] {
+    for (change, has) in [
+        ("youtube_id = 'a-b_defghij'", true),
+        ("normalized = 0", false),
+        ("normalized = 1, youtube_id = '../x'", false),
+    ] {
         let sql = format!("UPDATE videos SET {change}");
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(strip(&m, id, 1).await.unwrap(), None, "{change}");
+        assert_eq!(strip(&m, id, 1).await.unwrap().is_some(), has, "{change}");
     }
 }
 
