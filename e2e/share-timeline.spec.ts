@@ -384,6 +384,16 @@ test("a refusal before the first status asks for a key frame (review, finding 5)
   } finally {
     s.done();
   }
+  const fresh = sender();
+  try {
+    fresh.c.policy = new SendPolicy(0);
+    fresh.c.needKey = false;
+    const st = { has_audio: false, state: "playing", buffer_ms: 0, target_ms: 400, video_dropped: 0 };
+    fresh.c.serverStatus({ ...st, decode_errors: 6, broken: 1 });
+    expect(fresh.c.needKey, "refused before the very first status").toBe(true);
+  } finally {
+    fresh.done();
+  }
 });
 
 test("a link under the sound's own rate never falls behind without end (review, finding 7)", () => {
