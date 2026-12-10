@@ -968,6 +968,10 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.140
       - name: "Mutation testing: zero survivors in changed code"
+        # Ends the step itself 3 min before the job's 20-min bound, so a shard
+        # that runs long FAILS with its log and the report below, instead of a
+        # cancelled job with neither (run 48648694881 shard 89/93: no log).
+        timeout-minutes: 17
         run: |
           # The range comes from the `mutation-plan` job: the newest ancestor
           # with a complete green mutation verdict (or the pushed range base).
