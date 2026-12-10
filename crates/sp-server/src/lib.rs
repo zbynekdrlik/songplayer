@@ -38,6 +38,7 @@ pub mod prod_env; // #233: the production environment (edition, Defender, firewa
 pub mod remote; // #213: the Companion remote control (obs-websocket 5 subset → program bus)
 pub mod reprocess;
 pub mod resolume;
+pub mod screen_share; // #360: a notebook's screen + sound as program source -3
 pub mod shutdown;
 mod song_input; // #136: a stem / dub job's input, re-read after the heavy slot
 mod song_relink; // #136: stems / dub left under an old name → the audio's name

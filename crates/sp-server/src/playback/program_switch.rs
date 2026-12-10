@@ -51,7 +51,8 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL,
+    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL, PROGRAM_SHARE_ID,
+    PROGRAM_SHARE_LABEL,
 };
 use sqlx::SqlitePool;
 use tracing::{info, warn};
@@ -73,6 +74,8 @@ pub const NOT_SWITCHED: &str = "not_switched";
 /// The keep reason of "OBS manuál" (a manual scene, or the input itself)
 /// while the NDI input is not a source.
 pub const INPUT_INACTIVE: &str = "input_inactive";
+/// #360: "Zdieľanie NB" was pressed while nobody shares a screen.
+pub const SHARE_INACTIVE: &str = "share_inactive";
 /// The keep reason of a switch whose playlists could not be read.
 pub const CATALOG_FAILED: &str = "catalog_failed";
 /// The keep reason of a switch whose source could not be persisted.
@@ -257,6 +260,7 @@ fn cut_done(
         action: match source {
             PROGRAM_INPUT_ID => "input",
             PROGRAM_BLANK_ID => "blank",
+            PROGRAM_SHARE_ID => "share",
             _ => "playlist",
         },
         source: Some(source),
@@ -309,6 +313,7 @@ pub async fn switch_scene(ctx: &SwitchCtx<'_>, scene: &str, via: Via) -> Switche
             }
         }
         SceneKind::Manual if scene == PROGRAM_INPUT_LABEL => switch_input(ctx, scene, via).await,
+        SceneKind::Manual if scene == PROGRAM_SHARE_LABEL => switch_share(ctx, scene, via).await,
         SceneKind::Manual => switch_manual(ctx, scene, via).await,
     }
 }
@@ -409,6 +414,11 @@ pub async fn switch_source(
         let cut = cut_and_record(pool, bus, PROGRAM_INPUT_LABEL, via, source, None, None);
         return cut.await.map_err(SourceError::Store);
     }
+    if source == PROGRAM_SHARE_ID {
+        // #360: the screen share, like the NDI input: no catalog scene.
+        let cut = cut_and_record(pool, bus, PROGRAM_SHARE_LABEL, via, source, None, None);
+        return cut.await.map_err(SourceError::Store);
+    }
     if source == PROGRAM_BLANK_ID {
         let blank = Some(PROGRAM_BLANK_LABEL);
         let cut = cut_and_record(pool, bus, PROGRAM_BLANK_LABEL, via, source, blank, None);
@@ -458,6 +468,28 @@ async fn switch_input(ctx: &SwitchCtx<'_>, scene: &str, via: Via) -> Switched {
     let cut = cut_and_record(ctx.pool, ctx.bus, scene, via, PROGRAM_INPUT_ID, None, None);
     match cut.await {
         Ok(_) => Switched::Cut,
+        Err(e) => Switched::StoreFailed(e),
+    }
+}
+
+/// #360: "Zdieľanie NB", the resolver's name of -3 (a client restoring the
+/// program presses it): the screen share while a sharer is connected. cg OBS is
+/// never asked for a scene of that name, only parked on its Blank.
+async fn switch_share(ctx: &SwitchCtx<'_>, scene: &str, via: Via) -> Switched {
+    if !ctx.bus.share().status().is_source() {
+        warn!("program switch: nobody shares a screen — SP-program unchanged");
+        let record = kept(scene, via, SHARE_INACTIVE, None);
+        ctx.bus.remote().record_cut(record);
+        return Switched::Kept;
+    }
+    let cut = cut_and_record(ctx.pool, ctx.bus, scene, via, PROGRAM_SHARE_ID, None, None);
+    match cut.await {
+        Ok(_) => {
+            // Like every SongPlayer source (#327): the next manual scene is a
+            // real change in cg OBS, so its media starts again.
+            cg_obs_to_blank(ctx, PROGRAM_SHARE_ID);
+            Switched::Cut
+        }
         Err(e) => Switched::StoreFailed(e),
     }
 }

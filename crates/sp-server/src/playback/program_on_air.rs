@@ -29,7 +29,8 @@
 use std::collections::BTreeSet;
 
 use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL,
+    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL, PROGRAM_SHARE_ID,
+    PROGRAM_SHARE_LABEL,
 };
 
 /// What the program shows, as the bus last published it.
@@ -65,6 +66,7 @@ pub fn program_scene_name(on_air: &OnAir) -> Option<String> {
         (Some(scene), _) => Some(scene.clone()),
         (None, Some(PROGRAM_INPUT_ID)) => Some(PROGRAM_INPUT_LABEL.to_string()),
         (None, Some(PROGRAM_BLANK_ID)) => Some(PROGRAM_BLANK_LABEL.to_string()),
+        (None, Some(PROGRAM_SHARE_ID)) => Some(PROGRAM_SHARE_LABEL.to_string()),
         _ => None,
     }
 }
@@ -80,7 +82,7 @@ pub fn program_scene_name(on_air: &OnAir) -> Option<String> {
 pub fn wall_owner(on_air: &OnAir) -> Option<i64> {
     on_air
         .source
-        .filter(|&source| source != PROGRAM_INPUT_ID && source != PROGRAM_BLANK_ID)
+        .filter(|&source| ![PROGRAM_INPUT_ID, PROGRAM_BLANK_ID, PROGRAM_SHARE_ID].contains(&source))
 }
 
 /// #221 L4b (design record 5873773896 §1e; B4 step 6): the playlists on air

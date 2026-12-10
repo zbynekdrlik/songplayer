@@ -42,6 +42,7 @@ export default defineConfig({
       testIgnore: [
         "**/post-deploy-preview.spec.ts",
         "**/post-deploy-owner-path.spec.ts",
+        "**/post-deploy-screen-share.spec.ts",
         "**/post-deploy-pp*.spec.ts",
       ],
     },
@@ -53,7 +54,12 @@ export default defineConfig({
     {
       name: "edge",
       use: { browserName: "chromium", channel: "msedge" },
-      testMatch: ["**/post-deploy-preview.spec.ts", "**/post-deploy-owner-path.spec.ts"],
+      // #360: the screen share gate needs Edge's H.264 encoder too.
+      testMatch: [
+        "**/post-deploy-preview.spec.ts",
+        "**/post-deploy-owner-path.spec.ts",
+        "**/post-deploy-screen-share.spec.ts",
+      ],
     },
   ],
 });

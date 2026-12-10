@@ -1,0 +1,179 @@
+---
+paths:
+  - "crates/sp-server/src/screen_share/**"
+  - "crates/sp-server/src/api/screen_share*.rs"
+  - "crates/sp-core/src/screen_share*.rs"
+  - "crates/sp-decoder/src/h264*.rs"
+  - "crates/sp-decoder/tests/h264_mft.rs"
+  - "sp-ui/screen_share.js"
+  - "sp-ui/src/pages/share.rs"
+  - "e2e/screen-share.spec.ts"
+  - "e2e/share-gate*.ts"
+  - "e2e/post-deploy-screen-share.spec.ts"
+---
+
+# The notebook screen share, program source `-3` "Zdieľanie NB" (#360)
+
+Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
+
+## Wire (`sp_core::screen_share`, mirrored by `sp-ui/screen_share.js`)
+
+- `GET /api/v1/share/ws`, one sharer at a time (a second: close 4409
+  "už zdieľa: <name>"; a bad first message / hello / frame: 4400; no hello
+  in 10 s: 4400; nothing from the page for 15 s: 4408, so a notebook asleep
+  frees the seat — only its text / binary messages count, never a proxy's
+  ping). After its close frame the server reads on until the page closed
+  (≤ 2 s): a socket dropped with messages unread is reset, and on Windows the
+  reset took the code and the reason with it. A page of another host is refused 403 before the upgrade
+  (`origin_allowed`, Origin host = Host).
+- First a TEXT hello `{type:"hello", name, video:{codec "avc1.*", width,
+  height}, audio:{rate, channels 2}|null}`; then BINARY `[kind][ts µs i64
+  LE][payload]`: 1 key AU, 2 delta AU (Annex B), 3 stereo s16 LE PCM, 4
+  silence filled in, 5 silence taken back (u32 LE frames), 6 a piece of the
+  next AU (its last piece comes under its own kind). TEXT after the
+  hello: `{type:"audio", rate}` (a fresh buffer + sound stage, the picture
+  stays), `{type:"sound_break"}`, `{type:"beat"}` every 2 s. The server answers `ShareStatus` JSON
+  every second.
+- **A quiet capture** (`SoundTimeline`): a sound track is always announced;
+  with no sound for 200 ms over 4 beats the page fills silence in real
+  time. Sound whose stamp continues the sound before the fill was LATE: the
+  unplayed fill is taken back (`Playout::take_back`), a part already played
+  counts as an underrun. Inside running sound only a 100 ms stamp hole is
+  filled (stamps jitter). Measured on a real TAB capture (Chrome 157, Linux):
+  a silent tab delivers 100 chunks a second, stamps and all, also across a
+  pause, and "Share this tab instead" goes on in the same stamps. A window /
+  whole-screen capture, Windows and macOS are not measured; if one goes quiet
+  and its stamps do not count it, a pause under 1 s reads as late sound: its
+  fill goes back and the buffer can run out.
+- A beat's fill after a page stall is at most 1 s, and it ENDS at the page's
+  clock (`fillQuiet`): the server places pictures by these stamps. Stamps
+  that go back over 100 ms started over: `ClockMap` forgets its window.
+- **The beats come from a Worker**: the sharing tab is in the background,
+  where a page's own timers are throttled. The spec replaces the page's
+  `setTimeout` / `setInterval` with no-ops to prove it.
+- **Both kinds' stamps are put on the page's `performance.now()` clock**
+  (`ClockMap`, the min of arrival − stamp over 10 s): branded Chrome stamps a
+  capture's AudioData from its own start and its VideoFrames on the system
+  clock (measured: 337 599 µs vs 1.58e12 µs), so raw stamps cannot be
+  compared.
+- Chrome's fake audio device runs 44.1 kHz OR 48 kHz (seen both on one box):
+  never assume 48 kHz; the stage converts from the hello's rate.
+
+## Sound (`screen_share/audio_stage.rs`, sim: `audio_stage_sim_tests.rs`)
+
+- dstack's `Converter::drifting(rate, 48000, 2, 1600, Fixed::Output)`, its
+  ppm from dstack's `Controller` (Basis::Arrival) on the playout depth.
+  **Ask `input_frames_next()` AFTER `set_ppm`**: the ratio change moves it,
+  and a block made with the old count came out short (a zero tail, a step in
+  the waveform at 0 ppm in the sim).
+- The notebook is the PRODUCER: the rate point is mirrored (`now + lag`,
+  lag = now − produced), and the lag is an EMA (20 s) used only after 40 s
+  (`LagFilter`): the raw lag saws by a chunk and jitters with TCP, so the fit
+  never locked (every window a "stall"), and the EMA's own start-up slope
+  locked the fit at +960 ppm before the warm-up existed.
+- The controller holds a fixed BASE target; a grown target is an offset on
+  the depth it is fed (`DEPTH_FLOOR_S` −10 s: the offset depth goes below 0).
+  Calm zone 25 ms (network jitter in a window mean).
+- **Order at a start / resume / skip: `reset`, then `set_ppm`, then
+  `input_frames_next`.** A reset after the count was read left 33 ms of
+  zeros and a full-level start, a pop after most underruns; the tests that
+  only checked `samples[0] == 0` passed on it. A test of a fade checks the
+  level it reaches and the largest step (`check_ramps`).
+- A start / resume / last-resort skip: `Converter::reset` + a fade on the
+  INPUT block (a fade on the output still carries the jump through the
+  sinc's history). A backlog over the target found when play (re)starts is
+  dropped there, inside the gap. One-block delay line = the fade-out of an
+  underrun's last block. A full buffer's drop (4 s) needs no fade of its own:
+  it leaves the depth over the last-resort limit, so the next block is a skip.
+
+## Picture (`video.rs`, `decode.rs`, `sp-decoder/src/h264*.rs`)
+
+- AUs queued encoded (≤ 300, then dropped until a key unit), decoded ≤ 4
+  ahead on `share-decode` (a new decoder per session), placed against the
+  sound leaving now (its first frame's stamp minus the converter's delay);
+  while no sound leaves (none shared, buffering, none delivered): the
+  arrival clock (min offset of two 5 s windows) − the target.
+- MF's H.264 MFT pads the surface to whole macroblocks: cut the visible
+  picture by `MF_MT_MINIMUM_DISPLAY_APERTURE` (`visible_nv12`,
+  `aperture_size`), re-negotiate on `MF_E_TRANSFORM_STREAM_CHANGE`.
+  `tests/h264_mft.rs` decodes `fixtures/share_64x50.h264`
+  on the Windows job (50 rows, padded to 64; compared byte for byte with
+  ffmpeg's decode, one picture per unit). Cross-check Windows code from Linux:
+  `cargo check -p sp-server --tests --target x86_64-pc-windows-gnu` with
+  `CXX_x86_64_pc_windows_gnu` / `AR_…` pointed at stub scripts (sp-gpu's
+  build.rs compiles Spout C++; for a check only the outputs must exist).
+
+## Program
+
+- Cut to `-3` only while a sharer is connected (404), never restored at
+  start, no wall owner (`program_on_air::wall_owner`), not counted as a
+  playlist on air in the usage summary, ledger path `input:share`
+  (underrun, hard_recentre, overflow, resync; gated in on program with a
+  sharer). The facade's press of "Zdieľanie NB" is the share, never cg OBS.
+- One buffer per session and rate (`epoch`), one picture queue per session
+  (`generation`): a stale picture's later stamp froze the next session.
+- Off program the input still steps the sound and places pictures
+  (`shown`), so a cut is in step at once.
+- **The post-deploy gate never cuts to `-3`**: SP-program feeds the wall
+  and FOH, and nothing of the gate may reach the hall. A sharer who left
+  leaves the program on `-3`, and the next one is on program at once, so the
+  gate refuses to start on `-3`, reads the source every 100 ms and closes its
+  page the moment it is `-3`, not read within 1 s, or its measurement fails,
+  the watch standing until the page is closed (`offProgram`), and its
+  capture's samples are read as 0 (`silenceCapture`). It proves the path
+  through `shown` / `pictures` / `underruns` over 60 s.
+- Text a client sent goes into a log line, a name or a close reason only
+  through `one_line` (bounded, no line breaks), a close reason through
+  `close_reason` (123 bytes, cut between two characters).
+
+## UI
+
+- **The sound shares one socket with the pictures**: a 1080p screen of text
+  gives key frames of 450-780 kB at ANY bitrate (measured, Chrome 157), so
+  a picture goes out in 8 kB pieces (kind 6) while < 48 kB wait in the
+  socket, the sound between them (`VideoOutbox`). `SendPolicy` holds a
+  picture back BEFORE it is encoded while one waits > 150 ms, and judges the
+  bitrate over 2 s of ordinary pictures, never by a key frame (every new
+  bitrate starts with one). The server's `buffer_ms` under half its target
+  AND falling by a fifth of it (or with pictures waiting here) = a queue the
+  page cannot see; a depth that only stands low is an old trouble's mark (the
+  servo refills 0.3 ms/s), and reacting to it held 15 fps for minutes. No
+  periodic key frame (it stopped a text screen for a third of a second at
+  10 Mb/s): only at the start, for a new size or bitrate, and when the status
+  says `needs_key` while `keys_done` (key units decoded, refused or dropped)
+  has caught up with the key frames sent. A state, not a growing count: the
+  units in flight behind a refusal asked for a second key frame. The encoder
+  may drop a key frame too: a later delta out of it asks again. A key unit
+  after a refusal gets a new decoder (`decode.rs`).
+- A link under the sound's own 1.5 Mb/s: over 3 s of SOUND in the socket
+  (`SocketQueue` knows which of the last `bufferedAmount` bytes are sound) the
+  page breaks the sound off (`soundBreak`, ≥ 250 ms, until 250 ms are left);
+  to `SoundTimeline` that is a quiet capture, so silence with faded edges
+  stands there and the delay stays bounded. The limit lies over the deepest
+  the server's buffer stands (`MAX_TARGET_S` + `HARD_EXCESS_S` = 2.5 s) and
+  under what it holds (4 s), tied by `the_pages_sound_limit_fits_the_buffer`:
+  at 1 s it cut sound a grown buffer would have played. Each break is a
+  `sound_break`: a WARN, `sound_breaks`, a ledger `underrun`, 0 in the gate —
+  at most one per 250 ms per session (`SOUND_BREAK_GAP_US`, the page's own
+  break is never shorter); the rest only count `sound_breaks_suppressed`.
+- `SocketQueue` is settled at every send, and a text counts its UTF-8 bytes
+  (as `bufferedAmount` does). A dropped key frame is asked again also when
+  the stamps went back over `RESTART_MS` (the capture started over).
+- A share with NO sound sends each picture whole: nothing drains the 48 kB
+  window between two 50 ms beats, which held it to about 9 Mb/s. The age of
+  its pictures is then read from the `SocketQueue`.
+- A sound `MediaStreamTrackProcessor` needs `maxBufferSize` (Chrome keeps
+  100 ms and drops the rest of a page stall); a changed surface size needs
+  `configure` (else a stretched picture); the kept last picture is sent
+  again every second from the beats (a still surface gives no next one).
+- `/zdielat` (`pages/share.rs`, no tab), linked from the Program control
+  (`program-share-link`); the source button `data-playlist-id="-3"` shows
+  while `share.connected`.
+- Chrome flags for a spec: `--use-fake-ui-for-media-stream
+  --use-fake-device-for-media-stream
+  --auto-select-desktop-capture-source=Entire screen` (bundled Chromium
+  encodes H.264 too; the fake picture runs 20 fps unless the device flag says
+  `=fps=30`, which the gate does); mock knobs `/__mock/share-stats`, `/__mock/share-reset`.
+  `share-timeline.spec.ts` runs `SoundTimeline` / `ClockMap` in node.
+- Two guards of one lock in ONE expression deadlock
+  (`(s.playout().frames(), s.playout().rate())`): one statement each.

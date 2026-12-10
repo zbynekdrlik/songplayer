@@ -15,6 +15,7 @@ mod types;
 
 pub mod audio;
 pub mod frame_pool;
+pub mod h264; // #360: one H.264 access unit at a time (the screen share; MFT on Windows)
 pub mod hw_decode; // #223 S3b: the hardware decode decisions (pure, Linux-tested)
 pub mod level_probe;
 mod peak_limiter; // #184: the stem mix's peak limiter (pure, mutation-tested), #210: the program's too

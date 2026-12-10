@@ -12,6 +12,11 @@
 //! rule) it is listed after the playlists, cut with `{"source": -1}`
 //! (`PROGRAM_INPUT_ID`).
 //!
+//! #360: while a sharer is connected (`share.connected`, the server's cut
+//! rule) the notebook screen share "Zdieľanie NB" is listed too, cut with
+//! `{"source": -3}` (`PROGRAM_SHARE_ID`); the link `program-share-link`
+//! opens `/zdielat`, where this computer shares.
+//!
 //! #245: "Blank", SongPlayer's own black (`PROGRAM_BLANK_ID`), is always
 //! listed last, cut with `{"source": -2}`: no playlist, no cg OBS, no NDI
 //! input needed.
@@ -42,7 +47,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
 use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL,
+    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL, PROGRAM_SHARE_ID,
+    PROGRAM_SHARE_LABEL,
 };
 use sp_core::program_refusal::{cut_button_title, refusal_text};
 use sp_core::shell;
@@ -59,6 +65,9 @@ pub struct ProgramState {
     /// #212: the NDI input's state.
     #[serde(default)]
     pub input: ProgramInput,
+    /// #360: the screen share's state.
+    #[serde(default)]
+    pub share: ProgramShare,
     /// #215: the transition the next cut uses + the running window.
     #[serde(default)]
     pub transition: ProgramTransition,
@@ -151,6 +160,16 @@ pub struct ProgramInput {
     pub source: String,
 }
 
+/// The part of `GET /api/v1/program` → `share` this control renders.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ProgramShare {
+    /// A sharer is connected (the server's cut rule).
+    #[serde(default)]
+    pub connected: bool,
+    #[serde(default)]
+    pub sharer: Option<String>,
+}
+
 impl ProgramInput {
     /// A program source: enabled with a source name (the server's cut rule).
     pub fn is_source(&self) -> bool {
@@ -173,11 +192,18 @@ pub fn ProgramControl() -> impl IntoView {
     // A Memo, so a poll that returns the same source never re-renders a button.
     let on_program = Memo::new(move |_| program.get().source);
     let input_enabled = Memo::new(move |_| program.get().input.is_source());
+    // #360: a Memo, so an unchanged poll never touches the button.
+    let share_on = Memo::new(move |_| program.get().share.connected);
+    let share_title = Memo::new(move |_| {
+        let who = program.get().share.sharer.unwrap_or_default();
+        format!("Strih na program — obrazovka zdieľaná z počítača {who}")
+    });
     // #215: a Memo, so an unchanged poll never touches the line.
     let transition_label = Memo::new(move |_| program.get().transition.label());
     let on_program_name = move || match on_program.get() {
         Some(PROGRAM_INPUT_ID) => PROGRAM_INPUT_LABEL.to_string(),
         Some(PROGRAM_BLANK_ID) => PROGRAM_BLANK_LABEL.to_string(),
+        Some(PROGRAM_SHARE_ID) => PROGRAM_SHARE_LABEL.to_string(),
         Some(id) => store
             .playlists
             .get()
@@ -287,6 +313,19 @@ pub fn ProgramControl() -> impl IntoView {
                         {PROGRAM_INPUT_LABEL}
                     </button>
                 </Show>
+                <Show when=move || share_on.get()>
+                    <button
+                        class="program-cut"
+                        class:program-cut-on=move || on_program.get() == Some(PROGRAM_SHARE_ID)
+                        data-testid="program-cut"
+                        data-playlist-id=PROGRAM_SHARE_ID.to_string()
+                        aria-pressed=move || (on_program.get() == Some(PROGRAM_SHARE_ID)).to_string()
+                        title=move || share_title.get()
+                        on:click=move |_| cut(PROGRAM_SHARE_ID)
+                    >
+                        {PROGRAM_SHARE_LABEL}
+                    </button>
+                </Show>
                 <button
                     class="program-cut program-cut-blank"
                     class:program-cut-on=move || on_program.get() == Some(PROGRAM_BLANK_ID)
@@ -300,6 +339,9 @@ pub fn ProgramControl() -> impl IntoView {
                 </button>
                 </div>
             </div>
+            <a class="program-share-link" data-testid="program-share-link" href="/zdielat">
+                "Zdieľať obrazovku z tohto počítača…"
+            </a>
             <div class="program-error" data-testid="program-error">
                 {move || error.get().unwrap_or_default()}
             </div>

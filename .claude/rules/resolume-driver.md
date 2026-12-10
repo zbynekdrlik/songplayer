@@ -797,3 +797,12 @@ are the recovery's `on_program_lines`.
 - **`last_refresh_ok` is also written by a failed `/composition` read**
   (`driver.rs`), not only by the liveness probe. A host whose map cannot be
   read is "not reached" too: with no map SongPlayer pushes nothing.
+- **A reach failure on PP with 8090 still LISTENING = a hung Arena-Bridge**
+  (9.12.2026, deploy-pp 48379602416): `Get-NetTCPConnection -LocalPort 8090`
+  showed one Listen + 184 `CloseWait`, the process burned ~3.6 cores and every
+  connect was refused. Restart it by hand (owner 23.11.2026, never automated):
+  `Stop-Process -Id <Arena-Bridge pid>` — the NL_STARTUP AHK loop relaunches it
+  within seconds as user `bridge`; then `/api/v1/product` on 8090 answers 200
+  and one re-run of the PP E2E job is the check. Port 8100 is Arena "Songs PP",
+  never touched. NL_STARTUP itself autostarts (a `newlevel` Startup shortcut +
+  AutoAdminLogon; the `bridge` 4624 logon ~30 s after `newlevel`'s proves it ran).

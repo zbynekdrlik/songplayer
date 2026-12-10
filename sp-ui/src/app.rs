@@ -20,6 +20,9 @@ pub enum Page {
     Block,
     /// #248: `/stav`, the health bar's every text and the audio panel.
     Status,
+    /// #360: `/zdielat`, share this computer's screen (no tab: the Program
+    /// control links here).
+    Share,
 }
 
 impl Default for Page {
@@ -41,6 +44,7 @@ impl Page {
             Self::Settings => "/settings",
             Self::Block => "/blok",
             Self::Status => "/stav",
+            Self::Share => "/zdielat",
         }
     }
 
@@ -55,6 +59,7 @@ impl Page {
             Self::Settings => "Nastavenia",
             Self::Block => "Blokovať skladbu",
             Self::Status => "Stav systému",
+            Self::Share => "Zdieľanie",
         }
     }
 
@@ -70,6 +75,7 @@ impl Page {
             "/settings" => Self::Settings,
             "/blok" => Self::Block,
             "/stav" => Self::Status,
+            "/zdielat" => Self::Share,
             _ => Self::Dashboard,
         }
     }
@@ -235,6 +241,7 @@ pub fn App() -> impl IntoView {
                         Page::Dabing => pages::dabing::DabingPage().into_any(),
                         Page::Presentations => pages::presentations::PresentationsPage().into_any(),
                         Page::Block => pages::block::BlockPage().into_any(),
+                        Page::Share => pages::share::SharePage().into_any(),
                         Page::Status => view! {
                             <section class="status-page" data-testid="status-page">
                                 <crate::components::health_bar::HealthBar compact=false />

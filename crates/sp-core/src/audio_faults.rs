@@ -276,6 +276,9 @@ pub fn risks_sk(n: i64) -> String {
     counted(n, "riziko", "riziká", "rizík")
 }
 
+/// #360: the notebook screen share's path in the ledger.
+pub const SHARE_PATH: &str = "input:share";
+
 /// A path's name for the operator: `Program`, `Vstup OBS manuál` (the NDI
 /// input), an output's configured name, `Slučka – <output name>`, a
 /// playlist's name (`playlist`, when the dashboard knows it) or `Playlist
@@ -292,6 +295,8 @@ pub fn path_name(path: &str, detail: &str, playlist: Option<&str>) -> String {
         "Program".to_string()
     } else if path == "input" {
         "Vstup OBS manuál".to_string()
+    } else if path == SHARE_PATH {
+        crate::config::PROGRAM_SHARE_LABEL.to_string()
     } else if let Some(id) = path.strip_prefix("loop:") {
         format!("Slučka – {}", named(id))
     } else if let Some(id) = path.strip_prefix("out:") {
@@ -581,6 +586,8 @@ pub fn row_order(path: &str) -> (u8, i64, String, u8) {
         (0, 0, String::new(), 0)
     } else if path == "input" {
         (0, 1, String::new(), 0)
+    } else if path == SHARE_PATH {
+        (0, 2, String::new(), 0)
     } else if let Some(id) = path.strip_prefix("out:") {
         (1, 0, id.to_string(), 0)
     } else if let Some(id) = path.strip_prefix("loop:") {

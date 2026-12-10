@@ -315,6 +315,8 @@ fn a_path_reads_by_its_name() {
         ("other:x", "", None, "other:x"),
         ("input", "OBS manuál", None, "Vstup OBS manuál"),
         ("input", "", Some("Worship"), "Vstup OBS manuál"),
+        ("input:share", "", None, "Zdieľanie NB"),
+        ("input:share", "Chrome", None, "Zdieľanie NB"),
     ];
     for (p, detail, playlist, name) in table {
         assert_eq!(path_name(p, detail, playlist), name, "{p} {detail:?}");
@@ -691,6 +693,7 @@ fn the_rows_go_program_outputs_with_their_loops_pipelines_then_the_rest() {
     let a = day([
         "pipeline:12",
         "loop:b",
+        "input:share",
         "weird",
         "out:b",
         "input",
@@ -707,6 +710,7 @@ fn the_rows_go_program_outputs_with_their_loops_pipelines_then_the_rest() {
         [
             "program",
             "input",
+            "input:share",
             "out:a",
             "out:b",
             "loop:b",

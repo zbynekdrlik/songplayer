@@ -10,7 +10,9 @@
 //!   manuál" — accepted only while it is a source (`ndi_input_enabled` with a
 //!   non-empty `ndi_input_source`), else `404`. `{"source": -2}`
 //!   (`PROGRAM_BLANK_ID`, #245) cuts to Blank, SongPlayer's own black:
-//!   always accepted.
+//!   always accepted. `{"source": -3}` (`PROGRAM_SHARE_ID`, #360) cuts to
+//!   the notebook screen share "Zdieľanie NB" — only while a sharer is
+//!   connected (`share.connected`), else `404`.
 //!   #221 L4a: the cut goes through the ONE switch path
 //!   (`program_switch::switch_source`, `via=dashboard`): under the bus's
 //!   `switch_order`, recorded as `remote.last_remote_cut`. #221 B4 step 6:
@@ -72,7 +74,8 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID, PROGRAM_SHARE_ID};
+use sp_core::screen_share::ShareStatus;
 
 use crate::AppState;
 use crate::playback::audio_out::OutputStatus;
@@ -126,6 +129,8 @@ pub struct ProgramResponse {
     /// #289: `audio_low_latency` as the outputs were last applied with.
     pub audio_low_latency: bool,
     pub input: NdiInputStatus,
+    /// #360: the notebook screen share (source `-3`).
+    pub share: ShareStatus,
     pub remote: RemoteStatus,
     pub max: MaxStatus,
     /// #279 P1b: NDI `SP-program`'s source and its delay line.
@@ -203,6 +208,7 @@ impl ProgramResponse {
             outputs_problems: bus.outputs().problems(),
             audio_low_latency: bus.outputs().low_latency(),
             input: bus.input().status(&stored.input),
+            share: bus.share().status(),
             remote: bus.remote().status(&stored.remote, &bus.on_air_now()),
             max: bus.max().status(),
             ndi,
@@ -343,6 +349,11 @@ pub async fn post_program_cut(
             )
                 .into_response();
         }
+    } else if body.source == PROGRAM_SHARE_ID {
+        // #360: only while a sharer is connected.
+        if !state.program_bus.share().status().is_source() {
+            return (StatusCode::NOT_FOUND, "nobody shares a screen").into_response();
+        }
     } else if body.source != PROGRAM_BLANK_ID {
         let exists = sqlx::query("SELECT id FROM playlists WHERE id = ?")
             .bind(body.source)
@@ -426,6 +437,9 @@ mod tests_outputs;
 #[cfg(test)]
 #[path = "program_tests_quiesce.rs"]
 mod tests_quiesce;
+#[cfg(test)]
+#[path = "program_tests_share.rs"]
+mod tests_share;
 #[cfg(test)]
 #[path = "program_tests_switch.rs"]
 mod tests_switch;

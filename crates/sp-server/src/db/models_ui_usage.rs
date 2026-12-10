@@ -3,7 +3,7 @@
 //! after 400 days (`crate::ui_usage`). Every query reads by `ts_ms`, the
 //! table's one index.
 
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID, PROGRAM_SHARE_ID};
 use sp_core::ui_usage::{UsageEvent, UsageRow};
 use sqlx::SqlitePool;
 
@@ -50,7 +50,7 @@ pub async fn summary_rows(
         "SELECT page, control, kind, COUNT(*), \
                 COUNT(DISTINCT date(ts_ms / 1000, 'unixepoch', 'localtime')), \
                 MIN(ts_ms), MAX(ts_ms), \
-                SUM(CASE WHEN on_air_source IS NOT NULL AND on_air_source NOT IN (?, ?) \
+                SUM(CASE WHEN on_air_source IS NOT NULL AND on_air_source NOT IN (?, ?, ?) \
                     THEN 1 ELSE 0 END) \
          FROM ui_usage WHERE ts_ms >= ? AND ts_ms <= ? \
          GROUP BY page, control, kind \
@@ -58,6 +58,7 @@ pub async fn summary_rows(
     )
     .bind(PROGRAM_INPUT_ID)
     .bind(PROGRAM_BLANK_ID)
+    .bind(PROGRAM_SHARE_ID)
     .bind(from_ms)
     .bind(to_ms)
     .fetch_all(pool)

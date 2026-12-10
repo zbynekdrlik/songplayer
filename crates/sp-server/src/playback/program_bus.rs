@@ -729,6 +729,8 @@ pub struct ProgramBus {
     /// #212: the NDI input "OBS manuál" (source id `PROGRAM_INPUT_ID`): its
     /// settings, stop flag and telemetry (`input` on `GET /api/v1/program`).
     input: Arc<NdiInputShared>,
+    /// #360: the notebook screen share (source `-3`, `share` on the API).
+    share: Arc<crate::screen_share::ShareShared>,
     /// #213: the Companion remote control's telemetry (`remote` on
     /// `GET /api/v1/program`).
     remote: Arc<RemoteShared>,
@@ -767,6 +769,7 @@ impl ProgramBus {
             line: Arc::default(),
             outputs: Arc::new(AudioOutputs::new()),
             input: Arc::new(NdiInputShared::default()),
+            share: Arc::default(),
             remote: Arc::new(RemoteShared::default()),
             max: Arc::new(MaxOut::new()),
             trace: Arc::new(ProgramTrace::new()),
@@ -785,6 +788,11 @@ impl ProgramBus {
     /// #212: the NDI input's shared state.
     pub fn input(&self) -> &Arc<NdiInputShared> {
         &self.input
+    }
+
+    /// #360: the notebook screen share.
+    pub fn share(&self) -> &Arc<crate::screen_share::ShareShared> {
+        &self.share
     }
 
     /// #213: the remote control's telemetry.

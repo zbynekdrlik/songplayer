@@ -54,4 +54,13 @@ for block in 4096 4608; do
     "ramp_${block}.flac"
 done
 
+# #360: the screen share's H.264 decode test (tests/h264_mft.rs): a moving
+# 64x50 picture (50 rows: the decoder pads them to 64), baseline, 6 frames, a
+# key frame every 3, one access unit per access-unit delimiter, raw Annex B;
+# and the same stream decoded by ffmpeg, the exact pictures expected.
+ffmpeg -y -f lavfi -i "testsrc2=s=64x50:r=30,hue=H=t*20" -frames:v 6 \
+  -c:v libx264 -qp 12 -profile:v baseline -pix_fmt yuv420p -bf 0 \
+  -x264-params aud=1:keyint=3:scenecut=0 -f h264 share_64x50.h264
+ffmpeg -y -i share_64x50.h264 -pix_fmt nv12 -f rawvideo share_64x50.nv12
+
 echo "Regenerated silent_3s.flac ($(stat -c%s silent_3s.flac) bytes), black_3s.mp4 ($(stat -c%s black_3s.mp4) bytes), ramp_4096.flac ($(stat -c%s ramp_4096.flac) bytes), ramp_4608.flac ($(stat -c%s ramp_4608.flac) bytes)"
