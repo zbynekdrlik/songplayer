@@ -26,6 +26,7 @@ use sqlx::SqlitePool;
 
 use super::thumb;
 use crate::downloader::cache::SONG_FILES;
+use crate::presentation::import::IMPORT_THREADS;
 use crate::test_item::Transcoder;
 
 /// A strip's one picture.
@@ -116,10 +117,12 @@ fn exact_args(video: &Path, ms: u64, first: bool, out: &Path) -> Vec<OsString> {
         .into();
     args.extend(["-seek_timestamp".into(), "1".into(), "-ss".into()]);
     args.extend([seconds(ms).into(), "-copyts".into()]);
+    // Its decoder's threads too: a 4K AV1 decoder would take every core.
+    args.extend(["-threads".into(), IMPORT_THREADS.into()]);
     args.extend(["-i".into(), video.into(), "-vf".into()]);
     let end = match first {
         true => "end_frame=1".to_string(),
-        false => format!("end={}", seconds(ms + 1)),
+        false => format!("end={}", seconds(ms.saturating_add(1))),
     };
     args.push(format!("trim={end},scale={EXACT_W}:-2,setpts=N/(25*TB)").into());
     args.extend(["-r", "25", "-update", "1", "-q:v", "4"].map(Into::into));
@@ -141,9 +144,17 @@ async fn length_of(audio: PathBuf) -> Result<u64, String> {
         .map_err(|e| format!("reading the length: {e}"))
 }
 
+/// A strip, and whether ffmpeg made it just now (the live gate's proof).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Strip {
+    pub jpeg: Vec<u8>,
+    pub made: bool,
+}
+
 /// Strip `n` of video `video_id` as a JPEG; `None` = there is none, or no
 /// memory to make it now.
-pub async fn strip(m: &Maker<'_>, video_id: i64, n: usize) -> Result<Option<Vec<u8>>, String> {
+pub async fn strip(m: &Maker<'_>, video_id: i64, n: usize) -> Result<Option<Strip>, String> {
+    let kept = |jpeg| Ok(Some(Strip { jpeg, made: false }));
     if n >= STRIPS {
         return Ok(None);
     }
@@ -151,13 +162,13 @@ pub async fn strip(m: &Maker<'_>, video_id: i64, n: usize) -> Result<Option<Vec<
         return Ok(None);
     };
     let done = strip_path(m.cache_dir, &files.youtube_id, n);
-    if let Ok(kept) = tokio::fs::read(&done).await {
-        return Ok(Some(kept));
+    if let Ok(kept_jpeg) = tokio::fs::read(&done).await {
+        return kept(kept_jpeg);
     }
     let _one = thumb::MAKING.lock().await;
     // Another ask may have made it while this one waited.
-    if let Ok(kept) = tokio::fs::read(&done).await {
-        return Ok(Some(kept));
+    if let Ok(kept_jpeg) = tokio::fs::read(&done).await {
+        return kept(kept_jpeg);
     }
     let _files = SONG_FILES.lock().await;
     let Some(files) = files_of(m.pool, video_id).await? else {
@@ -179,7 +190,7 @@ pub async fn strip(m: &Maker<'_>, video_id: i64, n: usize) -> Result<Option<Vec<
     }
     thumb::place(&temp, &done).await?;
     let made = tokio::fs::read(&done).await;
-    made.map(Some)
+    made.map(|jpeg| Some(Strip { jpeg, made: true }))
         .map_err(|e| format!("reading the strip: {e}"))
 }
 

@@ -292,8 +292,12 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
         let Some((x, width)) = on_bar(&ev) else {
             return;
         };
-        if let Some(bar) = bar.get_untracked() {
-            let _ = bar.set_pointer_capture(ev.pointer_id());
+        // Without the capture its release may never reach the bar: no hold.
+        let captured = bar
+            .get_untracked()
+            .is_some_and(|bar| bar.set_pointer_capture(ev.pointer_id()).is_ok());
+        if !captured {
+            return;
         }
         // The keys go to the Player now, not to a field left behind.
         let left = document().active_element();
@@ -332,6 +336,20 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
             }
         }
     };
+    // A release the bar missed (the window lost the focus, a capture taken
+    // away) ends the hold, so the bar is never left held and dead.
+    let window_up = window_event_listener(leptos::ev::pointerup, on_up);
+    let window_cancel = window_event_listener(leptos::ev::pointercancel, move |ev| {
+        if mine(&ev) {
+            seek.drop_hold();
+        }
+    });
+    let window_blur = window_event_listener(leptos::ev::blur, move |_| seek.drop_hold());
+    on_cleanup(move || {
+        window_up.remove();
+        window_cancel.remove();
+        window_blur.remove();
+    });
     let off = move || !has_content.get();
     view! {
         <div

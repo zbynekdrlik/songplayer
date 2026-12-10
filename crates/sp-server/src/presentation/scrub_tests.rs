@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sqlx::SqlitePool;
 
-use super::{Maker, exact_args, picture_at, strip, strip_args};
+use super::{Maker, Strip, exact_args, picture_at, strip, strip_args};
 use crate::downloader::cache::SONG_FILES;
 use crate::test_item::{TranscodeRun, Transcoder};
 
@@ -98,7 +98,11 @@ async fn a_strip_is_made_once_at_the_audio_s_length_and_kept() {
     let (pool, dir, id) = rig().await;
     let ffmpeg = Fake::new(b"jpeg");
     let m = maker(&pool, dir.path(), &ffmpeg);
-    assert_eq!(strip(&m, id, 9).await.unwrap().unwrap(), b"jpeg");
+    let made = Strip {
+        jpeg: b"jpeg".to_vec(),
+        made: true,
+    };
+    assert_eq!(strip(&m, id, 9).await.unwrap(), Some(made));
     let runs = ffmpeg.runs();
     assert_eq!(runs.len(), 1);
     // The middles of the last ten hundredths of 4 s.
@@ -108,7 +112,11 @@ async fn a_strip_is_made_once_at_the_audio_s_length_and_kept() {
     assert!(ffmpeg.held.load(Ordering::SeqCst), "no rename meanwhile");
     assert_eq!(names(dir.path()), ["abcdefghijk_scrub_9.jpg"]);
 
-    assert_eq!(strip(&m, id, 9).await.unwrap().unwrap(), b"jpeg");
+    let kept = Strip {
+        jpeg: b"jpeg".to_vec(),
+        made: false,
+    };
+    assert_eq!(strip(&m, id, 9).await.unwrap(), Some(kept));
     assert!(ffmpeg.runs().is_empty(), "kept");
     assert_eq!(strip(&m, id, 10).await.unwrap(), None, "no such strip");
     assert_eq!(strip(&m, id + 1, 0).await.unwrap(), None, "no such video");
@@ -168,7 +176,7 @@ async fn a_picture_waits_for_the_song_files() {
         let held = SONG_FILES.lock().await;
         let make = async {
             match exact {
-                false => strip(&m, id, 0).await,
+                false => strip(&m, id, 0).await.map(|s| s.map(|s| s.jpeg)),
                 true => picture_at(&m, id, 0).await,
             }
         };
@@ -269,9 +277,17 @@ fn the_exact_picture_is_the_last_one_not_after_its_place() {
     let with = |trim| {
         format!(
             "-nostdin -hide_banner -y -noaccurate_seek -seek_timestamp 1 -ss 100.999 -copyts \
-             -i in.mp4 -vf trim={trim},scale=640:-2,setpts=N/(25*TB) -r 25 -update 1 -q:v 4 o.jpg"
+             -threads 3 -i in.mp4 -vf trim={trim},scale=640:-2,setpts=N/(25*TB) -r 25 -update 1 -q:v 4 o.jpg"
         )
     };
     assert_eq!(args(false), with("end=101.000"));
     assert_eq!(args(true), with("end_frame=1"));
+    // A place far past any file (a request's number) is no overflow.
+    let far = text(&exact_args(
+        Path::new("in.mp4"),
+        u64::MAX,
+        false,
+        Path::new("o.jpg"),
+    ));
+    assert!(far.contains("trim=end=18446744073709551.615,"), "{far}");
 }

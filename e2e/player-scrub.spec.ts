@@ -184,6 +184,43 @@ test("a click anywhere on the bar jumps there, a press on the knob moves nothing
   }
 });
 
+test("the bar is never left held: no capture, a release it missed, a lost focus", async ({ page, request }) => {
+  await player(page, request, 20_000);
+  const bubble = page.getByTestId("scrub-bubble");
+  const at = await spot(page, 150_000);
+  // A press whose pointer cannot be captured (no such pointer): no hold.
+  await page.getByTestId("player-seek").evaluate((el, x) => {
+    const press = { bubbles: true, pointerId: 77, isPrimary: true, button: 0, clientX: x };
+    el.dispatchEvent(new PointerEvent("pointerdown", press));
+  }, at.x);
+  await page.waitForTimeout(200);
+  await expect(bubble).toBeHidden();
+
+  // A release that reaches only the window still sends the place.
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expect(bubble).toBeVisible();
+  await page.evaluate(() => {
+    const up = { bubbles: true, pointerId: 1, isPrimary: true, button: 0 };
+    window.dispatchEvent(new PointerEvent("pointerup", up));
+  });
+  await expect(bubble).toBeHidden();
+  await expect.poll(seeks).toEqual([150_000]);
+  await page.mouse.up();
+
+  // The window loses the focus mid-drag: the hold ends, nothing is sent.
+  asked = [];
+  const to = await spot(page, 40_000);
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.down();
+  await expect(bubble).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(bubble).toBeHidden();
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  expect(asked).toEqual([]);
+});
+
 test("a song that changes ends the drag: its place was the last song's", async ({ page, request }) => {
   await player(page, request, 20_000);
   const at = await spot(page, 150_000);

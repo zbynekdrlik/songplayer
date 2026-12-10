@@ -4,6 +4,7 @@
 //!   by side.
 //! - `GET /api/v1/videos/{id}/scrub/at/{ms}`: the picture at that place.
 //!
+//! `x-scrub-made` says whether ffmpeg made the picture for this answer.
 //! 204 = no picture there (the bar then shows the time alone), 503 before the
 //! tools are ready, 500 when ffmpeg failed.
 
@@ -15,7 +16,10 @@ use tracing::warn;
 use crate::AppState;
 use crate::lyrics::heavy_slot;
 use crate::presentation::import::ContainedFfmpeg;
-use crate::presentation::scrub::{self, Maker};
+use crate::presentation::scrub::{self, Maker, Strip};
+
+/// `true` = ffmpeg made this picture for this answer (the live gate reads it).
+const MADE: &str = "x-scrub-made";
 
 pub async fn strip(State(state): State<AppState>, Path((id, n)): Path<(i64, usize)>) -> Response {
     picture(&state, id, Ask::Strip(n)).await
@@ -45,14 +49,18 @@ async fn picture(state: &AppState, id: i64, ask: Ask) -> Response {
     };
     let made = match ask {
         Ask::Strip(n) => scrub::strip(&maker, id, n).await,
-        Ask::At(ms) => scrub::picture_at(&maker, id, ms).await,
+        Ask::At(ms) => scrub::picture_at(&maker, id, ms)
+            .await
+            .map(|p| p.map(|jpeg| Strip { jpeg, made: true })),
     };
     match made {
-        Ok(Some(jpeg)) => (
+        Ok(Some(Strip { jpeg, made })) => (
             [
                 (header::CONTENT_TYPE, "image/jpeg"),
                 (header::CACHE_CONTROL, "private, max-age=86400"),
             ],
+            // Made by ffmpeg for this answer, not read from the cache.
+            [(MADE, if made { "true" } else { "false" })],
             jpeg,
         )
             .into_response(),

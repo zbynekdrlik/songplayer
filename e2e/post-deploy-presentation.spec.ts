@@ -102,7 +102,17 @@ test("the box makes the seek bar's pictures of a song (#380)", async ({ request 
   expect(songs.length, "downloaded songs").toBeGreaterThan(0);
   const now = Math.floor(Date.now() / 1000);
   const song = songs[now % songs.length];
-  for (const what of [String(now % 10), "at/30000"]) {
+  // A strip kept from an earlier run is read from the cache: take the first
+  // one ffmpeg makes now (`x-scrub-made`), at most all ten.
+  let strip = "";
+  for (let n = 0; n < 10 && !strip; n++) {
+    const asked = `${(now + n) % 10}`;
+    const answer = await request.get(`/api/v1/videos/${song}/scrub/${asked}`, { timeout: 40_000 });
+    console.log(`#380 video ${song} strip ${asked}: ${answer.status()} made=${answer.headers()["x-scrub-made"]}`);
+    if (answer.status() !== 200 || answer.headers()["x-scrub-made"] === "true") strip = asked;
+  }
+  expect(strip, "a strip not kept yet (all ten of this song were)").not.toBe("");
+  for (const what of [strip, "at/30000"]) {
     let jpeg = Buffer.alloc(0);
     // 204 = too little free memory just now (a heavy job runs), or no picture.
     await expect
@@ -112,11 +122,12 @@ test("the box makes the seek bar's pictures of a song (#380)", async ({ request 
           const picture = await request.get(`/api/v1/videos/${song}/scrub/${what}`, { timeout: 40_000 });
           console.log(`#380 video ${song} scrub/${what}: ${picture.status()} in ${Date.now() - started} ms`);
           jpeg = await picture.body();
-          return picture.status();
+          // Made by the box's ffmpeg now, never read from the cache.
+          return picture.status() === 200 ? picture.headers()["x-scrub-made"] : String(picture.status());
         },
         { timeout: 90_000, intervals: [5_000] },
       )
-      .toBe(200);
+      .toBe("true");
     expect(jpeg.subarray(0, 2).toString("hex"), "a JPEG").toBe("ffd8");
   }
 });
