@@ -79,6 +79,27 @@ fn a_held_picture_goes_on_fading_with_the_sound() {
     assert_eq!(faded[5], (4_500, 29), "half of 41 - 16, rounded up");
     assert_eq!(faded.last().map(|l| l.1 < 21), Some(true), "{faded:?}");
     assert!(luma(0).iter().all(|l| l.1 == 41));
+    // The whole picture: 8 luma bytes, then 4 of chroma towards 128.
+    let half = &play(1_000)[45].0.video;
+    assert_eq!(
+        half.expect_cpu()[..],
+        [29, 29, 29, 29, 29, 29, 29, 29, 85, 85, 85, 85]
+    );
+}
+
+/// The picture ends inside the fade: it is held at 0.8 (38 of its 43), and
+/// the step at 0.5 scales THAT one by 0.5 / 0.8.
+#[test]
+fn a_picture_held_inside_the_fade_goes_on_from_its_own_gain() {
+    let mut dec = decoder(&every(0, 4_200, 100), &every(0, 5_000, 100), false);
+    let part = Part {
+        fade_ms: 1_000,
+        ..Part::default()
+    };
+    start_song(&mut dec, (None, part), 7).unwrap();
+    let all = items(&mut DecodeProducer::new(0), &mut dec);
+    let at = |k: usize| (all[k].1, all[k].0.video.expect_cpu()[0]);
+    assert_eq!((at(42), at(45)), ((4_200, 38), (4_500, 30)));
 }
 
 /// A recording whose picture stands from 30 s to 60 s, cut at 45 s: it is
