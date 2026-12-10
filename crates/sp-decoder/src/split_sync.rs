@@ -79,6 +79,16 @@ pub(crate) fn is_duration_mismatch(v_dur: u64, a_dur: u64) -> bool {
 /// that song's end as ONE `underrun_end`, so the ledger names the file.
 pub const AUDIO_PAST_VIDEO_MAX_MS: u64 = 15_000;
 
+/// The most sound one take hands out, from its first chunk's time (ms).
+///
+/// A structural bound, far above any use: a picture's take spans the gap to
+/// the picture before it plus the lead, and the pacer keeps 2 s of sound at
+/// most, so a gap over ~1.75 s lost sound to that cap already. Sound for a
+/// gap of up to this bound less the lead comes out exactly as before. A
+/// deadline gone wrong then gives a short, wrong result, never a whole file
+/// read into memory at once (#376).
+pub const AUDIO_READ_MAX_MS: u64 = 10_000;
+
 /// The cadence of the held steps when the video reports no usable frame rate
 /// (#257).
 const HELD_FALLBACK_FPS: u64 = 30;
@@ -586,11 +596,18 @@ impl SplitSyncedDecoder {
     /// Every audio chunk at or before `deadline`: the chunks already waiting
     /// first, then a read until a chunk lands past it (kept for the next
     /// call) or the reader ends (#257: [`audio_ended`](Self::audio_ended)).
+    /// Never a chunk more than [`AUDIO_READ_MAX_MS`] past the first one taken:
+    /// it waits for the next take.
     fn take_audio_until(&mut self, deadline: u64) -> Result<Vec<DecodedAudioFrame>, DecoderError> {
         let mut audio_frames: Vec<DecodedAudioFrame> = Vec::new();
+        let mut first: Option<u64> = None;
+        let mut takes = |at: u64| {
+            let from = *first.get_or_insert(at);
+            at <= deadline && at <= from + AUDIO_READ_MAX_MS
+        };
 
         while let Some(front) = self.pending_audio.front() {
-            if front.timestamp_ms <= deadline {
+            if takes(front.timestamp_ms) {
                 audio_frames.push(self.pending_audio.pop_front().unwrap());
             } else {
                 break;
@@ -610,7 +627,7 @@ impl SplitSyncedDecoder {
                     self.audio_eos = true;
                     break;
                 };
-                if af.timestamp_ms <= deadline {
+                if takes(af.timestamp_ms) {
                     audio_frames.push(af);
                 } else {
                     self.pending_audio.push_back(af);
