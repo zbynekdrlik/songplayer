@@ -53,8 +53,8 @@ use crate::playback::picture::Picture;
 use crate::playback::wallclock::WallClock;
 
 /// A decoded frame handed to the pacer. `pts_ns` is the presentation time
-/// measured from playback start (0-based); the pacer maps it onto the wall grid
-/// via `wall_start_100ns + pts_ns / 100`.
+/// from playback start (0-based; an item's first may lie before it, #381); the
+/// pacer maps it onto the wall grid via `wall_start_100ns + pts_ns / 100`.
 #[derive(Clone, Debug)]
 pub struct PacedFrame {
     pub pts_ns: i64,
@@ -72,8 +72,8 @@ pub struct PacedFrame {
 }
 
 impl PacedFrame {
-    /// Presentation time in 100-ns units (0-based). `pts_ns` comes from
-    /// milliseconds (`ms * 1_000_000`), so the `/100` is exact.
+    /// Presentation time in 100-ns units (0-based): exact for a whole ms, as
+    /// every `pts_ns` but an item's first one (#381) is.
     fn pts_100ns(&self) -> i64 {
         self.pts_ns / 100
     }

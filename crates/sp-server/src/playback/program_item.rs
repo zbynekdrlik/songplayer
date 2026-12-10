@@ -8,8 +8,8 @@
 //!   source of every boundary it serves.
 //!
 //! A play's media clock: the pacer stamps each decoded frame with its pts
-//! from where the play started (`PacedFrame::pts_ns`, 0-based; a seek starts
-//! it again), and the pipeline reports that start (`Started` / `Seeked`
+//! from where the play started (`PacedFrame::pts_ns`, 0-based, an item's first
+//! one up to a slot before it, #381; a seek starts it again), and the pipeline reports that start (`Started` / `Seeked`
 //! `position_ms`). The engine marks it here ([`ProgramItem::mark`]: playlist,
 //! video, start); the sender applies a playlist's newest mark at that
 //! playlist's next boundary that carries a frame of the item (a live pair,

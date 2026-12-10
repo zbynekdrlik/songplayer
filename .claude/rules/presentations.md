@@ -185,7 +185,8 @@ file twice plays two parts. A picture has none of them.
   before the start as the next picture lacks to a boundary
   (`paced_producer::to_the_grid_ns`), so the sound starts up to one slot later,
   behind silence, with the same samples and rise. The positions and the fades
-  stay the file's. A start on a picture and at 0:00 shift nothing.
+  stay the file's; the steps of a picture that stands there count to the next
+  one (`start_between`), so the fade stays with the sound. A start on a picture and at 0:00 shift nothing.
 - **End:** the decoder takes the first picture at or past the armed end
   point for the video's end and cuts the sound at its sample, so everything
   after it is the natural end. `video_duration_ms()` is the end point then:

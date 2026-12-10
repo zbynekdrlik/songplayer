@@ -2018,8 +2018,12 @@ juddered on the LED wall): a boundary between two source frames shows both.
   edge once. Each test reads the file's own time: nothing adds up over 2 h.
 - **Unchanged:** the first picture of a map (the sound is anchored on its
   boundary, so no sample of a song moves) and a picture that is blended toward
-  (`is_blended_gap`: 23.976, 24, 25 fps), which is already shown at 253/256
-  when it misses its boundary by under 1 ms.
+  (`is_blended_gap`: 23.976, 24, 25 fps), which is already shown at 250/256
+  or more when it misses its boundary by under 1 ms.
+- **Known limit:** at 29.97 fps a seek whose frames come late can show one
+  step of two pictures at once and a repeat half a second later (9 of 6 060
+  late seeks in the review's model, 3 806 before). Anchoring on another
+  picture would move the sound.
 - **A/V:** `av_frame_offset` may now read down to −1 ms at 30, 50, 60, 29.97
   and 59.94 fps.
 - **The song's end:** #277's early end is measured in the file's time and does

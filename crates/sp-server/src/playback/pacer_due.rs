@@ -19,7 +19,7 @@
 //! - the first one of a map: the sound is anchored on the boundary it is shown
 //!   at, so no sample of it moves;
 //! - one that is blended toward (#251: 23.976, 24, 25 fps): missing its
-//!   boundary by under 1 ms it is already shown there, at 253/256.
+//!   boundary by under 1 ms it is already shown there, at 250/256 or more.
 
 use super::pacer_blend::is_blended_gap;
 use super::{PacedFrame, Pacer};
