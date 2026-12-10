@@ -86,6 +86,52 @@ test("the box serves the installable app and its share target (#362, Android Web
   }
 });
 
+// #380: the box's own ffmpeg knows every argument of the seek bar's pictures.
+// Two short contained runs that only read a song's file; nothing is played. A
+// strip is kept once made, so each run asks for another song's.
+test("the box makes the seek bar's pictures of a song (#380)", async ({ request }) => {
+  test.setTimeout(240_000);
+  const playlists: { id: number; kind?: string }[] = await (await request.get("/api/v1/playlists")).json();
+  const songs: number[] = [];
+  for (const p of playlists.filter((p) => p.kind !== "presentation")) {
+    const videos: { id: number; normalized: boolean }[] = await (
+      await request.get(`/api/v1/playlists/${p.id}/videos`)
+    ).json();
+    songs.push(...videos.filter((v) => v.normalized).map((v) => v.id));
+  }
+  expect(songs.length, "downloaded songs").toBeGreaterThan(0);
+  const now = Math.floor(Date.now() / 1000);
+  const song = songs[now % songs.length];
+  // A strip kept from an earlier run is read from the cache: take the first
+  // one ffmpeg makes now (`x-scrub-made`), at most all ten.
+  let strip = "";
+  for (let n = 0; n < 10 && !strip; n++) {
+    const asked = `${(now + n) % 10}`;
+    const answer = await request.get(`/api/v1/videos/${song}/scrub/${asked}`, { timeout: 40_000 });
+    console.log(`#380 video ${song} strip ${asked}: ${answer.status()} made=${answer.headers()["x-scrub-made"]}`);
+    if (answer.status() !== 200 || answer.headers()["x-scrub-made"] === "true") strip = asked;
+  }
+  expect(strip, "a strip not kept yet (all ten of this song were)").not.toBe("");
+  for (const what of [strip, "at/30000"]) {
+    let jpeg = Buffer.alloc(0);
+    // 204 = too little free memory just now (a heavy job runs), or no picture.
+    await expect
+      .poll(
+        async () => {
+          const started = Date.now();
+          const picture = await request.get(`/api/v1/videos/${song}/scrub/${what}`, { timeout: 40_000 });
+          console.log(`#380 video ${song} scrub/${what}: ${picture.status()} in ${Date.now() - started} ms`);
+          jpeg = await picture.body();
+          // Made by the box's ffmpeg now, never read from the cache.
+          return picture.status() === 200 ? picture.headers()["x-scrub-made"] : String(picture.status());
+        },
+        { timeout: 90_000, intervals: [5_000] },
+      )
+      .toBe("true");
+    expect(jpeg.subarray(0, 2).toString("hex"), "a JPEG").toBe("ffd8");
+  }
+});
+
 test("a presentation's picture and sound are made on the box and play off program (#362)", async ({
   page,
   request,

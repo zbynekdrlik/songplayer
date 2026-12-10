@@ -39,6 +39,7 @@ const PLAYER_PARTS = [
   "player-title",
   "player-seek",
   "player-pos",
+  "player-start",
   "player-back10",
   "player-fwd10",
   "player-prev",

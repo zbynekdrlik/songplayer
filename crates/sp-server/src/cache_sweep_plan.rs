@@ -94,7 +94,7 @@ pub static SONG_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// An id-first file of a known kind (current, download temps, retired).
 pub static ID_FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^([A-Za-z0-9_-]{11})_(?:lyrics\.json|vocals16k\.wav|g35t_words(?:_used)?\.json|g35t_audit\.json|alignment_audit\.json|title_search_audit\.json|(?:lrclib|genius)_cleaned(?:_v[0-9]+)?\.json|title_.+_cleaned(?:_v[0-9]+)?\.json|description\.txt|description_lyrics\.json|mtl_(?:text|out)\.json|(?:video|audio)(?:_upgrade|_repair)?_temp(?:\..+)?|whisperx_track\.json|descmerge_audit\.json|asr_path_audit\.json|gemini_chunks\.json|chunks\.json|asr_output\.json|align_output\.json|align_out\.json|vocals_dereverbed\.wav)$",
+        r"^([A-Za-z0-9_-]{11})_(?:lyrics\.json|vocals16k\.wav|g35t_words(?:_used)?\.json|g35t_audit\.json|alignment_audit\.json|title_search_audit\.json|(?:lrclib|genius)_cleaned(?:_v[0-9]+)?\.json|title_.+_cleaned(?:_v[0-9]+)?\.json|description\.txt|description_lyrics\.json|mtl_(?:text|out)\.json|scrub_[0-9]\.(?:making\.)?jpg|(?:video|audio)(?:_upgrade|_repair)?_temp(?:\..+)?|whisperx_track\.json|descmerge_audit\.json|asr_path_audit\.json|gemini_chunks\.json|chunks\.json|asr_output\.json|align_output\.json|align_out\.json|vocals_dereverbed\.wav)$",
     )
     .unwrap()
 });

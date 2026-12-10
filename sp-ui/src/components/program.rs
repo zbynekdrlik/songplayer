@@ -351,8 +351,11 @@ pub fn CutButton(
             prop:disabled=move || refusal.with(Option::is_some)
             title=tooltip
             on:click=click
-            // A held Enter is one cut, not one per repeat.
-            on:keydown=move |ev| if ev.repeat() { ev.prevent_default() }
+            // A held Enter is one cut, not one per repeat. Space never cuts
+            // (#380): it is the Player's pause, whatever still has the focus.
+            // Firefox clicks at its keyup.
+            on:keydown=move |ev| if ev.repeat() && ev.key() == "Enter" { ev.prevent_default() }
+            on:keyup=move |ev| if ev.key() == " " { ev.prevent_default() }
         >
             {children()}
         </button>
