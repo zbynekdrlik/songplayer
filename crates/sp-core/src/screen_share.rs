@@ -228,7 +228,7 @@ impl std::fmt::Display for HelloError {
         match self {
             HelloError::Json(e) => write!(f, "the hello is no valid JSON: {e}"),
             HelloError::Kind(k) => write!(f, "the first message is {k:?}, not a hello"),
-            HelloError::Codec(c) => write!(f, "codec {c:?} is not H.264 (avc1)"),
+            HelloError::Codec(c) => write!(f, "codec {c:?} is not H.264 (avc1.XXXXXX)"),
             HelloError::Size(w, h) => write!(f, "a picture of {w}x{h} is not accepted"),
             HelloError::Rate(r) => write!(f, "a sound rate of {r} Hz is not accepted"),
             HelloError::Channels(c) => write!(f, "{c} sound channels, not 2"),
@@ -236,7 +236,7 @@ impl std::fmt::Display for HelloError {
     }
 }
 
-/// Parse and check the session's first message: an H.264 (`avc1.`) picture
+/// Parse and check the session's first message: an H.264 ([`is_avc`]) picture
 /// with even sides of 2..=[`MAX_VIDEO_SIDE`], stereo sound at
 /// [`MIN_AUDIO_RATE`]..=[`MAX_AUDIO_RATE`]; the name trimmed to
 /// [`MAX_NAME_CHARS`].
@@ -246,7 +246,7 @@ pub fn parse_hello(text: &str) -> Result<Hello, HelloError> {
     if hello.kind != "hello" {
         return Err(HelloError::Kind(hello.kind));
     }
-    if !hello.video.codec.starts_with("avc1.") {
+    if !is_avc(&hello.video.codec) {
         return Err(HelloError::Codec(hello.video.codec));
     }
     let side_ok = |s: u32| (2..=MAX_VIDEO_SIDE).contains(&s) && s.is_multiple_of(2);
@@ -261,8 +261,22 @@ pub fn parse_hello(text: &str) -> Result<Hello, HelloError> {
             return Err(HelloError::Channels(a.channels));
         }
     }
-    hello.name = hello.name.trim().chars().take(MAX_NAME_CHARS).collect();
+    hello.name = one_line(hello.name.trim(), MAX_NAME_CHARS);
     Ok(hello)
+}
+
+/// `avc1.` and its six hex digits (profile, constraints, level).
+fn is_avc(codec: &str) -> bool {
+    codec
+        .strip_prefix("avc1.")
+        .is_some_and(|p| p.len() == 6 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A client's text for a log line, a name or a close reason: at most `max`
+/// characters, every control character (a line break) a space.
+pub fn one_line(text: &str, max: usize) -> String {
+    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    text.chars().take(max).map(plain).collect()
 }
 
 /// A text message after the hello.
@@ -371,6 +385,10 @@ pub struct ShareStatus {
     /// Access units dropped unread (a queue over its bound, or waiting for
     /// a key frame after one).
     pub video_dropped: u64,
+    /// Access units of THIS session dropped or refused: when it grows, the
+    /// sharer sends a key frame.
+    #[serde(default)]
+    pub broken: u64,
     /// Pictures received in the last second.
     pub fps_in: f64,
     /// Pictures decoded since the start.

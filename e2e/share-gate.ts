@@ -67,3 +67,48 @@ export function shareFailures(start: ShareFigures, end: ShareFigures, windowS: n
   if (end.video_size === null) out.push("no decoded picture size");
   return out;
 }
+
+/** The program source the gate's share must never reach. */
+export const SHARE_SOURCE = -3;
+
+/** Refuse to start while the program is on the share: a sharer who left
+ * leaves it there, and the next one is on program at once. */
+export function assertOffProgram(source: unknown): void {
+  if (typeof source !== "number" || source === SHARE_SOURCE)
+    throw new Error(`program source ${source}: the gate's share would play in the hall`);
+}
+
+/**
+ * Watch the program's source every `periodMs` until `done()`; the moment it
+ * is the share, or cannot be read, `stop()` ends the share and the watch
+ * throws. What it cannot prevent: someone cutting to the share is shown it
+ * for one period and the stop's own time.
+ */
+export async function watchOffProgram(
+  source: () => Promise<unknown>,
+  stop: () => Promise<unknown>,
+  done: () => boolean,
+  periodMs = 100,
+): Promise<void> {
+  while (!done()) {
+    try {
+      assertOffProgram(await source());
+    } catch (e) {
+      await stop();
+      throw e;
+    }
+    await new Promise((go) => setTimeout(go, periodMs));
+  }
+}
+
+/** In the gate's page, before its own code: every sample the capture gives is
+ * read as 0, so the share is silent even if it reached the program. The
+ * chunks keep their number, length and stamps, which is all the gate judges. */
+export function silenceCapture(): void {
+  const proto = (globalThis as any).AudioData.prototype;
+  const copyTo = proto.copyTo;
+  proto.copyTo = function (out: ArrayBufferView, options: unknown) {
+    copyTo.call(this, out, options);
+    new Uint8Array(out.buffer, out.byteOffset, out.byteLength).fill(0);
+  };
+}

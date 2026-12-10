@@ -62,6 +62,14 @@ const QUIET_MS = 200;
 const QUIET_TICKS = 4;
 // Sound that comes after a longer fill is no late sound: its time was played.
 const LATE_MAX_MS = 1000;
+// Stamps that go back this far are a capture's that started over.
+const RESTART_MS = 100;
+// The sound the socket may hold, and where it is sent again: a link that
+// carries less than the sound would otherwise fall behind without end. A
+// break lasts long enough to be filled with silence, so its edges fade.
+const SOUND_HELD_MS = 1000;
+const SOUND_RESUME_MS = 250;
+const SOUND_BREAK_MS = 250;
 
 export function share_supported() {
   return !!(
@@ -88,9 +96,12 @@ export class ClockMap {
   constructor(windowMs = 10_000) {
     this.windowMs = windowMs;
     this.points = []; // [arrival ms, offset µs], offsets increasing
+    this.tsUs = -Infinity;
   }
 
   map(tsUs, nowMs) {
+    if (tsUs < this.tsUs - RESTART_MS * 1000) this.points = [];
+    this.tsUs = tsUs;
     const offset = nowMs * 1000 - tsUs;
     while (this.points.length && this.points[this.points.length - 1][1] >= offset) this.points.pop();
     this.points.push([nowMs, offset]);
@@ -148,6 +159,7 @@ export class SendPolicy {
     this.raiseMs = RAISE_MS;
     this.raised = false;
     this.window = null;
+    this.depthMs = 0; // the server's deepest sound buffer since the last sign
   }
 
   // May a picture be encoded now?
@@ -181,13 +193,21 @@ export class SendPolicy {
     this.bitrate = Math.max(MIN_BITRATE, Math.round(this.bitrate * 0.7));
   }
 
-  // The server's status (once a second): its sound buffer at half its target
-  // means the network is behind even when this socket looks empty (the
-  // system's and the tunnel's own queues do not show here). The pictures
-  // wait half a second, the bitrate falls at most every JUDGE_MS.
-  status(s, nowMs) {
-    const low = s.state === "refilling" || (s.state === "playing" && s.buffer_ms < s.target_ms / 2);
-    if (!s.has_audio || !low) return;
+  // The server's status (once a second): its sound buffer under half its
+  // target and FALLING (by a fifth of the target) means the network is behind
+  // even when this socket looks empty (the system's and the tunnel's own
+  // queues do not show here). One that only stands low is the mark of an
+  // earlier trouble, which the server refills by a fraction of a ms a second:
+  // it counts only while ordinary pictures wait here too (`ageMs`). The
+  // pictures then wait half a second, the bitrate falls at most every
+  // JUDGE_MS.
+  status(s, ageMs, nowMs) {
+    if (!s.has_audio) return;
+    this.depthMs = Math.max(this.depthMs, s.buffer_ms);
+    const behind = this.depthMs - s.buffer_ms >= s.target_ms / 5 || ageMs > HOLD_MS;
+    const low = s.state === "playing" && s.buffer_ms < s.target_ms / 2 && behind;
+    if (!low && s.state !== "refilling") return;
+    this.depthMs = s.buffer_ms;
     this.holdUntilMs = nowMs + 500;
     if (nowMs - this.changedMs >= JUDGE_MS) this.lower(nowMs);
   }
@@ -202,8 +222,9 @@ export class SendPolicy {
 //   {takeBack: n} n frames too many were filled: the sound was late, not
 //                 quiet (its stamp continues the sound before the fill)
 //   {anchor: true} the stamps did not count the quiet time (a fill of over a
-//                 second, yet the stamps go on where they stopped): keep the
-//                 silence, and start the stamps' clock over
+//                 second, yet the stamps go on where they stopped), or they
+//                 started over: keep the silence, and start the stamps' clock
+//                 over
 // Pure: the caller passes the time, so it runs in node.
 export class SoundTimeline {
   constructor(rate, nowMs) {
@@ -248,7 +269,7 @@ export class SoundTimeline {
       action = { silence: Math.min(owed, this.rate) };
     } else if (this.filled > 0 && owed < 0) {
       action =
-        -owed * 1000 <= LATE_MAX_MS * this.rate
+        -owed * 1000 <= LATE_MAX_MS * this.rate && gap * 1000 >= -RESTART_MS * this.rate
           ? { takeBack: Math.min(-owed, this.filled) }
           : { anchor: true };
     }
@@ -338,7 +359,8 @@ export class ShareCapture {
     this.source = [0, 0]; // the shared surface's size the encoder is set for
     this.outbox = new VideoOutbox();
     this.needKey = true; // the next picture must stand on its own
-    this.broken = null; // pictures the server dropped or refused so far
+    this.broken = 0; // pictures of this share the server dropped or refused
+    this.breakMs = null; // since when the sound is not sent: the link is behind
   }
 
   start() {
@@ -440,10 +462,11 @@ export class ShareCapture {
   }
 
   serverStatus(s) {
-    this.policy.status(s, performance.now());
-    const broken = s.video_dropped + s.decode_errors;
-    if (this.broken !== null && broken > this.broken) this.needKey = true;
-    this.broken = broken;
+    const nowMs = performance.now();
+    // A key frame's own wait says little about the link.
+    this.policy.status(s, this.outbox.hasKey() ? 0 : this.outbox.ageMs(nowMs), nowMs);
+    if (s.broken > this.broken) this.needKey = true;
+    this.broken = s.broken;
   }
 
   config(width, height) {
@@ -547,7 +570,7 @@ export class ShareCapture {
   tick(nowMs) {
     const ws = this.ws;
     if (this.stopped || ws.readyState !== WebSocket.OPEN) return;
-    if (this.sound) this.sendSilence(this.sound.tick(nowMs));
+    if (this.sound) this.fillQuiet(this.sound.tick(nowMs), nowMs);
     this.again(nowMs);
     this.flush();
     if (nowMs - this.beatMs >= BEAT_MS) {
@@ -556,18 +579,38 @@ export class ShareCapture {
     }
   }
 
-  sendSilence(frames) {
+  // A beat's silence continues the sound before it. After a stand-still it is
+  // shorter than the time that passed: then it ends now, for the server
+  // places the pictures by these stamps.
+  fillQuiet(frames, nowMs) {
     if (!frames) return;
-    this.ws.send(frame(KIND_SILENCE, this.soundEndUs, count(frames)));
-    this.soundEndUs += (frames * 1e6) / this.sound.rate;
+    const endUs = this.soundEndUs + (frames * 1e6) / this.sound.rate;
+    this.sendSilence(frames, nowMs * 1000 - endUs > QUIET_MS * 1000 ? nowMs * 1000 : endUs);
+  }
+
+  sendSilence(frames, endUs) {
+    this.ws.send(frame(KIND_SILENCE, endUs - (frames * 1e6) / this.sound.rate, count(frames)));
+    this.soundEndUs = endUs;
+  }
+
+  // Whether the link is too far behind for more sound. What is not sent is a
+  // quiet capture to the SoundTimeline: the beats fill it with silence.
+  soundBreak(rate, nowMs) {
+    const heldMs = this.ws.bufferedAmount / (rate * 4 / 1000);
+    if (this.breakMs === null) {
+      if (heldMs > SOUND_HELD_MS) this.breakMs = nowMs;
+    } else if (heldMs < SOUND_RESUME_MS && nowMs - this.breakMs >= SOUND_BREAK_MS) {
+      this.breakMs = null;
+    }
+    return this.breakMs !== null;
   }
 
   sendAudio(data) {
     this.rate = data.sampleRate;
     const ws = this.ws;
     // Before the hello nothing is sent: the rate is all that is read.
-    if (this.sound && ws.readyState === WebSocket.OPEN) {
-      const nowMs = performance.now();
+    const nowMs = performance.now();
+    if (this.sound && ws.readyState === WebSocket.OPEN && !this.soundBreak(data.sampleRate, nowMs)) {
       if (data.sampleRate !== this.sound.rate) {
         ws.send(JSON.stringify({ type: "audio", rate: data.sampleRate }));
         this.sound.reset(data.sampleRate, nowMs);
@@ -576,8 +619,8 @@ export class ShareCapture {
       const action = this.sound.data(data.timestamp, data.numberOfFrames, nowMs);
       if (action.anchor) this.audioClock = new ClockMap();
       if (action.takeBack) ws.send(frame(KIND_TAKE_BACK, 0, count(action.takeBack)));
-      this.sendSilence(action.silence);
       const ts = this.audioClock.map(data.timestamp, nowMs);
+      if (action.silence) this.sendSilence(action.silence, ts);
       ws.send(frame(KIND_AUDIO, ts, pcm(data)));
       this.soundEndUs = ts + (data.numberOfFrames * 1e6) / data.sampleRate;
       this.flush();

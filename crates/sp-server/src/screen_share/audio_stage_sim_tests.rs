@@ -332,3 +332,42 @@ fn a_grown_buffer_covers_a_stall_of_over_a_second() {
     assert_eq!((o.underruns, o.skips), (1, 0), "only the first stall");
     assert!(o.max_step <= ramp_step_bound(), "{}", o.max_step);
 }
+
+/// #360 review, finding 8: a full buffer drops its oldest sound with no fade
+/// of its own. It carries no click: the buffer is then 4 s deep, over every
+/// last-resort limit (the target, at most 1.5 s, + 1 s), so the very next
+/// block is a skip, which fades the block before it out and itself in. Bursts
+/// under and over the full buffer, over the phases of the servo's window.
+#[test]
+fn a_burst_that_overflows_the_buffer_carries_no_jump() {
+    for at in 45..80 {
+        for burst_s in [3.5, 5.0, 12.0] {
+            let what = format!("{burst_s} s at block {at}");
+            let mut stage = AudioStage::new();
+            stage.start(48_000, 0).unwrap();
+            let mut p = Playout::new(48_000);
+            let mut sent = 0;
+            let mut push = |p: &mut Playout, frames: u64| {
+                let tone: Vec<f32> = (sent..sent + frames)
+                    .flat_map(|n| {
+                        let x = 2.0 * std::f64::consts::PI * TONE_HZ * n as f64 / 48_000.0;
+                        [(AMP * x.sin()) as f32; 2]
+                    })
+                    .collect();
+                sent += frames;
+                p.push(0, &tone);
+            };
+            push(&mut p, 17_600);
+            let mut blocks = Vec::new();
+            for b in 0..100u32 {
+                let burst = (burst_s * 48_000.0) as u64;
+                push(&mut p, if b == at { burst } else { 1_600 });
+                let now_s = f64::from(b) * SLOT_S;
+                blocks.push(stage.step(now_s, &mut p).samples.to_vec());
+            }
+            assert_eq!(stage.status().skips, 1, "{what}");
+            assert_eq!(p.overflow_frames() > 0, burst_s > 4.0, "{what}");
+            check_ramps(&blocks, &what);
+        }
+    }
+}

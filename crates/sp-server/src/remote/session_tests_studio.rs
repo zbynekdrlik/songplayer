@@ -546,7 +546,8 @@ async fn a_press_of_the_screen_share_cuts_to_it_only_while_someone_shares() {
         (cut["action"].as_str(), cut["reason"].as_str()),
         (Some("keep"), Some("share_inactive"))
     );
-    let hello = r#"{"type":"hello","name":"NB","video":{"codec":"avc1.4","width":2,"height":2}}"#;
+    let hello =
+        r#"{"type":"hello","name":"NB","video":{"codec":"avc1.42E028","width":2,"height":2}}"#;
     let hello = sp_core::screen_share::parse_hello(hello).unwrap();
     rig.bus.share().claim(&hello).unwrap();
     press(&mut ws, "Zdieľanie NB").await;

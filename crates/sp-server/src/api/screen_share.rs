@@ -17,7 +17,7 @@ use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use sp_core::screen_share::{MAX_FRAME_BYTES, origin_allowed};
+use sp_core::screen_share::{MAX_FRAME_BYTES, one_line, origin_allowed};
 use tokio::time::timeout;
 use tracing::warn;
 
@@ -68,6 +68,10 @@ pub async fn get_share_ws(
     let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
     let (from, host) = (text(header::ORIGIN), text(header::HOST));
     if !origin_allowed(from, host) {
+        let (from, host) = (
+            from.map(|t| one_line(t, 120)),
+            host.map(|t| one_line(t, 120)),
+        );
         warn!(origin = ?from, host = ?host, "screen share: refused — a page of another host");
         return (StatusCode::FORBIDDEN, "a page of another host").into_response();
     }

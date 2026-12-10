@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { MIN_FPS, shareFailures, type ShareFigures } from "./share-gate";
+import {
+  MIN_FPS,
+  assertOffProgram,
+  shareFailures,
+  watchOffProgram,
+  type ShareFigures,
+} from "./share-gate";
 
 // #360: the post-deploy share gate's verdict (`share-gate.ts`), node-side.
 
@@ -72,4 +78,28 @@ test("too few pictures fail, exactly the minimum passes", () => {
   expect(shareFailures(start, unshown, 60)).toEqual([
     `5 pictures shown, under ${MIN_FPS * 60}`,
   ]);
+});
+
+test("the gate never starts while the program is on the share, or unknown", () => {
+  for (const source of [-3, undefined, null, "-3"]) expect(() => assertOffProgram(source)).toThrow(/hall/);
+  for (const source of [-2, -1, 7]) assertOffProgram(source);
+});
+
+test("the share is stopped the moment the program is on it, or cannot be read", async () => {
+  for (const last of [async () => -3, async () => Promise.reject(new Error("no answer"))]) {
+    let reads = 0;
+    let stops = 0;
+    const watch = watchOffProgram(
+      async () => (++reads < 4 ? 7 : last()),
+      async () => (stops += 1),
+      () => false,
+      1,
+    );
+    await expect(watch).rejects.toThrow(/hall|no answer/);
+    expect([reads, stops]).toEqual([4, 1]);
+  }
+  let left = 3;
+  let stops = 0;
+  await watchOffProgram(async () => 7, async () => (stops += 1), () => left-- === 0, 1);
+  expect(stops).toBe(0);
 });

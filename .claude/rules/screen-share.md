@@ -37,9 +37,15 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   time. Sound whose stamp continues the sound before the fill was LATE: the
   unplayed fill is taken back (`Playout::take_back`), a part already played
   counts as an underrun. Inside running sound only a 100 ms stamp hole is
-  filled (stamps jitter). Whether real captures go quiet, and whether their
-  stamps count the quiet, is not measured; if they do not, a pause under
-  1 s reads as late sound: its fill goes back and the buffer can run out.
+  filled (stamps jitter). Measured on a real TAB capture (Chrome 157, Linux):
+  a silent tab delivers 100 chunks a second, stamps and all, also across a
+  pause, and "Share this tab instead" goes on in the same stamps. A window /
+  whole-screen capture, Windows and macOS are not measured; if one goes quiet
+  and its stamps do not count it, a pause under 1 s reads as late sound: its
+  fill goes back and the buffer can run out.
+- A beat's fill after a page stall is at most 1 s, and it ENDS at the page's
+  clock (`fillQuiet`): the server places pictures by these stamps. Stamps
+  that go back over 100 ms started over: `ClockMap` forgets its window.
 - **The beats come from a Worker**: the sharing tab is in the background,
   where a page's own timers are throttled. The spec replaces the page's
   `setTimeout` / `setInterval` with no-ops to prove it.
@@ -75,7 +81,8 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   INPUT block (a fade on the output still carries the jump through the
   sinc's history). A backlog over the target found when play (re)starts is
   dropped there, inside the gap. One-block delay line = the fade-out of an
-  underrun's last block.
+  underrun's last block. A full buffer's drop (4 s) needs no fade of its own:
+  it leaves the depth over the last-resort limit, so the next block is a skip.
 
 ## Picture (`video.rs`, `decode.rs`, `sp-decoder/src/h264*.rs`)
 
@@ -106,8 +113,14 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
 - Off program the input still steps the sound and places pictures
   (`shown`), so a cut is in step at once.
 - **The post-deploy gate never cuts to `-3`**: SP-program feeds the wall
-  and FOH, and the fake capture's tone must not reach the hall. It proves
-  the path through `shown` / `pictures` / `underruns` over 60 s.
+  and FOH, and nothing of the gate may reach the hall. A sharer who left
+  leaves the program on `-3`, and the next one is on program at once, so the
+  gate refuses to start on `-3`, reads the source every 100 ms and closes its
+  page the moment it is `-3` or unreadable (`watchOffProgram`), and its
+  capture's samples are read as 0 (`silenceCapture`). It proves the path
+  through `shown` / `pictures` / `underruns` over 60 s.
+- Text a client sent goes into a log line, a name or a close reason only
+  through `one_line` (bounded, no line breaks).
 
 ## UI
 
@@ -117,10 +130,18 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   socket, the sound between them (`VideoOutbox`). `SendPolicy` holds a
   picture back BEFORE it is encoded while one waits > 150 ms, and judges the
   bitrate over 2 s of ordinary pictures, never by a key frame (every new
-  bitrate starts with one). The server's `buffer_ms` under half its target =
-  a queue the page cannot see. No periodic key frame (it stopped a text
-  screen for a third of a second at 10 Mb/s): only at the start, for a new
-  size or bitrate, and when `video_dropped` + `decode_errors` grew.
+  bitrate starts with one). The server's `buffer_ms` under half its target
+  AND falling by a fifth of it (or with pictures waiting here) = a queue the
+  page cannot see; a depth that only stands low is an old trouble's mark (the
+  servo refills 0.3 ms/s), and reacting to it held 15 fps for minutes. No
+  periodic key frame (it stopped a text screen for a third of a second at
+  10 Mb/s): only at the start, for a new size or bitrate, and when `broken`
+  grew (this session's dropped + refused units, from 0). A key unit after a
+  refusal gets a new decoder (`decode.rs`).
+- A link under the sound's own 1.5 Mb/s: over 1 s of sound in the socket the
+  page breaks the sound off (`soundBreak`, ≥ 250 ms, until 250 ms are left);
+  to `SoundTimeline` that is a quiet capture, so silence with faded edges
+  stands there and the delay stays bounded.
 - A sound `MediaStreamTrackProcessor` needs `maxBufferSize` (Chrome keeps
   100 ms and drops the rest of a page stall); a changed surface size needs
   `configure` (else a stretched picture); the kept last picture is sent

@@ -137,6 +137,7 @@ fn a_queue_over_its_bytes_drops_everything_and_waits_for_a_key_unit() {
         ts_us: 0,
         data: vec![0; n],
     };
+    assert_eq!(MAX_QUEUED_BYTES, 33_554_432);
     let mut q = VideoQueue::new(1);
     q.push(big(true, MAX_QUEUED_BYTES - 10));
     q.push(big(false, 10));

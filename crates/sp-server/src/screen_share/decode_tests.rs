@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use sp_decoder::h264::{DecodedPicture, H264Decoder};
 
-use super::{Decode, ERROR_LOG_EVERY, MakeDecoder, UNIT_WAIT};
+use super::{Decode, MakeDecoder, UNIT_WAIT};
 use crate::screen_share::ShareShared;
 use crate::screen_share::tests::hello;
 use crate::screen_share::video::AccessUnit;
@@ -90,7 +90,8 @@ fn a_refused_unit_is_counted_and_decoding_goes_on() {
     }
     let f = shared.decode_figures().clone();
     assert_eq!((f.decode_errors, f.pictures), (1, 1));
-    assert_eq!(ERROR_LOG_EVERY, 100);
+    let logged: Vec<u64> = (1..=250).filter(|&n| super::is_logged(n)).collect();
+    assert_eq!(logged, [1, 101, 201]);
 }
 
 #[test]
@@ -174,22 +175,62 @@ fn a_picture_larger_than_any_accepted_hello_is_refused() {
     }
 }
 
+/// Refuses every unit (a decoder that broke).
+struct Broken;
+
+impl H264Decoder for Broken {
+    fn decode(&mut self, _: &[u8], _: i64) -> Result<Vec<DecodedPicture>, String> {
+        Err("broken".into())
+    }
+}
+
+/// #360 review: a decoder that keeps refusing gave no picture until the
+/// sharer started over.
 #[test]
-fn the_loop_ends_on_stop() {
+fn a_key_unit_after_a_refusal_gets_a_new_decoder() {
+    let shared = ShareShared::default();
+    let g = shared.claim(&hello("a", None)).unwrap();
+    let made = Arc::new(AtomicUsize::new(0));
+    let counted = made.clone();
+    // The first breaks, the second cannot be made, the third works.
+    let make: Box<MakeDecoder> = Box::new(move || match counted.fetch_add(1, Ordering::SeqCst) {
+        0 => Ok(Box::new(Broken) as Box<dyn H264Decoder>),
+        1 => Err("busy".into()),
+        _ => Ok(Box::new(Fake) as Box<dyn H264Decoder>),
+    });
+    let mut d = Decode::new(&shared, &*make);
+    let mut step = |key, ts| {
+        shared.push_video(g, au(key, ts, &[2, 2, 1]), 0);
+        assert!(d.step(NO_WAIT));
+        let f = shared.decode_figures();
+        (made.load(Ordering::SeqCst), f.decode_errors, f.pictures)
+    };
+    assert_eq!(step(true, 0), (1, 1, 0));
+    assert_eq!(step(false, 1), (1, 2, 0), "only a key unit stands alone");
+    assert_eq!(step(true, 2), (2, 3, 0), "the old one is kept");
+    assert_eq!(step(true, 3), (3, 3, 1));
+    assert_eq!(step(true, 4), (3, 3, 2), "one that works is kept");
+}
+
+#[test]
+fn the_loop_decodes_until_it_is_stopped() {
     let shared = Arc::new(ShareShared::default());
     let s2 = shared.clone();
     let t = std::thread::spawn(move || {
         let make: Box<MakeDecoder> = Box::new(|| Ok(Box::new(Fake) as Box<dyn H264Decoder>));
         super::run_decode_loop(&s2, &*make);
     });
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(UNIT_WAIT / 10);
+        }
+    };
+    let g = shared.claim(&hello("a", None)).unwrap();
+    shared.push_video(g, au(true, 0, &[2, 2, 1]), 0);
+    wait("no picture", &|| shared.decode_figures().pictures == 1);
     shared.stop();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !t.is_finished() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the loop did not stop"
-        );
-        std::thread::sleep(UNIT_WAIT / 10);
-    }
+    wait("the loop did not stop", &|| t.is_finished());
     t.join().unwrap();
 }

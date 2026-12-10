@@ -4,6 +4,7 @@ use sp_core::screen_share::{KIND_AUDIO, KIND_VIDEO_DELTA, KIND_VIDEO_KEY, encode
 
 use super::{CLOSE_BAD, CLOSE_BUSY, Incoming, Session};
 use crate::screen_share::ShareShared;
+use crate::screen_share::tests::logged;
 
 const HELLO: &str = r#"{"type":"hello","name":"Chrome Windows","video":{"codec":"avc1.42E028","width":1280,"height":720},"audio":{"rate":48000,"channels":2}}"#;
 
@@ -12,6 +13,7 @@ fn a_hello_starts_the_session_and_frames_reach_the_buffers() {
     let shared = Arc::new(ShareShared::default());
     let mut s = Session::new(shared.clone());
     assert_eq!(s.generation(), None);
+    assert!(Arc::ptr_eq(s.shared(), &shared));
     s.on_message(Incoming::Text(HELLO), 0).unwrap();
     assert_eq!(s.generation(), Some(1));
     assert_eq!(shared.session().unwrap().name, "Chrome Windows");
@@ -101,6 +103,28 @@ fn a_long_close_reason_is_cut_to_fit_a_close_frame() {
     );
     let e = s.on_message(Incoming::Text(&long), 0).unwrap_err();
     assert_eq!(e.reason.len(), 120);
+    // In bytes, at a whole character; and one line, whatever the client sent.
+    let wide = long.replace(&"x".repeat(300), &"\u{17e}".repeat(300));
+    let e = s.on_message(Incoming::Text(&wide), 0).unwrap_err();
+    assert!((118..=120).contains(&e.reason.len()), "{}", e.reason);
+    let e = super::bad("one\ntwo".to_string());
+    assert_eq!(e.reason, "one two");
+}
+
+/// #360 review: what a client wrote reached the log at any length.
+#[test]
+fn a_refused_hello_logs_a_bounded_line() {
+    let text = logged(|| {
+        let codec = HELLO.replace("42E028", &"4".repeat(100_000));
+        let width = HELLO.replace("1280", &format!("{:?}", "y".repeat(100_000)));
+        for text in [codec, width] {
+            let mut s = Session::new(Arc::new(ShareShared::default()));
+            let e = s.on_message(Incoming::Text(&text), 0).unwrap_err();
+            assert_eq!(e.code, CLOSE_BAD);
+        }
+    });
+    assert!(text.contains("closing the session"), "{text}");
+    assert!(text.len() < 1_000, "{} bytes logged", text.len());
 }
 
 #[test]

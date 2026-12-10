@@ -16,7 +16,8 @@
 use std::sync::Arc;
 
 use sp_core::screen_share::{
-    Control, MAX_FRAME_BYTES, ShareFrame, parse_control, parse_frame, parse_hello, pcm_s16_to_f32,
+    Control, MAX_FRAME_BYTES, ShareFrame, one_line, parse_control, parse_frame, parse_hello,
+    pcm_s16_to_f32,
 };
 use tracing::{info, warn};
 
@@ -172,12 +173,13 @@ impl Drop for Session {
 }
 
 fn bad(reason: String) -> Close {
-    warn!(%reason, "screen share: closing the session");
-    // A close frame's reason is at most 123 bytes.
-    let mut reason = reason;
+    // A close frame's reason is at most 123 bytes; it can quote the client's
+    // own text, so it is cut before it is logged, too.
+    let mut reason = one_line(&reason, 120);
     while reason.len() > 120 {
         reason.pop();
     }
+    warn!(%reason, "screen share: closing the session");
     Close {
         code: CLOSE_BAD,
         reason,

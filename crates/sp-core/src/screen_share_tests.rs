@@ -121,7 +121,7 @@ fn a_bad_hello_is_refused() {
     };
     assert!(matches!(hello("nope"), Err(HelloError::Json(_))));
     assert_eq!(
-        hello(r#"{"type":"bye","video":{"codec":"avc1.4","width":2,"height":2}}"#),
+        hello(r#"{"type":"bye","video":{"codec":"avc1.42E028","width":2,"height":2}}"#),
         Err(HelloError::Kind("bye".into()))
     );
     assert_eq!(
@@ -273,4 +273,30 @@ fn only_a_page_of_the_called_host_may_open_the_socket() {
     assert!(!ok("https://", ""));
     assert!(!ok("file://a", "a"));
     assert!(!origin_allowed(Some("https://a"), None));
+}
+
+/// #360 review: the codec went into the log as long as the client sent it.
+#[test]
+fn a_codec_is_avc1_and_six_hex_digits() {
+    for (codec, ok) in [
+        ("avc1.42E028", true),
+        ("avc1.64001f", true),
+        ("avc1.42E02", false),
+        ("avc1.42E0280", false),
+        ("avc1.42E02g", false),
+        ("avc3.42E028", false),
+    ] {
+        let text =
+            format!(r#"{{"type":"hello","video":{{"codec":"{codec}","width":2,"height":2}}}}"#);
+        assert_eq!(parse_hello(&text).is_ok(), ok, "{codec}");
+    }
+}
+
+#[test]
+fn a_clients_text_is_one_bounded_line() {
+    assert_eq!(super::one_line("a\nb\u{17e}c", 4), "a b\u{17e}");
+    assert_eq!(super::one_line("ab", 4), "ab");
+    let name =
+        r#"{"type":"hello","name":" a\nb ","video":{"codec":"avc1.42E028","width":2,"height":2}}"#;
+    assert_eq!(parse_hello(name).unwrap().name, "a b");
 }

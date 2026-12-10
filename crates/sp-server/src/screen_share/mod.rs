@@ -96,6 +96,8 @@ struct SessionCounts {
     sound_frames: u64,
     filled_frames: u64,
     overflow_frames: u64,
+    /// `decode_errors` when the session started.
+    errors_before: u64,
     /// Arrival instants (µs) of the last second's pictures.
     arrivals: VecDeque<i64>,
 }
@@ -179,8 +181,10 @@ impl ShareShared {
         *lock(&self.video) = VideoQueue::new(generation);
         *lock(&self.arrival) = ArrivalClock::default();
         {
+            let errors = lock(&self.decode).decode_errors;
             let mut counts = lock(&self.counts);
             counts.sessions += 1;
+            counts.errors_before = errors;
             counts.arrivals.clear();
         }
         *session = Some(SessionInfo {
@@ -269,9 +273,9 @@ impl ShareShared {
         c.filled_frames = c.filled_frames.saturating_sub(gone as u64);
         if gone < frames as usize {
             c.late_sound += 1;
-            let played = frames as usize - gone;
             warn!(
-                played,
+                filled = frames,
+                taken_back = gone,
                 "screen share: late sound — its filled silence was already played"
             );
         }
@@ -416,6 +420,7 @@ impl ShareShared {
             filled_frames: c.filled_frames,
             decode_errors: decode.decode_errors,
             video_dropped: video.dropped(),
+            broken: video.dropped() + decode.decode_errors.saturating_sub(c.errors_before),
             fps_in: if connected {
                 c.arrivals.len() as f64
             } else {

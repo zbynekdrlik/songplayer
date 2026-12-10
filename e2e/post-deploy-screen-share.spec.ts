@@ -12,16 +12,28 @@
  *
  * The gate shares for 60 s and FAILS on any underrun (an audible gap), a
  * skip, lost or filled-in sound, a resync, a unit the decoder refused, or
- * fewer than 20 pictures a second decoded and shown (`share-gate.ts`). It NEVER cuts the program to the
- * share: SP-program feeds the LED wall and the program's audio outputs
- * (FOH), and the fake capture's tone must never reach the hall. The input
+ * fewer than 20 pictures a second decoded and shown (`share-gate.ts`).
+ *
+ * It NEVER cuts the program to the share: SP-program feeds the LED wall and
+ * the program's audio outputs (FOH), and nothing of the gate may reach the
+ * hall. The page's samples are read as 0 (`silenceCapture`), it refuses to
+ * start while the program is on the share (a sharer who left leaves it
+ * there), and the source is read every 100 ms: the moment somebody cuts to
+ * the share, the page is closed and the gate fails (`watchOffProgram`). Left:
+ * that cut shows the test picture, without sound, for that moment. The input
  * services its boundaries and places the pictures off program exactly as on
  * it (`shown`), so the path up to the bus is proven without a cut; the bus
  * itself is covered by unit tests only, never live by this gate.
  */
 
 import { test, expect, type APIRequestContext } from "@playwright/test";
-import { shareFailures, type ShareFigures } from "./share-gate";
+import {
+  assertOffProgram,
+  shareFailures,
+  silenceCapture,
+  watchOffProgram,
+  type ShareFigures,
+} from "./share-gate";
 
 test.use({
   launchOptions: {
@@ -61,25 +73,40 @@ test.describe("screen share post-deploy verification (#360)", () => {
       })
       .toBe(false);
 
+    // The gate's share must not reach the hall: silent, refused while the
+    // program is on the share, and gone the moment the program is cut to it.
+    await page.addInitScript(silenceCapture);
     await page.goto("/zdielat");
     await expect(page.getByTestId("share-insecure")).toHaveCount(0);
-    await page.getByTestId("share-start").click();
-    await expect(page.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 30_000 });
-    // The first pictures decoded and shown: the window starts from there.
-    await expect
-      .poll(async () => (await share(request)).shown, { timeout: 30_000 })
-      .toBeGreaterThan(30);
-    const start = await share(request);
-    console.log(`[share] start ${JSON.stringify(start)}`);
-    await page.waitForTimeout(WINDOW_S * 1000);
-    const end = await share(request);
-    console.log(`[share] end ${JSON.stringify(end)}`);
-    await expect(page.getByTestId("share-status")).toContainText("zásobník");
-    const failures = shareFailures(start, end, WINDOW_S);
+    const source = async () => (await share(request)).source;
+    let over = false;
+    const measure = async () => {
+      await page.getByTestId("share-start").click();
+      await expect(page.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 30_000 });
+      // The first pictures decoded and shown: the window starts from there.
+      await expect
+        .poll(async () => (await share(request)).shown, { timeout: 30_000 })
+        .toBeGreaterThan(30);
+      const start = await share(request);
+      console.log(`[share] start ${JSON.stringify(start)}`);
+      await page.waitForTimeout(WINDOW_S * 1000);
+      const end = await share(request);
+      console.log(`[share] end ${JSON.stringify(end)}`);
+      await expect(page.getByTestId("share-status")).toContainText("zásobník");
+      await page.getByTestId("share-stop").click();
+      return shareFailures(start, end, WINDOW_S);
+    };
+    assertOffProgram(await source());
+    const [measured, watched] = await Promise.allSettled([
+      measure().finally(() => (over = true)),
+      watchOffProgram(source, () => page.close(), () => over),
+    ]);
+    // The watch's reason first: its stop fails the measurement too.
+    if (watched.status === "rejected") throw watched.reason;
+    if (measured.status === "rejected") throw measured.reason;
+    const failures = measured.value;
     expect(failures, failures.join("; ")).toEqual([]);
-    expect(end.source, "the gate never cuts the program to the share").not.toBe(-3);
 
-    await page.getByTestId("share-stop").click();
     await expect
       .poll(async () => (await share(request)).connected, { timeout: 15_000 })
       .toBe(false);

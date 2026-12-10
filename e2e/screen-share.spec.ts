@@ -1,4 +1,5 @@
 import { test, expect, Page } from "@playwright/test";
+import { silenceCapture } from "./share-gate";
 
 // #360: sharing this computer as the program source "Zdieľanie NB" through
 // the real page `/zdielat` and the real `screen_share.js`: Chrome's fake
@@ -303,4 +304,28 @@ test("a second sharer is refused with who shares", async ({ browser, page }) => 
   await second.close();
   await page.getByTestId("share-stop").click();
   expect(realConsoleErrors(messages)).toEqual([]);
+});
+
+test("the post-deploy gate's capture sends real chunks whose every sample is 0", async ({ browser }) => {
+  for (const silent of [false, true]) {
+    const page = await browser.newPage();
+    if (silent) await page.addInitScript(silenceCapture);
+    let chunks = 0;
+    let loud = 0;
+    page.on("websocket", (ws) =>
+      ws.on("framesent", ({ payload }) => {
+        if (typeof payload === "string" || payload[0] !== 3) return;
+        chunks += 1;
+        if (payload.subarray(9).some((b) => b !== 0)) loud += 1;
+      }),
+    );
+    await page.goto("/zdielat");
+    await page.getByTestId("share-start").click();
+    // The fake device beeps once a second.
+    await expect.poll(() => chunks, { timeout: 20_000 }).toBeGreaterThan(300);
+    if (silent) expect(loud).toBe(0);
+    else expect(loud, "the beep this test is about").toBeGreaterThan(0);
+    await page.getByTestId("share-stop").click();
+    await page.close();
+  }
 });

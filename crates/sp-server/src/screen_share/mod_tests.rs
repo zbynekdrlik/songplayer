@@ -8,6 +8,13 @@ use sp_core::screen_share::{
 use super::video::AccessUnit;
 use super::{DEFAULT_RATE, InputFigures, ShareShared};
 
+/// What `f` logs on this thread.
+pub(crate) fn logged(f: impl FnOnce()) -> String {
+    let log = crate::test_log::Captured::default();
+    tracing::subscriber::with_default(crate::test_log::capturing(&log), f);
+    log.text()
+}
+
 pub(crate) fn hello(name: &str, rate: Option<u32>) -> Hello {
     Hello {
         kind: "hello".into(),
@@ -262,4 +269,82 @@ fn share_sockets_are_bounded_and_a_closed_one_gives_its_place_free() {
     let again = s.open_socket();
     assert!(again.is_some());
     assert!(s.open_socket().is_none());
+}
+
+/// #360 review: the sharer sends a key frame when `broken` grows, counted per
+/// session from 0: a refusal before its first status was never seen growing.
+#[test]
+fn broken_counts_this_sessions_dropped_and_refused_units() {
+    let shared = ShareShared::default();
+    shared.decode_figures().decode_errors = 5;
+    let g = shared.claim(&hello("a", None)).unwrap();
+    assert_eq!(shared.status().broken, 0);
+    shared.decode_figures().decode_errors += 2;
+    // A delta unit with no key unit before it is dropped.
+    let au = AccessUnit {
+        key: false,
+        ts_us: 0,
+        data: vec![1],
+    };
+    shared.push_video(g, au, 0);
+    let s = shared.status();
+    assert_eq!((s.video_dropped, s.decode_errors, s.broken), (1, 7, 3));
+    shared.release(g);
+    shared.claim(&hello("b", None)).unwrap();
+    assert_eq!(shared.status().broken, 0);
+}
+
+#[test]
+fn only_a_full_buffer_that_drops_sound_warns() {
+    let shared = ShareShared::default();
+    let g = shared.claim(&hello("a", Some(48_000))).unwrap();
+    let second = vec![0.0; 2 * 48_000];
+    let text = logged(|| {
+        for _ in 0..4 {
+            shared.push_audio(g, 0, &second);
+        }
+    });
+    assert_eq!((text.as_str(), shared.status().overflow_frames), ("", 0));
+    let text = logged(|| {
+        shared.push_audio(g, 0, &second[..20]);
+    });
+    assert!(text.contains("dropped its oldest sound"), "{text}");
+    assert_eq!(shared.status().overflow_frames, 10);
+}
+
+/// The decoder waits while enough pictures are decoded ahead; the input
+/// wakes it when it took one, not the next arrival or the wait's own end.
+#[test]
+fn a_taken_picture_wakes_the_waiting_decoder() {
+    use super::video::{MAX_DECODED, Picture};
+    let shared = std::sync::Arc::new(ShareShared::default());
+    let g = shared.claim(&hello("a", None)).unwrap();
+    let au = |ts_us| AccessUnit {
+        key: true,
+        ts_us,
+        data: vec![1],
+    };
+    shared.push_video(g, au(99), 0);
+    for ts_us in 0..MAX_DECODED as i64 {
+        let picture = Picture {
+            ts_us,
+            width: 2,
+            height: 2,
+            nv12: crate::playback::frame_buf::SharedFrame::new(vec![0; 6]),
+        };
+        assert!(shared.video().push_picture(g, picture));
+    }
+    let s2 = shared.clone();
+    let t = std::thread::spawn(move || {
+        let from = std::time::Instant::now();
+        let unit = s2.wait_for_unit(Duration::from_secs(20));
+        (unit.map(|(_, au)| au.ts_us), from.elapsed())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!t.is_finished(), "enough is decoded ahead");
+    assert!(shared.video().take_due(0).is_some());
+    shared.wake_decoder();
+    let (unit, waited) = t.join().unwrap();
+    assert_eq!(unit, Some(99));
+    assert!(waited < Duration::from_secs(10), "{waited:?}");
 }

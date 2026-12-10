@@ -3034,7 +3034,7 @@ function remoteBody() {
 let shareSession = null; // { name, has_audio, rate }
 const freshShareStats = () => ({ hellos: 0, key: 0, delta: 0, audio: 0, audio_bytes: 0, refused: 0, first_video: null, silence_frames: 0, taken_back: 0, parts: 0, beats: 0, rates: [] });
 let shareStats = freshShareStats();
-let shareDropped = 7; // since the start; POST /__mock/share-drop: one more
+let shareDropped = 0; // of this session; POST /__mock/share-drop: one more
 app.post("/__mock/share-drop", (_req, res) => {
   shareDropped += 1;
   res.json({ ok: true });
@@ -3057,6 +3057,7 @@ function shareBody() {
     underruns: 0,
     decode_errors: 0,
     video_dropped: shareDropped,
+    broken: shareDropped,
     fps_in: s ? 30 : 0,
     pictures: shareStats.key + shareStats.delta,
     shown: shareStats.key + shareStats.delta,
@@ -3076,6 +3077,7 @@ app.get("/__mock/share-stats", (_req, res) => {
 });
 app.post("/__mock/share-reset", (_req, res) => {
   shareStats = freshShareStats();
+  shareDropped = 0;
   res.json({ ok: true });
 });
 

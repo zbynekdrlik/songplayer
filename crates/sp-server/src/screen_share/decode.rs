@@ -2,8 +2,10 @@
 //! H.264 decoder (Media Foundation's MFT on Windows, `sp_decoder::h264`), a
 //! new decoder per session, just ahead of their place
 //! (`video::MAX_DECODED`). A refused unit is counted (`decode_errors`) and
-//! the next one is tried; a session whose decoder cannot be made shows no
-//! picture (one WARN), its sound plays on.
+//! the next one is tried; the next key unit (the sharer sends one when it
+//! reads the refusal) gets a new decoder, for the old one may be the fault. A
+//! session whose decoder cannot be made shows no picture (one WARN), its
+//! sound plays on.
 
 use std::time::Duration;
 
@@ -24,6 +26,11 @@ pub const UNIT_WAIT: Duration = Duration::from_millis(100);
 /// A decode error is logged at most once per this many.
 pub const ERROR_LOG_EVERY: u64 = 100;
 
+/// Whether error number `n` (from 1) is logged.
+pub fn is_logged(n: u64) -> bool {
+    n % ERROR_LOG_EVERY == 1
+}
+
 /// The decode thread's state across units.
 pub struct Decode<'a> {
     shared: &'a ShareShared,
@@ -31,6 +38,8 @@ pub struct Decode<'a> {
     decoder: Option<(u64, Box<dyn H264Decoder>)>,
     /// The session whose decoder could not be made.
     failed: Option<u64>,
+    /// The decoder refused a unit since it was made.
+    refused: bool,
 }
 
 impl<'a> Decode<'a> {
@@ -40,6 +49,7 @@ impl<'a> Decode<'a> {
             make,
             decoder: None,
             failed: None,
+            refused: false,
         }
     }
 
@@ -52,12 +62,16 @@ impl<'a> Decode<'a> {
         if self.failed == Some(generation) {
             return true;
         }
-        if self.decoder.as_ref().is_none_or(|(g, _)| *g != generation) {
+        let have = self.decoder.as_ref().is_some_and(|(g, _)| *g == generation);
+        if !have || (self.refused && au.key) {
+            self.refused = false;
             match (self.make)() {
                 Ok(d) => {
-                    info!(generation, "screen share: decoder made");
+                    info!(generation, again = have, "screen share: decoder made");
                     self.decoder = Some((generation, d));
                 }
+                // The old one may still do.
+                Err(e) if have => warn!(generation, %e, "screen share: no new H.264 decoder"),
                 Err(e) => {
                     warn!(generation, %e, "screen share: no H.264 decoder — no picture this session");
                     self.failed = Some(generation);
@@ -77,12 +91,13 @@ impl<'a> Decode<'a> {
                 }
             }
             Err(e) => {
+                self.refused = true;
                 let n = {
                     let mut f = self.shared.decode_figures();
                     f.decode_errors += 1;
                     f.decode_errors
                 };
-                if n % ERROR_LOG_EVERY == 1 {
+                if is_logged(n) {
                     warn!(errors = n, key = au.key, %e, "screen share: the decoder refused a unit");
                 }
             }
