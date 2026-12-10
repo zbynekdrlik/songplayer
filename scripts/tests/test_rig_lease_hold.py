@@ -628,7 +628,8 @@ def test_each_job_declares_a_real_hold_and_a_reason_naming_it():
         assert reason, job
         assert word in reason.group(1) and "resolume-snv" in reason.group(1), job
         assert "github.run_id" in reason.group(1), job
-        # review of fefb0200: the detached heartbeat ends at the declared
-        # hold too, so no beater outlives it by hours
+        # review of fefb0200: the detached heartbeat ends shortly after the
+        # declared hold, so no beater outlives it by hours - but beats past it
+        # (three 30 s beats) so a job still running reads 409 over_hold
         beat = re.search(r'"heartbeat",.*"--max-seconds", "(\d+)"', step)
-        assert beat and beat.group(1) == hold, job
+        assert beat and int(beat.group(1)) == int(hold) + 90, job
