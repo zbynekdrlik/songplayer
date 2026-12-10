@@ -12,7 +12,7 @@
  *
  * The gate shares for 60 s and FAILS on any underrun (an audible gap), a
  * skip, lost or filled-in sound, a resync, a unit the decoder refused, or
- * fewer than 20 pictures a second decoded and shown (`share-gate.ts`).
+ * fewer than 27 of the 30 pictures a second decoded and shown (`share-gate.ts`).
  *
  * It NEVER cuts the program to the share: SP-program feeds the LED wall and
  * the program's audio outputs (FOH), and nothing of the gate may reach the
@@ -39,7 +39,7 @@ test.use({
   launchOptions: {
     args: [
       "--use-fake-ui-for-media-stream",
-      "--use-fake-device-for-media-stream",
+      "--use-fake-device-for-media-stream=fps=30",
       "--auto-select-desktop-capture-source=Entire screen",
     ],
   },

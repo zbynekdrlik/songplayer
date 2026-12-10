@@ -9,8 +9,8 @@
  * dropout), no skip, no overflow, no resync, no refused unit; the capture's
  * OWN sound the whole time (Chrome's fake one never goes quiet, so filled
  * silence is lost sound); and the pictures flowing — decoded and placed on
- * the input's boundaries at no less than `MIN_FPS` (the fake capture runs
- * 30 fps). What a picture shows is not judged here: the decoder's exact
+ * the input's boundaries at no less than `MIN_FPS` (the gate's fake capture is
+ * set to 30 fps, a real share's rate; Chromium's default is 20). What a picture shows is not judged here: the decoder's exact
  * output is `sp-decoder/tests/h264_mft.rs`, on the Windows job.
  */
 
@@ -32,8 +32,8 @@ export interface ShareFigures {
   video_size: string | null;
 }
 
-/** Pictures a second the window must carry at least. */
-export const MIN_FPS = 20;
+/** Pictures a second the window must carry at least, of 30. */
+export const MIN_FPS = 27;
 
 /** The share of the window the received sound must cover at least (the two
  * reads of the status are requests of their own). */

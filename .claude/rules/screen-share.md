@@ -152,7 +152,8 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
 - Chrome flags for a spec: `--use-fake-ui-for-media-stream
   --use-fake-device-for-media-stream
   --auto-select-desktop-capture-source=Entire screen` (bundled Chromium
-  encodes H.264 too); mock knobs `/__mock/share-stats`, `/__mock/share-reset`.
+  encodes H.264 too; the fake picture runs 20 fps unless the device flag says
+  `=fps=30`, which the gate does); mock knobs `/__mock/share-stats`, `/__mock/share-reset`.
   `share-timeline.spec.ts` runs `SoundTimeline` / `ClockMap` in node.
 - Two guards of one lock in ONE expression deadlock
   (`(s.playout().frames(), s.playout().rate())`): one statement each.
