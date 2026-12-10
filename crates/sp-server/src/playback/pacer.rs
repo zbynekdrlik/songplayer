@@ -532,8 +532,7 @@ impl Pacer {
             }
             match self.pending.take() {
                 Some(frame) => {
-                    let present = self.wall_start_100ns.saturating_add(frame.pts_100ns());
-                    if present <= boundary {
+                    if self.is_due(&frame, due.as_ref(), boundary) {
                         if due.is_some() {
                             self.dropped += 1;
                         }
@@ -947,6 +946,9 @@ pub use pacer_preroll::{PrerollGate, StandbyBlack};
 #[path = "pacer_av_align.rs"]
 mod pacer_av_align;
 pub use pacer_av_align::{PACED_AUDIO_LEAD_MS, open_paced_decoder};
+
+#[path = "pacer_due.rs"] // #381: whole-ms picture times keep their cadence
+mod pacer_due;
 
 #[path = "pacer_blend.rs"] // #251: a boundary between two frames shows both
 mod pacer_blend;
