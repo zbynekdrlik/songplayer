@@ -126,6 +126,110 @@ test("the Program control lists the share while it is connected and cuts to it",
   expect(realConsoleErrors(messages)).toEqual([]);
 });
 
+const lastCut = async (request: any) => (await (await request.get("/__mock/program-last-cut")).json()).body;
+const playlistName = async (request: any, id: number) =>
+  ((await (await request.get("/api/v1/playlists")).json()) as { id: number; name: string }[]).find((p) => p.id === id)!
+    .name;
+
+test("the page asks a tab's sound to stay off the notebook and says what a whole screen does (#360 trial #1)", async ({
+  page,
+}) => {
+  const messages = collectConsole(page);
+  // Record the constraints the page hands Chrome's display capture.
+  await page.addInitScript(() => {
+    const md = navigator.mediaDevices as any;
+    const real = md.getDisplayMedia.bind(md);
+    md.getDisplayMedia = (constraints: unknown) => {
+      (window as any).__gdm = constraints;
+      return real(constraints);
+    };
+  });
+  await page.goto("/zdielat");
+  const note = page.getByTestId("share-sound-note");
+  await expect(note).toContainText("celej obrazovke alebo okne je to celý zvuk Windows");
+  await expect(note).toContainText("slúchadlového výstupu (jack)");
+  await expect(note).toContainText("Hlasitosť notebooku nechajte na 100 %");
+  await page.getByTestId("share-start").click();
+  await expect(page.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 15_000 });
+  const asked = await page.evaluate(() => (window as any).__gdm);
+  expect(asked.audio.suppressLocalAudioPlayback).toBe(true);
+  expect(asked.systemAudio).toBe("include");
+  await page.getByTestId("share-stop").click();
+  await expect(page.getByTestId("share-status")).toHaveText("Nikto nezdieľa");
+  expect(realConsoleErrors(messages)).toEqual([]);
+});
+
+test("one tab: the sharing page cuts the share to program and back (#360 trial #2)", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  const first = await playlistName(request, 1);
+  await page.goto("/zdielat");
+  const state = page.getByTestId("share-program-state");
+  const on = page.getByTestId("share-cut-on");
+  const back = page.getByTestId("share-cut-back");
+  await expect(state).toHaveText("○ Zdieľanie NB nie je na programe");
+  // Nothing to cut to before this page shares.
+  await expect(on).toHaveCount(0);
+  await expect(back).toHaveCount(0);
+
+  await page.getByTestId("share-start").click();
+  await expect(page.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 15_000 });
+  await on.click();
+  await expect.poll(() => lastCut(request)).toEqual({ source: -3 });
+  await expect(state).toHaveText("● Zdieľanie NB je na programe");
+  expect((await (await request.get("/api/v1/program")).json()).source).toBe(-3);
+  await expect(on).toHaveCount(0);
+  // Back goes to what was on program before the share: playlist 1.
+  await expect(back).toHaveText(`Späť na program: ${first}`);
+  await expect(back).toHaveAttribute("data-source", "1");
+  await back.click();
+  await expect.poll(() => lastCut(request)).toEqual({ source: 1 });
+  await expect(state).toHaveText("○ Zdieľanie NB nie je na programe");
+  expect((await (await request.get("/api/v1/program")).json()).source).toBe(1);
+  await expect(back).toHaveCount(0);
+
+  // On program again, then the share stops: the way back stays on the page.
+  await on.click();
+  await expect(state).toHaveText("● Zdieľanie NB je na programe");
+  await page.getByTestId("share-stop").click();
+  await expect(page.getByTestId("share-status")).toHaveText("Nikto nezdieľa");
+  await expect(on).toHaveCount(0);
+  await expect(back).toHaveText(`Späť na program: ${first}`);
+  await back.click();
+  await expect.poll(() => lastCut(request)).toEqual({ source: 1 });
+  await expect(state).toHaveText("○ Zdieľanie NB nie je na programe");
+  await expect(page.getByTestId("share-program-error")).toHaveText("");
+  expect(realConsoleErrors(messages)).toEqual([]);
+});
+
+test("a sharing page that never saw another source goes back to Blank, and offers no cut for a share it does not own (#360 trial #2)", async ({
+  browser,
+  page,
+  request,
+}) => {
+  const messages = collectConsole(page);
+  const sharer = await browser.newPage();
+  await sharer.goto("/zdielat");
+  await sharer.getByTestId("share-start").click();
+  await expect(sharer.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 15_000 });
+  expect((await request.post("/api/v1/program/cut", { data: { source: -3 } })).status()).toBe(200);
+
+  // A second /zdielat opened while the share is on program.
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-program-state")).toHaveText("● Zdieľanie NB je na programe");
+  // This page shares nothing: no cut to the share from here.
+  await expect(page.getByTestId("share-cut-on")).toHaveCount(0);
+  const back = page.getByTestId("share-cut-back");
+  await expect(back).toHaveText("Späť na program: Blank");
+  await expect(back).toHaveAttribute("data-source", "-2");
+  await back.click();
+  await expect.poll(() => lastCut(request)).toEqual({ source: -2 });
+  await expect(page.getByTestId("share-program-state")).toHaveText("○ Zdieľanie NB nie je na programe");
+
+  await sharer.getByTestId("share-stop").click();
+  await sharer.close();
+  expect(realConsoleErrors(messages)).toEqual([]);
+});
+
 /**
  * A capture whose sound track delivers nothing until `__sound("play")`, or
  * fails on `__sound("fail")`; and a page whose own timers never fire, as
