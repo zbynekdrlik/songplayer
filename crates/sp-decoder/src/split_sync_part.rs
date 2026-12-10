@@ -250,7 +250,10 @@ impl SplitSyncedDecoder {
         }
         // Whatever comes next goes on from here, never back before it.
         self.held.late_ms = Some(at_ms);
-        let audio = self.take_audio_until(at_ms + self.audio_lead_ms)?;
+        // A method, not `+`: the `+` -> `*` mutant of this sum took a CI
+        // runner down in every shard it was in (runs 48632178234, 48648694881,
+        // 48661477081), with no log; on dev1 it was caught in 10 s.
+        let audio = self.take_audio_until(at_ms.saturating_add(self.audio_lead_ms))?;
         Ok(Some((at_ms, audio)))
     }
 
