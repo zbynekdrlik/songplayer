@@ -269,8 +269,13 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    // Send each file in parts, with its progress tile.
+    // Send each file in parts, with its progress tile. #372: one file after
+    // another in ONE task: an item is added when its upload is done, so
+    // files sent at the same time landed in the order they FINISHED. Every
+    // tile shows at once; a failed file keeps its error and the next one
+    // is still sent.
     let send_files = move |id: i64, files: Vec<web_sys::File>| {
+        let mut queue = Vec::with_capacity(files.len());
         for file in files {
             let key = next_key.get_value();
             next_key.set_value(key + 1);
@@ -282,7 +287,10 @@ pub fn PresentationsPage() -> impl IntoView {
                     error: None,
                 })
             });
-            leptos::task::spawn_local(async move {
+            queue.push((key, file));
+        }
+        leptos::task::spawn_local(async move {
+            for (key, file) in queue {
                 let set = move |f: &dyn Fn(&mut Sending)| {
                     let _ = sending.try_update(|s| {
                         if let Some(x) = s.iter_mut().find(|x| x.key == key) {
@@ -298,8 +306,8 @@ pub fn PresentationsPage() -> impl IntoView {
                     }
                     Err(e) => set(&|x| x.error = Some(e.clone())),
                 }
-            });
-        }
+            }
+        });
     };
 
     let on_files = move |ev: leptos::ev::Event| {
