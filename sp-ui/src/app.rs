@@ -21,7 +21,7 @@ pub enum Page {
     /// #248: `/stav`, the health bar's every text and the audio panel.
     Status,
     /// #360: `/zdielat`, share this computer's screen (no tab: the Program
-    /// control links here).
+    /// page links here).
     Share,
 }
 
@@ -99,6 +99,13 @@ fn push_path(path: &str) {
     }
 }
 
+/// Open a page in the app: the address bar follows, so a reload lands on it.
+/// Never a page load, which would mount the program bar anew (#379).
+pub fn open_page(page: RwSignal<Page>, target: Page) {
+    page.set(target);
+    push_path(target.as_path());
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let store = DashboardStore::new();
@@ -126,28 +133,39 @@ pub fn App() -> impl IntoView {
     // #256: record how the dashboard is used (never in an automated session).
     crate::usage::install(page);
 
-    // When the user clicks a tab, also update the address bar so a
-    // subsequent reload lands on the same page.
-    let go = move |target: Page| {
-        page.set(target);
-        push_path(target.as_path());
-    };
+    let go = move |target: Page| open_page(page, target);
+    // The browser's Back and Forward move between the pages opened so.
+    window_event_listener(leptos::ev::popstate, move |_| {
+        let target = Page::from_path(&current_path());
+        if page.get_untracked() != target {
+            page.set(target);
+        }
+    });
+
+    // #379: the program, polled once for the whole app.
+    let program = crate::components::program::Program::install();
 
     // Start WebSocket connection.
     crate::ws::connect(store);
 
-    // #194 r3: load the playlist list ONCE at the app level so every page
-    // (Lyrics, Live, Dabing) has `store.playlists` — previously only the
-    // Dashboard fetched it, so a cold `/lyrics` / `/live` deep link showed no
-    // playlist sections at all. One shared load, no per-page duplication.
+    // #194 r3: the playlists are loaded at the app level, so every page
+    // (Lyrics, Live, Dabing) has `store.playlists` on a cold deep link too.
+    // #379: and again when a page is opened, or when a source nobody listed
+    // comes on program: the program bar offers a presentation made in another
+    // browser as well.
     Effect::new(move |_| {
-        leptos::task::spawn_local(async move {
-            if let Ok(playlists) =
-                crate::api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
-            {
-                store.playlists.set(playlists);
-            }
+        page.track();
+        leptos::task::spawn_local(store.load_playlists());
+    });
+    Effect::new(move |_| {
+        let unlisted = program.source.get().is_some_and(|id| {
+            store
+                .playlists
+                .with_untracked(|all| !all.is_empty() && id > 0 && all.iter().all(|p| p.id != id))
         });
+        if unlisted {
+            leptos::task::spawn_local(store.load_playlists());
+        }
     });
 
     // #184: poll the Dabing list at the app level too, so `store.dabing` (and the
@@ -221,6 +239,9 @@ pub fn App() -> impl IntoView {
                 </button>
             </nav>
             <div class="app-main">
+                // #379: on every page, mounted once. FIRST: the top bar under
+                // it changes its height, and nothing may move a cut button.
+                <crate::components::program_control::ProgramControl />
                 <header class="topbar" data-testid="topbar">
                     <span class="brand">"SongPlayer"</span>
                     <span class="page-title" data-testid="page-title">{move || page.get().title()}</span>

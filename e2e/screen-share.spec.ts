@@ -173,6 +173,12 @@ test("one tab: the sharing page cuts the share to program and back (#360 trial #
 
   await page.getByTestId("share-start").click();
   await expect(page.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 15_000 });
+  // #379: red only while on program; neither button's source is.
+  const colour = (b: typeof on) => b.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const red = await page.locator('[data-testid="program-cut"][aria-pressed="true"]').evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  expect(await colour(on)).not.toBe(red);
   await on.click();
   await expect.poll(() => lastCut(request)).toEqual({ source: -3 });
   await expect(state).toHaveText("● Zdieľanie NB je na programe");
@@ -180,7 +186,8 @@ test("one tab: the sharing page cuts the share to program and back (#360 trial #
   await expect(on).toHaveCount(0);
   // Back goes to what was on program before the share: playlist 1.
   await expect(back).toHaveText(`Späť na program: ${first}`);
-  await expect(back).toHaveAttribute("data-source", "1");
+  await expect(back).toHaveAttribute("data-playlist-id", "1");
+  expect(await colour(back)).not.toBe(red);
   await back.click();
   await expect.poll(() => lastCut(request)).toEqual({ source: 1 });
   await expect(state).toHaveText("○ Zdieľanie NB nie je na programe");
@@ -197,7 +204,7 @@ test("one tab: the sharing page cuts the share to program and back (#360 trial #
   await back.click();
   await expect.poll(() => lastCut(request)).toEqual({ source: 1 });
   await expect(state).toHaveText("○ Zdieľanie NB nie je na programe");
-  await expect(page.getByTestId("share-program-error")).toHaveText("");
+  await expect(page.getByTestId("program-error")).toHaveText("");
   expect(realConsoleErrors(messages)).toEqual([]);
 });
 
@@ -227,7 +234,7 @@ test("a sharing page that never saw another source goes back to Blank, and offer
   await expect(page.getByTestId("share-cut-on")).toHaveCount(0);
   const back = page.getByTestId("share-cut-back");
   await expect(back).toHaveText("Späť na program: Blank");
-  await expect(back).toHaveAttribute("data-source", "-2");
+  await expect(back).toHaveAttribute("data-playlist-id", "-2");
   await back.click();
   await expect.poll(() => lastCut(request)).toEqual({ source: -2 });
   await expect(page.getByTestId("share-program-state")).toHaveText("○ Zdieľanie NB nie je na programe");

@@ -362,7 +362,8 @@ pub fn AudioOutputs(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     // they are what the section holds (`shown_message`).
     let saved = RwSignal::new(None::<(Vec<OutputEntry>, String)>);
     let bad: Unreadable = RwSignal::new(Vec::new());
-    let live = RwSignal::new(ProgramOutputs::default());
+    // #379: from the app's one poll of the program.
+    let live = expect_context::<super::program::Program>().outputs;
     let low_latency = latency::LowLatency::new(store);
     // The box's ASIO drivers, once: `None` until they are read, and for
     // good when the read failed (`drivers_failed`) — never an empty list
@@ -415,12 +416,6 @@ pub fn AudioOutputs(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             }
         }
         network_rate.set(audio_network_rate(rate.as_deref()).to_string());
-    });
-
-    let cancelled = RwSignal::new(false);
-    on_cleanup(move || cancelled.set(true));
-    let _poll = Effect::new(move |_| {
-        crate::store::poll_into("/api/v1/program", 2_000, cancelled, live);
     });
 
     // A new id above every row AND every stored entry: a row removed but not

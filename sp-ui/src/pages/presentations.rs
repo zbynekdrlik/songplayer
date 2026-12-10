@@ -15,8 +15,8 @@
 //! - The items in order: a tap plays it OFF program (`POST
 //!   /api/v1/playlists/{id}/play-video`, the existing route; #362
 //!   ROZHODNUTÉ), ↑ / ↓ move it (`PUT …/order`), ✕ removes it. "Na program"
-//!   cuts the program to the presentation (`POST /api/v1/program/cut`, the
-//!   program control's route); from then a tap plays on the wall. "Zmazať
+//!   cuts the program to the presentation (the shared `CutButton`, #379: red
+//!   only while it is on program); from then a tap plays on the wall. "Zmazať
 //!   prezentáciu" asks once more in the page, then deletes the playlist. An item not yet made (a YouTube video still downloading) reads
 //!   "pripravuje sa" and does not play.
 //! - "Pridať súbory": images, videos, MP3s (on a phone, the camera roll).
@@ -42,6 +42,7 @@ use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
 use crate::components::presentation_upload::send_file;
+use crate::components::program::{CutButton, Program};
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
 use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
@@ -207,11 +208,7 @@ pub fn PresentationsPage() -> impl IntoView {
             }
             match api::post_json::<_, Created>("/api/v1/presentations", &Body { name }).await {
                 Ok(c) => {
-                    if let Ok(all) =
-                        api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
-                    {
-                        store.playlists.set(all);
-                    }
+                    store.load_playlists().await;
                     store.selected_playlist.set(Some(c.id));
                     new_name.set(String::new());
                     status.set("Prezentácia vytvorená.".to_string());
@@ -393,39 +390,6 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    // #362 ROZHODNUTÉ: a tap plays off program; this cuts the program to the
-    // presentation (the program control's own cut route).
-    let to_program = move |_| {
-        let Some(id) = pid.get_untracked() else {
-            return;
-        };
-        leptos::task::spawn_local(async move {
-            #[derive(Serialize)]
-            struct Body {
-                source: i64,
-            }
-            let path = "/api/v1/program/cut";
-            let body = Body { source: id };
-            let cut = api::post_json_status::<_, serde::de::IgnoredAny>(path, &body);
-            let text = match cut.await {
-                Ok(_) => "Prezentácia je na programe.".to_string(),
-                Err((409, answer)) => {
-                    let reason = serde_json::from_str::<
-                        crate::components::program_control::CutRefused,
-                    >(&answer)
-                    .map(|r| r.reason)
-                    .unwrap_or_default();
-                    format!(
-                        "Prepnutie odmietnuté: {}",
-                        sp_core::program_refusal::refusal_text(&reason)
-                    )
-                }
-                Err(e) => format!("Prepnutie zlyhalo: {}", api::post_error(path, e)),
-            };
-            let _ = status.try_set(text);
-        });
-    };
-
     // Deleting asks once more in the page (no browser dialog); the question
     // is forgotten on another presentation and after 5 s.
     let confirm_delete = RwSignal::new(false);
@@ -456,11 +420,7 @@ pub fn PresentationsPage() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::delete(&format!("/api/v1/playlists/{id}")).await {
                 Ok(()) => {
-                    if let Ok(all) =
-                        api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
-                    {
-                        let _ = store.playlists.try_set(all);
-                    }
+                    store.load_playlists().await;
                     let _ = status.try_set("Prezentácia zmazaná.".to_string());
                 }
                 Err(e) => {
@@ -585,12 +545,10 @@ pub fn PresentationsPage() -> impl IntoView {
         let video = playing.get().map(|(v, _)| v);
         sp_core::presentation_view::current_item(&pairs(false), video, last_item.get())
     });
-    let on_air = move || {
-        matches!(
-            playing.get(),
-            Some((_, sp_core::presentation_view::Now::Air))
-        )
-    };
+    // #379: on program = the program's source is this presentation, also
+    // while it is paused or plays nothing.
+    let program = expect_context::<Program>();
+    let on_air = Memo::new(move |_| pid.get().is_some() && program.source.get() == pid.get());
     let still = Memo::new(move |_| {
         let Some(item) = current.get() else {
             return false;
@@ -714,19 +672,16 @@ pub fn PresentationsPage() -> impl IntoView {
                                 <h1 class="pres-title">
                                     {move || view.get().map(|v| v.name).unwrap_or_default()}
                                 </h1>
-                                <button
-                                    class="pres-btn pres-btn-air presentation-to-program"
-                                    class:on=on_air
-                                    data-testid="presentation-to-program"
+                                // #362 ROZHODNUTÉ: a tap plays off program; this
+                                // cuts the program to the presentation.
+                                <CutButton
+                                    source=id
+                                    testid="presentation-to-program"
+                                    class="cut-main pres-btn-air"
                                     title="Prepne program (stenu a zvuk do sály) na túto prezentáciu"
-                                    on:click=to_program
                                 >
-                                    {move || if on_air() {
-                                        "● Na programe"
-                                    } else {
-                                        "● Na program"
-                                    }}
-                                </button>
+                                    {move || if on_air.get() { "● Na programe" } else { "Na program" }}
+                                </CutButton>
                                 <div class="pres-menu-wrap">
                                     <button
                                         class="pres-btn pres-btn-ghost"

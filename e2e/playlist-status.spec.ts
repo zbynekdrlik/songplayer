@@ -115,12 +115,12 @@ test("every row says its playlist's state in words, never a play / pause glyph (
   }
 
   // The on-program word is the PROGRAM row's red tally: the same colour as
-  // the dashboard's `program-cut-on` button.
+  // the dashboard's `cut-on` button.
   const onProgram = row(page, "Playlist 01").getByTestId("playlist-picker-status");
   const tally = await onProgram.evaluate((el) => getComputedStyle(el).backgroundColor);
   const programRed = await page.evaluate(() => {
     const probe = document.createElement("button");
-    probe.className = "program-cut program-cut-on";
+    probe.className = "cut-btn program-cut cut-on";
     document.body.appendChild(probe);
     const c = getComputedStyle(probe).backgroundColor;
     probe.remove();
