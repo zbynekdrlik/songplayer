@@ -126,7 +126,7 @@ def test_a_409_without_a_queue_position_still_waits():
     [
         ({"error": "booking_required"}, "booking_required"),
         ({"error": "forbidden", "detail": "x"}, "forbidden"),
-        ({}, "403"),
+        ({}, "no reason given"),
     ],
 )
 def test_a_403_ends_the_acquire_at_once_naming_the_reason(payload, named):
@@ -138,6 +138,8 @@ def test_a_403_ends_the_acquire_at_once_naming_the_reason(payload, named):
     assert logs[-1].startswith("::error::rig lease hold: camera-box refused")
     assert named in logs[-1]
     assert "token" not in logs[-1]  # never misnamed as our misconfiguration
+    # review of fefb0200: only booking_required is explained as a booking
+    assert ("booking" in logs[-1].replace(named, "")) == (named == "booking_required")
 
 
 def test_a_holder_past_the_bound_fails_the_job():
@@ -492,6 +494,54 @@ def test_a_corrupt_state_file_releases_nothing_and_never_fails(tmp_path, capsys,
     assert main(["heartbeat", "--state-file", str(state_file)]) == EXIT_OK
 
 
+LOST_LINE = (
+    "10:00:00Z ::error::rig lease hold: the lease is lost - the declared hold"
+    " ran out (409 over_hold): this job is past its max_hold_s\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("log_text", "code"),
+    [
+        (None, EXIT_OK),
+        ("10:00:00Z rig lease hold: released\n", EXIT_OK),
+        (LOST_LINE, EXIT_LOST),
+    ],
+)
+def test_the_release_fails_the_job_that_lost_its_lease_mid_job(
+    lease_server, tmp_path, monkeypatch, capsys, log_text, code
+):
+    # review of fefb0200: a job past its declared hold (or reclaimed) ran part
+    # of its box work unheld; the detached heartbeat's exit code is read by
+    # nobody, so the release step reads its log and fails the job
+    monkeypatch.setenv("RIG_LEASE_TOKEN", TOKEN)
+    state_file = tmp_path / "lease.json"
+    log_file = tmp_path / "heartbeat.log"
+    if log_text is not None:
+        log_file.write_text(log_text)
+    assert main(acquire_args(lease_server.url, state_file)) == EXIT_OK
+    args = [
+        "release",
+        "--state-file",
+        str(state_file),
+        "--heartbeat-log",
+        str(log_file),
+    ]
+    assert main(args) == code
+    assert lease_server.holder is None  # released either way
+    out = capsys.readouterr().out
+    assert ("::error::rig lease hold: this job lost its lease" in out) == (
+        code == EXIT_LOST
+    )
+
+
+def test_a_lost_lease_fails_the_release_even_with_no_state_file(tmp_path, capsys):
+    log_file = tmp_path / "heartbeat.log"
+    log_file.write_text(LOST_LINE)
+    args = ["release", "--state-file", str(tmp_path / "none.json")]
+    assert main([*args, "--heartbeat-log", str(log_file)]) == EXIT_LOST
+
+
 def test_the_release_deletes_the_state_file_before_it_posts(
     lease_server, tmp_path, monkeypatch
 ):
@@ -556,6 +606,7 @@ def test_every_job_that_takes_the_lease_releases_it_always_last():
         if "upload-artifact" in last:  # failure-only report after it is fine
             last = steps[-2]
         assert "rig_lease_hold.py release" in last, job
+        assert "--heartbeat-log $hblog" in last, job  # a lost lease fails it
         assert "if: always()" in last, job
         assert "secrets.RIG_LEASE_TOKEN" in last, job
 
@@ -577,3 +628,7 @@ def test_each_job_declares_a_real_hold_and_a_reason_naming_it():
         assert reason, job
         assert word in reason.group(1) and "resolume-snv" in reason.group(1), job
         assert "github.run_id" in reason.group(1), job
+        # review of fefb0200: the detached heartbeat ends at the declared
+        # hold too, so no beater outlives it by hours
+        beat = re.search(r'"heartbeat",.*"--max-seconds", "(\d+)"', step)
+        assert beat and beat.group(1) == hold, job
