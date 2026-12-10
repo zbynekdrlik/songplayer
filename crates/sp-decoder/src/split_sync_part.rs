@@ -215,6 +215,13 @@ impl SplitSyncedDecoder {
         playing.ahead.take()
     }
 
+    /// The time (ms) of the next picture, once it is read: after a start or a
+    /// seek between two pictures, with the first one (#381).
+    pub fn next_picture_ms(&self) -> Option<u64> {
+        let ahead = self.part.as_ref()?.ahead.as_ref()?;
+        Some(ahead.timestamp_ms)
+    }
+
     /// Whether the last picture handed out stands before `video` (over
     /// [`STANDS_AFTER_MS`]).
     pub(super) fn stands_before(&self, video: &DecodedVideoFrame) -> bool {
