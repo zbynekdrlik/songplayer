@@ -564,7 +564,8 @@ line with camera-box first.
 - The heartbeat runs DETACHED (`Start-Process -WindowStyle Hidden`, the
   pattern the OBS start already uses): every 30 s while the state file
   exists (a silent remote holder is reclaimable after 180 s), at most
-  14400 s (the contract's upper bound; `over_hold` ends it first), into its own `--log-file`. NEVER `-RedirectStandardOutput` on it:
+  the job's declared hold (`--max-seconds` = `--max-hold-s`, so no beater
+  outlives it by hours), into its own `--log-file`. NEVER `-RedirectStandardOutput` on it:
   a redirected child inherits the step's output pipe and the runner waits
   for it — the step would never end. A refused beat (404 `not_holder` / 409
   `over_hold`) while the state file still exists = `::error::` lease lost,
@@ -576,6 +577,10 @@ line with camera-box first.
   releases its lease (`released: false` = it was lost or reclaimed: a WARN;
   a corrupt state file = a WARN, nothing released, never a failed step) and prints
   the heartbeat log's tail. A failed release is a WARN (stale in 180 s).
+  #370: with `--heartbeat-log` it then FAILS the job (exit 4) when the
+  heartbeat logged a lost lease (past the declared hold, `over_hold`, or
+  reclaimed): the detached heartbeat's own exit code is read by nobody,
+  and a job that ran part of its box work unheld is a finding, never green.
 - The two jobs hold SEPARATELY: the seconds between the deploy's release and
   the E2E's acquire are a gap a camera-box run may take; the E2E then waits
   for it in its acquire (in the FIFO line), before it acts on the box. Inside the E2E job the

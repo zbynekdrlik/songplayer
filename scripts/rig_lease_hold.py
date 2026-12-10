@@ -51,6 +51,9 @@ Three subcommands, one per workflow step:
 - `release` (an `always()` last step of the job): releases the state file's
   lease and deletes the file. No file -> nothing to release. A release that
   does not answer is a WARN (the lease goes stale 180 s after the last beat).
+  With `--heartbeat-log`, a lease the heartbeat logged as lost (past the
+  declared hold, or reclaimed) -> exit 4 after the release: the job ran
+  part of its box work unheld, so it fails (#370).
 
 Stdlib only: it runs on resolume-snv's `C:\\Program Files\\Python312`.
 """
@@ -218,10 +221,15 @@ def acquire(
                 return EXIT_OK, None
             if status == 403:
                 why = one_line(payload.get("error") or "no reason given")
+                hint = ""
+                if payload.get("error") == "booking_required":
+                    hint = (
+                        f" - a hold of {body['max_hold_s']} s needs a camera-box"
+                        " booking"
+                    )
                 log(
                     f"::error::rig lease hold: camera-box refused the acquire (403"
-                    f" {why}) - a hold of {body['max_hold_s']} s needs a camera-box"
-                    " booking; not retried"
+                    f" {why}){hint}; not retried"
                 )
                 return EXIT_REFUSED, None
             if status != 409:
@@ -305,6 +313,28 @@ def release(post: Post, lease_id: str, log: Log) -> int:
     return EXIT_OK
 
 
+LOST_MARK = "::error::rig lease hold: the lease is lost"
+
+
+def lost_mid_job(heartbeat_log: Path | None, log: Log) -> int:
+    """EXIT_LOST when the detached heartbeat logged a lost lease (its own exit
+    code is read by nobody), else EXIT_OK."""
+    if heartbeat_log is None:
+        return EXIT_OK
+    try:
+        text = heartbeat_log.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return EXIT_OK
+    if LOST_MARK not in text:
+        return EXIT_OK
+    log(
+        "::error::rig lease hold: this job lost its lease before its end (past"
+        " its declared hold, or reclaimed) - part of its box work ran unheld;"
+        " the heartbeat log above names why"
+    )
+    return EXIT_LOST
+
+
 def read_state(path: Path) -> dict[str, str] | None:
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
@@ -344,6 +374,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # redirected child inherits the step's output pipe and the runner waits for
     # it), so the heartbeat writes its own log; the release step prints it.
     hb.add_argument("--log-file", type=Path)
+    # the release step hands it the heartbeat's log: a lease lost mid-job
+    # fails the job there, after the release
+    sub.choices["release"].add_argument("--heartbeat-log", type=Path)
     args = parser.parse_args(argv)
 
     log_file = getattr(args, "log_file", None)
@@ -407,10 +440,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         log(f"::warning::rig lease hold: {one_line(e)} - treated as no lease")
         if args.command == "release":
             args.state_file.unlink(missing_ok=True)
+            return lost_mid_job(args.heartbeat_log, log)
         return EXIT_OK
     if state is None:
         if args.command == "release":
             log("rig lease hold: this job holds no lease - nothing to release")
+            return lost_mid_job(args.heartbeat_log, log)
         return EXIT_OK
     post = make_post([state["url"]], token, log)
     if args.command == "heartbeat":
@@ -429,7 +464,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # the file goes first: the heartbeat checks it before every beat, so no
     # beat lands after the release (it would read as a lost lease)
     args.state_file.unlink(missing_ok=True)
-    return release(post, state["lease_id"], log)
+    release(post, state["lease_id"], log)  # never fails: always EXIT_OK
+    return lost_mid_job(args.heartbeat_log, log)
 
 
 if __name__ == "__main__":

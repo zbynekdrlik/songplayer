@@ -1148,7 +1148,7 @@ jobs:
           if (Test-Path $state) {
             # Detached and NOT redirected: a redirected child would inherit
             # this step's output pipe and the runner would wait for it.
-            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"") -WindowStyle Hidden
+            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"", "--max-seconds", "900") -WindowStyle Hidden
             Write-Host "OK: rig lease held for this job; heartbeat started"
           }
 
@@ -1480,9 +1480,15 @@ jobs:
         run: |
           $py = "C:\Program Files\Python312\python.exe"
           $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
-          & $py scripts\rig_lease_hold.py release --state-file "$env:RUNNER_TEMP\rig-lease-hold.json"
-          $code = $LASTEXITCODE
           if (Test-Path $hblog) { Get-Content $hblog -Tail 20 }
+          # #370: a lease the heartbeat logged as lost (past the declared hold,
+          # or reclaimed) fails the job here, after the release (exit 4)
+          & $py scripts\rig_lease_hold.py release --state-file "$env:RUNNER_TEMP\rig-lease-hold.json" --heartbeat-log $hblog
+          $code = $LASTEXITCODE
+          if ($code -eq 4) {
+            Write-Error "FAIL: this job lost its rig lease before its end - see the heartbeat log above"
+            exit 1
+          }
           if ($code -ne 0) {
             Write-Error "FAIL: the rig lease release itself failed (exit $code)"
             exit 1
@@ -1533,7 +1539,7 @@ jobs:
           if (Test-Path $state) {
             # Detached and NOT redirected: a redirected child would inherit
             # this step's output pipe and the runner would wait for it.
-            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"") -WindowStyle Hidden
+            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"", "--max-seconds", "1800") -WindowStyle Hidden
             Write-Host "OK: rig lease held for this job; heartbeat started"
           }
 
@@ -2688,9 +2694,15 @@ jobs:
         run: |
           $py = "C:\Program Files\Python312\python.exe"
           $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
-          & $py scripts\rig_lease_hold.py release --state-file "$env:RUNNER_TEMP\rig-lease-hold.json"
-          $code = $LASTEXITCODE
           if (Test-Path $hblog) { Get-Content $hblog -Tail 20 }
+          # #370: a lease the heartbeat logged as lost (past the declared hold,
+          # or reclaimed) fails the job here, after the release (exit 4)
+          & $py scripts\rig_lease_hold.py release --state-file "$env:RUNNER_TEMP\rig-lease-hold.json" --heartbeat-log $hblog
+          $code = $LASTEXITCODE
+          if ($code -eq 4) {
+            Write-Error "FAIL: this job lost its rig lease before its end - see the heartbeat log above"
+            exit 1
+          }
           if ($code -ne 0) {
             Write-Error "FAIL: the rig lease release itself failed (exit $code)"
             exit 1
