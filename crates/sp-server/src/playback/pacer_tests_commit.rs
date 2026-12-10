@@ -526,7 +526,10 @@ fn a_seek_emits_the_same_pairs() {
 #[test]
 fn a_seek_whose_frames_come_late_passes_no_picture_over() {
     let pairs = seek(0).rec.pairs;
-    let from = pairs.iter().position(|p| p.pic >= 1000).expect("sought");
+    let from = pairs
+        .iter()
+        .position(|p| (1000..2000).contains(&p.pic))
+        .expect("sought");
     let shown: Vec<u16> = pairs[from..].iter().map(|p| p.pic).take(56).collect();
     assert_eq!(shown, (1004..1060).collect::<Vec<u16>>());
     let sound: Vec<_> = pairs.iter().map(|p| (p.vtc, p.atc, &p.audio)).collect();

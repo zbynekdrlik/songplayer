@@ -179,6 +179,13 @@ file twice plays two parts. A picture has none of them.
   (`item_end_ms`: the sound is read 250 ms ahead, the picture still fades).
   Known limit: a LAST picture that stands over 10 s to the file's own end,
   with no picture after it, still reads as an early end (#277).
+- **The next picture lands on the grid (#381).** The standing picture at a
+  start between two pictures put every later one off the grid: it waited up to
+  a slot and the sound led by up to 32 ms. Its time (`pts_ns`) is now as much
+  before the start as the next picture lacks to a boundary
+  (`paced_producer::to_the_grid_ns`), so the sound starts up to one slot later,
+  behind silence, with the same samples and rise. The positions and the fades
+  stay the file's. A start on a picture and at 0:00 shift nothing.
 - **End:** the decoder takes the first picture at or past the armed end
   point for the video's end and cuts the sound at its sample, so everything
   after it is the natural end. `video_duration_ms()` is the end point then:
@@ -209,7 +216,7 @@ file twice plays two parts. A picture has none of them.
 - **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least
   (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a tone clicks.
   At an end point the decoder does it; where a sound STARTS the pacer does
-  (`Pacer::set_cut_edge`, `starts_cut`): only its alignment knows the first
+  (`Pacer::set_cut_edge` through `paced_producer::play_from`, the one call for a start and a seek): only its alignment knows the first
   sample that goes out, it drops the sound before the first picture.
 - **No item named** (a page opened before #376, ⏮ on the Dashboard's
   Player): the first item of that video. Loop's replay keeps the part.
