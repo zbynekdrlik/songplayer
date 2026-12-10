@@ -1108,6 +1108,9 @@ jobs:
     outputs:
       deployed_version: ${{ steps.healthcheck.outputs.deployed_version }}
       program_start: ${{ steps.program_start.outputs.program_start }}
+      # #370: "true" when this job lost its rig lease before its end; the E2E
+      # job's release fails the run on it, so a loss never skips the E2E
+      lease_lost: ${{ steps.lease_release.outputs.lease_lost }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1473,6 +1476,7 @@ jobs:
       # #314: give the rig lease back whatever happened (the heartbeat stops
       # when the state file goes); its log names a lease lost mid-job.
       - name: Release the rig lease (#314)
+        id: lease_release
         if: always()
         shell: powershell
         env:
@@ -1486,8 +1490,12 @@ jobs:
           & $py scripts\rig_lease_hold.py release --state-file "$env:RUNNER_TEMP\rig-lease-hold.json" --heartbeat-log $hblog
           $code = $LASTEXITCODE
           if ($code -eq 4) {
-            Write-Error "FAIL: this job lost its rig lease before its end - see the heartbeat log above"
-            exit 1
+            # Not failed HERE: a failed deploy job would skip the E2E job (the
+            # post-deploy suite, the #308 restore). The E2E job's release
+            # fails the run on this output.
+            Write-Host "::error::this job lost its rig lease before its end - see the heartbeat log above; the E2E job fails the run on it"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "lease_lost=true"
+            exit 0
           }
           if ($code -ne 0) {
             Write-Error "FAIL: the rig lease release itself failed (exit $code)"
@@ -2705,5 +2713,9 @@ jobs:
           }
           if ($code -ne 0) {
             Write-Error "FAIL: the rig lease release itself failed (exit $code)"
+            exit 1
+          }
+          if ("${{ needs.deploy-resolume.outputs.lease_lost }}" -eq "true") {
+            Write-Error "FAIL: the deploy job lost its rig lease before its end - see its release step"
             exit 1
           }

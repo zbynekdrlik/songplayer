@@ -44,7 +44,8 @@ Three subcommands, one per workflow step:
   -> exit 2, loudly.
 - `heartbeat` (started detached by the acquire step, `--log-file`): beats every
   `--interval` (30 s; a silent remote holder is reclaimable after 180 s)
-  while the state file exists, at most `--max-seconds`. The server refusing
+  while the state file exists and still names its lease, at most
+  `--max-seconds`. The server refusing
   the beat (404 / 409) while the state file still exists = the lease is lost
   (409 `over_hold`: our declared hold ran out): an `::error::` line and
   exit 4. An unreachable beat is a WARN, the next one is tried.
@@ -451,10 +452,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "heartbeat":
         if args.interval <= 0 or args.max_seconds <= 0:
             parser.error("--interval and --max-seconds must be > 0")
+        lease_id = state["lease_id"]
+
+        def still_ours() -> bool:
+            # the file exists AND still names this beater's lease: a beater
+            # that outlived its job must never beat (or report lost) the next
+            # job's lease written to the same path (review round 2)
+            try:
+                now = read_state(args.state_file)
+            except ValueError:
+                return False
+            return now is not None and now["lease_id"] == lease_id
+
         return heartbeat(
             post,
-            state["lease_id"],
-            args.state_file.exists,
+            lease_id,
+            still_ours,
             args.interval,
             args.max_seconds,
             time.monotonic,

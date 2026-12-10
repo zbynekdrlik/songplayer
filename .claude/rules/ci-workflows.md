@@ -565,7 +565,7 @@ line with camera-box first.
   pattern the OBS start already uses): every 30 s while the state file
   exists (a silent remote holder is reclaimable after 180 s), at most
   the job's declared hold + 90 s (`--max-seconds` 990 / 1890: no beater
-  outlives it by hours, yet three beats land past the hold, so a job still
+  outlives it by hours, yet two or three beats land past the hold, so a job still
   running reads 409 `over_hold` and its release fails it), into its own
   `--log-file`. NEVER `-RedirectStandardOutput` on it:
   a redirected child inherits the step's output pipe and the runner waits
@@ -577,12 +577,21 @@ line with camera-box first.
   deletes the state file FIRST (the heartbeat checks it before every
   beat, so none lands after the release and reads as a lost lease), then
   releases its lease (`released: false` = it was lost or reclaimed: a WARN;
-  a corrupt state file = a WARN, nothing released, never a failed step) and prints
+  a corrupt state file = a WARN, nothing released, never a failed step on its own) and prints
   the heartbeat log's tail. A failed release is a WARN (stale in 180 s).
   #370: with `--heartbeat-log` it then FAILS the job (exit 4) when the
   heartbeat logged a lost lease (past the declared hold, `over_hold`, or
   reclaimed): the detached heartbeat's own exit code is read by nobody,
   and a job that ran part of its box work unheld is a finding, never green.
+  The DEPLOY job does not fail there (a failed deploy would skip the E2E
+  job: its suite and the #308 restore): its release step (`id:
+  lease_release`) writes the job output `lease_lost=true` with an
+  `::error::` line, and the E2E job's release fails the run on
+  `needs.deploy-resolume.outputs.lease_lost`. The heartbeat beats only
+  while the state file still names ITS lease, so a beater that outlived
+  the deploy never beats or reports the E2E job's new lease (review round
+  2). `released: false` stays a WARN on purpose: with every beat
+  unanswered it is the lease service's outage rule, not our loss to prove.
 - The two jobs hold SEPARATELY: the seconds between the deploy's release and
   the E2E's acquire are a gap a camera-box run may take; the E2E then waits
   for it in its acquire (in the FIFO line), before it acts on the box. Inside the E2E job the
