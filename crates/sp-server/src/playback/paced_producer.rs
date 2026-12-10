@@ -53,7 +53,7 @@ use tracing::info;
 
 use crate::playback::early_end::EarlyEnd;
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::pacer::PacedFrame;
+use crate::playback::pacer::{PacedFrame, Pacer};
 use crate::playback::picture::{CpuMisses, CpuUse, Picture};
 use crate::playback::pipeline::{real_seek_ms, real_start_ms};
 use crate::playback::preview::preview_stream::DecodeTaps;
@@ -153,6 +153,12 @@ pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
 /// as they are.
 pub fn starts_cut(part: Part, from_ms: u64) -> bool {
     part != Part::default() && from_ms > 0
+}
+
+/// Tell `pacer` that what comes next plays from `from_ms` of its file: a
+/// song or an item just opened, and every seek.
+pub fn play_from(pacer: &mut Pacer, part: Part, from_ms: u64) {
+    pacer.set_cut_edge(starts_cut(part, from_ms));
 }
 
 /// What [`DecodeProducer::poll_item`] hands out (#318).
