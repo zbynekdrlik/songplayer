@@ -535,11 +535,44 @@ def test_the_release_fails_the_job_that_lost_its_lease_mid_job(
     )
 
 
-def test_a_lost_lease_fails_the_release_even_with_no_state_file(tmp_path, capsys):
+@pytest.mark.parametrize("state_text", [None, "{"])
+def test_a_lost_lease_fails_the_release_with_no_or_a_corrupt_state_file(
+    tmp_path, state_text
+):
     log_file = tmp_path / "heartbeat.log"
     log_file.write_text(LOST_LINE)
-    args = ["release", "--state-file", str(tmp_path / "none.json")]
+    state_file = tmp_path / "state.json"
+    if state_text is not None:
+        state_file.write_text(state_text)
+    args = ["release", "--state-file", str(state_file)]
     assert main([*args, "--heartbeat-log", str(log_file)]) == EXIT_LOST
+
+
+def test_a_heartbeat_stops_quietly_when_the_state_file_holds_another_lease(
+    lease_server, tmp_path, monkeypatch
+):
+    # review round 2: a beater that outlived its job (the deploy's) saw the
+    # E2E job's new state file at the same path and beat its OLD lease id:
+    # 404 while "held" wrote a lost-lease line into the E2E job's log
+    monkeypatch.setenv("RIG_LEASE_TOKEN", TOKEN)
+    state_file = tmp_path / "lease.json"
+    assert main(acquire_args(lease_server.url, state_file)) == EXIT_OK
+    log_file = tmp_path / "heartbeat.log"
+    hb = ["heartbeat", "--state-file", str(state_file), "--interval", "0.05"]
+    hb += ["--max-seconds", "3", "--log-file", str(log_file)]
+    result: list[int] = []
+    beater = threading.Thread(target=lambda: result.append(main(hb)))
+    beater.start()
+    for _ in range(200):  # the first beat of lease A
+        if any(r[0] == "/rig-lease/heartbeat" for r in lease_server.requests):
+            break
+        threading.Event().wait(0.01)
+    # lease A is gone (released by its job) and the next job wrote lease B
+    lease_server.holder = None
+    state_file.write_text(json.dumps({"lease_id": "f" * 32, "url": lease_server.url}))
+    beater.join(timeout=10)
+    assert result == [EXIT_OK]
+    assert not log_file.exists() or "lost" not in log_file.read_text()
 
 
 def test_the_release_deletes_the_state_file_before_it_posts(
@@ -633,3 +666,21 @@ def test_each_job_declares_a_real_hold_and_a_reason_naming_it():
         # (three 30 s beats) so a job still running reads 409 over_hold
         beat = re.search(r'"heartbeat",.*"--max-seconds", "(\d+)"', step)
         assert beat and int(beat.group(1)) == int(hold) + 90, job
+
+
+def test_a_deploy_that_lost_its_lease_still_runs_the_e2e_and_fails_the_run():
+    # review round 2: failing the deploy job at its release skipped the E2E
+    # job (its post-deploy suite and the #308 transport restore); the deploy
+    # reports the loss as an output and the E2E job's release fails on it
+    jobs = ci_jobs()
+    deploy_release = jobs["deploy-resolume"][-1]
+    assert "id: lease_release" in deploy_release
+    assert "lease_lost=true" in deploy_release
+    assert "GITHUB_OUTPUT" in deploy_release
+    ci = (
+        Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    deploy = ci.split("\n  deploy-resolume:", 1)[1].split("\n  e2e-resolume:", 1)[0]
+    assert "lease_lost: ${{ steps.lease_release.outputs.lease_lost }}" in deploy
+    e2e_release = [s for s in jobs["e2e-resolume"] if "hold.py release" in s][0]
+    assert "needs.deploy-resolume.outputs.lease_lost" in e2e_release
