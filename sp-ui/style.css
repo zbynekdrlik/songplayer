@@ -21,7 +21,12 @@
        sticky, or is scrolled to, stays under it. */
     --program-bar-max: 116px;
 }
-html { scroll-padding-top: calc(var(--program-bar-max) + 8px); }
+html {
+    scroll-padding-top: calc(var(--program-bar-max) + 8px);
+    /* A page long enough for a scrollbar must not narrow the program bar: its
+       cut buttons would move. */
+    scrollbar-gutter: stable;
+}
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 /* #248: a fieldset's default min-width is its content's, so a wide form row
@@ -230,6 +235,7 @@ body {
     max-height: 100px;
     overflow-y: auto;
     scrollbar-width: thin;
+    scrollbar-gutter: stable;
 }
 .program-group { display: contents; }
 .program-group-label {
@@ -263,13 +269,14 @@ body {
     pointer-events: none;
 }
 .program-error:empty { display: none; }
-@media (min-width: 901px) and (max-width: 1150px) {
-    :root { --program-bar-max: 140px; }
+@media (max-width: 1150px) {
+    :root { --program-bar-max: 141px; }
     .program-control { grid-template-columns: minmax(0, 1fr) 84px; }
     .program-now { grid-column: 1 / -1; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 14px; }
 }
-/* Phone: one line, then ONE row of sources swiped sideways beside Blank. */
-@media (max-width: 900px) {
+/* Phone: one line, then ONE row of sources swiped sideways beside Blank. A
+   mouse cannot swipe: a narrow window on a computer keeps the rows above. */
+@media (max-width: 900px) and (pointer: coarse) {
     :root { --program-bar-max: 84px; }
     .program-control { grid-template-columns: minmax(0, 1fr) 76px; gap: 4px 8px; padding: 4px 6px 6px; }
     .program-now { grid-column: 1 / -1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; }

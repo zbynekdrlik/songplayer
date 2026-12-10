@@ -1219,10 +1219,22 @@ stream that stops is no model of a live one.
   not the player's state, not a base colour. A page's own main cut takes the
   class `cut-main` (large, neutral). `.cut-on` changes no size.
 - `Program::read` drops a poll's answer asked for before a cut (`turn`), or
-  the old source flashes back after a click.
+  the old source flashes back after a click. Three failed reads in a row (an
+  answer over 4 s is one) make the state `None`: "…", nothing red, every
+  button still cuts.
+- The page always keeps the scrollbar's place (`scrollbar-gutter: stable`),
+  or a long page would narrow the bar and move its buttons; headless
+  Chromium hides scrollbars, so a spec sees it only with
+  `ignoreDefaultArgs: ["--hide-scrollbars"]`.
+- `CutButton` gives the focus back after a pointer click and takes no key
+  repeat: the bar is on every page, and a later Space would cut again.
+- `store.load_playlists()` is the ONE read of the playlists (app start, a
+  page opened, an unlisted source on program, a presentation made or
+  deleted); only the newest ask's answer lands.
 - Its height is bounded: 2 rows of sources reserved, 3 at most, then they
-  scroll (81 px at 1400 and 1280 with 17 sources, 140 px at 901–1150); ≤ 900
-  px ONE 44 px row swiped sideways beside Blank (82 px). What else is sticky
+  scroll (81 px at 1400 and 1280 with 17 sources, 140 px at ≤ 1150); ≤ 900
+  px on a touch screen (`pointer: coarse`, a spec needs `hasTouch` +
+  `isMobile`) ONE 44 px row swiped sideways beside Blank (82 px). What else is sticky
   takes `top: calc(var(--program-bar-max) + …)`.
 - The row scrolls to the source on program only on load and when a page is
   opened, never on a cut and never while a finger is on it

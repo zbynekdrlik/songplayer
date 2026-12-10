@@ -134,25 +134,38 @@ pub fn App() -> impl IntoView {
     crate::usage::install(page);
 
     let go = move |target: Page| open_page(page, target);
+    // The browser's Back and Forward move between the pages opened so.
+    window_event_listener(leptos::ev::popstate, move |_| {
+        let target = Page::from_path(&current_path());
+        if page.get_untracked() != target {
+            page.set(target);
+        }
+    });
 
     // #379: the program, polled once for the whole app.
-    crate::components::program::Program::install();
+    let program = crate::components::program::Program::install();
 
     // Start WebSocket connection.
     crate::ws::connect(store);
 
-    // #194 r3: load the playlist list ONCE at the app level so every page
-    // (Lyrics, Live, Dabing) has `store.playlists` — previously only the
-    // Dashboard fetched it, so a cold `/lyrics` / `/live` deep link showed no
-    // playlist sections at all. One shared load, no per-page duplication.
+    // #194 r3: the playlists are loaded at the app level, so every page
+    // (Lyrics, Live, Dabing) has `store.playlists` on a cold deep link too.
+    // #379: and again when a page is opened, or when a source nobody listed
+    // comes on program: the program bar offers a presentation made in another
+    // browser as well.
     Effect::new(move |_| {
-        leptos::task::spawn_local(async move {
-            if let Ok(playlists) =
-                crate::api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
-            {
-                store.playlists.set(playlists);
-            }
+        page.track();
+        leptos::task::spawn_local(store.load_playlists());
+    });
+    Effect::new(move |_| {
+        let unlisted = program.source.get().is_some_and(|id| {
+            store
+                .playlists
+                .with_untracked(|all| !all.is_empty() && id > 0 && all.iter().all(|p| p.id != id))
         });
+        if unlisted {
+            leptos::task::spawn_local(store.load_playlists());
+        }
     });
 
     // #184: poll the Dabing list at the app level too, so `store.dabing` (and the

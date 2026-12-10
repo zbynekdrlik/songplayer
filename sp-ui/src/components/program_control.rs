@@ -7,7 +7,7 @@
 //! can move it, and a page change never remounts it. The amber border and
 //! "Klik hneď prepína program" say what a click does, so only cuts are
 //! inside. Its height is bounded (style.css, "The program bar"): the sources
-//! wrap on a wide screen and are one row swiped sideways on a phone, and
+//! wrap, or on a phone (a touch screen) are one row swiped sideways, and
 //! Blank has its own place, always in reach.
 //!
 //! The state, the cut and the button are `program.rs`'s.
@@ -44,19 +44,18 @@ use crate::components::program::{CutButton, Program, ProgramState, source_name};
 use crate::store::DashboardStore;
 
 /// Scroll `row` (only it, never the page) so that the button of the source on
-/// program stands in its middle. `false` = there is no such button in it.
-fn show_on_program(row: &web_sys::HtmlElement) -> bool {
+/// program, if it has one, stands in its middle.
+fn show_on_program(row: &web_sys::HtmlElement) {
     let Some(on) = row
         .query_selector(".cut-on")
         .ok()
         .flatten()
         .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
     else {
-        return false;
+        return;
     };
     row.set_scroll_left(on.offset_left() - (row.client_width() - on.offset_width()) / 2);
     row.set_scroll_top(on.offset_top() - (row.client_height() - on.offset_height()) / 2);
-    true
 }
 
 #[component]
@@ -101,15 +100,16 @@ pub fn ProgramControl() -> impl IntoView {
     });
 
     // The sources open with the one on program in view: once the app knows
-    // it, and when the operator opens another page. Never on a cut, and never
-    // under a finger: a row that moves by itself puts another cut under it.
+    // it, and when the operator opens another page. Never on a cut, never
+    // when a lost connection comes back, and never under a finger: a row that
+    // moves by itself puts another cut under it.
     let row = NodeRef::<Div>::new();
     let touched = StoredValue::new(false);
     let listed = Memo::new(move |_| store.playlists.with(|all| !all.is_empty()));
-    Effect::new(move |_| {
-        page.track();
-        if !(known.get() && listed.get()) {
-            return;
+    Effect::new(move |shown: Option<Option<Page>>| {
+        let (open, shown) = (page.get(), shown.flatten());
+        if !(known.get() && listed.get()) || shown == Some(open) {
+            return shown;
         }
         // After the buttons this same change draws.
         request_animation_frame(move || {
@@ -119,6 +119,7 @@ pub fn ProgramControl() -> impl IntoView {
                 show_on_program(&row);
             }
         });
+        Some(open)
     });
 
     // #248 mockup v2: the cuts grouped Hudba / Prezentácie / Ostatné.
@@ -144,7 +145,7 @@ pub fn ProgramControl() -> impl IntoView {
                     </span>
                 </div>
                 <span class="program-warning" data-testid="program-warning">"⚠ Klik hneď prepína program"</span>
-                <span class="program-transition" data-testid="program-transition">
+                <span class="program-transition" data-testid="program-transition" title=move || transition.get()>
                     {move || transition.get()}
                 </span>
             </div>

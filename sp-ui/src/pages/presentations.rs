@@ -208,11 +208,7 @@ pub fn PresentationsPage() -> impl IntoView {
             }
             match api::post_json::<_, Created>("/api/v1/presentations", &Body { name }).await {
                 Ok(c) => {
-                    if let Ok(all) =
-                        api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
-                    {
-                        store.playlists.set(all);
-                    }
+                    store.load_playlists().await;
                     store.selected_playlist.set(Some(c.id));
                     new_name.set(String::new());
                     status.set("Prezentácia vytvorená.".to_string());
@@ -422,11 +418,7 @@ pub fn PresentationsPage() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::delete(&format!("/api/v1/playlists/{id}")).await {
                 Ok(()) => {
-                    if let Ok(all) =
-                        api::get::<Vec<sp_core::models::Playlist>>("/api/v1/playlists").await
-                    {
-                        let _ = store.playlists.try_set(all);
-                    }
+                    store.load_playlists().await;
                     let _ = status.try_set("Prezentácia zmazaná.".to_string());
                 }
                 Err(e) => {

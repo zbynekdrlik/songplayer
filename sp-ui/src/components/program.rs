@@ -10,6 +10,7 @@
 //! source, neutral otherwise. A source the server refuses is disabled with
 //! the reason as its tooltip.
 
+use futures::future::{Either, select};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -18,12 +19,19 @@ use sp_core::config::{
     PROGRAM_SHARE_LABEL,
 };
 use sp_core::program_refusal::{cut_button_title, refusal_text};
+use wasm_bindgen::JsCast;
 
 use crate::components::audio_outputs::ProgramOutputs;
 
 /// How often the program is read, so a cut made elsewhere (the API,
 /// Companion, another browser) shows up here too.
 const POLL_MS: u32 = 1_000;
+/// An answer later than this is a failed read: one hung request must not stop
+/// the app's only poll.
+const READ_MS: u32 = 4_000;
+/// After this many failed reads in a row nobody knows what is on program, and
+/// nothing is red. Every button still cuts.
+const LOST_READS: u32 = 3;
 /// How long a refused or failed cut is shown.
 const ERROR_MS: u32 = 10_000;
 
@@ -167,8 +175,9 @@ pub fn source_name(source: Option<i64>, playlists: &[sp_core::models::Playlist])
 }
 
 /// The ONE program cut (`POST /api/v1/program/cut`), asked by
-/// [`Program::cut`]: the new program state, or the operator's Slovak line — "Strih odmietnutý: <why>" for a 409 (the reason code in
-/// Slovak), "Strih zlyhal: <error>" for anything else.
+/// [`Program::cut`]: the new program state, or the operator's Slovak line —
+/// "Strih odmietnutý: <why>" for a 409 (the reason code in Slovak), "Strih
+/// zlyhal: <error>" for anything else.
 async fn cut_source(id: i64) -> Result<ProgramState, String> {
     let body = serde_json::json!({ "source": id });
     let path = "/api/v1/program/cut";
@@ -190,7 +199,8 @@ async fn cut_source(id: i64) -> Result<ProgramState, String> {
 /// The app's program, from the context (`expect_context::<Program>()`).
 #[derive(Clone, Copy)]
 pub struct Program {
-    /// `None` until the first answer: nothing is claimed before it.
+    /// `None` until the first answer and once the reads fail ([`LOST_READS`]):
+    /// nothing is claimed that the server did not just say.
     pub state: RwSignal<Option<ProgramState>>,
     /// The audio outputs' live state, from the same answer.
     pub outputs: RwSignal<ProgramOutputs>,
@@ -206,7 +216,7 @@ pub struct Program {
 impl Program {
     /// The state, its one poll and the context. Called once, by `App`, whose
     /// root never unmounts.
-    pub fn install() {
+    pub fn install() -> Self {
         let state = RwSignal::new(None::<ProgramState>);
         let program = Self {
             state,
@@ -217,14 +227,27 @@ impl Program {
         };
         provide_context(program);
         spawn_local(async move {
+            let mut failed = 0;
             loop {
                 let turn = program.turn.get_value();
-                if let Ok(body) = crate::api::get::<serde_json::Value>("/api/v1/program").await {
-                    program.read(turn, body);
+                let answer = crate::api::get::<serde_json::Value>("/api/v1/program");
+                let late = gloo_timers::future::TimeoutFuture::new(READ_MS);
+                match select(Box::pin(answer), late).await {
+                    Either::Left((Ok(body), _)) => {
+                        failed = 0;
+                        program.read(turn, body);
+                    }
+                    _ => {
+                        failed += 1;
+                        if failed == LOST_READS {
+                            program.state.set(None);
+                        }
+                    }
                 }
                 gloo_timers::future::TimeoutFuture::new(POLL_MS).await;
             }
         });
+        program
     }
 
     /// One poll's answer, asked for at `turn`. The two parts are read apart:
@@ -255,6 +278,8 @@ impl Program {
     /// shown.
     pub fn cut(self, source: i64) {
         let mine = self.next_turn();
+        // An older cut's refusal must not read as this one's.
+        self.error.set(None);
         spawn_local(async move {
             let answer = cut_source(source).await;
             if self.turn.get_value() != mine {
@@ -264,7 +289,6 @@ impl Program {
             match answer {
                 Ok(state) => {
                     self.state.set(Some(state));
-                    self.error.set(None);
                 }
                 Err(line) => {
                     self.error.set(Some(line));
@@ -304,6 +328,18 @@ pub fn CutButton(
         (None, Some(title)) => title.get(),
         (why, _) => cut_button_title(why.as_deref()).to_string(),
     };
+    // A button clicked with the mouse or a finger gives the focus back: the bar
+    // stays on every page, and a later Space (pause, scroll) would cut again.
+    let click = move |ev: leptos::ev::MouseEvent| {
+        program.cut(source.get_untracked());
+        if ev.detail() > 0
+            && let Some(button) = ev
+                .current_target()
+                .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = button.blur();
+        }
+    };
     view! {
         <button
             type="button"
@@ -314,7 +350,9 @@ pub fn CutButton(
             aria-pressed=move || on.get().to_string()
             prop:disabled=move || refusal.with(Option::is_some)
             title=tooltip
-            on:click=move |_| program.cut(source.get_untracked())
+            on:click=click
+            // A held Enter is one cut, not one per repeat.
+            on:keydown=move |ev| if ev.repeat() { ev.prevent_default() }
         >
             {children()}
         </button>

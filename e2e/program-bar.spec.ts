@@ -81,107 +81,108 @@ async function inRow(page: Page, b: Locator): Promise<boolean> {
 
 for (const size of [DESKTOP, PHONE]) {
   const at = `${size.width}x${size.height}`;
+  test.describe(at, () => {
+    test.use({ viewport: size, hasTouch: size === PHONE, isMobile: size === PHONE });
 
-  test(`${at}: one bar on every page, never moved or mounted anew, with its warning`, async ({ page }) => {
-    await page.setViewportSize(size);
-    await page.goto("/");
-    await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
-    const place = await bar(page).boundingBox();
-    expect(place!.y).toBe(0);
-    await bar(page).evaluate((el) => ((el as any).sameNode = true));
+    test(`one bar on every page, never moved or mounted anew, with its warning`, async ({ page }) => {
+      await page.goto("/");
+      await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+      const place = await bar(page).boundingBox();
+      expect(place!.y).toBe(0);
+      await bar(page).evaluate((el) => ((el as any).sameNode = true));
 
-    // The warning: an amber border (red is "on program") and what a click does.
-    const border = await bar(page).evaluate((el) => {
-      const s = getComputedStyle(el);
-      return ["Top", "Right", "Bottom", "Left"].map((e) => [s[`border${e}Color` as any], s[`border${e}Width` as any]]);
-    });
-    expect(border).toEqual(Array(4).fill([AMBER, "2px"]));
-    const warning = page.getByTestId("program-warning");
-    await expect(warning).toHaveText("⚠ Klik hneď prepína program");
-    expect(await warning.evaluate((el) => el.scrollWidth - el.clientWidth), "read whole").toBeLessThanOrEqual(0);
-
-    const check = async (path: string) => {
-      await expect(page).toHaveURL(new RegExp(`${path}$`));
-      await expect(bar(page)).toHaveCount(1);
-      expect(await bar(page).evaluate((el) => (el as any).sameNode === true), `${path}: the same bar`).toBe(true);
-      expect(await bar(page).boundingBox(), `${path}: at the same place`).toEqual(place);
-      await expect(cut(page, -2)).toBeInViewport({ ratio: 1 });
-      const side = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(side, `${path}: no side scroll`).toBeLessThanOrEqual(0);
-      const bottom = await page.evaluate(() => {
-        scrollTo(0, document.documentElement.scrollHeight);
-        return document.querySelector('[data-testid="program-control"]')!.getBoundingClientRect().top;
+      // The warning: an amber border (red is "on program") and what a click does.
+      const border = await bar(page).evaluate((el) => {
+        const s = getComputedStyle(el);
+        return ["Top", "Right", "Bottom", "Left"].map((e) => [s[`border${e}Color` as any], s[`border${e}Width` as any]]);
       });
-      expect(bottom, `${path}: in reach at the end of the page`).toBe(0);
-      await page.evaluate(() => scrollTo(0, 0));
-    };
-    await page.getByTestId("program-share-link").click();
-    await expect(page.getByTestId("share-page")).toBeVisible();
-    await check("/zdielat");
-    const pages: [string, string, boolean][] = [
-      ["nav-live", "/live", false],
-      ["nav-presentations", "/prezentacie", false],
-      ["nav-lyrics", "/lyrics", true],
-      ["nav-dabing", "/dabing", true],
-      ["nav-status", "/stav", true],
-      ["nav-settings", "/settings", true],
-      ["nav-dashboard", "/", false],
-    ];
-    for (const [nav, path, more] of pages) {
-      if (size === PHONE && more) await page.getByTestId("nav-more").click();
-      await page.getByTestId(nav).click();
-      await check(path);
-    }
-    if (size === PHONE) {
-      await page.getByTestId("nav-block").click();
-      await check("/blok");
-    } else {
-      await page.goto("/blok");
-      await expect(bar(page)).toBeVisible();
-    }
-  });
+      expect(border).toEqual(Array(4).fill([AMBER, "2px"]));
+      const warning = page.getByTestId("program-warning");
+      await expect(warning).toHaveText("⚠ Klik hneď prepína program");
+      expect(await warning.evaluate((el) => el.scrollWidth - el.clientWidth), "read whole").toBeLessThanOrEqual(0);
 
-  test(`${at}: from /prezentacie to program, to Blank and to a playlist; red only on program`, async ({ page }) => {
-    await page.setViewportSize(size);
-    await page.goto("/prezentacie");
-    await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
-    await page.getByTestId("presentation-new-name").fill("vianocny koncert");
-    await page.getByTestId("presentation-create").click();
-    const own = page.getByTestId("presentation-to-program");
-    const id = Number(await own.getAttribute("data-playlist-id"));
-    const inBar = cut(page, id);
-    await expect(own).toHaveText("Na program");
-    expect(await background(own), "not on program: not red").not.toBe(RED);
-    expect(await background(inBar)).not.toBe(RED);
-    expect(await background(cut(page, 1)), "what is on program").toBe(RED);
+      const check = async (path: string) => {
+        await expect(page).toHaveURL(new RegExp(`${path}$`));
+        await expect(bar(page)).toHaveCount(1);
+        expect(await bar(page).evaluate((el) => (el as any).sameNode === true), `${path}: the same bar`).toBe(true);
+        expect(await bar(page).boundingBox(), `${path}: at the same place`).toEqual(place);
+        await expect(cut(page, -2)).toBeInViewport({ ratio: 1 });
+        const side = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(side, `${path}: no side scroll`).toBeLessThanOrEqual(0);
+        const bottom = await page.evaluate(() => {
+          scrollTo(0, document.documentElement.scrollHeight);
+          return document.querySelector('[data-testid="program-control"]')!.getBoundingClientRect().top;
+        });
+        expect(bottom, `${path}: in reach at the end of the page`).toBe(0);
+        await page.evaluate(() => scrollTo(0, 0));
+      };
+      await page.getByTestId("program-share-link").click();
+      await expect(page.getByTestId("share-page")).toBeVisible();
+      await check("/zdielat");
+      const pages: [string, string, boolean][] = [
+        ["nav-live", "/live", false],
+        ["nav-presentations", "/prezentacie", false],
+        ["nav-lyrics", "/lyrics", true],
+        ["nav-dabing", "/dabing", true],
+        ["nav-status", "/stav", true],
+        ["nav-settings", "/settings", true],
+        ["nav-dashboard", "/", false],
+      ];
+      for (const [nav, path, more] of pages) {
+        if (size === PHONE && more) await page.getByTestId("nav-more").click();
+        await page.getByTestId(nav).click();
+        await check(path);
+      }
+      if (size === PHONE) {
+        await page.getByTestId("nav-block").click();
+        await check("/blok");
+      } else {
+        await page.goto("/blok");
+        await expect(bar(page)).toBeVisible();
+      }
+    });
 
-    // One click, no question. The presentation plays nothing: on program is
-    // the program's own fact, not the player's.
-    await own.click();
-    await expect(page.getByTestId("program-source")).toHaveText("vianocny koncert");
-    expect(await lastCut(page)).toEqual({ source: id });
-    await expect(own).toHaveText("● Na programe");
-    await expect(own).toHaveAttribute("aria-pressed", "true");
-    expect(await background(own)).toBe(RED);
-    expect(await background(inBar)).toBe(RED);
-    expect(await background(cut(page, 1))).not.toBe(RED);
+    test(`from /prezentacie to program, to Blank and to a playlist; red only on program`, async ({ page }) => {
+      await page.goto("/prezentacie");
+      await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+      await page.getByTestId("presentation-new-name").fill("vianocny koncert");
+      await page.getByTestId("presentation-create").click();
+      const own = page.getByTestId("presentation-to-program");
+      const id = Number(await own.getAttribute("data-playlist-id"));
+      const inBar = cut(page, id);
+      await expect(own).toHaveText("Na program");
+      expect(await background(own), "not on program: not red").not.toBe(RED);
+      expect(await background(inBar)).not.toBe(RED);
+      expect(await background(cut(page, 1)), "what is on program").toBe(RED);
 
-    await cut(page, -2).click();
-    await expect(page.getByTestId("program-source")).toHaveText("Blank");
-    expect(await lastCut(page)).toEqual({ source: -2 });
-    await expect(own).toHaveText("Na program");
-    expect(await background(own)).not.toBe(RED);
-    expect(await background(cut(page, -2))).toBe(RED);
-    // Nothing on the page still says that the presentation is on program.
-    await expect(page.locator("main.content")).not.toContainText("na programe", { ignoreCase: true });
+      // One click, no question. The presentation plays nothing: on program is
+      // the program's own fact, not the player's.
+      await own.click();
+      await expect(page.getByTestId("program-source")).toHaveText("vianocny koncert");
+      expect(await lastCut(page)).toEqual({ source: id });
+      await expect(own).toHaveText("● Na programe");
+      await expect(own).toHaveAttribute("aria-pressed", "true");
+      expect(await background(own)).toBe(RED);
+      expect(await background(inBar)).toBe(RED);
+      expect(await background(cut(page, 1))).not.toBe(RED);
 
-    await cut(page, 1).click();
-    await expect(page.getByTestId("program-source")).toHaveText("Worship");
-    expect(await lastCut(page)).toEqual({ source: 1 });
-    expect(await background(cut(page, 1))).toBe(RED);
-    expect(await background(cut(page, -2))).not.toBe(RED);
+      await cut(page, -2).click();
+      await expect(page.getByTestId("program-source")).toHaveText("Blank");
+      expect(await lastCut(page)).toEqual({ source: -2 });
+      await expect(own).toHaveText("Na program");
+      expect(await background(own)).not.toBe(RED);
+      expect(await background(cut(page, -2))).toBe(RED);
+      // Nothing on the page still says that the presentation is on program.
+      await expect(page.locator("main.content")).not.toContainText("na programe", { ignoreCase: true });
+
+      await cut(page, 1).click();
+      await expect(page.getByTestId("program-source")).toHaveText("Worship");
+      expect(await lastCut(page)).toEqual({ source: 1 });
+      expect(await background(cut(page, 1))).toBe(RED);
+      expect(await background(cut(page, -2))).not.toBe(RED);
+    });
   });
 }
 
@@ -309,18 +310,113 @@ test.describe("phone, by touch", () => {
 });
 
 test("one poll of the program serves every page", async ({ page }) => {
+  test.setTimeout(60_000);
   let polls = 0;
   page.on("request", (r) => {
     if (r.method() === "GET" && r.url().endsWith("/api/v1/program")) polls++;
   });
-  // The pages that polled it themselves.
+  // The pages that polled it themselves: a second poller every 2 s makes 12.
   for (const path of ["/", "/zdielat", "/settings#outputs"]) {
     await page.goto(path);
     await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
     polls = 0;
-    await page.waitForTimeout(5000);
-    expect(polls, `${path}: one a second`).toBeLessThanOrEqual(5);
-    expect(polls, `${path}: it runs`).toBeGreaterThanOrEqual(3);
+    await page.waitForTimeout(8000);
+    expect(polls, `${path}: one a second`).toBeLessThanOrEqual(10);
+    expect(polls, `${path}: it runs`).toBeGreaterThanOrEqual(4);
+  }
+});
+
+test("a program nobody can read is not claimed, and still cuts", async ({ page }) => {
+  await page.goto("/prezentacie");
+  await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+  await page.route("**/api/v1/program", (route) => route.abort());
+  await expect(page.getByTestId("program-source")).toHaveText("…", { timeout: 8000 });
+  await expect(page.locator(".cut-on")).toHaveCount(0);
+  await cut(page, -2).click();
+  await expect.poll(() => lastCut(page)).toEqual({ source: -2 });
+  await page.unroute("**/api/v1/program");
+  await expect(page.getByTestId("program-source")).toHaveText("Blank");
+  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*ERR_FAILED/.test(m));
+});
+
+test("an answer that never comes does not stop the poll", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+  const hung = new Promise<void>((done) => {
+    page.route("**/api/v1/program", () => done(), { times: 1 });
+  });
+  await hung;
+  await page.request.post("/api/v1/program/cut", { data: { source: 2 } });
+  await expect(page.getByTestId("program-source")).toHaveText("Background", { timeout: 8000 });
+});
+
+test("after a click the keyboard does not cut again", async ({ page }) => {
+  const cuts: unknown[] = [];
+  page.on("request", (r) => r.url().endsWith("/program/cut") && cuts.push(r.postDataJSON()));
+  await page.goto("/");
+  await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+  await cut(page, 2).click();
+  await expect(page.getByTestId("program-source")).toHaveText("Background");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
+  // On purpose, by keyboard: a held Enter is one cut.
+  await cut(page, 1).focus();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(page.getByTestId("program-source")).toHaveText("Worship");
+  expect(cuts).toEqual([{ source: 2 }, { source: 1 }]);
+});
+
+test("a presentation made in another browser is offered: on program, and when a page is opened", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+  const make = async (name: string) =>
+    (await (await page.request.post("/api/v1/presentations", { data: { name } })).json()).id as number;
+  const first = await make("Z notebooku");
+  await page.request.post("/api/v1/program/cut", { data: { source: first } });
+  await expect(page.getByTestId("program-source")).toHaveText("Z notebooku");
+  await expect(cut(page, first)).toHaveAttribute("aria-pressed", "true");
+  const second = await make("Druhá");
+  await page.getByTestId("nav-live").click();
+  await expect(cut(page, second)).toHaveText("Druhá");
+});
+
+test("the browser's Back returns from /zdielat to the Program page", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("program-share-link").click();
+  await expect(page.getByTestId("share-page")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId("page-title")).toHaveText("Program");
+  await expect(page.getByTestId("share-page")).toHaveCount(0);
+});
+
+test("a narrow window with a mouse: every source without a swipe", async ({ page }) => {
+  await realNode(page, () => 7);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("program-source")).toHaveText("ytslow", { timeout: 10000 });
+  const cuts = bar(page).getByTestId("program-cut");
+  await expect(cuts).toHaveCount(17);
+  for (let i = 0; i < 16; i++) expect(await inRow(page, cuts.nth(i)), `source ${i} is in view`).toBe(true);
+  expect((await bar(page).boundingBox())!.height).toBeLessThanOrEqual(141);
+});
+
+test("with real scrollbars a long page does not move the cut buttons", async ({ playwright, baseURL }) => {
+  const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
+  try {
+    const page = await browser.newPage({ baseURL, viewport: DESKTOP });
+    await page.goto("/zdielat");
+    await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
+    const long = () => page.evaluate(() => document.documentElement.scrollHeight > innerHeight);
+    expect(await long()).toBe(false);
+    const before = await cut(page, -2).boundingBox();
+    await page.getByTestId("nav-dashboard").click();
+    await expect.poll(long).toBe(true);
+    expect(await cut(page, -2).boundingBox()).toEqual(before);
+  } finally {
+    await browser.close();
   }
 });
 
