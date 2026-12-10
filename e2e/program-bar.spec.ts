@@ -208,18 +208,19 @@ test("desktop: 17 sources in two rows, and no button changes its place when the 
 });
 
 test("the bar reserves its height before the sources are known", async ({ page }) => {
+  await realNode(page, () => 7);
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   await page.route("**/api/v1/playlists", async (route) => {
     await held;
-    await route.continue();
+    await route.fallback();
   });
   await page.setViewportSize(DESKTOP);
   await page.goto("/");
-  await expect(page.getByTestId("program-source")).toHaveText("#1", { timeout: 10000 });
+  await expect(page.getByTestId("program-source")).toHaveText("#7", { timeout: 10000 });
   const before = await bar(page).boundingBox();
   release();
-  await expect(page.getByTestId("program-source")).toHaveText("Worship");
+  await expect(page.getByTestId("program-source")).toHaveText("ytslow");
   expect(await bar(page).boundingBox()).toEqual(before);
 });
 
