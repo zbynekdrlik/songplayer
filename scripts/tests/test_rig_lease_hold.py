@@ -240,10 +240,12 @@ def test_a_refused_beat_while_held_is_a_lost_lease(reply):
 
 def test_a_beat_past_the_declared_hold_names_over_hold():
     # #370: the release is acquire + max_hold_s; past it the beat answers 409
-    code, _, logs = run_heartbeat(scripted((409, {"error": "over_hold"})), [True])
+    reply = scripted((409, {"error": "over_hold"}))
+    code, _, logs = run_heartbeat(reply, [True, True])
     assert code == EXIT_LOST
-    assert logs[-1].startswith("::error::rig lease hold: the declared hold ran out")
-    assert "over_hold" in logs[-1]
+    # still a lost lease (the line the #314 test reads), named for what it is
+    assert logs[-1].startswith("::error::rig lease hold: the lease is lost")
+    assert "the declared hold ran out" in logs[-1] and "over_hold" in logs[-1]
 
 
 def test_a_refused_beat_right_after_the_release_is_no_loss():
