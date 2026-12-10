@@ -1,12 +1,12 @@
-use super::fade_nv12;
+use super::fade_nv12_into;
 
 /// Two luma rows of 4 (the extremes and two greys), one UV row.
 const PICTURE: [u8; 12] = [16, 235, 126, 255, 0, 16, 100, 200, 128, 128, 240, 16];
 
-fn faded(gain: f32) -> [u8; 12] {
-    let mut p = PICTURE;
-    fade_nv12(&mut p, 8, gain);
-    p
+fn faded(gain: f32) -> Vec<u8> {
+    let mut out = vec![7; 3]; // a used buffer
+    fade_nv12_into(&PICTURE, 8, gain, &mut out);
+    out
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn a_fade_scales_luma_to_16_and_chroma_to_128_rounded() {
 
 #[test]
 fn a_buffer_shorter_than_its_luma_is_all_luma() {
-    let mut p = [235_u8; 3];
-    fade_nv12(&mut p, 8, 0.0);
-    assert_eq!(p, [16; 3]);
+    let mut out = Vec::new();
+    fade_nv12_into(&[235; 3], 8, 0.0, &mut out);
+    assert_eq!(out, [16; 3]);
 }

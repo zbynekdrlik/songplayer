@@ -457,7 +457,6 @@ fn a_held_ring_frame_gives_the_preview_its_audio_only_and_is_counted() {
     let ring = FakeRing::new(1);
     let frame = ring.frame(4, 2, Duration::ZERO).expect("a free slot");
     p.held = Some(Held {
-        gain: 1.0,
         width: 4,
         height: 2,
         stride: 4,

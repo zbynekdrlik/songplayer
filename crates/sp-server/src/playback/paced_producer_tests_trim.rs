@@ -5,7 +5,10 @@
 use sp_core::presentation_trim::{Part, Trim};
 
 use super::{decoder, every, items};
-use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, start_song};
+use crate::playback::paced_producer::{
+    DecodeProducer, QueuedFrame, preroll_is_over, start_song, starts_cut,
+};
+use crate::playback::pacer::PrerollGate;
 
 fn t(start_ms: Option<u64>, end_ms: Option<u64>) -> Part {
     Part {
@@ -87,8 +90,8 @@ fn a_held_picture_goes_on_fading_with_the_sound() {
     );
 }
 
-/// The picture ends inside the fade: it is held at 0.8 (38 of its 43), and
-/// the step at 0.5 scales THAT one by 0.5 / 0.8.
+/// The picture ends inside the fade, shown at 0.8 (38 of its 43): the step
+/// at 0.5 scales the WHOLE picture, so no rounding adds up.
 #[test]
 fn a_picture_held_inside_the_fade_goes_on_from_its_own_gain() {
     let mut dec = decoder(&every(0, 4_200, 100), &every(0, 5_000, 100), false);
@@ -113,4 +116,54 @@ fn a_picture_that_stands_past_the_end_point_is_no_early_end() {
     let mut p = DecodeProducer::new(from);
     items(&mut p, &mut dec);
     assert_eq!(p.early_end(), None);
+}
+
+/// The luma of a picture that stands through the fade-in: brighter with each
+/// step, never stuck at the first one's black.
+#[test]
+fn a_picture_that_stands_through_the_fade_in_gets_brighter() {
+    let mut dec = decoder(&[0, 100, 200, 3_000], &every(0, 4_000, 100), false);
+    let part = Part {
+        fade_ms: 1_000,
+        ..t(Some(1_000), None)
+    };
+    let from = start_song(&mut dec, (Some(1_000), part), 7).unwrap();
+    let out = items(&mut DecodeProducer::new(from), &mut dec);
+    // The picture of 200 ms: 3 in every byte, black 16, so it FALLS to 3.
+    let luma = |ms: u64| {
+        let item = out.iter().find(|i| i.1 >= ms).expect("a step");
+        item.0.video.expect_cpu()[0]
+    };
+    assert_eq!((out[0].1, luma(1_000)), (1_000, 16), "black");
+    assert!((9..=10).contains(&luma(1_500)), "{}", luma(1_500));
+    assert_eq!((luma(2_000), luma(2_900)), (3, 3), "the whole picture");
+}
+
+#[test]
+fn only_an_item_from_inside_its_file_starts_cut() {
+    let item = t(Some(5), None);
+    assert!(starts_cut(item, 1));
+    assert!(!starts_cut(item, 0));
+    assert!(!starts_cut(Part::default(), 5_000), "a song");
+}
+
+/// The operator's next command ends an item's pre-roll once it opened, so it
+/// is served while the start is still searched for; before that the Play has
+/// no answer to give, and a song waits for its picture as before.
+#[test]
+fn a_command_ends_an_opened_items_preroll_and_no_songs() {
+    let item = t(Some(5_000), None);
+    for (primed, part, waits, over) in [
+        (false, item, false, false),
+        (false, item, true, true),
+        (true, item, false, true),
+        (false, Part::default(), true, false),
+        (true, Part::default(), false, true),
+    ] {
+        assert_eq!(preroll_is_over(primed, part, waits), over);
+    }
+    let mut gate = PrerollGate::<u32, String>::pending();
+    let waits = || preroll_is_over(false, item, true);
+    assert!(gate.poll(|| None, waits).is_none(), "not opened yet");
+    assert_eq!(gate.poll(|| Some(Ok(7)), waits), Some(Ok(7)));
 }

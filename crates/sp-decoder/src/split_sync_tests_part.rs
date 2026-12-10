@@ -4,12 +4,12 @@
 //! Frames every 100 ms with one keyframe per `KEY` frames (a seek lands on
 //! the keyframe before, like Media Foundation); every sample is 1.0, so a
 //! value IS the gain, and a chunk is 2300 samples of mono (47.9 ms, so its
-//! own time is rounded down). Every luma byte is 216: 16 + 200 · gain.
+//! own time is rounded down).
 
 use sp_core::presentation_trim::{Part, Trim};
 
 use crate::error::DecoderError;
-use crate::split_sync::{MAX_SEEK_DISCARD_FRAMES, SplitSyncedDecoder};
+use crate::split_sync::{MAX_SEEK_DISCARD_FRAMES, SplitSyncedDecoder, Synced};
 use crate::stream::{AudioStream, FramePoll, MediaStream, VideoStream};
 use crate::types::{DecodedAudioFrame, DecodedVideoFrame, PixelFormat};
 
@@ -146,22 +146,24 @@ fn an_item_plays_exactly_between_its_points() {
     let mut dec = item(Some(5_250), Some(7_100));
     dec.seek(5_250).unwrap();
     let (pictures, from, sound) = rest(&mut dec);
-    // The keyframe lies at 5 000: 5 000 … 5 200 are never handed out.
-    assert_eq!(pictures, (53..71).map(|k| k * 100).collect::<Vec<u64>>());
+    // The keyframe lies at 5 000. The picture of 5 200 is the one on screen
+    // at the start point: it goes out, at the start point's time.
+    let mut expected = vec![5_250];
+    expected.extend((53..71).map(|k| k * 100));
+    assert_eq!(pictures, expected);
     assert_eq!(from, Some(5_250), "the first sound is the start point's");
     assert_eq!(sound.len(), 1_850 * 48, "the sound ends at the end point");
 }
 
 #[test]
-fn the_cut_edges_fade_over_ten_ms_and_the_rest_is_untouched() {
+fn the_end_point_fades_over_ten_ms_and_the_rest_is_untouched() {
     let mut dec = item(Some(5_000), Some(7_000));
     dec.seek(5_000).unwrap();
     let (_, _, sound) = rest(&mut dec);
     let n = sound.len();
     assert_eq!(n, 2_000 * 48);
-    assert_eq!((sound[0], sound[120], sound[240]), (0.0, 0.25, 0.5));
-    assert!(sound[480..=n - 480].iter().all(|s| *s == 1.0));
-    assert_eq!(sound[479], 479.0 / 480.0);
+    // The edge at the start is the pacer's (`Pacer::set_cut_edge`).
+    assert!(sound[..=n - 480].iter().all(|s| *s == 1.0));
     assert_eq!(sound[n - 479], 479.0 / 480.0);
     assert_eq!((sound[n - 240], sound[n - 1]), (0.5, 1.0 / 480.0));
 }
@@ -176,18 +178,24 @@ fn an_edge_that_is_the_files_own_is_not_faded() {
     to_the_end.seek(9_000).unwrap();
     let (pictures, _, sound) = rest(&mut to_the_end);
     assert_eq!(pictures, (90..100).map(|k| k * 100).collect::<Vec<u64>>());
-    assert_eq!((sound[0], sound[47_999]), (0.0, 1.0));
+    assert_eq!((sound[0], sound[47_999]), (1.0, 1.0));
+}
+
+fn playing(part: Part, next_sample: Option<u64>) -> super::Playing {
+    super::Playing {
+        part,
+        file_end_ms: 10_000,
+        from_ms: 0,
+        reached_end: false,
+        ahead: None,
+        standing: None,
+        next_sample,
+    }
 }
 
 #[test]
 fn a_stereo_frame_fades_as_one_and_is_never_split() {
-    let mut playing = super::Playing {
-        part: part(None, Some(1_001), 0),
-        file_end_ms: 10_000,
-        from_ms: 0,
-        reached_end: false,
-        next_sample: None,
-    };
+    let mut playing = playing(part(None, Some(1_001), 0), None);
     let cut = playing
         .sound(DecodedAudioFrame {
             data: vec![1.0; 200],
@@ -255,14 +263,13 @@ fn only_a_trimmed_item_searches_past_the_frame_bound_for_its_start() {
     assert_eq!(first(Some(part(None, None, 1_000))), gives_up, "no points");
 }
 
-/// The luma of every picture and the samples of a play from `from_ms`.
-fn faded(dec: &mut SplitSyncedDecoder, from_ms: u64) -> (Vec<(u64, u8)>, Vec<f32>) {
+/// The gain at each picture and the samples of a play from `from_ms`.
+fn faded(dec: &mut SplitSyncedDecoder, from_ms: u64) -> (Vec<(u64, f32)>, Vec<f32>) {
     dec.seek(from_ms).unwrap();
     let (mut pictures, mut sound) = (vec![], vec![]);
     while let Some((v, audio)) = dec.next_synced().unwrap() {
-        assert_eq!(v.data[..8], [v.data[0]; 8], "the luma rows, padding too");
-        assert_eq!(v.data[8..], [128; 4], "grey stays grey");
-        pictures.push((v.timestamp_ms, v.data[0]));
+        assert_eq!(v.data[0], 216, "the producer fades the picture");
+        pictures.push((v.timestamp_ms, dec.gain_at(v.timestamp_ms)));
         sound.extend(audio.into_iter().flat_map(|a| a.data));
     }
     (pictures, sound)
@@ -273,20 +280,13 @@ fn picture_and_sound_fade_by_the_same_position() {
     let mut dec = file(100, 50, 10_000);
     dec.set_part(part(Some(2_000), Some(5_000), 1_000));
     let (pictures, sound) = faded(&mut dec, 2_000);
-    let luma: Vec<u8> = pictures.iter().map(|p| p.1).collect();
-    // 16 + 200 · gain in 1/256 steps: black at the start point, a tenth more
-    // each picture, full from 3 000 to 4 000, the last one a tenth from black.
-    let up = [16, 36, 56, 76, 96, 116, 136, 156, 176, 196];
-    assert_eq!(luma[..10], up);
-    assert!(luma[10..=20].iter().all(|l| *l == 216));
-    let mut down = up;
-    down.reverse();
-    assert_eq!(luma[21..], down[..9]);
+    let at = |k: usize| pictures[k].1;
+    assert_eq!((at(0), at(5), at(10)), (0.0, 0.5, 1.0));
+    assert_eq!((at(20), at(25)), (1.0, 0.5));
     assert_eq!(sound.len(), 3_000 * 48);
-    for (k, (ms, l)) in pictures.iter().enumerate() {
+    for (k, (ms, picture)) in pictures.iter().enumerate() {
         let gain = sound[k * 4_800];
-        let picture = (f32::from(*l) - 16.0) / 200.0;
-        assert!((gain - picture).abs() < 0.005, "{ms} ms: {gain} {picture}");
+        assert!((gain - picture).abs() < 0.000_1, "{ms}: {gain} {picture}");
     }
     assert!(sound[48_000..=96_000].iter().all(|s| *s == 1.0));
     assert!(sound[143_999] < 0.000_1, "silent at the end point");
@@ -296,11 +296,10 @@ fn picture_and_sound_fade_by_the_same_position() {
 fn a_resume_in_the_middle_starts_no_fade_and_one_inside_a_fade_goes_on() {
     let mut dec = file(100, 50, 10_000);
     dec.set_part(part(Some(2_000), Some(5_000), 1_000));
-    assert_eq!(faded(&mut dec, 3_500).0[0], (3_500, 216));
+    assert_eq!(faded(&mut dec, 3_500).0[0], (3_500, 1.0));
     let (pictures, sound) = faded(&mut dec, 2_500);
-    assert_eq!(pictures[0], (2_500, 116), "half way in");
-    assert_eq!(sound[0], 0.0, "no click at the cut");
-    assert!((sound[480] - 0.51).abs() < 0.001, "then its gain there");
+    assert_eq!(pictures[0], (2_500, 0.5), "half way in");
+    assert!((sound[0] - 0.5).abs() < 0.001, "{}", sound[0]);
 }
 
 #[test]
@@ -308,8 +307,8 @@ fn with_no_end_point_the_fade_ends_where_the_file_does() {
     let mut dec = file(100, 50, 10_000);
     dec.set_part(part(None, None, 1_000));
     let (pictures, _) = faded(&mut dec, 8_900);
-    assert_eq!(pictures[0], (8_900, 216));
-    assert_eq!(pictures[10], (9_900, 36));
+    assert_eq!(pictures[0], (8_900, 1.0));
+    assert!((pictures[10].1 - 0.1).abs() < 0.001);
     // The later of sound and picture, the sound up to the held picture's 15 s.
     for (frames, audio_ms, ends) in [
         (100, 9_000, 10_000),
@@ -336,7 +335,7 @@ fn a_song_is_never_faded() {
     assert_eq!((dec.gain_at(0), dec.end_point_ms()), (1.0, None));
     dec.part_seeked(1);
     let (pictures, sound) = faded(&mut dec, 5_000);
-    assert!(pictures.iter().all(|p| p.1 == 216));
+    assert!(pictures.iter().all(|p| p.1 == 1.0));
     assert!(sound.iter().all(|s| *s == 1.0));
 }
 
@@ -345,13 +344,7 @@ fn a_chunk_is_placed_by_the_count_within_a_ms_and_else_by_its_own_time() {
     // After a chunk to sample 2 300 (47.9 ms), one stamped 47 ms (2 256) goes
     // on at 2 300; one stamped 46 ms (2 208) or 49 (2 352) is counted anew.
     for (stamp, first) in [(47, 2_300), (46, 2_208), (49, 2_352)] {
-        let mut playing = super::Playing {
-            part: part(None, Some(100), 0),
-            file_end_ms: 10_000,
-            from_ms: 0,
-            reached_end: false,
-            next_sample: Some(2_300),
-        };
+        let mut playing = playing(part(None, Some(100), 0), Some(2_300));
         let chunk = DecodedAudioFrame {
             data: vec![1.0; 9_600],
             channels: 1,
@@ -435,4 +428,208 @@ impl VideoStream for OneThenWait {
     fn frame_rate(&self) -> (u32, u32) {
         (10, 1)
     }
+}
+
+/// A recording of slides: a picture at each of `at`, sound for `audio_ms`.
+struct Slides {
+    at: Vec<u64>,
+    next: usize,
+}
+
+impl MediaStream for Slides {
+    fn duration_ms(&self) -> u64 {
+        self.at.last().map_or(0, |ms| ms + 100)
+    }
+    fn seek(&mut self, ms: u64) -> Result<(), DecoderError> {
+        self.next = self.at.iter().rposition(|at| *at <= ms).unwrap_or(0);
+        Ok(())
+    }
+}
+
+impl VideoStream for Slides {
+    fn next_frame(&mut self) -> Result<Option<DecodedVideoFrame>, DecoderError> {
+        let k = self.next;
+        self.next += 1;
+        Ok(self.at.get(k).map(|ms| DecodedVideoFrame {
+            data: vec![k as u8; 12],
+            width: 2,
+            height: 2,
+            stride: 4,
+            timestamp_ms: *ms,
+            pixel_format: PixelFormat::Nv12,
+            gpu: None,
+        }))
+    }
+    fn width(&self) -> u32 {
+        2
+    }
+    fn height(&self) -> u32 {
+        2
+    }
+    fn frame_rate(&self) -> (u32, u32) {
+        (10, 1)
+    }
+}
+
+fn slides(at: &[u64], audio_ms: u64, part: Option<Part>) -> SplitSyncedDecoder {
+    let video = Slides {
+        at: at.to_vec(),
+        next: 0,
+    };
+    let audio = Audio {
+        samples: audio_ms * 48,
+        next: 0,
+    };
+    let mut dec = SplitSyncedDecoder::with_audio_lead(Box::new(video), Box::new(audio), 250)
+        .expect("valid mock readers");
+    if let Some(part) = part {
+        dec.set_part(part);
+    }
+    dec
+}
+
+/// What goes out of `dec` with the video: each step's time, the slide handed
+/// out there (`None`: the last one stands), and the samples so far.
+fn steps(dec: &mut SplitSyncedDecoder) -> Vec<(u64, Option<u8>, usize)> {
+    let (mut out, mut sound) = (vec![], 0);
+    let samples = |audio: &[DecodedAudioFrame]| audio.iter().map(|a| a.data.len()).sum::<usize>();
+    loop {
+        match dec.next_synced_within(None).unwrap() {
+            Synced::Frame(v, audio) => {
+                sound += samples(&audio);
+                out.push((v.timestamp_ms, Some(v.data[0]), sound));
+            }
+            Synced::Stands(ms, audio) => {
+                sound += samples(&audio);
+                out.push((ms, None, sound));
+            }
+            Synced::Ended => return out,
+            Synced::NotReady => panic!("a read with no wait blocks"),
+        }
+    }
+}
+
+#[test]
+fn the_slide_on_screen_at_the_start_point_stands_until_the_next_one() {
+    let at = [0, 30_000, 60_000];
+    let mut dec = slides(&at, 70_000, Some(part(Some(40_000), None, 0)));
+    dec.seek(40_000).unwrap();
+    let out = steps(&mut dec);
+    assert_eq!((out[0].0, out[0].1), (40_000, Some(1)), "the slide of 30 s");
+    assert_eq!(out.len(), 201, "a step each 100 ms up to 60 s");
+    for (k, (ms, slide, sound)) in out.iter().enumerate() {
+        assert_eq!(*ms, 40_000 + k as u64 * 100);
+        let expected = match k {
+            0 => Some(1),
+            200 => Some(2),
+            _ => None,
+        };
+        assert_eq!(*slide, expected, "{ms}");
+        // Each step has the sound up to its own time and the lead, within a
+        // chunk: never a gap's worth at once.
+        let due = (k * 100 + 250) * 48;
+        assert!(sound.abs_diff(due) <= CHUNK as usize, "{ms}: {sound}");
+    }
+}
+
+#[test]
+fn a_slide_stands_only_past_half_a_second_and_never_in_a_song() {
+    let whole = Some(part(None, None, 1_000));
+    let times = |at: &[u64], part| -> Vec<u64> {
+        steps(&mut slides(at, 5_000, part))
+            .iter()
+            .map(|s| s.0)
+            .collect()
+    };
+    assert_eq!(times(&[0, 500], whole), [0, 500]);
+    assert_eq!(times(&[0, 501], whole), [0, 100, 200, 300, 400, 500, 501]);
+    assert_eq!(times(&[0, 4_000], None), [0, 4_000], "a song, as before");
+    // Two gaps in a row: each is stepped from its own slide.
+    let two = times(&[0, 550, 1_150], whole);
+    assert_eq!(
+        two,
+        [
+            0, 100, 200, 300, 400, 500, 550, 650, 750, 850, 950, 1_050, 1_150
+        ]
+    );
+}
+
+#[test]
+fn no_slide_is_stepped_once_the_sound_is_over() {
+    let whole = Some(part(None, None, 1_000));
+    let out = steps(&mut slides(&[0, 4_000], 1_000, whole));
+    let last_step = out[out.len() - 2].0;
+    assert!((700..=1_000).contains(&last_step), "{last_step}");
+    assert_eq!(out.last().map(|s| (s.0, s.1)), Some((4_000, Some(1))));
+}
+
+#[test]
+fn a_seek_forgets_the_slide_that_was_coming() {
+    let at = [0, 2_000, 4_000];
+    let mut dec = slides(&at, 5_000, Some(part(None, None, 1_000)));
+    for _ in 0..3 {
+        dec.next_synced_within(None).unwrap(); // 0, then two steps
+    }
+    dec.seek(2_000).unwrap();
+    let out = steps(&mut dec);
+    assert_eq!((out[0].0, out[0].1), (2_000, Some(1)));
+    assert_eq!((out[1].0, out[1].1), (2_100, None));
+    assert_eq!(out.len(), 21);
+}
+
+#[test]
+fn the_sound_of_a_read_over_a_gap_is_whole() {
+    let mut dec = slides(&[0, 4_000], 5_000, Some(part(None, None, 0)));
+    let (pictures, _, sound) = rest(&mut dec);
+    assert_eq!(pictures, [0, 4_000]);
+    assert_eq!(sound.len(), 5_000 * 48);
+}
+
+#[test]
+fn a_slide_before_a_far_end_point_stands_to_it_with_the_sound() {
+    // The last slide before the end point is 20 s older than it.
+    let at = [0, 30_000, 60_000];
+    let mut dec = slides(&at, 70_000, Some(part(Some(29_000), Some(50_000), 1_000)));
+    dec.seek(29_000).unwrap();
+    let (pictures, _, sound) = rest(&mut dec);
+    assert_eq!(pictures, [29_000, 30_000]);
+    assert_eq!(sound.len(), 21_000 * 48, "to the end point");
+    assert_eq!(sound[20_000 * 48], 1.0, "full until the fade");
+    assert!((sound[20_500 * 48] - 0.5).abs() < 0.001, "half of it");
+    assert!(sound[21_000 * 48 - 1] < 0.000_1, "silent at the end");
+    // With no end point reached the 15 s stay, a song's too.
+    for part in [None, Some(part(None, Some(65_000), 0))] {
+        let mut dec = slides(&[0], 60_000, part);
+        while dec.next_synced().unwrap().is_some() {}
+        let mut last = 0;
+        while let Some((ms, _)) = dec.next_held().unwrap() {
+            last = ms;
+        }
+        assert_eq!(last, 15_000);
+    }
+}
+
+/// A look at an item's search ends with its wait, so a stop or a seek is
+/// served in the middle of it; a song's search is one look, as before.
+#[test]
+fn an_items_search_for_its_start_gives_way_between_looks() {
+    use std::time::Duration;
+    let looks = |part: Option<Part>| {
+        let mut dec = file(100, 100, 10_000);
+        if let Some(part) = part {
+            dec.set_part(part);
+        }
+        dec.seek(5_000).unwrap();
+        for look in 0..100 {
+            match dec.next_synced_within(Some(Duration::ZERO)).unwrap() {
+                Synced::NotReady => {}
+                Synced::Frame(v, _) => return (look, v.timestamp_ms),
+                other => panic!("{other:?}"),
+            }
+        }
+        panic!("no picture in 100 looks");
+    };
+    assert_eq!(looks(Some(part(Some(5_000), None, 0))), (50, 5_000));
+    assert_eq!(looks(Some(part(None, None, 1_000))), (50, 5_000));
+    assert_eq!(looks(None), (0, 5_000));
 }

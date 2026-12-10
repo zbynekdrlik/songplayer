@@ -34,10 +34,11 @@ use sp_decoder::{
 };
 
 use super::{RATE, Rec, SPB, anchored, b, dec, enc};
-use crate::playback::paced_producer::{DecodeProducer, QueuedFrame};
+use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, starts_cut};
 use crate::playback::pacer::{Pacer, open_paced_decoder};
 use crate::playback::preview::PreviewTap;
 use crate::playback::preview::preview_stream::{DecodeTaps, StreamTap};
+use sp_core::presentation_trim::Part;
 
 /// One FLAC packet of a cached song's audio (symphonia's 4096-sample blocks).
 const PACKET: i64 = 4096;
@@ -160,6 +161,8 @@ struct Producer {
     taps: DecodeTaps,
     queue: VecDeque<QueuedFrame>,
     eos: bool,
+    /// Where it starts and the item it is (#376; a song: 0, the default).
+    start: (u64, Part),
 }
 
 impl Producer {
@@ -170,10 +173,14 @@ impl Producer {
             next: 0,
             frames,
         };
+        Self::of(Box::new(video), samples)
+    }
+
+    /// [`new`](Self::new) with the caller's video.
+    fn of(video: Box<dyn VideoStream>, samples: i64) -> Self {
         let audio = Audio { samples, next: 0 };
         Self {
-            decoder: open_paced_decoder(Box::new(video), Box::new(audio))
-                .expect("valid mock readers"),
+            decoder: open_paced_decoder(video, Box::new(audio)).expect("valid mock readers"),
             items: DecodeProducer::new(0),
             taps: DecodeTaps {
                 preview: PreviewTap::new(Default::default(), "t".into()),
@@ -181,6 +188,7 @@ impl Producer {
             },
             queue: VecDeque::new(),
             eos: false,
+            start: (0, Part::default()),
         }
     }
 
@@ -238,6 +246,8 @@ fn play(num: u64, den: u64, frames: u64, samples: i64, script: &[(usize, Cmd)]) 
 /// [`play`] of a producer made by the caller.
 fn play_producer(producer: &mut Producer, script: &[(usize, Cmd)]) -> Played {
     let (mut pacer, clk) = anchored();
+    let (from_ms, part) = producer.start;
+    pacer.set_cut_edge(starts_cut(part, from_ms));
     let mut rec = Rec::default();
     let mut audio_ended = false;
     for boundary in 1..=MAX_BOUNDARIES {
@@ -248,6 +258,7 @@ fn play_producer(producer: &mut Producer, script: &[(usize, Cmd)]) -> Played {
             }
             Some((_, Cmd::Seek(ms))) => {
                 producer.seek(*ms);
+                pacer.set_cut_edge(starts_cut(part, *ms));
                 audio_ended = false;
                 pacer.anchor_seek();
             }

@@ -38,7 +38,7 @@ pub use hw_decode::{
     DecodeMode, DecodePath, FallbackStage, HwDecodeStats, HwFallback, SurfaceUse, hw_counters,
 };
 pub use level_probe::{LevelProbe, LevelReading, PROBE_INTERVAL};
-pub use nv12_fade::fade_nv12;
+pub use nv12_fade::fade_nv12_into;
 pub use peak_limiter::{LIMIT_CEILING, PeakLimiter};
 pub use split_sync::{SplitSyncedDecoder, Synced};
 pub use stream::{AudioStream, FramePoll, MediaStream, VideoStream};

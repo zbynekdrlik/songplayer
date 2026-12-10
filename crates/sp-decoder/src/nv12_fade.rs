@@ -1,26 +1,24 @@
-//! #376: an NV12 picture scaled towards black, in place: the picture half of
-//! a presentation item's fade. Limited range, as every picture here: black is
+//! #376: an NV12 picture scaled towards black: the picture half of a
+//! presentation item's fade. Limited range, as every picture here: black is
 //! Y 16, U = V 128. Integer weights of 1/256, as the program's own blend.
 
-/// Scale `nv12` to `gain` (0 = black, 1 = untouched); its first `luma` bytes
-/// are the Y plane (padding included), the rest the UV plane.
-pub fn fade_nv12(nv12: &mut [u8], luma: usize, gain: f32) {
+/// Put `nv12` at `gain` (0 = black, 1 = as it is) into `out`, emptied first;
+/// the first `luma` bytes are the Y plane (padding included), the rest the UV
+/// plane. The picture itself stays whole: it may be held and shown brighter
+/// later.
+pub fn fade_nv12_into(nv12: &[u8], luma: usize, gain: f32, out: &mut Vec<u8>) {
     let weight = (gain.clamp(0.0, 1.0) * 256.0).round() as u16;
-    if weight == 256 {
-        return;
-    }
-    let (y, uv) = nv12.split_at_mut(luma.min(nv12.len()));
-    toward(y, 16, weight);
-    toward(uv, 128, weight);
+    let (y, uv) = nv12.split_at(luma.min(nv12.len()));
+    out.clear();
+    out.extend(y.iter().map(toward(16, weight)));
+    out.extend(uv.iter().map(toward(128, weight)));
 }
 
-/// `weight` / 256 of each byte, the rest `black`. At most 255 · 256 + 128,
-/// so 16 bits hold it and the loop vectorises.
-fn toward(plane: &mut [u8], black: u16, weight: u16) {
+/// `weight` / 256 of a byte, the rest `black`. At most 255 · 256 + 128, so 16
+/// bits hold it and the loop vectorises.
+fn toward(black: u16, weight: u16) -> impl Fn(&u8) -> u8 {
     let rest = black * (256 - weight) + 128;
-    for byte in plane {
-        *byte = ((u16::from(*byte) * weight + rest) >> 8) as u8;
-    }
+    move |byte| ((u16::from(*byte) * weight + rest) >> 8) as u8
 }
 
 #[cfg(test)]

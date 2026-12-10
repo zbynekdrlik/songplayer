@@ -104,6 +104,9 @@ pub(super) struct AvAlign {
     /// Head − expected media (samples) at the last measured boundary, before
     /// that boundary's correction. POSITIVE = audio ahead of the picture.
     last_err: i64,
+    /// #376: the sound was cut where it starts (a presentation item from
+    /// inside its file), so it rises over [`CUT_EDGE_SAMPLES`] there.
+    cut_edge: bool,
     /// Boundaries on which samples were dropped or padded (cumulative).
     pub(super) corrections: u64,
     /// Total samples dropped + padded (cumulative).
@@ -147,6 +150,11 @@ impl AvAlign {
         self.last_err as f64 * 1000.0 / AUDIO_GRID_RATE_HZ as f64
     }
 }
+
+/// How long a cut sound rises where it starts (#376): the decoder's edge at an
+/// end point, 10 ms.
+pub const CUT_EDGE_SAMPLES: usize =
+    (sp_decoder::split_sync::EDGE_FADE_MS * AUDIO_GRID_RATE_HZ as u64 / 1000) as usize;
 
 /// One UTC minute (100-ns units).
 const MINUTE_100NS: i64 = 60 * UNITS_PER_SECOND;
@@ -348,6 +356,10 @@ impl Pacer {
         self.av.aligned = aligned;
         self.av.record(delta);
         if aligned {
+            if self.av.cut_edge {
+                let silence = (-delta).max(0) as usize; // padded in front of it
+                self.audio_buf.raise_from(silence, CUT_EDGE_SAMPLES);
+            }
             // Aligned: the head (the block's first sample) is now `expected`.
             let offset = frame_offset_ms(expected, shown_pts_100ns);
             self.av.frame_offset.record(stamp_100ns, offset);
@@ -356,6 +368,15 @@ impl Pacer {
             // Not enough audio buffered to drop yet: silence, retry next boundary.
             interleave(vec![vec![0.0; n]; self.audio_buf.channels()])
         }
+    }
+
+    /// Whether the sound that comes next starts inside its file (#376: a
+    /// presentation item from its start point, a resume or a seek): its first
+    /// samples that really go out, wherever the alignment lands, rise over
+    /// [`CUT_EDGE_SAMPLES`]. Told for every song and every seek; `false` for
+    /// every song, whose sound is never touched.
+    pub fn set_cut_edge(&mut self, cut: bool) {
+        self.av.cut_edge = cut;
     }
 
     /// The ONE audio block every STANDBY boundary carries (idle black and paused

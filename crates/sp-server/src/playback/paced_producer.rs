@@ -46,7 +46,7 @@ use std::time::Duration;
 
 use sp_core::presentation_trim::Part;
 use sp_decoder::{
-    DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12,
+    DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12_into,
 };
 use sp_gpu::GpuFrame;
 use tracing::info;
@@ -138,6 +138,23 @@ pub fn start_song(
         .map_err(|e| format!("the start point {ms} ms was refused: {e}"))
 }
 
+/// Whether the pre-roll of an opened song may end: its first picture is
+/// buffered (`primed`), or, for a presentation item (#376), the operator gave
+/// the next command. An item's search for its start can take long, and no
+/// command is read during the pre-roll. Ended early, the item still gets its
+/// one answer (`Started`), then the emit loop serves the command: a tap, a
+/// stop or a pause act at once. A song's pre-roll is as it was.
+pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
+    primed || (command_waits && part != Part::default())
+}
+
+/// Whether the sound that plays from `from_ms` was cut there (#376): a
+/// presentation item from inside its file. Never a song's, whose samples stay
+/// as they are.
+pub fn starts_cut(part: Part, from_ms: u64) -> bool {
+    part != Part::default() && from_ms > 0
+}
+
 /// What [`DecodeProducer::poll_item`] hands out (#318).
 #[derive(Debug)]
 pub enum Next {
@@ -157,35 +174,29 @@ struct Held {
     height: u32,
     stride: u32,
     video: Picture,
-    /// #376: how much of its item's fade is in it already (1 = none).
-    gain: f32,
 }
 
 impl Held {
-    /// The picture of a frame handed on at `gain`.
-    fn of(frame: &PacedFrame, gain: f32) -> Self {
+    /// The picture of a frame handed on.
+    fn of(frame: &PacedFrame) -> Self {
         Self {
-            gain,
             width: frame.width,
             height: frame.height,
             stride: frame.stride,
             video: frame.video.clone(),
         }
     }
-}
 
-impl Held {
-    /// The picture at `gain` of its item's fade (#376): itself while it is
-    /// no brighter than that, else a darker copy, so a held picture goes on
-    /// fading with the sound.
+    /// The picture at `gain` of its item's fade (#376): itself at full gain,
+    /// else a darker copy. The held one stays whole, so a picture that stands
+    /// goes through a fade in either direction with the sound.
     fn at_gain(&self, gain: f32) -> Picture {
         match &self.video {
-            Picture::Cpu(nv12) if gain < self.gain => {
-                let mut copy = sp_decoder::frame_pool::take(nv12.len());
-                copy.extend_from_slice(nv12);
+            Picture::Cpu(nv12) if gain < 1.0 => {
+                let mut faded = sp_decoder::frame_pool::take(nv12.len());
                 let luma = (self.stride * self.height) as usize;
-                fade_nv12(&mut copy, luma, gain / self.gain);
-                Picture::Cpu(SharedFrame::new(copy))
+                fade_nv12_into(nv12, luma, gain, &mut faded);
+                Picture::Cpu(SharedFrame::new(faded))
             }
             video => video.clone(),
         }
@@ -322,8 +333,16 @@ impl DecodeProducer {
         let ended = match decoder.next_synced_within(wait)? {
             Synced::Frame(video, audio) => {
                 let gain = decoder.gain_at(video.timestamp_ms);
-                let item = self.frame((video, gain), audio, decoder.audio_ended(), taps);
-                return Ok(Next::Item(item));
+                let ended = decoder.audio_ended();
+                if gain < 1.0 {
+                    return Ok(self.faded_frame((video, gain), audio, ended, taps));
+                }
+                return Ok(Next::Item(self.frame(video, audio, ended, taps)));
+            }
+            // #376: an item's picture stands: a step like the held tail's.
+            Synced::Stands(ms, audio) => {
+                let at = (ms, decoder.gain_at(ms));
+                return Ok(self.held_step(at, audio, decoder.audio_ended(), taps));
             }
             Synced::NotReady => false,
             Synced::Ended => true,
@@ -341,11 +360,26 @@ impl DecodeProducer {
         self.after_the_video(decoder, taps)
     }
 
-    /// A decoded frame (its fade's gain already in it, #376) as a queue item,
-    /// offered to the taps.
-    fn frame(
+    /// A decoded frame inside its item's fade (#376): held whole, and handed
+    /// on as a step of the held picture at `gain`.
+    fn faded_frame(
         &mut self,
         (video, gain): (DecodedVideoFrame, f32),
+        audio: Vec<DecodedAudioFrame>,
+        audio_ended: bool,
+        taps: &DecodeTaps,
+    ) -> Next {
+        self.note_kind(&video);
+        let ms = video.timestamp_ms;
+        self.real_ms = ms;
+        self.held = Some(Held::of(&to_paced_frame(video, Vec::new(), 0)));
+        self.held_step((ms, gain), audio, audio_ended, taps)
+    }
+
+    /// A decoded frame as a queue item, offered to the taps.
+    fn frame(
+        &mut self,
+        video: DecodedVideoFrame,
         audio: Vec<DecodedAudioFrame>,
         audio_ended: bool,
         taps: &DecodeTaps,
@@ -359,7 +393,7 @@ impl DecodeProducer {
         self.current_ms = ms;
         self.real_ms = ms;
         let frame = to_paced_frame(video, audio, self.pts_offset_ms);
-        self.held = Some(Held::of(&frame, gain));
+        self.held = Some(Held::of(&frame));
         (frame, ms, audio_ended)
     }
 
@@ -385,7 +419,7 @@ impl DecodeProducer {
             return Ok(Next::End);
         }
         if let Some(last) = before_end {
-            self.held = Some(Held::of(&to_paced_frame(last, Vec::new(), 0), 1.0));
+            self.held = Some(Held::of(&to_paced_frame(last, Vec::new(), 0)));
         }
         if self.held.is_none() {
             return Ok(Next::End);

@@ -284,6 +284,7 @@ fn the_fast_forward_survives_a_picture_that_is_not_ready() {
                 break;
             }
             Synced::Ended => panic!("the video has frames"),
+            Synced::Stands(..) => panic!("only an item's picture stands"),
         }
     }
     assert_eq!(answers, [None, None, Some(700)]);

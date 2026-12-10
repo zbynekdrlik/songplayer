@@ -162,6 +162,20 @@ file twice plays two parts. A picture has none of them.
   (one `Error`, its answer) instead of playing from 0:00, and the
   fast-forward has neither the 600-frame give-up (which hands out a picture
   from before the target) nor the 15 s stall bound while it finds pictures.
+- **A tap, pause or stop acts during that search** (the second review): an
+  item's fast-forward gives way after each 5 ms look (`search_slice_end`), so
+  the producer sees a stop or a seek, and a command that waits ends an OPENED
+  item's pre-roll (`paced_producer::preroll_is_over`, asked once a slot). The
+  item still gets its one answer (`Started`), then the emit loop serves the
+  command, so `PlayAnswers` holds. A song's search and pre-roll are as before.
+- **A picture stands until the next one.** A recording of slides may have one
+  picture a minute (an upload keeps its frame times). So the first picture
+  after a start or a seek of an item is the last one at or before the target,
+  stamped AT the target, and one that stays over 500 ms (`STANDS_AFTER_MS`)
+  goes out again in steps of a frame period, each with its sound
+  (`Synced::Stands`; a gap's sound handed out at once overflows the pacer's
+  2 s). Once the end point was reached the held tail runs to it, also past
+  #257's 15 s.
 - **End:** the decoder takes the first picture at or past the armed end
   point for the video's end and cuts the sound at its sample, so everything
   after it is the natural end. `video_duration_ms()` is the end point then:
@@ -180,16 +194,20 @@ file twice plays two parts. A picture has none of them.
   on the position, never on an event: no new fade-in at a resume or a seek.
   It ends at the end point, else at the later of sound and picture. A range
   shorter than both fades gives each half. Played from before the start
-  point there is no fade-in (it would dip). The picture is scaled in the
-  decoded buffer (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
+  point there is no fade-in (it would dip). The picture is scaled
+  (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
   so the canvas, the blend, MAX, the preview and a program transition take
-  an ordinary picture. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
+  an ordinary picture. The producer holds the WHOLE picture and fades a copy
+  per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
   1080p picture, 0.78 ms for 4K, only inside the fades.
 - **`video_decode` = gpu:** an item with a fade opens in the base mode
   (`video_hw_decode`): a ring frame has no bytes to scale. Fade 0 stays
   GPU-resident.
 - **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least
   (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a tone clicks.
+  At an end point the decoder does it; where a sound STARTS the pacer does
+  (`Pacer::set_cut_edge`, `starts_cut`): only its alignment knows the first
+  sample that goes out, it drops the sound before the first picture.
 - **No item named** (a page opened before #376, ⏮ on the Dashboard's
   Player): the first item of that video. Loop's replay keeps the part.
 - **The bar while paused** (#380): the pipeline reports the picture a pause
@@ -208,8 +226,10 @@ file twice plays two parts. A picture has none of them.
   plays.
 - **A save never rebuilds what is under the finger:** the row is keyed on
   the item (its values are signals) and the tile's `<For>` key leaves the
-  points out (`Item::tile`). Saves and taps go through ONE `TaskQueue`, so a
-  tap right after a change plays with it, and a read of the presentation that
+  points out (`Item::tile`). An item's saves go out in order, one at a time
+  (`ItemQueues`, one queue per item), each aborted after 3 s; a tap waits for
+  its OWN item's saves, 3 s at most, never for another tile's or for another
+  tap, and one overtaken by a newer tap plays no more. A read of the presentation that
   overlaps a save is dropped (`saves`): it may carry the old points. A failed
   save puts the stored value back and says so in the row.
 - **Tests:** `split_sync_tests_part.rs`, `pacer_tests_trim.rs` (through the

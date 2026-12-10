@@ -291,6 +291,16 @@ impl AudioGridBuffer {
         (self.head == Some(expected), drop - pad)
     }
 
+    /// Let the sound rise from 0 to full over `over` samples from the buffered
+    /// sample `from` on (#376: a cut sound starts with no click).
+    pub fn raise_from(&mut self, from: usize, over: usize) {
+        for ch in &mut self.fifo {
+            for (k, sample) in ch.iter_mut().skip(from).take(over).enumerate() {
+                *sample *= k as f32 / over as f32;
+            }
+        }
+    }
+
     /// Prepend `k` samples of silence to every channel; the head moves back.
     fn pad_front(&mut self, k: usize) {
         for ch in &mut self.fifo {
