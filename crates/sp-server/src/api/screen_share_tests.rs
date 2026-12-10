@@ -195,3 +195,26 @@ async fn one_socket_too_many_is_refused() {
     seats.pop();
     assert_eq!(open_from(&url, &own).await, Ok(()));
 }
+
+/// The server's close frame must reach a page that still streams. A socket
+/// dropped with messages unread is reset, and the reset can take the frame
+/// with it (Windows, run 48483018862): the sharer then never reads why.
+#[tokio::test]
+async fn a_refused_page_that_still_streams_gets_its_close_frame() {
+    let (state, url) = serve().await;
+    let (mut first, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    first.send(Message::Text(HELLO.into())).await.unwrap();
+    let share = state.program_bus.share().clone();
+    wait_until("the first sharer", || share.session().is_some()).await;
+    let (mut second, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    second.send(Message::Text(HELLO.into())).await.unwrap();
+    wait_until("the refusal", || share.status().refused == 1).await;
+    let pcm = encode_frame(KIND_AUDIO, 0, &[0; 1920]);
+    for k in 0..50 {
+        let sent = second.send(Message::Binary(pcm.clone().into())).await;
+        assert!(sent.is_ok(), "message {k}: the connection was reset");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(close_code(&mut second).await, Some(4409));
+    assert_eq!(share.status().sound_frames, 0, "a refused page's sound");
+}

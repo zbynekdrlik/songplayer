@@ -45,6 +45,9 @@ pub const LIMITS: Limits = Limits {
 /// A send to a half-open socket is given up after this.
 const SEND_WAIT: Duration = Duration::from_secs(5);
 
+/// How long a page has to close its side after the server's close frame.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
 /// Why a socket silent for `silent` is closed now (`None`: it stays).
 pub fn overdue(sharing: bool, silent: Duration, limits: &Limits) -> Option<Close> {
     let (limit, code, reason) = if sharing {
@@ -142,7 +145,12 @@ async fn serve(mut socket: WebSocket, mut session: Session, limits: Limits) {
         let sent = timeout(SEND_WAIT, socket.send(Message::Close(Some(frame)))).await;
         if !matches!(sent, Ok(Ok(()))) {
             warn!("screen share: the close frame could not be sent");
+            return;
         }
+        // Read on until the page closed too: a socket dropped with messages
+        // unread is reset, and a reset can take the close frame with it.
+        let rest = async { while let Some(Ok(_)) = socket.recv().await {} };
+        let _ = timeout(CLOSE_WAIT, rest).await;
     }
 }
 

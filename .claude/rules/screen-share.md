@@ -22,7 +22,9 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   "už zdieľa: <name>"; a bad first message / hello / frame: 4400; no hello
   in 10 s: 4400; nothing from the page for 15 s: 4408, so a notebook asleep
   frees the seat — only its text / binary messages count, never a proxy's
-  ping). A page of another host is refused 403 before the upgrade
+  ping). After its close frame the server reads on until the page closed
+  (≤ 2 s): a socket dropped with messages unread is reset, and on Windows the
+  reset took the code and the reason with it. A page of another host is refused 403 before the upgrade
   (`origin_allowed`, Origin host = Host).
 - First a TEXT hello `{type:"hello", name, video:{codec "avc1.*", width,
   height}, audio:{rate, channels 2}|null}`; then BINARY `[kind][ts µs i64
