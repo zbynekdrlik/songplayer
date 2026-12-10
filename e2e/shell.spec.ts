@@ -57,10 +57,10 @@ test("notebook: the rail navigates, the title follows, the pills open Stav", asy
 
   // The program bar's groups.
   await expect(page.getByTestId("program-group-music")).toContainText("Hudba");
-  await expect(page.getByTestId("program-group-other")).toContainText("Ostatné");
-  await expect(
-    page.getByTestId("program-group-other").getByTestId("program-cut").filter({ hasText: "Blank" }),
-  ).toHaveCount(1);
+  // #379: Blank has its own place; "Ostatné" shows only with OBS manuál or
+  // the share.
+  await expect(page.getByTestId("program-group-other")).toHaveCount(0);
+  await expect(page.getByTestId("program-control").getByTestId("program-cut").last()).toHaveText("Blank");
   await expect(page.getByTestId("program-group-presentations")).toHaveCount(0);
 
   // A fine segment is a pill with its short name; its text stays the tooltip.

@@ -102,8 +102,8 @@ with pause and seek. Design: #362 comment.
 - **Playing** (ROZHODNUTÉ, owner 7.12.2026: "1"): a tap plays the item OFF
   program through the existing `POST /api/v1/playlists/{id}/play-video`;
   "Na program" cuts the program to the presentation (`POST
-  /api/v1/program/cut`, the program control's route, its 409 reasons in
-  Slovak); an item already playing off program goes on, now on the wall,
+  /api/v1/program/cut`, the shared `CutButton`, #379: red only while the
+  program's source is this presentation); an item already playing off program goes on, now on the wall,
   and from then a tap plays on the wall. NOTHING starts an item by itself:
   `VideoSelector::select_next` returns `None` for kind `presentation` (a
   cut, an item's end, ⏭, a failed item). Review round 3 measured why not

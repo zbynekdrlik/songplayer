@@ -19,6 +19,7 @@ paths:
   - "crates/sp-server/src/playback/band_pool*.rs"
   - "crates/sp-server/src/playback/paced_output*.rs"
   - "crates/sp-server/src/api/program*.rs"
+  - "sp-ui/src/components/program.rs"
   - "sp-ui/src/components/program_control.rs"
   - "e2e/program-control.spec.ts"
   - "crates/sp-core/src/program_refusal.rs"
@@ -450,9 +451,10 @@ side does (`program_output_ndi.rs`, an impl split of `ProgramOutput`;
   by sp-ui + e2e); #221 lane 3 removed its sender fields (`connections`,
   `sender_url`, `burn_on`, `recovery_step`): the receivers are SP-program's,
   here.
-- sp-ui `ProgramControl` (dashboard, testids `program-control`,
+- sp-ui `ProgramControl` (#379: the program bar of EVERY page, its state, cut
+  and button in `components/program.rs`, `sp-ui-frontend.md`; testids `program-control`,
   `program-source`, `program-cut` + `data-playlist-id` + `aria-pressed`,
-  `program-error`) polls `GET /api/v1/program` through `store::poll_into`.
+  `program-error`) reads the app's one poll of `GET /api/v1/program`.
   #221: a playlist listed in `cut_refused` has its `program-cut` button
   DISABLED (`prop:disabled`, a per-button `Memo` of
   `ProgramState::refusal`) with the reason's Slovak `title`; the rest keep

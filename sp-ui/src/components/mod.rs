@@ -26,7 +26,8 @@ pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;
 pub mod preview_video;
-pub mod program_control; // #209 the Program control (NDI SP-program)
+pub mod program; // #379 the program for the whole app: one poll, one cut, one cut button
+pub mod program_control; // #209 / #379 the program bar, on every page
 pub mod resolume_hosts;
 pub mod selection;
 pub mod settings_cat;

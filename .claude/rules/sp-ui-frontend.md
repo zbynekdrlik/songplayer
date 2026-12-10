@@ -12,6 +12,7 @@ paths:
   - "e2e/player-paused.spec.ts"
   - "e2e/dashboard-selector.spec.ts"
   - "e2e/shell.spec.ts"
+  - "e2e/program-bar.spec.ts"
   - "e2e/overview.spec.ts"
   - "crates/sp-core/src/shell*.rs"
 ---
@@ -1012,7 +1013,7 @@ form every other key.
 ## Telling a refused POST from a failure: `api::post_json_status` (#221)
 
 `api::post_json` folds every failure into one string. A caller that must
-act on the STATUS or read the error BODY (the Program control's 409 refusal
+act on the STATUS or read the error BODY (the program cut's 409 refusal
 `{reason, error}`) calls `api::post_json_status` (`Err((status, body))`;
 `(0, error)` with no answer or an undecodable 2xx) and formats every other
 failure with `api::post_error(path, e)`, the one message `post_json` itself
@@ -1085,7 +1086,7 @@ the existing components (#256: no redesign); design record on #266.
   `.sel-ndi` + the genlock badge; `playlist-picker-status` with
   `data-status` (`on_program` / `off_program` / `paused` / `idle` /
   `unknown`); `status-on_program` is the PROGRAM row's red (`--error`, as
-  `.program-cut-on`), its box always there (`visibility: hidden` until
+  `.cut-on`), its box always there (`visibility: hidden` until
   known) so a row keeps its height.
 - **A page load opens on the program.** The persisted pick seeds the
   selection unpinned (it shows only until the replay told every state —
@@ -1201,6 +1202,36 @@ stream that stops is no model of a live one.
   pushed the 390 px page sideways (`fieldset { min-width: 0 }` globally).
   `e2e/shell.spec.ts` checks `scrollWidth <= clientWidth` on each page it
   walks.
+
+### #379 the program bar (every page) and the ONE cut button
+
+- `App` mounts `ProgramControl` ONCE, as the FIRST child of `.app-main`,
+  `position: sticky; top: 0`. Never put anything above it and never mount it
+  in a page: the top bar under it changes its height (the health texts,
+  `/stav`), and a cut button that moves gets clicked by mistake. A link to
+  another page goes through `app::open_page`, never a page load.
+- Amber border (`--warning`) + "⚠ Klik hneď prepína program" = a click there
+  cuts at once, no question. Only cuts are inside it.
+- `components/program.rs` = the app's one program: `Program` (context: the
+  one poll of `GET /api/v1/program`, `source`, `outputs`, `cut`, `error`) and
+  `CutButton`. A page never polls the program and never posts a cut itself.
+  RED (`.cut-on`) = the button's source IS `Program::source`, nothing else:
+  not the player's state, not a base colour. A page's own main cut takes the
+  class `cut-main` (large, neutral). `.cut-on` changes no size.
+- `Program::read` drops a poll's answer asked for before a cut (`turn`), or
+  the old source flashes back after a click.
+- Its height is bounded: 2 rows of sources reserved, 3 at most, then they
+  scroll (81 px at 1400 and 1280 with 17 sources, 140 px at 901–1150); ≤ 900
+  px ONE 44 px row swiped sideways beside Blank (82 px). What else is sticky
+  takes `top: calc(var(--program-bar-max) + …)`.
+- The row scrolls to the source on program only on load and when a page is
+  opened, never on a cut and never while a finger is on it
+  (`show_on_program`, `touched`).
+- A spec's touch swipe = CDP `Input.dispatchTouchEvent` (start, ten moves,
+  end); `Input.synthesizeScrollGesture` scrolls nothing in the headless shell.
+- A post-deploy spec with raw `page.mouse` must centre its target first
+  (`box-api.ts` `centreForDrag`): the sticky bar is at the top of EVERY page,
+  and a blind click there cuts the live program.
 
 ### #248 Prehľad (three columns)
 

@@ -3,14 +3,14 @@
 
 use leptos::prelude::*;
 
-use crate::components::{
-    download_queue, playlist_picker, playlist_workspace, program_control, selection,
-};
+use crate::app::{Page, open_page};
+use crate::components::{download_queue, playlist_picker, playlist_workspace, selection};
 use crate::store::DashboardStore;
 
 #[component]
 pub fn DashboardPage() -> impl IntoView {
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
+    let page = expect_context::<RwSignal<Page>>();
 
     // #194 r3: playlists are loaded once at the app level (`App`), so every
     // page — not only the Dashboard — has `store.playlists`. The Dashboard no
@@ -54,9 +54,22 @@ pub fn DashboardPage() -> impl IntoView {
     view! {
         <div class="dashboard">
             // #248: the page's title is the top bar's ("Program").
-            // #209: SongPlayer's own program output (NDI SP-program) — which
-            // playlist is on program, and a cut on click.
-            <program_control::ProgramControl />
+            // #379: the program bar is the shell's (`App`), on every page.
+            // #360: where this computer shares. No cut, so not in the bar.
+            <a
+                class="program-share-link"
+                data-testid="program-share-link"
+                href="/zdielat"
+                on:click=move |ev| {
+                    // A new tab or window (Ctrl / Shift / ⌘) stays the browser's.
+                    if !(ev.ctrl_key() || ev.shift_key() || ev.meta_key()) {
+                        ev.prevent_default();
+                        open_page(page, Page::Share);
+                    }
+                }
+            >
+                "Zdieľať obrazovku z tohto počítača…"
+            </a>
 
             <div class="error-banner">
                 {move || {

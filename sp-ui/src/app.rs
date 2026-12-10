@@ -21,7 +21,7 @@ pub enum Page {
     /// #248: `/stav`, the health bar's every text and the audio panel.
     Status,
     /// #360: `/zdielat`, share this computer's screen (no tab: the Program
-    /// control links here).
+    /// page links here).
     Share,
 }
 
@@ -99,6 +99,13 @@ fn push_path(path: &str) {
     }
 }
 
+/// Open a page in the app: the address bar follows, so a reload lands on it.
+/// Never a page load, which would mount the program bar anew (#379).
+pub fn open_page(page: RwSignal<Page>, target: Page) {
+    page.set(target);
+    push_path(target.as_path());
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let store = DashboardStore::new();
@@ -126,12 +133,10 @@ pub fn App() -> impl IntoView {
     // #256: record how the dashboard is used (never in an automated session).
     crate::usage::install(page);
 
-    // When the user clicks a tab, also update the address bar so a
-    // subsequent reload lands on the same page.
-    let go = move |target: Page| {
-        page.set(target);
-        push_path(target.as_path());
-    };
+    let go = move |target: Page| open_page(page, target);
+
+    // #379: the program, polled once for the whole app.
+    crate::components::program::Program::install();
 
     // Start WebSocket connection.
     crate::ws::connect(store);
@@ -221,6 +226,9 @@ pub fn App() -> impl IntoView {
                 </button>
             </nav>
             <div class="app-main">
+                // #379: on every page, mounted once. FIRST: the top bar under
+                // it changes its height, and nothing may move a cut button.
+                <crate::components::program_control::ProgramControl />
                 <header class="topbar" data-testid="topbar">
                     <span class="brand">"SongPlayer"</span>
                     <span class="page-title" data-testid="page-title">{move || page.get().title()}</span>

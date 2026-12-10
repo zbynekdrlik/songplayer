@@ -116,7 +116,7 @@ test("a presentation is made, filled with files in parts, reordered, played and 
   const cut = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/v1/program/cut"));
   await page.getByTestId("presentation-to-program").click();
   expect((await cut).postDataJSON()).toEqual({ source: Number(id) });
-  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia je na programe.");
+  await expect(page.getByTestId("presentation-to-program")).toHaveText("● Na programe");
 
   // Deleting (in the page's ⋯) asks once more, then the presentation is gone.
   await page.getByTestId("presentation-menu").click();
