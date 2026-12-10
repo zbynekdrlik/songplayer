@@ -80,10 +80,6 @@ impl ShareInput {
         }
     }
 
-    pub fn shared(&self) -> &Arc<ShareShared> {
-        &self.shared
-    }
-
     /// A run of missed boundaries was skipped (the loop's resync).
     pub fn note_resync(&mut self) {
         self.resyncs += 1;
@@ -211,7 +207,7 @@ impl ShareInput {
 /// The thread body: service every grid boundary on `clock` (the program
 /// wall domain) until the shared stop flag is set.
 pub fn run_share_loop(input: &mut ShareInput, bus: &ProgramBus, clock: &mut dyn VbanClock) {
-    let shared = input.shared().clone();
+    let shared = input.shared.clone();
     shared.set_running(true);
     let mut last: Option<i64> = None;
     while !shared.is_stopped() {

@@ -18,7 +18,7 @@ use crate::playback::vban_out::VbanClock;
 use crate::screen_share::ShareShared;
 use crate::screen_share::decode::tests::Fake;
 use crate::screen_share::decode::{Decode, MakeDecoder};
-use crate::screen_share::tests::hello;
+use crate::screen_share::tests::{hello, logged};
 use crate::screen_share::video::AccessUnit;
 
 const T0: i64 = 17_900_000_000_000_000;
@@ -106,6 +106,9 @@ fn nobody_shares_the_input_owns_its_boundaries_with_standby() {
     let st = r.shared.status();
     assert_eq!(st.state, STATE_IDLE);
     assert_eq!(st.boundaries, 3);
+    // Connected, but not on the input before its next boundary.
+    r.shared.claim(&hello("NB", Some(48_000))).unwrap();
+    assert_eq!(r.shared.status().state, STATE_IDLE);
 }
 
 #[test]
@@ -242,6 +245,7 @@ fn a_refused_sound_rate_plays_the_picture_alone() {
     r.decode_all();
     let jobs = r.run(1, 1);
     assert_eq!(jobs[0].width, 4, "placed by arrival, with no sound");
+    assert_eq!(r.shared.status().state, STATE_PLAYING);
 }
 
 /// A clock that only moves when the loop sleeps (paced virtual time), with
@@ -388,4 +392,49 @@ fn a_new_session_never_inherits_the_old_one_s_sound_or_faults() {
     );
     assert!(jobs.iter().all(|j| j.width == 4));
     assert_eq!(r.shared.status().underruns, 0);
+}
+
+/// The sound stage runs on the boundaries' own time, in seconds: the same
+/// sound through a stage stepped by hand gives the same correction.
+#[test]
+fn the_sound_stage_is_stepped_in_seconds() {
+    use crate::screen_share::audio_stage::AudioStage;
+    use crate::screen_share::playout::Playout;
+    let mut r = rig(false);
+    let g = r.shared.claim(&hello("NB", Some(48_000))).unwrap();
+    let mut stage = AudioStage::new();
+    stage.start(48_000, 1).unwrap();
+    let mut playout = Playout::with_epoch(48_000, 1);
+    let mut push = |r: &Rig, p: &mut Playout, frames: usize| {
+        r.shared.push_audio(g, 0, &vec![0.25; 2 * frames]);
+        p.push(0, &vec![0.25; 2 * frames]);
+    };
+    push(&r, &mut playout, 19_200);
+    let mut at = b(1);
+    for k in 0..900 {
+        // 200 ms too deep from the second boundary on.
+        push(&r, &mut playout, if k == 1 { 11_200 } else { 1_600 });
+        r.input.service(at, &r.bus);
+        stage.step(at as f64 / 1e7, &mut playout);
+        at = strict_next_boundary_100ns(at, GENLOCK_GRID_FPS);
+    }
+    let want = stage.status().ppm;
+    assert!(want.abs() > 1.0, "no correction to compare: {want}");
+    assert_eq!(r.shared.status().ppm, want);
+}
+
+#[test]
+fn a_gap_in_the_sound_is_logged_once_and_running_sound_never() {
+    let mut r = rig(false);
+    let g = r.shared.claim(&hello("NB", Some(48_000))).unwrap();
+    for k in 0..45 {
+        r.shared.push_audio(g, k * 10_000, &[0.25; 960]);
+    }
+    let gap = "a gap in the sound";
+    let text = logged(|| drop(r.run(1, 8)));
+    assert_eq!(r.shared.status().state, STATE_PLAYING);
+    assert_eq!(text.matches(gap).count(), 0, "{text}");
+    let text = logged(|| drop(r.run(9, 40)));
+    assert_eq!(r.shared.status().underruns, 1);
+    assert_eq!(text.matches(gap).count(), 1, "{text}");
 }
