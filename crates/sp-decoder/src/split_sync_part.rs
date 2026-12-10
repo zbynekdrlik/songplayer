@@ -241,12 +241,15 @@ impl SplitSyncedDecoder {
             }
             None => return Ok(None),
         };
-        let at_ms = from + held_offset_ms(steps + 1, self.video.frame_rate());
+        // The step counter moves by methods, never `+`: its `+` -> `*` mutant
+        // left `steps` where it was, so the same step came back for ever and
+        // took the CI runner down (run 48669799729, shard 92/94, no log).
+        let at_ms = from + held_offset_ms(steps.saturating_add(1), self.video.frame_rate());
         if at_ms >= until {
             return Ok(None);
         }
         if let Some(playing) = &mut self.part {
-            playing.standing = Some((from, steps + 1));
+            playing.standing = Some((from, steps.saturating_add(1)));
         }
         // Whatever comes next goes on from here, never back before it.
         self.held.late_ms = Some(at_ms);
