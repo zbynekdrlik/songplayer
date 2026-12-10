@@ -211,12 +211,19 @@ test("a sharing page that never saw another source goes back to Blank, and offer
   await sharer.goto("/zdielat");
   await sharer.getByTestId("share-start").click();
   await expect(sharer.getByTestId("share-status")).toContainText("Zdieľa sa", { timeout: 15_000 });
-  expect((await request.post("/api/v1/program/cut", { data: { source: -3 } })).status()).toBe(200);
 
-  // A second /zdielat opened while the share is on program.
+  // A second /zdielat while the other tab shares, the share off program:
+  // this page shares nothing, so it offers no cut to the share.
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-program-state")).toHaveText("○ Zdieľanie NB nie je na programe");
+  await expect(sharer.getByTestId("share-cut-on")).toBeVisible();
+  await expect(page.getByTestId("share-cut-on")).toHaveCount(0);
+
+  // The share is cut to program elsewhere, and this page is reloaded: it
+  // never saw another source on program.
+  expect((await request.post("/api/v1/program/cut", { data: { source: -3 } })).status()).toBe(200);
   await page.goto("/zdielat");
   await expect(page.getByTestId("share-program-state")).toHaveText("● Zdieľanie NB je na programe");
-  // This page shares nothing: no cut to the share from here.
   await expect(page.getByTestId("share-cut-on")).toHaveCount(0);
   const back = page.getByTestId("share-cut-back");
   await expect(back).toHaveText("Späť na program: Blank");
