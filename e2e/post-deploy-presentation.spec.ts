@@ -87,25 +87,37 @@ test("the box serves the installable app and its share target (#362, Android Web
 });
 
 // #380: the box's own ffmpeg knows every argument of the seek bar's pictures.
-// Two short contained runs that only read a song's file; nothing is played.
+// Two short contained runs that only read a song's file; nothing is played. A
+// strip is kept once made, so each run asks for another song's.
 test("the box makes the seek bar's pictures of a song (#380)", async ({ request }) => {
-  test.setTimeout(120_000);
-  type Video = { id: number; normalized: boolean };
-  const playlists: { id: number }[] = await (await request.get("/api/v1/playlists")).json();
-  let song: Video | undefined;
-  for (const p of playlists) {
-    const videos: Video[] = await (await request.get(`/api/v1/playlists/${p.id}/videos`)).json();
-    song ??= videos.find((v) => v.normalized);
+  test.setTimeout(240_000);
+  const playlists: { id: number; kind?: string }[] = await (await request.get("/api/v1/playlists")).json();
+  const songs: number[] = [];
+  for (const p of playlists.filter((p) => p.kind !== "presentation")) {
+    const videos: { id: number; normalized: boolean }[] = await (
+      await request.get(`/api/v1/playlists/${p.id}/videos`)
+    ).json();
+    songs.push(...videos.filter((v) => v.normalized).map((v) => v.id));
   }
-  expect(song, "a downloaded song").toBeDefined();
-  for (const what of ["5", "at/30000"]) {
-    const started = Date.now();
-    const picture = await request.get(`/api/v1/videos/${song!.id}/scrub/${what}`, { timeout: 40_000 });
-    const took = Date.now() - started;
-    expect(picture.status(), `${what}: 204 = under the memory floor or no picture`).toBe(200);
-    const jpeg = await picture.body();
+  expect(songs.length, "downloaded songs").toBeGreaterThan(0);
+  const now = Math.floor(Date.now() / 1000);
+  const song = songs[now % songs.length];
+  for (const what of [String(now % 10), "at/30000"]) {
+    let jpeg = Buffer.alloc(0);
+    // 204 = too little free memory just now (a heavy job runs), or no picture.
+    await expect
+      .poll(
+        async () => {
+          const started = Date.now();
+          const picture = await request.get(`/api/v1/videos/${song}/scrub/${what}`, { timeout: 40_000 });
+          console.log(`#380 video ${song} scrub/${what}: ${picture.status()} in ${Date.now() - started} ms`);
+          jpeg = await picture.body();
+          return picture.status();
+        },
+        { timeout: 90_000, intervals: [5_000] },
+      )
+      .toBe(200);
     expect(jpeg.subarray(0, 2).toString("hex"), "a JPEG").toBe("ffd8");
-    console.log(`#380 scrub/${what}: ${took} ms, ${jpeg.length} bytes`);
   }
 });
 

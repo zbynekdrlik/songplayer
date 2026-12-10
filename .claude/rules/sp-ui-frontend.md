@@ -892,7 +892,8 @@ every way to seek, `SeekRow` = the view, `Seek::listen` = the keys) and
 - **The pointer is read by us** (`knob_hold`, `pointer_ms`, pointer capture);
   the range's own drag is off (`preventDefault` on `mousedown` / `touchstart`),
   because not every browser's range jumps to a tap. `input` / `change` are left
-  for assistive technology and `fill()`. A press on the knob moves nothing and
+  for the range's own keys, assistive technology and `fill()`, and settle like
+  a step. A press on the knob moves nothing and
   sends nothing. `KNOB_PX` = `--knob` in `style.css`: change both.
 - **A song change ends the drag** (`drop_hold`): its place was the last song's.
 - **The pictures:** `<img>`s of `GET /api/v1/videos/{id}/scrub/{strip}`
@@ -903,11 +904,16 @@ every way to seek, `SeekRow` = the view, `Seek::listen` = the keys) and
   paused, over the preview's box; gone at play, at a song change and when the
   position is no longer that place (another page sought on). An `<img>` only:
   nothing reaches the pipeline or the program.
+- **Left while something is on its way** (the review): an `<img>` with a
+  `load` handler drops its `src` in `on_cleanup`, or the late event calls a
+  dropped closure; a task's end writes a signal with `try_set`, never
+  `Callback::run`, which panics once its page is gone. Only a `pageerror`
+  listener sees either.
 - **Keys:** one `keydown` listener on the window, there as long as the Player.
   It wins over a focused button (a tile just tapped would start over by its own
-  Space; Enter still presses), and gives way to a modifier, a field
-  (`input` except `.player-seek`, `textarea`, `select`, `contenteditable`) and
-  an open dialog. A new overlay that takes keys is a `<dialog>` or carries
+  Space; Enter still presses), and gives way with no song in the Player, to a
+  modifier, a field (`input` except `.player-seek`, `textarea`, `select`,
+  `contenteditable`), a `.pres-menu` item and an open dialog. A new overlay that takes keys is a `<dialog>` or carries
   `role="dialog"`. Firefox clicks a button at Space's KEYUP, so that is
   cancelled too.
 - **Space never cuts:** `CutButton` cancels its keyup on every page. Enter cuts.

@@ -30,6 +30,7 @@ test.beforeEach(async ({ page, request }) => {
   page.on("console", (msg) => {
     if (msg.type() === "error" || msg.type() === "warning") consoleMessages.push(`[${msg.type()}] ${msg.text()}`);
   });
+  page.on("pageerror", (e) => consoleMessages.push(`[uncaught] ${e.message}`));
   page.on("request", (r) => {
     const what = /\/api\/v1\/(?:playback\/\d+\/(seek|play|pause)|program\/(cut))$/.exec(r.url());
     if (!what || r.method() !== "POST") return;
@@ -241,6 +242,45 @@ test("paused: the place sought to stays, with its picture in the Player only, un
   await expect(picture).toBeHidden();
 });
 
+test("the paused picture is of the place it stands on, never an older one", async ({ page, request }) => {
+  const picture = page.getByTestId("paused-picture");
+  // Sought while it played, paused later: no picture claims the old place.
+  await player(page, request, 60_000);
+  await page.getByTestId("player-start").click();
+  await expect.poll(seeks).toEqual([0]);
+  await tick(request, 1_000, true);
+  await expect(page.getByTestId("player-playpause")).toHaveText("▶ Prehrať");
+  await page.waitForTimeout(300);
+  await expect(picture).toBeHidden();
+  // Sought while paused: its picture. The next video's same place has none.
+  await page.getByTestId("player-start").click();
+  await expect(picture).toHaveAttribute("data-exact", "true");
+  await request.post("/__mock/scrub", { data: { none: true } });
+  await tick(request, 50_000, true, { video_id: 345, song: "Ďalšia" });
+  await expect(page.getByTestId("player-title")).toContainText("Ďalšia");
+  await page.getByTestId("player-start").click();
+  await expect.poll(() => asks(request)).toEqual(["345/scrub/at/0"]);
+  await page.waitForTimeout(300);
+  await expect(picture).toBeHidden();
+});
+
+test("leaving the page with a seek or a picture on its way breaks nothing", async ({ page, request }) => {
+  await player(page, request, 60_000, true);
+  await page.route("**/api/v1/playback/*/seek", async (route) => {
+    await new Promise((done) => setTimeout(done, 800));
+    await route.fulfill({ status: 204 });
+  });
+  await request.post("/__mock/scrub", { data: { delay_ms: 800 } });
+  const at = await spot(page, 150_000);
+  await page.mouse.click(at.x, at.y); // a strip, an exact picture and a seek
+  await expect.poll(async () => (await asks(request)).length).toBe(2);
+  await page.getByTestId("nav-status").click();
+  await expect(page.getByTestId("status-page")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.getByTestId("nav-dabing").click();
+  await expect(page.getByTestId("player-seek")).toBeEnabled();
+});
+
 test("'Na začiatok' and the steps, playing and paused; quick steps add up into one seek", async ({ page, request }) => {
   for (const paused of [false, true]) {
     await player(page, request, 60_000, paused);
@@ -274,6 +314,15 @@ test("keys: arrows 5 s, Home, Space; a held arrow is one seek", async ({ page, r
   expect(await shown(page)).toBe(85_000);
   await page.waitForTimeout(600);
   expect(asked).toEqual(["seek 85000"]);
+
+  // The bar's own keys, once it has the focus.
+  asked = [];
+  await page.getByTestId("player-seek").focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.down("ArrowUp");
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.press("End");
+  await page.waitForTimeout(600);
+  expect(asked).toEqual(["seek 90000"]);
 
   asked = [];
   for (const key of ["Home", "Space"]) {

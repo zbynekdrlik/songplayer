@@ -38,7 +38,10 @@ pub struct Seek {
     still: Signal<bool>,
     /// Where "Na začiatok" goes: an item's start point, else 0.
     start_ms: Signal<u64>,
-    report: Callback<Result<(), String>>,
+    /// The Player's error line. A signal, not a callback: an answer may come
+    /// after the page was left.
+    error: RwSignal<Option<String>>,
+    paused: Memo<bool>,
     pub video_id: Memo<i64>,
     /// The place under the finger, or the one the presses add up to.
     held: RwSignal<Option<u64>>,
@@ -61,7 +64,7 @@ impl Seek {
         store: DashboardStore,
         still: Signal<bool>,
         start_ms: Signal<u64>,
-        report: Callback<Result<(), String>>,
+        error: RwSignal<Option<String>>,
     ) -> Self {
         let info = move || store.now_playing.with(|all| all.get(&playlist).cloned());
         let held = RwSignal::new(None);
@@ -82,7 +85,8 @@ impl Seek {
             store,
             still,
             start_ms,
-            report,
+            error,
+            paused,
             video_id,
             held,
             grabbed: RwSignal::new(false),
@@ -157,13 +161,16 @@ impl Seek {
             target_ms,
             committed_at_ms: now_ms(),
         }));
-        self.sought.set(Some(target_ms));
+        if self.paused.get_untracked() {
+            self.sought.set(Some(target_ms));
+        }
         leptos::task::spawn_local(async move {
-            let sent = api::seek_playlist(self.playlist, target_ms).await;
-            if sent.is_err() {
+            let failed = api::seek_playlist(self.playlist, target_ms).await.err();
+            if failed.is_some() && self.sought.try_get_untracked() == Some(Some(target_ms)) {
                 let _ = self.sought.try_set(None);
             }
-            self.report.run(sent);
+            let line = failed.map(|why| format!("Pretáčanie zlyhalo: {why}"));
+            let _ = self.error.try_set(line);
         });
     }
 
@@ -181,7 +188,11 @@ impl Seek {
             return;
         }
         let from = untrack(|| self.shown());
-        let target = seek_target_ms(from, delta_ms, untrack(|| self.length_ms()));
+        self.settle(seek_target_ms(from, delta_ms, untrack(|| self.length_ms())));
+    }
+
+    /// Show `target` now, send it when no other press follows.
+    fn settle(self, target: u64) {
         self.held.set(Some(target));
         self.turn.update_value(|t| *t = t.wrapping_add(1));
         let mine = self.turn.get_value();
@@ -195,13 +206,17 @@ impl Seek {
 
     /// The Player's keys while it is on the page. They win over a focused
     /// button: a tile just tapped has the focus, and its own Space would start
-    /// it over. Enter still presses it.
-    pub fn listen(self, play_pause: Callback<()>) {
+    /// it over. Enter still presses it. With no song in the Player they are the
+    /// page's own.
+    pub fn listen(self, has_song: Memo<bool>, play_pause: Callback<()>) {
         // Firefox clicks a button at Space's keyup.
         let took_space = StoredValue::new(false);
         let down = window_event_listener(leptos::ev::keydown, move |ev| {
             let modified = ev.ctrl_key() || ev.alt_key() || ev.meta_key() || ev.shift_key();
-            let elsewhere = ev.default_prevented() || modified || belongs_elsewhere(&ev);
+            let elsewhere = ev.default_prevented()
+                || modified
+                || !has_song.get_untracked()
+                || belongs_elsewhere(&ev);
             let Some(act) = key_act(&ev.key(), ev.repeat(), elsewhere) else {
                 return;
             };
@@ -238,9 +253,9 @@ fn show(held: Option<u64>, live_ms: u64, pending: Option<PendingSeek>) -> u64 {
 }
 
 /// The key is for a field (text, a fader, a list; the seek bar is the
-/// Player's own) or for an open dialog.
+/// Player's own), an open menu's item or an open dialog.
 fn belongs_elsewhere(ev: &leptos::ev::KeyboardEvent) -> bool {
-    const FIELDS: &str = "input:not(.player-seek), textarea, select, [contenteditable]";
+    const FIELDS: &str = "input:not(.player-seek), textarea, select, [contenteditable], .pres-menu";
     const DIALOGS: &str = "dialog[open], [role=dialog], [aria-modal=true]";
     let target = ev
         .target()
@@ -255,6 +270,11 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
     let bar = NodeRef::<Input>::new();
     // How far from the knob's centre the pointer took it.
     let hold = StoredValue::new(0.0_f64);
+    // Which pointer: a mouse that moves during a finger's drag is not it.
+    let pointer = StoredValue::new(0_i32);
+    let mine = move |ev: &leptos::ev::PointerEvent| {
+        seek.grabbed.get_untracked() && ev.pointer_id() == pointer.get_value()
+    };
     // `x` on the bar, and the bar's width.
     let on_bar = move |ev: &leptos::ev::PointerEvent| {
         let rect = bar.get_untracked()?.get_bounding_client_rect();
@@ -262,7 +282,11 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
     };
     let length = move || untrack(|| seek.length_ms());
     let on_down = move |ev: leptos::ev::PointerEvent| {
-        if ev.button() != 0 || !ev.is_primary() || !has_content.get_untracked() || length() == 0 {
+        if ev.button() != 0
+            || seek.grabbed.get_untracked()
+            || !has_content.get_untracked()
+            || length() == 0
+        {
             return;
         }
         let Some((x, width)) = on_bar(&ev) else {
@@ -287,11 +311,11 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
                 seek.held.set(Some(pointer_ms(x, width, length())));
             }
         }
+        pointer.set_value(ev.pointer_id());
         seek.grabbed.set(true);
     };
     let on_move = move |ev: leptos::ev::PointerEvent| {
-        if seek.grabbed.get_untracked()
-            && ev.is_primary()
+        if mine(&ev)
             && let Some((x, width)) = on_bar(&ev)
         {
             let ms = pointer_ms(x - hold.get_value(), width, length());
@@ -300,8 +324,8 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
             }
         }
     };
-    let release = move || {
-        if seek.grabbed.get_untracked() {
+    let on_up = move |ev: leptos::ev::PointerEvent| {
+        if mine(&ev) {
             match seek.held.get_untracked() {
                 Some(ms) => seek.send(ms),
                 None => seek.drop_hold(),
@@ -328,19 +352,22 @@ pub fn SeekRow(seek: Seek, has_content: Memo<bool>) -> impl IntoView {
                 prop:disabled=off
                 on:pointerdown=on_down
                 on:pointermove=on_move
-                on:pointerup=move |ev| if ev.is_primary() { release() }
-                on:pointercancel=move |ev| if ev.is_primary() { seek.drop_hold() }
+                on:pointerup=on_up
+                on:pointercancel=move |ev| if mine(&ev) { seek.drop_hold() }
+                on:lostpointercapture=move |ev| if mine(&ev) { seek.drop_hold() }
                 // The browser's own drag of the range: the pointer is read above.
                 on:mousedown=move |ev| ev.prevent_default()
                 on:touchstart=move |ev| ev.prevent_default()
-                // Assistive technology moves the range itself.
+                // The range's own keys (up, down, a page) and assistive
+                // technology. Its End would end the song.
+                on:keydown=move |ev| if ev.key() == "End" { ev.prevent_default() }
                 on:input=move |ev| if let Ok(ms) = event_target_value(&ev).parse() {
                     seek.held.set(Some(ms));
                 }
                 on:change=move |_| if let (false, Some(ms)) =
                     (seek.grabbed.get_untracked(), seek.held.get_untracked())
                 {
-                    seek.send(ms);
+                    seek.settle(ms);
                 }
             />
         </div>

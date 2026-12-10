@@ -107,15 +107,21 @@ fn strip_args(video: &Path, length_ms: u64, n: usize, out: &Path) -> Vec<OsStrin
 
 /// The picture that stands at `ms`: the last one not after it (a recording of
 /// slides may have one a minute), the last of all past the end. Each picture
-/// from the key one before it is written over the one before.
-fn exact_args(video: &Path, ms: u64, out: &Path) -> Vec<OsString> {
+/// from the key one before it is written over the one before. `first`: the
+/// file's first picture, for a place before it. The times are the file's own
+/// (`-seek_timestamp`, `-copyts`): its first picture may not be at 0.
+fn exact_args(video: &Path, ms: u64, first: bool, out: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-y", "-noaccurate_seek"]
         .map(Into::into)
         .into();
-    args.extend(["-ss".into(), seconds(ms).into(), "-copyts".into()]);
+    args.extend(["-seek_timestamp".into(), "1".into(), "-ss".into()]);
+    args.extend([seconds(ms).into(), "-copyts".into()]);
     args.extend(["-i".into(), video.into(), "-vf".into()]);
-    let end = seconds(ms + 1);
-    args.push(format!("trim=end={end},scale={EXACT_W}:-2,setpts=N/(25*TB)").into());
+    let end = match first {
+        true => "end_frame=1".to_string(),
+        false => format!("end={}", seconds(ms + 1)),
+    };
+    args.push(format!("trim={end},scale={EXACT_W}:-2,setpts=N/(25*TB)").into());
     args.extend(["-r", "25", "-update", "1", "-q:v", "4"].map(Into::into));
     args.push(out.into());
     args
@@ -189,7 +195,10 @@ pub async fn picture_at(m: &Maker<'_>, video_id: i64, ms: u64) -> Result<Option<
     }
     // One name: a run cut off by a page that left is written over by the next.
     let temp = m.cache_dir.join("player_picture.making.jpg");
-    if !thumb::run(&temp, exact_args(&files.video, ms, &temp), m.transcoder).await? {
+    let args = |first| exact_args(&files.video, ms, first, &temp);
+    if !thumb::run(&temp, args(false), m.transcoder).await?
+        && !thumb::run(&temp, args(true), m.transcoder).await?
+    {
         return Ok(None);
     }
     let made = tokio::fs::read(&temp).await;

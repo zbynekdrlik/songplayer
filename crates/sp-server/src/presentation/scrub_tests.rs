@@ -158,6 +158,43 @@ async fn with_too_little_memory_no_ffmpeg_runs_and_there_is_no_picture() {
     assert!(ffmpeg.runs().is_empty());
 }
 
+/// A rename in progress keeps the files: no ffmpeg opens them meanwhile.
+#[tokio::test]
+async fn a_picture_waits_for_the_song_files() {
+    let (pool, dir, id) = rig().await;
+    let ffmpeg = Fake::new(b"jpeg");
+    let m = maker(&pool, dir.path(), &ffmpeg);
+    for exact in [false, true] {
+        let held = SONG_FILES.lock().await;
+        let make = async {
+            match exact {
+                false => strip(&m, id, 0).await,
+                true => picture_at(&m, id, 0).await,
+            }
+        };
+        let rename = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert!(ffmpeg.runs().is_empty(), "exact: {exact}");
+            drop(held);
+        };
+        let (made, ()) = tokio::join!(make, rename);
+        assert!(made.unwrap().is_some());
+        assert_eq!(ffmpeg.runs().len(), 1);
+    }
+}
+
+/// A place before the file's first picture (it may not start at 0).
+#[tokio::test]
+async fn before_the_first_picture_the_first_one_is_taken() {
+    let (pool, dir, id) = rig().await;
+    let ffmpeg = Fake::new(b"");
+    let m = maker(&pool, dir.path(), &ffmpeg);
+    assert_eq!(picture_at(&m, id, 0).await.unwrap(), None);
+    let runs = ffmpeg.runs();
+    assert_eq!(runs.len(), 2);
+    assert!(runs[0].contains("trim=end=0.001,") && runs[1].contains("trim=end_frame=1,"));
+}
+
 #[tokio::test]
 async fn nothing_written_is_no_picture() {
     let (pool, dir, id) = rig().await;
@@ -217,13 +254,20 @@ fn a_strip_s_ffmpeg_takes_ten_key_pictures_side_by_side() {
 
 #[test]
 fn the_exact_picture_is_the_last_one_not_after_its_place() {
-    assert_eq!(
+    let args = |first| {
         text(&exact_args(
             Path::new("in.mp4"),
             100_999,
-            Path::new("o.jpg")
-        )),
-        "-nostdin -hide_banner -y -noaccurate_seek -ss 100.999 -copyts -i in.mp4 \
-         -vf trim=end=101.000,scale=640:-2,setpts=N/(25*TB) -r 25 -update 1 -q:v 4 o.jpg"
-    );
+            first,
+            Path::new("o.jpg"),
+        ))
+    };
+    let with = |trim| {
+        format!(
+            "-nostdin -hide_banner -y -noaccurate_seek -seek_timestamp 1 -ss 100.999 -copyts \
+             -i in.mp4 -vf trim={trim},scale=640:-2,setpts=N/(25*TB) -r 25 -update 1 -q:v 4 o.jpg"
+        )
+    };
+    assert_eq!(args(false), with("end=101.000"));
+    assert_eq!(args(true), with("end_frame=1"));
 }

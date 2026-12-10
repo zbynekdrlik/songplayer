@@ -7,6 +7,7 @@
 //! held, one strip at a time, the one under the finger first. Until it is
 //! there the bubble shows the time alone.
 
+use leptos::html::Img;
 use leptos::prelude::*;
 use sp_core::scrub::{PICTURES, Place, STRIPS, next_strip, place};
 use sp_core::seek_model::format_position;
@@ -64,6 +65,18 @@ fn moved(at: Place) -> String {
     format!("transform: translateX(-{}%)", at.picture as f64 * tenth)
 }
 
+/// A picture still on its way when its element goes would call a dropped
+/// handler: the download ends first.
+fn end_with_its_element() -> NodeRef<Img> {
+    let img = NodeRef::<Img>::new();
+    on_cleanup(move || {
+        if let Some(Some(img)) = img.try_get_untracked() {
+            let _ = img.remove_attribute("src");
+        }
+    });
+    img
+}
+
 /// Over the bar while it is held: the time, and the picture of that place.
 #[component]
 pub fn ScrubBubble(seek: Seek) -> impl IntoView {
@@ -107,6 +120,7 @@ pub fn ScrubBubble(seek: Seek) -> impl IntoView {
                         };
                         view! {
                             <img
+                                node_ref=end_with_its_element()
                                 class="scrub-strip"
                                 class:player-hidden=move || !shown(strip)
                                 src=strip_url(video, strip)
@@ -140,13 +154,17 @@ pub fn PausedPicture(seek: Seek) -> impl IntoView {
     let video = seek.video_id;
     let at = seek.picture;
     let here = Memo::new(move |_| place(at.get()?, seek.length_ms()));
-    // The place whose exact picture is there.
-    let exact = RwSignal::new(None::<u64>);
+    // The exact picture of `at` is there.
+    let exact = RwSignal::new(false);
+    Effect::new(move |_| {
+        (video.track(), at.track());
+        exact.set(false);
+    });
     let small = move || {
         here.get()
             .filter(|h| seek.strips.ready.with(|ready| ready[h.strip]))
     };
-    let is_exact = move || at.get().is_some() && exact.get() == at.get();
+    let is_exact = move || at.get().is_some() && exact.get();
     view! {
         <div
             class="paused-picture"
@@ -162,12 +180,13 @@ pub fn PausedPicture(seek: Seek) -> impl IntoView {
                 style=move || small().map(moved).unwrap_or_default()
             />
             <img
+                node_ref=end_with_its_element()
                 class="paused-exact"
                 class:player-hidden=move || !is_exact()
                 // Another place ends the download of the one before.
                 src=move || at.get().map(|ms| format!("/api/v1/videos/{}/scrub/at/{ms}", video.get()))
                 alt=""
-                on:load=move |_| exact.set(at.get_untracked())
+                on:load=move |_| exact.set(true)
             />
             <span class="paused-note">
                 {move || at.get().map(|ms| format!("Pozastavené na {} · obraz len tu", format_position(ms)))}

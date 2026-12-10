@@ -1,7 +1,7 @@
 //! #194: the ONE playback surface of the app.
 //!
 //! `Player(playlist_id)` is rendered identically wherever something can play —
-//! every Dashboard card, the Live page, and the Dabing page. It composes the
+//! the Dashboard, Live, Dabing and the presentations. It composes the
 //! existing pieces (now-playing + on/off-program badge, the seek row and the
 //! keys of `seek_bar.rs`, transport, playback-mode select, the click-to-start live A/V preview,
 //! and the shared `Mixer` through the karaoke or dub adapter chosen from the
@@ -248,16 +248,13 @@ pub fn Player(
         store,
         Signal::derive(still),
         start_ms.unwrap_or_else(|| Signal::derive(|| 0)),
-        Callback::new(move |r| report("Pretáčanie zlyhalo", r)),
+        player_error,
     );
     if let Some(shown_ms) = shown_ms {
         Effect::new(move |_| shown_ms.set(seek.shown()));
     }
-    seek.listen(Callback::new(move |()| {
-        if has_content.get_untracked() && state_known.get_untracked() {
-            play_pause();
-        }
-    }));
+    let has_song = Memo::new(move |_| has_content.get() && state_known.get());
+    seek.listen(has_song, Callback::new(move |()| play_pause()));
 
     // --- preview (click-to-start; offered only while the pipeline decodes) ---
     let preview_on = RwSignal::new(false);
