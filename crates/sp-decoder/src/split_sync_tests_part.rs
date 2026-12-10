@@ -467,7 +467,7 @@ impl VideoStream for Slides {
         2
     }
     fn frame_rate(&self) -> (u32, u32) {
-        (10, 1)
+        (100, 10)
     }
 }
 
