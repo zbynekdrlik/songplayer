@@ -1,8 +1,9 @@
 use super::{
     AUDIO_FRAME_BYTES, FrameError, HEADER_LEN, Hello, HelloError, KIND_AUDIO, KIND_VIDEO_DELTA,
-    KIND_VIDEO_KEY, MAX_FRAME_BYTES, MAX_NAME_CHARS, STATE_BUFFERING, STATE_IDLE, STATE_PLAYING,
-    STATE_REFILLING, ShareFrame, ShareStatus, encode_frame, parse_frame, parse_hello,
-    pcm_s16_to_f32, state_sk, status_line_sk, underruns_sk,
+    KIND_VIDEO_KEY, MAX_FRAME_BYTES, MAX_NAME_CHARS, SOUND_NOTE_SK, STATE_BUFFERING, STATE_IDLE,
+    STATE_PLAYING, STATE_REFILLING, ShareFrame, ShareStatus, cut_back_label_sk, cut_back_target,
+    encode_frame, parse_frame, parse_hello, pcm_s16_to_f32, program_line_sk, remember_back,
+    state_sk, status_line_sk, underruns_sk,
 };
 
 #[test]
@@ -322,4 +323,42 @@ fn the_status_line_counts_the_sharers_own_breaks() {
         ..ShareStatus::default()
     };
     assert!(status_line_sk(&s).ends_with(" · 3 výpadky"));
+}
+
+#[test]
+fn the_page_remembers_the_last_source_that_was_not_the_share() {
+    assert_eq!(remember_back(None, Some(4)), Some(4));
+    assert_eq!(remember_back(Some(4), Some(7)), Some(7));
+    assert_eq!(remember_back(Some(4), Some(-3)), Some(4));
+    assert_eq!(remember_back(Some(4), None), Some(4));
+    assert_eq!(remember_back(None, Some(-3)), None);
+    // The NDI input and Blank are sources to go back to.
+    assert_eq!(remember_back(Some(4), Some(-1)), Some(-1));
+    assert_eq!(remember_back(Some(4), Some(-2)), Some(-2));
+}
+
+#[test]
+fn back_cuts_to_the_remembered_source_else_blank() {
+    assert_eq!(cut_back_target(Some(4)), 4);
+    assert_eq!(cut_back_target(Some(-1)), -1);
+    assert_eq!(cut_back_target(None), -2);
+    assert_eq!(cut_back_target(Some(-3)), -2);
+}
+
+#[test]
+fn the_program_line_and_the_back_label() {
+    assert_eq!(program_line_sk(Some(-3)), "● Zdieľanie NB je na programe");
+    assert_eq!(
+        program_line_sk(Some(4)),
+        "○ Zdieľanie NB nie je na programe"
+    );
+    assert_eq!(program_line_sk(None), "○ Zdieľanie NB nie je na programe");
+    assert_eq!(cut_back_label_sk("ytslow"), "Späť na program: ytslow");
+}
+
+#[test]
+fn the_sound_note_names_the_jack_and_full_volume() {
+    assert!(SOUND_NOTE_SK.contains("jack"));
+    assert!(SOUND_NOTE_SK.contains("100 %"));
+    assert!(SOUND_NOTE_SK.contains("celej obrazovke"));
 }

@@ -177,6 +177,45 @@ impl ProgramInput {
     }
 }
 
+/// The on-program source's name: a playlist's name, the NDI input's,
+/// Blank's or the share's label, `#<id>` for a playlist not listed, "nič"
+/// for nothing selected. One rule for the Program control and `/zdielat`.
+pub fn source_name(source: Option<i64>, playlists: &[sp_core::models::Playlist]) -> String {
+    match source {
+        Some(PROGRAM_INPUT_ID) => PROGRAM_INPUT_LABEL.to_string(),
+        Some(PROGRAM_BLANK_ID) => PROGRAM_BLANK_LABEL.to_string(),
+        Some(PROGRAM_SHARE_ID) => PROGRAM_SHARE_LABEL.to_string(),
+        Some(id) => playlists
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| format!("#{id}")),
+        None => "nič".to_string(),
+    }
+}
+
+/// The ONE program cut (`POST /api/v1/program/cut`), shared by the Program
+/// control and `/zdielat` (#360): the new program state, or the operator's
+/// Slovak line — "Strih odmietnutý: <why>" for a 409 (the reason code in
+/// Slovak), "Strih zlyhal: <error>" for anything else.
+pub async fn cut_source(id: i64) -> Result<ProgramState, String> {
+    let body = serde_json::json!({ "source": id });
+    let path = "/api/v1/program/cut";
+    match crate::api::post_json_status::<_, ProgramState>(path, &body).await {
+        Ok(state) => Ok(state),
+        // #221: refused (an inactive or scene-less playlist; its button was
+        // not disabled yet). Say why: the 409 body's reason code in Slovak
+        // (the generic text for a body it cannot read).
+        Err((409, answer)) => {
+            let reason = serde_json::from_str::<CutRefused>(&answer)
+                .map(|r| r.reason)
+                .unwrap_or_default();
+            Err(format!("Strih odmietnutý: {}", refusal_text(&reason)))
+        }
+        Err(e) => Err(format!("Strih zlyhal: {}", crate::api::post_error(path, e))),
+    }
+}
+
 #[component]
 pub fn ProgramControl() -> impl IntoView {
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
@@ -200,43 +239,21 @@ pub fn ProgramControl() -> impl IntoView {
     });
     // #215: a Memo, so an unchanged poll never touches the line.
     let transition_label = Memo::new(move |_| program.get().transition.label());
-    let on_program_name = move || match on_program.get() {
-        Some(PROGRAM_INPUT_ID) => PROGRAM_INPUT_LABEL.to_string(),
-        Some(PROGRAM_BLANK_ID) => PROGRAM_BLANK_LABEL.to_string(),
-        Some(PROGRAM_SHARE_ID) => PROGRAM_SHARE_LABEL.to_string(),
-        Some(id) => store
+    let on_program_name = move || {
+        store
             .playlists
-            .get()
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| format!("#{id}")),
-        None => "nič".to_string(),
+            .with(|all| source_name(on_program.get(), all))
     };
 
     let cut = move |id: i64| {
         spawn_local(async move {
-            let body = serde_json::json!({ "source": id });
-            let path = "/api/v1/program/cut";
-            match crate::api::post_json_status::<_, ProgramState>(path, &body).await {
+            match cut_source(id).await {
                 Ok(state) => {
                     let _ = program.try_set(state);
                     let _ = error.try_set(None);
                 }
-                // #221: refused (an inactive or scene-less playlist; its
-                // button was not disabled yet). Say why: the 409 body's
-                // reason code in Slovak (the generic text for a body it
-                // cannot read).
-                Err((409, answer)) => {
-                    let reason = serde_json::from_str::<CutRefused>(&answer)
-                        .map(|r| r.reason)
-                        .unwrap_or_default();
-                    let why = refusal_text(&reason);
-                    let _ = error.try_set(Some(format!("Strih odmietnutý: {why}")));
-                }
-                Err(e) => {
-                    let e = crate::api::post_error(path, e);
-                    let _ = error.try_set(Some(format!("Strih zlyhal: {e}")));
+                Err(line) => {
+                    let _ = error.try_set(Some(line));
                 }
             }
         });

@@ -324,6 +324,12 @@ body {
 .share-buttons button { min-height: 44px; padding: 0 18px; }
 .share-status { min-height: 1.2em; font-weight: 600; }
 .share-error { color: var(--error); min-height: 1.2em; font-size: 0.9rem; }
+.share-sound-note { color: var(--text-muted, #9aa3c7); font-size: 0.9rem; }
+.share-program { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border, #2a3150); border-radius: 8px; }
+.share-program-state { font-weight: 600; }
+.share-program-on { color: var(--error); }
+.share-program button { min-height: 44px; padding: 0 18px; align-self: flex-start; }
+.share-program-error { color: var(--error); min-height: 1.2em; font-size: 0.9rem; }
 .playlist-workspace { flex: 1 1 auto; min-width: 0; }
 
 /* The native dropdown is the mobile control — hidden on desktop, where the

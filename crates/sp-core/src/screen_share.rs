@@ -484,6 +484,47 @@ pub const CHOICES_SK: &str = "Chrome ponúkne: kartu (so zvukom tej karty), okno
 /// (`http://sp.local`): the browser offers no screen capture there.
 pub const INSECURE_SK: &str = "Zdieľanie funguje len cez https adresu (spsnv.newlevel.media) — na http adrese ho prehliadač nepovolí.";
 
+/// #360 owner trial #1: what the page says about the sound. A tab's sound
+/// stops playing on the notebook (`suppressLocalAudioPlayback`); a whole
+/// screen / window shares Windows' whole mix, which no web page can keep
+/// off the notebook's speakers (ROZHODNUTÉ 10.12.2026: a jack in the
+/// headphone output, no virtual cable, no helper).
+pub const SOUND_NOTE_SK: &str = "Zvuk: pri karte hrá len do SongPlayera. Pri celej obrazovke alebo okne je to celý zvuk Windows a hrá aj z notebooku — aby reproduktory mlčali, zapojte niečo do slúchadlového výstupu (jack). Hlasitosť notebooku nechajte na 100 %.";
+
+/// #360 owner trial #2: the source the page remembers to go back to — the
+/// last source it saw on program that was not the share itself (`None`
+/// on program = nothing selected: keep what was remembered).
+pub fn remember_back(remembered: Option<i64>, on_program: Option<i64>) -> Option<i64> {
+    match on_program {
+        Some(s) if s != crate::config::PROGRAM_SHARE_ID => Some(s),
+        _ => remembered,
+    }
+}
+
+/// Where "back" cuts: the remembered source, or Blank (SongPlayer's own
+/// black, always accepted) when the page never saw one (the share was on
+/// program already when it loaded).
+pub fn cut_back_target(remembered: Option<i64>) -> i64 {
+    match remembered {
+        Some(s) if s != crate::config::PROGRAM_SHARE_ID => s,
+        _ => crate::config::PROGRAM_BLANK_ID,
+    }
+}
+
+/// The page's program line.
+pub fn program_line_sk(on_program: Option<i64>) -> &'static str {
+    if on_program == Some(crate::config::PROGRAM_SHARE_ID) {
+        "● Zdieľanie NB je na programe"
+    } else {
+        "○ Zdieľanie NB nie je na programe"
+    }
+}
+
+/// The back button: `Späť na program: ytslow`.
+pub fn cut_back_label_sk(name: &str) -> String {
+    format!("Späť na program: {name}")
+}
+
 #[cfg(test)]
 #[path = "screen_share_tests.rs"]
 mod tests;
