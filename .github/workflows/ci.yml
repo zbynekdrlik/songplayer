@@ -928,7 +928,11 @@ jobs:
           fi
           N=$(( (COUNT + 3) / 4 ))
           if [ "$N" -lt 4 ]; then N=4; fi
-          if [ "$N" -gt 64 ]; then N=64; fi
+          # Up to 256 shards (GitHub's matrix limit): with a cap of 64 a push of
+          # 370 mutants put 6 in a shard, and shard 19 of run 48632178234 ran
+          # past the 20-min bound twice with two slow sp-server / sp-decoder
+          # mutants in it. More shards only queue; the bound stays 20 min.
+          if [ "$N" -gt 256 ]; then N=256; fi
           SHARDS=$(python3 -c "import json,sys; n=int(sys.argv[1]); print(json.dumps([f'{i}/{n}' for i in range(n)]))" "$N")
           echo "mutants in range: $COUNT -> $N shards"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
