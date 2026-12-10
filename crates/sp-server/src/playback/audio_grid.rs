@@ -110,9 +110,9 @@ pub struct AudioGridBuffer {
     /// ([`end_source`](Self::end_source)).
     source_ended: bool,
     overflows: u64,
-    /// #376: a rise under way: the samples of it done, and how many it has
-    /// ([`raise_from`](Self::raise_from)).
-    rise: Option<(usize, usize)>,
+    /// #376: a rise: the samples of it done, and how many it has; nothing is
+    /// left of it when they are equal ([`raise_from`](Self::raise_from)).
+    rise: (usize, usize),
     /// True once an overflow WARN has been emitted this song; a latch so the log
     /// carries at most one overflow warning per song. Cleared by [`clear`].
     warned_overflow: bool,
@@ -133,7 +133,7 @@ impl AudioGridBuffer {
             flowing: false,
             source_ended: false,
             overflows: 0,
-            rise: None,
+            rise: (0, 0),
             warned_overflow: false,
         }
     }
@@ -301,22 +301,19 @@ impl AudioGridBuffer {
     /// sample `from` on (#376: a cut sound starts with no click), the samples
     /// pushed later included.
     pub fn raise_from(&mut self, from: usize, over: usize) {
-        self.rise = Some((0, over));
+        self.rise = (0, over);
         self.rise_on(from);
     }
 
-    /// The rise under way over the buffered samples from `from` on.
+    /// What is left of the rise, over the buffered samples from `from` on.
     fn rise_on(&mut self, from: usize) {
-        let Some((done, over)) = self.rise.take() else {
-            return;
-        };
+        let (done, over) = self.rise;
         for ch in &mut self.fifo {
             for (k, sample) in (done..over).zip(ch.iter_mut().skip(from)) {
                 *sample *= k as f32 / over as f32;
             }
         }
-        let done = done + self.level_samples().saturating_sub(from);
-        self.rise = (done < over).then_some((done, over));
+        self.rise.0 = over.min(done + self.level_samples().saturating_sub(from));
     }
 
     /// Prepend `k` samples of silence to every channel; the head moves back.
@@ -421,7 +418,7 @@ impl AudioGridBuffer {
         self.fifo = Vec::new();
         self.head = None;
         self.warned_overflow = false;
-        self.rise = None;
+        self.rise = (0, 0);
         self.flowing = false;
         self.source_ended = false;
     }
