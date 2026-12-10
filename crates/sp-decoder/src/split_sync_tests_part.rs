@@ -544,6 +544,11 @@ fn a_slide_stands_only_past_half_a_second_and_never_in_a_song() {
     assert_eq!(times(&[0, 500], whole), [0, 500]);
     assert_eq!(times(&[0, 501], whole), [0, 100, 200, 300, 400, 500, 501]);
     assert_eq!(times(&[0, 4_000], None), [0, 4_000], "a song, as before");
+    // The same from a start point between two slides.
+    let mut dec = slides(&[0, 400], 5_000, Some(part(Some(100), None, 0)));
+    dec.seek(100).unwrap();
+    let from_100: Vec<u64> = steps(&mut dec).iter().map(|s| s.0).collect();
+    assert_eq!(from_100, [100, 400]);
     // Two gaps in a row: each is stepped from its own slide.
     let two = times(&[0, 550, 1_150], whole);
     assert_eq!(
@@ -555,12 +560,43 @@ fn a_slide_stands_only_past_half_a_second_and_never_in_a_song() {
 }
 
 #[test]
-fn no_slide_is_stepped_once_the_sound_is_over() {
+fn a_slide_is_stepped_past_the_sounds_end_too() {
+    // A fade may still lie ahead of it.
     let whole = Some(part(None, None, 1_000));
     let out = steps(&mut slides(&[0, 4_000], 1_000, whole));
-    let last_step = out[out.len() - 2].0;
-    assert!((700..=1_000).contains(&last_step), "{last_step}");
-    assert_eq!(out.last().map(|s| (s.0, s.1)), Some((4_000, Some(1))));
+    assert_eq!(out.len(), 41);
+    assert_eq!(out[40].1, Some(1));
+}
+
+/// The steps past the video: their times.
+fn held(dec: &mut SplitSyncedDecoder) -> Vec<u64> {
+    while dec.next_synced().unwrap().is_some() {}
+    let mut out = vec![];
+    while let Some((ms, _)) = dec.next_held().unwrap() {
+        out.push(ms);
+    }
+    out
+}
+
+#[test]
+fn an_items_held_picture_goes_on_to_where_it_ends() {
+    let last = |at: &[u64], audio_ms, part| held(&mut slides(at, audio_ms, part)).pop();
+    let item = |end_ms| Some(part(None, end_ms, 1_000));
+    let at = [0, 30_000, 60_000];
+    // To the reached end point, the sound as long or over at 40 s.
+    assert_eq!(last(&at, 70_000, item(Some(50_000))), Some(49_900));
+    assert_eq!(last(&at, 40_000, item(Some(50_000))), Some(49_900));
+    // A step 1 ms before the end is the one at it.
+    assert_eq!(last(&at, 70_000, item(Some(49_901))), Some(49_800));
+    assert_eq!(last(&at, 70_000, item(Some(49_902))), Some(49_900));
+    // To the file's own end, the sound's here; an end point before that.
+    assert_eq!(last(&[0], 5_000, item(None)), Some(4_900));
+    assert_eq!(last(&[0], 5_000, item(Some(3_000))), Some(2_900));
+    // The file's end is at most 15 s past its picture's (100 ms).
+    assert_eq!(last(&[0], 60_000, item(Some(65_000))), Some(15_000));
+    // A song: while there is sound, and 15 s past the last picture.
+    assert_eq!(last(&[0], 60_000, None), Some(15_000));
+    assert!(last(&[0], 5_000, None) < Some(4_900), "read the lead ahead");
 }
 
 #[test]
@@ -597,16 +633,6 @@ fn a_slide_before_a_far_end_point_stands_to_it_with_the_sound() {
     assert_eq!(sound[20_000 * 48], 1.0, "full until the fade");
     assert!((sound[20_500 * 48] - 0.5).abs() < 0.001, "half of it");
     assert!(sound[21_000 * 48 - 1] < 0.000_1, "silent at the end");
-    // With no end point reached the 15 s stay, a song's too.
-    for part in [None, Some(part(None, Some(65_000), 0))] {
-        let mut dec = slides(&[0], 60_000, part);
-        while dec.next_synced().unwrap().is_some() {}
-        let mut last = 0;
-        while let Some((ms, _)) = dec.next_held().unwrap() {
-            last = ms;
-        }
-        assert_eq!(last, 15_000);
-    }
 }
 
 /// A look at an item's search ends with its wait, so a stop or a seek is

@@ -175,7 +175,10 @@ file twice plays two parts. A picture has none of them.
   goes out again in steps of a frame period, each with its sound
   (`Synced::Stands`; a gap's sound handed out at once overflows the pacer's
   2 s). Once the end point was reached the held tail runs to it, also past
-  #257's 15 s.
+  #257's 15 s; an item's tail runs to where it ends even when its sound is out
+  (`item_end_ms`: the sound is read 250 ms ahead, the picture still fades).
+  Known limit: a LAST picture that stands over 10 s to the file's own end,
+  with no picture after it, still reads as an early end (#277).
 - **End:** the decoder takes the first picture at or past the armed end
   point for the video's end and cuts the sound at its sample, so everything
   after it is the natural end. `video_duration_ms()` is the end point then:
@@ -229,7 +232,8 @@ file twice plays two parts. A picture has none of them.
   points out (`Item::tile`). An item's saves go out in order, one at a time
   (`ItemQueues`, one queue per item), each aborted after 3 s; a tap waits for
   its OWN item's saves, 3 s at most, never for another tile's or for another
-  tap, and one overtaken by a newer tap plays no more. A read of the presentation that
+  tap, and one overtaken by a newer tap plays no more (its request is
+  aborted). A read of the presentation that
   overlaps a save is dropped (`saves`): it may carry the old points. A failed
   save puts the stored value back and says so in the row.
 - **Tests:** `split_sync_tests_part.rs`, `pacer_tests_trim.rs` (through the

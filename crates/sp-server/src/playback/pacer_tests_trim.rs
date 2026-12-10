@@ -215,6 +215,23 @@ fn a_slide_stands_to_a_far_end_point_and_its_sound_fades_there() {
     }
 }
 
+/// The picture fades to the very end with the sound, though the sound was
+/// read 250 ms ahead: slide 2 (its first byte, black = 16) at the boundaries
+/// before an end point, reached or the file's own.
+#[test]
+fn a_standing_picture_fades_to_the_very_end() {
+    let luma = |p: &Played| -> Vec<u16> {
+        let shown = &p.rec.shown;
+        shown.iter().map(|two| two & 0xff).collect()
+    };
+    let reached = play_slides(&[0, 30_000, 60_000], (45_000, Some(50_000), 1_000));
+    let l = luma(&reached);
+    assert_eq!(l.len(), 151, "5 s, and the play-out's one");
+    assert_eq!((l[120], l[135], l[149]), (2, 9, 16));
+    assert_eq!(reached.end, End::Natural(150));
+    assert_eq!(underruns(&reached.pacer), (0, 0, 0, 0));
+}
+
 /// With no picture at or before the start the first one comes later, and the
 /// sound rises where it really starts: under that picture.
 #[test]

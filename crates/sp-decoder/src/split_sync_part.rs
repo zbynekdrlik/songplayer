@@ -21,7 +21,8 @@
 //! end a search that still finds pictures; the file's end does.
 //!
 //! - a picture that stood when the end point came is held to it
-//!   ([`SplitSyncedDecoder::next_held`]), past #257's 15 s too.
+//!   ([`SplitSyncedDecoder::next_held`]), past #257's 15 s and past the
+//!   sound's own end too.
 //!
 //! **A picture stands until the next one.** Uploads keep the frame times they
 //! came with, and a recording of a slide may have one picture a minute. So
@@ -181,9 +182,16 @@ impl SplitSyncedDecoder {
         self.part.as_ref().is_some_and(|p| p.reached_end)
     }
 
-    /// The end point, once it was reached.
-    pub(super) fn reached_end_ms(&self) -> Option<u64> {
-        self.end_point_ms().filter(|_| self.reached_end_point())
+    /// Where an item's held picture ends (`None`: a song): the end point once
+    /// a picture past it came (the file goes on there, however far it is),
+    /// else the file's own end, or an end point before that.
+    pub(super) fn item_end_ms(&self) -> Option<u64> {
+        let playing = self.part.as_ref()?;
+        let file_end = match playing.reached_end {
+            true => u64::MAX,
+            false => playing.file_end_ms,
+        };
+        Some(playing.end_ms().unwrap_or(u64::MAX).min(file_end))
     }
 
     /// When one look at an item's fast-forward ends: `wait` from now (`None`
@@ -208,12 +216,10 @@ impl SplitSyncedDecoder {
     }
 
     /// Whether the last picture handed out stands before `video` (over
-    /// [`STANDS_AFTER_MS`]) and there is sound to go out with it.
+    /// [`STANDS_AFTER_MS`]).
     pub(super) fn stands_before(&self, video: &DecodedVideoFrame) -> bool {
         let last = self.held.late_ms.or(self.held.last_frame_ms);
-        self.part.is_some()
-            && !self.audio_ended()
-            && last.is_some_and(|last| video.timestamp_ms > last + STANDS_AFTER_MS)
+        self.part.is_some() && last.is_some_and(|last| video.timestamp_ms > last + STANDS_AFTER_MS)
     }
 
     /// The next step of a picture that stands: its time, on the cadence the
@@ -236,7 +242,7 @@ impl SplitSyncedDecoder {
             None => return Ok(None),
         };
         let at_ms = from + held_offset_ms(steps + 1, self.video.frame_rate());
-        if at_ms >= until || self.audio_ended() {
+        if at_ms >= until {
             return Ok(None);
         }
         if let Some(playing) = &mut self.part {

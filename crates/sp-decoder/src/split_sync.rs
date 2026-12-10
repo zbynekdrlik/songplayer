@@ -156,16 +156,22 @@ impl HeldTail {
     /// the seek's own position, the first step on it (the bound then counts
     /// from there).
     ///
-    /// #376: an item whose end point was reached holds its last picture to
-    /// `end_point_ms` instead, however far that is: the file goes on there.
-    fn next_ms(&mut self, frame_rate: (u32, u32), end_point_ms: Option<u64>) -> Option<u64> {
+    /// #376: an item's steps end before `item_end_ms` instead, however far
+    /// that is.
+    fn next_ms(&mut self, frame_rate: (u32, u32), item_end_ms: Option<u64>) -> Option<u64> {
         let (base, first) = match self.late_ms.or(self.last_frame_ms) {
             Some(ms) => (ms, 1),
             None => (self.origin_ms, 0),
         };
         let at = base + held_offset_ms(first + self.steps, frame_rate);
         let real = self.last_frame_ms.unwrap_or(base);
-        if at > end_point_ms.unwrap_or(real + AUDIO_PAST_VIDEO_MAX_MS) {
+        let past = match item_end_ms {
+            // Both parts of `at` are rounded down to a ms: a step 1 ms before
+            // the end is the one at it.
+            Some(end) => at + 1 >= end,
+            None => at > real + AUDIO_PAST_VIDEO_MAX_MS,
+        };
+        if past {
             return None;
         }
         self.steps += 1;
@@ -553,14 +559,17 @@ impl SplitSyncedDecoder {
     /// when the seek landed past the last frame. `None` while the video
     /// plays, once every audio sample went out ([`audio_ended`](Self::audio_ended)),
     /// and past [`AUDIO_PAST_VIDEO_MAX_MS`] (the rest is never read).
+    ///
+    /// #376: an item's go on to where it ends
+    /// ([`item_end_ms`](Self::item_end_ms)), with no audio once that is all
+    /// out: the last of it was read the lead ahead, and the picture fades with
+    /// what still plays.
     pub fn next_held(&mut self) -> Result<Option<(u64, Vec<DecodedAudioFrame>)>, DecoderError> {
-        if !self.held.video_ended || self.audio_ended() {
+        let item_end_ms = self.item_end_ms();
+        if !self.held.video_ended || (self.audio_ended() && item_end_ms.is_none()) {
             return Ok(None);
         }
-        let Some(at_ms) = self
-            .held
-            .next_ms(self.video.frame_rate(), self.reached_end_ms())
-        else {
+        let Some(at_ms) = self.held.next_ms(self.video.frame_rate(), item_end_ms) else {
             return Ok(None);
         };
         let audio = self.take_audio_until(at_ms + self.audio_lead_ms)?;
