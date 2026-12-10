@@ -1111,6 +1111,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # #314 + #370: this step TAKES the rig lease through camera-box's write
+      # routes (scripts/rig_lease_hold.py) before anything acts on the box, so
+      # a camera-box run that starts now waits for this job. It declares the
+      # whole hold and why (camera-box issue 1580): 900 s for a deploy that
+      # holds 77-105 s (5 green runs) plus its own worst case (the 5-min
+      # production PC profile, the 2-min auto-start delivery, install +
+      # health checks); SongPlayer's ceiling is 1800 s, more is a final 403.
+      # The release is acquire + 900 s; a heartbeat never moves it. The
+      # acquire IS the wait: its 409 retries every 30 s keep our place in
+      # camera-box's FIFO line (the gate below only reads). A detached
+      # heartbeat keeps it (every 30 s; a silent holder is reclaimable after
+      # 180 s) and the job's last step releases it, always. No
+      # RIG_LEASE_TOKEN, a server without the write routes or a lease outage
+      # = a WARN, the job runs unheld and the gate below does the waiting;
+      # another holder still there after 60 min = the job fails.
+      - name: Hold the rig lease for the deploy (#314)
+        shell: powershell
+        timeout-minutes: 70
+        env:
+          RIG_LEASE_TOKEN: ${{ secrets.RIG_LEASE_TOKEN }}
+        run: |
+          $py = "C:\Program Files\Python312\python.exe"
+          if (-not (Test-Path $py)) {
+            Write-Error "FAIL: $py not found - the rig-lease hold needs the box's Python 3.12"
+            exit 1
+          }
+          $state = "$env:RUNNER_TEMP\rig-lease-hold.json"
+          $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
+          & $py scripts\rig_lease_hold.py acquire --url "http://10.77.9.195:8890" --url "http://dev1:8890" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --job "${{ github.job }}" --resources resolume-snv --max-hold-s 900 --reason "SongPlayer deploy to resolume-snv: stop, install, restart, health checks (run ${{ github.run_id }})" --state-file $state --poll-seconds 30 --max-wait-seconds 3600
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Error "FAIL: the rig lease was not taken (exit $code; 3 = still held after 60 min, 5 = camera-box refused the declared hold (403), 2 = our token or request was refused)"
+            exit 1
+          }
+          if (Test-Path $state) {
+            # Detached and NOT redirected: a redirected child would inherit
+            # this step's output pipe and the runner would wait for it.
+            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"") -WindowStyle Hidden
+            Write-Host "OK: rig lease held for this job; heartbeat started"
+          }
+
       # #221 L4a: never deploy over another repo's rig lease. "Deploy
       # SongPlayer" below STOPS SongPlayer before it installs, and cancelling
       # a run mid-deploy left it stopped (29.9.2026 03:15Z, ci-workflows.md),
@@ -1121,6 +1162,9 @@ jobs:
       # scripts/rig_lease_gate.py: wait while another repo holds it live,
       # polling every 30 s, at most 60 min (then exit 3, the job fails);
       # an unreachable lease service is a WARN and the deploy goes on.
+      # #370: it runs right AFTER the hold step: a held lease reads as our
+      # own and passes with one GET; it waits only when the job runs unheld
+      # (no token, no write routes, a lease outage at the acquire).
       - name: Wait for the rig lease (never deploy over another repo's lease)
         shell: powershell
         # The gate's own bound is 60 min; this step bound makes sure a lease
@@ -1144,35 +1188,6 @@ jobs:
             exit 1
           }
 
-
-      # #314: the gate above only WAITS; this step TAKES the lease through
-      # camera-box's write routes (scripts/rig_lease_hold.py), so a camera-box
-      # run that starts now waits for this job. A detached heartbeat keeps it
-      # (every 30 s; a silent holder is reclaimable after 180 s) and the job's
-      # last step releases it, always. No RIG_LEASE_TOKEN, a server without
-      # the write routes or a lease outage = a WARN, the job runs unheld as
-      # before; another holder still there after 60 min = the job fails.
-      - name: Hold the rig lease for the deploy (#314)
-        shell: powershell
-        timeout-minutes: 70
-        env:
-          RIG_LEASE_TOKEN: ${{ secrets.RIG_LEASE_TOKEN }}
-        run: |
-          $py = "C:\Program Files\Python312\python.exe"
-          $state = "$env:RUNNER_TEMP\rig-lease-hold.json"
-          $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
-          & $py scripts\rig_lease_hold.py acquire --url "http://10.77.9.195:8890" --url "http://dev1:8890" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --job "${{ github.job }}" --resources resolume-snv --expected-secs 5400 --state-file $state --poll-seconds 30 --max-wait-seconds 3600
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Write-Error "FAIL: the rig lease was not taken (exit $code; 3 = still held after 60 min, 2 = our token or request was refused)"
-            exit 1
-          }
-          if (Test-Path $state) {
-            # Detached and NOT redirected: a redirected child would inherit
-            # this step's output pipe and the runner would wait for it.
-            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"") -WindowStyle Hidden
-            Write-Host "OK: rig lease held for this job; heartbeat started"
-          }
 
       - name: Clean old artifacts
         shell: powershell
@@ -1481,12 +1496,55 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # #314 + #370: this step TAKES the rig lease through camera-box's write
+      # routes (scripts/rig_lease_hold.py) before anything acts on the box, so
+      # a camera-box run that starts now waits for this job. It declares the
+      # whole hold and why (camera-box issue 1580): 1800 s, SongPlayer's
+      # ceiling (more is a final 403), for a job that holds 918-931 s (5
+      # green runs): ~1.9x headroom for its restart fallback and the A/V
+      # gate's settle waits. The release is acquire + 1800 s; a heartbeat
+      # never moves it. The
+      # acquire IS the wait: its 409 retries every 30 s keep our place in
+      # camera-box's FIFO line (the gate below only reads). A detached
+      # heartbeat keeps it (every 30 s; a silent holder is reclaimable after
+      # 180 s) and the job's last step releases it, always. No
+      # RIG_LEASE_TOKEN, a server without the write routes or a lease outage
+      # = a WARN, the job runs unheld and the gate below does the waiting;
+      # another holder still there after 60 min = the job fails.
+      - name: Hold the rig lease for the E2E job (#314)
+        shell: powershell
+        timeout-minutes: 70
+        env:
+          RIG_LEASE_TOKEN: ${{ secrets.RIG_LEASE_TOKEN }}
+        run: |
+          $py = "C:\Program Files\Python312\python.exe"
+          if (-not (Test-Path $py)) {
+            Write-Error "FAIL: $py not found - the rig-lease hold needs the box's Python 3.12"
+            exit 1
+          }
+          $state = "$env:RUNNER_TEMP\rig-lease-hold.json"
+          $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
+          & $py scripts\rig_lease_hold.py acquire --url "http://10.77.9.195:8890" --url "http://dev1:8890" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --job "${{ github.job }}" --resources resolume-snv --max-hold-s 1800 --reason "SongPlayer post-deploy E2E on resolume-snv: OBS, title, A/V gate, wall frames (run ${{ github.run_id }})" --state-file $state --poll-seconds 30 --max-wait-seconds 3600
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Error "FAIL: the rig lease was not taken (exit $code; 3 = still held after 60 min, 5 = camera-box refused the declared hold (403), 2 = our token or request was refused)"
+            exit 1
+          }
+          if (Test-Path $state) {
+            # Detached and NOT redirected: a redirected child would inherit
+            # this step's output pipe and the runner would wait for it.
+            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"") -WindowStyle Hidden
+            Write-Host "OK: rig lease held for this job; heartbeat started"
+          }
+
       # Release 0.71.0 review: the steps below act on the box before the
       # post-deploy suite (they may start OBS or restart SongPlayer, they cut
       # SP-program for the title check, they write "[CI PROBE]" to the
       # Presenter), and minutes pass after the deploy's own lease wait. So
       # the job waits out another repo's rig lease first, with the deploy's
-      # gate and bounds; the wait before the suite below stays.
+      # gate and bounds; the wait before the suite below stays. #370: it runs
+      # right after the hold step, so it reads our own hold and passes, and
+      # waits only when the job runs unheld.
       - name: Wait for the rig lease (never act on the box over another repo's lease)
         shell: powershell
         timeout-minutes: 70
@@ -1507,35 +1565,6 @@ jobs:
             exit 1
           }
 
-
-      # #314: the gate above only WAITS; this step TAKES the lease through
-      # camera-box's write routes (scripts/rig_lease_hold.py), so a camera-box
-      # run that starts now waits for this job. A detached heartbeat keeps it
-      # (every 30 s; a silent holder is reclaimable after 180 s) and the job's
-      # last step releases it, always. No RIG_LEASE_TOKEN, a server without
-      # the write routes or a lease outage = a WARN, the job runs unheld as
-      # before; another holder still there after 60 min = the job fails.
-      - name: Hold the rig lease for the E2E job (#314)
-        shell: powershell
-        timeout-minutes: 70
-        env:
-          RIG_LEASE_TOKEN: ${{ secrets.RIG_LEASE_TOKEN }}
-        run: |
-          $py = "C:\Program Files\Python312\python.exe"
-          $state = "$env:RUNNER_TEMP\rig-lease-hold.json"
-          $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
-          & $py scripts\rig_lease_hold.py acquire --url "http://10.77.9.195:8890" --url "http://dev1:8890" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --job "${{ github.job }}" --resources resolume-snv --expected-secs 5400 --state-file $state --poll-seconds 30 --max-wait-seconds 3600
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Write-Error "FAIL: the rig lease was not taken (exit $code; 3 = still held after 60 min, 2 = our token or request was refused)"
-            exit 1
-          }
-          if (Test-Path $state) {
-            # Detached and NOT redirected: a redirected child would inherit
-            # this step's output pipe and the runner would wait for it.
-            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"") -WindowStyle Hidden
-            Write-Host "OK: rig lease held for this job; heartbeat started"
-          }
 
       - name: Ensure OBS is running
         shell: powershell
