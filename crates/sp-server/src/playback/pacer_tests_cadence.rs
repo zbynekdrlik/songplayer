@@ -74,7 +74,7 @@ impl File {
 
     /// The same number of pictures on every boundary.
     fn divides_the_grid(self) -> bool {
-        self.0 % (30 * self.1) == 0
+        self.0.is_multiple_of(30 * self.1)
     }
 }
 
@@ -336,6 +336,30 @@ fn no_sample_of_a_song_moves_after_a_seek() {
     });
 }
 
+/// The pictures and weights of every seek of the sweep for the blended rates,
+/// recorded before #381: the blend is as it was.
+const SOUGHT_BLEND: [(u64, [u64; 2]); 3] = [
+    (24_000, [0x32b7_fe0b_15e5_d068, 0x5a66_a0a3_796c_b578]),
+    (24, [0x1d6d_2d27_b440_8ffe, 0x35cf_f337_7e76_d5d7]),
+    (25, [0x8f64_1995_e250_adc2, 0x8f64_1995_e250_adc2]),
+];
+
+#[test]
+fn the_blend_after_a_seek_is_as_it_was() {
+    for_every_file(|file| {
+        if let Some((_, was)) = SOUGHT_BLEND.iter().find(|row| row.0 == file.0) {
+            let out = seeks().flat_map(|to| sought(file, to, BOUNDARIES));
+            let sum = out.fold(FNV, |sum, o| fnv(sum, pictures(&o)));
+            assert_eq!(sum, was[file.2 as usize], "BLEND {file:?} {sum:#x}");
+        }
+    });
+}
+
+/// The picture and its blend as one number.
+fn pictures(o: &Out) -> u64 {
+    u64::from(o.picture) << 8 | u64::from(o.blend)
+}
+
 /// 80 s from 0:00 as recorded before #381: the sum of the pictures and their
 /// blend weights, for times rounded down. 29.97 and 59.94 fps are left out:
 /// they stuttered (the next test).
@@ -359,8 +383,7 @@ fn a_play_from_the_start_is_as_it_was() {
         assert_eq!(sum(|o| o.block), FROM_ZERO_SOUND, "{file:?}");
         let was = FROM_ZERO.iter().find(|row| row.0 == file.0);
         if let (Some((_, was)), Ms::Down) = (was, file.2) {
-            let pictures = sum(|o| u64::from(o.picture) << 8 | u64::from(o.blend));
-            assert_eq!(pictures, *was, "{file:?}");
+            assert_eq!(sum(pictures), *was, "{file:?}");
         }
     });
     let shown = |fps| -> Vec<(u32, u32)> {
@@ -517,7 +540,7 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
     }
 }
 
-/// From its second boundary on an item's pictures come as a song's do, and
+/// From its third boundary on an item's pictures come as a song's do, and
 /// with their sound: it led them by up to 32 ms after a start between two.
 #[test]
 fn an_item_started_or_resumed_at_any_ms_plays_on_with_its_sound() {
@@ -550,9 +573,19 @@ fn an_item_from_its_files_start_is_as_a_song() {
 #[test]
 fn the_fades_of_picture_and_sound_stay_together() {
     const WHITE: u8 = 235;
-    for (start, end) in [(5_112, 8_000), (5_132, 8_017), (5_100, 8_033), (0, 3_010)] {
+    // A picture every 33.3 ms, or slides at 0, 7 and 60 s.
+    let film: fn(u64) -> Option<u64> = |k| Some(File(30, 1, Ms::Down).ms(k));
+    let slides: fn(u64) -> Option<u64> = |k| [0, 7_000, 60_000].get(k as usize).copied();
+    for (at, start, end, waits) in [
+        (film, 5_112, 8_000, 592),
+        (film, 5_132, 8_017, 1_552),
+        (film, 5_100, 8_033, 0),
+        (film, 0, 3_010, 0),
+        (slides, 5_012, 9_000, 576), // 1 988 ms to a slide, 12 to the grid
+        (slides, 5_050, 9_000, 800),
+    ] {
         let video = Pictures {
-            at: |k| Some(File(30, 1, Ms::Down).ms(k)),
+            at,
             next: 0,
             rate: (30, 1),
             length_ms: 60_000,
@@ -577,8 +610,7 @@ fn the_fades_of_picture_and_sound_stay_together() {
         let sound: Vec<f32> = rec.blocks.iter().flat_map(|(_, b)| b.clone()).collect();
         // Its first sample is 0 (the rise, or the fade).
         let first = sound.iter().position(|s| *s != 0.0).expect("sound") - 1;
-        assert!(first < 1_600, "{start}: {first} samples of silence");
-        assert_eq!(first == 0, start % 100 == 0, "{start}");
+        assert_eq!(first, waits, "{start}: samples of silence");
         let last = first + (end - start) as usize * 48;
         assert!(sound[last - 1] > 0.0 && sound[last..].iter().all(|s| *s == 0.0));
         let End::Natural(boundaries) = over else {
@@ -592,10 +624,10 @@ fn the_fades_of_picture_and_sound_stay_together() {
             (boundaries..=boundaries + 1).contains(&sounding),
             "{start} to {end}"
         );
-        for n in 1..boundaries {
+        for (n, shown) in rec.shown.iter().enumerate().take(boundaries).skip(1) {
             let at = n * 1_600;
             let heard = sound[at] / enc(start as i64 * 48 + (at - first) as i64);
-            let seen = f32::from((rec.shown[n] as u8) - 16) / f32::from(WHITE - 16);
+            let seen = f32::from(*shown as u8 - 16) / f32::from(WHITE - 16);
             assert!((heard - seen).abs() < 0.01, "{start}, {n}: {heard} {seen}");
         }
     }
