@@ -405,7 +405,7 @@ fn the_sound_stage_is_stepped_in_seconds() {
     let mut stage = AudioStage::new();
     stage.start(48_000, 1).unwrap();
     let mut playout = Playout::with_epoch(48_000, 1);
-    let mut push = |r: &Rig, p: &mut Playout, frames: usize| {
+    let push = |r: &Rig, p: &mut Playout, frames: usize| {
         r.shared.push_audio(g, 0, &vec![0.25; 2 * frames]);
         p.push(0, &vec![0.25; 2 * frames]);
     };
