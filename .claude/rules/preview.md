@@ -55,18 +55,18 @@ taps are bundled into `preview_stream::DecodeTaps` and passed as the single
 tap-parameter slot through `PlaybackPipeline::spawn` → `run_loop` →
 `run_loop_windows` → the decode producer.
 
-The decode makes exactly ONE `taps.offer_frame(&video_frame, &audio_frames)`
+The decode makes exactly ONE `taps.offer_picture(…, &audio_frames)`
 call per frame: `paced_producer::DecodeProducer::next_item` offers on the
 PRODUCER thread (`pipeline_paced::run_decode_producer`, off the emit /
 delivery path entirely), before `to_paced_frame`. Past the video's end
 (#257) each held step offers the HELD last frame and its audio through
-`DecodeTaps::offer_picture` (`offer_frame`'s own body), so the preview keeps
+the same `DecodeTaps::offer_picture`, so the preview keeps
 its picture and its sound through a song's audio tail and its video feeder
 gets a new canvas every frame period (it would restart the encoder after
 10 s without one). (#221 lane 3 deleted the SDK-clocked
 `pipeline::decode_and_send`, the other offer site.)
 
-`offer_frame` fans out to: the JPEG tap (`preview.try_offer`), the stream video
+`offer_picture` fans out to: the JPEG tap (`preview.try_offer`), the stream video
 tap (`stream.try_offer_video` → NV12→NV12 letterbox into a fixed 640×360 canvas),
 and the stream audio tap (`stream.try_offer_audio` per post-mix `DecodedAudioFrame`).
 The letterbox's placement (`placement_for`) is `playback::nv12_fit::aspect_fit`,
@@ -221,7 +221,7 @@ input.
    letterbox into a RECYCLED buffer (the H.264 encode is in the ffmpeg CHILD).
    Never move an encoder onto the decode thread.
 3. **`pacer.rs` / `paced_output.rs` / FLAC / genlock stay byte-for-byte.**
-   The preview adds exactly ONE `offer_frame` call per decoded frame (one
+   The preview adds exactly ONE `offer_picture` call per decoded frame (one
    `offer_picture` per held step past the video's end, #257).
 4. **A full channel DROPS the frame, never blocks.** The stream video/audio
    bounded channels drop-on-full (the video feeder writes the newest canvas

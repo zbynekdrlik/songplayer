@@ -363,29 +363,20 @@ fn a_viewer_guard_dropped_at_zero_viewers_stays_at_zero() {
 }
 
 #[test]
-fn offer_frame_feeds_the_stream_video_and_audio_taps() {
+fn offer_picture_feeds_the_stream_video_and_audio_taps() {
     let stream = StreamTap::new("t".into(), 0);
     let taps = DecodeTaps {
         preview: crate::playback::preview::PreviewTap::new(Default::default(), "t".into()),
         stream: stream.clone(),
     };
     let (_guard, _relay) = ViewerGuard::subscribe(&stream);
-    let video = sp_decoder::DecodedVideoFrame {
-        data: solid_nv12(64, 48, 64, 128, 128),
-        width: 64,
-        height: 48,
-        stride: 64,
-        timestamp_ms: 0,
-        pixel_format: sp_decoder::PixelFormat::Nv12,
-        gpu: None,
-    };
     let audio = [sp_decoder::DecodedAudioFrame {
         data: vec![0.25f32, -0.25, 0.5, -0.5],
         channels: 2,
         sample_rate: 48_000,
         timestamp_ms: 0,
     }];
-    taps.offer_frame(&video, &audio);
+    taps.offer_picture(64, 48, 64, &solid_nv12(64, 48, 64, 128, 128), &audio);
     let frame = stream
         .shared()
         .video_receiver()

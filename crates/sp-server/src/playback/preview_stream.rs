@@ -695,7 +695,7 @@ impl Drop for ViewerGuard {
 
 /// Bundle of the two per-pipeline decode-side taps, threaded through the
 /// pipeline in the single tap-parameter slot (keeps `pipeline.rs` under the
-/// 1000-line cap). Offered from the decode seam via [`DecodeTaps::offer_frame`].
+/// 1000-line cap). Offered from the decode seam via [`DecodeTaps::offer_picture`].
 #[derive(Clone)]
 pub struct DecodeTaps {
     pub preview: crate::playback::preview::PreviewTap,
@@ -703,20 +703,10 @@ pub struct DecodeTaps {
 }
 
 impl DecodeTaps {
-    /// Offer one decoded frame (video + its post-mix audio) to BOTH taps in one
-    /// call, before the pacer takes it (#221 lane 3: the paced output feeds
-    /// only the program bus). Borrows only — nothing is moved out of the frame.
-    #[inline]
-    pub fn offer_frame(
-        &self,
-        video: &sp_decoder::DecodedVideoFrame,
-        audio: &[sp_decoder::DecodedAudioFrame],
-    ) {
-        self.offer_picture(video.width, video.height, video.stride, &video.data, audio);
-    }
-
-    /// [`offer_frame`](Self::offer_frame) for a picture given by its parts:
-    /// past the video's end the producer offers the HELD last frame with the
+    /// Offer one picture (a decoded frame's, with its post-mix audio) to BOTH
+    /// taps in one call, before the pacer takes it (#221 lane 3: the paced
+    /// output feeds only the program bus). Borrows only. Past the video's end
+    /// the producer offers the HELD last frame with the
     /// audio still playing (#257), so the preview keeps its picture and its
     /// sound through the song's tail.
     #[inline]

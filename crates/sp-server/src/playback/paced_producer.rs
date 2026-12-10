@@ -333,11 +333,7 @@ impl DecodeProducer {
         let ended = match decoder.next_synced_within(wait)? {
             Synced::Frame(video, audio) => {
                 let gain = decoder.gain_at(video.timestamp_ms);
-                let ended = decoder.audio_ended();
-                if gain < 1.0 {
-                    return Ok(self.faded_frame((video, gain), audio, ended, taps));
-                }
-                return Ok(Next::Item(self.frame(video, audio, ended, taps)));
+                return Ok(self.frame((video, gain), audio, decoder.audio_ended(), taps));
             }
             // #376: an item's picture stands: a step like the held tail's.
             Synced::Stands(ms, audio) => {
@@ -360,9 +356,10 @@ impl DecodeProducer {
         self.after_the_video(decoder, taps)
     }
 
-    /// A decoded frame inside its item's fade (#376): held whole, and handed
-    /// on as a step of the held picture at `gain`.
-    fn faded_frame(
+    /// A decoded frame: held whole, and handed on as the first step of the
+    /// held picture, at its item's `gain` (#376; a song's is 1: the decoded
+    /// buffer itself, no copy).
+    fn frame(
         &mut self,
         (video, gain): (DecodedVideoFrame, f32),
         audio: Vec<DecodedAudioFrame>,
@@ -374,27 +371,6 @@ impl DecodeProducer {
         self.real_ms = ms;
         self.held = Some(Held::of(&to_paced_frame(video, Vec::new(), 0)));
         self.held_step((ms, gain), audio, audio_ended, taps)
-    }
-
-    /// A decoded frame as a queue item, offered to the taps.
-    fn frame(
-        &mut self,
-        video: DecodedVideoFrame,
-        audio: Vec<DecodedAudioFrame>,
-        audio_ended: bool,
-        taps: &DecodeTaps,
-    ) -> QueuedFrame {
-        match &video.gpu {
-            None => taps.offer_frame(&video, &audio),
-            Some(frame) => offer_gpu(&mut self.preview_misses, taps, frame, &audio),
-        }
-        self.note_kind(&video);
-        let ms = video.timestamp_ms;
-        self.current_ms = ms;
-        self.real_ms = ms;
-        let frame = to_paced_frame(video, audio, self.pts_offset_ms);
-        self.held = Some(Held::of(&frame));
-        (frame, ms, audio_ended)
     }
 
     /// Past the video's end: the held tail (#257), or the song's end.
