@@ -88,7 +88,7 @@ impl Session {
                         self.shared.set_audio_rate(generation, rate);
                     }
                     Control::SoundBreak => {
-                        self.shared.note_sound_break(generation);
+                        self.shared.note_sound_break(generation, arrival_us);
                     }
                     Control::Alive => {}
                 }

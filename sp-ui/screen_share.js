@@ -338,6 +338,8 @@ function metronome(onTick) {
   return worker;
 }
 
+const utf8 = new TextEncoder();
+
 function count(n) {
   const out = new ArrayBuffer(4);
   new DataView(out).setUint32(0, n, true);
@@ -524,9 +526,13 @@ export class ShareCapture {
   }
 
   // Every message goes out here (`of`: SocketQueue.push).
+  // Its size as `bufferedAmount` counts it: a text in UTF-8 bytes. The queue
+  // is settled at each one, so it holds only what still waits.
   send(message, of = {}) {
     this.ws.send(message);
-    this.queue.push(message.length, of);
+    const bytes = typeof message === "string" ? utf8.encode(message).length : message.length;
+    this.queue.push(bytes, of);
+    this.queue.settle(this.ws.bufferedAmount);
   }
 
   config(width, height) {
@@ -607,8 +613,12 @@ export class ShareCapture {
     if (this.stopped) return;
     const key = chunk.type === "key";
     if (key) this.keys += 1;
-    if (this.keyAskedUs !== null && chunk.timestamp >= this.keyAskedUs) {
-      // A realtime encoder may drop a picture, the key frame too: ask again.
+    // A realtime encoder may drop a picture, the key frame too: a later one
+    // out of it asks again. So does one whose stamp went back over
+    // RESTART_MS: the capture started over (another surface), and the stamp
+    // asked for may never come again.
+    const restarted = chunk.timestamp < this.keyAskedUs - RESTART_MS * 1000;
+    if (this.keyAskedUs !== null && (chunk.timestamp >= this.keyAskedUs || restarted)) {
       if (!key) this.needKey = true;
       this.keyAskedUs = null;
     }

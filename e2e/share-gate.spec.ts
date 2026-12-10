@@ -154,3 +154,32 @@ test("a good measurement is handed on, its page left alone", async () => {
   expect(await offProgram(async () => 7, async () => (closes += 1), measure, 1)).toBe("fine");
   expect(closes).toBe(0);
 });
+
+test("a read that loses its race and fails later is no unhandled rejection (review 4: it never was)", async () => {
+  const unhandled: unknown[] = [];
+  const note = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", note);
+  try {
+    const slow = () => new Promise((_, bad) => setTimeout(() => bad(new Error("late")), 60));
+    await expect(offProgram(slow, async () => {}, async () => 1, 1, 20)).rejects.toThrow(/not read/);
+    await new Promise((go) => setTimeout(go, 150));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", note);
+  }
+});
+
+test("a close that fails too keeps the real reason", async () => {
+  const close = async () => {
+    throw new Error("the page was gone already");
+  };
+  const failing = async () => {
+    throw new Error("no picture came");
+  };
+  await expect(offProgram(async () => 7, close, failing, 1)).rejects.toThrow("no picture came");
+  let reads = 0;
+  const cut = async () => (++reads < 3 ? 7 : -3);
+  // The page is closed for real: its measurement fails too.
+  const gone = () => new Promise<void>((_, bad) => setTimeout(() => bad(new Error("gone")), 50));
+  await expect(offProgram(cut, close, gone, 1)).rejects.toThrow(/hall/);
+});

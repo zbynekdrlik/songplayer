@@ -153,7 +153,12 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   the server's buffer stands (`MAX_TARGET_S` + `HARD_EXCESS_S` = 2.5 s) and
   under what it holds (4 s), tied by `the_pages_sound_limit_fits_the_buffer`:
   at 1 s it cut sound a grown buffer would have played. Each break is a
-  `sound_break`: a WARN, `sound_breaks`, a ledger `underrun`, 0 in the gate.
+  `sound_break`: a WARN, `sound_breaks`, a ledger `underrun`, 0 in the gate —
+  at most one per 250 ms per session (`SOUND_BREAK_GAP_US`, the page's own
+  break is never shorter); the rest only count `sound_breaks_suppressed`.
+- `SocketQueue` is settled at every send, and a text counts its UTF-8 bytes
+  (as `bufferedAmount` does). A dropped key frame is asked again also when
+  the stamps went back over `RESTART_MS` (the capture started over).
 - A share with NO sound sends each picture whole: nothing drains the 48 kB
   window between two 50 ms beats, which held it to about 9 Mb/s. The age of
   its pictures is then read from the `SocketQueue`.

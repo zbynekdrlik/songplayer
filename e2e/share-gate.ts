@@ -81,6 +81,16 @@ export function assertOffProgram(source: unknown): void {
     throw new Error(`program source ${source}: the gate's share would play in the hall`);
 }
 
+/** Close the share on a failure: a close that fails too is logged, never
+ * thrown, so the failure that caused it stays the reason. */
+async function closeKeeping(close: () => Promise<unknown>): Promise<void> {
+  try {
+    await close();
+  } catch (e) {
+    console.log(`[share] closing the page failed too: ${e}`);
+  }
+}
+
 /** A read of the source that takes longer is no answer. */
 export const READ_MS = 1000;
 
@@ -107,6 +117,8 @@ export async function offProgram<T>(
       timer = setTimeout(() => bad(new Error(`the program's source was not read in ${readMs} ms`)), readMs);
     });
     try {
+      // A read that loses to `late` and fails later is handled: the race
+      // subscribed to it (pinned in share-gate.spec.ts).
       assertOffProgram(await Promise.race([source(), late]));
     } finally {
       clearTimeout(timer);
@@ -118,7 +130,7 @@ export async function offProgram<T>(
     try {
       return await measure();
     } catch (e) {
-      await close();
+      await closeKeeping(close);
       throw e;
     } finally {
       over = true;
@@ -129,7 +141,7 @@ export async function offProgram<T>(
       try {
         await check();
       } catch (e) {
-        await close();
+        await closeKeeping(close);
         throw e;
       }
       await new Promise((go) => setTimeout(go, periodMs));

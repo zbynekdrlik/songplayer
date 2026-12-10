@@ -410,6 +410,10 @@ pub struct ShareStatus {
     /// carried less than the sound, so silence was sent (a loss).
     #[serde(default)]
     pub sound_breaks: u64,
+    /// `sound_break` messages within 250 ms of a counted one: never from a
+    /// working page, so neither a loss nor a WARN, only this count.
+    #[serde(default)]
+    pub sound_breaks_suppressed: u64,
     /// Pictures received in the last second.
     pub fps_in: f64,
     /// Pictures decoded since the start.

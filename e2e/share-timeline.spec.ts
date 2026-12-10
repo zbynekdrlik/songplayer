@@ -699,3 +699,47 @@ test("on a slow link the pictures of a share with no sound give way too", () => 
     }
   }
 });
+
+test("a key frame the encoder dropped before the capture started over is asked for again", () => {
+  const s = sender();
+  try {
+    s.pictures = true;
+    s.run(100);
+    s.c.needKey = false;
+    s.c.keyAskedUs = 5_000_000; // owed, and dropped
+    for (const [ts, owed, ask] of [
+      [4_950_000, 5_000_000, false], // in flight before it
+      [4_800_000, null, true], // the stamps went back over 100 ms
+    ] as const) {
+      s.c.sendVideo({ type: "delta", byteLength: 9, timestamp: ts, copyTo() {} });
+      expect([s.c.keyAskedUs, s.c.needKey], `${ts}`).toEqual([owed, ask]);
+    }
+  } finally {
+    s.done();
+  }
+});
+
+test("a quiet capture's socket queue keeps only what still waits", () => {
+  const s = sender();
+  try {
+    s.pictures = true;
+    s.linkBytesPerMs = 2500;
+    s.run(60_000); // no sound at all, a sound track announced
+    expect(s.c.queue.waiting.length).toBeLessThan(10);
+  } finally {
+    s.done();
+  }
+});
+
+test("a text is counted in the bytes the socket counts", () => {
+  const s = sender();
+  try {
+    const before = s.c.queue.sent;
+    s.c.send(JSON.stringify({ type: "hello", name: "Chrome žltý kôň" }));
+    expect(s.c.queue.sent - before).toBe(
+      new TextEncoder().encode('{"type":"hello","name":"Chrome žltý kôň"}').length,
+    );
+  } finally {
+    s.done();
+  }
+});

@@ -200,9 +200,12 @@ fn a_sound_break_is_counted_for_its_session() {
     let shared = Arc::new(ShareShared::default());
     let mut s = Session::new(shared.clone());
     s.on_message(Incoming::Text(HELLO), 0).unwrap();
-    s.on_message(Incoming::Text(r#"{"type":"sound_break"}"#), 0)
-        .unwrap();
+    let sound_break = Incoming::Text(r#"{"type":"sound_break"}"#);
+    for at in [1_000_000, 1_100_000, 1_300_000] {
+        s.on_message(sound_break, at).unwrap();
+    }
     s.on_message(Incoming::Text(r#"{"type":"beat"}"#), 0)
         .unwrap();
-    assert_eq!(shared.status().sound_breaks, 1);
+    let st = shared.status();
+    assert_eq!((st.sound_breaks, st.sound_breaks_suppressed), (2, 1));
 }

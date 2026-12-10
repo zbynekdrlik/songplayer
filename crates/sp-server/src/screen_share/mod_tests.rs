@@ -298,14 +298,14 @@ fn a_sharers_sound_break_is_counted_and_warned_of() {
     let shared = ShareShared::default();
     let g = shared.claim(&hello("a", Some(48_000))).unwrap();
     let text = logged(|| {
-        assert!(shared.note_sound_break(g));
-        assert!(shared.note_sound_break(g));
+        assert!(shared.note_sound_break(g, 0));
+        assert!(shared.note_sound_break(g, 250_000));
     });
     assert_eq!(text.matches(" WARN ").count(), 2, "{text}");
     assert!(text.contains("broke its sound off"), "{text}");
     assert_eq!(shared.status().sound_breaks, 2);
     shared.release(g);
-    assert!(!shared.note_sound_break(g), "a stale session's");
+    assert!(!shared.note_sound_break(g, 9_000_000), "a stale session's");
     assert_eq!(shared.status().sound_breaks, 2);
 }
 
@@ -382,4 +382,24 @@ fn a_taken_picture_wakes_the_waiting_decoder() {
     let (unit, waited) = t.join().unwrap();
     assert_eq!(unit, Some(99));
     assert!(waited < Duration::from_secs(10), "{waited:?}");
+}
+
+/// #360 review 4: a page sending `sound_break` texts in a loop gave one WARN
+/// and one ledger loss each.
+#[test]
+fn sound_breaks_closer_than_250_ms_are_counted_apart_and_never_warned() {
+    let shared = ShareShared::default();
+    let g = shared.claim(&hello("a", Some(48_000))).unwrap();
+    let at = [0, 1, 249_999, 250_000, 250_001, 600_000];
+    let text = logged(|| {
+        let counted: Vec<bool> = at.iter().map(|&t| shared.note_sound_break(g, t)).collect();
+        assert_eq!(counted, [true, false, false, true, false, true]);
+    });
+    assert_eq!(text.matches(" WARN ").count(), 3, "{text}");
+    let s = shared.status();
+    assert_eq!((s.sound_breaks, s.sound_breaks_suppressed), (3, 3));
+    // A new session starts its own spacing.
+    shared.release(g);
+    let g2 = shared.claim(&hello("b", Some(48_000))).unwrap();
+    assert!(shared.note_sound_break(g2, 600_001));
 }

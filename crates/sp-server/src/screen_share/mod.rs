@@ -96,8 +96,12 @@ struct SessionCounts {
     sound_frames: u64,
     filled_frames: u64,
     overflow_frames: u64,
-    /// Times a sharer broke its sound off ([`ShareShared::note_sound_break`]).
+    /// Times a sharer broke its sound off ([`ShareShared::note_sound_break`]),
+    /// and the further breaks inside [`SOUND_BREAK_GAP_US`] of the last one.
     sound_breaks: u64,
+    sound_breaks_suppressed: u64,
+    /// The session's last counted break, µs.
+    last_break_us: Option<i64>,
     /// Arrival instants (µs) of the last second's pictures.
     arrivals: VecDeque<i64>,
 }
@@ -142,6 +146,10 @@ impl Default for ShareShared {
     }
 }
 
+/// The least time between two counted sound breaks of a session, µs: the
+/// page's own break lasts at least 250 ms (`SOUND_BREAK_MS`).
+pub const SOUND_BREAK_GAP_US: i64 = 250_000;
+
 /// Share sockets open at once (the sharer, others trying, half-open ones).
 pub const MAX_SOCKETS: usize = 8;
 
@@ -183,6 +191,7 @@ impl ShareShared {
         {
             let mut counts = lock(&self.counts);
             counts.sessions += 1;
+            counts.last_break_us = None;
             counts.arrivals.clear();
         }
         *session = Some(SessionInfo {
@@ -280,13 +289,26 @@ impl ShareShared {
         true
     }
 
-    /// Session `generation`'s sharer breaks its sound off: its link carries
-    /// less than the sound, so silence comes for a while. An audible loss.
-    pub fn note_sound_break(&self, generation: u64) -> bool {
+    /// Session `generation`'s sharer breaks its sound off at `arrival_us`: its
+    /// link carries less than the sound, so silence comes for a while. An
+    /// audible loss: counted and WARNed, at most one per
+    /// [`SOUND_BREAK_GAP_US`] (the page's own break lasts at least that long,
+    /// so more come only from a broken or hostile page; those are counted in
+    /// `sound_breaks_suppressed`). `false`: a stale session's, or suppressed.
+    pub fn note_sound_break(&self, generation: u64, arrival_us: i64) -> bool {
         if !self.is_current(generation) {
             return false;
         }
-        lock(&self.counts).sound_breaks += 1;
+        let mut c = lock(&self.counts);
+        if c.last_break_us
+            .is_some_and(|t| arrival_us - t < SOUND_BREAK_GAP_US)
+        {
+            c.sound_breaks_suppressed += 1;
+            return false;
+        }
+        c.last_break_us = Some(arrival_us);
+        c.sound_breaks += 1;
+        drop(c);
         warn!("screen share: the sharer broke its sound off — its link is too slow for it");
         true
     }
@@ -432,6 +454,7 @@ impl ShareShared {
             needs_key: video.needs_key(),
             keys_done: video.keys_done(),
             sound_breaks: c.sound_breaks,
+            sound_breaks_suppressed: c.sound_breaks_suppressed,
             fps_in: if connected {
                 c.arrivals.len() as f64
             } else {

@@ -3062,6 +3062,7 @@ function shareBody() {
     needs_key: shareNeedsKey,
     keys_done: s ? s.keys : 0,
     sound_breaks: shareStats.sound_breaks,
+    sound_breaks_suppressed: 0,
     fps_in: s ? 30 : 0,
     pictures: shareStats.key + shareStats.delta,
     shown: shareStats.key + shareStats.delta,
