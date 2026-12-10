@@ -197,7 +197,8 @@ test("a presentation's picture and sound are made on the box and play off progra
     expect(Math.min(...seen), "nothing from before the start point").toBeGreaterThanOrEqual(4_500);
     expect(Math.max(...seen), "it played up to the end point").toBeGreaterThanOrEqual(10_500);
     expect(Math.max(...seen), "and not past it").toBeLessThanOrEqual(12_500);
-    expect((await healthRow(request, id!))?.open_failures ?? null, "no failure counted").toBeNull();
+    const row = (await healthRow(request, id!)) as { open_failures?: unknown } | undefined;
+    expect(row?.open_failures ?? null, "its end is no failure").toBeNull();
 
     await page
       .locator('[data-testid="presentation-item"][data-kind="image"]')
