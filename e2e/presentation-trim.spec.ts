@@ -1,0 +1,201 @@
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+
+// #376: an operator sets where a presentation's video starts and ends (from
+// the Player's position and by typing) and how long it fades, on a desktop
+// and on a phone. The mock keeps the points per ITEM, like the server; its
+// clip is 65 s long. Zero console errors is each test's last assertion.
+
+const ALLOWED_CONSOLE = [
+  /WebSocket connection/,
+  /favicon/,
+  /wasm.*instantiate/,
+  /module specifier/,
+  /integrity.*attribute.*ignored/,
+];
+
+let consoleMessages: string[] = [];
+
+test.beforeEach(async ({ page, request }) => {
+  consoleMessages = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") consoleMessages.push(`[${msg.type()}] ${msg.text()}`);
+  });
+  await request.post("/__mock/presentations-reset");
+});
+
+test.afterEach(async ({ request }) => {
+  await request.post("/__mock/presentations-reset");
+  expect(consoleMessages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});
+
+type Item = {
+  id: number;
+  video_id: number;
+  kind: string;
+  start_ms: number | null;
+  end_ms: number | null;
+  fade_ms: number;
+};
+
+async function items(request: APIRequestContext): Promise<Item[]> {
+  const mock = await (await request.get("/__mock/presentations")).json();
+  return (Object.values(mock.presentations)[0] as { items: Item[] }).items;
+}
+
+/** A presentation with these files, its page open. */
+async function presentation(page: Page, files: string[]) {
+  await page.goto("/prezentacie");
+  await page.getByTestId("presentation-new-name").fill("Koncert");
+  await page.getByTestId("presentation-create").click();
+  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia vytvorená.");
+  await page
+    .getByTestId("presentation-files")
+    .setInputFiles(files.map((name, i) => ({ name, mimeType: "video/mp4", buffer: Buffer.alloc(1000, i + 1) })));
+  await expect(page.getByTestId("presentation-item")).toHaveCount(files.length, { timeout: 15000 });
+}
+
+const tile = (page: Page, n: number) => page.getByTestId("presentation-item").nth(n);
+const tap = (page: Page, n: number) => tile(page, n).getByTestId("presentation-item-play").click();
+
+/** Drag the Player's seek bar to `ms` of `length` with the real mouse. */
+async function seekTo(page: Page, ms: number, length: number) {
+  const bar = page.getByTestId("player-seek");
+  await bar.scrollIntoViewIfNeeded();
+  const box = (await bar.boundingBox())!;
+  const thumb = 16;
+  const x = (at: number) => box.x + thumb / 2 + ((box.width - thumb) * at) / length;
+  await page.mouse.move(x(Number(await bar.inputValue())), box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x(ms), box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+}
+
+test("a start and an end are set from the Player, typed, refused and cleared; the tile shows the part (#376)", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await presentation(page, ["Klip.mp4"]);
+  const row = page.getByTestId("presentation-trim");
+  await expect(row, "nothing in the Player yet").toHaveCount(0);
+
+  // The tap names its item, and the whole clip plays.
+  await tap(page, 0);
+  const [clip] = await items(request);
+  await expect(row).toHaveAttribute("data-item", String(clip.id));
+  await expect(page.getByTestId("presentation-trim-sum")).toHaveText("hrá celé (1:05)");
+  const calls = (await (await request.get("/__mock/play-video-calls")).json()).calls;
+  expect(calls.at(-1)).toMatchObject({ video_id: clip.video_id, item_id: clip.id });
+
+  // "Začiatok tu" = the position the bar shows.
+  await seekTo(page, 10_000, 65_000);
+  const start = Number(await page.getByTestId("player-seek").inputValue());
+  expect(start).toBeGreaterThan(5_000);
+  await page.getByTestId("presentation-trim-start-here").click();
+  await expect.poll(async () => (await items(request))[0].start_ms).toBe(start);
+  await seekTo(page, 40_000, 65_000);
+  const end = Number(await page.getByTestId("player-seek").inputValue());
+  await page.getByTestId("presentation-trim-end-here").click();
+  await expect.poll(async () => (await items(request))[0]).toMatchObject({ start_ms: start, end_ms: end });
+
+  // Typed: the end to 0:50,5; the field shows it as it is kept.
+  const endField = page.getByTestId("presentation-trim-end");
+  await endField.fill("50.5");
+  await endField.press("Enter");
+  await expect(endField).toHaveValue("0:50,5");
+  await expect.poll(async () => (await items(request))[0].end_ms).toBe(50_500);
+  const startField = page.getByTestId("presentation-trim-start");
+  await startField.fill("5");
+  await startField.press("Enter");
+  await expect(page.getByTestId("presentation-trim-sum")).toHaveText("hrá 0:05 – 0:50,5 z 1:05");
+  await expect(tile(page, 0).locator(".pres-len")).toHaveText("✂ 0:45");
+  await expect(tile(page, 0).getByTestId("presentation-item-play")).toHaveAttribute("title", /hrá 0:05 – 0:50,5 z 1:05/);
+
+  // What cannot play is refused in Slovak, and nothing is sent or changed.
+  const status = page.getByTestId("presentation-status");
+  for (const [typed, why] of [
+    ["0:55", "Začiatok musí byť pred koncom."],
+    ["2:00", "Čas je mimo dĺžky položky."],
+    ["abc", "Zadaj čas ako 1:23 alebo 1:23,5."],
+  ]) {
+    await startField.fill(typed);
+    await startField.press("Enter");
+    await expect(status).toHaveText(why);
+    await expect(startField).toHaveValue("0:05");
+  }
+  expect((await items(request))[0]).toMatchObject({ start_ms: 5_000, end_ms: 50_500 });
+
+  // The next tap plays from the start point.
+  await tap(page, 0);
+  await expect(page.getByTestId("player-pos")).toHaveText("0:05 / 1:05");
+
+  // Both are cleared: one by ✕, one by an empty field.
+  await page.getByTestId("presentation-trim-start-clear").click();
+  await expect.poll(async () => (await items(request))[0].start_ms).toBeNull();
+  await endField.fill("");
+  await endField.press("Enter");
+  await expect.poll(async () => (await items(request))[0].end_ms).toBeNull();
+  await expect(tile(page, 0).locator(".pres-len")).toHaveText("1:05");
+});
+
+test("the points and the fade belong to the tile, and an item is trimmed without playing it (#376)", async ({
+  page,
+  request,
+}) => {
+  await presentation(page, ["Prvý.mp4", "Druhý.mp4", "Fotka.png"]);
+  // The tile's ⋯ opens the row; "tu" needs the item in the Player.
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-trim").click();
+  const row = page.getByTestId("presentation-trim");
+  await expect(row).toContainText("Strih: Druhý");
+  await expect(row).toBeInViewport();
+  await expect(page.getByTestId("presentation-trim-start-here")).toBeDisabled();
+  await expect(page.getByTestId("presentation-trim-start-clear")).toBeDisabled();
+  await page.getByTestId("presentation-trim-start").fill("0:20");
+  await page.getByTestId("presentation-trim-start").press("Enter");
+  await expect(tile(page, 1).locator(".pres-len")).toHaveText("✂ 0:45");
+  await expect(tile(page, 0).locator(".pres-len"), "the other tile").toHaveText("1:05");
+
+  // The fade: 1 s unless set, 0 to 10 s.
+  const fade = page.getByTestId("presentation-trim-fade");
+  await expect(fade).toHaveValue("1");
+  await fade.fill("2,5");
+  await fade.press("Enter");
+  await expect.poll(async () => (await items(request)).map((i) => i.fade_ms)).toEqual([1000, 2500, 1000]);
+  await expect(fade).toHaveValue("2,5");
+  await fade.fill("11");
+  await fade.press("Enter");
+  await expect(page.getByTestId("presentation-status")).toHaveText("Prelínanie je 0 až 10 sekúnd.");
+  await expect(fade).toHaveValue("2,5");
+
+  // A tap moves the row to the tile that plays; a picture has none.
+  await tap(page, 0);
+  await expect(row).toContainText("Strih: Prvý");
+  await tile(page, 2).getByTestId("presentation-item-menu").click();
+  await expect(tile(page, 2).getByTestId("presentation-item-trim")).toHaveCount(0);
+  await tap(page, 2);
+  await expect(page.getByTestId("player-still")).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+test("on a phone the row fits and every control takes a finger (#376)", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await presentation(page, ["IMG_0042.MOV"]);
+  await tap(page, 0);
+  await page.getByTestId("presentation-trim").scrollIntoViewIfNeeded();
+  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade"]) {
+    const control = page.getByTestId(`presentation-trim-${id}`);
+    const box = (await control.boundingBox())!;
+    expect(box.height, id).toBeGreaterThanOrEqual(44);
+    expect(box.x, id).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, id).toBeLessThanOrEqual(390);
+  }
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, "no sideways scroll on a phone").toBeLessThanOrEqual(0);
+  await page.getByTestId("presentation-trim-end").fill("30");
+  await page.getByTestId("presentation-trim-end").blur();
+  await expect.poll(async () => (await items(request))[0].end_ms).toBe(30_000);
+  await expect(tile(page, 0).locator(".pres-len")).toHaveText("✂ 0:30");
+});

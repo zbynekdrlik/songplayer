@@ -83,10 +83,12 @@ fn preview_slot_memo(
 /// Player of a presentation — no ⏮ / ⏭ / play mode (nothing starts an item by
 /// itself; the page plays the next tile), no mixer and no lyrics; while the
 /// playing item is a still (`Signal` true) no seek row, one line instead.
+/// `shown_ms` (#376) gets the position the seek row shows.
 #[component]
 pub fn Player(
     playlist_id: i64,
     #[prop(optional)] presentation: Option<Signal<bool>>,
+    #[prop(optional)] shown_ms: Option<RwSignal<u64>>,
 ) -> impl IntoView {
     let is_presentation = presentation.is_some();
     let still = move || presentation.is_some_and(|s| s.get());
@@ -304,6 +306,18 @@ pub fn Player(
         }
         vid
     });
+    let shown = move || {
+        seek_display_ms(
+            seek_dragging.get(),
+            seek_drag_ms.get(),
+            position(),
+            seek_pending.get(),
+            now_ms(),
+        )
+    };
+    if let Some(shown_ms) = shown_ms {
+        Effect::new(move |_| shown_ms.set(shown()));
+    }
     let seek_back = move |_| do_seek(seek_target_ms(position(), -10_000, duration()));
     let seek_fwd = move |_| do_seek(seek_target_ms(position(), 10_000, duration()));
 
@@ -416,16 +430,7 @@ pub fn Player(
                     min="0"
                     max=move || duration().to_string()
                     step="1000"
-                    prop:value=move || {
-                        seek_display_ms(
-                            seek_dragging.get(),
-                            seek_drag_ms.get(),
-                            position(),
-                            seek_pending.get(),
-                            now_ms(),
-                        )
-                            .to_string()
-                    }
+                    prop:value=move || shown().to_string()
                     prop:disabled=move || !has_content.get()
                     on:pointerdown=move |_| {
                         seek_committed.set(None); // a new drag may land on the old value
@@ -481,14 +486,11 @@ pub fn Player(
                     </button>
                     <span class="player-pos" data-testid="player-pos">
                         {move || {
-                            let p = seek_display_ms(
-                                seek_dragging.get(),
-                                seek_drag_ms.get(),
-                                position(),
-                                seek_pending.get(),
-                                now_ms(),
-                            );
-                            format!("{} / {}", format_position(p), format_position(duration()))
+                            format!(
+                                "{} / {}",
+                                format_position(shown()),
+                                format_position(duration()),
+                            )
                         }}
                     </span>
                     <button

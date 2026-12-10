@@ -25,16 +25,22 @@
 //!   and lists it while it does ("spracúva sa") or why it failed.
 //! - "Pridať YouTube": a link, imported like any video.
 //! - The ONE shared Player (pause, seek, the badge) under the list.
+//! - #376: under it the "Strih" row of the item in the Player, or of the one
+//!   picked by its ⋯: its start, its end and its fade; a trimmed tile's
+//!   length reads `✂` and the length that plays.
 //!
 //! The presentation is read again every 2 s while the page is open.
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
+use sp_core::presentation_trim::{Part, Trim, tile_length, tile_points};
 use wasm_bindgen::JsCast;
 
 use crate::api;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
+use crate::components::presentation_trim::{PresentationTrim, TrimItem};
+use crate::components::presentation_upload::send_file;
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
 use crate::store::DashboardStore;
@@ -45,8 +51,26 @@ struct Item {
     video_id: i64,
     kind: String,
     title: String,
-    duration_ms: Option<i64>,
+    duration_ms: Option<u64>,
     ready: bool,
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+    fade_ms: u64,
+}
+
+impl Item {
+    fn trim(&self) -> Trim {
+        Trim {
+            start_ms: self.start_ms,
+            end_ms: self.end_ms,
+        }
+    }
+
+    /// Its length; 0 for a still, or not known yet.
+    fn length_ms(&self) -> u64 {
+        let ms = self.duration_ms.filter(|_| self.kind != "image");
+        ms.unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -68,12 +92,6 @@ struct View {
 #[derive(Deserialize)]
 struct Created {
     id: i64,
-}
-
-#[derive(Deserialize)]
-struct Started {
-    upload_id: String,
-    chunk_size: f64,
 }
 
 /// One file being sent: its name and how much went.
@@ -112,77 +130,6 @@ fn kind_sign(kind: &str) -> &'static str {
         "image" => "▣",
         _ => "▶",
     }
-}
-
-fn length_sk(ms: Option<i64>, kind: &str) -> String {
-    if kind == "image" {
-        return String::new();
-    }
-    match ms {
-        Some(ms) if ms > 0 => format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60),
-        _ => String::new(),
-    }
-}
-
-/// Send `file` to presentation `id` in parts; `progress` gets 0..=100.
-async fn send_file(id: i64, file: web_sys::File, progress: impl Fn(u32)) -> Result<(), String> {
-    #[derive(Serialize)]
-    struct Start {
-        name: String,
-        // The server reads a u64: an f64 is sent as `68.0` and refused (400).
-        size: u64,
-    }
-    let size = file.size();
-    let started: Started = api::post_json(
-        &format!("/api/v1/presentations/{id}/uploads"),
-        &Start {
-            name: file.name(),
-            size: size as u64,
-        },
-    )
-    .await?;
-    let chunk = started.chunk_size;
-    let parts = (size / chunk).ceil().max(1.0) as u64;
-    for n in 0..parts {
-        let start = n as f64 * chunk;
-        let end = (start + chunk).min(size);
-        let blob = file
-            .slice_with_f64_and_f64(start, end)
-            .map_err(|_| "súbor sa nedá prečítať".to_string())?;
-        let url = format!(
-            "/api/v1/presentations/{id}/uploads/{}/{n}",
-            started.upload_id
-        );
-        let resp = gloo_net::http::Request::put(&url)
-            .body(blob)
-            .map_err(|e| e.to_string())?
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if !resp.ok() {
-            return Err(format!("časť {} → {}", n + 1, resp.status()));
-        }
-        progress(((n + 1) * 100 / parts) as u32);
-    }
-    #[derive(Serialize)]
-    struct Done {}
-    let url = format!(
-        "/api/v1/presentations/{id}/uploads/{}/done",
-        started.upload_id
-    );
-    let resp = gloo_net::http::Request::post(&url)
-        .json(&Done {})
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if resp.status() != 202 {
-        return Err(resp
-            .text()
-            .await
-            .unwrap_or_else(|_| resp.status().to_string()));
-    }
-    Ok(())
 }
 
 #[component]
@@ -380,18 +327,26 @@ pub fn PresentationsPage() -> impl IntoView {
     // The tile last tapped or stepped to: one file twice is ONE video, two
     // tiles (`presentation_view::current_item`).
     let last_item = RwSignal::new(None::<i64>);
+    // #376: the tile whose points were asked for by its ⋯ (a tap ends it).
+    let trim_pick = RwSignal::new(None::<i64>);
     let play = move |item: i64, video_id: i64| {
         let Some(id) = pid.get_untracked() else {
             return;
         };
         last_item.set(Some(item));
+        trim_pick.set(None);
         leptos::task::spawn_local(async move {
             #[derive(Serialize)]
             struct Body {
                 video_id: i64,
+                item_id: i64,
             }
             let path = format!("/api/v1/playlists/{id}/play-video");
-            if let Err(e) = api::post_json_empty(&path, &Body { video_id }).await {
+            let body = Body {
+                video_id,
+                item_id: item,
+            };
+            if let Err(e) = api::post_json_empty(&path, &body).await {
                 status.set(format!("Prehranie zlyhalo: {e}"));
             }
         });
@@ -637,6 +592,41 @@ pub fn PresentationsPage() -> impl IntoView {
                 .is_some_and(|v| v.items.iter().any(|i| i.id == item && i.kind == "image"))
         })
     });
+    // #376: whose points the "Strih" row shows: the tile picked by its ⋯, else
+    // the one in the Player, else the one played last (its end empties the
+    // Player). "Tu" is the Player's position, so only for the tile in it.
+    let trim_item = Memo::new(move |_| {
+        let presentation = pid.get()?;
+        let id = trim_pick.get().or(current.get()).or(last_item.get())?;
+        view.with(|v| {
+            let item = v.as_ref()?.items.iter().find(|i| i.id == id && i.ready)?;
+            (item.length_ms() > 0).then(|| TrimItem {
+                presentation,
+                id,
+                title: item.title.clone(),
+                length_ms: item.length_ms(),
+                part: Part {
+                    trim: item.trim(),
+                    fade_ms: item.fade_ms,
+                },
+            })
+        })
+    });
+    let shown_ms = RwSignal::new(0_u64);
+    let here = Signal::derive(move || {
+        let playing = current.get()?;
+        (trim_item.get()?.id == playing).then(|| shown_ms.get())
+    });
+    let pick_trim = move |item: i64| {
+        menu.set(None);
+        trim_pick.set(Some(item));
+        // On a phone the row lies under every tile.
+        request_animation_frame(|| {
+            if let Ok(Some(row)) = document().query_selector(".pres-trim") {
+                row.scroll_into_view();
+            }
+        });
+    };
     // ⏮ / ⏭ of the presentation: the tile before / after the current one.
     let step = move |forward: bool| {
         let ready = view.with_untracked(|v| {
@@ -756,10 +746,16 @@ pub fn PresentationsPage() -> impl IntoView {
                                             .then(|| sp_core::presentation_view::thumb_url(id, item_id, video_id));
                                         let thumb_failed = RwSignal::new(false);
                                         let length = if ready {
-                                            length_sk(item.duration_ms, &kind)
+                                            tile_length(item.trim(), item.length_ms())
                                         } else {
                                             "pripravuje sa".to_string()
                                         };
+                                        let hover = tile_points(item.trim(), item.length_ms())
+                                            .map_or_else(
+                                                || format!("{title} — {}", kind_sk(&kind)),
+                                                |points| format!("{title} — {}, {points}", kind_sk(&kind)),
+                                            );
+                                        let has_points = ready && item.length_ms() > 0;
                                         let state = move || {
                                             (current.get() == Some(item_id))
                                                 .then(|| playing.get().map(|(_, now)| now))
@@ -789,7 +785,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                                 <button
                                                     class="pres-thumb presentation-item-play"
                                                     data-testid="presentation-item-play"
-                                                    title=format!("{} — {}", title, kind_sk(&kind))
+                                                    title=hover
                                                     disabled=!ready
                                                     on:click=move |_| play(item_id, video_id)
                                                 >
@@ -867,6 +863,10 @@ pub fn PresentationsPage() -> impl IntoView {
                                                                 on:click=move |_| { menu.set(None); move_item(item_id, true) }>"← Skôr"</button>
                                                             <button class="pres-menu-item" data-testid="presentation-item-down"
                                                                 on:click=move |_| { menu.set(None); move_item(item_id, false) }>"Neskôr →"</button>
+                                                            {has_points.then(|| view! {
+                                                                <button class="pres-menu-item" data-testid="presentation-item-trim"
+                                                                    on:click=move |_| pick_trim(item_id)>"Začiatok a koniec"</button>
+                                                            })}
                                                             <button class="pres-menu-item danger" data-testid="presentation-item-remove"
                                                                 on:click=move |_| { menu.set(None); remove(item_id) }>"Odstrániť"</button>
                                                         </div>
@@ -941,7 +941,8 @@ pub fn PresentationsPage() -> impl IntoView {
                                     <button class="pres-btn" data-testid="presentation-next" title="Ďalšia položka"
                                         on:click=move |_| step(true)>"Ďalšia ⏭"</button>
                                 </div>
-                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) />
+                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms />
+                                <PresentationTrim item=trim_item here=here status=status on_saved=Callback::new(move |()| reload()) />
                             </div>
                         </>
                     }.into_any(),

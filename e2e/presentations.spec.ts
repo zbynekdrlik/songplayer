@@ -94,12 +94,13 @@ test("a presentation is made, filled with files in parts, reordered, played and 
     .poll(async () => (await (await request.get("/__mock/play-video-calls")).json()).calls.length)
     .toBe(1);
   const mock = await (await request.get("/__mock/presentations")).json();
-  const [id, pres] = Object.entries(mock.presentations)[0] as [string, { items: { kind: string; video_id: number }[] }];
+  const [id, pres] = Object.entries(mock.presentations)[0] as [
+    string,
+    { items: { id: number; kind: string; video_id: number }[] },
+  ];
   const call = (await (await request.get("/__mock/play-video-calls")).json()).calls[0];
-  expect(call).toEqual({
-    playlist_id: Number(id),
-    video_id: pres.items.find((i) => i.kind === "video")!.video_id,
-  });
+  const tapped = pres.items.find((i) => i.kind === "video")!;
+  expect(call).toEqual({ playlist_id: Number(id), video_id: tapped.video_id, item_id: tapped.id });
 
   // Remove the picture.
   await image.getByTestId("presentation-item-menu").click();

@@ -2292,12 +2292,26 @@ body {
 .pres-yt { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .pres-player { display: flex; flex-direction: column; gap: 8px; }
 .pres-step { display: flex; gap: 6px; }
+.pres-trim {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+}
+.pres-trim-head { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; font-size: 13px; }
+.pres-trim-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pres-trim-sum { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pres-trim-point, .pres-trim-typed { display: flex; align-items: center; gap: 8px; }
+.pres-trim-label, .pres-trim-unit { font-size: 13px; color: var(--text-dim); }
+.pres-trim .pres-trim-time { width: 84px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.pres-trim .pres-btn, .pres-trim .pres-trim-time { min-height: 44px; }
+.pres-trim-clear { font-size: 14px; }
 
 @media (max-width: 700px) {
     .pres-page { grid-template-columns: 1fr; }
     .pres-side { position: static; }
     .pres-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .pres-btn-air { flex: 1 1 100%; order: 3; }
+    .pres-trim-point { flex: 1 1 100%; }
+    .pres-trim-label { min-width: 72px; }
 }
 
 /* #362: files shared from a phone, waiting for a presentation. */
