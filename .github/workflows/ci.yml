@@ -1148,7 +1148,7 @@ jobs:
           if (Test-Path $state) {
             # Detached and NOT redirected: a redirected child would inherit
             # this step's output pipe and the runner would wait for it.
-            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"", "--max-seconds", "900") -WindowStyle Hidden
+            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"", "--max-seconds", "990") -WindowStyle Hidden
             Write-Host "OK: rig lease held for this job; heartbeat started"
           }
 
@@ -1539,7 +1539,7 @@ jobs:
           if (Test-Path $state) {
             # Detached and NOT redirected: a redirected child would inherit
             # this step's output pipe and the runner would wait for it.
-            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"", "--max-seconds", "1800") -WindowStyle Hidden
+            Start-Process -FilePath $py -ArgumentList @("scripts\rig_lease_hold.py", "heartbeat", "--state-file", "`"$state`"", "--log-file", "`"$hblog`"", "--max-seconds", "1890") -WindowStyle Hidden
             Write-Host "OK: rig lease held for this job; heartbeat started"
           }
 

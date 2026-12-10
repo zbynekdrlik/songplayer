@@ -564,8 +564,10 @@ line with camera-box first.
 - The heartbeat runs DETACHED (`Start-Process -WindowStyle Hidden`, the
   pattern the OBS start already uses): every 30 s while the state file
   exists (a silent remote holder is reclaimable after 180 s), at most
-  the job's declared hold (`--max-seconds` = `--max-hold-s`, so no beater
-  outlives it by hours), into its own `--log-file`. NEVER `-RedirectStandardOutput` on it:
+  the job's declared hold + 90 s (`--max-seconds` 990 / 1890: no beater
+  outlives it by hours, yet three beats land past the hold, so a job still
+  running reads 409 `over_hold` and its release fails it), into its own
+  `--log-file`. NEVER `-RedirectStandardOutput` on it:
   a redirected child inherits the step's output pipe and the runner waits
   for it — the step would never end. A refused beat (404 `not_holder` / 409
   `over_hold`) while the state file still exists = `::error::` lease lost,
