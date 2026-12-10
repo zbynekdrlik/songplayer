@@ -100,7 +100,8 @@ test("the remote control defaults to off on 4456 without a password; one save se
 
   // #248: each committed change saved the whole form — the click, the port
   // (committed when the password field took the focus), the password.
-  expect(patches).toHaveLength(3);
+  // The form may still read the port's "Uložené" when the password goes out.
+  await expect.poll(() => patches.length).toBe(3);
   const last = patches[2];
   expect(last["remote_ws_enabled"]).toBe("true");
   expect(last["remote_ws_port"]).toBe("4460");
