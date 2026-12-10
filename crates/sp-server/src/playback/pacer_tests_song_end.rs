@@ -34,10 +34,11 @@ use sp_decoder::{
 };
 
 use super::{RATE, Rec, SPB, anchored, b, dec, enc};
-use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, starts_cut};
-use crate::playback::pacer::{Pacer, open_paced_decoder};
+use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, play_from};
+use crate::playback::pacer::{PacedSink, Pacer, ServiceOutcome, open_paced_decoder};
 use crate::playback::preview::PreviewTap;
 use crate::playback::preview::preview_stream::{DecodeTaps, StreamTap};
+use crate::playback::wallclock::SettableClock;
 use sp_core::presentation_trim::Part;
 
 /// One FLAC packet of a cached song's audio (symphonia's 4096-sample blocks).
@@ -218,6 +219,9 @@ enum Cmd {
     Skip,
     /// A seek to this position (ms).
     Seek(u64),
+    /// Every boundary from here is served ten slots late, until the pacer
+    /// re-anchors (#147 lane 3).
+    Lag,
 }
 
 /// How a song left the emit loop.
@@ -245,23 +249,47 @@ fn play(num: u64, den: u64, frames: u64, samples: i64, script: &[(usize, Cmd)]) 
 
 /// [`play`] of a producer made by the caller.
 fn play_producer(producer: &mut Producer, script: &[(usize, Cmd)]) -> Played {
-    let (mut pacer, clk) = anchored();
-    let (from_ms, part) = producer.start;
-    pacer.set_cut_edge(starts_cut(part, from_ms));
     let mut rec = Rec::default();
+    let (pacer, end) = emit_loop(producer, script, &mut rec);
+    Played { pacer, rec, end }
+}
+
+/// The paced emit loop's order over any sink.
+fn emit_loop<S: PacedSink>(
+    producer: &mut Producer,
+    script: &[(usize, Cmd)],
+    sink: &mut S,
+) -> (Pacer, End) {
+    let (mut pacer, clk) = anchored();
+    let end = emit_on(&mut pacer, &clk, producer, script, sink);
+    (pacer, end)
+}
+
+/// [`emit_loop`] on an anchored pacer, the grid where it stands.
+fn emit_on<S: PacedSink>(
+    pacer: &mut Pacer,
+    clk: &SettableClock,
+    producer: &mut Producer,
+    script: &[(usize, Cmd)],
+    sink: &mut S,
+) -> End {
+    let (from_ms, part) = producer.start;
+    play_from(pacer, part, from_ms);
+    // How far the clock runs ahead of the boundary served (`Cmd::Lag`).
+    let mut lag_100ns = 0;
     let mut audio_ended = false;
     for boundary in 1..=MAX_BOUNDARIES {
         match script.iter().find(|(at, _)| *at == boundary) {
             Some((_, Cmd::Skip)) => {
-                let end = End::Skipped(boundary, producer.queue.len());
-                return Played { pacer, rec, end };
+                return End::Skipped(boundary, producer.queue.len());
             }
             Some((_, Cmd::Seek(ms))) => {
                 producer.seek(*ms);
-                pacer.set_cut_edge(starts_cut(part, *ms));
+                play_from(pacer, part, *ms);
                 audio_ended = false;
                 pacer.anchor_seek();
             }
+            Some((_, Cmd::Lag)) => lag_100ns = b(10),
             None => {}
         }
         producer.fill();
@@ -274,13 +302,15 @@ fn play_producer(producer: &mut Producer, script: &[(usize, Cmd)]) -> Played {
         if audio_ended {
             pacer.audio_source_ended();
         }
-        clk.set(target);
-        pacer.service(|| None, &mut rec);
+        clk.set(target + lag_100ns);
+        let served = pacer.service(|| None, sink);
+        if matches!(served, ServiceOutcome::Reanchored { .. }) {
+            lag_100ns = 0;
+        }
         producer.fill();
         if producer.eos && producer.queue.is_empty() && !pacer.has_pending() {
-            pacer.play_out_audio(&mut rec, |_, until| clk.set(until));
-            let end = End::Natural(boundary);
-            return Played { pacer, rec, end };
+            pacer.play_out_audio(sink, |_, until| clk.set(until));
+            return End::Natural(boundary);
         }
     }
     panic!("the song never ended");
@@ -573,3 +603,7 @@ mod video_stall;
 // #376: a trimmed item, on the same mock readers.
 #[path = "pacer_tests_trim.rs"]
 mod trim;
+
+// #381: the cadence after a seek, a resume or a start at a point.
+#[path = "pacer_tests_cadence.rs"]
+mod cadence;

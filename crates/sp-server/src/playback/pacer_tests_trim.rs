@@ -96,11 +96,22 @@ fn an_item_sought_past_its_end_point_plays_on_and_back_before_it_ends_there() {
 
 /// Pictures lie every 33.3 ms: none is at these starts (5 110 ms had begun at
 /// full level, the cut 10 ms gone with the sound before the next picture).
+/// #381: the sound waits until the next picture's boundary, 33.3 ms on, is as
+/// far away as that picture is.
 #[test]
 fn a_start_off_the_picture_grid_still_rises_from_silence() {
-    for start_ms in [5_100, 5_110, 5_120, 5_130, 6_123] {
+    for (start_ms, waits) in [
+        (5_100, 0), // on a picture
+        (5_112, 592),
+        (5_120, 976),
+        (5_132, 1_552),
+        (6_123, 1_120), // 6 133: 10 ms
+    ] {
         let p = play_part(start_ms, &[]);
         assert_rises(&p, 0, start_ms);
+        // The first sample that rises is 0 too.
+        let silent = p.rec.blocks[0].1.iter().take_while(|s| **s == 0.0);
+        assert_eq!(silent.count(), waits + 1, "{start_ms}");
         // The picture on screen there: the last one at or before it.
         assert_eq!(u64::from(p.rec.shown[0]), start_ms * 30 / 1000);
         assert_eq!(underruns(&p.pacer), (0, 0, 0, 0), "{start_ms}");
@@ -230,6 +241,13 @@ fn a_standing_picture_fades_to_the_very_end() {
     assert_eq!((l[120], l[135], l[149]), (2, 9, 16));
     assert_eq!(reached.end, End::Natural(150));
     assert_eq!(underruns(&reached.pacer), (0, 0, 0, 0));
+    // With no end point the file ends at 70 s, its sound's end: slide 3.
+    let files_own = play_slides(&[0, 30_000, 60_000], (65_000, None, 1_000));
+    let l = luma(&files_own);
+    assert_eq!(l.len(), 151);
+    assert_eq!((l[120], l[135], l[149]), (3, 10, 16));
+    assert_eq!(files_own.end, End::Natural(150));
+    assert_eq!(underruns(&files_own.pacer), (0, 0, 0, 0));
 }
 
 /// With no picture at or before the start the first one comes later, and the
