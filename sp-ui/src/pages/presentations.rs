@@ -207,11 +207,18 @@ pub fn PresentationsPage() -> impl IntoView {
     // operator left): every read is a `try_*` (sp-ui-frontend.md), and the
     // view is set only when it changed, so the 2 s poll rebuilds no button
     // under a finger.
+    // #372 review: the presentation being deleted. Between its DELETE and
+    // the playlists answer it is still picked, and a read of it then is a
+    // 404 (a console error): it is not read again.
+    let deleting = StoredValue::new(None::<i64>);
     let reload = move || {
         let Some(Some(id)) = pid.try_get_untracked() else {
             let _ = view.try_set(None);
             return;
         };
+        if deleting.try_get_value() == Some(Some(id)) {
+            return;
+        }
         leptos::task::spawn_local(async move {
             if let Ok(v) = api::get::<View>(&format!("/api/v1/presentations/{id}")).await
                 && pid.try_get_untracked() == Some(Some(id))
@@ -269,13 +276,18 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    // Send each file in parts, with its progress tile. #372: one file after
-    // another in ONE task: an item is added when its upload is done, so
-    // files sent at the same time landed in the order they FINISHED. Every
-    // tile shows at once; a failed file keeps its error and the next one
-    // is still sent.
+    // Send each file in parts, with its progress tile. #372: ONE queue for
+    // the page, sent one file after another: an item is added when its
+    // upload is done, so files sent at the same time landed in the order
+    // they FINISHED. Every tile shows at once; a second pick or share while
+    // one is sending goes to the back of the queue; a failed file keeps its
+    // error and the next one is still sent. The server imports in the
+    // order of the `done`s (one at a time, `ONE_IMPORT`, a fair lock taken
+    // by each import's task long before the next file's parts are up).
+    let queue =
+        StoredValue::new_local(std::collections::VecDeque::<(i64, u64, web_sys::File)>::new());
+    let uploading = StoredValue::new(false);
     let send_files = move |id: i64, files: Vec<web_sys::File>| {
-        let mut queue = Vec::with_capacity(files.len());
         for file in files {
             let key = next_key.get_value();
             next_key.set_value(key + 1);
@@ -287,10 +299,15 @@ pub fn PresentationsPage() -> impl IntoView {
                     error: None,
                 })
             });
-            queue.push((key, file));
+            queue.update_value(|q| q.push_back((id, key, file)));
         }
+        if uploading.get_value() {
+            return;
+        }
+        uploading.set_value(true);
         leptos::task::spawn_local(async move {
-            for (key, file) in queue {
+            // A page left meanwhile: the queue is gone, the loop ends.
+            while let Some(Some((id, key, file))) = queue.try_update_value(|q| q.pop_front()) {
                 let set = move |f: &dyn Fn(&mut Sending)| {
                     let _ = sending.try_update(|s| {
                         if let Some(x) = s.iter_mut().find(|x| x.key == key) {
@@ -307,6 +324,7 @@ pub fn PresentationsPage() -> impl IntoView {
                     Err(e) => set(&|x| x.error = Some(e.clone())),
                 }
             }
+            let _ = uploading.try_set_value(false);
         });
     };
 
@@ -471,6 +489,7 @@ pub fn PresentationsPage() -> impl IntoView {
             return;
         }
         confirm_delete.set(false);
+        deleting.set_value(Some(id));
         leptos::task::spawn_local(async move {
             match api::delete(&format!("/api/v1/playlists/{id}")).await {
                 Ok(()) => {
@@ -482,6 +501,7 @@ pub fn PresentationsPage() -> impl IntoView {
                     let _ = status.try_set("Prezentácia zmazaná.".to_string());
                 }
                 Err(e) => {
+                    let _ = deleting.try_set_value(None);
                     let _ = status.try_set(format!("Zmazanie zlyhalo: {e}"));
                 }
             }

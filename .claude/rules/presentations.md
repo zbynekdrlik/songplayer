@@ -72,6 +72,14 @@ with pause and seek. Design: #362 comment.
   idle 1 h = swept; the first use after a start deletes every `.part` and
   `pres-*.importing-*` an earlier process left.
   The part route has its own `DefaultBodyLimit` (8 MiB + 1 KiB).
+- **The page sends one file after another (#372)**: ONE page queue
+  (`send_files`), each file's upload starts after the one before answered
+  `done`, so the items land in the order the files were picked or shared
+  (in parallel they landed in the order they FINISHED; a later pick goes to
+  the back of the queue). The server keeps that order because each
+  import's task takes the fair `ONE_IMPORT` lock long before the next
+  file's parts are up. Mock knob `/__mock/presentations-part-delay {name,
+  ms}` (cleared by the reset) holds one file's parts.
 - **Import** (`import`): id `up` + 9 hex of the file's sha256 (11 chars, the
   cache layout's id shape; the same file twice = one video row, two items),
   temps `pres-<id>.importing-{video,audio}` in the cache, renamed when both
