@@ -86,6 +86,12 @@ pub fn PresentationTrim(
                 Err(why) => note.set(why.text_sk().to_string()),
             });
             let points = move || asked.get().trim;
+            // A Memo, as each point's field: `asked` is set again by every
+            // read of the presentation (the save's own, the 2 s poll, another
+            // tab's change), and a plain closure wrote "2,5" over a "11"
+            // still being typed, so its Enter changed nothing and the refusal
+            // never showed (CI 11.12.2026).
+            let fade_shown = Memo::new(move |_| format_seconds(asked.get().fade_ms));
             let on_fade = move |ev: leptos::ev::Event| {
                 let typed = parse_point(&event_target_value(&ev)).filter(|ms| *ms <= MAX_FADE_MS);
                 match typed {
@@ -99,7 +105,7 @@ pub fn PresentationTrim(
                     }
                     None => note.set("Prelínanie je 0 až 10 sekúnd.".to_string()),
                 }
-                retype(&ev, &format_seconds(asked.get_untracked().fade_ms));
+                retype(&ev, &fade_shown.get_untracked());
             };
             // The file's length as the server checks it: the bar may run a
             // part of a second past it.
@@ -153,7 +159,7 @@ pub fn PresentationTrim(
                             autocomplete="off"
                             title="Koľko sekúnd sa obraz a zvuk rozbieha na začiatku a doznieva na konci (0 = vôbec)"
                             data-testid="presentation-trim-fade"
-                            prop:value=move || format_seconds(asked.get().fade_ms)
+                            prop:value=move || fade_shown.get()
                             on:change=on_fade
                         />
                         <span class="pres-trim-unit">"s na začiatku aj na konci"</span>
