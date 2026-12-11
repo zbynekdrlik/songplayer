@@ -721,8 +721,14 @@ impl SplitSyncedDecoder {
                 }
                 self.pending_video_target_ms = None;
                 let skipped = self.seek_skipped.take();
-                if let Some(standing) = skipped.filter(|_| self.part.is_some())
+                // #376: the picture that stands at an item's start shows from
+                // it. #378: a photo with none at or before it shows its first
+                // one from there: Media Foundation ignores an MP4 edit list,
+                // so a B-frame file's first picture comes late (2 s at 1 fps).
+                let first = |v: &DecodedVideoFrame| self.is_still().then(|| v.clone());
+                if self.part.is_some()
                     && v.timestamp_ms > target
+                    && let Some(standing) = skipped.or_else(|| first(&v))
                 {
                     self.start_between(target, v);
                     return Ok(FramePoll::Ready(Some(DecodedVideoFrame {

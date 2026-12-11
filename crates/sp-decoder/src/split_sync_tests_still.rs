@@ -7,7 +7,7 @@
 use sp_core::presentation_trim::{Part, Trim};
 
 use crate::error::DecoderError;
-use crate::split_sync::SplitSyncedDecoder;
+use crate::split_sync::{SplitSyncedDecoder, Synced};
 use crate::stream::{AudioStream, MediaStream, VideoStream};
 use crate::types::{DecodedAudioFrame, DecodedVideoFrame, PixelFormat};
 
@@ -200,4 +200,70 @@ fn a_photo_sought_past_its_end_point_ends_at_once() {
     dec.seek(6_000).unwrap();
     assert!(dec.next_synced().unwrap().is_none());
     assert!(dec.next_held().unwrap().is_none(), "no hold for ever");
+}
+
+/// #378 box: a photo imported before #378 is a libx264 file whose B-frames
+/// delay it by two pictures; Media Foundation ignores the MP4 edit list that
+/// puts it back, so its one picture here comes at 2 000 ms.
+struct LatePhoto(Photo);
+
+impl MediaStream for LatePhoto {
+    fn duration_ms(&self) -> u64 {
+        self.0.duration_ms()
+    }
+    fn seek(&mut self, ms: u64) -> Result<(), DecoderError> {
+        self.0.seek(ms)
+    }
+}
+
+impl VideoStream for LatePhoto {
+    fn next_frame(&mut self) -> Result<Option<DecodedVideoFrame>, DecoderError> {
+        let frame = self.0.next_frame()?;
+        Ok(frame.map(|f| DecodedVideoFrame {
+            timestamp_ms: 2_000,
+            ..f
+        }))
+    }
+    fn width(&self) -> u32 {
+        2
+    }
+    fn height(&self) -> u32 {
+        2
+    }
+    fn frame_rate(&self) -> (u32, u32) {
+        (1, 1)
+    }
+}
+
+/// The first answers of the decoder for an item of the late photo: a picture
+/// as `(ms, its first byte)`, a standing step as `(ms, 0)`, until the video's
+/// end.
+fn first_answers(still: bool) -> Vec<(u64, u8)> {
+    let video = Box::new(LatePhoto(Photo { next: 0 }));
+    let audio = Box::new(Silence { next: 0 });
+    let mut dec = SplitSyncedDecoder::with_audio_lead(video, audio, 250).expect("valid mocks");
+    dec.set_part(standing(Some(5_000), still));
+    let mut answers = vec![];
+    for _ in 0..200 {
+        match dec.next_synced_within(None).unwrap() {
+            Synced::Frame(v, _) => answers.push((v.timestamp_ms, v.data[0])),
+            Synced::Stands(ms, _) => answers.push((ms, 0)),
+            Synced::Ended | Synced::NotReady => break,
+        }
+    }
+    answers
+}
+
+#[test]
+fn a_photo_whose_picture_comes_late_shows_it_from_its_start() {
+    let answers = first_answers(true);
+    // The picture from 0, standing on the 30 fps steps to its own time,
+    // then itself at 2 000 ms.
+    assert_eq!(answers[0], (0, 7), "the photo at once");
+    let steps: Vec<u64> = (1..60).map(step_ms).collect();
+    let stood: Vec<u64> = answers[1..60].iter().map(|a| a.0).collect();
+    assert_eq!(stood, steps);
+    assert_eq!(answers[60..], [(2_000, 7)]);
+    // A video item keeps #376's rule: its first picture at its own time.
+    assert_eq!(first_answers(false), [(2_000, 7)]);
 }

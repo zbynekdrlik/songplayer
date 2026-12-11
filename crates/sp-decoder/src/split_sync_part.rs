@@ -121,8 +121,10 @@ impl Playing {
 
 impl SplitSyncedDecoder {
     /// Play this file as the presentation item `part` (#376): called once,
-    /// before the start seek.
+    /// before the start seek. #378: it starts at 0 until a seek says
+    /// otherwise, so a first picture past 0 stands from 0.
     pub fn set_part(&mut self, part: Part) {
+        self.pending_video_target_ms = Some(0);
         let (video, audio) = (self.video.duration_ms(), self.duration_ms);
         let longest = match video {
             0 => audio,
@@ -153,6 +155,11 @@ impl SplitSyncedDecoder {
             playing.standing = None;
             playing.next_sample = None;
         }
+    }
+
+    /// Whether the item is a photo that stands (#378, `Part::still`).
+    pub(super) fn is_still(&self) -> bool {
+        self.part.as_ref().is_some_and(|p| p.part.still)
     }
 
     /// Whether a point is set.
