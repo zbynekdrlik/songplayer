@@ -10,10 +10,14 @@
 //! - **Servo:** dstack's `Controller` (`Basis::Arrival`) holds the playout
 //!   buffer's depth at the target; its correction is the converter's ppm
 //!   (more output per input when too little is buffered). The notebook is the
-//!   PRODUCER, so its rate point is mirrored (`other = 2·now − produced`): a
-//!   notebook running fast reads as a negative rate. A network stall is a
-//!   window the controller reads as a stall (the fit flushed, the correction
-//!   held).
+//!   PRODUCER, so its rate point is mirrored (`other = now + lag`, the lag
+//!   `now − produced` smoothed by [`LagFilter`]): a notebook running fast
+//!   reads as a negative rate. A delivery stall is left out of the lag: a
+//!   lag more than [`STALL_GATE_S`] over the arrival envelope (its least
+//!   value over the last one or two 5 s windows, [`ArrivalClock`]) holds the
+//!   mean (#360: a stall's slow return through the mean read as drift,
+//!   −1500 ppm for a notebook at −69, and held the converter at its limit
+//!   until the buffer ran out).
 //! - **Underrun:** the block that would need more than is buffered is not
 //!   made: the block held back (a one-block delay line, 33.3 ms) fades out
 //!   over [`FADE_FRAMES`], silence follows until the buffer is back at its
@@ -37,6 +41,7 @@ use sp_core::audio_outputs::PROGRAM_RATE;
 use sp_core::screen_share::{STATE_BUFFERING, STATE_IDLE, STATE_PLAYING, STATE_REFILLING};
 
 use super::playout::Playout;
+use super::video::ArrivalClock;
 use crate::playback::vban_packet::{VBAN_BLOCK_FRAMES, VBAN_BLOCK_SAMPLES, VBAN_CHANNELS};
 
 /// The depth held, s (the design's 400 ms).
@@ -129,6 +134,8 @@ pub struct AudioStage {
     held_audio: bool,
     held_ts_us: Option<i64>,
     fade_in_next: bool,
+    /// The lag's least value (the stall gate's floor), noted while playing.
+    envelope: ArrivalClock,
     lag: LagFilter,
     out: Vec<f32>,
     taken: Vec<f32>,
@@ -164,6 +171,7 @@ impl AudioStage {
             held_audio: false,
             held_ts_us: None,
             fade_in_next: false,
+            envelope: ArrivalClock::default(),
             lag: LagFilter::default(),
             out: vec![0.0; VBAN_BLOCK_SAMPLES],
             taken: Vec::new(),
@@ -191,6 +199,7 @@ impl AudioStage {
         self.controller = controller();
         self.state = StageState::Buffering;
         self.target_s = BASE_TARGET_S;
+        self.envelope = ArrivalClock::default();
         self.lag = LagFilter::default();
         Ok(())
     }
@@ -292,10 +301,13 @@ impl AudioStage {
         let rate = f64::from(playout.rate());
         let depth = playout.depth_s() - (self.target_s - BASE_TARGET_S);
         let produced = playout.produced() as f64 / rate;
-        let raw = now_s - produced;
+        let floor = self.floor_s(now_s, playout);
         // Until the lag filter is warm the rate point reads "no drift" (the
         // fit restarts on the first warm point).
-        let lag = self.lag.smooth(now_s, raw, raw).unwrap_or(0.0);
+        let lag = self
+            .lag
+            .smooth(now_s, now_s - produced, floor)
+            .unwrap_or(0.0);
         let mut cut = false;
         match self.controller.observe(now_s, depth, now_s + lag) {
             Step::Hold(ppm) | Step::Prime { ppm, .. } => self.set_ppm(ppm),
@@ -336,6 +348,14 @@ impl AudioStage {
             return None;
         }
         Some((ts, cut))
+    }
+
+    /// The lag's envelope with the lag at `now_s` noted, s: the stall gate's
+    /// floor ([`STALL_GATE_S`]). In µs, the arrival clock's unit.
+    fn floor_s(&mut self, now_s: f64, playout: &Playout) -> f64 {
+        let produced_us = playout.produced().saturating_mul(1_000_000) / u64::from(playout.rate());
+        let now_us = (now_s * 1e6).round() as i64;
+        self.envelope.note(now_us, produced_us as i64) as f64 / 1e6
     }
 
     /// The converter forgets its history (and goes back to its nominal
@@ -419,11 +439,21 @@ impl AudioStage {
 
 /// The notebook's lag behind our clock (`now − produced`, s), smoothed: an
 /// exponential mean over [`LAG_TAU_S`]. The raw lag saws by a chunk (10 ms)
-/// and jitters with the network (TCP delays a chunk by up to its whole
-/// jitter), which in a window's first and last points reads as a stall
-/// and keeps the rate fit from locking; the mean keeps the slope (the
-/// clock's rate) and loses the noise. A stall moves it by its share of the
-/// time constant (a 1 s stall: ~50 ms, one re-base of the fit).
+/// and by the pictures its sound goes out with (a third of a second at
+/// 3 fps), and jitters with the network (TCP delays a chunk by up to its
+/// whole jitter), which in a window's first and last points reads as a
+/// stall and keeps the rate fit from locking; the mean keeps the slope (the
+/// clock's rate) and loses the noise.
+///
+/// A delivery stall is left out: a lag more than [`STALL_GATE_S`] over the
+/// arrival envelope holds the mean, and its clock moves on, so the first
+/// lag after it weighs one step, not the stall. Taken in (#360), a stall
+/// raised the mean within a window or two, a rise the rate fit re-based
+/// away, while its return took the time constant and stayed in the fit as
+/// a slope: −330 ppm for 1 s a minute, −1300 for 2 s; the owner's share
+/// read −1500 for a notebook at −69. The envelope alone is no lag to fit:
+/// it moves in steps of a boundary (33 ms), and those steps' timing is all
+/// it carries of the drift.
 #[derive(Debug, Default)]
 pub struct LagFilter {
     first_s: Option<f64>,
@@ -442,11 +472,12 @@ pub const LAG_WARMUP_S: f64 = 40.0;
 pub const STALL_GATE_S: f64 = 0.5;
 
 impl LagFilter {
-    /// Add the lag at `t` (`_floor`: the arrival envelope); the smoothed lag
+    /// Add the lag at `t` (`floor`: the arrival envelope); the smoothed lag
     /// once warm ([`LAG_WARMUP_S`]), else `None`.
-    pub fn smooth(&mut self, t: f64, lag: f64, _floor: f64) -> Option<f64> {
+    pub fn smooth(&mut self, t: f64, lag: f64, floor: f64) -> Option<f64> {
         let first = *self.first_s.get_or_insert(t);
         let mean = match self.last {
+            Some((_, mean)) if lag - floor > STALL_GATE_S => mean,
             Some((at, mean)) => {
                 let k = ((t - at) / LAG_TAU_S).clamp(0.0, 1.0);
                 mean + k * (lag - mean)

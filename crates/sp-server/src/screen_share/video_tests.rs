@@ -129,6 +129,29 @@ fn the_arrival_clock_forgets_offsets_older_than_two_windows() {
     assert_eq!(c.offset_us(), Some(60));
 }
 
+/// #360: the sound's stall gate reads the offset in use from `note` itself.
+#[test]
+fn noting_a_unit_gives_the_offset_in_use() {
+    let mut c = ArrivalClock::default();
+    assert_eq!(c.note(0, -30), 30);
+    assert_eq!(c.note(1, -19), 20);
+    // A later, more delayed unit: the least stays.
+    assert_eq!(c.note(2, -48), 20);
+    // The next window: the previous window's 20 still counts over its 40.
+    assert_eq!(c.note(ARRIVAL_WINDOW_US, ARRIVAL_WINDOW_US - 40), 20);
+    assert_eq!(c.note(ARRIVAL_WINDOW_US + 1, ARRIVAL_WINDOW_US - 9), 10);
+    // One more: only the last two windows (10, 35).
+    assert_eq!(
+        c.note(2 * ARRIVAL_WINDOW_US, 2 * ARRIVAL_WINDOW_US - 35),
+        10
+    );
+    assert_eq!(
+        c.note(3 * ARRIVAL_WINDOW_US, 3 * ARRIVAL_WINDOW_US - 50),
+        35
+    );
+    assert_eq!(c.offset_us(), Some(35));
+}
+
 #[test]
 fn a_queue_over_its_bytes_drops_everything_and_waits_for_a_key_unit() {
     use super::MAX_QUEUED_BYTES;
