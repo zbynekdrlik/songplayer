@@ -2034,9 +2034,16 @@ juddered on the LED wall): a boundary between two source frames shows both.
   not move. The last picture may come one slot earlier where it was late
   before (VP9 at 30 and 60 fps, a drifting rate near a crossing); every sample
   still plays, the slot of silence after it goes.
-- **Tests:** `pacer_tests_cadence.rs` (every ms over 101 ms, eight rates, both
-  roundings, seek / start / resume / item / song change / lag re-anchor / 2 h /
-  a varying rate). `SOUGHT_SOUND` and `FROM_ZERO` are sums recorded on the
-  code before #381: never re-pin them to make a change pass.
+- **Tests:** `pacer_tests_cadence.rs` (11 rates, both roundings, seek / start
+  / resume / item / song change / lag re-anchor / 2 h / a varying rate). The
+  sweeps take the positions a play tells apart (`edges`: each picture's time,
+  1 ms either side, 33 ms before it; a census over every ms, on the code before
+  and after #381, found every other position playing as one of them), a resume
+  one picture per rounding of their times (at most 12), an item the edges and
+  every third ms of a slot: the file runs in ~4 s, it took 24 s (358 CPU-s)
+  over every ms. `SOUGHT_SOUND`, `SOUGHT_BLEND`, `FROM_ZERO` and
+  `FROM_ZERO_SOUND` are sums recorded on the code before #381 (re-recorded on
+  cb12d358's tree for the smaller sweep): never re-pin them to make a change
+  pass; a new sample is recorded on that tree again.
 - **Box check:** the wall gate's 30 fps clip after a seek and after a resume:
   `/api/v1/ndi/health` `pacing.repeats` and `dropped` +0.

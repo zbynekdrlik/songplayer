@@ -8,10 +8,10 @@
 //! (VP9) stream carries it into its MP4.
 //!
 //! The sweeps take the positions a play can tell apart, not every ms
-//! ([`File::edges`]): run over every ms of them, on the code before #381 and
-//! after it, every other seek and start played as one of these. A resume
-//! takes one picture for each rounding of their times, up to 12
-//! ([`pauses`]), and an item every third ms of one slot.
+//! ([`edges`]): run over every ms of them, on the code before #381 and after
+//! it, every other seek and start played as one of these. A resume takes one
+//! picture for each rounding of their times, up to 12 spread over them
+//! ([`pauses`]), and an item those edges and every third ms of one slot.
 
 use std::collections::BTreeSet;
 
@@ -98,26 +98,21 @@ impl File {
         self.0 / a
     }
 
-    /// The positions in `from..=from + 100` a play tells apart: each
-    /// picture's own time, 1 ms either side of it, and 33 ms before it (where
-    /// a pause reports it). Every ms between plays as one of them.
+    /// [`edges`] of this file's pictures.
     fn edges(self, from: u64) -> Vec<u64> {
-        let to = from + 100;
-        let mut at = BTreeSet::new();
-        let first = (from * self.0 / (1000 * self.1)).saturating_sub(2);
-        for k in first.. {
-            let ms = self.ms(k);
-            if ms > to + 33 {
-                break;
-            }
-            for ms in [ms.saturating_sub(33), ms.saturating_sub(1), ms, ms + 1] {
-                if (from..=to).contains(&ms) {
-                    at.insert(ms);
-                }
-            }
-        }
-        at.into_iter().collect()
+        let per_ms = |ms: u64| ms * self.0 / (1000 * self.1);
+        let pictures = per_ms(from).saturating_sub(2)..=per_ms(from + 100 + 33) + 2;
+        edges(pictures.map(|k| self.ms(k)), from)
     }
+}
+
+/// The positions in `from..=from + 100` a play tells apart, for pictures at
+/// `times`: each picture's own time, 1 ms either side of it, and 33 ms before
+/// it (where a pause reports it). Every ms between plays as one of them.
+fn edges(times: impl IntoIterator<Item = u64>, from: u64) -> Vec<u64> {
+    let near = |ms: u64| [ms.saturating_sub(33), ms.saturating_sub(1), ms, ms + 1];
+    let at: BTreeSet<u64> = times.into_iter().flat_map(near).collect();
+    at.range(from..=from + 100).copied().collect()
 }
 
 /// `f` of every rate and rounding, each on its own thread.
@@ -284,18 +279,20 @@ fn started(file: File, part: Part, ms: u64, n: usize) -> Vec<Out> {
     out.0
 }
 
-/// Every seek of the sweep: the edges of 101 ms, at three phases of the grid.
+/// Every seek of the sweep: the edges of 101 ms, each at the phase of the grid
+/// its ms gives (the three phases all come up).
 fn seeks(file: File) -> impl Iterator<Item = (usize, u64)> {
     let edges = file.edges(5_100).into_iter();
     edges.map(|ms| (3 + ms as usize % 3, ms))
 }
 
-/// What pauses in a row report: the picture's time less the pacer's lead. One
-/// for each rounding of a picture's time, at most 12 (29.97 fps has 30, 119.88
-/// fps 120: a resume of any of them plays as one of them, and all of them
-/// stuttered before #381).
+/// What pauses report: the picture's time less the pacer's lead. One for each
+/// rounding of a picture's time, or 12 spread over them (29.97 fps has 30,
+/// 119.88 fps 120; every resume of those stuttered before #381).
 fn pauses(file: File) -> impl Iterator<Item = u64> {
-    (100..100 + file.period().min(12)).map(move |k| file.ms(k) - 33)
+    let period = file.period();
+    let n = period.min(12);
+    (0..n).map(move |i| file.ms(100 + i * period / n) - 33)
 }
 
 /// How long each of them plays: past where 29.97 fps crosses its boundary.
@@ -409,15 +406,20 @@ fn pictures(o: &Out) -> u64 {
 }
 
 /// How long a play from 0:00 is compared: 10 s, past where the pattern of
-/// every rate but the drifting ones repeats (24 fps: 15 boundaries).
+/// every steady rate repeats (24 fps: 15 boundaries).
 const FROM_ZERO_BOUNDARIES: usize = 300;
 
-/// 10 s from 0:00 as recorded before #381: the sum of the pictures and their
-/// blend weights, for times rounded down. 29.97, 59.94 and 119.88 fps are left
-/// out: they stuttered (the next test).
+/// 23.976 fps drifts through the grid once in 41.7 s: its play from 0:00 is
+/// compared over the whole drift.
+const DRIFT_BOUNDARIES: usize = 1_300;
+
+/// A play from 0:00 as recorded before #381 (23.976 fps over its drift, the
+/// others over 10 s): the sum of the pictures and their blend weights, for
+/// times rounded down. 29.97, 59.94 and 119.88 fps are left out: they
+/// stuttered (the next test).
 const FROM_ZERO: [(u64, u64); 8] = [
     (15, 0x0bd1_9cba_e41c_0d15),
-    (24_000, 0x012d_434b_a699_8446),
+    (24_000, 0xf258_3947_582c_ce8a),
     (24, 0x0568_8fa7_6f5f_2b65),
     (25, 0x7da6_c23f_3473_ccf9),
     (30, 0xd060_836c_cf69_0f15),
@@ -426,18 +428,28 @@ const FROM_ZERO: [(u64, u64); 8] = [
     (120, 0xc187_1f2c_6fbf_5315),
 ];
 
-/// The sum of the blocks of those 10 s, one for every file.
+/// The sum of the blocks of the first 10 s, one for every file.
 const FROM_ZERO_SOUND: u64 = 0xeb47_152a_94ee_3819;
 
 #[test]
 fn a_play_from_the_start_is_as_it_was() {
     for_every_file(|file| {
-        let out = started(file, SONG, 0, FROM_ZERO_BOUNDARIES);
-        let sum = |of: fn(&Out) -> u64| out.iter().fold(FNV, |sum, o| fnv(sum, of(o)));
-        assert_eq!(sum(|o| o.block), FROM_ZERO_SOUND, "{file:?}");
+        let drifts = file.0 == 24_000;
+        let n = if drifts {
+            DRIFT_BOUNDARIES
+        } else {
+            FROM_ZERO_BOUNDARIES
+        };
+        let out = started(file, SONG, 0, n);
+        let sum = |of: fn(&Out) -> u64, n| out[..n].iter().fold(FNV, |sum, o| fnv(sum, of(o)));
+        assert_eq!(
+            sum(|o| o.block, FROM_ZERO_BOUNDARIES),
+            FROM_ZERO_SOUND,
+            "{file:?}"
+        );
         let was = FROM_ZERO.iter().find(|row| row.0 == file.0);
         if let (Some((_, was)), Ms::Down) = (was, file.2) {
-            assert_eq!(sum(pictures), *was, "{file:?}");
+            assert_eq!(sum(pictures, n), *was, "{file:?}");
         }
     });
     let shown = |fps| -> Vec<(u32, u32)> {
@@ -463,12 +475,13 @@ fn a_play_from_the_start_is_as_it_was() {
 /// From 0:00: 29.97 fps passed over pictures for nothing where its pictures
 /// drift through the rounding (from 0.4 s on, and 34 s in where they cross the
 /// grid: 19 in 80 s), and a 30 fps file with whole-ms times (VP9) one in
-/// three. The 1 100 boundaries hold that first crossing and its two repeats.
+/// three. The 1 200 boundaries hold the first of its crossings (the second
+/// is 67 s in) and its two repeats.
 #[test]
 fn a_play_from_the_start_passes_no_picture_over() {
     std::thread::scope(|s| {
         for ms in [Ms::Down, Ms::Nearest] {
-            for (num, den, boundaries, repeats) in [(30_000, 1001, 1_100, 2), (30, 1, 90, 0)] {
+            for (num, den, boundaries, repeats) in [(30_000, 1001, 1_200, 2), (30, 1, 90, 0)] {
                 s.spawn(move || {
                     let out = started(File(num, den, ms), SONG, 0, boundaries);
                     let steps = || out.windows(2).map(|w| w[1].picture - w[0].picture);
@@ -587,7 +600,7 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
     // Past every start below (5 200 ms is about picture 100).
     times[110] = times[109] - 30;
     let length_ms = 60_000;
-    for ms in (5_100..5_200).step_by(4) {
+    for ms in edges(times.iter().copied(), 5_100) {
         let at = times.clone();
         let video = Pictures {
             at: move |k| at.get(k as usize).copied().filter(|ms| *ms < length_ms),
@@ -620,11 +633,14 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
 /// From its third boundary on an item's pictures come as a song's do, and
 /// with their sound: it led them by up to 32 ms after a start between two.
 /// Its sound waits for the grid, so each ms of a slot starts it otherwise:
-/// every third ms of one.
+/// the edges, and every third ms of one slot.
 #[test]
 fn an_item_started_or_resumed_at_any_ms_plays_on_with_its_sound() {
     for_every_file(|file| {
-        for ms in (5_100..=5_133).step_by(3).chain(pauses(file)) {
+        let slot = (5_100..=5_133).step_by(3);
+        let mut starts: BTreeSet<u64> = file.edges(5_100).into_iter().chain(slot).collect();
+        starts.extend(pauses(file));
+        for ms in starts {
             let out = &started(file, ITEM, ms, BOUNDARIES)[2..];
             assert_smooth(file, out, &format!("item from {ms}"));
             if file.divides_the_grid() {
