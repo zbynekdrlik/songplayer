@@ -139,6 +139,16 @@ pub fn start_song(
         .map_err(|e| format!("the start point {ms} ms was refused: {e}"))
 }
 
+/// #378: the length a song reports (`Started`, the title clock, the bar): the
+/// file's, or for a photo (`Part::still`) the time it stands, its armed end
+/// point (a photo's file is a 1 s clip).
+pub fn reported_duration_ms(file_ms: u64, part: &Part) -> u64 {
+    match part.trim.end_ms.filter(|_| part.still) {
+        Some(end_ms) => end_ms.max(file_ms),
+        None => file_ms,
+    }
+}
+
 /// Whether the pre-roll of an opened song may end: its first picture is
 /// buffered (`primed`), or, for a presentation item (#376), the operator gave
 /// the next command. An item's search for its start can take long, and no

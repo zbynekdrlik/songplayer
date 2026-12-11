@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{LOUDNORM, STILL_MS, audio_args, has_audio, video_args};
+use super::{LOUDNORM, PICTURE_MS, STILL_MS, audio_args, has_audio, video_args};
 use crate::presentation::probe::{MediaKind, Probe};
 
 fn probe(kind: MediaKind, codec: Option<&str>, ms: Option<u64>) -> Probe {
@@ -47,16 +47,21 @@ fn an_h264_video_is_copied_and_another_codec_transcoded() {
     assert!(!hevc.contains("copy"));
 }
 
+/// #378: one picture at 1 fps, never 2 h of them (45-55 s an import on
+/// the box).
 #[test]
-fn an_image_is_a_still_clip_at_1080p() {
+fn an_image_is_one_picture_at_1080p() {
     let a = joined(video_args(
         Path::new(IN),
         &probe(MediaKind::Image, Some("png"), None),
         Path::new(OUT),
     ));
-    assert!(a.starts_with("-nostdin -hide_banner -loglevel error -i /up/in.bin -t 7200.000 -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p,tpad=stop_mode=clone:stop_duration=7200.000,fps=1 -r 1 -c:v libx264"), "{a}");
-    assert!(a.contains("-tune stillimage -g 60 -an"));
-    assert_eq!(STILL_MS, 7_200_000);
+    assert_eq!(
+        a,
+        "-nostdin -hide_banner -loglevel error -i /up/in.bin -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p -frames:v 1 -r 1 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -tune stillimage -an -sn -dn -f mp4 -y /c/out"
+    );
+    assert!(!a.contains("tpad") && !a.contains("7200"), "{a}");
+    assert_eq!((STILL_MS, PICTURE_MS), (7_200_000, 1_000));
 }
 
 #[test]
@@ -118,8 +123,8 @@ fn no_sound_is_silence_as_long_as_the_picture() {
         Path::new(OUT),
     ));
     assert!(
-        image.contains("-t 7200.000"),
-        "an image's silence is the still's length: {image}"
+        image.contains("-t 1.000 -ar"),
+        "an image's silence is its clip's second (#378): {image}"
     );
 }
 

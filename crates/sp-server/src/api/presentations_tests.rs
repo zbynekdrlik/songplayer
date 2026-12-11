@@ -267,6 +267,7 @@ fn an_imports_state_is_listed_on_its_presentation_and_a_failure_ages_out() {
         },
         error: failed.map(|_| "boom".to_string()),
         failed_at: failed,
+        order_ms: 0,
     };
     {
         let mut all = super::imports().lock().unwrap();
@@ -297,6 +298,41 @@ fn an_imports_state_is_listed_on_its_presentation_and_a_failure_ages_out() {
         .lock()
         .unwrap()
         .retain(|k, _| !k.starts_with("t-"));
+}
+
+/// The uploads are listed in the order they were sent: `u<pid>-<n>` by its
+/// number, never as text (the owner, 11.12.2026: `u20708-10` … `-33` listed
+/// before `-3` … `-9`, his photos "not in order").
+#[test]
+fn the_imports_are_listed_in_the_order_they_were_sent() {
+    let state = |uid: &str| super::ImportState {
+        upload_id: uid.to_string(),
+        presentation_id: 9_903,
+        name: format!("{uid}.jpg"),
+        state: "waiting",
+        error: None,
+        failed_at: None,
+        order_ms: 0,
+    };
+    {
+        let mut all = super::imports().lock().unwrap();
+        for n in [3, 9, 10, 11, 2, 33, 4] {
+            let uid = format!("o7-{n}");
+            all.insert(uid.clone(), state(&uid));
+        }
+    }
+    let listed: Vec<String> = super::imports_of(9_903, std::time::Instant::now())
+        .into_iter()
+        .map(|i| i.upload_id)
+        .collect();
+    super::imports()
+        .lock()
+        .unwrap()
+        .retain(|k, _| !k.starts_with("o7-"));
+    assert_eq!(
+        listed,
+        ["o7-2", "o7-3", "o7-4", "o7-9", "o7-10", "o7-11", "o7-33"]
+    );
 }
 
 /// Only an import's own temps (`pres-*.importing-*`) are cleared; a song
@@ -553,3 +589,7 @@ fn an_import_never_queues_behind_background_heavy_work() {
 /// #376: an item's points (a child module over these helpers).
 #[path = "presentations_tests_trim.rs"]
 mod trim;
+
+/// #378: the slideshow route (a child module over these helpers).
+#[path = "presentations_tests_slideshow.rs"]
+mod slideshow;

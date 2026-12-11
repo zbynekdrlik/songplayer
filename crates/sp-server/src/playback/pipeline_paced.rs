@@ -310,7 +310,8 @@ fn run_decode_producer(
     };
     let mut items = DecodeProducer::new(start_ms);
 
-    let duration_ms = decoder.duration_ms();
+    // #378: a photo reports the time it stands, not its 1 s clip.
+    let duration_ms = super::paced_producer::reported_duration_ms(decoder.duration_ms(), &start.1);
     // #168 r6b: report the DECODER's source fps alongside the duration so the
     // paced heartbeat can carry the source's own rate to the lock rule (the
     // heartbeat's `nominal_fps` is the grid, never the source).
@@ -623,6 +624,9 @@ pub(crate) fn decode_and_send_paced(
         // stop→play or song end→next song. A failed open ends the pre-roll at
         // once. Commands queued meanwhile are serviced by the emit loop below.
         let mut gate = PrerollGate::pending();
+        // #378: a slideshow item crossfades in from the picture before it
+        // (its pre-roll holds that picture); anything else forgets it.
+        pacer.arm_crossfade(start.1.xfade_ms);
         let resyncs_before = pacer.stats().resyncs;
         let opened = pacer.preroll(
             StandbyBlack {

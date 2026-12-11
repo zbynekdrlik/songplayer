@@ -19,6 +19,9 @@ const PART: Part = Part {
         end_ms: Some(90_000),
     },
     fade_ms: 1_000,
+    still: false,
+    item: None,
+    xfade_ms: 0,
 };
 
 /// Playlist 7 with song 42 and a pipeline whose commands the test reads.
@@ -131,7 +134,12 @@ async fn previous_and_a_replay_play_the_item_s_part() {
     .unwrap();
     engine.pipelines.get_mut(&7).unwrap().history.push_back(42);
     engine.handle_previous(7).await;
-    assert_eq!(played(&cmds), Some((Some(60_000), PART)));
+    // #378: the part names the item it plays.
+    let item = Part {
+        item: Some(1),
+        ..PART
+    };
+    assert_eq!(played(&cmds), Some((Some(60_000), item)));
 }
 
 #[tokio::test]
@@ -194,3 +202,6 @@ async fn the_bar_shows_the_start_the_paused_picture_and_a_paused_seek() {
     assert_eq!(told(&mut ws), [80_000]);
     engine.pipelines.get_mut(&7).unwrap().cancel_title_timers();
 }
+
+#[path = "tests_slideshow.rs"]
+mod slideshow;

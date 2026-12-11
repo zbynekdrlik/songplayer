@@ -9,8 +9,10 @@
 
 pub mod convert; // the ffmpeg runs into the split video + FLAC layout
 pub mod import; // a finished upload becomes an item
+pub mod pending; // #384: a finished upload waits for its import on disk
 pub mod probe; // what an upload is, from ffmpeg's description of it
 pub mod scrub; // #380: the seek bar's pictures, of any video
+pub mod slideshow; // #378: the slideshow's settings and its next item
 pub mod store; // presentations and their items
 pub mod thumb; // an item's thumbnail, one JPEG of its made video
 pub mod upload; // an upload in 8 MiB parts (Cloudflare caps a body at 100 MB)

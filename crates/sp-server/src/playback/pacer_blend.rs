@@ -68,14 +68,18 @@ impl Pacer {
     /// `boundary_100ns` lies between the two ([`blend_weight_q8`]), else as
     /// it is.
     pub(super) fn emit_shown<S: PacedSink>(
-        &self,
+        &mut self,
         sink: &mut S,
         shown: &PacedFrame,
         audio: &[AudioFrame],
         boundary_100ns: i64,
         stamp_100ns: i64,
     ) {
-        match self.blend_toward_next(shown, boundary_100ns) {
+        // #378: a slideshow item's crossfade first, else the frame blend.
+        let blend = self
+            .cross_blend(shown, boundary_100ns)
+            .or_else(|| self.blend_toward_next(shown, boundary_100ns));
+        match blend {
             Some(blend) => sink.emit_blended(shown, blend, audio, stamp_100ns, stamp_100ns),
             None => sink.emit(shown, audio, stamp_100ns, stamp_100ns),
         }

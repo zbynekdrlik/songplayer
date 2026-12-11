@@ -250,7 +250,7 @@ async fn import_file(
                 made?;
             }
             let length = match probe.kind {
-                MediaKind::Image => Some(super::convert::STILL_MS),
+                MediaKind::Image => Some(super::convert::PICTURE_MS),
                 _ => probe.duration_ms,
             };
             record(pool, presentation_id, &id, &title, length, &finals)

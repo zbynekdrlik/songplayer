@@ -125,4 +125,9 @@ pub struct PacingStats {
     /// starts over when it moves, so a seek never reads DEGRADED off the
     /// slots before it, nor off its own refill.
     pub seeks: u64,
+    /// #378: boundaries a slideshow item went out blended under the picture
+    /// before it (`pacer_crossfade.rs`), cumulative: a live crossfade's
+    /// evidence even off program.
+    #[serde(default)]
+    pub crossfade_boundaries: u64,
 }

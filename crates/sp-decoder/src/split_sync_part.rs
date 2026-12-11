@@ -184,14 +184,19 @@ impl SplitSyncedDecoder {
 
     /// Where an item's held picture ends (`None`: a song): the end point once
     /// a picture past it came (the file goes on there, however far it is),
-    /// else the file's own end, or an end point before that.
+    /// else the file's own end, or an end point before that. #378: a photo's
+    /// picture stands to its end point wherever its file ends.
     pub(super) fn item_end_ms(&self) -> Option<u64> {
         let playing = self.part.as_ref()?;
-        let file_end = match playing.reached_end {
+        let end = playing.end_ms();
+        // A photo with no armed end point (played from past it) ends with
+        // its file, never holds for ever.
+        let stands = playing.part.still && end.is_some();
+        let file_end = match playing.reached_end || stands {
             true => u64::MAX,
             false => playing.file_end_ms,
         };
-        Some(playing.end_ms().unwrap_or(u64::MAX).min(file_end))
+        Some(end.unwrap_or(u64::MAX).min(file_end))
     }
 
     /// When one look at an item's fast-forward ends: `wait` from now (`None`
@@ -297,3 +302,7 @@ impl SplitSyncedDecoder {
 #[cfg(test)]
 #[path = "split_sync_tests_part.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "split_sync_tests_still.rs"]
+mod tests_still;

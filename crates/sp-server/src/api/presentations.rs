@@ -45,6 +45,7 @@ use sp_core::presentation_trim::{MAX_FADE_MS, Trim};
 use tracing::{error, info, warn};
 
 use crate::presentation::import::{ContainedFfmpeg, import};
+use crate::presentation::pending;
 use crate::presentation::store;
 use crate::presentation::thumb;
 use crate::presentation::upload::{CHUNK, Finished, Uploads, parts};
@@ -101,6 +102,10 @@ pub struct ImportState {
     /// When it failed: a failure is listed [`FAILED_KEPT`], then dropped.
     #[serde(skip)]
     pub failed_at: Option<Instant>,
+    /// When its upload was sent whole (ms; #384: an upload kept across a
+    /// restart lists before the next process's, whose numbers start at 1).
+    #[serde(skip)]
+    pub order_ms: i64,
 }
 
 /// How long a failed import stays listed.
@@ -122,8 +127,18 @@ fn imports_of(id: i64, now: Instant) -> Vec<ImportState> {
         .filter(|i| i.presentation_id == id)
         .cloned()
         .collect();
-    list.sort_by(|a, b| a.upload_id.cmp(&b.upload_id));
+    list.sort_by(|a, b| {
+        (a.order_ms, sent_order(&a.upload_id)).cmp(&(b.order_ms, sent_order(&b.upload_id)))
+    });
     list
+}
+
+/// An upload's place in the order it was sent: `u<pid>-<n>` by its number
+/// `n` (counted up per start), never by its text, where `-10` sorts before
+/// `-4`. An id of another shape sorts after, by its text.
+fn sent_order(uid: &str) -> (u64, &str) {
+    let n = uid.rsplit_once('-').and_then(|(_, n)| n.parse().ok());
+    (n.unwrap_or(u64::MAX), uid)
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Box<Response>> {
@@ -208,6 +223,8 @@ pub struct PresentationView {
     pub name: String,
     pub items: Vec<store::Item>,
     pub imports: Vec<ImportState>,
+    /// #378: its slideshow.
+    pub slideshow: sp_core::presentation_slideshow::Slideshow,
 }
 
 pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
@@ -218,15 +235,17 @@ pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response
         .bind(id)
         .fetch_one(&state.pool)
         .await;
-    match (name, store::items(&state.pool, id).await) {
-        (Ok(name), Ok(items)) => Json(PresentationView {
+    let show = crate::presentation::slideshow::get(&state.pool, id).await;
+    match (name, store::items(&state.pool, id).await, show) {
+        (Ok(name), Ok(items), Ok(show)) => Json(PresentationView {
             id,
             name,
             items,
             imports: imports_of(id, Instant::now()),
+            slideshow: show.unwrap_or_default(),
         })
         .into_response(),
-        (Err(e), _) | (_, Err(e)) => store_error(e),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => store_error(e),
     }
 }
 
@@ -337,19 +356,84 @@ pub async fn upload_done(
             return (StatusCode::SERVICE_UNAVAILABLE, "ffmpeg not ready yet").into_response();
         }
     };
+    // #384: kept on disk until its import made the item, so a restart
+    // imports it after all.
+    let order_ms = chrono::Utc::now().timestamp_millis();
+    let dir = uploads(&state).dir().to_path_buf();
+    let finished = match pending::keep(&dir, id, &uid, finished, order_ms) {
+        Ok(kept) => kept,
+        Err(e) => {
+            error!(id, %uid, %e, "presentation: the finished upload could not be kept");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    list_waiting(id, &uid, &finished.name, order_ms);
+    tokio::spawn(async move { run_import(state, id, uid, finished, ffmpeg).await });
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// List an upload as waiting for its import.
+fn list_waiting(id: i64, uid: &str, name: &str, order_ms: i64) {
     imports().lock().unwrap_or_else(|p| p.into_inner()).insert(
-        uid.clone(),
+        uid.to_string(),
         ImportState {
-            upload_id: uid.clone(),
+            upload_id: uid.to_string(),
             presentation_id: id,
-            name: finished.name.clone(),
+            name: name.to_string(),
             state: "waiting",
             error: None,
             failed_at: None,
+            order_ms,
         },
     );
-    tokio::spawn(run_import(state, id, uid, finished, ffmpeg));
-    StatusCode::ACCEPTED.into_response()
+}
+
+/// #384: import what an earlier process left (uploads sent whole, not yet
+/// imported), once the tools are ready, one after another in the order they
+/// were sent; one whose presentation is gone is dropped.
+#[cfg_attr(test, mutants::skip)] // glue: waits for the tools, then `run_import` (the order: `pending::left`, tested)
+pub fn spawn_resume(state: AppState) {
+    tokio::spawn(async move {
+        let ffmpeg = loop {
+            if let Some(t) = state.tool_paths.read().await.as_ref() {
+                break Arc::new(ContainedFfmpeg(t.ffmpeg.clone()));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        };
+        let dir = uploads(&state).dir().to_path_buf();
+        let mut resumed = Vec::new();
+        for kept in pending::left(&dir) {
+            if presentation(&state, kept.presentation_id).await.is_err() {
+                warn!(id = kept.presentation_id, uid = %kept.uid, "presentation: a kept upload's presentation is gone, dropped");
+                pending::forget(&dir, &kept.uid);
+                continue;
+            }
+            list_waiting(
+                kept.presentation_id,
+                &kept.uid,
+                &kept.finished.name,
+                kept.order_ms,
+            );
+            resumed.push(kept);
+        }
+        if resumed.is_empty() {
+            return;
+        }
+        info!(
+            count = resumed.len(),
+            "presentation: imports an earlier run left are resumed"
+        );
+        for kept in resumed {
+            run_import(
+                state.clone(),
+                kept.presentation_id,
+                kept.uid,
+                kept.finished,
+                ffmpeg.clone(),
+            )
+            .await;
+        }
+    });
 }
 
 /// One import at a time, process-wide: an import's ffmpeg is a heavy child
@@ -394,6 +478,8 @@ async fn run_import(
         now,
     )
     .await;
+    // The import deleted the file: its record goes too (#384).
+    pending::forget(uploads(&state).dir(), &uid);
     let mut all = imports().lock().unwrap_or_else(|p| p.into_inner());
     match done {
         Ok(item) => {
@@ -741,6 +827,10 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
         }
     }
 }
+
+#[path = "presentations_slideshow.rs"]
+mod slideshow;
+pub use slideshow::set_slideshow;
 
 #[cfg(test)]
 #[path = "presentations_tests.rs"]

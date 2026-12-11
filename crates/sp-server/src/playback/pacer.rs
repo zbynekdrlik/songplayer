@@ -874,8 +874,7 @@ impl Pacer {
             // #224 part 2: the same wall's relabel and its last remainder.
             fleet_shift_slots: self.wall.shift().slots,
             last_regrid_remainder_us: self.wall.shift().last_remainder_100ns / 10,
-            // The paced output's consumer fills its own counters via
-            // `merge_pacing_stats`.
+            crossfade_boundaries: self.crossfaded(), // #378; the consumer's: merge_pacing_stats
             ..Default::default()
         }
     }

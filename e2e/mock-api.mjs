@@ -914,7 +914,7 @@ app.post("/api/v1/presentations", (req, res) => {
     return res.status(409).type("text/plain").send("a playlist of that name exists");
   }
   const id = presNext++;
-  presentations.set(id, { name, items: [] });
+  presentations.set(id, { name, items: [], slideshow: { ...SLIDESHOW_OFF } });
   playlists.push({
     id,
     name,
@@ -931,7 +931,56 @@ app.post("/api/v1/presentations", (req, res) => {
 app.get("/api/v1/presentations/:id", (req, res) => {
   const p = presOf(req, res);
   if (!p) return;
-  res.json({ id: Number(req.params.id), name: p.name, items: p.items.map((it, position) => ({ ...it, position })), imports: [] });
+  res.json({
+    id: Number(req.params.id),
+    name: p.name,
+    items: p.items.map((it, position) => ({ ...it, position })),
+    imports: [],
+    slideshow: p.slideshow,
+  });
+});
+// #378: the slideshow, as the server (`sp_core::presentation_slideshow`):
+// the whole settings replaced, 400 with the server's text out of range.
+const SLIDESHOW_OFF = { on: false, slide_ms: 5000, fade_ms: 1000, loop: false };
+let presSlideshowPuts = [];
+app.put("/api/v1/presentations/:id/slideshow", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const b = req.body ?? {};
+  const keys = Object.keys(b).sort().join(",");
+  const ints = [b.slide_ms, b.fade_ms].every((v) => Number.isInteger(v) && v >= 0);
+  if (keys !== "fade_ms,loop,on,slide_ms" || !ints || typeof b.on !== "boolean" || typeof b.loop !== "boolean") {
+    return res.status(400).type("text/plain").send("bad body");
+  }
+  if (b.slide_ms < 1000 || b.slide_ms > 3600000) return res.status(400).type("text/plain").send("a photo stands 1 s to 1 h");
+  if (b.fade_ms > 5000 || b.fade_ms >= b.slide_ms) {
+    return res.status(400).type("text/plain").send("the crossfade is at most 5 s and shorter than a photo's time");
+  }
+  p.slideshow = { on: b.on, slide_ms: b.slide_ms, fade_ms: b.fade_ms, loop: b.loop };
+  presSlideshowPuts.push({ id: Number(req.params.id), ...p.slideshow });
+  res.status(204).end();
+});
+// #378: the item playing in presentation `playlist_id` ended by itself; the
+// server's engine then plays the next one (`slideshow::next_after`): by
+// position, the first again after the last with loop on, nothing with the
+// slideshow off. Answers what plays now (null = nothing followed).
+app.post("/__mock/presentation-ended", (req, res) => {
+  const playlist_id = Number(req.body?.playlist_id);
+  const pres = presentations.get(playlist_id);
+  const now = presPlaying.get(playlist_id);
+  if (!pres || !now) return res.status(404).type("text/plain").send("nothing plays");
+  const at = pres.items.findIndex((i) => i.id === now.id);
+  const show = pres.slideshow;
+  let next = show.on && at >= 0 ? pres.items[at + 1] : undefined;
+  if (show.on && at >= 0 && !next && show.loop) next = pres.items[0];
+  if (!next) {
+    presPlaying.delete(playlist_id);
+    playingOffAir.delete(playlist_id);
+    broadcastPlaybackState(playlist_id, "Idle", "Idle");
+    return res.json({ next: null });
+  }
+  tellPresentation(playlist_id, next, next.start_ms ?? 0);
+  res.json({ next: next.id });
 });
 app.post("/api/v1/presentations/:id/uploads", (req, res) => {
   if (!presOf(req, res)) return;
@@ -949,6 +998,8 @@ app.put(
   "/api/v1/presentations/:id/uploads/:uid/:n",
   express.raw({ type: () => true, limit: PRES_CHUNK + 1024 }),
   (req, res) => {
+    // #377: a part for a deleted presentation is a 404, as on the server.
+    if (!presOf(req, res)) return;
     const up = presUploads.get(req.params.uid);
     if (!up) return res.status(404).type("text/plain").send("no such upload");
     const n = Number(req.params.n);
@@ -1065,7 +1116,12 @@ app.delete("/api/v1/presentations/:id/items/:item", (req, res) => {
   res.status(204).end();
 });
 app.get("/__mock/presentations", (_req, res) => {
-  res.json({ presentations: Object.fromEntries(presentations), renames: presRenames, thumbAsks: presThumbAsks });
+  res.json({
+    presentations: Object.fromEntries(presentations),
+    renames: presRenames,
+    thumbAsks: presThumbAsks,
+    slideshowPuts: presSlideshowPuts,
+  });
 });
 app.post("/__mock/presentations-reset", (_req, res) => {
   for (const id of presentations.keys()) {
@@ -1076,6 +1132,7 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   presPlaying.clear();
   presUploads = new Map();
   presRenames = [];
+  presSlideshowPuts = [];
   presThumbAsks = [];
   presPartDelay = null;
   playVideoCalls = [];

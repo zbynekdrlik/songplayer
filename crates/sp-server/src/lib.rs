@@ -774,6 +774,8 @@ pub async fn start(
     });
 
     // 11. Axum HTTP server
+    // #384: the imports an earlier run left go on once the tools are ready.
+    api::presentations::spawn_resume(state.clone());
     let router = api::router(state, config.dist_dir).merge(peer::router(exchange));
     let listener = {
         use socket2::{Domain, Socket, Type};

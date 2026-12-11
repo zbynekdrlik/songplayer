@@ -107,6 +107,19 @@ pub const MAX_FADE_MS: u64 = 10_000;
 pub struct Part {
     pub trim: Trim,
     pub fade_ms: u64,
+    /// #378: a photo. Its file is one picture and a second of silence, and
+    /// the end point is how long that picture stands: the held picture runs
+    /// to it wherever the file ends (an item's end point otherwise never
+    /// carries it past the file's own end).
+    pub still: bool,
+    /// #378: the presentation item this is (`None`: a song, or a play that
+    /// named none). The slideshow advances from it at its natural end.
+    pub item: Option<i64>,
+    /// #378: how long this item crossfades in from the picture before it
+    /// (the slideshow's fade; 0 = a cut, as always before). The pipeline
+    /// also keeps its last picture up after its natural end, so the next
+    /// item's crossfade starts from it, never from black.
+    pub xfade_ms: u64,
 }
 
 impl Part {
