@@ -132,3 +132,50 @@ fn the_summary_names_the_file_sending_and_counts_the_rest() {
     q.dismiss(0);
     assert_eq!(q.summary(), None);
 }
+
+#[test]
+fn a_deleted_presentation_takes_all_its_files_with_it() {
+    let mut q = three();
+    q.add(9, "d.png");
+    assert_eq!(q.take_next(), Some((0, 7)));
+    q.failed(0, "x");
+    assert_eq!(q.take_next(), Some((1, 7)));
+    assert_eq!(q.forget_presentation(7), vec![0, 1]);
+    let keys: Vec<u64> = q.entries().iter().map(|e| e.key).collect();
+    assert_eq!(keys, vec![2, 3], "the other presentation's files stay");
+    // The end of the one that was being sent finds nothing.
+    q.done(1);
+    q.failed(1, "404");
+    assert_eq!(q.entries().len(), 2);
+    assert_eq!(q.take_next(), Some((2, 9)), "the next one goes");
+    assert_eq!(q.forget_presentation(5), Vec::<u64>::new());
+}
+
+#[test]
+fn the_line_leads_to_a_failure_first_then_the_file_being_sent() {
+    let mut q = UploadQueue::default();
+    assert_eq!(q.focus(), None);
+    q.add(3, "a");
+    q.add(4, "b");
+    q.add(5, "c");
+    assert_eq!(q.focus(), Some(3), "the first waiting one");
+    q.take_next();
+    q.failed(0, "x");
+    q.take_next();
+    assert_eq!(q.focus(), Some(3), "a failure before the file being sent");
+    q.dismiss(0);
+    assert_eq!(
+        q.focus(),
+        Some(4),
+        "the file being sent before a waiting one"
+    );
+    q.done(1);
+    assert_eq!(q.focus(), Some(5));
+}
+
+#[test]
+fn a_file_is_found_by_its_key() {
+    let q = three();
+    assert_eq!(q.entry(1).map(|e| e.name.as_str()), Some("b.mp4"));
+    assert_eq!(q.entry(3), None);
+}

@@ -117,6 +117,8 @@ body {
    Prezentácie). One line, cut with … ; it lives in the top bar, under the
    program bar, so it never moves a cut button. */
 .upload-indicator {
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: min(420px, 100%);
     overflow: hidden;
     white-space: nowrap;

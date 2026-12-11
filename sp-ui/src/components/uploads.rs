@@ -16,6 +16,8 @@ use sp_core::upload_queue::{UploadEntry, UploadQueue};
 
 use crate::app::{Page, open_page};
 use crate::components::presentation_upload::send_file;
+use crate::components::selection;
+use crate::store::DashboardStore;
 
 /// The app's upload queue (a `Copy` handle).
 #[derive(Clone, Copy)]
@@ -44,7 +46,7 @@ impl Uploads {
         window_event_listener(leptos::ev::beforeunload, move |ev| {
             if queue.try_with_untracked(|q| q.busy()) == Some(true) {
                 ev.prevent_default();
-                ev.set_return_value("");
+                ev.set_return_value("Nahrávanie prebieha");
             }
         });
         this
@@ -95,6 +97,27 @@ impl Uploads {
         self.queue.with(|q| q.of(id))
     }
 
+    /// The text and the percent of one file's tile, read reactively (its
+    /// tile is keyed on its state, never rebuilt by a progress tick).
+    pub fn tile(self, key: u64) -> Option<(String, u32)> {
+        self.queue
+            .with(|q| q.entry(key).map(|e| (e.tile_text(), e.percent)))
+    }
+
+    /// The presentation was deleted: its files leave the queue, and their
+    /// tiles with them (#377 review: a failure there could never be closed).
+    pub fn forget(self, id: i64) {
+        let gone = self
+            .queue
+            .try_update(|q| q.forget_presentation(id))
+            .unwrap_or_default();
+        let _ = self.files.try_update_value(|m| {
+            for key in gone {
+                m.remove(&key);
+            }
+        });
+    }
+
     /// Close a failed file's tile.
     pub fn dismiss(self, key: u64) {
         self.queue.update(|q| q.dismiss(key));
@@ -107,24 +130,35 @@ impl Uploads {
 }
 
 /// The progress on every page, in the top bar; a click opens
-/// `/prezentacie`. Nothing while there is nothing to say.
+/// `/prezentacie` on the presentation that needs the operator (a failure,
+/// else the file being sent). Nothing while there is nothing to say. The
+/// button is made once per appearance: a progress tick changes its text
+/// only, so a click is never lost to a rebuilt node.
 #[component]
 pub fn UploadIndicator() -> impl IntoView {
     let uploads = expect_context::<Uploads>();
+    let store = expect_context::<DashboardStore>();
     let page = expect_context::<RwSignal<Page>>();
     let summary = Memo::new(move |_| uploads.queue.with(|q| q.summary()));
+    let shown = Memo::new(move |_| summary.with(Option::is_some));
     let busy = Memo::new(move |_| uploads.queue.with(|q| q.busy()));
+    let open = move |_| {
+        if let Some(id) = uploads.queue.with_untracked(|q| q.focus()) {
+            selection::select(store, id);
+        }
+        open_page(page, Page::Presentations);
+    };
     move || {
-        summary.get().map(|text| {
+        shown.get().then(|| {
             view! {
                 <button
                     class="upload-indicator"
                     class:failed=move || !busy.get()
                     data-testid="upload-indicator"
-                    title=text.clone()
-                    on:click=move |_| open_page(page, Page::Presentations)
+                    title=move || summary.get().unwrap_or_default()
+                    on:click=open
                 >
-                    {text.clone()}
+                    {move || summary.get().unwrap_or_default()}
                 </button>
             }
         })

@@ -96,6 +96,36 @@ impl UploadQueue {
         self.entries.retain(|e| e.key != key || e.error.is_none());
     }
 
+    /// The presentation was deleted: every file of it leaves the queue (one
+    /// being sent ends unseen: its end finds no entry). The keys removed, so
+    /// their files are let go too.
+    pub fn forget_presentation(&mut self, presentation: i64) -> Vec<u64> {
+        let gone = self
+            .entries
+            .iter()
+            .filter(|e| e.presentation == presentation)
+            .map(|e| e.key)
+            .collect();
+        self.entries.retain(|e| e.presentation != presentation);
+        gone
+    }
+
+    /// The presentation the app-wide line leads to: the first failed file's
+    /// (it waits for the operator), else the one being sent, else the first
+    /// waiting one.
+    pub fn focus(&self) -> Option<i64> {
+        let first = |f: fn(&UploadEntry) -> bool| self.entries.iter().find(|e| f(e));
+        first(|e| e.error.is_some())
+            .or_else(|| first(|e| e.sending))
+            .or_else(|| first(UploadEntry::waiting))
+            .map(|e| e.presentation)
+    }
+
+    /// One file by its key.
+    pub fn entry(&self, key: u64) -> Option<&UploadEntry> {
+        self.entries.iter().find(|e| e.key == key)
+    }
+
     /// Something is still to be sent or being sent: leaving the browser tab
     /// now would lose it.
     pub fn busy(&self) -> bool {

@@ -116,13 +116,20 @@ test("a failed file is told on every page and its tile is closed by hand (#377)"
   await expect(tile).toContainText("nahrávanie zlyhalo");
   await page.unroute("**/api/v1/presentations/*/uploads/*/0");
 
+  // Another presentation is picked: its page shows none of "Chyba"'s files.
+  await makePresentation(page, "Iná");
+  await expect(tile).toHaveCount(0);
+
   await page.getByTestId("nav-dashboard").click();
   const indicator = page.getByTestId("upload-indicator");
   await expect(indicator).toHaveText("Nahrávanie zlyhalo: 1");
   await expect(indicator).toHaveClass(/failed/);
 
+  // The indicator leads to the presentation whose file failed.
   await indicator.click();
+  await expect(page.getByTestId("presentations-page")).toBeVisible();
   await expect(tile).toHaveCount(1, { timeout: 5000 });
+  await expect(tile).toContainText("Zlá.png");
   await page.getByTestId("presentation-sending-dismiss").click();
   await expect(tile).toHaveCount(0);
   await expect(indicator).toHaveCount(0);
@@ -141,11 +148,16 @@ test("closing or reloading the tab asks only while something is being sent (#377
   await openPage(page);
   await makePresentation(page, "Pred zavretím");
 
-  // Idle (nothing sent yet, then one file sent whole): no question.
+  // Idle (nothing sent yet, then one file sent whole): no question. The
+  // file is sent right after one of the page's 2 s reads, so the item shows
+  // within 1 s only because its landing reads the presentation again.
+  await page.waitForResponse(
+    (r) => r.request().method() === "GET" && /\/api\/v1\/presentations\/\d+$/.test(new URL(r.url()).pathname),
+  );
   await page.getByTestId("presentation-files").setInputFiles([
     { name: "Hotová.png", mimeType: "image/png", buffer: Buffer.alloc(300, 2) },
   ]);
-  await expect(titles(page)).toHaveText(["Hotová"]);
+  await expect(titles(page)).toHaveText(["Hotová"], { timeout: 1000 });
   await page.reload();
   await expect(page.getByTestId("presentations-page")).toBeVisible();
   expect(dialogs, "no question when nothing is being sent").toEqual([]);
@@ -161,5 +173,37 @@ test("closing or reloading the tab asks only while something is being sent (#377
   await page.reload();
   await expect(page.getByTestId("presentations-page")).toBeVisible();
   expect(dialogs, "asked once, before the reload").toEqual(["beforeunload"]);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a deleted presentation takes its files still to be sent with it (#377)", async ({ page, request }) => {
+  await openPage(page);
+  await makePresentation(page, "Zmazať počas");
+  await request.post("/__mock/presentations-part-delay", { data: { name: "Prvá.png", ms: 3000 } });
+  await page.getByTestId("presentation-files").setInputFiles([
+    { name: "Prvá.png", mimeType: "image/png", buffer: Buffer.alloc(2000, 1) },
+    { name: "Druhá.png", mimeType: "image/png", buffer: Buffer.alloc(800, 2) },
+  ]);
+  await expect(page.getByTestId("presentation-sending")).toHaveCount(2);
+  const indicator = page.getByTestId("upload-indicator");
+  await expect(indicator).toBeVisible();
+  const done: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/uploads\/[^/]+\/done$/.test(r.url())) done.push(r.url());
+  });
+  await page.getByTestId("presentation-menu").click();
+  await page.getByTestId("presentation-delete").click();
+  await page.getByTestId("presentation-delete").click();
+  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia zmazaná.", { timeout: 10000 });
+  await expect(indicator).toHaveCount(0);
+  // The file that was being sent ends unseen, and the waiting one is never
+  // started: nothing comes back on any page.
+  await page.getByTestId("nav-dashboard").click();
+  await page.waitForTimeout(4000);
+  await expect(indicator).toHaveCount(0);
+  expect(done.length, "at most the file in flight reached done").toBeLessThanOrEqual(1);
+  expect((await (await request.get("/__mock/presentations")).json()).presentations).toEqual({});
+  // The in-flight file's own end answers 404 (its presentation is gone).
+  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*404/.test(m));
   expect(realConsoleErrors()).toEqual([]);
 });

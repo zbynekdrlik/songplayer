@@ -372,6 +372,8 @@ pub fn PresentationsPage() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::delete(&format!("/api/v1/playlists/{id}")).await {
                 Ok(()) => {
+                    // #377: its files still to be sent go with it.
+                    uploads.forget(id);
                     store.load_playlists().await;
                     let _ = status.try_set("Prezentácia zmazaná.".to_string());
                 }
@@ -829,27 +831,33 @@ pub fn PresentationsPage() -> impl IntoView {
                                         </li>
                                     }
                                 }).collect_view()}
-                                {move || uploads.of(id).into_iter().map(|s| {
-                                    let pct = s.percent;
-                                    let key = s.key;
-                                    let failed = s.error.is_some();
-                                    view! {
-                                        <li class="pres-tile pres-work" class:failed=failed data-testid="presentation-sending"
-                                            data-state=if failed { "failed" } else if s.sending { "sending" } else { "waiting" }>
-                                            <div class="pres-thumb">
-                                                <span class="pres-work-text">{s.tile_text()}</span>
-                                                <span class="pres-bar"><i style=format!("width:{pct}%")></i></span>
-                                            </div>
-                                            <div class="pres-cap">
-                                                <span class="pres-name static">{s.name.clone()}</span>
-                                                {failed.then(|| view! {
-                                                    <button class="pres-btn pres-dismiss" data-testid="presentation-sending-dismiss"
-                                                        title="Zavrieť" on:click=move |_| uploads.dismiss(key)>"✕"</button>
-                                                })}
-                                            </div>
-                                        </li>
+                                // #377: keyed on the file and its state, so a
+                                // progress tick changes text, never a tile.
+                                <For
+                                    each=move || uploads.of(id)
+                                    key=|s| (s.key, s.sending, s.error.is_some())
+                                    children=move |s| {
+                                        let key = s.key;
+                                        let failed = s.error.is_some();
+                                        let state = if failed { "failed" } else if s.sending { "sending" } else { "waiting" };
+                                        let tile = move || uploads.tile(key).unwrap_or_default();
+                                        view! {
+                                            <li class="pres-tile pres-work" class:failed=failed data-testid="presentation-sending" data-state=state>
+                                                <div class="pres-thumb">
+                                                    <span class="pres-work-text">{move || tile().0}</span>
+                                                    <span class="pres-bar"><i style=move || format!("width:{}%", tile().1)></i></span>
+                                                </div>
+                                                <div class="pres-cap">
+                                                    <span class="pres-name static">{s.name.clone()}</span>
+                                                    {failed.then(|| view! {
+                                                        <button class="pres-btn pres-dismiss" data-testid="presentation-sending-dismiss"
+                                                            title="Zavrieť" on:click=move |_| uploads.dismiss(key)>"✕"</button>
+                                                    })}
+                                                </div>
+                                            </li>
+                                        }
                                     }
-                                }).collect_view()}
+                                />
                                 <li class="pres-add">
                                     <span class="pres-add-plus">"＋"</span>
                                     <label class="pres-btn presentation-files">
