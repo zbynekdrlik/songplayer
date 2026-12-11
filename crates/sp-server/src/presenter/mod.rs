@@ -3,7 +3,7 @@
 //! sung and what comes next on their stage displays, independently of
 //! whatever the audience wall shows.
 //!
-//! Prod host: http://10.77.9.205/api/stage
+//! Prod host: http://companion-snv.lan/api/stage
 //! Dev host:  http://10.77.8.134:8080/api/stage
 
 pub mod client;
@@ -27,7 +27,7 @@ pub struct PushedLine {
 }
 
 /// Default Presenter API endpoint when `presenter_url` setting is empty.
-pub const DEFAULT_URL: &str = "http://10.77.9.205/api/stage";
+pub const DEFAULT_URL: &str = "http://companion-snv.lan/api/stage";
 
 /// Build a `PresenterClient` from the two `presenter_*` DB settings, or
 /// return None when disabled. Called from lib.rs startup once per process.
