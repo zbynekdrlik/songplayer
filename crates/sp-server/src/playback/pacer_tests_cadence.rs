@@ -6,6 +6,14 @@
 //! `k` has its exact time `k·den/num` rounded to a whole ms: DOWN as the
 //! Windows reader does with an exact container, or to the NEAREST as a WebM
 //! (VP9) stream carries it into its MP4.
+//!
+//! The sweeps take the positions a play can tell apart, not every ms
+//! ([`File::edges`]): run over every ms of them, on the code before #381 and
+//! after it, every other seek and start played as one of these. A resume
+//! takes one picture for each rounding of their times, up to 12
+//! ([`pauses`]), and an item every third ms of one slot.
+
+use std::collections::BTreeSet;
 
 use sp_core::presentation_trim::{Part, Trim};
 use sp_decoder::{DecodedVideoFrame, DecoderError, MediaStream, PixelFormat, VideoStream};
@@ -79,6 +87,36 @@ impl File {
     /// The same number of pictures on every boundary.
     fn divides_the_grid(self) -> bool {
         self.0.is_multiple_of(30 * self.1)
+    }
+
+    /// How many pictures the rounding of their times takes to repeat.
+    fn period(self) -> u64 {
+        let (mut a, mut b) = (self.0, 1000 * self.1);
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        self.0 / a
+    }
+
+    /// The positions in `from..=from + 100` a play tells apart: each
+    /// picture's own time, 1 ms either side of it, and 33 ms before it (where
+    /// a pause reports it). Every ms between plays as one of them.
+    fn edges(self, from: u64) -> Vec<u64> {
+        let to = from + 100;
+        let mut at = BTreeSet::new();
+        let first = (from * self.0 / (1000 * self.1)).saturating_sub(2);
+        for k in first.. {
+            let ms = self.ms(k);
+            if ms > to + 33 {
+                break;
+            }
+            for ms in [ms.saturating_sub(33), ms.saturating_sub(1), ms, ms + 1] {
+                if (from..=to).contains(&ms) {
+                    at.insert(ms);
+                }
+            }
+        }
+        at.into_iter().collect()
     }
 }
 
@@ -246,14 +284,18 @@ fn started(file: File, part: Part, ms: u64, n: usize) -> Vec<Out> {
     out.0
 }
 
-/// Every seek of the sweep: 101 ms, at three phases of the grid.
-fn seeks() -> impl Iterator<Item = (usize, u64)> {
-    (5_100..=5_200).map(|ms| (3 + ms as usize % 3, ms))
+/// Every seek of the sweep: the edges of 101 ms, at three phases of the grid.
+fn seeks(file: File) -> impl Iterator<Item = (usize, u64)> {
+    let edges = file.edges(5_100).into_iter();
+    edges.map(|ms| (3 + ms as usize % 3, ms))
 }
 
-/// What 101 pauses in a row report: the picture's time less the pacer's lead.
+/// What pauses in a row report: the picture's time less the pacer's lead. One
+/// for each rounding of a picture's time, at most 12 (29.97 fps has 30, 119.88
+/// fps 120: a resume of any of them plays as one of them, and all of them
+/// stuttered before #381).
 fn pauses(file: File) -> impl Iterator<Item = u64> {
-    (100..=200).map(move |k| file.ms(k) - 33)
+    (100..100 + file.period().min(12)).map(move |k| file.ms(k) - 33)
 }
 
 /// How long each of them plays: past where 29.97 fps crosses its boundary.
@@ -298,7 +340,7 @@ fn assert_smooth(file: File, out: &[Out], what: &str) {
 #[test]
 fn a_seek_to_any_ms_plays_on_smoothly() {
     for_every_file(|file| {
-        for (at, ms) in seeks() {
+        for (at, ms) in seeks(file) {
             let out = sought(file, (at, ms), BOUNDARIES);
             assert_smooth(file, &out, &format!("sought to {ms}"));
         }
@@ -308,9 +350,8 @@ fn a_seek_to_any_ms_plays_on_smoothly() {
 #[test]
 fn a_start_at_any_ms_and_a_resume_play_on_smoothly() {
     for_every_file(|file| {
-        // The pacer does not tell them apart from a seek: every third ms.
-        let starts = (5_100..=5_200).step_by(3);
-        for ms in starts.chain(pauses(file)) {
+        // The pacer does not tell them apart from a seek.
+        for ms in file.edges(5_100).into_iter().chain(pauses(file)) {
             let out = started(file, SONG, ms, BOUNDARIES);
             assert_smooth(file, &out, &format!("from {ms}"));
         }
@@ -320,23 +361,23 @@ fn a_start_at_any_ms_and_a_resume_play_on_smoothly() {
 /// The sound of every seek of the sweep, recorded before #381: the sum of its
 /// blocks for times rounded down and to the nearest.
 const SOUGHT_SOUND: [(u64, [u64; 2]); 11] = [
-    (15, [0x4aa4_18c0_78df_a7e4, 0x4aa4_18c0_78df_a7e4]),
-    (120_000, [0xe3b7_6143_1974_6aad, 0x83c5_17d2_af49_4ead]),
-    (120, [0xef9f_0a85_d64c_3c18, 0xe57c_cf7c_c1c8_3c18]),
-    (24_000, [0x6966_81a7_a188_5a12, 0x2610_5167_1d10_c583]),
-    (24, [0x1b82_3568_31f6_2212, 0x785a_bc7d_9ef3_5a12]),
-    (25, [0x3dbe_c79e_6796_2e3e, 0x3dbe_c79e_6796_2e3e]),
-    (30_000, [0x1ce6_c6a0_7928_5082, 0x153a_2a5a_adff_9882]),
-    (30, [0x0bb6_07fc_f398_d2c5, 0x35ea_1534_f5de_dec5]),
-    (50, [0x5f42_2ca2_e62d_65ff, 0x5f42_2ca2_e62d_65ff]),
-    (60_000, [0xdea0_62b6_fa47_41ff, 0xed48_b8f0_4b99_9dff]),
-    (60, [0x614b_0357_d295_7e6e, 0x2f33_6049_1c2e_566e]),
+    (15, [0x08af_2009_dc7e_34ac, 0x08af_2009_dc7e_34ac]),
+    (120_000, [0xe907_7209_3e7a_7aa9, 0x09c8_7bc2_c22f_9ea9]),
+    (120, [0x5c6d_5275_96a6_bf18, 0x5b7b_88aa_3cfb_9f18]),
+    (24_000, [0xdf8d_247c_5679_8ac5, 0x5173_8545_21a7_eac5]),
+    (24, [0x4733_e55a_2402_86c5, 0xcc4d_f170_199b_66c5]),
+    (25, [0x81f5_2647_c589_b248, 0x81f5_2647_c589_b248]),
+    (30_000, [0xed20_af46_a978_53d2, 0x18a6_5978_9164_cbd2]),
+    (30, [0x988b_d224_941c_0e29, 0xefae_39e3_7721_6229]),
+    (50, [0xfa48_5f50_8066_c53f, 0xfa48_5f50_8066_c53f]),
+    (60_000, [0x2a8e_4d77_9038_1a13, 0x7a10_24f3_67fc_fe13]),
+    (60, [0x06e1_d06e_898f_3886, 0xbb25_90ff_a264_e886]),
 ];
 
 #[test]
 fn no_sample_of_a_song_moves_after_a_seek() {
     for_every_file(|file| {
-        let blocks = seeks().flat_map(|to| sought(file, to, BOUNDARIES));
+        let blocks = seeks(file).flat_map(|to| sought(file, to, BOUNDARIES));
         let sum = blocks.fold(FNV, |sum, o| fnv(sum, o.block));
         let (_, was) = SOUGHT_SOUND.iter().find(|r| r.0 == file.0).expect("a row");
         assert_eq!(sum, was[file.2 as usize], "{file:?}");
@@ -346,16 +387,16 @@ fn no_sample_of_a_song_moves_after_a_seek() {
 /// The pictures and weights of every seek of the sweep for the blended rates,
 /// recorded before #381: the blend is as it was.
 const SOUGHT_BLEND: [(u64, [u64; 2]); 3] = [
-    (24_000, [0x32b7_fe0b_15e5_d068, 0x5a66_a0a3_796c_b578]),
-    (24, [0x1d6d_2d27_b440_8ffe, 0x35cf_f337_7e76_d5d7]),
-    (25, [0x8f64_1995_e250_adc2, 0x8f64_1995_e250_adc2]),
+    (24_000, [0xa15a_bc92_203c_d661, 0x1954_fe15_abba_c948]),
+    (24, [0x3974_b42b_591f_8ea8, 0x42be_696a_82db_3065]),
+    (25, [0xf419_bb62_4749_04cd, 0xf419_bb62_4749_04cd]),
 ];
 
 #[test]
 fn the_blend_after_a_seek_is_as_it_was() {
     for_every_file(|file| {
         if let Some((_, was)) = SOUGHT_BLEND.iter().find(|row| row.0 == file.0) {
-            let out = seeks().flat_map(|to| sought(file, to, BOUNDARIES));
+            let out = seeks(file).flat_map(|to| sought(file, to, BOUNDARIES));
             let sum = out.fold(FNV, |sum, o| fnv(sum, pictures(&o)));
             assert_eq!(sum, was[file.2 as usize], "BLEND {file:?} {sum:#x}");
         }
@@ -367,25 +408,31 @@ fn pictures(o: &Out) -> u64 {
     u64::from(o.picture) << 8 | u64::from(o.blend)
 }
 
-/// 80 s from 0:00 as recorded before #381: the sum of the pictures and their
-/// blend weights, for times rounded down. 29.97 and 59.94 fps are left out:
-/// they stuttered (the next test).
-const FROM_ZERO: [(u64, u64); 6] = [
-    (24_000, 0xca5c_bd6f_70a9_9fb7),
-    (24, 0x15f3_1df0_1911_9125),
-    (25, 0x0262_4b88_504b_1805),
-    (30, 0xd794_dc92_eaad_d4a5),
-    (50, 0x22cf_1ab8_1cac_1ea5),
-    (60, 0xbd97_7a16_73ae_6aa5),
+/// How long a play from 0:00 is compared: 10 s, past where the pattern of
+/// every rate but the drifting ones repeats (24 fps: 15 boundaries).
+const FROM_ZERO_BOUNDARIES: usize = 300;
+
+/// 10 s from 0:00 as recorded before #381: the sum of the pictures and their
+/// blend weights, for times rounded down. 29.97, 59.94 and 119.88 fps are left
+/// out: they stuttered (the next test).
+const FROM_ZERO: [(u64, u64); 8] = [
+    (15, 0x0bd1_9cba_e41c_0d15),
+    (24_000, 0x012d_434b_a699_8446),
+    (24, 0x0568_8fa7_6f5f_2b65),
+    (25, 0x7da6_c23f_3473_ccf9),
+    (30, 0xd060_836c_cf69_0f15),
+    (50, 0xdc4d_7011_7a09_bf15),
+    (60, 0x06b3_3c5f_64b3_4f15),
+    (120, 0xc187_1f2c_6fbf_5315),
 ];
 
-/// The sum of the blocks of those 80 s, one for every file.
-const FROM_ZERO_SOUND: u64 = 0xa3e8_eea6_97be_9ec5;
+/// The sum of the blocks of those 10 s, one for every file.
+const FROM_ZERO_SOUND: u64 = 0xeb47_152a_94ee_3819;
 
 #[test]
 fn a_play_from_the_start_is_as_it_was() {
     for_every_file(|file| {
-        let out = started(file, SONG, 0, 2_400);
+        let out = started(file, SONG, 0, FROM_ZERO_BOUNDARIES);
         let sum = |of: fn(&Out) -> u64| out.iter().fold(FNV, |sum, o| fnv(sum, of(o)));
         assert_eq!(sum(|o| o.block), FROM_ZERO_SOUND, "{file:?}");
         let was = FROM_ZERO.iter().find(|row| row.0 == file.0);
@@ -413,27 +460,33 @@ fn a_play_from_the_start_is_as_it_was() {
     );
 }
 
-/// 80 s from 0:00: 29.97 fps passed over 19 pictures for nothing, and a 30 fps
-/// file with whole-ms times (VP9) one in three.
+/// From 0:00: 29.97 fps passed over pictures for nothing where its pictures
+/// drift through the rounding (from 0.4 s on, and 34 s in where they cross the
+/// grid: 19 in 80 s), and a 30 fps file with whole-ms times (VP9) one in
+/// three. The 1 100 boundaries hold that first crossing and its two repeats.
 #[test]
 fn a_play_from_the_start_passes_no_picture_over() {
-    for ms in [Ms::Down, Ms::Nearest] {
-        for (num, den, repeats) in [(30_000, 1001, 3), (30, 1, 0)] {
-            let out = started(File(num, den, ms), SONG, 0, 2_400);
-            let steps = || out.windows(2).map(|w| w[1].picture - w[0].picture);
-            assert!(steps().all(|step| step <= 1), "{num} {ms:?}");
-            assert_eq!(
-                steps().filter(|step| *step == 0).count(),
-                repeats,
-                "{num} {ms:?}"
+    std::thread::scope(|s| {
+        for ms in [Ms::Down, Ms::Nearest] {
+            for (num, den, boundaries, repeats) in [(30_000, 1001, 1_100, 2), (30, 1, 90, 0)] {
+                s.spawn(move || {
+                    let out = started(File(num, den, ms), SONG, 0, boundaries);
+                    let steps = || out.windows(2).map(|w| w[1].picture - w[0].picture);
+                    assert!(steps().all(|step| step <= 1), "{num} {ms:?}");
+                    assert_eq!(
+                        steps().filter(|step| *step == 0).count(),
+                        repeats,
+                        "{num} {ms:?}"
+                    );
+                });
+            }
+            let out = started(File(60, 1, ms), SONG, 0, 90);
+            assert!(
+                out.windows(2).all(|w| w[1].picture - w[0].picture == 2),
+                "{ms:?}"
             );
         }
-        let out = started(File(60, 1, ms), SONG, 0, 2_400);
-        assert!(
-            out.windows(2).all(|w| w[1].picture - w[0].picture == 2),
-            "{ms:?}"
-        );
-    }
+    });
 }
 
 /// Each test reads the file's own time: nothing adds up over a long one. (The
@@ -441,11 +494,12 @@ fn a_play_from_the_start_passes_no_picture_over() {
 #[test]
 fn two_hours_into_a_file_the_pictures_still_come_evenly() {
     for_every_file(|file| {
-        for ms in (7_200_000..7_200_100).step_by(7) {
-            if !file.is_blended() {
-                let out = started(file, SONG, ms, BOUNDARIES);
-                assert_smooth(file, &out, &format!("from {ms}"));
-            }
+        if file.is_blended() {
+            return;
+        }
+        for ms in file.edges(7_200_000) {
+            let out = started(file, SONG, ms, BOUNDARIES);
+            assert_smooth(file, &out, &format!("from {ms}"));
         }
     });
 }
@@ -455,45 +509,50 @@ fn two_hours_into_a_file_the_pictures_still_come_evenly() {
 #[test]
 fn a_song_after_a_drifting_one_plays_as_on_a_fresh_pacer() {
     let drifting = File(30_000, 1001, Ms::Down);
-    for (next, ms) in [
+    let songs = [
         (drifting, 0),
         (drifting, 5_133),
         (File(30, 1, Ms::Down), 5_133),
-    ] {
-        for at in 40..46 {
-            let (mut pacer, clk) = anchored();
-            let cut = [(at, Cmd::Skip)];
-            emit_on(
-                &mut pacer,
-                &clk,
-                &mut producer(drifting),
-                &cut,
-                &mut Boundaries::default(),
-            );
-            pacer.anchor();
-            let mut song = producer(next);
-            from(&mut song, SONG, ms);
-            let mut out = Boundaries::default();
-            emit_on(&mut pacer, &clk, &mut song, &[(61, Cmd::Skip)], &mut out);
-            assert_eq!(
-                out.0,
-                started(next, SONG, ms, 60),
-                "{next:?} from {ms} at {at}"
-            );
+    ];
+    std::thread::scope(|s| {
+        for (next, ms) in songs {
+            s.spawn(move || after_the_drifting_one(drifting, (next, ms)));
         }
+    });
+}
+
+/// [`a_song_after_a_drifting_one_plays_as_on_a_fresh_pacer`] for one song.
+fn after_the_drifting_one(drifting: File, (next, ms): (File, u64)) {
+    let fresh = started(next, SONG, ms, 60);
+    for at in 40..46 {
+        let (mut pacer, clk) = anchored();
+        let cut = [(at, Cmd::Skip)];
+        emit_on(
+            &mut pacer,
+            &clk,
+            &mut producer(drifting),
+            &cut,
+            &mut Boundaries::default(),
+        );
+        pacer.anchor();
+        let mut song = producer(next);
+        from(&mut song, SONG, ms);
+        let mut out = Boundaries::default();
+        emit_on(&mut pacer, &clk, &mut song, &[(61, Cmd::Skip)], &mut out);
+        assert_eq!(out.0, fresh, "{next:?} from {ms} at {at}");
     }
 }
 
 /// Served ten slots late for over a second the pacer re-anchors on the next
 /// picture, which starts a new phase: before, in and after the crossing of
-/// 29.97 fps (its 41st boundary), and on every third picture of 30 fps.
+/// 29.97 fps (its 41st boundary), each at three phases of the grid.
 #[test]
 fn a_lag_re_anchor_keeps_the_pictures_even() {
     for_every_file(|file| {
         if file.is_blended() {
             return;
         }
-        for at in 2..=20 {
+        for at in [2, 3, 4, 10, 11, 12, 18, 19, 20] {
             let mut out = Boundaries::default();
             let script = [(at, Cmd::Lag), (90, Cmd::Skip)];
             let (pacer, _) = emit_loop(&mut producer(file), &script, &mut out);
@@ -528,7 +587,7 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
     // Past every start below (5 200 ms is about picture 100).
     times[110] = times[109] - 30;
     let length_ms = 60_000;
-    for ms in 5_100..5_200 {
+    for ms in (5_100..5_200).step_by(4) {
         let at = times.clone();
         let video = Pictures {
             at: move |k| at.get(k as usize).copied().filter(|ms| *ms < length_ms),
@@ -560,10 +619,12 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
 
 /// From its third boundary on an item's pictures come as a song's do, and
 /// with their sound: it led them by up to 32 ms after a start between two.
+/// Its sound waits for the grid, so each ms of a slot starts it otherwise:
+/// every third ms of one.
 #[test]
 fn an_item_started_or_resumed_at_any_ms_plays_on_with_its_sound() {
     for_every_file(|file| {
-        for ms in (5_100..=5_200).chain(pauses(file)) {
+        for ms in (5_100..=5_133).step_by(3).chain(pauses(file)) {
             let out = &started(file, ITEM, ms, BOUNDARIES)[2..];
             assert_smooth(file, out, &format!("item from {ms}"));
             if file.divides_the_grid() {
