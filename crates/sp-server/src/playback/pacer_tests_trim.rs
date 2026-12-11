@@ -10,7 +10,7 @@ use sp_core::presentation_trim::{Part, Trim};
 
 use sp_decoder::{DecodedVideoFrame, DecoderError, MediaStream, PixelFormat, VideoStream};
 
-use super::{Cmd, End, Played, Producer, enc, play_producer, underruns};
+use super::{Cmd, End, Played, Producer, Video, assert_played, enc, play_producer, underruns};
 use crate::playback::paced_producer::{DecodeProducer, start_song};
 
 const PART: Part = Part {
@@ -337,4 +337,89 @@ fn a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally() {
         assert_eq!(sounding(&p), heard, "{end_ms}: the second, once");
         assert!(producer.items.early_end().is_none(), "{end_ms}");
     }
+}
+
+/// #378 box (SNV 11.12.2026, "fotky afrika"): a photo imported BEFORE #378
+/// is a 2 h libx264 file, one picture a second, whose B-frames delay the
+/// stream by two pictures. The MP4's edit list puts that back (ffmpeg reads
+/// `start: 0`, and `start: 2.000000` with `-ignore_editlist 1`); Media
+/// Foundation ignores it, so its first picture comes at 2 000 ms, the next
+/// at 3 000, while the sound starts at 0.
+struct EditListIgnored(Video);
+
+impl MediaStream for EditListIgnored {
+    fn duration_ms(&self) -> u64 {
+        self.0.duration_ms()
+    }
+    fn seek(&mut self, ms: u64) -> Result<(), DecoderError> {
+        self.0.seek(ms)
+    }
+}
+
+impl VideoStream for EditListIgnored {
+    fn next_frame(&mut self) -> Result<Option<DecodedVideoFrame>, DecoderError> {
+        let frame = self.0.next_frame()?;
+        Ok(frame.map(|f| DecodedVideoFrame {
+            timestamp_ms: f.timestamp_ms + 2_000,
+            ..f
+        }))
+    }
+    fn width(&self) -> u32 {
+        self.0.width()
+    }
+    fn height(&self) -> u32 {
+        self.0.height()
+    }
+    fn frame_rate(&self) -> (u32, u32) {
+        self.0.frame_rate()
+    }
+}
+
+/// #378 box: such a photo in the slideshow (a 5 s slide, a 1 s crossfade)
+/// showed nothing for its first 2 s (the starved boundaries, on the box the
+/// black standby fill, the trace's `src live=0`), then its pictures for 3 s;
+/// the first picture's 2.25 s of sound overflowed the pacer's 2 s cap. Its
+/// first picture stands from the item's start: every boundary shows one of
+/// its pictures, every sample once, nothing over the cap.
+#[test]
+fn a_photo_whose_first_picture_comes_late_stands_from_its_start() {
+    let slide = Part {
+        trim: Trim {
+            start_ms: None,
+            end_ms: Some(5_000),
+        },
+        fade_ms: 0,
+        still: true,
+        item: Some(1),
+        xfade_ms: 1_000,
+    };
+    let video = Video {
+        num: 1,
+        den: 1,
+        next: 0,
+        frames: 7_200,
+    };
+    let mut producer = Producer::of(Box::new(EditListIgnored(video)), 7_200 * 48_000);
+    assert_eq!(
+        start_song(&mut producer.decoder, (None, slide), 7).unwrap(),
+        0
+    );
+    producer.items = DecodeProducer::new(0);
+    producer.start = (0, slide);
+    let p = play_producer(&mut producer, &[]);
+    assert_eq!(p.end, End::Natural(150));
+    // Its 150 boundaries and the play-out's one, each with a picture: the
+    // first one from the start (it stands until its own time, 2 000 ms,
+    // and on to 3 000), then the next two.
+    assert_eq!(p.rec.shown.len(), 151, "a picture every boundary");
+    assert!(
+        p.rec.shown[..90].iter().all(|k| *k == 0),
+        "{:?}",
+        p.rec.shown
+    );
+    assert!(p.rec.shown[90..120].iter().all(|k| *k == 1));
+    assert!(p.rec.shown[120..].iter().all(|k| *k == 2));
+    assert_played(&p.rec, &[(0, 5_000 * 48)]);
+    assert_eq!(p.pacer.audio_stats().overflows, 0, "no 2 s cap overflow");
+    assert_eq!(underruns(&p.pacer), (0, 0, 0, 0));
 }
