@@ -623,6 +623,9 @@ pub(crate) fn decode_and_send_paced(
         // stop→play or song end→next song. A failed open ends the pre-roll at
         // once. Commands queued meanwhile are serviced by the emit loop below.
         let mut gate = PrerollGate::pending();
+        // #378: a slideshow item crossfades in from the picture before it
+        // (its pre-roll holds that picture); anything else forgets it.
+        pacer.arm_crossfade(start.1.xfade_ms);
         let resyncs_before = pacer.stats().resyncs;
         let opened = pacer.preroll(
             StandbyBlack {

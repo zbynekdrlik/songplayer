@@ -103,6 +103,8 @@ fn standing(end_ms: Option<u64>, still: bool) -> Part {
         },
         fade_ms: 0,
         still,
+        item: None,
+        xfade_ms: 0,
     }
 }
 

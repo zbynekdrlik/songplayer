@@ -174,6 +174,49 @@ impl PlaybackEngine {
         }
     }
 
+    /// #378: a presentation item that ended by itself, with its slideshow
+    /// on, is followed by the next item (`presentation::slideshow::next_after`),
+    /// played as a tap plays it (its part: the photo's slide time, the
+    /// crossfade). `true` = it plays; `false` = nothing follows (the
+    /// slideshow off, the last item with no loop, a song, a read that
+    /// failed): the end goes on as before. Only the `Ended` arm calls it: a
+    /// failed item, a skip, a cut or a pause never advance.
+    pub(super) async fn advance_slideshow(&mut self, playlist_id: i64) -> bool {
+        let Some(item) = self.pipelines.get(&playlist_id).and_then(|pp| pp.part.item) else {
+            return false;
+        };
+        let pool = &self.pool;
+        let next = crate::presentation::slideshow::next_after(pool, playlist_id, item).await;
+        let (next_item, video_id) = match next {
+            Ok(Some(next)) => next,
+            Ok(None) => return false,
+            Err(e) => {
+                warn!(playlist_id, item, %e, "slideshow: the next item could not be read - it stops");
+                return false;
+            }
+        };
+        let part =
+            crate::presentation::store::part_of(pool, playlist_id, video_id, Some(next_item));
+        let part = match part.await {
+            Ok(Some(part)) => part,
+            Ok(None) => return false, // removed in between
+            Err(e) => {
+                warn!(playlist_id, item = next_item, %e, "slideshow: the next item's part could not be read - it stops");
+                return false;
+            }
+        };
+        info!(
+            playlist_id,
+            ended = item,
+            next = next_item,
+            video_id,
+            "slideshow: the next item plays"
+        );
+        self.handle_play_item(playlist_id, video_id, None, part)
+            .await;
+        true
+    }
+
     /// Test-only: consume the paused snapshot for `playlist_id`; `None` if
     /// never paused. #88. (The ▶ only reads it since release 0.68.0 review
     /// round 6; `handle_play_video` clears it with its Play.)

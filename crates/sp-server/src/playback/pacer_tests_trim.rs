@@ -20,6 +20,8 @@ const PART: Part = Part {
     },
     fade_ms: 0,
     still: false,
+    item: None,
+    xfade_ms: 0,
 };
 
 /// Play the 100 s file as an item with `PART`, from `start_ms`.
@@ -133,6 +135,8 @@ fn a_sound_that_was_not_cut_is_not_raised() {
     let whole = Part {
         fade_ms: 0,
         still: false,
+        item: None,
+        xfade_ms: 0,
         trim: Trim {
             start_ms: None,
             end_ms: Some(1_000),
@@ -191,6 +195,8 @@ fn play_slides(at: &[u64], (start, end, fade_ms): (u64, Option<u64>, u64)) -> Pl
         },
         fade_ms,
         still: false,
+        item: None,
+        xfade_ms: 0,
     };
     let producer = Producer::of(Box::new(Slides(at.to_vec(), 0)), 70_000 * 48);
     play_item(producer, (start, part), &[])
@@ -311,6 +317,8 @@ fn a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally() {
             },
             fade_ms: 0,
             still: true,
+            item: None,
+            xfade_ms: 0,
         };
         let mut producer = Producer::of(Box::new(Photo(false)), 48_000);
         let (from, part) = (0, still);

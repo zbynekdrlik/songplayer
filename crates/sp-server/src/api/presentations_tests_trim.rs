@@ -125,18 +125,20 @@ async fn a_tap_plays_its_own_items_points() {
             .await
             .unwrap()
     );
-    for (item, want, fade_ms) in [
+    for (item, want, fade_ms, named) in [
         (
             format!(r#","item_id":{first}"#),
             t(Some(1_000), Some(2_000)),
             1_000,
+            first,
         ),
         (
             format!(r#","item_id":{second}"#),
             t(None, Some(9_000)),
             2_500,
+            second,
         ),
-        (String::new(), t(Some(1_000), Some(2_000)), 1_000),
+        (String::new(), t(Some(1_000), Some(2_000)), 1_000, first),
     ] {
         let (status, _) = send(&state, "POST", &uri, body(&item)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
@@ -151,6 +153,8 @@ async fn a_tap_plays_its_own_items_points() {
                     trim: want,
                     fade_ms,
                     still: false,
+                    item: Some(named),
+                    xfade_ms: 0,
                 };
                 assert_eq!((playlist_id, video_id, part), (id, video, want), "{item}");
             }
@@ -223,6 +227,8 @@ async fn an_items_fade_is_set_and_a_picture_has_none() {
                 trim: t(None, Some(7_200_000)),
                 fade_ms: 0,
                 still: true,
+                item: Some(picture),
+                xfade_ms: 0,
             }
         ),
         other => panic!("expected PlayVideo, got {other:?}"),

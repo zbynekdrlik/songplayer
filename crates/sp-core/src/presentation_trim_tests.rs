@@ -148,6 +148,8 @@ fn gain(trim: Trim, fade_ms: u64, at: f64, from: u64) -> f32 {
         trim,
         fade_ms,
         still: false,
+        item: None,
+        xfade_ms: 0,
     }
     .gain(at, from, 60_000)
 }

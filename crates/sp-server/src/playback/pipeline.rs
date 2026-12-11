@@ -278,6 +278,11 @@ fn run_loop_windows(
                         DecodeResult::Ended => {
                             paused = false;
                             info!(playlist_id, "video ended naturally");
+                            // #378: a slideshow item's picture stays up into
+                            // the next item's crossfade (`pacer_crossfade.rs`).
+                            if current_start.1.xfade_ms > 0 {
+                                pacer.bridge_to_next();
+                            }
                             let _ = event_tx.send((playlist_id, PipelineEvent::Ended));
                             break false;
                         }

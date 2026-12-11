@@ -405,6 +405,11 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::put(presentations::reorder),
         )
         .route(
+            // #378: the slideshow (on, time a photo, crossfade, loop)
+            "/api/v1/presentations/{id}/slideshow",
+            axum::routing::put(presentations::set_slideshow),
+        )
+        .route(
             "/api/v1/presentations/{id}/items/{item}",
             axum::routing::patch(presentations::rename).delete(presentations::remove),
         )

@@ -587,3 +587,7 @@ fn an_import_never_queues_behind_background_heavy_work() {
 /// #376: an item's points (a child module over these helpers).
 #[path = "presentations_tests_trim.rs"]
 mod trim;
+
+/// #378: the slideshow route (a child module over these helpers).
+#[path = "presentations_tests_slideshow.rs"]
+mod slideshow;

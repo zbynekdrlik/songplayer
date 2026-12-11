@@ -1,0 +1,163 @@
+//! #378: the slideshow's crossfade from one presentation item into the next,
+//! inside ONE source, through the machinery a 25 fps song's frame blend
+//! already uses (#251): the pacer only decides it, `PacedSink::emit_blended`
+//! carries both pictures, the `SP-program` canvas paints `Canvas::fade` and
+//! `SP-program-MAX` its two quads. No new kernel, no new job kind.
+//!
+//! Across the item change the old picture never leaves the screen:
+//!
+//! 1. the item that ended by itself keeps its last picture as the BRIDGE
+//!    ([`Pacer::bridge_to_next`]): the idle stretch before the next Play
+//!    shows it, for at most [`BRIDGE_BOUNDARIES`] (then the black, as an end
+//!    always showed), never the black flash of a song change;
+//! 2. the next item's Play arms the CROSSFADE from it
+//!    ([`Pacer::arm_crossfade`]): its pre-roll shows that picture while the
+//!    decoder opens (the paced output's fills between the two scopes hold it
+//!    already);
+//! 3. each boundary of the new item's first `xfade_ms` goes out blended:
+//!    the new picture, the old one over it at [`cross_weight_q8`] — 255 at
+//!    the item's first boundary, falling with the BOUNDARY's time from it.
+//!    Never the picture's own time: a photo imported before #378 is a 2 h
+//!    file of one picture a SECOND, so a weight read from its pts would
+//!    stand at 255 for a second and then cut (a new photo's held steps come
+//!    at 30 fps, a video's pictures at its rate: the boundary serves all).
+//!
+//! A picture of another size or stride is not blended (a cut, as before):
+//! the canvas fade takes the two sides as ONE layout. Every photo the import
+//! makes is 1920×1080, so a photo slideshow always crossfades; a video of
+//! another size cuts. A seek forgets both (the operator moved on).
+
+use super::{FillFrame, StandbyBlack};
+use crate::playback::pacer::{FrameBlend, PacedFrame, PacedSink, Pacer, ServiceOutcome};
+
+/// How many boundaries the idle stretch after an item's end may still show
+/// its last picture (1 s at 30 fps): the engine's next Play comes within
+/// milliseconds; with none (the last item, no loop) the end goes black as
+/// it always did.
+pub const BRIDGE_BOUNDARIES: u32 = 30;
+
+/// The Q8 weight of the OLD picture over the new item's picture at a
+/// boundary `into_100ns` after the item's first one, in a crossfade of
+/// `fade_100ns`: 255 at (or before) its start, `256 − into · 256 / fade` on
+/// the way, `None` once the fade is over (or with none).
+pub fn cross_weight_q8(into_100ns: i64, fade_100ns: i64) -> Option<u32> {
+    if fade_100ns <= 0 || into_100ns >= fade_100ns {
+        return None;
+    }
+    let into = into_100ns.max(0) * 256 / fade_100ns;
+    u32::try_from((256 - into).clamp(1, 255)).ok()
+}
+
+/// The crossfade armed for the item that plays now.
+#[derive(Clone, Debug)]
+pub(in crate::playback) struct Crossfade {
+    from: FillFrame,
+    fade_100ns: i64,
+    /// The boundary the item's first picture went out on (set by it).
+    start_100ns: Option<i64>,
+}
+
+/// The ended item's last picture, held into the next item's crossfade.
+#[derive(Clone, Debug)]
+pub(in crate::playback) struct Bridge {
+    picture: FillFrame,
+    left: u32,
+}
+
+/// The picture the pre-roll holds while the item of `cross` opens: its
+/// old picture, else `None` (the black).
+pub(super) fn from_picture(cross: Option<&Crossfade>) -> Option<FillFrame> {
+    cross.map(|c| c.from.clone())
+}
+
+fn still_of(frame: &PacedFrame) -> FillFrame {
+    FillFrame {
+        width: frame.width,
+        height: frame.height,
+        stride: frame.stride,
+        video: frame.video.clone(),
+    }
+}
+
+impl Pacer {
+    /// #378: an item that ended by itself, its slideshow on: keep its last
+    /// picture up into the next item ([`BRIDGE_BOUNDARIES`] at most). With
+    /// no picture shown, or no fill yet, there is nothing to keep.
+    pub fn bridge_to_next(&mut self) {
+        let picture = self.last_frame.as_ref().map(still_of);
+        if let (Some(fill), Some(picture)) = (self.standby_fill.as_mut(), picture) {
+            fill.bridge = Some(Bridge {
+                picture,
+                left: BRIDGE_BOUNDARIES,
+            });
+        }
+    }
+
+    /// One idle boundary (`run_idle_wait`): the bridge's picture while it
+    /// lasts, else `black`.
+    pub fn service_idle<S: PacedSink>(
+        &mut self,
+        black: StandbyBlack<'_>,
+        sink: &mut S,
+    ) -> ServiceOutcome {
+        let bridge = self.standby_fill.as_ref().and_then(|f| f.bridge.clone());
+        let Some(bridge) = bridge.filter(|b| b.left > 0) else {
+            return self.service_standby(black.standby(), sink);
+        };
+        let outcome = self.service_standby(bridge.picture.view().standby(), sink);
+        if !matches!(outcome, ServiceOutcome::Wait { .. })
+            && let Some(b) = self.standby_fill.as_mut().and_then(|f| f.bridge.as_mut())
+        {
+            b.left = b.left.saturating_sub(1);
+        }
+        outcome
+    }
+
+    /// #378: the item about to play crossfades in over `fade_ms` from the
+    /// picture before it: the ended item's bridge, else the last picture
+    /// shown (a tap during an item, a resume). Called before its pre-roll;
+    /// 0 (no slideshow) forgets both, so nothing of the last item outlives it.
+    pub fn arm_crossfade(&mut self, fade_ms: u64) {
+        let shown = self.last_frame.as_ref().map(still_of);
+        let Some(fill) = self.standby_fill.as_mut() else {
+            return;
+        };
+        let bridge = fill.bridge.take().map(|b| b.picture);
+        let fade_100ns = i64::try_from(fade_ms.saturating_mul(10_000)).unwrap_or(i64::MAX);
+        fill.cross = bridge
+            .or(shown)
+            .filter(|_| fade_ms > 0)
+            .map(|from| Crossfade {
+                from,
+                fade_100ns,
+                start_100ns: None,
+            });
+    }
+
+    /// The old picture over the new item's picture `shown` on `boundary_100ns`
+    /// while its crossfade runs (`shown` blended toward it): `None` with none
+    /// armed, past its fade, or for a picture of another size or stride. The
+    /// first boundary that asks is the fade's start.
+    pub(in crate::playback) fn cross_blend(
+        &mut self,
+        shown: &PacedFrame,
+        boundary_100ns: i64,
+    ) -> Option<FrameBlend> {
+        let cross = self.standby_fill.as_mut()?.cross.as_mut()?;
+        let from = &cross.from;
+        if (from.width, from.height, from.stride) != (shown.width, shown.height, shown.stride) {
+            return None;
+        }
+        let start = *cross.start_100ns.get_or_insert(boundary_100ns);
+        let into = boundary_100ns.saturating_sub(start);
+        let weight_q8 = cross_weight_q8(into, cross.fade_100ns)?;
+        Some(FrameBlend {
+            video: from.video.clone(),
+            weight_q8,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "pacer_crossfade_tests.rs"]
+mod tests;

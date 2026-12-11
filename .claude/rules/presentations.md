@@ -6,6 +6,11 @@ paths:
   - "crates/sp-server/src/db/migration_v47.rs"
   - "crates/sp-server/src/db/mod_tests_v47.rs"
   - "crates/sp-server/src/db/migration_v48.rs"
+  - "crates/sp-server/src/db/migration_v49.rs"
+  - "crates/sp-server/src/db/mod_tests_v49.rs"
+  - "crates/sp-server/src/playback/pacer_crossfade*.rs"
+  - "crates/sp-server/src/playback/tests_slideshow.rs"
+  - "e2e/presentation-slideshow.spec.ts"
   - "crates/sp-core/src/presentation*.rs"
   - "crates/sp-decoder/src/split_sync_part.rs"
   - "crates/sp-decoder/src/split_sync_tests_part.rs"
@@ -125,7 +130,8 @@ with pause and seek. Design: #362 comment.
   "Na program" cuts the program to the presentation (`POST
   /api/v1/program/cut`, the shared `CutButton`, #379: red only while the
   program's source is this presentation); an item already playing off program goes on, now on the wall,
-  and from then a tap plays on the wall. NOTHING starts an item by itself:
+  and from then a tap plays on the wall. NOTHING starts an item by itself
+  (except the opt-in slideshow's natural end, #378 below):
   `VideoSelector::select_next` returns `None` for kind `presentation` (a
   cut, an item's end, ⏭, a failed item). Review round 3 measured why not
   "the current item": a failed item retried forever, a paused item
@@ -312,6 +318,67 @@ file twice plays two parts. A picture has none of them.
   `a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally` (5 s and
   60 s through the producer and the pacer: one boundary a step, 0
   underruns, no early end), `presentations_tests_trim.rs` (the tap's part).
+
+## The slideshow (#378)
+
+Owner's ROZHODNUTÉ 11.12.2026 ("fotky afrika", 33 photos): per presentation,
+automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
+
+- **Settings:** V49 `playlists.slideshow` / `slide_ms` (5000) /
+  `slide_fade_ms` (1000) / `slide_loop`, every row off
+  (`sp_core::presentation_slideshow::Slideshow`: `checked` = a photo 1 s to
+  1 h, the fade ≤ 5 s and shorter than a photo; `photo_ms` / `crossfade_ms`;
+  `edited` = the page's row, Slovak refusals). `PUT
+  /api/v1/presentations/{id}/slideshow {on, slide_ms, fade_ms, loop}` (whole,
+  `deny_unknown_fields`, 400 with the refusal's text, 404, 204);
+  `GET /api/v1/presentations/{id}` carries `slideshow`. Off = exactly the
+  behaviour before.
+- **What a tap plays:** `store::part_of` reads the slideshow: a photo's hold
+  = `slide_ms` while on (else `STILL_MS`), every item's `Part::xfade_ms` =
+  the fade while on (else 0), and `Part::item` = the item's id. A change
+  applies from the next item: what plays keeps its part.
+- **The advance** (`PlaybackEngine::advance_slideshow`, `engine_play.rs`):
+  ONLY the `Ended` arm of `handle_pipeline_event` calls it, after
+  `pause_if_held`, before the end's own path. It plays
+  `presentation::slideshow::next_after(id, part.item)`: the next item by
+  `position` (an item not made yet passed over; the ended one keeps its
+  place), the first again after the last with loop, `None` off / after the
+  last / for an item removed meanwhile. A failed item (`Error`), a skip, a
+  cut, a pause or a stop never advance; `select_next` stays `None`. A video
+  or a sound plays to its end (its #376 end point), then the set goes on.
+  A tap on any tile continues from it (its part names it); ▶ after a pause
+  goes on with the same part (the photo stands the rest of its time).
+- **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source,
+  no new kernel): the pipeline that ended an item with `xfade_ms > 0` keeps
+  its last picture as the `Bridge` (`Pacer::bridge_to_next`, `pipeline.rs`'
+  `Ended` arm): the idle wait shows it (`service_idle`) for at most 30
+  boundaries, then the black as before. The next Play's
+  `Pacer::arm_crossfade(xfade_ms)` (before its pre-roll, `pipeline_paced.rs`)
+  turns it (or the last picture shown, a tap mid-item) into the
+  `Crossfade`; the pre-roll holds that picture instead of the black, and
+  `emit_shown` blends each boundary's picture under it through the #251
+  `FrameBlend` (`PacedSink::emit_blended` → the canvas fade, MAX's two
+  quads) at `cross_weight_q8(boundary − the item's first boundary, fade)`:
+  255 falling to 0. The weight runs on the BOUNDARY, never the picture's
+  pts (an old 2 h photo has one picture a second). A picture of another
+  size or stride cuts (every photo is 1920×1080, so photos always
+  crossfade); a seek forgets both; `arm_crossfade(0)` forgets the bridge.
+  A pause during the fade shows the frozen picture plain (the fade's clock
+  runs on).
+- **Page** (`components/presentation_slideshow.rs`, under the tiles):
+  "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
+  each change one PUT (no button); a field per `Memo`, so a save or the 2 s
+  read never re-sets the field being typed into; a refused time stays typed
+  with the reason beside it.
+- **Tests:** sp-core `presentation_slideshow_tests.rs`;
+  `presentation/slideshow_tests.rs`, `api/presentations_tests_slideshow.rs`,
+  `db/mod_tests_v49.rs`, `playback/tests_slideshow.rs` (the engine: each
+  natural end plays the next, the loop, no loop stops, a failure never
+  advances), `pacer_crossfade_tests.rs` (bridge, pre-roll hold, the falling
+  weight, a 1 fps photo, cuts); mock `e2e/presentation-slideshow.spec.ts`
+  (`/__mock/presentation-ended` models the engine's advance; desktop +
+  phone); live `post-deploy-presentation.spec.ts` "photos stand, and a
+  slideshow at 3 s …" (NowPlaying read from `/api/v1/ws`, off program).
 
 ## The page's view rules (deep review, 8.12.2026)
 

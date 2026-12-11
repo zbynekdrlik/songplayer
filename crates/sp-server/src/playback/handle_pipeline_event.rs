@@ -173,6 +173,10 @@ impl PlaybackEngine {
                 if self.pause_if_held(playlist_id, "its song ended").await {
                     return;
                 }
+                // #378: a slideshow plays its next item by itself.
+                if self.advance_slideshow(playlist_id).await {
+                    return;
+                }
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     pp.cancel_title_timers();
                     pp.lyrics_state = None;
