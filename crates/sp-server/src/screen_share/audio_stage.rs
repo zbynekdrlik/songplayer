@@ -292,9 +292,10 @@ impl AudioStage {
         let rate = f64::from(playout.rate());
         let depth = playout.depth_s() - (self.target_s - BASE_TARGET_S);
         let produced = playout.produced() as f64 / rate;
+        let raw = now_s - produced;
         // Until the lag filter is warm the rate point reads "no drift" (the
         // fit restarts on the first warm point).
-        let lag = self.lag.smooth(now_s, now_s - produced).unwrap_or(0.0);
+        let lag = self.lag.smooth(now_s, raw, raw).unwrap_or(0.0);
         let mut cut = false;
         match self.controller.observe(now_s, depth, now_s + lag) {
             Step::Hold(ppm) | Step::Prime { ppm, .. } => self.set_ppm(ppm),
@@ -436,10 +437,14 @@ pub const LAG_TAU_S: f64 = 20.0;
 /// burst), a slope the rate fit would lock onto.
 pub const LAG_WARMUP_S: f64 = 40.0;
 
+/// A lag this far over the arrival envelope is a stall's, s: over the
+/// pictures' saw at 3 fps (a third of a second) and the network's jitter.
+pub const STALL_GATE_S: f64 = 0.5;
+
 impl LagFilter {
-    /// Add the lag at `t`; the smoothed lag once warm ([`LAG_WARMUP_S`]),
-    /// else `None`.
-    pub fn smooth(&mut self, t: f64, lag: f64) -> Option<f64> {
+    /// Add the lag at `t` (`_floor`: the arrival envelope); the smoothed lag
+    /// once warm ([`LAG_WARMUP_S`]), else `None`.
+    pub fn smooth(&mut self, t: f64, lag: f64, _floor: f64) -> Option<f64> {
         let first = *self.first_s.get_or_insert(t);
         let mean = match self.last {
             Some((at, mean)) => {
@@ -474,3 +479,7 @@ mod tests;
 #[cfg(test)]
 #[path = "audio_stage_sim_tests.rs"]
 mod sim_tests;
+
+#[cfg(test)]
+#[path = "audio_stage_rate_tests.rs"]
+mod rate_tests;

@@ -310,20 +310,40 @@ fn the_lag_filter_is_warm_after_two_time_constants_and_follows_a_ramp() {
     use super::{LAG_TAU_S, LAG_WARMUP_S, LagFilter};
     assert_eq!((LAG_TAU_S, LAG_WARMUP_S), (20.0, 40.0));
     let mut f = LagFilter::default();
-    assert_eq!(f.smooth(10.0, 0.5), None);
+    assert_eq!(f.smooth(10.0, 0.5, 0.5), None);
     // A whole time constant later the gain is clamped at 1: the new lag.
-    assert_eq!(f.smooth(30.0, 1.5), None);
+    assert_eq!(f.smooth(30.0, 1.5, 1.5), None);
     // A tenth of one: a tenth of the way (1.5 + 0.1 · 1.0).
-    assert_eq!(f.smooth(32.0, 2.5), None);
+    assert_eq!(f.smooth(32.0, 2.5, 2.5), None);
     // 40 s after the first lag: warm. 0.9 of the way from 1.6 to 1.6.
-    let warm = f.smooth(50.0, 1.6).unwrap();
+    let warm = f.smooth(50.0, 1.6, 1.6).unwrap();
     assert!((warm - 1.6).abs() < 1e-12, "{warm}");
-    let next = f.smooth(52.0, 2.6).unwrap();
+    let next = f.smooth(52.0, 2.6, 2.6).unwrap();
     assert!((next - 1.7).abs() < 1e-12, "{next}");
     // A time that goes back moves nothing, and is before the warm-up.
-    assert_eq!(f.smooth(49.0, 99.0), None);
-    let again = f.smooth(52.0, 1.7).unwrap();
+    assert_eq!(f.smooth(49.0, 99.0, 99.0), None);
+    let again = f.smooth(52.0, 1.7, 1.7).unwrap();
     assert!((again - 1.7).abs() < 1e-12, "{again}");
+}
+
+/// #360: a lag more than the gate over the arrival envelope is a delivery
+/// stall's: the mean holds and its clock moves on, so the next lag weighs
+/// one step, not the stall.
+#[test]
+fn a_lag_over_the_stall_gate_holds_the_mean() {
+    use super::{LagFilter, STALL_GATE_S};
+    assert_eq!(STALL_GATE_S, 0.5);
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.0, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.0, 1.0), Some(1.0));
+    // 0.6 s over the envelope: held (taken in: 1.0 + 0.05 · 0.6 = 1.03).
+    assert_eq!(f.smooth(41.0, 1.6, 1.0), Some(1.0));
+    // One second after the held lag, not two: 1.0 + 0.05 · 0.2.
+    let next = f.smooth(42.0, 1.2, 1.0).unwrap();
+    assert!((next - 1.01).abs() < 1e-12, "{next}");
+    // Exactly the gate over it: taken in, 1.01 + 0.05 · (1.5 − 1.01).
+    let at_gate = f.smooth(43.0, 1.5, 1.0).unwrap();
+    assert!((at_gate - 1.0345).abs() < 1e-12, "{at_gate}");
 }
 
 #[test]
