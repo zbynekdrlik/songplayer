@@ -1,0 +1,247 @@
+//! #376: the "Strih" row in a presentation's Player: where the item
+//! starts and ends, and how long it fades in and out.
+//!
+//! Each point is typed (`1:23`, a tenth as `1:23,5`; empty = none), set from
+//! the position the Player shows ("Začiatok tu" / "Koniec tu", only while the
+//! Player holds this item's file) and cleared by ✕. A change is saved at once
+//! and applies at the item's next play. The rules and the texts are
+//! `sp_core::presentation_trim`, the server's own.
+//!
+//! The row stays mounted while its item is the same one: a save or the page's
+//! 2 s read changes values in it, never the field being typed into.
+
+use leptos::prelude::*;
+use serde::Serialize;
+use sp_core::presentation_trim::{
+    MAX_FADE_MS, Part, Trim, format_point, format_seconds, parse_point, tile_points,
+};
+use sp_core::seek_model::format_position;
+
+/// The item the row is for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrimItem {
+    pub presentation: i64,
+    pub id: i64,
+    pub title: String,
+    pub length_ms: u64,
+    pub part: Part,
+}
+
+/// A change to store: a PUT of `body`; `failed` gets the reason.
+#[derive(Clone)]
+pub struct Save {
+    pub item: i64,
+    pub path: String,
+    pub body: serde_json::Value,
+    pub failed: Callback<String>,
+}
+
+const NO_TIME: &str = "Zadaj čas ako 1:23 alebo 1:23,5.";
+
+/// `here` = the position the Player shows while it holds this item's file;
+/// `save` = the page's queue of the item's changes (in order, one at a time).
+#[component]
+pub fn PresentationTrim(
+    item: Memo<Option<TrimItem>>,
+    here: Signal<Option<u64>>,
+    save: Callback<Save>,
+) -> impl IntoView {
+    // What the row is built from; its points and fade are only values in it.
+    let row = Memo::new(move |_| {
+        item.get()
+            .map(|it| (it.presentation, it.id, it.title, it.length_ms))
+    });
+    let stored = move || item.get().map(|it| it.part).unwrap_or_default();
+    move || {
+        row.get().map(|(presentation, id, title, length_ms)| {
+            let base = format!("/api/v1/presentations/{presentation}/items/{id}");
+            // As last asked; the stored value takes over when the page reads
+            // it (it reads none from before a save, `presentations.rs`).
+            let asked = RwSignal::new(untrack(stored));
+            Effect::new(move |_| asked.set(stored()));
+            let note = RwSignal::new(String::new());
+            let store = {
+                let base = base.clone();
+                move |what: &str, body: serde_json::Value| {
+                    note.set(String::new());
+                    save.run(Save {
+                        item: id,
+                        path: format!("{base}/{what}"),
+                        body,
+                        failed: Callback::new(move |why| {
+                            let _ = note.try_set(format!("Uloženie zlyhalo: {why}"));
+                            if let Some(Some(it)) = item.try_get_untracked() {
+                                let _ = asked.try_set(it.part);
+                            }
+                        }),
+                    });
+                }
+            };
+            let store_trim = store.clone();
+            let set = Callback::new(move |wanted: Trim| match wanted.checked(Some(length_ms)) {
+                Ok(trim) => {
+                    asked.update(|part| part.trim = trim);
+                    store_trim("trim", body(&trim));
+                }
+                Err(why) => note.set(why.text_sk().to_string()),
+            });
+            let points = move || asked.get().trim;
+            let on_fade = move |ev: leptos::ev::Event| {
+                let typed = parse_point(&event_target_value(&ev)).filter(|ms| *ms <= MAX_FADE_MS);
+                match typed {
+                    Some(fade_ms) => {
+                        #[derive(Serialize)]
+                        struct Fade {
+                            fade_ms: u64,
+                        }
+                        asked.update(|part| part.fade_ms = fade_ms);
+                        store("fade", body(&Fade { fade_ms }));
+                    }
+                    None => note.set("Prelínanie je 0 až 10 sekúnd.".to_string()),
+                }
+                retype(&ev, &format_seconds(asked.get_untracked().fade_ms));
+            };
+            // The file's length as the server checks it: the bar may run a
+            // part of a second past it.
+            let here = Signal::derive(move || here.get().map(|ms| ms.min(length_ms)));
+            view! {
+                <div class="pres-trim" data-testid="presentation-trim" data-item=id.to_string()>
+                    <div class="pres-trim-head">
+                        <span class="pres-trim-title">"Strih: " {title}</span>
+                        <span class="pres-trim-sum" data-testid="presentation-trim-sum">
+                            {move || {
+                                tile_points(points(), length_ms)
+                                    .unwrap_or_else(|| {
+                                        format!("hrá celé ({})", format_position(length_ms))
+                                    })
+                            }}
+                        </span>
+                        <span class="pres-trim-note" data-testid="presentation-trim-note">
+                            {move || note.get()}
+                        </span>
+                    </div>
+                    <Point
+                        label="Začiatok"
+                        here_label="Začiatok tu"
+                        testid="presentation-trim-start"
+                        none="0:00"
+                        value=Signal::derive(move || points().start_ms)
+                        here=here
+                        note=note
+                        set=Callback::new(move |start_ms| {
+                            set.run(Trim { start_ms, ..asked.get_untracked().trim })
+                        })
+                    />
+                    <Point
+                        label="Koniec"
+                        here_label="Koniec tu"
+                        testid="presentation-trim-end"
+                        none=format_position(length_ms)
+                        value=Signal::derive(move || points().end_ms)
+                        here=here
+                        note=note
+                        set=Callback::new(move |end_ms| {
+                            set.run(Trim { end_ms, ..asked.get_untracked().trim })
+                        })
+                    />
+                    <label class="pres-trim-point">
+                        <span class="pres-trim-label">"Prelínanie"</span>
+                        <input
+                            class="pres-input pres-trim-time"
+                            type="text"
+                            inputmode="decimal"
+                            autocomplete="off"
+                            title="Koľko sekúnd sa obraz a zvuk rozbieha na začiatku a doznieva na konci (0 = vôbec)"
+                            data-testid="presentation-trim-fade"
+                            prop:value=move || format_seconds(asked.get().fade_ms)
+                            on:change=on_fade
+                        />
+                        <span class="pres-trim-unit">"s na začiatku aj na konci"</span>
+                    </label>
+                </div>
+            }
+        })
+    }
+}
+
+/// A body of plain numbers always serialises.
+fn body(value: &impl Serialize) -> serde_json::Value {
+    serde_json::to_value(value).unwrap_or_default()
+}
+
+/// Put `text` into the field `ev` came from: the value as it is kept ("75"
+/// reads 1:15), or the old one after a refusal.
+fn retype(ev: &leptos::ev::Event, text: &str) {
+    event_target::<web_sys::HtmlInputElement>(ev).set_value(text);
+}
+
+/// One point: typed, set from the Player, cleared. A point `set` refuses
+/// leaves the field as it was.
+#[component]
+fn Point(
+    label: &'static str,
+    here_label: &'static str,
+    testid: &'static str,
+    /// What the field reads with no point set.
+    #[prop(into)]
+    none: String,
+    value: Signal<Option<u64>>,
+    here: Signal<Option<u64>>,
+    note: RwSignal<String>,
+    set: Callback<Option<u64>>,
+) -> impl IntoView {
+    // A Memo: a change of the other point never touches this field.
+    let shown = Memo::new(move |_| value.get().map(format_point).unwrap_or_default());
+    let on_change = move |ev: leptos::ev::Event| {
+        let text = event_target_value(&ev);
+        let typed = match text.trim() {
+            "" => Some(None),
+            text => parse_point(text).map(Some),
+        };
+        match typed {
+            Some(point) => set.run(point),
+            None => note.set(NO_TIME.to_string()),
+        }
+        retype(&ev, &shown.get_untracked());
+    };
+    view! {
+        <div class="pres-trim-point">
+            <label class="pres-trim-typed">
+                <span class="pres-trim-label">{label}</span>
+                <input
+                    class="pres-input pres-trim-time"
+                    type="text"
+                    autocomplete="off"
+                    placeholder=none
+                    data-testid=testid
+                    prop:value=move || shown.get()
+                    on:change=on_change
+                />
+            </label>
+            <button
+                type="button"
+                class="pres-btn"
+                data-testid=format!("{testid}-here")
+                title="Podľa miesta, kde je prehrávač"
+                prop:disabled=move || here.get().is_none()
+                on:click=move |_| {
+                    if let Some(ms) = here.get_untracked() {
+                        set.run(Some(ms));
+                    }
+                }
+            >
+                {here_label}
+            </button>
+            <button
+                type="button"
+                class="pres-btn pres-btn-ghost pres-trim-clear"
+                data-testid=format!("{testid}-clear")
+                title="Zrušiť"
+                prop:disabled=move || value.get().is_none()
+                on:click=move |_| set.run(None)
+            >
+                "✕"
+            </button>
+        </div>
+    }
+}

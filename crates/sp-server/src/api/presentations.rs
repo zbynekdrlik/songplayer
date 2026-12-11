@@ -18,6 +18,12 @@
 //! - `PUT …/{id}/order` `{items: [item ids]}` → 204 (every item once, else
 //!   400); `PATCH …/{id}/items/{item}` `{title}` → 204;
 //!   `DELETE …/{id}/items/{item}` → 204.
+//! - `PUT …/{id}/items/{item}/trim` `{start_ms, end_ms}` (`null` or left out
+//!   = the file's own; both replaced) → 204 (#376): 400 for a picture, for a
+//!   length not known yet, for a start not before the end or a point outside
+//!   the length. Applied at the item's next play, never to one playing.
+//! - `PUT …/{id}/items/{item}/fade` `{fade_ms}` (0..=10000, 0 = none) → 204:
+//!   how long it fades in and out; 400 for a picture or a longer one.
 //! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
 //!   (a presentation's video belongs to it and is normalized); pause and
 //!   seek are the Player's.
@@ -35,6 +41,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use sp_core::presentation_trim::{MAX_FADE_MS, Trim};
 use tracing::{error, info, warn};
 
 use crate::presentation::import::{ContainedFfmpeg, import};
@@ -516,6 +523,72 @@ pub async fn rename(
     }
     match store::rename(&state.pool, id, item, body.title.trim()).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+pub async fn set_trim(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Response {
+    let asked: Trim = match parse(&body) {
+        Ok(t) => t,
+        Err(r) => return *r,
+    };
+    let (kind, length_ms) = match store::kind_and_length(&state.pool, id, item).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => return store_error(e),
+    };
+    if kind == "image" {
+        return (StatusCode::BAD_REQUEST, "a picture has no start or end").into_response();
+    }
+    let points = match asked.checked(length_ms) {
+        Ok(points) => points,
+        Err(why) => return (StatusCode::BAD_REQUEST, why.text()).into_response(),
+    };
+    match store::set_trim(&state.pool, id, item, points).await {
+        Ok(true) => {
+            info!(id, item, ?points, "presentation: an item's points set");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FadeBody {
+    pub fade_ms: u32,
+}
+
+pub async fn set_fade(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Response {
+    let FadeBody { fade_ms } = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    if u64::from(fade_ms) > MAX_FADE_MS {
+        return (StatusCode::BAD_REQUEST, "the fade is 10 s at most").into_response();
+    }
+    match store::kind_and_length(&state.pool, id, item).await {
+        Ok(Some((kind, _))) if kind == "image" => {
+            return (StatusCode::BAD_REQUEST, "a picture has no fade").into_response();
+        }
+        Ok(_) => {}
+        Err(e) => return store_error(e),
+    }
+    match store::set_fade(&state.pool, id, item, fade_ms).await {
+        Ok(true) => {
+            info!(id, item, fade_ms, "presentation: an item's fade set");
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
         Err(e) => store_error(e),
     }

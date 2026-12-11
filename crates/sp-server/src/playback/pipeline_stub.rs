@@ -37,6 +37,7 @@ fn run_loop_stub(
                 video,
                 audio,
                 start_position_ms: _,
+                part: _,
             }) => {
                 warn!(
                     ?video,

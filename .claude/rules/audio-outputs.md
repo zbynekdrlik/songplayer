@@ -867,7 +867,8 @@ Nastavenia "Zvukové výstupy", after the main form: its own PATCH of only the
 two keys (`patch_json_empty`), validated with
 `sp_core::audio_outputs::validate_list` and shown as `ListError::sk()`
 before anything is sent; rows keyed by id, every cell reading the list by
-id; each row's live state from `outputs[]` (polled every 2 s). The main form
+id; each row's live state from `outputs[]` (`Program::outputs`, the app's one
+poll, every 1 s, #379). The main form
 MERGES its save into `store.settings` (replacing it blanked the list:
 Review Focus 1, `settings-audio-outputs.spec.ts`). Each section re-reads
 only ITS keys through a `Memo` (the section the two output keys, the form

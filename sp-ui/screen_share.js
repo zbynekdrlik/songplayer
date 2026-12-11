@@ -424,7 +424,16 @@ export class ShareCapture {
   async run() {
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: FPS, width: { max: MAX_W }, height: { max: MAX_H } },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      // #360 owner trial #1: a shared TAB's sound no longer plays on the
+      // notebook (the captured stream keeps its full level). A window /
+      // whole screen shares Windows' system mix, which keeps playing
+      // locally: the page says so (`SOUND_NOTE_SK`).
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        suppressLocalAudioPlayback: true,
+      },
       systemAudio: "include",
       selfBrowserSurface: "exclude",
       surfaceSwitching: "include",

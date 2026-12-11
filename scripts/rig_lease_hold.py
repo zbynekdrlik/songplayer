@@ -4,36 +4,57 @@
 `rig_lease_gate.py` only WAITS while another repo holds the dev1 rig lease; it
 never takes it, so a camera-box run could start in the middle of our deploy or
 E2E. This script makes a SongPlayer job a real holder through camera-box's
-write routes (camera-box issue 1432, `scripts/rig_lease_write.py`):
+write routes (camera-box issues 1432 and 1580, `scripts/rig_lease_write.py`):
+camera-box manages the rig, and every holder declares how long it holds it
+and why (#370).
 
-  POST /rig-lease/acquire   {repo, run_id, run_url, job, expected_secs, resources}
-       200 {acquired: true, lease_id, ...}   409 {acquired: false, holder, ...}
+  POST /rig-lease/acquire   {repo, run_id, run_url, job, max_hold_s, reason,
+                             resources}
+       max_hold_s 60..14400 = the WHOLE hold; reason one line, <= 200 chars
+       200 {acquired: true, lease_id, ...}
+       409 {acquired: false, holder, queue_position, queue, ...} = waiting
+           in camera-box's FIFO line (camera-box itself always first); a
+           retry every 30 s keeps the place
+       403 {error: booking_required, ...} = over SongPlayer's ceiling
+           (1800 s) with no camera-box booking: FINAL, never retried
   POST /rig-lease/heartbeat {lease_id}   200 / 404 not_holder / 409 over_hold
+       The release is acquire + max_hold_s; a beat never moves it, and a
+       beat past it answers 409 over_hold.
   POST /rig-lease/release   {lease_id}   200 {released: bool}, idempotent
+  (POST /rig-lease/extend {lease_id, max_hold_s, reason} -> 200 or 403
+  extend_not_granted exists; SongPlayer never extends: a job past its
+  declared hold is a finding, not something to slide.)
   401 without the bearer token, 400 on a bad field, 503 lease_io.
 
 Three subcommands, one per workflow step:
 
-- `acquire` (right after the gate's wait, before anything stops SongPlayer):
-  takes `resources` (resolume-snv) for `--expected-secs`, waiting while
-  another holder answers 409 (every `--poll-seconds`, at most
-  `--max-wait-seconds`, then exit 3 like the gate; a 5xx or 429 answer counts
-  as no answer). Taken -> the lease id and
-  the URL that took it go into `--state-file`. No token in `RIG_LEASE_TOKEN`,
-  a server without the write routes (404) or a lease service that does not
-  answer (the gate's own outage rule: `OUTAGE_READS` reads in a row once a
-  holder was seen, else at once) -> a WARN and exit 0 with no state file: the
-  job runs as before, waited for but not holding. A refused token (401) or a
-  refused field (400) is our own misconfiguration -> exit 2, loudly.
+- `acquire` (the job's first box step, BEFORE the gate: the acquire is the
+  wait, so the job holds its place in camera-box's line): takes `resources`
+  (resolume-snv) for `--max-hold-s` with `--reason`, waiting while another
+  holder answers 409 (every `--poll-seconds`, at most `--max-wait-seconds`,
+  then exit 3 like the gate; each waiting line names the holder and our
+  `queue_position`; a 5xx or 429 answer counts as no answer). Taken -> the
+  lease id and the URL that took it go into `--state-file`. No token in
+  `RIG_LEASE_TOKEN`, a server without the write routes (404) or a lease
+  service that does not answer (the gate's own outage rule: `OUTAGE_READS`
+  reads in a row once a holder was seen, else at once) -> a WARN and exit 0
+  with no state file: the job runs unheld, and the gate step right after it
+  does the waiting. A 403 -> exit 5 at once, naming camera-box's reason. A
+  refused token (401) or a refused field (400) is our own misconfiguration
+  -> exit 2, loudly.
 - `heartbeat` (started detached by the acquire step, `--log-file`): beats every
   `--interval` (30 s; a silent remote holder is reclaimable after 180 s)
-  while the state file exists, at most `--max-seconds`. The server refusing
-  the beat (404 / 409) while the state file still exists = the lease is lost:
-  an `::error::` line and exit 4. An unreachable beat is a WARN, the next one
-  is tried.
+  while the state file exists and still names its lease, at most
+  `--max-seconds`. The server refusing
+  the beat (404 / 409) while the state file still exists = the lease is lost
+  (409 `over_hold`: our declared hold ran out): an `::error::` line and
+  exit 4. An unreachable beat is a WARN, the next one is tried.
 - `release` (an `always()` last step of the job): releases the state file's
   lease and deletes the file. No file -> nothing to release. A release that
   does not answer is a WARN (the lease goes stale 180 s after the last beat).
+  With `--heartbeat-log`, a lease the heartbeat logged as lost (past the
+  declared hold, or reclaimed) -> exit 4 after the release: the job ran
+  part of its box work unheld, so it fails (#370).
 
 Stdlib only: it runs on resolume-snv's `C:\\Program Files\\Python312`.
 """
@@ -63,9 +84,10 @@ TOKEN_ENV = "RIG_LEASE_TOKEN"
 DEFAULT_POLL_SECONDS = 30.0
 DEFAULT_MAX_WAIT_SECONDS = 3600.0
 DEFAULT_INTERVAL_SECONDS = 30.0
-# camera-box's bounds of `expected_secs` (rig_lease_write.MIN/MAX_EXPECTED_S).
-MIN_EXPECTED_SECS = 60
-MAX_EXPECTED_SECS = 5400
+# camera-box's bounds of `max_hold_s` and `reason` (camera-box issue 1580).
+MIN_HOLD_S = 60
+MAX_HOLD_S = 14400
+MAX_REASON_CHARS = 200
 POST_TIMEOUT_SECONDS = 10.0
 MAX_BODY_BYTES = 65_536
 LEASE_ID = re.compile(r"[0-9a-f]{32}")
@@ -74,6 +96,7 @@ EXIT_OK = 0
 EXIT_CONFIG = 2
 EXIT_STILL_HELD = 3
 EXIT_LOST = 4
+EXIT_REFUSED = 5
 
 Reply = tuple[int, dict[str, Any]]
 Post = Callable[[str, dict[str, Any]], "tuple[str, Reply] | None"]
@@ -136,7 +159,12 @@ def describe(payload: dict[str, Any]) -> str:
     job = holder.get("job") or "?"
     run = holder.get("run_url") or holder.get("run_id") or "?"
     eta = holder.get("expected_release_at") or "unknown"
-    return one_line(f"{repo} (job {job}, run {run}), expected release {eta}")
+    text = f"{repo} (job {job}, run {run}), expected release {eta}"
+    position, queue = payload.get("queue_position"), payload.get("queue")
+    if isinstance(position, int) and not isinstance(position, bool):
+        length = f" of {len(queue)}" if isinstance(queue, list) else ""
+        text += f"; our queue position {position}{length}"
+    return one_line(text)
 
 
 def acquire(
@@ -182,7 +210,8 @@ def acquire(
                     return EXIT_CONFIG, None
                 log(
                     f"rig lease hold: taken at {base} for {body['resources']}"
-                    f" (expected {body['expected_secs']} s)"
+                    f" (declared hold {body['max_hold_s']} s:"
+                    f" {one_line(body['reason'])})"
                 )
                 return EXIT_OK, {"lease_id": lease_id, "url": base}
             if status == 404:
@@ -191,6 +220,19 @@ def acquire(
                     " this job runs without holding the lease"
                 )
                 return EXIT_OK, None
+            if status == 403:
+                why = one_line(payload.get("error") or "no reason given")
+                hint = ""
+                if payload.get("error") == "booking_required":
+                    hint = (
+                        f" - a hold of {body['max_hold_s']} s needs a camera-box"
+                        " booking"
+                    )
+                log(
+                    f"::error::rig lease hold: camera-box refused the acquire (403"
+                    f" {why}){hint}; not retried"
+                )
+                return EXIT_REFUSED, None
             if status != 409:
                 error = one_line(payload.get("error", ""))
                 field = one_line(payload.get("field", ""))
@@ -236,6 +278,13 @@ def heartbeat(
             if not still_held():
                 return EXIT_OK  # released between the check and the beat
             status, payload = answer[1]
+            if status == 409 and payload.get("error") == "over_hold":
+                log(
+                    "::error::rig lease hold: the lease is lost - the declared"
+                    " hold ran out (409 over_hold): this job is past its"
+                    " max_hold_s and another run may take resolume-snv now"
+                )
+                return EXIT_LOST
             log(
                 f"::error::rig lease hold: the lease is lost ({status}"
                 f" {one_line(payload.get('error', ''))}) - another run may take"
@@ -265,6 +314,28 @@ def release(post: Post, lease_id: str, log: Log) -> int:
     return EXIT_OK
 
 
+LOST_MARK = "::error::rig lease hold: the lease is lost"
+
+
+def lost_mid_job(heartbeat_log: Path | None, log: Log) -> int:
+    """EXIT_LOST when the detached heartbeat logged a lost lease (its own exit
+    code is read by nobody), else EXIT_OK."""
+    if heartbeat_log is None:
+        return EXIT_OK
+    try:
+        text = heartbeat_log.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return EXIT_OK
+    if LOST_MARK not in text:
+        return EXIT_OK
+    log(
+        "::error::rig lease hold: this job lost its lease before its end (past"
+        " its declared hold, or reclaimed) - part of its box work ran unheld;"
+        " the heartbeat log above names why"
+    )
+    return EXIT_LOST
+
+
 def read_state(path: Path) -> dict[str, str] | None:
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
@@ -291,18 +362,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     acq.add_argument("--run-url", required=True)
     acq.add_argument("--job", required=True)
     acq.add_argument("--resources", required=True)
-    acq.add_argument("--expected-secs", type=int, required=True)
+    acq.add_argument("--max-hold-s", type=int, required=True)
+    acq.add_argument("--reason", required=True)
     acq.add_argument("--poll-seconds", type=float, default=DEFAULT_POLL_SECONDS)
     acq.add_argument("--max-wait-seconds", type=float, default=DEFAULT_MAX_WAIT_SECONDS)
     for p in (acq, sub.add_parser("heartbeat"), sub.add_parser("release")):
         p.add_argument("--state-file", required=True, type=Path)
     hb = sub.choices["heartbeat"]
     hb.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS)
-    hb.add_argument("--max-seconds", type=float, default=float(MAX_EXPECTED_SECS))
+    hb.add_argument("--max-seconds", type=float, default=float(MAX_HOLD_S))
     # The acquire step starts the heartbeat detached, with no redirection (a
     # redirected child inherits the step's output pipe and the runner waits for
     # it), so the heartbeat writes its own log; the release step prints it.
     hb.add_argument("--log-file", type=Path)
+    # the release step hands it the heartbeat's log: a lease lost mid-job
+    # fails the job there, after the release
+    sub.choices["release"].add_argument("--heartbeat-log", type=Path)
     args = parser.parse_args(argv)
 
     log_file = getattr(args, "log_file", None)
@@ -318,9 +393,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     token = os.environ.get(TOKEN_ENV, "").strip()
 
     if args.command == "acquire":
-        if not MIN_EXPECTED_SECS <= args.expected_secs <= MAX_EXPECTED_SECS:
+        if not MIN_HOLD_S <= args.max_hold_s <= MAX_HOLD_S:
+            parser.error(f"--max-hold-s must be {MIN_HOLD_S}..{MAX_HOLD_S}")
+        reason = args.reason.strip()
+        if not reason or len(reason) > MAX_REASON_CHARS or one_line(reason) != reason:
             parser.error(
-                f"--expected-secs must be {MIN_EXPECTED_SECS}..{MAX_EXPECTED_SECS}"
+                f"--reason must be one line of 1..{MAX_REASON_CHARS} characters"
             )
         if args.poll_seconds <= 0 or args.max_wait_seconds < 0:
             parser.error("--poll-seconds must be > 0 and --max-wait-seconds >= 0")
@@ -339,7 +417,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "run_id": args.run_id,
             "run_url": args.run_url,
             "job": args.job,
-            "expected_secs": args.expected_secs,
+            "max_hold_s": args.max_hold_s,
+            "reason": reason,
             "resources": args.resources,
         }
         code, state = acquire(
@@ -362,19 +441,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         log(f"::warning::rig lease hold: {one_line(e)} - treated as no lease")
         if args.command == "release":
             args.state_file.unlink(missing_ok=True)
+            return lost_mid_job(args.heartbeat_log, log)
         return EXIT_OK
     if state is None:
         if args.command == "release":
             log("rig lease hold: this job holds no lease - nothing to release")
+            return lost_mid_job(args.heartbeat_log, log)
         return EXIT_OK
     post = make_post([state["url"]], token, log)
     if args.command == "heartbeat":
         if args.interval <= 0 or args.max_seconds <= 0:
             parser.error("--interval and --max-seconds must be > 0")
+        lease_id = state["lease_id"]
+
+        def still_ours() -> bool:
+            # the file exists AND still names this beater's lease: a beater
+            # that outlived its job must never beat (or report lost) the next
+            # job's lease written to the same path (review round 2)
+            try:
+                now = read_state(args.state_file)
+            except ValueError:
+                return False
+            return now is not None and now["lease_id"] == lease_id
+
         return heartbeat(
             post,
-            state["lease_id"],
-            args.state_file.exists,
+            lease_id,
+            still_ours,
             args.interval,
             args.max_seconds,
             time.monotonic,
@@ -384,7 +477,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # the file goes first: the heartbeat checks it before every beat, so no
     # beat lands after the release (it would read as a lost lease)
     args.state_file.unlink(missing_ok=True)
-    return release(post, state["lease_id"], log)
+    release(post, state["lease_id"], log)  # never fails: always EXIT_OK
+    return lost_mid_job(args.heartbeat_log, log)
 
 
 if __name__ == "__main__":

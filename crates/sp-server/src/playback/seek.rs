@@ -41,7 +41,8 @@ impl PlaybackEngine {
     /// pipeline after it, so its report moves the new clock.
     ///
     /// A paused song's report moves only its resume point (`paused_at`, the
-    /// ▶'s snapshot, #362): its resume's `Started` fixes a new clock.
+    /// ▶'s snapshot, #362) and the dashboard's bar (#376): its resume's
+    /// `Started` fixes a new clock.
     ///
     /// Ignored, with nothing sent:
     /// - with no clock: a newer Play cleared it (`begin_play`), so the report
@@ -60,6 +61,7 @@ impl PlaybackEngine {
                 playlist_id,
                 video_id, position_ms, "seek of a paused song: the resume point follows its report"
             );
+            self.tell_position(playlist_id, position_ms);
             return;
         }
         let Some(clock) = pp.title_clock else {
@@ -69,7 +71,9 @@ impl PlaybackEngine {
             );
             return;
         };
-        pp.title_clock = Some(clock.seeked(now, pp.cached_duration_ms, position_ms));
+        // #376: a trimmed item ends at its end point, unless sought past it.
+        let ends_at = pp.part.trim.ends_at(position_ms, pp.cached_duration_ms);
+        pp.title_clock = Some(clock.seeked(now, ends_at, position_ms));
         info!(
             playlist_id,
             video_id = clock.video_id,
@@ -78,5 +82,26 @@ impl PlaybackEngine {
         );
         self.arm_title_timers(playlist_id, now);
         self.resync_after_play(playlist_id).await;
+    }
+
+    /// `PipelineEvent::PausedOn` (#376): the dashboard's bar shows the picture
+    /// the pause holds, not the last 500 ms report before it, so a point set
+    /// "here" is that picture. The resume point stays the pause's snapshot.
+    /// Ignored once a newer Play is under way (its `begin_play` ended the
+    /// pause).
+    pub(super) fn paused_on(&mut self, playlist_id: i64, position_ms: u64) {
+        let paused = |pp: &super::PlaylistPipeline| pp.paused_at.is_some();
+        if self.pipelines.get(&playlist_id).is_some_and(paused) {
+            self.tell_position(playlist_id, position_ms);
+        }
+    }
+
+    /// Tell the dashboard a paused song's position now: no `Position` comes
+    /// while it is paused, so the bar fell back to where it was before (#376).
+    fn tell_position(&mut self, playlist_id: i64, position_ms: u64) {
+        if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
+            pp.last_now_playing_broadcast = None; // past the 500 ms throttle
+        }
+        self.maybe_broadcast_position_update(playlist_id, position_ms, 0);
     }
 }

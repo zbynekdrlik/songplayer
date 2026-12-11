@@ -4,8 +4,17 @@ paths:
   - "crates/sp-server/src/api/presentations*.rs"
   - "crates/sp-server/src/db/migration_v47.rs"
   - "crates/sp-server/src/db/mod_tests_v47.rs"
+  - "crates/sp-server/src/db/migration_v48.rs"
+  - "crates/sp-core/src/presentation*.rs"
+  - "crates/sp-decoder/src/split_sync_part.rs"
+  - "crates/sp-decoder/src/split_sync_tests_part.rs"
+  - "crates/sp-decoder/src/nv12_fade*.rs"
+  - "crates/sp-server/src/playback/*tests_trim.rs"
+  - "sp-ui/src/components/presentation_*.rs"
   - "sp-ui/src/pages/presentations.rs"
   - "e2e/presentations.spec.ts"
+  - "e2e/presentation-trim.spec.ts"
+  - "e2e/post-deploy-presentation.spec.ts"
   - "e2e/mock-api.mjs"
 ---
 
@@ -72,6 +81,14 @@ with pause and seek. Design: #362 comment.
   idle 1 h = swept; the first use after a start deletes every `.part` and
   `pres-*.importing-*` an earlier process left.
   The part route has its own `DefaultBodyLimit` (8 MiB + 1 KiB).
+- **The page sends one file after another (#372)**: ONE page queue
+  (`send_files`), each file's upload starts after the one before answered
+  `done`, so the items land in the order the files were picked or shared
+  (in parallel they landed in the order they FINISHED; a later pick goes to
+  the back of the queue). The server keeps that order because each
+  import's task takes the fair `ONE_IMPORT` lock long before the next
+  file's parts are up. Mock knob `/__mock/presentations-part-delay {name,
+  ms}` (cleared by the reset) holds one file's parts.
 - **Import** (`import`): id `up` + 9 hex of the file's sha256 (11 chars, the
   cache layout's id shape; the same file twice = one video row, two items),
   temps `pres-<id>.importing-{video,audio}` in the cache, renamed when both
@@ -85,8 +102,8 @@ with pause and seek. Design: #362 comment.
 - **Playing** (ROZHODNUTÉ, owner 7.12.2026: "1"): a tap plays the item OFF
   program through the existing `POST /api/v1/playlists/{id}/play-video`;
   "Na program" cuts the program to the presentation (`POST
-  /api/v1/program/cut`, the program control's route, its 409 reasons in
-  Slovak); an item already playing off program goes on, now on the wall,
+  /api/v1/program/cut`, the shared `CutButton`, #379: red only while the
+  program's source is this presentation); an item already playing off program goes on, now on the wall,
   and from then a tap plays on the wall. NOTHING starts an item by itself:
   `VideoSelector::select_next` returns `None` for kind `presentation` (a
   cut, an item's end, ⏭, a failed item). Review round 3 measured why not
@@ -125,6 +142,105 @@ with pause and seek. Design: #362 comment.
   file name's extension; the item appears at `done`), `/__mock/presentations`
   + `/__mock/presentations-reset` (also removes their playlists from the
   shared fixture). Spec `e2e/presentations.spec.ts`.
+
+## An item's start, end and fade (#376)
+
+Design: the two design comments on #376. The file is never cut. V48 gives
+`presentation_items` `start_ms` / `end_ms` (NULL = the file's own) and
+`fade_ms` (NOT NULL, default 1000, 0 = none): they belong to the ITEM, so one
+file twice plays two parts. A picture has none of them.
+
+- **The path:** `sp_core::presentation_trim` (`Trim` = the points, `Part` =
+  points + fade; validation, the end rule, the gain, the page's texts) →
+  play-video's `item_id` → `store::part_of` → `EngineCommand::PlayVideo.part`
+  → `PlaylistPipeline.part` (every other Play clears it, `begin_play`) →
+  `PipelineCommand::Play.part` → `paced_producer::start_song` →
+  `SplitSyncedDecoder::set_part` (`split_sync_part.rs`). A song's part is the
+  default: its decoder never gets one, so nothing of this runs for it.
+- **Start:** the open begins at the point (the Play's start position), never
+  play-then-seek. With a point set, a refused start seek FAILS the Play
+  (one `Error`, its answer) instead of playing from 0:00, and the
+  fast-forward has neither the 600-frame give-up (which hands out a picture
+  from before the target) nor the 15 s stall bound while it finds pictures.
+- **A tap, pause or stop acts during that search** (the second review): an
+  item's fast-forward gives way after each 5 ms look (`search_slice_end`), so
+  the producer sees a stop or a seek, and a command that waits ends an OPENED
+  item's pre-roll (`paced_producer::preroll_is_over`, asked once a slot). The
+  item still gets its one answer (`Started`), then the emit loop serves the
+  command, so `PlayAnswers` holds. A song's search and pre-roll are as before.
+- **A picture stands until the next one.** A recording of slides may have one
+  picture a minute (an upload keeps its frame times). So the first picture
+  after a start or a seek of an item is the last one at or before the target,
+  stamped AT the target, and one that stays over 500 ms (`STANDS_AFTER_MS`)
+  goes out again in steps of a frame period, each with its sound
+  (`Synced::Stands`; a gap's sound handed out at once overflows the pacer's
+  2 s). Once the end point was reached the held tail runs to it, also past
+  #257's 15 s; an item's tail runs to where it ends even when its sound is out
+  (`item_end_ms`: the sound is read 250 ms ahead, the picture still fades).
+  Known limit: a LAST picture that stands over 10 s to the file's own end,
+  with no picture after it, still reads as an early end (#277).
+- **End:** the decoder takes the first picture at or past the armed end
+  point for the video's end and cuts the sound at its sample, so everything
+  after it is the natural end. `video_duration_ms()` is the end point then:
+  #277 sees no early end (one that really stops over 10 s before it still
+  is), and an item that got a picture past its end point is never one
+  (`reached_end_point`: a slide that stood for 15 s before it). The title hides 3.5 s before it.
+- **Seek, pause, resume (the rule):** a seek goes anywhere in the whole file
+  (the bar is the file's). Played from before the end point, the item ends
+  there; from it or past it, it goes on to the file's end; a seek back arms
+  it again (`Trim::end_from`). ▶ after a pause goes on from the pause (or
+  the paused seek) with the same part, never from the start point. Only a
+  tap starts there. Points are read at the tap: a change never moves what
+  already plays.
+- **Fade:** `Part::gain(position, played from, file end)`, the same function
+  for each picture's time and each sample's, so they cannot drift. It depends
+  on the position, never on an event: no new fade-in at a resume or a seek.
+  It ends at the end point, else at the later of sound and picture. A range
+  shorter than both fades gives each half. Played from before the start
+  point there is no fade-in (it would dip). The picture is scaled
+  (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
+  so the canvas, the blend, MAX, the preview and a program transition take
+  an ordinary picture. The producer holds the WHOLE picture and fades a copy
+  per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
+  1080p picture, 0.78 ms for 4K, only inside the fades.
+- **`video_decode` = gpu:** an item with a fade opens in the base mode
+  (`video_hw_decode`): a ring frame has no bytes to scale. Fade 0 stays
+  GPU-resident.
+- **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least
+  (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a tone clicks.
+  At an end point the decoder does it; where a sound STARTS the pacer does
+  (`Pacer::set_cut_edge`, `starts_cut`): only its alignment knows the first
+  sample that goes out, it drops the sound before the first picture.
+- **No item named** (a page opened before #376, ⏮ on the Dashboard's
+  Player): the first item of that video. Loop's replay keeps the part.
+- **The bar while paused** (#380): the pipeline reports the picture a pause
+  holds (`PipelineEvent::PausedOn`) and a paused seek's landing is told too
+  (`seek.rs::tell_position`), so "Začiatok tu" is the picture seen. The
+  resume point stays the pause's snapshot.
+- **API:** `PUT …/items/{item}/trim {start_ms, end_ms}` (both replaced),
+  `PUT …/items/{item}/fade {fade_ms}` (≤ 10 000); 400 for a picture.
+- **Page** (`components/presentation_trim.rs`): the "Strih" row inside the
+  Player, under its transport (the Player's children), for the tile picked by
+  its ⋯, else the one in the Player, else the one played last. Of one file's
+  two tiles the one tapped in another tab is not known: no row until one is
+  picked (`presentation_view::sure_item`). "… tu" takes the position the
+  Player SHOWS (`Player(shown_ms=)`) and is off unless the Player holds the
+  item's file. A trimmed tile's length badge reads `✂` + the length that
+  plays.
+- **A save never rebuilds what is under the finger:** the row is keyed on
+  the item (its values are signals) and the tile's `<For>` key leaves the
+  points out (`Item::tile`). An item's saves go out in order, one at a time
+  (`ItemQueues`, one queue per item), each aborted after 3 s; a tap waits for
+  its OWN item's saves, 3 s at most, never for another tile's or for another
+  tap, and one overtaken by a newer tap plays no more (its request is
+  aborted). A read of the presentation that
+  overlaps a save is dropped (`saves`): it may carry the old points. A failed
+  save puts the stored value back and says so in the row.
+- **Tests:** `split_sync_tests_part.rs`, `pacer_tests_trim.rs` (through the
+  pacer: what each boundary puts out), `paced_producer_tests_trim.rs`,
+  `tests_trim.rs` (the engine), `presentations_tests_trim.rs` (the router),
+  `e2e/presentation-trim.spec.ts` (the mock keeps the points per item),
+  and step 4 of `post-deploy-presentation.spec.ts` (live, off program).
 
 ## The page's view rules (deep review, 8.12.2026)
 

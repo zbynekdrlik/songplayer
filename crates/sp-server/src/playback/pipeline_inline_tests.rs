@@ -78,6 +78,7 @@ fn pipeline_play_emits_event_on_non_windows() {
         video: PathBuf::from("/tmp/test_video.mp4"),
         audio: PathBuf::from("/tmp/test_audio.flac"),
         start_position_ms: None,
+        part: Default::default(),
     });
     // Give the thread a moment to process.
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -116,6 +117,7 @@ fn seek_does_not_collide_with_other_variants() {
             video: PathBuf::new(),
             audio: PathBuf::new(),
             start_position_ms: None,
+            part: Default::default(),
         },
         PipelineCommand::Pause,
         PipelineCommand::Resume,
@@ -167,18 +169,21 @@ fn pipeline_processes_multiple_sequential_plays() {
         video: PathBuf::from("/tmp/song-a_video.mp4"),
         audio: PathBuf::from("/tmp/song-a_audio.flac"),
         start_position_ms: None,
+        part: Default::default(),
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
     pipeline.send(PipelineCommand::Play {
         video: PathBuf::from("/tmp/song-b_video.mp4"),
         audio: PathBuf::from("/tmp/song-b_audio.flac"),
         start_position_ms: None,
+        part: Default::default(),
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
     pipeline.send(PipelineCommand::Play {
         video: PathBuf::from("/tmp/song-c_video.mp4"),
         audio: PathBuf::from("/tmp/song-c_audio.flac"),
         start_position_ms: None,
+        part: Default::default(),
     });
     std::thread::sleep(std::time::Duration::from_millis(50));
     pipeline.shutdown();
@@ -225,6 +230,7 @@ fn play_with_start_position_ms_is_accepted() {
         video: PathBuf::from("/tmp/test_video.mp4"),
         audio: PathBuf::from("/tmp/test_audio.flac"),
         start_position_ms: Some(5000),
+        part: Default::default(),
     });
     std::thread::sleep(std::time::Duration::from_millis(50));
     pipeline.shutdown();

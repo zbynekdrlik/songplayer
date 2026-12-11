@@ -11,6 +11,7 @@ use tracing::warn;
 
 use crate::AppState;
 use crate::db::models;
+use crate::presentation::store;
 
 #[derive(Debug, Deserialize)]
 pub struct AddItemRequest {
@@ -166,6 +167,10 @@ pub struct PlayVideoRequest {
     /// seek dance (issue #88). Callers that omit this field default to 0.
     #[serde(default)]
     pub position_ms: Option<u64>,
+    /// #376: the presentation item tapped: its points apply (one file twice
+    /// is one video and two items). Read for a presentation only.
+    #[serde(default)]
+    pub item_id: Option<i64>,
 }
 
 // HTTP handler: sends EngineCommand::PlayVideo to the engine after
@@ -260,6 +265,18 @@ pub async fn post_play_video(
         }
         None => return (StatusCode::NOT_FOUND, "playlist not found").into_response(),
     }
+    let part = if kind.as_deref() == Some(crate::presentation::PRESENTATION_KIND) {
+        match store::part_of(&state.pool, playlist_id, req.video_id, req.item_id).await {
+            Ok(Some(part)) => part,
+            Ok(None) => return (StatusCode::NOT_FOUND, "no such item").into_response(),
+            Err(e) => {
+                warn!(playlist_id, video_id = req.video_id, %e, "post_play_video: the item's points could not be read");
+                return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+            }
+        }
+    } else {
+        Default::default()
+    };
 
     let _ = state
         .engine_tx
@@ -267,6 +284,7 @@ pub async fn post_play_video(
             playlist_id,
             video_id: req.video_id,
             position_ms: req.position_ms,
+            part,
         })
         .await;
     StatusCode::NO_CONTENT.into_response()

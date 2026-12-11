@@ -489,3 +489,7 @@ mod gpu;
 /// #318: a late picture (a child module over these mocks).
 #[path = "paced_producer_tests_late.rs"]
 mod late;
+
+/// #376: an item's points (a child module over these mocks).
+#[path = "paced_producer_tests_trim.rs"]
+mod trim;

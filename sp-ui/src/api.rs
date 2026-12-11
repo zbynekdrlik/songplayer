@@ -102,12 +102,51 @@ pub async fn put_json_empty<T: Serialize>(path: &str, body: &T) -> Result<(), St
     Ok(())
 }
 
+/// [`put_json_empty`] that gives the request up after `ms`: aborted, so it
+/// cannot land over a newer one.
+pub async fn put_json_empty_within<T: Serialize>(
+    path: &str,
+    body: &T,
+    ms: u32,
+) -> Result<(), String> {
+    let abort = web_sys::AbortController::new().map_err(|_| "AbortController".to_string())?;
+    let request = Request::put(path)
+        .abort_signal(Some(&abort.signal()))
+        .json(body)
+        .map_err(|e| e.to_string())?;
+    let send = std::pin::pin!(request.send());
+    let timer = gloo_timers::future::TimeoutFuture::new(ms);
+    match futures::future::select(send, timer).await {
+        futures::future::Either::Left((sent, _)) => {
+            let resp = sent.map_err(|e| e.to_string())?;
+            if !resp.ok() {
+                return Err(format!("PUT {} → {}", path, resp.status()));
+            }
+            Ok(())
+        }
+        futures::future::Either::Right(_) => {
+            abort.abort();
+            Err("server neodpovedá".to_string())
+        }
+    }
+}
+
 /// POST JSON to `path` and discard the response body.
 ///
 /// Used for playback control endpoints that accept a JSON body but
 /// reply with `204 No Content`.
 pub async fn post_json_empty<T: Serialize>(path: &str, body: &T) -> Result<(), String> {
+    post_json_empty_until(path, body, None).await
+}
+
+/// [`post_json_empty`] that `signal` aborts.
+pub async fn post_json_empty_until<T: Serialize>(
+    path: &str,
+    body: &T,
+    signal: Option<&web_sys::AbortSignal>,
+) -> Result<(), String> {
     let resp = Request::post(path)
+        .abort_signal(signal)
         .json(body)
         .map_err(|e| e.to_string())?
         .send()

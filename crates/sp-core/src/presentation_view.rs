@@ -9,6 +9,37 @@ pub fn thumb_url(presentation: i64, item: i64, video_id: i64) -> String {
     format!("/api/v1/presentations/{presentation}/items/{item}/thumb?v={video_id}")
 }
 
+/// An item's kind in words.
+pub fn kind_sk(kind: &str) -> &'static str {
+    match kind {
+        "image" => "obrázok",
+        "video" => "video",
+        "audio" => "zvuk",
+        "youtube" => "YouTube",
+        _ => "",
+    }
+}
+
+/// The badge on its tile.
+pub fn kind_badge(kind: &str) -> &'static str {
+    match kind {
+        "image" => "OBRÁZOK",
+        "video" => "VIDEO",
+        "audio" => "ZVUK",
+        "youtube" => "YOUTUBE",
+        _ => "",
+    }
+}
+
+/// The sign a tile shows where it has no thumbnail.
+pub fn kind_sign(kind: &str) -> &'static str {
+    match kind {
+        "audio" => "♪",
+        "image" => "▣",
+        _ => "▶",
+    }
+}
+
 /// What a presentation's pipeline does with its current video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Now {
@@ -53,6 +84,16 @@ pub fn current_item(items: &[(i64, i64)], playing: Option<i64>, last: Option<i64
         return Some(last);
     }
     items.iter().find(|&&(_, v)| v == video).map(|&(i, _)| i)
+}
+
+/// The tile that plays when that is certain: the one last tapped here, else
+/// the only tile of the playing video. With two tiles of it and none tapped
+/// here (a tap in another tab, a reload) nobody knows which: `None` (#376:
+/// a point must never go to the wrong one).
+pub fn sure_item(items: &[(i64, i64)], playing: Option<i64>, last: Option<i64>) -> Option<i64> {
+    let item = current_item(items, playing, last)?;
+    let tiles = items.iter().filter(|i| Some(i.1) == playing).count();
+    (tiles == 1 || last == Some(item)).then_some(item)
 }
 
 /// ⏮ / ⏭: the ready tile before / after `current` (the first with none,

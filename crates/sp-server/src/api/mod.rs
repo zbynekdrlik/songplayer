@@ -399,6 +399,14 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::patch(presentations::rename).delete(presentations::remove),
         )
         .route(
+            "/api/v1/presentations/{id}/items/{item}/trim",
+            axum::routing::put(presentations::set_trim),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/fade",
+            axum::routing::put(presentations::set_fade),
+        )
+        .route(
             "/api/v1/presentations/{id}/items/{item}/thumb",
             axum::routing::get(presentations::thumb),
         )

@@ -166,9 +166,26 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   100 ms and drops the rest of a page stall); a changed surface size needs
   `configure` (else a stretched picture); the kept last picture is sent
   again every second from the beats (a still surface gives no next one).
-- `/zdielat` (`pages/share.rs`, no tab), linked from the Program control
+- `/zdielat` (`pages/share.rs`, no tab), linked from the Program page
   (`program-share-link`); the source button `data-playlist-id="-3"` shows
   while `share.connected`.
+- **Sound (owner trial 10.12.2026, line 1; ROZHODNUTÉ: whole screen, a
+  jack, no virtual cable, no helper):** `getDisplayMedia` asks
+  `suppressLocalAudioPlayback: true` (a TAB's sound stops playing on the
+  notebook, the capture keeps full level); a window / whole screen is
+  Windows' system mix, which plays locally whatever the page asks — the page
+  says so (`share-sound-note`, `sp_core::screen_share::SOUND_NOTE_SK`: a
+  jack in the headphone output, the notebook at 100 %). Whether the
+  notebook's volume slider changes the shared level is NOT measured yet.
+- **One tab (owner trial, line 2):** `/zdielat` reads the app's one program state
+  and cuts through its ONE cut button (`components::program`, #379:
+  `Program`, `CutButton`, `source_name`; a refusal reads under the program
+  bar). `share-cut-on`
+  only while THIS page's share is connected and -3 is not on program;
+  `share-cut-back` while -3 is on program (also after a stop) to the last
+  other source the page SAW on program (`remember_back`), else Blank -2
+  (`cut_back_target`), its id in `data-playlist-id`. Never an auto-cut at a stop.
+  Spec: `screen-share.spec.ts` "trial #2" tests.
 - Chrome flags for a spec: `--use-fake-ui-for-media-stream
   --use-fake-device-for-media-stream
   --auto-select-desktop-capture-source=Entire screen` (bundled Chromium

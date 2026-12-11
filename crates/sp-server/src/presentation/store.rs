@@ -7,7 +7,8 @@
 //!   goes last, a move renumbers, a removal closes the gap.
 
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sp_core::presentation_trim::{Part, Trim};
+use sqlx::{Row, SqlitePool};
 
 use super::PRESENTATION_KIND;
 
@@ -31,6 +32,23 @@ pub struct Item {
     pub duration_ms: Option<i64>,
     /// Its files are made (a YouTube item before its download: `false`).
     pub ready: bool,
+    /// Its points (#376): `start_ms` / `end_ms`, `null` = the file's own.
+    #[serde(flatten)]
+    pub trim: Trim,
+    /// Its fade in and out (#376); a picture's is never played.
+    pub fade_ms: i64,
+}
+
+/// Points as the store keeps them.
+type Points = (Option<i64>, Option<i64>);
+
+/// Stored points (written by [`set_trim`], so never negative).
+fn trim((start, end): Points) -> Trim {
+    let ms = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok());
+    Trim {
+        start_ms: ms(start),
+        end_ms: ms(end),
+    }
 }
 
 /// The scene label of presentation `id`.
@@ -84,31 +102,31 @@ pub async fn is_presentation(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::E
 
 /// Presentation `id`'s items, in order.
 pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error> {
-    type Row = (i64, i64, i64, String, String, String, Option<i64>, bool);
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows = sqlx::query(
         "SELECT i.id, i.video_id, i.position, i.item_kind, i.title, i.source_name, \
-                v.duration_ms, v.normalized = 1 \
+                v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          WHERE i.playlist_id = ? ORDER BY i.position, i.id",
     )
     .bind(id)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(id, video_id, position, kind, title, source_name, duration_ms, ready)| Item {
-                id,
-                video_id,
-                position,
-                kind,
-                title,
-                source_name,
-                duration_ms,
-                ready,
-            },
-        )
-        .collect())
+    rows.iter()
+        .map(|r| {
+            Ok(Item {
+                id: r.try_get("id")?,
+                video_id: r.try_get("video_id")?,
+                position: r.try_get("position")?,
+                kind: r.try_get("item_kind")?,
+                title: r.try_get("title")?,
+                source_name: r.try_get("source_name")?,
+                duration_ms: r.try_get("duration_ms")?,
+                ready: r.try_get("ready")?,
+                trim: trim((r.try_get("start_ms")?, r.try_get("end_ms")?)),
+                fade_ms: r.try_get("fade_ms")?,
+            })
+        })
+        .collect()
 }
 
 /// Add `video_id` as the last item of presentation `id`; the item's id.
@@ -173,6 +191,89 @@ pub async fn rename(
     let done =
         sqlx::query("UPDATE presentation_items SET title = ? WHERE id = ? AND playlist_id = ?")
             .bind(title)
+            .bind(item)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// How a play of `video_id` in presentation `id` goes (#376): the points and
+/// the fade of `item`, or with none named (a page opened before they
+/// existed) of the first item of that video. A picture has neither. `None` =
+/// no such item.
+pub async fn part_of(
+    pool: &SqlitePool,
+    id: i64,
+    video_id: i64,
+    item: Option<i64>,
+) -> Result<Option<Part>, sqlx::Error> {
+    let row: Option<(String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT item_kind, start_ms, end_ms, fade_ms FROM presentation_items \
+         WHERE playlist_id = ? AND video_id = ? AND id = COALESCE(?, id) \
+         ORDER BY position, id LIMIT 1",
+    )
+    .bind(id)
+    .bind(video_id)
+    .bind(item)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(kind, start, end, fade)| match kind.as_str() {
+        "image" => Part::default(),
+        _ => Part {
+            trim: trim((start, end)),
+            fade_ms: fade.max(0) as u64,
+        },
+    }))
+}
+
+/// Item `item` of presentation `id`: its kind and its file's length.
+pub async fn kind_and_length(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+) -> Result<Option<(String, Option<u64>)>, sqlx::Error> {
+    let row: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT i.item_kind, v.duration_ms FROM presentation_items i \
+         JOIN videos v ON v.id = i.video_id WHERE i.id = ? AND i.playlist_id = ?",
+    )
+    .bind(item)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(kind, ms)| (kind, ms.and_then(|ms| u64::try_from(ms).ok()))))
+}
+
+/// Store item `item`'s points (checked by the caller); `false` = no such
+/// item.
+pub async fn set_trim(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    points: Trim,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE presentation_items SET start_ms = ?, end_ms = ? WHERE id = ? AND playlist_id = ?",
+    )
+    .bind(points.start_ms.map(|ms| ms as i64))
+    .bind(points.end_ms.map(|ms| ms as i64))
+    .bind(item)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Store item `item`'s fade (checked by the caller); `false` = no such item.
+pub async fn set_fade(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    fade_ms: u32,
+) -> Result<bool, sqlx::Error> {
+    let done =
+        sqlx::query("UPDATE presentation_items SET fade_ms = ? WHERE id = ? AND playlist_id = ?")
+            .bind(fade_ms)
             .bind(item)
             .bind(id)
             .execute(pool)

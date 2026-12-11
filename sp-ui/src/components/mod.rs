@@ -26,7 +26,8 @@ pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;
 pub mod preview_video;
-pub mod program_control; // #209 the Program control (NDI SP-program)
+pub mod program; // #379 the program for the whole app: one poll, one cut, one cut button
+pub mod program_control; // #209 / #379 the program bar, on every page
 pub mod resolume_hosts;
 pub mod selection;
 pub mod settings_cat;
@@ -37,5 +38,8 @@ pub mod status_chips;
 pub mod ui_usage_line; // #256 Nastavenia's line about the usage log
 pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
 pub mod video_list;
+pub mod presentation_trim; // #376 an item's start, end and fade
+pub mod presentation_upload; // #362 a file sent in parts
+pub mod task_queue; // #376 an item's changes in order, then its tap
 pub mod video_list_stems;
 pub mod video_settings; // #223 S13 Nastavenia "Video: sťahovanie a 4K"

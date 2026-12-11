@@ -83,10 +83,14 @@ fn preview_slot_memo(
 /// Player of a presentation — no ⏮ / ⏭ / play mode (nothing starts an item by
 /// itself; the page plays the next tile), no mixer and no lyrics; while the
 /// playing item is a still (`Signal` true) no seek row, one line instead.
+/// `shown_ms` (#376) gets the position the seek row shows, and the children
+/// stand under the transport, next to the bar they are set by.
 #[component]
 pub fn Player(
     playlist_id: i64,
     #[prop(optional)] presentation: Option<Signal<bool>>,
+    #[prop(optional)] shown_ms: Option<RwSignal<u64>>,
+    #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     let is_presentation = presentation.is_some();
     let still = move || presentation.is_some_and(|s| s.get());
@@ -276,6 +280,7 @@ pub fn Player(
             // #184: remember the target + when we committed so the display holds
             // it while the live position is still stale.
             seek_pending.set(Some(PendingSeek {
+                from_ms: position(),
                 target_ms: ms,
                 committed_at_ms: now_ms(),
             }));
@@ -286,7 +291,9 @@ pub fn Player(
     // display uses stops returning the target — the live position has caught up
     // to within SEEK_CATCH_UP_MS of it, or the 5 s hold expired (a seek the
     // pipeline could not honour, e.g. at EOS). A song change abandons the pending
-    // seek outright (its target belongs to the previous song). Reads `pending`
+    // seek outright (its target belongs to the previous song). #380: asked of
+    // the rule itself: a report equal to the target (a paused seek's) is caught
+    // up too, and a target kept past it would come back at the next play. Reads `pending`
     // untracked so neither the commit nor this Effect's own clear re-triggers it;
     // it tracks only the live position + video id (both fire on the WS tick).
     Effect::new(move |prev_vid: Option<i64>| -> i64 {
@@ -295,12 +302,24 @@ pub fn Player(
         if prev_vid.is_some_and(|p| p != vid) {
             seek_pending.set(None);
         } else if let Some(p) = seek_pending.get_untracked() {
-            if seek_display_ms(false, 0, live, Some(p), now_ms()) != p.target_ms {
+            if !p.holds(live, now_ms()) {
                 seek_pending.set(None);
             }
         }
         vid
     });
+    let shown = move || {
+        seek_display_ms(
+            seek_dragging.get(),
+            seek_drag_ms.get(),
+            position(),
+            seek_pending.get(),
+            now_ms(),
+        )
+    };
+    if let Some(shown_ms) = shown_ms {
+        Effect::new(move |_| shown_ms.set(shown()));
+    }
     let seek_back = move |_| do_seek(seek_target_ms(position(), -10_000, duration()));
     let seek_fwd = move |_| do_seek(seek_target_ms(position(), 10_000, duration()));
 
@@ -413,16 +432,7 @@ pub fn Player(
                     min="0"
                     max=move || duration().to_string()
                     step="1000"
-                    prop:value=move || {
-                        seek_display_ms(
-                            seek_dragging.get(),
-                            seek_drag_ms.get(),
-                            position(),
-                            seek_pending.get(),
-                            now_ms(),
-                        )
-                            .to_string()
-                    }
+                    prop:value=move || shown().to_string()
                     prop:disabled=move || !has_content.get()
                     on:pointerdown=move |_| {
                         seek_committed.set(None); // a new drag may land on the old value
@@ -478,14 +488,11 @@ pub fn Player(
                     </button>
                     <span class="player-pos" data-testid="player-pos">
                         {move || {
-                            let p = seek_display_ms(
-                                seek_dragging.get(),
-                                seek_drag_ms.get(),
-                                position(),
-                                seek_pending.get(),
-                                now_ms(),
-                            );
-                            format!("{} / {}", format_position(p), format_position(duration()))
+                            format!(
+                                "{} / {}",
+                                format_position(shown()),
+                                format_position(duration()),
+                            )
                         }}
                     </span>
                     <button
@@ -555,6 +562,8 @@ pub fn Player(
                     <option value="loop">"Opakovať"</option>
                 </select>
             </div>
+
+            {children.map(|children| children())}
 
             // --- live A/V preview slot (click-to-start; offered only while the
             // pipeline decodes, incl. an off-program dub on the Dabing page; a

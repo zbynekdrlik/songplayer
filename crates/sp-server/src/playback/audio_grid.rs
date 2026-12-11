@@ -110,6 +110,9 @@ pub struct AudioGridBuffer {
     /// ([`end_source`](Self::end_source)).
     source_ended: bool,
     overflows: u64,
+    /// #376: a rise: the samples of it done, and how many it has; nothing is
+    /// left of it when they are equal ([`raise_from`](Self::raise_from)).
+    rise: (usize, usize),
     /// True once an overflow WARN has been emitted this song; a latch so the log
     /// carries at most one overflow warning per song. Cleared by [`clear`].
     warned_overflow: bool,
@@ -130,6 +133,7 @@ impl AudioGridBuffer {
             flowing: false,
             source_ended: false,
             overflows: 0,
+            rise: (0, 0),
             warned_overflow: false,
         }
     }
@@ -166,6 +170,8 @@ impl AudioGridBuffer {
                 fifo.push_back(s);
             }
         }
+        let pushed_at = self.level_samples() - n;
+        self.rise_on(pushed_at);
         self.enforce_cap();
     }
 
@@ -291,6 +297,25 @@ impl AudioGridBuffer {
         (self.head == Some(expected), drop - pad)
     }
 
+    /// Let the sound rise from 0 to full over `over` samples from the buffered
+    /// sample `from` on (#376: a cut sound starts with no click), the samples
+    /// pushed later included.
+    pub fn raise_from(&mut self, from: usize, over: usize) {
+        self.rise = (0, over);
+        self.rise_on(from);
+    }
+
+    /// What is left of the rise, over the buffered samples from `from` on.
+    fn rise_on(&mut self, from: usize) {
+        let (done, over) = self.rise;
+        for ch in &mut self.fifo {
+            for (k, sample) in (done..over).zip(ch.iter_mut().skip(from)) {
+                *sample *= k as f32 / over as f32;
+            }
+        }
+        self.rise.0 = over.min(done + self.level_samples().saturating_sub(from));
+    }
+
     /// Prepend `k` samples of silence to every channel; the head moves back.
     fn pad_front(&mut self, k: usize) {
         for ch in &mut self.fifo {
@@ -393,6 +418,7 @@ impl AudioGridBuffer {
         self.fifo = Vec::new();
         self.head = None;
         self.warned_overflow = false;
+        self.rise = (0, 0);
         self.flowing = false;
         self.source_ended = false;
     }

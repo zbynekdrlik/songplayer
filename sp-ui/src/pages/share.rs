@@ -1,18 +1,36 @@
 //! #360: `/zdielat` — share this computer's screen, a tab or a window with
 //! its sound as the program source "Zdieľanie NB" (design: #360 comment
 //! 7487172530). Opened on the operator's notebook through the public
-//! https address; no tab of its own (the Program control links here).
+//! https address; no tab of its own (the Program page links here).
 //!
 //! The capture, the encoding and the socket are `screen_share.js`'s; this
 //! page starts and stops it and shows the server's status line
 //! (`sp_core::screen_share::status_line_sk`). Testids: `share-page`,
 //! `share-start`, `share-stop`, `share-status`, `share-error`,
-//! `share-choices`, `share-insecure`.
+//! `share-choices`, `share-insecure`, `share-sound-note`.
+//!
+//! #360 owner trial #2: the page cuts the share to program itself, so one
+//! tab does it all, with the app's one program state and cut button
+//! (`components::program`, #379; a refused cut reads under the program bar):
+//! `share-cut-on` "Dať na program" while THIS page's share is connected and
+//! the share is not on program; `share-cut-back` "Späť na program: <name>"
+//! while the share is on program (also after the share stopped), to the
+//! last other source this page saw on program, else Blank
+//! (`sp_core::screen_share::{remember_back, cut_back_target}`). Testids:
+//! `share-program`, `share-program-state`, `share-cut-on`,
+//! `share-cut-back` (neutral, never red: neither's source is on program).
 
 use leptos::prelude::*;
-use sp_core::screen_share::{CHOICES_SK, INSECURE_SK, ShareStatus, status_line_sk};
+use sp_core::config::PROGRAM_SHARE_ID;
+use sp_core::screen_share::{
+    CHOICES_SK, INSECURE_SK, SOUND_NOTE_SK, ShareStatus, cut_back_label_sk, cut_back_target,
+    program_line_sk, remember_back, status_line_sk,
+};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
+
+use crate::components::program::{CutButton, Program, source_name};
+use crate::store::DashboardStore;
 
 #[wasm_bindgen(module = "/screen_share.js")]
 extern "C" {
@@ -47,6 +65,29 @@ pub fn SharePage() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let running = StoredValue::new_local(None::<Running>);
     let sharing = RwSignal::new(false);
+
+    // #360 trial #2: what is on program, and the cut from this page.
+    let store = expect_context::<DashboardStore>();
+    let on_program = expect_context::<Program>().source;
+    // Memos, so an unchanged poll never touches the block.
+    let share_on_program = Memo::new(move |_| on_program.get() == Some(PROGRAM_SHARE_ID));
+    let connected = Memo::new(move |_| status.get().is_some_and(|s| s.connected));
+    // The last other source seen on program: where "back" goes.
+    let remembered = RwSignal::new(None::<i64>);
+    Effect::new(move |_| {
+        let now = on_program.get();
+        let next = remember_back(remembered.get_untracked(), now);
+        if next != remembered.get_untracked() {
+            remembered.set(next);
+        }
+    });
+    let back_target = Memo::new(move |_| cut_back_target(remembered.get()));
+    let back_label = move || {
+        let name = store
+            .playlists
+            .with(|all| source_name(Some(back_target.get()), all));
+        cut_back_label_sk(&name)
+    };
 
     let stop = move || {
         running.update_value(|r| {
@@ -95,9 +136,10 @@ pub fn SharePage() -> impl IntoView {
         <section class="share-page" data-testid="share-page">
             <h2>"Zdieľať tento počítač"</h2>
             <p class="share-intro">
-                "Obraz a zvuk tohto počítača pôjdu do SongPlayera ako zdroj „Zdieľanie NB“. Na program ho dáte v ovládaní Programu."
+                "Obraz a zvuk tohto počítača pôjdu do SongPlayera ako zdroj „Zdieľanie NB“. Na program ho dáte tu, alebo v lište Programu hore."
             </p>
             <p class="share-choices" data-testid="share-choices">{CHOICES_SK}</p>
+            <p class="share-sound-note" data-testid="share-sound-note">{SOUND_NOTE_SK}</p>
             {(!secure).then(|| view! {
                 <p class="share-insecure" data-testid="share-insecure">{INSECURE_SK}</p>
             })}
@@ -128,6 +170,26 @@ pub fn SharePage() -> impl IntoView {
             <p class="share-error" data-testid="share-error">
                 {move || error.get().unwrap_or_default()}
             </p>
+            <div class="share-program" data-testid="share-program">
+                <p
+                    class="share-program-state"
+                    class:share-program-on=move || share_on_program.get()
+                    data-testid="share-program-state"
+                >
+                    {move || program_line_sk(on_program.get())}
+                </p>
+                <Show when=move || { connected.get() && !share_on_program.get() }>
+                    <CutButton source=PROGRAM_SHARE_ID testid="share-cut-on" class="cut-main"
+                        title="Strih na program — obraz a zvuk tohto počítača">
+                        "Dať na program"
+                    </CutButton>
+                </Show>
+                <Show when=move || share_on_program.get()>
+                    <CutButton source=back_target testid="share-cut-back" class="cut-main">
+                        {back_label}
+                    </CutButton>
+                </Show>
+            </div>
         </section>
     }
 }

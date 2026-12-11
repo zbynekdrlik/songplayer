@@ -94,12 +94,13 @@ test("a presentation is made, filled with files in parts, reordered, played and 
     .poll(async () => (await (await request.get("/__mock/play-video-calls")).json()).calls.length)
     .toBe(1);
   const mock = await (await request.get("/__mock/presentations")).json();
-  const [id, pres] = Object.entries(mock.presentations)[0] as [string, { items: { kind: string; video_id: number }[] }];
+  const [id, pres] = Object.entries(mock.presentations)[0] as [
+    string,
+    { items: { id: number; kind: string; video_id: number }[] },
+  ];
   const call = (await (await request.get("/__mock/play-video-calls")).json()).calls[0];
-  expect(call).toEqual({
-    playlist_id: Number(id),
-    video_id: pres.items.find((i) => i.kind === "video")!.video_id,
-  });
+  const tapped = pres.items.find((i) => i.kind === "video")!;
+  expect(call).toEqual({ playlist_id: Number(id), video_id: tapped.video_id, item_id: tapped.id });
 
   // Remove the picture.
   await image.getByTestId("presentation-item-menu").click();
@@ -115,7 +116,7 @@ test("a presentation is made, filled with files in parts, reordered, played and 
   const cut = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/v1/program/cut"));
   await page.getByTestId("presentation-to-program").click();
   expect((await cut).postDataJSON()).toEqual({ source: Number(id) });
-  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia je na programe.");
+  await expect(page.getByTestId("presentation-to-program")).toHaveText("● Na programe");
 
   // Deleting (in the page's ⋯) asks once more, then the presentation is gone.
   await page.getByTestId("presentation-menu").click();
@@ -256,6 +257,60 @@ test("the page redesign: tiles show a thumbnail, rename in place, drag to reorde
   await expect(page.getByTestId("presentation-item").nth(2).locator(".pres-now")).toHaveText("HRÁ");
   await page.getByTestId("presentation-prev").click();
   await expect.poll(calls).toEqual([order[1], order[2], order[1]]);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a presentation being deleted is not read again before the list knows it is gone", async ({ page, request }) => {
+  await openPage(page);
+  await makePresentation(page, "Na zmazanie");
+  // The playlists answer after the delete comes 2.5 s late: the page's 2 s
+  // read of the presentation falls inside, and must not ask for it.
+  let held = false;
+  await page.route("**/api/v1/playlists", async (route) => {
+    if (held) await new Promise((go) => setTimeout(go, 2500));
+    await route.continue();
+  });
+  const missing: string[] = [];
+  page.on("response", (r) => {
+    if (r.status() === 404 && /\/api\/v1\/presentations\/\d+/.test(r.url())) missing.push(r.url());
+  });
+  await page.getByTestId("presentation-menu").click();
+  await page.getByTestId("presentation-delete").click();
+  held = true;
+  await page.getByTestId("presentation-delete").click();
+  await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia zmazaná.", { timeout: 10000 });
+  await expect(page.getByTestId("presentation-none")).toBeVisible();
+  expect(missing, "no read of the deleted presentation").toEqual([]);
+  await page.unroute("**/api/v1/playlists");
+  expect((await (await request.get("/__mock/presentations")).json()).presentations).toEqual({});
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("files land in the order they were shared, even when the first one uploads slower (#372)", async ({
+  page,
+  request,
+}) => {
+  await openPage(page);
+  await makePresentation(page, "Poradie");
+  // The first file's parts are answered 1.5 s late: sent at the same time,
+  // the second file would finish first and land first.
+  await request.post("/__mock/presentations-part-delay", { data: { name: "Prvá.png", ms: 1500 } });
+  await page.getByTestId("presentation-files").setInputFiles([
+    { name: "Prvá.png", mimeType: "image/png", buffer: Buffer.alloc(2000, 1) },
+    { name: "Druhá.mp3", mimeType: "audio/mpeg", buffer: Buffer.alloc(1000, 4) },
+    { name: "Tretia.png", mimeType: "image/png", buffer: Buffer.alloc(500, 2) },
+  ]);
+  // A second pick while the first is still sending goes after it.
+  await expect(page.getByTestId("presentation-sending")).toHaveCount(3);
+  await page.getByTestId("presentation-files").setInputFiles([
+    { name: "Štvrtá.png", mimeType: "image/png", buffer: Buffer.alloc(300, 3) },
+  ]);
+  await expect(page.getByTestId("presentation-item")).toHaveCount(4, { timeout: 15000 });
+  await expect(titles(page)).toHaveText(["Prvá", "Druhá", "Tretia", "Štvrtá"]);
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const stored = (Object.values(mock.presentations)[0] as { items: { title: string }[] }).items.map((i) => i.title);
+  expect(stored, "the server got them in the shared order").toEqual(["Prvá", "Druhá", "Tretia", "Štvrtá"]);
+  await expect(page.getByTestId("presentation-sending")).toHaveCount(0);
   expect(realConsoleErrors()).toEqual([]);
 });
 

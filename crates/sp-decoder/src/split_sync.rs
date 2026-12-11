@@ -10,6 +10,10 @@ use crate::error::DecoderError;
 use crate::stream::{AudioStream, FramePoll, VideoStream};
 use crate::types::{DecodedAudioFrame, DecodedVideoFrame};
 
+#[path = "split_sync_part.rs"]
+mod part;
+pub use part::EDGE_FADE_MS;
+
 /// What [`SplitSyncedDecoder::next_synced_within`] found (#318).
 #[derive(Debug)]
 pub enum Synced {
@@ -20,6 +24,10 @@ pub enum Synced {
     /// The next picture was not ready within the wait: the audio may go on
     /// on the held picture ([`SplitSyncedDecoder::next_late`]).
     NotReady,
+    /// A presentation item's picture stands (#376, `split_sync_part.rs`): the
+    /// last one again at this time (ms), with the audio up to it plus the
+    /// lead. Never for a song.
+    Stands(u64, Vec<DecodedAudioFrame>),
 }
 
 /// The steps held while the next picture is late (#318,
@@ -70,6 +78,16 @@ pub(crate) fn is_duration_mismatch(v_dur: u64, a_dur: u64) -> bool {
 /// for minutes: the audio past the bound is never read, and the pacer counts
 /// that song's end as ONE `underrun_end`, so the ledger names the file.
 pub const AUDIO_PAST_VIDEO_MAX_MS: u64 = 15_000;
+
+/// The most sound one take hands out, from its first chunk's time (ms).
+///
+/// A structural bound, far above any use: a picture's take spans the gap to
+/// the picture before it plus the lead, and the pacer keeps 2 s of sound at
+/// most, so a gap over ~1.75 s lost sound to that cap already. Sound for a
+/// gap of up to this bound less the lead comes out exactly as before. A
+/// deadline gone wrong then gives a short, wrong result, never a whole file
+/// read into memory at once (#376).
+pub const AUDIO_READ_MAX_MS: u64 = 10_000;
 
 /// The cadence of the held steps when the video reports no usable frame rate
 /// (#257).
@@ -147,14 +165,23 @@ impl HeldTail {
     /// first step one frame after it; with no frame delivered since the seek,
     /// the seek's own position, the first step on it (the bound then counts
     /// from there).
-    fn next_ms(&mut self, frame_rate: (u32, u32)) -> Option<u64> {
+    ///
+    /// #376: an item's steps end before `item_end_ms` instead, however far
+    /// that is.
+    fn next_ms(&mut self, frame_rate: (u32, u32), item_end_ms: Option<u64>) -> Option<u64> {
         let (base, first) = match self.late_ms.or(self.last_frame_ms) {
             Some(ms) => (ms, 1),
             None => (self.origin_ms, 0),
         };
         let at = base + held_offset_ms(first + self.steps, frame_rate);
         let real = self.last_frame_ms.unwrap_or(base);
-        if at > real + AUDIO_PAST_VIDEO_MAX_MS {
+        let past = match item_end_ms {
+            // Both parts of `at` are rounded down to a ms: a step 1 ms before
+            // the end is the one at it.
+            Some(end) => at + 1 >= end,
+            None => at > real + AUDIO_PAST_VIDEO_MAX_MS,
+        };
+        if past {
             return None;
         }
         self.steps += 1;
@@ -213,6 +240,8 @@ pub struct SplitSyncedDecoder {
     /// How long it may stay away before the song fails
     /// ([`AUDIO_PAST_VIDEO_MAX_MS`]; tests shorten it).
     stall_limit: Duration,
+    /// #376: a presentation item's points and fade (`split_sync_part.rs`).
+    part: Option<part::Playing>,
 }
 
 impl std::fmt::Debug for SplitSyncedDecoder {
@@ -294,6 +323,7 @@ impl SplitSyncedDecoder {
             late_counts: (0, 0),
             stall_since: None,
             stall_limit: Duration::from_millis(AUDIO_PAST_VIDEO_MAX_MS),
+            part: None,
         })
     }
 
@@ -347,8 +377,10 @@ impl SplitSyncedDecoder {
     /// The VIDEO reader's own duration (ms), as its container says (#277):
     /// what an early end of the picture is measured against.
     /// [`duration_ms`](Self::duration_ms) is the audio's, the master clock.
+    /// #376: at most a trimmed item's armed end point.
     pub fn video_duration_ms(&self) -> u64 {
-        self.video.duration_ms()
+        let whole = self.video.duration_ms();
+        self.end_point_ms().map_or(whole, |end| end.min(whole))
     }
 
     /// Video width in pixels.
@@ -387,6 +419,7 @@ impl SplitSyncedDecoder {
         );
         self.video.seek(video_ms)?;
         self.audio.seek(position_ms)?;
+        self.part_seeked(position_ms);
         self.pending_audio.clear();
         self.pending_video_target_ms = Some(position_ms);
         self.audio_eos = false;
@@ -410,10 +443,17 @@ impl SplitSyncedDecoder {
     pub fn next_synced(
         &mut self,
     ) -> Result<Option<(DecodedVideoFrame, Vec<DecodedAudioFrame>)>, DecoderError> {
-        match self.next_synced_within(None)? {
-            Synced::Frame(video, audio) => Ok(Some((video, audio))),
-            // `NotReady` needs a wait; with none the read blocks.
-            Synced::Ended | Synced::NotReady => Ok(None),
+        let mut before = Vec::new();
+        loop {
+            match self.next_synced_within(None)? {
+                Synced::Frame(video, audio) => {
+                    before.extend(audio);
+                    return Ok(Some((video, before)));
+                }
+                Synced::Stands(_, audio) => before.extend(audio),
+                // `NotReady` needs a wait; with none the read blocks.
+                Synced::Ended | Synced::NotReady => return Ok(None),
+            }
         }
     }
 
@@ -434,7 +474,13 @@ impl SplitSyncedDecoder {
         if self.held.video_ended {
             return Ok(Synced::Ended);
         }
-        let polled = self.next_target_video_frame(wait)?;
+        if let Some((at_ms, audio)) = self.next_standing()? {
+            return Ok(Synced::Stands(at_ms, audio));
+        }
+        let polled = match self.take_ahead() {
+            Some(video) => FramePoll::Ready(Some(video)),
+            None => self.next_target_video_frame(wait)?,
+        };
         if !matches!(polled, FramePoll::NotReady) {
             self.stall_since = None;
         }
@@ -446,6 +492,10 @@ impl SplitSyncedDecoder {
             }
             FramePoll::NotReady => return self.not_ready(),
         };
+        if self.stands_before(&video) {
+            self.set_ahead(video);
+            return self.next_synced_within(wait);
+        }
         self.held.last_frame_ms = Some(video.timestamp_ms);
         self.held.late_ms = None;
         let audio_frames = self.take_audio_until(video.timestamp_ms + self.audio_lead_ms)?;
@@ -519,11 +569,17 @@ impl SplitSyncedDecoder {
     /// when the seek landed past the last frame. `None` while the video
     /// plays, once every audio sample went out ([`audio_ended`](Self::audio_ended)),
     /// and past [`AUDIO_PAST_VIDEO_MAX_MS`] (the rest is never read).
+    ///
+    /// #376: an item's go on to where it ends
+    /// ([`item_end_ms`](Self::item_end_ms)), with no audio once that is all
+    /// out: the last of it was read the lead ahead, and the picture fades with
+    /// what still plays.
     pub fn next_held(&mut self) -> Result<Option<(u64, Vec<DecodedAudioFrame>)>, DecoderError> {
-        if !self.held.video_ended || self.audio_ended() {
+        let item_end_ms = self.item_end_ms();
+        if !self.held.video_ended || (self.audio_ended() && item_end_ms.is_none()) {
             return Ok(None);
         }
-        let Some(at_ms) = self.held.next_ms(self.video.frame_rate()) else {
+        let Some(at_ms) = self.held.next_ms(self.video.frame_rate(), item_end_ms) else {
             return Ok(None);
         };
         let audio = self.take_audio_until(at_ms + self.audio_lead_ms)?;
@@ -540,11 +596,18 @@ impl SplitSyncedDecoder {
     /// Every audio chunk at or before `deadline`: the chunks already waiting
     /// first, then a read until a chunk lands past it (kept for the next
     /// call) or the reader ends (#257: [`audio_ended`](Self::audio_ended)).
+    /// Never a chunk more than [`AUDIO_READ_MAX_MS`] past the first one taken:
+    /// it waits for the next take.
     fn take_audio_until(&mut self, deadline: u64) -> Result<Vec<DecodedAudioFrame>, DecoderError> {
         let mut audio_frames: Vec<DecodedAudioFrame> = Vec::new();
+        let mut first: Option<u64> = None;
+        let mut takes = |at: u64| {
+            let from = *first.get_or_insert(at);
+            at <= deadline && at <= from + AUDIO_READ_MAX_MS
+        };
 
         while let Some(front) = self.pending_audio.front() {
-            if front.timestamp_ms <= deadline {
+            if takes(front.timestamp_ms) {
                 audio_frames.push(self.pending_audio.pop_front().unwrap());
             } else {
                 break;
@@ -559,12 +622,12 @@ impl SplitSyncedDecoder {
         // bounded at `audio_lead_ms` plus one chunk.
         if self.pending_audio.is_empty() {
             loop {
-                let Some(af) = self.audio.next_samples()? else {
+                let Some(af) = self.next_chunk()? else {
                     // #257: the audio ended; `audio_ended` says so.
                     self.audio_eos = true;
                     break;
                 };
-                if af.timestamp_ms <= deadline {
+                if takes(af.timestamp_ms) {
                     audio_frames.push(af);
                 } else {
                     self.pending_audio.push_back(af);
@@ -591,10 +654,21 @@ impl SplitSyncedDecoder {
     /// picture not ready returns [`FramePoll::NotReady`] and the fast-forward
     /// goes on where it was at the next call. After a late run a frame at or
     /// before its last step is dropped, the first one past it ends the run.
+    ///
+    /// #376, for a presentation item only:
+    ///
+    /// - a picture at or past the armed end point is the end-of-stream;
+    /// - the first picture after a seek is the one that STANDS at the target
+    ///   (the last one before it), at the target's time, and the next one
+    ///   follows ([`set_ahead`](Self::set_ahead));
+    /// - with a point set the fast-forward has no frame bound;
+    /// - the fast-forward returns [`FramePoll::NotReady`] once `wait` is over,
+    ///   so a stop or another seek is served in the middle of a long one.
     fn next_target_video_frame(
         &mut self,
         wait: Option<Duration>,
     ) -> Result<FramePoll, DecoderError> {
+        let slice_end = self.search_slice_end(wait);
         loop {
             let polled = match wait {
                 None => FramePoll::Ready(self.video.next_frame()?),
@@ -603,7 +677,7 @@ impl SplitSyncedDecoder {
             let FramePoll::Ready(frame) = polled else {
                 return Ok(FramePoll::NotReady);
             };
-            let Some(v) = frame else {
+            let Some(v) = frame.filter(|v| !self.is_past_end_point(v.timestamp_ms)) else {
                 // End-of-stream before reaching the target: no frame left, and
                 // the last one decoded is what the audio past it plays on (#257).
                 if self.pending_video_target_ms.take().is_some() {
@@ -619,17 +693,33 @@ impl SplitSyncedDecoder {
                 if v.timestamp_ms < target {
                     // A pre-target frame (a keyframe-landing artefact) — discard it.
                     self.seek_discarded += 1;
-                    if self.seek_discarded == MAX_SEEK_DISCARD_FRAMES {
+                    if self.seek_discarded == MAX_SEEK_DISCARD_FRAMES && !self.is_trimmed() {
                         // Bound reached: deliver whatever comes next rather than spinning.
                         self.pending_video_target_ms = None;
                         self.seek_skipped = None;
                     } else {
                         self.seek_skipped = Some(v);
                     }
+                    if let Some(slice_end) = slice_end {
+                        // A long search that finds pictures is no stall.
+                        self.stall_since = None;
+                        if Instant::now() >= slice_end {
+                            return Ok(FramePoll::NotReady);
+                        }
+                    }
                     continue;
                 }
                 self.pending_video_target_ms = None;
-                self.seek_skipped = None;
+                let skipped = self.seek_skipped.take();
+                if let Some(standing) = skipped.filter(|_| self.part.is_some())
+                    && v.timestamp_ms > target
+                {
+                    self.set_ahead(v);
+                    return Ok(FramePoll::Ready(Some(DecodedVideoFrame {
+                        timestamp_ms: target,
+                        ..standing
+                    })));
+                }
             }
             if self.late.line_ms.is_some_and(|line| v.timestamp_ms <= line) {
                 // #318: older than the audio line the late steps carried.

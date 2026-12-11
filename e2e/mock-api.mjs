@@ -790,7 +790,8 @@ let playVideoCalls = [];
 app.post("/api/v1/playlists/:id/play-video", (req, res) => {
   const playlist_id = Number(req.params.id);
   const video_id = Number(req.body && req.body.video_id);
-  playVideoCalls.push({ playlist_id, video_id });
+  const item_id = req.body?.item_id;
+  playVideoCalls.push({ playlist_id, video_id, ...(item_id === undefined ? {} : { item_id }) });
   // #300: the Dabing playlist plays every video of the Dabing section (the
   // server's `models_dabing::dabing_video_membership`), whatever playlist the
   // video belongs to, and refuses any other (404); a row not downloaded yet
@@ -827,15 +828,14 @@ app.post("/api/v1/playlists/:id/play-video", (req, res) => {
   // #362: a presentation's tile plays off program, as the server's engine
   // tells it (the page's ⏮ / ⏭ step from the tile that plays).
   const pres = presentations.get(playlist_id);
-  const presItem = pres && pres.items.find((i) => i.video_id === video_id);
+  const presItem = pres && pres.items.find((i) => i.video_id === video_id && (item_id === undefined || i.id === item_id));
+  if (pres && !presItem) return res.status(404).type("text/plain").send("no such item");
   if (presItem) {
     playingOffAir.add(playlist_id);
     broadcastPlaybackState(playlist_id, "WaitingForScene", "Playing");
-    const now = JSON.stringify({
-      type: "NowPlaying",
-      data: { playlist_id, video_id, song: presItem.title, artist: "", position_ms: 0, duration_ms: 200000 },
-    });
-    for (const ws of wsClients) sendLive(ws, now);
+    // #376: the server plays from the item's start point; the bar is the
+    // whole file's.
+    tellPresentation(playlist_id, presItem, presItem.start_ms ?? 0);
     res.status(204).end();
     return;
   }
@@ -855,11 +855,55 @@ let presUploads = new Map(); // uid -> {id, name, size, got: Set, bytes}
 let presNext = 7000;
 let presRenames = []; // {item, title} per rename, for the specs
 let presThumbAsks = []; // item ids whose thumbnail the page asked
+// #372: `/__mock/presentations-part-delay {name, ms}` holds every part answer
+// of the upload with that file name (a slow first file).
+let presPartDelay = null;
 function presOf(req, res) {
   const p = presentations.get(Number(req.params.id));
   if (!p) res.status(404).type("text/plain").send("no such presentation");
   return p;
 }
+// #376: what each presentation plays, so a seek (paused or not) is told to the
+// dashboard as the server tells it.
+const presPlaying = new Map();
+function tellPresentation(playlist_id, item, position_ms) {
+  presPlaying.set(playlist_id, item);
+  const now = JSON.stringify({
+    type: "NowPlaying",
+    data: { playlist_id, video_id: item.video_id, song: item.title, artist: "", position_ms, duration_ms: item.duration_ms },
+  });
+  for (const ws of wsClients) sendLive(ws, now);
+}
+// An item's points and fade (`sp_core::presentation_trim::Trim::checked`).
+app.put("/api/v1/presentations/:id/items/:item/trim", (req, res) => {
+  const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
+  if (res.headersSent) return;
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  if (it.kind === "image") return res.status(400).type("text/plain").send("a picture has no start or end");
+  const start = req.body?.start_ms ?? 0;
+  const end = req.body?.end_ms ?? it.duration_ms;
+  if (end > it.duration_ms || start >= it.duration_ms) return res.status(400).type("text/plain").send("a point lies outside the item");
+  if (start >= end) return res.status(400).type("text/plain").send("the start must be before the end");
+  it.start_ms = start > 0 ? start : null;
+  it.end_ms = end < it.duration_ms ? end : null;
+  res.status(204).end();
+});
+// The first presentation's first item once more: one file twice is one video
+// and two items.
+app.post("/__mock/presentation-twin", (_req, res) => {
+  const [p] = presentations.values();
+  p.items.push({ ...p.items[0], id: presNext++ });
+  res.status(204).end();
+});
+app.put("/api/v1/presentations/:id/items/:item/fade", (req, res) => {
+  const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
+  if (res.headersSent) return;
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  const ms = req.body?.fade_ms;
+  if (it.kind === "image" || !Number.isInteger(ms) || ms < 0 || ms > 10000) return res.status(400).type("text/plain").send("the fade is 10 s at most");
+  it.fade_ms = ms;
+  res.status(204).end();
+});
 app.get("/api/v1/presentations", (_req, res) => {
   res.json([...presentations.entries()].map(([id, p]) => ({ id, name: p.name, items: p.items.length })));
 });
@@ -914,6 +958,10 @@ app.put(
     }
     up.got.add(n);
     up.type = req.get("content-type") || up.type;
+    if (presPartDelay && presPartDelay.name === up.name) {
+      setTimeout(() => res.status(204).end(), presPartDelay.ms);
+      return;
+    }
     res.status(204).end();
   },
 );
@@ -928,7 +976,7 @@ app.post("/api/v1/presentations/:id/uploads/:uid/done", (req, res) => {
   const ext = up.name.split(".").pop().toLowerCase();
   const kind = ["png", "jpg", "jpeg", "webp", "heic"].includes(ext) ? "image" : ["mp3", "wav", "m4a", "flac"].includes(ext) ? "audio" : "video";
   const title = up.name.includes(".") ? up.name.slice(0, up.name.lastIndexOf(".")) : up.name;
-  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true });
+  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000 });
   res.status(202).end();
 });
 app.post("/api/v1/presentations/:id/youtube", (req, res) => {
@@ -936,7 +984,7 @@ app.post("/api/v1/presentations/:id/youtube", (req, res) => {
   if (!p) return;
   const url = String(req.body?.url ?? "");
   if (!/youtu\.?be/.test(url)) return res.status(400).type("text/plain").send("URL does not look like a YouTube video link");
-  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false };
+  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000 };
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title: item.title });
 });
@@ -996,10 +1044,18 @@ app.post("/__mock/presentations-reset", (_req, res) => {
     if (i >= 0) playlists.splice(i, 1);
   }
   presentations = new Map();
+  presPlaying.clear();
   presUploads = new Map();
   presRenames = [];
   presThumbAsks = [];
+  presPartDelay = null;
   playVideoCalls = [];
+  res.status(204).end();
+});
+app.post("/__mock/presentations-part-delay", (req, res) => {
+  const name = String(req.body?.name ?? "");
+  const ms = Number(req.body?.ms ?? 0);
+  presPartDelay = name && ms > 0 ? { name, ms } : null;
   res.status(204).end();
 });
 app.get("/__mock/play-video-calls", (_req, res) => {
@@ -1102,6 +1158,8 @@ app.post("/api/v1/playback/:id/seek", (req, res) => {
   if (seekHoldMs > 0 && Number.isFinite(target)) {
     pendingSeek = { playlist_id: pid, target_ms: target, applyAt: Date.now() + seekHoldMs };
   }
+  // #376: a presentation's bar is told where the seek landed.
+  if (presentations.has(pid) && presPlaying.has(pid)) tellPresentation(pid, presPlaying.get(pid), target);
   res.status(204).end();
 });
 

@@ -366,3 +366,24 @@ fn a_stereo_push_fixes_two_channels() {
     let block = buf.take_boundary_chunk(2);
     assert_eq!(block, vec![vec![1.0f32, 2.0], vec![-1.0, -2.0]]);
 }
+
+/// #376: a rise over 4 samples that only 2 were buffered for goes on over the
+/// next pushes, and is over then; a clear forgets it.
+#[test]
+fn a_rise_goes_on_over_the_samples_pushed_later() {
+    let ones = |n: usize| vec![vec![1.0_f32; n]; 2];
+    let mut buf = AudioGridBuffer::new(48_000);
+    buf.push(&ones(3));
+    buf.raise_from(1, 4);
+    buf.push(&ones(1));
+    buf.push(&ones(3));
+    let out = buf.take_boundary_chunk(7);
+    for ch in out {
+        assert_eq!(ch, [1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
+    }
+    buf.push(&ones(1));
+    buf.raise_from(0, 4);
+    buf.clear();
+    buf.push(&ones(4));
+    assert_eq!(buf.take_boundary_chunk(4)[0], [1.0; 4]);
+}

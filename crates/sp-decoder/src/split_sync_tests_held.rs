@@ -470,3 +470,20 @@ fn a_video_of_unknown_duration_is_asked_the_position_itself() {
     assert!(dec.seek(1_250).is_err(), "the video refused 1250");
     assert_eq!(*seeks.lock().unwrap(), vec![1_250]);
 }
+
+/// #376: one take hands out at most `AUDIO_READ_MAX_MS` of sound from its
+/// first chunk, whatever its deadline; the rest waits, in order, for the next
+/// take. A picture's take spans far less: songs read as before.
+#[test]
+fn one_take_of_sound_is_bounded_from_its_first_chunk() {
+    let (mut dec, _) = decoder(&[0], 1, &every(0, 60_000, 1_000));
+    let mut take = |deadline| -> Vec<u64> {
+        let audio = dec.take_audio_until(deadline).expect("mocks never fail");
+        audio.iter().map(|a| a.timestamp_ms).collect()
+    };
+    assert_eq!(take(3_000), every(0, 3_000, 1_000), "a deadline as ever");
+    assert_eq!(take(u64::MAX), every(4_000, 14_000, 1_000));
+    assert_eq!(take(20_000), every(15_000, 20_000, 1_000));
+    assert_eq!(take(u64::MAX), every(21_000, 31_000, 1_000));
+    assert_eq!(take(u64::MAX), every(32_000, 42_000, 1_000));
+}

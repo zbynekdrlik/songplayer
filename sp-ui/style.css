@@ -17,6 +17,15 @@
     --warning: #f0b43c;
     --border: #2c3050;
     --radius: 8px;
+    /* #379: the most the program bar takes (3 rows of sources): what else is
+       sticky, or is scrolled to, stays under it. */
+    --program-bar-max: 116px;
+}
+html {
+    scroll-padding-top: calc(var(--program-bar-max) + 8px);
+    /* A page long enough for a scrollbar must not narrow the program bar: its
+       cut buttons would move. */
+    scrollbar-gutter: stable;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -148,6 +157,145 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+/* ---- The program bar (#209, #379) ---- */
+
+/* Every button that cuts the program (`CutButton`). RED = its source is on
+   program, nothing else. No state changes a button's size: its neighbours
+   are cuts too and must not move. */
+.cut-btn {
+    background: var(--bg-raised);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.cut-btn:hover:not(:disabled) { border-color: var(--text-dim); }
+/* #221: a playlist the server refuses to cut to (inactive / no scene). */
+.cut-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* A page's own main cut ("Na program", "Dať na program"): large, neutral. */
+.cut-btn.cut-main {
+    min-height: 44px;
+    padding: 8px 22px;
+    font-size: 15px;
+    border: 2px solid var(--text);
+}
+.cut-btn.cut-on, .cut-btn.cut-on:hover:not(:disabled) {
+    background: var(--error);
+    border-color: var(--error);
+    color: #fff;
+}
+
+/* On every page, first in `.app-main` and stuck to its top. The amber border
+   is the warning that a click here switches the program at once: only cuts
+   are inside. Two rows of sources are reserved, a third is added when they
+   need it, more scroll. */
+.program-control {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 84px;
+    gap: 4px 12px;
+    padding: 6px 10px;
+    background: var(--bg-card);
+    border: 2px solid var(--warning);
+}
+.program-now { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.program-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.program-title {
+    flex: none;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+}
+.program-title-on { color: var(--error); }
+.program-source, .program-transition, .program-warning {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.program-source { font-weight: 700; }
+.program-warning { color: var(--warning); font-size: 12px; font-weight: 600; }
+/* #215: the transition every cut uses (text only, never re-mounted). */
+.program-transition { color: var(--text-dim); font-size: 11px; min-height: 1.45em; }
+.program-scroll {
+    position: relative; /* `show_on_program` reads a button's place in it */
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 65px;
+    max-height: 100px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+}
+.program-group { display: contents; }
+.program-group-label {
+    flex: none;
+    margin: 0 2px 0 6px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.program-group:first-child .program-group-label { margin-left: 0; }
+.program-cut { height: 30px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+.program-scroll .program-cut { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* #245: Blank, SongPlayer's own black, in its own place: always in reach,
+   never moved by a source that comes or goes. */
+.program-cut-blank { height: auto; border-style: dashed; border-color: var(--text-dim); }
+/* A refused or failed cut: over the page, so nothing moves. */
+.program-error {
+    position: absolute;
+    top: 100%;
+    left: 10px;
+    max-width: calc(100% - 20px);
+    margin-top: 4px;
+    padding: 6px 10px;
+    border: 1px solid var(--error);
+    border-radius: var(--radius);
+    background: var(--bg-card);
+    color: var(--error);
+    font-size: 0.85rem;
+    pointer-events: none;
+}
+.program-error:empty { display: none; }
+@media (max-width: 1150px) {
+    :root { --program-bar-max: 141px; }
+    .program-control { grid-template-columns: minmax(0, 1fr) 84px; }
+    .program-now { grid-column: 1 / -1; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 14px; }
+}
+/* Phone: one line, then ONE row of sources swiped sideways beside Blank. A
+   mouse cannot swipe: a narrow window on a computer keeps the rows above. */
+@media (max-width: 900px) and (pointer: coarse) {
+    :root { --program-bar-max: 84px; }
+    .program-control { grid-template-columns: minmax(0, 1fr) 76px; gap: 4px 8px; padding: 4px 6px 6px; }
+    .program-now { grid-column: 1 / -1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .program-warning { flex: none; font-size: 11px; }
+    .program-transition { display: none; }
+    .program-title { font-size: 10px; letter-spacing: 0; }
+    .program-scroll {
+        flex-wrap: nowrap;
+        gap: 8px;
+        min-height: 44px;
+        max-height: none;
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain; /* never the browser's Back */
+        scrollbar-width: none;
+    }
+    .program-cut { height: 44px; padding: 0 14px; font-size: 14px; }
+}
+
 /* ---- Content ---- */
 
 .content {
@@ -257,65 +405,8 @@ body {
     }
 }
 
-/* #209: the Program control — SongPlayer's own NDI SP-program (the master
-   switcher). Always rendered (layout-stable); the on-program source is the
-   red "tally" button. Buttons wrap, so a phone never scrolls sideways. */
-.program-control {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 10px 12px;
-    margin-bottom: 12px;
-}
-.program-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 12px;
-    margin-bottom: 8px;
-}
-.program-title { font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
-.program-source { color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; }
-/* #215: the transition every cut uses (text only, never re-mounted). */
-.program-transition { color: var(--text-dim); font-size: 0.85rem; min-width: 0; overflow-wrap: anywhere; }
-.program-buttons { display: flex; flex-direction: column; gap: 6px; }
-/* #248: the cuts grouped Hudba / Prezentácie / Ostatné, a label per row. */
-.program-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
-.program-group-label {
-    width: 84px;
-    flex: none;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-faint);
-}
-.program-title { color: var(--error); font-size: 11px; }
-@media (max-width: 700px) { .program-group-label { width: 100%; } }
-.program-cut {
-    background: var(--bg-input);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 6px 12px;
-    cursor: pointer;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-.program-cut:hover:not(:disabled) { border-color: var(--text-dim); }
-/* #221: a playlist the server refuses to cut to (inactive / no scene). */
-.program-cut:disabled { opacity: 0.5; cursor: not-allowed; }
-/* #245: Blank, SongPlayer's own black — set apart from the sources. */
-.program-cut-blank { border-style: dashed; }
-.program-cut.program-cut-on {
-    background: var(--error);
-    border-color: var(--error);
-    color: #fff;
-    font-weight: 700;
-}
-.program-error { color: var(--error); min-height: 1.2em; font-size: 0.85rem; }
 /* #360: the link to /zdielat and the share page. */
-.program-share-link { display: inline-block; margin-top: 6px; font-size: 0.85rem; color: var(--text-muted, #9aa3c7); }
+.program-share-link { display: inline-block; margin-bottom: 8px; font-size: 0.85rem; color: var(--text-muted, #9aa3c7); }
 .share-page { max-width: 640px; display: flex; flex-direction: column; gap: 12px; }
 .share-page p { margin: 0; }
 .share-choices, .share-intro { color: var(--text-muted, #9aa3c7); font-size: 0.9rem; }
@@ -324,6 +415,11 @@ body {
 .share-buttons button { min-height: 44px; padding: 0 18px; }
 .share-status { min-height: 1.2em; font-weight: 600; }
 .share-error { color: var(--error); min-height: 1.2em; font-size: 0.9rem; }
+.share-sound-note { color: var(--text-muted, #9aa3c7); font-size: 0.9rem; }
+.share-program { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border, #2a3150); border-radius: 8px; }
+.share-program-state { font-weight: 600; }
+.share-program-on { color: var(--error); }
+.share-program button { align-self: flex-start; }
 .playlist-workspace { flex: 1 1 auto; min-width: 0; }
 
 /* The native dropdown is the mobile control — hidden on desktop, where the
@@ -382,7 +478,7 @@ body {
     line-height: 1.2em;
     white-space: nowrap;
 }
-/* On program: the PROGRAM row's red tally (`.program-cut-on`). */
+/* On program: the PROGRAM row's red tally (`.cut-on`). */
 .playlist-selector-row .sel-status.status-on_program {
     background: var(--error);
     border-color: var(--error);
@@ -2179,7 +2275,6 @@ body {
 .presentation-files { display: flex; flex-direction: column; gap: 6px; }
 .presentation-add { display: flex; flex-direction: column; gap: 10px; }
 .presentation-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.presentation-to-program { min-height: 44px; font-weight: 600; }
 .presentation-delete { min-height: 44px; margin-left: auto; }
 
 /* #362 page redesign (owner 8.12.2026, docs/mockups/presentations-v1.html):
@@ -2189,7 +2284,7 @@ body {
 .player-still { color: var(--text-dim); font-size: 13px; padding: 6px 0; }
 
 .pres-page { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
-.pres-side { display: flex; flex-direction: column; gap: 10px; position: sticky; top: 12px; }
+.pres-side { display: flex; flex-direction: column; gap: 10px; position: sticky; top: calc(var(--program-bar-max) + 12px); }
 .pres-h { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); margin: 0; }
 .pres-side .sel-ndi, .pres-side .lock-badge { display: none; }
 .pres-new { display: flex; gap: 6px; }
@@ -2207,8 +2302,6 @@ body {
 .pres-btn:hover:not(:disabled) { border-color: var(--text-dim); }
 .pres-btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .pres-btn-ghost { background: none; border-color: transparent; color: var(--text-dim); font-size: 20px; }
-.pres-btn-air { background: var(--error); border-color: var(--error); color: #fff; font-size: 15px; padding: 10px 22px; }
-.pres-btn-air.on { box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.35); }
 
 .pres-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .pres-status:empty { display: none; }
@@ -2286,12 +2379,28 @@ body {
 .pres-yt { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .pres-player { display: flex; flex-direction: column; gap: 8px; }
 .pres-step { display: flex; gap: 6px; }
+.pres-trim {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+}
+.pres-trim-head { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; font-size: 13px; }
+.pres-trim-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pres-trim-sum { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pres-trim-note { color: var(--warning); }
+.pres-trim-note:empty { display: none; }
+.pres-trim-point, .pres-trim-typed { display: flex; align-items: center; gap: 8px; }
+.pres-trim-label, .pres-trim-unit { font-size: 13px; color: var(--text-dim); }
+.pres-trim .pres-trim-time { width: 84px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.pres-trim .pres-btn, .pres-trim .pres-trim-time { min-height: 44px; }
+.pres-trim-clear { font-size: 14px; }
 
 @media (max-width: 700px) {
     .pres-page { grid-template-columns: 1fr; }
     .pres-side { position: static; }
     .pres-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .pres-btn-air { flex: 1 1 100%; order: 3; }
+    .pres-trim-point { flex: 1 1 100%; }
+    .pres-trim-label { min-width: 72px; }
 }
 
 /* #362: files shared from a phone, waiting for a presentation. */
@@ -2418,7 +2527,7 @@ body {
     border-radius: var(--radius);
     padding: 6px;
     position: sticky;
-    top: 8px;
+    top: calc(var(--program-bar-max) + 8px);
 }
 .settings-cat-btn {
     text-align: left;

@@ -40,9 +40,10 @@ pub(crate) async fn dispatch(engine: &mut PlaybackEngine, cmd: EngineCommand) {
             playlist_id,
             video_id,
             position_ms,
+            part,
         } => {
             engine
-                .handle_play_video(playlist_id, video_id, position_ms)
+                .handle_play_item(playlist_id, video_id, position_ms, part)
                 .await;
         }
         EngineCommand::Seek {

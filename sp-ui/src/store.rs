@@ -163,6 +163,8 @@ pub struct DownloadItem {
 /// Central reactive store provided via Leptos context.
 #[derive(Debug, Clone, Copy)]
 pub struct DashboardStore {
+    /// Moves at every [`DashboardStore::load_playlists`].
+    playlists_asked: StoredValue<u64>,
     pub playlists: RwSignal<Vec<Playlist>>,
     pub now_playing: RwSignal<HashMap<i64, NowPlayingInfo>>,
     pub download_queue: RwSignal<Vec<DownloadItem>>,
@@ -209,6 +211,7 @@ pub struct DashboardStore {
 impl DashboardStore {
     pub fn new() -> Self {
         Self {
+            playlists_asked: StoredValue::new(0),
             playlists: RwSignal::new(vec![]),
             now_playing: RwSignal::new(HashMap::new()),
             download_queue: RwSignal::new(vec![]),
@@ -458,6 +461,21 @@ impl DashboardStore {
                 // Informational; the LiveMixer owns its own fader state via
                 // GET/PATCH /api/v1/mix, so no store update needed.
             }
+        }
+    }
+}
+
+impl DashboardStore {
+    /// Read the playlists (the presentations too) again. Only the newest
+    /// ask's answer lands, so a slow one never takes back a newer list.
+    pub async fn load_playlists(self) {
+        self.playlists_asked.update_value(|n| *n += 1);
+        let mine = self.playlists_asked.get_value();
+        if let Ok(all) = crate::api::get::<Vec<Playlist>>("/api/v1/playlists").await
+            && self.playlists_asked.get_value() == mine
+            && self.playlists.with_untracked(|now| *now != all)
+        {
+            self.playlists.set(all);
         }
     }
 }
