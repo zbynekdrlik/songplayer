@@ -1998,3 +1998,45 @@ juddered on the LED wall): a boundary between two source frames shows both.
 - Box check on a 25 fps song: `/api/v1/ndi/health` `source_fps 25`, MAX's
   `upload_us_p99` (two pictures per boundary now) and `send_late`, and the
   wall's one-refresh runs (`ops\wall_runs.py`) against a 30 fps song.
+
+## A picture is due within the rounding of its time (#381)
+
+- **The finding.** A picture's time is a whole ms: rounded down by
+  `mf_reader.rs`, or to the nearest by a WebM (VP9) stream, which our remux
+  to MP4 keeps (33, 67, 100). The first picture of a map lands exactly on a
+  boundary (`land_origin_on_grid`), so later ones came out up to 1 ms after
+  theirs and one in three waited a slot: 154, 155, 155, 157. At 30 and 60 fps
+  66 of 101 seeks and 34 of 101 resumes did it, and every seek whose frames
+  came some slots late could. 29.97 fps did it from 0:00 around each crossing
+  of the grid (19 pictures passed over in 80 s), a 30 fps VP9 file all the
+  time.
+- **The rule** (`pacer_due.rs`, the one due test of `prepare` and `service`):
+  once the map is landed a picture is due up to 1 ms before its time
+  (`DueEdge::Rounded`). One that comes later than that turns the edge
+  (`AtItsTime`: due at its own time) until one reaches its boundary. So the
+  hysteresis is as wide as the rounding, and 29.97 / 59.94 fps cross the
+  edge once. Each test reads the file's own time: nothing adds up over 2 h.
+- **Unchanged:** the first picture of a map (the sound is anchored on its
+  boundary, so no sample of a song moves) and a picture that is blended toward
+  (`is_blended_gap`: 23.976, 24, 25 fps), which is already shown at 250/256
+  or more when it misses its boundary by under 1 ms.
+- **Known limit:** at 29.97 fps a seek whose frames come late can show one
+  step of two pictures at once and a repeat half a second later (9 of 6 060
+  late seeks in the review's model, 3 806 before). Anchoring on another
+  picture would move the sound.
+- **A/V:** `av_frame_offset` may now read down to −1 ms at 30, 50, 60, 29.97
+  and 59.94 fps: a picture shown up to 1 ms before its time moves the
+  readings by up to 1 ms. Telemetry only; nothing reads it back.
+- **Rounding:** an item's first `pts_ns` is negative (up to a slot) and
+  `pts_100ns` rounds it toward 0 on purpose: the next picture then lands at
+  its boundary or under 100 ns before it, so it is never late.
+- **The song's end:** #277's early end is measured in the file's time and does
+  not move. The last picture may come one slot earlier where it was late
+  before (VP9 at 30 and 60 fps, a drifting rate near a crossing); every sample
+  still plays, the slot of silence after it goes.
+- **Tests:** `pacer_tests_cadence.rs` (every ms over 101 ms, eight rates, both
+  roundings, seek / start / resume / item / song change / lag re-anchor / 2 h /
+  a varying rate). `SOUGHT_SOUND` and `FROM_ZERO` are sums recorded on the
+  code before #381: never re-pin them to make a change pass.
+- **Box check:** the wall gate's 30 fps clip after a seek and after a resume:
+  `/api/v1/ndi/health` `pacing.repeats` and `dropped` +0.

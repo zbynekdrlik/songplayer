@@ -7,18 +7,18 @@
 //! - [`ItemTrack`] is the `SP-program` sender's own (no lock): it follows the
 //!   source of every boundary it serves.
 //!
-//! A play's media clock: the pacer stamps each decoded frame with its pts
-//! from where the play started (`PacedFrame::pts_ns`, 0-based; a seek starts
-//! it again), and the pipeline reports that start (`Started` / `Seeked`
-//! `position_ms`). The engine marks it here ([`ProgramItem::mark`]: playlist,
-//! video, start); the sender applies a playlist's newest mark at that
-//! playlist's next boundary that carries a frame of the item (a live pair,
-//! `SubmitJob::media_pts_100ns`). So the item's media time of a boundary is
-//! `start + pts`, its frame index on the 30 fps grid [`grid_frame`] (for a
-//! 30 fps item, the clip, its own frame number), and the moment its media
-//! time 0 was on the wire, `started_at`, is `wire stamp − media time` of the
-//! first frame after a mark, or after the pts went back (a loop, a restart
-//! the mark has not reached yet).
+//! A play's media clock: the pacer stamps each decoded frame with its pts from
+//! where the play started (`PacedFrame::pts_ns`, 0-based, an item's first one
+//! up to a slot before it, #381; a seek starts it again), and the pipeline
+//! reports that start (`Started` / `Seeked` `position_ms`). The engine marks it
+//! here ([`ProgramItem::mark`]: playlist, video, start); the sender applies a
+//! playlist's newest mark at that playlist's next boundary that carries a frame
+//! of the item (a live pair, `SubmitJob::media_pts_100ns`). So the item's media
+//! time of a boundary is `start + pts`, its frame index on the 30 fps grid
+//! [`grid_frame`] (for a 30 fps item, the clip, its own frame number), and the
+//! moment its media time 0 was on the wire, `started_at`, is `wire stamp −
+//! media time` of the first frame after a mark, or after the pts went back (a
+//! loop, a restart the mark has not reached yet).
 //!
 //! A boundary of another source (a cut, Blank, "OBS manuál") ends the item;
 //! a boundary of the same source with no item frame (paused, a fill, the

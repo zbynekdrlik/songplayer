@@ -1835,16 +1835,109 @@ body {
 }
 
 .player-seek-row { display: flex; flex-direction: column; gap: 6px; }
-.player-seek { width: 100%; accent-color: var(--accent); }
-.player-seek:disabled { opacity: 0.5; }
+/* #380: 44 px to grab, a thin line to see. `--at` (0 to 1) is the place shown;
+   --knob is sp_core::scrub::KNOB_PX. */
+.seek-box {
+    --knob: 20px;
+    --picture: 192px;
+    --x: calc(var(--knob) / 2 + var(--at) * (100% - var(--knob)));
+    position: relative;
+}
+.player-seek {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    cursor: pointer;
+    background: linear-gradient(to right, var(--accent) var(--x), var(--border) var(--x)) center / 100% 6px no-repeat;
+    touch-action: none; /* a drag never scrolls the page */
+    -webkit-tap-highlight-color: transparent;
+}
+.player-seek:disabled { opacity: 0.5; cursor: default; }
+.player-seek:focus-visible { outline: 2px solid var(--accent); outline-offset: -8px; }
+.player-seek::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--text);
+}
+.player-seek::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--text); }
+.player-seek::-moz-range-track { background: none; }
+/* Above the bar, so above the finger; kept inside the Player. Always there:
+   a strip loads while the bar is held. */
+.scrub-bubble {
+    position: absolute;
+    bottom: calc(100% - 4px);
+    left: clamp(0px, calc(var(--x) - var(--picture) / 2), calc(100% - var(--picture)));
+    width: var(--picture);
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    visibility: hidden;
+    pointer-events: none;
+}
+.scrub-bubble.held { visibility: visible; }
+.scrub-box {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: 6px;
+    background: #000;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.6);
+}
+.scrub-strip { display: block; width: 1000%; max-width: none; height: 100%; }
+.scrub-time {
+    padding: 2px 10px;
+    border-radius: 6px;
+    font-size: 1.1em;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+    background: #000;
+}
+/* Over the preview's box: only this page sees it. */
+.paused-picture {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: 4px;
+    background: #000;
+    pointer-events: none;
+}
+.paused-exact { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.paused-note {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    color: #fff;
+    background: rgb(0 0 0 / 0.7);
+}
 
 .player-seek-controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 14px;
 }
 .player-pos { font-variant-numeric: tabular-nums; color: var(--text-dim); min-width: 96px; text-align: center; }
+/* A phone: the time in its own row, the three buttons in one. */
+@media (max-width: 480px) {
+    .player-seek-controls { gap: 8px; }
+    .player-pos { order: -1; flex: 0 0 100%; }
+}
 
 .player-transport {
     display: flex;
@@ -1876,7 +1969,7 @@ body {
     border-radius: var(--radius);
 }
 
-.player-preview { display: flex; flex-direction: column; }
+.player-preview { position: relative; display: flex; flex-direction: column; }
 .player-mixer { display: flex; flex-direction: column; }
 /* #225: the pending line ("Mixér — načítavam…") has the idle line's box, so
    the slot keeps its height until the replay tells the playlist's state. */

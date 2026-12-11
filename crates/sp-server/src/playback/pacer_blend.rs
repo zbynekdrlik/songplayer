@@ -48,12 +48,18 @@ pub struct FrameBlend {
 pub fn blend_weight_q8(into_100ns: i64, gap_100ns: i64, interval_100ns: i64) -> Option<u32> {
     if into_100ns < BLEND_DEAD_BAND_100NS
         || into_100ns >= gap_100ns
-        || gap_100ns <= interval_100ns + BLEND_DEAD_BAND_100NS
-        || gap_100ns >= 2 * interval_100ns - BLEND_DEAD_BAND_100NS
+        || !is_blended_gap(gap_100ns, interval_100ns)
     {
         return None;
     }
     u32::try_from(into_100ns * 256 / gap_100ns).ok()
+}
+
+/// Whether two pictures `gap_100ns` apart are blended between: strictly inside
+/// (one slot, two slots) by the dead band.
+pub(super) fn is_blended_gap(gap_100ns: i64, interval_100ns: i64) -> bool {
+    gap_100ns > interval_100ns + BLEND_DEAD_BAND_100NS
+        && gap_100ns < 2 * interval_100ns - BLEND_DEAD_BAND_100NS
 }
 
 impl Pacer {

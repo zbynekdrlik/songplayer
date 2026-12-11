@@ -24,6 +24,7 @@ pub mod routes_mode; // #225 unit 2: a playlist's mode — the row first, then t
 pub mod routes_seek; // #194 unified seek route
 pub mod routes_status; // #221 L4b: /api/v1/status's program fields from SongPlayer's own program
 pub mod screen_share; // #360: the screen share's WebSocket
+pub mod scrub; // #380: the seek bar's pictures
 pub mod settings; // #229: GET/PATCH /api/v1/settings (secrets masked)
 pub mod stems;
 pub mod test_item; // #228: /api/v1/test-item (camera-box's measurement clip as the test item)
@@ -77,6 +78,15 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/videos/import",
             axum::routing::post(routes::import_video),
+        )
+        // #380: the seek bar's pictures, of any video
+        .route(
+            "/api/v1/videos/{id}/scrub/{strip}",
+            axum::routing::get(scrub::strip),
+        )
+        .route(
+            "/api/v1/videos/{id}/scrub/at/{ms}",
+            axum::routing::get(scrub::at),
         )
         // #180 dubbing D1 — Dabing section + per-video dub toggle/mixer.
         .route("/api/v1/dabing", axum::routing::get(dabing::get_dabing))

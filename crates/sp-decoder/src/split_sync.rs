@@ -103,14 +103,19 @@ const HELD_MAX_FPS: u64 = 120;
 /// cadence `num/den`: `⌊k·1000·den/num⌋`, from the base every time, so a
 /// long tail never drifts. A rate outside [`HELD_MIN_FPS`]..=[`HELD_MAX_FPS`]
 /// (a zero term included) holds at [`HELD_FALLBACK_FPS`].
-fn held_offset_ms(k: u64, (num, den): (u32, u32)) -> u64 {
+fn held_offset_ms(k: u64, frame_rate: (u32, u32)) -> u64 {
+    let (num, den) = held_rate(frame_rate);
+    k * 1000 * den / num
+}
+
+/// The rate the held steps count in ([`held_offset_ms`]).
+fn held_rate((num, den): (u32, u32)) -> (u64, u64) {
     let (num, den) = (u64::from(num), u64::from(den));
-    let (num, den) = if den == 0 || num < HELD_MIN_FPS * den || num > HELD_MAX_FPS * den {
+    if den == 0 || num < HELD_MIN_FPS * den || num > HELD_MAX_FPS * den {
         (HELD_FALLBACK_FPS, 1)
     } else {
         (num, den)
-    };
-    k * 1000 * den / num
+    }
 }
 
 /// The position (ms) a seek to `position_ms` asks the VIDEO reader for
@@ -660,7 +665,7 @@ impl SplitSyncedDecoder {
     /// - a picture at or past the armed end point is the end-of-stream;
     /// - the first picture after a seek is the one that STANDS at the target
     ///   (the last one before it), at the target's time, and the next one
-    ///   follows ([`set_ahead`](Self::set_ahead));
+    ///   follows ([`start_between`](Self::start_between));
     /// - with a point set the fast-forward has no frame bound;
     /// - the fast-forward returns [`FramePoll::NotReady`] once `wait` is over,
     ///   so a stop or another seek is served in the middle of a long one.
@@ -714,7 +719,7 @@ impl SplitSyncedDecoder {
                 if let Some(standing) = skipped.filter(|_| self.part.is_some())
                     && v.timestamp_ms > target
                 {
-                    self.set_ahead(v);
+                    self.start_between(target, v);
                     return Ok(FramePoll::Ready(Some(DecodedVideoFrame {
                         timestamp_ms: target,
                         ..standing

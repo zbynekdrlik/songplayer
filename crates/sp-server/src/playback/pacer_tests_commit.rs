@@ -396,7 +396,10 @@ impl Rig {
 
 /// 64-bit FNV-1a over the pairs' `Debug` text, in order.
 fn fingerprint(pairs: &[Pair]) -> u64 {
-    let text = format!("{pairs:?}");
+    text_sum(&format!("{pairs:?}"))
+}
+
+fn text_sum(text: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in text.bytes() {
         h ^= b as u64;
@@ -514,7 +517,23 @@ fn seek(lead_slots: i64) -> Rig {
 
 #[test]
 fn a_seek_emits_the_same_pairs() {
-    check(seek, (85, 1, 0, 9, 85), 4_719_203_122_329_271_307);
+    check(seek, (85, 1, 0, 9, 85), 16_370_724_698_142_828_499);
+}
+
+/// #381 moved that pin: its pictures ran 1004, 1005, 1005, 1007, 1008, 1008.
+/// The frames come 4 slots late, so the first one shown is at 133 ms, rounded
+/// down from 133.3. The stamps and the sound are as they were.
+#[test]
+fn a_seek_whose_frames_come_late_passes_no_picture_over() {
+    let pairs = seek(0).rec.pairs;
+    let from = pairs
+        .iter()
+        .position(|p| (1000..2000).contains(&p.pic))
+        .expect("sought");
+    let shown: Vec<u16> = pairs[from..].iter().map(|p| p.pic).take(56).collect();
+    assert_eq!(shown, (1004..1060).collect::<Vec<u16>>());
+    let sound: Vec<_> = pairs.iter().map(|p| (p.vtc, p.atc, &p.audio)).collect();
+    assert_eq!(text_sum(&format!("{sound:?}")), 12_920_551_252_354_650_887);
 }
 
 /// A pause 20 boundaries in, resumed 12 later.
@@ -715,7 +734,7 @@ fn handed_out_at_the_commit_every_pair_is_the_same_one_slot_early() {
     let cases: [Case; 5] = [
         (song_30, (90, 15, 0, 10, 105), 8_643_186_858_566_154_753),
         (song_25, (16, 1, 74, 6, 90), 14_227_950_745_936_186_259),
-        (seek, (85, 1, 0, 9, 85), 4_719_203_122_329_271_307),
+        (seek, (85, 1, 0, 9, 85), 16_370_724_698_142_828_499),
         (pause_resume, (12, 7, 54, 5, 66), 16_810_695_633_823_938_371),
         (stop, (24, 0, 0, 5, 24), 2_164_604_794_920_010_690),
     ];

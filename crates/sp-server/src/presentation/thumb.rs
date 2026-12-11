@@ -30,8 +30,8 @@ pub const CANDIDATES: u32 = 25;
 /// next tile.
 pub const MAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// One thumbnail made at a time.
-static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// One thumbnail, or one picture of the seek bar (`scrub`), made at a time.
+pub(super) static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Where video `video_id`'s thumbnail lives.
 pub fn path(dir: &Path, video_id: i64) -> PathBuf {
@@ -83,26 +83,37 @@ pub async fn ensure(
         .await
         .map_err(|e| format!("the thumbnail folder: {e}"))?;
     let temp = temp_path(dir, video_id);
-    let made = tokio::time::timeout(MAKE_TIMEOUT, transcoder.run(args(video, &temp)))
-        .await
-        .unwrap_or_else(|_| Err(format!("ffmpeg took over {} s", MAKE_TIMEOUT.as_secs())));
-    let written = tokio::fs::metadata(&temp)
-        .await
-        .map(|m| m.len())
-        .unwrap_or(0);
-    if let Err(e) = made {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(e);
-    }
-    if written == 0 {
-        let _ = tokio::fs::remove_file(&temp).await;
+    if !run(&temp, args(video, &temp), transcoder).await? {
         return Err("ffmpeg wrote no thumbnail".into());
     }
-    if let Err(e) = tokio::fs::rename(&temp, &done).await {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(format!("placing the thumbnail: {e}"));
-    }
+    place(&temp, &done).await?;
     Ok(done)
+}
+
+/// Run ffmpeg, which writes `temp`, for [`MAKE_TIMEOUT`] at most. `false` = it
+/// had no picture to write. Only `true` leaves a file.
+pub(super) async fn run(
+    temp: &Path,
+    args: Vec<OsString>,
+    transcoder: &dyn Transcoder,
+) -> Result<bool, String> {
+    let made = tokio::time::timeout(MAKE_TIMEOUT, transcoder.run(args))
+        .await
+        .unwrap_or_else(|_| Err(format!("ffmpeg took over {} s", MAKE_TIMEOUT.as_secs())));
+    let written = tokio::fs::metadata(temp).await.map_or(0, |m| m.len());
+    if made.is_err() || written == 0 {
+        let _ = tokio::fs::remove_file(temp).await;
+    }
+    made.map(|()| written > 0)
+}
+
+/// Give the made picture its name.
+pub(super) async fn place(temp: &Path, done: &Path) -> Result<(), String> {
+    if let Err(e) = tokio::fs::rename(temp, done).await {
+        let _ = tokio::fs::remove_file(temp).await;
+        return Err(format!("placing the picture: {e}"));
+    }
+    Ok(())
 }
 
 async fn is_file(p: &Path) -> bool {

@@ -177,6 +177,16 @@ fn a_name_is_named_after_a_video_only_by_a_known_shape() {
             Some(("abcdefghijk", None)),
         ),
         (
+            "abcdefghijk_scrub_0.jpg",
+            false,
+            Some(("abcdefghijk", None)),
+        ),
+        (
+            "abcdefghijk_scrub_9.making.jpg",
+            false,
+            Some(("abcdefghijk", None)),
+        ),
+        (
             "abcdefghijk_audio_temp.webm",
             false,
             Some(("abcdefghijk", None)),

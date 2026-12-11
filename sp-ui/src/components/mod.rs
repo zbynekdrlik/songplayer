@@ -29,6 +29,8 @@ pub mod preview_video;
 pub mod program; // #379 the program for the whole app: one poll, one cut, one cut button
 pub mod program_control; // #209 / #379 the program bar, on every page
 pub mod resolume_hosts;
+pub mod scrub_picture; // #380 the pictures of scrubbing
+pub mod seek_bar; // #380 the Player's seek row and keys
 pub mod selection;
 pub mod settings_cat;
 pub mod settings_form;

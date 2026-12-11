@@ -21,8 +21,8 @@ use crate::playback::decode_thread::spawn_decode_thread;
 use crate::playback::ndi_health::{AudioStats, PacingStats, PlaybackStateLabel};
 use crate::playback::paced_output::{InstalledBus, PacedFeed, PipelineOutput, SharedHandoff};
 use crate::playback::paced_producer::{
-    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late, preroll_is_over, start_song,
-    starts_cut,
+    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late, play_from, preroll_is_over,
+    start_song,
 };
 use crate::playback::pacer::{
     Pacer, PrerollGate, ServiceOutcome, Standby, StandbyBlack, open_paced_decoder, plan_sleep_100ns,
@@ -671,7 +671,7 @@ pub(crate) fn decode_and_send_paced(
             Err(msg) => break 'song DecodeResult::Error(msg),
         };
         // #376: an item that starts inside its file starts with no click.
-        pacer.set_cut_edge(starts_cut(start.1, position_ms));
+        play_from(pacer, start.1, position_ms);
         // #289: one slot before the song's first pair leaves, as before;
         // the early-end check below then reads the producer at that instant.
         pacer.wait_one_slot_before_next(&mut sink, sleep_to_boundary);
@@ -765,7 +765,7 @@ pub(crate) fn decode_and_send_paced(
                     // the decoder and reports where the song plays on from (#217,
                     // `Seeked`). Re-anchor the grid to the seek instant.
                     shared.request_seek(position_ms);
-                    pacer.set_cut_edge(starts_cut(start.1, position_ms));
+                    play_from(pacer, start.1, position_ms);
                     last_decoded_ms = position_ms;
                     audio_ended = false;
                     // #147: the refill holds the pre-seek picture, never a hole.
