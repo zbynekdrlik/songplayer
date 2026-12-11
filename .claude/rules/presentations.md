@@ -302,7 +302,12 @@ file twice plays two parts. A picture has none of them.
   tap, and one overtaken by a newer tap plays no more (its request is
   aborted). A read of the presentation that
   overlaps a save is dropped (`saves`): it may carry the old points. A failed
-  save puts the stored value back and says so in the row.
+  save puts the stored value back and says so in the row. Every field of the
+  row reads a `Memo` of its own text, never `asked` directly: each read of
+  the presentation re-sets `asked`, and the fade field's plain closure wrote
+  the stored "2,5" over a "11" still being typed, so its Enter changed
+  nothing and the refusal never showed (CI 11.12.2026; the spec makes
+  another tab's change land mid-typing).
 - **Tests:** `split_sync_tests_part.rs`, `pacer_tests_trim.rs` (through the
   pacer: what each boundary puts out), `paced_producer_tests_trim.rs`,
   `tests_trim.rs` (the engine), `presentations_tests_trim.rs` (the router),
