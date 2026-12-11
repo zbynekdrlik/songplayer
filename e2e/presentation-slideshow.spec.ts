@@ -114,6 +114,17 @@ for (const [label, size] of [
     await expect.poll(() => stored(request)).toEqual({ on: true, slide_ms: 4000, fade_ms: 500, loop: true });
     expect(await puts(request)).toBe(5);
 
+    // Quick changes land in order: the last one is what is stored, and the
+    // page's 2 s read never puts an older value back under the box.
+    const loop = page.getByTestId("presentation-slideshow-loop");
+    await loop.uncheck();
+    await loop.check();
+    await loop.uncheck();
+    await expect.poll(() => stored(request)).toEqual({ on: true, slide_ms: 4000, fade_ms: 500, loop: false });
+    await page.waitForTimeout(2_500);
+    await expect(loop).not.toBeChecked();
+    expect(await stored(request)).toEqual({ on: true, slide_ms: 4000, fade_ms: 500, loop: false });
+
     // The row on a phone: every control inside the page, nothing sideways.
     const width = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     expect(width, "no horizontal scroll").toBe(true);
@@ -124,7 +135,7 @@ for (const [label, size] of [
     await expect(page.getByTestId("presentation-slideshow")).toHaveAttribute("data-on", "true");
     await expect(page.getByTestId("presentation-slideshow-slide")).toHaveValue("4");
     await expect(page.getByTestId("presentation-slideshow-fade")).toHaveValue("0,5");
-    await expect(page.getByTestId("presentation-slideshow-loop")).toBeChecked();
+    await expect(page.getByTestId("presentation-slideshow-loop")).not.toBeChecked();
   });
 }
 

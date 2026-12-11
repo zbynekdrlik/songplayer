@@ -26,7 +26,9 @@
  * themselves, off program. Slideshow off, a tapped photo stands (its
  * pipeline keeps decoding, its NowPlaying never moves on); on at 3 s a photo
  * with loop, a tap plays photo 1, 2, 3 and photo 1 again, each change read
- * from the server's own NowPlaying messages on `/api/v1/ws`, ~3 s apart.
+ * from the server's own NowPlaying messages on `/api/v1/ws`, ~3 s apart,
+ * the pipeline's `pacing.crossfade_boundaries` growing by the fades and its
+ * `audio.underruns` unchanged.
  *
  * Zero console errors is the last assertion.
  */
@@ -373,6 +375,13 @@ test("photos stand, and a slideshow at 3 s a photo advances and loops, off progr
       .poll(async () => ((await (await request.get(`/api/v1/presentations/${id}`)).json()) as { slideshow: unknown }).slideshow)
       .toEqual({ on: true, slide_ms: 3000, fade_ms: 1000, loop: true });
 
+    // The pipeline's own counters (its health row, sampled every 5 s): the
+    // crossfades it blended and the audio it ran short of.
+    type Counters = { pacing?: { crossfade_boundaries?: number }; audio?: { underruns?: number } };
+    const counters = async () => ((await healthRow(request, id!)) ?? {}) as unknown as Counters;
+    const blended = async () => (await counters()).pacing?.crossfade_boundaries ?? 0;
+    const c0 = await counters();
+
     // A tap on photo 1 starts the show from there.
     const before = (await np()).length;
     await tile(0).click();
@@ -400,6 +409,18 @@ test("photos stand, and a slideshow at 3 s a photo advances and loops, off progr
     }
     const row = (await healthRow(request, id!)) as { open_failures?: unknown } | undefined;
     expect(row?.open_failures ?? null, "no photo failed to open").toBeNull();
+    // Each of the 3 changes crossfaded ~30 boundaries (1 s at 30 fps); the
+    // count is sampled every 5 s, so it is polled.
+    const from = c0.pacing?.crossfade_boundaries ?? 0;
+    await expect
+      .poll(async () => (await blended()) - from, { timeout: 15_000, message: "the changes crossfaded" })
+      .toBeGreaterThanOrEqual(60);
+    const c1 = await counters();
+    console.log(
+      `#378 crossfade boundaries +${(c1.pacing?.crossfade_boundaries ?? 0) - from}, ` +
+        `underruns ${c0.audio?.underruns ?? 0} -> ${c1.audio?.underruns ?? 0}`,
+    );
+    expect(c1.audio?.underruns ?? 0, "no audio ran short across the photos").toBe(c0.audio?.underruns ?? 0);
   } finally {
     if (id !== undefined) {
       await request.post(`/api/v1/playlists/${id}/pause`);

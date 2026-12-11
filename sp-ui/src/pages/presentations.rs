@@ -897,7 +897,6 @@ pub fn PresentationsPage() -> impl IntoView {
                             <PresentationSlideshow
                                 presentation=id
                                 stored=Memo::new(move |_| view.with(|v| v.as_ref().and_then(|v| v.slideshow)))
-                                saved=Callback::new(move |_| reload())
                             />
                             <div class="pres-player">
                                 <div class="pres-step">

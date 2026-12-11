@@ -344,32 +344,41 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   `position` (an item not made yet passed over; the ended one keeps its
   place), the first again after the last with loop, `None` off / after the
   last / for an item removed meanwhile. A failed item (`Error`), a skip, a
-  cut, a pause or a stop never advance; `select_next` stays `None`. A video
+  cut, a pause or a stop never advance; `select_next` stays `None`. An
+  `Ended` that comes while a newer Play is unanswered (`pending_plays`) is
+  the item BEFORE a tap: nothing advances from the tapped item. The play
+  history is capped (`PREVIOUS_HISTORY_CAPACITY`): a show goes round all
+  day. A photo reports the time it stands as its length (`Started`, the
+  title clock: `paced_producer::reported_duration_ms`). A video
   or a sound plays to its end (its #376 end point), then the set goes on.
   A tap on any tile continues from it (its part names it); ▶ after a pause
   goes on with the same part (the photo stands the rest of its time).
 - **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source,
-  no new kernel): the pipeline that ended an item with `xfade_ms > 0` keeps
-  its last picture as the `Bridge` (`Pacer::bridge_to_next`, `pipeline.rs`'
-  `Ended` arm): the idle wait shows it (`service_idle`) for at most 30
-  boundaries, then the black as before. The next Play's
-  `Pacer::arm_crossfade(xfade_ms)` (before its pre-roll, `pipeline_paced.rs`)
-  turns it (or the last picture shown, a tap mid-item) into the
-  `Crossfade`; the pre-roll holds that picture instead of the black, and
+  no new kernel): the pipeline that ended an item with `xfade_ms > 0`, or
+  got a tap whose part has one (`NewPlay`), keeps its last picture as the
+  `Bridge` (`Pacer::bridge_to_next`, `pipeline.rs`): the idle wait shows it
+  (`service_idle`) for at most 30 boundaries, then the black as before. The
+  next Play's `Pacer::arm_crossfade(xfade_ms)` (before its pre-roll,
+  `pipeline_paced.rs`) turns a bridge STILL SHOWING into the `Crossfade`
+  (never a picture from before a black: a stop, the last item, an expired
+  bridge, review round 1); the pre-roll holds that picture instead of the black, and
   `emit_shown` blends each boundary's picture under it through the #251
   `FrameBlend` (`PacedSink::emit_blended` → the canvas fade, MAX's two
   quads) at `cross_weight_q8(boundary − the item's first boundary, fade)`:
   255 falling to 0. The weight runs on the BOUNDARY, never the picture's
   pts (an old 2 h photo has one picture a second). A picture of another
   size or stride cuts (every photo is 1920×1080, so photos always
-  crossfade); a seek forgets both; `arm_crossfade(0)` forgets the bridge.
-  A pause during the fade shows the frozen picture plain (the fade's clock
-  runs on).
+  crossfade); a seek forgets both; `arm_crossfade(0)` forgets the bridge;
+  the old picture is let go once the fade is over (a GPU ring slot). A
+  pause during the fade shows the frozen picture plain (the fade's clock
+  runs on). `pacing.crossfade_boundaries` on `/api/v1/ndi/health` counts the
+  blended boundaries (the live gate's evidence, off program).
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
-  each change one PUT (no button); a field per `Memo`, so a save or the 2 s
-  read never re-sets the field being typed into; a refused time stays typed
-  with the reason beside it.
+  each change one PUT (no button), one in flight and the newest waiting one
+  next, and for 5 s after a save the 2 s read may not put an older value
+  back; a field per `Memo`, so a save or the read never re-sets the field
+  being typed into; a refused time stays typed with the reason beside it.
 - **Tests:** sp-core `presentation_slideshow_tests.rs`;
   `presentation/slideshow_tests.rs`, `api/presentations_tests_slideshow.rs`,
   `db/mod_tests_v49.rs`, `playback/tests_slideshow.rs` (the engine: each

@@ -6,14 +6,16 @@
 //!
 //! Across the item change the old picture never leaves the screen:
 //!
-//! 1. the item that ended by itself keeps its last picture as the BRIDGE
-//!    ([`Pacer::bridge_to_next`]): the idle stretch before the next Play
-//!    shows it, for at most [`BRIDGE_BOUNDARIES`] (then the black, as an end
-//!    always showed), never the black flash of a song change;
-//! 2. the next item's Play arms the CROSSFADE from it
-//!    ([`Pacer::arm_crossfade`]): its pre-roll shows that picture while the
-//!    decoder opens (the paced output's fills between the two scopes hold it
-//!    already);
+//! 1. the item that ended by itself, or that a tap replaced, keeps its last
+//!    picture as the BRIDGE ([`Pacer::bridge_to_next`]): the idle stretch
+//!    before the next Play shows it, for at most [`BRIDGE_BOUNDARIES`] (then
+//!    the black, as an end always showed), never the black flash of a song
+//!    change;
+//! 2. the next item's Play arms the CROSSFADE from a bridge still showing
+//!    ([`Pacer::arm_crossfade`]; never a picture from before a black: a
+//!    stop, the last item, a bridge that ran out): its pre-roll shows that
+//!    picture while the decoder opens (the paced output's fills between the
+//!    two scopes hold it already);
 //! 3. each boundary of the new item's first `xfade_ms` goes out blended:
 //!    the new picture, the old one over it at [`cross_weight_q8`] — 255 at
 //!    the item's first boundary, falling with the BOUNDARY's time from it.
@@ -114,18 +116,20 @@ impl Pacer {
     }
 
     /// #378: the item about to play crossfades in over `fade_ms` from the
-    /// picture before it: the ended item's bridge, else the last picture
-    /// shown (a tap during an item, a resume). Called before its pre-roll;
-    /// 0 (no slideshow) forgets both, so nothing of the last item outlives it.
+    /// picture before it: the bridge, while it still shows (an item that
+    /// ended by itself, or one a tap replaced, `pipeline.rs`). Nothing else:
+    /// after a stop, a last item with no loop or a bridge that ran out the
+    /// wall shows black, and an old picture must never come back on it.
+    /// Called before its pre-roll; 0 (no slideshow) forgets the bridge, so
+    /// nothing of the last item outlives it.
     pub fn arm_crossfade(&mut self, fade_ms: u64) {
-        let shown = self.last_frame.as_ref().map(still_of);
         let Some(fill) = self.standby_fill.as_mut() else {
             return;
         };
-        let bridge = fill.bridge.take().map(|b| b.picture);
+        let bridge = fill.bridge.take().filter(|b| b.left > 0);
         let fade_100ns = i64::try_from(fade_ms.saturating_mul(10_000)).unwrap_or(i64::MAX);
         fill.cross = bridge
-            .or(shown)
+            .map(|b| b.picture)
             .filter(|_| fade_ms > 0)
             .map(|from| Crossfade {
                 from,
@@ -137,7 +141,8 @@ impl Pacer {
     /// The old picture over the new item's picture `shown` on `boundary_100ns`
     /// while its crossfade runs (`shown` blended toward it): `None` with none
     /// armed, past its fade, or for a picture of another size or stride. The
-    /// first boundary that asks is the fade's start.
+    /// first boundary that asks is the fade's start; once the fade is over
+    /// the old picture is let go (a GPU ring slot, a pooled buffer).
     pub(in crate::playback) fn cross_blend(
         &mut self,
         shown: &PacedFrame,
@@ -150,11 +155,22 @@ impl Pacer {
         }
         let start = *cross.start_100ns.get_or_insert(boundary_100ns);
         let into = boundary_100ns.saturating_sub(start);
-        let weight_q8 = cross_weight_q8(into, cross.fade_100ns)?;
-        Some(FrameBlend {
-            video: from.video.clone(),
-            weight_q8,
-        })
+        let Some(weight_q8) = cross_weight_q8(into, cross.fade_100ns) else {
+            if let Some(fill) = self.standby_fill.as_mut() {
+                fill.cross = None;
+            }
+            return None;
+        };
+        let video = from.video.clone();
+        if let Some(fill) = self.standby_fill.as_mut() {
+            fill.crossfaded = fill.crossfaded.saturating_add(1);
+        }
+        Some(FrameBlend { video, weight_q8 })
+    }
+
+    /// #378: boundaries blended under a crossfade so far (`PacingStats`).
+    pub(in crate::playback) fn crossfaded(&self) -> u64 {
+        self.standby_fill.as_ref().map_or(0, |f| f.crossfaded)
     }
 }
 

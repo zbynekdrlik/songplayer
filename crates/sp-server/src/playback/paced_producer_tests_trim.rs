@@ -170,3 +170,29 @@ fn a_command_ends_an_opened_items_preroll_and_no_songs() {
     assert!(gate.poll(|| None, waits).is_none(), "not opened yet");
     assert_eq!(gate.poll(|| Some(Ok(7)), waits), Some(Ok(7)));
 }
+
+#[test]
+fn a_photo_reports_the_time_it_stands_and_anything_else_its_file() {
+    use crate::playback::paced_producer::reported_duration_ms;
+    let photo = |end_ms| Part {
+        still: true,
+        ..t(None, end_ms)
+    };
+    assert_eq!(reported_duration_ms(1_000, &photo(Some(5_000))), 5_000);
+    assert_eq!(
+        reported_duration_ms(1_000, &photo(Some(7_200_000))),
+        7_200_000
+    );
+    assert_eq!(
+        reported_duration_ms(7_200_000, &photo(Some(5_000))),
+        7_200_000,
+        "an old 2 h file"
+    );
+    assert_eq!(reported_duration_ms(1_000, &photo(None)), 1_000);
+    assert_eq!(
+        reported_duration_ms(60_000, &t(Some(1_000), Some(9_000))),
+        60_000,
+        "an item's end point is no length"
+    );
+    assert_eq!(reported_duration_ms(60_000, &Part::default()), 60_000);
+}

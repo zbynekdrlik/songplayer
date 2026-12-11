@@ -310,7 +310,8 @@ fn run_decode_producer(
     };
     let mut items = DecodeProducer::new(start_ms);
 
-    let duration_ms = decoder.duration_ms();
+    // #378: a photo reports the time it stands, not its 1 s clip.
+    let duration_ms = super::paced_producer::reported_duration_ms(decoder.duration_ms(), &start.1);
     // #168 r6b: report the DECODER's source fps alongside the duration so the
     // paced heartbeat can carry the source's own rate to the lock rule (the
     // heartbeat's `nominal_fps` is the grid, never the source).

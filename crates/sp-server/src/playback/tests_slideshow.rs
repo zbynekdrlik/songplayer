@@ -61,8 +61,18 @@ async fn tap(engine: &mut PlaybackEngine, video: i64, item: i64) -> Part {
     part
 }
 
+/// The item playing answered its Play (`Started`), then ended by itself.
 async fn ended(engine: &mut PlaybackEngine) {
+    started(engine).await;
     engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+}
+
+async fn started(engine: &mut PlaybackEngine) {
+    let event = PipelineEvent::Started {
+        duration_ms: 1_000,
+        position_ms: 0,
+    };
+    engine.handle_pipeline_event(7, event).await;
 }
 
 #[tokio::test]
@@ -118,4 +128,38 @@ async fn off_the_end_starts_nothing_and_a_failure_never_advances() {
     played(&cmds);
     ended(&mut engine).await;
     assert_eq!(played(&cmds), None);
+}
+
+#[tokio::test]
+async fn an_end_that_came_after_a_tap_is_the_old_item_s_and_never_skips_the_tap() {
+    let (mut engine, cmds) = rig().await;
+    let items = presentation(&engine).await;
+    slideshow::set(&engine.pool, 7, show(true)).await.unwrap();
+    tap(&mut engine, 42, items[0]).await;
+    played(&cmds);
+    started(&mut engine).await;
+    // The photo ends as the operator taps the third tile: its `Ended`
+    // reaches the engine after the tap, before the tap's `Started`.
+    tap(&mut engine, 44, items[2]).await;
+    played(&cmds);
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    assert_eq!(played(&cmds), None, "the tapped photo is not skipped");
+    assert_eq!(engine.pipelines[&7].current_video_id, Some(44));
+    // Its own end advances (round again, loop on).
+    ended(&mut engine).await;
+    let (_, part) = played(&cmds).expect("the next item plays");
+    assert_eq!(part.item, Some(items[0]));
+}
+
+#[tokio::test]
+async fn a_slideshow_going_round_all_day_keeps_a_bounded_history() {
+    let (mut engine, cmds) = rig().await;
+    let items = presentation(&engine).await;
+    slideshow::set(&engine.pool, 7, show(true)).await.unwrap();
+    tap(&mut engine, 42, items[0]).await;
+    for _ in 0..200 {
+        ended(&mut engine).await;
+        assert!(played(&cmds).is_some(), "it goes round");
+    }
+    assert_eq!(engine.pipelines[&7].history.len(), 50);
 }

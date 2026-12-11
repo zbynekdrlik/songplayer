@@ -7,25 +7,37 @@
 //! rules and the texts are `sp_core::presentation_slideshow`, the server's
 //! own. A typed time that is refused stays in its field with the reason
 //! beside it until it is corrected.
+//!
+//! The saves go out one at a time, the newest waiting one next (two quick
+//! changes never land old after new), and for 5 s after a save the page's
+//! read may not put back a value it read before the save landed.
 
 use leptos::prelude::*;
 use sp_core::presentation_slideshow::{Edit, Slideshow};
 use sp_core::presentation_trim::format_seconds;
 
 use crate::api;
+use crate::components::player::now_ms;
 
-/// `stored` = the presentation's settings as last read; `saved` = read the
-/// presentation again after a save.
+/// How long after a save a read that differs is taken for one made before it.
+const SAVE_QUIET_MS: u64 = 5_000;
+
+/// `stored` = the presentation's settings as the page last read them (every
+/// 2 s).
 #[component]
-pub fn PresentationSlideshow(
-    presentation: i64,
-    stored: Memo<Option<Slideshow>>,
-    saved: Callback<()>,
-) -> impl IntoView {
-    // As last asked; the stored value takes over when it changes.
+pub fn PresentationSlideshow(presentation: i64, stored: Memo<Option<Slideshow>>) -> impl IntoView {
+    // As last asked; the stored value takes over when it changes, unless a
+    // save of ours is under way or just landed.
     let asked = RwSignal::new(untrack(move || stored.get().unwrap_or_default()));
+    // (a save in flight, the newest one waiting, quiet until).
+    let sends = StoredValue::new((false, None::<Slideshow>, 0_u64));
     Effect::new(move |_| {
-        if let Some(show) = stored.get() {
+        let Some(show) = stored.get() else {
+            return;
+        };
+        let quiet =
+            sends.with_value(|(busy, next, until)| *busy || next.is_some() || now_ms() < *until);
+        if !quiet {
             asked.set(show);
         }
     });
@@ -36,19 +48,47 @@ pub fn PresentationSlideshow(
     let fade = Memo::new(move |_| asked.get().fade_ms);
     let looped = Memo::new(move |_| asked.get().looped);
     let note = RwSignal::new(String::new());
+    // One save in flight; a newer change waits and replaces an older waiting
+    // one. Every read in the task is a `try_*`: it may outlive the page.
+    let send = move |show: Slideshow| {
+        let start = sends.try_update_value(|(busy, next, until)| {
+            *until = now_ms().saturating_add(SAVE_QUIET_MS);
+            if *busy {
+                *next = Some(show);
+                false
+            } else {
+                *busy = true;
+                true
+            }
+        });
+        if start != Some(true) {
+            return;
+        }
+        leptos::task::spawn_local(async move {
+            let path = format!("/api/v1/presentations/{presentation}/slideshow");
+            let mut show = show;
+            loop {
+                if let Err(e) = api::put_json_empty(&path, &show).await {
+                    let _ = note.try_set(format!("Neuložené: {e}"));
+                }
+                let next = sends.try_update_value(|(busy, next, until)| {
+                    *until = now_ms().saturating_add(SAVE_QUIET_MS);
+                    let taken = next.take();
+                    *busy = taken.is_some();
+                    taken
+                });
+                match next.flatten() {
+                    Some(newer) => show = newer,
+                    None => break,
+                }
+            }
+        });
+    };
     let change = move |edit: Edit<'_>| match asked.get_untracked().edited(edit) {
         Ok(show) => {
             note.set(String::new());
             asked.set(show);
-            leptos::task::spawn_local(async move {
-                let path = format!("/api/v1/presentations/{presentation}/slideshow");
-                match api::put_json_empty(&path, &show).await {
-                    Ok(()) => saved.run(()),
-                    Err(e) => {
-                        let _ = note.try_set(format!("Neuložené: {e}"));
-                    }
-                }
-            });
+            send(show);
             true
         }
         Err(why) => {

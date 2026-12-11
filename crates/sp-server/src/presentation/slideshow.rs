@@ -72,7 +72,7 @@ pub async fn next_after(
     .await?;
     let order: Vec<i64> = rows
         .iter()
-        .filter(|(id, _, ready)| *ready || *id == item)
+        .filter(|(item_id, _, ready)| *ready || *item_id == item)
         .map(|r| r.0)
         .collect();
     let next = next_item(&order, item, show.looped);

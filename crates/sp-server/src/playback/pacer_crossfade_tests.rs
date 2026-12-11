@@ -91,6 +91,8 @@ struct Rig {
     clk: SettableClock,
     black: Picture,
     rec: Rec,
+    /// The boundary the last item played from.
+    start: i64,
 }
 
 impl Rig {
@@ -102,6 +104,7 @@ impl Rig {
             clk,
             black: picture(16, 4),
             rec: Rec::default(),
+            start: 0,
         }
     }
 
@@ -120,10 +123,22 @@ impl Rig {
             |_, until| clk.set(until),
         );
         let start = self.pacer.next_boundary_100ns();
+        self.start = start;
         let mut frames: VecDeque<PacedFrame> = (0..n).map(|k| frame(video, w, b(k))).collect();
         for k in 0..n {
             self.clk.set(start + b(k));
             self.pacer.service(|| frames.pop_front(), &mut self.rec);
+        }
+    }
+
+    /// `n` more boundaries of the item playing, its pictures one a
+    /// boundary on from where it is.
+    fn play_on(&mut self, video: &Picture, w: u32, n: i64) {
+        for _ in 0..n {
+            let at = self.pacer.next_boundary_100ns();
+            self.clk.set(at);
+            let mut next = Some(frame(video, w, at - self.start));
+            self.pacer.service(|| next.take(), &mut self.rec);
         }
     }
 
@@ -286,5 +301,54 @@ fn a_photo_held_at_one_picture_a_second_crossfades_by_the_boundary() {
     assert!(
         item[..30].iter().all(|(_, x)| x.is_some()),
         "the whole second"
+    );
+    let blended = item.iter().filter(|(_, x)| x.is_some()).count() as u64;
+    assert_eq!(rig.pacer.stats().crossfade_boundaries, blended, "counted");
+    // A next item's crossfade counts on from there.
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(1_000);
+    rig.play(&a, 8, 40);
+    assert_eq!(rig.pacer.stats().crossfade_boundaries, blended + 30);
+}
+
+#[test]
+fn an_old_picture_never_comes_back_after_black() {
+    // The bridge ran out (the last item, no loop; a slow next Play), or
+    // there was none (a stop): the next item opens from black, plainly.
+    for expired in [true, false] {
+        let mut rig = Rig::new();
+        let (a, c) = (picture(50, 8), picture(200, 8));
+        rig.play(&a, 8, 5);
+        if expired {
+            rig.pacer.bridge_to_next();
+            rig.idle(BRIDGE_BOUNDARIES as i64 + 5);
+        }
+        rig.pacer.arm_crossfade(1_000);
+        let mark = rig.rec.out.len();
+        rig.play(&c, 8, 10);
+        let out = rig.since(mark);
+        assert!(
+            out.iter().all(|(p, x)| !p.ptr_eq(&a) && x.is_none()),
+            "expired {expired}: no old picture, no blend"
+        );
+    }
+}
+
+#[test]
+fn the_old_picture_is_let_go_once_the_fade_is_over() {
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 5);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(1_000);
+    rig.play(&c, 8, 29);
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().cross.is_some(),
+        "still fading"
+    );
+    rig.play_on(&c, 8, 5);
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().cross.is_none(),
+        "let go"
     );
 }

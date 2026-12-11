@@ -84,6 +84,8 @@ pub(super) struct StandbyFill {
     cross: Option<crossfade::Crossfade>,
     /// #378: the last item's picture, kept up until the next one's Play.
     bridge: Option<crossfade::Bridge>,
+    /// #378: boundaries blended under a crossfade, since the pipeline began.
+    crossfaded: u64,
 }
 
 impl<'a> StandbyBlack<'a> {
@@ -127,12 +129,14 @@ impl Pacer {
         // #378: an item crossfading in holds the picture before it while it
         // opens, never the black.
         let cross = self.standby_fill.as_mut().and_then(|f| f.cross.take());
+        let crossfaded = self.crossfaded();
         let held = crossfade::from_picture(cross.as_ref());
         self.standby_fill = Some(StandbyFill {
             black: FillFrame::from(black),
             hold: None,
             cross,
             bridge: None,
+            crossfaded,
         });
         let picture = held.as_ref().map_or(black, FillFrame::view);
         loop {

@@ -114,6 +114,10 @@ impl PlaybackEngine {
                 && prev != video_id
             {
                 pp.history.push_back(prev);
+                // #378: a slideshow plays an item every few seconds all day.
+                while pp.history.len() > super::PREVIOUS_HISTORY_CAPACITY {
+                    pp.history.pop_front();
+                }
             }
             pp.current_video_id = Some(video_id);
             pp.last_presenter_text = None;
@@ -180,9 +184,15 @@ impl PlaybackEngine {
     /// crossfade). `true` = it plays; `false` = nothing follows (the
     /// slideshow off, the last item with no loop, a song, a read that
     /// failed): the end goes on as before. Only the `Ended` arm calls it: a
-    /// failed item, a skip, a cut or a pause never advance.
+    /// failed item, a skip, a cut or a pause never advance. An `Ended` that
+    /// came while a newer Play is still unanswered is the END OF THE ITEM
+    /// BEFORE it (a tap landed as the photo ended): the tapped item plays,
+    /// nothing advances from it.
     pub(super) async fn advance_slideshow(&mut self, playlist_id: i64) -> bool {
-        let Some(item) = self.pipelines.get(&playlist_id).and_then(|pp| pp.part.item) else {
+        let Some(pp) = self.pipelines.get(&playlist_id) else {
+            return false;
+        };
+        let Some(item) = pp.part.item.filter(|_| pp.pending_plays.pending() == 0) else {
             return false;
         };
         let pool = &self.pool;
