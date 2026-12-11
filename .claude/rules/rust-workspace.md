@@ -583,6 +583,22 @@ failed on them (`36438006665`):
   condition without binding (`&& self.last.is_some()`) and borrow only in
   the return (`return self.last.as_ref().map(|last| (last, fill));`).
 
+## A sweep test too slow for the mutation gate: census it, then sample (#381)
+
+Every sp-server mutant reruns the whole suite, so a test that sweeps every
+input (every start ms × 22 files through the real pacer: 358 CPU-s) cost the
+gate 10 shards. Do not just thin it by a step: run a throwaway census test
+that records, per position, a signature of what the assertions read (picture
+deltas, blends, leads) and pass/fail, on the code before the fix (`git diff
+<fix> <before> --output=<scratch>/old.patch -- <fix files>`, `git apply` it,
+run, `git apply -R`; or `git archive <before>` into the scratchpad with its own
+`CARGO_TARGET_DIR`) and after it. Then pick a rule-based sample (the cadence
+file's `edges`: a picture's time, ±1 ms, 33 ms before) that covers every
+signature class and every rate that failed, and re-record any sum pin over the
+new sample on the OLD tree. The census stays in the scratchpad, its result on
+the ticket. A Bash call over ~3 min moves to the background: wait on a long
+mutants run with a ≤ 170 s wait script.
+
 ## A persistent worker pool with borrowed jobs (#223 follow-up, `playback/band_pool.rs`)
 
 The kernel's row bands run on persistent workers (no thread per picture).
