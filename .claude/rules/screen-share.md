@@ -81,7 +81,13 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   notebook FAST, and a re-based fit realigns onto its own line for its
   600 s. Bursty delivery alone (sound sent with 8–27 fps pictures) never
   moved it. Never fit the envelope itself: it moves in whole 33 ms / 10 ms
-  steps the fit re-bases away with the drift in them. Gate pinned by
+  steps the fit re-bases away with the drift in them. A LASTING step (a page
+  frozen past its 1 s fill): once the envelope moved too, a lag more than
+  the gate from the mean moves the mean by the envelope's step (a level the
+  fit re-bases or flushes), never by a ramp (+186 ppm) nor to the one lag
+  (+491 ppm: the lag sits anywhere in its saw). The sim's arrival (the sound
+  waits for the next picture) is a worst case: the page sends sound between
+  the pictures' 8 kB pieces. Gate pinned by
   `audio_stage_rate_tests.rs` (10 min, stalls a minute, rate ≤ 15 ppm after
   300 s and ≤ 5 at the end) and the scratch model in #360
   issuecomment-7627002471. Read live: `share.sound_frames` against
