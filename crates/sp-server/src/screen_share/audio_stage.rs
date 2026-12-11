@@ -530,3 +530,7 @@ mod sim_tests;
 #[cfg(test)]
 #[path = "audio_stage_rate_tests.rs"]
 mod rate_tests;
+
+#[cfg(test)]
+#[path = "audio_stage_unit_tests.rs"]
+mod unit_tests;

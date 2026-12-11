@@ -23,3 +23,15 @@
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 3 }
 fail-fast = { max-fail = 1, terminate = "immediate" }
+
+# #360: a mutant of the share's sound stage or its arrival clock is caught by
+# these modules' direct pins in milliseconds: run them FIRST. nextest runs the
+# rest in name order, so these began only after ~5 500 other tests and the
+# share's 10-minute rate / sim runs (`screen_share::audio_stage::rate_tests`
+# and `sim_tests` sort before `tests` / `unit_tests`): every such mutant's
+# test phase took 150-280 s on the CI runner (run 48858558048, shards 0 and 1
+# over their 17-min bound). Keep the filter to fast, pure modules: whatever
+# it names runs first for every mutant of the crate.
+[[profile.default.overrides]]
+filter = 'test(/^screen_share::audio_stage::unit_tests::/) | test(/^screen_share::video::tests::/)'
+priority = 100
