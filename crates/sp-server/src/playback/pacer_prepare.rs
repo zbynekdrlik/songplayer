@@ -43,13 +43,14 @@ impl Pacer {
             }
             match self.pending.take() {
                 Some(frame) => {
-                    let present = self.wall_start_100ns.saturating_add(frame.pts_100ns());
-                    if present <= target_boundary_100ns {
-                        if self.prepared.is_some() {
+                    let before = self.prepared.take();
+                    if self.is_due(&frame, before.as_ref(), target_boundary_100ns) {
+                        if before.is_some() {
                             self.dropped += 1;
                         }
                         self.prepared = Some(frame);
                     } else {
+                        self.prepared = before;
                         self.pending = Some(frame);
                         break;
                     }

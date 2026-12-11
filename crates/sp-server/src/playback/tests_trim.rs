@@ -52,6 +52,32 @@ async fn started(engine: &mut PlaybackEngine, position_ms: u64) {
     engine.handle_pipeline_event(7, event).await;
 }
 
+/// #380: the seek bar's pictures hold `SONG_FILES` while ffmpeg runs. No play
+/// path may wait for it: a tap, ▶ after a pause, the next song, a cut.
+#[tokio::test]
+async fn no_play_path_waits_for_the_song_files() {
+    let _held = crate::downloader::cache::SONG_FILES.lock().await;
+    let all = async {
+        let (mut engine, cmds) = rig().await;
+        engine.handle_play_item(7, 42, None, PART).await;
+        assert!(played(&cmds).is_some(), "a tap");
+        started(&mut engine, 60_000).await;
+        engine.pipelines.get_mut(&7).unwrap().paused_at = Some((42, 72_000));
+        engine.handle_engine_play(7).await;
+        assert!(played(&cmds).is_some(), "a resume");
+        started(&mut engine, 72_000).await;
+        let skip = crate::EngineCommand::Skip { playlist_id: 7 };
+        crate::engine_dispatch::dispatch(&mut engine, skip).await;
+        engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+        for on_program in [false, true] {
+            engine.handle_scene_change(7, on_program).await;
+        }
+        engine.pipelines.get_mut(&7).unwrap().cancel_title_timers();
+    };
+    let done = tokio::time::timeout(Duration::from_secs(20), all).await;
+    assert!(done.is_ok(), "a play path waited for the song files");
+}
+
 /// How long after its show point (1.5 s) the title hides.
 fn title_shown_for(engine: &PlaybackEngine) -> Duration {
     let clock = engine.pipelines[&7].title_clock.expect("the song's clock");

@@ -733,6 +733,21 @@ holds just your pair. Write `test(#N): RED — …`. If a wrongly-formed RED com
 is already pushed (history rewrite is banned), a LATER commit carrying
 `[no-test: <fix-sha> RED test is <test-sha> — <reason>]` declares it.
 
+## A mutant that loops for ever can take the CI RUNNER down, with no log (10.12.2026)
+
+`next_standing`'s `steps + 1` -> `steps * 1` mutant left the step counter
+where it was, so the same standing step came back for ever and its caller
+looped. On dev1 nextest's per-test bound caught it in seconds. On CI the
+runner stopped answering about 2.5 min into the step: the job was
+cancelled at the 20-min bound with NO log and no mutants report (the step's
+own `timeout-minutes: 17` never fired), four runs in a row (48632178234 x2,
+48648694881, 48661477081, 48669799729), each time in the one shard that
+held that mutant. Find it by listing each cancelled shard's mutants
+(`--shard i/N --sharding round-robin --list` over the planned range) and
+taking the one they share. A step counter, a cursor or a deadline in a loop
+moves by a method (`saturating_add(1)`), never a bare `+`: no mutant can
+freeze it.
+
 ## Mutation-timeout trap: bounded windows pop with `if`, never `while`
 
 **Per-test bound (`.config/nextest.toml`, 8.10.2026):** nextest (the mutation

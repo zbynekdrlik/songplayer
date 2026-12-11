@@ -57,6 +57,7 @@
 //! Split into a sibling of `pacer.rs` so that file stays under the 1000-line
 //! cap; as a child module it reaches the `Pacer`'s private state directly.
 
+use super::pacer_due::DueEdge;
 use super::{AUDIO_GRID_RATE_HZ, PacedFrame, Pacer};
 use crate::playback::audio_grid::{correction_for, samples_from_100ns};
 use sp_core::genlock::{UNITS_PER_SECOND, strict_next_boundary_100ns};
@@ -97,6 +98,8 @@ pub(super) struct AvAlign {
     /// picture origin lands on that same frame, so the due boundary is also its
     /// present time (#148 v6).
     anchor: Option<(i64, i64)>,
+    /// #381: how early the next picture may be due (`pacer_due.rs`).
+    pub(super) due_edge: DueEdge,
     /// The hard alignment to the current anchor has completed.
     aligned: bool,
     /// The continuous correction is engaged (hysteresis state).
@@ -127,6 +130,11 @@ impl AvAlign {
         self.anchor = None;
         self.standby_tail = None;
         self.resnap();
+    }
+
+    /// A picture fixed the map's anchor.
+    pub(super) fn is_anchored(&self) -> bool {
+        self.anchor.is_some()
     }
 
     /// The SAME map, but the buffer lost its place (a grid resync skipped
@@ -334,6 +342,7 @@ impl Pacer {
             // Anchor on the frame's DUE boundary and land the picture origin on
             // it, so picture and audio run on ONE line (#148 v6).
             let due = self.land_origin_on_grid(pts);
+            self.av.due_edge = DueEdge::Rounded;
             self.av.anchor = Some((samples_from_100ns(pts, AUDIO_GRID_RATE_HZ), due));
         }
         let Some((media, wall)) = self.av.anchor else {

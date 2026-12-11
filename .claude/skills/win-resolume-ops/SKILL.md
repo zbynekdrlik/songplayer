@@ -536,7 +536,7 @@ Arena's REST `/composition` lists only the SELECTED deck's clips. The wall gates
 Outside an event, run the gate like this:
 1. Ask the owner before you change his deck.
 2. Select NewLevel: `POST /api/v1/composition/decks/by-id/1681477814115/select`.
-3. Press ytfast through Companion (`POST http://10.77.9.205:8000/api/location/10/0/0/press`).
+3. Press ytfast through Companion (`POST http://companion-snv.lan:8000/api/location/10/0/0/press`; Companion moved from .205 to 10.77.9.25 on 9.12.2026, #369).
 4. Rerun the failed job.
 5. Select the operator's deck again once the main CI and the SNV gates are done.
 

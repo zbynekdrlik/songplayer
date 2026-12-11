@@ -171,7 +171,7 @@ fn play_stalled(
                 audio_ended = false;
                 pacer.anchor_seek();
             }
-            None => {}
+            Some((_, Cmd::Lag)) | None => {}
         }
         producer.fill(boundary, last_pop);
         let target = pacer.next_boundary_100ns();

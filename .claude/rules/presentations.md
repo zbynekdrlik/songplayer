@@ -2,6 +2,7 @@
 paths:
   - "crates/sp-server/src/presentation/**"
   - "crates/sp-server/src/api/presentations*.rs"
+  - "crates/sp-server/src/api/scrub*.rs"
   - "crates/sp-server/src/db/migration_v47.rs"
   - "crates/sp-server/src/db/mod_tests_v47.rs"
   - "crates/sp-server/src/db/migration_v48.rs"
@@ -123,6 +124,25 @@ with pause and seek. Design: #362 comment.
   file goes with its last item (`forget` in the remove route) and, for a
   presentation deleted whole, at the first thumbnail asked after a start
   (`sweep_thumbs_once`). The SNV gate fetches the picture's thumbnail live.
+- **The seek bar's pictures** (#380, `scrub.rs`, routes `api/scrub.rs`), of ANY
+  video row, songs too: `GET /api/v1/videos/{id}/scrub/{strip}` = ten 192x108
+  key pictures of one tenth of the file, `…/scrub/at/{ms}` = the picture that
+  stands there (the last one not after it), 640 px, not kept.
+  - A strip is made at its first ask and kept as `<cache>/{youtube
+    id}_scrub_{n}.jpg`; the daily cache sweep takes it with the video. ffmpeg
+    opens the file ten times (`-ss` before each `-i`, `-skip_frame nokey`), so
+    it costs the same for a 2 h file as for a song. Measured on dev1 (load 25):
+    0.8 s wall, 0.8 s CPU, 315 MB for 1.5 GB / 2 h of 1080p, 1.1 s for a 4K AV1
+    song; 15 to 21 KB a strip. One pass over the 2 h file takes 14 to 21 s, a
+    hundred seeks in one process 2.7 GB.
+  - One ffmpeg at a time with the thumbnails (`thumb::MAKING`), contained, 30 s
+    at most, the import's 1 GiB floor checked before each: under it, for a
+    sound or a still, or with nothing written: 204, the bar shows the time.
+  - `cache::SONG_FILES` is held from reading the row to ffmpeg's end (Windows
+    refuses to rename an open file). So NO play path may ever take that lock:
+    `tests_trim.rs::no_play_path_waits_for_the_song_files`.
+  - Known limit: a file with few key pictures (slides, one a minute) shows an
+    earlier one in its strips; the exact picture is right.
 - **UI layout (owner 8.12.2026, mockup `docs/mockups/presentations-v1.html`,
   approved; the whole web follows #248's v2):** presentations on the left,
   tiles on the right (thumbnail, kind + length badges, purple frame = plays
@@ -179,6 +199,14 @@ file twice plays two parts. A picture has none of them.
   (`item_end_ms`: the sound is read 250 ms ahead, the picture still fades).
   Known limit: a LAST picture that stands over 10 s to the file's own end,
   with no picture after it, still reads as an early end (#277).
+- **The next picture lands on the grid (#381).** The standing picture at a
+  start between two pictures put every later one off the grid: it waited up to
+  a slot and the sound led by up to 32 ms. Its time (`pts_ns`) is now as much
+  before the start as the next picture lacks to a boundary
+  (`paced_producer::to_the_grid_ns`), so the sound starts up to one slot later,
+  behind silence, with the same samples and rise. The positions and the fades
+  stay the file's; the steps of a picture that stands there count to the next
+  one (`start_between`), so the fade stays with the sound. A start on a picture and at 0:00 shift nothing.
 - **End:** the decoder takes the first picture at or past the armed end
   point for the video's end and cuts the sound at its sample, so everything
   after it is the natural end. `video_duration_ms()` is the end point then:
@@ -209,7 +237,7 @@ file twice plays two parts. A picture has none of them.
 - **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least
   (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a tone clicks.
   At an end point the decoder does it; where a sound STARTS the pacer does
-  (`Pacer::set_cut_edge`, `starts_cut`): only its alignment knows the first
+  (`Pacer::set_cut_edge` through `paced_producer::play_from`, the one call for a start and a seek): only its alignment knows the first
   sample that goes out, it drops the sound before the first picture.
 - **No item named** (a page opened before #376, ⏮ on the Dashboard's
   Player): the first item of that video. Loop's replay keeps the part.

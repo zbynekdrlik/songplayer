@@ -1815,7 +1815,7 @@ jobs:
             $seed.gemini_model = "gemini-3.1-pro-preview"
           }
           if ([string]::IsNullOrEmpty($current.presenter_url)) {
-            $seed.presenter_url = "http://10.77.9.205/api/stage"
+            $seed.presenter_url = "http://companion-snv.lan/api/stage"
             Write-Host "Seeding presenter_url (was empty)"
           } else {
             Write-Host "Preserving existing presenter_url ($($current.presenter_url))"

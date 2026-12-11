@@ -53,8 +53,8 @@ use crate::playback::picture::Picture;
 use crate::playback::wallclock::WallClock;
 
 /// A decoded frame handed to the pacer. `pts_ns` is the presentation time
-/// measured from playback start (0-based); the pacer maps it onto the wall grid
-/// via `wall_start_100ns + pts_ns / 100`.
+/// from playback start (0-based; an item's first may lie before it, #381); the
+/// pacer maps it onto the wall grid via `wall_start_100ns + pts_ns / 100`.
 #[derive(Clone, Debug)]
 pub struct PacedFrame {
     pub pts_ns: i64,
@@ -72,8 +72,8 @@ pub struct PacedFrame {
 }
 
 impl PacedFrame {
-    /// Presentation time in 100-ns units (0-based). `pts_ns` comes from
-    /// milliseconds (`ms * 1_000_000`), so the `/100` is exact.
+    /// Presentation time in 100-ns units (0-based): exact for a whole ms; an
+    /// item's first, negative one (#381) is under 100 ns later, toward 0.
     fn pts_100ns(&self) -> i64 {
         self.pts_ns / 100
     }
@@ -532,8 +532,7 @@ impl Pacer {
             }
             match self.pending.take() {
                 Some(frame) => {
-                    let present = self.wall_start_100ns.saturating_add(frame.pts_100ns());
-                    if present <= boundary {
+                    if self.is_due(&frame, due.as_ref(), boundary) {
                         if due.is_some() {
                             self.dropped += 1;
                         }
@@ -947,6 +946,9 @@ pub use pacer_preroll::{PrerollGate, StandbyBlack};
 #[path = "pacer_av_align.rs"]
 mod pacer_av_align;
 pub use pacer_av_align::{PACED_AUDIO_LEAD_MS, open_paced_decoder};
+
+#[path = "pacer_due.rs"] // #381: whole-ms picture times keep their cadence
+mod pacer_due;
 
 #[path = "pacer_blend.rs"] // #251: a boundary between two frames shows both
 mod pacer_blend;

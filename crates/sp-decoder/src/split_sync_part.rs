@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 
 use sp_core::presentation_trim::Part;
 
-use super::{AUDIO_PAST_VIDEO_MAX_MS, SplitSyncedDecoder, held_offset_ms};
+use super::{AUDIO_PAST_VIDEO_MAX_MS, SplitSyncedDecoder, held_offset_ms, held_rate};
 use crate::error::DecoderError;
 use crate::types::{DecodedAudioFrame, DecodedVideoFrame};
 
@@ -208,11 +208,33 @@ impl SplitSyncedDecoder {
         }
     }
 
+    /// The item plays from `target_ms`, before its next picture `next`: kept
+    /// for later. #381: when the one on screen stands, its steps count to
+    /// `next`, so they lie on the grid with it.
+    pub(super) fn start_between(&mut self, target_ms: u64, next: DecodedVideoFrame) {
+        let rate = self.video.frame_rate();
+        let (num, den) = held_rate(rate);
+        let until = next.timestamp_ms;
+        let gap = until - target_ms;
+        let from = until.saturating_sub(held_offset_ms((gap * num).div_ceil(1000 * den), rate));
+        self.set_ahead(next);
+        if let Some(playing) = &mut self.part {
+            playing.standing = (gap > STANDS_AFTER_MS).then_some((from, 0));
+        }
+    }
+
     /// The picture kept, once nothing stands before it any more.
     pub(super) fn take_ahead(&mut self) -> Option<DecodedVideoFrame> {
         let playing = self.part.as_mut()?;
         playing.standing = None;
         playing.ahead.take()
+    }
+
+    /// The time (ms) of the next picture, once it is read: after a start or a
+    /// seek between two pictures, with the first one (#381).
+    pub fn next_picture_ms(&self) -> Option<u64> {
+        let ahead = self.part.as_ref()?.ahead.as_ref()?;
+        Some(ahead.timestamp_ms)
     }
 
     /// Whether the last picture handed out stands before `video` (over
@@ -244,12 +266,13 @@ impl SplitSyncedDecoder {
         // The step counter moves by methods, never `+`: its `+` -> `*` mutant
         // left `steps` where it was, so the same step came back for ever and
         // took the CI runner down (run 48669799729, shard 92/94, no log).
-        let at_ms = from + held_offset_ms(steps.saturating_add(1), self.video.frame_rate());
+        let k = steps.saturating_add(1);
+        let at_ms = from + held_offset_ms(k, self.video.frame_rate()).max(k);
         if at_ms >= until {
             return Ok(None);
         }
         if let Some(playing) = &mut self.part {
-            playing.standing = Some((from, steps.saturating_add(1)));
+            playing.standing = Some((from, k));
         }
         // Whatever comes next goes on from here, never back before it.
         self.held.late_ms = Some(at_ms);

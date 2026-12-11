@@ -1,9 +1,9 @@
 //! #194: the ONE playback surface of the app.
 //!
 //! `Player(playlist_id)` is rendered identically wherever something can play —
-//! every Dashboard card, the Live page, and the Dabing page. It composes the
-//! existing pieces (now-playing + on/off-program badge, a real seek bar with
-//! ±10 s, transport, playback-mode select, the click-to-start live A/V preview,
+//! the Dashboard, Live, Dabing and the presentations. It composes the
+//! existing pieces (now-playing + on/off-program badge, the seek row and the
+//! keys of `seek_bar.rs`, transport, playback-mode select, the click-to-start live A/V preview,
 //! and the shared `Mixer` through the karaoke or dub adapter chosen from the
 //! PLAYING item) so the three pages can never drift apart again.
 //!
@@ -15,12 +15,13 @@ use serde::Serialize;
 use sp_core::playback::{PlaybackMode, TransportState};
 use sp_core::player_view::{self, NowPlayingView, PreviewView};
 use sp_core::preview_lag::preview_lag_display;
-use sp_core::seek_model::{PendingSeek, format_position, seek_display_ms, seek_target_ms};
 
 use crate::api;
 use crate::components::live_mixer::LiveMixer;
 use crate::components::lyrics_view::LyricsView;
 use crate::components::preview_video::PreviewVideo;
+use crate::components::scrub_picture::PausedPicture;
+use crate::components::seek_bar::{Seek, SeekRow};
 use crate::store::DashboardStore;
 
 #[derive(Serialize)]
@@ -84,12 +85,14 @@ fn preview_slot_memo(
 /// itself; the page plays the next tile), no mixer and no lyrics; while the
 /// playing item is a still (`Signal` true) no seek row, one line instead.
 /// `shown_ms` (#376) gets the position the seek row shows, and the children
-/// stand under the transport, next to the bar they are set by.
+/// stand under the transport, next to the bar they are set by. `start_ms`
+/// (#380) is where "Na začiatok" goes (default 0:00).
 #[component]
 pub fn Player(
     playlist_id: i64,
     #[prop(optional)] presentation: Option<Signal<bool>>,
     #[prop(optional)] shown_ms: Option<RwSignal<u64>>,
+    #[prop(optional)] start_ms: Option<Signal<u64>>,
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     let is_presentation = presentation.is_some();
@@ -112,11 +115,6 @@ pub fn Player(
     let state_known = Memo::new(move |_| np().is_some_and(|i| i.state_known));
     let song = move || np().map(|i| i.song).unwrap_or_default();
     let artist = move || np().map(|i| i.artist).unwrap_or_default();
-    let position = move || np().map(|i| i.position_ms).unwrap_or(0);
-    // #184: the currently-playing video id — a song change abandons a pending
-    // seek (its target belongs to the previous song).
-    let video_id = move || np().map(|i| i.video_id).unwrap_or(0);
-    let duration = move || np().map(|i| i.duration_ms).unwrap_or(0);
     let state = move || np().map(|i| i.state).unwrap_or_default();
     let transport = move || np().map(|i| i.transport).unwrap_or_default();
     let mode = move || np().map(|i| i.mode).unwrap_or_default();
@@ -197,7 +195,7 @@ pub fn Player(
         Ok(()) => player_error.set(None),
         Err(e) => player_error.set(Some(format!("{ctx}: {e}"))),
     };
-    let do_play_pause = move |_| {
+    let play_pause = move || {
         let playing = is_playing.get_untracked();
         leptos::task::spawn_local(async move {
             let action = if playing { "pause" } else { "play" };
@@ -244,84 +242,19 @@ pub fn Player(
         });
     };
 
-    // --- seek (with a drag gate) ---
-    // While the pointer is down the DRAGGED value is authoritative, so the
-    // twice-a-second position tick can't snap the thumb back mid-drag; exactly
-    // ONE seek POST fires on release (`on:change`). #194 hotfix.
-    let seek_dragging = RwSignal::new(false);
-    let seek_drag_ms = RwSignal::new(0_u64);
-    // #200: the commit happens on RELEASE (`pointerup`/`touchend`) from the pending
-    // drag value — a real browser fires `pointerup` before `change`, and once the
-    // gate re-applies the live value Chrome suppresses `change` entirely, so
-    // `change` is only the keyboard path. Value-dedup keeps it to ONE POST.
-    let seek_committed = RwSignal::new(None::<u64>);
-    // #198 item 1: a `dirty` latch set by `on:input`, cleared on commit. A bare
-    // `change` with no preceding `input` in this session (a programmatic / stale
-    // dispatch, or a keyboard change that never moved the slider) must NOT commit
-    // the initial 0 ms — `seek_drag_ms` starts at 0. `on:change` reads this latch
-    // and is a no-op when it is false.
-    let seek_dirty = RwSignal::new(false);
-    // #184: the committed-but-not-yet-honoured seek. Set on the commit below;
-    // the seek bar DISPLAYS its target (never the stale live position) until the
-    // pipeline's post-seek fast-forward catches up, so the bar no longer jumps
-    // back to the pre-seek position and then forward (the owner's "skocil spat a
-    // potom na miesto"). Cleared by the Effect below.
-    let seek_pending = RwSignal::new(None::<PendingSeek>);
-    let do_seek = move |ms: u64| {
-        leptos::task::spawn_local(async move {
-            let r = api::seek_playlist(pid, ms).await;
-            report("Pretáčanie zlyhalo", r);
-        });
-    };
-    let commit_seek = move |ms: u64| {
-        seek_dirty.set(false);
-        if seek_committed.get_untracked() != Some(ms) {
-            seek_committed.set(Some(ms));
-            // #184: remember the target + when we committed so the display holds
-            // it while the live position is still stale.
-            seek_pending.set(Some(PendingSeek {
-                from_ms: position(),
-                target_ms: ms,
-                committed_at_ms: now_ms(),
-            }));
-            do_seek(ms);
-        }
-    };
-    // #184: release the pending display hold the moment the SAME pure rule the
-    // display uses stops returning the target — the live position has caught up
-    // to within SEEK_CATCH_UP_MS of it, or the 5 s hold expired (a seek the
-    // pipeline could not honour, e.g. at EOS). A song change abandons the pending
-    // seek outright (its target belongs to the previous song). #380: asked of
-    // the rule itself: a report equal to the target (a paused seek's) is caught
-    // up too, and a target kept past it would come back at the next play. Reads `pending`
-    // untracked so neither the commit nor this Effect's own clear re-triggers it;
-    // it tracks only the live position + video id (both fire on the WS tick).
-    Effect::new(move |prev_vid: Option<i64>| -> i64 {
-        let vid = video_id();
-        let live = position();
-        if prev_vid.is_some_and(|p| p != vid) {
-            seek_pending.set(None);
-        } else if let Some(p) = seek_pending.get_untracked() {
-            if !p.holds(live, now_ms()) {
-                seek_pending.set(None);
-            }
-        }
-        vid
-    });
-    let shown = move || {
-        seek_display_ms(
-            seek_dragging.get(),
-            seek_drag_ms.get(),
-            position(),
-            seek_pending.get(),
-            now_ms(),
-        )
-    };
+    // --- #380: the seek row, its pictures and the Player's keys ---
+    let seek = Seek::new(
+        pid,
+        store,
+        Signal::derive(still),
+        start_ms.unwrap_or_else(|| Signal::derive(|| 0)),
+        player_error,
+    );
     if let Some(shown_ms) = shown_ms {
-        Effect::new(move |_| shown_ms.set(shown()));
+        Effect::new(move |_| shown_ms.set(seek.shown()));
     }
-    let seek_back = move |_| do_seek(seek_target_ms(position(), -10_000, duration()));
-    let seek_fwd = move |_| do_seek(seek_target_ms(position(), 10_000, duration()));
+    let has_song = Memo::new(move |_| has_content.get() && state_known.get());
+    seek.listen(has_song, Callback::new(move |()| play_pause()));
 
     // --- preview (click-to-start; offered only while the pipeline decodes) ---
     let preview_on = RwSignal::new(false);
@@ -425,87 +358,7 @@ pub fn Player(
             </div>
             // --- seek row (the range IS the progress; no second bar) ---
             <div class="player-seek-row" class:player-hidden=still>
-                <input
-                    type="range"
-                    class="player-seek"
-                    data-testid="player-seek"
-                    min="0"
-                    max=move || duration().to_string()
-                    step="1000"
-                    prop:value=move || shown().to_string()
-                    prop:disabled=move || !has_content.get()
-                    on:pointerdown=move |_| {
-                        seek_committed.set(None); // a new drag may land on the old value
-                        seek_drag_ms.set(position());
-                        seek_dragging.set(true);
-                    }
-                    on:touchstart=move |_| {
-                        seek_committed.set(None);
-                        seek_drag_ms.set(position());
-                        seek_dragging.set(true);
-                    }
-                    on:input=move |ev| {
-                        if let Ok(v) = event_target_value(&ev).parse::<u64>() {
-                            seek_drag_ms.set(v);
-                            seek_dirty.set(true);
-                        }
-                    }
-                    on:change=move |_| {
-                        // Keyboard / programmatic path (a pointer release already
-                        // committed and the dedup makes this a no-op then). #198:
-                        // a bare `change` with no preceding `input` this session is
-                        // a no-op — the `dirty` latch gates it, so a stale/synthetic
-                        // change never commits the initial 0 ms.
-                        if seek_dirty.get_untracked() {
-                            commit_seek(seek_drag_ms.get_untracked());
-                        }
-                        seek_dragging.set(false);
-                    }
-                    on:pointerup=move |_| {
-                        if seek_dragging.get_untracked() {
-                            commit_seek(seek_drag_ms.get_untracked());
-                        }
-                        seek_dragging.set(false);
-                    }
-                    on:touchend=move |_| {
-                        if seek_dragging.get_untracked() {
-                            commit_seek(seek_drag_ms.get_untracked());
-                        }
-                        seek_dragging.set(false);
-                    }
-                    on:pointercancel=move |_| seek_dragging.set(false)
-                />
-                <div class="player-seek-controls">
-                    <button
-                        type="button"
-                        class="player-btn"
-                        data-testid="player-back10"
-                        title="Pretočiť o 10 s späť"
-                        prop:disabled=move || !has_content.get()
-                        on:click=seek_back
-                    >
-                        "−10 s"
-                    </button>
-                    <span class="player-pos" data-testid="player-pos">
-                        {move || {
-                            format!(
-                                "{} / {}",
-                                format_position(shown()),
-                                format_position(duration()),
-                            )
-                        }}
-                    </span>
-                    <button
-                        type="button"
-                        class="player-btn"
-                        data-testid="player-fwd10"
-                        title="Pretočiť o 10 s vpred"
-                        prop:disabled=move || !has_content.get()
-                        on:click=seek_fwd
-                    >
-                        "+10 s"
-                    </button>
-                </div>
+                <SeekRow seek=seek has_content=has_content />
             </div>
 
             // --- transport ---
@@ -526,7 +379,7 @@ pub fn Player(
                     data-testid="player-playpause"
                     title=move || player_view::play_pause(state_known.get(), is_playing.get()).1
                     prop:disabled=move || !state_known.get()
-                    on:click=do_play_pause
+                    on:click=move |_| play_pause()
                 >
                     // #225 review round 4: "⏯", disabled, until the state is
                     // known — no "▶ Prehrať" for a playlist that plays.
@@ -607,6 +460,8 @@ pub fn Player(
                             .into_any()
                     }
                 }}
+                // #380: where a paused video was sought to, over the slot.
+                <PausedPicture seek=seek />
                 // #184 round F: the lag readout — shown only while the preview is
                 // mounted AND the picture is ≥ 3 s behind the wall (the pure
                 // sp_core threshold), so the owner sees at a glance that the

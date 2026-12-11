@@ -39,6 +39,7 @@ pub mod prod_env; // #233: the production environment's problems, status and hea
 pub mod program_refusal;
 pub mod query_param; // #256: the one whole-count query parse (hours, days)
 pub mod screen_share; // #360: the notebook screen share (wire, status, texts)
+pub mod scrub; // #380: scrubbing in the shared Player (pictures, pointer, keys)
 pub mod seek_model;
 pub mod shell; // #248: the shared shell (cut groups, health short names)
 pub mod song_block; // #265: the per-node song block list (the /blok page, the wall title)

@@ -467,7 +467,7 @@ impl VideoStream for Slides {
         2
     }
     fn frame_rate(&self) -> (u32, u32) {
-        (10, 1)
+        (100, 10)
     }
 }
 
@@ -557,6 +557,44 @@ fn a_slide_stands_only_past_half_a_second_and_never_in_a_song() {
             0, 100, 200, 300, 400, 500, 550, 650, 750, 850, 950, 1_050, 1_150
         ]
     );
+}
+
+/// #381: from a start between two pictures the steps count to the next one,
+/// which the producer puts on the grid; the first may be a short one.
+#[test]
+fn a_slide_at_a_start_is_stepped_towards_the_next_one() {
+    let from = |start_ms: u64, next_ms: u64| -> Vec<u64> {
+        let mut dec = slides(&[0, next_ms], 5_000, Some(part(Some(start_ms), None, 0)));
+        dec.seek(start_ms).unwrap();
+        steps(&mut dec).iter().map(|s| s.0).collect()
+    };
+    assert_eq!(from(130, 630), [130, 630], "half a second is no slide");
+    assert_eq!(from(130, 631), [130, 131, 231, 331, 431, 531, 631]);
+    assert_eq!(from(130, 700), [130, 200, 300, 400, 500, 600, 700]);
+}
+
+#[test]
+fn the_next_picture_is_known_at_a_start_between_two() {
+    let next = |part: Option<Part>, start_ms: u64| -> Vec<Option<u64>> {
+        let mut dec = slides(&[0, 400, 800], 5_000, part);
+        dec.seek(start_ms).unwrap();
+        (0..2)
+            .map(|_| {
+                let got = dec.next_synced_within(None).unwrap();
+                assert!(matches!(got, Synced::Frame(..) | Synced::Ended));
+                dec.next_picture_ms()
+            })
+            .collect()
+    };
+    let item = |end_ms| Some(part(None, end_ms, 1_000));
+    assert_eq!(next(item(None), 130), [Some(400), None]);
+    assert_eq!(next(item(None), 400), [None, None], "on a picture");
+    assert_eq!(
+        next(item(Some(300)), 130),
+        [None, None],
+        "past the end point"
+    );
+    assert_eq!(next(None, 130), [None, None], "a song");
 }
 
 #[test]

@@ -76,7 +76,7 @@ comment 6230045110.
     `_g35t_words[_used].json`, `_g35t_audit.json`,
     `_alignment_audit.json`, `_title_search_audit.json`, the cleanup
     caches, `_description.txt`, `_description_lyrics.json`,
-    `_mtl_{text,out}.json`, the download / upgrade / repair temps, the
+    `_mtl_{text,out}.json`, the seek bar's `_scrub_N.jpg` (#380), the download / upgrade / repair temps, the
     retired outputs below), or a work dir (`WORK_DIR_RE`). NEVER a generic
     `{11 chars}_…` match: a song named `HolySpirit1_…` would read as a
     video id and lose its files. A song's whole set goes this way once its

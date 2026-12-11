@@ -103,14 +103,19 @@ const HELD_MAX_FPS: u64 = 120;
 /// cadence `num/den`: `⌊k·1000·den/num⌋`, from the base every time, so a
 /// long tail never drifts. A rate outside [`HELD_MIN_FPS`]..=[`HELD_MAX_FPS`]
 /// (a zero term included) holds at [`HELD_FALLBACK_FPS`].
-fn held_offset_ms(k: u64, (num, den): (u32, u32)) -> u64 {
+fn held_offset_ms(k: u64, frame_rate: (u32, u32)) -> u64 {
+    let (num, den) = held_rate(frame_rate);
+    k * 1000 * den / num
+}
+
+/// The rate the held steps count in ([`held_offset_ms`]).
+fn held_rate((num, den): (u32, u32)) -> (u64, u64) {
     let (num, den) = (u64::from(num), u64::from(den));
-    let (num, den) = if den == 0 || num < HELD_MIN_FPS * den || num > HELD_MAX_FPS * den {
+    if den == 0 || num < HELD_MIN_FPS * den || num > HELD_MAX_FPS * den {
         (HELD_FALLBACK_FPS, 1)
     } else {
         (num, den)
-    };
-    k * 1000 * den / num
+    }
 }
 
 /// The position (ms) a seek to `position_ms` asks the VIDEO reader for
@@ -173,7 +178,11 @@ impl HeldTail {
             Some(ms) => (ms, 1),
             None => (self.origin_ms, 0),
         };
-        let at = base + held_offset_ms(first + self.steps, frame_rate);
+        // `.max(k)`: a step is never under 1 ms a step (a real one is >= 8 ms),
+        // so a wrong offset can never stop the steps advancing (a mutant of
+        // `held_offset_ms` once looped for ever and took a CI runner down).
+        let k = first + self.steps;
+        let at = base + held_offset_ms(k, frame_rate).max(k);
         let real = self.last_frame_ms.unwrap_or(base);
         let past = match item_end_ms {
             // Both parts of `at` are rounded down to a ms: a step 1 ms before
@@ -545,14 +554,15 @@ impl SplitSyncedDecoder {
             return Ok(None);
         };
         let base = *self.late.base_ms.get_or_insert(last);
-        let at_ms = base + held_offset_ms(self.late.steps + 1, self.video.frame_rate());
+        let k = self.late.steps.saturating_add(1);
+        let at_ms = base + held_offset_ms(k, self.video.frame_rate()).max(k);
         if at_ms > base + AUDIO_PAST_VIDEO_MAX_MS {
             return Err(DecoderError::Decode(format!(
                 "the video gave no picture for {} ms past {base} ms (#318)",
                 at_ms - base
             )));
         }
-        self.late.steps += 1;
+        self.late.steps = k;
         self.late.line_ms = Some(at_ms);
         self.late_counts.0 += 1;
         // A video that ends during the run holds on from the last step; the
@@ -660,7 +670,7 @@ impl SplitSyncedDecoder {
     /// - a picture at or past the armed end point is the end-of-stream;
     /// - the first picture after a seek is the one that STANDS at the target
     ///   (the last one before it), at the target's time, and the next one
-    ///   follows ([`set_ahead`](Self::set_ahead));
+    ///   follows ([`start_between`](Self::start_between));
     /// - with a point set the fast-forward has no frame bound;
     /// - the fast-forward returns [`FramePoll::NotReady`] once `wait` is over,
     ///   so a stop or another seek is served in the middle of a long one.
@@ -714,7 +724,7 @@ impl SplitSyncedDecoder {
                 if let Some(standing) = skipped.filter(|_| self.part.is_some())
                     && v.timestamp_ms > target
                 {
-                    self.set_ahead(v);
+                    self.start_between(target, v);
                     return Ok(FramePoll::Ready(Some(DecodedVideoFrame {
                         timestamp_ms: target,
                         ..standing

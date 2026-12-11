@@ -44,6 +44,7 @@
 
 use std::time::Duration;
 
+use sp_core::genlock::GENLOCK_GRID_FPS;
 use sp_core::presentation_trim::Part;
 use sp_decoder::{
     DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12_into,
@@ -53,7 +54,7 @@ use tracing::info;
 
 use crate::playback::early_end::EarlyEnd;
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::pacer::PacedFrame;
+use crate::playback::pacer::{PacedFrame, Pacer};
 use crate::playback::picture::{CpuMisses, CpuUse, Picture};
 use crate::playback::pipeline::{real_seek_ms, real_start_ms};
 use crate::playback::preview::preview_stream::DecodeTaps;
@@ -153,6 +154,27 @@ pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
 /// as they are.
 pub fn starts_cut(part: Part, from_ms: u64) -> bool {
     part != Part::default() && from_ms > 0
+}
+
+/// Tell `pacer` that what comes next plays from `from_ms` of its file: a
+/// song or an item just opened, and every seek.
+pub fn play_from(pacer: &mut Pacer, part: Part, from_ms: u64) {
+    pacer.set_cut_edge(starts_cut(part, from_ms));
+}
+
+/// How much later (ns) than `wait_ms` the next grid boundary comes (#381).
+///
+/// An item that starts between two pictures shows the one that stands there.
+/// Its sound starts with it, so every picture after it, off the grid, waited
+/// up to a slot for its boundary while the sound ran on. The first picture's
+/// time lies this much before the start instead: the next one lands on the
+/// grid, and the sound waits as long behind silence.
+fn to_the_grid_ns(wait_ms: u64) -> i64 {
+    const SECOND_NS: u64 = 1_000_000_000;
+    let fps = GENLOCK_GRID_FPS as u64;
+    let wait_ns = wait_ms * 1_000_000;
+    let slots = (wait_ns * fps).div_ceil(SECOND_NS);
+    (slots * SECOND_NS / fps - wait_ns) as i64
 }
 
 /// What [`DecodeProducer::poll_item`] hands out (#318).
@@ -332,8 +354,14 @@ impl DecodeProducer {
     ) -> Result<Next, DecoderError> {
         let ended = match decoder.next_synced_within(wait)? {
             Synced::Frame(video, audio) => {
-                let gain = decoder.gain_at(video.timestamp_ms);
-                return Ok(self.frame((video, gain), audio, decoder.audio_ended(), taps));
+                let ms = video.timestamp_ms;
+                let gain = decoder.gain_at(ms);
+                let mut next = self.frame((video, gain), audio, decoder.audio_ended(), taps);
+                // #381: an item from between two pictures.
+                if let (Next::Item(item), Some(next_ms)) = (&mut next, decoder.next_picture_ms()) {
+                    item.0.pts_ns -= to_the_grid_ns(next_ms.saturating_sub(ms));
+                }
+                return Ok(next);
             }
             // #376: an item's picture stands: a step like the held tail's.
             Synced::Stands(ms, audio) => {

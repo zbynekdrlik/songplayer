@@ -23,7 +23,9 @@ mod tests {
     use super::*;
     use tokio::time::Instant;
 
-    #[tokio::test]
+    // Paused time: the elapsed time is tokio's own, so a loaded runner
+    // (tarpaulin's 600 s run) can never stretch the 50 ms wait past 500.
+    #[tokio::test(start_paused = true)]
     async fn await_server_join_returns_true_when_task_finishes_quickly() {
         let handle = tokio::spawn(async {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -35,7 +37,9 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(400));
     }
 
-    #[tokio::test]
+    // Paused time: the elapsed time is tokio's own, so a loaded runner
+    // (tarpaulin's 600 s run) can never stretch the 50 ms wait past 500.
+    #[tokio::test(start_paused = true)]
     async fn await_server_join_returns_false_when_task_exceeds_timeout() {
         let handle = tokio::spawn(async {
             tokio::time::sleep(Duration::from_secs(60)).await;

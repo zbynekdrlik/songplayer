@@ -1011,6 +1011,35 @@ app.patch("/api/v1/presentations/:id/items/:item", (req, res) => {
   presRenames.push({ item: it.id, title });
   res.status(204).end();
 });
+// #380: the seek bar's pictures. A strip is ten numbered blocks (strip 3 reads
+// 30 to 39), the exact picture one green block; SVG for the server's JPEG.
+// `/__mock/scrub {delay_ms, none}` holds the answers, or gives 204 (no picture);
+// `GET /__mock/scrub` lists the asks, both cleared by the next POST.
+let scrub = { delay_ms: 0, none: false, asks: [] };
+app.post("/__mock/scrub", (req, res) => {
+  scrub = { delay_ms: req.body?.delay_ms ?? 0, none: !!req.body?.none, asks: [] };
+  res.status(204).end();
+});
+app.get("/__mock/scrub", (_req, res) => res.json(scrub.asks));
+function scrubPicture(req, res, width, height, body) {
+  scrub.asks.push(req.path.split("/videos/")[1]);
+  const none = scrub.none;
+  setTimeout(() => {
+    if (none) return res.status(204).end();
+    res.type("image/svg+xml").send(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="sans-serif">${body}</svg>`);
+  }, scrub.delay_ms);
+}
+app.get("/api/v1/videos/:id/scrub/at/:ms", (req, res) => {
+  const s = Number(req.params.ms) / 1000;
+  scrubPicture(req, res, 640, 360, `<rect width="640" height="360" fill="#0a5c36"/><text x="40" y="200" font-size="90" fill="#fff">${s} s</text>`);
+});
+app.get("/api/v1/videos/:id/scrub/:strip", (req, res) => {
+  const block = (_, i) => {
+    const n = Number(req.params.strip) * 10 + i;
+    return `<rect x="${i * 192}" width="192" height="108" fill="hsl(${n * 3.6},60%,35%)"/><text x="${i * 192 + 60}" y="72" font-size="56" fill="#fff">${n}</text>`;
+  };
+  scrubPicture(req, res, 1920, 108, Array.from({ length: 10 }, block).join(""));
+});
 // A tile's thumbnail: a sound has none (404), an item not made yet neither,
 // a picture / video gets a small PNG (the server's is a JPEG).
 const PRES_THUMB = Buffer.from(
