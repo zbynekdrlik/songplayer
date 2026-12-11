@@ -950,6 +950,10 @@ scratch `dist/` snippet (+ recomputed SRI), watch the test go red, restore.
 Several spec files with one project: `--project=chromium a.spec.ts b.spec.ts`
 (with a space, `--project chromium a.spec.ts …` reads the files as project
 names).
+The WHOLE chromium suite runs past one Bash call's 10 min (#377: killed at
+595 s with no output, a `| grep` buffers it all): run the lane's specs plus
+the shell / presentations / slovak-only / frontend neighbours in chunks of
+~50 tests (~1.5 min each), and leave the whole suite to CI.
 In a worktree lane the Bash guard refuses `node mock & … playwright …; kill`
 in one command (#221): put it in a scratchpad runner script (start the mock
 with `&`, keep `$!`, `trap` a kill-by-PID on EXIT, wait until `curl` answers
