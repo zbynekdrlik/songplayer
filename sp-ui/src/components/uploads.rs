@@ -40,6 +40,28 @@ impl Uploads {
             landed: RwSignal::new(0),
         };
         provide_context(this);
+        // A presentation deleted elsewhere (another browser, the API) takes
+        // its files too: once the playlists are read, a queued presentation
+        // that is no longer listed is forgotten (#377 review round 2: its
+        // failures had no tile to close).
+        let store = expect_context::<DashboardStore>();
+        Effect::new(move |_| {
+            let listed: Vec<i64> = store
+                .playlists
+                .with(|all| all.iter().map(|p| p.id).collect());
+            if listed.is_empty() {
+                return;
+            }
+            let gone: Vec<i64> = this.queue.with_untracked(|q| {
+                let mut ids: Vec<i64> = q.entries().iter().map(|e| e.presentation).collect();
+                ids.dedup();
+                ids.retain(|id| !listed.contains(id));
+                ids
+            });
+            for id in gone {
+                this.forget(id);
+            }
+        });
         // Ask before the tab is closed or reloaded while a file waits or
         // goes: the browser shows its own question.
         let queue = this.queue;

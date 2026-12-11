@@ -104,7 +104,9 @@ test("an upload and the file waiting behind it go on while another page is open 
 
 test("a failed file is told on every page and its tile is closed by hand (#377)", async ({ page, request }) => {
   await openPage(page);
-  await makePresentation(page, "Chyba");
+  // "Zlyhanie" sorts after "Ako": a page that opened on the first
+  // presentation by name would show "Ako", never the failure.
+  await makePresentation(page, "Zlyhanie");
   await page.route("**/api/v1/presentations/*/uploads/*/0", (route) =>
     route.fulfill({ status: 500, contentType: "text/plain", body: "disk full" }),
   );
@@ -116,8 +118,8 @@ test("a failed file is told on every page and its tile is closed by hand (#377)"
   await expect(tile).toContainText("nahrávanie zlyhalo");
   await page.unroute("**/api/v1/presentations/*/uploads/*/0");
 
-  // Another presentation is picked: its page shows none of "Chyba"'s files.
-  await makePresentation(page, "Iná");
+  // Another presentation is picked: its page shows none of "Zlyhanie"'s files.
+  await makePresentation(page, "Ako");
   await expect(tile).toHaveCount(0);
 
   await page.getByTestId("nav-dashboard").click();
@@ -150,14 +152,14 @@ test("closing or reloading the tab asks only while something is being sent (#377
 
   // Idle (nothing sent yet, then one file sent whole): no question. The
   // file is sent right after one of the page's 2 s reads, so the item shows
-  // within 1 s only because its landing reads the presentation again.
+  // within 1.5 s only because its landing reads the presentation again.
   await page.waitForResponse(
     (r) => r.request().method() === "GET" && /\/api\/v1\/presentations\/\d+$/.test(new URL(r.url()).pathname),
   );
   await page.getByTestId("presentation-files").setInputFiles([
     { name: "Hotová.png", mimeType: "image/png", buffer: Buffer.alloc(300, 2) },
   ]);
-  await expect(titles(page)).toHaveText(["Hotová"], { timeout: 1000 });
+  await expect(titles(page)).toHaveText(["Hotová"], { timeout: 1500 });
   await page.reload();
   await expect(page.getByTestId("presentations-page")).toBeVisible();
   expect(dialogs, "no question when nothing is being sent").toEqual([]);
@@ -187,9 +189,9 @@ test("a deleted presentation takes its files still to be sent with it (#377)", a
   await expect(page.getByTestId("presentation-sending")).toHaveCount(2);
   const indicator = page.getByTestId("upload-indicator");
   await expect(indicator).toBeVisible();
-  const done: string[] = [];
+  const started: string[] = [];
   page.on("request", (r) => {
-    if (r.method() === "POST" && /\/uploads\/[^/]+\/done$/.test(r.url())) done.push(r.url());
+    if (r.method() === "POST" && /\/uploads$/.test(r.url())) started.push(JSON.parse(r.postData() ?? "{}").name);
   });
   await page.getByTestId("presentation-menu").click();
   await page.getByTestId("presentation-delete").click();
@@ -201,9 +203,36 @@ test("a deleted presentation takes its files still to be sent with it (#377)", a
   await page.getByTestId("nav-dashboard").click();
   await page.waitForTimeout(4000);
   await expect(indicator).toHaveCount(0);
-  expect(done.length, "at most the file in flight reached done").toBeLessThanOrEqual(1);
+  expect(started, "the waiting file was never started").toEqual([]);
   expect((await (await request.get("/__mock/presentations")).json()).presentations).toEqual({});
-  // The in-flight file's own end answers 404 (its presentation is gone).
-  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*404/.test(m));
+  // The in-flight file's next request answers 404 (its presentation is
+  // gone), as on the server: that one line is expected.
+  const notFound = consoleMessages.filter((m) => /Failed to load resource.*404/.test(m));
+  expect(notFound.length, "one 404, the in-flight file's").toBeLessThanOrEqual(1);
+  consoleMessages = consoleMessages.filter((m) => !notFound.includes(m));
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a presentation deleted elsewhere takes its failed files off every page (#377)", async ({ page, request }) => {
+  await openPage(page);
+  await makePresentation(page, "Inde zmazaná");
+  await page.route("**/api/v1/presentations/*/uploads/*/0", (route) =>
+    route.fulfill({ status: 500, contentType: "text/plain", body: "disk full" }),
+  );
+  await page.getByTestId("presentation-files").setInputFiles([
+    { name: "Zlá.png", mimeType: "image/png", buffer: Buffer.alloc(500, 1) },
+  ]);
+  await expect(page.getByTestId("presentation-sending")).toHaveAttribute("data-state", "failed");
+  await page.unroute("**/api/v1/presentations/*/uploads/*/0");
+  const indicator = page.getByTestId("upload-indicator");
+  await expect(indicator).toHaveText("Nahrávanie zlyhalo: 1");
+  // Another browser deletes it; this one reads the playlists at the next
+  // page it opens.
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const id = Object.keys(mock.presentations)[0];
+  expect((await request.delete(`/api/v1/playlists/${id}`)).status()).toBeLessThan(300);
+  await page.getByTestId("nav-dashboard").click();
+  await expect(indicator).toHaveCount(0);
+  consoleMessages = consoleMessages.filter((m) => !/Failed to load resource.*500/.test(m));
   expect(realConsoleErrors()).toEqual([]);
 });

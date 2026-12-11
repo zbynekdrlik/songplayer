@@ -949,6 +949,8 @@ app.put(
   "/api/v1/presentations/:id/uploads/:uid/:n",
   express.raw({ type: () => true, limit: PRES_CHUNK + 1024 }),
   (req, res) => {
+    // #377: a part for a deleted presentation is a 404, as on the server.
+    if (!presOf(req, res)) return;
     const up = presUploads.get(req.params.uid);
     if (!up) return res.status(404).type("text/plain").send("no such upload");
     const n = Number(req.params.n);
