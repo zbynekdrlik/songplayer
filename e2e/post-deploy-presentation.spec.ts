@@ -104,15 +104,22 @@ test("the box makes the seek bar's pictures of a song (#380)", async ({ request 
   const song = songs[now % songs.length];
   // A strip kept from an earlier run is read from the cache: take the first
   // one ffmpeg makes now (`x-scrub-made`), at most all ten.
+  // That first answer is the proof: asked again, the strip comes from the
+  // cache it was just written to (made=false), as it should.
   let strip = "";
+  let made = Buffer.alloc(0);
   for (let n = 0; n < 10 && !strip; n++) {
     const asked = `${(now + n) % 10}`;
     const answer = await request.get(`/api/v1/videos/${song}/scrub/${asked}`, { timeout: 40_000 });
     console.log(`#380 video ${song} strip ${asked}: ${answer.status()} made=${answer.headers()["x-scrub-made"]}`);
+    if (answer.status() === 200 && answer.headers()["x-scrub-made"] === "true") made = await answer.body();
     if (answer.status() !== 200 || answer.headers()["x-scrub-made"] === "true") strip = asked;
   }
   expect(strip, "a strip not kept yet (all ten of this song were)").not.toBe("");
-  for (const what of [strip, "at/30000"]) {
+  if (made.length > 0) expect(made.subarray(0, 2).toString("hex"), "a JPEG").toBe("ffd8");
+  // A strip that answered 204 (no memory just now) is asked until made; the
+  // picture at a place is never kept, so each answer is made.
+  for (const what of made.length > 0 ? ["at/30000"] : [strip, "at/30000"]) {
     let jpeg = Buffer.alloc(0);
     // 204 = too little free memory just now (a heavy job runs), or no picture.
     await expect
