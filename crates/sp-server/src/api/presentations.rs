@@ -122,8 +122,16 @@ fn imports_of(id: i64, now: Instant) -> Vec<ImportState> {
         .filter(|i| i.presentation_id == id)
         .cloned()
         .collect();
-    list.sort_by(|a, b| a.upload_id.cmp(&b.upload_id));
+    list.sort_by(|a, b| sent_order(&a.upload_id).cmp(&sent_order(&b.upload_id)));
     list
+}
+
+/// An upload's place in the order it was sent: `u<pid>-<n>` by its number
+/// `n` (counted up per start), never by its text, where `-10` sorts before
+/// `-4`. An id of another shape sorts after, by its text.
+fn sent_order(uid: &str) -> (u64, &str) {
+    let n = uid.rsplit_once('-').and_then(|(_, n)| n.parse().ok());
+    (n.unwrap_or(u64::MAX), uid)
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Box<Response>> {
