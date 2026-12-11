@@ -45,6 +45,7 @@ pub mod shell; // #248: the shared shell (cut groups, health short names)
 pub mod song_block; // #265: the per-node song block list (the /blok page, the wall title)
 pub mod status_chip;
 pub mod ui_usage; // #256: the dashboard's usage log (wire, client rules, summary, Nastavenia line)
+pub mod upload_queue; // #377: the app's presentation upload queue (order, state, texts)
 pub mod video_upgrade_view; // #223 S13: Nastavenia's view of the 4K upgrade
 pub mod wall; // #259: the LED wall's state, problems, status and health segment
 pub mod wall_clip; // #275: SongPlayer's clip on the wall (the fact and the health bar's note)
