@@ -1,9 +1,13 @@
 //! #360: the notebook's rate as the stage reads it, through the delivery a
-//! real share has (owner's share, 11.12.2026): its sound waits for the
-//! picture it goes out with (8–27 fps), and now and then nothing comes for
-//! a second (0.26–0.5 s gaps measured at 20 Hz, longer ones behind the
-//! session's underruns). The notebook ran −69 ppm against the program clock
-//! while the stage read −1500 ppm and held its converter at −300 ppm.
+//! real share meets (owner's share, 11.12.2026: the notebook ran −27..−69
+//! ppm against the program clock while the stage read −1500 ppm and held its
+//! converter at −300 ppm). Measured at 20 Hz: the raw lag saws by ±35 ms and
+//! nothing comes now and then (0.26 and 0.5 s gaps in 78 s; longer ones
+//! behind the session's underruns).
+//!
+//! The arrival model is a WORST case, not the wire: here the sound waits for
+//! the next picture (8–27 fps), a saw up to 125 ms, while the page sends it
+//! between the pictures' 8 kB pieces (`sp-ui/screen_share.js` `VideoOutbox`).
 //!
 //! The read rate must be the notebook's within a few ppm, the converter
 //! off its clamp, the depth at its target, and no gap after the first stall
@@ -42,7 +46,14 @@ struct Share {
     first_stall_s: f64,
     stall_s: f64,
     every_s: f64,
+    /// A page freeze at [`FREEZE_AT_S`]: this much of the sound captured
+    /// from then on never comes (the page fills at most 1 s of a stall), the
+    /// rest a second later at once.
+    lost_s: f64,
 }
+
+/// When a [`Share::lost_s`] freeze starts, s.
+const FREEZE_AT_S: f64 = 100.0;
 
 impl Share {
     /// The stall around `t`: its start and length (0: none).
@@ -65,7 +76,13 @@ impl Share {
             first_stall_s: 1.5,
             stall_s: 1.0,
             every_s: 60.0,
+            lost_s: 0.0,
         }
+    }
+
+    /// Whether the sound captured at `captured_s` is lost in the freeze.
+    fn lost(self, captured_s: f64) -> bool {
+        captured_s >= FREEZE_AT_S && captured_s < FREEZE_AT_S + self.lost_s
     }
 }
 
@@ -94,6 +111,10 @@ fn arrival(share: Share, k: u64, last: f64, rng: &mut Lcg) -> f64 {
     let (start, len) = share.stall_at(at);
     if at >= start && at < start + len {
         at = start + len;
+    }
+    let freeze_end = FREEZE_AT_S + share.lost_s + 1.0;
+    if share.lost_s > 0.0 && at >= FREEZE_AT_S && at < freeze_end {
+        at = freeze_end;
     }
     at.max(last)
 }
@@ -124,7 +145,10 @@ fn run(share: Share, seconds: f64, settled_s: f64, seed: u64) -> Run {
             if next > now {
                 break;
             }
-            p.push(0, &chunk);
+            let captured = (k * CHUNK as u64) as f64 / (48_000.0 * (1.0 + share.ppm * 1e-6));
+            if !share.lost(captured) {
+                p.push(0, &chunk);
+            }
             k += 1;
             next = arrival(share, k, next, &mut rng);
         }
@@ -233,4 +257,55 @@ fn long_stalls_the_grown_buffer_covers_never_reach_the_rate() {
         ..Share::owners(10.0)
     };
     check(share, 19);
+}
+
+/// #360 review: a page frozen 3 s fills 1 s, so the lag steps up for good by
+/// 2 s. The step is a level, never a slope: the read rate stays the
+/// notebook's (one gap, the freeze itself).
+#[test]
+fn a_lasting_step_of_the_lag_is_no_drift() {
+    for (fps, seed) in [(10.0, 23), (27.0, 29)] {
+        let share = Share {
+            first_stall_s: 0.0,
+            stall_s: 0.0,
+            lost_s: 2.0,
+            ..Share::owners(fps)
+        };
+        let r = run(share, 600.0, 300.0, seed);
+        let case = format!("{fps} fps");
+        assert_eq!(r.status.underruns, 1, "{case}: the freeze is the one gap");
+        assert!(
+            r.rate_err_ppm <= 15.0 && (r.status.rate_ppm + share.ppm).abs() <= 5.0,
+            "{case}: the read rate is {} ppm off (at the end {} ppm)",
+            r.rate_err_ppm,
+            r.status.rate_ppm
+        );
+        assert!(
+            r.max_ppm <= 200.0,
+            "{case}: the correction reached {} ppm",
+            r.max_ppm
+        );
+    }
+}
+
+/// #360 review: the stalls measured on the owner's share (0.26 and 0.5 s,
+/// under the gate, its buffer then ~0.9 s) twice a minute: the mean's small
+/// bumps reach no rate. A 0.5 s stall comes after a first one of 1 s (the
+/// target grows past it, as on the owner's share).
+#[test]
+fn short_stalls_twice_a_minute_read_the_rate() {
+    for (fps, first, stall, seed) in [
+        (8.0, 0.3, 0.3, 31),
+        (27.0, 0.3, 0.3, 41),
+        (8.0, 1.0, 0.5, 37),
+        (27.0, 1.0, 0.5, 43),
+    ] {
+        let share = Share {
+            first_stall_s: first,
+            stall_s: stall,
+            every_s: 30.0,
+            ..Share::owners(fps)
+        };
+        check(share, seed);
+    }
 }
