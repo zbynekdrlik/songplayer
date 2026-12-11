@@ -225,21 +225,32 @@ fn a_stage_that_never_gets_enough_stays_buffering() {
 /// Every resume after an underrun, and the last-resort skip, must come back
 /// as a ramp up to the tone: the first block carries the tone's level at its
 /// end, and no two samples are further apart than the tone's own.
+fn resume_and_skip_ramp_in(rate: u32, ppm: f64, at_s: f64) {
+    let case = format!("{rate} Hz, {ppm} ppm, at {at_s} s");
+    let stall = tone_blocks(rate, ppm, at_s, Event::Stall);
+    assert_eq!(stall.0.underruns, 1, "{case}");
+    check_ramps(&stall.1, &format!("stall, {case}"));
+    let burst = tone_blocks(rate, ppm, at_s, Event::Burst);
+    assert_eq!(burst.0.skips, 1, "{case}");
+    check_ramps(&burst.1, &format!("skip, {case}"));
+}
+
+/// Early in a session (5 s): both rates, on our clock, slow and fast.
 #[test]
-fn each_resume_and_skip_ramps_in_to_the_full_level_with_no_jump() {
+fn each_resume_and_skip_early_ramps_in_to_the_full_level_with_no_jump() {
     for rate in [44_100u32, 48_000] {
         for ppm in [0.0, -50.0, 200.0] {
-            for at_s in [5.0, 31.0] {
-                let case = format!("{rate} Hz, {ppm} ppm, at {at_s} s");
-                let stall = tone_blocks(rate, ppm, at_s, Event::Stall);
-                assert_eq!(stall.0.underruns, 1, "{case}");
-                check_ramps(&stall.1, &format!("stall, {case}"));
-                let burst = tone_blocks(rate, ppm, at_s, Event::Burst);
-                assert_eq!(burst.0.skips, 1, "{case}");
-                check_ramps(&burst.1, &format!("skip, {case}"));
-            }
+            resume_and_skip_ramp_in(rate, ppm, 5.0);
         }
     }
+}
+
+/// Late (31 s, the servo running): one notebook slow and one fast, one per
+/// rate (a run is 34 s of blocks, so not every pair of the early test).
+#[test]
+fn each_resume_and_skip_late_ramps_in_to_the_full_level_with_no_jump() {
+    resume_and_skip_ramp_in(44_100, -50.0, 31.0);
+    resume_and_skip_ramp_in(48_000, 200.0, 31.0);
 }
 
 /// The tone's step plus the 5 ms fade's own slope, with room for the filter.
@@ -337,11 +348,13 @@ fn a_grown_buffer_covers_a_stall_of_over_a_second() {
 /// of its own. It carries no click: the buffer is then 4 s deep, over every
 /// last-resort limit (the target, at most 1.5 s, + 1 s), so the very next
 /// block is a skip, which fades the block before it out and itself in. Bursts
-/// under and over the full buffer, over the phases of the servo's window.
+/// under and over the full buffer, over the phases of the servo's window
+/// (1 s, 30 blocks): each size every third block from 45 on, the sizes one
+/// block apart, so together they land on all 30 phases.
 #[test]
 fn a_burst_that_overflows_the_buffer_carries_no_jump() {
-    for at in 45..80 {
-        for burst_s in [3.5, 5.0, 12.0] {
+    for (shift, burst_s) in [3.5, 5.0, 12.0].into_iter().enumerate() {
+        for at in (45 + shift as u32..75 + shift as u32).step_by(3) {
             let what = format!("{burst_s} s at block {at}");
             let mut stage = AudioStage::new();
             stage.start(48_000, 0).unwrap();

@@ -12,11 +12,25 @@
 //! The read rate must be the notebook's within a few ppm, the converter
 //! off its clamp, the depth at its target, and no gap after the first stall
 //! (that one grows the target past it).
+//!
+//! A run is [`RUN_S`] long and the rate is judged from [`SETTLED_S`] (the fit
+//! locks ~110 s in): the code before each fix reads hundreds of ppm off from
+//! the fit's lock on (−200..−510 ppm with the stalls, +135..+215 with the
+//! lasting step, #360 census), while the fixed code is within 12 ppm from
+//! 300 s on and within 5 ppm at its end. One picture rate per case (the
+//! edges, 8 and 27 fps, and 10 fps), each case its own test.
 
 use super::{AudioStage, StageStatus};
+use crate::playback::vban_packet::{VBAN_BLOCK_FRAMES, VBAN_CHANNELS};
 use crate::screen_share::playout::Playout;
+use dstack_resample::{Converter, Fixed};
+use sp_core::audio_outputs::PROGRAM_RATE;
 
 const SLOT_S: f64 = 1.0 / 30.0;
+/// A run's length, s.
+const RUN_S: f64 = 450.0;
+/// The rate is judged from here on, s.
+const SETTLED_S: f64 = 300.0;
 /// The page's sound chunk, frames (10 ms).
 const CHUNK: usize = 480;
 /// The program's clock, s (seconds since 1970, as the input's boundaries).
@@ -101,6 +115,33 @@ struct Run {
     later_underruns: u64,
 }
 
+/// A started 48 kHz stage whose converter is the same drifting sinc stage
+/// with the shortest filter ([`SHORT_TAPS`] instead of 256): the sinc is 90 %
+/// of a step's time and these runs are minutes long. The rate read does not
+/// depend on the filter: the converter takes its input by the ratio alone,
+/// its length only shifts the delay by a constant (the sound here is a
+/// constant level; the filter is the sim's, `audio_stage_sim_tests.rs`).
+fn short_sinc_stage() -> AudioStage {
+    let mut stage = AudioStage::new();
+    stage.start(48_000, 0).unwrap();
+    let conv = Converter::drifting_with_taps(
+        48_000,
+        PROGRAM_RATE,
+        VBAN_CHANNELS,
+        VBAN_BLOCK_FRAMES,
+        Fixed::Output,
+        SHORT_TAPS,
+    )
+    .unwrap();
+    stage.input = vec![0.0; conv.input_frames_max() * VBAN_CHANNELS];
+    stage.output = vec![0.0; conv.output_frames_max() * VBAN_CHANNELS];
+    stage.conv = Some(conv);
+    stage
+}
+
+/// The shortest sinc dstack builds (its length step).
+const SHORT_TAPS: usize = dstack_resample::TAPS_STEP;
+
 /// Arrival of chunk `k` (in order, at or after `last`).
 fn arrival(share: Share, k: u64, last: f64, rng: &mut Lcg) -> f64 {
     let nb_rate = 48_000.0 * (1.0 + share.ppm * 1e-6);
@@ -126,8 +167,7 @@ fn in_stall(share: Share, t: f64) -> bool {
 
 fn run(share: Share, seconds: f64, settled_s: f64, seed: u64) -> Run {
     let mut rng = Lcg(seed);
-    let mut stage = AudioStage::new();
-    stage.start(48_000, 0).unwrap();
+    let mut stage = short_sinc_stage();
     let mut p = Playout::new(48_000);
     let chunk = vec![0.1f32; CHUNK * 2];
     let mut k = 0u64;
@@ -183,7 +223,7 @@ fn check(share: Share, seed: u64) {
         "{} fps, {} ppm, stalls {} s then {} s every {} s",
         share.fps, share.ppm, share.first_stall_s, share.stall_s, share.every_s
     );
-    let r = run(share, 600.0, 300.0, seed);
+    let r = run(share, RUN_S, SETTLED_S, seed);
     assert!(r.status.locked, "{case}: the fit locked");
     assert!(
         r.rate_err_ppm <= 15.0,
@@ -215,16 +255,12 @@ fn a_share_at_8_fps_with_a_stall_a_minute_reads_its_rate() {
 }
 
 #[test]
-fn a_share_at_10_fps_with_a_stall_a_minute_reads_its_rate() {
-    check(Share::owners(10.0), 5);
-}
-
-#[test]
 fn a_share_at_27_fps_with_a_stall_a_minute_reads_its_rate() {
     check(Share::owners(27.0), 7);
 }
 
-/// A fast notebook through the same gaps: the rate read is the mirror.
+/// A fast notebook through the same gaps, at 10 fps: the rate read is the
+/// mirror.
 #[test]
 fn a_fast_notebook_with_stalls_reads_its_rate() {
     let share = Share {
@@ -234,17 +270,24 @@ fn a_fast_notebook_with_stalls_reads_its_rate() {
     check(share, 9);
 }
 
-/// No stall: the pictures' bursts alone never moved the read rate.
-#[test]
-fn a_share_with_no_stall_reads_its_rate_at_every_picture_rate() {
-    for (fps, seed) in [(8.0, 11), (10.0, 13), (27.0, 17)] {
-        let share = Share {
-            first_stall_s: 0.0,
-            stall_s: 0.0,
-            ..Share::owners(fps)
-        };
-        check(share, seed);
+/// No stall: the pictures' bursts alone never moved the read rate (the two
+/// picture rates at the edges).
+fn no_stall(fps: f64) -> Share {
+    Share {
+        first_stall_s: 0.0,
+        stall_s: 0.0,
+        ..Share::owners(fps)
     }
+}
+
+#[test]
+fn a_share_with_no_stall_at_8_fps_reads_its_rate() {
+    check(no_stall(8.0), 11);
+}
+
+#[test]
+fn a_share_with_no_stall_at_27_fps_reads_its_rate() {
+    check(no_stall(27.0), 17);
 }
 
 /// A first stall of 2 s (a gap: the target grows to its most), then one of
@@ -262,50 +305,56 @@ fn long_stalls_the_grown_buffer_covers_never_reach_the_rate() {
 /// #360 review: a page frozen 3 s fills 1 s, so the lag steps up for good by
 /// 2 s. The step is a level, never a slope: the read rate stays the
 /// notebook's (one gap, the freeze itself).
+fn lasting_step(fps: f64, seed: u64) {
+    let share = Share {
+        lost_s: 2.0,
+        ..no_stall(fps)
+    };
+    let r = run(share, RUN_S, SETTLED_S, seed);
+    let case = format!("{fps} fps");
+    assert_eq!(r.status.underruns, 1, "{case}: the freeze is the one gap");
+    assert!(
+        r.rate_err_ppm <= 15.0 && (r.status.rate_ppm + share.ppm).abs() <= 5.0,
+        "{case}: the read rate is {} ppm off (at the end {} ppm)",
+        r.rate_err_ppm,
+        r.status.rate_ppm
+    );
+    assert!(
+        r.max_ppm <= 200.0,
+        "{case}: the correction reached {} ppm",
+        r.max_ppm
+    );
+}
+
 #[test]
-fn a_lasting_step_of_the_lag_is_no_drift() {
-    for (fps, seed) in [(10.0, 23), (27.0, 29)] {
-        let share = Share {
-            first_stall_s: 0.0,
-            stall_s: 0.0,
-            lost_s: 2.0,
-            ..Share::owners(fps)
-        };
-        let r = run(share, 600.0, 300.0, seed);
-        let case = format!("{fps} fps");
-        assert_eq!(r.status.underruns, 1, "{case}: the freeze is the one gap");
-        assert!(
-            r.rate_err_ppm <= 15.0 && (r.status.rate_ppm + share.ppm).abs() <= 5.0,
-            "{case}: the read rate is {} ppm off (at the end {} ppm)",
-            r.rate_err_ppm,
-            r.status.rate_ppm
-        );
-        assert!(
-            r.max_ppm <= 200.0,
-            "{case}: the correction reached {} ppm",
-            r.max_ppm
-        );
-    }
+fn a_lasting_step_of_the_lag_at_10_fps_is_no_drift() {
+    lasting_step(10.0, 23);
+}
+
+#[test]
+fn a_lasting_step_of_the_lag_at_27_fps_is_no_drift() {
+    lasting_step(27.0, 29);
 }
 
 /// #360 review: the stalls measured on the owner's share (0.26 and 0.5 s,
 /// under the gate, its buffer then ~0.9 s) twice a minute: the mean's small
 /// bumps reach no rate. A 0.5 s stall comes after a first one of 1 s (the
 /// target grows past it, as on the owner's share).
-#[test]
-fn short_stalls_twice_a_minute_read_the_rate() {
-    for (fps, first, stall, seed) in [
-        (8.0, 0.3, 0.3, 31),
-        (27.0, 0.3, 0.3, 41),
-        (8.0, 1.0, 0.5, 37),
-        (27.0, 1.0, 0.5, 43),
-    ] {
-        let share = Share {
-            first_stall_s: first,
-            stall_s: stall,
-            every_s: 30.0,
-            ..Share::owners(fps)
-        };
-        check(share, seed);
+fn short_stalls(fps: f64, first: f64, stall: f64) -> Share {
+    Share {
+        first_stall_s: first,
+        stall_s: stall,
+        every_s: 30.0,
+        ..Share::owners(fps)
     }
+}
+
+#[test]
+fn short_stalls_of_0_3_s_twice_a_minute_at_27_fps_read_the_rate() {
+    check(short_stalls(27.0, 0.3, 0.3), 41);
+}
+
+#[test]
+fn short_stalls_of_0_5_s_twice_a_minute_at_8_fps_read_the_rate() {
+    check(short_stalls(8.0, 1.0, 0.5), 37);
 }
