@@ -309,21 +309,68 @@ fn a_fade_ramps_linearly_over_its_frames() {
 fn the_lag_filter_is_warm_after_two_time_constants_and_follows_a_ramp() {
     use super::{LAG_TAU_S, LAG_WARMUP_S, LagFilter};
     assert_eq!((LAG_TAU_S, LAG_WARMUP_S), (20.0, 40.0));
+    // Every step under the stall gate (0.5 s): a mean, never a level step.
     let mut f = LagFilter::default();
-    assert_eq!(f.smooth(10.0, 0.5), None);
+    assert_eq!(f.smooth(10.0, 0.2, 0.2), None);
     // A whole time constant later the gain is clamped at 1: the new lag.
-    assert_eq!(f.smooth(30.0, 1.5), None);
-    // A tenth of one: a tenth of the way (1.5 + 0.1 · 1.0).
-    assert_eq!(f.smooth(32.0, 2.5), None);
-    // 40 s after the first lag: warm. 0.9 of the way from 1.6 to 1.6.
-    let warm = f.smooth(50.0, 1.6).unwrap();
-    assert!((warm - 1.6).abs() < 1e-12, "{warm}");
-    let next = f.smooth(52.0, 2.6).unwrap();
-    assert!((next - 1.7).abs() < 1e-12, "{next}");
+    assert_eq!(f.smooth(30.0, 0.6, 0.6), None);
+    // A tenth of one: a tenth of the way (0.6 + 0.1 · 0.4).
+    assert_eq!(f.smooth(32.0, 1.0, 1.0), None);
+    // 40 s after the first lag: warm. 0.9 of the way from 0.64 to 0.64.
+    let warm = f.smooth(50.0, 0.64, 0.64).unwrap();
+    assert!((warm - 0.64).abs() < 1e-12, "{warm}");
+    let next = f.smooth(52.0, 1.04, 1.04).unwrap();
+    assert!((next - 0.68).abs() < 1e-12, "{next}");
     // A time that goes back moves nothing, and is before the warm-up.
-    assert_eq!(f.smooth(49.0, 99.0), None);
-    let again = f.smooth(52.0, 1.7).unwrap();
-    assert!((again - 1.7).abs() < 1e-12, "{again}");
+    assert_eq!(f.smooth(49.0, 1.0, 1.0), None);
+    let again = f.smooth(52.0, 0.68, 0.68).unwrap();
+    assert!((again - 0.68).abs() < 1e-12, "{again}");
+}
+
+/// #360: a lag more than the gate over the arrival envelope is a delivery
+/// stall's: the mean holds and its clock moves on, so the next lag weighs
+/// one step, not the stall.
+#[test]
+fn a_lag_over_the_stall_gate_holds_the_mean() {
+    use super::{LagFilter, STALL_GATE_S};
+    assert_eq!(STALL_GATE_S, 0.5);
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.0, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.0, 1.0), Some(1.0));
+    // 0.6 s over the envelope: held (taken in: 1.0 + 0.05 · 0.6 = 1.03).
+    assert_eq!(f.smooth(41.0, 1.6, 1.0), Some(1.0));
+    // One second after the held lag, not two: 1.0 + 0.05 · 0.2.
+    let next = f.smooth(42.0, 1.2, 1.0).unwrap();
+    assert!((next - 1.01).abs() < 1e-12, "{next}");
+    // Exactly the gate over it: taken in, 1.01 + 0.05 · (1.5 − 1.01).
+    let at_gate = f.smooth(43.0, 1.5, 1.0).unwrap();
+    assert!((at_gate - 1.0345).abs() < 1e-12, "{at_gate}");
+    // The mean over the envelope (its saw): a lag the gate over the envelope
+    // but under it from the mean is a stall's all the same (taken in: 1.22).
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.2, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.2, 1.0), Some(1.2));
+    assert_eq!(f.smooth(41.0, 1.6, 1.0), Some(1.2));
+}
+
+/// #360 review: a lag the envelope confirms more than the gate away from the
+/// mean is a lasting step (a page frozen past its 1 s fill, a fill not taken
+/// back): the mean takes it at once, a level the rate fit re-bases away, never
+/// a ramp it reads as drift.
+#[test]
+fn a_lasting_step_of_the_lag_moves_the_mean_at_once() {
+    use super::LagFilter;
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.0, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.0, 1.0), Some(1.0));
+    // Up 1 s, the envelope 0.6 s with it (0.4 s under): the mean moves by
+    // the envelope's step (a ramp: 1.05; the lag itself: 2.0).
+    assert_eq!(f.smooth(41.0, 2.0, 1.6), Some(1.6));
+    // Down 0.6 s, the envelope with it: back by its step.
+    assert_eq!(f.smooth(42.0, 1.0, 1.0), Some(1.0));
+    // Exactly the gate away: the mean, 1.0 + 0.05 · 0.5.
+    let at_gate = f.smooth(43.0, 1.5, 1.5).unwrap();
+    assert!((at_gate - 1.025).abs() < 1e-12, "{at_gate}");
 }
 
 #[test]
