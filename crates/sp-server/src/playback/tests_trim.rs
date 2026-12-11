@@ -205,3 +205,6 @@ async fn the_bar_shows_the_start_the_paused_picture_and_a_paused_seek() {
 
 #[path = "tests_slideshow.rs"]
 mod slideshow;
+
+#[path = "tests_late_end.rs"]
+mod late_end;
