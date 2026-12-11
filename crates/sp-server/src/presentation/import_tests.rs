@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use sqlx::SqlitePool;
 
-use super::{ARTIST, Describe, DescribeRun, ImportError, import, title_of, upload_id};
+use super::{ARTIST, Describe, DescribeRun, ImportError, import, photo_id, title_of, upload_id};
 use crate::presentation::probe::MediaKind;
 use crate::presentation::store::{create, items};
 use crate::presentation::upload::Finished;
@@ -84,6 +84,7 @@ fn files(dir: &Path) -> Vec<String> {
 fn the_id_and_the_title_of_an_upload() {
     assert_eq!(upload_id("0123456789abcdef"), "up012345678");
     assert_eq!(upload_id("0123456789abcdef").len(), 11);
+    assert_eq!(photo_id("0123456789abcdef"), "uq012345678");
     assert_eq!(title_of("Úvod do kázne.mp4"), "Úvod do kázne");
     assert_eq!(title_of("a.b.mp3"), "a.b");
     assert_eq!(title_of(".mp4"), ".mp4");
