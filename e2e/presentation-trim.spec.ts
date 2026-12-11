@@ -364,3 +364,35 @@ test("with one file twice a point never goes to the tile another tab did not tap
   expect(first.video_id).toBe(second.video_id);
   await other.close();
 });
+
+test("a read of the presentation that lands while the fade is typed leaves the typed text, and Enter is refused in the row (#376)", async ({
+  page,
+  request,
+}) => {
+  // CI 11.12.2026 (twice): the read after the 2,5 s save landed between
+  // "11" and Enter, put "2,5" back into the field being typed into, and the
+  // Enter then changed nothing: no refusal, the operator's "11" gone. Here
+  // another tab moves the end while "11" is typed, so the page's 2 s read
+  // lands in that moment every time.
+  await presentation(page, ["Klip.mp4"]);
+  await tap(page, 0);
+  const fade = page.getByTestId("presentation-trim-fade");
+  await fade.fill("2,5");
+  await fade.press("Enter");
+  await expect.poll(async () => (await items(request))[0].fade_ms).toBe(2500);
+  await expect(fade).toHaveValue("2,5");
+  await fade.fill("11");
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const id = Object.keys(mock.presentations)[0];
+  const [clip] = await items(request);
+  const elsewhere = await request.put(`/api/v1/presentations/${id}/items/${clip.id}/trim`, {
+    data: { start_ms: null, end_ms: 50_000 },
+  });
+  expect(elsewhere.ok()).toBe(true);
+  await expect(page.getByTestId("presentation-trim-sum")).toContainText("0:50 z 1:05");
+  await expect(fade, "the field being typed into keeps its text").toHaveValue("11");
+  await fade.press("Enter");
+  await expect(page.getByTestId("presentation-trim-note")).toHaveText("Prelínanie je 0 až 10 sekúnd.");
+  await expect(fade).toHaveValue("2,5");
+  expect((await items(request))[0]).toMatchObject({ fade_ms: 2500, end_ms: 50_000 });
+});
