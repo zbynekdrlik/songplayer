@@ -10,7 +10,7 @@ use sp_core::presentation_trim::{Part, Trim};
 
 use sp_decoder::{DecodedVideoFrame, DecoderError, MediaStream, PixelFormat, VideoStream};
 
-use super::{Cmd, End, Played, Producer, Video, assert_played, enc, play_producer, underruns};
+use super::{Cmd, End, Played, Producer, Video, dec, enc, play_producer, underruns};
 use crate::playback::paced_producer::{DecodeProducer, start_song};
 
 const PART: Part = Part {
@@ -419,7 +419,13 @@ fn a_photo_whose_first_picture_comes_late_stands_from_its_start() {
     );
     assert!(p.rec.shown[90..120].iter().all(|k| *k == 1));
     assert!(p.rec.shown[120..].iter().all(|k| *k == 2));
-    assert_played(&p.rec, &[(0, 5_000 * 48)]);
+    // Its sound from 0: every sample once, in order, up to the end point's
+    // 10 ms edge fade (whose scaled values no longer decode), then that fade.
+    let sound: Vec<f32> = p.rec.blocks.iter().flat_map(|(_, b)| b.clone()).collect();
+    for (s, v) in sound[..239_520].iter().enumerate() {
+        assert_eq!(dec(*v), Some(s as i64), "sample {s}");
+    }
+    assert_eq!(sounding(&p), 240_000, "the 5 s, once");
     assert_eq!(p.pacer.audio_stats().overflows, 0, "no 2 s cap overflow");
     assert_eq!(underruns(&p.pacer), (0, 0, 0, 0));
 }
