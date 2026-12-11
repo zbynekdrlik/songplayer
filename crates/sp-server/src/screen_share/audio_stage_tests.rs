@@ -345,6 +345,12 @@ fn a_lag_over_the_stall_gate_holds_the_mean() {
     // Exactly the gate over it: taken in, 1.01 + 0.05 · (1.5 − 1.01).
     let at_gate = f.smooth(43.0, 1.5, 1.0).unwrap();
     assert!((at_gate - 1.0345).abs() < 1e-12, "{at_gate}");
+    // The mean over the envelope (its saw): a lag the gate over the envelope
+    // but under it from the mean is a stall's all the same (taken in: 1.22).
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.2, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.2, 1.0), Some(1.2));
+    assert_eq!(f.smooth(41.0, 1.6, 1.0), Some(1.2));
 }
 
 /// #360 review: a lag the envelope confirms more than the gate away from the
