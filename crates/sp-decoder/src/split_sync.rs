@@ -178,7 +178,11 @@ impl HeldTail {
             Some(ms) => (ms, 1),
             None => (self.origin_ms, 0),
         };
-        let at = base + held_offset_ms(first + self.steps, frame_rate);
+        // `.max(k)`: a step is never under 1 ms a step (a real one is >= 8 ms),
+        // so a wrong offset can never stop the steps advancing (a mutant of
+        // `held_offset_ms` once looped for ever and took a CI runner down).
+        let k = first + self.steps;
+        let at = base + held_offset_ms(k, frame_rate).max(k);
         let real = self.last_frame_ms.unwrap_or(base);
         let past = match item_end_ms {
             // Both parts of `at` are rounded down to a ms: a step 1 ms before
@@ -550,14 +554,15 @@ impl SplitSyncedDecoder {
             return Ok(None);
         };
         let base = *self.late.base_ms.get_or_insert(last);
-        let at_ms = base + held_offset_ms(self.late.steps + 1, self.video.frame_rate());
+        let k = self.late.steps.saturating_add(1);
+        let at_ms = base + held_offset_ms(k, self.video.frame_rate()).max(k);
         if at_ms > base + AUDIO_PAST_VIDEO_MAX_MS {
             return Err(DecoderError::Decode(format!(
                 "the video gave no picture for {} ms past {base} ms (#318)",
                 at_ms - base
             )));
         }
-        self.late.steps += 1;
+        self.late.steps = k;
         self.late.line_ms = Some(at_ms);
         self.late_counts.0 += 1;
         // A video that ends during the run holds on from the last step; the
