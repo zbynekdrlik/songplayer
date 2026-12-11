@@ -71,7 +71,11 @@ async fn no_play_path_waits_for_the_song_files() {
         started(&mut engine, 72_000).await;
         let skip = crate::EngineCommand::Skip { playlist_id: 7 };
         crate::engine_dispatch::dispatch(&mut engine, skip).await;
+        assert!(played(&cmds).is_some(), "a skip");
+        // #385: the skip's Play answered, so the end is its song's own.
+        started(&mut engine, 0).await;
         engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+        assert!(played(&cmds).is_some(), "the next song");
         for on_program in [false, true] {
             engine.handle_scene_change(7, on_program).await;
         }
@@ -205,3 +209,6 @@ async fn the_bar_shows_the_start_the_paused_picture_and_a_paused_seek() {
 
 #[path = "tests_slideshow.rs"]
 mod slideshow;
+
+#[path = "tests_late_end.rs"]
+mod late_end;
