@@ -8,7 +8,7 @@
 //! file and then forgets the record; a start imports what is [`left`], in
 //! the order it was sent.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::upload::Finished;
 
@@ -22,23 +22,115 @@ pub struct Pending {
     pub order_ms: i64,
 }
 
-/// Keep `finished` (still at `<uid>.part`) for its import.
-pub fn keep(
-    _dir: &Path,
-    _presentation_id: i64,
-    _uid: &str,
-    finished: Finished,
-    _order_ms: i64,
-) -> std::io::Result<Finished> {
-    Ok(finished)
+/// What the record holds (the uid is its file name).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Record {
+    presentation_id: i64,
+    name: String,
+    size: u64,
+    order_ms: i64,
 }
 
-/// The import of `uid` ended: forget its record.
-pub fn forget(_dir: &Path, _uid: &str) {}
+fn ready(dir: &Path, uid: &str) -> PathBuf {
+    dir.join(format!("{uid}.ready"))
+}
 
-/// Every upload still waiting, in the order it was sent.
-pub fn left(_dir: &Path) -> Vec<Pending> {
-    Vec::new()
+fn record(dir: &Path, uid: &str) -> PathBuf {
+    dir.join(format!("{uid}{RECORD}"))
+}
+
+const RECORD: &str = ".ready.json";
+
+/// Keep `finished` (still at `<uid>.part`) for its import: the file is
+/// renamed `<uid>.ready` (a start deletes only `.part` files) and its
+/// record written next to it, through a temp and a rename. The kept file.
+pub fn keep(
+    dir: &Path,
+    presentation_id: i64,
+    uid: &str,
+    finished: Finished,
+    order_ms: i64,
+) -> std::io::Result<Finished> {
+    let path = ready(dir, uid);
+    std::fs::rename(&finished.path, &path)?;
+    let body = serde_json::to_vec(&Record {
+        presentation_id,
+        name: finished.name.clone(),
+        size: finished.size,
+        order_ms,
+    })
+    .map_err(std::io::Error::other)?;
+    let temp = dir.join(format!("{uid}.ready.json.tmp"));
+    std::fs::write(&temp, body)?;
+    std::fs::rename(&temp, record(dir, uid))?;
+    Ok(Finished {
+        path,
+        name: finished.name,
+        size: finished.size,
+    })
+}
+
+/// The import of `uid` ended (it deleted the file): forget its record, and
+/// the file if it is still there.
+pub fn forget(dir: &Path, uid: &str) {
+    for path in [record(dir, uid), ready(dir, uid)] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                tracing::warn!(%e, path = %path.display(), "presentation: a kept upload could not be removed")
+            }
+        }
+    }
+}
+
+/// Every upload still waiting, in the order it was sent (`order_ms`, then
+/// the upload's number). A record whose file is gone, or that cannot be
+/// read, is removed.
+pub fn left(dir: &Path) -> Vec<Pending> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut all: Vec<Pending> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let uid = name.strip_suffix(RECORD)?.to_string();
+            let kept = std::fs::read(entry.path())
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Record>(&b).ok())
+                .filter(|_| ready(dir, &uid).is_file());
+            let Some(r) = kept else {
+                tracing::warn!(
+                    uid,
+                    "presentation: a kept upload without its file is dropped"
+                );
+                forget(dir, &uid);
+                return None;
+            };
+            Some(Pending {
+                finished: Finished {
+                    path: ready(dir, &uid),
+                    name: r.name,
+                    size: r.size,
+                },
+                uid,
+                presentation_id: r.presentation_id,
+                order_ms: r.order_ms,
+            })
+        })
+        .collect();
+    all.sort_by(|a, b| {
+        (a.order_ms, number(&a.uid), &a.uid).cmp(&(b.order_ms, number(&b.uid), &b.uid))
+    });
+    all
+}
+
+/// The upload's number `n` of `u<pid>-<n>` (counted up per start).
+pub fn number(uid: &str) -> u64 {
+    uid.rsplit_once('-')
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

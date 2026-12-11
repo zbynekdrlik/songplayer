@@ -85,6 +85,19 @@ with pause and seek. Design: #362 comment.
   idle 1 h = swept; the first use after a start deletes every `.part` and
   `pres-*.importing-*` an earlier process left.
   The part route has its own `DefaultBodyLimit` (8 MiB + 1 KiB).
+- **A file sent whole waits for its import ON DISK (#384)**: a box E2E
+  restarted SongPlayer while the owner's photos 21-33 waited, and they were
+  gone (the waiting imports lived in memory, the start deleted their
+  files). `done` now renames `<uid>.part` to `<uid>.ready` + writes
+  `<uid>.ready.json` (`presentation::pending::keep`: presentation, name,
+  size, `order_ms`); `run_import` forgets the record once the import ended
+  (it deletes the file itself); `api::presentations::spawn_resume` (called
+  in `lib.rs` with the AppState) waits for the tools, lists every
+  `pending::left` as `waiting` and imports them one after another in their
+  order, dropping one whose presentation is gone. A start still deletes
+  `.part` (a file not sent whole: the browser's queue sends it again).
+  `imports` is listed by `order_ms`, then the upload's number, never the
+  id's text (`u…-10` sorted before `u…-4`, #372 follow-up).
 - **The files go one after another (#372)**: ONE queue, each file's
   upload starts after the one before answered `done`, so the items land in
   the order the files were picked or shared (in parallel they landed in the

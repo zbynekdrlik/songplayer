@@ -267,6 +267,7 @@ fn an_imports_state_is_listed_on_its_presentation_and_a_failure_ages_out() {
         },
         error: failed.map(|_| "boom".to_string()),
         failed_at: failed,
+        order_ms: 0,
     };
     {
         let mut all = super::imports().lock().unwrap();
@@ -311,6 +312,7 @@ fn the_imports_are_listed_in_the_order_they_were_sent() {
         state: "waiting",
         error: None,
         failed_at: None,
+        order_ms: 0,
     };
     {
         let mut all = super::imports().lock().unwrap();
