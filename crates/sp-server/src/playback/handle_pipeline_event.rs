@@ -168,6 +168,12 @@ impl PlaybackEngine {
                 self.maybe_broadcast_position_update(playlist_id, *position_ms, *duration_ms);
             }
             PipelineEvent::Ended => {
+                // #378: a presentation item's end that came while a newer
+                // Play is unanswered (a tap as it ended) is the earlier
+                // item's: it stops nothing and advances nothing.
+                if self.stale_item_end(playlist_id) {
+                    return;
+                }
                 // #215: held off program, it pauses: no song starts there, and
                 // the shared subtitle clips belong to the playlist on program.
                 if self.pause_if_held(playlist_id, "its song ended").await {

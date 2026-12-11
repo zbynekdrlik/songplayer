@@ -345,8 +345,10 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   place), the first again after the last with loop, `None` off / after the
   last / for an item removed meanwhile. A failed item (`Error`), a skip, a
   cut, a pause or a stop never advance; `select_next` stays `None`. An
-  `Ended` that comes while a newer Play is unanswered (`pending_plays`) is
-  the item BEFORE a tap: nothing advances from the tapped item. The play
+  item's `Ended` that comes while a newer Play is unanswered
+  (`pending_plays`) is the item a tap replaced: the `Ended` arm drops it
+  first (`stale_item_end`), so it neither stops (`single`'s end) nor
+  advances the tapped item (review round 2). The play
   history is capped (`PREVIOUS_HISTORY_CAPACITY`): a show goes round all
   day. A photo reports the time it stands as its length (`Started`, the
   title clock: `paced_producer::reported_duration_ms`). A video
@@ -376,8 +378,9 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one
-  next, and for 5 s after a save the 2 s read may not put an older value
-  back; a field per `Memo`, so a save or the read never re-sets the field
+  next, each given up after 10 s, and for 5 s after a save the 2 s read
+  may not put an older value back (then the stored value wins again, read
+  once more); a field per `Memo`, so a save or the read never re-sets the field
   being typed into; a refused time stays typed with the reason beside it.
 - **Tests:** sp-core `presentation_slideshow_tests.rs`;
   `presentation/slideshow_tests.rs`, `api/presentations_tests_slideshow.rs`,

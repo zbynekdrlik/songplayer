@@ -142,9 +142,21 @@ async fn an_end_that_came_after_a_tap_is_the_old_item_s_and_never_skips_the_tap(
     // reaches the engine after the tap, before the tap's `Started`.
     tap(&mut engine, 44, items[2]).await;
     played(&cmds);
+    // A presentation plays in `single` (store.rs): its end would stop it.
+    engine.pipelines.get_mut(&7).unwrap().mode = sp_core::playback::PlaybackMode::Single;
     engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
-    assert_eq!(played(&cmds), None, "the tapped photo is not skipped");
-    assert_eq!(engine.pipelines[&7].current_video_id, Some(44));
+    let sent: Vec<_> = cmds.try_iter().collect();
+    assert!(sent.is_empty(), "nothing sent: no skip, no stop: {sent:?}");
+    let pp = &engine.pipelines[&7];
+    assert_eq!(pp.current_video_id, Some(44));
+    assert!(
+        matches!(
+            pp.state,
+            crate::playback::state::PlayState::Playing { video_id: 44 }
+        ),
+        "{:?}",
+        pp.state
+    );
     // Its own end advances (round again, loop on).
     ended(&mut engine).await;
     let (_, part) = played(&cmds).expect("the next item plays");

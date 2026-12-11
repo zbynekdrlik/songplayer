@@ -151,6 +151,10 @@ impl Pacer {
         let cross = self.standby_fill.as_mut()?.cross.as_mut()?;
         let from = &cross.from;
         if (from.width, from.height, from.stride) != (shown.width, shown.height, shown.stride) {
+            // A cut: the old picture is let go at once.
+            if let Some(fill) = self.standby_fill.as_mut() {
+                fill.cross = None;
+            }
             return None;
         }
         let start = *cross.start_100ns.get_or_insert(boundary_100ns);

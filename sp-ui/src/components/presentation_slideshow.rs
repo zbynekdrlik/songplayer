@@ -21,6 +21,9 @@ use crate::components::player::now_ms;
 
 /// How long after a save a read that differs is taken for one made before it.
 const SAVE_QUIET_MS: u64 = 5_000;
+/// How long one save may take before it is given up (a server that never
+/// answers must not hold the queue).
+const SAVE_WAITS_MS: u32 = 10_000;
 
 /// `stored` = the presentation's settings as the page last read them (every
 /// 2 s).
@@ -68,7 +71,7 @@ pub fn PresentationSlideshow(presentation: i64, stored: Memo<Option<Slideshow>>)
             let path = format!("/api/v1/presentations/{presentation}/slideshow");
             let mut show = show;
             loop {
-                if let Err(e) = api::put_json_empty(&path, &show).await {
+                if let Err(e) = api::put_json_empty_within(&path, &show, SAVE_WAITS_MS).await {
                     let _ = note.try_set(format!("Neuložené: {e}"));
                 }
                 let next = sends.try_update_value(|(busy, next, until)| {
@@ -81,6 +84,17 @@ pub fn PresentationSlideshow(presentation: i64, stored: Memo<Option<Slideshow>>)
                     Some(newer) => show = newer,
                     None => break,
                 }
+            }
+            // Once the quiet window is over, the stored value wins again
+            // (another device's change, a save that failed), even when the
+            // page's read did not change meanwhile.
+            gloo_timers::future::TimeoutFuture::new(SAVE_QUIET_MS as u32 + 100).await;
+            let quiet = sends
+                .try_with_value(|(busy, next, until)| *busy || next.is_some() || now_ms() < *until);
+            if quiet == Some(false)
+                && let Some(Some(show)) = stored.try_get_untracked()
+            {
+                let _ = asked.try_set(show);
             }
         });
     };

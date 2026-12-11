@@ -178,6 +178,24 @@ impl PlaybackEngine {
         }
     }
 
+    /// #378: an `Ended` of a presentation item (the pipeline's part names
+    /// one) while a newer Play is still unanswered: the end of the item a tap
+    /// replaced, never the tapped one's. A song's end keeps the old path.
+    pub(super) fn stale_item_end(&self, playlist_id: i64) -> bool {
+        let Some(pp) = self.pipelines.get(&playlist_id) else {
+            return false;
+        };
+        let stale = pp.part.item.is_some() && pp.pending_plays.pending() > 0;
+        if stale {
+            info!(
+                playlist_id,
+                pending = pp.pending_plays.pending(),
+                "presentation: the end of an item a tap replaced - ignored"
+            );
+        }
+        stale
+    }
+
     /// #378: a presentation item that ended by itself, with its slideshow
     /// on, is followed by the next item (`presentation::slideshow::next_after`),
     /// played as a tap plays it (its part: the photo's slide time, the
@@ -192,7 +210,7 @@ impl PlaybackEngine {
         let Some(pp) = self.pipelines.get(&playlist_id) else {
             return false;
         };
-        let Some(item) = pp.part.item.filter(|_| pp.pending_plays.pending() == 0) else {
+        let Some(item) = pp.part.item else {
             return false;
         };
         let pool = &self.pool;

@@ -237,6 +237,10 @@ fn no_slideshow_no_other_size_and_a_seek_all_cut() {
     rig.play(&wide, 12, 5);
     let out = rig.since(mark);
     assert!(out.iter().all(|(_, x)| x.is_none()), "a cut");
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().cross.is_none(),
+        "let go"
+    );
     assert!(out.last().unwrap().0.ptr_eq(&wide));
     // A seek forgets the crossfade: the item's pictures after it go plainly.
     rig.pacer.bridge_to_next();
