@@ -22,6 +22,14 @@
  * 6. `finally`: pause it and delete the presentation (`DELETE
  *    /api/v1/playlists/{id}`), whatever failed.
  *
+ * #378, a second test: three photos made on the box stand and advance by
+ * themselves, off program. Slideshow off, a tapped photo stands (its
+ * pipeline keeps decoding, its NowPlaying never moves on); on at 3 s a photo
+ * with loop, a tap plays photo 1, 2, 3 and photo 1 again, each change read
+ * from the server's own NowPlaying messages on `/api/v1/ws`, ~3 s apart,
+ * the pipeline's `pacing.crossfade_boundaries` growing by the fades and its
+ * `audio.underruns` unchanged.
+ *
  * Zero console errors is the last assertion.
  */
 
@@ -196,7 +204,8 @@ test("a presentation's picture and sound are made on the box and play off progra
     const items = (await read(request, id!)).items;
     const image = items.find((i) => i.kind === "image")!;
     const sound = items.find((i) => i.kind === "audio")!;
-    expect(image.duration_ms, "a picture is held 2 h").toBe(7_200_000);
+    // #378: a picture is ONE picture in a 1 s clip; the engine holds it.
+    expect(image.duration_ms, "a picture is a 1 s clip").toBe(1_000);
     expect(sound.duration_ms ?? 0, "the sound's own length").toBeGreaterThan(19_500);
     expect(sound.duration_ms ?? 0).toBeLessThan(20_500);
     await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10_000 });
@@ -269,6 +278,149 @@ test("a presentation's picture and sound are made on the box and play off progra
         { timeout: 60_000, message: "the presentation's pipeline must decode the picture" },
       )
       .toBe("Playing");
+  } finally {
+    if (id !== undefined) {
+      await request.post(`/api/v1/playlists/${id}/pause`);
+      const gone = await request.delete(`/api/v1/playlists/${id}`);
+      console.log(`presentation ${id} deleted: ${gone.status()}`);
+    }
+  }
+  expect(consoleErrors).toEqual([]);
+});
+
+/** A 1×1 PNG made distinct by bytes after its end (ffmpeg reads none of them,
+ * the import's sha256 does: one video row each). */
+const photo = (n: number) => Buffer.concat([PNG_1X1, Buffer.from(`e2e-foto-${n}`)]);
+
+test("photos stand, and a slideshow at 3 s a photo advances and loops, off program (#378)", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") {
+      if (/integrity.*attribute.*ignored/i.test(msg.text())) return;
+      consoleErrors.push(`[${msg.type()}] ${msg.text()}`);
+    }
+  });
+  const name = `E2E slideshow ${Date.now()}`;
+  let id: number | undefined;
+  try {
+    await page.goto("/prezentacie");
+    await page.getByTestId("presentation-new-name").fill(name);
+    await page.getByTestId("presentation-create").click();
+    await expect(page.getByTestId("presentation-status")).toHaveText("Prezentácia vytvorená.", {
+      timeout: 15_000,
+    });
+    const list = (await (await request.get("/api/v1/presentations")).json()) as { id: number; name: string }[];
+    id = list.find((p) => p.name === name)?.id;
+    expect(id, "the new presentation is listed").toBeDefined();
+    const started = Date.now();
+    await page.getByTestId("presentation-files").setInputFiles(
+      [1, 2, 3].map((n) => ({ name: `e2e-foto-${n}.png`, mimeType: "image/png", buffer: photo(n) })),
+    );
+    await expect
+      .poll(
+        async () => {
+          const p = await read(request, id!);
+          const failed = p.imports.filter((i) => i.state === "failed");
+          if (failed.length > 0) return failed.map((f) => `failed ${f.name}: ${f.error}`);
+          return p.items.filter((i) => i.ready && i.kind === "image").length;
+        },
+        { timeout: 120_000, intervals: [1_000] },
+      )
+      .toBe(3);
+    console.log(`#378 three photos imported in ${Date.now() - started} ms`);
+    const items = (await read(request, id!)).items;
+    const videos = items.map((i) => i.video_id);
+    expect(new Set(videos).size, "three photos, three video rows").toBe(3);
+
+    // The server's own NowPlaying messages for this presentation.
+    await page.evaluate((pid) => {
+      const w = window as unknown as { np: { t: number; v: number }[] };
+      w.np = [];
+      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/v1/ws`);
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(String(ev.data));
+        if (m.type !== "NowPlaying" || m.data.playlist_id !== pid) return;
+        const last = w.np[w.np.length - 1];
+        if (!last || last.v !== m.data.video_id) w.np.push({ t: Date.now(), v: m.data.video_id });
+      };
+    }, id!);
+    const np = () => page.evaluate(() => (window as unknown as { np: { t: number; v: number }[] }).np);
+    const tile = (n: number) => page.getByTestId("presentation-item").nth(n).getByTestId("presentation-item-play");
+
+    // Slideshow off: a tapped photo stands.
+    await tile(0).click();
+    await expect
+      .poll(async () => (await healthRow(request, id!))?.transport ?? "none", { timeout: 60_000 })
+      .toBe("Playing");
+    await expect.poll(async () => (await np()).map((e) => e.v), { timeout: 15_000 }).toEqual([videos[0]]);
+    await page.waitForTimeout(10_000);
+    expect((await healthRow(request, id!))?.transport, "the photo still stands after 10 s").toBe("Playing");
+    expect((await np()).map((e) => e.v), "nothing moved on").toEqual([videos[0]]);
+
+    // On, 3 s a photo, 1 s crossfade, loop: through the page's row.
+    await page.getByTestId("presentation-slideshow-on").check();
+    for (const [field, typed] of [
+      ["presentation-slideshow-slide", "3"],
+      ["presentation-slideshow-fade", "1"],
+    ]) {
+      await page.getByTestId(field).fill(typed);
+      await page.getByTestId(field).press("Enter");
+    }
+    await page.getByTestId("presentation-slideshow-loop").check();
+    await expect
+      .poll(async () => ((await (await request.get(`/api/v1/presentations/${id}`)).json()) as { slideshow: unknown }).slideshow)
+      .toEqual({ on: true, slide_ms: 3000, fade_ms: 1000, loop: true });
+
+    // The pipeline's own counters (its health row, sampled every 5 s): the
+    // crossfades it blended and the audio it ran short of.
+    type Counters = { pacing?: { crossfade_boundaries?: number }; audio?: { underruns?: number } };
+    const counters = async () => ((await healthRow(request, id!)) ?? {}) as unknown as Counters;
+    const blended = async () => (await counters()).pacing?.crossfade_boundaries ?? 0;
+    const c0 = await counters();
+
+    // A tap on photo 1 starts the show from there.
+    const before = (await np()).length;
+    await tile(0).click();
+    await expect
+      .poll(
+        async () => {
+          const seq = (await np()).slice(before).map((e) => e.v);
+          // The tap may land on the playing photo 1 (no change seen).
+          const from = seq[0] === videos[0] ? seq : [videos[0], ...seq];
+          return from.slice(0, 4);
+        },
+        { timeout: 40_000, intervals: [500], message: "photo 1, 2, 3, then photo 1 again" },
+      )
+      .toEqual([videos[0], videos[1], videos[2], videos[0]]);
+    const seen = (await np()).slice(before);
+    const at = (v: number, from: number) => seen.findIndex((e, i) => i >= from && e.v === v);
+    const two = at(videos[1], 0);
+    const three = at(videos[2], two);
+    const again = at(videos[0], three);
+    const gaps = [seen[three].t - seen[two].t, seen[again].t - seen[three].t];
+    console.log(`#378 slideshow gaps ${gaps.join(" / ")} ms (3 s a photo)`);
+    for (const gap of gaps) {
+      expect(gap, "a photo stands about its 3 s").toBeGreaterThanOrEqual(2_500);
+      expect(gap).toBeLessThanOrEqual(4_500);
+    }
+    const row = (await healthRow(request, id!)) as { open_failures?: unknown } | undefined;
+    expect(row?.open_failures ?? null, "no photo failed to open").toBeNull();
+    // Each of the 3 changes crossfaded ~30 boundaries (1 s at 30 fps); the
+    // count is sampled every 5 s, so it is polled.
+    const from = c0.pacing?.crossfade_boundaries ?? 0;
+    await expect
+      .poll(async () => (await blended()) - from, { timeout: 15_000, message: "the changes crossfaded" })
+      .toBeGreaterThanOrEqual(60);
+    const c1 = await counters();
+    console.log(
+      `#378 crossfade boundaries +${(c1.pacing?.crossfade_boundaries ?? 0) - from}, ` +
+        `underruns ${c0.audio?.underruns ?? 0} -> ${c1.audio?.underruns ?? 0}`,
+    );
+    expect(c1.audio?.underruns ?? 0, "no audio ran short across the photos").toBe(c0.audio?.underruns ?? 0);
   } finally {
     if (id !== undefined) {
       await request.post(`/api/v1/playlists/${id}/pause`);

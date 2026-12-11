@@ -117,6 +117,9 @@ fn part(start_ms: Option<u64>, end_ms: Option<u64>, fade_ms: u64) -> Part {
     Part {
         trim: Trim { start_ms, end_ms },
         fade_ms,
+        still: false,
+        item: None,
+        xfade_ms: 0,
     }
 }
 

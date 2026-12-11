@@ -40,6 +40,7 @@ pub mod status_chips;
 pub mod ui_usage_line; // #256 Nastavenia's line about the usage log
 pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
 pub mod video_list;
+pub mod presentation_slideshow; // #378 a presentation's slideshow row
 pub mod presentation_trim; // #376 an item's start, end and fade
 pub mod presentation_upload; // #362 a file sent in parts
 pub mod uploads; // #377 the app's upload queue + its top-bar indicator

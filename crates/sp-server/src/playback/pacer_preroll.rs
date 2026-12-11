@@ -80,6 +80,12 @@ impl From<StandbyBlack<'_>> for FillFrame {
 pub(super) struct StandbyFill {
     black: FillFrame,
     hold: Option<FillFrame>,
+    /// #378: the crossfade of the item playing now, from the picture before.
+    cross: Option<crossfade::Crossfade>,
+    /// #378: the last item's picture, kept up until the next one's Play.
+    bridge: Option<crossfade::Bridge>,
+    /// #378: boundaries blended under a crossfade, since the pipeline began.
+    crossfaded: u64,
 }
 
 impl<'a> StandbyBlack<'a> {
@@ -120,12 +126,21 @@ impl Pacer {
         P: FnMut() -> Option<T>,
         W: FnMut(&Pacer, i64),
     {
+        // #378: an item crossfading in holds the picture before it while it
+        // opens, never the black.
+        let cross = self.standby_fill.as_mut().and_then(|f| f.cross.take());
+        let crossfaded = self.crossfaded();
+        let held = crossfade::from_picture(cross.as_ref());
         self.standby_fill = Some(StandbyFill {
             black: FillFrame::from(black),
             hold: None,
+            cross,
+            bridge: None,
+            crossfaded,
         });
+        let picture = held.as_ref().map_or(black, FillFrame::view);
         loop {
-            let step = self.service_standby(black.standby(), &mut *sink);
+            let step = self.service_standby(picture.standby(), &mut *sink);
             let ServiceOutcome::Wait { until_100ns } = step else {
                 // A boundary was just filled; the next step waits for the next.
                 self.tick_wall();
@@ -171,6 +186,9 @@ impl Pacer {
         self.seek_settling = true;
         if let Some(fill) = self.standby_fill.as_mut() {
             fill.hold = held.or(fill.hold.take());
+            // #378: the operator moved on: no crossfade from before.
+            fill.cross = None;
+            fill.bridge = None;
         }
     }
 
@@ -231,6 +249,9 @@ impl Pacer {
         );
     }
 }
+
+#[path = "pacer_crossfade.rs"]
+pub(super) mod crossfade;
 
 /// The paced pipeline's pre-roll readiness (#147): the song may anchor once
 /// the decoder has OPENED and its first frame is buffered (`primed`). A failed

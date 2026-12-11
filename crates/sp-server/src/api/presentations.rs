@@ -223,6 +223,8 @@ pub struct PresentationView {
     pub name: String,
     pub items: Vec<store::Item>,
     pub imports: Vec<ImportState>,
+    /// #378: its slideshow.
+    pub slideshow: sp_core::presentation_slideshow::Slideshow,
 }
 
 pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
@@ -233,15 +235,17 @@ pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response
         .bind(id)
         .fetch_one(&state.pool)
         .await;
-    match (name, store::items(&state.pool, id).await) {
-        (Ok(name), Ok(items)) => Json(PresentationView {
+    let show = crate::presentation::slideshow::get(&state.pool, id).await;
+    match (name, store::items(&state.pool, id).await, show) {
+        (Ok(name), Ok(items), Ok(show)) => Json(PresentationView {
             id,
             name,
             items,
             imports: imports_of(id, Instant::now()),
+            slideshow: show.unwrap_or_default(),
         })
         .into_response(),
-        (Err(e), _) | (_, Err(e)) => store_error(e),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => store_error(e),
     }
 }
 
@@ -823,6 +827,10 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
         }
     }
 }
+
+#[path = "presentations_slideshow.rs"]
+mod slideshow;
+pub use slideshow::set_slideshow;
 
 #[cfg(test)]
 #[path = "presentations_tests.rs"]

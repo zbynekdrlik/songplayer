@@ -114,6 +114,10 @@ impl PlaybackEngine {
                 && prev != video_id
             {
                 pp.history.push_back(prev);
+                // #378: a slideshow plays an item every few seconds all day.
+                while pp.history.len() > super::PREVIOUS_HISTORY_CAPACITY {
+                    pp.history.pop_front();
+                }
             }
             pp.current_video_id = Some(video_id);
             pp.last_presenter_text = None;
@@ -172,6 +176,73 @@ impl PlaybackEngine {
                 Part::default()
             }
         }
+    }
+
+    /// #378: an `Ended` of a presentation item (the pipeline's part names
+    /// one) while a newer Play is still unanswered: the end of the item a tap
+    /// replaced, never the tapped one's. A song's end keeps the old path.
+    pub(super) fn stale_item_end(&self, playlist_id: i64) -> bool {
+        let Some(pp) = self.pipelines.get(&playlist_id) else {
+            return false;
+        };
+        let stale = pp.part.item.is_some() && pp.pending_plays.pending() > 0;
+        if stale {
+            info!(
+                playlist_id,
+                pending = pp.pending_plays.pending(),
+                "presentation: the end of an item a tap replaced - ignored"
+            );
+        }
+        stale
+    }
+
+    /// #378: a presentation item that ended by itself, with its slideshow
+    /// on, is followed by the next item (`presentation::slideshow::next_after`),
+    /// played as a tap plays it (its part: the photo's slide time, the
+    /// crossfade). `true` = it plays; `false` = nothing follows (the
+    /// slideshow off, the last item with no loop, a song, a read that
+    /// failed): the end goes on as before. Only the `Ended` arm calls it: a
+    /// failed item, a skip, a cut or a pause never advance. An `Ended` that
+    /// came while a newer Play is still unanswered is the END OF THE ITEM
+    /// BEFORE it (a tap landed as the photo ended): the tapped item plays,
+    /// nothing advances from it.
+    pub(super) async fn advance_slideshow(&mut self, playlist_id: i64) -> bool {
+        let Some(pp) = self.pipelines.get(&playlist_id) else {
+            return false;
+        };
+        let Some(item) = pp.part.item else {
+            return false;
+        };
+        let pool = &self.pool;
+        let next = crate::presentation::slideshow::next_after(pool, playlist_id, item).await;
+        let (next_item, video_id) = match next {
+            Ok(Some(next)) => next,
+            Ok(None) => return false,
+            Err(e) => {
+                warn!(playlist_id, item, %e, "slideshow: the next item could not be read - it stops");
+                return false;
+            }
+        };
+        let part =
+            crate::presentation::store::part_of(pool, playlist_id, video_id, Some(next_item));
+        let part = match part.await {
+            Ok(Some(part)) => part,
+            Ok(None) => return false, // removed in between
+            Err(e) => {
+                warn!(playlist_id, item = next_item, %e, "slideshow: the next item's part could not be read - it stops");
+                return false;
+            }
+        };
+        info!(
+            playlist_id,
+            ended = item,
+            next = next_item,
+            video_id,
+            "slideshow: the next item plays"
+        );
+        self.handle_play_item(playlist_id, video_id, None, part)
+            .await;
+        true
     }
 
     /// Test-only: consume the paused snapshot for `playlist_id`; `None` if

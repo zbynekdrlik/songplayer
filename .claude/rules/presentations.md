@@ -6,9 +6,15 @@ paths:
   - "crates/sp-server/src/db/migration_v47.rs"
   - "crates/sp-server/src/db/mod_tests_v47.rs"
   - "crates/sp-server/src/db/migration_v48.rs"
+  - "crates/sp-server/src/db/migration_v49.rs"
+  - "crates/sp-server/src/db/mod_tests_v49.rs"
+  - "crates/sp-server/src/playback/pacer_crossfade*.rs"
+  - "crates/sp-server/src/playback/tests_slideshow.rs"
+  - "e2e/presentation-slideshow.spec.ts"
   - "crates/sp-core/src/presentation*.rs"
   - "crates/sp-decoder/src/split_sync_part.rs"
   - "crates/sp-decoder/src/split_sync_tests_part.rs"
+  - "crates/sp-decoder/src/split_sync_tests_still.rs"
   - "crates/sp-decoder/src/nv12_fade*.rs"
   - "crates/sp-server/src/playback/*tests_trim.rs"
   - "sp-ui/src/components/presentation_*.rs"
@@ -53,17 +59,16 @@ with pause and seek. Design: #362 comment.
   phone's rotation tag, which Media Foundation ignores), other video one
   libx264 (ffmpeg turns it upright); every sound one-pass
   `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3 gets
-  a black 1080p picture of its length; an image = a **2 h still at 1
-  picture a second** (`STILL_MS`, `-g 60`, held by `tpad=stop_mode=clone`
-  THEN `fps=1` — never `-loop 1`, which only image2 has, so a GIF failed;
-  and never `fps` before `tpad`: with one input picture it emits nothing,
-  ffmpeg writes a file with NO picture and exits 0 (measured 6.1, review
-  round 2). The import reads the made video back through ffmpeg and fails
-  when it has no video stream) so it stays on until the next click with no engine change. The
-  post-deploy gate plays the still OFF program (the pipeline decodes it);
-  ON program its effect on the audio fault ledger (one picture a second
-  hands the pacer a second of audio at a time) is read live on SNV after
-  the first deploy — #362's checklist line, never assumed.
+  a black 1080p picture of its length; an image = **ONE picture**
+  (#378: `-vf <scale/pad> -frames:v 1 -r 1`, a 1 s clip, `PICTURE_MS`) and
+  1 s of silence. Measured on dev1 (load 3) for a 4032×3024 JPEG: 0.29 s /
+  0.3 CPU-s, where the 2 h still (7200 pictures, `tpad` + `fps=1`) took
+  19.3 s / 103 CPU-s here and 45-55 s on SNV. The import reads the made
+  video back through ffmpeg and fails when it has no video stream. The
+  ENGINE holds the picture (see "A photo stands" below); images made before
+  #378 keep their 2 h files (1 picture a second) and play through the same
+  path. ON program the audio fault ledger with a photo is read live on SNV
+  after the deploy (#378's box line), never assumed.
 - **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
   time (`ONE_IMPORT`), NEVER in the heavy slot — an operator waits for it,
   and a CPU-idle stem separation / lyrics isolation of a 2 h video holds
@@ -138,7 +143,8 @@ with pause and seek. Design: #362 comment.
   "Na program" cuts the program to the presentation (`POST
   /api/v1/program/cut`, the shared `CutButton`, #379: red only while the
   program's source is this presentation); an item already playing off program goes on, now on the wall,
-  and from then a tap plays on the wall. NOTHING starts an item by itself:
+  and from then a tap plays on the wall. NOTHING starts an item by itself
+  (except the opt-in slideshow's natural end, #378 below):
   `VideoSelector::select_next` returns `None` for kind `presentation` (a
   cut, an item's end, ⏭, a failed item). Review round 3 measured why not
   "the current item": a failed item retried forever, a paused item
@@ -302,6 +308,102 @@ file twice plays two parts. A picture has none of them.
   `tests_trim.rs` (the engine), `presentations_tests_trim.rs` (the router),
   `e2e/presentation-trim.spec.ts` (the mock keeps the points per item),
   and step 4 of `post-deploy-presentation.spec.ts` (live, off program).
+
+## A photo stands (#378)
+
+- **The part:** `store::part_of` gives a picture `Part { trim: end =
+  its hold, fade 0, still: true }`: the hold is `convert::STILL_MS` (2 h,
+  "until the next tap") with the slideshow off. `Part::still` is the ONE
+  difference in the decoder: `item_end_ms` lets the held picture run to the
+  armed end point wherever the file ends (any other item's end point never
+  carries it past its file's end, `an_items_held_picture_goes_on_to_where_it_ends`).
+  A still with no armed end point (resumed from past it) ends with its
+  file: never a hold for ever.
+- From the one picture at 0 the held steps go out at the 30 fps fallback
+  (1 fps is under the steps' 10 fps floor), the second of silence with the
+  first 30 of them, nothing after; the pacer reads the source ended and
+  counts no underrun. #277 sees no early end (the clip's own duration is
+  1 s, its one picture at 0). A pause then ▶ seeks into the held tail: the
+  #257 `frame_before_end` picture holds on from there to the end point.
+- An old 2 h file plays the same part: its own pictures to the end point.
+- **Tests:** `split_sync_tests_still.rs` (5 s and 2 h holds, every sample
+  once, the resume, past the end point), `pacer_tests_trim.rs`
+  `a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally` (5 s and
+  60 s through the producer and the pacer: one boundary a step, 0
+  underruns, no early end), `presentations_tests_trim.rs` (the tap's part).
+
+## The slideshow (#378)
+
+Owner's ROZHODNUTÉ 11.12.2026 ("fotky afrika", 33 photos): per presentation,
+automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
+
+- **Settings:** V49 `playlists.slideshow` / `slide_ms` (5000) /
+  `slide_fade_ms` (1000) / `slide_loop`, every row off
+  (`sp_core::presentation_slideshow::Slideshow`: `checked` = a photo 1 s to
+  1 h, the fade ≤ 5 s and shorter than a photo; `photo_ms` / `crossfade_ms`;
+  `edited` = the page's row, Slovak refusals). `PUT
+  /api/v1/presentations/{id}/slideshow {on, slide_ms, fade_ms, loop}` (whole,
+  `deny_unknown_fields`, 400 with the refusal's text, 404, 204);
+  `GET /api/v1/presentations/{id}` carries `slideshow`. Off = exactly the
+  behaviour before.
+- **What a tap plays:** `store::part_of` reads the slideshow: a photo's hold
+  = `slide_ms` while on (else `STILL_MS`), every item's `Part::xfade_ms` =
+  the fade while on (else 0), and `Part::item` = the item's id. A change
+  applies from the next item: what plays keeps its part.
+- **The advance** (`PlaybackEngine::advance_slideshow`, `engine_play.rs`):
+  ONLY the `Ended` arm of `handle_pipeline_event` calls it, after
+  `pause_if_held`, before the end's own path. It plays
+  `presentation::slideshow::next_after(id, part.item)`: the next item by
+  `position` (an item not made yet passed over; the ended one keeps its
+  place), the first again after the last with loop, `None` off / after the
+  last / for an item removed meanwhile. A failed item (`Error`), a skip, a
+  cut, a pause or a stop never advance; `select_next` stays `None`. An
+  item's `Ended` that comes while a newer Play is unanswered
+  (`pending_plays`) is the item a tap replaced: the `Ended` arm drops it
+  first (`stale_item_end`), so it neither stops (`single`'s end) nor
+  advances the tapped item (review round 2). The play
+  history is capped (`PREVIOUS_HISTORY_CAPACITY`): a show goes round all
+  day. A photo reports the time it stands as its length (`Started`, the
+  title clock: `paced_producer::reported_duration_ms`). A video
+  or a sound plays to its end (its #376 end point), then the set goes on.
+  A tap on any tile continues from it (its part names it); ▶ after a pause
+  goes on with the same part (the photo stands the rest of its time).
+- **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source,
+  no new kernel): the pipeline that ended an item with `xfade_ms > 0`, or
+  got a tap whose part has one (`NewPlay`), keeps its last picture as the
+  `Bridge` (`Pacer::bridge_to_next`, `pipeline.rs`): the idle wait shows it
+  (`service_idle`) for at most 30 boundaries, then the black as before. The
+  next Play's `Pacer::arm_crossfade(xfade_ms)` (before its pre-roll,
+  `pipeline_paced.rs`) turns a bridge STILL SHOWING into the `Crossfade`
+  (never a picture from before a black: a stop, the last item, an expired
+  bridge, review round 1); the pre-roll holds that picture instead of the black, and
+  `emit_shown` blends each boundary's picture under it through the #251
+  `FrameBlend` (`PacedSink::emit_blended` → the canvas fade, MAX's two
+  quads) at `cross_weight_q8(boundary − the item's first boundary, fade)`:
+  255 falling to 0. The weight runs on the BOUNDARY, never the picture's
+  pts (an old 2 h photo has one picture a second). A picture of another
+  size or stride cuts (every photo is 1920×1080, so photos always
+  crossfade); a seek forgets both; `arm_crossfade(0)` forgets the bridge;
+  the old picture is let go once the fade is over (a GPU ring slot). A
+  pause during the fade shows the frozen picture plain (the fade's clock
+  runs on). `pacing.crossfade_boundaries` on `/api/v1/ndi/health` counts the
+  blended boundaries (the live gate's evidence, off program).
+- **Page** (`components/presentation_slideshow.rs`, under the tiles):
+  "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
+  each change one PUT (no button), one in flight and the newest waiting one
+  next, each given up after 10 s, and for 5 s after a save the 2 s read
+  may not put an older value back (then the stored value wins again, read
+  once more); a field per `Memo`, so a save or the read never re-sets the field
+  being typed into; a refused time stays typed with the reason beside it.
+- **Tests:** sp-core `presentation_slideshow_tests.rs`;
+  `presentation/slideshow_tests.rs`, `api/presentations_tests_slideshow.rs`,
+  `db/mod_tests_v49.rs`, `playback/tests_slideshow.rs` (the engine: each
+  natural end plays the next, the loop, no loop stops, a failure never
+  advances), `pacer_crossfade_tests.rs` (bridge, pre-roll hold, the falling
+  weight, a 1 fps photo, cuts); mock `e2e/presentation-slideshow.spec.ts`
+  (`/__mock/presentation-ended` models the engine's advance; desktop +
+  phone); live `post-deploy-presentation.spec.ts` "photos stand, and a
+  slideshow at 3 s …" (NowPlaying read from `/api/v1/ws`, off program).
 
 ## The page's view rules (deep review, 8.12.2026)
 

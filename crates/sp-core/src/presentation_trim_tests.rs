@@ -144,7 +144,14 @@ fn the_body_takes_only_its_two_fields() {
 }
 
 fn gain(trim: Trim, fade_ms: u64, at: f64, from: u64) -> f32 {
-    Part { trim, fade_ms }.gain(at, from, 60_000)
+    Part {
+        trim,
+        fade_ms,
+        still: false,
+        item: None,
+        xfade_ms: 0,
+    }
+    .gain(at, from, 60_000)
 }
 
 #[test]

@@ -40,6 +40,7 @@ use wasm_bindgen::JsCast;
 use crate::api;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
+use crate::components::presentation_slideshow::PresentationSlideshow;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
 use crate::components::program::{CutButton, Program};
 use crate::components::selection;
@@ -101,6 +102,9 @@ struct View {
     name: String,
     items: Vec<Item>,
     imports: Vec<ImportState>,
+    /// #378: its slideshow (absent from an older server = off).
+    #[serde(default)]
+    slideshow: Option<sp_core::presentation_slideshow::Slideshow>,
 }
 
 #[derive(Deserialize)]
@@ -536,6 +540,9 @@ pub fn PresentationsPage() -> impl IntoView {
                 part: Part {
                     trim: item.trim(),
                     fade_ms: item.fade_ms,
+                    still: false,
+                    item: None,
+                    xfade_ms: 0,
                 },
             })
         })
@@ -886,6 +893,11 @@ pub fn PresentationsPage() -> impl IntoView {
                                     </div>
                                 </li>
                             </ol>
+                            // #378: under the tiles (a phone sees the tiles first).
+                            <PresentationSlideshow
+                                presentation=id
+                                stored=Memo::new(move |_| view.with(|v| v.as_ref().and_then(|v| v.slideshow)))
+                            />
                             <div class="pres-player">
                                 <div class="pres-step">
                                     <button class="pres-btn" data-testid="presentation-prev" title="Predošlá položka"

@@ -198,6 +198,9 @@ pub async fn rename(
     Ok(done.rows_affected() == 1)
 }
 
+/// An item's row as `part_of` reads it: id, kind, start, end, fade.
+type PartRow = (i64, String, Option<i64>, Option<i64>, i64);
+
 /// How a play of `video_id` in presentation `id` goes (#376): the points and
 /// the fade of `item`, or with none named (a page opened before they
 /// existed) of the first item of that video. A picture has neither. `None` =
@@ -208,8 +211,8 @@ pub async fn part_of(
     video_id: i64,
     item: Option<i64>,
 ) -> Result<Option<Part>, sqlx::Error> {
-    let row: Option<(String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT item_kind, start_ms, end_ms, fade_ms FROM presentation_items \
+    let row: Option<PartRow> = sqlx::query_as(
+        "SELECT id, item_kind, start_ms, end_ms, fade_ms FROM presentation_items \
          WHERE playlist_id = ? AND video_id = ? AND id = COALESCE(?, id) \
          ORDER BY position, id LIMIT 1",
     )
@@ -218,12 +221,37 @@ pub async fn part_of(
     .bind(item)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(kind, start, end, fade)| match kind.as_str() {
-        "image" => Part::default(),
+    let Some((item, kind, start, end, fade)) = row else {
+        return Ok(None);
+    };
+    // #378: the slideshow decides how long a photo stands and how each item
+    // crossfades in; off, a photo stands until the next tap and nothing
+    // crossfades.
+    let show = super::slideshow::get(pool, id).await?.unwrap_or_default();
+    let part = match kind.as_str() {
+        // #378: a photo is one picture that stands for its hold.
+        "image" => Part {
+            trim: Trim {
+                start_ms: None,
+                end_ms: Some(show.photo_ms(super::convert::STILL_MS)),
+            },
+            fade_ms: 0,
+            still: true,
+            item: None,
+            xfade_ms: 0,
+        },
         _ => Part {
             trim: trim((start, end)),
             fade_ms: fade.max(0) as u64,
+            still: false,
+            item: None,
+            xfade_ms: 0,
         },
+    };
+    Ok(Some(Part {
+        item: Some(item),
+        xfade_ms: show.crossfade_ms(),
+        ..part
     }))
 }
 

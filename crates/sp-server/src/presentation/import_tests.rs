@@ -165,7 +165,10 @@ async fn the_same_file_twice_is_one_video_and_two_items() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(ms, 7_200_000, "an image is its still's length");
+    assert_eq!(
+        ms, 1_000,
+        "an image is its one-picture clip's length (#378)"
+    );
     assert_eq!(items(&pool, id).await.unwrap().len(), 2);
 }
 

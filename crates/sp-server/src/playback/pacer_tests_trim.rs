@@ -19,6 +19,9 @@ const PART: Part = Part {
         end_ms: Some(7_000),
     },
     fade_ms: 0,
+    still: false,
+    item: None,
+    xfade_ms: 0,
 };
 
 /// Play the 100 s file as an item with `PART`, from `start_ms`.
@@ -131,6 +134,9 @@ fn a_seek_off_the_picture_grid_rises_from_silence_too() {
 fn a_sound_that_was_not_cut_is_not_raised() {
     let whole = Part {
         fade_ms: 0,
+        still: false,
+        item: None,
+        xfade_ms: 0,
         trim: Trim {
             start_ms: None,
             end_ms: Some(1_000),
@@ -188,6 +194,9 @@ fn play_slides(at: &[u64], (start, end, fade_ms): (u64, Option<u64>, u64)) -> Pl
             end_ms: end,
         },
         fade_ms,
+        still: false,
+        item: None,
+        xfade_ms: 0,
     };
     let producer = Producer::of(Box::new(Slides(at.to_vec(), 0)), 70_000 * 48);
     play_item(producer, (start, part), &[])
@@ -256,4 +265,76 @@ fn a_standing_picture_fades_to_the_very_end() {
 fn the_sound_rises_under_the_files_first_picture() {
     let p = play_slides(&[1_000, 1_033, 1_067], (500, Some(1_500), 0));
     assert_rises(&p, 0, 1_000);
+}
+
+/// #378: a photo as the import makes it: ONE picture, 1 fps, a 1 s clip.
+struct Photo(bool);
+
+impl MediaStream for Photo {
+    fn duration_ms(&self) -> u64 {
+        1_000
+    }
+    fn seek(&mut self, _ms: u64) -> Result<(), DecoderError> {
+        self.0 = false;
+        Ok(())
+    }
+}
+
+impl VideoStream for Photo {
+    fn next_frame(&mut self) -> Result<Option<DecodedVideoFrame>, DecoderError> {
+        let first = !std::mem::replace(&mut self.0, true);
+        Ok(first.then(|| DecodedVideoFrame {
+            data: vec![0; 12],
+            width: 4,
+            height: 2,
+            stride: 4,
+            timestamp_ms: 0,
+            pixel_format: PixelFormat::Nv12,
+            gpu: None,
+        }))
+    }
+    fn width(&self) -> u32 {
+        4
+    }
+    fn height(&self) -> u32 {
+        2
+    }
+    fn frame_rate(&self) -> (u32, u32) {
+        (1, 1)
+    }
+}
+
+/// #378: the photo stands to its end point (a 5 s slide, and 60 s: far
+/// past #257's 15 s), one boundary a step on the 30 fps grid, its second of
+/// sound out once, then the natural end: no underrun, no early end.
+#[test]
+fn a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally() {
+    for (end_ms, items) in [(5_000, 150), (60_000, 1_800)] {
+        let still = Part {
+            trim: Trim {
+                start_ms: None,
+                end_ms: Some(end_ms),
+            },
+            fade_ms: 0,
+            still: true,
+            item: None,
+            xfade_ms: 0,
+        };
+        let mut producer = Producer::of(Box::new(Photo(false)), 48_000);
+        let (from, part) = (0, still);
+        assert_eq!(
+            start_song(&mut producer.decoder, (None, part), 7).unwrap(),
+            from
+        );
+        producer.items = DecodeProducer::new(from);
+        producer.start = (from, part);
+        let p = play_producer(&mut producer, &[]);
+        assert_eq!(p.end, End::Natural(items), "{end_ms}");
+        assert!(p.rec.shown.iter().all(|k| *k == 0), "{end_ms}: the photo");
+        assert_eq!(underruns(&p.pacer), (0, 0, 0, 0), "{end_ms}");
+        assert_eq!(p.pacer.audio_stats().overflows, 0);
+        let heard = (0..48_000).filter(|s| enc(*s) != 0.0).count();
+        assert_eq!(sounding(&p), heard, "{end_ms}: the second, once");
+        assert!(producer.items.early_end().is_none(), "{end_ms}");
+    }
 }

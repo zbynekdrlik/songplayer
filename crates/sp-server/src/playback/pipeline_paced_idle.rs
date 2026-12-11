@@ -86,15 +86,15 @@ pub(crate) fn run_idle_wait(
 
     // Fill boundaries until a command is queued; the caller then receives it.
     while cmd_rx.is_empty() {
-        // The same black constructor the song-start pre-roll uses.
+        // The same black constructor the song-start pre-roll uses; #378:
+        // a slideshow item's last picture first, while it bridges.
         let standby = StandbyBlack {
             width: IDLE_W,
             height: IDLE_H,
             stride: IDLE_W,
             video: &black,
-        }
-        .standby();
-        match pacer.service_standby(standby, &mut sink) {
+        };
+        match pacer.service_idle(standby, &mut sink) {
             ServiceOutcome::Wait { until_100ns } => sleep_to_boundary(pacer, until_100ns),
             _ => pacer.tick_wall(),
         }
