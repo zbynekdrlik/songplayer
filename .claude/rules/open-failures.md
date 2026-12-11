@@ -121,6 +121,11 @@ the review finding on the selection: 6028419694.
   presentation items only), so it never selects a song over a tap
   (Continuous), stops it (Single) or restarts it (Loop). A song's own
   end, nothing pending, advances as before (`tests_late_end.rs`).
+- A test that injects an `Ended` after a Play (a tap, a skip, a resume)
+  answers that Play first (`Started`): with it unanswered the `Ended` arm
+  drops the end (`stale_end`, #385) and the test passes without reaching
+  the path it names (`tests_trim.rs::no_play_path_waits_for_the_song_files`
+  did so until its review).
 - A test that sends more than one Play before the answer it injects must
   inject the earlier answers too
   (`a_song_is_recorded_as_played_when_it_starts`: the skip's late `Started`,
