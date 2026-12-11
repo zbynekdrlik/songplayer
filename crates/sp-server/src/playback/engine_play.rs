@@ -178,19 +178,22 @@ impl PlaybackEngine {
         }
     }
 
-    /// #378: an `Ended` of a presentation item (the pipeline's part names
-    /// one) while a newer Play is still unanswered: the end of the item a tap
-    /// replaced, never the tapped one's. A song's end keeps the old path.
+    /// #378, #385: an `Ended` while a newer Play is still unanswered is the
+    /// end of the item or song that Play replaced, never the new one's: the
+    /// pipeline answers each Play once and in order (`PlayAnswers`), and an
+    /// item ends only after its own Play's `Started`. Every playlist kind:
+    /// a song's late end must not select a next song over a tap
+    /// (Continuous), stop it (Single) or restart it (Loop).
     pub(super) fn stale_item_end(&self, playlist_id: i64) -> bool {
         let Some(pp) = self.pipelines.get(&playlist_id) else {
             return false;
         };
-        let stale = pp.part.item.is_some() && pp.pending_plays.pending() > 0;
+        let stale = pp.pending_plays.pending() > 0;
         if stale {
             info!(
                 playlist_id,
                 pending = pp.pending_plays.pending(),
-                "presentation: the end of an item a tap replaced - ignored"
+                "the end of an item or song a newer Play replaced - ignored"
             );
         }
         stale
