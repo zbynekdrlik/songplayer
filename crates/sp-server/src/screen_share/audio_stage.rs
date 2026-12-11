@@ -17,7 +17,11 @@
 //!   value over the last one or two 5 s windows, [`ArrivalClock`]) holds the
 //!   mean (#360: a stall's slow return through the mean read as drift,
 //!   −1500 ppm for a notebook at −69, and held the converter at its limit
-//!   until the buffer ran out).
+//!   until the buffer ran out), and a lasting step of the lag moves the mean
+//!   as a level. The held mean also hides a stall from dstack's own stall
+//!   check (a window whose rate point moves over 100 000 ppm): that one
+//!   still sees a level step, which flushes the fit (it locks again a
+//!   minute later), never a slope.
 //! - **Underrun:** the block that would need more than is buffered is not
 //!   made: the block held back (a one-block delay line, 33.3 ms) fades out
 //!   over [`FADE_FRAMES`], silence follows until the buffer is back at its
@@ -439,25 +443,34 @@ impl AudioStage {
 
 /// The notebook's lag behind our clock (`now − produced`, s), smoothed: an
 /// exponential mean over [`LAG_TAU_S`]. The raw lag saws by a chunk (10 ms)
-/// and by the pictures its sound goes out with (a third of a second at
-/// 3 fps), and jitters with the network (TCP delays a chunk by up to its
-/// whole jitter), which in a window's first and last points reads as a
-/// stall and keeps the rate fit from locking; the mean keeps the slope (the
-/// clock's rate) and loses the noise.
+/// and by how the page's socket batches the sound (±35 ms measured; a third
+/// of a second is the gate's room), and jitters with the network (TCP
+/// delays a chunk by up to its whole jitter), which in a window's first and
+/// last points reads as a stall and keeps the rate fit from locking; the
+/// mean keeps the slope (the clock's rate) and loses the noise.
 ///
 /// A delivery stall is left out: a lag more than [`STALL_GATE_S`] over the
 /// arrival envelope holds the mean, and its clock moves on, so the first
 /// lag after it weighs one step, not the stall. Taken in (#360), a stall
 /// raised the mean within a window or two, a rise the rate fit re-based
 /// away, while its return took the time constant and stayed in the fit as
-/// a slope: −330 ppm for 1 s a minute, −1300 for 2 s; the owner's share
-/// read −1500 for a notebook at −69. The envelope alone is no lag to fit:
-/// it moves in steps of a boundary (33 ms), and those steps' timing is all
-/// it carries of the drift.
+/// a slope (for a notebook at −69 ppm: −330 ppm at 1 s a minute and −455
+/// at 1.4 s in the stage's sim, −440 / −1300 at 1 / 2 s in the scratch
+/// model; the owner's share read −1500).
+///
+/// A lasting step (a page frozen past its 1 s fill, a fill not taken back)
+/// is a level: once the envelope moved too (the lag no longer over the
+/// gate), a lag more than the gate from the mean moves the mean by the
+/// envelope's step, keeping its place over it. Taken in as a ramp, a 2 s
+/// step read +186 ppm; snapped to the one lag it read +491 (the lag sits
+/// anywhere in its saw). The envelope alone is no lag to fit: it moves in
+/// whole steps of a boundary (33 ms), and those steps' timing is all it
+/// carries of the drift.
 #[derive(Debug, Default)]
 pub struct LagFilter {
     first_s: Option<f64>,
-    last: Option<(f64, f64)>,
+    /// The last lag's time, the mean and the envelope then.
+    last: Option<(f64, f64, f64)>,
 }
 
 /// The lag filter's time constant, s.
@@ -477,14 +490,17 @@ impl LagFilter {
     pub fn smooth(&mut self, t: f64, lag: f64, floor: f64) -> Option<f64> {
         let first = *self.first_s.get_or_insert(t);
         let mean = match self.last {
-            Some((_, mean)) if lag - floor > STALL_GATE_S => mean,
-            Some((at, mean)) => {
+            Some((_, mean, _)) if lag - floor > STALL_GATE_S => mean,
+            // A lasting step, the envelope moved with it: the mean moves by
+            // the envelope's step and keeps its place over it.
+            Some((_, mean, was)) if (lag - mean).abs() > STALL_GATE_S => mean + (floor - was),
+            Some((at, mean, _)) => {
                 let k = ((t - at) / LAG_TAU_S).clamp(0.0, 1.0);
                 mean + k * (lag - mean)
             }
             None => lag,
         };
-        self.last = Some((t, mean));
+        self.last = Some((t, mean, floor));
         (t - first >= LAG_WARMUP_S).then_some(mean)
     }
 }
