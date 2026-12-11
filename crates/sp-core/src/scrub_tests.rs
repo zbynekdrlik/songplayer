@@ -35,7 +35,12 @@ fn a_picture_shows_the_middle_of_its_part() {
 fn the_strip_under_the_finger_comes_first_then_its_neighbours() {
     let mut ready = [false; STRIPS];
     let mut asked = Vec::new();
-    while let Some(s) = next_strip(7, &ready) {
+    // Bounded: a `next_strip` that never says None (a mutant) must fail
+    // this test, never loop and fill the memory (it took CI runners down).
+    for _ in 0..=STRIPS {
+        let Some(s) = next_strip(7, &ready) else {
+            break;
+        };
         ready[s] = true;
         asked.push(s);
     }
