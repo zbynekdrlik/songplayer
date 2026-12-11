@@ -327,3 +327,42 @@ async fn a_pair_with_no_picture_is_made_again() {
         "the broken pair is made again"
     );
 }
+
+/// #378 (11.12.2026): a photo's pair made by the conversion before #378
+/// (a 2 h still under the `up` id) is never taken for a new upload of the
+/// same photo: the owner deleted a presentation, sent the same 33 photos
+/// again, and got the old 2 h stills back from the cache (kept 7 days).
+#[tokio::test]
+async fn a_photo_never_takes_a_pair_of_the_older_conversion() {
+    let (dir, pool, a) = rig().await;
+    let cache = dir.path().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let bytes = b"same photo";
+    let sha = crate::test_item::hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes));
+    let old = upload_id(&sha);
+    // The older conversion's pair, as it lies in the cache.
+    std::fs::write(
+        cache.join(crate::downloader::cache::video_filename(
+            "1", ARTIST, &old, false,
+        )),
+        b"2 h still",
+    )
+    .unwrap();
+    std::fs::write(
+        cache.join(crate::downloader::cache::audio_filename(
+            "1", ARTIST, &old, false,
+        )),
+        b"2 h silence",
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let photo = upload(dir.path(), "1.jpg", bytes);
+    import(&pool, &cache, a, &photo, &Says(PNG), &fake, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.runs.lock().unwrap().len(),
+        2,
+        "the photo is made anew, never the older pair taken"
+    );
+}
