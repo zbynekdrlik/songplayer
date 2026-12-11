@@ -360,7 +360,7 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   cut, a pause or a stop never advance; `select_next` stays `None`. An
   item's `Ended` that comes while a newer Play is unanswered
   (`pending_plays`) is the item a tap replaced: the `Ended` arm drops it
-  first (`stale_item_end`), so it neither stops (`single`'s end) nor
+  first (`stale_end`), so it neither stops (`single`'s end) nor
   advances the tapped item (review round 2; #385 extends the same guard
   to a song's late end on every playlist kind). The play
   history is capped (`PREVIOUS_HISTORY_CAPACITY`): a show goes round all

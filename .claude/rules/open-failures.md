@@ -117,7 +117,7 @@ the review finding on the selection: 6028419694.
 - `Ended` / `Position` are not answers. An `Ended` that arrives while a
   Play is still unanswered is the end of the song that Play replaced
   (an item ends only after its own `Started`): the `Ended` arm drops it
-  first (`stale_item_end`, #385, every playlist kind; #378 had it for
+  first (`stale_end`, #385, every playlist kind; #378 had it for
   presentation items only), so it never selects a song over a tap
   (Continuous), stops it (Single) or restarts it (Loop). A song's own
   end, nothing pending, advances as before (`tests_late_end.rs`).

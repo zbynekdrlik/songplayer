@@ -184,7 +184,7 @@ impl PlaybackEngine {
     /// item ends only after its own Play's `Started`. Every playlist kind:
     /// a song's late end must not select a next song over a tap
     /// (Continuous), stop it (Single) or restart it (Loop).
-    pub(super) fn stale_item_end(&self, playlist_id: i64) -> bool {
+    pub(super) fn stale_end(&self, playlist_id: i64) -> bool {
         let Some(pp) = self.pipelines.get(&playlist_id) else {
             return false;
         };

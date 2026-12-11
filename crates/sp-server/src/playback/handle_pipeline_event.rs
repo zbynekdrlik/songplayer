@@ -171,7 +171,7 @@ impl PlaybackEngine {
                 // #378, #385: an end that came while a newer Play is
                 // unanswered (a tap as it ended) is the earlier item's or
                 // song's: it stops nothing and advances nothing.
-                if self.stale_item_end(playlist_id) {
+                if self.stale_end(playlist_id) {
                     return;
                 }
                 // #215: held off program, it pauses: no song starts there, and

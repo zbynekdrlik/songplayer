@@ -700,7 +700,7 @@ are the recovery's `on_program_lines`.
   Play B was sent is ignored whole: it fixes no clock for B, so A's queued
   reports move nothing until `Started(B)`. `Ended` is no answer, but an
   `Ended(A)` handled while B is unanswered is dropped whole (#385,
-  `stale_item_end`, `open-failures.md`): it no longer replaces, restarts
+  `stale_end`, `open-failures.md`): it no longer replaces, restarts
   or stops B.
 - Pinned in `tests_scene_change.rs` (`Window::{Due, BeforeShow, AfterHide,
   OtherSong, NotStarted}`, the Play re-sync on and off program, the failed
