@@ -81,3 +81,25 @@ fn nothing_is_left_in_an_empty_or_missing_directory() {
     assert!(left(dir.path()).is_empty());
     assert!(left(&dir.path().join("none")).is_empty());
 }
+
+#[test]
+fn two_uploads_sent_in_one_millisecond_keep_their_numbers_order() {
+    let dir = tempfile::tempdir().unwrap();
+    for uid in ["u9-10", "u9-2", "u9-1"] {
+        keep(dir.path(), 5, uid, upload(dir.path(), uid, b"x"), 4_000).unwrap();
+    }
+    let order: Vec<String> = left(dir.path()).into_iter().map(|p| p.uid).collect();
+    assert_eq!(order, ["u9-1", "u9-2", "u9-10"], "by number, never as text");
+}
+
+#[test]
+fn forget_says_what_it_could_not_remove_and_a_gone_file_is_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    keep(dir.path(), 5, "u1-1", upload(dir.path(), "u1-1", b"a"), 1).unwrap();
+    assert_eq!(forget(dir.path(), "u1-1"), 0, "both removed");
+    assert_eq!(forget(dir.path(), "u1-1"), 0, "both gone already");
+    // A directory where the file was: it cannot be removed as a file.
+    std::fs::create_dir(dir.path().join("u1-2.ready")).unwrap();
+    std::fs::write(dir.path().join("u1-2.ready").join("x"), b"x").unwrap();
+    assert_eq!(forget(dir.path(), "u1-2"), 1);
+}

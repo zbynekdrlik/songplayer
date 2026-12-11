@@ -71,17 +71,19 @@ pub fn keep(
 }
 
 /// The import of `uid` ended (it deleted the file): forget its record, and
-/// the file if it is still there.
-pub fn forget(dir: &Path, uid: &str) {
+/// the file if it is still there. How many of the two could not be removed
+/// (one already gone is no failure).
+pub fn forget(dir: &Path, uid: &str) -> usize {
+    let mut failed = 0;
     for path in [record(dir, uid), ready(dir, uid)] {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                tracing::warn!(%e, path = %path.display(), "presentation: a kept upload could not be removed")
-            }
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%e, path = %path.display(), "presentation: a kept upload could not be removed");
+            failed += 1;
         }
     }
+    failed
 }
 
 /// Every upload still waiting, in the order it was sent (`order_ms`, then
