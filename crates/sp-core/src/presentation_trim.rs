@@ -107,6 +107,11 @@ pub const MAX_FADE_MS: u64 = 10_000;
 pub struct Part {
     pub trim: Trim,
     pub fade_ms: u64,
+    /// #378: a photo. Its file is one picture and a second of silence, and
+    /// the end point is how long that picture stands: the held picture runs
+    /// to it wherever the file ends (an item's end point otherwise never
+    /// carries it past the file's own end).
+    pub still: bool,
 }
 
 impl Part {

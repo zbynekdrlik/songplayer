@@ -219,10 +219,19 @@ pub async fn part_of(
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|(kind, start, end, fade)| match kind.as_str() {
-        "image" => Part::default(),
+        // #378: a photo is one picture that stands for its hold.
+        "image" => Part {
+            trim: Trim {
+                start_ms: None,
+                end_ms: Some(super::convert::STILL_MS),
+            },
+            fade_ms: 0,
+            still: true,
+        },
         _ => Part {
             trim: trim((start, end)),
             fade_ms: fade.max(0) as u64,
+            still: false,
         },
     }))
 }

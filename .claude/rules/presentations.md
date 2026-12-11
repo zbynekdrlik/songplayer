@@ -9,6 +9,7 @@ paths:
   - "crates/sp-core/src/presentation*.rs"
   - "crates/sp-decoder/src/split_sync_part.rs"
   - "crates/sp-decoder/src/split_sync_tests_part.rs"
+  - "crates/sp-decoder/src/split_sync_tests_still.rs"
   - "crates/sp-decoder/src/nv12_fade*.rs"
   - "crates/sp-server/src/playback/*tests_trim.rs"
   - "sp-ui/src/components/presentation_*.rs"
@@ -53,17 +54,16 @@ with pause and seek. Design: #362 comment.
   phone's rotation tag, which Media Foundation ignores), other video one
   libx264 (ffmpeg turns it upright); every sound one-pass
   `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3 gets
-  a black 1080p picture of its length; an image = a **2 h still at 1
-  picture a second** (`STILL_MS`, `-g 60`, held by `tpad=stop_mode=clone`
-  THEN `fps=1` — never `-loop 1`, which only image2 has, so a GIF failed;
-  and never `fps` before `tpad`: with one input picture it emits nothing,
-  ffmpeg writes a file with NO picture and exits 0 (measured 6.1, review
-  round 2). The import reads the made video back through ffmpeg and fails
-  when it has no video stream) so it stays on until the next click with no engine change. The
-  post-deploy gate plays the still OFF program (the pipeline decodes it);
-  ON program its effect on the audio fault ledger (one picture a second
-  hands the pacer a second of audio at a time) is read live on SNV after
-  the first deploy — #362's checklist line, never assumed.
+  a black 1080p picture of its length; an image = **ONE picture**
+  (#378: `-vf <scale/pad> -frames:v 1 -r 1`, a 1 s clip, `PICTURE_MS`) and
+  1 s of silence. Measured on dev1 (load 3) for a 4032×3024 JPEG: 0.29 s /
+  0.3 CPU-s, where the 2 h still (7200 pictures, `tpad` + `fps=1`) took
+  19.3 s / 103 CPU-s here and 45-55 s on SNV. The import reads the made
+  video back through ffmpeg and fails when it has no video stream. The
+  ENGINE holds the picture (see "A photo stands" below); images made before
+  #378 keep their 2 h files (1 picture a second) and play through the same
+  path. ON program the audio fault ledger with a photo is read live on SNV
+  after the deploy (#378's box line), never assumed.
 - **ffmpeg is a heavy child** (`import::ContainedFfmpeg`): ONE import at a
   time (`ONE_IMPORT`), NEVER in the heavy slot — an operator waits for it,
   and a CPU-idle stem separation / lyrics isolation of a 2 h video holds
@@ -289,6 +289,29 @@ file twice plays two parts. A picture has none of them.
   `tests_trim.rs` (the engine), `presentations_tests_trim.rs` (the router),
   `e2e/presentation-trim.spec.ts` (the mock keeps the points per item),
   and step 4 of `post-deploy-presentation.spec.ts` (live, off program).
+
+## A photo stands (#378)
+
+- **The part:** `store::part_of` gives a picture `Part { trim: end =
+  its hold, fade 0, still: true }`: the hold is `convert::STILL_MS` (2 h,
+  "until the next tap") with the slideshow off. `Part::still` is the ONE
+  difference in the decoder: `item_end_ms` lets the held picture run to the
+  armed end point wherever the file ends (any other item's end point never
+  carries it past its file's end, `an_items_held_picture_goes_on_to_where_it_ends`).
+  A still with no armed end point (resumed from past it) ends with its
+  file: never a hold for ever.
+- From the one picture at 0 the held steps go out at the 30 fps fallback
+  (1 fps is under the steps' 10 fps floor), the second of silence with the
+  first 30 of them, nothing after; the pacer reads the source ended and
+  counts no underrun. #277 sees no early end (the clip's own duration is
+  1 s, its one picture at 0). A pause then ▶ seeks into the held tail: the
+  #257 `frame_before_end` picture holds on from there to the end point.
+- An old 2 h file plays the same part: its own pictures to the end point.
+- **Tests:** `split_sync_tests_still.rs` (5 s and 2 h holds, every sample
+  once, the resume, past the end point), `pacer_tests_trim.rs`
+  `a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally` (5 s and
+  60 s through the producer and the pacer: one boundary a step, 0
+  underruns, no early end), `presentations_tests_trim.rs` (the tap's part).
 
 ## The page's view rules (deep review, 8.12.2026)
 

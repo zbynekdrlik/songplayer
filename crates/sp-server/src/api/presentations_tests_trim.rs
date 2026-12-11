@@ -150,6 +150,7 @@ async fn a_tap_plays_its_own_items_points() {
                 let want = Part {
                     trim: want,
                     fade_ms,
+                    still: false,
                 };
                 assert_eq!((playlist_id, video_id, part), (id, video, want), "{item}");
             }
@@ -214,7 +215,16 @@ async fn an_items_fade_is_set_and_a_picture_has_none() {
     let uri = format!("/api/v1/playlists/{id}/play-video");
     assert_eq!(send(&state, "POST", &uri, body.into_bytes()).await.0, 204);
     match engine.try_recv() {
-        Ok(EngineCommand::PlayVideo { part, .. }) => assert_eq!(part, Part::default()),
+        // #378: a photo stands 2 h (the slideshow off): no fade, no points
+        // of its own.
+        Ok(EngineCommand::PlayVideo { part, .. }) => assert_eq!(
+            part,
+            Part {
+                trim: t(None, Some(7_200_000)),
+                fade_ms: 0,
+                still: true,
+            }
+        ),
         other => panic!("expected PlayVideo, got {other:?}"),
     }
 }

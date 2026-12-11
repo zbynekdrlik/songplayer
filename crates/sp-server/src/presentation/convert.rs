@@ -9,11 +9,12 @@
 //!   or silence of its length when it has none;
 //! - an audio file: the same FLAC, with a black 1920×1080 picture of its
 //!   length (25 fps), so the pipeline plays it like any video;
-//! - an image: a still clip of [`STILL_MS`] (2 h) at 1920×1080 (aspect
-//!   kept, black bars), ONE picture a second with a key picture every
-//!   minute (a few MB, encoded in seconds; the program repeats each picture
-//!   at its own rate), and silence of the same length — so it stays on
-//!   until the next click.
+//! - an image: ONE picture at 1920×1080 (aspect kept, black bars) in a clip
+//!   of [`PICTURE_MS`] at 1 fps, and that second of silence (#378). The
+//!   engine holds the picture for as long as it stands ([`STILL_MS`], or the
+//!   slideshow's time a photo): an import takes about a second, where the
+//!   2 h of encoded pictures it once made took 45-55 s on the box. Images
+//!   made before keep their 2 h files and play the same way.
 //!
 //! Each fn only builds the argument list (pure, tested); the import runs it.
 
@@ -22,8 +23,13 @@ use std::path::Path;
 
 use super::probe::{MediaKind, Probe};
 
-/// The length of an image's still clip, ms (2 h).
+/// How long a photo stands with the slideshow off, ms (2 h: until the next
+/// tap, as the 2 h files made before #378 did).
 pub const STILL_MS: u64 = 7_200_000;
+
+/// The length of the clip a photo is made into, ms: one picture, one second
+/// of silence (#378).
+pub const PICTURE_MS: u64 = 1_000;
 
 /// The loudness every presentation sound is brought to (as the songs').
 pub const LOUDNORM: &str = "loudnorm=I=-14:TP=-1:LRA=11";
@@ -66,21 +72,14 @@ pub fn video_args(input: &Path, probe: &Probe, out: &Path) -> Vec<OsString> {
             }
         }
         MediaKind::Image => {
-            // `-loop 1` is image2's alone (a GIF has none): hold the first
-            // picture with `tpad` instead, which takes any input — BEFORE
-            // `fps`: with one input picture `fps=1` first emits nothing at
-            // the end of the file, `tpad` then has nothing to clone, and
-            // ffmpeg writes a file with no picture and exits 0 (measured,
-            // ffmpeg 6.1: 262 bytes; this order: 60 pictures in 60 s).
+            // #378: the first picture alone (a GIF's first too), at 1 fps,
+            // so its clip says one second; the engine holds it. The import
+            // reads the made file back and fails one with no picture.
             args.push("-i".into());
             args.push(input.into());
-            let hold = format!(
-                "{SCALE_PAD},tpad=stop_mode=clone:stop_duration={},fps=1",
-                seconds(STILL_MS)
-            );
-            args.extend(os(&["-t", &seconds(STILL_MS), "-vf", &hold, "-r", "1"]));
+            args.extend(os(&["-vf", SCALE_PAD, "-frames:v", "1", "-r", "1"]));
             args.extend(os(&X264));
-            args.extend(os(&["-tune", "stillimage", "-g", "60"]));
+            args.extend(os(&["-tune", "stillimage"]));
         }
         MediaKind::Audio => {
             let length = seconds(probe.duration_ms.unwrap_or(STILL_MS));
@@ -104,7 +103,7 @@ pub fn audio_args(input: &Path, probe: &Probe, has_audio: bool, out: &Path) -> V
         args.extend(os(&["-map", "0:a:0", "-vn", "-af", LOUDNORM]));
     } else {
         let length = match probe.kind {
-            MediaKind::Image => STILL_MS,
+            MediaKind::Image => PICTURE_MS,
             _ => probe.duration_ms.unwrap_or(STILL_MS),
         };
         args.extend(os(&["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]));

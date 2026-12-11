@@ -14,6 +14,7 @@ fn t(start_ms: Option<u64>, end_ms: Option<u64>) -> Part {
     Part {
         trim: Trim { start_ms, end_ms },
         fade_ms: 0,
+        still: false,
     }
 }
 

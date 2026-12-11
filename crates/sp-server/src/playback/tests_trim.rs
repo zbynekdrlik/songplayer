@@ -19,6 +19,7 @@ const PART: Part = Part {
         end_ms: Some(90_000),
     },
     fade_ms: 1_000,
+    still: false,
 };
 
 /// Playlist 7 with song 42 and a pipeline whose commands the test reads.

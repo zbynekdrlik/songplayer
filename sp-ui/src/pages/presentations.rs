@@ -536,6 +536,7 @@ pub fn PresentationsPage() -> impl IntoView {
                 part: Part {
                     trim: item.trim(),
                     fade_ms: item.fade_ms,
+                    still: false,
                 },
             })
         })
