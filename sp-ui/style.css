@@ -113,6 +113,24 @@ body {
     color: var(--text-faint);
 }
 .page-title { font-size: 16px; font-weight: 700; margin-right: auto; }
+/* #377: a running upload to a presentation, on every page (a click opens
+   Prezentácie). One line, cut with … ; it lives in the top bar, under the
+   program bar, so it never moves a cut button. */
+.upload-indicator {
+    max-width: min(420px, 100%);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 4px 10px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+}
+.upload-indicator.failed { border-color: var(--error); }
+.pres-dismiss { margin-left: auto; padding: 0 8px; }
 
 /* Phone (#248): the rail becomes a bottom tab bar — Program, Naživo,
    Prezent., Blok, Viac; "Viac" opens the other pages as a sheet above it. */

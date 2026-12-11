@@ -41,11 +41,11 @@ use crate::api;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
-use crate::components::presentation_upload::send_file;
 use crate::components::program::{CutButton, Program};
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
 use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
+use crate::components::uploads::Uploads;
 use crate::store::DashboardStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -108,21 +108,13 @@ struct Created {
     id: i64,
 }
 
-/// One file being sent: its name and how much went.
-#[derive(Debug, Clone, PartialEq)]
-struct Sending {
-    key: u64,
-    name: String,
-    percent: u32,
-    error: Option<String>,
-}
-
 #[component]
 pub fn PresentationsPage() -> impl IntoView {
     let store = expect_context::<DashboardStore>();
     let view = RwSignal::new(None::<View>);
-    let sending = RwSignal::new(Vec::<Sending>::new());
-    let next_key = StoredValue::new(0_u64);
+    // #377: the files being sent are the app's (they go on while another
+    // page is open); this page shows its presentation's and adds to them.
+    let uploads = expect_context::<Uploads>();
     let status = RwSignal::new(String::new());
     let new_name = RwSignal::new(String::new());
     let yt_url = RwSignal::new(String::new());
@@ -218,57 +210,17 @@ pub fn PresentationsPage() -> impl IntoView {
         });
     };
 
-    // Send each file in parts, with its progress tile. #372: ONE queue for
-    // the page, sent one file after another: an item is added when its
-    // upload is done, so files sent at the same time landed in the order
-    // they FINISHED. Every tile shows at once; a second pick or share while
-    // one is sending goes to the back of the queue; a failed file keeps its
-    // error and the next one is still sent. The server imports in the
-    // order of the `done`s (one at a time, `ONE_IMPORT`, a fair lock taken
-    // by each import's task long before the next file's parts are up).
-    let queue =
-        StoredValue::new_local(std::collections::VecDeque::<(i64, u64, web_sys::File)>::new());
-    let uploading = StoredValue::new(false);
-    let send_files = move |id: i64, files: Vec<web_sys::File>| {
-        for file in files {
-            let key = next_key.get_value();
-            next_key.set_value(key + 1);
-            sending.update(|s| {
-                s.push(Sending {
-                    key,
-                    name: file.name(),
-                    percent: 0,
-                    error: None,
-                })
-            });
-            queue.update_value(|q| q.push_back((id, key, file)));
+    // #372: the files go one after another, in the order picked or shared,
+    // through the app's ONE queue (#377: `components/uploads.rs`). A file
+    // sent whole becomes an item: read the view again at once.
+    let send_files = move |id: i64, files: Vec<web_sys::File>| uploads.send(id, files);
+    Effect::new(move |prev: Option<u64>| {
+        let now = uploads.landed();
+        if prev.is_some_and(|p| p != now) {
+            reload();
         }
-        if uploading.get_value() {
-            return;
-        }
-        uploading.set_value(true);
-        leptos::task::spawn_local(async move {
-            // A page left meanwhile: the queue is gone, the loop ends.
-            while let Some(Some((id, key, file))) = queue.try_update_value(|q| q.pop_front()) {
-                let set = move |f: &dyn Fn(&mut Sending)| {
-                    let _ = sending.try_update(|s| {
-                        if let Some(x) = s.iter_mut().find(|x| x.key == key) {
-                            f(x);
-                        }
-                    });
-                };
-                let sent = send_file(id, file, |p| set(&|x| x.percent = p)).await;
-                match sent {
-                    Ok(()) => {
-                        let _ = sending.try_update(|s| s.retain(|x| x.key != key));
-                        reload();
-                    }
-                    Err(e) => set(&|x| x.error = Some(e.clone())),
-                }
-            }
-            let _ = uploading.try_set_value(false);
-        });
-    };
+        now
+    });
 
     let on_files = move |ev: leptos::ev::Event| {
         let Some(id) = pid.get_untracked() else {
@@ -877,19 +829,24 @@ pub fn PresentationsPage() -> impl IntoView {
                                         </li>
                                     }
                                 }).collect_view()}
-                                {move || sending.get().into_iter().map(|s| {
+                                {move || uploads.of(id).into_iter().map(|s| {
                                     let pct = s.percent;
-                                    let text = match &s.error {
-                                        Some(e) => format!("nahrávanie zlyhalo: {e}"),
-                                        None => format!("nahrávam {pct} %"),
-                                    };
+                                    let key = s.key;
+                                    let failed = s.error.is_some();
                                     view! {
-                                        <li class="pres-tile pres-work" class:failed=s.error.is_some() data-testid="presentation-sending">
+                                        <li class="pres-tile pres-work" class:failed=failed data-testid="presentation-sending"
+                                            data-state=if failed { "failed" } else if s.sending { "sending" } else { "waiting" }>
                                             <div class="pres-thumb">
-                                                <span class="pres-work-text">{text}</span>
+                                                <span class="pres-work-text">{s.tile_text()}</span>
                                                 <span class="pres-bar"><i style=format!("width:{pct}%")></i></span>
                                             </div>
-                                            <div class="pres-cap"><span class="pres-name static">{s.name.clone()}</span></div>
+                                            <div class="pres-cap">
+                                                <span class="pres-name static">{s.name.clone()}</span>
+                                                {failed.then(|| view! {
+                                                    <button class="pres-btn pres-dismiss" data-testid="presentation-sending-dismiss"
+                                                        title="Zavrieť" on:click=move |_| uploads.dismiss(key)>"✕"</button>
+                                                })}
+                                            </div>
                                         </li>
                                     }
                                 }).collect_view()}

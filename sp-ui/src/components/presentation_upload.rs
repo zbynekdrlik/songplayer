@@ -1,5 +1,5 @@
 //! #362: one file sent to a presentation in 8 MiB parts (Cloudflare caps a
-//! body at 100 MB); the page queues the files (`pages/presentations.rs`).
+//! body at 100 MB); the app queues the files (#377, `components/uploads.rs`).
 
 use serde::{Deserialize, Serialize};
 
