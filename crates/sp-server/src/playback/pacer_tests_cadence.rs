@@ -11,7 +11,7 @@
 //! ([`edges`]): run over every ms of them, on the code before #381 and after
 //! it, every other seek and start played as one of these. A resume takes one
 //! picture for each rounding of their times, up to 12 spread over them
-//! ([`pauses`]), and an item those edges and every third ms of one slot.
+//! ([`pauses`]), and an item every third ms of one slot and its edges.
 
 use std::collections::BTreeSet;
 
@@ -633,12 +633,13 @@ fn a_varying_rate_shows_each_picture_at_its_time() {
 /// From its third boundary on an item's pictures come as a song's do, and
 /// with their sound: it led them by up to 32 ms after a start between two.
 /// Its sound waits for the grid, so each ms of a slot starts it otherwise:
-/// the edges, and every third ms of one slot.
+/// every third ms of one slot, and its edges.
 #[test]
 fn an_item_started_or_resumed_at_any_ms_plays_on_with_its_sound() {
     for_every_file(|file| {
-        let slot = (5_100..=5_133).step_by(3);
-        let mut starts: BTreeSet<u64> = file.edges(5_100).into_iter().chain(slot).collect();
+        let slot = 5_100..=5_133;
+        let edges = file.edges(5_100).into_iter().filter(|ms| slot.contains(ms));
+        let mut starts: BTreeSet<u64> = slot.clone().step_by(3).chain(edges).collect();
         starts.extend(pauses(file));
         for ms in starts {
             let out = &started(file, ITEM, ms, BOUNDARIES)[2..];

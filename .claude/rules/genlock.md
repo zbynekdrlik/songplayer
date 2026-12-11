@@ -2039,8 +2039,8 @@ juddered on the LED wall): a boundary between two source frames shows both.
   sweeps take the positions a play tells apart (`edges`: each picture's time,
   1 ms either side, 33 ms before it; a census over every ms, on the code before
   and after #381, found every other position playing as one of them), a resume
-  one picture per rounding of their times (at most 12), an item the edges and
-  every third ms of a slot: the file runs in ~4 s, it took 24 s (358 CPU-s)
+  one picture per rounding of their times (at most 12), an item every third
+  ms of a slot and its edges: the file runs in ~4 s, it took 24 s (358 CPU-s)
   over every ms. `SOUGHT_SOUND`, `SOUGHT_BLEND`, `FROM_ZERO` and
   `FROM_ZERO_SOUND` are sums recorded on the code before #381 (re-recorded on
   cb12d358's tree for the smaller sweep): never re-pin them to make a change
