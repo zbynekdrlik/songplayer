@@ -12,6 +12,9 @@ paths:
   - "crates/sp-decoder/src/nv12_fade*.rs"
   - "crates/sp-server/src/playback/*tests_trim.rs"
   - "sp-ui/src/components/presentation_*.rs"
+  - "sp-ui/src/components/uploads.rs"
+  - "crates/sp-core/src/upload_queue*.rs"
+  - "e2e/presentations-upload-app.spec.ts"
   - "sp-ui/src/pages/presentations.rs"
   - "e2e/presentations.spec.ts"
   - "e2e/presentation-trim.spec.ts"
@@ -82,14 +85,31 @@ with pause and seek. Design: #362 comment.
   idle 1 h = swept; the first use after a start deletes every `.part` and
   `pres-*.importing-*` an earlier process left.
   The part route has its own `DefaultBodyLimit` (8 MiB + 1 KiB).
-- **The page sends one file after another (#372)**: ONE page queue
-  (`send_files`), each file's upload starts after the one before answered
-  `done`, so the items land in the order the files were picked or shared
-  (in parallel they landed in the order they FINISHED; a later pick goes to
-  the back of the queue). The server keeps that order because each
-  import's task takes the fair `ONE_IMPORT` lock long before the next
-  file's parts are up. Mock knob `/__mock/presentations-part-delay {name,
-  ms}` (cleared by the reset) holds one file's parts.
+- **The files go one after another (#372)**: ONE queue, each file's
+  upload starts after the one before answered `done`, so the items land in
+  the order the files were picked or shared (in parallel they landed in the
+  order they FINISHED; a later pick goes to the back of the queue). The
+  server keeps that order because each import's task takes the fair
+  `ONE_IMPORT` lock long before the next file's parts are up. Mock knob
+  `/__mock/presentations-part-delay {name, ms}` (cleared by the reset)
+  holds one file's parts.
+- **The queue is the APP's, not the page's (#377)**: the owner left the
+  page mid-upload, the page-owned tiles and waiting files went with it, and
+  he sent a 1.5 GB file twice. `components/uploads.rs` `Uploads::install()`
+  runs once in `App` (a context, like `Program`): the queue
+  (`sp_core::upload_queue`: order, state, texts, unit-tested), the files by
+  key, ONE runner, a `landed` counter the page watches to read its items
+  again at once. `/prezentacie` renders its presentation's tiles from it (a
+  `<For>` keyed on key + state, text and bar reactive, so a progress tick
+  rebuilds no tile) and hands files to `uploads.send`. A failed file stays
+  until its ✕ (`presentation-sending-dismiss`); deleting a presentation
+  forgets its files (`Uploads::forget`). The top bar's `upload-indicator`
+  (`UploadQueue::summary`, "Nahrávam „x" 45 % · čaká 2") shows on every
+  page while there is something to say, made once per appearance (text
+  reactive); a click selects `UploadQueue::focus` (a failure first, else
+  the file being sent) and opens the page. `beforeunload` asks only while
+  `busy()` (Chromium shows it only after a user gesture: a spec clicks
+  first). Spec `e2e/presentations-upload-app.spec.ts`.
 - **Import** (`import`): id `up` + 9 hex of the file's sha256 (11 chars, the
   cache layout's id shape; the same file twice = one video row, two items),
   temps `pres-<id>.importing-{video,audio}` in the cache, renamed when both
@@ -293,7 +313,7 @@ file twice plays two parts. A picture has none of them.
   redirects 303 to `/prezentacie?share=1`.
 - `components/share_inbox.rs` + `share_inbox.js` (callback API: sp-ui has
   no js-sys / wasm-bindgen-futures) offer the files to the picked
-  presentation, and the page's own `send_files` (8 MiB parts) sends them.
+  presentation, and the app's upload queue (`Uploads::send`, #377) sends them.
 - `manifest.webmanifest` is linked `crossorigin="use-credentials"`: behind
   Cloudflare Access a cookie-less manifest fetch gets the login page.
 - A service worker needs a secure context: it registers on https

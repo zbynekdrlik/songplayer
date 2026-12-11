@@ -144,6 +144,9 @@ pub fn App() -> impl IntoView {
 
     // #379: the program, polled once for the whole app.
     let program = crate::components::program::Program::install();
+    // #377: the files sent to presentations, for the whole app (a page
+    // change never stops or hides them).
+    crate::components::uploads::Uploads::install();
 
     // Start WebSocket connection.
     crate::ws::connect(store);
@@ -245,6 +248,8 @@ pub fn App() -> impl IntoView {
                 <header class="topbar" data-testid="topbar">
                     <span class="brand">"SongPlayer"</span>
                     <span class="page-title" data-testid="page-title">{move || page.get().title()}</span>
+                    // #377: a running upload, on every page.
+                    <crate::components::uploads::UploadIndicator />
                     // #194 r3b: ONE status strip on EVERY page; #248: compact
                     // here (a fine item = its dot + short name), every text on
                     // the Stav page, which mounts it instead (one instance:
