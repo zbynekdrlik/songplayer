@@ -246,7 +246,7 @@ pub fn App() -> impl IntoView {
                 // it changes its height, and nothing may move a cut button.
                 <crate::components::program_control::ProgramControl />
                 <header class="topbar" data-testid="topbar">
-                    <span class="brand">"SongPlayer"</span>
+                    <span class="brand">"MediaPlayer"</span>
                     <span class="page-title" data-testid="page-title">{move || page.get().title()}</span>
                     // #377: a running upload, on every page.
                     <crate::components::uploads::UploadIndicator />

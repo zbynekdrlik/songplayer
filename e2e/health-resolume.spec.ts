@@ -79,11 +79,11 @@ test("a composition without some SongPlayer clips reads OK, with a note — only
       ],
     },
   });
-  await expect(segment).toHaveText("Resolume: bez klipov SongPlayera", { timeout: 15000 });
+  await expect(segment).toHaveText("Resolume: bez klipov MediaPlayera", { timeout: 15000 });
   await expect(segment).toHaveClass(/health-off/);
   await expect(segment).toHaveAttribute(
     "title",
-    "127.0.0.1: v kompozícii nie je žiadny klip SongPlayera",
+    "127.0.0.1: v kompozícii nie je žiadny klip MediaPlayera",
   );
 
   // No host configured: the grey dash.

@@ -1,6 +1,6 @@
 {
-  "name": "SongPlayer",
-  "short_name": "SongPlayer",
+  "name": "MediaPlayer",
+  "short_name": "MediaPlayer",
   "start_url": "/prezentacie",
   "scope": "/",
   "display": "standalone",

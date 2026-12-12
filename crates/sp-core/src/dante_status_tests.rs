@@ -114,7 +114,7 @@ fn the_card_line_names_the_network() {
     let chips = dante_resampling_chips(&figures(), 96_000);
     assert_eq!(
         text_of(&chips, "asio-card"),
-        "sieť Dante +1,5 ppm voči SongPlayeru (odhad zamknutý)"
+        "sieť Dante +1,5 ppm voči MediaPlayeru (odhad zamknutý)"
     );
     let measuring = AsioFigures {
         locked: false,
@@ -122,7 +122,7 @@ fn the_card_line_names_the_network() {
     };
     assert_eq!(
         text_of(&dante_resampling_chips(&measuring, 96_000), "asio-card"),
-        "sieť Dante voči SongPlayeru: odhad sa ešte meria"
+        "sieť Dante voči MediaPlayeru: odhad sa ešte meria"
     );
 }
 
@@ -202,7 +202,7 @@ fn a_waiting_output_reads_its_reason_and_next_try() {
 fn a_parked_device_shows_no_next_try() {
     assert_eq!(
         dante_waiting_text("čaká", Some("parked"), Some(10.0)),
-        "čaká · zariadenie Dante zamrzlo — pomôže len reštart SongPlayera"
+        "čaká · zariadenie Dante zamrzlo — pomôže len reštart MediaPlayera"
     );
 }
 

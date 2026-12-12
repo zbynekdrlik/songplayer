@@ -136,7 +136,7 @@ pub fn SharePage() -> impl IntoView {
         <section class="share-page" data-testid="share-page">
             <h2>"Zdieľať tento počítač"</h2>
             <p class="share-intro">
-                "Obraz a zvuk tohto počítača pôjdu do SongPlayera ako zdroj „Zdieľanie NB“. Na program ho dáte tu, alebo v lište Programu hore."
+                "Obraz a zvuk tohto počítača pôjdu do MediaPlayera ako zdroj „Zdieľanie NB“. Na program ho dáte tu, alebo v lište Programu hore."
             </p>
             <p class="share-choices" data-testid="share-choices">{CHOICES_SK}</p>
             <p class="share-sound-note" data-testid="share-sound-note">{SOUND_NOTE_SK}</p>

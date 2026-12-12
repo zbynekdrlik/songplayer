@@ -626,7 +626,7 @@ fn the_guard_names_its_last_end_only_until_arena_runs_again() {
     assert_eq!(
         relaunching.text_sk().as_deref(),
         Some(
-            "SongPlayer ukončil Resolume Arena (proces 15176), lebo Resolume Arena spadol a \
+            "MediaPlayer ukončil Resolume Arena (proces 15176), lebo Resolume Arena spadol a \
              jeho hlásenie chýb (BugSplat) čakalo na klik v okne „Crash Report“. Znova ho \
              spúšťa skript operátora; klipy spúšťa len Stream Deck."
         )
@@ -639,7 +639,7 @@ fn the_guard_names_its_last_end_only_until_arena_runs_again() {
     assert_eq!(
         not_back.text_sk().as_deref(),
         Some(
-            "SongPlayer ukončil Resolume Arena (proces 15176), lebo Resolume Arena \
+            "MediaPlayer ukončil Resolume Arena (proces 15176), lebo Resolume Arena \
              neodpovedal a jeho procesor stál 30 s. Znova ho spúšťa skript operátora; klipy \
              spúšťa len Stream Deck. Do 60 s sa znova nespustil."
         )
@@ -656,7 +656,7 @@ fn the_guard_names_its_last_end_only_until_arena_runs_again() {
     assert_eq!(
         refused.text_sk().as_deref(),
         Some(
-            "SongPlayer chcel ukončiť Resolume Arena (proces 15176), lebo Resolume Arena \
+            "MediaPlayer chcel ukončiť Resolume Arena (proces 15176), lebo Resolume Arena \
              neodpovedal a jeho procesor stál 30 s, ale nepodarilo sa: \
              TerminateProcess(15176, Arena.exe) failed (error 5)."
         )
@@ -708,7 +708,7 @@ fn a_pending_end_reads_red_on_the_segment_until_arena_runs_again() {
     assert!(
         tip.starts_with(&format!(
             "{RULE_SK} Resolume (preset „snv surround 7680“) chce: Display 1 7680×1080. \
-             SongPlayer chcel ukončiť"
+             MediaPlayer chcel ukončiť"
         )),
         "{tip}"
     );
@@ -732,7 +732,7 @@ fn a_pending_end_reads_red_on_the_segment_until_arena_runs_again() {
 #[test]
 fn the_rule_names_the_guards_one_exception() {
     assert!(RULE_SK.starts_with(
-        "SongPlayer porovnáva obrazovky Windows s výstupom, ktorý má Resolume Arena uložený, a \
+        "MediaPlayer porovnáva obrazovky Windows s výstupom, ktorý má Resolume Arena uložený, a \
          len hlási — nič nenastavuje ani nemení."
     ));
     assert!(RULE_SK.ends_with(
@@ -792,9 +792,9 @@ fn sp_clip(state: ClipState) -> SongplayerClip {
 }
 
 /// The tooltip's sentence while no SongPlayer clip runs ([`sp_clip`]).
-const NONE_TIP: &str = "Na stene už 12 min nebeží žiadny Spout klip SongPlayeru (SP-program-MAX \
-     ani SP-program). Klipy spúšťa len operátor zo Stream Decku, SongPlayer žiadny nespúšťa. \
-     Klip so zdrojom NDI SongPlayer nerozozná (Resolume nepovie, aký NDI zdroj má); viditeľné NDI \
+const NONE_TIP: &str = "Na stene už 12 min nebeží žiadny Spout klip MediaPlayeru (SP-program-MAX \
+     ani SP-program). Klipy spúšťa len operátor zo Stream Decku, MediaPlayer žiadny nespúšťa. \
+     Klip so zdrojom NDI MediaPlayer nerozozná (Resolume nepovie, aký NDI zdroj má); viditeľné NDI \
      klipy: L # BG — SNV BG.";
 
 #[test]
@@ -810,7 +810,7 @@ fn a_song_on_program_with_no_songplayer_clip_reads_an_amber_note() {
         label(&black, true),
         Some((
             HealthTone::Warn,
-            "Stena: nebeží Spout klip SongPlayeru (12 min)".to_string(),
+            "Stena: nebeží Spout klip MediaPlayeru (12 min)".to_string(),
             format!("{wanted} {NONE_TIP}"),
         ))
     );
@@ -841,7 +841,7 @@ fn a_running_clip_keeps_the_wall_s_words_and_names_the_clip_in_the_tooltip() {
             "Stena: OK".to_string(),
             format!(
                 "{RULE_SK} Resolume (preset „snv surround 7680“) chce: Display 1 7680×1080. Na \
-                 stene beží klip SongPlayeru: L# Fill — Yt music (SP-program-MAX)."
+                 stene beží klip MediaPlayeru: L# Fill — Yt music (SP-program-MAX)."
             ),
         ))
     );
@@ -873,7 +873,7 @@ fn the_note_shows_over_ok_no_preset_and_unknown_only() {
             (tone, text.as_str()),
             (
                 HealthTone::Warn,
-                "Stena: nebeží Spout klip SongPlayeru (12 min)"
+                "Stena: nebeží Spout klip MediaPlayeru (12 min)"
             ),
             "{state:?}"
         );

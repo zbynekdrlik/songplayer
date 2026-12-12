@@ -80,12 +80,12 @@ pub struct MediaThread {
     pub mmcss_task: Option<u32>,
 }
 
-const CLOCK_TIP: &str = "Hodiny siete Dante: SongPlayer ich číta z dsync. Bez nich zariadenie ostáva ohlásené v sieti, ale neposiela zvuk.";
+const CLOCK_TIP: &str = "Hodiny siete Dante: MediaPlayer ich číta z dsync. Bez nich zariadenie ostáva ohlásené v sieti, ale neposiela zvuk.";
 const FLOWS_TIP: &str =
     "Koľko prúdov zvuku odoberá zariadenie v sieti Dante (nastavuje sa v Dante Controlleri).";
 const LATE_TIP: &str = "Najväčšie oneskorenie paketu pri odchode a najdlhšie jedno odoslanie, odkedy výstup beží. Musí ostať hlboko pod latenciou zariadenia.";
-const CONVERSION_TIP: &str = "Prevod frekvencie: program SongPlayera má 48 kHz a SongPlayer ho tak posiela zariadeniu Dante; na frekvenciu siete ho prevádza zariadenie Dante samo, pevným pomerom na hodinách siete. SongPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
-const NO_CONVERSION_TIP: &str = "Prevod frekvencie: program SongPlayera aj sieť Dante bežia na 48 kHz, nič sa neprevádza. SongPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
+const CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera má 48 kHz a SongPlayer ho tak posiela zariadeniu Dante; na frekvenciu siete ho prevádza zariadenie Dante samo, pevným pomerom na hodinách siete. SongPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
+const NO_CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera aj sieť Dante bežia na 48 kHz, nič sa neprevádza. SongPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
 const PUMP_TIP: &str = "Bloky zvuku, ktoré vlákno zariadenia spracovalo neskoro, vynechalo alebo nestihlo, odkedy výstup beží.";
 
 /// The ASIO chips' phrases for a card or a driver, as a Dante output's, whole
@@ -224,7 +224,7 @@ pub fn dante_reason_sk(code: &str) -> &'static str {
         "clock_lost" => "zariadenie Dante stratilo hodiny",
         "stalled" => "zariadenie Dante neodpovedá",
         "held" => "predchádzajúci výstup ešte neuvoľnil zariadenie Dante",
-        "parked" => "zariadenie Dante zamrzlo — pomôže len reštart SongPlayera",
+        "parked" => "zariadenie Dante zamrzlo — pomôže len reštart MediaPlayera",
         "no_clock" => "zariadenie Dante nemá hodiny — dsync nebeží alebo v sieti nie je PTP",
         "clock_off_rate" => {
             "zariadenie Dante neberie zvuk svojou frekvenciou — hodiny sa nedajú použiť"

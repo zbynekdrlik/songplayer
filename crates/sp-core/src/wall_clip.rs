@@ -97,7 +97,7 @@ fn names(clips: &[ClipView]) -> String {
 }
 
 /// The segment's words while no SongPlayer clip runs, after `Stena: `.
-pub const NOTE_SK: &str = "nebeží Spout klip SongPlayeru";
+pub const NOTE_SK: &str = "nebeží Spout klip MediaPlayeru";
 
 /// SongPlayer's clip on the wall as `GET /api/v1/wall` carries it
 /// (`songplayer_clip`). The default (and an older server's absent field) is
@@ -163,7 +163,7 @@ impl SongplayerClip {
         match self.state {
             ClipState::Unknown => None,
             ClipState::Running => Some(format!(
-                "Na stene beží klip SongPlayeru: {}.",
+                "Na stene beží klip MediaPlayeru: {}.",
                 with_sources(&self.clips)
             )),
             ClipState::NotRunning => {
@@ -177,9 +177,9 @@ impl SongplayerClip {
                     format!("; viditeľné NDI klipy: {}", names(&self.ndi_clips))
                 };
                 Some(format!(
-                    "Na stene{held} nebeží žiadny Spout klip SongPlayeru ({}). Klipy spúšťa len \
-                     operátor zo Stream Decku, SongPlayer žiadny nespúšťa. Klip so zdrojom NDI \
-                     SongPlayer nerozozná (Resolume nepovie, aký NDI zdroj má){ndi}.",
+                    "Na stene{held} nebeží žiadny Spout klip MediaPlayeru ({}). Klipy spúšťa len \
+                     operátor zo Stream Decku, MediaPlayer žiadny nespúšťa. Klip so zdrojom NDI \
+                     MediaPlayer nerozozná (Resolume nepovie, aký NDI zdroj má){ndi}.",
                     SPOUT_SOURCES.join(" ani ")
                 ))
             }

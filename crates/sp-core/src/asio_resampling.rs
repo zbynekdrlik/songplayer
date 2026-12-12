@@ -61,13 +61,13 @@ pub struct AsioFigures {
     pub resyncs: u64,
 }
 
-pub const LATENCY_TIP: &str = "Čas od hranice programu SongPlayera po výstup z karty: cieľ 66,7 ms (+ nastavené oneskorenie výstupu), k tomu resampler a vlastné oneskorenie ovládača.";
+pub const LATENCY_TIP: &str = "Čas od hranice programu MediaPlayera po výstup z karty: cieľ 66,7 ms (+ nastavené oneskorenie výstupu), k tomu resampler a vlastné oneskorenie ovládača.";
 pub const UNDERRUNS_TIP: &str = "Koľkokrát karta nedostala zvuk včas (podtečenie zásobníka), odkedy výstup beží — každé je krátka medzera v zvuku.";
 pub const FAULTS_TIP: &str = "Koľkokrát musel výstup skokom vložiť ticho alebo preskočiť zvuk (s 5 ms prelínaním), lebo v zásobníku karty bolo zvuku primálo (vyschol by, alebo by oneskorený výstup hral o viac ako 133,3 ms skôr) alebo priveľa (pretiekol by). Je to porucha a je počuť; bežne 0 — rozdiely dorovnáva resampler plynule.";
 pub const RESYNCS_TIP: &str = "Koľkokrát ovládač karty (ASIO) požiadal o resynchronizáciu — jeho pozícia vo zvuku skočila (napr. stratený alebo zopakovaný blok). Výstup vtedy začne merať hodiny karty odznova a zásobník nastaví na cieľ; ovládač sa nezatvára. Môže byť počuť; bežne 0.";
-pub const CONVERSION_TIP: &str = "Prevod frekvencie: program SongPlayera má 48 kHz, karta (ovládač ASIO) beží na svojej frekvencii; prevádza ho pásmovo obmedzený sinc resampler (256 koeficientov, BlackmanHarris², tabuľka 256×).";
-pub const CARD_TIP: &str = "O koľko milióntin (ppm) tiknú hodiny karty rýchlejšie (+) alebo pomalšie (−) než hodiny SongPlayera. Odhad sa zamkne po minúte meraní (30 bodov).";
-pub const CORRECTION_TIP: &str = "O koľko milióntin (ppm) resampler práve mení počet vzoriek, aby zvuk zo SongPlayera držal krok s kartou: + pridáva vzorky, − uberá. Plynulo a nepočuteľne; rozpočet ±300 ppm (asi pol centu).";
+pub const CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera má 48 kHz, karta (ovládač ASIO) beží na svojej frekvencii; prevádza ho pásmovo obmedzený sinc resampler (256 koeficientov, BlackmanHarris², tabuľka 256×).";
+pub const CARD_TIP: &str = "O koľko milióntin (ppm) tiknú hodiny karty rýchlejšie (+) alebo pomalšie (−) než hodiny MediaPlayera. Odhad sa zamkne po minúte meraní (30 bodov).";
+pub const CORRECTION_TIP: &str = "O koľko milióntin (ppm) resampler práve mení počet vzoriek, aby zvuk zo MediaPlayera držal krok s kartou: + pridáva vzorky, − uberá. Plynulo a nepočuteľne; rozpočet ±300 ppm (asi pol centu).";
 pub const SLEW_TIP: &str = "Trvalá odchýlka oneskorenia od cieľa (+ neskôr, − skôr), ktorú resampler plynule dorovnáva zmenou pomeru (najviac o 5 ppm za sekundu), a kedy bude v cieli. Bez skoku, nepočuteľne. Po výpadku si výstup ponechá zvuk, ktorý mu vtedy pribudol, ako rezervu (najviac 33,3 ms) a uvoľňuje ju len pomaly.";
 
 /// `v` to tenths, signed: `+0,4`, `−0,7`, `0,0` (half away from zero).
@@ -187,11 +187,11 @@ pub fn asio_resampling_chips(f: &AsioFigures) -> Vec<Chip> {
     };
     let card = if f.locked {
         format!(
-            "karta {} ppm voči SongPlayeru (odhad zamknutý)",
+            "karta {} ppm voči MediaPlayeru (odhad zamknutý)",
             tenths_sk(f.rate_ppm)
         )
     } else {
-        "karta voči SongPlayeru: odhad sa ešte meria".to_string()
+        "karta voči MediaPlayeru: odhad sa ešte meria".to_string()
     };
     let gloss = match (f.ppm * 10.0).round() as i64 {
         t if t > 0 => " (pridáva vzorky)",
