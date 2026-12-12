@@ -1,6 +1,6 @@
 use super::{
-    AudioStage, BASE_TARGET_S, FADE_FRAMES, MAX_TARGET_S, MIN_GROW_S, SHRINK_AFTER_S,
-    SHRINK_EVERY_S, SHRINK_STEP_S, StageState, fade,
+    AudioStage, BASE_TARGET_S, FADE_FRAMES, MAX_TARGET_S, SHRINK_AFTER_S, SHRINK_EVERY_S,
+    SHRINK_STEP_S, STALL_HEADROOM, StageState, fade,
 };
 use crate::screen_share::playout::Playout;
 use sp_core::screen_share::{STATE_BUFFERING, STATE_IDLE, STATE_PLAYING, STATE_REFILLING};
@@ -187,14 +187,12 @@ fn a_short_stall_grows_the_target_with_headroom_and_never_past_the_cap() {
         }
         // Data back at the very next boundary: a gap of one slot. #360: the
         // whole stall (the target that ran out + the gap) with half again as
-        // headroom, never less than the minimum growth, never past the cap.
+        // headroom, never past the cap.
         let before = s.target_s();
         fill(&mut p, 0, 0.05);
         s.step(t, &mut p);
         t += SLOT_S;
-        let want = ((before + SLOT_S) * 1.5)
-            .max(before + MIN_GROW_S)
-            .min(MAX_TARGET_S);
+        let want = ((before + SLOT_S) * 1.5).min(MAX_TARGET_S);
         assert!((s.target_s() - want).abs() < 1e-9, "round {round}");
         fill(&mut p, 0, MAX_TARGET_S + 0.1);
         s.step(t, &mut p);
@@ -214,7 +212,7 @@ fn the_target_shrinks_only_after_ten_clean_minutes_one_step_a_minute() {
     fill(&mut p, 0, 0.05);
     s.step(t, &mut p);
     let grown = s.target_s();
-    assert!(grown > BASE_TARGET_S + MIN_GROW_S - 1e-9);
+    assert!(grown >= BASE_TARGET_S * STALL_HEADROOM - 1e-9);
     let underrun_at = t - SLOT_S;
     // Keep the buffer topped up; step at 1 s strides (the shrink reads the
     // clock only).

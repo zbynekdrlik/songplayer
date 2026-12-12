@@ -96,6 +96,10 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
 - The controller holds a fixed BASE target; a grown target is an offset on
   the depth it is fed (`DEPTH_FLOOR_S` −10 s: the offset depth goes below 0).
   Calm zone 25 ms (network jitter in a window mean).
+- A stall grows the target to the WHOLE stall (the target that ran out +
+  the gap after it) × `STALL_HEADROOM` 1.5, capped at 1.5 s (#360,
+  `grown_target`). Growing by the gap alone made the target equal the stall,
+  so the next stall of that length gapped again (live 11.12.2026).
 - **Order at a start / resume / skip: `reset`, then `set_ppm`, then
   `input_frames_next`.** A reset after the count was read left 33 ms of
   zeros and a full-level start, a pop after most underruns; the tests that
