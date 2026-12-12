@@ -26,8 +26,9 @@
 //!   made: the block held back (a one-block delay line, 33.3 ms) fades out
 //!   over [`FADE_FRAMES`], silence follows until the buffer is back at its
 //!   target, the first block fades in. One underrun counted per gap. The
-//!   target grows by how long nothing came (at least [`MIN_GROW_S`], at most
-//!   up to [`MAX_TARGET_S`]); after [`SHRINK_AFTER_S`] clean it shrinks by
+//!   target grows to cover the whole stall (the depth that ran out + how
+//!   long nothing came) with [`STALL_HEADROOM`] (at least [`MIN_GROW_S`],
+//!   at most up to [`MAX_TARGET_S`]); after [`SHRINK_AFTER_S`] clean it shrinks by
 //!   [`SHRINK_STEP_S`] every [`SHRINK_EVERY_S`] down to [`BASE_TARGET_S`].
 //!   The controller always holds [`BASE_TARGET_S`]: the depth it sees is
 //!   offset by the target's growth, so a shrink is drained by the ratio, never
@@ -54,6 +55,8 @@ pub const BASE_TARGET_S: f64 = 0.4;
 pub const MAX_TARGET_S: f64 = 1.5;
 /// The least an underrun grows the target by, s.
 pub const MIN_GROW_S: f64 = 0.1;
+/// The headroom over a stall the target grows to: half of it again.
+pub const STALL_HEADROOM: f64 = 1.5;
 /// Clean time before the target shrinks, s (10 min).
 pub const SHRINK_AFTER_S: f64 = 600.0;
 /// One shrink, s.
@@ -394,8 +397,7 @@ impl AudioStage {
             && !resumed
             && playout.frames() >= need
         {
-            let grow = (now_s - since_s).max(MIN_GROW_S);
-            self.target_s = (self.target_s + grow).min(MAX_TARGET_S);
+            self.target_s = grown_target(self.target_s, now_s - since_s);
             self.state = StageState::Refilling {
                 since_s,
                 resumed: true,
@@ -534,3 +536,14 @@ mod rate_tests;
 #[cfg(test)]
 #[path = "audio_stage_unit_tests.rs"]
 mod unit_tests;
+
+/// #360: the target after a stall. The stall lasted the depth that ran out
+/// (the target) plus the gap that followed, so a target grown by the gap
+/// alone equals the stall and the next one of that length gaps again. It
+/// covers the whole stall with [`STALL_HEADROOM`], by at least
+/// [`MIN_GROW_S`], at most [`MAX_TARGET_S`].
+fn grown_target(target_s: f64, gap_s: f64) -> f64 {
+    ((target_s + gap_s) * STALL_HEADROOM)
+        .max(target_s + MIN_GROW_S)
+        .min(MAX_TARGET_S)
+}
