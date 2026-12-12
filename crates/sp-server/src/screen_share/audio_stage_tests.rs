@@ -145,19 +145,22 @@ fn the_stall_grows_the_target_and_play_resumes_faded_in() {
     }
     fill(&mut p, 10_000_000, 0.05);
     s.step(t, &mut p);
+    // #360: the target covers the whole stall (the depth that ran out + the
+    // gap) with half of it again as headroom, at most the cap.
     let grow = t - since;
+    let want = ((BASE_TARGET_S + grow) * 1.5).min(MAX_TARGET_S);
     assert!(
-        (s.target_s() - (BASE_TARGET_S + grow)).abs() < 1e-9,
+        (s.target_s() - want).abs() < 1e-9,
         "{} vs {}",
         s.target_s(),
-        BASE_TARGET_S + grow
+        want
     );
     assert!(matches!(
         s.state(),
         StageState::Refilling { resumed: true, .. }
     ));
     // Refill to the grown target: play again, the first block faded in.
-    fill(&mut p, 10_050_000, 1.2);
+    fill(&mut p, 10_050_000, 1.6);
     t += SLOT_S;
     s.step(t, &mut p);
     assert_eq!(s.state(), StageState::Playing);
@@ -165,8 +168,8 @@ fn the_stall_grows_the_target_and_play_resumes_faded_in() {
     let target = s.target_s();
     let out = s.step(t, &mut p);
     // The backlog over the target was dropped inside the gap: play went on
-    // from the target (1.25 s buffered, the target 1 s and a bit).
-    let skipped_us = ((1.25 - target) * 1e6) as i64;
+    // from the target (1.65 s buffered, the target at its 1.5 s cap).
+    let skipped_us = ((1.65 - target) * 1e6) as i64;
     let ts = out.ts_us.unwrap();
     assert!((ts - (10_000_000 + skipped_us)).abs() < 25_000, "{ts}");
     assert!((p.depth_s() - (target - 2.0 * SLOT_S)).abs() < 0.002);
@@ -175,19 +178,23 @@ fn the_stall_grows_the_target_and_play_resumes_faded_in() {
 }
 
 #[test]
-fn a_short_stall_grows_the_target_by_the_minimum_and_never_past_the_cap() {
+fn a_short_stall_grows_the_target_with_headroom_and_never_past_the_cap() {
     let (mut s, mut p, mut t) = playing(0.5);
     for round in 0..20 {
         while s.state() == StageState::Playing {
             s.step(t, &mut p);
             t += SLOT_S;
         }
-        // Data back at the very next boundary: the minimum growth.
+        // Data back at the very next boundary: a gap of one slot. #360: the
+        // whole stall (the target that ran out + the gap) with half again as
+        // headroom, never less than the minimum growth, never past the cap.
         let before = s.target_s();
         fill(&mut p, 0, 0.05);
         s.step(t, &mut p);
         t += SLOT_S;
-        let want = (before + MIN_GROW_S).min(MAX_TARGET_S);
+        let want = ((before + SLOT_S) * 1.5)
+            .max(before + MIN_GROW_S)
+            .min(MAX_TARGET_S);
         assert!((s.target_s() - want).abs() < 1e-9, "round {round}");
         fill(&mut p, 0, MAX_TARGET_S + 0.1);
         s.step(t, &mut p);

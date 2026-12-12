@@ -209,6 +209,32 @@ fn a_stall_longer_than_the_buffer_is_one_underrun_that_grows_the_target() {
     );
 }
 
+/// #360 (live 11.12.2026: 400 → 500 ms, then a gap at 15:12:27Z): a stall
+/// of the same length as the one that grew the target must not gap again.
+/// The target grown only by the gap equals the stall exactly, so the second
+/// one drained the buffer to nothing and the jitter on top gapped it.
+#[test]
+fn a_second_stall_as_long_as_the_first_is_covered_by_the_grown_buffer() {
+    let net = Net {
+        ppm: 0.0,
+        jitter_s: 0.05,
+        stalls: vec![(20.0, 0.5), (60.0, 0.5)],
+    };
+    let o = run(&net, 90.0, 17);
+    assert_eq!(
+        (o.underruns, o.skips),
+        (1, 0),
+        "only the first stall gaps (target {} s)",
+        o.target_s
+    );
+    assert!(
+        o.target_s >= 0.7,
+        "the target covers the stall with headroom: {}",
+        o.target_s
+    );
+    assert!(o.max_step <= ramp_step_bound(), "{}", o.max_step);
+}
+
 #[test]
 fn a_stage_that_never_gets_enough_stays_buffering() {
     let mut stage = AudioStage::new();
