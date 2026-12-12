@@ -9,13 +9,22 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { classifyProgram, describeProgram, isDabing, PlaylistRow } from "./program-state";
+import {
+  classifyProgram,
+  describeProgram,
+  isDabing,
+  isSongPlaylist,
+  PlaylistRow,
+  songTarget,
+} from "./program-state";
 
 const PLAYLISTS: PlaylistRow[] = [
   { id: 4, name: "ytslow", ndi_output_name: "SP-slow", is_active: true, kind: "youtube" },
   { id: 7, name: "ytfast", ndi_output_name: "SP-fast", is_active: true, kind: "youtube" },
   { id: 184, name: "ytlive", ndi_output_name: "SP-live", is_active: true, kind: "custom" },
   { id: 648, name: "Dabing", ndi_output_name: "SP-dabing", is_active: true, kind: "dabing" },
+  { id: 1432, name: "fotky", ndi_output_name: "SP-pres1432", is_active: true, kind: "presentation" },
+  { id: 9, name: "ytold", ndi_output_name: "SP-old", is_active: false, kind: "youtube" },
 ];
 
 test.describe("program-state classifier (#184)", () => {
@@ -56,5 +65,42 @@ test.describe("program-state classifier (#184)", () => {
 
   test("an on-program id with no playlist row throws (fail loudly, never guess)", () => {
     expect(() => classifyProgram("sp-ghost", [999], PLAYLISTS)).toThrow(/playlist 999/);
+  });
+
+  // #378: the owner's photo presentation on program (12.12.2026) is no song
+  // playlist — it has no mixer and no preview while it stands still.
+  test("a presentation on program is no regular playlist", () => {
+    const s = classifyProgram("pres", [1432], PLAYLISTS);
+    expect(s.presentationOnProgram).toBe(true);
+    expect(s.regularOnProgram).toEqual([]);
+    expect(s.dabingOnProgram).toBe(false);
+    expect(describeProgram(s)).toContain("presentation=ON");
+  });
+
+  test("isSongPlaylist: youtube and custom only", () => {
+    expect(PLAYLISTS.filter(isSongPlaylist).map((p) => p.id)).toEqual([4, 7, 184, 9]);
+  });
+
+  test("songTarget: the decoding song playlist on program first", () => {
+    const s = classifyProgram("sp-slow", [4], PLAYLISTS);
+    expect(songTarget(s, new Set([4, 7]), PLAYLISTS)).toEqual({ row: PLAYLISTS[0], start: false });
+  });
+
+  test("songTarget: a still program is never started, an active song playlist off it is", () => {
+    const pres = classifyProgram("pres", [1432], PLAYLISTS);
+    expect(songTarget(pres, new Set(), PLAYLISTS)).toEqual({ row: PLAYLISTS[0], start: true });
+    const paused = classifyProgram("sp-slow", [4], PLAYLISTS);
+    expect(songTarget(paused, new Set(), PLAYLISTS)).toEqual({ row: PLAYLISTS[1], start: true });
+  });
+
+  test("songTarget: one already decoding off program is taken as it is", () => {
+    const pres = classifyProgram("pres", [1432], PLAYLISTS);
+    expect(songTarget(pres, new Set([184]), PLAYLISTS)).toEqual({ row: PLAYLISTS[2], start: false });
+  });
+
+  test("songTarget: no active song playlist off program throws", () => {
+    const only = PLAYLISTS.filter((p) => p.id === 4 || p.id === 1432);
+    const s = classifyProgram("sp-slow", [4], only);
+    expect(() => songTarget(s, new Set(), only)).toThrow(/no active song playlist/);
   });
 });
