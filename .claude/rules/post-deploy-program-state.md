@@ -121,3 +121,16 @@ put 8 clear credentials into run 37423917199's artifact. A spec that reads a
 secret-bearing endpoint sets `test.use({ trace: "off" })` and asserts
 without printing a value: a boolean `toBe(true)` with a message that names
 the key (`post-deploy-settings-masked.spec.ts`).
+
+## A presentation on program is no song playlist (#378)
+
+The owner may leave a photo presentation (`kind` `presentation`, #362)
+standing on program: it has no mixer, no stems and no preview while it is
+still. `classifyProgram` keeps it out of `regularOnProgram`
+(`presentationOnProgram`), and a spec that needs a decoding song takes
+`songTarget`: the song playlist on program while it decodes, else one off
+program — started there with `/api/v1/playback/{id}/play` and paused in
+`finally`. Never start anything ON program: it plays into the hall. A spec
+that needs a song playlist's Player selects it explicitly in the picker:
+the dashboard opens on the playlist on program (run 48892935224: karaoke +
+preview failed on the owner's "fotky afrika").
