@@ -415,7 +415,8 @@ fn a_fill_into_a_nearly_empty_buffer_is_a_faded_underrun() {
     let (mut s, mut p, t) = playing(0.5);
     let left = p.frames();
     p.skip(left - 100);
-    p.push_silence(0, 24_000);
+    // 1 s: enough to refill any target a one-slot stall grows to.
+    p.push_silence(0, 48_000);
     let out = s.step(t, &mut p).samples.to_vec();
     assert_eq!(s.status().underruns, 1);
     assert!((out[0] - 0.5).abs() < 0.01);
