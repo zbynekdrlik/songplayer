@@ -280,7 +280,8 @@ test("a presentation's picture and sound are made on the box and play off progra
       .toBe("Playing");
   } finally {
     if (id !== undefined) {
-      await request.post(`/api/v1/playlists/${id}/pause`);
+      const paused = await request.post(`/api/v1/playback/${id}/pause`);
+      console.log(`presentation ${id} paused: ${paused.status()}`);
       const gone = await request.delete(`/api/v1/playlists/${id}`);
       console.log(`presentation ${id} deleted: ${gone.status()}`);
     }
@@ -423,7 +424,8 @@ test("photos stand, and a slideshow at 3 s a photo advances and loops, off progr
     expect(c1.audio?.underruns ?? 0, "no audio ran short across the photos").toBe(c0.audio?.underruns ?? 0);
   } finally {
     if (id !== undefined) {
-      await request.post(`/api/v1/playlists/${id}/pause`);
+      const paused = await request.post(`/api/v1/playback/${id}/pause`);
+      console.log(`presentation ${id} paused: ${paused.status()}`);
       const gone = await request.delete(`/api/v1/playlists/${id}`);
       console.log(`presentation ${id} deleted: ${gone.status()}`);
     }
