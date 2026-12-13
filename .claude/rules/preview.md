@@ -14,6 +14,7 @@ paths:
   - "crates/sp-server/src/playback/pipeline_paced.rs"
   - "crates/sp-server/src/playback/paced_producer*.rs"
   - "crates/sp-server/src/api/preview.rs"
+  - "crates/sp-server/src/api/compression*.rs"
   - "sp-ui/src/components/playlist_card.rs"
   - "sp-ui/src/components/preview_video.rs"
   - "sp-ui/src/components/player.rs"
@@ -1103,3 +1104,32 @@ The post-deploy owner-path spec now confirms each fader drag on the SERVER
 (`GET /api/v1/mix` dub memory = the dragged value within 5 s, else "fader PATCH
 never reached the server") before it measures any silence — the 24.9 00:17
 attempt was void because the faders were off-screen and nothing was PATCHed.
+
+## #387 — the dashboard's own polls count against the remote link
+
+A preview watched over ~1 Mb/s shares the link with the page that shows it.
+Every dashboard page polls `GET /api/v1/ndi/health` (28 KB) and `GET
+/api/v1/program` (10 KB) once a second: ~350 kbit/s uncompressed next to the
+~570 kbit/s preview. Under the throttled spec the preview's backlog grew past
+3 s in ~12 s on EVERY run, the shim reconnected (`shouldReconnect`, RTT rule)
+and held the picture; on 12.12. that hold fell 1.8 s after the mixer preset
+click and failed the gate (A/B/A/B on the box: max RTT 9.98 / 0.37 / 7.47 /
+0.33 s, dashboard page vs a page with no polls).
+
+- **The API's JSON goes out gzipped** (`api/compression.rs`: tower-http
+  `compression-gzip`, the `JsonAnswers` predicate = `application/json` of at
+  least 1 KiB, nothing else, so no media, picture, peer artifact or app file
+  is compressed on the wall's PC; tower-http skips ranges and encoded
+  answers; a client with no `Accept-Encoding` — the peer client, reqwest
+  without its gzip feature, plain `curl` — gets the plain body). gzip -6:
+  ndi/health 28 347 → 2 140 B, program 9 872 → 3 390 B.
+- **A new 1 Hz poll or a bigger polled answer is a link-budget change.**
+  Measure what a page downloads with CDP (`Network.loadingFinished`
+  `encodedDataLength` + `webSocketFrameReceived`, per endpoint, 20 s) before
+  and after, next to the preview's ~570 kbit/s.
+- **The throttled spec asserts ONE `preview.ws` for its run** (`page.on
+  ("websocket")`): a reconnect there is the link backing up, never a pass.
+- Box probes used (kept on #387): an in-page RTT probe under CDP emulation
+  (`{"ping": t}` → `{"pong": t}` once a second) and a node `ws` client that
+  measures the encoder's real output (558 kbit/s, fragments 12–62 KB).
+

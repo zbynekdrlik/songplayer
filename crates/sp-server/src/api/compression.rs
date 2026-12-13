@@ -21,7 +21,7 @@ use tower_http::compression::predicate::{Predicate, SizeAbove};
 pub const MIN_BYTES: u16 = 1024;
 
 /// The media type compressed.
-const JSON: &str = "application/x-red";
+const JSON: &str = "application/json";
 
 /// Whether the answer's `Content-Type` is JSON (its parameters, such as a
 /// charset, ignored).
@@ -34,7 +34,9 @@ pub fn is_json(headers: &HeaderMap) -> bool {
 }
 
 /// Compress a JSON answer of at least [`MIN_BYTES`], nothing else.
-#[derive(Clone, Copy, Debug, Default)]
+// No `Default`: `CompressionLayer::default()` would then build this very
+// layer, an equivalent `layer() -> Default::default()` mutant.
+#[derive(Clone, Copy, Debug)]
 pub struct JsonAnswers;
 
 impl Predicate for JsonAnswers {
