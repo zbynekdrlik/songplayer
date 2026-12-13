@@ -149,12 +149,14 @@ async fn a_tap_plays_its_own_items_points() {
                 position_ms: None,
                 part,
             }) => {
+                // #392: a tap crossfades by the presentation's fade (the
+                // stored default, 1 s) with the slideshow off too.
                 let want = Part {
                     trim: want,
                     fade_ms,
                     still: false,
                     item: Some(named),
-                    xfade_ms: 0,
+                    xfade_ms: 1_000,
                 };
                 assert_eq!((playlist_id, video_id, part), (id, video, want), "{item}");
             }
@@ -220,7 +222,7 @@ async fn an_items_fade_is_set_and_a_picture_has_none() {
     assert_eq!(send(&state, "POST", &uri, body.into_bytes()).await.0, 204);
     match engine.try_recv() {
         // #378: a photo stands 2 h (the slideshow off): no fade, no points
-        // of its own.
+        // of its own; #392: it crossfades in by the presentation's fade.
         Ok(EngineCommand::PlayVideo { part, .. }) => assert_eq!(
             part,
             Part {
@@ -228,7 +230,7 @@ async fn an_items_fade_is_set_and_a_picture_has_none() {
                 fade_ms: 0,
                 still: true,
                 item: Some(picture),
-                xfade_ms: 0,
+                xfade_ms: 1_000,
             }
         ),
         other => panic!("expected PlayVideo, got {other:?}"),
