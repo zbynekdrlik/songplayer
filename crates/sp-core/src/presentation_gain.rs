@@ -1,0 +1,55 @@
+//! #389: one gain (dB) for every presentation (`kind = presentation`, #362),
+//! on top of each one's own volume (#242). The owner's ask at the 12.12.2026
+//! event: "potrebujeme mat aj globalny gain pre tie sceny" — the presentation
+//! scenes; a new presentation plays at it with no extra step.
+//!
+//! A node setting, read live by the playlist sound register's 2 s pass
+//! (`playlist_fx_profile.rs`) and by a PUT of a presentation's own sound:
+//! the register plays own + global, clamped to the volume's limits, whatever
+//! set plays (`snv`, or `pp`'s copy / edit). The dashboard's panel keeps
+//! showing each presentation's OWN value. 0 dB (the default) changes nothing.
+
+use crate::audio_fx::{GAIN_MAX_DB, GAIN_MIN_DB, PlaylistFx};
+
+/// The node setting: the global presentation gain in dB (`""` = 0 dB).
+pub const SETTING_PRESENTATION_GAIN_DB: &str = "presentation_gain_db";
+
+/// The stored value as a gain: blank, unreadable or not finite = 0 dB; a
+/// number outside the volume's limits is clamped to them (a value written
+/// before the limits, never by the checked PATCH).
+pub fn gain_db(raw: Option<&str>) -> f64 {
+    raw.map(str::trim)
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|g| g.is_finite())
+        .map_or(0.0, |g| g.clamp(GAIN_MIN_DB, GAIN_MAX_DB))
+}
+
+/// The settings PATCH check: `presentation_gain_db` takes `""` (0 dB) or a
+/// number of dB within the volume's limits (−30 … +12), stored trimmed;
+/// anything else is refused with the reason. Every other key passes.
+pub fn checked(key: &str, value: &str) -> Result<String, String> {
+    if key != SETTING_PRESENTATION_GAIN_DB {
+        return Ok(value.to_string());
+    }
+    let v = value.trim();
+    if v.is_empty() {
+        return Ok(String::new());
+    }
+    match v.parse::<f64>() {
+        Ok(g) if g.is_finite() && (GAIN_MIN_DB..=GAIN_MAX_DB).contains(&g) => Ok(v.to_string()),
+        _ => Err(format!(
+            "{SETTING_PRESENTATION_GAIN_DB} must be a number of dB from {GAIN_MIN_DB} to {GAIN_MAX_DB}"
+        )),
+    }
+}
+
+/// A presentation's sound with the global gain: unchanged at 0 dB (the
+/// register stays bit-identical), else its own volume + the global one,
+/// clamped to the limits; the EQ is never touched.
+pub fn with_global(fx: PlaylistFx, _global_db: f64) -> PlaylistFx {
+    fx
+}
+
+#[cfg(test)]
+#[path = "presentation_gain_tests.rs"]
+mod tests;

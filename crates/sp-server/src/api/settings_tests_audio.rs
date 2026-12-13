@@ -177,3 +177,29 @@ async fn the_playlist_sound_profile_takes_snv_pp_or_blank_only() {
     );
     assert_eq!(stored(&state.pool, SETTING_GEMINI_MODEL).await, None);
 }
+
+/// #389: the global presentation gain takes blank or a gain in the limits;
+/// anything else refuses the whole PATCH and writes nothing.
+#[tokio::test]
+async fn the_presentation_gain_is_checked() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let state = test_state().await;
+    let (status, _) = patch(&state, &body(&[(SETTING_PRESENTATION_GAIN_DB, " -6 ")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        stored(&state.pool, SETTING_PRESENTATION_GAIN_DB)
+            .await
+            .as_deref(),
+        Some("-6")
+    );
+    let (status, text) = patch(&state, &body(&[(SETTING_PRESENTATION_GAIN_DB, "-40")])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains(SETTING_PRESENTATION_GAIN_DB), "{text}");
+    assert_eq!(
+        stored(&state.pool, SETTING_PRESENTATION_GAIN_DB)
+            .await
+            .as_deref(),
+        Some("-6"),
+        "nothing written"
+    );
+}

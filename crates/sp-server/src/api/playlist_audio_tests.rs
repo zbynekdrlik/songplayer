@@ -175,3 +175,48 @@ async fn a_put_writes_the_row_and_the_register_under_one_lock() {
     );
     assert_eq!(global().slot(id).read(), (before + 1, shaped()));
 }
+
+/// #389: a PUT of a presentation's own sound plays it with the global
+/// presentation gain at once (no jump until the 2 s pass); GET shows the own.
+#[tokio::test]
+async fn a_presentations_own_sound_plays_with_the_global_gain() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let id = 389_001;
+    let state = test_state().await;
+    sqlx::query("INSERT INTO playlists (id, name, youtube_url, kind) VALUES (?, 'pres', '', 'presentation')")
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    crate::db::models::set_setting(&state.pool, SETTING_PRESENTATION_GAIN_DB, "-6")
+        .await
+        .unwrap();
+    let (status, _) = send(
+        &state,
+        "PUT",
+        &format!("/api/v1/playlists/{id}/audio"),
+        r#"{"gain_db":-2,"eq":[]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(global().slot(id).read().1.gain_db, -8.0, "own + global");
+    let (_, body) = send(&state, "GET", &format!("/api/v1/playlists/{id}/audio"), "").await;
+    let view: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(view["gain_db"], -2.0, "the panel shows the own volume");
+
+    // A song playlist never takes it.
+    let song = 389_002;
+    sqlx::query("INSERT INTO playlists (id, name, youtube_url) VALUES (?, 's', 'u389')")
+        .bind(song)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    send(
+        &state,
+        "PUT",
+        &format!("/api/v1/playlists/{song}/audio"),
+        r#"{"gain_db":-2,"eq":[]}"#,
+    )
+    .await;
+    assert_eq!(global().slot(song).read().1.gain_db, -2.0);
+}

@@ -1,0 +1,59 @@
+use super::*;
+use crate::audio_fx::{BandKind, EqBand};
+
+fn fx(gain_db: f64) -> PlaylistFx {
+    PlaylistFx {
+        gain_db,
+        eq: vec![EqBand {
+            kind: BandKind::Peak,
+            freq_hz: 1_000.0,
+            gain_db: 3.0,
+            q: 1.0,
+            enabled: true,
+        }],
+    }
+}
+
+#[test]
+fn the_stored_value_reads_as_a_gain_within_the_limits() {
+    assert_eq!(gain_db(None), 0.0);
+    assert_eq!(gain_db(Some("")), 0.0);
+    assert_eq!(gain_db(Some("  ")), 0.0);
+    assert_eq!(gain_db(Some("-6")), -6.0);
+    assert_eq!(gain_db(Some(" -6.5 ")), -6.5);
+    assert_eq!(gain_db(Some("3")), 3.0);
+    assert_eq!(gain_db(Some("abc")), 0.0);
+    assert_eq!(gain_db(Some("NaN")), 0.0);
+    assert_eq!(gain_db(Some("inf")), 0.0);
+    assert_eq!(gain_db(Some("-40")), GAIN_MIN_DB);
+    assert_eq!(gain_db(Some("20")), GAIN_MAX_DB);
+}
+
+#[test]
+fn the_patch_takes_blank_or_a_gain_within_the_limits() {
+    assert_eq!(checked("other", " x "), Ok(" x ".to_string()));
+    let key = SETTING_PRESENTATION_GAIN_DB;
+    assert_eq!(checked(key, ""), Ok(String::new()));
+    assert_eq!(checked(key, "  "), Ok(String::new()));
+    assert_eq!(checked(key, " -6 "), Ok("-6".to_string()));
+    assert_eq!(checked(key, "-30"), Ok("-30".to_string()));
+    assert_eq!(checked(key, "12"), Ok("12".to_string()));
+    for bad in ["x", "-30.1", "12.1", "NaN", "inf", "-6 dB"] {
+        let e = checked(key, bad).unwrap_err();
+        assert!(e.contains(SETTING_PRESENTATION_GAIN_DB), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn zero_leaves_the_sound_as_it_is() {
+    assert_eq!(with_global(fx(-2.0), 0.0), fx(-2.0));
+}
+
+#[test]
+fn the_global_gain_adds_to_the_own_volume_and_never_to_the_eq() {
+    assert_eq!(with_global(fx(-2.0), -6.0), fx(-8.0));
+    assert_eq!(with_global(fx(0.0), 3.0), fx(3.0));
+    // Clamped to the volume's limits, both ways.
+    assert_eq!(with_global(fx(-28.0), -6.0), fx(GAIN_MIN_DB));
+    assert_eq!(with_global(fx(10.0), 6.0), fx(GAIN_MAX_DB));
+}

@@ -230,3 +230,54 @@ fn only_a_switch_into_pp_loads_the_copy() {
     assert!(!enters_pp(FxProfile::Snv, &w("gemini_model", "pp")));
     assert!(!enters_pp(FxProfile::Pp, &w("audio_fx_profile", "snv")));
 }
+
+/// #389: a presentation plays its own volume + the global presentation
+/// gain under either set; a song playlist never takes it; 0 dB / unset
+/// changes nothing.
+#[tokio::test]
+async fn a_presentation_plays_its_own_volume_with_the_global_gain() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let pool = pool().await;
+    sqlx::query(
+        "INSERT INTO playlists (id, name, youtube_url, kind) \
+         VALUES (4, 'fotky', '', 'presentation')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    set_playlist_fx(&pool, 4, &gain(-2.0)).await.unwrap();
+    let plays = |set: &super::ActiveSet, id: i64| {
+        set.playlists
+            .iter()
+            .find(|p| p.0 == id)
+            .map(|p| p.2.gain_db)
+            .unwrap()
+    };
+
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!((plays(&set, 4), plays(&set, 1)), (-2.0, -2.0), "unset: own");
+
+    crate::db::models::set_setting(&pool, SETTING_PRESENTATION_GAIN_DB, "-6")
+        .await
+        .unwrap();
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(
+        (plays(&set, 4), plays(&set, 1), plays(&set, 2)),
+        (-8.0, -2.0, -4.0),
+        "the presentation only"
+    );
+    // Under PP's set: the presentation has no copy, so its own + global.
+    set_profile(&pool, "pp").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!((plays(&set, 4), plays(&set, 1)), (-8.0, -8.0));
+
+    // The register follows the pass, and back at 0 dB it is the own again.
+    let register = FxRegister::default();
+    sync(&pool, &register).await.unwrap();
+    assert_eq!(register.slot(4).read().1.gain_db, -8.0);
+    crate::db::models::set_setting(&pool, SETTING_PRESENTATION_GAIN_DB, "")
+        .await
+        .unwrap();
+    sync(&pool, &register).await.unwrap();
+    assert_eq!(register.slot(4).read().1, gain(-2.0));
+}

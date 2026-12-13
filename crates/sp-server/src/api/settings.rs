@@ -100,6 +100,7 @@ pub async fn prepare(
         let value = sp_core::ai_tasks::checked_setting(key, &value)?; // #321
         let value = sp_core::audio_latency::checked(key, &value)?;
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
+        let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));

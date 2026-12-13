@@ -53,6 +53,14 @@ pub async fn all_playlist_fx(pool: &SqlitePool) -> Result<Vec<(i64, PlaylistFx)>
         .collect())
 }
 
+/// #389: the ids of every presentation (`kind = presentation`), by id: the
+/// playlists the global presentation gain applies to.
+pub async fn presentation_ids(pool: &SqlitePool) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM playlists WHERE kind = 'presentation' ORDER BY id")
+        .fetch_all(pool)
+        .await
+}
+
 /// Write a playlist's sound (the caller validated it); returns whether the
 /// playlist exists.
 pub async fn set_playlist_fx(
