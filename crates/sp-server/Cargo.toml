@@ -178,6 +178,9 @@ azo = { version = "=0.4.0", default-features = false }
 
 [dev-dependencies]
 tower = "0.5"
+# #387: gunzip the API's compressed JSON in a router test (the same
+# flate2 backend `zip` already uses, so no new crate).
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # #228: camera-box's own QR decoder (its recording-verdict reads the burn
 # with it): the burn's round trip, decoded from the painted picture.
 rqrr = { version = "=0.9.3", default-features = false }

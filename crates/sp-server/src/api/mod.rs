@@ -4,6 +4,7 @@ pub mod ai_openrouter; // #321: the OpenRouter probe + the translation A/B
 pub mod audio; // #233: GET /api/v1/audio/asio-drivers (the ASIO driver list)
 pub mod audio_faults; // #257: GET /api/v1/audio/faults (the audio fault ledger)
 pub mod blocked; // #265: GET/POST /api/v1/blocked + DELETE /api/v1/blocked/{youtube_id}
+pub mod compression; // #387: gzip for the API's JSON answers (a 1 Mb/s link)
 pub mod dabing; // #180 dubbing D1
 pub mod dabing_probe; // #232 unit 2: POST /api/v1/dabing/probe (the live Live Translate gate)
 pub mod diag; // #223 S0: POST /api/v1/diag/decode-bench
@@ -426,6 +427,7 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::get(presentations::thumb),
         )
         // Middleware
+        .layer(compression::layer())
         .layer(CorsLayer::permissive())
         .with_state(state);
 
