@@ -353,7 +353,10 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   behaviour before.
 - **What a tap plays:** `store::part_of` reads the slideshow: a photo's hold
   = `slide_ms` while on (else `STILL_MS`), every item's `Part::xfade_ms` =
-  the fade while on (else 0), and `Part::item` = the item's id. A change
+  the presentation's fade, on or off (#392: "prelínanie" is the transition
+  of EVERY switch, a hand tap too; auto advance decides only who switches;
+  0 = a cut; `Slideshow::crossfade_ms`, the field's tooltip
+  `FADE_TOOLTIP_SK`), and `Part::item` = the item's id. A change
   applies from the next item: what plays keeps its part.
 - **The advance** (`PlaybackEngine::advance_slideshow`, `engine_play.rs`):
   ONLY the `Ended` arm of `handle_pipeline_event` calls it, after

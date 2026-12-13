@@ -94,11 +94,18 @@ impl Slideshow {
     }
 
     /// How long an item crossfades in from the picture before it: the
-    /// fade while on, else none (a cut, as before).
+    /// presentation's fade for EVERY switch, a hand tap too (#392: "no hard
+    /// cut where a fade is set"); auto advance decides only who switches.
+    /// 0 = a cut.
     pub fn crossfade_ms(&self) -> u64 {
-        if self.on { self.fade_ms } else { 0 }
+        self.fade_ms
     }
 }
+
+/// #392: the "prelínanie" field's tooltip: it is the transition of every
+/// switch, a hand tap too.
+pub const FADE_TOOLTIP_SK: &str =
+    "Prechod medzi položkami pri každom prepnutí, aj ručnom ťuknutí. 0 = strih.";
 
 /// One change made on the page's slideshow row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
