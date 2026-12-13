@@ -138,9 +138,11 @@ async fn previous_and_a_replay_play_the_item_s_part() {
     .unwrap();
     engine.pipelines.get_mut(&7).unwrap().history.push_back(42);
     engine.handle_previous(7).await;
-    // #378: the part names the item it plays.
+    // #378: the part names the item it plays; #392: it crossfades in by
+    // the presentation's fade (the stored default, 1 s), slideshow off too.
     let item = Part {
         item: Some(1),
+        xfade_ms: 1_000,
         ..PART
     };
     assert_eq!(played(&cmds), Some((Some(60_000), item)));
