@@ -46,8 +46,14 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
 /// A presentation's sound with the global gain: unchanged at 0 dB (the
 /// register stays bit-identical), else its own volume + the global one,
 /// clamped to the limits; the EQ is never touched.
-pub fn with_global(fx: PlaylistFx, _global_db: f64) -> PlaylistFx {
-    fx
+pub fn with_global(fx: PlaylistFx, global_db: f64) -> PlaylistFx {
+    if global_db == 0.0 {
+        return fx;
+    }
+    PlaylistFx {
+        gain_db: (fx.gain_db + global_db).clamp(GAIN_MIN_DB, GAIN_MAX_DB),
+        ..fx
+    }
 }
 
 #[cfg(test)]
