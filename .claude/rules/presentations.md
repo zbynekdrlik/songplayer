@@ -389,11 +389,26 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   255 falling to 0. The weight runs on the BOUNDARY, never the picture's
   pts (an old 2 h photo has one picture a second). A picture of another
   size or stride cuts (every photo is 1920×1080, so photos always
-  crossfade); a seek forgets both; `arm_crossfade(0)` forgets the bridge;
+  crossfade); a seek forgets both; `arm_crossfade(0)` holds a bridge and
+  cuts (#391, below);
   the old picture is let go once the fade is over (a GPU ring slot). A
   pause during the fade shows the frozen picture plain (the fade's clock
   runs on). `pacing.crossfade_boundaries` on `/api/v1/ndi/health` counts the
   blended boundaries (the live gate's evidence, off program).
+- **A hand switch never shows black (#391).** With the slideshow OFF a tap
+  on another item used to put the pre-roll's standby black on the wall for
+  the 4–6 boundaries the next photo's decoder takes to open (133–201 ms,
+  112/112 plays at the 12.12. concert). Now a `NewPlay` whose part names a
+  presentation item keeps the bridge (`Part::bridges_a_switch` = `item` set
+  or a fade asked; a song never), and `arm_crossfade(0)` holds it through
+  the pre-roll and CUTS at the new item's first picture (`cross_weight_q8(_,
+  0)` = `None`). The natural `Ended` still bridges only with a fade (with the
+  slideshow off nothing starts by itself). `pacing.preroll_boundaries
+  {black, held}` on `/api/v1/ndi/health` counts what each pre-roll boundary
+  showed; `post-deploy-presentation.spec.ts` taps the second photo off
+  program and requires `black` +0, `held` > 0 (the same pre-roll the wall
+  would see). A song's change keeps its black pre-roll (a wider change, left
+  to #392's baseline review).
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one

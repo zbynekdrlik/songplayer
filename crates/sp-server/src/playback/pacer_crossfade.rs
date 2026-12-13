@@ -120,22 +120,22 @@ impl Pacer {
     /// ended by itself, or one a tap replaced, `pipeline.rs`). Nothing else:
     /// after a stop, a last item with no loop or a bridge that ran out the
     /// wall shows black, and an old picture must never come back on it.
-    /// Called before its pre-roll; 0 (no slideshow) forgets the bridge, so
-    /// nothing of the last item outlives it.
+    /// Called before its pre-roll. #391: a fade of 0 (a hand switch with the
+    /// slideshow off) still holds the bridge through the pre-roll and CUTS at
+    /// the new item's first picture (`cross_weight_q8(_, 0)` is `None`), never
+    /// the pre-roll's black between two photos; a song keeps no bridge
+    /// (`Part::bridges_a_switch`), so its change stays black.
     pub fn arm_crossfade(&mut self, fade_ms: u64) {
         let Some(fill) = self.standby_fill.as_mut() else {
             return;
         };
         let bridge = fill.bridge.take().filter(|b| b.left > 0);
         let fade_100ns = i64::try_from(fade_ms.saturating_mul(10_000)).unwrap_or(i64::MAX);
-        fill.cross = bridge
-            .map(|b| b.picture)
-            .filter(|_| fade_ms > 0)
-            .map(|from| Crossfade {
-                from,
-                fade_100ns,
-                start_100ns: None,
-            });
+        fill.cross = bridge.map(|b| Crossfade {
+            from: b.picture,
+            fade_100ns,
+            start_100ns: None,
+        });
     }
 
     /// The old picture over the new item's picture `shown` on `boundary_100ns`

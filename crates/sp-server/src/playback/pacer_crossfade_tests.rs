@@ -404,3 +404,22 @@ fn the_old_picture_is_let_go_once_the_fade_is_over() {
         "let go"
     );
 }
+
+#[test]
+fn the_pre_roll_counts_reach_the_pacing_stats() {
+    // #391: what `/api/v1/ndi/health` reads (`PacingStats.preroll_boundaries`).
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 5);
+    let first = rig.pacer.stats().preroll_boundaries;
+    assert!(
+        first.black >= 2 && first.held == 0,
+        "a first Play's pre-roll is black: {first:?}"
+    );
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    rig.play(&c, 8, 5);
+    let then = rig.pacer.stats().preroll_boundaries;
+    assert_eq!(then.black, first.black, "a hand switch adds no black");
+    assert!(then.held >= 2, "it held the photo before: {then:?}");
+}

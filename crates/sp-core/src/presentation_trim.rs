@@ -129,7 +129,7 @@ impl Part {
     /// never the pre-roll's black between two photos), a song never (its
     /// change keeps the black pre-roll).
     pub fn bridges_a_switch(&self) -> bool {
-        self.xfade_ms > 0
+        self.item.is_some() || self.xfade_ms > 0
     }
 
     /// The fade's gain (0 = black / silence, 1 = untouched) at `at_ms` of a
