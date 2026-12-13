@@ -124,7 +124,12 @@ async fn a_play_takes_the_slideshow_s_hold_and_crossfade() {
         xfade_ms,
     };
     let part = |n: usize| part_of(&pool, id, it[n].1, Some(it[n].0));
-    assert_eq!(part(0).await.unwrap(), Some(photo(7_200_000, it[0].0, 0)));
+    // #392: off, a tap still crossfades by the presentation's fade (the
+    // stored default, 1 s): only the photo's hold depends on auto advance.
+    assert_eq!(
+        part(0).await.unwrap(),
+        Some(photo(7_200_000, it[0].0, 1_000))
+    );
     set(&pool, id, on(true)).await.unwrap();
     assert_eq!(part(0).await.unwrap(), Some(photo(5_000, it[0].0, 1_000)));
     let video = part(1).await.unwrap().unwrap();
