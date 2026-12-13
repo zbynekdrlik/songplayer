@@ -84,8 +84,8 @@ const CLOCK_TIP: &str = "Hodiny siete Dante: MediaPlayer ich číta z dsync. Bez
 const FLOWS_TIP: &str =
     "Koľko prúdov zvuku odoberá zariadenie v sieti Dante (nastavuje sa v Dante Controlleri).";
 const LATE_TIP: &str = "Najväčšie oneskorenie paketu pri odchode a najdlhšie jedno odoslanie, odkedy výstup beží. Musí ostať hlboko pod latenciou zariadenia.";
-const CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera má 48 kHz a SongPlayer ho tak posiela zariadeniu Dante; na frekvenciu siete ho prevádza zariadenie Dante samo, pevným pomerom na hodinách siete. SongPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
-const NO_CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera aj sieť Dante bežia na 48 kHz, nič sa neprevádza. SongPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
+const CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera má 48 kHz a MediaPlayer ho tak posiela zariadeniu Dante; na frekvenciu siete ho prevádza zariadenie Dante samo, pevným pomerom na hodinách siete. MediaPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
+const NO_CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera aj sieť Dante bežia na 48 kHz, nič sa neprevádza. MediaPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
 const PUMP_TIP: &str = "Bloky zvuku, ktoré vlákno zariadenia spracovalo neskoro, vynechalo alebo nestihlo, odkedy výstup beží.";
 
 /// The ASIO chips' phrases for a card or a driver, as a Dante output's, whole

@@ -25,7 +25,7 @@ pub fn setup_tray(
     runtime_handle: RuntimeHandle,
     server_join: Arc<Mutex<Option<JoinHandle<()>>>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let version_label = format!("SongPlayer v{}", env!("BUILD_VERSION"));
+    let version_label = format!("MediaPlayer v{}", env!("BUILD_VERSION"));
     let version_item = MenuItem::with_id(app, "version", &version_label, false, None::<&str>)?;
 
     let separator1 = PredefinedMenuItem::separator(app)?;
@@ -63,7 +63,7 @@ pub fn setup_tray(
     let _tray = TrayIconBuilder::new()
         .icon(Image::new_owned(icon.data, icon.width, icon.height))
         .menu(&menu)
-        .tooltip("SongPlayer")
+        .tooltip("MediaPlayer")
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => {
                 if let Some(window) = app.get_webview_window("main") {

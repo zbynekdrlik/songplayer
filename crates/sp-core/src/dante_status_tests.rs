@@ -281,3 +281,13 @@ fn the_devices_ports_and_process_id_serialize_by_name() {
     let old: DanteFigures = serde_json::from_str(r#"{"clock_ready":true}"#).unwrap();
     assert_eq!((old.arc, old.cmc, old.flows, old.process_id), (0, 0, 0, 0));
 }
+
+/// #361: the operator reads the product as MediaPlayer, so neither Dante
+/// conversion tip names the old SongPlayer.
+#[test]
+fn the_conversion_tips_name_the_product_mediaplayer() {
+    for tip in [CONVERSION_TIP, NO_CONVERSION_TIP] {
+        assert!(tip.contains("MediaPlayer len plynulo dorovnáva"), "{tip}");
+        assert!(!tip.contains("SongPlayer"), "{tip}");
+    }
+}

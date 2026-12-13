@@ -10,7 +10,7 @@
   "app": {
     "windows": [
       {
-        "title": "SongPlayer Dashboard",
+        "title": "MediaPlayer",
         "url": "http://127.0.0.1:8920",
         "width": 1024,
         "height": 768,
