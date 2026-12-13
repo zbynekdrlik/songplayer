@@ -875,6 +875,7 @@ impl Pacer {
             fleet_shift_slots: self.wall.shift().slots,
             last_regrid_remainder_us: self.wall.shift().last_remainder_100ns / 10,
             crossfade_boundaries: self.crossfaded(), // #378; the consumer's: merge_pacing_stats
+            preroll_boundaries: self.preroll_counts(), // #391
             ..Default::default()
         }
     }

@@ -218,17 +218,25 @@ fn the_bridge_ends_after_a_second_with_no_next_item() {
 
 #[test]
 fn no_slideshow_no_other_size_and_a_seek_all_cut() {
-    // No crossfade asked (a song, the slideshow off): the black pre-roll,
-    // no blend, and the bridge forgotten.
+    // A song's change (no bridge kept: `Part::bridges_a_switch`, #391):
+    // the black pre-roll, no blend.
     let mut rig = Rig::new();
     let (a, c) = (picture(50, 8), picture(200, 8));
     rig.play(&a, 8, 5);
-    rig.pacer.bridge_to_next();
     rig.pacer.arm_crossfade(0);
+    let counted = rig.pacer.preroll_counts();
     let mark = rig.rec.out.len();
     rig.play(&c, 8, 5);
     let out = rig.since(mark);
     assert!(out.iter().all(|(p, x)| !p.ptr_eq(&a) && x.is_none()));
+    let black = out.iter().filter(|(p, _)| p.ptr_eq(&rig.black)).count() as u64;
+    assert!(black >= 2, "the song's pre-roll is black: {black}");
+    let now = rig.pacer.preroll_counts();
+    assert_eq!(
+        (now.black - counted.black, now.held - counted.held),
+        (black, 0),
+        "#391: the black pre-roll counted as black"
+    );
     // Another size: held through the pre-roll, never blended.
     let wide = picture(90, 12);
     rig.pacer.bridge_to_next();
@@ -255,6 +263,46 @@ fn no_slideshow_no_other_size_and_a_seek_all_cut() {
         rig.pacer.service(|| frames.pop_front(), &mut rig.rec);
     }
     assert!(rig.since(mark).iter().all(|(_, x)| x.is_none()));
+}
+
+#[test]
+fn a_hand_switch_with_no_fade_holds_the_old_picture_and_cuts() {
+    // #391: the slideshow off, a tap on the next photo: the old photo stays
+    // up through the new item's pre-roll (never the standby black that
+    // flashed the wall at every switch on 12.12.), and the new item's first
+    // picture cuts in plain.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 10);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    let counted = rig.pacer.preroll_counts();
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 10);
+    let out = rig.since(mark);
+    let preroll = out.len() - 10;
+    let now = rig.pacer.preroll_counts();
+    assert_eq!(
+        (now.black - counted.black, now.held - counted.held),
+        (0, preroll as u64),
+        "the live gate's counter: no black boundary, every pre-roll boundary held"
+    );
+    assert!(preroll >= 2, "the pre-roll filled boundaries: {preroll}");
+    for (k, (p, x)) in out[..preroll].iter().enumerate() {
+        assert!(
+            p.ptr_eq(&a),
+            "{k}: the pre-roll holds the old photo, never the black"
+        );
+        assert!(x.is_none(), "{k}: nothing blended in the pre-roll");
+    }
+    for (k, (p, x)) in out[preroll..].iter().enumerate() {
+        assert!(p.ptr_eq(&c), "{k}: the new photo");
+        assert!(x.is_none(), "{k}: a cut, no fade asked");
+    }
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().cross.is_none(),
+        "the old photo is let go at the cut"
+    );
 }
 
 #[test]

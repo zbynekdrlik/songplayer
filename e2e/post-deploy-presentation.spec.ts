@@ -362,6 +362,31 @@ test("photos stand, and a slideshow at 3 s a photo advances and loops, off progr
     expect((await healthRow(request, id!))?.transport, "the photo still stands after 10 s").toBe("Playing");
     expect((await np()).map((e) => e.v), "nothing moved on").toEqual([videos[0]]);
 
+    // #391: a hand switch (the slideshow off) never shows black between two
+    // photos. Off program the pipeline runs the same pre-roll the wall would
+    // see; its counter must add no black boundary and hold the photo before.
+    type Preroll = { pacing?: { preroll_boundaries?: { black?: number; held?: number } } };
+    const preroll = async () =>
+      (((await healthRow(request, id!)) ?? {}) as unknown as Preroll).pacing?.preroll_boundaries ?? {};
+    const p0 = await preroll();
+    const beforeSwitch = (await np()).length;
+    await tile(1).click();
+    await expect
+      .poll(async () => (await np()).slice(beforeSwitch).map((e) => e.v), { timeout: 15_000 })
+      .toEqual([videos[1]]);
+    // The health row is a 5 s sample: poll until it counts the switch.
+    await expect
+      .poll(async () => ((await preroll()).held ?? 0) - (p0.held ?? 0), {
+        timeout: 15_000,
+        message: "the switch's pre-roll held the photo before",
+      })
+      .toBeGreaterThan(0);
+    const p1 = await preroll();
+    console.log(
+      `#391 hand switch pre-roll: black +${(p1.black ?? 0) - (p0.black ?? 0)}, held +${(p1.held ?? 0) - (p0.held ?? 0)}`,
+    );
+    expect((p1.black ?? 0) - (p0.black ?? 0), "#391: no black boundary between two photos").toBe(0);
+
     // On, 3 s a photo, 1 s crossfade, loop: through the page's row.
     await page.getByTestId("presentation-slideshow-on").check();
     for (const [field, typed] of [

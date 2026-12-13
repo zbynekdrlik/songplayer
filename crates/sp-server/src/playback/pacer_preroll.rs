@@ -27,6 +27,7 @@
 use sp_core::genlock::strict_next_boundary_100ns;
 
 use super::{PacedSink, Pacer, ServiceOutcome, Standby};
+use crate::playback::pacing_stats::PrerollCounts;
 use crate::playback::picture::Picture;
 
 /// A standby picture by reference: the idle / pre-roll black (or a held
@@ -86,6 +87,8 @@ pub(super) struct StandbyFill {
     bridge: Option<crossfade::Bridge>,
     /// #378: boundaries blended under a crossfade, since the pipeline began.
     crossfaded: u64,
+    /// #391: what the pre-rolls' boundaries showed, since the pipeline began.
+    preroll: PrerollCounts,
 }
 
 impl<'a> StandbyBlack<'a> {
@@ -130,6 +133,7 @@ impl Pacer {
         // opens, never the black.
         let cross = self.standby_fill.as_mut().and_then(|f| f.cross.take());
         let crossfaded = self.crossfaded();
+        let preroll = self.preroll_counts();
         let held = crossfade::from_picture(cross.as_ref());
         self.standby_fill = Some(StandbyFill {
             black: FillFrame::from(black),
@@ -137,12 +141,14 @@ impl Pacer {
             cross,
             bridge: None,
             crossfaded,
+            preroll,
         });
         let picture = held.as_ref().map_or(black, FillFrame::view);
         loop {
             let step = self.service_standby(picture.standby(), &mut *sink);
             let ServiceOutcome::Wait { until_100ns } = step else {
                 // A boundary was just filled; the next step waits for the next.
+                self.count_preroll(held.is_some());
                 self.tick_wall();
                 continue;
             };
@@ -151,6 +157,25 @@ impl Pacer {
                 return ready;
             }
             wait(&*self, until_100ns);
+        }
+    }
+
+    /// #391: what the pre-rolls' boundaries showed so far (`PacingStats`).
+    pub(in crate::playback) fn preroll_counts(&self) -> PrerollCounts {
+        self.standby_fill
+            .as_ref()
+            .map_or_else(PrerollCounts::default, |f| f.preroll)
+    }
+
+    /// #391: one pre-roll boundary filled, holding the picture before it or
+    /// the black.
+    fn count_preroll(&mut self, held: bool) {
+        if let Some(fill) = self.standby_fill.as_mut() {
+            if held {
+                fill.preroll.held += 1;
+            } else {
+                fill.preroll.black += 1;
+            }
         }
     }
 

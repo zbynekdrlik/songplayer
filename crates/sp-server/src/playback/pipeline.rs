@@ -301,8 +301,10 @@ fn run_loop_windows(
                             start: new_start,
                         } => {
                             info!(?new_v, ?new_a, playlist_id, "switching to new song");
-                            // #378: a tap during a slideshow crossfades too.
-                            if new_start.1.xfade_ms > 0 {
+                            // #378: a tap during a slideshow crossfades too;
+                            // #391: any switch between presentation items
+                            // keeps the old picture up to the new one's first.
+                            if new_start.1.bridges_a_switch() {
                                 pacer.bridge_to_next();
                             }
                             current_video = new_v;
