@@ -37,7 +37,7 @@ test("dashboard shows the LAN sp.local URL with the raw IP fallback", async ({
   // #248: the top bar shows LAN as a pill; its link is on the Stav page.
   await page.goto("/stav");
   // Wait for the app to mount.
-  await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({ timeout: 10000 });
 
   const lan = page.getByTestId("health-lan");
   await expect(lan).toBeVisible({ timeout: 10000 });

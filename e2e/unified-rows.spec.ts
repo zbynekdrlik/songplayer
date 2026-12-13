@@ -55,7 +55,7 @@ async function navigateToLyrics(page: Page) {
   // #194 r3: a direct /lyrics deep link now renders the sections — the page
   // loads its own playlists via the app-level store, not the Dashboard's fetch.
   await page.goto("/lyrics");
-  await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({ timeout: 10000 });
   await expect(page.getByText("Spracovanie textov")).toBeVisible({
     timeout: 10000,
   });
