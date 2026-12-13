@@ -56,6 +56,32 @@ pub fn with_global(fx: PlaylistFx, global_db: f64) -> PlaylistFx {
     }
 }
 
+/// Nastavenia's label of the field.
+pub const LABEL_SK: &str = "Hlasitosť všetkých prezentácií (dB)";
+
+/// Its tooltip.
+pub const TOOLTIP_SK: &str =
+    "Pridá sa k vlastnej hlasitosti každej prezentácie, aj novej. 0 = bez zmeny.";
+
+/// What the field shows for the stored value: the gain in dB as a number
+/// (`"0"` when unset).
+pub fn shown(raw: Option<&str>) -> String {
+    format!("{}", gain_db(raw))
+}
+
+/// What a Nastavenia save sends: the typed value (trimmed) only when it
+/// differs from the stored one as a gain; a value that does not read is sent
+/// as typed, so the server refuses it with its reason.
+pub fn to_send(loaded: Option<&str>, typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let same = if typed.is_empty() {
+        gain_db(loaded) == 0.0
+    } else {
+        typed.parse::<f64>().is_ok_and(|g| g == gain_db(loaded))
+    };
+    (!same).then(|| typed.to_string())
+}
+
 #[cfg(test)]
 #[path = "presentation_gain_tests.rs"]
 mod tests;

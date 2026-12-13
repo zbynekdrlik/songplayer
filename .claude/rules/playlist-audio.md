@@ -1,6 +1,9 @@
 ---
 paths:
   - "crates/sp-core/src/audio_fx*.rs"
+  - "crates/sp-core/src/presentation_gain*.rs"
+  - "sp-ui/src/components/presentation_gain_field.rs"
+  - "e2e/settings-presentation-gain.spec.ts"
   - "crates/sp-server/src/playback/playlist_fx*.rs"
   - "crates/sp-server/src/playback/pipeline_paced.rs"
   - "crates/sp-server/src/api/playlist_audio*.rs"
@@ -335,6 +338,36 @@ job; a per-output fx chain).
   `pp_edit` map, shown as `pp_edit` on `/__mock/playlist-audio`, and its
   settings PATCH drops it on a switch into `pp`). Locally the mock E2E
   needs `node e2e/mock-api.mjs &` on 8920 and a `trunk build` first.
+
+## #389: one gain for every presentation
+
+The owner at the 12.12.2026 event: "potrebujeme mat aj globalny gain pre tie
+sceny" (each presentation was set to −6 dB by hand; a new one started too
+loud). Scope: presentations (`kind = presentation`) only.
+
+- **The setting** `presentation_gain_db` (`sp_core::presentation_gain`): a
+  node setting, `""` = 0 dB, else dB within −30…+12 (`checked` in the
+  settings PATCH, 400 with the reason; `gain_db` reads a stored value,
+  unreadable = 0). Per node, never per profile: PP's push never carries
+  presentations.
+- **Where it applies:** the register, so every output. `playlist_fx_profile::
+  active_set` (startup `load_all`, the 2 s pass, a push from PP) gives a
+  presentation `plays(id, active sound, presentations, gain)` =
+  `with_global`: own volume + the gain, clamped, the EQ untouched, over any
+  set (`snv` row, `pp` copy / edit); the audio PUT sets the register through
+  `plays_now` (own + gain at once, no jump until the next pass). 0 dB leaves
+  the sound as it is (bit-identical).
+- **The panel** (`GET …/audio`) shows and edits each presentation's OWN
+  volume; the global gain is never written into a row.
+- **UI:** Nastavenia "Zvuk playlistov" → "Hlasitosť všetkých prezentácií (dB)"
+  (`presentation_gain_field.rs`, `settings-presentation-gain-input`), saved on
+  change, sent only when it differs as a gain (`to_send`). Mock:
+  `presentationGainRefusal`, stored trimmed. Spec
+  `e2e/settings-presentation-gain.spec.ts`.
+- **Tests:** `presentation_gain_tests.rs`, `playlist_fx_profile_tests.rs`
+  `a_presentation_plays_its_own_volume_with_the_global_gain`,
+  `playlist_audio_tests.rs` `a_presentations_own_sound_plays_with_the_global_gain`,
+  `settings_tests_audio.rs` `the_presentation_gain_is_checked`.
 
 ## Tests
 

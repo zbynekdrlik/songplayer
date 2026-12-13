@@ -57,3 +57,25 @@ fn the_global_gain_adds_to_the_own_volume_and_never_to_the_eq() {
     assert_eq!(with_global(fx(-28.0), -6.0), fx(GAIN_MIN_DB));
     assert_eq!(with_global(fx(10.0), 6.0), fx(GAIN_MAX_DB));
 }
+
+#[test]
+fn the_field_shows_the_stored_gain() {
+    assert_eq!(shown(None), "0");
+    assert_eq!(shown(Some("")), "0");
+    assert_eq!(shown(Some("-6")), "-6");
+    assert_eq!(shown(Some(" -6.5 ")), "-6.5");
+    assert_eq!(shown(Some("-40")), "-30");
+}
+
+#[test]
+fn a_save_sends_the_gain_only_when_it_changed() {
+    assert_eq!(to_send(None, "0"), None);
+    assert_eq!(to_send(None, ""), None);
+    assert_eq!(to_send(Some(""), " 0 "), None);
+    assert_eq!(to_send(Some("-6"), "-6.0"), None);
+    assert_eq!(to_send(Some("-6"), ""), Some(String::new()), "back to 0 dB");
+    assert_eq!(to_send(None, " -6 "), Some("-6".to_string()));
+    assert_eq!(to_send(Some("-6"), "-3"), Some("-3".to_string()));
+    // Not a number: sent as typed, so the server says why.
+    assert_eq!(to_send(Some("-6"), "abc"), Some("abc".to_string()));
+}

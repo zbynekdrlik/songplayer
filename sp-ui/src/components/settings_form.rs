@@ -18,6 +18,7 @@ use sp_core::config;
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
 use crate::components::playlist_audio_profile::{FxProfileChoice, FxProfileSection};
+use crate::components::presentation_gain_field::{PresentationGainChoice, PresentationGainField};
 use crate::components::settings_cat::SettingsCat;
 use crate::components::video_settings::VideoSettings;
 use crate::store::DashboardStore;
@@ -96,6 +97,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let paid_ai = RwSignal::new(true);
     // #355: which set of playlist sounds plays (SNV's own / PP's).
     let fx_profile = FxProfileChoice::new(store);
+    let presentation_gain = PresentationGainChoice::new(store); // #389
     // #321: each text AI task's OpenRouter model, as shown.
     let ai_tasks = RwSignal::new(HashMap::<String, String>::new());
     let cache_dir = RwSignal::new(String::new());
@@ -251,6 +253,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             settings.insert(config::SETTING_PAID_AI_ENABLED.to_string(), value);
         }
         fx_profile.add(&mut settings); // #355: only when changed here
+        presentation_gain.add(&mut settings); // #389: only when changed here
         // #321: each text AI task setting only when it was changed here.
         let loaded_ai = store
             .settings
@@ -430,6 +433,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
 
             <SettingsCat key="playlist-audio">
                 <FxProfileSection state=fx_profile />
+                <PresentationGainField state=presentation_gain />
             </SettingsCat>
 
             <SettingsCat key="dabing">
