@@ -127,7 +127,7 @@ fn a_settled_output_reads_its_two_lines() {
             ("asio-conversion", "48 → 96 kHz"),
             (
                 "asio-card",
-                "karta +0,4 ppm voči SongPlayeru (odhad zamknutý)"
+                "karta +0,4 ppm voči MediaPlayeru (odhad zamknutý)"
             ),
             ("asio-correction", "korekcia +0,4 ppm (pridáva vzorky)"),
             ("asio-slew", "oneskorenie v cieli"),
@@ -199,7 +199,7 @@ fn a_slewing_output_with_a_fault_reads_what_works_and_what_failed() {
         texts(&line),
         [
             ("asio-conversion", "48 → 44,1 kHz"),
-            ("asio-card", "karta voči SongPlayeru: odhad sa ešte meria"),
+            ("asio-card", "karta voči MediaPlayeru: odhad sa ešte meria"),
             (
                 "asio-correction",
                 &format!("korekcia {MINUS}0,7 ppm (uberá vzorky)")[..]

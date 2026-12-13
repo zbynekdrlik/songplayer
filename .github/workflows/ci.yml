@@ -2487,7 +2487,7 @@ jobs:
           });
           test('settings page loads with fields', async ({ page }) => {
             await page.goto('http://localhost:8920/');
-            await expect(page.locator('text=SongPlayer')).toBeVisible({ timeout: 15000 });
+            await expect(page.locator('.brand', { hasText: 'MediaPlayer' })).toBeVisible({ timeout: 15000 });
             // #194: the nav tabs are Slovak - locate by testid, never by text.
             await page.click('[data-testid="nav-settings"]');
             // #248: Nastavenia shows one category at a time - open each one.

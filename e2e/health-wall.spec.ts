@@ -21,7 +21,7 @@ const ALLOWED_CONSOLE = [
 ];
 
 const RULE =
-  "SongPlayer porovnáva obrazovky Windows s výstupom, ktorý má Resolume Arena uložený, " +
+  "MediaPlayer porovnáva obrazovky Windows s výstupom, ktorý má Resolume Arena uložený, " +
   "a len hlási — nič nenastavuje ani nemení. Jediná výnimka: spadnutý alebo zamrznutý " +
   "Resolume ukončí, aby sa mohol znova spustiť.";
 
@@ -223,7 +223,7 @@ function guardEnded(phase: string, error: string | null = null) {
 }
 
 const CRASH_TEXT =
-  "SongPlayer ukončil Resolume Arena (proces 15176), lebo Resolume Arena spadol a jeho " +
+  "MediaPlayer ukončil Resolume Arena (proces 15176), lebo Resolume Arena spadol a jeho " +
   "hlásenie chýb (BugSplat) čakalo na klik v okne „Crash Report“. Znova ho spúšťa skript " +
   "operátora; klipy spúšťa len Stream Deck.";
 
@@ -320,10 +320,10 @@ function noClipFor12Min() {
 
 const WANTS = `${RULE} Resolume (preset „snv surround 7680“) chce: Display 1 7680×1080.`;
 const NONE_TIP =
-  "Na stene už 12 min nebeží žiadny Spout klip SongPlayeru (SP-program-MAX ani SP-program). " +
-  "Klipy spúšťa len operátor zo Stream Decku, SongPlayer žiadny nespúšťa. Klip so zdrojom NDI " +
-  "SongPlayer nerozozná (Resolume nepovie, aký NDI zdroj má); viditeľné NDI klipy: L # BG — SNV BG.";
-const NOTE = "Stena: nebeží Spout klip SongPlayeru (12 min)";
+  "Na stene už 12 min nebeží žiadny Spout klip MediaPlayeru (SP-program-MAX ani SP-program). " +
+  "Klipy spúšťa len operátor zo Stream Decku, MediaPlayer žiadny nespúšťa. Klip so zdrojom NDI " +
+  "MediaPlayer nerozozná (Resolume nepovie, aký NDI zdroj má); viditeľné NDI klipy: L # BG — SNV BG.";
+const NOTE = "Stena: nebeží Spout klip MediaPlayeru (12 min)";
 
 test("a song on program with no SongPlayer clip running reads an amber note until the clip runs", async ({
   page,
@@ -363,7 +363,7 @@ test("a song on program with no SongPlayer clip running reads an amber note unti
   await expect(bar).toHaveAttribute("data-clip", "running");
   await expect(segment).toHaveAttribute(
     "title",
-    `${WANTS} Na stene beží klip SongPlayeru: L# Fill — Yt music (SP-program-MAX).`,
+    `${WANTS} Na stene beží klip MediaPlayeru: L# Fill — Yt music (SP-program-MAX).`,
   );
 });
 

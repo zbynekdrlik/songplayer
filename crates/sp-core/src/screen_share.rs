@@ -489,7 +489,7 @@ pub const INSECURE_SK: &str = "Zdieľanie funguje len cez https adresu (spsnv.ne
 /// screen / window shares Windows' whole mix, which no web page can keep
 /// off the notebook's speakers (ROZHODNUTÉ 10.12.2026: a jack in the
 /// headphone output, no virtual cable, no helper).
-pub const SOUND_NOTE_SK: &str = "Zvuk: pri karte hrá len do SongPlayera. Pri celej obrazovke alebo okne je to celý zvuk Windows a hrá aj z notebooku — aby reproduktory mlčali, zapojte niečo do slúchadlového výstupu (jack). Hlasitosť notebooku nechajte na 100 %.";
+pub const SOUND_NOTE_SK: &str = "Zvuk: pri karte hrá len do MediaPlayera. Pri celej obrazovke alebo okne je to celý zvuk Windows a hrá aj z notebooku — aby reproduktory mlčali, zapojte niečo do slúchadlového výstupu (jack). Hlasitosť notebooku nechajte na 100 %.";
 
 /// #360 owner trial #2: the source the page remembers to go back to — the
 /// last source it saw on program that was not the share itself (`None`

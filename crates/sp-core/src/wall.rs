@@ -625,11 +625,11 @@ impl WallGuard {
         let pid = end.pid;
         let mut text = match &end.error {
             Some(error) => format!(
-                "SongPlayer chcel ukončiť Resolume Arena (proces {pid}), lebo {why}, ale \
+                "MediaPlayer chcel ukončiť Resolume Arena (proces {pid}), lebo {why}, ale \
                  nepodarilo sa: {error}."
             ),
             None => format!(
-                "SongPlayer ukončil Resolume Arena (proces {pid}), lebo {why}. Znova ho spúšťa \
+                "MediaPlayer ukončil Resolume Arena (proces {pid}), lebo {why}. Znova ho spúšťa \
                  skript operátora; klipy spúšťa len Stream Deck."
             ),
         };
@@ -684,7 +684,7 @@ pub fn marker(status: &WallStatus) -> &'static str {
 /// What the health bar's tooltip says first. #254: the one act is the
 /// owner's exception (ROZHODNUTÉ 14.10.2026, #254 comment 6169316862): a
 /// crashed or hung Arena is ended so its relaunch script brings it back.
-pub const RULE_SK: &str = "SongPlayer porovnáva obrazovky Windows s výstupom, ktorý má Resolume \
+pub const RULE_SK: &str = "MediaPlayer porovnáva obrazovky Windows s výstupom, ktorý má Resolume \
      Arena uložený, a len hlási — nič nenastavuje ani nemení. Jediná výnimka: spadnutý alebo \
      zamrznutý Resolume ukončí, aby sa mohol znova spustiť.";
 

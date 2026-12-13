@@ -24,6 +24,12 @@ import { expect, APIRequestContext } from "@playwright/test";
 /** The Dabing playlist's `kind` (startup_dabing.rs seeds exactly one). */
 export const DABING_KIND = "dabing";
 
+/** A presentation's `kind` (#362): photos and clips, no mixer, no lyrics. */
+export const PRESENTATION_KIND = "presentation";
+
+/** The kinds that hold songs (a YouTube playlist or a custom set list). */
+export const SONG_KINDS = ["youtube", "custom"];
+
 /** The subset of a `/api/v1/playlists` row this module reads. */
 export interface PlaylistRow {
   id: number;
@@ -43,8 +49,10 @@ export interface ProgramState {
   activePlaylistIds: number[];
   /** True when the Dabing playlist (`kind == "dabing"`) is on program. */
   dabingOnProgram: boolean;
-  /** On-program playlists that are NOT the Dabing one (regular dashboard
-   *  playlists), in `activePlaylistIds` order. */
+  /** True when a presentation (`kind == "presentation"`, #362) is on program. */
+  presentationOnProgram: boolean;
+  /** On-program playlists that are neither the Dabing one nor a presentation
+   *  (regular dashboard playlists), in `activePlaylistIds` order. */
   regularOnProgram: PlaylistRow[];
   /** Every on-program playlist row (regular + Dabing), same order. */
   onProgram: PlaylistRow[];
@@ -53,6 +61,16 @@ export interface ProgramState {
 /** Is this playlist the Dabing one? */
 export function isDabing(p: PlaylistRow): boolean {
   return p.kind === DABING_KIND;
+}
+
+/** Is this playlist a presentation? */
+export function isPresentation(p: PlaylistRow): boolean {
+  return p.kind === PRESENTATION_KIND;
+}
+
+/** Does this playlist hold songs (mixer, stems, a song preview)? */
+export function isSongPlaylist(p: PlaylistRow): boolean {
+  return SONG_KINDS.includes(p.kind);
 }
 
 /**
@@ -80,7 +98,8 @@ export function classifyProgram(
     activeScene,
     activePlaylistIds: [...activePlaylistIds],
     dabingOnProgram: onProgram.some(isDabing),
-    regularOnProgram: onProgram.filter((p) => !isDabing(p)),
+    presentationOnProgram: onProgram.some(isPresentation),
+    regularOnProgram: onProgram.filter((p) => !isDabing(p) && !isPresentation(p)),
     onProgram,
   };
 }
@@ -145,10 +164,36 @@ export async function waitEngineActiveScene(
   }
 }
 
+/**
+ * The song playlist a spec that needs a decoding song works on, never
+ * starting anything on program (it would play into the hall):
+ * 1. a song playlist on program that decodes;
+ * 2. else an active song playlist off program that decodes;
+ * 3. else the first active song playlist off program, which the spec starts
+ *    off program (`start: true`) and pauses again after.
+ * `decoding` = the ids whose health row reads transport `Playing`.
+ */
+export function songTarget(
+  s: ProgramState,
+  decoding: Set<number>,
+  playlists: PlaylistRow[],
+): { row: PlaylistRow; start: boolean } {
+  const onAir = new Set(s.activePlaylistIds);
+  const live = s.regularOnProgram.find((p) => isSongPlaylist(p) && decoding.has(p.id));
+  if (live) return { row: live, start: false };
+  const off = playlists.filter((p) => p.is_active && isSongPlaylist(p) && !onAir.has(p.id));
+  const running = off.find((p) => decoding.has(p.id));
+  if (running) return { row: running, start: false };
+  if (off.length === 0) {
+    throw new Error(`no active song playlist off program to start — ${describeProgram(s)}`);
+  }
+  return { row: off[0], start: true };
+}
+
 /** One line for the test log: which scene, which playlists, which branch. */
 export function describeProgram(s: ProgramState): string {
   const names = s.onProgram.map((p) => `${p.id}:${p.name}(${p.kind})`).join(", ");
   return `program scene=${s.activeScene ?? "none"} on-program=[${names}] dabing=${
     s.dabingOnProgram ? "ON" : "OFF"
-  } regular=${s.regularOnProgram.length}`;
+  } presentation=${s.presentationOnProgram ? "ON" : "OFF"} regular=${s.regularOnProgram.length}`;
 }

@@ -717,7 +717,7 @@ fn every_asio_reason_code_reads_in_slovak() {
         ),
         (
             "host_down",
-            "zvukový proces ASIO (sp-audio-host) nebeží — SongPlayer ho spúšťa znova",
+            "zvukový proces ASIO (sp-audio-host) nebeží — MediaPlayer ho spúšťa znova",
         ),
         (
             "clock_off_rate",
@@ -822,7 +822,7 @@ fn the_add_asio_button_says_why_it_is_off() {
 fn a_parked_driver_reads_in_slovak() {
     assert_eq!(
         asio_reason_sk("parked"),
-        "ovládač zamrzol — pomôže len reštart SongPlayera"
+        "ovládač zamrzol — pomôže len reštart MediaPlayera"
     );
 }
 
@@ -836,7 +836,7 @@ fn a_waiting_asio_output_reads_its_reason_and_next_try() {
     );
     assert_eq!(
         asio_waiting_text("čaká", Some("parked"), Some(60.0)),
-        "čaká · ovládač zamrzol — pomôže len reštart SongPlayera"
+        "čaká · ovládač zamrzol — pomôže len reštart MediaPlayera"
     );
     assert_eq!(
         asio_waiting_text("čaká", None, Some(2.0)),

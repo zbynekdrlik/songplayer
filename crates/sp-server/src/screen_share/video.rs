@@ -184,10 +184,11 @@ impl VideoQueue {
     }
 }
 
-/// The arrival clock of a share with no sound: the smallest
-/// `arrival − capture` offset seen over the last one or two
-/// [`ARRIVAL_WINDOW_US`] windows (the least delayed units name the sender's
-/// clock; the window lets a drift between the two clocks through).
+/// The arrival clock of a share with no sound, and the floor of its sound's
+/// stall gate (`audio_stage`): the smallest `arrival − capture` offset seen
+/// over the last one or two [`ARRIVAL_WINDOW_US`] windows (the least
+/// delayed units name the sender's clock; a stall's late ones never count;
+/// the window lets a drift between the two clocks through).
 #[derive(Debug, Default)]
 pub struct ArrivalClock {
     window_start_us: Option<i64>,
@@ -196,8 +197,9 @@ pub struct ArrivalClock {
 }
 
 impl ArrivalClock {
-    /// A unit captured at `ts_us` arrived at `arrival_us`.
-    pub fn note(&mut self, arrival_us: i64, ts_us: i64) {
+    /// A unit captured at `ts_us` arrived at `arrival_us`: the offset in use
+    /// now ([`ArrivalClock::offset_us`]).
+    pub fn note(&mut self, arrival_us: i64, ts_us: i64) -> i64 {
         let start = *self.window_start_us.get_or_insert(arrival_us);
         if arrival_us - start >= ARRIVAL_WINDOW_US {
             self.previous = self.current;
@@ -205,7 +207,9 @@ impl ArrivalClock {
             self.window_start_us = Some(arrival_us);
         }
         let offset = arrival_us - ts_us;
-        self.current = Some(self.current.map_or(offset, |c| c.min(offset)));
+        let current = self.current.map_or(offset, |c| c.min(offset));
+        self.current = Some(current);
+        self.previous.map_or(current, |p| p.min(current))
     }
 
     /// The offset in use (`None` before the first unit).

@@ -24,8 +24,8 @@
 
 import { test, expect, Locator, Page } from "@playwright/test";
 import { audibleStreak } from "./audio-helpers.mjs";
-import { centreForDrag, healthRow, readyDub } from "./box-api";
-import { describeProgram, PlaylistRow, readProgramState } from "./program-state";
+import { centreForDrag, healthRow, healthRows, readyDub } from "./box-api";
+import { describeProgram, PlaylistRow, readProgramState, songTarget } from "./program-state";
 
 const ALLOWED_CONSOLE = [
   /WebSocket connection/,
@@ -144,31 +144,50 @@ test.describe("#178 live preview <video> post-deploy", () => {
     test.setTimeout(120_000);
 
     // #184: read what is on program NOW. The operator leaves whatever sp-*
-    // scene the event ended with. No OBS is driven.
+    // scene the event ended with. No OBS is driven, and nothing is ever
+    // started ON program (it would play into the hall).
     const program = await readProgramState(request);
     console.log(`[#184] ${describeProgram(program)}`);
-    expect(
-      program.onProgram.length,
-      "a playlist must be on program (the deployed live wall should be playing) for the preview <video> to exist",
-    ).toBeGreaterThan(0);
 
-    // A regular playlist on program → its dashboard card (the live wall).
     // Only the Dabing playlist on program → the Dabing card, after starting its
-    // ready dub (the owner's path). A card's preview-start exists only while
-    // its pipeline decodes.
+    // ready dub (the owner's path). Otherwise a song playlist (#378: the
+    // owner's photo presentation standing on program is none): the one on
+    // program while it decodes, else one off program — started there and
+    // paused again after. A card's preview-start exists only while its
+    // pipeline decodes.
     let target: PlaylistRow;
     let dub: { pid: number; videoId: number } | null = null;
-    if (program.regularOnProgram.length > 0) {
-      target = program.regularOnProgram[0];
-    } else {
+    let started = false;
+    if (program.dabingOnProgram && program.regularOnProgram.length === 0) {
       dub = await readyDub(request);
       const dabingPid = dub.pid;
       const dabingRow = program.onProgram.find((p) => p.id === dabingPid);
       expect(
         dabingRow,
-        `the only on-program playlist must be the Dabing one (${dabingPid}) — ${describeProgram(program)}`,
+        `the on-program Dabing playlist must be the one with the ready dub (${dabingPid}) — ${describeProgram(program)}`,
       ).toBeTruthy();
       target = dabingRow!;
+    } else {
+      const decoding = new Set(
+        (await healthRows(request))
+          .filter((r) => r.transport === "Playing")
+          .map((r) => r.playlist_id),
+      );
+      const playlists = (await (await request.get("/api/v1/playlists")).json()) as PlaylistRow[];
+      const chosen = songTarget(program, decoding, playlists);
+      target = chosen.row;
+      console.log(`[#378] preview on ${target.id}:${target.name} (started off program: ${chosen.start})`);
+      if (chosen.start) {
+        const resp = await request.post(`/api/v1/playback/${target.id}/play`);
+        expect(resp.ok(), `start ${target.name} off program`).toBe(true);
+        started = true;
+        await expect
+          .poll(async () => (await healthRow(request, target.id))?.transport ?? "", {
+            timeout: 30_000,
+            message: `${target.name} must start decoding off program (health transport Playing)`,
+          })
+          .toBe("Playing");
+      }
     }
 
     // Select the target playlist EXPLICITLY on the dashboard (never "the first
@@ -256,10 +275,13 @@ test.describe("#178 live preview <video> post-deploy", () => {
       await card.getByTestId("preview-stop").click();
       await expect(card.getByTestId("preview-video")).toHaveCount(0);
     } finally {
-      // Leave the box as the sibling Dabing tests do: pause the dub this test
-      // started. The regular branch starts no playback.
+      // Leave the box as the sibling Dabing tests do: pause what this test
+      // started (the dub, or a song playlist off program).
       if (dub) {
         await request.post(`/api/v1/playback/${dub.pid}/pause`).catch(() => {});
+      }
+      if (started) {
+        await request.post(`/api/v1/playback/${target.id}/pause`).catch(() => {});
       }
     }
   });

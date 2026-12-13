@@ -152,6 +152,14 @@ pub fn upload_id(sha256_hex: &str) -> String {
     format!("up{}", &sha256_hex[..9])
 }
 
+/// The id of a photo's pair in the cache layout: `uq` + 9 hex digits of its
+/// sha256 (#378: one picture and a second of silence). A photo sent before
+/// #378 lies under `up` as a 2 h still: a new upload of it never takes that
+/// pair (the cache sweep removes it once no row has it).
+pub fn photo_id(sha256_hex: &str) -> String {
+    format!("uq{}", &sha256_hex[..9])
+}
+
 /// The title an upload is shown under: its file name without the
 /// extension (the whole name when that leaves nothing).
 pub fn title_of(name: &str) -> String {
@@ -212,7 +220,10 @@ async fn import_file(
     let sha = crate::peer::hash::sha256_file(&upload.path, 0)
         .await
         .map_err(ImportError::Read)?;
-    let id = upload_id(&sha);
+    let id = match probe.kind {
+        MediaKind::Image => photo_id(&sha),
+        _ => upload_id(&sha),
+    };
     let title = title_of(&upload.name);
     let existing: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM videos WHERE playlist_id = ? AND youtube_id = ? AND normalized = 1",

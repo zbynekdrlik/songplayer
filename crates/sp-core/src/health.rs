@@ -87,7 +87,7 @@ pub fn resolume_host_view(
         .collect();
     let has_clips = clips_by_token.is_empty() || missing.len() < clips_by_token.len();
     let note = if !has_clips {
-        Some("v kompozícii nie je žiadny klip SongPlayera".to_string())
+        Some("v kompozícii nie je žiadny klip MediaPlayera".to_string())
     } else if missing.is_empty() {
         None
     } else {
@@ -119,7 +119,7 @@ pub fn resolume_label(
     } else if clipless_count == host_count {
         (
             HealthTone::Off,
-            "Resolume: bez klipov SongPlayera".to_string(),
+            "Resolume: bez klipov MediaPlayera".to_string(),
         )
     } else {
         (HealthTone::Ok, "Resolume: OK".to_string())
@@ -313,10 +313,10 @@ mod tests {
     fn resolume_with_no_songplayer_clip_is_grey() {
         let (tone, text) = resolume_label(1, 0, 1);
         assert_eq!(tone, HealthTone::Off);
-        assert_eq!(text, "Resolume: bez klipov SongPlayera");
+        assert_eq!(text, "Resolume: bez klipov MediaPlayera");
         assert_eq!(
             resolume_label(2, 0, 2).1,
-            "Resolume: bez klipov SongPlayera"
+            "Resolume: bez klipov MediaPlayera"
         );
         assert_eq!(
             resolume_label(2, 0, 1),
@@ -382,7 +382,7 @@ mod tests {
             view,
             ResolumeHostView {
                 problem: None,
-                note: Some("v kompozícii nie je žiadny klip SongPlayera".to_string()),
+                note: Some("v kompozícii nie je žiadny klip MediaPlayera".to_string()),
                 has_clips: false,
             }
         );

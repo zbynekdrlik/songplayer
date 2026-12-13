@@ -729,7 +729,7 @@ test("a parked ASIO driver says only a restart helps, with no next try (#233)", 
   expect(held.status()).toBe(200);
   await openSettings(page);
   await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText(
-    "čaká · ovládač zamrzol — pomôže len reštart SongPlayera",
+    "čaká · ovládač zamrzol — pomôže len reštart MediaPlayera",
     { timeout: 10000 },
   );
   expect(realConsoleErrors()).toEqual([]);
@@ -950,7 +950,7 @@ test("a running ASIO output shows its resampling in Slovak, each figure with a t
   );
   for (const [key, text] of [
     ["asio-conversion", "48 → 96 kHz"],
-    ["asio-card", "karta +0,4 ppm voči SongPlayeru (odhad zamknutý)"],
+    ["asio-card", "karta +0,4 ppm voči MediaPlayeru (odhad zamknutý)"],
     ["asio-correction", "korekcia +0,4 ppm (pridáva vzorky)"],
     ["asio-slew", "oneskorenie v cieli"],
   ]) {
@@ -1017,7 +1017,7 @@ test("while the ratio drains an offset and after a hard re-centre, the row says 
   );
   await expect(chip(page, "asio-resyncs")).toHaveAttribute("title", /požiadal o resynchronizáciu/);
   for (const [key, text] of [
-    ["asio-card", "karta voči SongPlayeru: odhad sa ešte meria"],
+    ["asio-card", "karta voči MediaPlayeru: odhad sa ešte meria"],
     ["asio-correction", "korekcia −0,7 ppm (uberá vzorky)"],
     ["asio-slew", "dorovnáva odchýlku +12,3 ms · ešte asi 45 s"],
     ["asio-last-fault", "posledný núdzový skok pred 3 min: +65,0 ms (v zásobníku chýbal zvuk)"],
@@ -1090,7 +1090,7 @@ test("a running Dante output reads as Dante, with the stack's figures (#285)", a
     ["dante-clock", "hodiny Dante v poriadku"],
     ["dante-flows", "prúdy 1"],
     ["dante-late", "paket neskoro max +0,4 ms · odoslanie max +0,1 ms"],
-    ["asio-card", "sieť Dante +0,4 ppm voči SongPlayeru (odhad zamknutý)"],
+    ["asio-card", "sieť Dante +0,4 ppm voči MediaPlayeru (odhad zamknutý)"],
   ]) {
     await expect(chip(page, key)).toHaveText(text, { timeout: 10000 });
   }

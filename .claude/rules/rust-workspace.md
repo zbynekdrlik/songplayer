@@ -997,6 +997,15 @@ the test that kills each one BEFORE CI's mutation gate runs.
   script with the Write tool (`grep -rnIF --exclude-dir=…` inside it) and run
   `bash <scratch>/refs.sh`; likewise `gh … -q '"\(.x)"'` jq interpolation:
   dump with a Python script that calls `gh … --json` and parses it.
+- **A fast killer test helps only if it RUNS early** (#360, CI run
+  48858558048): nextest starts tests in NAME order, and fail-fast ends the
+  run at the first failure. The share stage's ms pins sorted after
+  ~5 500 other tests and after its own 10-minute `rate_tests` / `sim_tests`,
+  so every mutant's test phase took 150-280 s. A module of fast pure pins
+  that kills a file's mutants gets a `priority = 100` override in
+  `.config/nextest.toml` (keep the filter to fast modules, since it runs
+  first for every mutant of the crate). Read a slow mutant's log for the
+  `FAIL [..] (N/total)` index before you write more tests.
 - **A test's own wait must end well under the mutant's timeout** (#319):
   a test that waits 20 s for a counter a mutant never moves hits
   cargo-mutants' auto timeout (~20 s on these runners) and reads TIMEOUT,

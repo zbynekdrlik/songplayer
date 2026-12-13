@@ -59,7 +59,7 @@ pub const LABEL_SK: &str = "Zvuk playlistov";
 
 /// Nastavenia's tooltip.
 pub const TOOLTIP_SK: &str = "Hlasitosť a ekvalizér každého playlistu. Pri spoločnej akcii s PP \
-     hrá SongPlayer na všetky výstupy s nastavením, ktoré má PP; prepnutie ho načíta a dá sa \
+     hrá MediaPlayer na všetky výstupy s nastavením, ktoré má PP; prepnutie ho načíta a dá sa \
      ďalej upravovať (nastavenie SNV ostáva). Playlist, ktorý PP neposlalo, začína od \
      nastavenia SNV.";
 

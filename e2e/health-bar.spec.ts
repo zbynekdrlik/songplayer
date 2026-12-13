@@ -73,7 +73,7 @@ const PAGES: Array<[string, string]> = [
 for (const [name, path] of PAGES) {
   test(`HealthBar renders the same strip on ${name}`, async ({ page }) => {
     await page.goto(path);
-    await expect(page.locator("text=SongPlayer")).toBeVisible({
+    await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({
       timeout: 10000,
     });
     await assertHealthBar(page);

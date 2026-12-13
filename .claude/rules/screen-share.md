@@ -71,9 +71,35 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   (`LagFilter`): the raw lag saws by a chunk and jitters with TCP, so the fit
   never locked (every window a "stall"), and the EMA's own start-up slope
   locked the fit at +960 ppm before the warm-up existed.
+- **A delivery stall never enters the mean** (#360, the owner's share read
+  −1500 ppm for a notebook at −69 and sat at the −300 clamp until the buffer
+  ran dry): a lag more than `STALL_GATE_S` (0.5 s) over the arrival envelope
+  (`video::ArrivalClock`, the least lag of the last one or two 5 s windows)
+  HOLDS the mean, its clock moving on. Fed a stall, the EMA rose within a
+  window or two (dstack's `RateFit` re-bases that away, > 10 ms) and fell
+  back over the time constant (kept as a slope): every stall read the
+  notebook FAST, and a re-based fit realigns onto its own line for its
+  600 s. Bursty delivery alone (sound sent with 8–27 fps pictures) never
+  moved it. Never fit the envelope itself: it moves in whole 33 ms / 10 ms
+  steps the fit re-bases away with the drift in them. A LASTING step (a page
+  frozen past its 1 s fill): once the envelope moved too, a lag more than
+  the gate from the mean moves the mean by the envelope's step (a level the
+  fit re-bases or flushes), never by a ramp (+186 ppm) nor to the one lag
+  (+491 ppm: the lag sits anywhere in its saw). The sim's arrival (the sound
+  waits for the next picture) is a worst case: the page sends sound between
+  the pictures' 8 kB pieces. Gate pinned by
+  `audio_stage_rate_tests.rs` (10 min, stalls a minute, rate ≤ 15 ppm after
+  300 s and ≤ 5 at the end) and the scratch model in #360
+  issuecomment-7627002471. Read live: `share.sound_frames` against
+  `health.last_stamp_100ns` (both on `GET /api/v1/program`) is the true
+  arrival rate to compare `rate_ppm` with (mirrored: −rate).
 - The controller holds a fixed BASE target; a grown target is an offset on
   the depth it is fed (`DEPTH_FLOOR_S` −10 s: the offset depth goes below 0).
   Calm zone 25 ms (network jitter in a window mean).
+- A stall grows the target to the WHOLE stall (the target that ran out +
+  the gap after it) × `STALL_HEADROOM` 1.5, capped at 1.5 s (#360,
+  `grown_target`). Growing by the gap alone made the target equal the stall,
+  so the next stall of that length gapped again (live 11.12.2026).
 - **Order at a start / resume / skip: `reset`, then `set_ppm`, then
   `input_frames_next`.** A reset after the count was read left 33 ms of
   zeros and a full-level start, a pop after most underruns; the tests that

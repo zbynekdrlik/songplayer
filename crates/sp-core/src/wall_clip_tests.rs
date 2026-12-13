@@ -84,7 +84,7 @@ fn the_note_is_only_for_a_song_on_program_with_no_clip_running() {
 fn how_long_is_read_on_the_server_s_clock() {
     let twelve = clip(ClipState::NotRunning, vec![], vec![], 12 * 60_000 + 30_000);
     assert_eq!(twelve.held_for_sk().as_deref(), Some("12 min"));
-    assert_eq!(twelve.short_sk(), "nebeží Spout klip SongPlayeru (12 min)");
+    assert_eq!(twelve.short_sk(), "nebeží Spout klip MediaPlayeru (12 min)");
     let long = clip(
         ClipState::NotRunning,
         vec![],
@@ -106,7 +106,7 @@ fn how_long_is_read_on_the_server_s_clock() {
         ..twelve
     };
     assert_eq!(no_now.held_for_sk(), None);
-    assert_eq!(NOTE_SK, "nebeží Spout klip SongPlayeru");
+    assert_eq!(NOTE_SK, "nebeží Spout klip MediaPlayeru");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn the_tooltip_names_the_running_clips() {
     assert_eq!(
         running.text_sk().as_deref(),
         Some(
-            "Na stene beží klip SongPlayeru: L# Fill — Yt music (SP-program-MAX); \
+            "Na stene beží klip MediaPlayeru: L# Fill — Yt music (SP-program-MAX); \
              L# Fit — Svedectvo (SP-program-MAX)."
         )
     );
@@ -135,9 +135,9 @@ fn the_tooltip_says_none_runs_for_how_long_and_names_the_ndi_clips() {
     assert_eq!(
         none.text_sk().as_deref(),
         Some(
-            "Na stene už 12 min nebeží žiadny Spout klip SongPlayeru (SP-program-MAX ani \
-             SP-program). Klipy spúšťa len operátor zo Stream Decku, SongPlayer žiadny \
-             nespúšťa. Klip so zdrojom NDI SongPlayer nerozozná (Resolume nepovie, aký NDI \
+            "Na stene už 12 min nebeží žiadny Spout klip MediaPlayeru (SP-program-MAX ani \
+             SP-program). Klipy spúšťa len operátor zo Stream Decku, MediaPlayer žiadny \
+             nespúšťa. Klip so zdrojom NDI MediaPlayer nerozozná (Resolume nepovie, aký NDI \
              zdroj má); viditeľné NDI klipy: L # BG — SNV BG."
         )
     );
@@ -148,9 +148,9 @@ fn the_tooltip_says_none_runs_for_how_long_and_names_the_ndi_clips() {
     assert_eq!(
         bare.text_sk().as_deref(),
         Some(
-            "Na stene nebeží žiadny Spout klip SongPlayeru (SP-program-MAX ani SP-program). \
-             Klipy spúšťa len operátor zo Stream Decku, SongPlayer žiadny nespúšťa. Klip so \
-             zdrojom NDI SongPlayer nerozozná (Resolume nepovie, aký NDI zdroj má)."
+            "Na stene nebeží žiadny Spout klip MediaPlayeru (SP-program-MAX ani SP-program). \
+             Klipy spúšťa len operátor zo Stream Decku, MediaPlayer žiadny nespúšťa. Klip so \
+             zdrojom NDI MediaPlayer nerozozná (Resolume nepovie, aký NDI zdroj má)."
         )
     );
     assert_eq!(

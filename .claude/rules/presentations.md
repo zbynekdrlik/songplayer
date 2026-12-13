@@ -302,7 +302,12 @@ file twice plays two parts. A picture has none of them.
   tap, and one overtaken by a newer tap plays no more (its request is
   aborted). A read of the presentation that
   overlaps a save is dropped (`saves`): it may carry the old points. A failed
-  save puts the stored value back and says so in the row.
+  save puts the stored value back and says so in the row. Every field of the
+  row reads a `Memo` of its own text, never `asked` directly: each read of
+  the presentation re-sets `asked`, and the fade field's plain closure wrote
+  the stored "2,5" over a "11" still being typed, so its Enter changed
+  nothing and the refusal never showed (CI 11.12.2026; the spec makes
+  another tab's change land mid-typing).
 - **Tests:** `split_sync_tests_part.rs`, `pacer_tests_trim.rs` (through the
   pacer: what each boundary puts out), `paced_producer_tests_trim.rs`,
   `tests_trim.rs` (the engine), `presentations_tests_trim.rs` (the router),
@@ -360,8 +365,9 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   cut, a pause or a stop never advance; `select_next` stays `None`. An
   item's `Ended` that comes while a newer Play is unanswered
   (`pending_plays`) is the item a tap replaced: the `Ended` arm drops it
-  first (`stale_item_end`), so it neither stops (`single`'s end) nor
-  advances the tapped item (review round 2). The play
+  first (`stale_end`), so it neither stops (`single`'s end) nor
+  advances the tapped item (review round 2; #385 extends the same guard
+  to a song's late end on every playlist kind). The play
   history is capped (`PREVIOUS_HISTORY_CAPACITY`): a show goes round all
   day. A photo reports the time it stands as its length (`Started`, the
   title clock: `paced_producer::reported_duration_ms`). A video

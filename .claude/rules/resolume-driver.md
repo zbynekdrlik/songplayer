@@ -698,9 +698,10 @@ are the recovery's `on_program_lines`.
   6029071745, `open-failures.md` "Which Play an answer belongs to") the
   engine counts the Plays not answered yet. A `Started(A)` handled after
   Play B was sent is ignored whole: it fixes no clock for B, so A's queued
-  reports move nothing until `Started(B)`. Residual: `Ended` is no answer.
-  A still-queued `Ended(A)` is still taken as B's: it replaces B with the
-  next song (Continuous), restarts B (Loop) or stops B (Single).
+  reports move nothing until `Started(B)`. `Ended` is no answer, but an
+  `Ended(A)` handled while B is unanswered is dropped whole (#385,
+  `stale_end`, `open-failures.md`): it no longer replaces, restarts
+  or stops B.
 - Pinned in `tests_scene_change.rs` (`Window::{Due, BeforeShow, AfterHide,
   OtherSong, NotStarted}`, the Play re-sync on and off program, the failed
   reads, the window-less resume), `title_tests.rs` (the clock's instants and

@@ -168,7 +168,7 @@ test.afterEach(async () => {
 
 test("dashboard loads and shows title", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({ timeout: 10000 });
 });
 
 test("dashboard shows a selector row per playlist and one work area (#165)", async ({
@@ -200,7 +200,7 @@ test("dashboard shows a selector row per playlist and one work area (#165)", asy
 
 test("settings tab navigates", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({ timeout: 10000 });
   await page.click('[data-testid="nav-settings"]');
   // #248: Nastavenia opens on its first category, "Program a prechody".
   await expect(page.getByTestId("settings-program-transition")).toBeVisible({
@@ -244,7 +244,7 @@ test("dashboard navbar shows version label matching backend (#85)", async ({
   // every web dashboard must display the deployed version visibly on every
   // page, build-time injected from the same source as the backend.
   await page.goto("/");
-  await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({ timeout: 10000 });
 
   const label = page.locator('[data-testid="version"]');
   await expect(label).toBeVisible();

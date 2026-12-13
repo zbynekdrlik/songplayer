@@ -129,6 +129,29 @@ fn the_arrival_clock_forgets_offsets_older_than_two_windows() {
     assert_eq!(c.offset_us(), Some(60));
 }
 
+/// #360: the sound's stall gate reads the offset in use from `note` itself.
+#[test]
+fn noting_a_unit_gives_the_offset_in_use() {
+    let mut c = ArrivalClock::default();
+    assert_eq!(c.note(0, -30), 30);
+    assert_eq!(c.note(1, -19), 20);
+    // A later, more delayed unit: the least stays.
+    assert_eq!(c.note(2, -48), 20);
+    // The next window: the previous window's 20 still counts over its 40.
+    assert_eq!(c.note(ARRIVAL_WINDOW_US, ARRIVAL_WINDOW_US - 40), 20);
+    assert_eq!(c.note(ARRIVAL_WINDOW_US + 1, ARRIVAL_WINDOW_US - 9), 10);
+    // One more: only the last two windows (10, 35).
+    assert_eq!(
+        c.note(2 * ARRIVAL_WINDOW_US, 2 * ARRIVAL_WINDOW_US - 35),
+        10
+    );
+    assert_eq!(
+        c.note(3 * ARRIVAL_WINDOW_US, 3 * ARRIVAL_WINDOW_US - 50),
+        35
+    );
+    assert_eq!(c.offset_us(), Some(35));
+}
+
 #[test]
 fn a_queue_over_its_bytes_drops_everything_and_waits_for_a_key_unit() {
     use super::MAX_QUEUED_BYTES;
@@ -202,4 +225,26 @@ fn key_units_dropped_by_a_full_queue_are_done_with() {
     assert_eq!((q.needs_key(), q.keys_done()), (true, 3));
     q.push(au(true));
     assert_eq!((q.needs_key(), q.keys_done()), (false, 3));
+}
+
+/// #360: a clock whose first unit arrives late in the program's time (the
+/// window starts at 10 s, not 0): the window is counted from that unit, so
+/// three units in its first 5 s give the least of them, and the next window
+/// starts exactly 5 s after it.
+#[test]
+fn the_arrival_window_counts_from_the_first_unit() {
+    let mut c = ArrivalClock::default();
+    let t0 = 10_000_000;
+    assert_eq!(c.note(t0, t0 - 30), 30);
+    assert_eq!(c.note(t0 + 1_000, t0 + 1_000 - 50), 30);
+    assert_eq!(
+        c.note(t0 + ARRIVAL_WINDOW_US - 1, t0 + ARRIVAL_WINDOW_US - 61),
+        30
+    );
+    // The next window: its 70 under the previous window's 30.
+    let t1 = t0 + ARRIVAL_WINDOW_US;
+    assert_eq!(c.note(t1, t1 - 70), 30);
+    // One more window: the previous one's 70 only.
+    let t2 = t1 + ARRIVAL_WINDOW_US;
+    assert_eq!(c.note(t2, t2 - 90), 70);
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-cli/config.schema.json",
   "productName": "SongPlayer",
-  "version": "0.110.0",
+  "version": "0.111.0",
   "identifier": "media.newlevel.songplayer",
   "build": {
     "frontendDist": "../dist",
@@ -10,7 +10,7 @@
   "app": {
     "windows": [
       {
-        "title": "SongPlayer Dashboard",
+        "title": "MediaPlayer",
         "url": "http://127.0.0.1:8920",
         "width": 1024,
         "height": 768,

@@ -866,12 +866,12 @@ pub fn asio_reason_sk(code: &str) -> &'static str {
         "stalled" => "ovládač neodpovedá",
         "windows_only" => "ASIO funguje len vo Windows",
         "held" => "predchádzajúci výstup ešte neuvoľnil ovládač",
-        "parked" => "ovládač zamrzol — pomôže len reštart SongPlayera",
+        "parked" => "ovládač zamrzol — pomôže len reštart MediaPlayera",
         "no_clock" => "ovládač nedáva hodiny — napr. DVS nebeží alebo chýbajú hodiny Dante PTP",
         "clock_off_rate" => {
             "karta neberie zvuk svojou frekvenciou — hodiny sa nedajú použiť (napr. SoundGrid bez siete)"
         }
-        "host_down" => "zvukový proces ASIO (sp-audio-host) nebeží — SongPlayer ho spúšťa znova",
+        "host_down" => "zvukový proces ASIO (sp-audio-host) nebeží — MediaPlayer ho spúšťa znova",
         _ => "neznámy dôvod",
     }
 }

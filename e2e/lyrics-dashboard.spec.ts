@@ -31,7 +31,7 @@ async function navigateToLyrics(page: Page) {
   // playlists via the app-level store, not depend on the Dashboard having
   // mounted first. Slovak pipeline heading = "Spracovanie textov".
   await page.goto("/lyrics");
-  await expect(page.locator("text=SongPlayer")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".brand", { hasText: "MediaPlayer" })).toBeVisible({ timeout: 10000 });
   await expect(page.getByText("Spracovanie textov")).toBeVisible({
     timeout: 10000,
   });

@@ -41,7 +41,7 @@ import {
   type ProgramReceiverVerdict,
   type ProgramReceiverView,
 } from "./ndi-health-gate";
-import { waitEngineActiveScene } from "./program-state";
+import { isSongPlaylist, PlaylistRow, waitEngineActiveScene } from "./program-state";
 
 // #225: a Player title that names NO song — "Nič nehrá" (nothing plays) or
 // "Načítavam…" (the playlist's song is not known yet, e.g. right after
@@ -966,7 +966,25 @@ test.describe("SongPlayer post-deploy feature verification", () => {
       expect(typeof e.title).toBe("string");
     }
 
+    // #378: the page opens on the playlist on program, and a presentation
+    // there (the owner's photos, 12.12.2026) has no mixer at all. Select a
+    // song playlist EXPLICITLY: the one a now_playing entry names, else the
+    // first active one.
+    const playlists = (await (await request.get("/api/v1/playlists")).json()) as PlaylistRow[];
+    const songs = playlists.filter((p) => p.is_active && isSongPlaylist(p));
+    const playingIds = new Set((karaoke.now_playing ?? []).map((e) => e.playlist_id));
+    const songList = songs.find((p) => playingIds.has(p.id)) ?? songs[0];
+    expect(songList, "an active song playlist exists on the box").toBeTruthy();
+
     await page.goto("/");
+    const pick = page.locator(
+      `[data-testid="playlist-picker-item"][data-playlist-id="${songList.id}"]`,
+    );
+    await expect(pick, `${songList.name} is on the dashboard`).toBeVisible({ timeout: 30_000 });
+    await pick.click();
+    await expect(page.locator(".playlist-card .playlist-id")).toHaveText(songList.ndi_output_name, {
+      timeout: 15_000,
+    });
     // #194: the Player's mixer slot collapses to one line ("Mixér — nič nehrá",
     // testid player-mixer-idle) when the selected playlist has nothing playing;
     // when a song plays it mounts the karaoke adapter whose state line

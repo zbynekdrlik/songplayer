@@ -1,6 +1,6 @@
 use super::{
-    AudioStage, BASE_TARGET_S, FADE_FRAMES, MAX_TARGET_S, MIN_GROW_S, SHRINK_AFTER_S,
-    SHRINK_EVERY_S, SHRINK_STEP_S, StageState, fade,
+    AudioStage, BASE_TARGET_S, FADE_FRAMES, MAX_TARGET_S, SHRINK_AFTER_S, SHRINK_EVERY_S,
+    SHRINK_STEP_S, STALL_HEADROOM, StageState, fade,
 };
 use crate::screen_share::playout::Playout;
 use sp_core::screen_share::{STATE_BUFFERING, STATE_IDLE, STATE_PLAYING, STATE_REFILLING};
@@ -145,19 +145,22 @@ fn the_stall_grows_the_target_and_play_resumes_faded_in() {
     }
     fill(&mut p, 10_000_000, 0.05);
     s.step(t, &mut p);
+    // #360: the target covers the whole stall (the depth that ran out + the
+    // gap) with half of it again as headroom, at most the cap.
     let grow = t - since;
+    let want = ((BASE_TARGET_S + grow) * 1.5).min(MAX_TARGET_S);
     assert!(
-        (s.target_s() - (BASE_TARGET_S + grow)).abs() < 1e-9,
+        (s.target_s() - want).abs() < 1e-9,
         "{} vs {}",
         s.target_s(),
-        BASE_TARGET_S + grow
+        want
     );
     assert!(matches!(
         s.state(),
         StageState::Refilling { resumed: true, .. }
     ));
     // Refill to the grown target: play again, the first block faded in.
-    fill(&mut p, 10_050_000, 1.2);
+    fill(&mut p, 10_050_000, 1.6);
     t += SLOT_S;
     s.step(t, &mut p);
     assert_eq!(s.state(), StageState::Playing);
@@ -165,8 +168,8 @@ fn the_stall_grows_the_target_and_play_resumes_faded_in() {
     let target = s.target_s();
     let out = s.step(t, &mut p);
     // The backlog over the target was dropped inside the gap: play went on
-    // from the target (1.25 s buffered, the target 1 s and a bit).
-    let skipped_us = ((1.25 - target) * 1e6) as i64;
+    // from the target (1.65 s buffered, the target at its 1.5 s cap).
+    let skipped_us = ((1.65 - target) * 1e6) as i64;
     let ts = out.ts_us.unwrap();
     assert!((ts - (10_000_000 + skipped_us)).abs() < 25_000, "{ts}");
     assert!((p.depth_s() - (target - 2.0 * SLOT_S)).abs() < 0.002);
@@ -175,19 +178,21 @@ fn the_stall_grows_the_target_and_play_resumes_faded_in() {
 }
 
 #[test]
-fn a_short_stall_grows_the_target_by_the_minimum_and_never_past_the_cap() {
+fn a_short_stall_grows_the_target_with_headroom_and_never_past_the_cap() {
     let (mut s, mut p, mut t) = playing(0.5);
     for round in 0..20 {
         while s.state() == StageState::Playing {
             s.step(t, &mut p);
             t += SLOT_S;
         }
-        // Data back at the very next boundary: the minimum growth.
+        // Data back at the very next boundary: a gap of one slot. #360: the
+        // whole stall (the target that ran out + the gap) with half again as
+        // headroom, never past the cap.
         let before = s.target_s();
         fill(&mut p, 0, 0.05);
         s.step(t, &mut p);
         t += SLOT_S;
-        let want = (before + MIN_GROW_S).min(MAX_TARGET_S);
+        let want = ((before + SLOT_S) * 1.5).min(MAX_TARGET_S);
         assert!((s.target_s() - want).abs() < 1e-9, "round {round}");
         fill(&mut p, 0, MAX_TARGET_S + 0.1);
         s.step(t, &mut p);
@@ -207,7 +212,7 @@ fn the_target_shrinks_only_after_ten_clean_minutes_one_step_a_minute() {
     fill(&mut p, 0, 0.05);
     s.step(t, &mut p);
     let grown = s.target_s();
-    assert!(grown > BASE_TARGET_S + MIN_GROW_S - 1e-9);
+    assert!(grown >= BASE_TARGET_S * STALL_HEADROOM - 1e-9);
     let underrun_at = t - SLOT_S;
     // Keep the buffer topped up; step at 1 s strides (the shrink reads the
     // clock only).
@@ -309,21 +314,68 @@ fn a_fade_ramps_linearly_over_its_frames() {
 fn the_lag_filter_is_warm_after_two_time_constants_and_follows_a_ramp() {
     use super::{LAG_TAU_S, LAG_WARMUP_S, LagFilter};
     assert_eq!((LAG_TAU_S, LAG_WARMUP_S), (20.0, 40.0));
+    // Every step under the stall gate (0.5 s): a mean, never a level step.
     let mut f = LagFilter::default();
-    assert_eq!(f.smooth(10.0, 0.5), None);
+    assert_eq!(f.smooth(10.0, 0.2, 0.2), None);
     // A whole time constant later the gain is clamped at 1: the new lag.
-    assert_eq!(f.smooth(30.0, 1.5), None);
-    // A tenth of one: a tenth of the way (1.5 + 0.1 · 1.0).
-    assert_eq!(f.smooth(32.0, 2.5), None);
-    // 40 s after the first lag: warm. 0.9 of the way from 1.6 to 1.6.
-    let warm = f.smooth(50.0, 1.6).unwrap();
-    assert!((warm - 1.6).abs() < 1e-12, "{warm}");
-    let next = f.smooth(52.0, 2.6).unwrap();
-    assert!((next - 1.7).abs() < 1e-12, "{next}");
+    assert_eq!(f.smooth(30.0, 0.6, 0.6), None);
+    // A tenth of one: a tenth of the way (0.6 + 0.1 · 0.4).
+    assert_eq!(f.smooth(32.0, 1.0, 1.0), None);
+    // 40 s after the first lag: warm. 0.9 of the way from 0.64 to 0.64.
+    let warm = f.smooth(50.0, 0.64, 0.64).unwrap();
+    assert!((warm - 0.64).abs() < 1e-12, "{warm}");
+    let next = f.smooth(52.0, 1.04, 1.04).unwrap();
+    assert!((next - 0.68).abs() < 1e-12, "{next}");
     // A time that goes back moves nothing, and is before the warm-up.
-    assert_eq!(f.smooth(49.0, 99.0), None);
-    let again = f.smooth(52.0, 1.7).unwrap();
-    assert!((again - 1.7).abs() < 1e-12, "{again}");
+    assert_eq!(f.smooth(49.0, 1.0, 1.0), None);
+    let again = f.smooth(52.0, 0.68, 0.68).unwrap();
+    assert!((again - 0.68).abs() < 1e-12, "{again}");
+}
+
+/// #360: a lag more than the gate over the arrival envelope is a delivery
+/// stall's: the mean holds and its clock moves on, so the next lag weighs
+/// one step, not the stall.
+#[test]
+fn a_lag_over_the_stall_gate_holds_the_mean() {
+    use super::{LagFilter, STALL_GATE_S};
+    assert_eq!(STALL_GATE_S, 0.5);
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.0, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.0, 1.0), Some(1.0));
+    // 0.6 s over the envelope: held (taken in: 1.0 + 0.05 · 0.6 = 1.03).
+    assert_eq!(f.smooth(41.0, 1.6, 1.0), Some(1.0));
+    // One second after the held lag, not two: 1.0 + 0.05 · 0.2.
+    let next = f.smooth(42.0, 1.2, 1.0).unwrap();
+    assert!((next - 1.01).abs() < 1e-12, "{next}");
+    // Exactly the gate over it: taken in, 1.01 + 0.05 · (1.5 − 1.01).
+    let at_gate = f.smooth(43.0, 1.5, 1.0).unwrap();
+    assert!((at_gate - 1.0345).abs() < 1e-12, "{at_gate}");
+    // The mean over the envelope (its saw): a lag the gate over the envelope
+    // but under it from the mean is a stall's all the same (taken in: 1.22).
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.2, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.2, 1.0), Some(1.2));
+    assert_eq!(f.smooth(41.0, 1.6, 1.0), Some(1.2));
+}
+
+/// #360 review: a lag the envelope confirms more than the gate away from the
+/// mean is a lasting step (a page frozen past its 1 s fill, a fill not taken
+/// back): the mean takes it at once, a level the rate fit re-bases away, never
+/// a ramp it reads as drift.
+#[test]
+fn a_lasting_step_of_the_lag_moves_the_mean_at_once() {
+    use super::LagFilter;
+    let mut f = LagFilter::default();
+    assert_eq!(f.smooth(0.0, 1.0, 1.0), None);
+    assert_eq!(f.smooth(40.0, 1.0, 1.0), Some(1.0));
+    // Up 1 s, the envelope 0.6 s with it (0.4 s under): the mean moves by
+    // the envelope's step (a ramp: 1.05; the lag itself: 2.0).
+    assert_eq!(f.smooth(41.0, 2.0, 1.6), Some(1.6));
+    // Down 0.6 s, the envelope with it: back by its step.
+    assert_eq!(f.smooth(42.0, 1.0, 1.0), Some(1.0));
+    // Exactly the gate away: the mean, 1.0 + 0.05 · 0.5.
+    let at_gate = f.smooth(43.0, 1.5, 1.5).unwrap();
+    assert!((at_gate - 1.025).abs() < 1e-12, "{at_gate}");
 }
 
 #[test]
@@ -361,7 +413,8 @@ fn a_fill_into_a_nearly_empty_buffer_is_a_faded_underrun() {
     let (mut s, mut p, t) = playing(0.5);
     let left = p.frames();
     p.skip(left - 100);
-    p.push_silence(0, 24_000);
+    // 1 s: enough to refill any target a one-slot stall grows to.
+    p.push_silence(0, 48_000);
     let out = s.step(t, &mut p).samples.to_vec();
     assert_eq!(s.status().underruns, 1);
     assert!((out[0] - 0.5).abs() < 0.01);
