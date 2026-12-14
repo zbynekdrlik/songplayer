@@ -230,3 +230,146 @@ async fn a_held_end_pauses_on_the_last_picture_and_play_starts_it_again() {
         "black: {sent:?}"
     );
 }
+
+/// #392 gap 5 review: what a held item does next. Video 43 (item 2 of the
+/// presentation) holds its end, plays from a start point of 2 s, and gets
+/// a `Position` past it before it ends, so the pause's own snapshot (the
+/// position) differs from the item's start.
+async fn held_item(engine: &mut PlaybackEngine, cmds: &Cmds, start_ms: u64) -> i64 {
+    use sp_core::presentation_trim::Trim;
+    let items = presentation(engine).await;
+    let pool = engine.pool.clone();
+    let points = Trim {
+        start_ms: Some(start_ms),
+        end_ms: None,
+    };
+    assert!(
+        crate::presentation::store::set_trim(&pool, 7, items[1], points)
+            .await
+            .unwrap()
+    );
+    crate::presentation::store::set_end_hold(&pool, 7, items[1], true)
+        .await
+        .unwrap();
+    tap(engine, 43, items[1]).await;
+    played(cmds);
+    started(engine).await;
+    let tick = PipelineEvent::Position {
+        position_ms: start_ms + 4_900,
+        duration_ms: 10_000,
+    };
+    engine.handle_pipeline_event(7, tick).await;
+    items[1]
+}
+
+type Cmds = crossbeam_channel::Receiver<crate::playback::pipeline::PipelineCommand>;
+
+/// A hold pauses (no Stop: the pipeline keeps the picture).
+fn paused_not_stopped(cmds: &Cmds) {
+    use crate::playback::pipeline::PipelineCommand;
+    let sent: Vec<_> = cmds.try_iter().collect();
+    assert!(
+        sent.iter().all(|c| !matches!(c, PipelineCommand::Stop)),
+        "no Stop, no black: {sent:?}"
+    );
+    assert!(
+        sent.iter().any(|c| matches!(c, PipelineCommand::Pause)),
+        "paused: {sent:?}"
+    );
+}
+
+/// ▶ plays the held item again from its start point, not from where the
+/// pause's own snapshot put it (the last position, 6.9 s).
+#[tokio::test]
+async fn a_held_end_resumes_from_the_item_s_start_point() {
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = sp_core::playback::PlaybackMode::Single;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    assert_eq!(engine.pipelines[&7].paused_at, Some((43, 2_000)));
+    engine.handle_engine_play(7).await;
+    let (start, part) = played(&cmds).expect("▶ plays it again");
+    assert_eq!((start, part.item), (Some(2_000), Some(item)));
+}
+
+/// Continuous mode (the Dashboard's Player offers the mode select): the end
+/// holds too, and ▶ plays it again. Loop replays the item at its end.
+#[tokio::test]
+async fn a_held_end_holds_in_continuous_mode_and_loop_replays_it() {
+    use sp_core::playback::PlaybackMode;
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Continuous;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    assert_eq!(engine.pipelines[&7].paused_at, Some((43, 2_000)));
+    engine.handle_engine_play(7).await;
+    assert_eq!(played(&cmds).map(|p| p.1.item), Some(Some(item)));
+
+    started(&mut engine).await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Loop;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    let (_, part) = played(&cmds).expect("Loop plays it again");
+    assert_eq!((part.item, part.hold_end), (Some(item), true));
+    assert_eq!(engine.pipelines[&7].paused_at, None, "Loop never pauses");
+}
+
+/// A seek while the item holds its end moves where ▶ plays it from (the
+/// pipeline is idle after the end: it reports no seek of its own).
+#[tokio::test]
+async fn a_seek_while_held_moves_where_play_starts_it() {
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = sp_core::playback::PlaybackMode::Single;
+    held_item(&mut engine, &cmds, 2_000).await;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    engine.seek(7, 4_000);
+    assert_eq!(engine.pipelines[&7].paused_at, Some((43, 4_000)));
+    engine.handle_engine_play(7).await;
+    assert_eq!(played(&cmds).map(|p| p.0), Some(Some(4_000)));
+}
+
+/// ▶ after a held end plays the item as it is NOW: a start point moved or a
+/// hold switched off while it held is taken.
+#[tokio::test]
+async fn play_after_a_held_end_takes_the_item_as_it_is_now() {
+    use sp_core::presentation_trim::Trim;
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = sp_core::playback::PlaybackMode::Single;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    let pool = engine.pool.clone();
+    let points = Trim {
+        start_ms: Some(3_000),
+        end_ms: None,
+    };
+    crate::presentation::store::set_trim(&pool, 7, item, points)
+        .await
+        .unwrap();
+    crate::presentation::store::set_end_hold(&pool, 7, item, false)
+        .await
+        .unwrap();
+    engine.handle_engine_play(7).await;
+    let (start, part) = played(&cmds).expect("▶ plays it again");
+    assert_eq!(
+        (start, part.trim.start_ms, part.hold_end),
+        (Some(3_000), Some(3_000), false)
+    );
+}
+
+/// An item that ends while its playlist is held off program through a
+/// transition (#215) pauses there: its ▶ still plays it again from its
+/// start, never from its end (which would end it again at once).
+#[tokio::test]
+async fn an_item_that_ends_inside_a_transition_hold_resumes_from_its_start() {
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = sp_core::playback::PlaybackMode::Single;
+    held_item(&mut engine, &cmds, 2_000).await;
+    let task = tokio::spawn(std::future::pending::<()>()).abort_handle();
+    engine.pipelines.get_mut(&7).unwrap().scene_off_due = Some((1, task));
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    assert_eq!(engine.pipelines[&7].paused_at, Some((43, 2_000)));
+}

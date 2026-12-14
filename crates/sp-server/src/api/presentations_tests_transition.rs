@@ -131,3 +131,43 @@ async fn a_videos_end_is_set_listed_and_played() {
     let (status, _) = send(&state, "PUT", &uri, br#"{"hold":true}"#.to_vec()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "a photo stands anyway");
 }
+
+/// #392 gap 5 review: a sound's picture is black, so its end holds nothing
+/// worth keeping: refused like a photo's.
+#[tokio::test]
+async fn a_sounds_end_holds_nothing() {
+    let (state, _engine) = test_state_with_engine_rx().await;
+    let (id, sound, _) = one_item(&state, "audio", true).await;
+    let uri = format!("/api/v1/presentations/{id}/items/{sound}/end");
+    let (status, _) = send(&state, "PUT", &uri, br#"{"hold":true}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!store::items(&state.pool, id).await.unwrap()[0].end_hold);
+}
+
+/// #392 gap 2 review: while the slideshow runs, a photo's own transition is
+/// shorter than its time, the slideshow's own rule (a photo still fading in
+/// when it ends hands the next one its raw picture, a jump); off, it stands
+/// until the next tap and keeps the whole transition.
+#[tokio::test]
+async fn a_photos_own_transition_stays_shorter_than_its_slideshow_time() {
+    use sp_core::presentation_slideshow::Slideshow;
+    let (state, mut engine) = test_state_with_engine_rx().await;
+    let (id, photo, video) = one_item(&state, "image", true).await;
+    let uri = format!("/api/v1/presentations/{id}/items/{photo}/transition");
+    let (status, _) = send(&state, "PUT", &uri, br#"{"xfade_ms":3000}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let show = |on| Slideshow {
+        on,
+        slide_ms: 2_000,
+        fade_ms: 500,
+        looped: false,
+    };
+    crate::presentation::slideshow::set(&state.pool, id, show(true))
+        .await
+        .unwrap();
+    assert_eq!(tapped(&state, &mut engine, id, photo, video).await, 1_999);
+    crate::presentation::slideshow::set(&state.pool, id, show(false))
+        .await
+        .unwrap();
+    assert_eq!(tapped(&state, &mut engine, id, photo, video).await, 3_000);
+}
