@@ -118,6 +118,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (48, migration_v48::MIGRATION_V48),
     (49, migration_v49::MIGRATION_V49),
     (50, migration_v50::MIGRATION_V50),
+    (51, migration_v51::MIGRATION_V51),
 ];
 
 const MIGRATION_V1: &str = "
@@ -772,6 +773,8 @@ mod migration_v48;
 mod migration_v49;
 #[path = "migration_v50.rs"]
 mod migration_v50;
+#[path = "migration_v51.rs"]
+mod migration_v51;
 
 /// Connection-pool tuning for the FILE-backed pool (#184 round A).
 ///

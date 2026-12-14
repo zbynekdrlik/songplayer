@@ -593,3 +593,7 @@ mod trim;
 /// #378: the slideshow route (a child module over these helpers).
 #[path = "presentations_tests_slideshow.rs"]
 mod slideshow;
+
+/// #392 gap 2: an item's own transition (a child module over these helpers).
+#[path = "presentations_tests_transition.rs"]
+mod transition;

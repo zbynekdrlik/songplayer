@@ -423,6 +423,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::put(presentations::set_fade),
         )
         .route(
+            "/api/v1/presentations/{id}/items/{item}/transition",
+            axum::routing::put(presentations::set_transition),
+        )
+        .route(
             "/api/v1/presentations/{id}/items/{item}/thumb",
             axum::routing::get(presentations::thumb),
         )

@@ -8,6 +8,9 @@ paths:
   - "crates/sp-server/src/db/migration_v48.rs"
   - "crates/sp-server/src/db/migration_v49.rs"
   - "crates/sp-server/src/db/mod_tests_v49.rs"
+  - "crates/sp-server/src/db/migration_v51.rs"
+  - "crates/sp-server/src/db/mod_tests_v51.rs"
+  - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
   - "crates/sp-server/src/playback/tests_slideshow.rs"
   - "e2e/presentation-slideshow.spec.ts"
@@ -430,6 +433,21 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   program and requires `black` +0, `held` > 0 (the same pre-roll the wall
   would see). A song's change keeps its black pre-roll (a wider change, left
   to #392's baseline review).
+- **An item's own transition (#392 gap 2).** V51 `presentation_items.xfade_ms`
+  (NULL = the presentation's, 0 = a cut, up to 5000 = a crossfade): the
+  switch INTO the item. `store::part_of` puts it on `Part::xfade_ms`, else
+  the slideshow's `crossfade_ms`, so a tap, the slideshow's advance,
+  Previous and a replay all take it (the pacer and pipeline unchanged).
+  `PUT …/items/{item}/transition {xfade_ms}` (null / left out = the
+  presentation's; 400 past 5 s, strict body; 404 no such item), the listing
+  carries `xfade_ms`. Page: the item row under the Player
+  (`components/presentation_trim.rs`) has "Prechod do položky" (testid
+  `presentation-trim-xfade`; empty = the presentation's, its placeholder
+  names it, `sp_core::presentation_slideshow::item_transition_*`); a
+  photo's row is that field alone ("Prechod: …", opened by the tile's ⋯
+  "Prechod", `presentation-item-transition`; a video's ⋯ "Strih a prechod").
+  Spec `e2e/presentation-trim.spec.ts`, tests
+  `api/presentations_tests_transition.rs`, `db/mod_tests_v51.rs`.
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one

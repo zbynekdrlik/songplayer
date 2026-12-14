@@ -146,3 +146,33 @@ fn the_row_s_edits_are_checked_before_they_are_stored() {
         Err(SlideshowError::FadeTime.text_sk())
     );
 }
+
+/// #392 gap 2: the item's own transition as the page shows, explains and
+/// reads it.
+#[test]
+fn an_items_own_transition_reads_and_shows_in_slovak() {
+    use super::{item_transition_placeholder, item_transition_shown, item_transition_typed};
+    assert_eq!(item_transition_shown(None), "");
+    assert_eq!(item_transition_shown(Some(0)), "0");
+    assert_eq!(item_transition_shown(Some(1_500)), "1,5");
+    assert_eq!(item_transition_placeholder(0), "podľa prezentácie (strih)");
+    assert_eq!(
+        item_transition_placeholder(1_000),
+        "podľa prezentácie (1 s)"
+    );
+    assert_eq!(
+        item_transition_placeholder(500),
+        "podľa prezentácie (0,5 s)"
+    );
+    assert_eq!(item_transition_typed(""), Ok(None));
+    assert_eq!(item_transition_typed("  "), Ok(None));
+    assert_eq!(item_transition_typed("0"), Ok(Some(0)));
+    assert_eq!(item_transition_typed("1,5"), Ok(Some(1_500)));
+    assert_eq!(item_transition_typed("1.5"), Ok(Some(1_500)));
+    assert_eq!(item_transition_typed("5"), Ok(Some(MAX_SLIDE_FADE_MS)));
+    assert_eq!(
+        item_transition_typed("5,1"),
+        Err("Prechod je najviac 5 sekúnd.")
+    );
+    assert_eq!(item_transition_typed("x"), Err(NO_SECONDS_SK));
+}

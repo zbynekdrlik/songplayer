@@ -35,6 +35,7 @@ type Item = {
   start_ms: number | null;
   end_ms: number | null;
   fade_ms: number;
+  xfade_ms: number | null;
 };
 
 async function items(request: APIRequestContext): Promise<Item[]> {
@@ -168,14 +169,68 @@ test("the points and the fade belong to the tile, and an item is trimmed without
   await expect(page.getByTestId("presentation-trim-note")).toHaveText("Prelínanie je 0 až 10 sekúnd.");
   await expect(fade).toHaveValue("2,5");
 
-  // A tap moves the row to the tile that plays; a picture has none.
+  // A tap moves the row to the tile that plays; a picture has no points,
+  // only its transition (#392 gap 2).
   await tap(page, 0);
   await expect(row).toContainText("Strih: Prvý");
   await tile(page, 2).getByTestId("presentation-item-menu").click();
   await expect(tile(page, 2).getByTestId("presentation-item-trim")).toHaveCount(0);
+  await expect(tile(page, 2).getByTestId("presentation-item-transition")).toHaveCount(1);
   await tap(page, 2);
   await expect(page.getByTestId("player-still")).toBeVisible();
-  await expect(row).toHaveCount(0);
+  await expect(row).toContainText("Prechod: Fotka");
+  await expect(page.getByTestId("presentation-trim-start")).toHaveCount(0);
+  await expect(page.getByTestId("presentation-trim-fade")).toHaveCount(0);
+  await expect(page.getByTestId("presentation-trim-xfade")).toBeVisible();
+});
+
+test("an item's own transition is typed, refused, cleared and kept over a reload (#392 gap 2)", async ({
+  page,
+  request,
+}) => {
+  await presentation(page, ["Klip.mp4", "Fotka.png"]);
+  const bodies: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/transition")) bodies.push(r.postDataJSON());
+  });
+  // A photo's ⋯ opens its row: the transition only.
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-transition").click();
+  const row = page.getByTestId("presentation-trim");
+  await expect(row).toContainText("Prechod: Fotka");
+  const xfade = page.getByTestId("presentation-trim-xfade");
+  await expect(xfade).toHaveValue("");
+  await expect(xfade).toHaveAttribute("placeholder", "podľa prezentácie (1 s)");
+  const own = async () => (await items(request)).map((i) => i.xfade_ms);
+  await xfade.fill("0");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([null, 0]);
+  await xfade.fill("1,5");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([null, 1500]);
+  await expect(xfade).toHaveValue("1,5");
+  await xfade.fill("6");
+  await xfade.press("Enter");
+  await expect(page.getByTestId("presentation-trim-note")).toHaveText("Prechod je najviac 5 sekúnd.");
+  await expect(xfade).toHaveValue("1,5");
+  await xfade.fill("");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([null, null]);
+
+  // A video's row carries it under its points.
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(row).toContainText("Strih: Klip");
+  await xfade.fill("0,5");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([500, null]);
+  expect(bodies).toEqual([{ xfade_ms: 0 }, { xfade_ms: 1500 }, { xfade_ms: null }, { xfade_ms: 500 }]);
+
+  await page.reload();
+  await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10000 });
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(page.getByTestId("presentation-trim-xfade")).toHaveValue("0,5");
 });
 
 test("on a phone the row fits and every control takes a finger (#376)", async ({ page, request }) => {
@@ -183,7 +238,7 @@ test("on a phone the row fits and every control takes a finger (#376)", async ({
   await presentation(page, ["IMG_0042.MOV"]);
   await tap(page, 0);
   await page.getByTestId("presentation-trim").scrollIntoViewIfNeeded();
-  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade"]) {
+  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade", "xfade"]) {
     const control = page.getByTestId(`presentation-trim-${id}`);
     const box = (await control.boundingBox())!;
     expect(box.height, id).toBeGreaterThanOrEqual(44);
