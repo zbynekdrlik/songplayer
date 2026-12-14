@@ -125,6 +125,8 @@ impl PlaybackEngine {
         match self.pipelines.remove(&playlist_id) {
             Some(_pp) => {
                 self.lock_windows.remove(&playlist_id);
+                // #397: its health row and its place in the expected count go too.
+                self.ndi_health_registry.forget_pipeline(playlist_id);
                 info!(
                     playlist_id,
                     "removed playback pipeline (runtime delete/deactivate)"
