@@ -669,3 +669,53 @@ fn a_seeks_held_picture_is_let_go_at_its_first_new_picture() {
         "let go"
     );
 }
+
+#[test]
+fn an_item_that_holds_its_end_keeps_its_last_picture_until_a_stop() {
+    use super::{HELD_BRIDGE, ScopeEnd};
+    use sp_core::presentation_trim::Part;
+    // #392 gap 5: the held end's picture never runs out (the engine pauses
+    // the item); a Stop forgets it, black at once.
+    let mut rig = Rig::new();
+    let a = picture(50, 8);
+    rig.play(&a, 8, 5);
+    let held = Part {
+        item: Some(3),
+        hold_end: true,
+        ..Part::default()
+    };
+    rig.pacer.end_scope(ScopeEnd::Ended(&held));
+    assert_eq!(
+        rig.pacer
+            .standby_fill
+            .as_ref()
+            .unwrap()
+            .bridge
+            .as_ref()
+            .map(|b| b.left),
+        Some(HELD_BRIDGE)
+    );
+    let mark = rig.rec.out.len();
+    rig.idle(BRIDGE_BOUNDARIES as i64 * 4);
+    assert!(
+        rig.since(mark).iter().all(|(p, _)| p.ptr_eq(&a)),
+        "it stands, past the bridge's second"
+    );
+    rig.pacer.end_scope(ScopeEnd::Stopped);
+    let mark = rig.rec.out.len();
+    rig.idle(3);
+    assert!(rig.since(mark).iter().all(|(p, _)| p.ptr_eq(&rig.black)));
+    // A replaced held item (a tap) is a plain bridge.
+    rig.play(&a, 8, 5);
+    rig.pacer.end_scope(ScopeEnd::Replaced(&held));
+    assert_eq!(
+        rig.pacer
+            .standby_fill
+            .as_ref()
+            .unwrap()
+            .bridge
+            .as_ref()
+            .map(|b| b.left),
+        Some(BRIDGE_BOUNDARIES)
+    );
+}

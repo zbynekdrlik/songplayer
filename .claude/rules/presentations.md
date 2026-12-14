@@ -8,6 +8,11 @@ paths:
   - "crates/sp-server/src/db/migration_v48.rs"
   - "crates/sp-server/src/db/migration_v49.rs"
   - "crates/sp-server/src/db/mod_tests_v49.rs"
+  - "crates/sp-server/src/db/migration_v51.rs"
+  - "crates/sp-server/src/db/mod_tests_v51.rs"
+  - "crates/sp-server/src/db/migration_v52.rs"
+  - "crates/sp-server/src/db/mod_tests_v52.rs"
+  - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
   - "crates/sp-server/src/playback/tests_slideshow.rs"
   - "e2e/presentation-slideshow.spec.ts"
@@ -430,6 +435,85 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   program and requires `black` +0, `held` > 0 (the same pre-roll the wall
   would see). A song's change keeps its black pre-roll (a wider change, left
   to #392's baseline review).
+- **An item's own transition (#392 gap 2).** V51 `presentation_items.xfade_ms`
+  (NULL = the presentation's, 0 = a cut, up to 5000 = a crossfade): the
+  switch INTO the item. `store::part_of` puts it on `Part::xfade_ms`
+  (`Slideshow::item_crossfade_ms`: its own, else the slideshow's
+  `crossfade_ms`; while the slideshow runs a PHOTO's stays under its time,
+  `slide_ms − 1`, the rule `checked` gives the presentation's fade — a
+  photo still fading in at its end hands the next one its raw picture, a
+  jump), so a tap, the slideshow's advance, Previous and a replay all take
+  it (the pacer and pipeline unchanged).
+  `PUT …/items/{item}/transition {xfade_ms}` (null / left out = the
+  presentation's; 400 past 5 s, strict body; 404 no such item), the listing
+  carries `xfade_ms`. Page: the item row under the Player
+  (`components/presentation_trim.rs`) has "Prechod do položky" (testid
+  `presentation-trim-xfade`; empty = the presentation's, its placeholder
+  names it, `sp_core::presentation_slideshow::item_transition_*`); a
+  photo's row is that field alone ("Prechod: …", opened by the tile's ⋯
+  "Prechod", `presentation-item-transition`; a video's ⋯ "Strih a prechod").
+  Spec `e2e/presentation-trim.spec.ts`, tests
+  `api/presentations_tests_transition.rs`, `db/mod_tests_v51.rs`.
+- **A video item's held end (#392 gap 5).** V52 `presentation_items.end_hold`
+  (0 = black, as before): `PUT …/items/{item}/end {hold}` (400 for a photo:
+  it stands until the next tap anyway; 400 for a sound: its picture is
+  black), the listing carries it, `Part::hold_end` from `part_of`. At its
+  natural end, when nothing plays next by itself (the slideshow's advance
+  comes first), in ANY mode but Loop (which plays it again; Continuous
+  selects nothing for a presentation and held the picture with no pause,
+  review of 0.113.0) the engine PAUSES it (`engine_play.rs::hold_at_end`,
+  `PlayEvent::SceneOff`, no Stop); the pipeline's `end_scope(Ended)` keeps
+  its last picture as a bridge that never runs out (`HELD_BRIDGE`) until a
+  Play or a Stop. The review's rules:
+  - **the held picture is WHOLE**: its picture never fades out
+    (`Part::picture_gain`, the decoder's `gain_at`), its sound still does
+    (`Part::gain`); with the 1 s default fade the bridge was the fade's
+    near-black last picture;
+  - **a Play holds its end only where the end WILL hold** (review round 2:
+    a hold that does not happen cut from the whole picture to black):
+    `begin_item` clears `hold_end` in Loop, `handle_play_item`'s
+    `end_that_holds` with a slideshow item after it (`next_after`; an
+    unreadable slideshow keeps the hold). Decided at the Play, because the
+    decoder fades the picture as it plays: a slideshow change in the
+    middle of the item counts from its next Play. The MODE is read again at
+    the end (`hold_at_end`: Loop always replays, the operator's latest
+    choice wins), so a switch Single → Loop in the middle of an item that
+    holds replays it from its WHOLE last picture (no fade-out), and Loop →
+    Single goes black after the faded one: both rare, accepted (review
+    round 4). Every item Play derives from the STORED choice (review round
+    3): a tap / the advance / the held replay (`part_of`), Previous
+    (`item_part`), and a resume after a pause (`with_stored_hold`: `pp.part`
+    keeps the DERIVED hold, which `hold_at_end` reads, so the decoder and
+    the end agree); Loop's `ReplayCurrent` (`mod.rs`) reuses `pp.part` with
+    no stored read, right only because `begin_item` clears the hold in
+    Loop. A sound stored to hold never does (`part_of`);
+  - **`PlaylistPipeline::held_end`** (`engine_play::HeldEnd`: `No` /
+    `AtStart` / `Sought`; `mark_held_end`, cleared by every Play in
+    `begin_play`): the resume point is the item's start point, also when
+    the end came inside a #215 transition hold (`pause_if_held` first,
+    then `mark_held_end`; a resume at its end ended it again);
+  - **a seek while held** moves the resume point in the engine
+    (`seek.rs`: the pipeline is idle after the end, no `Seeked` comes),
+    sets `Sought` and tells the bar;
+  - **▶ plays the item as it is NOW** (`held_replay`: `part_of` read
+    again, from the new start point unless `Sought`, never told by the
+    value: a seek may land on the old start).
+  Page: the video row's "Na konci podržať posledný obrázok"
+  (`presentation-trim-hold`; its label is the 44 px target, no checkbox for
+  a sound, `TrimItem::sound`). Tests: `tests_slideshow.rs`
+  (`a_held_end_*`, `a_seek_while_held_*`, `play_after_a_held_end_*`,
+  `an_item_that_ends_inside_a_transition_hold_*`,
+  `an_end_that_will_not_hold_fades_its_picture_out`,
+  `a_seek_to_the_old_start_while_held_*`, `a_held_seek_is_told_*`,
+  `a_resume_derives_the_hold_*`, `previous_holds_an_end_*`), sp-core
+  `a_held_end_fades_its_sound_out_but_never_its_picture`, the decoder's
+  `a_held_end_keeps_its_picture_whole_while_its_sound_fades_out`,
+  `pacer_crossfade_tests.rs`
+  `an_item_that_holds_its_end_keeps_its_last_picture_until_a_stop`,
+  `presentations_tests_transition.rs` (`a_videos_end_is_set_listed_and_played`,
+  `a_sounds_end_holds_nothing`, `a_sound_stored_to_hold_plays_without_holding`,
+  `a_photos_own_transition_stays_shorter_than_its_slideshow_time`),
+  `mod_tests_v52.rs`, the trim spec (a sound's row, the phone's targets).
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one

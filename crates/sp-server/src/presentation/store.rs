@@ -37,6 +37,11 @@ pub struct Item {
     pub trim: Trim,
     /// Its fade in and out (#376); a picture's is never played.
     pub fade_ms: i64,
+    /// #392 gap 2: its own transition INTO it (`null` = the presentation's,
+    /// 0 = a cut, else a crossfade of so many ms).
+    pub xfade_ms: Option<i64>,
+    /// #392 gap 5: a video's end holds its last picture (else black).
+    pub end_hold: bool,
 }
 
 /// Points as the store keeps them.
@@ -104,7 +109,8 @@ pub async fn is_presentation(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::E
 pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT i.id, i.video_id, i.position, i.item_kind, i.title, i.source_name, \
-                v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms \
+                v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms, \
+                i.xfade_ms, i.end_hold \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          WHERE i.playlist_id = ? ORDER BY i.position, i.id",
     )
@@ -124,6 +130,8 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
                 ready: r.try_get("ready")?,
                 trim: trim((r.try_get("start_ms")?, r.try_get("end_ms")?)),
                 fade_ms: r.try_get("fade_ms")?,
+                xfade_ms: r.try_get("xfade_ms")?,
+                end_hold: r.try_get("end_hold")?,
             })
         })
         .collect()
@@ -198,8 +206,17 @@ pub async fn rename(
     Ok(done.rows_affected() == 1)
 }
 
-/// An item's row as `part_of` reads it: id, kind, start, end, fade.
-type PartRow = (i64, String, Option<i64>, Option<i64>, i64);
+/// An item's row as `part_of` reads it: id, kind, start, end, fade, its own
+/// transition (#392 gap 2), its end (gap 5).
+type PartRow = (
+    i64,
+    String,
+    Option<i64>,
+    Option<i64>,
+    i64,
+    Option<i64>,
+    bool,
+);
 
 /// How a play of `video_id` in presentation `id` goes (#376): the points and
 /// the fade of `item`, or with none named (a page opened before they
@@ -212,7 +229,7 @@ pub async fn part_of(
     item: Option<i64>,
 ) -> Result<Option<Part>, sqlx::Error> {
     let row: Option<PartRow> = sqlx::query_as(
-        "SELECT id, item_kind, start_ms, end_ms, fade_ms FROM presentation_items \
+        "SELECT id, item_kind, start_ms, end_ms, fade_ms, xfade_ms, end_hold FROM presentation_items \
          WHERE playlist_id = ? AND video_id = ? AND id = COALESCE(?, id) \
          ORDER BY position, id LIMIT 1",
     )
@@ -221,7 +238,7 @@ pub async fn part_of(
     .bind(item)
     .fetch_optional(pool)
     .await?;
-    let Some((item, kind, start, end, fade)) = row else {
+    let Some((item, kind, start, end, fade, own, end_hold)) = row else {
         return Ok(None);
     };
     // #378: the slideshow decides how long a photo stands and how each item
@@ -239,6 +256,7 @@ pub async fn part_of(
             still: true,
             item: None,
             xfade_ms: 0,
+            hold_end: false,
         },
         _ => Part {
             trim: trim((start, end)),
@@ -246,11 +264,18 @@ pub async fn part_of(
             still: false,
             item: None,
             xfade_ms: 0,
+            // #392 gap 5: a photo stands until the next tap anyway; a sound's
+            // picture is black (one stored before the refusal never holds).
+            hold_end: end_hold && kind != "audio",
         },
     };
+    // #392 gap 2: the item's own transition into it, else the presentation's
+    // (a photo's under its slideshow time).
+    let own = own.map(|ms| ms.max(0) as u64);
+    let xfade_ms = show.item_crossfade_ms(own, part.still);
     Ok(Some(Part {
         item: Some(item),
-        xfade_ms: show.crossfade_ms(),
+        xfade_ms,
         ..part
     }))
 }
@@ -302,6 +327,42 @@ pub async fn set_fade(
     let done =
         sqlx::query("UPDATE presentation_items SET fade_ms = ? WHERE id = ? AND playlist_id = ?")
             .bind(fade_ms)
+            .bind(item)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// #392 gap 2: store item `item`'s own transition into it (checked by the
+/// caller; `None` = the presentation's); `false` = no such item.
+pub async fn set_transition(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    xfade_ms: Option<u32>,
+) -> Result<bool, sqlx::Error> {
+    let done =
+        sqlx::query("UPDATE presentation_items SET xfade_ms = ? WHERE id = ? AND playlist_id = ?")
+            .bind(xfade_ms)
+            .bind(item)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// #392 gap 5: store whether item `item`'s end holds its last picture
+/// (checked by the caller: never a photo); `false` = no such item.
+pub async fn set_end_hold(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    hold: bool,
+) -> Result<bool, sqlx::Error> {
+    let done =
+        sqlx::query("UPDATE presentation_items SET end_hold = ? WHERE id = ? AND playlist_id = ?")
+            .bind(hold)
             .bind(item)
             .bind(id)
             .execute(pool)

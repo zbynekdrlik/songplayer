@@ -199,6 +199,7 @@ impl PlaybackEngine {
                 play_start_ms: 0,
                 part: Default::default(),
                 paused_at: None,
+                held_end: Default::default(),
                 failures: Default::default(),
                 record_on_start: None,
                 pending_plays: Default::default(),

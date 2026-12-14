@@ -22,6 +22,7 @@ const PART: Part = Part {
     still: false,
     item: None,
     xfade_ms: 0,
+    hold_end: false,
 };
 
 /// Playlist 7 with song 42 and a pipeline whose commands the test reads.
@@ -143,6 +144,7 @@ async fn previous_and_a_replay_play_the_item_s_part() {
     let item = Part {
         item: Some(1),
         xfade_ms: 1_000,
+        hold_end: false,
         ..PART
     };
     assert_eq!(played(&cmds), Some((Some(60_000), item)));

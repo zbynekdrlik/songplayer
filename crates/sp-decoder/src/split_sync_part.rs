@@ -32,8 +32,9 @@
 //! with its sound ([`Synced::Stands`](super::Synced::Stands)).
 //!
 //! **The fade** is `Part::gain` of the media position: each sample's here, each
-//! picture's in the paced producer ([`SplitSyncedDecoder::gain_at`]), which
-//! keeps the whole picture to hold. Into an end point the sound fades over
+//! picture's in the paced producer ([`SplitSyncedDecoder::gain_at`], the
+//! picture's `Part::picture_gain`: no fade-out for an item that holds its end,
+//! #392 gap 5), which keeps the whole picture to hold. Into an end point the sound fades over
 //! [`EDGE_FADE_MS`] at least: a cut in the middle of a sound is a click. The
 //! same edge where it starts is the pacer's, which knows the first sample that
 //! really goes out (`Pacer::set_cut_edge`).
@@ -141,9 +142,13 @@ impl SplitSyncedDecoder {
         });
     }
 
-    /// The fade's gain at `at_ms` (#376); 1 for a song.
+    /// The fade's gain of the PICTURE at `at_ms` (#376); 1 for a song. An
+    /// item whose end holds its last picture never fades it out
+    /// (`Part::picture_gain`, #392 gap 5): its sound does.
     pub fn gain_at(&self, at_ms: u64) -> f32 {
-        self.part.as_ref().map_or(1.0, |p| p.gain(at_ms as f64))
+        self.part.as_ref().map_or(1.0, |p| {
+            p.part.picture_gain(at_ms as f64, p.from_ms, p.file_end_ms)
+        })
     }
 
     /// The item plays on from `position_ms`.

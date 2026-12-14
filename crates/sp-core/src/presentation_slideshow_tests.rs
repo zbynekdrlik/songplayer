@@ -146,3 +146,55 @@ fn the_row_s_edits_are_checked_before_they_are_stored() {
         Err(SlideshowError::FadeTime.text_sk())
     );
 }
+
+/// #392 gap 2: the item's own transition as the page shows, explains and
+/// reads it.
+#[test]
+fn an_items_own_transition_reads_and_shows_in_slovak() {
+    use super::{item_transition_placeholder, item_transition_shown, item_transition_typed};
+    assert_eq!(item_transition_shown(None), "");
+    assert_eq!(item_transition_shown(Some(0)), "0");
+    assert_eq!(item_transition_shown(Some(1_500)), "1,5");
+    assert_eq!(item_transition_placeholder(0), "podľa prezentácie (strih)");
+    assert_eq!(
+        item_transition_placeholder(1_000),
+        "podľa prezentácie (1 s)"
+    );
+    assert_eq!(
+        item_transition_placeholder(500),
+        "podľa prezentácie (0,5 s)"
+    );
+    assert_eq!(item_transition_typed(""), Ok(None));
+    assert_eq!(item_transition_typed("  "), Ok(None));
+    assert_eq!(item_transition_typed("0"), Ok(Some(0)));
+    assert_eq!(item_transition_typed("1,5"), Ok(Some(1_500)));
+    assert_eq!(item_transition_typed("1.5"), Ok(Some(1_500)));
+    assert_eq!(item_transition_typed("5"), Ok(Some(MAX_SLIDE_FADE_MS)));
+    assert_eq!(
+        item_transition_typed("5,1"),
+        Err("Prechod je najviac 5 sekúnd.")
+    );
+    assert_eq!(item_transition_typed("x"), Err(NO_SECONDS_SK));
+}
+
+/// #392 gap 2 review: an item's own transition, else the presentation's;
+/// a photo's stays under its time while the slideshow runs, and only then.
+#[test]
+fn an_items_crossfade_is_its_own_and_a_photos_stays_under_its_time() {
+    let show = |on| Slideshow {
+        on,
+        slide_ms: 2_000,
+        fade_ms: 500,
+        looped: false,
+    };
+    let on = show(true);
+    assert_eq!(on.item_crossfade_ms(None, true), 500, "the presentation's");
+    assert_eq!(on.item_crossfade_ms(Some(0), true), 0, "a cut");
+    assert_eq!(on.item_crossfade_ms(Some(1_999), true), 1_999);
+    assert_eq!(on.item_crossfade_ms(Some(2_000), true), 1_999);
+    assert_eq!(on.item_crossfade_ms(Some(5_000), true), 1_999);
+    assert_eq!(on.item_crossfade_ms(Some(5_000), false), 5_000, "a video");
+    let off = show(false);
+    assert_eq!(off.item_crossfade_ms(Some(5_000), true), 5_000, "stands");
+    assert_eq!(off.item_crossfade_ms(None, true), 500);
+}

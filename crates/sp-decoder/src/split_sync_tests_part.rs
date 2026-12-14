@@ -120,6 +120,7 @@ fn part(start_ms: Option<u64>, end_ms: Option<u64>, fade_ms: u64) -> Part {
         still: false,
         item: None,
         xfade_ms: 0,
+        hold_end: false,
     }
 }
 
@@ -292,6 +293,29 @@ fn picture_and_sound_fade_by_the_same_position() {
         assert!((gain - picture).abs() < 0.000_1, "{ms}: {gain} {picture}");
     }
     assert!(sound[48_000..=96_000].iter().all(|s| *s == 1.0));
+    assert!(sound[143_999] < 0.000_1, "silent at the end point");
+}
+
+/// #392 gap 5 review: an item that holds its last picture fades its sound
+/// out at its end point but never its picture: the picture held is the whole
+/// last one, never the fade's near-black one. Its fade-in is as ever.
+#[test]
+fn a_held_end_keeps_its_picture_whole_while_its_sound_fades_out() {
+    let mut dec = file(100, 50, 10_000);
+    let held = Part {
+        hold_end: true,
+        ..part(Some(2_000), Some(5_000), 1_000)
+    };
+    dec.set_part(held);
+    let (pictures, sound) = faded(&mut dec, 2_000);
+    let at = |k: usize| pictures[k].1;
+    assert_eq!((at(0), at(5), at(10)), (0.0, 0.5, 1.0), "the fade-in");
+    assert_eq!((at(20), at(25), at(29)), (1.0, 1.0, 1.0), "no fade-out");
+    assert_eq!(dec.gain_at(5_000), 1.0, "the picture held at the end point");
+    assert!(
+        (sound[25 * 4_800] - 0.5).abs() < 0.000_1,
+        "the sound fades out"
+    );
     assert!(sound[143_999] < 0.000_1, "silent at the end point");
 }
 

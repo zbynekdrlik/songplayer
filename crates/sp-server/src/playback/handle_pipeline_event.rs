@@ -177,10 +177,16 @@ impl PlaybackEngine {
                 // #215: held off program, it pauses: no song starts there, and
                 // the shared subtitle clips belong to the playlist on program.
                 if self.pause_if_held(playlist_id, "its song ended").await {
+                    // #392 gap 5: an item that holds its end resumes at its start.
+                    self.mark_held_end(playlist_id);
                     return;
                 }
                 // #378: a slideshow plays its next item by itself.
                 if self.advance_slideshow(playlist_id).await {
+                    return;
+                }
+                // #392 gap 5: an item whose end holds its last picture pauses.
+                if self.hold_at_end(playlist_id).await {
                     return;
                 }
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {

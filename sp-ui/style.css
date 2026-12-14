@@ -2514,7 +2514,7 @@ body {
 .pres-trim-point, .pres-trim-typed { display: flex; align-items: center; gap: 8px; }
 .pres-trim-label, .pres-trim-unit { font-size: 13px; color: var(--text-dim); }
 .pres-trim .pres-trim-time { width: 84px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
-.pres-trim .pres-btn, .pres-trim .pres-trim-time { min-height: 44px; }
+.pres-trim .pres-btn, .pres-trim .pres-trim-time, .pres-trim-hold { min-height: 44px; }
 .pres-trim-clear { font-size: 14px; }
 
 @media (max-width: 700px) {

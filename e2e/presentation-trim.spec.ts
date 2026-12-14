@@ -35,6 +35,8 @@ type Item = {
   start_ms: number | null;
   end_ms: number | null;
   fade_ms: number;
+  xfade_ms: number | null;
+  end_hold: boolean;
 };
 
 async function items(request: APIRequestContext): Promise<Item[]> {
@@ -168,14 +170,93 @@ test("the points and the fade belong to the tile, and an item is trimmed without
   await expect(page.getByTestId("presentation-trim-note")).toHaveText("Prelínanie je 0 až 10 sekúnd.");
   await expect(fade).toHaveValue("2,5");
 
-  // A tap moves the row to the tile that plays; a picture has none.
+  // A tap moves the row to the tile that plays; a picture has no points,
+  // only its transition (#392 gap 2).
   await tap(page, 0);
   await expect(row).toContainText("Strih: Prvý");
   await tile(page, 2).getByTestId("presentation-item-menu").click();
   await expect(tile(page, 2).getByTestId("presentation-item-trim")).toHaveCount(0);
+  await expect(tile(page, 2).getByTestId("presentation-item-transition")).toHaveCount(1);
   await tap(page, 2);
   await expect(page.getByTestId("player-still")).toBeVisible();
-  await expect(row).toHaveCount(0);
+  await expect(row).toContainText("Prechod: Fotka");
+  await expect(page.getByTestId("presentation-trim-start")).toHaveCount(0);
+  await expect(page.getByTestId("presentation-trim-fade")).toHaveCount(0);
+  await expect(page.getByTestId("presentation-trim-xfade")).toBeVisible();
+});
+
+test("an item's own transition and a video's held end are set and kept over a reload (#392 gaps 2, 5)", async ({
+  page,
+  request,
+}) => {
+  await presentation(page, ["Klip.mp4", "Fotka.png"]);
+  const bodies: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/transition")) bodies.push(r.postDataJSON());
+  });
+  // A photo's ⋯ opens its row: the transition only.
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-transition").click();
+  const row = page.getByTestId("presentation-trim");
+  await expect(row).toContainText("Prechod: Fotka");
+  const xfade = page.getByTestId("presentation-trim-xfade");
+  await expect(xfade).toHaveValue("");
+  await expect(xfade).toHaveAttribute("placeholder", "podľa prezentácie (1 s)");
+  const own = async () => (await items(request)).map((i) => i.xfade_ms);
+  await xfade.fill("0");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([null, 0]);
+  await xfade.fill("1,5");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([null, 1500]);
+  await expect(xfade).toHaveValue("1,5");
+  await xfade.fill("6");
+  await xfade.press("Enter");
+  await expect(page.getByTestId("presentation-trim-note")).toHaveText("Prechod je najviac 5 sekúnd.");
+  await expect(xfade).toHaveValue("1,5");
+  await xfade.fill("");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([null, null]);
+
+  // A video's row carries it under its points.
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(row).toContainText("Strih: Klip");
+  await xfade.fill("0,5");
+  await xfade.press("Enter");
+  await expect.poll(own).toEqual([500, null]);
+  expect(bodies).toEqual([{ xfade_ms: 0 }, { xfade_ms: 1500 }, { xfade_ms: null }, { xfade_ms: 500 }]);
+
+  // #392 gap 5: the video's end holds its last picture (a photo has no
+  // such choice: it stands until the next tap anyway).
+  const hold = page.getByTestId("presentation-trim-hold");
+  await expect(hold).not.toBeChecked();
+  await hold.check();
+  await expect.poll(async () => (await items(request)).map((i) => i.end_hold)).toEqual([true, false]);
+
+  await page.reload();
+  await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10000 });
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(page.getByTestId("presentation-trim-xfade")).toHaveValue("0,5");
+  await expect(page.getByTestId("presentation-trim-hold")).toBeChecked();
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-transition").click();
+  await expect(page.getByTestId("presentation-trim")).toContainText("Prechod: Fotka");
+  await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
+});
+
+test("a sound's row offers no held end: its picture is black (#392 gap 5)", async ({ page, request }) => {
+  await presentation(page, ["Piesen.mp3"]);
+  await tap(page, 0);
+  await expect(page.getByTestId("presentation-trim")).toContainText("Strih: Piesen");
+  await expect(page.getByTestId("presentation-trim-fade")).toBeVisible();
+  await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
+  const [item] = await items(request);
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const pres = Object.keys(mock.presentations)[0];
+  const refused = await request.put(`/api/v1/presentations/${pres}/items/${item.id}/end`, { data: { hold: true } });
+  expect(refused.status()).toBe(400);
 });
 
 test("on a phone the row fits and every control takes a finger (#376)", async ({ page, request }) => {
@@ -183,13 +264,19 @@ test("on a phone the row fits and every control takes a finger (#376)", async ({
   await presentation(page, ["IMG_0042.MOV"]);
   await tap(page, 0);
   await page.getByTestId("presentation-trim").scrollIntoViewIfNeeded();
-  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade"]) {
+  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade", "xfade"]) {
     const control = page.getByTestId(`presentation-trim-${id}`);
     const box = (await control.boundingBox())!;
     expect(box.height, id).toBeGreaterThanOrEqual(44);
     expect(box.x, id).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width, id).toBeLessThanOrEqual(390);
   }
+  // #392 gap 5: the held end's whole label takes the finger (a tap on its
+  // text checks the box).
+  const hold = (await page.getByTestId("presentation-trim-hold").locator("xpath=..").boundingBox())!;
+  expect(hold.height, "hold").toBeGreaterThanOrEqual(44);
+  expect(hold.x, "hold").toBeGreaterThanOrEqual(0);
+  expect(hold.x + hold.width, "hold").toBeLessThanOrEqual(390);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );

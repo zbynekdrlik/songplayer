@@ -196,8 +196,7 @@ struct PlaylistPipeline {
     /// so the detached title-show task (1.5s delay) reads the CURRENT
     /// value at fire time, not a stale snapshot from spawn time.
     scene_active: Arc<AtomicBool>,
-    /// Abort handle for the title-show timer (1.5s after Started). Cancelled
-    /// on new video so a stale timer from a skipped prior song can't fire.
+    /// Abort handle for the title-show timer (1.5 s after Started), cancelled on a new video.
     title_show_abort: Option<tokio::task::AbortHandle>,
     /// Abort handle for the title-hide timer (3.5s before end).
     title_hide_abort: Option<tokio::task::AbortHandle>,
@@ -209,8 +208,7 @@ struct PlaylistPipeline {
     /// skip pause it instead of starting a song off program (release 0.68.0
     /// blockers, design record 5863318980).
     scene_off_due: Option<(u64, tokio::task::AbortHandle)>,
-    /// Cached song/artist/duration so `Position` events can re-broadcast
-    /// `NowPlaying` without re-querying the DB.
+    /// Cached song/artist/duration: `Position` re-broadcasts `NowPlaying` with no DB read.
     cached_song: String,
     cached_artist: String,
     cached_duration_ms: u64,
@@ -256,6 +254,8 @@ struct PlaylistPipeline {
     part: sp_core::presentation_trim::Part,
     /// Pause snapshot; consumed on manual /play to resume same song. #88.
     paused_at: Option<(i64, u64)>,
+    /// #392 gap 5: paused on the held last picture of its item (`mark_held_end`); every Play clears it.
+    held_end: engine_play::HeldEnd,
     /// #229: the failed opens in a row and the pending retry
     /// (`failure_retry.rs`); a `Started` ends the run.
     failures: failure_retry::FailureState,

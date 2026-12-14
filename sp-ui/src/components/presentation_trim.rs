@@ -1,5 +1,7 @@
 //! #376: the "Strih" row in a presentation's Player: where the item
-//! starts and ends, and how long it fades in and out.
+//! starts and ends, and how long it fades in and out. #392 gap 2: and the
+//! item's own transition INTO it ("Prechod do položky"), a photo's too (a
+//! photo's row has only that field).
 //!
 //! Each point is typed (`1:23`, a tenth as `1:23,5`; empty = none), set from
 //! the position the Player shows ("Začiatok tu" / "Koniec tu", only while the
@@ -12,8 +14,13 @@
 
 use leptos::prelude::*;
 use serde::Serialize;
+use sp_core::presentation_slideshow::{
+    ITEM_TRANSITION_LABEL_SK, ITEM_TRANSITION_TOOLTIP_SK, item_transition_placeholder,
+    item_transition_shown, item_transition_typed,
+};
 use sp_core::presentation_trim::{
-    MAX_FADE_MS, Part, Trim, format_point, format_seconds, parse_point, tile_points,
+    END_HOLD_LABEL_SK, END_HOLD_TOOLTIP_SK, MAX_FADE_MS, Part, Trim, format_point, format_seconds,
+    parse_point, tile_points,
 };
 use sp_core::seek_model::format_position;
 
@@ -23,8 +30,15 @@ pub struct TrimItem {
     pub presentation: i64,
     pub id: i64,
     pub title: String,
+    /// 0 for a photo (no points, no fade: only the transition).
     pub length_ms: u64,
     pub part: Part,
+    /// #392 gap 2: its own transition into it (`None` = the presentation's).
+    pub xfade: Option<u64>,
+    /// The presentation's transition (the empty field's placeholder).
+    pub presentation_xfade_ms: u64,
+    /// A sound: its picture is black, so its end holds nothing (#392 gap 5).
+    pub sound: bool,
 }
 
 /// A change to store: a PUT of `body`; `failed` gets the reason.
@@ -49,16 +63,24 @@ pub fn PresentationTrim(
     // What the row is built from; its points and fade are only values in it.
     let row = Memo::new(move |_| {
         item.get()
-            .map(|it| (it.presentation, it.id, it.title, it.length_ms))
+            .map(|it| (it.presentation, it.id, it.title, it.length_ms, it.sound))
     });
     let stored = move || item.get().map(|it| it.part).unwrap_or_default();
+    let stored_x = move || item.get().and_then(|it| it.xfade);
+    let placeholder = Memo::new(move |_| {
+        item_transition_placeholder(item.get().map_or(0, |it| it.presentation_xfade_ms))
+    });
     move || {
-        row.get().map(|(presentation, id, title, length_ms)| {
+        row.get().map(|(presentation, id, title, length_ms, sound)| {
             let base = format!("/api/v1/presentations/{presentation}/items/{id}");
             // As last asked; the stored value takes over when the page reads
             // it (it reads none from before a save, `presentations.rs`).
             let asked = RwSignal::new(untrack(stored));
             Effect::new(move |_| asked.set(stored()));
+            let asked_x = RwSignal::new(untrack(stored_x));
+            Effect::new(move |_| asked_x.set(stored_x()));
+            // #392 gap 5: the video's end (in the part, as stored).
+            let held = Memo::new(move |_| asked.get().hold_end);
             let note = RwSignal::new(String::new());
             let store = {
                 let base = base.clone();
@@ -72,12 +94,15 @@ pub fn PresentationTrim(
                             let _ = note.try_set(format!("Uloženie zlyhalo: {why}"));
                             if let Some(Some(it)) = item.try_get_untracked() {
                                 let _ = asked.try_set(it.part);
+                                let _ = asked_x.try_set(it.xfade);
                             }
                         }),
                     });
                 }
             };
             let store_trim = store.clone();
+            let store_x = store.clone();
+            let store_end = store.clone();
             let set = Callback::new(move |wanted: Trim| match wanted.checked(Some(length_ms)) {
                 Ok(trim) => {
                     asked.update(|part| part.trim = trim);
@@ -107,6 +132,54 @@ pub fn PresentationTrim(
                 }
                 retype(&ev, &fade_shown.get_untracked());
             };
+            // #392 gap 2: the item's own transition (a Memo, as the fade).
+            let xfade_shown = Memo::new(move |_| item_transition_shown(asked_x.get()));
+            let on_xfade = move |ev: leptos::ev::Event| {
+                match item_transition_typed(&event_target_value(&ev)) {
+                    Ok(xfade_ms) => {
+                        #[derive(Serialize)]
+                        struct Transition {
+                            xfade_ms: Option<u64>,
+                        }
+                        asked_x.set(xfade_ms);
+                        store_x("transition", body(&Transition { xfade_ms }));
+                    }
+                    Err(why) => note.set(why.to_string()),
+                }
+                retype(&ev, &xfade_shown.get_untracked());
+            };
+            let transition = view! {
+                <label class="pres-trim-point">
+                    <span class="pres-trim-label">{ITEM_TRANSITION_LABEL_SK}</span>
+                    <input
+                        class="pres-input pres-trim-time"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        title=ITEM_TRANSITION_TOOLTIP_SK
+                        data-testid="presentation-trim-xfade"
+                        placeholder=move || placeholder.get()
+                        prop:value=move || xfade_shown.get()
+                        on:change=on_xfade
+                    />
+                    <span class="pres-trim-unit">"s"</span>
+                </label>
+            };
+            if length_ms == 0 {
+                // A photo: its transition only.
+                return view! {
+                    <div class="pres-trim" data-testid="presentation-trim" data-item=id.to_string()>
+                        <div class="pres-trim-head">
+                            <span class="pres-trim-title">"Prechod: " {title}</span>
+                            <span class="pres-trim-note" data-testid="presentation-trim-note">
+                                {move || note.get()}
+                            </span>
+                        </div>
+                        {transition}
+                    </div>
+                }
+                .into_any();
+            }
             // The file's length as the server checks it: the bar may run a
             // part of a second past it.
             let here = Signal::derive(move || here.get().map(|ms| ms.min(length_ms)));
@@ -164,8 +237,29 @@ pub fn PresentationTrim(
                         />
                         <span class="pres-trim-unit">"s na začiatku aj na konci"</span>
                     </label>
+                    {(!sound).then(|| view! {
+                        <label class="pres-trim-point pres-trim-hold" title=END_HOLD_TOOLTIP_SK>
+                            <input
+                                type="checkbox"
+                                data-testid="presentation-trim-hold"
+                                prop:checked=move || held.get()
+                                on:change=move |ev| {
+                                    #[derive(Serialize)]
+                                    struct End {
+                                        hold: bool,
+                                    }
+                                    let hold = event_target_checked(&ev);
+                                    asked.update(|part| part.hold_end = hold);
+                                    store_end("end", body(&End { hold }));
+                                }
+                            />
+                            <span class="pres-trim-label">{END_HOLD_LABEL_SK}</span>
+                        </label>
+                    })}
+                    {transition}
                 </div>
             }
+            .into_any()
         })
     }
 }

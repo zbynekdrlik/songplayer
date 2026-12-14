@@ -122,6 +122,7 @@ async fn a_play_takes_the_slideshow_s_hold_and_crossfade() {
         still: true,
         item: Some(item),
         xfade_ms,
+        hold_end: false,
     };
     let part = |n: usize| part_of(&pool, id, it[n].1, Some(it[n].0));
     // #392: off, a tap still crossfades by the presentation's fade (the

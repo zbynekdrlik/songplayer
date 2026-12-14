@@ -60,6 +60,13 @@ struct Item {
     start_ms: Option<u64>,
     end_ms: Option<u64>,
     fade_ms: u64,
+    /// #392 gap 2: its own transition into it (absent / null = the
+    /// presentation's).
+    #[serde(default)]
+    xfade_ms: Option<u64>,
+    /// #392 gap 5: a video's end holds its last picture.
+    #[serde(default)]
+    end_hold: bool,
 }
 
 impl Item {
@@ -77,6 +84,8 @@ impl Item {
             start_ms: None,
             end_ms: None,
             fade_ms: 0,
+            xfade_ms: None,
+            end_hold: false,
             ..self.clone()
         }
     }
@@ -531,8 +540,10 @@ pub fn PresentationsPage() -> impl IntoView {
             None => last_item.get(),
         })?;
         view.with(|v| {
-            let item = v.as_ref()?.items.iter().find(|i| i.id == id && i.ready)?;
-            (item.length_ms() > 0).then(|| TrimItem {
+            let v = v.as_ref()?;
+            let item = v.items.iter().find(|i| i.id == id && i.ready)?;
+            // #392 gap 2: a photo's row too (its transition only).
+            Some(TrimItem {
                 presentation,
                 id,
                 title: item.title.clone(),
@@ -543,7 +554,11 @@ pub fn PresentationsPage() -> impl IntoView {
                     still: false,
                     item: None,
                     xfade_ms: 0,
+                    hold_end: item.end_hold,
                 },
+                xfade: item.xfade_ms,
+                presentation_xfade_ms: v.slideshow.unwrap_or_default().crossfade_ms(),
+                sound: item.kind == "audio",
             })
         })
     });
@@ -813,7 +828,11 @@ pub fn PresentationsPage() -> impl IntoView {
                                                                 on:click=move |_| { menu.set(None); move_item(item_id, false) }>"Neskôr →"</button>
                                                             {has_points.then(|| view! {
                                                                 <button class="pres-menu-item" data-testid="presentation-item-trim"
-                                                                    on:click=move |_| pick_trim(item_id)>"Začiatok a koniec"</button>
+                                                                    on:click=move |_| pick_trim(item_id)>"Strih a prechod"</button>
+                                                            })}
+                                                            {(ready && !has_points).then(|| view! {
+                                                                <button class="pres-menu-item" data-testid="presentation-item-transition"
+                                                                    on:click=move |_| pick_trim(item_id)>"Prechod"</button>
                                                             })}
                                                             <button class="pres-menu-item danger" data-testid="presentation-item-remove"
                                                                 on:click=move |_| { menu.set(None); remove(item_id) }>"Odstrániť"</button>

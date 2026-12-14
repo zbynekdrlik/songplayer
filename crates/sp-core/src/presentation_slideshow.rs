@@ -100,6 +100,21 @@ impl Slideshow {
     pub fn crossfade_ms(&self) -> u64 {
         self.fade_ms
     }
+
+    /// #392 gap 2: how long an item crossfades in: its own transition
+    /// (`own`), else [`crossfade_ms`](Self::crossfade_ms). While the
+    /// slideshow runs, a photo's (`still`) stays shorter than its time, the
+    /// rule [`checked`](Self::checked) gives the presentation's fade: a
+    /// photo still fading in when it ends hands the next one its raw
+    /// picture, a jump (review of release 0.113.0).
+    pub fn item_crossfade_ms(&self, own: Option<u64>, still: bool) -> u64 {
+        let ms = own.unwrap_or(self.crossfade_ms());
+        if still && self.on {
+            ms.min(self.slide_ms.saturating_sub(1))
+        } else {
+            ms
+        }
+    }
 }
 
 /// #392: the "prelínanie" field's tooltip: it is the transition of every
@@ -153,6 +168,45 @@ pub fn next_item(items: &[i64], current: i64, looped: bool) -> Option<i64> {
         Some(next) => Some(*next),
         None if looped => items.first().copied(),
         None => None,
+    }
+}
+
+/// #392 gap 2: the item row's field for the item's own transition INTO it.
+pub const ITEM_TRANSITION_LABEL_SK: &str = "Prechod do položky";
+
+/// Its tooltip.
+pub const ITEM_TRANSITION_TOOLTIP_SK: &str = "Ako sa prepne na túto položku: prázdne = podľa prezentácie, 0 = strih, inak prelínanie v sekundách (najviac 5).";
+
+/// What the field shows: the item's own transition in seconds (`0` = a
+/// cut), empty with none of its own.
+pub fn item_transition_shown(own_ms: Option<u64>) -> String {
+    own_ms
+        .map(crate::presentation_trim::format_seconds)
+        .unwrap_or_default()
+}
+
+/// The empty field's placeholder: the presentation's transition it then
+/// plays.
+pub fn item_transition_placeholder(presentation_ms: u64) -> String {
+    match presentation_ms {
+        0 => "podľa prezentácie (strih)".to_string(),
+        ms => format!(
+            "podľa prezentácie ({} s)",
+            crate::presentation_trim::format_seconds(ms)
+        ),
+    }
+}
+
+/// The typed field: empty = none of its own (`Ok(None)`), else a time of
+/// 0 to 5 s (`1`, `0,5`, `1.5`), or the Slovak reason it is refused.
+pub fn item_transition_typed(text: &str) -> Result<Option<u64>, &'static str> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    match crate::presentation_trim::parse_point(text) {
+        Some(ms) if ms <= MAX_SLIDE_FADE_MS => Ok(Some(ms)),
+        Some(_) => Err("Prechod je najviac 5 sekúnd."),
+        None => Err(NO_SECONDS_SK),
     }
 }
 

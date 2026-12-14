@@ -157,6 +157,7 @@ async fn a_tap_plays_its_own_items_points() {
                     still: false,
                     item: Some(named),
                     xfade_ms: 1_000,
+                    hold_end: false,
                 };
                 assert_eq!((playlist_id, video_id, part), (id, video, want), "{item}");
             }
@@ -231,6 +232,7 @@ async fn an_items_fade_is_set_and_a_picture_has_none() {
                 still: true,
                 item: Some(picture),
                 xfade_ms: 1_000,
+                hold_end: false,
             }
         ),
         other => panic!("expected PlayVideo, got {other:?}"),
