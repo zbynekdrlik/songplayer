@@ -348,15 +348,25 @@ loud). Scope: presentations (`kind = presentation`) only.
 - **The setting** `presentation_gain_db` (`sp_core::presentation_gain`): a
   node setting, `""` = 0 dB, else dB within −30…+12 (`checked` in the
   settings PATCH, 400 with the reason; `gain_db` reads a stored value,
-  unreadable = 0). Per node, never per profile: PP's push never carries
-  presentations.
+  unreadable = 0). Per node, never per profile.
 - **Where it applies:** the register, so every output. `playlist_fx_profile::
   active_set` (startup `load_all`, the 2 s pass, a push from PP) gives a
   presentation `plays(id, active sound, presentations, gain)` =
-  `with_global`: own volume + the gain, clamped, the EQ untouched, over any
-  set (`snv` row, `pp` copy / edit); the audio PUT sets the register through
-  `plays_now` (own + gain at once, no jump until the next pass). 0 dB leaves
-  the sound as it is (bit-identical).
+  `with_global`: own volume + the gain, clamped, the EQ untouched; the audio
+  PUT sets the register through `plays_now(pool, id, profile, fx)` (own +
+  gain at once, no jump until the next pass). 0 dB leaves the sound as it is
+  (bit-identical).
+- **PP's copy carries PP's gain** (#389 review): PP's push matches
+  presentations too (by name), so `playlist_fx_push::pushed_playlists`
+  sends a presentation's volume WITH PP's global gain in it, and SNV adds
+  its own gain only to a sound that is not PP's: under `pp`, a playlist PP
+  sent a copy of plays the copy (or an edit of it made here) as it is; one
+  PP sent none plays its own row or an edit of its own + SNV's gain
+  (`active_set`'s `ours`, `plays_now`). Under `snv` every presentation is
+  its own + SNV's gain. A gain PATCH asks the push to send again
+  (`settings.rs`, `playlist_fx_push::changed`). Known edge: an edit made
+  under `pp` of a presentation PP sent no copy of plays + SNV's gain; once
+  PP pushes a copy of it the same edit plays as it is (by the gain less).
 - **The panel** (`GET …/audio`) shows and edits each presentation's OWN
   volume; the global gain is never written into a row.
 - **UI:** Nastavenia "Zvuk playlistov" → "Hlasitosť všetkých prezentácií (dB)"
@@ -367,7 +377,13 @@ loud). Scope: presentations (`kind = presentation`) only.
 - **Tests:** `presentation_gain_tests.rs`, `playlist_fx_profile_tests.rs`
   `a_presentation_plays_its_own_volume_with_the_global_gain`,
   `playlist_audio_tests.rs` `a_presentations_own_sound_plays_with_the_global_gain`,
-  `settings_tests_audio.rs` `the_presentation_gain_is_checked`.
+  `settings_tests_audio.rs` `the_presentation_gain_is_checked`,
+  `a_presentation_gain_change_asks_for_a_push`; the review's PP cases
+  `under_pp_this_nodes_gain_never_plays_on_pps_copy`,
+  `playlist_audio_tests_pp_edit.rs`
+  `a_presentation_edited_under_pp_takes_this_nodes_gain_only_without_a_copy`,
+  `playlist_fx_push_tests.rs`
+  `a_presentation_is_pushed_with_pps_gain_and_snv_adds_none_to_it`.
 
 ## Tests
 

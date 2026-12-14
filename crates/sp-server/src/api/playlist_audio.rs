@@ -156,8 +156,10 @@ pub async fn put_playlist_audio(
                 set = profile.as_str(),
                 "playlist audio set"
             );
-            // #389: a presentation plays its own sound + the global gain.
-            let plays = crate::playback::playlist_fx_profile::plays_now(&state.pool, id, fx).await;
+            // #389: a presentation plays its own sound + the global gain
+            // (never on an edit of PP's copy: it carries PP's).
+            let plays =
+                crate::playback::playlist_fx_profile::plays_now(&state.pool, id, profile, fx).await;
             crate::playback::playlist_fx::global().set(id, plays);
             crate::peer::playlist_fx_push::changed();
             StatusCode::NO_CONTENT.into_response()

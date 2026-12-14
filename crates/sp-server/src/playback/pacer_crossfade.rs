@@ -82,12 +82,22 @@ fn still_of(frame: &PacedFrame) -> FillFrame {
 }
 
 impl Pacer {
-    /// #378: an item that ended by itself, its slideshow on: keep its last
-    /// picture up into the next item ([`BRIDGE_BOUNDARIES`] at most). With
-    /// no picture shown, or no fill yet, there is nothing to keep.
+    /// #378: an item that ended by itself, or one a tap replaced: keep the
+    /// picture on the wall up into the next item ([`BRIDGE_BOUNDARIES`] at
+    /// most). That is the item's last picture; with none of it shown yet
+    /// (#391 review: a second tap while the first item still opened, or
+    /// right after a seek) the picture its pre-roll held (the crossfade's),
+    /// else a seek's held one. With none of them, or no fill yet, there is
+    /// nothing to keep.
     pub fn bridge_to_next(&mut self) {
-        let picture = self.last_frame.as_ref().map(still_of);
-        if let (Some(fill), Some(picture)) = (self.standby_fill.as_mut(), picture) {
+        let shown = self.last_frame.as_ref().map(still_of);
+        let Some(fill) = self.standby_fill.as_mut() else {
+            return;
+        };
+        let picture = shown
+            .or_else(|| from_picture(fill.cross.as_ref()))
+            .or_else(|| fill.hold.clone());
+        if let Some(picture) = picture {
             fill.bridge = Some(Bridge {
                 picture,
                 left: BRIDGE_BOUNDARIES,
@@ -142,12 +152,21 @@ impl Pacer {
     /// picture before it ([`arm_crossfade`](Pacer::arm_crossfade), a cut
     /// at fade 0); a song keeps its black pre-roll and forgets any bridge.
     pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) {
-        self.arm_crossfade(part.xfade_ms);
+        if part.bridges_a_switch() {
+            self.arm_crossfade(part.xfade_ms);
+        } else {
+            self.forget_switch();
+        }
     }
 
     /// #391 review: forget the picture kept up for a next item (a Stop, a
     /// failed open): the wall goes black at once and nothing holds it.
-    pub fn forget_switch(&mut self) {}
+    pub fn forget_switch(&mut self) {
+        if let Some(fill) = self.standby_fill.as_mut() {
+            fill.bridge = None;
+            fill.cross = None;
+        }
+    }
 
     /// The old picture over the new item's picture `shown` on `boundary_100ns`
     /// while its crossfade runs (`shown` blended toward it): `None` with none

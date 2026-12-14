@@ -5,9 +5,11 @@
 //!
 //! A node setting, read live by the playlist sound register's 2 s pass
 //! (`playlist_fx_profile.rs`) and by a PUT of a presentation's own sound:
-//! the register plays own + global, clamped to the volume's limits, whatever
-//! set plays (`snv`, or `pp`'s copy / edit). The dashboard's panel keeps
-//! showing each presentation's OWN value. 0 dB (the default) changes nothing.
+//! the register plays own + global, clamped to the volume's limits. PP's
+//! copy of a presentation (the `pp` set) carries PP's own global gain, so a
+//! node adds its gain only to a sound that is not PP's copy or an edit of it
+//! (#389 review). The dashboard's panel keeps showing each presentation's
+//! OWN value. 0 dB (the default) changes nothing.
 
 use crate::audio_fx::{GAIN_MAX_DB, GAIN_MIN_DB, PlaylistFx};
 

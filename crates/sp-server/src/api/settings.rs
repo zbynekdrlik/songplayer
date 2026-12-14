@@ -164,6 +164,15 @@ pub async fn update_settings(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     }
+    // #389 review: a presentation's pushed volume carries this gain, so PP
+    // pushes again (a node that pushes nowhere ignores it).
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    if writes
+        .iter()
+        .any(|(k, _)| k == SETTING_PRESENTATION_GAIN_DB)
+    {
+        crate::peer::playlist_fx_push::changed();
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 

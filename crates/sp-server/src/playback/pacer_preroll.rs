@@ -234,7 +234,8 @@ impl Pacer {
     /// set (by [`preroll`](Pacer::preroll)), it still carries the standby pair
     /// (the held pre-seek picture, else the black), so the output never has a
     /// hole. Without a fill (the unit tests that pin a bare starve set none)
-    /// nothing is sent. Returns
+    /// nothing is sent. An item crossfading in that showed nothing yet keeps
+    /// the picture before it (#391 review). Returns
     /// [`ServiceOutcome::Starved`] either way.
     pub(super) fn fill_starved<S: PacedSink>(
         &mut self,
@@ -243,7 +244,13 @@ impl Pacer {
         sink: &mut S,
     ) -> ServiceOutcome {
         if let Some(fill) = self.standby_fill.clone() {
-            let picture = fill.hold.as_ref().unwrap_or(&fill.black);
+            // #391 review: an item crossfading in has shown nothing yet: the
+            // picture its pre-roll held stays up, never a black flash.
+            let held = fill
+                .hold
+                .clone()
+                .or_else(|| crossfade::from_picture(fill.cross.as_ref()));
+            let picture = held.as_ref().unwrap_or(&fill.black);
             self.emit_standby_pair(emit_now, stamp_boundary, picture.view(), sink);
         }
         ServiceOutcome::Starved

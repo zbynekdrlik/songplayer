@@ -31,7 +31,7 @@ use tracing::{info, warn};
 
 use crate::db::models_playlist_fx::{all_playlist_fx, presentation_ids};
 use crate::db::models_playlist_fx_profiles::{
-    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, local_playlists, receipt,
+    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, copy_of, local_playlists, receipt,
 };
 use crate::playback::playlist_fx::FxRegister;
 
@@ -87,12 +87,29 @@ pub fn plays(id: i64, fx: PlaylistFx, presentations: &[i64], global_db: f64) -> 
 }
 
 /// #389: [`plays`] for one playlist, its kind and the setting read now (a
-/// PUT of its own sound); a failed read plays `fx` as it is, with a WARN.
-pub async fn plays_now(pool: &SqlitePool, id: i64, fx: PlaylistFx) -> PlaylistFx {
-    match presentation_ids(pool).await {
+/// PUT of its sound under `profile`). #389 review: under `pp` a playlist PP
+/// sent a copy of plays `fx` as it is (an edit of that copy, which carries
+/// PP's own global gain, `peer::playlist_fx_push`), as [`active_set`]
+/// plays it. A failed read plays `fx` as it is, with a WARN.
+pub async fn plays_now(
+    pool: &SqlitePool,
+    id: i64,
+    profile: FxProfile,
+    fx: PlaylistFx,
+) -> PlaylistFx {
+    let copied = match profile {
+        FxProfile::Pp => copy_of(pool, id, PROFILE_PP).await.map(|c| c.is_some()),
+        FxProfile::Snv => Ok(false),
+    };
+    let ids = match copied {
+        Ok(true) => return fx,
+        Ok(false) => presentation_ids(pool).await,
+        Err(e) => Err(e),
+    };
+    match ids {
         Ok(ids) => plays(id, fx, &ids, read_presentation_gain(pool).await),
         Err(e) => {
-            warn!(id, %e, "playlist sound: reading the presentations failed - no global gain");
+            warn!(id, %e, "playlist sound: reading the presentations or PP's copy failed - no global gain");
             fx
         }
     }
@@ -108,7 +125,9 @@ pub struct ActiveSet {
 
 /// Read the profile and the sets it needs (PP's copies and this node's
 /// edits under `pp` only; an edit wins over the copy, #358); a presentation
-/// plays it with the global presentation gain (#389).
+/// plays it with the global presentation gain (#389), except a sound that
+/// comes from PP's copy or an edit of it: PP pushed it with its own global
+/// gain in it (#389 review, `peer::playlist_fx_push::pushed_playlists`).
 pub async fn active_set(pool: &SqlitePool) -> Result<ActiveSet, sqlx::Error> {
     let profile = read_profile(pool).await;
     let own = all_playlist_fx(pool).await?;
@@ -131,8 +150,14 @@ pub async fn active_set(pool: &SqlitePool) -> Result<ActiveSet, sqlx::Error> {
         .map(|(id, fx)| {
             let edit = take(&mut edits, id);
             let copy = take(&mut copies, id);
+            let ours = copy.is_none();
             let (from, fx) = active_fx(profile, fx, edit.or(copy));
-            (id, from, plays(id, fx, &presentations, global))
+            let fx = if ours {
+                plays(id, fx, &presentations, global)
+            } else {
+                fx
+            };
+            (id, from, fx)
         })
         .collect();
     Ok(ActiveSet { profile, playlists })

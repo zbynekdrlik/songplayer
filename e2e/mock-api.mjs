@@ -1820,7 +1820,8 @@ function presentationGainRefusal(body) {
   const v = String(body.presentation_gain_db).trim();
   if (v === "") return null;
   const g = Number(v);
-  return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(v) && g >= -30 && g <= 12
+  // As the server's f64 parse: an exponent is a number too (`1e1`).
+  return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(v) && g >= -30 && g <= 12
     ? null
     : "presentation_gain_db must be a number of dB from -30 to 12";
 }

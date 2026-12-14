@@ -405,8 +405,20 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   presentation item keeps the bridge (`Part::bridges_a_switch` = `item` set
   or a fade asked; a song never), and `arm_crossfade(0)` holds it through
   the pre-roll and CUTS at the new item's first picture (`cross_weight_q8(_,
-  0)` = `None`). The natural `Ended` still bridges only with a fade (with the
-  slideshow off nothing starts by itself). `pacing.preroll_boundaries
+  0)` = `None`). The natural `Ended` of an item bridges too (#392: its
+  slideshow's fade, or a cut at 0). The review's rules:
+  - the Play's `Pacer::arm_switch(&part)` (`pipeline_paced.rs`): an item
+    arms the crossfade / cut, a song forgets every bridge (`forget_switch`),
+    whatever was left;
+  - `bridge_to_next` keeps the picture ON THE WALL: the item's last one,
+    else (none of it shown yet: a second tap while the first item still
+    opens, a tap right after a seek) the crossfade's old picture, else a
+    seek's held one; a starved boundary of an item crossfading in shows that
+    old picture too (`fill_starved`), never black;
+  - a Stop (single mode's end, the idle `Stop` arm and `Stopped`) and a
+    decode error forget the bridge and the crossfade (`forget_switch`): the
+    wall goes black at once, nothing holds a ring slot through a retry wait.
+  `pacing.preroll_boundaries
   {black, held}` on `/api/v1/ndi/health` counts what each pre-roll boundary
   showed; `post-deploy-presentation.spec.ts` taps the second photo off
   program and requires `black` +0, `held` > 0 (the same pre-roll the wall

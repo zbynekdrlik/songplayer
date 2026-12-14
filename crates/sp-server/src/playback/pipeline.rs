@@ -278,9 +278,11 @@ fn run_loop_windows(
                         DecodeResult::Ended => {
                             paused = false;
                             info!(playlist_id, "video ended naturally");
-                            // #378: a slideshow item's picture stays up into
-                            // the next item's crossfade (`pacer_crossfade.rs`).
-                            if current_start.1.xfade_ms > 0 {
+                            // #378: a presentation item's picture stays up
+                            // into the next item's crossfade or cut (#391
+                            // review: a slideshow at fade 0 too); a Stop
+                            // (single mode) forgets it (`pacer_crossfade.rs`).
+                            if current_start.1.bridges_a_switch() {
                                 pacer.bridge_to_next();
                             }
                             let _ = event_tx.send((playlist_id, PipelineEvent::Ended));
@@ -288,6 +290,7 @@ fn run_loop_windows(
                         }
                         DecodeResult::Stopped => {
                             paused = false;
+                            pacer.forget_switch(); // #391 review: black, nothing held
                             info!(playlist_id, "playback stopped");
                             break false;
                         }
@@ -318,6 +321,7 @@ fn run_loop_windows(
                             // #277: or an early end, marked as no answer when
                             // it came after `Started` (`early_end.rs`).
                             paused = false;
+                            pacer.forget_switch(); // #391 review: the retry waits on black
                             error!(playlist_id, %msg, "decode error");
                             let _ = event_tx.send((playlist_id, PipelineEvent::Error(msg)));
                             break false;
@@ -353,7 +357,10 @@ fn run_loop_windows(
             }
             Ok(PipelineCommand::Stop) => {
                 // Nothing is playing: the idle fill already carries the
-                // standby pair on every boundary.
+                // standby pair on every boundary. #391 review: an ended
+                // item's picture kept for a next one goes (single mode's
+                // Stop = black at once, not after the bridge's second).
+                pacer.forget_switch();
                 debug!(playlist_id, "stopped (no active playback)");
             }
         }

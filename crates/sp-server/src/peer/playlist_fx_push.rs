@@ -71,17 +71,27 @@ pub fn last() -> Option<FxPushStatus> {
 
 /// This node's playlists as they are pushed (the kind-`test` one left out),
 /// by id. A stored sound that does not read is pushed as the default.
+/// #389 review: a presentation goes with this node's global presentation
+/// gain in its volume, what it plays here: SNV plays PP's copy as sent,
+/// with no gain of its own on it (`playlist_fx_profile::active_set`).
 pub async fn pushed_playlists(pool: &SqlitePool) -> Result<Vec<PushedPlaylist>, sqlx::Error> {
-    let rows: Vec<(i64, String, String, f64, String)> = sqlx::query_as(
-        "SELECT id, name, youtube_url, audio_gain_db, audio_eq FROM playlists \
+    type Row = (i64, String, String, f64, String, Option<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, name, youtube_url, audio_gain_db, audio_eq, kind FROM playlists \
          WHERE kind IS NOT 'test' ORDER BY id",
     )
     .fetch_all(pool)
     .await?;
+    let global = crate::playback::playlist_fx_profile::read_presentation_gain(pool).await;
     Ok(rows
         .into_iter()
-        .map(|(id, name, url, gain, eq)| {
+        .map(|(id, name, url, gain, eq, kind)| {
             let fx = row_fx(id, gain, &eq);
+            let fx = if kind.as_deref() == Some(crate::presentation::PRESENTATION_KIND) {
+                sp_core::presentation_gain::with_global(fx, global)
+            } else {
+                fx
+            };
             PushedPlaylist {
                 youtube_playlist_id: youtube_playlist_id(&url),
                 name,
