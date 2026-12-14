@@ -475,8 +475,12 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
     `end_that_holds` with a slideshow item after it (`next_after`; an
     unreadable slideshow keeps the hold). Decided at the Play, because the
     decoder fades the picture as it plays: a mode or slideshow change in
-    the middle of the item counts from its next Play. A sound stored to
-    hold never does (`part_of`);
+    the middle of the item counts from its next Play. Every item Play
+    derives from the STORED choice (review round 3): a tap / the advance /
+    the held replay (`part_of`), Previous (`item_part`), and a resume after
+    a pause (`with_stored_hold`: `pp.part` keeps the DERIVED hold, which
+    `hold_at_end` reads, so the decoder and the end always agree). A sound
+    stored to hold never does (`part_of`);
   - **`PlaylistPipeline::held_end`** (`engine_play::HeldEnd`: `No` /
     `AtStart` / `Sought`; `mark_held_end`, cleared by every Play in
     `begin_play`): the resume point is the item's start point, also when
@@ -494,7 +498,8 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   (`a_held_end_*`, `a_seek_while_held_*`, `play_after_a_held_end_*`,
   `an_item_that_ends_inside_a_transition_hold_*`,
   `an_end_that_will_not_hold_fades_its_picture_out`,
-  `a_seek_to_the_old_start_while_held_*`, `a_held_seek_is_told_*`), sp-core
+  `a_seek_to_the_old_start_while_held_*`, `a_held_seek_is_told_*`,
+  `a_resume_derives_the_hold_*`, `previous_holds_an_end_*`), sp-core
   `a_held_end_fades_its_sound_out_but_never_its_picture`, the decoder's
   `a_held_end_keeps_its_picture_whole_while_its_sound_fades_out`,
   `pacer_crossfade_tests.rs`
