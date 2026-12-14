@@ -514,6 +514,13 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   `a_sounds_end_holds_nothing`, `a_sound_stored_to_hold_plays_without_holding`,
   `a_photos_own_transition_stays_shorter_than_its_slideshow_time`),
   `mod_tests_v52.rs`, the trim spec (a sound's row, the phone's targets).
+  Live check (0.113.0, #392 comment 7707260207): an own presentation, a 6 s
+  testsrc2 clip uploaded through the parts API, played OFF program by
+  `play-video`, the mean luma of `/api/v1/playback/{id}/preview.jpg` sampled
+  each second — held ≈ 127 and `Paused` after the end, not held 79 → 1.3 then
+  `WaitingForScene`. The first preview read can be a body that is no JPEG
+  (catch it). No presentation DELETE route: remove the item, then
+  `DELETE /api/v1/playlists/{id}`.
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one

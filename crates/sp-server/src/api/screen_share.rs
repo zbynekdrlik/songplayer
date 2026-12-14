@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use tracing::warn;
 
 use crate::AppState;
+use crate::screen_share::audio_stage::SharePath;
 use crate::screen_share::session::{CLOSE_BAD, CLOSE_IDLE, Close, Incoming, Session};
 
 /// How long a socket may stay silent.
@@ -61,6 +62,17 @@ pub fn overdue(sharing: bool, silent: Duration, limits: &Limits) -> Option<Close
     })
 }
 
+/// #360: a request Cloudflare's edge forwarded through the tunnel carries
+/// `cf-ray`; a direct one (the hall's LAN) does not. A direct client that
+/// sends one only gets the deeper buffer.
+pub fn share_path(headers: &HeaderMap) -> SharePath {
+    if headers.contains_key("cf-ray") {
+        SharePath::Tunnel
+    } else {
+        SharePath::Lan
+    }
+}
+
 /// `GET /api/v1/share/ws`.
 #[cfg_attr(test, mutants::skip)]
 pub async fn get_share_ws(
@@ -78,6 +90,7 @@ pub async fn get_share_ws(
         warn!(origin = ?from, host = ?host, "screen share: refused — a page of another host");
         return (StatusCode::FORBIDDEN, "a page of another host").into_response();
     }
+    let path = share_path(&headers);
     let shared = state.program_bus.share().clone();
     let Some(seat) = shared.open_socket() else {
         warn!("screen share: refused — too many share sockets are open");
@@ -87,7 +100,7 @@ pub async fn get_share_ws(
         .max_frame_size(MAX_FRAME_BYTES + 64)
         .on_upgrade(move |socket| async move {
             let _seat = seat;
-            serve(socket, Session::new(shared), LIMITS).await
+            serve(socket, Session::on(shared, path), LIMITS).await
         })
 }
 

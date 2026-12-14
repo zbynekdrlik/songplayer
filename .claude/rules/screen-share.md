@@ -100,6 +100,19 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   the gap after it) × `STALL_HEADROOM` 1.5, capped at 1.5 s (#360,
   `grown_target`). Growing by the gap alone made the target equal the stall,
   so the next stall of that length gapped again (live 11.12.2026).
+- **A share through the Cloudflare tunnel starts at the deepest target**
+  (#360, live 14.12.2026): the public path (`sp.newlevel.media`) stalled
+  about 0.6 and 0.9 s within a minute and gapped three times at 400 ms
+  (400 → 850 → 1375 ms), the direct path 0 in the same minute from the same
+  browser; upload throughput through the tunnel 15–37 Mb/s, so jitter, not
+  bandwidth. A socket with `cf-ray` (`api::screen_share::share_path`) is a
+  `SharePath::Tunnel` session: `AudioStage::start_on` starts and floors it at
+  `MAX_TARGET_S` (the picture follows the sound leaving: latency only);
+  `share.tunnel` on the status. Live checks of the public path: only
+  `sp.newlevel.media` takes SNV's Access service token (the box's secret
+  store, used through `airuleset.py secret exec`, keys `*client_id*` /
+  `*client_secret*`; `spsnv` refuses it), and Cloudflare 403s Python's
+  default User-Agent.
 - **Order at a start / resume / skip: `reset`, then `set_ppm`, then
   `input_frames_next`.** A reset after the count was read left 33 ms of
   zeros and a full-level start, a pop after most underruns; the tests that
@@ -218,5 +231,12 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   encodes H.264 too; the fake picture runs 20 fps unless the device flag says
   `=fps=30`, which the gate does); mock knobs `/__mock/share-stats`, `/__mock/share-reset`.
   `share-timeline.spec.ts` runs `SoundTimeline` / `ClockMap` in node.
+- A live share from dev1 against a box (no secure context over plain
+  http): `launchPersistentContext` (the insecure-origin flag needs a profile)
+  with `channel: "chrome"` (Playwright's headless shell has no
+  `getDisplayMedia` / `MediaStreamTrackProcessor`, so `share-start` stays
+  disabled) and `--unsafely-treat-insecure-origin-as-secure=http://<box>:8920`
+  next to the fake flags. A page stall = a busy loop in `page.evaluate`
+  (#360 comment 7707384060).
 - Two guards of one lock in ONE expression deadlock
   (`(s.playout().frames(), s.playout().rate())`): one statement each.

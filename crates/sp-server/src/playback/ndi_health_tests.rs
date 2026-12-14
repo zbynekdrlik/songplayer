@@ -738,3 +738,71 @@ async fn a_health_row_says_whether_its_song_decodes_on_the_gpu() {
     crate::playback::gpu_resident::pipelines().forget(id);
     assert_eq!(row(false), serde_json::json!(false));
 }
+
+/// #397: a playlist deleted or deactivated while it played on program left
+/// its `Playing` row in the registry for the life of the process, so the
+/// heavy workers read the wall as in use (`idle_gate::any_playing`) until a
+/// restart, and `created_pipelines` kept counting the removed pipeline. A
+/// removed pipeline leaves the registry with it, and a late heartbeat of it
+/// does not bring the row back.
+#[tokio::test]
+async fn a_removed_pipeline_leaves_no_health_row_and_no_playing_wall() {
+    let (mut engine, registry) = fresh_engine().await;
+    engine.ensure_pipeline(1511, "SP-pres1511");
+    engine.ensure_pipeline(4, "SP-slow");
+    let now = Instant::now();
+    engine.handle_health_snapshot(1511, playing_event(now, 0));
+    let states = |r: &NdiHealthRegistry| {
+        r.snapshots()
+            .into_iter()
+            .map(|s| s.state)
+            .collect::<Vec<_>>()
+    };
+    assert!(crate::lyrics::idle_gate::any_playing(
+        states(&registry).iter()
+    ));
+    assert_eq!(registry.created_pipelines(), 2);
+
+    engine.remove_pipeline(1511);
+
+    assert!(
+        registry.snapshots().iter().all(|s| s.playlist_id != 1511),
+        "the removed pipeline's row is gone: {:?}",
+        registry
+            .snapshots()
+            .iter()
+            .map(|s| s.playlist_id)
+            .collect::<Vec<_>>()
+    );
+    assert!(!crate::lyrics::idle_gate::any_playing(
+        states(&registry).iter()
+    ));
+    assert_eq!(
+        registry.created_pipelines(),
+        1,
+        "only SP-slow is still expected to report"
+    );
+
+    engine.handle_health_snapshot(1511, playing_event(Instant::now(), 0));
+    assert!(
+        registry.snapshots().is_empty(),
+        "a late heartbeat of a removed pipeline is dropped"
+    );
+
+    // Removing a playlist that has no pipeline changes no count.
+    engine.remove_pipeline(999);
+    assert_eq!(registry.created_pipelines(), 1);
+}
+
+/// #397: forgetting on a registry that expects nothing keeps the count at 0
+/// (never wraps) and leaves the other rows alone.
+#[test]
+fn forgetting_an_unknown_pipeline_keeps_the_count_and_the_rows() {
+    let registry = NdiHealthRegistry::new();
+    registry.forget_pipeline(5);
+    assert_eq!(registry.created_pipelines(), 0);
+    registry.register_pipeline();
+    registry.forget_pipeline(5);
+    registry.forget_pipeline(6);
+    assert_eq!(registry.created_pipelines(), 0);
+}

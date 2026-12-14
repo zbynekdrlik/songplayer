@@ -22,6 +22,7 @@ use sp_core::screen_share::{
 use tracing::{info, warn};
 
 use super::ShareShared;
+use super::audio_stage::SharePath;
 use super::video::AccessUnit;
 
 /// A wrong first message, a refused hello or frame.
@@ -48,6 +49,8 @@ pub enum Incoming<'a> {
 /// See the module doc.
 pub struct Session {
     shared: Arc<ShareShared>,
+    /// How its socket came (#360).
+    path: SharePath,
     generation: Option<u64>,
     samples: Vec<f32>,
     /// The pieces of the access unit under way.
@@ -56,8 +59,15 @@ pub struct Session {
 
 impl Session {
     pub fn new(shared: Arc<ShareShared>) -> Self {
+        Self::on(shared, SharePath::Lan)
+    }
+
+    /// A session whose socket came by `path` (#360: the tunnel's sound starts
+    /// deeper).
+    pub fn on(shared: Arc<ShareShared>, path: SharePath) -> Self {
         Self {
             shared,
+            path,
             generation: None,
             samples: Vec::new(),
             parts: Vec::new(),
@@ -137,11 +147,12 @@ impl Session {
             return Err(bad("the first message must be the hello".to_string()));
         };
         let hello = parse_hello(text).map_err(|e| bad(e.to_string()))?;
-        match self.shared.claim(&hello) {
+        match self.shared.claim_on(&hello, self.path) {
             Ok(generation) => {
                 info!(
                     generation,
                     sharer = %hello.name,
+                    path = ?self.path,
                     width = hello.video.width,
                     height = hello.video.height,
                     codec = %hello.video.codec,

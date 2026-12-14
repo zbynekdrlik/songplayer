@@ -177,7 +177,30 @@ impl NdiHealthRegistry {
         self.expected_pipelines.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// #167: how many pipelines the engine has created so far.
+    /// #397: a pipeline the engine removed (a runtime delete or a
+    /// deactivation, `PlaybackEngine::remove_pipeline`) leaves the registry:
+    /// its row goes, so a `Playing` one no longer reads the wall as in use,
+    /// and it is no longer expected to report (`created_pipelines`).
+    pub fn forget_pipeline(&self, playlist_id: i64) {
+        match self.snapshots.write() {
+            Ok(mut map) => {
+                map.remove(&playlist_id);
+            }
+            Err(_) => {
+                warn!(
+                    playlist_id,
+                    "NdiHealthRegistry: RwLock poisoned on write — removed pipeline's row kept"
+                );
+            }
+        }
+        // The engine is the count's only writer (`register_pipeline` too), so
+        // the read and the decrement cannot race.
+        if self.expected_pipelines.load(Ordering::Relaxed) > 0 {
+            self.expected_pipelines.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// #167: how many pipelines the engine has created and not removed.
     pub fn created_pipelines(&self) -> usize {
         self.expected_pipelines.load(Ordering::Relaxed)
     }

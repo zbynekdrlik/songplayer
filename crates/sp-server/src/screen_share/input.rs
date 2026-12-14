@@ -103,9 +103,9 @@ impl ShareInput {
         match session {
             Some(s) => {
                 self.has_audio = s.audio_rate.is_some();
-                info!(generation = s.generation, sharer = %s.name, rate = ?s.audio_rate, "screen share: session on the input");
+                info!(generation = s.generation, sharer = %s.name, rate = ?s.audio_rate, path = ?s.path, "screen share: session on the input");
                 if let Some(rate) = s.audio_rate
-                    && let Err(e) = self.stage.start(rate, s.epoch)
+                    && let Err(e) = self.stage.start_on(rate, s.epoch, s.path)
                 {
                     warn!(rate, %e, "screen share: the sound's rate is refused — no sound this session");
                     self.has_audio = false;

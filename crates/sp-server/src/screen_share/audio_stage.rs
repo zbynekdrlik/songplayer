@@ -55,6 +55,30 @@ pub const BASE_TARGET_S: f64 = 0.4;
 pub const MAX_TARGET_S: f64 = 1.5;
 /// The headroom over a stall the target grows to: half of it again.
 pub const STALL_HEADROOM: f64 = 1.5;
+
+/// #360: how the sharer's socket reached SongPlayer. The public path (the
+/// Cloudflare tunnel) stalls for up to a second (live 14.12.2026: about
+/// 0.6 and 0.9 s in a minute, three gaps at the LAN's 400 ms), so a share
+/// that came that way starts and stays at the deepest target: the picture
+/// is placed against the sound leaving, so the depth adds latency only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SharePath {
+    /// The hall's LAN (or any direct connection).
+    #[default]
+    Lan,
+    /// Through the Cloudflare tunnel (the request carried `cf-ray`).
+    Tunnel,
+}
+
+impl SharePath {
+    /// The target a session on this path starts at and never shrinks under, s.
+    pub fn start_target_s(self) -> f64 {
+        match self {
+            SharePath::Lan => BASE_TARGET_S,
+            SharePath::Tunnel => MAX_TARGET_S,
+        }
+    }
+}
 /// Clean time before the target shrinks, s (10 min).
 pub const SHRINK_AFTER_S: f64 = 600.0;
 /// One shrink, s.
@@ -128,6 +152,9 @@ pub struct AudioStage {
     controller: Controller,
     state: StageState,
     target_s: f64,
+    /// The session's start target, the floor a grown target shrinks back to
+    /// ([`SharePath::start_target_s`]).
+    floor_target_s: f64,
     last_underrun_s: f64,
     last_shrink_s: f64,
     underruns: u64,
@@ -167,6 +194,7 @@ impl AudioStage {
             controller: controller(),
             state: StageState::Idle,
             target_s: BASE_TARGET_S,
+            floor_target_s: BASE_TARGET_S,
             last_underrun_s: 0.0,
             last_shrink_s: 0.0,
             underruns: 0,
@@ -185,10 +213,16 @@ impl AudioStage {
         }
     }
 
-    /// A session with sound at `rate_hz` starts, in the buffer `epoch`:
-    /// buffering, a fresh servo and target (the counters are kept). `Err`
-    /// when the converter refuses the rate (the stage stays as it was).
+    /// A session on the LAN: [`AudioStage::start_on`] with [`SharePath::Lan`].
     pub fn start(&mut self, rate_hz: u32, epoch: u64) -> Result<(), String> {
+        self.start_on(rate_hz, epoch, SharePath::Lan)
+    }
+
+    /// A session with sound at `rate_hz` starts, in the buffer `epoch`, having
+    /// come by `path`: buffering, a fresh servo, the path's target (the
+    /// counters are kept). `Err` when the converter refuses the rate (the
+    /// stage stays as it was).
+    pub fn start_on(&mut self, rate_hz: u32, epoch: u64, path: SharePath) -> Result<(), String> {
         let conv = Converter::drifting(
             rate_hz,
             PROGRAM_RATE,
@@ -203,7 +237,8 @@ impl AudioStage {
         self.epoch = epoch;
         self.controller = controller();
         self.state = StageState::Buffering;
-        self.target_s = BASE_TARGET_S;
+        self.floor_target_s = path.start_target_s();
+        self.target_s = self.floor_target_s;
         self.envelope = ArrivalClock::default();
         self.lag = LagFilter::default();
         Ok(())
@@ -213,6 +248,7 @@ impl AudioStage {
     pub fn stop(&mut self) {
         self.conv = None;
         self.state = StageState::Idle;
+        self.floor_target_s = BASE_TARGET_S;
         self.target_s = BASE_TARGET_S;
     }
 
@@ -409,7 +445,7 @@ impl AudioStage {
         if now_s - self.last_underrun_s >= SHRINK_AFTER_S
             && now_s - self.last_shrink_s >= SHRINK_EVERY_S
         {
-            self.target_s = (self.target_s - SHRINK_STEP_S).max(BASE_TARGET_S);
+            self.target_s = (self.target_s - SHRINK_STEP_S).max(self.floor_target_s);
             self.last_shrink_s = now_s;
         }
     }
