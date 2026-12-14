@@ -218,5 +218,12 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   encodes H.264 too; the fake picture runs 20 fps unless the device flag says
   `=fps=30`, which the gate does); mock knobs `/__mock/share-stats`, `/__mock/share-reset`.
   `share-timeline.spec.ts` runs `SoundTimeline` / `ClockMap` in node.
+- A live share from dev1 against a box (no secure context over plain
+  http): `launchPersistentContext` (the insecure-origin flag needs a profile)
+  with `channel: "chrome"` (Playwright's headless shell has no
+  `getDisplayMedia` / `MediaStreamTrackProcessor`, so `share-start` stays
+  disabled) and `--unsafely-treat-insecure-origin-as-secure=http://<box>:8920`
+  next to the fake flags. A page stall = a busy loop in `page.evaluate`
+  (#360 comment 7707384060).
 - Two guards of one lock in ONE expression deadlock
   (`(s.playout().frames(), s.playout().rate())`): one statement each.
