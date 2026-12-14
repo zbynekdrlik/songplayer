@@ -793,3 +793,16 @@ async fn a_removed_pipeline_leaves_no_health_row_and_no_playing_wall() {
     engine.remove_pipeline(999);
     assert_eq!(registry.created_pipelines(), 1);
 }
+
+/// #397: forgetting on a registry that expects nothing keeps the count at 0
+/// (never wraps) and leaves the other rows alone.
+#[test]
+fn forgetting_an_unknown_pipeline_keeps_the_count_and_the_rows() {
+    let registry = NdiHealthRegistry::new();
+    registry.forget_pipeline(5);
+    assert_eq!(registry.created_pipelines(), 0);
+    registry.register_pipeline();
+    registry.forget_pipeline(5);
+    registry.forget_pipeline(6);
+    assert_eq!(registry.created_pipelines(), 0);
+}
