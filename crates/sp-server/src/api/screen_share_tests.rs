@@ -218,3 +218,16 @@ async fn a_refused_page_that_still_streams_gets_its_close_frame() {
     assert_eq!(close_code(&mut second).await, Some(4409));
     assert_eq!(share.status().sound_frames, 0, "a refused page's sound");
 }
+
+/// #360: a socket Cloudflare's edge forwarded (it carries `cf-ray`) is a
+/// tunnel share; any other is the LAN's.
+#[test]
+fn a_request_with_cf_ray_came_through_the_tunnel() {
+    use crate::screen_share::audio_stage::SharePath;
+    let mut headers = axum::http::HeaderMap::new();
+    assert_eq!(super::share_path(&headers), SharePath::Lan);
+    headers.insert("host", "10.77.9.201:8920".parse().unwrap());
+    assert_eq!(super::share_path(&headers), SharePath::Lan);
+    headers.insert("cf-ray", "8f1d2c3b4a5e6f70-VIE".parse().unwrap());
+    assert_eq!(super::share_path(&headers), SharePath::Tunnel);
+}
