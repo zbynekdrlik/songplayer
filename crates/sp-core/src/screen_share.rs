@@ -432,6 +432,10 @@ pub struct ShareStatus {
     pub boundaries: u64,
     /// Runs of more than 8 missed boundaries skipped.
     pub resyncs: u64,
+    /// #360: the sharer's socket came through the Cloudflare tunnel (the
+    /// public path), so its sound starts at the deepest target.
+    #[serde(default)]
+    pub tunnel: bool,
 }
 
 impl ShareStatus {

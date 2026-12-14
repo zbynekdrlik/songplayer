@@ -60,6 +60,8 @@ pub struct SessionInfo {
     /// Counts buffers: a new one per session and sound rate
     /// ([`Playout::epoch`]).
     pub epoch: u64,
+    /// #360: how the sharer's socket came (the tunnel starts deeper).
+    pub path: audio_stage::SharePath,
 }
 
 /// What the input thread reports each boundary.
@@ -177,6 +179,11 @@ impl ShareShared {
     /// name)` while another one shares (counted as refused). A new session
     /// starts with an empty buffer and picture queue.
     pub fn claim(&self, hello: &Hello) -> Result<u64, String> {
+        self.claim_on(hello, audio_stage::SharePath::Lan)
+    }
+
+    /// [`ShareShared::claim`] for a socket that came by `path` (#360).
+    pub fn claim_on(&self, hello: &Hello, path: audio_stage::SharePath) -> Result<u64, String> {
         let mut session = lock(&self.session);
         if let Some(on) = session.as_ref() {
             lock(&self.counts).refused += 1;
@@ -199,6 +206,7 @@ impl ShareShared {
             name: hello.name.clone(),
             audio_rate: rate,
             epoch,
+            path,
         });
         Ok(generation)
     }
@@ -467,6 +475,9 @@ impl ShareShared {
             refused: c.refused,
             boundaries: input.boundaries,
             resyncs: input.resyncs,
+            tunnel: session
+                .as_ref()
+                .is_some_and(|s| s.path == audio_stage::SharePath::Tunnel),
         }
     }
 }
