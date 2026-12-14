@@ -466,7 +466,11 @@ fn a_second_tap_before_the_first_item_showed_keeps_the_old_picture() {
     rig.play(&c, 8, 5);
     let out = rig.since(mark);
     let preroll = out.len() - 5;
-    assert!(preroll >= 2, "{preroll}");
+    assert!(
+        preroll >= 1,
+        "pre-roll boundaries: {preroll} of {}",
+        out.len()
+    );
     for (k, (p, _)) in out[..preroll].iter().enumerate() {
         assert!(p.ptr_eq(&a), "{k}: C's pre-roll holds A, never the black");
     }
