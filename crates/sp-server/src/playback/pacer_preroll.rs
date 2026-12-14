@@ -284,6 +284,7 @@ impl Pacer {
 
 #[path = "pacer_crossfade.rs"]
 pub(super) mod crossfade;
+pub use crossfade::ScopeEnd;
 
 /// The paced pipeline's pre-roll readiness (#147): the song may anchor once
 /// the decoder has OPENED and its first frame is buffered (`primed`). A failed

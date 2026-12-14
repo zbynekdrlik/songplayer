@@ -483,6 +483,7 @@ async fn status_names_the_playlist_sound_profile() {
         "pp",
         "pp",
         77,
+        0.0,
         &[],
         &unmatched,
     )

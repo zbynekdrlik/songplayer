@@ -40,9 +40,17 @@ async fn a_push_replaces_the_profile_whole_and_keeps_its_receipt() {
     assert!(receipt(&pool, PROFILE_PP).await.unwrap().is_none());
 
     let first = [(1, sound(-3.0)), (2, sound(2.0))];
-    replace_profile(&pool, PROFILE_PP, "pp", 100, &first, &["yt90s".to_string()])
-        .await
-        .unwrap();
+    replace_profile(
+        &pool,
+        PROFILE_PP,
+        "pp",
+        100,
+        0.0,
+        &first,
+        &["yt90s".to_string()],
+    )
+    .await
+    .unwrap();
     let got = copies(&pool, PROFILE_PP).await.unwrap();
     assert_eq!(got.len(), 2);
     assert_eq!((got[0].playlist_id, got[0].fx.clone()), (1, sound(-3.0)));
@@ -62,7 +70,7 @@ async fn a_push_replaces_the_profile_whole_and_keeps_its_receipt() {
     );
 
     // The next push names only playlist 2: playlist 1 loses its copy.
-    replace_profile(&pool, PROFILE_PP, "pp2", 200, &[(2, sound(-1.0))], &[])
+    replace_profile(&pool, PROFILE_PP, "pp2", 200, 0.0, &[(2, sound(-1.0))], &[])
         .await
         .unwrap();
     assert!(copy_of(&pool, 1, PROFILE_PP).await.unwrap().is_none());
@@ -114,4 +122,31 @@ async fn the_local_playlists_carry_their_youtube_id_and_leave_the_test_one_out()
         (local[1].id, local[1].youtube_playlist_id.as_deref()),
         (2, None)
     );
+}
+
+/// #389 review: a push's receipt keeps the pushing node's global
+/// presentation gain, the next push replaces it; none came = 0 dB.
+#[tokio::test]
+async fn a_push_keeps_the_pushing_nodes_presentation_gain() {
+    use super::pushed_presentation_gain;
+    let pool = pool().await;
+    assert_eq!(
+        pushed_presentation_gain(&pool, PROFILE_PP).await.unwrap(),
+        0.0
+    );
+    replace_profile(&pool, PROFILE_PP, "pp", 100, -6.0, &[(1, sound(-3.0))], &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        pushed_presentation_gain(&pool, PROFILE_PP).await.unwrap(),
+        -6.0
+    );
+    replace_profile(&pool, PROFILE_PP, "pp", 200, -2.5, &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        pushed_presentation_gain(&pool, PROFILE_PP).await.unwrap(),
+        -2.5
+    );
+    assert_eq!(pushed_presentation_gain(&pool, "other").await.unwrap(), 0.0);
 }

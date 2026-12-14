@@ -59,6 +59,19 @@ pub(in crate::playback) struct Crossfade {
     start_100ns: Option<i64>,
 }
 
+/// #391 review: how a paced scope of the pipeline ended, for the picture
+/// kept up across the switch (`pipeline.rs` calls [`Pacer::end_scope`] once
+/// per scope, so the decision lives here, tested).
+#[derive(Clone, Copy, Debug)]
+pub enum ScopeEnd<'a> {
+    /// The part that played ended by itself.
+    Ended(&'a sp_core::presentation_trim::Part),
+    /// A Play replaced it; the NEXT part.
+    Replaced(&'a sp_core::presentation_trim::Part),
+    /// A Stop (the idle one too), or the decode failed: black.
+    Stopped,
+}
+
 /// The ended item's last picture, held into the next item's crossfade.
 #[derive(Clone, Debug)]
 pub(in crate::playback) struct Bridge {
@@ -159,8 +172,24 @@ impl Pacer {
         }
     }
 
+    /// #391 review: the picture across a scope's end: an item that ended,
+    /// or a Play of an item, keeps the picture on the wall
+    /// ([`bridge_to_next`](Pacer::bridge_to_next)); a Stop or a failed
+    /// decode forgets it ([`forget_switch`](Pacer::forget_switch)).
+    pub fn end_scope(&mut self, end: ScopeEnd<'_>) {
+        match end {
+            ScopeEnd::Ended(part) | ScopeEnd::Replaced(part) => {
+                if part.bridges_a_switch() {
+                    self.bridge_to_next();
+                }
+            }
+            ScopeEnd::Stopped => self.forget_switch(),
+        }
+    }
+
     /// #391 review: forget the picture kept up for a next item (a Stop, a
-    /// failed open): the wall goes black at once and nothing holds it.
+    /// failed open): the wall goes black at once, and neither the bridge nor
+    /// the crossfade holds it (a GPU ring slot) any more.
     pub fn forget_switch(&mut self) {
         if let Some(fill) = self.standby_fill.as_mut() {
             fill.bridge = None;

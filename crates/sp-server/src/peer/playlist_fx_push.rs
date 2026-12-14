@@ -58,10 +58,22 @@ fn store() -> &'static Mutex<Option<FxPushStatus>> {
     &LAST
 }
 
-/// A playlist's sound changed here: push again soon (a node that pushes
-/// nowhere ignores it).
+/// A playlist's sound (or the global presentation gain, #389) changed
+/// here: push again soon (a node that pushes nowhere ignores it).
 pub fn changed() {
+    #[cfg(test)]
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     wake().notify_one();
+}
+
+/// The [`changed`] calls in this process (tests: every test sees them all,
+/// so a test reads only that the count grew).
+#[cfg(test)]
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn changes() -> u64 {
+    CHANGES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The last push [`run`] made, if any.
@@ -71,9 +83,8 @@ pub fn last() -> Option<FxPushStatus> {
 
 /// This node's playlists as they are pushed (the kind-`test` one left out),
 /// by id. A stored sound that does not read is pushed as the default.
-/// #389 review: a presentation goes with this node's global presentation
-/// gain in its volume, what it plays here: SNV plays PP's copy as sent,
-/// with no gain of its own on it (`playlist_fx_profile::active_set`).
+/// Each its OWN sound: the global presentation gain travels once, in the
+/// body (#389 review, [`push_once`]).
 pub async fn pushed_playlists(pool: &SqlitePool) -> Result<Vec<PushedPlaylist>, sqlx::Error> {
     type Row = (i64, String, String, f64, String, Option<String>);
     let rows: Vec<Row> = sqlx::query_as(
@@ -137,6 +148,11 @@ pub async fn push_once(ex: &Exchange) -> Outcome {
     status.sent = playlists.len();
     let body = match serde_json::to_vec(&PushBody {
         node,
+        // #389 review: SNV plays PP's presentations with PP's gain.
+        presentation_gain_db: crate::playback::playlist_fx_profile::read_presentation_gain(
+            &ex.pool,
+        )
+        .await,
         playlists: &playlists,
     }) {
         Ok(b) => b,

@@ -9,6 +9,11 @@
 //! checked (`sp_core::audio_fx::validate`, a name, a playlist id), and a
 //! refusal names keys and positions only (a parse error gives line and
 //! column, never serde's text, which can quote the input).
+//!
+//! #389 review: the body also carries the pushing node's global
+//! presentation gain (`presentation_gain_db`, within the volume's limits;
+//! absent = 0 dB, a node from before it), which the receiving node plays on
+//! the presentations that take PP's copy (`playlist_fx_profile`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -50,6 +55,8 @@ impl PushedPlaylist {
 #[derive(Debug, Serialize)]
 pub struct PushBody<'a> {
     pub node: &'a str,
+    /// #389 review: its global presentation gain (dB).
+    pub presentation_gain_db: f64,
     pub playlists: &'a [PushedPlaylist],
 }
 
@@ -57,6 +64,8 @@ pub struct PushBody<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Push {
     pub node: String,
+    /// #389 review: the pushing node's global presentation gain (0 = none).
+    pub presentation_gain_db: f64,
     pub playlists: Vec<PushedPlaylist>,
 }
 
@@ -72,6 +81,8 @@ pub struct PushAnswer {
 #[serde(deny_unknown_fields)]
 struct RawBody {
     node: String,
+    #[serde(default)]
+    presentation_gain_db: f64,
     playlists: Vec<Box<RawValue>>,
 }
 
@@ -118,6 +129,7 @@ pub fn parse(body: &[u8]) -> Result<Push, String> {
     }
     Ok(Push {
         node: raw.node,
+        presentation_gain_db: raw.presentation_gain_db,
         playlists,
     })
 }

@@ -939,7 +939,7 @@ mod pacer_prepare;
 // The song-start pre-roll: standby pairs until the decoder is ready (#147).
 #[path = "pacer_preroll.rs"]
 mod pacer_preroll;
-pub use pacer_preroll::{PrerollGate, StandbyBlack};
+pub use pacer_preroll::{PrerollGate, ScopeEnd, StandbyBlack};
 
 // Media-time A/V alignment of the paced audio (#148 design v2) + the paced
 // decoder's audio read-ahead (#148 v4).

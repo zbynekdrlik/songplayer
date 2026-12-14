@@ -24,6 +24,8 @@ use std::path::PathBuf;
 #[cfg(windows)]
 use crate::playback::paced_output::{InstalledBus, PipelineOutput};
 #[cfg(windows)]
+use crate::playback::pacer::ScopeEnd;
+#[cfg(windows)]
 use crossbeam_channel::{Receiver, TryRecvError};
 #[cfg(windows)]
 use tracing::{debug, error, info};
@@ -282,15 +284,13 @@ fn run_loop_windows(
                             // into the next item's crossfade or cut (#391
                             // review: a slideshow at fade 0 too); a Stop
                             // (single mode) forgets it (`pacer_crossfade.rs`).
-                            if current_start.1.bridges_a_switch() {
-                                pacer.bridge_to_next();
-                            }
+                            pacer.end_scope(ScopeEnd::Ended(&current_start.1));
                             let _ = event_tx.send((playlist_id, PipelineEvent::Ended));
                             break false;
                         }
                         DecodeResult::Stopped => {
                             paused = false;
-                            pacer.forget_switch(); // #391 review: black, nothing held
+                            pacer.end_scope(ScopeEnd::Stopped); // #391 review: black
                             info!(playlist_id, "playback stopped");
                             break false;
                         }
@@ -307,9 +307,7 @@ fn run_loop_windows(
                             // #378: a tap during a slideshow crossfades too;
                             // #391: any switch between presentation items
                             // keeps the old picture up to the new one's first.
-                            if new_start.1.bridges_a_switch() {
-                                pacer.bridge_to_next();
-                            }
+                            pacer.end_scope(ScopeEnd::Replaced(&new_start.1));
                             current_video = new_v;
                             current_audio = new_a;
                             current_start = new_start;
@@ -321,7 +319,7 @@ fn run_loop_windows(
                             // #277: or an early end, marked as no answer when
                             // it came after `Started` (`early_end.rs`).
                             paused = false;
-                            pacer.forget_switch(); // #391 review: the retry waits on black
+                            pacer.end_scope(ScopeEnd::Stopped); // #391 review: black
                             error!(playlist_id, %msg, "decode error");
                             let _ = event_tx.send((playlist_id, PipelineEvent::Error(msg)));
                             break false;
@@ -360,7 +358,7 @@ fn run_loop_windows(
                 // standby pair on every boundary. #391 review: an ended
                 // item's picture kept for a next one goes (single mode's
                 // Stop = black at once, not after the bridge's second).
-                pacer.forget_switch();
+                pacer.end_scope(ScopeEnd::Stopped);
                 debug!(playlist_id, "stopped (no active playback)");
             }
         }

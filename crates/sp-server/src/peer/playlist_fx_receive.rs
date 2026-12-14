@@ -85,7 +85,11 @@ pub(super) async fn route(State(ex): State<Arc<Exchange>>, body: Bytes) -> Respo
     };
     let (taken, unmatched) = matched(&push, &local);
     let now = super::wire::now_ms();
-    if let Err(e) = replace_profile(&ex.pool, PROFILE_PP, &push.node, now, &taken, &unmatched).await
+    let gain = push.presentation_gain_db;
+    if let Err(e) = replace_profile(
+        &ex.pool, PROFILE_PP, &push.node, now, gain, &taken, &unmatched,
+    )
+    .await
     {
         warn!(%e, "peer API: storing a playlist sound push failed");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -96,6 +100,7 @@ pub(super) async fn route(State(ex): State<Arc<Exchange>>, body: Bytes) -> Respo
         pushed = push.playlists.len(),
         matched = taken.len(),
         unmatched = ?unmatched,
+        presentation_gain_db = gain,
         playing_now = applied.map(|(_, changed)| changed).unwrap_or(0),
         "peer API: a peer's playlist sound was stored"
     );

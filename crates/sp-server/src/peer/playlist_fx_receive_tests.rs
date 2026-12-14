@@ -66,6 +66,7 @@ fn a_local_playlist_is_taken_by_its_first_entry_only() {
     }];
     let push = Push {
         node: "pp".to_string(),
+        presentation_gain_db: 0.0,
         playlists: vec![
             pushed("pp fast", Some("PLa1"), -1.0),
             pushed("ytfast", None, -9.0),
@@ -165,6 +166,7 @@ fn an_id_match_wins_over_an_earlier_name_match() {
     ];
     let push = Push {
         node: "pp".to_string(),
+        presentation_gain_db: 0.0,
         playlists: vec![
             pushed("nothing", None, 0.0),
             pushed("ytfast", Some("PLother"), -9.0),

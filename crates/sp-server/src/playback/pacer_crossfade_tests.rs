@@ -214,6 +214,10 @@ fn the_bridge_ends_after_a_second_with_no_next_item() {
         out[30..].iter().all(|(p, _)| p.ptr_eq(&rig.black)),
         "then black"
     );
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().bridge.is_none(),
+        "#391 review: the picture let go"
+    );
 }
 
 #[test]
@@ -576,4 +580,70 @@ fn only_a_presentation_item_takes_the_bridge() {
     let out = rig.since(mark);
     assert!(out[0].0.ptr_eq(&c), "an item: the old picture held");
     assert!(out.iter().all(|(_, x)| x.is_none()), "a cut at fade 0");
+}
+
+#[test]
+fn a_seek_before_a_bridged_items_first_picture_keeps_the_old_picture() {
+    // Review: tap B (A bridged), B's pre-roll held A, a seek before B's first
+    // picture: the refill keeps A, and a tap right after bridges A too.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 10);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    preroll_only(&mut rig);
+    rig.pacer.anchor_seek();
+    let mark = rig.rec.out.len();
+    starve(&mut rig, 3);
+    let out = rig.since(mark);
+    assert!(!out.is_empty());
+    assert!(
+        out.iter().all(|(p, _)| p.ptr_eq(&a)),
+        "the refill keeps A, never black"
+    );
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 5);
+    let out = rig.since(mark);
+    let preroll = out.len() - 5;
+    assert!(preroll >= 1, "{preroll}");
+    assert!(
+        out[..preroll].iter().all(|(p, _)| p.ptr_eq(&a)),
+        "C's pre-roll holds A"
+    );
+}
+
+#[test]
+fn every_scope_end_keeps_or_forgets_the_picture() {
+    use super::ScopeEnd;
+    use sp_core::presentation_trim::Part;
+    // Review: the pipeline's one call after each scope. An item (ended, or
+    // the next one a Play brings) keeps the picture on the wall; a song
+    // keeps nothing; a Stop or a failed decode forgets it.
+    let item = Part {
+        item: Some(3),
+        ..Part::default()
+    };
+    let song = Part::default();
+    let a = picture(50, 8);
+    let bridged = |end: ScopeEnd<'_>| {
+        let mut rig = Rig::new();
+        rig.play(&a, 8, 5);
+        rig.pacer.end_scope(end);
+        let fill = rig.pacer.standby_fill.as_ref().unwrap();
+        fill.bridge.as_ref().map(|b| b.picture.video.ptr_eq(&a))
+    };
+    assert_eq!(bridged(ScopeEnd::Ended(&item)), Some(true));
+    assert_eq!(bridged(ScopeEnd::Replaced(&item)), Some(true));
+    assert_eq!(bridged(ScopeEnd::Ended(&song)), None);
+    assert_eq!(bridged(ScopeEnd::Replaced(&song)), None);
+    let mut rig = Rig::new();
+    rig.play(&a, 8, 5);
+    rig.pacer.end_scope(ScopeEnd::Ended(&item));
+    rig.pacer.end_scope(ScopeEnd::Stopped);
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().bridge.is_none(),
+        "forgotten"
+    );
 }
