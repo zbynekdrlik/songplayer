@@ -221,7 +221,8 @@ pub fn received_sk(status: &FxProfileStatus) -> String {
     );
     if let Some(gain) = status.pp_presentation_gain_db.filter(|g| *g != 0.0) {
         text.push_str(&format!(
-            " Prezentácie z PP hrajú s hlasitosťou PP: {gain} dB."
+            " Hlasitosť prezentácií z PP: {} (platí pri nastavení z PP).",
+            crate::audio_fx_view::gain_label(gain)
         ));
     }
     if !status.pp_unmatched.is_empty() {

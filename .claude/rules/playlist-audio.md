@@ -304,7 +304,8 @@ job; a per-output fx chain).
   (`playlist-audio-pp-missing`, it started from SNV's values). Loaded once per open (a switch while the
   panel is open shows at its next open).
 - **Visible**: `/api/v1/status.audio_fx_profile` = `sp_core::audio_fx_profile::FxProfileStatus`
-  `{active, pp_received_at_ms, pp_from_node, pp_copies, pp_unmatched,
+  `{active, pp_received_at_ms, pp_from_node, pp_presentation_gain_db (#389,
+  the gain PP's last push carried), pp_copies, pp_unmatched,
   without_pp_copy, now_ms, push}` (`without_pp_copy` only once PP's set
   came: before, no playlist lacks one); Nastavenia's lines `received_sk`,
   `missing_sk`, `push_sk`. The panel reads `…/audio` again at every open.
@@ -399,7 +400,9 @@ loud). Scope: presentations (`kind = presentation`) only.
   `playlist_fx_wire_tests.rs`
   `the_pushing_nodes_presentation_gain_travels_and_is_checked`,
   `models_playlist_fx_profiles_tests.rs`
-  `a_push_keeps_the_pushing_nodes_presentation_gain`, `mod_tests_v50.rs`.
+  `a_push_keeps_the_pushing_nodes_presentation_gain`, `mod_tests_v50.rs`,
+  sp-core `the_pp_line_names_pps_presentation_gain`,
+  `the_status_names_pps_presentation_gain`.
 
 ## Tests
 
