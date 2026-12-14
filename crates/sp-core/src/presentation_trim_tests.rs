@@ -206,3 +206,25 @@ fn a_fade_is_shown_in_seconds() {
         assert_eq!(format_seconds(ms), text);
     }
 }
+
+fn switch_into(item: Option<i64>, xfade_ms: u64) -> Part {
+    Part {
+        item,
+        xfade_ms,
+        ..Part::default()
+    }
+}
+
+#[test]
+fn a_switch_into_a_presentation_item_keeps_the_picture_before_it_up() {
+    // #391: a hand tap on another photo (the slideshow off: no fade) holds
+    // the old photo until the new one's first picture, never the black.
+    assert!(switch_into(Some(7), 0).bridges_a_switch());
+    // The slideshow's crossfade, as before.
+    assert!(switch_into(Some(7), 1_000).bridges_a_switch());
+    // A fade asked with no item named still bridges (nothing but the
+    // slideshow asks one).
+    assert!(switch_into(None, 1_000).bridges_a_switch());
+    // A song's change keeps the pre-roll's black.
+    assert!(!switch_into(None, 0).bridges_a_switch());
+}

@@ -344,7 +344,8 @@ wait for a peer that has the song", below).
 - `GET /api/v1/peer/catalog[?since=<RFC 3339>]`, `GET
   /api/v1/peer/videos/{id}`, `GET /api/v1/peer/artifact/{id}/{kind}`,
   and (#355) `PUT /api/v1/peer/playlist-fx`: a peer's playlists' sound
-  (PP's volume + EQ, stored as profile `pp`; `peer::playlist_fx_receive`,
+  (PP's volume + EQ, stored as profile `pp`, and #389 PP's global
+  presentation gain on the receipt; `peer::playlist_fx_receive`,
   its body `peer::playlist_fx_wire`, the sender `peer::playlist_fx_push`
   on the node whose `peers` lists `snv`, through `PeerClient::put_json`).
   The ONE route a node PUSHES to instead of reading: SNV lists no peer, so

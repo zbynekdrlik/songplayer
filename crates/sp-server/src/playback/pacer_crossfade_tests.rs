@@ -214,21 +214,33 @@ fn the_bridge_ends_after_a_second_with_no_next_item() {
         out[30..].iter().all(|(p, _)| p.ptr_eq(&rig.black)),
         "then black"
     );
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().bridge.is_none(),
+        "#391 review: the picture let go"
+    );
 }
 
 #[test]
 fn no_slideshow_no_other_size_and_a_seek_all_cut() {
-    // No crossfade asked (a song, the slideshow off): the black pre-roll,
-    // no blend, and the bridge forgotten.
+    // A song's change (no bridge kept: `Part::bridges_a_switch`, #391):
+    // the black pre-roll, no blend.
     let mut rig = Rig::new();
     let (a, c) = (picture(50, 8), picture(200, 8));
     rig.play(&a, 8, 5);
-    rig.pacer.bridge_to_next();
     rig.pacer.arm_crossfade(0);
+    let counted = rig.pacer.preroll_counts();
     let mark = rig.rec.out.len();
     rig.play(&c, 8, 5);
     let out = rig.since(mark);
     assert!(out.iter().all(|(p, x)| !p.ptr_eq(&a) && x.is_none()));
+    let black = out.iter().filter(|(p, _)| p.ptr_eq(&rig.black)).count() as u64;
+    assert!(black >= 2, "the song's pre-roll is black: {black}");
+    let now = rig.pacer.preroll_counts();
+    assert_eq!(
+        (now.black - counted.black, now.held - counted.held),
+        (black, 0),
+        "#391: the black pre-roll counted as black"
+    );
     // Another size: held through the pre-roll, never blended.
     let wide = picture(90, 12);
     rig.pacer.bridge_to_next();
@@ -255,6 +267,46 @@ fn no_slideshow_no_other_size_and_a_seek_all_cut() {
         rig.pacer.service(|| frames.pop_front(), &mut rig.rec);
     }
     assert!(rig.since(mark).iter().all(|(_, x)| x.is_none()));
+}
+
+#[test]
+fn a_hand_switch_with_no_fade_holds_the_old_picture_and_cuts() {
+    // #391: the slideshow off, a tap on the next photo: the old photo stays
+    // up through the new item's pre-roll (never the standby black that
+    // flashed the wall at every switch on 12.12.), and the new item's first
+    // picture cuts in plain.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 10);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    let counted = rig.pacer.preroll_counts();
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 10);
+    let out = rig.since(mark);
+    let preroll = out.len() - 10;
+    let now = rig.pacer.preroll_counts();
+    assert_eq!(
+        (now.black - counted.black, now.held - counted.held),
+        (0, preroll as u64),
+        "the live gate's counter: no black boundary, every pre-roll boundary held"
+    );
+    assert!(preroll >= 2, "the pre-roll filled boundaries: {preroll}");
+    for (k, (p, x)) in out[..preroll].iter().enumerate() {
+        assert!(
+            p.ptr_eq(&a),
+            "{k}: the pre-roll holds the old photo, never the black"
+        );
+        assert!(x.is_none(), "{k}: nothing blended in the pre-roll");
+    }
+    for (k, (p, x)) in out[preroll..].iter().enumerate() {
+        assert!(p.ptr_eq(&c), "{k}: the new photo");
+        assert!(x.is_none(), "{k}: a cut, no fade asked");
+    }
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().cross.is_none(),
+        "the old photo is let go at the cut"
+    );
 }
 
 #[test]
@@ -353,6 +405,267 @@ fn the_old_picture_is_let_go_once_the_fade_is_over() {
     rig.play_on(&c, 8, 5);
     assert!(
         rig.pacer.standby_fill.as_ref().unwrap().cross.is_none(),
+        "let go"
+    );
+}
+
+#[test]
+fn the_pre_roll_counts_reach_the_pacing_stats() {
+    // #391: what `/api/v1/ndi/health` reads (`PacingStats.preroll_boundaries`).
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 5);
+    let first = rig.pacer.stats().preroll_boundaries;
+    assert!(
+        first.black >= 2 && first.held == 0,
+        "a first Play's pre-roll is black: {first:?}"
+    );
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    rig.play(&c, 8, 5);
+    let then = rig.pacer.stats().preroll_boundaries;
+    assert_eq!(then.black, first.black, "a hand switch adds no black");
+    assert!(then.held >= 2, "it held the photo before: {then:?}");
+}
+
+/// An item's pre-roll alone (ready on the 3rd poll): its decoder opened, but
+/// none of its pictures went out yet.
+fn preroll_only(rig: &mut Rig) {
+    let mut polls = 0;
+    let clk = rig.clk.clone();
+    rig.pacer.preroll(
+        black(&rig.black),
+        &mut rig.rec,
+        || {
+            polls += 1;
+            (polls >= 3).then_some(())
+        },
+        |_, until| clk.set(until),
+    );
+}
+
+/// `n` boundaries the item has no picture for (its producer behind).
+fn starve(rig: &mut Rig, n: i64) {
+    for _ in 0..n {
+        let at = rig.pacer.next_boundary_100ns();
+        rig.clk.set(at);
+        rig.pacer.service(|| None, &mut rig.rec);
+    }
+}
+
+#[test]
+fn a_second_tap_before_the_first_item_showed_keeps_the_old_picture() {
+    // Review: tap B, then tap C while B still opens. B's first picture never
+    // went out, so the pacer has no last frame of B: C's pre-roll must hold
+    // A, the picture still on the wall, never the black.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 10);
+    rig.pacer.bridge_to_next(); // tap B
+    rig.pacer.arm_crossfade(0);
+    preroll_only(&mut rig); // B opened, C's Play read before its picture
+    rig.pacer.bridge_to_next(); // tap C
+    rig.pacer.arm_crossfade(0);
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 5);
+    let out = rig.since(mark);
+    let preroll = out.len() - 5;
+    assert!(
+        preroll >= 1,
+        "pre-roll boundaries: {preroll} of {}",
+        out.len()
+    );
+    for (k, (p, _)) in out[..preroll].iter().enumerate() {
+        assert!(p.ptr_eq(&a), "{k}: C's pre-roll holds A, never the black");
+    }
+}
+
+#[test]
+fn a_tap_right_after_a_seek_keeps_the_held_picture() {
+    // Review: a seek takes the last frame into the refill's hold; a tap
+    // before the seek's first new picture must bridge that held picture.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 10);
+    rig.pacer.anchor_seek();
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 5);
+    let out = rig.since(mark);
+    let preroll = out.len() - 5;
+    assert!(preroll >= 2, "{preroll}");
+    assert!(
+        out[..preroll].iter().all(|(p, _)| p.ptr_eq(&a)),
+        "the pre-roll holds the seek's held picture"
+    );
+}
+
+#[test]
+fn a_starved_boundary_of_a_bridged_item_keeps_the_old_picture() {
+    // Review: a boundary the new item has no picture for yet (a Pause read
+    // in its pre-roll, a slow producer) is filled with the old picture the
+    // pre-roll held, never the black.
+    let mut rig = Rig::new();
+    let a = picture(50, 8);
+    rig.play(&a, 8, 10);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    preroll_only(&mut rig);
+    let mark = rig.rec.out.len();
+    starve(&mut rig, 3);
+    let out = rig.since(mark);
+    assert!(!out.is_empty());
+    assert!(
+        out.iter().all(|(p, _)| p.ptr_eq(&a)),
+        "the starved boundaries keep A"
+    );
+}
+
+#[test]
+fn a_stop_forgets_the_bridge() {
+    // Review: an item that ends with no next one (a presentation in single
+    // mode: the engine sends Stop = black) must go black at the Stop, never
+    // show its last picture for another second.
+    let mut rig = Rig::new();
+    let a = picture(50, 8);
+    rig.play(&a, 8, 5);
+    rig.pacer.bridge_to_next();
+    rig.pacer.forget_switch();
+    let mark = rig.rec.out.len();
+    rig.idle(3);
+    assert!(
+        rig.since(mark).iter().all(|(p, _)| p.ptr_eq(&rig.black)),
+        "black at once"
+    );
+    assert!(rig.pacer.standby_fill.as_ref().unwrap().bridge.is_none());
+    // An item whose open failed while its pre-roll held the old picture:
+    // nothing armed is left to hold it (a GPU ring slot) in the retry wait.
+    rig.play(&a, 8, 5);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    preroll_only(&mut rig);
+    assert!(rig.pacer.standby_fill.as_ref().unwrap().cross.is_some());
+    rig.pacer.forget_switch();
+    assert!(rig.pacer.standby_fill.as_ref().unwrap().cross.is_none());
+}
+
+#[test]
+fn only_a_presentation_item_takes_the_bridge() {
+    use sp_core::presentation_trim::Part;
+    // Review: a song's Play (no item) never holds the picture before it,
+    // whatever bridge was left; an item's does, a cut at fade 0.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 5);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_switch(&Part::default());
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 5);
+    assert!(
+        rig.since(mark)
+            .iter()
+            .all(|(p, x)| !p.ptr_eq(&a) && x.is_none()),
+        "a song: the black pre-roll"
+    );
+    rig.pacer.bridge_to_next();
+    let item = Part {
+        item: Some(3),
+        ..Part::default()
+    };
+    rig.pacer.arm_switch(&item);
+    let mark = rig.rec.out.len();
+    let d = picture(120, 8);
+    rig.play(&d, 8, 5);
+    let out = rig.since(mark);
+    assert!(out[0].0.ptr_eq(&c), "an item: the old picture held");
+    assert!(out.iter().all(|(_, x)| x.is_none()), "a cut at fade 0");
+}
+
+#[test]
+fn a_seek_before_a_bridged_items_first_picture_keeps_the_old_picture() {
+    // Review: tap B (A bridged), B's pre-roll held A, a seek before B's first
+    // picture: the refill keeps A, and a tap right after bridges A too.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 10);
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    preroll_only(&mut rig);
+    rig.pacer.anchor_seek();
+    let mark = rig.rec.out.len();
+    starve(&mut rig, 3);
+    let out = rig.since(mark);
+    assert!(!out.is_empty());
+    assert!(
+        out.iter().all(|(p, _)| p.ptr_eq(&a)),
+        "the refill keeps A, never black"
+    );
+    rig.pacer.bridge_to_next();
+    rig.pacer.arm_crossfade(0);
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 5);
+    let out = rig.since(mark);
+    let preroll = out.len() - 5;
+    assert!(preroll >= 1, "{preroll}");
+    assert!(
+        out[..preroll].iter().all(|(p, _)| p.ptr_eq(&a)),
+        "C's pre-roll holds A"
+    );
+}
+
+#[test]
+fn every_scope_end_keeps_or_forgets_the_picture() {
+    use super::ScopeEnd;
+    use sp_core::presentation_trim::Part;
+    // Review: the pipeline's one call after each scope. An item (ended, or
+    // the next one a Play brings) keeps the picture on the wall; a song
+    // keeps nothing; a Stop or a failed decode forgets it.
+    let item = Part {
+        item: Some(3),
+        ..Part::default()
+    };
+    let song = Part::default();
+    let a = picture(50, 8);
+    let bridged = |end: ScopeEnd<'_>| {
+        let mut rig = Rig::new();
+        rig.play(&a, 8, 5);
+        rig.pacer.end_scope(end);
+        let fill = rig.pacer.standby_fill.as_ref().unwrap();
+        fill.bridge.as_ref().map(|b| b.picture.video.ptr_eq(&a))
+    };
+    assert_eq!(bridged(ScopeEnd::Ended(&item)), Some(true));
+    assert_eq!(bridged(ScopeEnd::Replaced(&item)), Some(true));
+    assert_eq!(bridged(ScopeEnd::Ended(&song)), None);
+    assert_eq!(bridged(ScopeEnd::Replaced(&song)), None);
+    let mut rig = Rig::new();
+    rig.play(&a, 8, 5);
+    rig.pacer.end_scope(ScopeEnd::Ended(&item));
+    rig.pacer.end_scope(ScopeEnd::Stopped);
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().bridge.is_none(),
+        "forgotten"
+    );
+}
+
+#[test]
+fn a_seeks_held_picture_is_let_go_at_its_first_new_picture() {
+    // Review: the refill's held picture (a pooled frame or a ring slot) is
+    // no longer needed once the seek's first new picture went out.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 5);
+    rig.pacer.anchor_seek();
+    assert!(rig.pacer.standby_fill.as_ref().unwrap().hold.is_some());
+    let start = rig.pacer.next_boundary_100ns();
+    let mut frames: VecDeque<PacedFrame> = (0..3).map(|k| frame(&c, 8, b(k))).collect();
+    for k in 0..3 {
+        rig.clk.set(start + b(k));
+        rig.pacer.service(|| frames.pop_front(), &mut rig.rec);
+    }
+    assert!(rig.rec.out.last().unwrap().0.ptr_eq(&c));
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().hold.is_none(),
         "let go"
     );
 }

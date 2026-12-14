@@ -875,6 +875,7 @@ impl Pacer {
             fleet_shift_slots: self.wall.shift().slots,
             last_regrid_remainder_us: self.wall.shift().last_remainder_100ns / 10,
             crossfade_boundaries: self.crossfaded(), // #378; the consumer's: merge_pacing_stats
+            preroll_boundaries: self.preroll_counts(), // #391
             ..Default::default()
         }
     }
@@ -938,7 +939,7 @@ mod pacer_prepare;
 // The song-start pre-roll: standby pairs until the decoder is ready (#147).
 #[path = "pacer_preroll.rs"]
 mod pacer_preroll;
-pub use pacer_preroll::{PrerollGate, StandbyBlack};
+pub use pacer_preroll::{PrerollGate, ScopeEnd, StandbyBlack};
 
 // Media-time A/V alignment of the paced audio (#148 design v2) + the paced
 // decoder's audio read-ahead (#148 v4).

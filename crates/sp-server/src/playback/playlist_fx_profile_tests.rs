@@ -42,6 +42,7 @@ async fn pool() -> sqlx::SqlitePool {
         PROFILE_PP,
         "pp",
         1_000,
+        0.0,
         &copies,
         &["yt90s".to_string()],
     )
@@ -229,4 +230,127 @@ fn only_a_switch_into_pp_loads_the_copy() {
     assert!(!enters_pp(FxProfile::Snv, &w("audio_fx_profile", "snv")));
     assert!(!enters_pp(FxProfile::Snv, &w("gemini_model", "pp")));
     assert!(!enters_pp(FxProfile::Pp, &w("audio_fx_profile", "snv")));
+}
+
+/// #389: a presentation plays its own volume + the global presentation
+/// gain under either set; a song playlist never takes it; 0 dB / unset
+/// changes nothing.
+#[tokio::test]
+async fn a_presentation_plays_its_own_volume_with_the_global_gain() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let pool = pool().await;
+    sqlx::query(
+        "INSERT INTO playlists (id, name, youtube_url, kind) \
+         VALUES (4, 'fotky', '', 'presentation')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    set_playlist_fx(&pool, 4, &gain(-2.0)).await.unwrap();
+    let plays = |set: &super::ActiveSet, id: i64| {
+        set.playlists
+            .iter()
+            .find(|p| p.0 == id)
+            .map(|p| p.2.gain_db)
+            .unwrap()
+    };
+
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!((plays(&set, 4), plays(&set, 1)), (-2.0, -2.0), "unset: own");
+
+    crate::db::models::set_setting(&pool, SETTING_PRESENTATION_GAIN_DB, "-6")
+        .await
+        .unwrap();
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(
+        (plays(&set, 4), plays(&set, 1), plays(&set, 2)),
+        (-8.0, -2.0, -4.0),
+        "the presentation only"
+    );
+    // Under PP's set: the presentation has no copy, so its own + global.
+    set_profile(&pool, "pp").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!((plays(&set, 4), plays(&set, 1)), (-8.0, -8.0));
+
+    // The register follows the pass, and back at 0 dB it is the own again.
+    let register = FxRegister::default();
+    sync(&pool, &register).await.unwrap();
+    assert_eq!(register.slot(4).read().1.gain_db, -8.0);
+    crate::db::models::set_setting(&pool, SETTING_PRESENTATION_GAIN_DB, "")
+        .await
+        .unwrap();
+    sync(&pool, &register).await.unwrap();
+    assert_eq!(register.slot(4).read().1, gain(-2.0));
+}
+
+/// #389 review: under `pp` a presentation that takes PP's copy (or an edit
+/// of it made here) plays with PP's global presentation gain (the one its
+/// last push carried, -4 dB here); one PP sent no copy of plays its own row
+/// or an edit of its own with this node's (-6 dB). Under `snv` every one
+/// plays its own + this node's gain.
+#[tokio::test]
+async fn under_pp_a_copied_presentation_plays_with_pps_gain() {
+    use crate::db::models_playlist_fx_profiles::{PROFILE_PP_EDIT, set_copy};
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let pool = pool().await;
+    // 4 no copy, 5 PP's copy, 6 PP's copy + an edit here, 7 an edit of its own.
+    sqlx::query(
+        "INSERT INTO playlists (id, name, youtube_url, kind) VALUES \
+         (4, 'p4', '', 'presentation'), (5, 'p5', '', 'presentation'), \
+         (6, 'p6', '', 'presentation'), (7, 'p7', '', 'presentation')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for id in 4..=7 {
+        set_playlist_fx(&pool, id, &gain(-2.0)).await.unwrap();
+    }
+    let copies = [(1, gain(-8.0)), (5, gain(-9.0)), (6, gain(-9.0))];
+    replace_profile(&pool, PROFILE_PP, "pp", 1_000, -4.0, &copies, &[])
+        .await
+        .unwrap();
+    set_copy(&pool, 6, PROFILE_PP_EDIT, &gain(-1.0), 2_000, "local")
+        .await
+        .unwrap();
+    set_copy(&pool, 7, PROFILE_PP_EDIT, &gain(-3.0), 2_000, "local")
+        .await
+        .unwrap();
+    crate::db::models::set_setting(&pool, SETTING_PRESENTATION_GAIN_DB, "-6")
+        .await
+        .unwrap();
+    let plays = |set: &super::ActiveSet| -> Vec<f64> {
+        (4..=7)
+            .map(|id| set.playlists.iter().find(|p| p.0 == id).unwrap().2.gain_db)
+            .collect()
+    };
+    set_profile(&pool, "pp").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(plays(&set), vec![-8.0, -13.0, -5.0, -9.0]);
+    set_profile(&pool, "snv").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(plays(&set), vec![-8.0; 4], "own + this node's gain");
+}
+
+/// #389 review: the status names PP's global presentation gain from its
+/// last push (none before one came).
+#[tokio::test]
+async fn the_status_names_pps_presentation_gain() {
+    let pool = pool().await;
+    let status = super::status(&pool, 5_000).await;
+    assert_eq!(
+        status.pp_presentation_gain_db,
+        Some(0.0),
+        "pool() pushed at 0 dB"
+    );
+    replace_profile(&pool, PROFILE_PP, "pp", 2_000, -6.0, &[], &[])
+        .await
+        .unwrap();
+    let status = super::status(&pool, 5_000).await;
+    assert_eq!(status.pp_presentation_gain_db, Some(-6.0));
+    let empty = crate::db::create_memory_pool().await.unwrap();
+    crate::db::run_migrations(&empty).await.unwrap();
+    assert_eq!(
+        super::status(&empty, 5_000).await.pp_presentation_gain_db,
+        None
+    );
 }

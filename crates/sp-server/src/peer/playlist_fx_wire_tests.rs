@@ -20,7 +20,50 @@ fn entry(name: &str, id: Option<&str>, gain: f64) -> PushedPlaylist {
 }
 
 fn body_of(node: &str, playlists: &[PushedPlaylist]) -> Vec<u8> {
-    serde_json::to_vec(&PushBody { node, playlists }).unwrap()
+    serde_json::to_vec(&PushBody {
+        node,
+        presentation_gain_db: 0.0,
+        playlists,
+    })
+    .unwrap()
+}
+
+/// #389 review: the pushing node's global presentation gain travels in the
+/// body; a node from before it sends none (0 dB); one past the volume's
+/// limits refuses the push.
+#[test]
+fn the_pushing_nodes_presentation_gain_travels_and_is_checked() {
+    let sent = [entry("fotky", None, -2.0)];
+    let with = |g: f64| {
+        serde_json::to_vec(&PushBody {
+            node: "pp",
+            presentation_gain_db: g,
+            playlists: &sent,
+        })
+        .unwrap()
+    };
+    let field = |body: &[u8]| String::from_utf8_lossy(body).contains("presentation_gain_db");
+    assert!(field(&with(-6.0)), "sent when set");
+    assert!(
+        !field(&with(0.0)),
+        "left out at 0 dB: an older, strict SNV still takes the push"
+    );
+    let push = parse(&with(-6.0)).unwrap();
+    assert_eq!(
+        (push.presentation_gain_db, push.playlists),
+        (-6.0, sent.to_vec())
+    );
+    assert_eq!(parse(&with(12.0)).unwrap().presentation_gain_db, 12.0);
+    assert_eq!(parse(&with(-30.0)).unwrap().presentation_gain_db, -30.0);
+    let older = parse(br#"{"node":"pp","playlists":[]}"#).unwrap();
+    assert_eq!(older.presentation_gain_db, 0.0, "a node from before it");
+    for g in [-30.5, 12.5] {
+        assert_eq!(
+            parse(&with(g)),
+            Err("presentation_gain_db must be a number of dB from -30 to 12".to_string()),
+            "{g}"
+        );
+    }
 }
 
 #[test]

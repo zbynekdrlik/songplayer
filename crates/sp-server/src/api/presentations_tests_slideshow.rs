@@ -62,6 +62,35 @@ async fn a_time_out_of_range_or_a_bad_body_is_refused_and_stores_nothing() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// #392: a tap with the slideshow OFF crossfades by the presentation's
+/// fade too (its transition for every switch); the photo stands until the
+/// next tap.
+#[tokio::test]
+async fn a_tap_with_the_slideshow_off_crossfades_by_its_fade() {
+    let (state, mut engine) = test_state_with_engine_rx().await;
+    let (id, picture, video) = one_item(&state, "image", true).await;
+    let body = r#"{"on":false,"slide_ms":4000,"fade_ms":600,"loop":false}"#;
+    assert_eq!(
+        send(&state, "PUT", &uri(id), body.into()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    while engine.try_recv().is_ok() {} // the presentation's own pipeline
+    let play = format!(r#"{{"video_id":{video},"item_id":{picture}}}"#);
+    let path = format!("/api/v1/playlists/{id}/play-video");
+    assert_eq!(
+        send(&state, "POST", &path, play.into_bytes()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    match engine.try_recv() {
+        Ok(EngineCommand::PlayVideo { part, .. }) => {
+            let got = (part.still, part.item, part.xfade_ms);
+            assert_eq!(got, (true, Some(picture), 600));
+            assert!(part.trim.end_ms > Some(4_000), "stands until the next tap");
+        }
+        other => panic!("expected PlayVideo, got {other:?}"),
+    }
+}
+
 /// A tap with the slideshow on: the photo stands the slide time and
 /// crossfades in; the part names its item.
 #[tokio::test]

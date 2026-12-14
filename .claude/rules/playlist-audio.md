@@ -1,12 +1,17 @@
 ---
 paths:
   - "crates/sp-core/src/audio_fx*.rs"
+  - "crates/sp-core/src/presentation_gain*.rs"
+  - "sp-ui/src/components/presentation_gain_field.rs"
+  - "e2e/settings-presentation-gain.spec.ts"
   - "crates/sp-server/src/playback/playlist_fx*.rs"
   - "crates/sp-server/src/playback/pipeline_paced.rs"
   - "crates/sp-server/src/api/playlist_audio*.rs"
   - "crates/sp-server/src/db/models_playlist_fx*.rs"
   - "crates/sp-server/src/db/mod_tests_v33.rs"
   - "crates/sp-server/src/db/mod_tests_v46.rs"
+  - "crates/sp-server/src/db/migration_v50.rs"
+  - "crates/sp-server/src/db/mod_tests_v50.rs"
   - "crates/sp-server/src/peer/playlist_fx*.rs"
   - "e2e/settings-audio-fx-profile.spec.ts"
   - "sp-ui/src/components/playlist_audio*.rs"
@@ -213,8 +218,10 @@ job; a per-output fx chain).
 - **PP's set reaches SNV by a PUSH** (SNV lists no peer, so it fetches
   nothing): `peer::playlist_fx_push` on every node; only one whose `peers`
   lists `snv` sends (`NodeConfig::peer("snv")`). It PUTs
-  `{node, playlists: [{youtube_playlist_id, name, audio_gain_db,
-  audio_eq}]}` (every playlist but the kind-`test` one; the id is the
+  `{node, presentation_gain_db, playlists: [{youtube_playlist_id, name,
+  audio_gain_db, audio_eq}]}` (#389: its global presentation gain, left out
+  at 0 dB so an older SNV takes the push; every playlist but the kind-`test`
+  one, each its own sound; the id is the
   `list=` value of the row's `youtube_url`, `youtube_playlist_id`; a sound
   that does not read goes as the default) to `PUT /api/v1/peer/playlist-fx`
   (`PeerClient::put_json`: the key + Cloudflare headers, 30 s, the answer
@@ -231,7 +238,8 @@ job; a per-output fx chain).
   guard: 404 not serving, 401 key, 503 while the operator paused transfers,
   `no-store`; #230's background hold lets THIS route through, `api::passes_the_hold`).
   The body is parsed strictly (`peer::playlist_fx_wire::parse`: `{node,
-  playlists: [RawValue]}` then each entry typed, `deny_unknown_fields`,
+  presentation_gain_db?, playlists: [RawValue]}` (the gain −30…+12, absent
+  = 0 dB) then each entry typed, `deny_unknown_fields`,
   ≤ 256 KiB, ≤ 256 playlists, names 1..=200 characters with no control
   character, a playlist id 2..=64 of `A-Za-z0-9_-`, `validate` per entry;
   a refusal names `playlists[i]` and line / column, never the input). Each
@@ -296,7 +304,8 @@ job; a per-output fx chain).
   (`playlist-audio-pp-missing`, it started from SNV's values). Loaded once per open (a switch while the
   panel is open shows at its next open).
 - **Visible**: `/api/v1/status.audio_fx_profile` = `sp_core::audio_fx_profile::FxProfileStatus`
-  `{active, pp_received_at_ms, pp_from_node, pp_copies, pp_unmatched,
+  `{active, pp_received_at_ms, pp_from_node, pp_presentation_gain_db (#389,
+  the gain PP's last push carried), pp_copies, pp_unmatched,
   without_pp_copy, now_ms, push}` (`without_pp_copy` only once PP's set
   came: before, no playlist lacks one); Nastavenia's lines `received_sk`,
   `missing_sk`, `push_sk`. The panel reads `…/audio` again at every open.
@@ -335,6 +344,65 @@ job; a per-output fx chain).
   `pp_edit` map, shown as `pp_edit` on `/__mock/playlist-audio`, and its
   settings PATCH drops it on a switch into `pp`). Locally the mock E2E
   needs `node e2e/mock-api.mjs &` on 8920 and a `trunk build` first.
+
+## #389: one gain for every presentation
+
+The owner at the 12.12.2026 event: "potrebujeme mat aj globalny gain pre tie
+sceny" (each presentation was set to −6 dB by hand; a new one started too
+loud). Scope: presentations (`kind = presentation`) only.
+
+- **The setting** `presentation_gain_db` (`sp_core::presentation_gain`): a
+  node setting, `""` = 0 dB, else dB within −30…+12 (`checked` in the
+  settings PATCH, 400 with the reason; `gain_db` reads a stored value,
+  unreadable = 0). Per node, never per profile.
+- **Where it applies:** the register, so every output. `playlist_fx_profile::
+  active_set` (startup `load_all`, the 2 s pass, a push from PP) gives a
+  presentation `plays(id, active sound, presentations, gain)` =
+  `with_global`: own volume + the gain, clamped, the EQ untouched; Nastavenia's
+  PP line names PP's gain when it is set (`received_sk`,
+  `FxProfileStatus::pp_presentation_gain_db`); the audio
+  PUT sets the register through `plays_now(pool, id, profile, fx)` (own +
+  gain at once, no jump until the next pass). 0 dB leaves the sound as it is
+  (bit-identical).
+- **PP's set plays with PP's gain** (#389 review): PP's push matches
+  presentations too (by name). Every pushed playlist carries its OWN
+  volume; the push's body carries PP's global gain once
+  (`presentation_gain_db`, within −30…+12, absent = 0 dB: a PP from before
+  it; `playlist_fx_wire`), kept on the receipt (V50,
+  `models_playlist_fx_profiles::pushed_presentation_gain`). Under `pp` a
+  presentation that takes PP's copy, or an edit of it made here, plays with
+  PP's gain; one PP sent no copy of plays its own row or an edit of its own
+  with SNV's gain (`playlist_fx_profile::global_gain`, `active_set`,
+  `plays_now`). Under `snv` every presentation is its own + SNV's gain. So
+  both panels show the own volume and no gain is ever stored in a sound. A
+  gain PATCH asks the push to send again (`settings.rs`,
+  `playlist_fx_push::changed`). Known edge: PP starts or stops sending a
+  copy of a presentation that has an edit here: the edit then plays with
+  the other node's gain (a step of the difference between the two gains).
+- **The panel** (`GET …/audio`) shows and edits each presentation's OWN
+  volume; the global gain is never written into a row.
+- **UI:** Nastavenia "Zvuk playlistov" → "Hlasitosť všetkých prezentácií (dB)"
+  (`presentation_gain_field.rs`, `settings-presentation-gain-input`), saved on
+  change, sent only when it differs as a gain (`to_send`). Mock:
+  `presentationGainRefusal`, stored trimmed. Spec
+  `e2e/settings-presentation-gain.spec.ts`.
+- **Tests:** `presentation_gain_tests.rs`, `playlist_fx_profile_tests.rs`
+  `a_presentation_plays_its_own_volume_with_the_global_gain`,
+  `playlist_audio_tests.rs` `a_presentations_own_sound_plays_with_the_global_gain`,
+  `settings_tests_audio.rs` `the_presentation_gain_is_checked`,
+  `a_presentation_gain_change_asks_for_a_push` (counted through
+  `playlist_fx_push::changes`, never by waiting on the shared wake-up);
+  the review's PP cases `under_pp_a_copied_presentation_plays_with_pps_gain`,
+  `playlist_audio_tests_pp_edit.rs`
+  `a_presentation_edited_under_pp_plays_with_the_gain_of_its_set`,
+  `playlist_fx_push_tests.rs`
+  `a_presentation_plays_under_pp_with_the_gain_pp_pushed`,
+  `playlist_fx_wire_tests.rs`
+  `the_pushing_nodes_presentation_gain_travels_and_is_checked`,
+  `models_playlist_fx_profiles_tests.rs`
+  `a_push_keeps_the_pushing_nodes_presentation_gain`, `mod_tests_v50.rs`,
+  sp-core `the_pp_line_names_pps_presentation_gain`,
+  `the_status_names_pps_presentation_gain`.
 
 ## Tests
 

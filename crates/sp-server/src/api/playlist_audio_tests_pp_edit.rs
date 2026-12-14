@@ -66,9 +66,17 @@ async fn under_pp_a_put_plays_at_once_and_leaves_snvs_own_row() {
     let id = 358_001;
     let state = state_with(id).await;
     set_playlist_fx(&state.pool, id, &gain(-2.0)).await.unwrap();
-    replace_profile(&state.pool, "pp", "pp", 4_242, &[(id, gain(-12.0))], &[])
-        .await
-        .unwrap();
+    replace_profile(
+        &state.pool,
+        "pp",
+        "pp",
+        4_242,
+        0.0,
+        &[(id, gain(-12.0))],
+        &[],
+    )
+    .await
+    .unwrap();
     switch(&state, "pp").await;
 
     let v = view(&state, id).await;
@@ -102,7 +110,7 @@ async fn a_push_from_pp_never_overwrites_an_edit_and_the_next_switch_loads_again
     let id = 358_002;
     let state = state_with(id).await;
     set_playlist_fx(&state.pool, id, &gain(-2.0)).await.unwrap();
-    replace_profile(&state.pool, "pp", "pp", 1, &[(id, gain(-12.0))], &[])
+    replace_profile(&state.pool, "pp", "pp", 1, 0.0, &[(id, gain(-12.0))], &[])
         .await
         .unwrap();
     switch(&state, "pp").await;
@@ -111,7 +119,7 @@ async fn a_push_from_pp_never_overwrites_an_edit_and_the_next_switch_loads_again
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     // PP pushes a newer set: the edit keeps playing.
-    replace_profile(&state.pool, "pp", "pp", 2, &[(id, gain(-9.0))], &[])
+    replace_profile(&state.pool, "pp", "pp", 2, 0.0, &[(id, gain(-9.0))], &[])
         .await
         .unwrap();
     let set = crate::playback::playlist_fx_profile::active_set(&state.pool)
@@ -221,5 +229,59 @@ async fn a_save_loaded_under_another_profile_is_refused() {
     assert_eq!(
         get_playlist_fx(&state.pool, id).await.unwrap(),
         Some(gain(-5.0))
+    );
+}
+
+/// #389 review: a PUT under `pp` of a presentation PP sent a copy of plays
+/// at once with PP's global presentation gain (its last push's, -4 dB); one
+/// PP sent none is an edit of its own and plays with this node's (-6 dB).
+#[tokio::test]
+async fn a_presentation_edited_under_pp_plays_with_the_gain_of_its_set() {
+    use sp_core::audio_fx_profile::SETTING_AUDIO_FX_PROFILE;
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let state = test_state().await;
+    let (copied, own) = (389_011, 389_012);
+    for id in [copied, own] {
+        sqlx::query(
+            "INSERT INTO playlists (id, name, youtube_url, kind) \
+             VALUES (?, ?, '', 'presentation')",
+        )
+        .bind(id)
+        .bind(format!("pres{id}"))
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    }
+    let copy = PlaylistFx {
+        gain_db: -9.0,
+        eq: Vec::new(),
+    };
+    replace_profile(&state.pool, "pp", "pp", 1_000, -4.0, &[(copied, copy)], &[])
+        .await
+        .unwrap();
+    for (key, value) in [
+        (SETTING_AUDIO_FX_PROFILE, "pp"),
+        (SETTING_PRESENTATION_GAIN_DB, "-6"),
+    ] {
+        crate::db::models::set_setting(&state.pool, key, value)
+            .await
+            .unwrap();
+    }
+    for id in [copied, own] {
+        let (status, _) = send(
+            &state,
+            "PUT",
+            &format!("/api/v1/playlists/{id}/audio?profile=pp"),
+            r#"{"gain_db":-1,"eq":[]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        (
+            global().slot(copied).read().1.gain_db,
+            global().slot(own).read().1.gain_db
+        ),
+        (-5.0, -7.0)
     );
 }

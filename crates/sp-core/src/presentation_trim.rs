@@ -123,6 +123,15 @@ pub struct Part {
 }
 
 impl Part {
+    /// #391: whether a switch INTO this part keeps the picture before it up
+    /// (the pacer's bridge) until its own first picture: a presentation
+    /// item always (a hand switch is a cut, or the slideshow's crossfade,
+    /// never the pre-roll's black between two photos), a song never (its
+    /// change keeps the black pre-roll).
+    pub fn bridges_a_switch(&self) -> bool {
+        self.item.is_some() || self.xfade_ms > 0
+    }
+
     /// The fade's gain (0 = black / silence, 1 = untouched) at `at_ms` of a
     /// play from `from_ms` whose file ends at `file_end_ms`.
     ///

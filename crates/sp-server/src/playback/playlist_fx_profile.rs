@@ -29,9 +29,10 @@ use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-use crate::db::models_playlist_fx::all_playlist_fx;
+use crate::db::models_playlist_fx::{all_playlist_fx, presentation_ids};
 use crate::db::models_playlist_fx_profiles::{
-    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, local_playlists, receipt,
+    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, copy_of, local_playlists,
+    pushed_presentation_gain, receipt,
 };
 use crate::playback::playlist_fx::FxRegister;
 
@@ -63,6 +64,69 @@ pub async fn read_profile(pool: &SqlitePool) -> FxProfile {
     }
 }
 
+/// #389: the global presentation gain stored now (0 dB on a failed read,
+/// with a WARN: the presentations keep their own volume).
+pub async fn read_presentation_gain(pool: &SqlitePool) -> f64 {
+    use sp_core::presentation_gain::{SETTING_PRESENTATION_GAIN_DB, gain_db};
+    match crate::db::models::get_setting(pool, SETTING_PRESENTATION_GAIN_DB).await {
+        Ok(raw) => gain_db(raw.as_deref()),
+        Err(e) => {
+            warn!(%e, "playlist sound: reading {SETTING_PRESENTATION_GAIN_DB} failed - 0 dB");
+            0.0
+        }
+    }
+}
+
+/// #389: the sound the register plays for playlist `id` whose active sound
+/// is `fx`: a presentation's with the global gain, any other as it is.
+pub fn plays(id: i64, fx: PlaylistFx, presentations: &[i64], global_db: f64) -> PlaylistFx {
+    if presentations.contains(&id) {
+        sp_core::presentation_gain::with_global(fx, global_db)
+    } else {
+        fx
+    }
+}
+
+/// #389 review: the global presentation gain a playlist's sound plays with:
+/// PP's (the one its last push carried) on a sound from PP's copy or an
+/// edit of it (`copied`, under `pp` only), this node's on any other.
+async fn global_gain(pool: &SqlitePool, copied: bool) -> Result<f64, sqlx::Error> {
+    if copied {
+        pushed_presentation_gain(pool, PROFILE_PP).await
+    } else {
+        Ok(read_presentation_gain(pool).await)
+    }
+}
+
+/// #389: [`plays`] for one playlist, its kind and the gain read now (a PUT
+/// of its sound under `profile`), as [`active_set`] plays it: under `pp` a
+/// playlist PP sent a copy of takes PP's gain (#389 review). A failed read
+/// plays `fx` as it is, with a WARN.
+pub async fn plays_now(
+    pool: &SqlitePool,
+    id: i64,
+    profile: FxProfile,
+    fx: PlaylistFx,
+) -> PlaylistFx {
+    let read = async {
+        let copied = match profile {
+            FxProfile::Pp => copy_of(pool, id, PROFILE_PP).await?.is_some(),
+            FxProfile::Snv => false,
+        };
+        Ok::<_, sqlx::Error>((
+            presentation_ids(pool).await?,
+            global_gain(pool, copied).await?,
+        ))
+    };
+    match read.await {
+        Ok((ids, global)) => plays(id, fx, &ids, global),
+        Err(e) => {
+            warn!(id, %e, "playlist sound: reading the presentations or the gain failed - no global gain");
+            fx
+        }
+    }
+}
+
 /// Every playlist's active sound under the profile read now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActiveSet {
@@ -72,7 +136,10 @@ pub struct ActiveSet {
 }
 
 /// Read the profile and the sets it needs (PP's copies and this node's
-/// edits under `pp` only; an edit wins over the copy, #358).
+/// edits under `pp` only; an edit wins over the copy, #358); a presentation
+/// plays it with the global presentation gain (#389): this node's, or PP's
+/// (its last push's) on a sound from PP's copy or an edit of it (#389
+/// review: PP's set plays with PP's gain, the panels show each own volume).
 pub async fn active_set(pool: &SqlitePool) -> Result<ActiveSet, sqlx::Error> {
     let profile = read_profile(pool).await;
     let own = all_playlist_fx(pool).await?;
@@ -88,13 +155,19 @@ pub async fn active_set(pool: &SqlitePool) -> Result<ActiveSet, sqlx::Error> {
             .position(|c| c.playlist_id == id)
             .map(|i| list.swap_remove(i).fx)
     };
+    let presentations = presentation_ids(pool).await?;
+    let (ours, pps) = (
+        global_gain(pool, false).await?,
+        global_gain(pool, true).await?,
+    );
     let playlists = own
         .into_iter()
         .map(|(id, fx)| {
             let edit = take(&mut edits, id);
             let copy = take(&mut copies, id);
+            let global = if copy.is_some() { pps } else { ours };
             let (from, fx) = active_fx(profile, fx, edit.or(copy));
-            (id, from, fx)
+            (id, from, plays(id, fx, &presentations, global))
         })
         .collect();
     Ok(ActiveSet { profile, playlists })
@@ -203,6 +276,10 @@ pub async fn status(pool: &SqlitePool, now_ms: i64) -> FxProfileStatus {
             status.pp_received_at_ms = Some(r.received_at_ms);
             status.pp_from_node = Some(r.from_node);
             status.pp_unmatched = r.unmatched;
+            match pushed_presentation_gain(pool, PROFILE_PP).await {
+                Ok(gain) => status.pp_presentation_gain_db = Some(gain),
+                Err(e) => warn!(%e, "playlist sound: reading PP's presentation gain failed"),
+            }
         }
         Ok(None) => {}
         Err(e) => warn!(%e, "playlist sound: reading PP's receipt failed"),

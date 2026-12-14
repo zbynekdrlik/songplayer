@@ -5,7 +5,8 @@
 //!   or validate plays untouched, with a WARN (`row_fx`, as for the rows'
 //!   own set).
 //! - `playlist_fx_receipts`: one row per profile — who pushed it, when, how
-//!   many playlists matched and the names that did not.
+//!   many playlists matched and the names that did not; V50 (#389 review):
+//!   the pushing node's global presentation gain ([`pushed_presentation_gain`]).
 //!
 //! A push REPLACES its profile whole ([`replace_profile`], one transaction):
 //! a playlist PP no longer sends loses its copy.
@@ -94,6 +95,7 @@ pub async fn replace_profile(
     profile: &str,
     from_node: &str,
     at_ms: i64,
+    presentation_gain_db: f64,
     matched: &[(i64, PlaylistFx)],
     unmatched: &[String],
 ) -> Result<(), sqlx::Error> {
@@ -120,17 +122,19 @@ pub async fn replace_profile(
     }
     let unmatched = serde_json::to_string(unmatched).unwrap_or_else(|_| "[]".to_string());
     sqlx::query(
-        "INSERT INTO playlist_fx_receipts (profile, from_node, received_at_ms, matched, unmatched) \
-         VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO playlist_fx_receipts \
+         (profile, from_node, received_at_ms, matched, unmatched, presentation_gain_db) \
+         VALUES (?, ?, ?, ?, ?, ?) \
          ON CONFLICT(profile) DO UPDATE SET from_node = excluded.from_node, \
          received_at_ms = excluded.received_at_ms, matched = excluded.matched, \
-         unmatched = excluded.unmatched",
+         unmatched = excluded.unmatched, presentation_gain_db = excluded.presentation_gain_db",
     )
     .bind(profile)
     .bind(from_node)
     .bind(at_ms)
     .bind(matched.len() as i64)
     .bind(unmatched)
+    .bind(presentation_gain_db)
     .execute(&mut *tx)
     .await?;
     tx.commit().await
@@ -172,6 +176,21 @@ pub async fn clear_profile(pool: &SqlitePool, profile: &str) -> Result<u64, sqlx
         .execute(pool)
         .await?;
     Ok(done.rows_affected())
+}
+
+/// #389 review: the global presentation gain of `profile`'s last push
+/// (0 dB with none, or from a node before V50).
+pub async fn pushed_presentation_gain(
+    pool: &SqlitePool,
+    profile: &str,
+) -> Result<f64, sqlx::Error> {
+    let gain: Option<f64> = sqlx::query_scalar(
+        "SELECT presentation_gain_db FROM playlist_fx_receipts WHERE profile = ?",
+    )
+    .bind(profile)
+    .fetch_optional(pool)
+    .await?;
+    Ok(gain.unwrap_or(0.0))
 }
 
 /// `profile`'s last push, if one came.

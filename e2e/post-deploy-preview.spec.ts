@@ -330,6 +330,16 @@ test.describe("#178 live preview <video> post-deploy", () => {
       )
       .toBeGreaterThan(0);
 
+    // #387: every preview socket the page opens. One socket must carry the
+    // whole throttled run: a reconnect (the shim's backlog rule, RTT > 3 s)
+    // holds the picture, and on 12.12. it held it across the preset click.
+    // It reconnected in every run while the dashboard's own JSON polls went
+    // out uncompressed (~350 kbit/s next to the ~570 kbit/s preview).
+    const previewSockets: string[] = [];
+    page.on("websocket", (ws) => {
+      if (ws.url().includes("/preview.ws")) previewSockets.push(ws.url());
+    });
+
     // Throttle to ~1 Mb/s / 100 ms RTT BEFORE starting the preview.
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Network.enable");
@@ -398,6 +408,11 @@ test.describe("#178 live preview <video> post-deploy", () => {
           },
         )
         .toBeGreaterThan(before + 0.5);
+
+      expect(
+        previewSockets,
+        "one preview socket for the whole 1 Mb/s run — a reconnect means the link backed up past 3 s and the picture was held (#387)",
+      ).toHaveLength(1);
     } finally {
       // Restore: the dub memory as found, stop the preview, pause output
       // (#184 round G2: the Dabing player edits the dub memory; kind is required).

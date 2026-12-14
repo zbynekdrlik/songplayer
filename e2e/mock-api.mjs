@@ -1813,6 +1813,19 @@ function fxProfileRefusal(body) {
   return ["", "snv", "pp"].includes(v) ? null : "audio_fx_profile must be snv or pp";
 }
 
+// #389: as `sp_core::presentation_gain::checked`: "" or a number of dB
+// from -30 to 12, stored trimmed.
+function presentationGainRefusal(body) {
+  if (body.presentation_gain_db === undefined) return null;
+  const v = String(body.presentation_gain_db).trim();
+  if (v === "") return null;
+  const g = Number(v);
+  // As the server's f64 parse: an exponent is a number too (`1e1`).
+  return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(v) && g >= -30 && g <= 12
+    ? null
+    : "presentation_gain_db must be a number of dB from -30 to 12";
+}
+
 // #229: as the server — a value exactly the mask for a secret setting keeps
 // the stored one (nothing written), any other value replaces it (`""` clears
 // it), and the answer is 204 with NO body.
@@ -1865,6 +1878,7 @@ app.patch("/api/v1/settings", (req, res) => {
     retiredAiRefusal(req.body) ??
     lowLatencyRefusal(req.body) ??
     fxProfileRefusal(req.body) ??
+    presentationGainRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -1885,8 +1899,9 @@ app.patch("/api/v1/settings", (req, res) => {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
-    } else if (key === "max_resolution") {
-      settings[key] = String(value).trim(); // stored trimmed, as `format::checked` does
+    } else if (key === "max_resolution" || key === "presentation_gain_db") {
+      // stored trimmed, as `format::checked` / `presentation_gain::checked` do
+      settings[key] = String(value).trim();
     } else {
       settings[key] = value;
     }

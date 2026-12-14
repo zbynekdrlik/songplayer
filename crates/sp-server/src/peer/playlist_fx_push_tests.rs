@@ -14,7 +14,7 @@ use super::{
     next_after, next_push, push_once, pushed_playlists, run, wake,
 };
 use crate::db::models_playlist_fx::set_playlist_fx;
-use crate::db::models_playlist_fx_profiles::{PROFILE_PP, copies};
+use crate::db::models_playlist_fx_profiles::{PROFILE_PP, copies, copy_of};
 use crate::peer::rig::{OTHER_KEY, SNV_KEY, TestNode, set};
 
 fn shaped() -> PlaylistFx {
@@ -319,4 +319,63 @@ fn a_paused_snv_is_waited_out_by_its_retry_after() {
         EVERY.as_secs().to_string(),
         crate::peer::api::PAUSED_RETRY_AFTER
     );
+}
+
+/// #389 review: PP pushes each presentation's OWN volume and its global
+/// presentation gain once, in the body; SNV keeps the gain with the copy
+/// and plays PP's presentation under `pp` with PP's gain (-2 - 6 = -8),
+/// never with its own (-3); under `snv` its own presentation plays its own
+/// volume + SNV's gain (-1 - 3 = -4). The panels show the own volumes.
+#[tokio::test]
+async fn a_presentation_plays_under_pp_with_the_gain_pp_pushed() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let (snv, pp) = two_nodes(SNV_KEY).await;
+    for (node, own, gain) in [(&snv, -1.0, "-3"), (&pp, -2.0, "-6")] {
+        sqlx::query(
+            "INSERT INTO playlists (id, name, youtube_url, kind) \
+             VALUES (7, 'fotky', '', 'presentation')",
+        )
+        .execute(node.pool())
+        .await
+        .unwrap();
+        let fx = PlaylistFx {
+            gain_db: own,
+            eq: shaped().eq,
+        };
+        set_playlist_fx(node.pool(), 7, &fx).await.unwrap();
+        set(node.pool(), SETTING_PRESENTATION_GAIN_DB, gain).await;
+    }
+    let pushed = pushed_playlists(pp.pool()).await.unwrap();
+    let fotky = pushed.iter().find(|p| p.name == "fotky").unwrap();
+    assert_eq!(
+        (fotky.audio_gain_db, fotky.audio_eq.clone()),
+        (-2.0, shaped().eq),
+        "its own sound, no gain baked in"
+    );
+
+    set(snv.pool(), SETTING_AUDIO_FX_PROFILE, "pp").await;
+    let Outcome::Sent(status) = push_once(&pp.ex).await else {
+        panic!("sent");
+    };
+    assert!(status.ok, "{:?}", status.error);
+    assert_eq!(
+        snv.ex.fx.slot(7).read().1.gain_db,
+        -8.0,
+        "PP's copy plays with PP's gain"
+    );
+    assert_eq!(
+        copy_of(snv.pool(), 7, PROFILE_PP)
+            .await
+            .unwrap()
+            .unwrap()
+            .fx
+            .gain_db,
+        -2.0,
+        "the copy is PP's own volume"
+    );
+    set(snv.pool(), SETTING_AUDIO_FX_PROFILE, "snv").await;
+    crate::playback::playlist_fx_profile::sync(snv.pool(), snv.ex.fx)
+        .await
+        .unwrap();
+    assert_eq!(snv.ex.fx.slot(7).read().1.gain_db, -4.0, "SNV's own");
 }

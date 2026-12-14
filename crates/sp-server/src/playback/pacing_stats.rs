@@ -130,4 +130,20 @@ pub struct PacingStats {
     /// evidence even off program.
     #[serde(default)]
     pub crossfade_boundaries: u64,
+    /// #391: boundaries a pre-roll filled while the next song or item opened,
+    /// cumulative: with the standby black, or holding the picture before it
+    /// (a presentation's hand switch, the slideshow's crossfade). A hand
+    /// switch between photos adds none to `black` (the live gate reads it
+    /// off program).
+    #[serde(default)]
+    pub preroll_boundaries: PrerollCounts,
+}
+
+/// #391: what a pre-roll's boundaries showed ([`PacingStats::preroll_boundaries`]).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PrerollCounts {
+    /// Boundaries that showed the standby black.
+    pub black: u64,
+    /// Boundaries that held the picture before the switch.
+    pub held: u64,
 }

@@ -353,7 +353,10 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   behaviour before.
 - **What a tap plays:** `store::part_of` reads the slideshow: a photo's hold
   = `slide_ms` while on (else `STILL_MS`), every item's `Part::xfade_ms` =
-  the fade while on (else 0), and `Part::item` = the item's id. A change
+  the presentation's fade, on or off (#392: "prelínanie" is the transition
+  of EVERY switch, a hand tap too; auto advance decides only who switches;
+  0 = a cut; `Slideshow::crossfade_ms`, the field's tooltip
+  `FADE_TOOLTIP_SK`), and `Part::item` = the item's id. A change
   applies from the next item: what plays keeps its part.
 - **The advance** (`PlaybackEngine::advance_slideshow`, `engine_play.rs`):
   ONLY the `Ended` arm of `handle_pipeline_event` calls it, after
@@ -375,12 +378,14 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   A tap on any tile continues from it (its part names it); ▶ after a pause
   goes on with the same part (the photo stands the rest of its time).
 - **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source,
-  no new kernel): the pipeline that ended an item with `xfade_ms > 0`, or
-  got a tap whose part has one (`NewPlay`), keeps its last picture as the
-  `Bridge` (`Pacer::bridge_to_next`, `pipeline.rs`): the idle wait shows it
-  (`service_idle`) for at most 30 boundaries, then the black as before. The
-  next Play's `Pacer::arm_crossfade(xfade_ms)` (before its pre-roll,
-  `pipeline_paced.rs`) turns a bridge STILL SHOWING into the `Crossfade`
+  no new kernel): the pipeline that ended a presentation item, or got a
+  Play of one (`NewPlay`), keeps the picture on the wall as the `Bridge`
+  (`Pacer::end_scope(ScopeEnd::Ended | Replaced)` → `bridge_to_next` when
+  `Part::bridges_a_switch`, `pipeline.rs`): the idle wait shows it
+  (`service_idle`) for at most 30 boundaries, then the black as before (the
+  picture let go). The next Play's `Pacer::arm_switch(&part)` (before its
+  pre-roll, `pipeline_paced.rs`; an item's `arm_crossfade(xfade_ms)`, a
+  song's `forget_switch`) turns a bridge STILL SHOWING into the `Crossfade`
   (never a picture from before a black: a stop, the last item, an expired
   bridge, review round 1); the pre-roll holds that picture instead of the black, and
   `emit_shown` blends each boundary's picture under it through the #251
@@ -389,11 +394,42 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   255 falling to 0. The weight runs on the BOUNDARY, never the picture's
   pts (an old 2 h photo has one picture a second). A picture of another
   size or stride cuts (every photo is 1920×1080, so photos always
-  crossfade); a seek forgets both; `arm_crossfade(0)` forgets the bridge;
+  crossfade); a seek forgets both; `arm_crossfade(0)` holds a bridge and
+  cuts (#391, below);
   the old picture is let go once the fade is over (a GPU ring slot). A
   pause during the fade shows the frozen picture plain (the fade's clock
   runs on). `pacing.crossfade_boundaries` on `/api/v1/ndi/health` counts the
   blended boundaries (the live gate's evidence, off program).
+- **A hand switch never shows black (#391).** With the slideshow OFF a tap
+  on another item used to put the pre-roll's standby black on the wall for
+  the 4–6 boundaries the next photo's decoder takes to open (133–201 ms,
+  112/112 plays at the 12.12. concert). Now a `NewPlay` whose part names a
+  presentation item keeps the bridge (`Part::bridges_a_switch` = `item` set
+  or a fade asked; a song never), and `arm_crossfade(0)` holds it through
+  the pre-roll and CUTS at the new item's first picture (`cross_weight_q8(_,
+  0)` = `None`). The natural `Ended` of an item bridges too (#392: its
+  slideshow's fade, or a cut at 0). The review's rules:
+  - the Play's `Pacer::arm_switch(&part)` (`pipeline_paced.rs`): an item
+    arms the crossfade / cut, a song forgets every bridge (`forget_switch`),
+    whatever was left;
+  - `bridge_to_next` keeps the picture ON THE WALL: the item's last one,
+    else (none of it shown yet: a second tap while the first item still
+    opens, a tap right after a seek) the crossfade's old picture, else a
+    seek's held one; a starved boundary of an item crossfading in shows that
+    old picture too (`fill_starved`), and so does a seek before its first
+    picture (`anchor_seek` keeps it as the hold), never black;
+  - a Stop (single mode's end, the idle `Stop` arm and `Stopped`) and a
+    decode error forget the bridge and the crossfade
+    (`end_scope(ScopeEnd::Stopped)` → `forget_switch`): the wall goes black
+    at once and neither holds the picture through a retry wait (the pacer's
+    own last frame stays referenced until the next song's pre-roll, as
+    before #391).
+  `pacing.preroll_boundaries
+  {black, held}` on `/api/v1/ndi/health` counts what each pre-roll boundary
+  showed; `post-deploy-presentation.spec.ts` taps the second photo off
+  program and requires `black` +0, `held` > 0 (the same pre-roll the wall
+  would see). A song's change keeps its black pre-roll (a wider change, left
+  to #392's baseline review).
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one

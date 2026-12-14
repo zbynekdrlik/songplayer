@@ -152,7 +152,7 @@ pub fn PresentationSlideshow(presentation: i64, stored: Memo<Option<Slideshow>>)
                 />
                 "s"
             </label>
-            <label class="pres-show-time">
+            <label class="pres-show-time" title=sp_core::presentation_slideshow::FADE_TOOLTIP_SK>
                 "prelínanie"
                 <input
                     class="pres-input pres-show-s"

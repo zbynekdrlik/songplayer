@@ -100,6 +100,7 @@ pub async fn prepare(
         let value = sp_core::ai_tasks::checked_setting(key, &value)?; // #321
         let value = sp_core::audio_latency::checked(key, &value)?;
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
+        let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));
@@ -162,6 +163,15 @@ pub async fn update_settings(
             warn!("update_settings error for key {key}: {e}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+    }
+    // #389 review: the push's body carries this gain, so PP pushes again (a
+    // node that pushes nowhere ignores it).
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    if writes
+        .iter()
+        .any(|(k, _)| k == SETTING_PRESENTATION_GAIN_DB)
+    {
+        crate::peer::playlist_fx_push::changed();
     }
     StatusCode::NO_CONTENT.into_response()
 }

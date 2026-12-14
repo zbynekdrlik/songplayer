@@ -32,6 +32,7 @@ pub mod models;
 pub mod nv12;
 pub mod playback;
 pub mod player_view;
+pub mod presentation_gain; // #389: one gain for every presentation, on top of its own
 pub mod presentation_slideshow; // #378: a presentation's slideshow
 pub mod presentation_trim;
 pub mod presentation_view; // #362: the presentations page's view rules

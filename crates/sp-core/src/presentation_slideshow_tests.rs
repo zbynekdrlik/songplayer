@@ -64,15 +64,23 @@ fn the_refusals_have_their_texts() {
 }
 
 #[test]
-fn off_a_photo_stands_until_the_tap_and_nothing_crossfades() {
+fn off_a_photo_stands_until_the_tap_and_a_tap_still_crossfades() {
+    // #392: the presentation's crossfade is its transition for every
+    // switch, a hand tap too ("no hard cut where a fade is set"); auto
+    // advance only decides who switches. 0 = a cut.
     let off = Slideshow {
         on: false,
         ..show(5_000, 1_000)
     };
     assert_eq!(
         (off.photo_ms(7_200_000), off.crossfade_ms()),
-        (7_200_000, 0)
+        (7_200_000, 1_000)
     );
+    let cut = Slideshow {
+        on: false,
+        ..show(5_000, 0)
+    };
+    assert_eq!(cut.crossfade_ms(), 0);
     let on = show(5_000, 1_000);
     assert_eq!((on.photo_ms(7_200_000), on.crossfade_ms()), (5_000, 1_000));
 }
