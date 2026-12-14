@@ -1604,6 +1604,16 @@ other thread is still publishing can flake there. What held up across five revie
   - A 600 ms "must still work" sleep is exactly the window a ptrace stall
     fails on correct code.
 
+## A test that asks whether a process-wide wake-up was rung: count it per thread (#392 review)
+
+A `static` `tokio::sync::Notify` (`peer::playlist_fx_push::wake()`) is shared
+by every test of `cargo test`'s one process: a stored permit from another
+test's call makes "it was rung" pass vacuously, and a waiter can take another
+test's wake-up. Count the calls in a `#[cfg(test)] thread_local!` `Cell` bumped
+inside the function (`playlist_fx_push::changes()`), and pin `before + 1`
+exactly: a `#[tokio::test]` (current-thread runtime) runs its router calls
+(`oneshot`, no spawn) on the test's own thread.
+
 ## A log-capture test: never the only registered dispatcher (#229 review round 14)
 
 tracing caches a callsite's interest the first time it is hit. While ONE

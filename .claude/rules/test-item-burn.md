@@ -576,6 +576,15 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
   exits 5 ("not in whole 60 Hz refreshes"). After such a boot press TELKY on,
   wait for wall-bridge's acquire (~1 min), then the gate measures; TELKY off
   afterwards is fine.
+- **Exit 5 at 58–59 Hz with Arena's window COVERED** (14.12.2026, #272
+  comment, wall-bridge#33): cg OBS maximized over Arena's maximized window
+  on the primary read 58.2–58.9 Hz on both clips while wall-bridge's
+  engine counted 1801 new pictures/min (the wall was fine): the gate's own
+  SpoutGL receiver starves while Arena is occluded. Before anything else
+  check the foreground window; put Arena in front with a click on its
+  taskbar button (`SetForegroundWindow` / `SetWindowPos` from a shell are
+  refused by the foreground lock). Then the same gate passed (11 / 14
+  uneven).
 - **"nothing captured" on BOTH clips while `SP-program-MAX` reads clean =
   Arena keeps its Spout mutex ABANDONED** (#318, 13.11.2026): a reader
   killed while it held `Arena - Screen 2_SpoutAccessMutex` (wall-bridge's
