@@ -37,6 +37,8 @@ pub struct TrimItem {
     pub xfade: Option<u64>,
     /// The presentation's transition (the empty field's placeholder).
     pub presentation_xfade_ms: u64,
+    /// A sound: its picture is black, so its end holds nothing (#392 gap 5).
+    pub sound: bool,
 }
 
 /// A change to store: a PUT of `body`; `failed` gets the reason.
@@ -61,7 +63,7 @@ pub fn PresentationTrim(
     // What the row is built from; its points and fade are only values in it.
     let row = Memo::new(move |_| {
         item.get()
-            .map(|it| (it.presentation, it.id, it.title, it.length_ms))
+            .map(|it| (it.presentation, it.id, it.title, it.length_ms, it.sound))
     });
     let stored = move || item.get().map(|it| it.part).unwrap_or_default();
     let stored_x = move || item.get().and_then(|it| it.xfade);
@@ -69,7 +71,7 @@ pub fn PresentationTrim(
         item_transition_placeholder(item.get().map_or(0, |it| it.presentation_xfade_ms))
     });
     move || {
-        row.get().map(|(presentation, id, title, length_ms)| {
+        row.get().map(|(presentation, id, title, length_ms, sound)| {
             let base = format!("/api/v1/presentations/{presentation}/items/{id}");
             // As last asked; the stored value takes over when the page reads
             // it (it reads none from before a save, `presentations.rs`).
@@ -235,23 +237,25 @@ pub fn PresentationTrim(
                         />
                         <span class="pres-trim-unit">"s na začiatku aj na konci"</span>
                     </label>
-                    <label class="pres-trim-point" title=END_HOLD_TOOLTIP_SK>
-                        <input
-                            type="checkbox"
-                            data-testid="presentation-trim-hold"
-                            prop:checked=move || held.get()
-                            on:change=move |ev| {
-                                #[derive(Serialize)]
-                                struct End {
-                                    hold: bool,
+                    {(!sound).then(|| view! {
+                        <label class="pres-trim-point pres-trim-hold" title=END_HOLD_TOOLTIP_SK>
+                            <input
+                                type="checkbox"
+                                data-testid="presentation-trim-hold"
+                                prop:checked=move || held.get()
+                                on:change=move |ev| {
+                                    #[derive(Serialize)]
+                                    struct End {
+                                        hold: bool,
+                                    }
+                                    let hold = event_target_checked(&ev);
+                                    asked.update(|part| part.hold_end = hold);
+                                    store_end("end", body(&End { hold }));
                                 }
-                                let hold = event_target_checked(&ev);
-                                asked.update(|part| part.hold_end = hold);
-                                store_end("end", body(&End { hold }));
-                            }
-                        />
-                        <span class="pres-trim-label">{END_HOLD_LABEL_SK}</span>
-                    </label>
+                            />
+                            <span class="pres-trim-label">{END_HOLD_LABEL_SK}</span>
+                        </label>
+                    })}
                     {transition}
                 </div>
             }

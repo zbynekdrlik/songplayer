@@ -229,3 +229,44 @@ fn a_switch_into_a_presentation_item_keeps_the_picture_before_it_up() {
     // A song's change keeps the pre-roll's black.
     assert!(!switch_into(None, 0).bridges_a_switch());
 }
+
+/// #392 gap 5 review: a held end keeps its picture whole to the end point
+/// while its sound fades out; its picture still fades in. Any other part's
+/// picture fades exactly as its sound.
+#[test]
+fn a_held_end_fades_its_sound_out_but_never_its_picture() {
+    let trim = Trim {
+        start_ms: Some(2_000),
+        end_ms: Some(5_000),
+    };
+    let part = |hold_end| Part {
+        trim,
+        fade_ms: 1_000,
+        hold_end,
+        ..Part::default()
+    };
+    let held = part(true);
+    for (at, picture, sound) in [
+        (2_000.0, 0.0, 0.0),
+        (2_500.0, 0.5, 0.5),
+        (4_000.0, 1.0, 1.0),
+        (4_500.0, 1.0, 0.5),
+        (5_000.0, 1.0, 0.0),
+    ] {
+        assert_eq!(held.picture_gain(at, 2_000, 60_000), picture, "{at}");
+        assert_eq!(held.gain(at, 2_000, 60_000), sound, "{at}");
+    }
+    assert_eq!(
+        held.picture_gain(4_500.0, 0, 60_000),
+        1.0,
+        "a seek from before"
+    );
+    let plain = part(false);
+    for at in [2_000.0, 2_500.0, 4_500.0, 5_000.0] {
+        assert_eq!(
+            plain.picture_gain(at, 2_000, 60_000),
+            plain.gain(at, 2_000, 60_000),
+            "{at}"
+        );
+    }
+}

@@ -558,6 +558,7 @@ pub fn PresentationsPage() -> impl IntoView {
                 },
                 xfade: item.xfade_ms,
                 presentation_xfade_ms: v.slideshow.unwrap_or_default().crossfade_ms(),
+                sound: item.kind == "audio",
             })
         })
     });

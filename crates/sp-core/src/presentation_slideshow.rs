@@ -100,6 +100,21 @@ impl Slideshow {
     pub fn crossfade_ms(&self) -> u64 {
         self.fade_ms
     }
+
+    /// #392 gap 2: how long an item crossfades in: its own transition
+    /// (`own`), else [`crossfade_ms`](Self::crossfade_ms). While the
+    /// slideshow runs, a photo's (`still`) stays shorter than its time, the
+    /// rule [`checked`](Self::checked) gives the presentation's fade: a
+    /// photo still fading in when it ends hands the next one its raw
+    /// picture, a jump (review of release 0.113.0).
+    pub fn item_crossfade_ms(&self, own: Option<u64>, still: bool) -> u64 {
+        let ms = own.unwrap_or(self.crossfade_ms());
+        if still && self.on {
+            ms.min(self.slide_ms.saturating_sub(1))
+        } else {
+            ms
+        }
+    }
 }
 
 /// #392: the "prelínanie" field's tooltip: it is the transition of every

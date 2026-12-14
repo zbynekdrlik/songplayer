@@ -246,6 +246,19 @@ test("an item's own transition and a video's held end are set and kept over a re
   await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
 });
 
+test("a sound's row offers no held end: its picture is black (#392 gap 5)", async ({ page, request }) => {
+  await presentation(page, ["Piesen.mp3"]);
+  await tap(page, 0);
+  await expect(page.getByTestId("presentation-trim")).toContainText("Strih: Piesen");
+  await expect(page.getByTestId("presentation-trim-fade")).toBeVisible();
+  await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
+  const [item] = await items(request);
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const pres = Object.keys(mock.presentations)[0];
+  const refused = await request.put(`/api/v1/presentations/${pres}/items/${item.id}/end`, { data: { hold: true } });
+  expect(refused.status()).toBe(400);
+});
+
 test("on a phone the row fits and every control takes a finger (#376)", async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await presentation(page, ["IMG_0042.MOV"]);
@@ -258,6 +271,12 @@ test("on a phone the row fits and every control takes a finger (#376)", async ({
     expect(box.x, id).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width, id).toBeLessThanOrEqual(390);
   }
+  // #392 gap 5: the held end's whole label takes the finger (a tap on its
+  // text checks the box).
+  const hold = (await page.getByTestId("presentation-trim-hold").locator("xpath=..").boundingBox())!;
+  expect(hold.height, "hold").toBeGreaterThanOrEqual(44);
+  expect(hold.x, "hold").toBeGreaterThanOrEqual(0);
+  expect(hold.x + hold.width, "hold").toBeLessThanOrEqual(390);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );

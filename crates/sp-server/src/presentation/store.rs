@@ -268,8 +268,10 @@ pub async fn part_of(
             hold_end: end_hold,
         },
     };
-    // #392 gap 2: the item's own transition into it, else the presentation's.
-    let xfade_ms = own.map_or(show.crossfade_ms(), |ms| ms.max(0) as u64);
+    // #392 gap 2: the item's own transition into it, else the presentation's
+    // (a photo's under its slideshow time).
+    let own = own.map(|ms| ms.max(0) as u64);
+    let xfade_ms = show.item_crossfade_ms(own, part.still);
     Ok(Some(Part {
         item: Some(item),
         xfade_ms,

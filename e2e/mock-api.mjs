@@ -919,13 +919,14 @@ app.put("/api/v1/presentations/:id/items/:item/transition", (req, res) => {
   res.status(204).end();
 });
 // #392 gap 5: as the server — a video's end holds its last picture; a
-// photo stands anyway (400); strict body.
+// photo stands anyway, a sound has a black picture (400); strict body.
 app.put("/api/v1/presentations/:id/items/:item/end", (req, res) => {
   const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
   if (res.headersSent) return;
   if (!it) return res.status(404).type("text/plain").send("no such item");
   const body = req.body ?? {};
   if (it.kind === "image") return res.status(400).type("text/plain").send("a picture stands until the next tap");
+  if (it.kind === "audio") return res.status(400).type("text/plain").send("a sound has no picture to hold");
   if (Object.keys(body).join() !== "hold" || typeof body.hold !== "boolean") {
     return res.status(400).type("text/plain").send("hold must be true or false");
   }

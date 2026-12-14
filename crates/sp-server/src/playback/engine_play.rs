@@ -24,7 +24,7 @@ use std::sync::atomic::Ordering;
 use sp_core::playback::{PlaybackMode, PlaybackState, TransportState};
 use sp_core::presentation_trim::Part;
 use sp_core::ws::ServerMsg;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::pipeline::PipelineCommand;
 use super::state::{PlayEvent, PlayState};
@@ -273,9 +273,16 @@ impl PlaybackEngine {
         // pipeline stays paused and keeps its resume point (release 0.68.0
         // review round 6: an empty one let a queued `Started` through).
         let pp = self.pipelines.get(&playlist_id);
-        let snapshot = pp.and_then(|pp| Some((pp.paused_at?, pp.part)));
+        let snapshot = pp.and_then(|pp| Some((pp.paused_at?, pp.part, pp.held_end)));
         match snapshot {
-            Some(((video_id, position_ms), part)) => {
+            Some(((video_id, position_ms), part, held)) => {
+                let (position_ms, part) = match held {
+                    true => {
+                        self.held_replay(playlist_id, video_id, position_ms, part)
+                            .await
+                    }
+                    false => (position_ms, part),
+                };
                 self.handle_play_item(playlist_id, video_id, Some(position_ms), part)
                     .await;
             }
@@ -288,30 +295,78 @@ impl PlaybackEngine {
     }
 
     /// #392 gap 5: a presentation video item that ended by itself with its
-    /// end set to hold (the slideshow off, the playlist in Single mode)
-    /// PAUSES there instead of going black: the pipeline keeps its last
-    /// picture up (`Pacer::end_scope`, a bridge that never runs out), the
-    /// dashboard reads it paused, and ▶ plays the item again from its start
-    /// point (the pause snapshot, with the item's part). `false` = the end
-    /// goes on as before.
+    /// end set to hold, with nothing playing next by itself (the slideshow
+    /// advance comes first), PAUSES there instead of going black, in any mode
+    /// but Loop (which plays it again): the pipeline keeps its last picture
+    /// up (`Pacer::end_scope`, a bridge that never runs out), the dashboard
+    /// reads it paused, and ▶ plays the item again from its start point
+    /// ([`mark_held_end`](Self::mark_held_end)). `false` = the end goes on
+    /// as before.
     pub(super) async fn hold_at_end(&mut self, playlist_id: i64) -> bool {
         let Some(pp) = self.pipelines.get(&playlist_id) else {
             return false;
         };
-        let held = pp.part.hold_end && pp.mode == PlaybackMode::Single;
+        let held = pp.part.hold_end && pp.mode != PlaybackMode::Loop;
         let (Some(video_id), true) = (pp.current_video_id, held) else {
             return false;
         };
-        let start_ms = pp.part.trim.start_ms.unwrap_or(0);
         info!(
             playlist_id,
-            video_id, start_ms, "presentation: the item ended on its last picture - paused there"
+            video_id, "presentation: the item ended on its last picture - paused there"
         );
         self.apply_event(playlist_id, PlayEvent::SceneOff).await;
-        if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
-            pp.paused_at = Some((video_id, start_ms));
-        }
+        self.mark_held_end(playlist_id);
         true
+    }
+
+    /// An item that holds its end and ended (by [`hold_at_end`](Self::hold_at_end),
+    /// or paused by a #215 transition hold as it ended): its resume point is
+    /// its start point, never its end (where ▶ would end it again at once),
+    /// and a seek while it holds moves that point itself (`seek.rs`: the
+    /// pipeline is idle after the end). Nothing for any other item.
+    pub(super) fn mark_held_end(&mut self, playlist_id: i64) {
+        let Some(pp) = self.pipelines.get_mut(&playlist_id) else {
+            return;
+        };
+        let (Some((video_id, _)), true) = (pp.paused_at, pp.part.hold_end) else {
+            return;
+        };
+        let start_ms = pp.part.trim.start_ms.unwrap_or(0);
+        pp.paused_at = Some((video_id, start_ms));
+        pp.held_end = true;
+        debug!(
+            playlist_id,
+            video_id, start_ms, "presentation: held at its end - ▶ plays it from its start"
+        );
+    }
+
+    /// ▶ of an item held at its end plays it as it is NOW (review of release
+    /// 0.113.0): its part read again (a start point moved, the hold switched
+    /// off, its transition changed while it held), from the new start point,
+    /// unless a seek moved the resume point off the old one. A failed read
+    /// plays it as it was.
+    async fn held_replay(
+        &self,
+        playlist_id: i64,
+        video_id: i64,
+        position_ms: u64,
+        part: Part,
+    ) -> (u64, Part) {
+        use crate::presentation::store::part_of;
+        let now = match part_of(&self.pool, playlist_id, video_id, part.item).await {
+            Ok(Some(now)) => now,
+            Ok(None) => part,
+            Err(e) => {
+                warn!(playlist_id, video_id, %e, "presentation: the held item's part unreadable - played as it was");
+                part
+            }
+        };
+        let sought = position_ms != part.trim.start_ms.unwrap_or(0);
+        let from = match sought {
+            true => position_ms,
+            false => now.trim.start_ms.unwrap_or(0),
+        };
+        (from, now)
     }
 
     /// `playlist_id`'s raw state and whether it is on program, taken before a

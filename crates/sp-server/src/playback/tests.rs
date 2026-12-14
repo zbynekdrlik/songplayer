@@ -163,6 +163,7 @@ fn cancel_title_timers_aborts_pending_handles() {
             play_start_ms: 0,
             part: Default::default(),
             paused_at: None,
+            held_end: false,
             failures: Default::default(),
             record_on_start: None,
             pending_plays: Default::default(),

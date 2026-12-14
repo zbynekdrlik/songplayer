@@ -101,7 +101,7 @@ impl Trim {
 pub const END_HOLD_LABEL_SK: &str = "Na konci podržať posledný obrázok";
 
 /// Its tooltip.
-pub const END_HOLD_TOOLTIP_SK: &str = "Keď video dohrá (bez automatického prepínania), ostane na stene jeho posledný obrázok a položka je pozastavená; ▶ ju pustí znova od začiatku. Inak sa stena stmaví.";
+pub const END_HOLD_TOOLTIP_SK: &str = "Keď video dohrá a nič ďalšie sa nespustí samo, ostane na stene jeho celý posledný obrázok (zvuk sa stíši) a položka je pozastavená; ▶ ju pustí znova od začiatku. Inak sa stena stmaví.";
 
 /// The longest fade an item may have.
 pub const MAX_FADE_MS: u64 = 10_000;
@@ -126,8 +126,10 @@ pub struct Part {
     /// also keeps its last picture up after its natural end, so the next
     /// item's crossfade starts from it, never from black.
     pub xfade_ms: u64,
-    /// #392 gap 5: at its natural end (the slideshow off) the item pauses
-    /// on its last picture instead of going black; ▶ plays it again.
+    /// #392 gap 5: at its natural end, when nothing plays next by itself
+    /// (any mode but Loop), the item pauses on its last picture instead of
+    /// going black; ▶ plays it again. Its picture never fades out
+    /// ([`Part::picture_gain`]).
     pub hold_end: bool,
 }
 
@@ -150,13 +152,25 @@ impl Part {
     /// of it. A play from before the start point (the operator's seek) has no
     /// fade-in: it would dip to black in the middle of the picture.
     pub fn gain(&self, at_ms: f64, from_ms: u64, file_end_ms: u64) -> f32 {
+        self.fade_at(at_ms, from_ms, file_end_ms, true)
+    }
+
+    /// The PICTURE's gain: [`gain`](Self::gain), except that an item whose
+    /// end holds its last picture never fades its picture out (#392 gap 5
+    /// review: the held picture was the fade's near-black last one). Its
+    /// fade-in and its sound's fade-out are unchanged.
+    pub fn picture_gain(&self, at_ms: f64, from_ms: u64, file_end_ms: u64) -> f32 {
+        self.fade_at(at_ms, from_ms, file_end_ms, !self.hold_end)
+    }
+
+    fn fade_at(&self, at_ms: f64, from_ms: u64, file_end_ms: u64, fades_out: bool) -> f32 {
         let start = self.trim.start_ms.unwrap_or(0);
         let end = self.trim.ends_at(from_ms, file_end_ms);
         let fade = (self.fade_ms as f64).min(end.saturating_sub(start) as f64 / 2.0);
         if fade <= 0.0 {
             return 1.0;
         }
-        let left = end as f64 - at_ms;
+        let left = if fades_out { end as f64 - at_ms } else { fade };
         let into = if from_ms < start {
             fade
         } else {

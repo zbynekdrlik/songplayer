@@ -148,6 +148,7 @@ impl super::PlaylistPipeline {
         self.lyrics_state = None;
         self.cached_position_ms = start_ms;
         self.paused_at = None;
+        self.held_end = false;
         self.failures.cancel_retry();
         self.record_on_start = None;
         self.pending_plays.sent();

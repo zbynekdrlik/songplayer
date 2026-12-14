@@ -20,9 +20,20 @@ impl PlaybackEngine {
     /// ([`seeked`](Self::seeked)), the same contract as a Play and its
     /// `Started`. Not async: it only sends the command.
     pub fn seek(&mut self, playlist_id: i64, position_ms: u64) {
-        let Some(pp) = self.pipelines.get(&playlist_id) else {
+        let Some(pp) = self.pipelines.get_mut(&playlist_id) else {
             return;
         };
+        // #392 gap 5: an item held at its end left its pipeline idle (no
+        // `Seeked` comes): the seek moves the resume point here.
+        if let (true, Some((video_id, _))) = (pp.held_end, pp.paused_at) {
+            pp.paused_at = Some((video_id, position_ms));
+            info!(
+                playlist_id,
+                video_id, position_ms, "seek of an item held at its end: ▶ plays it from here"
+            );
+            self.tell_position(playlist_id, position_ms);
+            return;
+        }
         pp.pipeline.send(PipelineCommand::Seek { position_ms });
         info!(
             playlist_id,

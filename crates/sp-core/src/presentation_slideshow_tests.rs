@@ -176,3 +176,25 @@ fn an_items_own_transition_reads_and_shows_in_slovak() {
     );
     assert_eq!(item_transition_typed("x"), Err(NO_SECONDS_SK));
 }
+
+/// #392 gap 2 review: an item's own transition, else the presentation's;
+/// a photo's stays under its time while the slideshow runs, and only then.
+#[test]
+fn an_items_crossfade_is_its_own_and_a_photos_stays_under_its_time() {
+    let show = |on| Slideshow {
+        on,
+        slide_ms: 2_000,
+        fade_ms: 500,
+        looped: false,
+    };
+    let on = show(true);
+    assert_eq!(on.item_crossfade_ms(None, true), 500, "the presentation's");
+    assert_eq!(on.item_crossfade_ms(Some(0), true), 0, "a cut");
+    assert_eq!(on.item_crossfade_ms(Some(1_999), true), 1_999);
+    assert_eq!(on.item_crossfade_ms(Some(2_000), true), 1_999);
+    assert_eq!(on.item_crossfade_ms(Some(5_000), true), 1_999);
+    assert_eq!(on.item_crossfade_ms(Some(5_000), false), 5_000, "a video");
+    let off = show(false);
+    assert_eq!(off.item_crossfade_ms(Some(5_000), true), 5_000, "stands");
+    assert_eq!(off.item_crossfade_ms(None, true), 500);
+}

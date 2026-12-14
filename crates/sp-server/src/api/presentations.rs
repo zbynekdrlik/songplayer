@@ -745,6 +745,10 @@ pub async fn set_end(
             )
                 .into_response();
         }
+        // #392 gap 5 review: a sound's picture is black, nothing to hold.
+        Ok(Some((kind, _))) if kind == "audio" => {
+            return (StatusCode::BAD_REQUEST, "a sound has no picture to hold").into_response();
+        }
         Ok(_) => {}
         Err(e) => return store_error(e),
     }
