@@ -105,4 +105,13 @@ test("the settings API refuses a presentation gain outside -30..12 (#389)", asyn
   const ok = await request.patch("/api/v1/settings", { data: { presentation_gain_db: " -6 " } });
   expect(ok.status()).toBe(204);
   expect((await (await request.get("/api/v1/settings")).json()).presentation_gain_db).toBe("-6");
+  // As the server's `f64` parse: an exponent is a number (10 dB), `inf` and
+  // a word are not.
+  const exponent = await request.patch("/api/v1/settings", { data: { presentation_gain_db: "1e1" } });
+  expect(exponent.status()).toBe(204);
+  expect((await (await request.get("/api/v1/settings")).json()).presentation_gain_db).toBe("1e1");
+  for (const bad of ["inf", "1e2", "abc"]) {
+    const refusedAgain = await request.patch("/api/v1/settings", { data: { presentation_gain_db: bad } });
+    expect(refusedAgain.status(), bad).toBe(400);
+  }
 });

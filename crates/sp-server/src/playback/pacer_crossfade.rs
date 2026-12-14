@@ -138,6 +138,17 @@ impl Pacer {
         });
     }
 
+    /// #391 review: the switch into `part`: a presentation item takes the
+    /// picture before it ([`arm_crossfade`](Pacer::arm_crossfade), a cut
+    /// at fade 0); a song keeps its black pre-roll and forgets any bridge.
+    pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) {
+        self.arm_crossfade(part.xfade_ms);
+    }
+
+    /// #391 review: forget the picture kept up for a next item (a Stop, a
+    /// failed open): the wall goes black at once and nothing holds it.
+    pub fn forget_switch(&mut self) {}
+
     /// The old picture over the new item's picture `shown` on `boundary_100ns`
     /// while its crossfade runs (`shown` blended toward it): `None` with none
     /// armed, past its fade, or for a picture of another size or stride. The

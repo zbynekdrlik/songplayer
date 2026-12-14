@@ -223,3 +223,57 @@ async fn a_save_loaded_under_another_profile_is_refused() {
         Some(gain(-5.0))
     );
 }
+
+/// #389 review: a PUT under `pp` of a presentation PP sent a copy of plays
+/// as sent (PP's copy, and so its edit, carries PP's global gain); one PP
+/// sent none is an edit of its own and plays with this node's gain.
+#[tokio::test]
+async fn a_presentation_edited_under_pp_takes_this_nodes_gain_only_without_a_copy() {
+    use sp_core::audio_fx_profile::SETTING_AUDIO_FX_PROFILE;
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let state = test_state().await;
+    let (copied, own) = (389_011, 389_012);
+    for id in [copied, own] {
+        sqlx::query(
+            "INSERT INTO playlists (id, name, youtube_url, kind) \
+             VALUES (?, ?, '', 'presentation')",
+        )
+        .bind(id)
+        .bind(format!("pres{id}"))
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    }
+    let copy = PlaylistFx {
+        gain_db: -9.0,
+        eq: Vec::new(),
+    };
+    replace_profile(&state.pool, "pp", "pp", 1_000, &[(copied, copy)], &[])
+        .await
+        .unwrap();
+    for (key, value) in [
+        (SETTING_AUDIO_FX_PROFILE, "pp"),
+        (SETTING_PRESENTATION_GAIN_DB, "-6"),
+    ] {
+        crate::db::models::set_setting(&state.pool, key, value)
+            .await
+            .unwrap();
+    }
+    for id in [copied, own] {
+        let (status, _) = send(
+            &state,
+            "PUT",
+            &format!("/api/v1/playlists/{id}/audio?profile=pp"),
+            r#"{"gain_db":-1,"eq":[]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        (
+            global().slot(copied).read().1.gain_db,
+            global().slot(own).read().1.gain_db
+        ),
+        (-1.0, -7.0)
+    );
+}

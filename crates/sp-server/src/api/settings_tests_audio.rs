@@ -203,3 +203,23 @@ async fn the_presentation_gain_is_checked() {
         "nothing written"
     );
 }
+
+/// #389 review: a change of the global presentation gain asks the push to
+/// PP's peer to send again: the presentations' pushed volume carries it
+/// (`peer::playlist_fx_push::pushed_playlists`).
+#[tokio::test]
+async fn a_presentation_gain_change_asks_for_a_push() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let state = test_state().await;
+    // A permit another test's PUT left in the process is taken first.
+    let wake = crate::peer::playlist_fx_push::wake();
+    let _ = tokio::time::timeout(std::time::Duration::ZERO, wake.notified()).await;
+    let woken = wake.notified();
+    tokio::pin!(woken);
+    woken.as_mut().enable();
+    let (status, _) = patch(&state, &body(&[(SETTING_PRESENTATION_GAIN_DB, "-3")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    tokio::time::timeout(std::time::Duration::from_secs(5), woken)
+        .await
+        .expect("the push was asked to send again");
+}

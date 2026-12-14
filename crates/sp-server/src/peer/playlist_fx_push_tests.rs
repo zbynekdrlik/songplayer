@@ -320,3 +320,52 @@ fn a_paused_snv_is_waited_out_by_its_retry_after() {
         crate::peer::api::PAUSED_RETRY_AFTER
     );
 }
+
+/// #389 review: PP pushes a presentation's volume with ITS global
+/// presentation gain in it, and SNV plays that copy under `pp` without
+/// adding its own (both nodes at -6 dB: -2 - 6 = -8, never -14); under
+/// `snv` SNV's own presentation plays its own volume + SNV's gain.
+#[tokio::test]
+async fn a_presentation_is_pushed_with_pps_gain_and_snv_adds_none_to_it() {
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let (snv, pp) = two_nodes(SNV_KEY).await;
+    for (node, own) in [(&snv, -1.0), (&pp, -2.0)] {
+        sqlx::query(
+            "INSERT INTO playlists (id, name, youtube_url, kind) \
+             VALUES (7, 'fotky', '', 'presentation')",
+        )
+        .execute(node.pool())
+        .await
+        .unwrap();
+        let fx = PlaylistFx {
+            gain_db: own,
+            eq: shaped().eq,
+        };
+        set_playlist_fx(node.pool(), 7, &fx).await.unwrap();
+        set(node.pool(), SETTING_PRESENTATION_GAIN_DB, "-6").await;
+    }
+    let pushed = pushed_playlists(pp.pool()).await.unwrap();
+    let fotky = pushed.iter().find(|p| p.name == "fotky").unwrap();
+    assert_eq!(
+        (fotky.audio_gain_db, fotky.audio_eq.clone()),
+        (-8.0, shaped().eq),
+        "own + PP's gain, the EQ as it is"
+    );
+    assert_eq!(pushed[0].fx(), shaped(), "a song playlist as it is");
+
+    set(snv.pool(), SETTING_AUDIO_FX_PROFILE, "pp").await;
+    let Outcome::Sent(status) = push_once(&pp.ex).await else {
+        panic!("sent");
+    };
+    assert!(status.ok, "{:?}", status.error);
+    assert_eq!(
+        snv.ex.fx.slot(7).read().1.gain_db,
+        -8.0,
+        "PP's copy plays with no SNV gain on it"
+    );
+    set(snv.pool(), SETTING_AUDIO_FX_PROFILE, "snv").await;
+    crate::playback::playlist_fx_profile::sync(snv.pool(), snv.ex.fx)
+        .await
+        .unwrap();
+    assert_eq!(snv.ex.fx.slot(7).read().1.gain_db, -7.0, "SNV's own");
+}

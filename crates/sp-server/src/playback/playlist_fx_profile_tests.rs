@@ -281,3 +281,50 @@ async fn a_presentation_plays_its_own_volume_with_the_global_gain() {
     sync(&pool, &register).await.unwrap();
     assert_eq!(register.slot(4).read().1, gain(-2.0));
 }
+
+/// #389 review: PP's copy of a presentation already carries PP's global
+/// presentation gain (`peer::playlist_fx_push`), so under `pp` this node's
+/// gain plays only on a sound that is not PP's: its own, or an edit made
+/// here of its own (no copy); never on PP's copy or an edit of it.
+#[tokio::test]
+async fn under_pp_this_nodes_gain_never_plays_on_pps_copy() {
+    use crate::db::models_playlist_fx_profiles::{PROFILE_PP_EDIT, set_copy};
+    use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
+    let pool = pool().await;
+    // 4 no copy, 5 PP's copy, 6 PP's copy + an edit here, 7 an edit of its own.
+    sqlx::query(
+        "INSERT INTO playlists (id, name, youtube_url, kind) VALUES \
+         (4, 'p4', '', 'presentation'), (5, 'p5', '', 'presentation'), \
+         (6, 'p6', '', 'presentation'), (7, 'p7', '', 'presentation')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for id in 4..=7 {
+        set_playlist_fx(&pool, id, &gain(-2.0)).await.unwrap();
+    }
+    let copies = [(1, gain(-8.0)), (5, gain(-9.0)), (6, gain(-9.0))];
+    replace_profile(&pool, PROFILE_PP, "pp", 1_000, &copies, &[])
+        .await
+        .unwrap();
+    set_copy(&pool, 6, PROFILE_PP_EDIT, &gain(-1.0), 2_000, "local")
+        .await
+        .unwrap();
+    set_copy(&pool, 7, PROFILE_PP_EDIT, &gain(-3.0), 2_000, "local")
+        .await
+        .unwrap();
+    crate::db::models::set_setting(&pool, SETTING_PRESENTATION_GAIN_DB, "-6")
+        .await
+        .unwrap();
+    let plays = |set: &super::ActiveSet| -> Vec<f64> {
+        (4..=7)
+            .map(|id| set.playlists.iter().find(|p| p.0 == id).unwrap().2.gain_db)
+            .collect()
+    };
+    set_profile(&pool, "pp").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(plays(&set), vec![-8.0, -9.0, -1.0, -9.0]);
+    set_profile(&pool, "snv").await;
+    let set = active_set(&pool).await.unwrap();
+    assert_eq!(plays(&set), vec![-8.0; 4], "own + this node's gain");
+}
