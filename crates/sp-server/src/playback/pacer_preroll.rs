@@ -231,6 +231,11 @@ impl Pacer {
         if self.seek_settling {
             self.seek_settling = false;
             self.seeks += 1;
+            // #391 review: the refill's held picture is no longer shown (a
+            // pooled frame or a GPU ring slot): let it go.
+            if let Some(fill) = self.standby_fill.as_mut() {
+                fill.hold = None;
+            }
         }
     }
 

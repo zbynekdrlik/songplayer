@@ -10,6 +10,8 @@ paths:
   - "crates/sp-server/src/db/models_playlist_fx*.rs"
   - "crates/sp-server/src/db/mod_tests_v33.rs"
   - "crates/sp-server/src/db/mod_tests_v46.rs"
+  - "crates/sp-server/src/db/migration_v50.rs"
+  - "crates/sp-server/src/db/mod_tests_v50.rs"
   - "crates/sp-server/src/peer/playlist_fx*.rs"
   - "e2e/settings-audio-fx-profile.spec.ts"
   - "sp-ui/src/components/playlist_audio*.rs"
@@ -216,8 +218,10 @@ job; a per-output fx chain).
 - **PP's set reaches SNV by a PUSH** (SNV lists no peer, so it fetches
   nothing): `peer::playlist_fx_push` on every node; only one whose `peers`
   lists `snv` sends (`NodeConfig::peer("snv")`). It PUTs
-  `{node, playlists: [{youtube_playlist_id, name, audio_gain_db,
-  audio_eq}]}` (every playlist but the kind-`test` one; the id is the
+  `{node, presentation_gain_db, playlists: [{youtube_playlist_id, name,
+  audio_gain_db, audio_eq}]}` (#389: its global presentation gain, left out
+  at 0 dB so an older SNV takes the push; every playlist but the kind-`test`
+  one, each its own sound; the id is the
   `list=` value of the row's `youtube_url`, `youtube_playlist_id`; a sound
   that does not read goes as the default) to `PUT /api/v1/peer/playlist-fx`
   (`PeerClient::put_json`: the key + Cloudflare headers, 30 s, the answer
@@ -234,7 +238,8 @@ job; a per-output fx chain).
   guard: 404 not serving, 401 key, 503 while the operator paused transfers,
   `no-store`; #230's background hold lets THIS route through, `api::passes_the_hold`).
   The body is parsed strictly (`peer::playlist_fx_wire::parse`: `{node,
-  playlists: [RawValue]}` then each entry typed, `deny_unknown_fields`,
+  presentation_gain_db?, playlists: [RawValue]}` (the gain −30…+12, absent
+  = 0 dB) then each entry typed, `deny_unknown_fields`,
   ≤ 256 KiB, ≤ 256 playlists, names 1..=200 characters with no control
   character, a playlist id 2..=64 of `A-Za-z0-9_-`, `validate` per entry;
   a refusal names `playlists[i]` and line / column, never the input). Each
@@ -352,7 +357,9 @@ loud). Scope: presentations (`kind = presentation`) only.
 - **Where it applies:** the register, so every output. `playlist_fx_profile::
   active_set` (startup `load_all`, the 2 s pass, a push from PP) gives a
   presentation `plays(id, active sound, presentations, gain)` =
-  `with_global`: own volume + the gain, clamped, the EQ untouched; the audio
+  `with_global`: own volume + the gain, clamped, the EQ untouched; Nastavenia's
+  PP line names PP's gain when it is set (`received_sk`,
+  `FxProfileStatus::pp_presentation_gain_db`); the audio
   PUT sets the register through `plays_now(pool, id, profile, fx)` (own +
   gain at once, no jump until the next pass). 0 dB leaves the sound as it is
   (bit-identical).

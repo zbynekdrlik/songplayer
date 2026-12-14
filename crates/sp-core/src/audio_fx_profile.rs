@@ -219,6 +219,11 @@ pub fn received_sk(status: &FxProfileStatus) -> String {
         "Nastavenie z PP prišlo pred {ago} (uzol {node}, playlistov: {}).",
         status.pp_copies
     );
+    if let Some(gain) = status.pp_presentation_gain_db.filter(|g| *g != 0.0) {
+        text.push_str(&format!(
+            " Prezentácie z PP hrajú s hlasitosťou PP: {gain} dB."
+        ));
+    }
     if !status.pp_unmatched.is_empty() {
         text.push_str(&format!(
             " Nespárované z PP: {}.",

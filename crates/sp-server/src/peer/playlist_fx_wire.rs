@@ -13,7 +13,11 @@
 //! #389 review: the body also carries the pushing node's global
 //! presentation gain (`presentation_gain_db`, within the volume's limits;
 //! absent = 0 dB, a node from before it), which the receiving node plays on
-//! the presentations that take PP's copy (`playlist_fx_profile`).
+//! the presentations that take PP's copy (`playlist_fx_profile`). At 0 dB
+//! the field is not sent, so a node from before it (strict, it refuses an
+//! unknown field) still takes the push of a newer one: SNV left on an older
+//! release (a PP-only dispatch, a rollback) refuses only a PP whose gain is
+//! set.
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -55,9 +59,15 @@ impl PushedPlaylist {
 #[derive(Debug, Serialize)]
 pub struct PushBody<'a> {
     pub node: &'a str,
-    /// #389 review: its global presentation gain (dB).
+    /// #389 review: its global presentation gain (dB); not sent at 0.
+    #[serde(skip_serializing_if = "no_gain")]
     pub presentation_gain_db: f64,
     pub playlists: &'a [PushedPlaylist],
+}
+
+/// Whether a gain is none (0 dB), so the body leaves it out.
+fn no_gain(gain: &f64) -> bool {
+    *gain == 0.0
 }
 
 /// A push, parsed and checked.

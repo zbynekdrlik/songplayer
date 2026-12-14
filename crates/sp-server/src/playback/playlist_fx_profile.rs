@@ -276,6 +276,10 @@ pub async fn status(pool: &SqlitePool, now_ms: i64) -> FxProfileStatus {
             status.pp_received_at_ms = Some(r.received_at_ms);
             status.pp_from_node = Some(r.from_node);
             status.pp_unmatched = r.unmatched;
+            match pushed_presentation_gain(pool, PROFILE_PP).await {
+                Ok(gain) => status.pp_presentation_gain_db = Some(gain),
+                Err(e) => warn!(%e, "playlist sound: reading PP's presentation gain failed"),
+            }
         }
         Ok(None) => {}
         Err(e) => warn!(%e, "playlist sound: reading PP's receipt failed"),

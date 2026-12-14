@@ -27,7 +27,9 @@
 //! A picture of another size or stride is not blended (a cut, as before):
 //! the canvas fade takes the two sides as ONE layout. Every photo the import
 //! makes is 1920×1080, so a photo slideshow always crossfades; a video of
-//! another size cuts. A seek forgets both (the operator moved on).
+//! another size cuts. A seek forgets both (the operator moved on); one
+//! before the item's first picture keeps the old picture as its refill
+//! (#391 review, `Pacer::anchor_seek`).
 
 use super::{FillFrame, StandbyBlack};
 use crate::playback::pacer::{FrameBlend, PacedFrame, PacedSink, Pacer, ServiceOutcome};

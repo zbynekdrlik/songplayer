@@ -164,8 +164,8 @@ pub async fn update_settings(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     }
-    // #389 review: a presentation's pushed volume carries this gain, so PP
-    // pushes again (a node that pushes nowhere ignores it).
+    // #389 review: the push's body carries this gain, so PP pushes again (a
+    // node that pushes nowhere ignores it).
     use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
     if writes
         .iter()
