@@ -144,6 +144,7 @@ impl PlaybackEngine {
                 playlist_id,
                 video_id, %video_path, %audio_path,
                 position_ms,
+                ?start_position_ms,
                 ?part,
                 "PlayVideo → jumping to clicked song"
             );
