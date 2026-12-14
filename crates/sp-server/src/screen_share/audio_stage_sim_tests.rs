@@ -5,7 +5,7 @@
 //! and hold the depth near its target; a stall longer than the buffer is ONE
 //! underrun that grows the target past it.
 
-use super::{AudioStage, BASE_TARGET_S, MAX_TARGET_S, StageState};
+use super::{AudioStage, BASE_TARGET_S, MAX_TARGET_S, SharePath, StageState};
 use crate::screen_share::playout::Playout;
 
 const SLOT_S: f64 = 1.0 / 30.0;
@@ -48,12 +48,17 @@ struct Outcome {
     rate_ppm: f64,
 }
 
-/// Run `seconds` of program boundaries over `net`.
+/// Run `seconds` of program boundaries over `net`, a share on the LAN.
 fn run(net: &Net, seconds: f64, seed: u64) -> Outcome {
+    run_on(net, seconds, seed, SharePath::Lan)
+}
+
+/// Run `seconds` of program boundaries over `net`, a share that came by `path`.
+fn run_on(net: &Net, seconds: f64, seed: u64, path: SharePath) -> Outcome {
     let rate = 48_000.0;
     let mut rng = Lcg(seed);
     let mut stage = AudioStage::new();
-    stage.start(48_000, 0).unwrap();
+    stage.start_on(48_000, 0, path).unwrap();
     let mut p = Playout::new(48_000);
     // The notebook's frame k is captured at k / (rate · (1 + ppm)) s.
     let nb_rate = rate * (1.0 + net.ppm * 1e-6);
@@ -233,6 +238,40 @@ fn a_second_stall_as_long_as_the_first_is_covered_by_the_grown_buffer() {
         o.target_s
     );
     assert!(o.max_step <= ramp_step_bound(), "{}", o.max_step);
+}
+
+/// #360 (live 14.12.2026, the public path `sp.newlevel.media`): a share that
+/// came through the Cloudflare tunnel met stalls of about 0.6 and 0.9 s in its
+/// first minute and gapped three times at the LAN's 400 ms target (400 → 850
+/// → 1375 ms). A tunnel session starts at the deepest target, so such stalls
+/// play through.
+fn tunnel_stalls() -> Net {
+    Net {
+        ppm: 60.0,
+        jitter_s: 0.05,
+        stalls: vec![(20.0, 0.6), (50.0, 0.95), (80.0, 1.2)],
+    }
+}
+
+#[test]
+fn a_share_through_the_tunnel_plays_its_stalls_through() {
+    let o = run_on(&tunnel_stalls(), 100.0, 23, SharePath::Tunnel);
+    assert_eq!(
+        (o.underruns, o.skips),
+        (0, 0),
+        "no gap through the tunnel's stalls (target {} s)",
+        o.target_s
+    );
+    assert_eq!(o.target_s, MAX_TARGET_S);
+    assert!(o.max_step <= tone_step_bound(), "no step: {}", o.max_step);
+}
+
+/// The same stalls gap a share that starts at the LAN's target: why a
+/// tunnel session starts deeper.
+#[test]
+fn the_tunnels_stalls_gap_a_share_at_the_lan_target() {
+    let o = run_on(&tunnel_stalls(), 100.0, 23, SharePath::Lan);
+    assert!(o.underruns >= 1, "the LAN target gaps: {}", o.underruns);
 }
 
 #[test]

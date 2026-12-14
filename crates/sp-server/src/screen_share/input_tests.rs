@@ -232,6 +232,33 @@ fn a_session_with_sound_buffers_before_it_plays() {
     assert_eq!(st.target_ms, 400.0);
 }
 
+/// #360: a share whose socket came through the Cloudflare tunnel starts at
+/// the deepest target and says so; one on the LAN stays at 400 ms (above).
+#[test]
+fn a_session_through_the_tunnel_starts_at_the_deepest_target() {
+    let mut r = rig(true);
+    let g = r
+        .shared
+        .claim_on(
+            &hello("NB", Some(48_000)),
+            crate::screen_share::audio_stage::SharePath::Tunnel,
+        )
+        .unwrap();
+    r.shared.push_audio(g, 0, &vec![0.25; 960]);
+    r.run(1, 2);
+    let st = r.shared.status();
+    assert_eq!(st.state, STATE_BUFFERING);
+    assert_eq!(st.target_ms, 1500.0);
+    assert!(st.tunnel, "the status names the tunnel");
+    r.shared.release(g);
+    let g = r.shared.claim(&hello("NB", Some(48_000))).unwrap();
+    r.shared.push_audio(g, 0, &vec![0.25; 960]);
+    r.run(3, 4);
+    let st = r.shared.status();
+    assert_eq!(st.target_ms, 400.0);
+    assert!(!st.tunnel);
+}
+
 #[test]
 fn a_refused_sound_rate_plays_the_picture_alone() {
     let mut r = rig(true);
