@@ -470,3 +470,64 @@ async fn a_held_seek_is_told_and_after_play_a_seek_reaches_the_pipeline() {
         "a seek after the replay goes to the pipeline: {sent:?}"
     );
 }
+
+/// Review round 3: a resume after a pause derives the hold from the item's
+/// STORED choice again: a Play that cleared it (a slideshow item after it,
+/// Loop) does not keep it cleared once that no longer applies.
+#[tokio::test]
+async fn a_resume_derives_the_hold_from_the_stored_choice_again() {
+    use crate::playback::state::PlayEvent;
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Single;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    assert!(slideshow::set(&engine.pool, 7, show(false)).await.unwrap());
+    tap(&mut engine, 43, item).await;
+    assert_eq!(
+        played(&cmds).map(|p| p.1.hold_end),
+        Some(false),
+        "44 follows"
+    );
+    started(&mut engine).await;
+    engine.apply_event(7, PlayEvent::SceneOff).await;
+    let off = Slideshow {
+        on: false,
+        ..show(false)
+    };
+    assert!(slideshow::set(&engine.pool, 7, off).await.unwrap());
+    engine.handle_engine_play(7).await;
+    assert_eq!(
+        played(&cmds).map(|p| p.1.hold_end),
+        Some(true),
+        "nothing follows any more"
+    );
+
+    started(&mut engine).await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Loop;
+    tap(&mut engine, 43, item).await;
+    assert_eq!(played(&cmds).map(|p| p.1.hold_end), Some(false), "Loop");
+    started(&mut engine).await;
+    engine.apply_event(7, PlayEvent::SceneOff).await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Single;
+    engine.handle_engine_play(7).await;
+    assert_eq!(played(&cmds).map(|p| p.1.hold_end), Some(true), "Single");
+}
+
+/// Review round 3: Previous is a Play too: with a slideshow item after the
+/// item it plays, that item's end does not hold.
+#[tokio::test]
+async fn previous_holds_an_end_only_where_it_will_hold() {
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Single;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    assert!(slideshow::set(&engine.pool, 7, show(false)).await.unwrap());
+    let items = crate::presentation::store::items(&engine.pool, 7)
+        .await
+        .unwrap();
+    let last = items.iter().find(|i| i.video_id == 44).unwrap().id;
+    tap(&mut engine, 44, last).await;
+    played(&cmds);
+    started(&mut engine).await;
+    engine.handle_previous(7).await;
+    let (_, part) = played(&cmds).expect("Previous plays 43 again");
+    assert_eq!((part.item, part.hold_end), (Some(item), false));
+}
