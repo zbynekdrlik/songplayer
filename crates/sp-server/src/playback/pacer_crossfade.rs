@@ -40,6 +40,10 @@ use crate::playback::pacer::{FrameBlend, PacedFrame, PacedSink, Pacer, ServiceOu
 /// it always did.
 pub const BRIDGE_BOUNDARIES: u32 = 30;
 
+/// #392 gap 5: the bridge of an item whose end holds its last picture: it
+/// never runs out (a Stop, a Play or a song forgets it).
+pub const HELD_BRIDGE: u32 = u32::MAX;
+
 /// The Q8 weight of the OLD picture over the new item's picture at a
 /// boundary `into_100ns` after the item's first one, in a crossfade of
 /// `fade_100ns`: 255 at (or before) its start, `256 − into · 256 / fade` on
@@ -190,6 +194,14 @@ impl Pacer {
                 }
             }
             ScopeEnd::Stopped => self.forget_switch(),
+        }
+        // #392 gap 5: an item that ended holding its last picture keeps it
+        // up until the next Play or a Stop (the engine pauses it).
+        if let ScopeEnd::Ended(part) = end
+            && part.hold_end
+            && let Some(bridge) = self.standby_fill.as_mut().and_then(|f| f.bridge.as_mut())
+        {
+            bridge.left = HELD_BRIDGE;
         }
     }
 

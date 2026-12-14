@@ -36,6 +36,7 @@ type Item = {
   end_ms: number | null;
   fade_ms: number;
   xfade_ms: number | null;
+  end_hold: boolean;
 };
 
 async function items(request: APIRequestContext): Promise<Item[]> {
@@ -184,7 +185,7 @@ test("the points and the fade belong to the tile, and an item is trimmed without
   await expect(page.getByTestId("presentation-trim-xfade")).toBeVisible();
 });
 
-test("an item's own transition is typed, refused, cleared and kept over a reload (#392 gap 2)", async ({
+test("an item's own transition and a video's held end are set and kept over a reload (#392 gaps 2, 5)", async ({
   page,
   request,
 }) => {
@@ -226,11 +227,23 @@ test("an item's own transition is typed, refused, cleared and kept over a reload
   await expect.poll(own).toEqual([500, null]);
   expect(bodies).toEqual([{ xfade_ms: 0 }, { xfade_ms: 1500 }, { xfade_ms: null }, { xfade_ms: 500 }]);
 
+  // #392 gap 5: the video's end holds its last picture (a photo has no
+  // such choice: it stands until the next tap anyway).
+  const hold = page.getByTestId("presentation-trim-hold");
+  await expect(hold).not.toBeChecked();
+  await hold.check();
+  await expect.poll(async () => (await items(request)).map((i) => i.end_hold)).toEqual([true, false]);
+
   await page.reload();
   await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10000 });
   await tile(page, 0).getByTestId("presentation-item-menu").click();
   await tile(page, 0).getByTestId("presentation-item-trim").click();
   await expect(page.getByTestId("presentation-trim-xfade")).toHaveValue("0,5");
+  await expect(page.getByTestId("presentation-trim-hold")).toBeChecked();
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-transition").click();
+  await expect(page.getByTestId("presentation-trim")).toContainText("Prechod: Fotka");
+  await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
 });
 
 test("on a phone the row fits and every control takes a finger (#376)", async ({ page, request }) => {

@@ -27,6 +27,9 @@
 //! - `PUT …/{id}/items/{item}/transition` `{xfade_ms}` (#392 gap 2: `null`
 //!   or left out = the presentation's, 0 = a cut, up to 5000 = a crossfade)
 //!   → 204: the switch INTO the item, a photo's too; 400 past 5 s.
+//! - `PUT …/{id}/items/{item}/end` `{hold}` (#392 gap 5) → 204: at its
+//!   natural end the video pauses on its last picture (`true`) or goes
+//!   black (`false`, the default); 400 for a picture (it stands anyway).
 //! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
 //!   (a presentation's video belongs to it and is normalized); pause and
 //!   seek are the Player's.
@@ -711,6 +714,43 @@ pub async fn set_transition(
                 ?xfade_ms,
                 "presentation: an item's transition set"
             );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+/// #392 gap 5: a video item's end.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndBody {
+    pub hold: bool,
+}
+
+pub async fn set_end(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Response {
+    let EndBody { hold } = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    match store::kind_and_length(&state.pool, id, item).await {
+        Ok(Some((kind, _))) if kind == "image" => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "a picture stands until the next tap",
+            )
+                .into_response();
+        }
+        Ok(_) => {}
+        Err(e) => return store_error(e),
+    }
+    match store::set_end_hold(&state.pool, id, item, hold).await {
+        Ok(true) => {
+            info!(id, item, hold, "presentation: an item's end set");
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),

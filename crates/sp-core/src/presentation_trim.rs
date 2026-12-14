@@ -97,6 +97,12 @@ impl Trim {
     }
 }
 
+/// #392 gap 5: the item row's choice of a video's end.
+pub const END_HOLD_LABEL_SK: &str = "Na konci podržať posledný obrázok";
+
+/// Its tooltip.
+pub const END_HOLD_TOOLTIP_SK: &str = "Keď video dohrá (bez automatického prepínania), ostane na stene jeho posledný obrázok a položka je pozastavená; ▶ ju pustí znova od začiatku. Inak sa stena stmaví.";
+
 /// The longest fade an item may have.
 pub const MAX_FADE_MS: u64 = 10_000;
 
@@ -120,6 +126,9 @@ pub struct Part {
     /// also keeps its last picture up after its natural end, so the next
     /// item's crossfade starts from it, never from black.
     pub xfade_ms: u64,
+    /// #392 gap 5: at its natural end (the slideshow off) the item pauses
+    /// on its last picture instead of going black; ▶ plays it again.
+    pub hold_end: bool,
 }
 
 impl Part {

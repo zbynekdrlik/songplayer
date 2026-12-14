@@ -64,6 +64,9 @@ struct Item {
     /// presentation's).
     #[serde(default)]
     xfade_ms: Option<u64>,
+    /// #392 gap 5: a video's end holds its last picture.
+    #[serde(default)]
+    end_hold: bool,
 }
 
 impl Item {
@@ -82,6 +85,7 @@ impl Item {
             end_ms: None,
             fade_ms: 0,
             xfade_ms: None,
+            end_hold: false,
             ..self.clone()
         }
     }
@@ -550,6 +554,7 @@ pub fn PresentationsPage() -> impl IntoView {
                     still: false,
                     item: None,
                     xfade_ms: 0,
+                    hold_end: item.end_hold,
                 },
                 xfade: item.xfade_ms,
                 presentation_xfade_ms: v.slideshow.unwrap_or_default().crossfade_ms(),

@@ -32,6 +32,7 @@ const SONG: Part = Part {
     still: false,
     item: None,
     xfade_ms: 0,
+    hold_end: false,
 };
 
 const ITEM: Part = Part {
@@ -43,6 +44,7 @@ const ITEM: Part = Part {
     still: false,
     item: None,
     xfade_ms: 0,
+    hold_end: false,
 };
 
 /// How a file's picture times are rounded to ms.
@@ -706,6 +708,7 @@ fn the_fades_of_picture_and_sound_stay_together() {
                 still: false,
                 item: None,
                 xfade_ms: 0,
+                hold_end: false,
             },
             start,
         );

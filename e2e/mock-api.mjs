@@ -918,6 +918,20 @@ app.put("/api/v1/presentations/:id/items/:item/transition", (req, res) => {
   it.xfade_ms = ms;
   res.status(204).end();
 });
+// #392 gap 5: as the server — a video's end holds its last picture; a
+// photo stands anyway (400); strict body.
+app.put("/api/v1/presentations/:id/items/:item/end", (req, res) => {
+  const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
+  if (res.headersSent) return;
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  const body = req.body ?? {};
+  if (it.kind === "image") return res.status(400).type("text/plain").send("a picture stands until the next tap");
+  if (Object.keys(body).join() !== "hold" || typeof body.hold !== "boolean") {
+    return res.status(400).type("text/plain").send("hold must be true or false");
+  }
+  it.end_hold = body.hold;
+  res.status(204).end();
+});
 app.get("/api/v1/presentations", (_req, res) => {
   res.json([...presentations.entries()].map(([id, p]) => ({ id, name: p.name, items: p.items.length })));
 });
@@ -1041,7 +1055,7 @@ app.post("/api/v1/presentations/:id/uploads/:uid/done", (req, res) => {
   const ext = up.name.split(".").pop().toLowerCase();
   const kind = ["png", "jpg", "jpeg", "webp", "heic"].includes(ext) ? "image" : ["mp3", "wav", "m4a", "flac"].includes(ext) ? "audio" : "video";
   const title = up.name.includes(".") ? up.name.slice(0, up.name.lastIndexOf(".")) : up.name;
-  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null });
+  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false });
   res.status(202).end();
 });
 app.post("/api/v1/presentations/:id/youtube", (req, res) => {
@@ -1049,7 +1063,7 @@ app.post("/api/v1/presentations/:id/youtube", (req, res) => {
   if (!p) return;
   const url = String(req.body?.url ?? "");
   if (!/youtu\.?be/.test(url)) return res.status(400).type("text/plain").send("URL does not look like a YouTube video link");
-  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null };
+  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false };
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title: item.title });
 });

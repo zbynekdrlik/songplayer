@@ -19,7 +19,8 @@ use sp_core::presentation_slideshow::{
     item_transition_shown, item_transition_typed,
 };
 use sp_core::presentation_trim::{
-    MAX_FADE_MS, Part, Trim, format_point, format_seconds, parse_point, tile_points,
+    END_HOLD_LABEL_SK, END_HOLD_TOOLTIP_SK, MAX_FADE_MS, Part, Trim, format_point, format_seconds,
+    parse_point, tile_points,
 };
 use sp_core::seek_model::format_position;
 
@@ -76,6 +77,8 @@ pub fn PresentationTrim(
             Effect::new(move |_| asked.set(stored()));
             let asked_x = RwSignal::new(untrack(stored_x));
             Effect::new(move |_| asked_x.set(stored_x()));
+            // #392 gap 5: the video's end (in the part, as stored).
+            let held = Memo::new(move |_| asked.get().hold_end);
             let note = RwSignal::new(String::new());
             let store = {
                 let base = base.clone();
@@ -97,6 +100,7 @@ pub fn PresentationTrim(
             };
             let store_trim = store.clone();
             let store_x = store.clone();
+            let store_end = store.clone();
             let set = Callback::new(move |wanted: Trim| match wanted.checked(Some(length_ms)) {
                 Ok(trim) => {
                     asked.update(|part| part.trim = trim);
@@ -230,6 +234,23 @@ pub fn PresentationTrim(
                             on:change=on_fade
                         />
                         <span class="pres-trim-unit">"s na začiatku aj na konci"</span>
+                    </label>
+                    <label class="pres-trim-point" title=END_HOLD_TOOLTIP_SK>
+                        <input
+                            type="checkbox"
+                            data-testid="presentation-trim-hold"
+                            prop:checked=move || held.get()
+                            on:change=move |ev| {
+                                #[derive(Serialize)]
+                                struct End {
+                                    hold: bool,
+                                }
+                                let hold = event_target_checked(&ev);
+                                asked.update(|part| part.hold_end = hold);
+                                store_end("end", body(&End { hold }));
+                            }
+                        />
+                        <span class="pres-trim-label">{END_HOLD_LABEL_SK}</span>
                     </label>
                     {transition}
                 </div>

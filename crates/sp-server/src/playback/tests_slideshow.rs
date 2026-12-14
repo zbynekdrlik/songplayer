@@ -175,3 +175,58 @@ async fn a_slideshow_going_round_all_day_keeps_a_bounded_history() {
     }
     assert_eq!(engine.pipelines[&7].history.len(), 50);
 }
+
+/// #392 gap 5: with the slideshow off, a video item whose end holds its
+/// last picture PAUSES at its end (no Stop = no black, the pipeline keeps
+/// the picture), the playlist reads paused, and ▶ plays the item again from
+/// its start; an item that does not hold goes black as before.
+#[tokio::test]
+async fn a_held_end_pauses_on_the_last_picture_and_play_starts_it_again() {
+    use crate::playback::pipeline::PipelineCommand;
+    use crate::playback::state::PlayState;
+    let (mut engine, cmds) = rig().await;
+    let items = presentation(&engine).await;
+    engine.pipelines.get_mut(&7).unwrap().mode = sp_core::playback::PlaybackMode::Single;
+    let pool = engine.pool.clone();
+    assert!(
+        crate::presentation::store::set_end_hold(&pool, 7, items[1], true)
+            .await
+            .unwrap()
+    );
+    let part = tap(&mut engine, 43, items[1]).await;
+    assert!(part.hold_end, "the store gives the part its end");
+    played(&cmds);
+    ended(&mut engine).await;
+    let sent: Vec<_> = cmds.try_iter().collect();
+    assert!(
+        sent.iter().all(|c| !matches!(c, PipelineCommand::Stop)),
+        "no Stop, no black: {sent:?}"
+    );
+    assert!(
+        sent.iter().any(|c| matches!(c, PipelineCommand::Pause)),
+        "paused: {sent:?}"
+    );
+    let pp = &engine.pipelines[&7];
+    assert_eq!(pp.state, PlayState::WaitingForScene);
+    assert_eq!(pp.paused_at, Some((43, 0)), "▶ plays it from its start");
+    engine.handle_engine_play(7).await;
+    let (start, again) = played(&cmds).expect("▶ plays it again");
+    assert_eq!(
+        (start, again.item, again.hold_end),
+        (Some(0), Some(items[1]), true)
+    );
+    started(&mut engine).await; // the replay answered its Play
+
+    // An item that does not hold: its end goes black (Single's Stop).
+    crate::presentation::store::set_end_hold(&pool, 7, items[1], false)
+        .await
+        .unwrap();
+    tap(&mut engine, 43, items[1]).await;
+    played(&cmds);
+    ended(&mut engine).await;
+    let sent: Vec<_> = cmds.try_iter().collect();
+    assert!(
+        sent.iter().any(|c| matches!(c, PipelineCommand::Stop)),
+        "black: {sent:?}"
+    );
+}

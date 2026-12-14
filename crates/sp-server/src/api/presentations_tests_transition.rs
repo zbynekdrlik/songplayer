@@ -93,3 +93,41 @@ async fn the_listing_carries_an_items_transition() {
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["items"][0]["xfade_ms"], 1500);
 }
+
+/// #392 gap 5: a video's end holds its last picture or goes black; a photo
+/// stands until the next tap anyway (400); a tap carries it.
+#[tokio::test]
+async fn a_videos_end_is_set_listed_and_played() {
+    let (state, mut engine) = test_state_with_engine_rx().await;
+    let (id, item, video) = one_item(&state, "video", true).await;
+    let uri = format!("/api/v1/presentations/{id}/items/{item}/end");
+    let listed = || async { store::items(&state.pool, id).await.unwrap()[0].end_hold };
+    assert!(!listed().await, "black unless set");
+    for (body, hold) in [(r#"{"hold":true}"#, true), (r#"{"hold":false}"#, false)] {
+        let (status, _) = send(&state, "PUT", &uri, body.as_bytes().to_vec()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(listed().await, hold, "{body}");
+    }
+    send(&state, "PUT", &uri, br#"{"hold":true}"#.to_vec()).await;
+    for body in ["{}", r#"{"hold":1}"#, r#"{"hold":true,"x":1}"#] {
+        let (status, _) = send(&state, "PUT", &uri, body.as_bytes().to_vec()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert!(listed().await, "a refusal stores nothing");
+    let other = format!("/api/v1/presentations/{id}/items/{}/end", item + 1);
+    let (status, _) = send(&state, "PUT", &other, br#"{"hold":true}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    while engine.try_recv().is_ok() {}
+    let body = format!(r#"{{"video_id":{video},"item_id":{item}}}"#);
+    let play = format!("/api/v1/playlists/{id}/play-video");
+    assert_eq!(send(&state, "POST", &play, body.into_bytes()).await.0, 204);
+    match engine.try_recv() {
+        Ok(EngineCommand::PlayVideo { part, .. }) => assert!(part.hold_end),
+        other => panic!("expected PlayVideo, got {other:?}"),
+    }
+
+    let (id, photo, _) = one_item(&state, "image", true).await;
+    let uri = format!("/api/v1/presentations/{id}/items/{photo}/end");
+    let (status, _) = send(&state, "PUT", &uri, br#"{"hold":true}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a photo stands anyway");
+}

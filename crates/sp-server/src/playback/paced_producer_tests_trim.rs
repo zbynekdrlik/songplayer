@@ -17,6 +17,7 @@ fn t(start_ms: Option<u64>, end_ms: Option<u64>) -> Part {
         still: false,
         item: None,
         xfade_ms: 0,
+        hold_end: false,
     }
 }
 

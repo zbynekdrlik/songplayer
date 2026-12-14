@@ -287,6 +287,33 @@ impl PlaybackEngine {
         }
     }
 
+    /// #392 gap 5: a presentation video item that ended by itself with its
+    /// end set to hold (the slideshow off, the playlist in Single mode)
+    /// PAUSES there instead of going black: the pipeline keeps its last
+    /// picture up (`Pacer::end_scope`, a bridge that never runs out), the
+    /// dashboard reads it paused, and ▶ plays the item again from its start
+    /// point (the pause snapshot, with the item's part). `false` = the end
+    /// goes on as before.
+    pub(super) async fn hold_at_end(&mut self, playlist_id: i64) -> bool {
+        let Some(pp) = self.pipelines.get(&playlist_id) else {
+            return false;
+        };
+        let held = pp.part.hold_end && pp.mode == PlaybackMode::Single;
+        let (Some(video_id), true) = (pp.current_video_id, held) else {
+            return false;
+        };
+        let start_ms = pp.part.trim.start_ms.unwrap_or(0);
+        info!(
+            playlist_id,
+            video_id, start_ms, "presentation: the item ended on its last picture - paused there"
+        );
+        self.apply_event(playlist_id, PlayEvent::SceneOff).await;
+        if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
+            pp.paused_at = Some((video_id, start_ms));
+        }
+        true
+    }
+
     /// `playlist_id`'s raw state and whether it is on program, taken before a
     /// scene change (`broadcast_scene_flip`).
     pub(super) fn scene_snapshot(&self, playlist_id: i64) -> Option<(PlayState, bool)> {

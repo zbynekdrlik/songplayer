@@ -10,6 +10,8 @@ paths:
   - "crates/sp-server/src/db/mod_tests_v49.rs"
   - "crates/sp-server/src/db/migration_v51.rs"
   - "crates/sp-server/src/db/mod_tests_v51.rs"
+  - "crates/sp-server/src/db/migration_v52.rs"
+  - "crates/sp-server/src/db/mod_tests_v52.rs"
   - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
   - "crates/sp-server/src/playback/tests_slideshow.rs"
@@ -448,6 +450,21 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   "Prechod", `presentation-item-transition`; a video's ⋯ "Strih a prechod").
   Spec `e2e/presentation-trim.spec.ts`, tests
   `api/presentations_tests_transition.rs`, `db/mod_tests_v51.rs`.
+- **A video item's held end (#392 gap 5).** V52 `presentation_items.end_hold`
+  (0 = black, as before): `PUT …/items/{item}/end {hold}` (400 for a photo:
+  it stands until the next tap anyway), the listing carries it,
+  `Part::hold_end` from `part_of`. At its natural end (the slideshow off,
+  Single mode) the engine PAUSES it (`engine_play.rs::hold_at_end`,
+  `PlayEvent::SceneOff`, no Stop): the pause snapshot is the item at its
+  start point, so ▶ plays it again; the pipeline's `end_scope(Ended)` keeps
+  its last picture as a bridge that never runs out (`HELD_BRIDGE`) until a
+  Play or a Stop. Page: the video row's "Na konci podržať posledný obrázok"
+  (`presentation-trim-hold`). Tests: `tests_slideshow.rs`
+  `a_held_end_pauses_on_the_last_picture_and_play_starts_it_again`,
+  `pacer_crossfade_tests.rs`
+  `an_item_that_holds_its_end_keeps_its_last_picture_until_a_stop`,
+  `presentations_tests_transition.rs` `a_videos_end_is_set_listed_and_played`,
+  `mod_tests_v52.rs`, the trim spec.
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):
   "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola",
   each change one PUT (no button), one in flight and the newest waiting one
