@@ -330,3 +330,27 @@ async fn under_pp_a_copied_presentation_plays_with_pps_gain() {
     let set = active_set(&pool).await.unwrap();
     assert_eq!(plays(&set), vec![-8.0; 4], "own + this node's gain");
 }
+
+/// #389 review: the status names PP's global presentation gain from its
+/// last push (none before one came).
+#[tokio::test]
+async fn the_status_names_pps_presentation_gain() {
+    let pool = pool().await;
+    let status = super::status(&pool, 5_000).await;
+    assert_eq!(
+        status.pp_presentation_gain_db,
+        Some(0.0),
+        "pool() pushed at 0 dB"
+    );
+    replace_profile(&pool, PROFILE_PP, "pp", 2_000, -6.0, &[], &[])
+        .await
+        .unwrap();
+    let status = super::status(&pool, 5_000).await;
+    assert_eq!(status.pp_presentation_gain_db, Some(-6.0));
+    let empty = crate::db::create_memory_pool().await.unwrap();
+    crate::db::run_migrations(&empty).await.unwrap();
+    assert_eq!(
+        super::status(&empty, 5_000).await.pp_presentation_gain_db,
+        None
+    );
+}

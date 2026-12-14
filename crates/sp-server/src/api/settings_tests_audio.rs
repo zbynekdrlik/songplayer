@@ -206,8 +206,9 @@ async fn the_presentation_gain_is_checked() {
 
 /// #389 review: a change of the global presentation gain asks the push to
 /// PP's peer to send again: the push's body carries it
-/// (`peer::playlist_fx_push::push_once`). Counted, never waited on: the
-/// push's one wake-up is shared by every test of the process.
+/// (`peer::playlist_fx_push::push_once`). Counted on this test's thread
+/// (`changes`), never waited on: the push's one wake-up is shared by every
+/// test of the process.
 #[tokio::test]
 async fn a_presentation_gain_change_asks_for_a_push() {
     use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
@@ -215,8 +216,16 @@ async fn a_presentation_gain_change_asks_for_a_push() {
     let before = crate::peer::playlist_fx_push::changes();
     let (status, _) = patch(&state, &body(&[(SETTING_PRESENTATION_GAIN_DB, "-3")])).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(
-        crate::peer::playlist_fx_push::changes() > before,
+    assert_eq!(
+        crate::peer::playlist_fx_push::changes(),
+        before + 1,
         "the push was asked to send again"
+    );
+    let (status, _) = patch(&state, &body(&[("gemini_model", "m2")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        crate::peer::playlist_fx_push::changes(),
+        before + 1,
+        "another setting asks for none"
     );
 }

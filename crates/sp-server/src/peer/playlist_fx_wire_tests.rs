@@ -42,6 +42,12 @@ fn the_pushing_nodes_presentation_gain_travels_and_is_checked() {
         })
         .unwrap()
     };
+    let field = |body: &[u8]| String::from_utf8_lossy(body).contains("presentation_gain_db");
+    assert!(field(&with(-6.0)), "sent when set");
+    assert!(
+        !field(&with(0.0)),
+        "left out at 0 dB: an older, strict SNV still takes the push"
+    );
     let push = parse(&with(-6.0)).unwrap();
     assert_eq!(
         (push.presentation_gain_db, push.playlists),

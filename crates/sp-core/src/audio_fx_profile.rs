@@ -185,7 +185,7 @@ pub struct FxPushStatus {
 }
 
 /// `/api/v1/status.audio_fx_profile`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FxProfileStatus {
     /// The set this node plays.
@@ -193,6 +193,9 @@ pub struct FxProfileStatus {
     /// When PP's set last came (`None`: never).
     pub pp_received_at_ms: Option<i64>,
     pub pp_from_node: Option<String>,
+    /// #389 review: PP's global presentation gain its last push carried (the
+    /// presentations that take PP's copy play with it).
+    pub pp_presentation_gain_db: Option<f64>,
     /// This node's playlists that have PP's copy.
     pub pp_copies: usize,
     /// The pushed names that matched none of this node's playlists.

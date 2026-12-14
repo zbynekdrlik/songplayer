@@ -647,3 +647,25 @@ fn every_scope_end_keeps_or_forgets_the_picture() {
         "forgotten"
     );
 }
+
+#[test]
+fn a_seeks_held_picture_is_let_go_at_its_first_new_picture() {
+    // Review: the refill's held picture (a pooled frame or a ring slot) is
+    // no longer needed once the seek's first new picture went out.
+    let mut rig = Rig::new();
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    rig.play(&a, 8, 5);
+    rig.pacer.anchor_seek();
+    assert!(rig.pacer.standby_fill.as_ref().unwrap().hold.is_some());
+    let start = rig.pacer.next_boundary_100ns();
+    let mut frames: VecDeque<PacedFrame> = (0..3).map(|k| frame(&c, 8, b(k))).collect();
+    for k in 0..3 {
+        rig.clk.set(start + b(k));
+        rig.pacer.service(|| frames.pop_front(), &mut rig.rec);
+    }
+    assert!(rig.rec.out.last().unwrap().0.ptr_eq(&c));
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().hold.is_none(),
+        "let go"
+    );
+}

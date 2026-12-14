@@ -62,18 +62,20 @@ fn store() -> &'static Mutex<Option<FxPushStatus>> {
 /// here: push again soon (a node that pushes nowhere ignores it).
 pub fn changed() {
     #[cfg(test)]
-    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    CHANGES.with(|c| c.set(c.get() + 1));
     wake().notify_one();
 }
 
-/// The [`changed`] calls in this process (tests: every test sees them all,
-/// so a test reads only that the count grew).
 #[cfg(test)]
-static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static CHANGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
+/// The [`changed`] calls made on this thread: a `#[tokio::test]` (one
+/// thread, its router calls on it) counts only its own.
 #[cfg(test)]
 pub(crate) fn changes() -> u64 {
-    CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+    CHANGES.with(std::cell::Cell::get)
 }
 
 /// The last push [`run`] made, if any.

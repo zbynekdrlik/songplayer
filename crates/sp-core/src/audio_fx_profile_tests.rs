@@ -147,6 +147,7 @@ fn the_status_reads_in_slovak() {
         active: FxProfile::Pp,
         pp_received_at_ms: Some(600_000),
         pp_from_node: Some("pp".to_string()),
+        pp_presentation_gain_db: None,
         pp_copies: 5,
         pp_unmatched: vec!["yt90s".to_string(), "ytx".to_string()],
         without_pp_copy: vec!["ytlive".to_string()],
@@ -250,4 +251,35 @@ fn the_push_line_says_what_was_sent() {
         push_sk(&unknown),
         "Odoslanie do snv zlyhalo pred menej ako minútu: neznáma chyba."
     );
+}
+
+/// #389 review: the PP line names PP's global presentation gain when its
+/// push carried one (the presentations from PP's copy play with it).
+#[test]
+fn the_pp_line_names_pps_presentation_gain() {
+    let came = FxProfileStatus {
+        pp_received_at_ms: Some(0),
+        pp_from_node: Some("pp".to_string()),
+        pp_copies: 2,
+        pp_presentation_gain_db: Some(-6.5),
+        pp_unmatched: vec!["ytx".to_string()],
+        ..Default::default()
+    };
+    assert_eq!(
+        received_sk(&came),
+        "Nastavenie z PP prišlo pred menej ako minútu (uzol pp, playlistov: 2). \
+         Prezentácie z PP hrajú s hlasitosťou PP: -6.5 dB. Nespárované z PP: ytx."
+    );
+    for none in [Some(0.0), None] {
+        let plain = FxProfileStatus {
+            pp_presentation_gain_db: none,
+            pp_unmatched: vec![],
+            ..came.clone()
+        };
+        assert_eq!(
+            received_sk(&plain),
+            "Nastavenie z PP prišlo pred menej ako minútu (uzol pp, playlistov: 2).",
+            "{none:?}"
+        );
+    }
 }
