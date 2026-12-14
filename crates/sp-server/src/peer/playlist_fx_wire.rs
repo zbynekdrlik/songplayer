@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use sp_core::audio_fx::{EqBand, PlaylistFx, validate};
+use sp_core::audio_fx::{EqBand, GAIN_MAX_DB, GAIN_MIN_DB, PlaylistFx, validate};
 use sp_core::audio_fx_profile::valid_playlist_id;
 
 use super::config::valid_name;
@@ -99,6 +99,11 @@ pub fn parse(body: &[u8]) -> Result<Push, String> {
         .map_err(|e| format!("push body does not read ({})", where_in(&e)))?;
     if !valid_name(&raw.node) {
         return Err("node must be 1-32 of a-z, 0-9 and -".to_string());
+    }
+    if !(GAIN_MIN_DB..=GAIN_MAX_DB).contains(&raw.presentation_gain_db) {
+        return Err(format!(
+            "presentation_gain_db must be a number of dB from {GAIN_MIN_DB} to {GAIN_MAX_DB}"
+        ));
     }
     if raw.playlists.len() > MAX_PLAYLISTS {
         return Err(format!("more than {MAX_PLAYLISTS} playlists"));

@@ -210,7 +210,11 @@ impl Pacer {
         self.anchor();
         self.seek_settling = true;
         if let Some(fill) = self.standby_fill.as_mut() {
-            fill.hold = held.or(fill.hold.take());
+            // #391 review: a seek before a crossfading item's first picture
+            // keeps the old picture its pre-roll held, never black.
+            fill.hold = held
+                .or(fill.hold.take())
+                .or_else(|| crossfade::from_picture(fill.cross.as_ref()));
             // #378: the operator moved on: no crossfade from before.
             fill.cross = None;
             fill.bridge = None;

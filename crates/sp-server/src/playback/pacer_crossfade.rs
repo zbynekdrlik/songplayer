@@ -127,6 +127,10 @@ impl Pacer {
     ) -> ServiceOutcome {
         let bridge = self.standby_fill.as_ref().and_then(|f| f.bridge.clone());
         let Some(bridge) = bridge.filter(|b| b.left > 0) else {
+            // #391 review: a bridge that ran out lets its picture go.
+            if let Some(fill) = self.standby_fill.as_mut() {
+                fill.bridge = None;
+            }
             return self.service_standby(black.standby(), sink);
         };
         let outcome = self.service_standby(bridge.picture.view().standby(), sink);

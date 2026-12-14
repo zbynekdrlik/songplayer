@@ -86,23 +86,16 @@ pub fn last() -> Option<FxPushStatus> {
 /// Each its OWN sound: the global presentation gain travels once, in the
 /// body (#389 review, [`push_once`]).
 pub async fn pushed_playlists(pool: &SqlitePool) -> Result<Vec<PushedPlaylist>, sqlx::Error> {
-    type Row = (i64, String, String, f64, String, Option<String>);
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, name, youtube_url, audio_gain_db, audio_eq, kind FROM playlists \
+    let rows: Vec<(i64, String, String, f64, String)> = sqlx::query_as(
+        "SELECT id, name, youtube_url, audio_gain_db, audio_eq FROM playlists \
          WHERE kind IS NOT 'test' ORDER BY id",
     )
     .fetch_all(pool)
     .await?;
-    let global = crate::playback::playlist_fx_profile::read_presentation_gain(pool).await;
     Ok(rows
         .into_iter()
-        .map(|(id, name, url, gain, eq, kind)| {
+        .map(|(id, name, url, gain, eq)| {
             let fx = row_fx(id, gain, &eq);
-            let fx = if kind.as_deref() == Some(crate::presentation::PRESENTATION_KIND) {
-                sp_core::presentation_gain::with_global(fx, global)
-            } else {
-                fx
-            };
             PushedPlaylist {
                 youtube_playlist_id: youtube_playlist_id(&url),
                 name,

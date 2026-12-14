@@ -31,7 +31,8 @@ use tracing::{info, warn};
 
 use crate::db::models_playlist_fx::{all_playlist_fx, presentation_ids};
 use crate::db::models_playlist_fx_profiles::{
-    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, copy_of, local_playlists, receipt,
+    PROFILE_PP, PROFILE_PP_EDIT, clear_profile, copies, copy_of, local_playlists,
+    pushed_presentation_gain, receipt,
 };
 use crate::playback::playlist_fx::FxRegister;
 
@@ -86,30 +87,41 @@ pub fn plays(id: i64, fx: PlaylistFx, presentations: &[i64], global_db: f64) -> 
     }
 }
 
-/// #389: [`plays`] for one playlist, its kind and the setting read now (a
-/// PUT of its sound under `profile`). #389 review: under `pp` a playlist PP
-/// sent a copy of plays `fx` as it is (an edit of that copy, which carries
-/// PP's own global gain, `peer::playlist_fx_push`), as [`active_set`]
-/// plays it. A failed read plays `fx` as it is, with a WARN.
+/// #389 review: the global presentation gain a playlist's sound plays with:
+/// PP's (the one its last push carried) on a sound from PP's copy or an
+/// edit of it (`copied`, under `pp` only), this node's on any other.
+async fn global_gain(pool: &SqlitePool, copied: bool) -> Result<f64, sqlx::Error> {
+    if copied {
+        pushed_presentation_gain(pool, PROFILE_PP).await
+    } else {
+        Ok(read_presentation_gain(pool).await)
+    }
+}
+
+/// #389: [`plays`] for one playlist, its kind and the gain read now (a PUT
+/// of its sound under `profile`), as [`active_set`] plays it: under `pp` a
+/// playlist PP sent a copy of takes PP's gain (#389 review). A failed read
+/// plays `fx` as it is, with a WARN.
 pub async fn plays_now(
     pool: &SqlitePool,
     id: i64,
     profile: FxProfile,
     fx: PlaylistFx,
 ) -> PlaylistFx {
-    let copied = match profile {
-        FxProfile::Pp => copy_of(pool, id, PROFILE_PP).await.map(|c| c.is_some()),
-        FxProfile::Snv => Ok(false),
+    let read = async {
+        let copied = match profile {
+            FxProfile::Pp => copy_of(pool, id, PROFILE_PP).await?.is_some(),
+            FxProfile::Snv => false,
+        };
+        Ok::<_, sqlx::Error>((
+            presentation_ids(pool).await?,
+            global_gain(pool, copied).await?,
+        ))
     };
-    let ids = match copied {
-        Ok(true) => return fx,
-        Ok(false) => presentation_ids(pool).await,
-        Err(e) => Err(e),
-    };
-    match ids {
-        Ok(ids) => plays(id, fx, &ids, read_presentation_gain(pool).await),
+    match read.await {
+        Ok((ids, global)) => plays(id, fx, &ids, global),
         Err(e) => {
-            warn!(id, %e, "playlist sound: reading the presentations or PP's copy failed - no global gain");
+            warn!(id, %e, "playlist sound: reading the presentations or the gain failed - no global gain");
             fx
         }
     }
@@ -125,9 +137,9 @@ pub struct ActiveSet {
 
 /// Read the profile and the sets it needs (PP's copies and this node's
 /// edits under `pp` only; an edit wins over the copy, #358); a presentation
-/// plays it with the global presentation gain (#389), except a sound that
-/// comes from PP's copy or an edit of it: PP pushed it with its own global
-/// gain in it (#389 review, `peer::playlist_fx_push::pushed_playlists`).
+/// plays it with the global presentation gain (#389): this node's, or PP's
+/// (its last push's) on a sound from PP's copy or an edit of it (#389
+/// review: PP's set plays with PP's gain, the panels show each own volume).
 pub async fn active_set(pool: &SqlitePool) -> Result<ActiveSet, sqlx::Error> {
     let profile = read_profile(pool).await;
     let own = all_playlist_fx(pool).await?;
@@ -144,20 +156,18 @@ pub async fn active_set(pool: &SqlitePool) -> Result<ActiveSet, sqlx::Error> {
             .map(|i| list.swap_remove(i).fx)
     };
     let presentations = presentation_ids(pool).await?;
-    let global = read_presentation_gain(pool).await;
+    let (ours, pps) = (
+        global_gain(pool, false).await?,
+        global_gain(pool, true).await?,
+    );
     let playlists = own
         .into_iter()
         .map(|(id, fx)| {
             let edit = take(&mut edits, id);
             let copy = take(&mut copies, id);
-            let ours = copy.is_none();
+            let global = if copy.is_some() { pps } else { ours };
             let (from, fx) = active_fx(profile, fx, edit.or(copy));
-            let fx = if ours {
-                plays(id, fx, &presentations, global)
-            } else {
-                fx
-            };
-            (id, from, fx)
+            (id, from, plays(id, fx, &presentations, global))
         })
         .collect();
     Ok(ActiveSet { profile, playlists })

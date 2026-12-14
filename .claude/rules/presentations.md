@@ -378,12 +378,14 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   A tap on any tile continues from it (its part names it); ▶ after a pause
   goes on with the same part (the photo stands the rest of its time).
 - **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source,
-  no new kernel): the pipeline that ended an item with `xfade_ms > 0`, or
-  got a tap whose part has one (`NewPlay`), keeps its last picture as the
-  `Bridge` (`Pacer::bridge_to_next`, `pipeline.rs`): the idle wait shows it
-  (`service_idle`) for at most 30 boundaries, then the black as before. The
-  next Play's `Pacer::arm_crossfade(xfade_ms)` (before its pre-roll,
-  `pipeline_paced.rs`) turns a bridge STILL SHOWING into the `Crossfade`
+  no new kernel): the pipeline that ended a presentation item, or got a
+  Play of one (`NewPlay`), keeps the picture on the wall as the `Bridge`
+  (`Pacer::end_scope(ScopeEnd::Ended | Replaced)` → `bridge_to_next` when
+  `Part::bridges_a_switch`, `pipeline.rs`): the idle wait shows it
+  (`service_idle`) for at most 30 boundaries, then the black as before (the
+  picture let go). The next Play's `Pacer::arm_switch(&part)` (before its
+  pre-roll, `pipeline_paced.rs`; an item's `arm_crossfade(xfade_ms)`, a
+  song's `forget_switch`) turns a bridge STILL SHOWING into the `Crossfade`
   (never a picture from before a black: a stop, the last item, an expired
   bridge, review round 1); the pre-roll holds that picture instead of the black, and
   `emit_shown` blends each boundary's picture under it through the #251
@@ -414,10 +416,14 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
     else (none of it shown yet: a second tap while the first item still
     opens, a tap right after a seek) the crossfade's old picture, else a
     seek's held one; a starved boundary of an item crossfading in shows that
-    old picture too (`fill_starved`), never black;
+    old picture too (`fill_starved`), and so does a seek before its first
+    picture (`anchor_seek` keeps it as the hold), never black;
   - a Stop (single mode's end, the idle `Stop` arm and `Stopped`) and a
-    decode error forget the bridge and the crossfade (`forget_switch`): the
-    wall goes black at once, nothing holds a ring slot through a retry wait.
+    decode error forget the bridge and the crossfade
+    (`end_scope(ScopeEnd::Stopped)` → `forget_switch`): the wall goes black
+    at once and neither holds the picture through a retry wait (the pacer's
+    own last frame stays referenced until the next song's pre-roll, as
+    before #391).
   `pacing.preroll_boundaries
   {black, held}` on `/api/v1/ndi/health` counts what each pre-roll boundary
   showed; `post-deploy-presentation.spec.ts` taps the second photo off

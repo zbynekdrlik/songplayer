@@ -95,7 +95,7 @@ pub async fn replace_profile(
     profile: &str,
     from_node: &str,
     at_ms: i64,
-    _presentation_gain_db: f64,
+    presentation_gain_db: f64,
     matched: &[(i64, PlaylistFx)],
     unmatched: &[String],
 ) -> Result<(), sqlx::Error> {
@@ -134,7 +134,7 @@ pub async fn replace_profile(
     .bind(at_ms)
     .bind(matched.len() as i64)
     .bind(unmatched)
-    .bind(0.0)
+    .bind(presentation_gain_db)
     .execute(&mut *tx)
     .await?;
     tx.commit().await
