@@ -171,3 +171,24 @@ async fn a_photos_own_transition_stays_shorter_than_its_slideshow_time() {
         .unwrap();
     assert_eq!(tapped(&state, &mut engine, id, photo, video).await, 3_000);
 }
+
+/// Review round 2: a sound stored to hold (set before the refusal) plays
+/// without holding: its picture is black.
+#[tokio::test]
+async fn a_sound_stored_to_hold_plays_without_holding() {
+    let (state, mut engine) = test_state_with_engine_rx().await;
+    let (id, sound, video) = one_item(&state, "audio", true).await;
+    assert!(
+        store::set_end_hold(&state.pool, id, sound, true)
+            .await
+            .unwrap()
+    );
+    while engine.try_recv().is_ok() {}
+    let body = format!(r#"{{"video_id":{video},"item_id":{sound}}}"#);
+    let play = format!("/api/v1/playlists/{id}/play-video");
+    assert_eq!(send(&state, "POST", &play, body.into_bytes()).await.0, 204);
+    match engine.try_recv() {
+        Ok(EngineCommand::PlayVideo { part, .. }) => assert!(!part.hold_end),
+        other => panic!("expected PlayVideo, got {other:?}"),
+    }
+}

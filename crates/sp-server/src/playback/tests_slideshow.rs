@@ -2,6 +2,7 @@
 //! one by itself, in order, round again with the loop; nothing else does. A
 //! child of `tests_trim.rs`, reusing its rig.
 
+use sp_core::playback::PlaybackMode;
 use sp_core::presentation_slideshow::Slideshow;
 use sp_core::presentation_trim::Part;
 
@@ -311,7 +312,9 @@ async fn a_held_end_holds_in_continuous_mode_and_loop_replays_it() {
     engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Loop;
     engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
     let (_, part) = played(&cmds).expect("Loop plays it again");
-    assert_eq!((part.item, part.hold_end), (Some(item), true));
+    // Review round 2: in Loop the end never holds, so its picture fades out
+    // as any item's (`hold_end` cleared at the Play).
+    assert_eq!((part.item, part.hold_end), (Some(item), false));
     assert_eq!(engine.pipelines[&7].paused_at, None, "Loop never pauses");
 }
 
@@ -372,4 +375,98 @@ async fn an_item_that_ends_inside_a_transition_hold_resumes_from_its_start() {
     engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
     paused_not_stopped(&cmds);
     assert_eq!(engine.pipelines[&7].paused_at, Some((43, 2_000)));
+}
+
+/// Review round 2: a Play holds its end only where the end will hold, so
+/// the picture fades out wherever it does not: Loop plays it again, and a
+/// slideshow item after it plays next. With neither, it holds.
+#[tokio::test]
+async fn an_end_that_will_not_hold_fades_its_picture_out() {
+    use sp_core::playback::PlaybackMode;
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Loop;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    tap(&mut engine, 43, item).await;
+    assert_eq!(played(&cmds).map(|p| p.1.hold_end), Some(false), "Loop");
+
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Single;
+    assert!(slideshow::set(&engine.pool, 7, show(false)).await.unwrap());
+    tap(&mut engine, 43, item).await;
+    assert_eq!(
+        played(&cmds).map(|p| p.1.hold_end),
+        Some(false),
+        "photo 44 plays next"
+    );
+    let off = Slideshow {
+        on: false,
+        ..show(false)
+    };
+    assert!(slideshow::set(&engine.pool, 7, off).await.unwrap());
+    tap(&mut engine, 43, item).await;
+    assert_eq!(played(&cmds).map(|p| p.1.hold_end), Some(true), "it holds");
+}
+
+/// Review round 2: a seek while held that lands exactly on the old start
+/// point is still the operator's place: ▶ plays from it, even after the
+/// start point moved.
+#[tokio::test]
+async fn a_seek_to_the_old_start_while_held_is_kept_when_the_start_moves() {
+    use sp_core::presentation_trim::Trim;
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Single;
+    let item = held_item(&mut engine, &cmds, 2_000).await;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    engine.seek(7, 2_000);
+    let points = Trim {
+        start_ms: Some(3_000),
+        end_ms: None,
+    };
+    crate::presentation::store::set_trim(&engine.pool, 7, item, points)
+        .await
+        .unwrap();
+    engine.handle_engine_play(7).await;
+    assert_eq!(played(&cmds).map(|p| p.0), Some(Some(2_000)));
+}
+
+/// Review round 2: a held seek tells the bar at once; and once ▶ played the
+/// item again, a pause and a seek go to the pipeline as for any item (the
+/// Play ended the hold).
+#[tokio::test]
+async fn a_held_seek_is_told_and_after_play_a_seek_reaches_the_pipeline() {
+    use crate::playback::pipeline::PipelineCommand;
+    use crate::playback::state::PlayEvent;
+    use sp_core::ws::ServerMsg;
+    let (mut engine, cmds) = rig().await;
+    engine.pipelines.get_mut(&7).unwrap().mode = PlaybackMode::Single;
+    held_item(&mut engine, &cmds, 2_000).await;
+    engine.handle_pipeline_event(7, PipelineEvent::Ended).await;
+    paused_not_stopped(&cmds);
+    let mut ws = engine.ws_event_tx.subscribe();
+    engine.seek(7, 4_000);
+    let told: Vec<u64> = std::iter::from_fn(|| ws.try_recv().ok())
+        .filter_map(|m| match m {
+            ServerMsg::NowPlaying { position_ms, .. } => Some(position_ms),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [4_000], "the bar is told");
+    let sent: Vec<_> = cmds.try_iter().collect();
+    assert!(
+        sent.iter()
+            .all(|c| !matches!(c, PipelineCommand::Seek { .. })),
+        "the idle pipeline is not asked: {sent:?}"
+    );
+
+    engine.handle_engine_play(7).await;
+    played(&cmds);
+    started(&mut engine).await;
+    engine.apply_event(7, PlayEvent::SceneOff).await;
+    engine.seek(7, 5_000);
+    let sent: Vec<_> = cmds.try_iter().collect();
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, PipelineCommand::Seek { position_ms: 5_000 })),
+        "a seek after the replay goes to the pipeline: {sent:?}"
+    );
 }
