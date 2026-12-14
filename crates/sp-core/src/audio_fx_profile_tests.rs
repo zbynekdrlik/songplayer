@@ -268,7 +268,7 @@ fn the_pp_line_names_pps_presentation_gain() {
     assert_eq!(
         received_sk(&came),
         "Nastavenie z PP prišlo pred menej ako minútu (uzol pp, playlistov: 2). \
-         Prezentácie z PP hrajú s hlasitosťou PP: -6.5 dB. Nespárované z PP: ytx."
+         Hlasitosť prezentácií z PP: −6,5 dB (platí pri nastavení z PP). Nespárované z PP: ytx."
     );
     for none in [Some(0.0), None] {
         let plain = FxProfileStatus {
