@@ -469,26 +469,38 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
     (`Part::picture_gain`, the decoder's `gain_at`), its sound still does
     (`Part::gain`); with the 1 s default fade the bridge was the fade's
     near-black last picture;
-  - **`PlaylistPipeline::held_end`** (`mark_held_end`, cleared by every
-    Play in `begin_play`): the resume point is the item's start point,
-    also when the end came inside a #215 transition hold (`pause_if_held`
-    first, then `mark_held_end`; a resume at its end ended it again);
+  - **a Play holds its end only where the end WILL hold** (review round 2:
+    a hold that does not happen cut from the whole picture to black):
+    `begin_item` clears `hold_end` in Loop, `handle_play_item`'s
+    `end_that_holds` with a slideshow item after it (`next_after`; an
+    unreadable slideshow keeps the hold). Decided at the Play, because the
+    decoder fades the picture as it plays: a mode or slideshow change in
+    the middle of the item counts from its next Play. A sound stored to
+    hold never does (`part_of`);
+  - **`PlaylistPipeline::held_end`** (`engine_play::HeldEnd`: `No` /
+    `AtStart` / `Sought`; `mark_held_end`, cleared by every Play in
+    `begin_play`): the resume point is the item's start point, also when
+    the end came inside a #215 transition hold (`pause_if_held` first,
+    then `mark_held_end`; a resume at its end ended it again);
   - **a seek while held** moves the resume point in the engine
-    (`seek.rs`: the pipeline is idle after the end, no `Seeked` comes) and
-    tells the bar;
+    (`seek.rs`: the pipeline is idle after the end, no `Seeked` comes),
+    sets `Sought` and tells the bar;
   - **▶ plays the item as it is NOW** (`held_replay`: `part_of` read
-    again, from the new start point unless a seek moved the resume point).
+    again, from the new start point unless `Sought`, never told by the
+    value: a seek may land on the old start).
   Page: the video row's "Na konci podržať posledný obrázok"
   (`presentation-trim-hold`; its label is the 44 px target, no checkbox for
   a sound, `TrimItem::sound`). Tests: `tests_slideshow.rs`
   (`a_held_end_*`, `a_seek_while_held_*`, `play_after_a_held_end_*`,
-  `an_item_that_ends_inside_a_transition_hold_*`), sp-core
+  `an_item_that_ends_inside_a_transition_hold_*`,
+  `an_end_that_will_not_hold_fades_its_picture_out`,
+  `a_seek_to_the_old_start_while_held_*`, `a_held_seek_is_told_*`), sp-core
   `a_held_end_fades_its_sound_out_but_never_its_picture`, the decoder's
   `a_held_end_keeps_its_picture_whole_while_its_sound_fades_out`,
   `pacer_crossfade_tests.rs`
   `an_item_that_holds_its_end_keeps_its_last_picture_until_a_stop`,
   `presentations_tests_transition.rs` (`a_videos_end_is_set_listed_and_played`,
-  `a_sounds_end_holds_nothing`,
+  `a_sounds_end_holds_nothing`, `a_sound_stored_to_hold_plays_without_holding`,
   `a_photos_own_transition_stays_shorter_than_its_slideshow_time`),
   `mod_tests_v52.rs`, the trim spec (a sound's row, the phone's targets).
 - **Page** (`components/presentation_slideshow.rs`, under the tiles):

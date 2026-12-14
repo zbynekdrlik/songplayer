@@ -31,6 +31,17 @@ use super::state::{PlayEvent, PlayState};
 use super::transport_state::transport_from_play_state;
 use super::{PlaybackEngine, play_state_to_ws};
 
+/// #392 gap 5: whether a playlist is paused on its item's held last
+/// picture, and whether a seek moved its resume point since (review round 2:
+/// a seek may land exactly on the old start point).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum HeldEnd {
+    #[default]
+    No,
+    AtStart,
+    Sought,
+}
+
 impl PlaybackEngine {
     /// Jump to a specific video within a playlist and start playing it.
     ///
@@ -95,6 +106,8 @@ impl PlaybackEngine {
                 .execute(&self.pool)
                 .await;
         }
+
+        let part = self.end_that_holds(playlist_id, part).await;
 
         // #215: a pick inside a transition hold ends the hold (review rounds
         // 1 + 3): the song plays like any song played off program by hand,
@@ -277,11 +290,12 @@ impl PlaybackEngine {
         match snapshot {
             Some(((video_id, position_ms), part, held)) => {
                 let (position_ms, part) = match held {
-                    true => {
-                        self.held_replay(playlist_id, video_id, position_ms, part)
+                    HeldEnd::No => (position_ms, part),
+                    held => {
+                        let sought = held == HeldEnd::Sought;
+                        self.held_replay(playlist_id, video_id, (position_ms, sought), part)
                             .await
                     }
-                    false => (position_ms, part),
                 };
                 self.handle_play_item(playlist_id, video_id, Some(position_ms), part)
                     .await;
@@ -333,23 +347,43 @@ impl PlaybackEngine {
         };
         let start_ms = pp.part.trim.start_ms.unwrap_or(0);
         pp.paused_at = Some((video_id, start_ms));
-        pp.held_end = true;
+        pp.held_end = HeldEnd::AtStart;
         debug!(
             playlist_id,
             video_id, start_ms, "presentation: held at its end - ▶ plays it from its start"
         );
     }
 
+    /// #392 gap 5 review round 2: a Play of an item holds its end only where
+    /// the end will hold, so its picture fades out wherever it does not: not
+    /// with a slideshow item after it (the advance comes first; Loop is
+    /// `begin_item`'s). Decided at the Play: the decoder fades the picture
+    /// as it plays. A slideshow that cannot be read keeps the hold (its
+    /// advance would stop there too).
+    async fn end_that_holds(&self, playlist_id: i64, part: Part) -> Part {
+        let (true, Some(item)) = (part.hold_end, part.item) else {
+            return part;
+        };
+        let pool = &self.pool;
+        let next = crate::presentation::slideshow::next_after(pool, playlist_id, item).await;
+        let holds = !matches!(next, Ok(Some(_)));
+        Part {
+            hold_end: holds,
+            ..part
+        }
+    }
+
     /// ▶ of an item held at its end plays it as it is NOW (review of release
     /// 0.113.0): its part read again (a start point moved, the hold switched
     /// off, its transition changed while it held), from the new start point,
-    /// unless a seek moved the resume point off the old one. A failed read
+    /// unless a seek moved the resume point (`sought`, review round 2: never
+    /// told by its value, a seek may land on the old start). A failed read
     /// plays it as it was.
     async fn held_replay(
         &self,
         playlist_id: i64,
         video_id: i64,
-        position_ms: u64,
+        (position_ms, sought): (u64, bool),
         part: Part,
     ) -> (u64, Part) {
         use crate::presentation::store::part_of;
@@ -361,7 +395,6 @@ impl PlaybackEngine {
                 part
             }
         };
-        let sought = position_ms != part.trim.start_ms.unwrap_or(0);
         let from = match sought {
             true => position_ms,
             false => now.trim.start_ms.unwrap_or(0),

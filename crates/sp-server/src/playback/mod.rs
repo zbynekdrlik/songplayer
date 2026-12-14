@@ -255,7 +255,7 @@ struct PlaylistPipeline {
     /// Pause snapshot; consumed on manual /play to resume same song. #88.
     paused_at: Option<(i64, u64)>,
     /// #392 gap 5: paused on the held last picture of its item (`mark_held_end`); every Play clears it.
-    held_end: bool,
+    held_end: engine_play::HeldEnd,
     /// #229: the failed opens in a row and the pending retry
     /// (`failure_retry.rs`); a `Started` ends the run.
     failures: failure_retry::FailureState,

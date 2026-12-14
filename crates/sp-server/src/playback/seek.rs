@@ -25,8 +25,10 @@ impl PlaybackEngine {
         };
         // #392 gap 5: an item held at its end left its pipeline idle (no
         // `Seeked` comes): the seek moves the resume point here.
-        if let (true, Some((video_id, _))) = (pp.held_end, pp.paused_at) {
+        let held = pp.held_end != super::engine_play::HeldEnd::No;
+        if let (true, Some((video_id, _))) = (held, pp.paused_at) {
             pp.paused_at = Some((video_id, position_ms));
+            pp.held_end = super::engine_play::HeldEnd::Sought;
             info!(
                 playlist_id,
                 video_id, position_ms, "seek of an item held at its end: ▶ plays it from here"

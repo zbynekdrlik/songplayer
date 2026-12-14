@@ -264,8 +264,9 @@ pub async fn part_of(
             still: false,
             item: None,
             xfade_ms: 0,
-            // #392 gap 5: a photo stands until the next tap anyway.
-            hold_end: end_hold,
+            // #392 gap 5: a photo stands until the next tap anyway; a sound's
+            // picture is black (one stored before the refusal never holds).
+            hold_end: end_hold && kind != "audio",
         },
     };
     // #392 gap 2: the item's own transition into it, else the presentation's

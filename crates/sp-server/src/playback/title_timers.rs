@@ -148,7 +148,7 @@ impl super::PlaylistPipeline {
         self.lyrics_state = None;
         self.cached_position_ms = start_ms;
         self.paused_at = None;
-        self.held_end = false;
+        self.held_end = super::engine_play::HeldEnd::No;
         self.failures.cancel_retry();
         self.record_on_start = None;
         self.pending_plays.sent();
@@ -165,6 +165,13 @@ impl super::PlaylistPipeline {
     ) -> (Option<u64>, Part) {
         let start_ms = position_ms.or(part.trim.start_ms);
         self.begin_play(start_ms.unwrap_or(0));
+        // #392 gap 5 review round 2: in Loop the end never holds (it plays
+        // again), so its picture fades out as any item's.
+        let holds = part.hold_end && self.mode != sp_core::playback::PlaybackMode::Loop;
+        let part = Part {
+            hold_end: holds,
+            ..part
+        };
         self.part = part;
         (start_ms, part)
     }
