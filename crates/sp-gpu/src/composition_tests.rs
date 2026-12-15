@@ -492,6 +492,32 @@ fn a_side_is_an_uploaded_picture_or_a_ring_frame() {
     assert!(matches!(Side::from(nv12(9, 2, 2)), Side::Cpu(p) if p.id == 9));
 }
 
+/// #388 review: a photo decoded GPU-resident (`video_decode` = gpu) is a
+/// ring frame marked whole (`GpuFrame::into_whole`): MAX pillarboxes it as
+/// it does the CPU picture of the same photo, never filling its width; an
+/// unmarked ring frame keeps MAX's fill (#267). The mark is the frame's
+/// clone: the same slot and id.
+#[test]
+fn a_ring_frame_marked_whole_is_aspect_fitted_on_every_target() {
+    let ring = FakeRing::new(1);
+    let frame = ring_frame(&ring, 1440, 1080);
+    let photo = frame.clone().into_whole();
+    assert!(photo.is_whole() && !frame.is_whole());
+    assert!(photo.ptr_eq(&frame) && photo.id() == frame.id());
+    assert!(Side::Gpu(&photo).whole() && !Side::Gpu(&frame).whole());
+    let id = frame.id();
+    let layers = Composition::Picture(Side::Gpu(&photo)).layers();
+    assert_eq!(
+        summary(&layers),
+        [(Slot::Outgoing, id, PILLARBOX, WHOLE, 1.0)]
+    );
+    let fhd = Composition::Picture(Side::Gpu(&photo)).layers_on(FHD_TARGET);
+    let bars = aspect_fit(1440, 1080, FHD_WIDTH, FHD_HEIGHT);
+    assert_eq!(summary(&fhd), [(Slot::Outgoing, id, bars, WHOLE, 1.0)]);
+    let song = Composition::Picture(Side::Gpu(&frame)).layers();
+    assert_eq!(summary(&song), [(Slot::Outgoing, id, FULL, CROP_4_3, 1.0)]);
+}
+
 /// #279 P2: a ring frame is placed by the target's rule like any picture,
 /// and its quad samples its own texels of the slot's even texture.
 #[test]

@@ -625,8 +625,8 @@ pub fn to_paced_frame(
 }
 
 /// [`to_paced_frame`], #388: a photo's picture (`whole`) marked to be
-/// placed whole on every target (`SharedFrame::whole_picture`). A frame in
-/// a ring slot carries no mark: `SP-program-MAX` fills its width with it.
+/// placed whole on every target: `SharedFrame::whole_picture` in CPU
+/// memory, `GpuFrame::into_whole` in a ring slot (`video_decode` = gpu).
 fn to_paced_frame_as(
     video: DecodedVideoFrame,
     audio: Vec<DecodedAudioFrame>,

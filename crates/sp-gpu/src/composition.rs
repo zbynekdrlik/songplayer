@@ -172,8 +172,9 @@ impl<'a> Side<'a> {
         }
     }
 
-    /// #388: whether it is placed whole on every target
-    /// ([`Nv12Picture::whole`]); a ring frame never is.
+    /// #388: whether it is placed whole on every target: an uploaded
+    /// picture's [`Nv12Picture::whole`], a ring frame's
+    /// [`GpuFrame::is_whole`] (a photo decoded GPU-resident).
     pub fn whole(&self) -> bool {
         match self {
             Side::Cpu(picture) => picture.whole,

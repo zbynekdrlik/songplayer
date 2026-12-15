@@ -195,3 +195,29 @@ fn a_cpu_songs_first_frame_reports_its_kind_too() {
     p.next_item(&mut dec, &taps()).unwrap().expect("frame 1");
     assert_eq!(p.take_kind_change(), None);
 }
+
+/// #388 review: a photo (`Part::still`) decoded GPU-resident is a ring
+/// frame marked whole (`GpuFrame::into_whole`), so `SP-program-MAX`
+/// pillarboxes it as it does the CPU picture of the same photo; a video's
+/// ring frames are not marked.
+#[test]
+fn a_photo_s_ring_frames_are_marked_whole_and_a_video_s_are_not() {
+    use sp_core::presentation_trim::Part;
+
+    use crate::playback::paced_producer::start_song;
+
+    for (still, whole) in [(false, false), (true, true)] {
+        let mut dec = decoder(4);
+        let part = Part {
+            still,
+            ..Part::default()
+        };
+        let from = start_song(&mut dec, (None, part), 7).unwrap();
+        let mut p = DecodeProducer::new(from);
+        for n in 0..4 {
+            let (item, _, _) = p.next_item(&mut dec, &taps()).unwrap().expect("a frame");
+            let frame = item.video.gpu().expect("a ring frame");
+            assert_eq!(frame.is_whole(), whole, "still {still}, frame {n}");
+        }
+    }
+}
