@@ -35,6 +35,9 @@
 //! in the sender's row bands ([`BandPool`]): band `i` converts rows
 //! `h · i / K .. h · (i + 1) / K` of both planes.
 
+use std::cell::RefCell;
+use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::playback::band_pool::BandPool;
@@ -185,11 +188,24 @@ impl<'a> Planes<'a> {
     }
 }
 
-/// One band's rows: the first, and its parts of both planes.
+/// The most row bands one conversion is cut into: the sender's pool has at
+/// most `MAX_MIX_BANDS` (6); a larger pool converts in this many, its other
+/// bands idle. The band list is an array of this size: no allocation per
+/// boundary.
+const MAX_UYVA_BANDS: usize = 16;
+
+/// One band's rows: the first, and its parts of both planes, not yet
+/// written (the conversion writes every byte of them).
 struct Band<'o> {
     first: usize,
-    uyvy: &'o mut [u8],
-    alpha: &'o mut [u8],
+    uyvy: &'o mut [MaybeUninit<u8>],
+    alpha: &'o mut [MaybeUninit<u8>],
+}
+
+thread_local! {
+    /// A row's Q8 alphas, kept by each thread that converts (the sender's
+    /// own and its pool's persistent workers): no allocation per boundary.
+    static ROW_ALPHAS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Convert the `canvas` NV12 picture `nv12` (the premultiplied composite)
@@ -197,6 +213,10 @@ struct Band<'o> {
 /// its colour made straight where 0 < α < 1, in the `pool`'s row bands. A
 /// picture that is not whole NV12 for the canvas converts as the black.
 /// An odd last column (never the 1920 canvas) is the black.
+///
+/// #388 review: the bands write `out`'s spare capacity directly (no 6 MB
+/// memset first, which they overwrote anyway); the length grows only once
+/// every band wrote every byte of its rows.
 pub fn nv12_to_uyva_into(
     canvas: Layout,
     nv12: &[u8],
@@ -205,73 +225,95 @@ pub fn nv12_to_uyva_into(
     out: &mut Vec<u8>,
 ) {
     let (w, h) = (canvas.width as usize, canvas.height as usize);
+    let total = uyva_len(canvas.width, canvas.height);
     let base = out.len();
-    out.resize(base + uyva_len(canvas.width, canvas.height), 0);
-    let (mut uyvy, mut alpha) = out[base..].split_at_mut(2 * w * h);
-    let k = pool.bands();
-    let mut bands = Vec::with_capacity(k);
-    for i in 0..k {
+    out.reserve(total);
+    let (mut uyvy, mut alpha) = out.spare_capacity_mut()[..total].split_at_mut(2 * w * h);
+    let k = pool.bands().clamp(1, MAX_UYVA_BANDS);
+    let mut bands: [Mutex<Option<Band<'_>>>; MAX_UYVA_BANDS] =
+        std::array::from_fn(|_| Mutex::new(None));
+    for (i, slot) in bands.iter_mut().enumerate().take(k) {
         let (first, last) = (h * i / k, h * (i + 1) / k);
         let rows = last - first;
         let (band_uyvy, rest) = std::mem::take(&mut uyvy).split_at_mut(2 * w * rows);
         uyvy = rest;
         let (band_alpha, rest) = std::mem::take(&mut alpha).split_at_mut(w * rows);
         alpha = rest;
-        bands.push(Mutex::new(Some(Band {
+        *slot.get_mut().unwrap_or_else(PoisonError::into_inner) = Some(Band {
             first,
             uyvy: band_uyvy,
             alpha: band_alpha,
-        })));
+        });
     }
     let planes = Planes::of(canvas, nv12);
+    let converted = AtomicUsize::new(0);
     pool.run(&|band: usize| {
-        let taken = bands[band]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let taken = bands
+            .get(band)
+            .and_then(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take());
         if let Some(band) = taken {
             convert_band(band, w, planes, cover);
+            converted.fetch_add(1, Ordering::Relaxed);
         }
     });
+    assert_eq!(
+        converted.into_inner(),
+        k,
+        "every band of the UYVA picture converted"
+    );
+    // SAFETY: the `k` bands' slices split `out`'s first `total` spare bytes
+    // between them, every one in exactly one band, and each band was
+    // converted (counted above; `pool.run` returns only once every band is
+    // done, and panics instead when one panicked), which writes every byte
+    // of its slices (`convert_band`).
+    unsafe { out.set_len(base + total) };
 }
 
-/// Convert one band's rows.
-fn convert_band(band: Band<'_>, w: usize, planes: Option<Planes<'_>>, cover: &Cover) {
-    let mut alphas = vec![0u32; w];
-    let rows = band
-        .uyvy
-        .chunks_mut(2 * w.max(1))
-        .zip(band.alpha.chunks_mut(w.max(1)));
-    for (i, (uyvy, alpha)) in rows.enumerate() {
-        let y = band.first + i;
-        cover.row(y as u32, &mut alphas);
-        for (out, q8) in alpha.iter_mut().zip(&alphas) {
-            *out = alpha8(*q8);
-        }
-        let Some(planes) = planes else {
-            black_row(uyvy);
-            continue;
-        };
-        let luma = &planes.luma[y * planes.stride..][..w];
-        let chroma = &planes.chroma[y / 2 * planes.stride..];
-        for (pair, out) in uyvy.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let (left, right) = (2 * pair, 2 * pair + 1);
-            if right >= w {
-                *out = [128, 16, 128, 16];
-                continue;
-            }
-            let (a0, a1) = (alphas[left], alphas[right]);
-            *out = [
-                straight(chroma[2 * pair], 128, a0),
-                straight(luma[left], 16, a0),
-                straight(chroma[2 * pair + 1], 128, a0),
-                straight(luma[right], 16, a1),
-            ];
-        }
-        if w % 2 == 1 {
-            uyvy[2 * w - 2..].copy_from_slice(&[128, 16]);
-        }
+/// Write `bytes` into `out`, element by element (as many as both hold).
+fn put(out: &mut [MaybeUninit<u8>], bytes: &[u8]) {
+    for (slot, byte) in out.iter_mut().zip(bytes) {
+        slot.write(*byte);
     }
+}
+
+/// Convert one band's rows: every byte of its slices written.
+fn convert_band(band: Band<'_>, w: usize, planes: Option<Planes<'_>>, cover: &Cover) {
+    ROW_ALPHAS.with_borrow_mut(|alphas| {
+        alphas.resize(w, 0);
+        let rows = band
+            .uyvy
+            .chunks_mut(2 * w.max(1))
+            .zip(band.alpha.chunks_mut(w.max(1)));
+        for (i, (uyvy, alpha)) in rows.enumerate() {
+            let y = band.first + i;
+            cover.row(y as u32, alphas);
+            for (out, q8) in alpha.iter_mut().zip(alphas.iter()) {
+                out.write(alpha8(*q8));
+            }
+            let Some(planes) = planes else {
+                black_row(uyvy);
+                continue;
+            };
+            let luma = &planes.luma[y * planes.stride..][..w];
+            let chroma = &planes.chroma[y / 2 * planes.stride..];
+            for (pair, out) in uyvy.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (left, right) = (2 * pair, 2 * pair + 1);
+                let (a0, a1) = (alphas[left], alphas[right]);
+                put(
+                    out,
+                    &[
+                        straight(chroma[2 * pair], 128, a0),
+                        straight(luma[left], 16, a0),
+                        straight(chroma[2 * pair + 1], 128, a0),
+                        straight(luma[right], 16, a1),
+                    ],
+                );
+            }
+            if w % 2 == 1 {
+                put(&mut uyvy[2 * w - 2..], &[128, 16]);
+            }
+        }
+    });
 }
 
 /// The tests' shorthand: `nv12` (a `canvas` picture) as the UYVA NDI gets
@@ -307,10 +349,10 @@ pub(crate) fn alpha_of(uyva: &[u8], width: u32, height: u32) -> &[u8] {
     &uyva[2 * width as usize * height as usize..]
 }
 
-/// A row of UYVY black.
-fn black_row(uyvy: &mut [u8]) {
+/// A row of UYVY black: every byte written.
+fn black_row(uyvy: &mut [MaybeUninit<u8>]) {
     for (i, byte) in uyvy.iter_mut().enumerate() {
-        *byte = if i % 2 == 0 { 128 } else { 16 };
+        byte.write(if i % 2 == 0 { 128 } else { 16 });
     }
 }
 
