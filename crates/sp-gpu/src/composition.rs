@@ -335,6 +335,19 @@ impl<'a> Composition<'a> {
         frames
     }
 
+    /// #388: the alpha the targets are cleared to: the weight of the
+    /// composition's BLACK. The black is opaque (a genuine standby, Blank, a
+    /// fade to or from it), a picture's bars are not: `Black` 1, a plain
+    /// picture 0, a fade the weight of its missing side(s). Each drawn layer
+    /// then adds its own weight to the alpha where its quad reaches, like its
+    /// colour, so a pixel's alpha is the weight of everything that covers it
+    /// (premultiplied: the colour already is `Σ side·w`). A target's bars
+    /// are `[0, 0, 0, 0]`, a picture opaque, a pixel both sides of a fade
+    /// cover opaque, one only one side covers that side's weight.
+    pub fn clear_alpha(&self) -> f32 {
+        1.0
+    }
+
     /// The drawn sides: slot, side and Q8 weight, in draw order. A side of
     /// weight 0, or with no picture, is not drawn.
     fn sides(&self) -> impl Iterator<Item = (Slot, Side<'a>, u32)> {

@@ -1,5 +1,7 @@
 // SP-program-MAX compositor (#223 S1a): one textured quad per picture,
 // drawn over the black 3840x2160 render target with additive blending.
+// #388: alpha too: the target is cleared to the composition's black weight
+// and each quad adds its weight, so a bar no quad reaches is transparent.
 //
 // The constants are sp-gpu's QuadConstants (quad.rs): six float4
 // registers in this order. Change both together.
@@ -40,8 +42,8 @@ Corner vs_main(uint id : SV_VertexID)
 
 // Both planes sampled bilinear at the pixel centre's uv (the chroma plane
 // on its own half-size grid), BT.709 limited -> full range, saturated,
-// times the blend weight. Alpha is not written (the blend state's write
-// mask), so it stays the clear's 1.
+// times the blend weight; #388: its alpha is the weight, added to the
+// target's (premultiplied: the colour already carries the weight).
 float4 ps_main(Corner corner) : SV_Target
 {
     float y = luma_plane.Sample(bilinear, corner.uv);

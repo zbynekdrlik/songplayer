@@ -139,10 +139,18 @@ impl Pipeline {
         })
     }
 
-    /// Clear `target` to black (alpha 1), then draw each quad over it,
-    /// adding its weighted RGB. The viewport is the whole target, whatever
-    /// its size (#239: MAX's 3840×2160 or `SP-program`'s 1920×1080).
-    pub fn draw(&self, context: &ID3D11DeviceContext, target: &RenderTarget, quads: &[Quad<'_>]) {
+    /// Clear `target` to black at alpha `clear_alpha` (#388: the
+    /// composition's black weight, `Composition::clear_alpha`), then draw
+    /// each quad over it, adding its weighted RGB and its weight as alpha.
+    /// The viewport is the whole target, whatever its size (#239: MAX's
+    /// 3840×2160 or `SP-program`'s 1920×1080).
+    pub fn draw(
+        &self,
+        context: &ID3D11DeviceContext,
+        target: &RenderTarget,
+        quads: &[Quad<'_>],
+        clear_alpha: f32,
+    ) {
         let viewport = D3D11_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
@@ -165,7 +173,7 @@ impl Pipeline {
             context.VSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
             context.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            context.ClearRenderTargetView(&target.view, &[0.0, 0.0, 0.0, 1.0]);
+            context.ClearRenderTargetView(&target.view, &[0.0, 0.0, 0.0, clear_alpha]);
             for quad in quads {
                 let bytes = quad.constants.to_bytes();
                 context.UpdateSubresource(
@@ -250,9 +258,10 @@ fn sampler(device: &ID3D11Device) -> Result<ID3D11SamplerState, GpuError> {
     created(sampler, "CreateSamplerState")
 }
 
-/// Additive (one + one) into R, G and B only: alpha keeps the clear's 1.
+/// Additive (one + one) into R, G, B and (#388) alpha: each quad adds its
+/// weight to the clear's alpha where it reaches, as it adds its colour.
 fn blend(device: &ID3D11Device) -> Result<ID3D11BlendState, GpuError> {
-    let write_rgb = D3D11_COLOR_WRITE_ENABLE_RED.0
+    let write_rgba = D3D11_COLOR_WRITE_ENABLE_RED.0
         | D3D11_COLOR_WRITE_ENABLE_GREEN.0
         | D3D11_COLOR_WRITE_ENABLE_BLUE.0;
     let target = D3D11_RENDER_TARGET_BLEND_DESC {
@@ -263,7 +272,7 @@ fn blend(device: &ID3D11Device) -> Result<ID3D11BlendState, GpuError> {
         SrcBlendAlpha: D3D11_BLEND_ONE,
         DestBlendAlpha: D3D11_BLEND_ONE,
         BlendOpAlpha: D3D11_BLEND_OP_ADD,
-        RenderTargetWriteMask: write_rgb as u8,
+        RenderTargetWriteMask: write_rgba as u8,
     };
     let desc = D3D11_BLEND_DESC {
         AlphaToCoverageEnable: FALSE,

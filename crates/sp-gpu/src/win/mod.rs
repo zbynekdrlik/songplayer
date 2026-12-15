@@ -462,7 +462,9 @@ impl Compositor {
                     chroma,
                 });
             }
-            self.pipeline.draw(&self.context, &drawn.render, &quads);
+            let clear_alpha = composition.clear_alpha();
+            self.pipeline
+                .draw(&self.context, &drawn.render, &quads, clear_alpha);
             unsafe { self.context.End(&drawn.done) };
         }
         if let Some(pass) = &self.uyvy {

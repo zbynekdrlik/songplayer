@@ -9,13 +9,17 @@
 pub mod locks;
 
 use sp_gpu::{
-    CANVAS_HEIGHT, CANVAS_WIDTH, Compositor, FHD_FIT, FHD_HEIGHT, FHD_WIDTH, Layer, Nv12Picture,
-    Side, reference,
+    CANVAS_HEIGHT, CANVAS_WIDTH, Composition, Compositor, FHD_FIT, FHD_HEIGHT, FHD_WIDTH, Layer,
+    MAX_TARGET, Nv12Picture, Side, Target, reference,
 };
 
 pub const W: u32 = CANVAS_WIDTH;
 pub const H: u32 = CANVAS_HEIGHT;
+/// The opaque black: the standby, Blank (#388: the black's weight is 1).
 pub const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+/// #388: a bar no picture reaches: transparent black.
+pub const CLEAR: [u8; 4] = [0, 0, 0, 0];
 
 pub fn warp() -> Compositor {
     Compositor::new_warp().unwrap_or_else(|e| {
@@ -118,31 +122,36 @@ fn points(layers: &[Layer<'_>], (w, h): (u32, u32)) -> Vec<(u32, u32)> {
     points
 }
 
-/// Compare a 3840×2160 `frame` with the reference: [`assert_matches_reference_in`]
-/// MAX's canvas.
-pub fn assert_matches_reference(frame: &[u8], layers: &[Layer<'_>], what: &str) {
-    assert_matches_reference_in(frame, layers, (W, H), what);
+/// Compare a 3840×2160 `frame` with the reference of `composition` on
+/// MAX's target: [`assert_matches_reference_in`] [`MAX_TARGET`].
+pub fn assert_matches_reference(frame: &[u8], composition: &Composition<'_>, what: &str) {
+    assert_matches_reference_in(frame, composition, MAX_TARGET, what);
 }
 
-/// Compare a `size` `frame` with the reference at `points(layers, size)`:
-/// each colour channel within `reference::tolerance` codes, alpha exact.
-/// The worst difference seen per tolerance (0, 1, 2) is printed
-/// (`--nocapture`).
+/// Compare a `target`-sized `frame` with the reference of `composition`
+/// drawn on `target` at `points`: each colour channel within
+/// `reference::tolerance` codes and (#388) alpha within
+/// `reference::alpha_tolerance` (over the composition's clear alpha: its
+/// bars transparent, its pictures opaque). The worst colour difference seen
+/// per tolerance (0, 1, 2) is printed (`--nocapture`).
 pub fn assert_matches_reference_in(
     frame: &[u8],
-    layers: &[Layer<'_>],
-    size: (u32, u32),
+    composition: &Composition<'_>,
+    target: Target,
     what: &str,
 ) {
-    let (w, h) = size;
+    let layers = composition.layers_on(target);
+    let clear = composition.clear_alpha();
+    let (w, h) = (target.width, target.height);
     assert_eq!(frame.len(), (w * h * 4) as usize, "{what}: frame size");
-    let checked = points(layers, size);
+    let checked = points(&layers, (w, h));
     let mut worst = [0u8; 3];
     let mut over = Vec::new();
     for &(x, y) in &checked {
         let got = at_in(frame, w, x, y);
-        let want = reference::pixel(layers, x, y);
-        let tolerance = reference::tolerance(layers, x, y);
+        let want = reference::pixel(&layers, clear, x, y);
+        let tolerance = reference::tolerance(&layers, x, y);
+        let alpha_tolerance = reference::alpha_tolerance(&layers, clear, x, y);
         let diff = got[..3]
             .iter()
             .zip(&want[..3])
@@ -151,9 +160,9 @@ pub fn assert_matches_reference_in(
             .unwrap_or(0);
         let class = usize::from(tolerance.min(2));
         worst[class] = worst[class].max(diff);
-        if diff > tolerance || got[3] != want[3] {
+        if diff > tolerance || got[3].abs_diff(want[3]) > alpha_tolerance {
             over.push(format!(
-                "({x}, {y}): got {got:?}, want {want:?} within {tolerance}"
+                "({x}, {y}): got {got:?}, want {want:?} within {tolerance} (alpha {alpha_tolerance})"
             ));
         }
     }

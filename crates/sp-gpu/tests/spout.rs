@@ -25,7 +25,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use common::locks::{GiveBack, Hold, TestMutex, abandon, this_process_holder, wait_elsewhere};
 use common::{
-    BLACK, H, W, assert_matches_reference, assert_matches_reference_in, pattern, picture, warp,
+    BLACK, CLEAR, H, W, assert_matches_reference, assert_matches_reference_in, pattern, picture,
+    warp,
 };
 use sp_gpu::spout_state::{
     ACCESS_HELD, MAX_ACCESS_HELD, MAX_UNREADABLE, NOT_LISTED, Registration, TAKEN, UNREADABLE,
@@ -379,13 +380,12 @@ fn the_fhd_target_sends_as_sp_program() {
 
     let received = read_shared_texture(&entry).expect("a second WARP device reads it");
     assert_same_frame(&received, &drawn, "SP-program through Spout");
-    assert_matches_reference_in(
-        &received,
-        &frame.layers_on(FHD_TARGET),
-        (FHD_WIDTH, FHD_HEIGHT),
-        "SP-program through Spout",
+    assert_matches_reference_in(&received, &frame, FHD_TARGET, "SP-program through Spout");
+    assert_eq!(
+        &received[..4],
+        &CLEAR,
+        "#388: the bar at (0, 0) is transparent"
     );
-    assert_eq!(&received[..4], &BLACK, "the bar at (0, 0)");
 
     drop(sender);
     assert_eq!(listed(SPOUT_FHD_SENDER_NAME), 0, "{:?}", names());
@@ -442,17 +442,21 @@ fn two_senders_on_one_compositor_are_listed_with_their_own_sizes() {
     let fhd_drawn = compositor.read_back_target(fhd).expect("read back FHD's");
     let received = read_shared_texture(&max_entry).expect("a second device reads MAX");
     assert_same_frame(&received, &max_drawn, "MAX's target through Spout");
-    assert_matches_reference(&received, &frame.layers(), "MAX's target through Spout");
+    assert_matches_reference(&received, &frame, "MAX's target through Spout");
     assert_ne!(&received[..4], &BLACK, "MAX fills its width: no bar");
     let received = read_shared_texture(&fhd_entry).expect("a second device reads FHD");
     assert_same_frame(&received, &fhd_drawn, "the FHD target through Spout");
     assert_matches_reference_in(
         &received,
-        &frame.layers_on(FHD_TARGET),
-        (FHD_WIDTH, FHD_HEIGHT),
+        &frame,
+        FHD_TARGET,
         "the FHD target through Spout",
     );
-    assert_eq!(&received[..4], &BLACK, "the FHD target's bar at (0, 0)");
+    assert_eq!(
+        &received[..4],
+        &CLEAR,
+        "#388: the FHD target's bar at (0, 0)"
+    );
 
     assert!(compositor.remove_target(fhd));
     assert!(matches!(
@@ -500,8 +504,12 @@ fn the_shared_texture_opens_on_a_second_device_and_holds_each_frame() {
 
     let received = read_on(&device, &context, &shared);
     assert_same_frame(&received, &drawn, "the first frame through Spout");
-    assert_matches_reference(&received, &first.layers(), "the first frame through Spout");
-    assert_eq!(&received[..4], &BLACK, "the bar at (0, 0)");
+    assert_matches_reference(&received, &first, "the first frame through Spout");
+    assert_eq!(
+        &received[..4],
+        &CLEAR,
+        "#388: the bar at (0, 0) is transparent"
+    );
 
     // The next frame, a 16:9 picture filling the canvas, replaces it.
     let (stride, data) = pattern(1280, 720, 17);
@@ -511,11 +519,7 @@ fn the_shared_texture_opens_on_a_second_device_and_holds_each_frame() {
     let drawn = compositor.read_back().expect("read back the second frame");
     let received = read_on(&device, &context, &shared);
     assert_same_frame(&received, &drawn, "the second frame through Spout");
-    assert_matches_reference(
-        &received,
-        &second.layers(),
-        "the second frame through Spout",
-    );
+    assert_matches_reference(&received, &second, "the second frame through Spout");
 }
 
 #[test]

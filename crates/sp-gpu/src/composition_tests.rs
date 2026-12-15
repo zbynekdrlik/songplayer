@@ -563,3 +563,26 @@ fn cpu_sides_counts_the_cpu_pictures_it_draws() {
         assert_eq!(c.cpu_sides(), c.uploads().len());
     }
 }
+
+/// #388: the targets are cleared to the weight of the composition's black
+/// (opaque: a standby, Blank, a fade to or from it); a picture's bars are
+/// transparent.
+#[test]
+fn the_clear_alpha_is_the_weight_of_the_black() {
+    assert_eq!(Composition::Black.clear_alpha(), 1.0, "the black is opaque");
+    let plain = Composition::Picture(picture(7, 1440, 1080));
+    assert_eq!(plain.clear_alpha(), 0.0, "a picture's bars are transparent");
+    let fade = |from: bool, to: bool, weight_q8| Composition::Fade {
+        from: from.then(|| picture(1, 1440, 1080)),
+        to: to.then(|| picture(2, 1920, 1080)),
+        weight_q8,
+    };
+    assert_eq!(fade(true, true, 64).clear_alpha(), 0.0, "two pictures");
+    assert_eq!(fade(true, false, 64).clear_alpha(), 0.25, "to the black");
+    assert_eq!(fade(false, true, 64).clear_alpha(), 0.75, "from the black");
+    assert_eq!(fade(false, false, 64).clear_alpha(), 1.0, "black to black");
+    // The weight is capped at all-`to`, as the layers cap it.
+    assert_eq!(fade(true, false, 300).clear_alpha(), 1.0, "all black");
+    assert_eq!(fade(false, true, 300).clear_alpha(), 0.0, "all picture");
+    assert_eq!(fade(false, true, 0).clear_alpha(), 1.0, "all black");
+}

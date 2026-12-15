@@ -4,7 +4,9 @@
 
 use sp_core::fit::Placement;
 
-use super::{covers, layer_rgb, pixel, sample, taps, tolerance, unorm8, yuv_to_rgb};
+use super::{
+    alpha_tolerance, covers, layer_rgb, pixel, sample, taps, tolerance, unorm8, yuv_to_rgb,
+};
 use crate::composition::{Composition, FHD_FIT, FHD_TARGET, Layer, MAX_TARGET, Side, Slot};
 use crate::picture::{Nv12Picture, Plane};
 use crate::ring::FakeRing;
@@ -173,21 +175,25 @@ fn a_cropped_quad_samples_only_its_part_of_the_picture() {
         ..layer(picture_a(), (8, 4, 2, 2), 1.0)
     };
     let middle = cropped([0.25, 0.25, 0.75, 0.75]);
-    assert_eq!(pixel(&[middle], 2, 2), [0, 32, 65, 255], "the first pixel");
-    assert_eq!(pixel(&[middle], 5, 4), [146, 119, 82, 255]);
     assert_eq!(
-        pixel(&[middle], 9, 5),
+        pixel(&[middle], 0.0, 2, 2),
+        [0, 32, 65, 255],
+        "the first pixel"
+    );
+    assert_eq!(pixel(&[middle], 0.0, 5, 4), [146, 119, 82, 255]);
+    assert_eq!(
+        pixel(&[middle], 0.0, 9, 5),
         [255, 163, 32, 255],
         "the last pixel"
     );
     // Each axis reads its own edges: the rows only, then the columns only.
     let rows = cropped([0.0, 0.25, 1.0, 0.75]);
-    assert_eq!(pixel(&[rows], 5, 4), [120, 104, 79, 255]);
+    assert_eq!(pixel(&[rows], 0.0, 5, 4), [120, 104, 79, 255]);
     let columns = cropped([0.25, 0.0, 0.75, 1.0]);
-    assert_eq!(pixel(&[columns], 5, 4), [153, 126, 89, 255]);
+    assert_eq!(pixel(&[columns], 0.0, 5, 4), [153, 126, 89, 255]);
     // The whole picture reads otherwise there (`one_layer_is_…` below).
     let whole = layer(picture_a(), (8, 4, 2, 2), 1.0);
-    assert_eq!(pixel(&[whole], 5, 4), [126, 110, 85, 255]);
+    assert_eq!(pixel(&[whole], 0.0, 5, 4), [126, 110, 85, 255]);
     // Coverage is the place's alone.
     assert_eq!(layer_rgb(&middle, 1, 2), None, "left of the quad");
     assert_eq!(layer_rgb(&middle, 10, 5), None, "right of the quad");
@@ -208,7 +214,7 @@ fn a_ring_frame_s_layer_is_not_modelled() {
         ..layer(picture_a(), (8, 4, 2, 2), 1.0)
     };
     assert_eq!(layer_rgb(&quad, 5, 4), None);
-    assert_eq!(pixel(&[quad], 5, 4), [0, 0, 0, 255]);
+    assert_eq!(pixel(&[quad], 0.0, 5, 4), [0, 0, 0, 0]);
     assert!(covers(&quad, 5, 4));
     assert_eq!(tolerance(&[quad], 5, 4), 1);
 }
@@ -217,10 +223,48 @@ fn a_ring_frame_s_layer_is_not_modelled() {
 fn one_layer_is_its_rgb_stored_as_bgra() {
     let quad = layer(picture_a(), (8, 4, 2, 2), 1.0);
     // RGB (85, 110, 126) → BGRA.
-    assert_eq!(pixel(&[quad], 5, 4), [126, 110, 85, 255]);
-    assert_eq!(pixel(&[quad], 9, 5), [168, 37, 0, 255]);
-    assert_eq!(pixel(&[quad], 0, 0), [0, 0, 0, 255], "outside: the black");
-    assert_eq!(pixel(&[], 5, 4), [0, 0, 0, 255], "no layer: the black");
+    assert_eq!(pixel(&[quad], 0.0, 5, 4), [126, 110, 85, 255]);
+    assert_eq!(pixel(&[quad], 0.0, 9, 5), [168, 37, 0, 255]);
+    // #388: outside the quad nothing covers the pixel: transparent black.
+    assert_eq!(pixel(&[quad], 0.0, 0, 0), [0, 0, 0, 0], "outside: a bar");
+    assert_eq!(pixel(&[], 0.0, 5, 4), [0, 0, 0, 0], "no layer: a bar");
+    assert_eq!(pixel(&[], 1.0, 5, 4), [0, 0, 0, 255], "the black: opaque");
+}
+
+/// #388: alpha starts at the clear's (stored in 8 bits) and each layer that
+/// covers the pixel adds its weight, stored after each draw like the
+/// colour; a layer that does not reach the pixel adds nothing.
+#[test]
+fn each_covering_layer_adds_its_weight_to_the_clear_alpha() {
+    // A at 0.75 over 2..10 × 2..6 over a clear of 0.25 (a fade to the
+    // black at 64/256): 64 stored, then 64/255 + 0.75 → 255.
+    let from = layer(picture_a(), (8, 4, 2, 2), 0.75);
+    assert_eq!(pixel(&[from], 0.25, 5, 4)[3], 255, "covered");
+    assert_eq!(pixel(&[from], 0.25, 0, 0)[3], 64, "the black's weight");
+    // A at 0.25 over a clear of 0.5: 128 stored (127.5 rounds up), then
+    // 128/255 + 0.25 = 191.75 → 192 (one rounding of the exact 0.75 would
+    // give 191).
+    let quarter = layer(picture_a(), (8, 4, 2, 2), 0.25);
+    assert_eq!(pixel(&[quarter], 0.5, 5, 4)[3], 192);
+    assert_eq!(pixel(&[quarter], 0.5, 1, 1)[3], 128);
+    // The colour ignores the clear's alpha: the black adds no colour.
+    assert_eq!(
+        pixel(&[from], 0.25, 5, 4)[..3],
+        pixel(&[from], 0.0, 5, 4)[..3]
+    );
+}
+
+/// #388: alpha's tolerance is the colour's (one code per covering layer),
+/// plus one over a fractional clear; the bars of a picture (clear 0) and the
+/// black (clear 1) are exact.
+#[test]
+fn the_alpha_tolerance_adds_one_for_a_fractional_clear() {
+    let quad = layer(picture_a(), (8, 4, 2, 2), 1.0);
+    assert_eq!(alpha_tolerance(&[quad], 0.0, 5, 4), 1, "covered");
+    assert_eq!(alpha_tolerance(&[quad], 0.0, 0, 0), 0, "a bar: exact");
+    assert_eq!(alpha_tolerance(&[], 1.0, 0, 0), 0, "the black: exact");
+    assert_eq!(alpha_tolerance(&[quad], 0.5, 0, 0), 1, "a fractional clear");
+    assert_eq!(alpha_tolerance(&[quad], 0.25, 5, 4), 2, "both");
 }
 
 #[test]
@@ -232,15 +276,15 @@ fn two_layers_add_at_their_weights_stored_in_8_bits_between() {
         ..layer(picture_b(), (4, 4, 4, 2), 0.25)
     };
     let layers = [from, to];
-    assert_eq!(pixel(&layers, 5, 4), [111, 116, 119, 255], "both");
-    assert_eq!(pixel(&layers, 7, 3), [191, 147, 80, 255], "both");
-    assert_eq!(pixel(&layers, 3, 3), [0, 11, 45, 255], "from only");
-    assert_eq!(pixel(&layers, 9, 5), [126, 28, 0, 255], "from only");
+    assert_eq!(pixel(&layers, 0.0, 5, 4), [111, 116, 119, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 7, 3), [191, 147, 80, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 3, 3), [0, 11, 45, 191], "from only");
+    assert_eq!(pixel(&layers, 0.0, 9, 5), [126, 28, 0, 191], "from only");
     // The outgoing side alone is stored first (blue 4); the incoming one is
     // added to that stored value, giving 37. One rounding of the exact sum
     // would give 38.
-    assert_eq!(pixel(&[from], 4, 2), [4, 27, 43, 255]);
-    assert_eq!(pixel(&layers, 4, 2), [37, 77, 107, 255]);
+    assert_eq!(pixel(&[from], 0.0, 4, 2), [4, 27, 43, 191]);
+    assert_eq!(pixel(&layers, 0.0, 4, 2), [37, 77, 107, 255]);
 }
 
 /// #267: a picture wider than 16:9 keeps its letterbox under MAX's rule.
@@ -248,16 +292,24 @@ fn two_layers_add_at_their_weights_stored_in_8_bits_between() {
 fn a_composed_picture_is_letterboxed_in_the_4k_canvas() {
     // 4×2 (2:1) → 3840×1920 at row 120.
     let layers = Composition::Picture(picture_a().into()).layers();
-    assert_eq!(pixel(&layers, 0, 0), [0, 0, 0, 255]);
-    assert_eq!(pixel(&layers, 0, 119), [0, 0, 0, 255], "the last bar row");
-    assert_eq!(pixel(&layers, 0, 120), [0, 0, 39, 255], "texel (0, 0)");
-    assert_eq!(pixel(&layers, 1920, 1080), [165, 126, 77, 255]);
+    assert_eq!(pixel(&layers, 0.0, 0, 0), [0, 0, 0, 0]);
     assert_eq!(
-        pixel(&layers, 3839, 2039),
+        pixel(&layers, 0.0, 0, 119),
+        [0, 0, 0, 0],
+        "the last bar row"
+    );
+    assert_eq!(pixel(&layers, 0.0, 0, 120), [0, 0, 39, 255], "texel (0, 0)");
+    assert_eq!(pixel(&layers, 0.0, 1920, 1080), [165, 126, 77, 255]);
+    assert_eq!(
+        pixel(&layers, 0.0, 3839, 2039),
         [168, 37, 0, 255],
         "texel (3, 1)"
     );
-    assert_eq!(pixel(&layers, 0, 2040), [0, 0, 0, 255], "the first bar row");
+    assert_eq!(
+        pixel(&layers, 0.0, 0, 2040),
+        [0, 0, 0, 0],
+        "the first bar row"
+    );
 }
 
 /// #267: a picture narrower than 16:9 fills MAX's whole canvas: B (2×2,
@@ -266,11 +318,19 @@ fn a_composed_picture_is_letterboxed_in_the_4k_canvas() {
 #[test]
 fn a_composed_narrow_picture_fills_the_4k_canvas() {
     let layers = Composition::Picture(picture_b().into()).layers();
-    assert_eq!(pixel(&layers, 0, 0), [134, 200, 255, 255], "the top left");
-    assert_eq!(pixel(&layers, 0, 1079), [87, 153, 243, 255]);
-    assert_eq!(pixel(&layers, 1920, 1080), [61, 127, 217, 255]);
-    assert_eq!(pixel(&layers, 3839, 0), [0, 25, 115, 255], "the top right");
-    assert_eq!(pixel(&layers, 3839, 2159), [111, 177, 255, 255]);
+    assert_eq!(
+        pixel(&layers, 0.0, 0, 0),
+        [134, 200, 255, 255],
+        "the top left"
+    );
+    assert_eq!(pixel(&layers, 0.0, 0, 1079), [87, 153, 243, 255]);
+    assert_eq!(pixel(&layers, 0.0, 1920, 1080), [61, 127, 217, 255]);
+    assert_eq!(
+        pixel(&layers, 0.0, 3839, 0),
+        [0, 25, 115, 255],
+        "the top right"
+    );
+    assert_eq!(pixel(&layers, 0.0, 3839, 2159), [111, 177, 255, 255]);
     assert_eq!(tolerance(&layers, 0, 0), 1, "a picture, not a bar");
     assert_eq!(tolerance(&layers, 3839, 2159), 1, "a picture, not a bar");
 }
@@ -286,17 +346,17 @@ fn a_composed_fade_adds_each_side_where_its_quad_reaches() {
         weight_q8: 64,
     }
     .layers();
-    assert_eq!(pixel(&layers, 100, 50), [33, 50, 64, 255], "to only");
-    assert_eq!(pixel(&layers, 1000, 50), [33, 49, 64, 255], "to only");
-    assert_eq!(pixel(&layers, 0, 119), [33, 50, 64, 255], "to only");
-    assert_eq!(pixel(&layers, 0, 120), [33, 50, 94, 255], "both");
-    assert_eq!(pixel(&layers, 100, 1000), [23, 43, 100, 255], "both");
-    assert_eq!(pixel(&layers, 1000, 1000), [22, 66, 119, 255], "both");
-    assert_eq!(pixel(&layers, 2999, 2039), [210, 128, 64, 255], "both");
-    assert_eq!(pixel(&layers, 3000, 1000), [198, 158, 72, 255], "both");
-    assert_eq!(pixel(&layers, 3839, 2039), [154, 72, 64, 255], "both");
-    assert_eq!(pixel(&layers, 3839, 2040), [28, 44, 64, 255], "to only");
-    assert_eq!(pixel(&layers, 3839, 2159), [28, 44, 64, 255], "to only");
+    assert_eq!(pixel(&layers, 0.0, 100, 50), [33, 50, 64, 64], "to only");
+    assert_eq!(pixel(&layers, 0.0, 1000, 50), [33, 49, 64, 64], "to only");
+    assert_eq!(pixel(&layers, 0.0, 0, 119), [33, 50, 64, 64], "to only");
+    assert_eq!(pixel(&layers, 0.0, 0, 120), [33, 50, 94, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 100, 1000), [23, 43, 100, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 1000, 1000), [22, 66, 119, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 2999, 2039), [210, 128, 64, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 3000, 1000), [198, 158, 72, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 3839, 2039), [154, 72, 64, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 3839, 2040), [28, 44, 64, 64], "to only");
+    assert_eq!(pixel(&layers, 0.0, 3839, 2159), [28, 44, 64, 64], "to only");
 }
 
 /// #239: each layer carries its place in its own target
@@ -307,16 +367,20 @@ fn a_composed_fade_adds_each_side_where_its_quad_reaches() {
 fn a_composed_picture_is_letterboxed_in_the_fhd_target() {
     // 4×2 (2:1) → 1920×960 at row 60.
     let layers = Composition::Picture(picture_a().into()).layers_in(1920, 1080, FHD_FIT);
-    assert_eq!(pixel(&layers, 0, 0), [0, 0, 0, 255]);
-    assert_eq!(pixel(&layers, 0, 59), [0, 0, 0, 255], "the last bar row");
-    assert_eq!(pixel(&layers, 0, 60), [0, 0, 39, 255], "texel (0, 0)");
-    assert_eq!(pixel(&layers, 960, 540), [165, 126, 77, 255]);
+    assert_eq!(pixel(&layers, 0.0, 0, 0), [0, 0, 0, 0]);
+    assert_eq!(pixel(&layers, 0.0, 0, 59), [0, 0, 0, 0], "the last bar row");
+    assert_eq!(pixel(&layers, 0.0, 0, 60), [0, 0, 39, 255], "texel (0, 0)");
+    assert_eq!(pixel(&layers, 0.0, 960, 540), [165, 126, 77, 255]);
     assert_eq!(
-        pixel(&layers, 1919, 1019),
+        pixel(&layers, 0.0, 1919, 1019),
         [168, 37, 0, 255],
         "texel (3, 1)"
     );
-    assert_eq!(pixel(&layers, 0, 1020), [0, 0, 0, 255], "the first bar row");
+    assert_eq!(
+        pixel(&layers, 0.0, 0, 1020),
+        [0, 0, 0, 0],
+        "the first bar row"
+    );
     assert_eq!(tolerance(&layers, 0, 59), 0, "a bar: exact");
     assert_eq!(tolerance(&layers, 0, 60), 1, "the picture");
 }
@@ -333,15 +397,23 @@ fn a_composed_fade_in_the_fhd_target_samples_its_own_grid() {
         weight_q8: 64,
     }
     .layers_in(1920, 1080, FHD_FIT);
-    assert_eq!(pixel(&layers, 50, 25), [0, 0, 0, 255], "neither");
-    assert_eq!(pixel(&layers, 500, 25), [33, 50, 64, 255], "to only");
-    assert_eq!(pixel(&layers, 50, 500), [0, 4, 38, 255], "from only");
-    assert_eq!(pixel(&layers, 500, 500), [24, 67, 120, 255], "both");
-    assert_eq!(pixel(&layers, 1499, 1019), [210, 128, 64, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 50, 25), [0, 0, 0, 0], "neither");
+    assert_eq!(pixel(&layers, 0.0, 500, 25), [33, 50, 64, 64], "to only");
+    assert_eq!(pixel(&layers, 0.0, 50, 500), [0, 4, 38, 191], "from only");
+    assert_eq!(pixel(&layers, 0.0, 500, 500), [24, 67, 120, 255], "both");
+    assert_eq!(pixel(&layers, 0.0, 1499, 1019), [210, 128, 64, 255], "both");
     // 4K's (3000, 1000) reads green 134: another sample point.
-    assert_eq!(pixel(&layers, 1500, 500), [191, 133, 26, 255], "from only");
-    assert_eq!(pixel(&layers, 1919, 1079), [0, 0, 0, 255], "neither");
-    assert_eq!(pixel(&layers, 420, 60), [33, 60, 108, 255], "both, first");
+    assert_eq!(
+        pixel(&layers, 0.0, 1500, 500),
+        [191, 133, 26, 191],
+        "from only"
+    );
+    assert_eq!(pixel(&layers, 0.0, 1919, 1079), [0, 0, 0, 0], "neither");
+    assert_eq!(
+        pixel(&layers, 0.0, 420, 60),
+        [33, 60, 108, 255],
+        "both, first"
+    );
     assert_eq!(tolerance(&layers, 420, 60), 2, "both, at their first pixel");
     assert_eq!(tolerance(&layers, 419, 59), 0, "neither, just outside");
 }
@@ -388,14 +460,18 @@ fn one_composition_gives_each_target_its_own_reference() {
     };
     let max = fade.layers_on(MAX_TARGET);
     let fhd = fade.layers_on(FHD_TARGET);
-    assert_eq!(pixel(&max, 0, 120), [33, 50, 94, 255], "MAX: both");
-    assert_eq!(pixel(&max, 3839, 2040), [28, 44, 64, 255], "MAX: to only");
-    assert_eq!(tolerance(&max, 1000, 1000), 2, "MAX: both");
-    assert_eq!(pixel(&fhd, 50, 25), [0, 0, 0, 255], "FHD: neither");
-    assert_eq!(pixel(&fhd, 500, 500), [24, 67, 120, 255], "FHD: both");
+    assert_eq!(pixel(&max, 0.0, 0, 120), [33, 50, 94, 255], "MAX: both");
     assert_eq!(
-        pixel(&fhd, 1500, 500),
-        [191, 133, 26, 255],
+        pixel(&max, 0.0, 3839, 2040),
+        [28, 44, 64, 64],
+        "MAX: to only"
+    );
+    assert_eq!(tolerance(&max, 1000, 1000), 2, "MAX: both");
+    assert_eq!(pixel(&fhd, 0.0, 50, 25), [0, 0, 0, 0], "FHD: neither");
+    assert_eq!(pixel(&fhd, 0.0, 500, 500), [24, 67, 120, 255], "FHD: both");
+    assert_eq!(
+        pixel(&fhd, 0.0, 1500, 500),
+        [191, 133, 26, 191],
         "FHD: from only"
     );
     assert_eq!(tolerance(&fhd, 50, 25), 0, "FHD: a bar, exact");
