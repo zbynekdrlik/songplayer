@@ -13,7 +13,7 @@ cbuffer Quad : register(b0)
     float4 to_r;    // R = dot(to_r, float4(y, u, v, 1))
     float4 to_g;    // G
     float4 to_b;    // B
-    float4 weight;  // x: the blend weight
+    float4 weight;  // x: the blend weight, y: #388 the alpha the quad adds
 };
 
 Texture2D<float> luma_plane : register(t0);
@@ -42,8 +42,9 @@ Corner vs_main(uint id : SV_VertexID)
 
 // Both planes sampled bilinear at the pixel centre's uv (the chroma plane
 // on its own half-size grid), BT.709 limited -> full range, saturated,
-// times the blend weight; #388: its alpha is the weight, added to the
-// target's (premultiplied: the colour already carries the weight).
+// times the blend weight; #388: its alpha is weight.y (the weight times the
+// picture's own fade gain, Layer::alpha), added to the target's
+// (premultiplied: the colour already carries the weight and the fade).
 float4 ps_main(Corner corner) : SV_Target
 {
     float y = luma_plane.Sample(bilinear, corner.uv);

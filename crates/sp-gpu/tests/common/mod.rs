@@ -79,6 +79,7 @@ pub fn picture(id: u64, width: u32, height: u32, stride: u32, data: &[u8]) -> Si
         stride,
         data,
         whole: false,
+        gain_q8: 256,
     })
 }
 

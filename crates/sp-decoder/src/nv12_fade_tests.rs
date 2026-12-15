@@ -1,4 +1,4 @@
-use super::fade_nv12_into;
+use super::{fade_nv12_into, fade_weight};
 
 /// Two luma rows of 4 (the extremes and two greys), one UV row.
 const PICTURE: [u8; 12] = [16, 235, 126, 255, 0, 16, 100, 200, 128, 128, 240, 16];
@@ -35,4 +35,17 @@ fn a_buffer_shorter_than_its_luma_is_all_luma() {
     let mut out = Vec::new();
     fade_nv12_into(&[235; 3], 8, 0.0, &mut out);
     assert_eq!(out, [16; 3]);
+}
+
+/// #388 review: the weight a picture is faded at, which the faded picture
+/// carries (its outputs' alpha): rounded, capped to 0..=256.
+#[test]
+fn the_fade_weight_is_the_gain_in_256ths_rounded() {
+    assert_eq!(fade_weight(1.0), 256);
+    assert_eq!(fade_weight(7.0), 256);
+    assert_eq!(fade_weight(0.5), 128);
+    assert_eq!(fade_weight(0.25), 64);
+    assert_eq!(fade_weight(0.3), 77, "76.8 rounded");
+    assert_eq!(fade_weight(0.0), 0);
+    assert_eq!(fade_weight(-1.0), 0);
 }

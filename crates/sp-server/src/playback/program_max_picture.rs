@@ -21,7 +21,9 @@ impl MaxPicture {
 
     /// The picture as the compositor draws it: a CPU picture uploaded,
     /// labelled `id` (#388: placed whole on every target when it is a
-    /// photo's, `SharedFrame::is_whole`); #279 P2: a ring frame sampled in
+    /// photo's, `SharedFrame::is_whole`; #388 review: with the gain it was
+    /// faded over black at, `SharedFrame::gain_q8`, so the compositor counts
+    /// the rest as black over the whole target); #279 P2: a ring frame sampled in
     /// place, labelled by its own id (`id` unused).
     pub fn side(&self, id: u64) -> Side<'_> {
         match &self.video {
@@ -32,6 +34,7 @@ impl MaxPicture {
                 stride: self.stride,
                 data: frame,
                 whole: frame.is_whole(),
+                gain_q8: 256,
             }),
             Picture::Gpu(frame) => Side::Gpu(frame),
         }

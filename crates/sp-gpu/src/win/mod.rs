@@ -456,7 +456,7 @@ impl Compositor {
                     constants: QuadConstants::new(
                         layer.place,
                         layer.uv_rect,
-                        layer.weight,
+                        (layer.weight, layer.alpha),
                         spec.width,
                         spec.height,
                     ),

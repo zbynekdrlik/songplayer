@@ -21,6 +21,7 @@ fn nv12(id: u64, width: u32, height: u32) -> Nv12Picture<'static> {
         stride: width,
         data: &[],
         whole: false,
+        gain_q8: 256,
     }
 }
 
@@ -460,6 +461,61 @@ fn one_composition_is_placed_on_each_target_by_its_rule() {
         summary(&fade.layers_in(640, 480, Fit::FillWidth)),
         "any target: its own size and rule"
     );
+}
+
+/// #388 review: a picture faded over black on its own (an item's fade,
+/// `Nv12Picture::gain_q8`, its bytes already darkened) is that much black
+/// over the WHOLE target: the clear takes weight × (1 − g), its quad adds
+/// only weight × g as alpha, its colour weight is unchanged. So at gain 1/4
+/// a pillarboxed photo's bars read alpha 3/4 (opaque black coming in), its
+/// picture alpha 1; at gain 0 the frame is the opaque black; unfaded, the
+/// bars are transparent as before.
+#[test]
+fn a_faded_picture_s_black_covers_the_whole_target() {
+    let faded = |gain_q8| {
+        Side::Cpu(Nv12Picture {
+            whole: true,
+            gain_q8,
+            ..nv12(7, 1440, 1080)
+        })
+    };
+    assert_eq!(faded(64).gain_q8(), 64);
+    assert_eq!(faded(300).gain_q8(), 256, "capped at no fade");
+    for (gain, clear, alpha) in [(256, 0.0, 1.0), (64, 0.75, 0.25), (0, 1.0, 0.0)] {
+        let composition = Composition::Picture(faded(gain));
+        assert_eq!(composition.clear_alpha(), clear, "gain {gain}");
+        let layers = composition.layers();
+        assert_eq!(
+            layers
+                .iter()
+                .map(|l| (l.weight, l.alpha))
+                .collect::<Vec<_>>(),
+            [(1.0, alpha)],
+            "gain {gain}"
+        );
+    }
+    // A fade from a song into a photo at 1/2 of its own fade: the song's
+    // 3/4 is all picture, the photo's 1/4 half black. Where both cover:
+    // 1/8 + 3/4 + 1/8 = 1; the photo's bars: 1/8 + 3/4.
+    let fade = Composition::Fade {
+        from: Some(picture(8, 1920, 1080)),
+        to: Some(faded(128)),
+        weight_q8: 64,
+    };
+    assert_eq!(fade.clear_alpha(), 0.125);
+    let layers = fade.layers();
+    assert_eq!(
+        layers
+            .iter()
+            .map(|l| (l.weight, l.alpha))
+            .collect::<Vec<_>>(),
+        [(0.75, 0.75), (0.25, 0.125)]
+    );
+    // A ring frame is never faded (an item that fades decodes into RAM).
+    let ring = FakeRing::new(1);
+    let frame = ring_frame(&ring, 1920, 1080);
+    assert_eq!(Side::Gpu(&frame).gain_q8(), 256);
+    assert_eq!(Composition::Picture(Side::Gpu(&frame)).clear_alpha(), 0.0);
 }
 
 /// #279 P2: a ring frame of `width`×`height` in a fake ring.

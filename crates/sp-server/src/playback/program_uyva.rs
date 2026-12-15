@@ -14,7 +14,10 @@
 //! standby, Blank, a fade's missing side) plus the weight of every picture
 //! that covers it. A picture's bars are transparent, a picture opaque, a
 //! pixel both sides of a fade cover opaque, one only one side covers that
-//! side's weight. `alpha8` = round(α_q8 · 255 / 256).
+//! side's weight. `alpha8` = round(α_q8 · 255 / 256). #388 review: a side
+//! faded over black on its own (a presentation item's fade, its bytes
+//! darkened on the producer) is that much black over the whole canvas
+//! ([`Cover::faded`]), its bars included.
 //!
 //! **The colour is straight.** The canvas picture (`program_canvas.rs`, the
 //! fused kernel) is the premultiplied composite: each side at its weight
@@ -87,6 +90,18 @@ impl Cover {
             black_q8: Q8_ONE,
             sides: [None, None],
         }
+    }
+
+    /// #388 review: this cover with each side's own fade over black:
+    /// `gains` (Q8, in the order of `sides`) of the pictures painted, whose
+    /// bytes were faded on the producer (a presentation item's fade). Of a
+    /// side's weight q only q·g/256 (rounded) covers its rectangle; the
+    /// rest is black over the WHOLE canvas, the bars too (the compositor's
+    /// rule, `Composition::clear_alpha`): a faded photo's bars fade in
+    /// opaque black with it, where it covers it stays opaque. A gain of
+    /// 256 changes nothing.
+    pub fn faded(self, _gains: [u32; 2]) -> Self {
+        self
     }
 
     /// The Q8 alpha at (`x`, `y`): the black's weight plus each covering

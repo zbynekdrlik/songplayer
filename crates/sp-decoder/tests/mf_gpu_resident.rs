@@ -112,6 +112,7 @@ fn uploaded(compositor: &mut Compositor, id: u64, picture: &[u8]) -> Vec<u8> {
         stride: PICTURE.0,
         data: picture,
         whole: false,
+        gain_q8: 256,
     });
     compositor
         .compose(&Composition::Picture(side))

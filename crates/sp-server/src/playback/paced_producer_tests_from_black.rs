@@ -106,3 +106,21 @@ fn an_item_that_fades_its_picture_is_decoded_into_ram() {
         "a song, a photo with no fade"
     );
 }
+
+/// #388 review: a darkened picture carries the gain it was darkened at
+/// (`SharedFrame::gain_q8`, the fade's weight of 256), so its outputs fade
+/// the whole canvas with it (its bars too); a picture not darkened carries
+/// none (256), and is the decoded picture itself.
+#[test]
+fn a_darkened_picture_carries_the_gain_it_was_darkened_at() {
+    let gains = |items: &[QueuedFrame]| -> Vec<u32> {
+        items
+            .iter()
+            .map(|i| i.0.video.expect_cpu().gain_q8())
+            .collect()
+    };
+    let faded = gains(&play(0, 1_000));
+    assert_eq!(faded[..10], [0, 26, 51, 77, 102, 128, 154, 179, 205, 230]);
+    assert!(faded[10..].iter().all(|&g| g == 256), "{faded:?}");
+    assert!(gains(&play(0, 0)).iter().all(|&g| g == 256));
+}

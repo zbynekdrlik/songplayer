@@ -10,6 +10,7 @@ fn picture(width: u32, height: u32, stride: u32, data: &[u8]) -> Nv12Picture<'_>
         stride,
         data,
         whole: false,
+        gain_q8: 256,
     }
 }
 

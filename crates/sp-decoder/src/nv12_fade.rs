@@ -7,11 +7,18 @@
 /// plane. The picture itself stays whole: it may be held and shown brighter
 /// later.
 pub fn fade_nv12_into(nv12: &[u8], luma: usize, gain: f32, out: &mut Vec<u8>) {
-    let weight = (gain.clamp(0.0, 1.0) * 256.0).round() as u16;
+    let weight = fade_weight(gain);
     let (y, uv) = nv12.split_at(luma.min(nv12.len()));
     out.clear();
     out.extend(y.iter().map(toward(16, weight)));
     out.extend(uv.iter().map(toward(128, weight)));
+}
+
+/// The weight of 256 [`fade_nv12_into`] puts a picture at for `gain` (0 =
+/// black, 256 = as it is), rounded. #388 review: the faded picture carries
+/// it, so its outputs know how much of it is the black (its alpha).
+pub fn fade_weight(gain: f32) -> u16 {
+    (gain.clamp(0.0, 1.0) * 256.0).round() as u16
 }
 
 /// `weight` / 256 of a byte, the rest `black`. At most 255 · 256 + 128, so 16

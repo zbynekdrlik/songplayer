@@ -508,6 +508,36 @@ fn a_4_by_3_picture_s_bars_reach_ndi_transparent() {
     assert!(row[240..1680].iter().all(|&y| y == 200), "the picture");
 }
 
+/// #388 review: a 4:3 photo FADED over black on the producer (an item's
+/// fade at 1/4, `SharedFrame::faded`, its bytes already darkened) fades the
+/// whole canvas with it: its bars reach NDI at alpha 191 (3/4 of opaque
+/// black), its picture at 255, the colour as painted (the bars studio
+/// black, the picture its own darkened luma, never brighter).
+#[test]
+fn a_faded_4_by_3_picture_fades_its_bars_in_black_on_ndi() {
+    let (backend, mut out) = fhd_output();
+    let video = SharedFrame::faded(picture(1440, 1080, 1440, |_, _| 70, (128, 128)), true, 64);
+    out.submit(ProgramJob::Source(source(1440, 1080, 1440, &video)));
+    let alpha = wire_alpha(&backend, &out);
+    for row in [0, 540, H - 1] {
+        let line = &alpha[row * W..(row + 1) * W];
+        assert!(line[..240].iter().all(|&a| a == 191), "row {row}: left bar");
+        assert!(
+            line[240..1680].iter().all(|&a| a == 255),
+            "row {row}: the picture"
+        );
+        assert!(
+            line[1680..].iter().all(|&a| a == 191),
+            "row {row}: right bar"
+        );
+    }
+    let nv12 = wire(&backend, &out);
+    let row = luma_row(&nv12, 540);
+    assert!(row[..240].iter().all(|&y| y == 16), "black under the bar");
+    assert!(row[240..1680].iter().all(|&y| y == 70), "the faded picture");
+    assert!(chroma_row(&nv12, 270)[..240].iter().all(|&c| c == 128));
+}
+
 /// One forwarded flat `w`×`h` picture of luma `y` (chroma 128).
 fn flat_source(w: usize, h: usize, y: u8) -> ProgramJob {
     ProgramJob::Source(flat(w, h, y, (128, 128)))

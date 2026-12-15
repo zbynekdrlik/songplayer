@@ -28,7 +28,7 @@ use crate::playback::picture::{CpuMisses, CpuUse};
 use crate::playback::program_canvas::FadeSide;
 use crate::playback::program_canvas::uyva::{Cover, nv12_to_uyva_into, uyva_len};
 use crate::playback::program_item::ItemFrame;
-use crate::playback::program_transition::{Layout, MixJob};
+use crate::playback::program_transition::{Layout, MixJob, Q8_ONE};
 use crate::playback::submit_handoff::SubmitJob;
 use crate::playback::submitter::FrameSubmitter;
 
@@ -53,6 +53,15 @@ pub(super) fn send<B: NdiBackend>(
         audio_tc_100ns,
         PixelFormat::Uyva,
     );
+}
+
+/// #388 review: the gain a picture was faded over black at on the producer
+/// (Q8, `SharedFrame::gain_q8`; 256 for a missing side or a GPU picture),
+/// for its cover (`Cover::faded`).
+fn gain_of(job: &Option<SubmitJob>) -> u32 {
+    job.as_ref()
+        .and_then(|job| job.video.cpu())
+        .map_or(Q8_ONE, SharedFrame::gain_q8)
 }
 
 /// #223 follow-up: a window boundary's side as `Canvas::fade` reads it: its
@@ -133,7 +142,8 @@ impl<B: NdiBackend> ProgramOutput<B> {
     /// #223 + #251: a forwarded pair's canvas picture: fitted (or passed
     /// through), or — blended by the pacer toward the next frame — both
     /// frames in ONE pass (`Canvas::fade`, the next one at its weight);
-    /// #388: as UYVA, by what it covers. #279 P2: a GPU picture is a counted
+    /// #388: as UYVA, by what it covers (#388 review: a picture faded on the
+    /// producer by its gain, `Cover::faded`). #279 P2: a GPU picture is a counted
     /// miss: the black (a GPU blend partner: that side black).
     fn source_picture(&mut self, job: &SubmitJob) -> SharedFrame {
         let layout = Layout::of(job);
@@ -143,6 +153,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
         let (picture, cover) = match &job.blend {
             Some(blend) => {
                 let next = blend.video.cpu_for(CpuUse::Canvas, &mut self.canvas_misses);
+                let gains = [video.gain_q8(), next.map_or(Q8_ONE, SharedFrame::gain_q8)];
                 // #392: the blended picture is fitted in its own layout.
                 let next = next.map(|next| {
                     let (width, height, stride) = (blend.width, blend.height, blend.stride);
@@ -160,11 +171,13 @@ impl<B: NdiBackend> ProgramOutput<B> {
                 let shown = Some((layout, &video[..]));
                 let weight = blend.weight_q8;
                 let picture = self.canvas.fade(shown, next, weight, &self.bands);
-                (picture, self.canvas.fade_cover(shown, next, weight))
+                let cover = self.canvas.fade_cover(shown, next, weight);
+                (picture, cover.faded(gains))
             }
             None => {
                 let picture = self.canvas.fit(layout, video, &self.bands);
-                (picture, self.canvas.fit_cover(layout, video))
+                let cover = self.canvas.fit_cover(layout, video);
+                (picture, cover.faded([video.gain_q8(), Q8_ONE]))
             }
         };
         self.uyva(&picture, &cover)
@@ -228,6 +241,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
         let weight = mix.weight_q8();
         let video = self.canvas.fade(from, to, weight, &self.bands);
         self.mix_run.fitted += u64::from(fitted);
-        (video, self.canvas.fade_cover(from, to, weight))
+        let gains = [gain_of(&mix.from), gain_of(&mix.to)];
+        (video, self.canvas.fade_cover(from, to, weight).faded(gains))
     }
 }

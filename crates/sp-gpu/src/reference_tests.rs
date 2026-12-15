@@ -38,6 +38,7 @@ fn picture_a() -> Nv12Picture<'static> {
         stride: 6,
         data: &A,
         whole: false,
+        gain_q8: 256,
     }
 }
 
@@ -49,6 +50,7 @@ fn picture_b() -> Nv12Picture<'static> {
         stride: 4,
         data: &B,
         whole: false,
+        gain_q8: 256,
     }
 }
 
@@ -63,6 +65,7 @@ fn layer(
         place: Placement { w, h, off_x, off_y },
         uv_rect: [0.0, 0.0, 1.0, 1.0],
         weight,
+        alpha: weight,
     }
 }
 
@@ -267,6 +270,30 @@ fn the_alpha_tolerance_adds_one_for_a_fractional_clear() {
     assert_eq!(alpha_tolerance(&[], 1.0, 0, 0), 0, "the black: exact");
     assert_eq!(alpha_tolerance(&[quad], 0.5, 0, 0), 1, "a fractional clear");
     assert_eq!(alpha_tolerance(&[quad], 0.25, 5, 4), 2, "both");
+}
+
+/// #388 review: a layer of a faded picture adds its colour at its weight
+/// and only its own alpha (`Layer::alpha`); the black of its fade is the
+/// clear's. Picture A at weight 1/2, faded to gain 1/2 (alpha 1/4), over
+/// the clear of its fade's black (1/4) and a missing side's: its bars
+/// alpha 64 (63.75), black; where it covers 128 (127.5), A's colour at
+/// weight 1/2 (its bytes are what the producer darkened).
+#[test]
+fn a_faded_layer_adds_its_colour_and_only_its_own_alpha() {
+    let faded = Layer {
+        alpha: 0.25,
+        ..layer(picture_a(), (8, 4, 2, 2), 0.5)
+    };
+    let plain = layer(picture_a(), (8, 4, 2, 2), 0.5);
+    assert_eq!(pixel(&[faded], 0.25, 0, 0), [0, 0, 0, 64], "a bar");
+    let inside = pixel(&[faded], 0.25, 5, 4);
+    assert_eq!(inside[3], 128, "its own alpha over the clear");
+    assert_eq!(inside[..3], pixel(&[plain], 0.0, 5, 4)[..3], "its colour");
+    assert_eq!(
+        alpha_tolerance(&[faded], 0.25, 0, 0),
+        1,
+        "a fractional clear"
+    );
 }
 
 #[test]

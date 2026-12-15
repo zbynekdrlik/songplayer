@@ -290,3 +290,57 @@ fn a_paint_s_cover_follows_its_sides() {
         }
     );
 }
+
+/// #388 review: a side faded over black on its own (an item's fade, its
+/// bytes darkened on the producer) is that much black over the whole
+/// canvas: of its weight q only q·g/256 (rounded) covers its rectangle, the
+/// rest goes to the black. A gain of 256 changes nothing; a missing side
+/// takes no gain.
+#[test]
+fn a_faded_side_s_rest_is_black_over_the_whole_canvas() {
+    let rect = Rect {
+        x0: 2,
+        y0: 0,
+        w: 4,
+        h: 2,
+    };
+    let plain = one_side(rect, Q8_ONE);
+    assert_eq!(plain.faded([Q8_ONE, 7]), plain, "no fade, no change");
+    let quarter = plain.faded([64, Q8_ONE]);
+    assert_eq!(
+        quarter,
+        Cover {
+            black_q8: 192,
+            sides: [Some((rect, 64)), None],
+        }
+    );
+    assert_eq!(quarter.alpha_q8(0, 0), 192, "a bar: the fade's black");
+    assert_eq!(quarter.alpha_q8(3, 1), 256, "the picture stays opaque");
+    assert_eq!(plain.faded([0, 0]).alpha_q8(0, 0), 256, "all black");
+    // A fade at 3/4 from a song into a photo at 1/2 of its own fade: the
+    // photo's 64 → 32 covered (rounded half up of 32), 32 black.
+    let fade = Cover {
+        black_q8: 0,
+        sides: [Some((Rect::whole(8, 2), 192)), Some((rect, 64))],
+    };
+    assert_eq!(
+        fade.faded([Q8_ONE, 128]),
+        Cover {
+            black_q8: 32,
+            sides: [Some((Rect::whole(8, 2), 192)), Some((rect, 32))],
+        }
+    );
+    assert_eq!(
+        one_side(rect, 3).faded([128, Q8_ONE]),
+        Cover {
+            black_q8: 1,
+            sides: [Some((rect, 2)), None],
+        },
+        "1.5 rounds half up"
+    );
+    let missing = Cover {
+        black_q8: 64,
+        sides: [None, Some((rect, 192))],
+    };
+    assert_eq!(missing.faded([0, Q8_ONE]), missing, "a missing side");
+}

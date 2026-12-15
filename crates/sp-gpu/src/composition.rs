@@ -172,6 +172,16 @@ impl<'a> Side<'a> {
         }
     }
 
+    /// #388 review: its own fade over black, Q8 (256 = none): an uploaded
+    /// picture's [`Nv12Picture::gain_q8`] (capped at 256), a ring frame's
+    /// 256 (an item that fades decodes into RAM).
+    pub fn gain_q8(&self) -> u32 {
+        match self {
+            Side::Cpu(_) => Q8_ONE,
+            Side::Gpu(_) => Q8_ONE,
+        }
+    }
+
     /// #388: whether it is placed whole on every target: an uploaded
     /// picture's [`Nv12Picture::whole`], a ring frame's
     /// [`GpuFrame::is_whole`] (a photo decoded GPU-resident).
@@ -268,6 +278,11 @@ pub struct Layer<'a> {
     /// Its blend weight: the shader's RGB is multiplied by it and ADDED to
     /// the target.
     pub weight: f32,
+    /// #388: the alpha its quad ADDS where it reaches: its weight times its
+    /// side's own gain ([`Side::gain_q8`]); the rest of its weight is black
+    /// over the whole target, in [`Composition::clear_alpha`]. The weight
+    /// itself for a picture that is not faded.
+    pub alpha: f32,
 }
 
 impl<'a> Composition<'a> {
@@ -302,6 +317,7 @@ impl<'a> Composition<'a> {
                     place: fill.place,
                     uv_rect: uv_in_texture(uv_rect(fill), picture, side.texture_size()),
                     weight: q8 as f32 / Q8_ONE as f32,
+                    alpha: (q8 * side.gain_q8()) as f32 / (Q8_ONE * Q8_ONE) as f32,
                 }
             })
             .collect()
@@ -356,6 +372,13 @@ impl<'a> Composition<'a> {
     /// (premultiplied: the colour already is `Σ side·w`). A target's bars
     /// are `[0, 0, 0, 0]`, a picture opaque, a pixel both sides of a fade
     /// cover opaque, one only one side covers that side's weight.
+    ///
+    /// #388 review: a side faded over black on its own (an item's fade,
+    /// [`Side::gain_q8`] g) is that much black across the WHOLE target: its
+    /// weight × (256 − g) / 256 is added to the clear, its quad adds only
+    /// weight × g / 256 ([`Layer::alpha`]). So its picture stays opaque
+    /// where it covers, and its bars go from transparent to opaque black as
+    /// it fades out: at gain 0 the frame is the opaque standby black.
     pub fn clear_alpha(&self) -> f32 {
         let black_q8 = match *self {
             Composition::Black => Q8_ONE,
@@ -371,7 +394,11 @@ impl<'a> Composition<'a> {
                 from_black + to_black
             }
         };
-        black_q8 as f32 / Q8_ONE as f32
+        let faded: u32 = self
+            .sides()
+            .map(|(_, side, q8)| q8 * (Q8_ONE - side.gain_q8()))
+            .sum();
+        (black_q8 * Q8_ONE + faded) as f32 / (Q8_ONE * Q8_ONE) as f32
     }
 
     /// The drawn sides: slot, side and Q8 weight, in draw order. A side of

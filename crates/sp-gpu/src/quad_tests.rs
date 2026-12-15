@@ -89,11 +89,12 @@ fn a_degenerate_picture_shows_no_rows() {
 #[test]
 fn a_quad_s_constants_are_its_canvas_rect_its_crop_the_matrix_and_its_weight() {
     let crop = [0.0, 0.125, 1.0, 0.875];
-    let constants = QuadConstants::new(place(2880, 2160, 480, 0), crop, 0.25, 3840, 2160);
+    let constants = QuadConstants::new(place(2880, 2160, 480, 0), crop, (0.25, 0.125), 3840, 2160);
     assert_eq!(constants.rect, [-0.75, 1.0, 0.75, -1.0]);
     assert_eq!(constants.uv_rect, crop);
     assert_eq!(constants.matrix, matrix_f32());
     assert_eq!(constants.weight, 0.25);
+    assert_eq!(constants.alpha, 0.125, "#388: the alpha it adds");
 }
 
 /// #239: the rectangle is in the compositor's own target, x across its
@@ -102,13 +103,13 @@ fn a_quad_s_constants_are_its_canvas_rect_its_crop_the_matrix_and_its_weight() {
 #[test]
 fn a_quad_s_rect_is_in_its_own_target() {
     let pillarbox = place(1440, 1080, 240, 0);
-    let fhd = QuadConstants::new(pillarbox, WHOLE, 0.5, 1920, 1080);
+    let fhd = QuadConstants::new(pillarbox, WHOLE, (0.5, 0.5), 1920, 1080);
     assert_eq!(fhd.rect, [-0.75, 1.0, 0.75, -1.0]);
     assert_eq!(fhd.weight, 0.5);
-    let wide = QuadConstants::new(place(960, 270, 480, 135), WHOLE, 1.0, 1920, 1080);
+    let wide = QuadConstants::new(place(960, 270, 480, 135), WHOLE, (1.0, 1.0), 1920, 1080);
     assert_eq!(wide.rect, [-0.5, 0.75, 0.5, 0.25]);
     // The same place in MAX's 3840×2160 canvas lies in its upper left.
-    let max = QuadConstants::new(pillarbox, WHOLE, 0.5, 3840, 2160);
+    let max = QuadConstants::new(pillarbox, WHOLE, (0.5, 0.5), 3840, 2160);
     assert_eq!(max.rect, [-0.875, 1.0, -0.125, 0.0]);
 }
 
@@ -123,6 +124,7 @@ fn the_constant_buffer_is_six_registers_in_the_hlsl_order() {
             [17.0, 18.0, 19.0, 20.0],
         ],
         weight: 21.0,
+        alpha: 22.0,
     };
     let bytes = constants.to_bytes();
     assert_eq!(bytes.len(), QUAD_CONSTANTS_BYTES);
@@ -133,8 +135,9 @@ fn the_constant_buffer_is_six_registers_in_the_hlsl_order() {
         .iter()
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
-    let mut want: Vec<f32> = (1..=21).map(|v| v as f32).collect();
-    want.extend([0.0, 0.0, 0.0]);
+    // #388: the alpha the quad adds is the weight register's y.
+    let mut want: Vec<f32> = (1..=22).map(|v| v as f32).collect();
+    want.extend([0.0, 0.0]);
     assert_eq!(floats, want);
 }
 
@@ -201,5 +204,11 @@ fn the_hlsl_cbuffer_has_the_registers_in_the_same_order() {
              t.y > 0.5 ? uv_rect.w : uv_rect.y);"
         ),
         "the corners take uv_rect's edges"
+    );
+    // #388 review: the colour carries the weight, the alpha is the quad's
+    // own (the weight times the picture's fade gain, `Layer::alpha`).
+    assert!(
+        hlsl.contains("return float4(rgb * weight.x, weight.y);"),
+        "the pixel shader adds weight.y as alpha"
     );
 }

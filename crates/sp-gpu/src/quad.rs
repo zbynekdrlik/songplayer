@@ -8,7 +8,8 @@
 //! - `rect`: left, top, right, bottom in NDC;
 //! - `uv_rect` (#267): left, top, right, bottom in texture coordinates;
 //! - `to_r`, `to_g`, `to_b`: the rows of [`matrix_f32`];
-//! - `weight`: the blend weight in x, then zeros.
+//! - `weight`: the blend weight in x, #388 the alpha the quad adds in y
+//!   (`Layer::alpha`), then zeros.
 
 use sp_core::fit::{Fill, Placement};
 
@@ -30,17 +31,21 @@ pub struct QuadConstants {
     pub matrix: [[f32; 4]; 3],
     /// The blend weight.
     pub weight: f32,
+    /// #388: the alpha the quad adds (`Layer::alpha`: its weight times its
+    /// picture's own gain).
+    pub alpha: f32,
 }
 
 impl QuadConstants {
     /// The constants of a quad that draws the `uv_rect` part of a picture
     /// into `place` of a `target_width`×`target_height` render target at
     /// `weight` (#239: the compositor's own size, 3840×2160 for MAX,
-    /// 1920×1080 for `SP-program`; #267: a layer's own `uv_rect`).
+    /// 1920×1080 for `SP-program`; #267: a layer's own `uv_rect`), adding
+    /// `alpha` (#388: `Layer::alpha`).
     pub fn new(
         place: Placement,
         uv_rect: [f32; 4],
-        weight: f32,
+        (weight, alpha): (f32, f32),
         target_width: u32,
         target_height: u32,
     ) -> Self {
@@ -49,6 +54,7 @@ impl QuadConstants {
             uv_rect,
             matrix: matrix_f32(),
             weight,
+            alpha,
         }
     }
 

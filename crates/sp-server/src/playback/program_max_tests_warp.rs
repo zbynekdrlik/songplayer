@@ -154,6 +154,7 @@ fn nv12(job: &SubmitJob) -> Side<'_> {
         stride: job.stride,
         data: job.video.expect_cpu(),
         whole: false,
+        gain_q8: 256,
     })
 }
 

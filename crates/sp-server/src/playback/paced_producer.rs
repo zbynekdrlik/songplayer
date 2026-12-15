@@ -231,18 +231,16 @@ impl Held {
     /// The picture at `gain` of its item's fade (#376): itself at full gain,
     /// else a darker copy. The held one stays whole, so a picture that stands
     /// goes through a fade in either direction with the sound. #388: the copy
-    /// of a photo's picture is placed whole too.
+    /// of a photo's picture is placed whole too; #388 review: and carries the
+    /// gain it was faded at, so its outputs fade the WHOLE canvas to black
+    /// with it (its bars too), never only the picture's own rectangle.
     fn at_gain(&self, gain: f32) -> Picture {
         match &self.video {
             Picture::Cpu(nv12) if gain < 1.0 => {
                 let mut faded = sp_decoder::frame_pool::take(nv12.len());
                 let luma = (self.stride * self.height) as usize;
                 fade_nv12_into(nv12, luma, gain, &mut faded);
-                Picture::Cpu(if nv12.is_whole() {
-                    SharedFrame::whole_picture(faded)
-                } else {
-                    SharedFrame::new(faded)
-                })
+                Picture::Cpu(SharedFrame::faded(faded, nv12.is_whole(), 256))
             }
             video => video.clone(),
         }

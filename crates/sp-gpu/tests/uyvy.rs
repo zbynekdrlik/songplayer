@@ -22,11 +22,11 @@ mod common;
 
 use std::io::Write;
 
-use common::{pattern, picture, warp, warp_fhd};
+use common::{assert_matches_reference_in, pattern, picture, warp, warp_fhd};
 use sp_gpu::uyvy::{UYVY_TOLERANCE, reference};
 use sp_gpu::{
     ComposeStats, Composition, Compositor, FHD_FIT, FHD_HEIGHT, FHD_TARGET, FHD_WIDTH, GpuError,
-    TargetId,
+    Nv12Picture, Side, TargetId,
 };
 
 const FHD: (u32, u32) = (FHD_WIDTH, FHD_HEIGHT);
@@ -152,6 +152,46 @@ fn a_4_by_3_picture_keeps_its_bars_as_limited_range_black() {
         }
     }
     assert_uyvy_matches(&uyvy, &bgra, FHD, "1440x1080 in 1920x1080");
+}
+
+/// #388 review: a 4:3 picture FADED over black on the producer (an item's
+/// fade at gain 1/4, `Nv12Picture::gain_q8`) fades its bars in black with
+/// it: the FHD target matches the reference (its bars BGRA black at alpha
+/// 3/4, its picture opaque), and on the readback every bar pair stays
+/// EXACTLY the limited-range black (a receiver that drops the alpha shows
+/// black bars) at alpha 191 ± 1, the picture's alpha 255.
+#[test]
+fn a_faded_4_by_3_picture_fades_its_bars_in_black() {
+    let mut compositor = fhd_with_uyvy();
+    let (stride, data) = pattern(1440, 1080, 51);
+    let faded = Composition::Picture(Side::Cpu(Nv12Picture {
+        id: 1,
+        width: 1440,
+        height: 1080,
+        stride,
+        data: &data,
+        whole: false,
+        gain_q8: 64,
+    }));
+    assert_eq!(faded.clear_alpha(), 0.75);
+    let (_, uyvy, bgra) = compose_and_read(&mut compositor, TargetId::PRIMARY, &faded);
+    assert_matches_reference_in(&bgra, &faded, FHD_TARGET, "a faded 4:3 picture");
+    for y in [0usize, 540, 1079] {
+        let row = &uyvy[y * 3840..(y + 1) * 3840];
+        for (pair, bytes) in row.as_chunks::<4>().0.iter().enumerate() {
+            let bar = !(120..840).contains(&pair);
+            assert_eq!(*bytes == BLACK_PAIR, bar, "row {y}, pair {pair}: {bytes:?}");
+        }
+        let alpha = &uyvy[ALPHA + y * 1920..ALPHA + (y + 1) * 1920];
+        for (x, &a) in alpha.iter().enumerate() {
+            if (240..1680).contains(&x) {
+                assert_eq!(a, 255, "row {y}, pixel {x}: the picture");
+            } else {
+                assert!(a.abs_diff(191) <= 1, "row {y}, pixel {x}: a bar at {a}");
+            }
+        }
+    }
+    assert_uyvy_matches(&uyvy, &bgra, FHD, "a faded 1440x1080 in 1920x1080");
 }
 
 #[test]

@@ -32,8 +32,9 @@
 //!   `c = unorm8(c/255 + rgb·w)`.
 //! - **Alpha (#388).** The clear's alpha is the composition's
 //!   (`Composition::clear_alpha`: the weight of its black), stored in 8
-//!   bits; each layer that covers the pixel adds its weight to it the same
-//!   way, `a = unorm8(a/255 + w)`. A bar no layer reaches keeps the clear's.
+//!   bits; each layer that covers the pixel adds its alpha to it the same
+//!   way, `a = unorm8(a/255 + α)` (`Layer::alpha`: its weight, times its
+//!   picture's own fade gain). A bar no layer reaches keeps the clear's.
 //!
 //! **How far a correct GPU may be from this model: [`tolerance`], one code
 //! per layer that covers the pixel.** What the GPU may do differently:
@@ -71,7 +72,7 @@ use crate::picture::Plane;
 /// composition's [`layers`](crate::Composition::layers)) are drawn over the
 /// black canvas cleared to alpha `clear_alpha` (#388: the composition's
 /// [`clear_alpha`](crate::Composition::clear_alpha)). Each layer that covers
-/// the pixel adds its weighted colour and its weight (the alpha), stored in
+/// the pixel adds its weighted colour and its alpha (`Layer::alpha`), stored in
 /// 8 bits after each draw. #279 P2: a ring frame's layer, whose bytes the
 /// model cannot read, adds neither.
 pub fn pixel(layers: &[Layer<'_>], clear_alpha: f32, x: u32, y: u32) -> [u8; 4] {
