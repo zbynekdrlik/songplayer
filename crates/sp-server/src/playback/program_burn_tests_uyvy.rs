@@ -1,15 +1,13 @@
-//! #279 P1b: the burn on a UYVY picture ([`paint_uyvy`], [`burned_uyvy`]),
-//! what `SP-program` sends from the GPU readback: the canvas burn's square
-//! and modules in the pair layout (`U Y0 V Y1`), the same luma as the NV12
-//! burn, and a round trip through rqrr reading the luma bytes (every odd
-//! byte). Wired via `#[cfg(test)] #[path = "program_burn_tests_uyvy.rs"]
-//! mod tests_uyvy;` in `program_burn.rs`.
+//! #279 P1b: the burn on a UYVY plane ([`paint_uyvy`]): the burn's square
+//! and modules in the pair layout (`U Y0 V Y1`); #388: on the UYVA picture
+//! NDI `SP-program` sends from either source ([`super::paint_uyva`],
+//! [`super::burned_uyva`]), its square opaque, and a round trip through
+//! rqrr reading the luma bytes (every odd byte). Wired via `#[cfg(test)]
+//! #[path = "program_burn_tests_uyvy.rs"] mod tests_uyvy;` in
+//! `program_burn.rs`.
 
 use super::tests::checkerboard;
-use super::{
-    BURN_MODULES, SONGPLAYER_RUN_ID, burned, burned_uyvy, geometry, paint_uyvy, payload, qr_modules,
-};
-use crate::playback::program_transition::Layout;
+use super::{BURN_MODULES, SONGPLAYER_RUN_ID, geometry, paint_uyvy, payload};
 
 const W: u32 = 1920;
 const H: u32 = 1080;
@@ -130,20 +128,6 @@ fn a_uyvy_burn_paints_nothing_it_cannot_place() {
     assert_ne!(whole, before);
 }
 
-/// The NV12 canvas picture `w`×`h` of luma `y` (chroma 128).
-fn nv12(w: u32, h: u32, y: u8) -> (Vec<u8>, Layout) {
-    let luma = (w * h) as usize;
-    let mut data = vec![y; luma];
-    data.resize(luma + luma / 2, 128);
-    let layout = Layout {
-        width: w,
-        height: h,
-        stride: w,
-        len: data.len(),
-    };
-    (data, layout)
-}
-
 /// Every QR rqrr reads in the luma of the `w`-wide UYVY picture `uyvy`,
 /// inside `[x, x + rw) × [y, y + rh)`.
 fn decode(uyvy: &[u8], w: u32, (x0, y0, rw, rh): (usize, usize, usize, usize)) -> Vec<String> {
@@ -156,36 +140,6 @@ fn decode(uyvy: &[u8], w: u32, (x0, y0, rw, rh): (usize, usize, usize, usize)) -
         .into_iter()
         .filter_map(|grid| grid.decode().ok().map(|(_, text)| text))
         .collect()
-}
-
-#[test]
-fn burned_uyvy_paints_a_copy_that_decodes_to_its_payload() {
-    let text = payload(SONGPLAYER_RUN_ID, 1800, GEN_TS_NS);
-    let modules = qr_modules(&text).unwrap();
-    for background in [255u8, 128, 16] {
-        let video = picture(W, H, background, 128);
-        let out = burned_uyvy(&video, W, H, 1800, GEN_TS_NS).unwrap();
-        assert!(
-            video == picture(W, H, background, 128),
-            "the picture itself is never written"
-        );
-        assert!(out[..] == expected(&video, W, H, &modules)[..]);
-        assert_eq!(
-            decode(&out, W, (1720, 0, 200, 200)),
-            vec![text.clone()],
-            "background luma {background}"
-        );
-        // The same luma as the NV12 canvas burn, pixel for pixel.
-        let (canvas, layout) = nv12(W, H, background);
-        let nv12_out = burned(&canvas, layout, 1800, GEN_TS_NS).unwrap();
-        let uyvy_luma: Vec<u8> = out.iter().skip(1).step_by(2).copied().collect();
-        assert!(
-            uyvy_luma[..] == nv12_out[..(W * H) as usize],
-            "background luma {background}"
-        );
-    }
-    let video = picture(W, 200, 255, 128);
-    assert!(burned_uyvy(&video, W, 200, 1800, 0).is_none(), "no room");
 }
 
 /// #388: a `w`×`h` UYVA picture: the UYVY plane of luma `y`, chroma `uv`,

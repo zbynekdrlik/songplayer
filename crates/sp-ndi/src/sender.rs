@@ -442,48 +442,18 @@ mod tests {
         assert_eq!(calls[1], "send_video_async(42,NV12,4x2,stride=4,30/1)");
     }
 
-    /// #279 P1b: `SP-program` from the GPU readback is UYVY (stride = width
-    /// · 2); the mock records each async send's FourCC, the last one.
+    /// #388: `SP-program` is UYVA (stride = width · 2, the alpha plane after
+    /// the UYVY plane); the mock records each async send's FourCC, the last
+    /// one.
     #[test]
-    fn send_video_async_slice_tells_ndi_the_uyvy_fourcc() {
-        let uyvy = [16u8; 4 * 2 * 2];
+    fn send_video_async_slice_tells_ndi_the_uyva_fourcc() {
+        let uyva = [16u8; 4 * 2 * 3];
         let nv12 = [0u8; 4 * 2 * 3 / 2];
         let backend = Arc::new(MockNdiBackend::new());
         let sender = NdiSender::new_with_clocking(backend.clone(), "U", false, false).unwrap();
         assert_eq!(backend.last_async_video_fourcc(), None, "no async send yet");
-        // SAFETY: `uyvy` and `nv12` are declared before the sender, so they
+        // SAFETY: `uyva` and `nv12` are declared before the sender, so they
         // outlive its drop flush.
-        unsafe {
-            sender.send_video_async_slice(4, 2, 8, 30, 1, PixelFormat::Uyvy, None, &uyvy[..]);
-        }
-        assert_eq!(
-            backend.last_async_video_fourcc(),
-            Some(FourCCVideoType::UYVY)
-        );
-        assert_eq!(
-            backend.calls()[1],
-            "send_video_async(42,UYVY,4x2,stride=8,30/1)"
-        );
-        // SAFETY: as above.
-        unsafe {
-            sender.send_video_async_slice(4, 2, 4, 30, 1, PixelFormat::Nv12, None, &nv12[..]);
-        }
-        assert_eq!(
-            backend.last_async_video_fourcc(),
-            Some(FourCCVideoType::NV12),
-            "the LAST send's FourCC"
-        );
-    }
-
-    /// #388: `SP-program` is UYVA (stride = width · 2, the alpha plane after
-    /// the UYVY plane): NDI is told its FourCC.
-    #[test]
-    fn send_video_async_slice_tells_ndi_the_uyva_fourcc() {
-        let uyva = [16u8; 4 * 2 * 3];
-        let backend = Arc::new(MockNdiBackend::new());
-        let sender = NdiSender::new_with_clocking(backend.clone(), "U", false, false).unwrap();
-        // SAFETY: `uyva` is declared before the sender, so it outlives its
-        // drop flush.
         unsafe {
             sender.send_video_async_slice(4, 2, 8, 30, 1, PixelFormat::Uyva, None, &uyva[..]);
         }
@@ -494,6 +464,15 @@ mod tests {
         assert_eq!(
             backend.calls()[1],
             "send_video_async(42,UYVA,4x2,stride=8,30/1)"
+        );
+        // SAFETY: as above.
+        unsafe {
+            sender.send_video_async_slice(4, 2, 4, 30, 1, PixelFormat::Nv12, None, &nv12[..]);
+        }
+        assert_eq!(
+            backend.last_async_video_fourcc(),
+            Some(FourCCVideoType::NV12),
+            "the LAST send's FourCC"
         );
     }
 

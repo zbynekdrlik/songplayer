@@ -25,19 +25,20 @@
 //!
 //! The paint is #151's: luma 16 for a dark module, 235 for a light one and
 //! the quiet zone, neutral chroma 128 over the square, nothing outside it.
-//! [`burned`] paints into a COPY: the canvas picture can be the source's own
-//! allocation, which `SP-program-MAX` and the Spout FHD sender also hold —
-//! they never carry the burn.
 //!
-//! #279 P1b: from the GPU readback `SP-program` is UYVY (`U Y0 V Y1` per
-//! pixel pair, rows of `width · 2` bytes): [`burned_uyvy`] paints the same
-//! square at the same place into a copy of it ([`paint_uyvy`]: the luma
-//! bytes by module, the chroma of every pair under the square neutral).
+//! #388: NDI `SP-program` is UYVA from both sources (the canvas and, #279
+//! P1b, the GPU readback): the UYVY plane (`U Y0 V Y1` per pixel pair, rows
+//! of `width · 2` bytes), then the alpha plane. [`burned_uyva`] paints the
+//! square into a COPY of the picture ([`paint_uyvy`]: the luma bytes by
+//! module, the chroma of every pair under the square neutral; and the
+//! square's alpha 255, so it reads even over a transparent bar,
+//! [`paint_uyva`]). A copy: the read-back picture is the feed's, and the
+//! source's own picture is what `SP-program-MAX` and the Spout FHD sender
+//! draw — they never carry the burn.
 
 use qrcode::{Color, EcLevel, QrCode, Version};
 
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::program_transition::Layout;
 
 /// SongPlayer's reserved fleet run id (camera-box#1301).
 pub const SONGPLAYER_RUN_ID: u32 = 911_014;
@@ -163,45 +164,6 @@ pub fn qr_modules(payload: &str) -> Option<Vec<bool>> {
     Some(modules)
 }
 
-/// Paint the [`BURN_MODULES`]² grid `modules` into the NV12 picture `nv12`
-/// of `layout`, at [`geometry`]: each luma pixel of the square is
-/// [`LUMA_DARK`] or [`LUMA_LIGHT`] by its module, the chroma samples over
-/// the square are neutral, nothing else is touched. Paints nothing when the
-/// canvas has no room for the square, the grid is not that size, or the
-/// picture is not whole NV12 for its layout.
-pub fn paint(nv12: &mut [u8], layout: Layout, modules: &[bool]) {
-    let Some(geom) = geometry(layout.width, layout.height) else {
-        return;
-    };
-    let n = BURN_MODULES as usize;
-    let stride = layout.stride as usize;
-    let luma = stride * layout.height as usize;
-    if modules.len() != n * n || layout.stride < layout.width || nv12.len() < luma + luma / 2 {
-        return;
-    }
-    let (module, side) = (geom.module as usize, geom.side as usize);
-    let (x0, y0) = (geom.x as usize, geom.y as usize);
-    let (y_plane, uv_plane) = nv12.split_at_mut(luma);
-    for row in 0..side {
-        let marks = &modules[row / module * n..][..n];
-        let start = (y0 + row) * stride + x0;
-        for (column, px) in y_plane[start..start + side].iter_mut().enumerate() {
-            *px = if marks[column / module] {
-                LUMA_DARK
-            } else {
-                LUMA_LIGHT
-            };
-        }
-    }
-    // A chroma sample (U, V) covers a 2×2 luma block: the samples under the
-    // square, rows y0/2 .. ⌈(y0 + side)/2⌉, bytes x0/2·2 .. ⌈(x0 + side)/2⌉·2.
-    let (first, last) = (x0 / 2 * 2, (x0 + side).div_ceil(2) * 2);
-    for chroma_row in y0 / 2..(y0 + side).div_ceil(2) {
-        let start = chroma_row * stride;
-        uv_plane[start + first..start + last].fill(CHROMA_NEUTRAL);
-    }
-}
-
 /// #279 P1b: paint the [`BURN_MODULES`]² grid `modules` into the UYVY
 /// picture `uyvy` (`width`×`height`, rows of `width · 2` bytes, `U Y0 V Y1`
 /// per pixel pair), at [`geometry`]: each luma byte of the square is
@@ -264,56 +226,11 @@ pub fn paint_uyva(uyva: &mut [u8], width: u32, height: u32, modules: &[bool]) {
     }
 }
 
-/// `video` with the burn of `frame` at `gen_ts_ns` painted (`paint`, the
-/// format's painter) into a COPY taken from the frame pool: `video` itself
-/// is never written. `None` when a `width`×`height` picture has no room for
-/// the burn or the payload does not fit the QR.
-fn burned_with(
-    video: &[u8],
-    (width, height): (u32, u32),
-    frame: u32,
-    gen_ts_ns: i64,
-    paint: impl FnOnce(&mut [u8], &[bool]),
-) -> Option<SharedFrame> {
-    geometry(width, height)?;
-    let modules = qr_modules(&payload(SONGPLAYER_RUN_ID, frame, gen_ts_ns))?;
-    let mut out = sp_decoder::frame_pool::take(video.len());
-    out.extend_from_slice(video);
-    // Slices: a closure parameter is no coercion site (`&mut Vec` would not
-    // become `&mut [u8]` through `impl FnOnce`).
-    paint(&mut out[..], &modules[..]);
-    Some(SharedFrame::new(out))
-}
-
-/// The canvas picture `video` (of `canvas`) with the burn of `frame` at
-/// `gen_ts_ns` painted into a COPY taken from the frame pool: `video`
-/// itself is never written. `None` when the canvas has no room for the burn
-/// or the payload does not fit the QR.
-pub fn burned(video: &[u8], canvas: Layout, frame: u32, gen_ts_ns: i64) -> Option<SharedFrame> {
-    let size = (canvas.width, canvas.height);
-    burned_with(video, size, frame, gen_ts_ns, |out, modules| {
-        paint(out, canvas, modules);
-    })
-}
-
-/// #279 P1b: the UYVY picture `video` (`width`×`height`) with the burn of
-/// `frame` at `gen_ts_ns` painted into a COPY ([`paint_uyvy`]), as
-/// [`burned`] does for the canvas.
-pub fn burned_uyvy(
-    video: &[u8],
-    width: u32,
-    height: u32,
-    frame: u32,
-    gen_ts_ns: i64,
-) -> Option<SharedFrame> {
-    burned_with(video, (width, height), frame, gen_ts_ns, |out, modules| {
-        paint_uyvy(out, width, height, modules);
-    })
-}
-
-/// #388: the UYVA picture `video` (`width`×`height`) with the burn of
-/// `frame` at `gen_ts_ns` painted into a COPY ([`paint_uyva`]), as
-/// [`burned_uyvy`] does for UYVY.
+/// #388: the UYVA picture `video` (`width`×`height`, what NDI `SP-program`
+/// sends from either source) with the burn of `frame` at `gen_ts_ns`
+/// painted into a COPY taken from the frame pool ([`paint_uyva`]): `video`
+/// itself is never written. `None` when the picture has no room for the
+/// burn or the payload does not fit the QR.
 pub fn burned_uyva(
     video: &[u8],
     width: u32,
@@ -321,9 +238,12 @@ pub fn burned_uyva(
     frame: u32,
     gen_ts_ns: i64,
 ) -> Option<SharedFrame> {
-    burned_with(video, (width, height), frame, gen_ts_ns, |out, modules| {
-        paint_uyva(out, width, height, modules);
-    })
+    geometry(width, height)?;
+    let modules = qr_modules(&payload(SONGPLAYER_RUN_ID, frame, gen_ts_ns))?;
+    let mut out = sp_decoder::frame_pool::take(video.len());
+    out.extend_from_slice(video);
+    paint_uyva(&mut out, width, height, &modules);
+    Some(SharedFrame::new(out))
 }
 
 #[cfg(test)]

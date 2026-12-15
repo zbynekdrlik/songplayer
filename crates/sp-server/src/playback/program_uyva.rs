@@ -43,12 +43,6 @@ pub fn uyva_len(width: u32, height: u32) -> usize {
     width as usize * height as usize * 3
 }
 
-/// The UYVY plane's bytes of a `width`×`height` UYVA picture (the alpha
-/// plane starts there).
-pub fn uyvy_plane_len(width: u32, height: u32) -> usize {
-    width as usize * 2 * height as usize
-}
-
 /// A part of the canvas a picture covers, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {

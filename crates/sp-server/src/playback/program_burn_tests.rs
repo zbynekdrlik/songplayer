@@ -1,33 +1,40 @@
 //! #228: the `SP-program` burn — #151's payload and paint, its new place,
-//! and a round trip through rqrr (camera-box's decoder). Wired via
+//! and a round trip through rqrr (camera-box's decoder), on the UYVA
+//! picture NDI gets (#388). Wired via
 //! `#[cfg(test)] #[path = "program_burn_tests.rs"] mod tests;` in
 //! `program_burn.rs`.
 
 use qrcode::{Color, EcLevel, QrCode, Version};
 
 use super::*;
-use crate::playback::program_transition::Layout;
 
 const W: u32 = 1920;
 const H: u32 = 1080;
 
-/// A `w`×`h` canvas layout (stride `w`, whole NV12).
-fn canvas(w: u32, h: u32) -> Layout {
-    let luma = w as usize * h as usize;
-    Layout {
-        width: w,
-        height: h,
-        stride: w,
-        len: luma + luma / 2,
-    }
+/// #388: a `W`×`H` UYVA picture (what NDI `SP-program` sends) whose luma
+/// is `luma` (`W` bytes a row), chroma neutral, alpha 0 (the burn must
+/// read over a transparent bar too).
+fn uyva(luma: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = luma.iter().flat_map(|&y| [128, y]).collect();
+    out.resize(out.len() + luma.len(), 0);
+    out
 }
 
-/// A `w`×`h` NV12 picture of luma `y`, chroma `uv`.
-fn picture(w: u32, h: u32, y: u8, uv: u8) -> Vec<u8> {
-    let luma = w as usize * h as usize;
-    let mut buf = vec![y; luma];
-    buf.resize(luma + luma / 2, uv);
-    buf
+/// A `W`×`H` luma plane of `y`.
+fn flat(y: u8) -> Vec<u8> {
+    vec![y; (W * H) as usize]
+}
+
+/// The luma plane of the `W`-wide UYVA picture `picture` (every odd byte of
+/// its UYVY plane).
+fn luma_of(picture: &[u8]) -> Vec<u8> {
+    let plane = (W * 2 * H) as usize;
+    picture[..plane]
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .copied()
+        .collect()
 }
 
 /// A rectangle `[x, x + w) × [y, y + h)`.
@@ -282,97 +289,6 @@ pub(super) fn checkerboard() -> Vec<bool> {
         .collect()
 }
 
-/// What `paint` must leave: `before` with the square's luma set by module
-/// and its chroma neutral — written out by hand, pixel by pixel.
-fn expected_paint(before: &[u8], modules: &[bool]) -> Vec<u8> {
-    let mut out = before.to_vec();
-    let (w, n) = (W as usize, BURN_MODULES as usize);
-    for ry in 0..148usize {
-        for rx in 0..148usize {
-            let dark = modules[(ry / 4) * n + rx / 4];
-            out[(12 + ry) * w + 1760 + rx] = if dark { 16 } else { 235 };
-        }
-    }
-    let luma = w * H as usize;
-    for cy in 6..80usize {
-        let row = luma + cy * w;
-        out[row + 1760..row + 1908].fill(128);
-    }
-    out
-}
-
-#[test]
-fn the_paint_sets_the_square_by_module_and_touches_nothing_else() {
-    let before = picture(W, H, 100, 50);
-    let modules = checkerboard();
-    let mut buf = before.clone();
-    paint(&mut buf, canvas(W, H), &modules);
-    assert!(buf == expected_paint(&before, &modules));
-    // Spot checks: the square's corners, its outside neighbours.
-    let at = |x: usize, y: usize| buf[y * W as usize + x];
-    assert_eq!(
-        at(1760, 12),
-        16,
-        "module (0, 0) of the checkerboard is dark"
-    );
-    assert_eq!(at(1764, 12), 235, "module (0, 1) is light");
-    assert_eq!(at(1759, 12), 100, "left of the square");
-    assert_eq!(at(1908, 12), 100, "right of the square");
-    assert_eq!(at(1760, 11), 100, "above the square");
-    assert_eq!(at(1760, 160), 100, "below the square");
-}
-
-#[test]
-fn the_paint_writes_nothing_it_cannot_place() {
-    let modules = checkerboard();
-    // A grid of the wrong size.
-    let before = picture(W, H, 100, 50);
-    let mut buf = before.clone();
-    paint(&mut buf, canvas(W, H), &modules[1..]);
-    assert!(buf == before, "a grid that is not 37 × 37");
-    // A stride narrower than the picture.
-    let narrow = Layout {
-        stride: 1000,
-        ..canvas(W, H)
-    };
-    paint(&mut buf, narrow, &modules);
-    assert!(buf == before, "stride under the width");
-    // A buffer short of whole NV12 (its luma plane only).
-    let luma_only = W as usize * H as usize;
-    let mut short = vec![100u8; luma_only];
-    paint(&mut short, canvas(W, H), &modules);
-    assert!(short.iter().all(|&b| b == 100), "not whole NV12");
-    // A canvas with no room for the square.
-    let small = picture(W, 200, 100, 50);
-    let mut buf = small.clone();
-    paint(&mut buf, canvas(W, 200), &modules);
-    assert!(buf == small, "under 270 rows");
-}
-
-#[test]
-fn the_paint_of_an_exactly_whole_picture_paints() {
-    // The canvas picture is exactly w·h·3/2 bytes: the guard lets it through.
-    let before = picture(W, H, 100, 50);
-    assert_eq!(before.len(), canvas(W, H).len);
-    let mut buf = before.clone();
-    paint(&mut buf, canvas(W, H), &checkerboard());
-    assert_ne!(buf, before);
-}
-
-#[test]
-fn burned_paints_a_copy_and_leaves_the_picture_as_it_was() {
-    let before = picture(W, H, 100, 50);
-    let video = before.clone();
-    let out = burned(&video, canvas(W, H), 1800, 1_760_000_000_000_000_000).unwrap();
-    assert!(
-        video == before,
-        "the canvas picture itself is never written"
-    );
-    let modules = qr_modules(&payload(SONGPLAYER_RUN_ID, 1800, 1_760_000_000_000_000_000));
-    assert!(out[..] == expected_paint(&before, &modules.unwrap())[..]);
-    assert!(burned(&video, canvas(W, 200), 1800, 0).is_none(), "no room");
-}
-
 // ---- A round trip through rqrr (camera-box's decoder) ----
 
 /// Every QR rqrr reads in the luma rectangle `[x, x + w) × [y, y + h)`.
@@ -401,16 +317,16 @@ const CORNER: Rect = Rect {
 fn the_burn_decodes_to_its_payload_on_white_grey_and_black() {
     let expected = payload(SONGPLAYER_RUN_ID, 1800, 1_760_000_000_000_000_000);
     for background in [255u8, 128, 16] {
-        let video = picture(W, H, background, 128);
-        let out = burned(&video, canvas(W, H), 1800, 1_760_000_000_000_000_000).unwrap();
+        let video = uyva(&flat(background));
+        let out = burned_uyva(&video, W, H, 1800, 1_760_000_000_000_000_000).unwrap();
         assert_eq!(
-            decode(&out, W as usize, CORNER),
+            decode(&luma_of(&out), W as usize, CORNER),
             vec![expected.clone()],
             "background luma {background}"
         );
     }
     // The whole picture (white), as a full-frame pass reads it.
-    let out = burned(&picture(W, H, 255, 128), canvas(W, H), 7, 42).unwrap();
+    let out = luma_of(&burned_uyva(&uyva(&flat(255)), W, H, 7, 42).unwrap());
     let whole = Rect {
         x: 0,
         y: 0,
@@ -447,10 +363,11 @@ fn draw_clip_qr(luma: &mut [u8], text: &str, x: usize, y: usize) {
 fn the_clip_s_qrs_and_the_burn_decode_side_by_side() {
     let left = "P911016.3600.60000000000.1";
     let right = "P911016.3599.59983333333.2";
-    let mut clip = picture(W, H, 255, 128);
+    let mut clip = flat(255);
     draw_clip_qr(&mut clip, left, 147, 24);
     draw_clip_qr(&mut clip, right, 1107, 24);
-    let out = burned(&clip, canvas(W, H), 1800, 1_760_000_000_000_000_000).unwrap();
+    let burned = burned_uyva(&uyva(&clip), W, H, 1800, 1_760_000_000_000_000_000).unwrap();
+    let out = luma_of(&burned);
     let half = |x: u32| Rect {
         x,
         y: 0,

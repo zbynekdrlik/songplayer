@@ -1,7 +1,7 @@
 //! Tests for SP-program's UYVA picture (#388). Every expected byte is
 //! worked out by hand from the module doc's rules.
 
-use super::{Cover, Rect, alpha8, nv12_to_uyva_into, straight, uyva_len, uyvy_plane_len};
+use super::{Cover, Rect, alpha8, nv12_to_uyva_into, straight, uyva_len};
 use crate::playback::band_pool::BandPool;
 use crate::playback::program_transition::{FitPlan, Layout, Paint, Q8_ONE, Side, cover_of};
 
@@ -40,9 +40,7 @@ fn one_side(rect: Rect, q8: u32) -> Cover {
 #[test]
 fn a_uyva_picture_is_three_bytes_a_pixel_the_alpha_plane_last() {
     assert_eq!(uyva_len(1920, 1080), 6_220_800);
-    assert_eq!(uyvy_plane_len(1920, 1080), 4_147_200);
     assert_eq!(uyva_len(8, 2), 48);
-    assert_eq!(uyvy_plane_len(8, 2), 32);
 }
 
 #[test]

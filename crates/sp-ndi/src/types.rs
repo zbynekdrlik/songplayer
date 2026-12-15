@@ -63,10 +63,6 @@ pub enum PixelFormat {
     /// Data layout: Y plane of `height` rows, then UV plane of `height/2` rows.
     /// Total bytes: `width * height * 3 / 2`.
     Nv12,
-    /// #279 P1b: UYVY packed 4:2:2, `stride = width * 2`, `height` rows of
-    /// `U Y0 V Y1` per pixel pair: what `SP-program` sends from the GPU's
-    /// readback (NDI takes it with no conversion of its own).
-    Uyvy,
     /// #388: UYVA, `stride = width * 2`: the UYVY plane, then the alpha
     /// plane, `width` bytes a row (`stride / 2`), `width · height · 3` bytes
     /// in all: what `SP-program` sends, its bars transparent.
@@ -79,7 +75,6 @@ impl PixelFormat {
         match self {
             PixelFormat::Bgra => FourCCVideoType::BGRA,
             PixelFormat::Nv12 => FourCCVideoType::NV12,
-            PixelFormat::Uyvy => FourCCVideoType::UYVY,
             PixelFormat::Uyva => FourCCVideoType::UYVA,
         }
     }
