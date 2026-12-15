@@ -58,6 +58,8 @@ pub struct Session {
 }
 
 impl Session {
+    /// A LAN session (the tests' shorthand; production names its path).
+    #[cfg(test)]
     pub fn new(shared: Arc<ShareShared>) -> Self {
         Self::on(shared, SharePath::Lan)
     }

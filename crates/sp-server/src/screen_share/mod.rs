@@ -175,14 +175,17 @@ impl ShareShared {
         self.epoch.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// Start a session for `hello`: `Ok(generation)`, or `Err(the sharer's
-    /// name)` while another one shares (counted as refused). A new session
-    /// starts with an empty buffer and picture queue.
+    /// A LAN session for `hello` (the tests' shorthand for
+    /// [`ShareShared::claim_on`]).
+    #[cfg(test)]
     pub fn claim(&self, hello: &Hello) -> Result<u64, String> {
         self.claim_on(hello, audio_stage::SharePath::Lan)
     }
 
-    /// [`ShareShared::claim`] for a socket that came by `path` (#360).
+    /// Start a session for `hello` whose socket came by `path` (#360):
+    /// `Ok(generation)`, or `Err(the sharer's name)` while another one shares
+    /// (counted as refused). A new session starts with an empty buffer and
+    /// picture queue.
     pub fn claim_on(&self, hello: &Hello, path: audio_stage::SharePath) -> Result<u64, String> {
         let mut session = lock(&self.session);
         if let Some(on) = session.as_ref() {
