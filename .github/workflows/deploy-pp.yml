@@ -282,6 +282,7 @@ jobs:
           Write-Host "SongPlayer stopped"
 
       - name: Install SongPlayer and its dashboard (PP's DB and settings stay as they are)
+        id: install
         shell: powershell
         timeout-minutes: 10
         run: |
@@ -346,6 +347,9 @@ jobs:
       # out no scripts/setup-prod-pc.ps1: this step then fails, PP still
       # starts.
       - name: Apply the production PC profile (scripts/setup-prod-pc.ps1)
+        # #361 review: once the install worked, also after a failed cut-over
+        # step just before (the default success() skipped it then).
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: powershell
         timeout-minutes: 5
         run: |

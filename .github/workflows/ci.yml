@@ -511,6 +511,77 @@ jobs:
           if ($viaProfile -ne $own) { throw "Get-ProdPcUserAppData read '$viaProfile' for this user, Windows says '$own'" }
           $where = Resolve-SoundGridPreferencesPath
           Write-Host "SoundGrid's preferences would be read from $($where.Path) ($($where.User)); this user's AppData $own"
+      # #361 review: scripts/product-cutover.ps1's Windows glue runs here
+      # before it reaches a box. -Plan reads the runner (tasks, processes,
+      # Program Files, the WER keys) and changes nothing; then a throwaway
+      # task and a throwaway WER key, named after this run, go through the
+      # real Register-CutoverTask / Unregister-CutoverTask /
+      # Copy-CutoverWerKey (the key with DumpFolder alone: the strict-mode
+      # finding), and both are removed by their exact names whatever
+      # happened. Windows PowerShell 5.1, the boxes' shell.
+      - name: Exercise the product cut-over on the runner (#361)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\product-cutover.ps1 -Product MediaPlayer -CopyTask -Plan
+          if ($LASTEXITCODE -ne 0) { throw "product-cutover.ps1 -Plan exited $LASTEXITCODE on the runner" }
+          $tokens = $null
+          $parseErrors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PWD\scripts\product-cutover.ps1", [ref]$tokens, [ref]$parseErrors)
+          if (@($parseErrors).Count -gt 0) { throw "product-cutover.ps1 does not parse: $($parseErrors[0])" }
+          foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            . ([scriptblock]::Create($definition.Extent.Text))
+          }
+          Set-StrictMode -Version Latest
+          $id = "sp361-ci-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $old = "$id-old"
+          $new = "$id-new"
+          $exe = Join-Path $env:SystemRoot 'System32\notepad.exe'
+          try {
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument '/c exit 0' -WorkingDirectory $env:SystemRoot
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+            $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit 0 -Priority 4 -MultipleInstances IgnoreNew
+            Register-ScheduledTask -TaskName $old -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'songplayer CI throwaway (#361)' | Out-Null
+            $source = Get-ScheduledTask -TaskName $old
+
+            Register-CutoverTask -Product $new -From $old -Exe $exe
+            $made = Get-ScheduledTask -TaskName $new
+            $madeAction = @($made.Actions)[0]
+            if ((ConvertTo-CutoverPath $madeAction.Execute) -ne $exe) { throw "the copy runs '$($madeAction.Execute)', not $exe" }
+            if ($madeAction.Arguments -ne '/c exit 0') { throw "the copy's arguments are '$($madeAction.Arguments)'" }
+            if ($madeAction.WorkingDirectory -ne (Split-Path -Parent $exe)) { throw "the copy's working dir is '$($madeAction.WorkingDirectory)'" }
+            foreach ($field in @('UserId', 'LogonType', 'RunLevel')) {
+              if ("$($made.Principal.$field)" -ne "$($source.Principal.$field)") { throw "the copy's principal $field is '$($made.Principal.$field)', the source's '$($source.Principal.$field)'" }
+            }
+            foreach ($field in @('Priority', 'MultipleInstances', 'ExecutionTimeLimit', 'StartWhenAvailable', 'DisallowStartIfOnBatteries', 'StopIfGoingOnBatteries')) {
+              if ("$($made.Settings.$field)" -ne "$($source.Settings.$field)") { throw "the copy's setting $field is '$($made.Settings.$field)', the source's '$($source.Settings.$field)'" }
+            }
+            if (@($made.Triggers).Count -ne 1 -or "$(@($made.Triggers)[0].CimClass.CimClassName)" -ne "$(@($source.Triggers)[0].CimClass.CimClassName)") { throw "the copy's triggers differ" }
+            if ($made.Description -ne $source.Description) { throw "the copy's description is '$($made.Description)'" }
+            Write-Host "Register-CutoverTask: $new is $old's copy (principal, settings, trigger, description), its action $exe"
+
+            Unregister-CutoverTask -Name $old
+            if (@(Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue).Count -ne 0) { throw "Unregister-CutoverTask left $old" }
+            Write-Host "Unregister-CutoverTask: $old is gone"
+
+            $fromKey = Get-CutoverWerKey -Product $old
+            New-Item -Path $fromKey -Force | Out-Null
+            New-ItemProperty -Path $fromKey -Name DumpFolder -Value 'C:\ProgramData\SongPlayer\dumps' -PropertyType ExpandString | Out-Null
+            Copy-CutoverWerKey -From $old -To $new
+            $copied = Get-ItemProperty -LiteralPath (Get-CutoverWerKey -Product $new)
+            if ($copied.DumpFolder -ne 'C:\ProgramData\SongPlayer\dumps') { throw "the copied key's DumpFolder is '$($copied.DumpFolder)'" }
+            Write-Host "Copy-CutoverWerKey: a key with DumpFolder alone is copied"
+          } finally {
+            foreach ($name in @($old, $new)) {
+              Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue | ForEach-Object {
+                Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false
+              }
+              $key = Get-CutoverWerKey -Product $name
+              if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Force }
+            }
+          }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build workspace
@@ -1344,7 +1415,15 @@ jobs:
           Write-Host "=== Installing MediaPlayer ==="
           $installer = Get-ChildItem "artifacts/tauri/*.exe" | Select-Object -First 1
           Write-Host "Installer: $($installer.Name)"
-          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait -PassThru
+          # #361 review: the installer's exit code goes to the launch step,
+          # which checks it and the new exe BEFORE it touches any task, and
+          # otherwise starts the app the box had and fails (a failed install
+          # here never fails this step: the launch step must still run).
+          $installExit = if ($p) { $p.ExitCode } else { 'none' }
+          Write-Host "Installer exit code: $installExit"
+          if ("$installExit" -ne "0") { Write-Host "::error::the installer exited $installExit - the launch step starts the app the box had and fails" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "install_exit=$installExit"
 
           # #361: MediaPlayer's own install dir (an old SongPlayer install
           # stays beside it until the cut-over in the launch step).
@@ -1401,11 +1480,29 @@ jobs:
           $InstallDir = "C:\Program Files\MediaPlayer"
           $TaskName = "MediaPlayer"
 
+          # #361 review: no task is touched before MediaPlayer is installed.
+          # A failed install (or no installer) starts the app the box had,
+          # its task untouched (SongPlayer's while the box is not cut over),
+          # and fails: never a task pointing at a missing exe.
+          $installExit = "${{ steps.deploy.outputs.install_exit }}"
+          if ($installExit -ne "0" -or -not (Test-Path -LiteralPath $ExePath)) {
+            Write-Host "::error::MediaPlayer is not installed (installer exit '$installExit', $ExePath present: $(Test-Path -LiteralPath $ExePath)) - starting the app the box had"
+            if (Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue) {
+              schtasks.exe /run /tn "SongPlayer"
+            } elseif (Get-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue) {
+              schtasks.exe /run /tn "MediaPlayer"
+            }
+            throw "MediaPlayer is not installed (installer exit '$installExit') - see the deploy step; no task was changed"
+          }
+
           # #361: the task is MediaPlayer; the old one is SongPlayer. Both by
           # their exact names (never a wildcard), then MediaPlayer anew.
+          # Review: a task error never stops the register and the start; it
+          # fails the step after the start.
+          $taskErrors = New-Object System.Collections.Generic.List[string]
           foreach ($old in @("MediaPlayer", "SongPlayer")) {
-            Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue | ForEach-Object {
-              Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false
+            foreach ($t in @(Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue)) {
+              try { Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false } catch { $taskErrors.Add("unregister $($t.TaskPath)$($t.TaskName): $($_.Exception.Message)") }
             }
           }
 
@@ -1424,8 +1521,10 @@ jobs:
           # spawns at low I/O + memory priority (2026-09-15 measurement) — wrong for
           # the process that feeds the wall.
           $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit 0 -Priority 4
-          Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
-          Write-Host "Created scheduled task: $TaskName"
+          try {
+            Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+            Write-Host "Created scheduled task: $TaskName"
+          } catch { $taskErrors.Add("register ${TaskName}: $($_.Exception.Message)") }
 
           Remove-NetFirewallRule -DisplayName "SongPlayer API" -ErrorAction SilentlyContinue
           New-NetFirewallRule -DisplayName "SongPlayer API" -Direction Inbound -Protocol TCP -LocalPort 8920 -Action Allow | Out-Null
@@ -1439,16 +1538,20 @@ jobs:
           # #361: the cut-over (scripts/product-cutover.ps1): the crash-dump
           # key of SongPlayer.exe copied to MediaPlayer.exe, the old
           # SongPlayer install uninstalled and its dir removed; a second
-          # deploy finds nothing to do. A child process: its failure never
-          # keeps the box dark, the start below runs and the step fails
-          # after it.
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\scripts\product-cutover.ps1" -Product MediaPlayer
-          $cutoverExit = $LASTEXITCODE
+          # deploy finds nothing to do. A child process (no window: it shares
+          # this console) waited for at most 5 min, as the E2E restart waits
+          # for the profile: a hung uninstaller never keeps the box dark. Its
+          # failure fails the step only after the start below.
+          $cutoverRun = New-Object System.Diagnostics.ProcessStartInfo('powershell.exe', "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$env:GITHUB_WORKSPACE\scripts\product-cutover.ps1`" -Product MediaPlayer")
+          $cutoverRun.UseShellExecute = $false
+          $cutover = [System.Diagnostics.Process]::Start($cutoverRun)
+          if ($cutover.WaitForExit(300000)) { $cutoverExit = $cutover.ExitCode } else { $cutover.Kill(); $cutoverExit = 124; Write-Warning "scripts/product-cutover.ps1 still ran after 5 min - killed; MediaPlayer is started anyway" }
 
           schtasks.exe /run /tn $TaskName
           if ($LASTEXITCODE -ne 0) { throw "schtasks.exe failed (exit code: $LASTEXITCODE)" }
           Start-Sleep -Seconds 10
           Write-Host "MediaPlayer started"
+          if ($taskErrors.Count -gt 0) { throw "the scheduled tasks: $($taskErrors -join '; ') - MediaPlayer is started anyway" }
           if ($cutoverExit -ne 0) { throw "scripts/product-cutover.ps1 exited $cutoverExit - the cut-over from SongPlayer is not done (see its lines above); MediaPlayer is started anyway" }
 
       - name: Health checks

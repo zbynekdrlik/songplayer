@@ -28,12 +28,15 @@
 # build from before the rename).
 #
 # ASCII only: Windows PowerShell 5.1 reads a script without a BOM as cp1252.
-# Usage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File product-cutover.ps1 -Product MediaPlayer [-CopyTask]
-# Exit: 0 done (or nothing to do), 1 failed or blocked, 3 not Windows.
+# Usage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File product-cutover.ps1 -Product MediaPlayer [-CopyTask] [-Plan]
+# -Plan reads the box and prints what a run would do (blockers included),
+# changes nothing and exits 0 (CI's Windows job runs it on the runner).
+# Exit: 0 done (or nothing to do, or -Plan), 1 failed or blocked, 3 not Windows.
 
 param(
     [string]$Product = '',
-    [switch]$CopyTask
+    [switch]$CopyTask,
+    [switch]$Plan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -219,11 +222,21 @@ function Unregister-CutoverTask {
     }
 }
 
+# A value of a registry key read back, or '(unset)': under StrictMode a
+# missing property throws (a key may hold DumpFolder alone, #361 review).
+function Get-CutoverValue {
+    param([object]$Values, [string]$Name)
+    $property = $Values.PSObject.Properties[$Name]
+    if ($null -eq $property) { return '(unset)' }
+    return [string]$property.Value
+}
+
 function Copy-CutoverWerKey {
     param([string]$From, [string]$To)
     Copy-Item -LiteralPath (Get-CutoverWerKey -Product $From) -Destination (Get-CutoverWerKey -Product $To) -ErrorAction Stop
     $values = Get-ItemProperty -LiteralPath (Get-CutoverWerKey -Product $To) -ErrorAction Stop
-    Write-Host "product-cutover:   LocalDumps\$To.exe: DumpFolder=$($values.DumpFolder) DumpType=$($values.DumpType) DumpCount=$($values.DumpCount)"
+    $shown = @('DumpFolder', 'DumpType', 'DumpCount') | ForEach-Object { "$_=$(Get-CutoverValue -Values $values -Name $_)" }
+    Write-Host "product-cutover:   LocalDumps\$To.exe: $($shown -join ' ')"
 }
 
 # The other name's install: its own uninstaller, then its dir. Exactly
@@ -260,25 +273,47 @@ function Invoke-CutoverStep {
     }
 }
 
+function Test-CutoverWindows {
+    return ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+}
+
 function Invoke-ProductCutover {
-    param([string]$Product, [switch]$CopyTask)
+    param([string]$Product, [switch]$CopyTask, [switch]$Plan)
     try {
-        if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+        if (-not (Test-CutoverWindows)) {
             Write-Host 'product-cutover: not Windows - nothing to do'
             return 3
         }
         $facts = Read-CutoverFacts -Product $Product
-        $plan = Get-CutoverPlan -Facts $facts -CopyTask:$CopyTask
+        $planned = Get-CutoverPlan -Facts $facts -CopyTask:$CopyTask
         Write-Host "product-cutover: $($facts.Product) (from $($facts.Legacy)) on $env:COMPUTERNAME - tasks: $((@($facts.Tasks) | ForEach-Object { "$($_.Name)=$($_.Exe)" }) -join ', '); installed: $(@($facts.Installed) -join ', ')"
-        foreach ($blocker in @($plan.Blockers)) {
+        foreach ($blocker in @($planned.Blockers)) {
             Write-Host "product-cutover: BLOCKED $($blocker.Kind) $($blocker.Name): $($blocker.Why)"
         }
-        if (@($plan.Blockers).Count -gt 0) { return 1 }
-        if (@($plan.Actions).Count -eq 0) {
+        if ($Plan) {
+            # With a blocker, the steps as if the app were installed and
+            # stopped, so a runner with no app still shows them.
+            $steps = @($planned.Actions)
+            if (@($planned.Blockers).Count -gt 0) {
+                $asIf = [pscustomobject]@{
+                    Product = $facts.Product; Legacy = $facts.Legacy; ProductExe = $facts.ProductExe
+                    Tasks = $facts.Tasks; Running = @(); Installed = @($facts.Product); InstallDirs = $facts.InstallDirs; WerKeys = $facts.WerKeys
+                }
+                $asIfPlan = Get-CutoverPlan -Facts $asIf -CopyTask:$CopyTask
+                $steps = @($asIfPlan.Actions)
+            }
+            foreach ($step in $steps) {
+                Write-Host "product-cutover: would $($step.Kind) $($step.Name) - $($step.Why)"
+            }
+            Write-Host "product-cutover: -Plan - nothing changed ($(@($planned.Blockers).Count) blocker(s), $($steps.Count) step(s))"
+            return 0
+        }
+        if (@($planned.Blockers).Count -gt 0) { return 1 }
+        if (@($planned.Actions).Count -eq 0) {
             Write-Host 'product-cutover: nothing to do'
             return 0
         }
-        foreach ($step in @($plan.Actions)) {
+        foreach ($step in @($planned.Actions)) {
             Write-Host "product-cutover: $($step.Kind) $($step.Name) - $($step.Why)"
             Invoke-CutoverStep -Step $step -Facts $facts
         }
@@ -299,7 +334,7 @@ function Invoke-ProductCutover {
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-$exitCode = [int](@(Invoke-ProductCutover -Product $Product -CopyTask:$CopyTask)[-1])
+$exitCode = [int](@(Invoke-ProductCutover -Product $Product -CopyTask:$CopyTask -Plan:$Plan)[-1])
 $scriptFile = Get-Variable -Name PSCommandPath -ValueOnly -ErrorAction SilentlyContinue
 if ($scriptFile) { exit $exitCode }
 $global:LASTEXITCODE = $exitCode
