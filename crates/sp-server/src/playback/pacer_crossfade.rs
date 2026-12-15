@@ -174,15 +174,25 @@ impl Pacer {
     /// #391 review: the switch into `part`: a presentation item takes the
     /// picture before it ([`arm_crossfade`](Pacer::arm_crossfade), a cut
     /// at fade 0); a song keeps its black pre-roll and forgets any bridge.
-    /// #392: returns how long the item fades in from black (the producer
-    /// darkens its first pictures): none yet.
+    ///
+    /// #392: returns how long the item fades in FROM BLACK: its transition
+    /// when nothing is kept up to crossfade from (the wall shows black: a
+    /// stop, a bridge that ran out, the pipeline's first Play), else 0 (a
+    /// crossfade from the picture, a cut, a song). The producer darkens the
+    /// item's first pictures by it (`DecodeProducer::fading_in_from_black`),
+    /// so a program transition's Mix, MAX and `SP-program` all show the
+    /// same fade; the pre-roll shows the black.
     pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) -> u64 {
-        if part.bridges_a_switch() {
-            self.arm_crossfade(part.xfade_ms);
-        } else {
+        if !part.bridges_a_switch() {
             self.forget_switch();
+            return 0;
         }
-        0
+        self.arm_crossfade(part.xfade_ms);
+        let from_picture = self
+            .standby_fill
+            .as_ref()
+            .is_some_and(|fill| fill.cross.is_some());
+        if from_picture { 0 } else { part.xfade_ms }
     }
 
     /// #391 review: the picture across a scope's end: an item that ended,

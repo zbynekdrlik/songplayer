@@ -42,6 +42,7 @@
 //! opens the readers and pushes what this hands it, so every item is built
 //! and tested here, on Linux.
 
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 use sp_core::genlock::GENLOCK_GRID_FPS;
@@ -161,9 +162,10 @@ pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
 
 /// Whether an item's pictures are darkened on the producer, so they must
 /// be decoded into RAM (a ring frame has no bytes to scale): its own fade
-/// (#376); #392: not yet a fade in from black (`from_black_ms`).
-pub fn fades_its_picture(part: &Part, _from_black_ms: u64) -> bool {
-    part.fade_ms > 0
+/// (#376), or #392 a fade in from black (`from_black_ms`,
+/// `Pacer::arm_switch`).
+pub fn fades_its_picture(part: &Part, from_black_ms: u64) -> bool {
+    part.fade_ms > 0 || from_black_ms > 0
 }
 
 /// Whether the sound that plays from `from_ms` was cut there (#376): a
@@ -271,6 +273,25 @@ pub struct DecodeProducer {
     gpu_kind: Option<bool>,
     /// #279 P3a: a change of it not taken yet.
     kind_change: Option<KindChange>,
+    /// #392: the item's fade in from black, until a seek.
+    from_black: Option<FromBlack>,
+}
+
+/// #392: an item's fade in from black ([`DecodeProducer::fading_in_from_black`]).
+#[derive(Clone, Copy, Debug)]
+struct FromBlack {
+    /// Where the item starts (ms of its file).
+    start_ms: u64,
+    fade_ms: NonZeroU64,
+}
+
+impl FromBlack {
+    /// The picture's gain at `ms` of the file: 0 at the start, rising to 1
+    /// over the fade and past 1 after it (the caller takes the darker of it
+    /// and the item's own gain, at most 1).
+    fn gain(self, ms: u64) -> f32 {
+        ms.saturating_sub(self.start_ms) as f32 / self.fade_ms.get() as f32
+    }
 }
 
 /// #279 P3a: the decoded frames' kind changed ([`DecodeProducer::take_kind_change`]).
@@ -298,13 +319,20 @@ impl DecodeProducer {
             preview_misses: CpuMisses::default(),
             gpu_kind: None,
             kind_change: None,
+            from_black: None,
         }
     }
 
-    /// #392: the item fades in from black over `fade_ms` from where it
-    /// starts (the pacer's switch had no picture to crossfade from): not
-    /// yet.
-    pub fn fading_in_from_black(self, _fade_ms: u64) -> Self {
+    /// #392: the item fades in from black over `fade_ms` (0: it does not)
+    /// from where it starts: the pacer's switch had no picture on the wall
+    /// to crossfade from (`Pacer::arm_switch`). Each picture is the darker
+    /// of this and the item's own fade-in (never darkened twice); the sound
+    /// is untouched, as in a crossfade; a seek forgets it.
+    pub fn fading_in_from_black(mut self, fade_ms: u64) -> Self {
+        self.from_black = NonZeroU64::new(fade_ms).map(|fade_ms| FromBlack {
+            start_ms: self.pts_offset_ms,
+            fade_ms,
+        });
         self
     }
 
@@ -472,6 +500,10 @@ impl DecodeProducer {
         let Some(held) = &self.held else {
             return Next::End;
         };
+        // #392: the darker of its own fade-in and the fade from black.
+        let gain = self
+            .from_black
+            .map_or(gain, |black| gain.min(black.gain(ms)));
         // #279 P2: a held GPU picture gives the taps no picture (P3b), only
         // its audio.
         let video = held.at_gain(gain);
@@ -527,6 +559,8 @@ impl DecodeProducer {
         }
         // #277: the video plays again from here.
         self.early = None;
+        // #392: the operator moved on, as a seek forgets the crossfade.
+        self.from_black = None;
         self.pts_offset_ms = real;
         self.current_ms = real;
         self.epoch = epoch;

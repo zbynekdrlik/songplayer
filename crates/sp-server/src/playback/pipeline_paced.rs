@@ -21,8 +21,8 @@ use crate::playback::decode_thread::spawn_decode_thread;
 use crate::playback::ndi_health::{AudioStats, PacingStats, PlaybackStateLabel};
 use crate::playback::paced_output::{InstalledBus, PacedFeed, PipelineOutput, SharedHandoff};
 use crate::playback::paced_producer::{
-    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late, play_from, preroll_is_over,
-    start_song,
+    DecodeProducer, LATE_POLL, Next, QueuedFrame, fades_its_picture, picture_is_late, play_from,
+    preroll_is_over, start_song,
 };
 use crate::playback::pacer::{
     Pacer, PrerollGate, ServiceOutcome, Standby, StandbyBlack, open_paced_decoder, plan_sleep_100ns,
@@ -229,7 +229,7 @@ fn ended_early(
 fn run_decode_producer(
     video_path: std::path::PathBuf,
     audio_path: std::path::PathBuf,
-    start: (Option<u64>, Part),
+    (start, from_black_ms): ((Option<u64>, Part), u64),
     shared: Arc<SharedQueue<QueuedFrame>>,
     open_tx: crossbeam_channel::Sender<Result<(u64, f32, u64), String>>,
     taps: crate::playback::preview::preview_stream::DecodeTaps,
@@ -308,7 +308,8 @@ fn run_decode_producer(
             return;
         }
     };
-    let mut items = DecodeProducer::new(start_ms);
+    // #392: an item switched in from black fades in from it.
+    let mut items = DecodeProducer::new(start_ms).fading_in_from_black(from_black_ms);
 
     // #378: a photo reports the time it stands, not its 1 s clip.
     let duration_ms = super::paced_producer::reported_duration_ms(decoder.duration_ms(), &start.1);
@@ -506,6 +507,8 @@ struct SongInput<'a> {
     audio_path: &'a std::path::Path,
     /// The start position and the item's points (#376).
     start: (Option<u64>, Part),
+    /// #392: how long the item fades in from black (`Pacer::arm_switch`).
+    from_black_ms: u64,
     playlist_id: i64,
 }
 
@@ -529,11 +532,12 @@ fn spawn_producer(
     let audio_path = song.audio_path.to_path_buf();
     let event_tx = event_tx.clone();
     let (start, playlist_id) = (song.start, song.playlist_id);
+    let from_black_ms = song.from_black_ms;
     spawn_decode_thread(format!("paced-decode-{playlist_id}"), move || {
         run_decode_producer(
             video_path,
             audio_path,
-            start,
+            (start, from_black_ms),
             shared,
             open_tx,
             taps,
@@ -573,9 +577,15 @@ pub(crate) fn decode_and_send_paced(
     // fills the bounded look-ahead queue.
     let shared: Arc<SharedQueue<QueuedFrame>> = Arc::new(SharedQueue::new(DECODE_QUEUE_BOUND));
     let (open_tx, open_rx) = crossbeam_channel::bounded::<Result<(u64, f32, u64), String>>(1);
+    // #378: a presentation item crossfades (or, at fade 0, cuts) in from
+    // the picture before it (its pre-roll holds that picture); a song
+    // forgets it (#391 review). #392: armed BEFORE the producer starts: an
+    // item with nothing on the wall to crossfade from fades in from black,
+    // its first pictures darkened by the producer.
+    let from_black_ms = pacer.arm_switch(&start.1);
     // #279 P3a: GPU-resident when `video_decode` = gpu takes effect.
-    // #376: an item with a fade needs its pictures in RAM (`Part::fade_ms`).
-    let mode = if start.1.fade_ms > 0 {
+    // #376 / #392: an item whose pictures fade needs them in RAM.
+    let mode = if fades_its_picture(&start.1, from_black_ms) {
         crate::playback::video_decode::global().mode()
     } else {
         output.gpu().song_mode()
@@ -584,6 +594,7 @@ pub(crate) fn decode_and_send_paced(
         video_path,
         audio_path,
         start,
+        from_black_ms,
         playlist_id,
     };
     let producer = spawn_producer(&song, &shared, open_tx, taps, event_tx, mode);
@@ -624,10 +635,6 @@ pub(crate) fn decode_and_send_paced(
         // stop→play or song end→next song. A failed open ends the pre-roll at
         // once. Commands queued meanwhile are serviced by the emit loop below.
         let mut gate = PrerollGate::pending();
-        // #378: a presentation item crossfades (or, at fade 0, cuts) in from
-        // the picture before it (its pre-roll holds that picture); a song
-        // forgets it (#391 review).
-        pacer.arm_switch(&start.1);
         let resyncs_before = pacer.stats().resyncs;
         let opened = pacer.preroll(
             StandbyBlack {
