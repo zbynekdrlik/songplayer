@@ -4,10 +4,11 @@
 //! sender [`PROGRAM_NDI_NAME`], `clock_video = false` like every paced output)
 //! and submits each [`ProgramJob`] the [`ProgramBus`] queued: a forwarded source
 //! boundary (the same audio block, the same stamps, and its picture as a
-//! 1920×1080 canvas picture, #223 below: the same `Arc` frame when it already
-//! is one), or the program's own #147 standby pair (the cached NV12 black + one
-//! 1600-sample silent block) for a missed boundary — audio first, then the async
-//! video, exactly like a source boundary.
+//! 1920×1080 canvas picture, #223 below; #388: sent as UYVA, its bars
+//! transparent, `program_output_canvas.rs`), or the program's own #147
+//! standby pair (the cached opaque UYVA black + one 1600-sample silent
+//! block) for a missed boundary — audio first, then the async video,
+//! exactly like a source boundary.
 //!
 //! [`run_program_loop`] is the sender thread: once per boundary (1 ms after it,
 //! [`next_check_wait`]) it releases the missed boundaries, and it submits every
