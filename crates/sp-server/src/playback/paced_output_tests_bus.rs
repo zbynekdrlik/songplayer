@@ -278,6 +278,9 @@ fn a_seek_while_paused_leaves_the_program_no_black_boundary() {
     let mut sink = feed.sink();
     pacer.preroll(standby, &mut sink, || Some(()), |_, until| wait(until));
     pacer.wait_one_slot_before_next(&mut sink, |_, until| wait(until));
+    // What the bus queued for `SP-program`, taken as its sender takes it
+    // (its queue coalesces past `PROGRAM_QUEUE_BOUND`).
+    let mut out = Vec::new();
     // Three pictures in the emit loop's order: prepare, sleep, service.
     let mut song: VecDeque<PacedFrame> = (0..3).map(|j| frame(8, b(j) * 100)).collect();
     for k in 0..3 {
@@ -291,6 +294,7 @@ fn a_seek_while_paused_leaves_the_program_no_black_boundary() {
         );
         pacer.tick_wall();
         drain(&handoff, &mut consumer, clk.get());
+        out.extend(queued(&bus));
     }
     // Paused: the frozen picture on every boundary; the seek comes in while
     // the loop sleeps, so it is read right after a wait, its boundary due.
@@ -313,14 +317,13 @@ fn a_seek_while_paused_leaves_the_program_no_black_boundary() {
                 served += 1;
                 after_wait = false;
                 drain(&handoff, &mut consumer, clk.get());
+                out.extend(queued(&bus));
             }
         }
     }
     drop(feed);
     assert!(seeked && served == 8, "the seek was read after a wait");
 
-    let out = queued(&bus);
-    assert_eq!(out.len(), 11, "3 pictures and 8 paused boundaries: {out:?}");
     assert!(
         out.iter().all(|&(_, width)| width == 8),
         "every boundary the song's picture, none the program's black (width 0): {out:?}"
@@ -332,4 +335,5 @@ fn a_seek_while_paused_leaves_the_program_no_black_boundary() {
             "one boundary after the other, no hole: {out:?}"
         );
     }
+    assert_eq!(out.len(), 11, "3 pictures and 8 paused boundaries: {out:?}");
 }
