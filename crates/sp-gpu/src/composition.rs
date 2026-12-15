@@ -178,7 +178,7 @@ impl<'a> Side<'a> {
     pub fn whole(&self) -> bool {
         match self {
             Side::Cpu(picture) => picture.whole,
-            Side::Gpu(_) => false,
+            Side::Gpu(frame) => frame.is_whole(),
         }
     }
 

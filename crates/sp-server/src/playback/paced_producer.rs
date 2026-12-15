@@ -643,6 +643,7 @@ fn to_paced_frame_as(
         // step) is an `Arc` bump of this allocation, recycled to the frame pool
         // on last drop. #279 P3a: a frame in a ring slot travels as itself.
         video: match video.gpu {
+            Some(frame) if whole => Picture::Gpu(frame.into_whole()),
             Some(frame) => Picture::Gpu(frame),
             None if whole => Picture::Cpu(SharedFrame::whole_picture(video.data)),
             None => Picture::Cpu(SharedFrame::new(video.data)),
