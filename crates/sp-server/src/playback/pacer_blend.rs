@@ -30,14 +30,18 @@ use crate::playback::picture::Picture;
 /// the grid divides (30 fps) lands up to 1 ms before its boundary.
 pub const BLEND_DEAD_BAND_100NS: i64 = 20_000;
 
-/// The next decoded frame a boundary's picture is blended toward, and its
+/// The picture a boundary's picture is blended toward, its layout and its
 /// Q8 weight (1..=255): the incoming side of `Canvas::fade` and of
-/// `SP-program-MAX`'s fade. The next frame has the shown frame's size and
-/// stride (the pacer checks it).
+/// `SP-program-MAX`'s fade. #251's next decoded frame has the shown frame's
+/// size and stride (the pacer checks it); #392: an item's crossfade carries
+/// the OLD picture, of any size, so every consumer takes this layout for it.
 #[derive(Clone, Debug)]
 pub struct FrameBlend {
     pub video: Picture,
     pub weight_q8: u32,
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
 }
 
 /// The Q8 weight of the next frame at a boundary `into_100ns` after the
@@ -102,6 +106,9 @@ impl Pacer {
         Some(FrameBlend {
             video: next.video.clone(),
             weight_q8,
+            width: next.width,
+            height: next.height,
+            stride: next.stride,
         })
     }
 }

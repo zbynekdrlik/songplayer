@@ -29,6 +29,7 @@ use sp_ndi::{AudioFrame, NdiSender};
 
 use super::ProgramOutput;
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::pacer::FrameBlend;
 use crate::playback::program_bus::{PROGRAM_NDI_NAME, ProgramJob};
 use crate::playback::program_transition::MixJob;
 use crate::playback::submit_handoff::SubmitJob;
@@ -347,6 +348,39 @@ fn a_fade_between_two_sizes_is_drawn_in_the_canvas() {
         (out.mix_run.boundaries, out.mix_run.fitted),
         (2, 2),
         "two mixed boundaries, each with a side fitted"
+    );
+}
+
+#[test]
+fn a_pair_blended_toward_a_picture_of_another_size_fits_it_on_its_own() {
+    // #392 (SNV walk 15.12.2026): a 1920×1080 photo's picture over the
+    // first pictures of a 1280×720 video, an item's crossfade. Both 16:9,
+    // both fill the canvas: every byte the blend of the two flat pictures,
+    // never the canvas black in place of the old one.
+    let (backend, mut out) = fhd_output();
+    let old = flat(1280, 720, 40, (160, 100));
+    let mut job = flat(W, H, 200, (90, 170));
+    job.blend = Some(FrameBlend {
+        video: old.video.clone(),
+        weight_q8: 128,
+        width: 1280,
+        height: 720,
+        stride: 1280,
+    });
+    out.submit(ProgramJob::Source(job));
+    let mixed = wire(&backend, &out);
+    assert_eq!(mixed.len(), FHD_LEN);
+    assert!(
+        mixed[..W * H].iter().all(|&y| y == 120),
+        "(200 · 128 + 40 · 128 + 128) >> 8 (the black in its place: 108)"
+    );
+    assert!(
+        mixed[W * H..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|uv| *uv == [125u8, 135]),
+        "U (90, 160) → 125, V (170, 100) → 135"
     );
 }
 

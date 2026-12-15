@@ -43,11 +43,15 @@ fn the_old_picture_s_weight_falls_from_255_to_the_end_of_the_fade() {
 #[derive(Default)]
 struct Rec {
     out: Vec<(Picture, Option<(Picture, u32)>)>,
+    /// #392: each boundary's blended picture's own layout (width, height,
+    /// stride), `None` for a plain one.
+    blend_layouts: Vec<Option<(u32, u32, u32)>>,
 }
 
 impl PacedSink for Rec {
     fn emit(&mut self, video: &PacedFrame, _audio: &[AudioFrame], _v: i64, _a: i64) {
         self.out.push((video.video.clone(), None));
+        self.blend_layouts.push(None);
     }
     fn emit_blended(
         &mut self,
@@ -57,6 +61,8 @@ impl PacedSink for Rec {
         _v: i64,
         _a: i64,
     ) {
+        self.blend_layouts
+            .push(Some((blend.width, blend.height, blend.stride)));
         self.out
             .push((video.video.clone(), Some((blend.video, blend.weight_q8))));
     }
@@ -221,7 +227,7 @@ fn the_bridge_ends_after_a_second_with_no_next_item() {
 }
 
 #[test]
-fn no_slideshow_no_other_size_and_a_seek_all_cut() {
+fn no_slideshow_and_a_seek_cut_and_another_size_crossfades() {
     // A song's change (no bridge kept: `Part::bridges_a_switch`, #391):
     // the black pre-roll, no blend.
     let mut rig = Rig::new();
@@ -241,19 +247,41 @@ fn no_slideshow_no_other_size_and_a_seek_all_cut() {
         (black, 0),
         "#391: the black pre-roll counted as black"
     );
-    // Another size: held through the pre-roll, never blended.
+    // #392 (SNV walk 15.12.2026: a photo into a 720p video cut to the
+    // video's dark first picture): another size crossfades too, the old
+    // picture blended in ITS OWN layout over the new one's pictures.
     let wide = picture(90, 12);
     rig.pacer.bridge_to_next();
     rig.pacer.arm_crossfade(1_000);
     let mark = rig.rec.out.len();
     rig.play(&wide, 12, 5);
     let out = rig.since(mark);
-    assert!(out.iter().all(|(_, x)| x.is_none()), "a cut");
+    let preroll = out.iter().take_while(|(p, _)| p.ptr_eq(&c)).count();
     assert!(
-        rig.pacer.standby_fill.as_ref().unwrap().cross.is_none(),
-        "let go"
+        preroll >= 2,
+        "the pre-roll holds the old picture: {preroll}"
     );
-    assert!(out.last().unwrap().0.ptr_eq(&wide));
+    let item = &out[preroll..];
+    assert!(item.len() >= 4, "the item's boundaries: {}", item.len());
+    for (k, (p, x)) in item.iter().enumerate() {
+        assert!(p.ptr_eq(&wide), "{k}: the new item's picture");
+        let Some((old, w)) = x else {
+            panic!("{k}: a cut, not a crossfade");
+        };
+        assert!(old.ptr_eq(&c), "{k}: blended toward the old picture");
+        assert_eq!(Some(*w), cross_weight_q8(b(k as i64), SECOND), "{k}");
+    }
+    assert!(
+        rig.rec.blend_layouts[mark + preroll..]
+            .iter()
+            .all(|l| *l == Some((8, 2, 8))),
+        "the old picture keeps its own 8x2 layout: {:?}",
+        &rig.rec.blend_layouts[mark + preroll..]
+    );
+    assert!(
+        rig.pacer.standby_fill.as_ref().unwrap().cross.is_some(),
+        "still fading (5 of 30 boundaries)"
+    );
     // A seek forgets the crossfade: the item's pictures after it go plainly.
     rig.pacer.bridge_to_next();
     rig.pacer.arm_crossfade(1_000);

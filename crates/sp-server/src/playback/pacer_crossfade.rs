@@ -255,11 +255,17 @@ impl Pacer {
             }
             return None;
         };
-        let video = from.video.clone();
+        let blend = FrameBlend {
+            video: from.video.clone(),
+            weight_q8,
+            width: from.width,
+            height: from.height,
+            stride: from.stride,
+        };
         if let Some(fill) = self.standby_fill.as_mut() {
             fill.crossfaded = fill.crossfaded.saturating_add(1);
         }
-        Some(FrameBlend { video, weight_q8 })
+        Some(blend)
     }
 
     /// #378: boundaries blended under a crossfade so far (`PacingStats`).

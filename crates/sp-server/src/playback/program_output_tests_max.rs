@@ -164,6 +164,9 @@ fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
         blend: Some(FrameBlend {
             video: partner.clone().into(),
             weight_q8: 64,
+            width: 2,
+            height: 2,
+            stride: 2,
         }),
         ..source(2, at(1))
     };
@@ -402,8 +405,46 @@ fn blended(stamp: i64, next: &SharedFrame, weight_q8: u32) -> SubmitJob {
     job.blend = Some(FrameBlend {
         video: next.clone().into(),
         weight_q8,
+        width: 2,
+        height: 2,
+        stride: 2,
     });
     job
+}
+
+#[test]
+fn a_blend_toward_a_picture_of_another_size_offers_it_in_its_own_layout() {
+    // #392: an item's crossfade from an old picture of another size (a
+    // photo into a 720p video): MAX draws each side at its own place.
+    let backend = Arc::new(MockNdiBackend::new());
+    let (vban, max) = (Arc::new(VbanOut::new()), taking());
+    let mut out = output(&backend, &vban, &max);
+    let old = SharedFrame::new(vec![200u8; 12]);
+    let mut job = source(2, at(0));
+    job.blend = Some(FrameBlend {
+        video: old.clone().into(),
+        weight_q8: 200,
+        width: 4,
+        height: 2,
+        stride: 4,
+    });
+    out.submit(ProgramJob::Source(job.clone()));
+    let MaxJob::Fade {
+        from: Some(from),
+        to: Some(to),
+        weight_q8,
+        ..
+    } = next_job(&max)
+    else {
+        panic!("a blended pair is a fade on MAX");
+    };
+    assert!(same_picture(&from, &job), "the shown 2x2 picture");
+    assert!(to.video.expect_cpu().ptr_eq(&old), "the old picture");
+    assert_eq!(
+        (to.width, to.height, to.stride, weight_q8),
+        (4, 2, 4, 200),
+        "the old picture in its own 4x2 layout"
+    );
 }
 
 #[test]
