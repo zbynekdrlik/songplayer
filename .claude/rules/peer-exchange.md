@@ -508,7 +508,9 @@ wait for a peer that has the song", below).
   code read; a 10 min step bound), copy `dist` into the installed
   product's dir, move PP to that product (#361, `ci-workflows.md` "#361":
   `scripts/product-cutover.ps1 -CopyTask`, a child process, 5 min bound),
-  apply the production PC
+  apply the production PC (#361 review: once the install worked, also
+  after a failed cut-over:
+  `if: ${{ !cancelled() && steps.install.outcome == 'success' }}`)
   profile (#255 lane 2: `scripts/setup-prod-pc.ps1` in a child process, a
   5 min step bound; `prod-environment.md` "The setup script"; PP holds the
   whole profile, so it plans nothing there), start the task, check the

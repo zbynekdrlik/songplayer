@@ -160,16 +160,44 @@ SP-* senders, the Dante device name, the port firewall rules `SongPlayer API`
   app running, the product's exe missing, no task to copy, its task running
   another program, two tasks of one name. A second run plans nothing (the
   script re-reads and fails when anything is still planned).
-- SNV (ci.yml "Configure auto-start and launch"): unregisters the exact
-  names `MediaPlayer` and `SongPlayer`, registers `MediaPlayer` with the old
-  explicit settings, runs the cut-over (no `-CopyTask`) as a child, starts
-  the task, then fails the step if the cut-over failed (never a dark box).
+- SNV (ci.yml "Configure auto-start and launch"), in this order (review
+  of #361):
+  1. no task is touched before MediaPlayer is installed: "Deploy
+     SongPlayer" reads the installer's exit code (`-PassThru`) into the
+     output `install_exit` and never fails on it; the launch step checks it
+     and `Test-Path`s `MediaPlayer.exe`, and otherwise starts the app the
+     box had (task `SongPlayer`, else `MediaPlayer`) and fails, no task
+     changed (a task pointing at a missing exe stayed dark after a reboot);
+  2. unregisters the exact names `MediaPlayer` and `SongPlayer` and
+     registers `MediaPlayer` (`-Force`) with the old explicit settings,
+     each error kept (`$taskErrors`), never thrown before the start;
+  3. the cut-over (no `-CopyTask`) as a `ProcessStartInfo` child waited for
+     at most 5 min, `Kill()` past it (a hung NSIS uninstaller);
+  4. starts the task, then fails the step on a task error or a failed
+     cut-over (never a dark box).
 - PP (deploy-pp.yml): the product comes from the installer's file name
   (`<product>_<version>_x64-setup.exe`), so a dispatched rollback to a
   pre-rename build runs the cut-over the other way; the cut-over and the
   quiesce come from the workflow's own commit (`wf\scripts\…`, above);
   "Move PP to the installed product" sits between the install and the
-  profile; the always() Start starts `MediaPlayer`, else `SongPlayer`.
+  profile, and the profile step runs once the install worked
+  (`if: ${{ !cancelled() && steps.install.outcome == 'success' }}`, the
+  one `cancelled()` the deploy-pp guard allows), so a failed cut-over no
+  longer skips it; the always() Start starts `MediaPlayer`, else
+  `SongPlayer`.
+- `-Plan` reads the box, prints the blockers and the steps a run would
+  take, changes nothing, exits 0. Build (Windows) runs it on the runner
+  ("Exercise the product cut-over on the runner (#361)"), then sends a
+  throwaway task and WER key named `sp361-ci-<run>-<attempt>-old|new`
+  through the real `Register-CutoverTask` (the copy's principal, settings,
+  trigger and description compared with the source's),
+  `Unregister-CutoverTask` and `Copy-CutoverWerKey` (a key with
+  `DumpFolder` alone), and removes both by exact name in a `finally`.
+- The WER values are read through `PSObject.Properties`
+  (`Get-CutoverValue`): under `Set-StrictMode -Version Latest` a missing
+  `DumpType` / `DumpCount` threw and `remove_install` never ran (review).
+  A name in a PowerShell function is case-blind: a local `$plan` IS the
+  switch `$Plan` (the -Plan lane's first cut assigned the plan into it).
 - `setup-prod-pc.ps1` reads the SoundGrid user from the task `MediaPlayer`,
   else `SongPlayer` (the profile runs BEFORE the cut-over on the first
   deploy).
