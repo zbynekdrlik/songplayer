@@ -31,6 +31,12 @@ pub enum FourCCVideoType {
     /// #279 P1b: UYVY packed 4:2:2, `U Y0 V Y1` per pixel pair. `'U','Y','V','Y'`
     /// (the receive side's `receive::FOURCC_UYVY`).
     UYVY = 0x5956_5955,
+    /// #388: UYVA, 4:2:2:4 — a UYVY plane (`height` rows of `stride` bytes)
+    /// followed at `p_data + stride · height` by an 8-bit alpha plane of
+    /// `height` rows of `stride / 2` bytes, one byte a pixel, full range,
+    /// not premultiplied (NDI SDK, "Frame types"). `'U','Y','V','A'` (the
+    /// receive side's `receive::FOURCC_UYVA`).
+    UYVA = 0x4156_5955,
 }
 
 /// Audio FourCC format identifiers.
@@ -61,6 +67,10 @@ pub enum PixelFormat {
     /// `U Y0 V Y1` per pixel pair: what `SP-program` sends from the GPU's
     /// readback (NDI takes it with no conversion of its own).
     Uyvy,
+    /// #388: UYVA, `stride = width * 2`: the UYVY plane, then the alpha
+    /// plane, `width` bytes a row (`stride / 2`), `width · height · 3` bytes
+    /// in all: what `SP-program` sends, its bars transparent.
+    Uyva,
 }
 
 impl PixelFormat {
@@ -70,6 +80,7 @@ impl PixelFormat {
             PixelFormat::Bgra => FourCCVideoType::BGRA,
             PixelFormat::Nv12 => FourCCVideoType::NV12,
             PixelFormat::Uyvy => FourCCVideoType::UYVY,
+            PixelFormat::Uyva => FourCCVideoType::UYVA,
         }
     }
 }

@@ -475,6 +475,28 @@ mod tests {
         );
     }
 
+    /// #388: `SP-program` is UYVA (stride = width · 2, the alpha plane after
+    /// the UYVY plane): NDI is told its FourCC.
+    #[test]
+    fn send_video_async_slice_tells_ndi_the_uyva_fourcc() {
+        let uyva = [16u8; 4 * 2 * 3];
+        let backend = Arc::new(MockNdiBackend::new());
+        let sender = NdiSender::new_with_clocking(backend.clone(), "U", false, false).unwrap();
+        // SAFETY: `uyva` is declared before the sender, so it outlives its
+        // drop flush.
+        unsafe {
+            sender.send_video_async_slice(4, 2, 8, 30, 1, PixelFormat::Uyva, None, &uyva[..]);
+        }
+        assert_eq!(
+            backend.last_async_video_fourcc(),
+            Some(FourCCVideoType::UYVA)
+        );
+        assert_eq!(
+            backend.calls()[1],
+            "send_video_async(42,UYVA,4x2,stride=8,30/1)"
+        );
+    }
+
     #[test]
     fn send_video_records_bgra_fourcc() {
         let backend = Arc::new(MockNdiBackend::new());
