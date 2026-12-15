@@ -36,7 +36,8 @@ use tracing::info;
 
 use crate::playback::band_pool::BandPool;
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::program_transition::{FitPlan, Layout, Paint, Side, mix_nv12_into};
+use crate::playback::program_transition::{FitPlan, Layout, Paint, Side, cover_of, mix_nv12_into};
+use uyva::Cover;
 
 /// How many fit plans the canvas keeps: both sides of a fade.
 pub const FIT_PLANS_KEPT: usize = 2;
@@ -191,9 +192,27 @@ impl Canvas {
         SharedFrame::new(out)
     }
 
+    /// #388: what the picture [`Canvas::fit`] made of `video` (a `layout`
+    /// picture) covers: its NDI alpha (`uyva::Cover`, the kernel's own side:
+    /// the canvas when the canvas holds it, its plan's rectangle when it is
+    /// fitted). Asked right after that fit, which keeps the plan.
+    pub fn fit_cover(&self, layout: Layout, video: &[u8]) -> Cover {
+        let side = measured(Some((layout, video)));
+        cover_of(self.layout, Paint::Fit(self.side(side)))
+    }
+
+    /// #388: what the picture [`Canvas::fade`] made of `from`, `to` and the
+    /// Q8 `weight` covers (`uyva::Cover`: a missing side is the black at its
+    /// weight). Asked right after that fade, which keeps both sides' plans.
+    pub fn fade_cover(&self, from: FadeSide<'_>, to: FadeSide<'_>, weight: u32) -> Cover {
+        let (from, to) = (self.side(measured(from)), self.side(measured(to)));
+        cover_of(self.layout, Paint::Fade { from, to, weight })
+    }
+
     /// One fade side as the kernel reads it: the canvas black when missing,
     /// the picture as it is when the canvas holds it, else fitted by its
-    /// kept plan ([`Canvas::fade`] keeps one for every side it fits).
+    /// kept plan ([`Canvas::fade`] keeps one for every side it fits, and
+    /// [`Canvas::fit`] for its one).
     fn side<'a>(&'a self, side: FadeSide<'a>) -> Side<'a> {
         match side {
             None => Side::Black,
@@ -210,6 +229,9 @@ impl Canvas {
         }
     }
 }
+
+#[path = "program_uyva.rs"]
+pub mod uyva; // #388: SP-program's NDI picture, UYVA (pure)
 
 #[cfg(test)]
 #[path = "program_canvas_tests.rs"]

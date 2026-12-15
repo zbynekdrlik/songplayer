@@ -187,3 +187,58 @@ fn burned_uyvy_paints_a_copy_that_decodes_to_its_payload() {
     let video = picture(W, 200, 255, 128);
     assert!(burned_uyvy(&video, W, 200, 1800, 0).is_none(), "no room");
 }
+
+/// #388: a `w`×`h` UYVA picture: the UYVY plane of luma `y`, chroma `uv`,
+/// then the alpha plane at `alpha`.
+fn uyva(w: u32, h: u32, y: u8, uv: u8, alpha: u8) -> Vec<u8> {
+    let mut out = picture(w, h, y, uv);
+    out.resize(out.len() + (w * h) as usize, alpha);
+    out
+}
+
+/// #388: on a UYVA picture the burn paints the UYVY plane as on UYVY, and
+/// the alpha of exactly its square 255 (it sits top-right, in a
+/// pillarbox's transparent bar).
+#[test]
+fn a_uyva_burn_paints_its_square_opaque_and_nothing_else() {
+    let before = uyva(W, H, 100, 50, 0);
+    let plane = (W * 2 * H) as usize;
+    let modules = checkerboard();
+    let mut buf = before.clone();
+    super::paint_uyva(&mut buf, W, H, &modules);
+    assert!(buf[..plane] == expected(&before[..plane], W, H, &modules)[..]);
+    let alpha = |x: usize, y: usize| buf[plane + y * W as usize + x];
+    // The square is (1760, 12, 148, 148).
+    assert_eq!(alpha(1760, 12), 255, "its first pixel");
+    assert_eq!(alpha(1907, 159), 255, "its last pixel");
+    assert_eq!(alpha(1759, 12), 0, "left");
+    assert_eq!(alpha(1908, 12), 0, "right");
+    assert_eq!(alpha(1760, 11), 0, "above");
+    assert_eq!(alpha(1760, 160), 0, "below");
+    let opaque = buf[plane..].iter().filter(|&&a| a == 255).count();
+    assert_eq!(opaque, 148 * 148, "exactly the square");
+    // Nothing it cannot place: a short alpha plane, a wrong grid.
+    let mut short = before[..before.len() - 1].to_vec();
+    super::paint_uyva(&mut short, W, H, &modules);
+    assert!(short[..] == before[..before.len() - 1], "not whole UYVA");
+    let mut wrong = before.clone();
+    super::paint_uyva(&mut wrong, W, H, &modules[1..]);
+    assert!(wrong == before, "a grid that is not 37 × 37");
+}
+
+/// #388: `burned_uyva` paints a copy, which decodes to its payload.
+#[test]
+fn burned_uyva_paints_a_copy_that_decodes_to_its_payload() {
+    let text = payload(SONGPLAYER_RUN_ID, 1800, GEN_TS_NS);
+    let video = uyva(W, H, 16, 128, 0);
+    let out = super::burned_uyva(&video, W, H, 1800, GEN_TS_NS).unwrap();
+    assert!(video == uyva(W, H, 16, 128, 0), "never written");
+    assert_eq!(decode(&out, W, (1720, 0, 200, 200)), vec![text]);
+    let plane = (W * 2 * H) as usize;
+    assert_eq!(out[plane + 12 * W as usize + 1760], 255, "opaque");
+    let small = uyva(W, 200, 16, 128, 0);
+    assert!(
+        super::burned_uyva(&small, W, 200, 1800, 0).is_none(),
+        "no room"
+    );
+}

@@ -240,6 +240,30 @@ pub fn paint_uyvy(uyvy: &mut [u8], width: u32, height: u32, modules: &[bool]) {
     }
 }
 
+/// #388: paint the [`BURN_MODULES`]² grid `modules` into the UYVA picture
+/// `uyva` (`width`×`height`: the UYVY plane, then the alpha plane of
+/// `width` bytes a row): the UYVY plane as [`paint_uyvy`], and the alpha of
+/// every pixel of the square 255, so the burn reads opaque even over a
+/// transparent bar (it sits top-right, in a pillarbox's bar). Paints nothing
+/// when the picture has no room for the square, the grid is not that size,
+/// or the picture is not whole UYVA for its size.
+pub fn paint_uyva(uyva: &mut [u8], width: u32, height: u32, modules: &[bool]) {
+    let Some(geom) = geometry(width, height) else {
+        return;
+    };
+    let n = BURN_MODULES as usize;
+    let (w, plane) = (width as usize, width as usize * 2 * height as usize);
+    if modules.len() != n * n || uyva.len() < plane + w * height as usize {
+        return;
+    }
+    let (uyvy, alpha) = uyva.split_at_mut(plane);
+    paint_uyvy(uyvy, width, height, modules);
+    let (x0, y0, side) = (geom.x as usize, geom.y as usize, geom.side as usize);
+    for row in y0..y0 + side {
+        alpha[row * w + x0..][..side].fill(255);
+    }
+}
+
 /// `video` with the burn of `frame` at `gen_ts_ns` painted (`paint`, the
 /// format's painter) into a COPY taken from the frame pool: `video` itself
 /// is never written. `None` when a `width`×`height` picture has no room for
@@ -284,6 +308,21 @@ pub fn burned_uyvy(
 ) -> Option<SharedFrame> {
     burned_with(video, (width, height), frame, gen_ts_ns, |out, modules| {
         paint_uyvy(out, width, height, modules);
+    })
+}
+
+/// #388: the UYVA picture `video` (`width`×`height`) with the burn of
+/// `frame` at `gen_ts_ns` painted into a COPY ([`paint_uyva`]), as
+/// [`burned_uyvy`] does for UYVY.
+pub fn burned_uyva(
+    video: &[u8],
+    width: u32,
+    height: u32,
+    frame: u32,
+    gen_ts_ns: i64,
+) -> Option<SharedFrame> {
+    burned_with(video, (width, height), frame, gen_ts_ns, |out, modules| {
+        paint_uyva(out, width, height, modules);
     })
 }
 
