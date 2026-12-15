@@ -110,8 +110,11 @@ fn an_opaque_canvas_picture_is_its_bytes_as_uyvy_with_alpha_255() {
     assert_eq!(out[32..], [255; 16], "opaque");
 }
 
+/// #388 review item 8: where the cover leaves alpha 0 the colour is the
+/// black whatever the canvas holds there (this canvas is not black in its
+/// bars: the kernel's black bars make no difference on the wire).
 #[test]
-fn a_pillarbox_s_bars_are_transparent_and_its_bytes_untouched() {
+fn a_pillarbox_s_bars_are_transparent_black_and_its_picture_untouched() {
     let (layout, nv12) = canvas();
     let rect = Rect {
         x0: 2,
@@ -121,7 +124,19 @@ fn a_pillarbox_s_bars_are_transparent_and_its_bytes_untouched() {
     };
     let out = convert(layout, &nv12, &one_side(rect, Q8_ONE), 1);
     let opaque = convert(layout, &nv12, &Cover::opaque(), 1);
-    assert_eq!(out[..32], opaque[..32], "alpha 0 or 1: the colour as it is");
+    for row in [0, 16] {
+        assert_eq!(out[row..row + 4], [128, 16, 128, 16], "row {row}: a bar");
+        assert_eq!(
+            out[row + 4..row + 12],
+            opaque[row + 4..row + 12],
+            "the picture"
+        );
+        assert_eq!(
+            out[row + 12..row + 16],
+            [128, 16, 128, 16],
+            "row {row}: a bar"
+        );
+    }
     let row = [0, 0, 255, 255, 255, 255, 0, 0];
     assert_eq!(out[32..40], row);
     assert_eq!(out[40..], row);
