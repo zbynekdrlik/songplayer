@@ -90,10 +90,18 @@ impl UyvyPass {
         let mut pixel: Option<ID3D11PixelShader> = None;
         unsafe { device.CreatePixelShader(&pixel_code, None, Some(&mut pixel)) }
             .map_err(|e| failed("CreatePixelShader (UYVY)", &e))?;
-        let (pairs, view, staging) =
-            pass_target(device, (width, height), DXGI_FORMAT_R8G8B8A8_UNORM)?;
-        let (alphas, alpha_view, alpha_staging) =
-            pass_target(device, (width, height), DXGI_FORMAT_R8G8_UNORM)?;
+        let (pairs, view, staging) = pass_target(
+            device,
+            (width, height),
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            "CreateRenderTargetView (UYVY)",
+        )?;
+        let (alphas, alpha_view, alpha_staging) = pass_target(
+            device,
+            (width, height),
+            DXGI_FORMAT_R8G8_UNORM,
+            "CreateRenderTargetView (UYVA alpha)",
+        )?;
         Ok(Self {
             target,
             width,
@@ -192,11 +200,13 @@ impl UyvyPass {
 
 /// One of the pass's render targets (#388: the UYVY texels' and the alphas'):
 /// a `size` texture of `format`, its view, and its [`UYVY_STAGING`]
-/// CPU-readable copies.
+/// CPU-readable copies. A failed view is reported as `view_call` (#388
+/// review: each target's own, `… (UYVY)` / `… (UYVA alpha)`).
 fn pass_target(
     device: &ID3D11Device,
     (width, height): (u32, u32),
     format: DXGI_FORMAT,
+    view_call: &'static str,
 ) -> Result<
     (
         ID3D11Texture2D,
@@ -212,17 +222,13 @@ fn pass_target(
     )?;
     let mut view: Option<ID3D11RenderTargetView> = None;
     unsafe { device.CreateRenderTargetView(&drawn, None, Some(&mut view)) }
-        .map_err(|e| failed("CreateRenderTargetView (UYVY)", &e))?;
+        .map_err(|e| failed(view_call, &e))?;
     let read = D3D11_CPU_ACCESS_READ.0 as u32;
     let staging_desc = desc(width, height, format, D3D11_USAGE_STAGING, 0, read, 0);
     let staging = (0..UYVY_STAGING)
         .map(|_| texture(device, &staging_desc))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok((
-        drawn,
-        created(view, "CreateRenderTargetView (UYVY)")?,
-        staging,
-    ))
+    Ok((drawn, created(view, view_call)?, staging))
 }
 
 /// The pass's constant buffer: [`constants_bytes`], made once (immutable).
