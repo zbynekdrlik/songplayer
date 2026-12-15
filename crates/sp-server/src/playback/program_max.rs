@@ -68,7 +68,7 @@ use sp_core::config::{
     DEFAULT_PROGRAM_MAX_COMPOSE_PHASE_US, DEFAULT_PROGRAM_MAX_VBLANK_PHASE_US, NdiSource,
     SETTING_PROGRAM_MAX_ENABLED, SpoutSend, program_max_enabled,
 };
-use sp_gpu::{ComposeStats, Nv12Picture, SPOUT_SENDER_NAME, Side, SpoutSendStats, VblankState};
+use sp_gpu::{ComposeStats, SPOUT_SENDER_NAME, SpoutSendStats, VblankState};
 use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
@@ -80,7 +80,7 @@ use crate::playback::program_max_list::ListHolderStatus;
 use crate::playback::program_max_send::SendTiming;
 use crate::playback::program_max_vblank::{Aligned, VblankLog, vblank_log};
 use crate::playback::program_video_quiet::{VideoQuiet, VideoQuietStatus};
-use crate::playback::submit_handoff::{HandoffOutcome, SubmitJob, SubmitQueue};
+use crate::playback::submit_handoff::{HandoffOutcome, SubmitQueue};
 
 #[path = "program_max_fhd.rs"]
 mod fhd;
@@ -100,6 +100,8 @@ pub use upload::{GpuStatus, UPLOAD_RATE_SPAN};
 #[path = "program_max_late.rs"]
 mod late;
 pub use late::{LateKind, Lateness, MAX_LATE_EVENTS, MaxLateEvent};
+#[path = "program_max_picture.rs"]
+mod picture;
 
 /// How many MAX jobs wait for the `program-max` thread: two, then the oldest
 /// is dropped (coalesced) — revision 2's D4 hand-off.
@@ -126,36 +128,6 @@ pub struct MaxPicture {
     pub height: u32,
     pub stride: u32,
     pub video: Picture,
-}
-
-impl MaxPicture {
-    /// The picture of a source's boundary job: its own frame and layout.
-    pub fn of(job: &SubmitJob) -> Self {
-        Self {
-            width: job.width,
-            height: job.height,
-            stride: job.stride,
-            video: job.video.clone(),
-        }
-    }
-
-    /// The picture as the compositor draws it: a CPU picture uploaded,
-    /// labelled `id` (#388: placed whole on every target when it is a
-    /// photo's, `SharedFrame::is_whole`); #279 P2: a ring frame sampled in
-    /// place, labelled by its own id (`id` unused).
-    pub fn side(&self, id: u64) -> Side<'_> {
-        match &self.video {
-            Picture::Cpu(frame) => Side::Cpu(Nv12Picture {
-                id,
-                width: self.width,
-                height: self.height,
-                stride: self.stride,
-                data: frame,
-                whole: frame.is_whole(),
-            }),
-            Picture::Gpu(frame) => Side::Gpu(frame),
-        }
-    }
 }
 
 /// What one `SP-program` boundary shows on `SP-program-MAX`, stamped like
