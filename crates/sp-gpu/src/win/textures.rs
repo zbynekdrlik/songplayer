@@ -17,13 +17,13 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM,
-    DXGI_SAMPLE_DESC,
+    DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 
 use super::failed;
 use crate::error::GpuError;
 use crate::picture::{Nv12Picture, Planes};
-use crate::readback::{mapped_len, unpad_rows_into};
+use crate::readback::{self, mapped_len, unpad_rows_into};
 use crate::residency::Resident;
 
 /// A one-mip, one-sample 2D texture's description (#279 P0: the probe's
@@ -273,19 +273,14 @@ pub(super) fn read_back(
     Ok(packed)
 }
 
-/// #388: the bytes of one texel of a staging texture of `format`: 2 for
-/// the UYVA pass's alpha pairs (`R8G8_UNORM`), else 4 (BGRA, the UYVY
-/// pass's RGBA).
-fn texel_bytes(format: DXGI_FORMAT) -> usize {
-    if format == DXGI_FORMAT_R8G8_UNORM {
-        2
-    } else {
-        4
-    }
-}
+// #388 review: the pure readback's format values are the SDK's.
+const _: () = assert!(DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32 == readback::DXGI_B8G8R8A8_UNORM);
+const _: () = assert!(DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32 == readback::DXGI_R8G8B8A8_UNORM);
+const _: () = assert!(DXGI_FORMAT_R8G8_UNORM.0 as u32 == readback::DXGI_R8G8_UNORM);
 
 /// Map `staging` (subresource 0, a texture of 4 bytes a texel: BGRA, or the
-/// UYVY pass's RGBA; #388: or 2, the UYVA pass's alpha pairs) for reading
+/// UYVY pass's RGBA; #388: or 2, the UYVA pass's alpha pairs; any other
+/// format is refused before the map, `readback::texel_bytes`) for reading
 /// with the map `flags`, put its first `row` bytes of each of its `rows`
 /// rows into `out` (#388: after what it holds, or cleared first with
 /// `clear`, once the map succeeded; untouched on an error; the mapped rows
@@ -306,7 +301,9 @@ pub(super) fn map_rows_into(
 ) -> Result<(), GpuError> {
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { staging.GetDesc(&mut desc) };
-    let texel = texel_bytes(desc.Format);
+    let texel = readback::texel_bytes(desc.Format.0 as u32).ok_or(GpuError::NoObject {
+        call: "Map (a staging texture of a format the readback does not read)",
+    })?;
     let held = rows <= desc.Height as usize && row <= desc.Width as usize * texel;
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     unsafe { context.Map(staging, 0, D3D11_MAP_READ, flags, Some(&mut mapped)) }
