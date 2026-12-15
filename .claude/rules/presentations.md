@@ -411,8 +411,17 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   quads) at `cross_weight_q8(boundary − the item's first boundary, fade)`:
   255 falling to 0. The weight runs on the BOUNDARY, never the picture's
   pts (an old 2 h photo has one picture a second). A picture of another
-  size or stride cuts (every photo is 1920×1080, so photos always
-  crossfade); a seek forgets both; `arm_crossfade(0)` holds a bridge and
+  size or stride crossfades too (#392, SNV walk 15.12.2026: a 1920×1080
+  photo into a 1280×720 video cut to the video's dark first picture):
+  `FrameBlend` carries the blended picture's own layout, the canvas fits
+  each side on its own and MAX draws each at its own place
+  (`pacer_crossfade_tests.rs`
+  `no_slideshow_and_a_seek_cut_and_another_size_crossfades`,
+  `program_output_tests_fhd.rs`
+  `a_pair_blended_toward_a_picture_of_another_size_fits_it_on_its_own`,
+  `program_output_tests_max.rs`
+  `a_blend_toward_a_picture_of_another_size_offers_it_in_its_own_layout`;
+  #251's next-frame blend keeps its same-size rule); a seek forgets both; `arm_crossfade(0)` holds a bridge and
   cuts (#391, below);
   the old picture is let go once the fade is over (a GPU ring slot). A
   pause during the fade shows the frozen picture plain (the fade's clock
