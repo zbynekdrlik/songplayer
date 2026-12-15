@@ -150,6 +150,8 @@ def test_snv_installs_mediaplayer_and_registers_its_task_with_the_old_settings()
     # setting the SongPlayer task had (#147 r11: Highest; priority 4).
     assert 'foreach ($old in @("MediaPlayer", "SongPlayer"))' in launch
     assert "Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue" in launch
+    assert "Register-ScheduledTask -TaskName $TaskName" in launch
+    assert "-Settings $settings -Force | Out-Null" in launch
     assert 'New-ScheduledTaskTrigger -AtLogon -User "Resolume"' in launch
     assert (
         'New-ScheduledTaskPrincipal -UserId "Resolume" -LogonType Interactive -RunLevel Highest'
@@ -159,17 +161,96 @@ def test_snv_installs_mediaplayer_and_registers_its_task_with_the_old_settings()
         "New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
         "-StartWhenAvailable -ExecutionTimeLimit 0 -Priority 4"
     ) in launch
-    # The cut-over runs as a child process before the start, and its
-    # failure fails the step only AFTER the start (never a dark box).
+    # The cut-over runs as a child process before the start, bounded (a
+    # hung NSIS uninstaller must not keep the box dark: review of #361), and
+    # its failure fails the step only AFTER the start (never a dark box).
     cutover = launch.index(
-        _CHILD
-        + '"$env:GITHUB_WORKSPACE\\scripts\\product-cutover.ps1" -Product MediaPlayer'
+        "$cutoverRun = New-Object System.Diagnostics.ProcessStartInfo('powershell.exe', "
+        '"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
+        '`"$env:GITHUB_WORKSPACE\\scripts\\product-cutover.ps1`" -Product MediaPlayer")'
     )
+    assert "$cutoverRun.UseShellExecute = $false" in launch
+    assert (
+        "if ($cutover.WaitForExit(300000)) { $cutoverExit = $cutover.ExitCode } "
+        "else { $cutover.Kill(); $cutoverExit = 124;"
+    ) in launch
     register = launch.index("Register-ScheduledTask -TaskName $TaskName")
     start = launch.index("schtasks.exe /run /tn $TaskName")
     failed = launch.index("if ($cutoverExit -ne 0) { throw")
-    assert register < cutover < start < failed
-    assert "$cutoverExit = $LASTEXITCODE" in launch
+    task_failed = launch.index("if ($taskErrors.Count -gt 0) { throw")
+    assert register < cutover < start < task_failed < failed
+
+
+def test_snv_never_touches_the_old_task_before_mediaplayer_is_installed():
+    # Review of #361: a failed install with the old task already deleted left
+    # a task pointing at a missing exe (dark even after a reboot). The
+    # installer's exit code goes out of the deploy step; the launch step
+    # checks it and the new exe before any task is touched, and otherwise
+    # starts the app the box had and fails.
+    deploy = _job(_ci(), "deploy-resolume", "e2e-resolume")
+    install = _code(_step(deploy, "Deploy SongPlayer"))
+    assert (
+        '$p = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait -PassThru'
+        in install
+    )
+    assert (
+        'Add-Content -Path $env:GITHUB_OUTPUT -Value "install_exit=$installExit"'
+        in (install)
+    )
+    launch = _code(_step(deploy, "Configure auto-start and launch"))
+    assert '$installExit = "${{ steps.deploy.outputs.install_exit }}"' in launch
+    check = launch.index(
+        'if ($installExit -ne "0" -or -not (Test-Path -LiteralPath $ExePath)) {'
+    )
+    keep_old = launch.index('schtasks.exe /run /tn "SongPlayer"')
+    keep_new = launch.index('schtasks.exe /run /tn "MediaPlayer"')
+    gave_up = launch.index('throw "MediaPlayer is not installed')
+    first_touch = launch.index("Unregister-ScheduledTask")
+    assert check < keep_old < keep_new < gave_up < first_touch
+
+
+def test_snv_registers_and_starts_even_when_an_old_task_will_not_go():
+    # Review of #361: a failed unregister under EAP Stop threw before the
+    # register and the start. Each task error is kept and fails the step
+    # after the start.
+    deploy = _job(_ci(), "deploy-resolume", "e2e-resolume")
+    launch = _code(_step(deploy, "Configure auto-start and launch"))
+    assert "$taskErrors = New-Object System.Collections.Generic.List[string]" in launch
+    unregister = launch.index("try { Unregister-ScheduledTask -TaskName $t.TaskName")
+    caught = launch.index('catch { $taskErrors.Add("unregister', unregister)
+    register = launch.index("try {", caught)
+    assert (
+        unregister
+        < caught
+        < register
+        < launch.index("Register-ScheduledTask -TaskName $TaskName")
+    )
+    assert 'catch { $taskErrors.Add("register' in launch
+
+
+def test_the_cutovers_windows_glue_runs_on_the_windows_runner():
+    # Review of #361: Read-CutoverFacts, Register-CutoverTask and
+    # Copy-CutoverWerKey must run on Windows before a box: -Plan reads the
+    # runner, then a throwaway task and WER key go through the real calls,
+    # removed by their exact names whatever happened.
+    windows = _job(_ci(), "build-windows", "test-integrity")
+    step = _code(_step(windows, "Exercise the product cut-over on the runner"))
+    assert "shell: powershell" in step, "Windows PowerShell 5.1, the boxes' shell"
+    assert "scripts\\product-cutover.ps1 -Product MediaPlayer -CopyTask -Plan" in step
+    assert '$id = "sp361-ci-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"' in step
+    for call in (
+        "Register-CutoverTask -Product $new -From $old -Exe $exe",
+        "Unregister-CutoverTask -Name $old",
+        "Copy-CutoverWerKey -From $old -To $new",
+    ):
+        assert call in step, call
+    body, cleanup = step.split("} finally {", 1)
+    assert "try {" in body
+    assert "foreach ($name in @($old, $new)) {" in cleanup
+    assert "Unregister-ScheduledTask -TaskName $_.TaskName" in cleanup
+    assert "Remove-Item -LiteralPath $key -Force" in cleanup
+    # A key holding DumpFolder alone is copied (the strict-mode finding).
+    assert "-Name DumpFolder" in body and "-Name DumpCount" not in body
 
 
 def test_snv_checks_the_mediaplayer_process_and_restarts_its_task():
@@ -203,6 +284,15 @@ def test_pp_takes_its_box_scripts_from_the_workflows_commit():
     )
     stop = _code(_step(job, "Stop SongPlayer"))
     assert '& "$env:GITHUB_WORKSPACE\\wf\\scripts\\spout-quiesce.ps1"' in stop
+
+
+def test_pp_applies_the_profile_after_a_failed_cutover():
+    # Review of #361: the profile step had the default success(), so a
+    # failed cut-over skipped it. It runs once the install worked.
+    job = _job(_pp(), "deploy-pp", "e2e-pp")
+    assert "id: install" in _step(job, "Install SongPlayer")
+    profile = _step(job, "Apply the production PC profile")
+    assert "if: ${{ !cancelled() && steps.install.outcome == 'success' }}" in profile
 
 
 def test_pp_moves_to_the_installed_product_between_the_install_and_the_start():

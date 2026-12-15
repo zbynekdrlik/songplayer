@@ -184,6 +184,48 @@ Describe 'The cut-over plan' {
     }
 }
 
+Describe 'The crash-dump key copy' {
+    # Review of #361: under Set-StrictMode -Version Latest a value the key
+    # lacks threw on its read-back line, so the old install was never removed.
+    It 'copies a key that holds only DumpFolder, and names the values it lacks' {
+        Mock Copy-Item {}
+        Mock Get-ItemProperty { [pscustomobject]@{ DumpFolder = 'C:\ProgramData\SongPlayer\dumps' } }
+        Mock Write-Host {}
+        { Copy-CutoverWerKey -From 'SongPlayer' -To 'MediaPlayer' } | Should -Not -Throw
+        Should -Invoke Copy-Item -Times 1 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -match 'DumpFolder=C:\\ProgramData\\SongPlayer\\dumps DumpType=\(unset\) DumpCount=\(unset\)' }
+    }
+}
+
+Describe 'Plan only (-Plan): read, print, change nothing' {
+    BeforeEach {
+        Mock Test-CutoverWindows { $true }
+        Mock Invoke-CutoverStep {}
+        Mock Write-Host {}
+    }
+
+    It 'prints the actions of a box to cut over and changes nothing, exit 0' {
+        Mock Read-CutoverFacts { New-Facts }
+        Invoke-ProductCutover -Product 'MediaPlayer' -CopyTask -Plan | Should -Be 0
+        Should -Invoke Invoke-CutoverStep -Times 0 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'would register_task MediaPlayer' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'would remove_install SongPlayer' }
+    }
+
+    It 'prints the blockers too and still exits 0 (the runner has no app)' {
+        Mock Read-CutoverFacts { New-Facts -Tasks @() -Installed @() -InstallDirs @() -WerKeys @() }
+        Invoke-ProductCutover -Product 'MediaPlayer' -Plan | Should -Be 0
+        Should -Invoke Invoke-CutoverStep -Times 0 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'BLOCKED not_installed MediaPlayer' }
+    }
+
+    It 'without -Plan a blocker fails and nothing runs' {
+        Mock Read-CutoverFacts { New-Facts -Running @('SongPlayer') }
+        Invoke-ProductCutover -Product 'MediaPlayer' -CopyTask | Should -Be 1
+        Should -Invoke Invoke-CutoverStep -Times 0 -Exactly
+    }
+}
+
 Describe 'The removal of the old install' {
     It 'refuses a dir that is no name of the app' {
         { Remove-CutoverInstall -Name 'Resolume Arena' -ProgramFiles $TestDrive } | Should -Throw '*not a name of the app*'

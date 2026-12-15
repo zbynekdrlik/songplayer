@@ -245,7 +245,9 @@ def test_pp_starts_songplayer_after_a_failed_profile_step():
     assert _CHILD in step
     assert "timeout-minutes: 5" in step
     assert "$LASTEXITCODE" in step and "exit 1" in step
-    assert "if:" not in step
+    # #361 review: it runs once the install worked, even after a failed
+    # cut-over step between them (the default success() skipped it).
+    assert "if: ${{ !cancelled() && steps.install.outcome == 'success' }}" in step
     assert "if: always()" in _step(text, "Start SongPlayer")
 
 
