@@ -81,7 +81,7 @@ impl Pacer {
     ) {
         // #378: a slideshow item's crossfade first, else the frame blend.
         let blend = self
-            .cross_blend(shown, boundary_100ns)
+            .cross_blend(boundary_100ns)
             .or_else(|| self.blend_toward_next(shown, boundary_100ns));
         match blend {
             Some(blend) => sink.emit_blended(shown, blend, audio, stamp_100ns, stamp_100ns),

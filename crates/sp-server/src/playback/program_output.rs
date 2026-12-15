@@ -310,9 +310,12 @@ impl Pair {
                 Some(blend) => MaxJob::Fade {
                     stamp_100ns,
                     from: Some(MaxPicture::of(job)),
+                    // #392: the blended picture in its own layout.
                     to: Some(MaxPicture {
+                        width: blend.width,
+                        height: blend.height,
+                        stride: blend.stride,
                         video: blend.video.clone(),
-                        ..MaxPicture::of(job)
                     }),
                     weight_q8: blend.weight_q8,
                 },
@@ -622,7 +625,20 @@ impl<B: NdiBackend> ProgramOutput<B> {
         match &job.blend {
             Some(blend) => {
                 let next = blend.video.cpu_for(CpuUse::Canvas, &mut self.canvas_misses);
-                let next = next.map(|next| (layout, &next[..]));
+                // #392: the blended picture is fitted in its own layout.
+                let next = next.map(|next| {
+                    let (width, height, stride) = (blend.width, blend.height, blend.stride);
+                    let len = next.len();
+                    (
+                        Layout {
+                            width,
+                            height,
+                            stride,
+                            len,
+                        },
+                        &next[..],
+                    )
+                });
                 let shown = Some((layout, &video[..]));
                 self.canvas.fade(shown, next, blend.weight_q8, &self.bands)
             }
