@@ -47,23 +47,29 @@ audio" and "SongPlayer holds the rig lease" stay parked on camera-box.
   (13 px, light on light). Tell camera-box when this moves: its decoder
   finds 911014 by a top-right crop (no slot for it in `burn_regions.rs`).
 - The paint: luma 16 / 235, chroma 128, nothing outside the square, into a
-  COPY (`burned`): the canvas picture can be the source's own allocation,
-  which `SP-program-MAX` and the Spout FHD sender hold — they never carry it.
-- #279 P1b: from the GPU readback `SP-program` is UYVY (`U Y0 V Y1` per
-  pixel pair, rows of `width · 2` bytes), so the delay line
-  (`program_output_ndi.rs`, `ProgramOutput::burn` with
-  `PixelFormat::Uyvy`) burns with `burned_uyvy(video, width, height,
-  frame, gen_ts_ns)`: the same `geometry` and modules, into a COPY
-  (`paint_uyvy`: the luma bytes of the square by module, 16 / 235; the U
-  and V of every pair the square covers 128 — at a 1 px module the square
-  ends on an odd pixel, and that pair's chroma goes neutral too). The burn
-  goes out with the boundary it shows: its item frame and wire stamp
-  travel with the held pair, one slot late. `program_burn_tests_uyvy.rs`:
-  the bytes pixel by pixel, the same luma as the NV12 burn, and an rqrr
-  round trip reading every odd byte.
-- `program_burn_tests.rs` decodes the painted canvas with rqrr 0.9.3
-  (camera-box's decoder; dev-dependency WITHOUT default features, or it
-  drags `image` into the lock) on white, grey and black, and next to two
+  COPY: the source's own picture is what `SP-program-MAX` and the Spout FHD
+  sender draw, and the read-back picture is the feed's — they never carry
+  it.
+- #388: NDI `SP-program` is UYVA from BOTH sources (the CPU canvas and,
+  #279 P1b, the GPU readback): the UYVY plane (`U Y0 V Y1` per pixel pair,
+  rows of `width · 2` bytes), then the alpha plane (`width` bytes a row).
+  `ProgramOutput::burn` (`program_output_ndi.rs`) burns every boundary
+  that shows an item frame with `burned_uyva(video, width, height, frame,
+  gen_ts_ns)`: the same `geometry` and modules, into a COPY
+  (`paint_uyva` = `paint_uyvy` on the UYVY plane — the luma bytes of the
+  square by module, 16 / 235; the U and V of every pair the square covers
+  128, at a 1 px module the pair its odd edge ends in too — and alpha 255
+  over the square, so the burn reads even over a pillarbox's transparent
+  bar: it sits top-right). On the canvas the burn is painted after the
+  UYVA conversion. From the GPU it goes out with the boundary it shows:
+  its item frame and wire stamp travel with the held pair, one slot late.
+  The NV12 painter (`paint` / `burned`) and `burned_uyvy` are deleted.
+- `program_burn_tests_uyvy.rs`: `paint_uyvy`'s bytes pixel by pixel, the
+  UYVA square opaque and nothing else, an rqrr round trip of
+  `burned_uyva`. `program_burn_tests.rs` decodes the burned UYVA picture's
+  luma (every odd byte of the UYVY plane) with rqrr 0.9.3 (camera-box's
+  decoder; dev-dependency WITHOUT default features, or it drags `image`
+  into the lock) on white, grey and black, over alpha 0, and next to two
   clip-like QRs.
 
 ## The item on air (`playback/program_item.rs`)

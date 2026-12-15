@@ -66,8 +66,14 @@ with pause and seek. Design: #362 comment.
   libx264 (ffmpeg turns it upright); every sound one-pass
   `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3 gets
   a black 1080p picture of its length; an image = **ONE picture**
-  (#378: `-vf <scale/pad> -frames:v 1 -r 1`, a 1 s clip, `PICTURE_MS`) and
-  1 s of silence. Measured on dev1 (load 3) for a 4032×3024 JPEG: 0.29 s /
+  (#378: `-vf <scale> -frames:v 1 -r 1`, a 1 s clip, `PICTURE_MS`) and
+  1 s of silence. #388: the image is scaled to FIT 1920×1080 with NO pad
+  (`convert::SCALE_FIT` = `scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p`;
+  checked with ffmpeg: 3001×4003 → 810×1080, 301×99 → 1920×632): the
+  file is the photo alone, its bars each output's fit, transparent on
+  Spout and NDI (`gpu-max.md`, `program-bus.md` "Transparent bars on
+  NDI"). Photos imported before keep their black-padded 1920×1080 files
+  and play as they did (whole, opaque bars: picture pixels). Measured on dev1 (load 3) for a 4032×3024 JPEG: 0.29 s /
   0.3 CPU-s, where the 2 h still (7200 pictures, `tpad` + `fps=1`) took
   19.3 s / 103 CPU-s here and 45-55 s on SNV. The import reads the made
   video back through ffmpeg and fails when it has no video stream. The
@@ -349,6 +355,23 @@ file twice plays two parts. A picture has none of them.
   1 s, its one picture at 0). A pause then ▶ seeks into the held tail: the
   #257 `frame_before_end` picture holds on from there to the end point.
 - An old 2 h file plays the same part: its own pictures to the end point.
+- **#388: a photo is placed WHOLE on every target.** MAX fills its width
+  with any non-16:9 picture (#267, `gpu-max.md`), which would crop a
+  portrait photo now that its file is not padded to 16:9. So the producer
+  marks a still's picture (`Part::still`, `SplitSyncedDecoder::is_still`,
+  `paced_producer::to_paced_frame_as`) with `SharedFrame::whole_picture`
+  (a faded copy, `Held::at_gain`, keeps it), `MaxPicture::side` passes it
+  on as `Nv12Picture::whole`, and the compositor places it by
+  `Fit::Aspect` on every target: the photo keeps its old geometry on the
+  wall (a portrait photo pillarboxed, never cropped), its bars now
+  transparent. A song and a video item keep MAX's fill. A photo decoded on
+  the GPU (`video_decode` = gpu, off by default, never on PP) is a ring
+  frame with no mark: MAX fills its width with it. Pinned:
+  `paced_producer_tests_trim.rs::a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not`,
+  `frame_buf` `only_a_whole_picture_is_marked_whole`,
+  `program_max_tests.rs::a_picture_is_the_jobs_own_frame_and_layout`,
+  sp-gpu `a_whole_picture_is_aspect_fitted_on_every_target`,
+  `convert_tests.rs::an_image_is_one_picture_fitted_into_1080p_with_no_pad`.
 - **Tests:** `split_sync_tests_still.rs` (5 s and 2 h holds, every sample
   once, the resume, past the end point), `pacer_tests_trim.rs`
   `a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally` (5 s and
