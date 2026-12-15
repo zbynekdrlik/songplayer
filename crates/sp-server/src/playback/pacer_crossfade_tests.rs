@@ -755,12 +755,15 @@ fn a_switch_with_nothing_on_the_wall_fades_the_item_in_from_black() {
     let mark = rig.rec.out.len();
     rig.play(&c, 8, 5);
     let out = rig.since(mark);
-    let preroll = out.len() - 5;
+    // The pre-roll's last service may be the item's first wait.
+    let preroll = out.iter().take_while(|(p, _)| p.ptr_eq(&rig.black)).count();
     assert!(preroll >= 2, "{preroll}");
     assert!(
-        out[..preroll]
-            .iter()
-            .all(|(p, x)| p.ptr_eq(&rig.black) && x.is_none()),
+        out[preroll..].iter().all(|(p, _)| p.ptr_eq(&c)),
+        "after the black pre-roll, the item's own pictures"
+    );
+    assert!(
+        out[..preroll].iter().all(|(_, x)| x.is_none()),
         "the pre-roll shows the black it fades in from"
     );
     let now = rig.pacer.preroll_counts();
