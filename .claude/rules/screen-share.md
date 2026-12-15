@@ -113,6 +113,14 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   store, used through `airuleset.py secret exec`, keys `*client_id*` /
   `*client_secret*`; `spsnv` refuses it), and Cloudflare 403s Python's
   default User-Agent.
+- **Every real share is a tunnel share** (#360 release review): a browser
+  offers `getDisplayMedia` only in a secure context, and the hall's own
+  addresses (`http://10.77.9.201:8920`, `sp.local`) are plain http, so a
+  notebook shares through `https://spsnv…` / `sp.newlevel.media` at the 1.5 s
+  target; the 400 ms LAN target is the post-deploy gate's own localhost. The
+  page's `SendPolicy.status` reads "low" under half the target but never
+  above `LOW_MS` 200 ms (a stall the deep buffer rode out is no slow link),
+  and a sound-less share waits its path's delay (`ShareInput.path_delay_s`).
 - **Order at a start / resume / skip: `reset`, then `set_ppm`, then
   `input_frames_next`.** A reset after the count was read left 33 ms of
   zeros and a full-level start, a pop after most underruns; the tests that

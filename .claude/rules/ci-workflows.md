@@ -844,3 +844,4 @@ pausing it (`POST /api/v1/playback/{source}/pause`), read the rig lease
 holds it, wait for that run to end — a pause mid-run makes SongPlayer's own
 A/V gate record digital silence and fail (CI 43529621238). Resume with
 `.../play` when the other run releases the lease.
+- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–15.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path and its renumber window). Read the holder at `http://dev1:8890/rig-lease.json` (`holder`, `expected_release_at`), wait until `held` is false, then `gh run rerun <id> --failed` — one rerun, the cause is known; never shorten the wait or skip the lease.
