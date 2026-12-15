@@ -431,19 +431,36 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   `Side::Black` and a fitted side the fit cannot draw (not whole NV12:
   painted all black) add to the black's weight. `Canvas::fit_cover` /
   `fade_cover` ask it for the picture `fit` / `fade` just made.
+  #388 review item 2 (ROZHODNUTÉ on #388): a side faded over black on the
+  producer (a presentation item's fade, `SharedFrame::faded` / `gain_q8`)
+  is that much black over the WHOLE canvas: `Cover::faded(gains)` moves
+  each side's q·(256 − g)/256 to the black's weight
+  (`program_output_canvas.rs`: the fit's picture, a blend's two, a mix's
+  two), so its bars fade in opaque black with it and its picture stays
+  opaque, the compositor's rule (`gpu-max.md`).
 - **The colour is straight.** The fused kernel still paints the NV12
   premultiplied composite (its pins untouched); where 0 < α < 1 — a pixel
   only one side of a two-picture fade covers — `uyva::straight` divides it
   around its black: Y′ = 16 + (Y′ − 16) / α, C = 128 + (C − 128) / α,
   rounded half up, saturated. NDI tells a receiver that cannot use alpha
   to "multiply the image against black": that gives back today's picture.
-  The GPU readback does the same in its shader (`gpu-max.md`).
+  The GPU readback does the same in its shader (`gpu-max.md`). Review item
+  8 (camera-box): at α 0 the colour is the black, Y 16 / C 128, whatever
+  was painted (`straight` returns the centre; the shader multiplies by 0),
+  so a receiver that drops the alpha (vdisplay, cg OBS at low latency)
+  shows black bars. Pinned on the wire:
+  `program_output_tests_fhd.rs::the_bars_on_ndi_stay_studio_black_in_the_uyvy_plane`.
 - **The conversion** `uyva::nv12_to_uyva_into(canvas, nv12, cover, pool,
   out)`: each UYVY row takes its luma row and the NV12 chroma row `y / 2`
   (4:2:0 → 4:2:2), a pair's chroma divided by its left pixel's α, in the
   sender's band pool (band i: rows `h·i/K .. h·(i+1)/K` of both planes).
   A picture that is not whole NV12 for the canvas converts as the black;
-  an odd last column is the black.
+  an odd last column is the black. Review item 4: the bands write `out`'s
+  spare capacity (`MaybeUninit::write`, every byte of their rows) and the
+  length is set once every band counted its rows done: no 6.2 MB memset
+  per boundary; the band slots are a fixed array (`MAX_UYVA_BANDS` 16),
+  each thread's row alphas a thread-local `Vec`: no allocation per
+  boundary.
 - **Where** (`program_output_canvas.rs`, an impl split of `ProgramOutput`,
   #388 moved the video side out of program_output.rs, at the cap):
   `submit_video` → `source_picture` / `paint_mix` (the canvas picture +

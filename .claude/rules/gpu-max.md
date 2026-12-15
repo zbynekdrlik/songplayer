@@ -152,10 +152,26 @@ below).
   - clear to `(0, 0, 0, Composition::clear_alpha())`: the weight of the
     composition's BLACK — `Black` 1, a plain `Picture` 0, a `Fade` the
     weight of its missing side(s) (pure, Linux-tested);
-  - each quad ADDS `saturate(rgb) · weight` AND its weight as alpha:
-    `compose.hlsl` returns `float4(rgb·w, w)`, blend one/one, write mask
-    RGBA;
+  - each quad ADDS `saturate(rgb) · weight` AND its alpha
+    (`Layer::alpha`, the cbuffer's `weight.y`): `compose.hlsl` returns
+    `float4(rgb·weight.x, weight.y)`, blend one/one, write mask RGBA;
   - where a quad does not reach (its bars), it adds nothing.
+  - **#388 review item 2 (ROZHODNUTÉ on #388, comment 7745585817): a
+    picture FADED over black on its own** (a presentation item's fade,
+    #376, or its fade in from black, #392: the producer darkens its bytes,
+    `nv12_fade`) carries its gain (`Nv12Picture::gain_q8`, Q8, 256 = none;
+    `Side::gain_q8`, a ring frame 256: an item that fades decodes into RAM).
+    It is the picture at g over the black at 1 − g across the WHOLE target,
+    bars included, like a program fade to Blank: the clear adds each
+    side's weight × (1 − g) (`clear_alpha`), its quad adds weight × g
+    (`Layer::alpha`). Its picture stays opaque, its bars go from
+    transparent to opaque black as it fades out, at gain 0 the frame is the
+    standby black. Its colour weight is unchanged (its bytes are already
+    darkened), so the RGB is as before. sp-server passes the gain
+    (`SharedFrame::faded` → `MaxPicture::side`, `program_max_picture.rs`).
+    Pins: `composition_tests.rs::a_faded_picture_s_black_covers_the_whole_target`,
+    `reference_tests.rs::a_faded_layer_adds_its_colour_and_only_its_own_alpha`,
+    WARP `tests/uyvy.rs::a_faded_4_by_3_picture_fades_its_bars_in_black`.
 
   So a fade is `from·(1 − w) + to·w` with black bars, like the CPU fade,
   and alpha is COVERAGE, premultiplied like the colour: a picture's bars
@@ -175,8 +191,12 @@ below).
   its width with a portrait photo (crop most of it); with it the photo
   keeps its old geometry (pillarboxed), its bars now transparent. sp-server
   marks a still's picture (`SharedFrame::whole_picture`, `MaxPicture::side`);
-  a ring frame (`Side::Gpu`) is never whole. Pinned:
-  `composition_tests.rs::a_whole_picture_is_aspect_fitted_on_every_target`.
+  #388 review item 1: a photo decoded GPU-resident (`video_decode` = gpu)
+  is a ring frame marked whole (`GpuFrame::into_whole`, a clone of the same
+  slot and id; `GpuFrame::is_whole` read by `Side::whole`), marked by
+  `paced_producer::to_paced_frame_as`. Pinned:
+  `composition_tests.rs::a_whole_picture_is_aspect_fitted_on_every_target`,
+  `a_ring_frame_marked_whole_is_aspect_fitted_on_every_target`.
 
 ## Colour, sampling and the CPU reference
 
@@ -187,7 +207,8 @@ below).
   Kr/Kb and pins BT.709's colour bars (each within ±1 of the ideal).
 - The constant buffer (`QuadConstants::to_bytes`) is 6 float4 registers
   (96 bytes): `rect` (NDC), `uv_rect` (texture coordinates, #267), `to_r`,
-  `to_g`, `to_b`, `weight`. `compose.hlsl`'s `cbuffer Quad` must match it
+  `to_g`, `to_b`, `weight` (x the blend weight, #388 y the alpha the quad
+  adds, `QuadConstants::new(.., (weight, alpha), ..)`). `compose.hlsl`'s `cbuffer Quad` must match it
   register for register. The shader compiles only on Windows, so
   `quad_tests.rs::the_hlsl_cbuffer_has_the_registers_in_the_same_order`
   reads the HLSL source on Linux: the declarations in this order, and each
@@ -202,7 +223,8 @@ below).
   with it, not with `nv12_mix` (which outputs NV12 at canvas resolution).
   #388: `reference::pixel(layers, clear_alpha, x, y)` models alpha the same
   way: the clear's (`Composition::clear_alpha`) stored, then each covering
-  layer's weight added, `a = unorm8(a/255 + w)`. `alpha_tolerance` = the
+  layer's alpha added, `a = unorm8(a/255 + α)` (`Layer::alpha`: its weight,
+  times its picture's own fade gain). `alpha_tolerance` = the
   colour's tolerance + 1 over a fractional clear (its float → UNORM store
   may round a half code either way): a picture's bars (clear 0) and the
   black (clear 1) are exact. The WARP harness (`tests/common`
@@ -1522,13 +1544,17 @@ names stay `enable_uyvy` / `read_uyvy`:
   slot (`win/uyvy.rs::pass_target`), both copied before the compose's one
   wait;
 - the shader makes each pixel's colour STRAIGHT first:
-  `saturate(rgb · (a > 0 ? 1/a : 1))` (`uyvy::straight`, the CPU model in
+  `saturate(rgb · (a > 0 ? 1/a : 0))` (`uyvy::straight`, the CPU model in
   f32): the target is premultiplied (the compositor adds each side at its
   weight). Only a pixel one side of a fade covers alone has 0 < α < 1; a
-  bar (α 0) stays black, an opaque pixel is as it was;
+  bar (α 0) is the black by construction (review item 8, camera-box: a
+  receiver that drops the alpha shows black bars), an opaque pixel is as it
+  was;
 - `read_uyvy` maps the UYVY staging into `out` (cleared), then APPENDS the
   alpha staging's rows (`textures::map_rows_into(…, clear)`, which now
-  sizes a texel by its format, `texel_bytes`: 2 for `R8G8_UNORM`). On an
+  sizes a texel by its format, the pure `readback::texel_bytes`: BGRA /
+  RGBA 4, `R8G8_UNORM` 2, any other format refused before the map, review
+  item 5; its DXGI values const-asserted against the SDK's). On an
   error `out` holds no whole picture (sp-server sends only on `Ok(true)`);
 - `uyvy::reference` = the UYVY rows, then the alpha rows
   (`uyvy::alpha_pair`: the pair's own alpha bytes, read exactly);

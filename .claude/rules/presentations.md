@@ -291,8 +291,17 @@ file twice plays two parts. A picture has none of them.
   point there is no fade-in (it would dip). The picture is scaled
   (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
   so the canvas, the blend, MAX, the preview and a program transition take
-  an ordinary picture. The producer holds the WHOLE picture and fades a copy
-  per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
+  an ordinary picture. #388 review item 2 (ROZHODNUTÉ on #388): the
+  darkened copy carries its gain (`SharedFrame::faded`, the weight
+  `sp_decoder::fade_weight` gave it), so every output fades the WHOLE
+  canvas to black with it, bars included (Spout: `Nv12Picture::gain_q8`
+  into `Composition::clear_alpha`; NDI: `Cover::faded`): a pillarboxed
+  photo fading out never leaves an opaque black box over transparent
+  bars; at the fade's end the frame is the standby black. A fade in from
+  black (#392) carries it the same way. Pinned:
+  `paced_producer_tests_from_black.rs::a_darkened_picture_carries_the_gain_it_was_darkened_at`,
+  `program_output_tests_fhd.rs::a_faded_4_by_3_picture_fades_its_bars_in_black_on_ndi`.
+  The producer holds the WHOLE picture and fades a copy per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
   1080p picture, 0.78 ms for 4K, only inside the fades.
 - **`video_decode` = gpu:** an item with a fade opens in the base mode
   (`video_hw_decode`): a ring frame has no bytes to scale. Fade 0 stays
@@ -366,7 +375,7 @@ file twice plays two parts. A picture has none of them.
   wall (a portrait photo pillarboxed, never cropped), its bars now
   transparent. A song and a video item keep MAX's fill. A photo decoded on
   the GPU (`video_decode` = gpu, off by default, never on PP) is a ring
-  frame with no mark: MAX fills its width with it. Pinned:
+  frame marked whole too (`GpuFrame::into_whole`, review item 1). Pinned:
   `paced_producer_tests_trim.rs::a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not`,
   `frame_buf` `only_a_whole_picture_is_marked_whole`,
   `program_max_tests.rs::a_picture_is_the_jobs_own_frame_and_layout`,
