@@ -10,6 +10,7 @@ fn picture(id: u64, width: u32, height: u32) -> Nv12Picture<'static> {
         height,
         stride: width,
         data: &[],
+        whole: false,
     }
 }
 

@@ -424,6 +424,16 @@ fn a_picture_is_the_jobs_own_frame_and_layout() {
         "the same bytes"
     );
     assert_eq!(nv12.data.len(), 48);
+    assert!(!nv12.whole, "a song's picture fills MAX's width");
+    // #388: a photo's picture is placed whole on every target.
+    let photo = MaxPicture {
+        video: SharedFrame::whole_picture(vec![7; 48]).into(),
+        ..picture
+    };
+    let Side::Cpu(nv12) = photo.side(43) else {
+        panic!("a CPU picture is uploaded");
+    };
+    assert!(nv12.whole, "the photo's mark reaches the compositor");
 }
 
 async fn settings_pool() -> sqlx::SqlitePool {

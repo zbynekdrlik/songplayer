@@ -172,6 +172,15 @@ impl<'a> Side<'a> {
         }
     }
 
+    /// #388: whether it is placed whole on every target
+    /// ([`Nv12Picture::whole`]); a ring frame never is.
+    pub fn whole(&self) -> bool {
+        match self {
+            Side::Cpu(picture) => picture.whole,
+            Side::Gpu(_) => false,
+        }
+    }
+
     /// The picture to upload; `None` for a ring frame.
     pub fn cpu(&self) -> Option<Nv12Picture<'a>> {
         match *self {
@@ -275,7 +284,8 @@ impl<'a> Composition<'a> {
 
     /// The quads to draw over a black `width`×`height` target, in draw
     /// order: the outgoing side, then the incoming one, each placed into
-    /// that target by `fit`. A side of weight 0 is not drawn (and not
+    /// that target by `fit` (#388: a [`Side::whole`] picture by
+    /// [`Fit::Aspect`], whatever `fit`). A side of weight 0 is not drawn (and not
     /// uploaded): the black has no layer, a plain picture one at weight 1.
     /// Whatever the target, the layers carry the same slots and sides
     /// (`pictures`, the tests' view).

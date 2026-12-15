@@ -140,8 +140,9 @@ impl MaxPicture {
     }
 
     /// The picture as the compositor draws it: a CPU picture uploaded,
-    /// labelled `id`; #279 P2: a ring frame sampled in place, labelled by
-    /// its own id (`id` unused).
+    /// labelled `id` (#388: placed whole on every target when it is a
+    /// photo's, `SharedFrame::is_whole`); #279 P2: a ring frame sampled in
+    /// place, labelled by its own id (`id` unused).
     pub fn side(&self, id: u64) -> Side<'_> {
         match &self.video {
             Picture::Cpu(frame) => Side::Cpu(Nv12Picture {
@@ -150,6 +151,7 @@ impl MaxPicture {
                 height: self.height,
                 stride: self.stride,
                 data: frame,
+                whole: frame.is_whole(),
             }),
             Picture::Gpu(frame) => Side::Gpu(frame),
         }

@@ -230,14 +230,19 @@ impl Held {
 
     /// The picture at `gain` of its item's fade (#376): itself at full gain,
     /// else a darker copy. The held one stays whole, so a picture that stands
-    /// goes through a fade in either direction with the sound.
+    /// goes through a fade in either direction with the sound. #388: the copy
+    /// of a photo's picture is placed whole too.
     fn at_gain(&self, gain: f32) -> Picture {
         match &self.video {
             Picture::Cpu(nv12) if gain < 1.0 => {
                 let mut faded = sp_decoder::frame_pool::take(nv12.len());
                 let luma = (self.stride * self.height) as usize;
                 fade_nv12_into(nv12, luma, gain, &mut faded);
-                Picture::Cpu(SharedFrame::new(faded))
+                Picture::Cpu(if nv12.is_whole() {
+                    SharedFrame::whole_picture(faded)
+                } else {
+                    SharedFrame::new(faded)
+                })
             }
             video => video.clone(),
         }
@@ -408,7 +413,8 @@ impl DecodeProducer {
             Synced::Frame(video, audio) => {
                 let ms = video.timestamp_ms;
                 let gain = decoder.gain_at(ms);
-                let mut next = self.frame((video, gain), audio, decoder.audio_ended(), taps);
+                let ended = decoder.audio_ended();
+                let mut next = self.frame((video, gain, decoder.is_still()), audio, ended, taps);
                 // #381: an item from between two pictures.
                 if let (Next::Item(item), Some(next_ms)) = (&mut next, decoder.next_picture_ms()) {
                     item.0.pts_ns -= to_the_grid_ns(next_ms.saturating_sub(ms));
@@ -438,10 +444,11 @@ impl DecodeProducer {
 
     /// A decoded frame: held whole, and handed on as the first step of the
     /// held picture, at its item's `gain` (#376; a song's is 1: the decoded
-    /// buffer itself, no copy).
+    /// buffer itself, no copy); #388: a photo's (`still`) marked to be placed
+    /// whole on every target.
     fn frame(
         &mut self,
-        (video, gain): (DecodedVideoFrame, f32),
+        (video, gain, still): (DecodedVideoFrame, f32, bool),
         audio: Vec<DecodedAudioFrame>,
         audio_ended: bool,
         taps: &DecodeTaps,
@@ -449,7 +456,7 @@ impl DecodeProducer {
         self.note_kind(&video);
         let ms = video.timestamp_ms;
         self.real_ms = ms;
-        self.held = Some(Held::of(&to_paced_frame(video, Vec::new(), 0)));
+        self.held = Some(Held::of(&to_paced_frame_as(video, Vec::new(), 0, still)));
         self.held_step((ms, gain), audio, audio_ended, taps)
     }
 
@@ -475,7 +482,8 @@ impl DecodeProducer {
             return Ok(Next::End);
         }
         if let Some(last) = before_end {
-            self.held = Some(Held::of(&to_paced_frame(last, Vec::new(), 0)));
+            let still = decoder.is_still();
+            self.held = Some(Held::of(&to_paced_frame_as(last, Vec::new(), 0, still)));
         }
         if self.held.is_none() {
             return Ok(Next::End);
@@ -613,6 +621,18 @@ pub fn to_paced_frame(
     audio: Vec<DecodedAudioFrame>,
     pts_offset_ms: u64,
 ) -> PacedFrame {
+    to_paced_frame_as(video, audio, pts_offset_ms, false)
+}
+
+/// [`to_paced_frame`], #388: a photo's picture (`whole`) marked to be
+/// placed whole on every target (`SharedFrame::whole_picture`). A frame in
+/// a ring slot carries no mark: `SP-program-MAX` fills its width with it.
+fn to_paced_frame_as(
+    video: DecodedVideoFrame,
+    audio: Vec<DecodedAudioFrame>,
+    pts_offset_ms: u64,
+    whole: bool,
+) -> PacedFrame {
     PacedFrame {
         pts_ns: pts_ns(video.timestamp_ms, pts_offset_ms),
         width: video.width,
@@ -624,6 +644,7 @@ pub fn to_paced_frame(
         // on last drop. #279 P3a: a frame in a ring slot travels as itself.
         video: match video.gpu {
             Some(frame) => Picture::Gpu(frame),
+            None if whole => Picture::Cpu(SharedFrame::whole_picture(video.data)),
             None => Picture::Cpu(SharedFrame::new(video.data)),
         },
         audio: paced_audio(audio, pts_offset_ms),

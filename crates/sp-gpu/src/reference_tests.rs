@@ -37,6 +37,7 @@ fn picture_a() -> Nv12Picture<'static> {
         height: 2,
         stride: 6,
         data: &A,
+        whole: false,
     }
 }
 
@@ -47,6 +48,7 @@ fn picture_b() -> Nv12Picture<'static> {
         height: 2,
         stride: 4,
         data: &B,
+        whole: false,
     }
 }
 

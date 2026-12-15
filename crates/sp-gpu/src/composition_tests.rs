@@ -20,6 +20,7 @@ fn nv12(id: u64, width: u32, height: u32) -> Nv12Picture<'static> {
         height,
         stride: width,
         data: &[],
+        whole: false,
     }
 }
 
@@ -85,6 +86,40 @@ fn a_4_by_3_picture_fills_max_s_whole_width() {
     // The PP song's own size (`MO3ucp2mBnM`, 2880×2160).
     let layers = Composition::Picture(picture(9, 2880, 2160)).layers();
     assert_eq!(summary(&layers), [(Slot::Outgoing, 9, FULL, CROP_4_3, 1.0)]);
+}
+
+/// #388: a presentation photo's picture is placed WHOLE on every target:
+/// its import no longer pads it to 16:9, so MAX pillarboxes a 4:3 photo as
+/// it did (columns 480..3360, the whole picture), never filling its width;
+/// in a fade with a song, each side keeps its own rule.
+#[test]
+fn a_whole_picture_is_aspect_fitted_on_every_target() {
+    let photo = Side::Cpu(Nv12Picture {
+        whole: true,
+        ..nv12(7, 1440, 1080)
+    });
+    assert!(photo.whole() && !picture(7, 1440, 1080).whole());
+    let layers = Composition::Picture(photo).layers();
+    assert_eq!(
+        summary(&layers),
+        [(Slot::Outgoing, 7, PILLARBOX, WHOLE, 1.0)]
+    );
+    let fhd = Composition::Picture(photo).layers_on(FHD_TARGET);
+    let bars = aspect_fit(1440, 1080, FHD_WIDTH, FHD_HEIGHT);
+    assert_eq!(summary(&fhd), [(Slot::Outgoing, 7, bars, WHOLE, 1.0)]);
+    let fade = Composition::Fade {
+        from: Some(picture(8, 1440, 1080)),
+        to: Some(photo),
+        weight_q8: 64,
+    };
+    assert_eq!(
+        summary(&fade.layers()),
+        [
+            (Slot::Outgoing, 8, FULL, CROP_4_3, 0.75),
+            (Slot::Incoming, 7, PILLARBOX, WHOLE, 0.25),
+        ],
+        "the song fills MAX's width, the photo is whole"
+    );
 }
 
 #[test]

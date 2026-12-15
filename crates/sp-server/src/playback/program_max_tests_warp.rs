@@ -153,6 +153,7 @@ fn nv12(job: &SubmitJob) -> Side<'_> {
         height: job.height,
         stride: job.stride,
         data: job.video.expect_cpu(),
+        whole: false,
     })
 }
 

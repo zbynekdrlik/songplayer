@@ -22,6 +22,12 @@ pub struct Nv12Picture<'a> {
     pub height: u32,
     pub stride: u32,
     pub data: &'a [u8],
+    /// #388: placed WHOLE on every target (`Fit::Aspect`), whatever the
+    /// target's own rule: a presentation photo, whose import no longer pads
+    /// it to 16:9, so `SP-program-MAX` pillarboxes a portrait photo as it
+    /// did, never filling its width with it (#267's rule for any other
+    /// picture).
+    pub whole: bool,
 }
 
 /// The picture's id, size and byte count — never its bytes (a 1440p picture

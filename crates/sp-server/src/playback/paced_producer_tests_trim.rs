@@ -197,3 +197,30 @@ fn a_photo_reports_the_time_it_stands_and_anything_else_its_file() {
     );
     assert_eq!(reported_duration_ms(60_000, &Part::default()), 60_000);
 }
+
+/// #388: a photo's picture (`Part::still`) is marked to be placed whole on
+/// every target (its import no longer pads it to 16:9), its faded steps
+/// (#376) too; a video item's and a song's never are.
+#[test]
+fn a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not() {
+    use crate::playback::picture::Picture;
+    for (still, whole) in [(false, false), (true, true)] {
+        let part = Part {
+            still,
+            fade_ms: 300,
+            ..t(None, Some(1_000))
+        };
+        let ms = every(0, 2_000, 100);
+        let mut dec = decoder(&ms, &ms, false);
+        let from = start_song(&mut dec, (None, part), 7).unwrap();
+        let mut p = DecodeProducer::new(from);
+        let out = items(&mut p, &mut dec);
+        assert!(out.len() > 3, "still {still}: {} items", out.len());
+        for (frame, ms, _) in &out {
+            let Picture::Cpu(picture) = &frame.video else {
+                panic!("a CPU picture");
+            };
+            assert_eq!(picture.is_whole(), whole, "still {still}, at {ms} ms");
+        }
+    }
+}

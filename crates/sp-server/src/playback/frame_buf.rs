@@ -33,17 +33,19 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SharedFrame(Arc<Shared>);
 
-/// The pixel buffer, and (#279 P3a) whether it is a standby black.
+/// The pixel buffer, and (#279 P3a) whether it is a standby black, and
+/// (#388) whether it is a picture placed whole on every target.
 struct Shared {
     buf: PooledBuf,
     black: bool,
+    whole: bool,
 }
 
 impl SharedFrame {
     /// Wrap owned pixels. One small `Arc` header allocation; the pixel buffer is
     /// MOVED in, never copied.
     pub fn new(data: Vec<u8>) -> Self {
-        Self::wrap(PooledBuf::from(data), false)
+        Self::wrap(PooledBuf::from(data), false, false)
     }
 
     /// Copy borrowed pixels into a buffer taken from `sp_decoder::frame_pool`
@@ -51,18 +53,33 @@ impl SharedFrame {
     /// byte copy, but never a fresh per-frame allocation. Recycled on the last
     /// drop like every other `SharedFrame`.
     pub fn copy_from_slice(src: &[u8]) -> Self {
-        Self::wrap(PooledBuf::copy_from_slice(src), false)
+        Self::wrap(PooledBuf::copy_from_slice(src), false, false)
     }
 
     /// #279 P3a: the standby NV12 black ([`BlackNv12`]'s), marked as such:
     /// MAX draws a boundary that shows it as `Composition::Black`, with no
     /// upload (`program_max_ids.rs`).
     pub fn standby_black(data: Vec<u8>) -> Self {
-        Self::wrap(PooledBuf::from(data), true)
+        Self::wrap(PooledBuf::from(data), true, false)
     }
 
-    fn wrap(buf: PooledBuf, black: bool) -> Self {
-        Self(Arc::new(Shared { buf, black }))
+    /// #388: a presentation photo's picture (`Part::still`), marked to be
+    /// placed WHOLE on every target: `SP-program-MAX` aspect-fits it
+    /// (`Nv12Picture::whole`), where it fills its width with any other
+    /// picture (#267). Its import no longer pads it to 16:9, so this keeps
+    /// a portrait photo pillarboxed on the wall, as it was, never cropped.
+    pub fn whole_picture(data: Vec<u8>) -> Self {
+        Self::wrap(PooledBuf::from(data), false, false)
+    }
+
+    fn wrap(buf: PooledBuf, black: bool, whole: bool) -> Self {
+        Self(Arc::new(Shared { buf, black, whole }))
+    }
+
+    /// #388: whether it is placed whole on every target
+    /// ([`Self::whole_picture`]).
+    pub fn is_whole(&self) -> bool {
+        self.0.whole
     }
 
     /// #279 P3a: whether it is the standby black ([`Self::standby_black`]).
@@ -196,6 +213,19 @@ mod tests {
 
     /// #279 P3a: only the standby black is marked; a frame of the same
     /// bytes is not, and the cache hands the marked one out again.
+    /// #388: only a photo's picture is placed whole; a clone keeps the mark.
+    #[test]
+    fn only_a_whole_picture_is_marked_whole() {
+        let photo = SharedFrame::whole_picture(vec![1u8; 6]);
+        assert!(photo.is_whole());
+        assert!(photo.clone().is_whole(), "a clone too");
+        assert!(!photo.is_standby_black());
+        assert_eq!(&photo[..], &[1u8; 6][..]);
+        assert!(!SharedFrame::new(vec![1u8; 6]).is_whole());
+        assert!(!SharedFrame::copy_from_slice(&photo).is_whole());
+        assert!(!SharedFrame::standby_black(vec![16u8; 6]).is_whole());
+    }
+
     #[test]
     fn only_the_standby_black_is_marked() {
         let mut cache = BlackNv12::default();
