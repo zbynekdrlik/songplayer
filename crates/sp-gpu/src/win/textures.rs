@@ -267,17 +267,29 @@ pub(super) fn read_back(
     let mut packed = Vec::new();
     unsafe { context.CopyResource(staging, source) };
     let rows = (width as usize * 4, height as usize);
-    map_rows_into(context, staging, 0, rows, &mut packed, |hresult| {
+    map_rows_into(context, staging, 0, rows, &mut packed, true, |hresult| {
         GpuError::from_hresult("Map", hresult)
     })?;
     Ok(packed)
 }
 
+/// #388: the bytes of one texel of a staging texture of `format`: 2 for
+/// the UYVA pass's alpha pairs (`R8G8_UNORM`), else 4 (BGRA, the UYVY
+/// pass's RGBA).
+fn texel_bytes(format: DXGI_FORMAT) -> usize {
+    if format == DXGI_FORMAT_R8G8_UNORM {
+        2
+    } else {
+        4
+    }
+}
+
 /// Map `staging` (subresource 0, a texture of 4 bytes a texel: BGRA, or the
-/// UYVY pass's RGBA) for reading with the map `flags`, put its
-/// first `row` bytes of each of its `rows` rows into `out` (cleared once
-/// the map succeeded, untouched on an error; the mapped rows may be
-/// padded), and unmap it. A failed `Map` is `map_error` of its HRESULT
+/// UYVY pass's RGBA; #388: or 2, the UYVA pass's alpha pairs) for reading
+/// with the map `flags`, put its first `row` bytes of each of its `rows`
+/// rows into `out` (#388: after what it holds, or cleared first with
+/// `clear`, once the map succeeded; untouched on an error; the mapped rows
+/// may be padded), and unmap it. A failed `Map` is `map_error` of its HRESULT
 /// (the caller names it, #279 P1a: the UYVY readback's `DO_NOT_WAIT` map,
 /// `uyvy::map_failed`). More rows or a longer row than the texture has, or
 /// a mapping that does not hold the rows, is [`GpuError::NoObject`]: the
@@ -289,11 +301,13 @@ pub(super) fn map_rows_into(
     flags: u32,
     (row, rows): (usize, usize),
     out: &mut Vec<u8>,
+    clear: bool,
     map_error: impl FnOnce(u32) -> GpuError,
 ) -> Result<(), GpuError> {
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { staging.GetDesc(&mut desc) };
-    let held = rows <= desc.Height as usize && row <= desc.Width as usize * 4;
+    let texel = texel_bytes(desc.Format);
+    let held = rows <= desc.Height as usize && row <= desc.Width as usize * texel;
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     unsafe { context.Map(staging, 0, D3D11_MAP_READ, flags, Some(&mut mapped)) }
         .map_err(|e| map_error(e.code().0 as u32))?;
@@ -301,13 +315,15 @@ pub(super) fn map_rows_into(
     let packed = match mapped_len(pitch, row, rows) {
         Some(len) if held && !mapped.pData.is_null() => {
             // SAFETY: the mapped staging texture holds its `desc.Height` ≥
-            // `rows` rows of `desc.Width × 4` ≥ `row` bytes, `pitch` bytes
+            // `rows` rows of `desc.Width × texel` ≥ `row` bytes, `pitch` bytes
             // apart (`pitch` ≥ `row`, `mapped_len`), so its first `len`
             // bytes end inside its last asked row, inside the mapping,
             // which stays mapped until the Unmap below.
             let bytes =
                 unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>().cast_const(), len) };
-            out.clear();
+            if clear {
+                out.clear();
+            }
             unpad_rows_into(bytes, pitch, row, rows, out)
         }
         _ => None,

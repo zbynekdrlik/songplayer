@@ -116,11 +116,6 @@ fn unorm(code: u8) -> f32 {
     f32::from(code) / 255.0
 }
 
-/// A BGRA pixel's (r, g, b) as the shader reads them.
-fn rgb(bgra: [u8; 4]) -> [f32; 3] {
-    [unorm(bgra[2]), unorm(bgra[1]), unorm(bgra[0])]
-}
-
 /// #388: a BGRA pixel's straight (r, g, b) as the shader makes them: its
 /// premultiplied colour times `1 / alpha` (1 at alpha 0: a bar's black stays
 /// black), saturated, in f32.
@@ -144,7 +139,7 @@ fn convert(row: [f32; 4], rgb: [f32; 3]) -> u8 {
 /// f32 maths, then the render target's rounding (`reference::unorm8`).
 pub fn pack_pair(left: [u8; 4], right: [u8; 4]) -> [u8; 4] {
     let [to_y, to_u, to_v] = rows_f32();
-    let (left, right) = (rgb(left), rgb(right));
+    let (left, right) = (straight(left), straight(right));
     let mean = [0, 1, 2].map(|c| (left[c] + right[c]) * 0.5);
     [
         convert(to_u, mean),
@@ -156,8 +151,8 @@ pub fn pack_pair(left: [u8; 4], right: [u8; 4]) -> [u8; 4] {
 
 /// #388: the pass's alpha for one pixel pair, its second render target's
 /// texel: the two pixels' own alpha bytes, read exactly.
-pub fn alpha_pair(_left: [u8; 4], _right: [u8; 4]) -> [u8; 2] {
-    [255, 255]
+pub fn alpha_pair(left: [u8; 4], right: [u8; 4]) -> [u8; 2] {
+    [left[3], right[3]]
 }
 
 /// What the pass writes for a `width`×`height` BGRA frame (`bgra`, rows

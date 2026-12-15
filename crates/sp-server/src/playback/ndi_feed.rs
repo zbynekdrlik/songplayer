@@ -67,17 +67,6 @@ pub const NDI_LATE_EVENTS: usize = 32;
 /// limited-range black, what the GPU's pass makes of the cleared target.
 pub const UYVY_BLACK_PAIR: [u8; 4] = [128, 16, 128, 16];
 
-/// The bytes of a `width`×`height` UYVY picture: two a pixel, packed rows.
-pub fn uyvy_len(width: u32, height: u32) -> usize {
-    width as usize * 2 * height as usize
-}
-
-/// A `width`×`height` UYVY black (`width / 2` pairs a row, `height` rows).
-pub fn black_uyvy(width: u32, height: u32) -> Vec<u8> {
-    let pairs = (width / 2) as usize * height as usize;
-    UYVY_BLACK_PAIR.repeat(pairs)
-}
-
 /// #388: a `width`×`height` UYVA black (`width / 2` UYVY black pairs a row,
 /// `height` rows, then the alpha plane, all 255): the standby black is
 /// opaque (`program_canvas::uyva`).
@@ -88,26 +77,15 @@ pub fn black_uyva(width: u32, height: u32) -> Vec<u8> {
     black
 }
 
-/// #388: the UYVA black, built once for a size and handed out by `Arc`
-/// clone, as [`BlackUyvy`].
+/// The UYVA black, built once for a size and handed out by `Arc` clone (a
+/// different size builds it again): every boundary that needs it sends the
+/// same allocation (`frame_buf::PerSize`, the NV12 black's cache).
 #[derive(Debug, Default)]
 pub struct BlackUyva(PerSize);
 
 impl BlackUyva {
     pub fn get(&mut self, width: u32, height: u32) -> SharedFrame {
         self.0.get(width, height, black_uyva)
-    }
-}
-
-/// The UYVY black, built once for a size and handed out by `Arc` clone (a
-/// different size builds it again): every boundary that needs it sends the
-/// same allocation (`frame_buf::PerSize`, the NV12 black's cache).
-#[derive(Debug, Default)]
-pub struct BlackUyvy(PerSize);
-
-impl BlackUyvy {
-    pub fn get(&mut self, width: u32, height: u32) -> SharedFrame {
-        self.0.get(width, height, black_uyvy)
     }
 }
 
@@ -364,12 +342,9 @@ pub fn delay_slots(source: NdiSource) -> u32 {
     }
 }
 
-/// The FourCC `source` sends.
-pub fn fourcc(source: NdiSource) -> &'static str {
-    match source {
-        NdiSource::Gpu => "UYVY",
-        NdiSource::Cpu => "NV12",
-    }
+/// The FourCC `source` sends (#388: UYVA from both, the bars transparent).
+pub fn fourcc(_source: NdiSource) -> &'static str {
+    "UYVA"
 }
 
 /// `GET /api/v1/program` → `ndi` (#279 P1b).
