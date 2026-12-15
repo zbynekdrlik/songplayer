@@ -1387,7 +1387,8 @@ existing ASIO output UNCHANGED — `AsioWorker` / `run_asio_worker`, the
 `asio_win` device and its callback slots, the servo, the ASRC, the splice,
 the ring, `asio_hold`, the parked-driver rule. Only the block source and the
 status sink are new. Why a Tauri bin and not an sp-server one: Tauri's NSIS
-bundle installs every non-main bin of its package next to `SongPlayer.exe`
+bundle installs every non-main bin of its package next to the main exe
+(`MediaPlayer.exe` since #361, `SongPlayer.exe` before)
 (tauri-cli 2.12 `get_binaries`: every `[[bin]]` + `src/bin/*.rs`;
 tauri-bundler 2.10 `generate_binaries_data`: every non-main one into
 `$INSTDIR`), it is built by the same `cargo tauri build` with SongPlayer's
@@ -1604,7 +1605,7 @@ a `POST /api/v1/youtube/probe` and a `POST /api/v1/playlists/<id>/sync`
 cause 0 resyncs and 0 hard re-centres on out-2 (Waves SoundGrid), the
 10-min periodic sync passes silently on LV1, Dante out-3 stays clean;
 `Get-Process sp-audio-host` runs at High, is gone after
-`taskkill /F /IM SongPlayer.exe`.
+`taskkill /F /IM SongPlayer.exe` (the exe is `MediaPlayer.exe` since #361).
 
 **Notices.** rtrb 0.4.0 (MIT OR Apache-2.0; its LICENSE-MIT has no copyright
 line, its Cargo.toml names the authors), azo 0.4.0 and azo-sys 0.3.2 (MIT,

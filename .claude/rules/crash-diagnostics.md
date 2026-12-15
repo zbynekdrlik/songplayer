@@ -66,6 +66,12 @@ UTC SongPlayer 0.49.0-dev, and again 2026-09-21 13:15:40 UTC 0.47.0 (32 MB
 The box therefore has Windows Error Reporting LocalDumps for `SongPlayer.exe`:
 `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\SongPlayer.exe`
 (`DumpFolder=C:\ProgramData\SongPlayer\dumps`, `DumpType=1` mini, `DumpCount=5`).
+**#361: the exe is `MediaPlayer.exe`.** WER keys LocalDumps by the exe's file
+name, so the deploy's cut-over (`scripts/product-cutover.ps1`, `ci-workflows.md`
+"#361") copies that key to `LocalDumps\MediaPlayer.exe` once (same values, the
+same dumps folder); a box that never had the key gets none. Dumps are then
+`MediaPlayer.exe.<pid>.dmp`; `scripts/analyze_minidump.py` lists either exe
+first.
 **Never ship a "fix" for an abort without one of the two artifacts** (a panic log
 or a dump read).
 
@@ -93,10 +99,11 @@ or a dump read).
    ```
    It prints the exception record (code + named fast-fail subcode), the faulting
    thread's return-address scan (`module+offset` frames — system DLLs and
-   `SongPlayer.exe` are recognisable by module even without symbols), the module
+   `MediaPlayer.exe` are recognisable by module even without symbols), the module
    list, and the SystemInfo/MiscInfo streams. **Symbols:** the CI run's
-   `songplayer-pdb` artifact (retention 30 d) matches the DEPLOYED build, so a
-   `SongPlayer.exe+<offset>` frame now resolves to `file:line` against that PDB.
+   `songplayer-pdb` artifact (retention 30 d; the artifact keeps its name, the
+   file is `MediaPlayer.pdb` since #361) matches the DEPLOYED build, so a
+   `MediaPlayer.exe+<offset>` frame now resolves to `file:line` against that PDB.
 4. **The main log** lives at `C:\ProgramData\SongPlayer\songplayer.<YYYY-MM-DD>.log`
    (the data-dir ROOT, NOT a `logs\` subfolder); grep it around the crash time and
    for `target=panic`.

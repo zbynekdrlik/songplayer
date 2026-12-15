@@ -170,7 +170,7 @@ process for this.
     `firewall_block_outside_group` (names), `firewall_group_incomplete`
     (`rules` = the count) or `unreadable:firewall_rules`.
   - Items 2's interface binding (`Dante70`) and 4 (no rule names
-    SongPlayer.exe) are read by the setup script only (the filter classes
+    the app's exe, MediaPlayer.exe or SongPlayer.exe, #361) are read by the setup script only (the filter classes
     are separate WMI associations; the cmdlets read them directly).
 - **Defender**: `root\Microsoft\Windows\Defender` `MSFT_MpComputerStatus`
   `RealTimeProtectionEnabled`, `AMRunningMode`, `AntivirusEnabled`
@@ -624,7 +624,8 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
   one: facts an older `-SaveFacts` wrote, read the box again),
   plus the script's own `firewall_group_interface` (a group rule not bound
   to `Dante70` alone) and `firewall_group_songplayer` (a group rule whose
-  program's file name is SongPlayer.exe, case ignored).
+  program's file name is the app's exe, `MediaPlayer.exe` or (before #361)
+  `SongPlayer.exe`, case ignored; the code keeps its name).
   Creating a group stays dstack's job; the script does not run dstack's
   `dante-leg.ps1 -Mode check` (the tool is not on the box).
   Not here: the NIC driver swap (lane 3), the Dante adapter, CPU
@@ -662,13 +663,15 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
   the console user (Interactive, Highest), SongPlayer's task runs as
   `Resolume` on SNV (ci.yml registers it) and `newlevel` at PP (phase 0) —
   which user the runner is on each box was not read (no box is touched by
-  this lane). So the script never assumes: it takes the `SongPlayer`
-  scheduled task's principal (`UserId`, a SID or an account translated to
+  this lane). So the script never assumes: it takes the app's scheduled
+  task's principal (#361: the task `MediaPlayer`, else `SongPlayer`: the
+  profile runs before the deploy's cut-over moves the task, so the first
+  deploy after the rename reads the old one) (`UserId`, a SID or an account translated to
   one), and that user's AppData: this process's own when it is that user,
   else the loaded hive's `User Shell Folders\AppData` with `%USERPROFILE%`
   = `ProfileList\<SID>\ProfileImagePath`, else `<profile>\AppData\Roaming`.
-  No task yet (a new PC): the user running the script. Two tasks named
-  SongPlayer: unreadable.
+  No task yet (a new PC): the user running the script. Two tasks of the
+  chosen name: unreadable.
 - **Where it runs** (between the stop and the start, never while SongPlayer
   runs; `scripts/tests/test_setup_prod_pc_workflows.py` walks every
   PowerShell step of both workflows in order and fails on a start after a

@@ -392,9 +392,9 @@ anchors are on #223 (comment 5984577044).
   `tauri_build::build()` with default attributes, and tauri-build 2.x
   `WindowsAttributes::new()` embeds `windows-app-manifest.xml` (resource
   #1, RT_MANIFEST), which depends on `Microsoft.Windows.Common-Controls`
-  6.0.0.0 (read in tauri-build 2.5.6 and 2.7.0). Since S2 SongPlayer.exe
-  links sp-gpu, so the CI step "Check SongPlayer.exe declares
-  Common-Controls 6.0" (`ci.yml`, Build Tauri job) reads the built exe's
+  6.0.0.0 (read in tauri-build 2.5.6 and 2.7.0). Since S2 the app's exe
+  (`MediaPlayer.exe` since #361) links sp-gpu, so the CI step "Check
+  MediaPlayer.exe and sp-audio-host.exe declare Common-Controls 6.0" (`ci.yml`, Build Tauri job) reads the built exe's
   embedded manifest back with the Windows SDK's `mt.exe
   -inputresource:<exe>;#1` and fails without the declaration: a build.rs
   or tauri-build change can never ship an exe that does not start.

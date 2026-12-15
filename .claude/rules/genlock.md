@@ -638,7 +638,7 @@ first capped job, and logs
   `create_and_destroy_of_other_handles_proceed_while_one_handle_is_blocked`
   fail on that shape.
 
-**The SongPlayer task runs with `-RunLevel Highest`** (the `ci.yml` Deploy step
+**The app's task (`MediaPlayer` since #361) runs with `-RunLevel Highest`** (the `ci.yml` Deploy step
 "Configure auto-start and launch").
 
 - **Why.** `Resolume` is an Administrator. A `Limited` task gets the filtered
