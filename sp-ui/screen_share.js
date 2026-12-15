@@ -28,6 +28,9 @@ const PIECE_BYTES = 8 * 1024;
 const WINDOW_BYTES = 48 * 1024;
 // No new picture while one has waited this long.
 const HOLD_MS = 150;
+// The deepest server buffer that reads as a link behind: half the LAN's
+// 400 ms target (a deeper target keeps this floor, #360 review).
+const LOW_MS = 200;
 // The stretch of pictures the bitrate is judged by, and the clean time
 // before it goes up (doubled after a raise that failed).
 const JUDGE_MS = 2000;
@@ -245,11 +248,16 @@ export class SendPolicy {
   // it counts only while ordinary pictures wait here too (`ageMs`). The
   // pictures then wait half a second, the bitrate falls at most every
   // JUDGE_MS.
+  //
+  // "Low" is under half the target, never above LOW_MS (#360 review): a
+  // tunnel share holds 1.5 s, and a stall that deep buffer absorbed is jitter,
+  // not a slow link; one that really carries less drains it on past LOW_MS.
   status(s, ageMs, nowMs) {
     if (!s.has_audio) return;
     this.depthMs = Math.max(this.depthMs, s.buffer_ms);
     const behind = this.depthMs - s.buffer_ms >= s.target_ms / 5 || ageMs > HOLD_MS;
-    const low = s.state === "playing" && s.buffer_ms < s.target_ms / 2 && behind;
+    const lowMs = Math.min(s.target_ms / 2, LOW_MS);
+    const low = s.state === "playing" && s.buffer_ms < lowMs && behind;
     if (!low && s.state !== "refilling") return;
     this.depthMs = s.buffer_ms;
     this.holdUntilMs = nowMs + 500;

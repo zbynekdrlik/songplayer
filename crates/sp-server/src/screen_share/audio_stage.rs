@@ -213,7 +213,9 @@ impl AudioStage {
         }
     }
 
-    /// A session on the LAN: [`AudioStage::start_on`] with [`SharePath::Lan`].
+    /// A session on the LAN: [`AudioStage::start_on`] with [`SharePath::Lan`]
+    /// (the tests' shorthand; production starts by the session's path).
+    #[cfg(test)]
     pub fn start(&mut self, rate_hz: u32, epoch: u64) -> Result<(), String> {
         self.start_on(rate_hz, epoch, SharePath::Lan)
     }

@@ -483,3 +483,22 @@ fn a_backlog_is_drained_by_the_ratio() {
 fn fill_frames(p: &mut Playout, n: usize) {
     p.push(0, &level(n, 0.5));
 }
+
+/// #360 review: a tunnel session's target never shrinks under its start
+/// (clean for well past the shrink time, on a clock from 0).
+#[test]
+fn a_tunnel_sessions_target_never_shrinks_under_its_start() {
+    use super::SharePath;
+    let mut s = AudioStage::new();
+    s.start_on(48_000, 0, SharePath::Tunnel).unwrap();
+    let mut p = Playout::new(48_000);
+    let mut t = 0.0;
+    while t < SHRINK_AFTER_S + 5.0 * SHRINK_EVERY_S {
+        if p.frames() < 96_000 {
+            fill(&mut p, (t * 1e6) as i64, 2.0);
+        }
+        s.step(t, &mut p);
+        assert_eq!(s.target_s(), MAX_TARGET_S, "at {t} s");
+        t += 1.0;
+    }
+}

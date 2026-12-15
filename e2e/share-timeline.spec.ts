@@ -743,3 +743,18 @@ test("a text is counted in the bytes the socket counts", () => {
     s.done();
   }
 });
+
+test("a stall a tunnel share's deep buffer absorbed is no sign of a slow link (#360 review)", () => {
+  // A tunnel share holds 1500 ms; a 0.9 s stall leaves about 600 ms, then the
+  // buffer refills. That is jitter, not bandwidth: no held pictures, no cut.
+  const st = (buffer_ms: number, state = "playing") => ({ has_audio: true, state, buffer_ms, target_ms: 1500 });
+  const p = new SendPolicy(0);
+  p.status(st(1500), 0, 0);
+  p.status(st(600), 0, 5000);
+  expect(p.bitrate).toBe(6_000_000);
+  expect(p.allow(0, false, 5001)).toBe(true);
+  // A link that really carries less drains it on: under 200 ms it reacts.
+  p.status(st(199), 0, 9000);
+  expect(p.bitrate).toBe(4_200_000);
+  expect(p.allow(0, false, 9001)).toBe(false);
+});

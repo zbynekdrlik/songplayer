@@ -46,6 +46,9 @@ pub struct ShareInput {
     /// The stage's faults already logged: underruns, skips.
     logged: (u64, u64),
     has_audio: bool,
+    /// The session's path's start target, s: a sound-less share places its
+    /// pictures at this delay too (#360 review).
+    path_delay_s: f64,
     current: Option<SharePicture>,
     standby: SharedFrame,
     standby_w: u32,
@@ -69,6 +72,7 @@ impl ShareInput {
             applied_epoch: None,
             logged: (0, 0),
             has_audio: false,
+            path_delay_s: super::audio_stage::BASE_TARGET_S,
             current: None,
             standby: SharedFrame::new(black),
             standby_w,
@@ -103,6 +107,7 @@ impl ShareInput {
         match session {
             Some(s) => {
                 self.has_audio = s.audio_rate.is_some();
+                self.path_delay_s = s.path.start_target_s();
                 info!(generation = s.generation, sharer = %s.name, rate = ?s.audio_rate, path = ?s.path, "screen share: session on the input");
                 if let Some(rate) = s.audio_rate
                     && let Err(e) = self.stage.start_on(rate, s.epoch, s.path)
@@ -114,6 +119,7 @@ impl ShareInput {
             None => {
                 info!("screen share: the session left the input");
                 self.has_audio = false;
+                self.path_delay_s = super::audio_stage::BASE_TARGET_S;
             }
         }
     }
@@ -134,7 +140,9 @@ impl ShareInput {
         // the pictures go by their arrival, at the delay the sound would have.
         let play_ts = audio_ts.filter(|_| self.has_audio).or_else(|| {
             self.applied?;
-            let delay_us = (self.stage.target_s() * 1e6) as i64;
+            // #360 review: a sound-less share waits its path's delay too.
+            let delay_s = self.stage.target_s().max(self.path_delay_s);
+            let delay_us = (delay_s * 1e6) as i64;
             self.shared.arrival_play_ts(boundary_100ns / 10, delay_us)
         });
         if let Some(ts) = play_ts {
