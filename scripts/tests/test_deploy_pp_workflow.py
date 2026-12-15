@@ -250,7 +250,11 @@ def test_songplayer_is_started_again_whatever_happened_before():
     assert "did not come back" in start
     conditions = _conditions(text)
     assert [c for c in conditions if "always()" in c] == ["if: always()"]
-    assert not [c for c in conditions if "cancelled()" in c]
+    # #361 review: the one `!cancelled()` is the profile step's (it runs
+    # after a failed cut-over once the install worked, never after a cancel).
+    assert [c for c in conditions if "cancelled()" in c] == [
+        "if: ${{ !cancelled() && steps.install.outcome == 'success' }}"
+    ]
 
 
 def test_a_folded_condition_is_read_whole():
