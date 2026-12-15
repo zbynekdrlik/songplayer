@@ -200,6 +200,13 @@ impl Pacer {
     /// earlier hold. Without a fill (no pre-roll ran) it is a plain `anchor`.
     /// #150: the seek is counted once its first fresh frame goes out
     /// ([`count_settled_seek`](Pacer::count_settled_seek)).
+    ///
+    /// #392: the new grid starts on the first boundary NOT yet serviced,
+    /// by the scheduler's own latch (the pending boundary stands; init or a
+    /// backward step re-latch strictly after now). The paused emit loop
+    /// reads a seek right after its wait, that boundary due and not
+    /// serviced: anchoring strictly after now skipped it, a hole the
+    /// program bus filled with its own black (SNV walk 15.12.2026).
     pub fn anchor_seek(&mut self) {
         let held = self.last_frame.take().map(|f| FillFrame {
             width: f.width,
@@ -207,7 +214,13 @@ impl Pacer {
             stride: f.stride,
             video: f.video,
         });
-        self.anchor();
+        if self.interval_100ns == 0 {
+            self.anchor();
+        } else {
+            let now = self.now_100ns();
+            let pending = self.next_boundary_100ns;
+            self.anchor_at(super::latched_boundary_100ns(now, pending, self.grid_fps));
+        }
         self.seek_settling = true;
         if let Some(fill) = self.standby_fill.as_mut() {
             // #391 review: a seek before a crossfading item's first picture
