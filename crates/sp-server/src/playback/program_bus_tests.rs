@@ -11,7 +11,9 @@
 use super::*;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::paced_output::offer_to_bus;
+use crate::playback::program_canvas::uyva::{Cover, uyva_of};
 use crate::playback::program_output::ProgramOutput;
+use crate::playback::program_transition::Layout;
 use crate::playback::submit_handoff::SubmitJob;
 use sp_core::genlock::{
     GENLOCK_GRID_FPS, floor_boundary_100ns, interval_100ns, strict_next_boundary_100ns,
@@ -153,7 +155,7 @@ pub(super) fn shown_dims(out: &Program) -> Vec<String> {
     );
     assert!(
         wire.iter()
-            .all(|c| c == "send_video_async(42,NV12,2x2,stride=2,30/1)"),
+            .all(|c| c == "send_video_async(42,UYVA,2x2,stride=4,30/1)"),
         "#223: every picture on the wire is the 2×2 canvas: {wire:?}"
     );
     out.shown.clone()
@@ -230,7 +232,7 @@ fn a_cut_is_contiguous_with_one_pair_per_boundary() {
     );
     for pair in sends.chunks(2) {
         assert!(pair[0].starts_with("send_audio(42,sr=48000,ch=2,spc=1600)"));
-        assert!(pair[1].starts_with("send_video_async(42,NV12,"));
+        assert!(pair[1].starts_with("send_video_async(42,UYVA,"));
     }
     // The program forwards the source's own audio stamps, unchanged.
     let audio: Vec<i64> = (1..=12).map(|k| b(k) + 2 * MS).collect();
@@ -284,7 +286,8 @@ fn a_ring_frame_crosses_the_bus_by_arc_and_the_canvas_shows_black() {
     assert_eq!(shown_dims(&out), dims(&[("4x2", 3)]));
     assert_eq!(out.out.canvas_misses(), 3, "the canvas missed each one");
     let black = out.out.wire_frame().map(|f| f[..].to_vec());
-    assert_eq!(black, Some(vec![16, 16, 16, 16, 128, 128]), "its black");
+    let uyva_black = vec![128, 16, 128, 16, 128, 16, 128, 16, 255, 255, 255, 255];
+    assert_eq!(black, Some(uyva_black), "its black (#388: opaque UYVA)");
     let audio: Vec<i64> = (1..=3).map(|k| b(k) + 2 * MS).collect();
     assert_eq!(backend.audio_timecodes(), audio, "the source's own audio");
     assert_eq!(core.status().health.forwarded, 3);
@@ -349,11 +352,18 @@ fn a_cut_to_an_idle_source_carries_its_standby_pair() {
     }
     assert_eq!(backend.video_timecodes(), stamps(1..=10));
     assert_eq!(shown_dims(&out), dims(&[("4x2", 6), ("2x2", 4)]));
-    let last = backend.last_async_video_slice().expect("a video was sent");
+    // #388: B's own standby black, as UYVA (converted: a copy, opaque).
+    let canvas = Layout {
+        width: 2,
+        height: 2,
+        stride: 2,
+        len: 6,
+    };
+    let wire = out.out.wire_frame().expect("a video was sent");
     assert_eq!(
-        last,
-        (b_black.as_ptr() as usize, b_black.len()),
-        "the program sends B's own standby black (zero copy)"
+        wire[..],
+        uyva_of(canvas, &b_black, &Cover::opaque())[..],
+        "the program sends B's own standby black"
     );
     assert!(
         backend.last_audio_planar().iter().all(|&s| s == 0.0),

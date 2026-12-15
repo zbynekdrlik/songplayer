@@ -6,8 +6,8 @@
 
 use super::{
     MAP_CALL, RGB_FULL_TO_BT709_LIMITED, STILL_DRAWING_CALL, StagingRing, UYVY_CONSTANTS_BYTES,
-    UYVY_STAGING, UYVY_TOLERANCE, constants_bytes, map_failed, pack_pair, reference, rows_f32,
-    uyvy_size,
+    UYVY_STAGING, UYVY_TOLERANCE, alpha_pair, constants_bytes, map_failed, pack_pair, reference,
+    rows_f32, straight, uyvy_size,
 };
 use crate::color::{BT709_LIMITED_TO_FULL, KB, KR};
 use crate::error::{DXGI_ERROR_DEVICE_REMOVED, GpuError};
@@ -135,12 +135,28 @@ fn the_hlsl_cbuffer_loads_and_output_match_the_cpu_model() {
     let order = ["float4 to_y;", "float4 to_u;", "float4 to_v;"].map(at);
     assert!(order.windows(2).all(|p| p[0] < p[1]), "{order:?}");
     assert!(
-        hlsl.contains("float3 left = source_bgra.Load(int3(2 * texel.x, texel.y, 0)).rgb;"),
+        hlsl.contains("float4 left_pixel = source_bgra.Load(int3(2 * texel.x, texel.y, 0));"),
         "the left pixel is source column 2x"
     );
     assert!(
-        hlsl.contains("float3 right = source_bgra.Load(int3(2 * texel.x + 1, texel.y, 0)).rgb;"),
+        hlsl.contains("float4 right_pixel = source_bgra.Load(int3(2 * texel.x + 1, texel.y, 0));"),
         "the right pixel is source column 2x + 1"
+    );
+    // #388: each made straight (`straight`), the alphas the second target.
+    assert!(
+        hlsl.contains("float inverse = pixel.a > 0.0 ? 1.0 / pixel.a : 1.0;")
+            && hlsl.contains("return saturate(pixel.rgb * inverse);"),
+        "the colour times 1 / alpha, 1 at alpha 0"
+    );
+    assert!(
+        hlsl.contains("float3 left = straight(left_pixel);")
+            && hlsl.contains("float3 right = straight(right_pixel);"),
+        "both pixels made straight"
+    );
+    assert!(
+        hlsl.contains("float2 alpha : SV_Target1;")
+            && hlsl.contains("output.alpha = float2(left_pixel.a, right_pixel.a);"),
+        "the pair's alphas, A0 then A1, into the second render target"
     );
     assert!(
         hlsl.contains("float4 mean = float4((left + right) * 0.5, 1.0);"),
@@ -148,7 +164,7 @@ fn the_hlsl_cbuffer_loads_and_output_match_the_cpu_model() {
     );
     assert!(
         hlsl.contains(
-            "return saturate(float4(dot(to_u, mean), dot(to_y, float4(left, 1.0)), \
+            "output.pair = saturate(float4(dot(to_u, mean), dot(to_y, float4(left, 1.0)), \
              dot(to_v, mean), dot(to_y, float4(right, 1.0))));"
         ),
         "the texel is (U, Y0, V, Y1)"
@@ -214,11 +230,41 @@ fn a_pair_keeps_each_luma_and_shares_its_average_chroma() {
     );
 }
 
+/// #388: the target is premultiplied, NDI's alpha is not: a pixel's
+/// colour is divided by its alpha first; at alpha 0 (a bar's black) and 255
+/// it is as it is.
 #[test]
-fn the_alpha_byte_is_never_read() {
-    let opaque = pack_pair(bgra(200, 100, 50), bgra(10, 180, 240));
-    let clear = pack_pair([50, 100, 200, 0], [240, 180, 10, 7]);
-    assert_eq!(clear, opaque);
+fn a_pixel_s_colour_is_divided_by_its_alpha() {
+    assert_eq!(straight([0, 0, 0, 0]), [0.0; 3], "a bar's black");
+    assert_eq!(straight([255, 0, 128, 255]), [128.0 / 255.0, 0.0, 1.0]);
+    // Half a red at half alpha: red, whole.
+    let half = straight([0, 0, 128, 128]);
+    assert!((half[0] - 1.0).abs() < 1e-6, "{half:?}");
+    // A colour above its alpha (8-bit rounding) saturates.
+    assert_eq!(straight([0, 0, 130, 128])[0], 1.0);
+    // An alpha-0 pixel keeps its bytes, an opaque one too.
+    assert_eq!(straight([50, 100, 200, 0]), straight([50, 100, 200, 255]));
+    // A pair at half alpha packs the pair at full alpha, each colour
+    // made straight.
+    let premultiplied = pack_pair([25, 50, 100, 128], [5, 90, 120, 128]);
+    let full = pack_pair(bgra(199, 99, 50), bgra(239, 179, 10));
+    let close = premultiplied
+        .iter()
+        .zip(full)
+        .all(|(got, want)| got.abs_diff(want) <= 1);
+    assert!(close, "{premultiplied:?} vs {full:?}");
+    assert_ne!(
+        premultiplied,
+        pack_pair(bgra(100, 50, 25), bgra(120, 90, 5)),
+        "not the premultiplied colour"
+    );
+}
+
+/// #388: the second target's texel is the pair's two alpha bytes.
+#[test]
+fn the_alpha_texel_is_the_pair_s_own_alphas() {
+    assert_eq!(alpha_pair([1, 2, 3, 0], [4, 5, 6, 255]), [0, 255]);
+    assert_eq!(alpha_pair([1, 2, 3, 77], [4, 5, 6, 128]), [77, 128]);
 }
 
 /// A 4×2 frame (two pairs a row) whose buffer holds a third row: the
@@ -246,15 +292,26 @@ fn the_reference_packs_each_row_s_pairs() {
         [
             171, 63, 179, 32, 128, 235, 128, 16, // row 0
             128, 173, 128, 78, 137, 43, 120, 87, // row 1
+            255, 255, 255, 255, // #388: the alpha plane, row 0
+            255, 255, 255, 255, // row 1
         ]
     );
-    assert_eq!(uyvy.len(), 4 * 2 * 2, "2 bytes a pixel");
+    assert_eq!(uyvy.len(), 4 * 2 * 3, "#388: 3 bytes a pixel (UYVA)");
     // A 2×6 view of the same bytes: one pair a row, every row of it.
     let narrow = reference(&frame, 2, 6);
-    assert_eq!(narrow.len(), 6 * 4);
+    assert_eq!(narrow.len(), 6 * 6);
     assert_eq!(narrow[..4], [171, 63, 179, 32]);
     assert_eq!(narrow[4..8], [128, 235, 128, 16]);
-    assert_eq!(narrow[20..], pack_pair(bgra(7, 8, 9), bgra(10, 11, 12)));
+    assert_eq!(narrow[20..24], pack_pair(bgra(7, 8, 9), bgra(10, 11, 12)));
+    assert_eq!(narrow[24..], [255; 12]);
+    // #388: a transparent pixel's alpha byte lands in its place of the
+    // alpha plane (row 1, pixel 2).
+    let mut clear = frame.clone();
+    clear[(4 + 2) * 4 + 3] = 0;
+    assert_eq!(
+        reference(&clear, 4, 2)[16..],
+        [255, 255, 255, 255, 255, 255, 0, 255]
+    );
 }
 
 #[test]
@@ -262,7 +319,7 @@ fn a_short_or_empty_frame_gives_the_rows_it_has() {
     let frame: Vec<u8> = [bgra(255, 0, 0), bgra(0, 0, 255)].concat();
     assert_eq!(
         reference(&frame, 2, 3),
-        [171, 63, 179, 32],
+        [171, 63, 179, 32, 255, 255],
         "one row of three"
     );
     assert!(reference(&[], 2, 3).is_empty());
@@ -273,7 +330,7 @@ fn a_short_or_empty_frame_gives_the_rows_it_has() {
 #[test]
 fn an_odd_last_column_is_left_out() {
     let frame: Vec<u8> = [bgra(255, 0, 0), bgra(0, 0, 255), bgra(9, 9, 9)].concat();
-    assert_eq!(reference(&frame, 3, 1), [171, 63, 179, 32]);
+    assert_eq!(reference(&frame, 3, 1), [171, 63, 179, 32, 255, 255]);
 }
 
 #[test]

@@ -258,6 +258,39 @@ fn convert_band(band: Band<'_>, w: usize, planes: Option<Planes<'_>>, cover: &Co
     }
 }
 
+/// The tests' shorthand: `nv12` (a `canvas` picture) as the UYVA NDI gets
+/// for it, covered by `cover`, in one band.
+#[cfg(test)]
+pub(crate) fn uyva_of(canvas: Layout, nv12: &[u8], cover: &Cover) -> Vec<u8> {
+    let pool = BandPool::new("uyva-of", 1);
+    let mut out = Vec::new();
+    nv12_to_uyva_into(canvas, nv12, cover, &pool, &mut out);
+    out
+}
+
+/// The tests' inverse of an opaque conversion: the NV12 picture (stride
+/// `width`) whose UYVA is `uyva` — each luma from its UYVY byte, each chroma
+/// pair from its even row (a UYVY row repeats its NV12 chroma row). Exact
+/// where alpha is 0 or 1.
+#[cfg(test)]
+pub(crate) fn nv12_of_uyva(uyva: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let uyvy = &uyva[..2 * w * h];
+    let mut nv12: Vec<u8> = uyvy.iter().skip(1).step_by(2).copied().collect();
+    for row in uyvy.chunks(2 * w).step_by(2) {
+        for pair in row.chunks(4) {
+            nv12.extend([pair[0], pair[2]]);
+        }
+    }
+    nv12
+}
+
+/// The tests' view of a UYVA picture's alpha plane.
+#[cfg(test)]
+pub(crate) fn alpha_of(uyva: &[u8], width: u32, height: u32) -> &[u8] {
+    &uyva[2 * width as usize * height as usize..]
+}
+
 /// A row of UYVY black.
 fn black_row(uyvy: &mut [u8]) {
     for (i, byte) in uyvy.iter_mut().enumerate() {

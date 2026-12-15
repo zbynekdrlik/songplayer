@@ -18,6 +18,7 @@ use crate::playback::fleet_shift;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::program_burn;
 use crate::playback::program_bus::{PROGRAM_NDI_NAME, ProgramJob};
+use crate::playback::program_canvas::uyva::{Cover, uyva_of};
 use crate::playback::program_item::{ItemStatus, ProgramItem};
 use crate::playback::program_transition::{Layout, MixJob};
 use crate::playback::submit_handoff::SubmitJob;
@@ -101,10 +102,18 @@ fn wire(out: &ProgramOutput<MockNdiBackend>) -> SharedFrame {
         .expect("a picture was sent")
 }
 
-/// The burn of item frame `frame` on boundary `k`, painted on `picture`.
+/// #388: the NV12 canvas `picture` as NDI gets it: UYVA, opaque (every
+/// picture here fills the canvas).
+fn as_uyva(picture: &[u8]) -> Vec<u8> {
+    uyva_of(canvas(), picture, &Cover::opaque())
+}
+
+/// The burn of item frame `frame` on boundary `k`, painted on the NV12
+/// canvas `picture` as NDI gets it (#388: UYVA, its square opaque).
 fn expected_burn(picture: &[u8], frame: u32, k: u32) -> SharedFrame {
     let gen_ts_ns = fleet_shift::wire_100ns(boundary(k)) * 100;
-    program_burn::burned(picture, canvas(), frame, gen_ts_ns).expect("room on the FHD canvas")
+    program_burn::burned_uyva(&as_uyva(picture), W, H, frame, gen_ts_ns)
+        .expect("room on the FHD canvas")
 }
 
 #[test]
@@ -116,7 +125,10 @@ fn with_the_burn_off_the_canvas_picture_goes_out_as_it_is() {
         Some(PID),
         || 0,
     );
-    assert!(wire(&out).ptr_eq(&video), "the same allocation, no copy");
+    assert!(
+        wire(&out)[..] == as_uyva(&video)[..],
+        "the picture, no burn"
+    );
     assert_eq!(item.burned(), 0);
 }
 
@@ -132,7 +144,6 @@ fn with_the_burn_on_an_item_frame_carries_its_burn_in_a_copy() {
         || 0,
     );
     let sent = wire(&out);
-    assert!(!sent.ptr_eq(&video), "painted into a copy");
     assert!(
         video[..] == before[..],
         "the source's picture (MAX's) is untouched"
@@ -149,7 +160,7 @@ fn with_the_burn_on_an_item_frame_carries_its_burn_in_a_copy() {
         Some(PID),
         || 0,
     );
-    assert!(wire(&out).ptr_eq(&video));
+    assert!(wire(&out)[..] == as_uyva(&video)[..]);
     assert_eq!(item.burned(), 1);
 }
 
@@ -161,7 +172,10 @@ fn a_boundary_with_no_item_frame_carries_no_burn() {
     item.set_burn(true);
     let video = flat(255);
     out.serve(ProgramJob::Source(pair(&video, 0, None)), Some(PID), || 0);
-    assert!(wire(&out).ptr_eq(&video), "a standby pair as it came");
+    assert!(
+        wire(&out)[..] == as_uyva(&video)[..],
+        "a standby pair as it came"
+    );
     out.serve(
         ProgramJob::Standby {
             stamp_100ns: boundary(1),
@@ -169,7 +183,13 @@ fn a_boundary_with_no_item_frame_carries_no_burn() {
         Some(PID),
         || 0,
     );
-    assert!(wire(&out).iter().take((W * H) as usize).all(|&y| y == 16));
+    let lumas = wire(&out)
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .take((W * H) as usize)
+        .all(|&y| y == 16);
+    assert!(lumas, "the standby black (UYVA)");
     assert_eq!(item.burned(), 0);
 }
 

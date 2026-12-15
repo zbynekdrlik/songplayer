@@ -20,7 +20,7 @@ use super::tests::{
     Drawn, FakeGpu, UYVY_US, device_lost, fake_uyvy, not_registered, pic, picture, plain,
 };
 use super::{LogLine, MAX_LOG_EVERY_100NS, MAX_RETRY_BACKOFF, MaxWorker, PassLine};
-use crate::playback::ndi_feed::{UYVY_BLACK_PAIR, uyvy_len};
+use crate::playback::ndi_feed::{UYVY_BLACK_PAIR, uyva_len};
 use crate::playback::program_max::{MaxJob, MaxOut};
 
 /// MAX on or off, NDI from the GPU.
@@ -92,12 +92,14 @@ fn a_black_boundary_pushes_the_cached_black_and_maps_nothing() {
     assert_eq!(gpu.log().order, ["ndi on", "fhd draw", "fhd draw"]);
     let first = max.ndi.take(1).expect("the black of boundary 1");
     let second = max.ndi.take(2).expect("the black of boundary 2");
-    assert_eq!(first.len(), uyvy_len(1920, 1080));
-    assert_eq!(first.len(), 4_147_200);
+    assert_eq!(first.len(), uyva_len(1920, 1080));
+    assert_eq!(first.len(), 6_220_800, "#388: UYVA");
+    let (uyvy, alpha) = first.split_at(4_147_200);
     assert!(
-        first.chunks(4).all(|pair| pair == UYVY_BLACK_PAIR),
+        uyvy.chunks(4).all(|pair| pair == UYVY_BLACK_PAIR),
         "limited-range black pairs"
     );
+    assert!(alpha.iter().all(|&a| a == 255), "#388: opaque");
     assert!(second.ptr_eq(&first), "built once, the same allocation");
 }
 

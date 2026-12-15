@@ -15,7 +15,7 @@
 //! width (no black column at either side), while the FHD sender keeps the
 //! NDI `SP-program`'s bars. #279 P1b: then NDI `SP-program` from the GPU
 //! readback ([`check_ndi_from_the_readback`]): a 1920×1080 `ProgramOutput`
-//! in gpu mode sends each boundary one boundary late as UYVY, the FHD
+//! in gpu mode sends each boundary one boundary late as UYVA (#388), the FHD
 //! target's own picture, for a Source boundary and a fade.
 //!
 //! The readback takes no Spout mutex, so each picture is served until both
@@ -294,7 +294,7 @@ impl NdiRig {
 /// boundary `*next` on, each boundary once the one before was read back
 /// AND sent on the FHD Spout sender (so its picture is in the feed and the
 /// shared texture holds the same picture), three boundaries: the third
-/// sends the second's pair (one boundary late). Its NDI picture is UYVY,
+/// sends the second's pair (one boundary late). Its NDI picture is UYVA (#388),
 /// 1920×1080, stride 3840, and every byte is within `UYVY_TOLERANCE` of
 /// `sp_gpu::uyvy::reference` of the FHD target's own BGRA, read through the
 /// Spout FHD sender's texture (the same picture: every boundary served
@@ -318,7 +318,7 @@ fn check_ndi_from_the_readback(
     }
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVY),
+        Some(FourCCVideoType::UYVA),
         "{what}: NDI's picture is the readback"
     );
     let video = rig
@@ -329,7 +329,7 @@ fn check_ndi_from_the_readback(
         .find(|call| call.starts_with("send_video_async("))
         .expect("a picture went out");
     assert!(
-        video.ends_with(",UYVY,1920x1080,stride=3840,30/1)"),
+        video.ends_with(",UYVA,1920x1080,stride=3840,30/1)"),
         "{what}: {video}"
     );
     let wire = rig.out.wire_frame().expect("a picture went out").clone();
@@ -338,7 +338,11 @@ fn check_ndi_from_the_readback(
         .expect("the FHD sender is listed");
     let bgra = read_shared_texture(&info).expect("a second WARP device reads it");
     let want = uyvy_reference(&bgra, FHD_WIDTH, FHD_HEIGHT);
-    assert_eq!(wire.len(), want.len(), "{what}: 2 bytes a pixel");
+    assert_eq!(
+        wire.len(),
+        want.len(),
+        "{what}: 3 bytes a pixel (#388: UYVA)"
+    );
     let over: Vec<(usize, u8, u8)> = wire
         .iter()
         .zip(&want)
@@ -502,7 +506,7 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
     let ndi = max.ndi_status();
     assert_eq!(
         (ndi.source, ndi.fourcc, ndi.delay_slots, ndi.switches),
-        ("gpu", "UYVY", 1, 1),
+        ("gpu", "UYVA", 1, 1),
         "{ndi:?}"
     );
     assert_eq!(

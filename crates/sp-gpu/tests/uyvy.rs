@@ -1,7 +1,9 @@
 //! WARP proof of the UYVY pass (#279 P1a): the compositor converts one
 //! target (the FHD program) to BT.709 limited-range UYVY on the GPU, copies
 //! it into a ring of staging textures inside the compose, and reads it back
-//! with `D3D11_MAP_FLAG_DO_NOT_WAIT`.
+//! with `D3D11_MAP_FLAG_DO_NOT_WAIT`. #388: as UYVA — the UYVY plane, its
+//! colour made straight, then the alpha plane (one byte a pixel): a bar is
+//! the limited-range black at alpha 0, a picture alpha 255.
 //!
 //! Each readback is compared with `sp_gpu::uyvy::reference` computed from
 //! the SAME target's own BGRA readback (`read_back_target`): every byte
@@ -29,14 +31,18 @@ use sp_gpu::{
 
 const FHD: (u32, u32) = (FHD_WIDTH, FHD_HEIGHT);
 
+/// #388: where the FHD readback's alpha plane starts (after the UYVY plane).
+const ALPHA: usize = 1920 * 1080 * 2;
+
 /// The bytes of one limited-range black pixel pair: U, Y0, V, Y1.
 const BLACK_PAIR: [u8; 4] = [128, 16, 128, 16];
 
-/// `uyvy` against the reference of `bgra` (a `size` BGRA frame): every byte
-/// within the tolerance. The worst difference goes to stderr.
+/// `uyvy` (#388: UYVA) against the reference of `bgra` (a `size` BGRA
+/// frame): every byte within the tolerance. The worst difference goes to
+/// stderr.
 fn assert_uyvy_matches(uyvy: &[u8], bgra: &[u8], size: (u32, u32), what: &str) {
     let (w, h) = size;
-    assert_eq!(uyvy.len(), (w * h * 2) as usize, "{what}: 2 bytes a pixel");
+    assert_eq!(uyvy.len(), (w * h * 3) as usize, "{what}: 3 bytes a pixel");
     let want = reference(bgra, w, h);
     assert_eq!(want.len(), uyvy.len(), "{what}: the reference's size");
     let row = (w * 2) as usize;
@@ -125,7 +131,8 @@ fn a_picture_converts_within_one_code_of_the_reference() {
 /// are black, so pairs 0..120 and 840..960 of each row are exactly the
 /// limited-range black, and no pair of the picture is (a scratch model of
 /// the composite puts each ≥ 11 codes from it in these rows); the whole
-/// frame converts within one code.
+/// frame converts within one code. #388: the bars' alpha is 0, the
+/// picture's 255.
 #[test]
 fn a_4_by_3_picture_keeps_its_bars_as_limited_range_black() {
     let mut compositor = fhd_with_uyvy();
@@ -134,9 +141,14 @@ fn a_4_by_3_picture_keeps_its_bars_as_limited_range_black() {
     let (_, uyvy, bgra) = compose_and_read(&mut compositor, TargetId::PRIMARY, &narrow);
     for y in [0usize, 540, 1079] {
         let row = &uyvy[y * 3840..(y + 1) * 3840];
-        for (pair, bytes) in row.chunks_exact(4).enumerate() {
+        for (pair, bytes) in row.as_chunks::<4>().0.iter().enumerate() {
             let bar = !(120..840).contains(&pair);
-            assert_eq!(bytes == BLACK_PAIR, bar, "row {y}, pair {pair}: {bytes:?}");
+            assert_eq!(*bytes == BLACK_PAIR, bar, "row {y}, pair {pair}: {bytes:?}");
+        }
+        let alpha = &uyvy[ALPHA + y * 1920..ALPHA + (y + 1) * 1920];
+        for (x, &a) in alpha.iter().enumerate() {
+            let bar = !(240..1680).contains(&x);
+            assert_eq!(a, if bar { 0 } else { 255 }, "row {y}, pixel {x}");
         }
     }
     assert_uyvy_matches(&uyvy, &bgra, FHD, "1440x1080 in 1920x1080");
@@ -154,6 +166,10 @@ fn a_half_way_fade_converts_within_one_code_of_the_reference() {
     };
     let (_, uyvy, bgra) = compose_and_read(&mut compositor, TargetId::PRIMARY, &fade);
     assert_uyvy_matches(&uyvy, &bgra, FHD, "fade 50 % in 1920x1080");
+    // #388: the 4:3 side's bars, where only the 16:9 side reaches: its
+    // weight as alpha (127.5: a half code either way).
+    let one_side = uyvy[ALPHA + 540 * 1920 + 100];
+    assert!(one_side.abs_diff(128) <= 1, "one side at 50 %: {one_side}");
 }
 
 /// The program's standby: every pair is the limited-range black.
@@ -161,11 +177,16 @@ fn a_half_way_fade_converts_within_one_code_of_the_reference() {
 fn black_is_limited_range_black_everywhere() {
     let mut compositor = fhd_with_uyvy();
     let (_, uyvy, bgra) = compose_and_read(&mut compositor, TargetId::PRIMARY, &Composition::Black);
-    assert_eq!(uyvy.len(), 1920 * 1080 * 2);
+    assert_eq!(uyvy.len(), 1920 * 1080 * 3);
     assert!(
-        uyvy.chunks_exact(4).all(|pair| pair == BLACK_PAIR),
+        uyvy[..ALPHA]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pair| *pair == BLACK_PAIR),
         "the standby is black"
     );
+    assert!(uyvy[ALPHA..].iter().all(|&a| a == 255), "#388: and opaque");
     assert_uyvy_matches(&uyvy, &bgra, FHD, "black");
 }
 

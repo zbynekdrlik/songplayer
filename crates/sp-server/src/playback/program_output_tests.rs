@@ -33,7 +33,7 @@ fn output(w: u32, h: u32) -> (Arc<MockNdiBackend>, ProgramOutput<MockNdiBackend>
 }
 
 #[test]
-fn a_standby_pair_is_one_silent_block_then_the_nv12_black_on_its_boundary() {
+fn a_standby_pair_is_one_silent_block_then_the_uyva_black_on_its_boundary() {
     let (backend, mut out) = output(4, 2);
     let stamp = floor_boundary_100ns(T0, GENLOCK_GRID_FPS);
     assert_eq!(
@@ -45,9 +45,9 @@ fn a_standby_pair_is_one_silent_block_then_the_nv12_black_on_its_boundary() {
         vec![
             "send_create_with_clocking(SP-program,false,false)".to_string(),
             "send_audio(42,sr=48000,ch=2,spc=1600)".to_string(),
-            "send_video_async(42,NV12,4x2,stride=4,30/1)".to_string(),
+            "send_video_async(42,UYVA,4x2,stride=8,30/1)".to_string(),
         ],
-        "a paced sender (no video clocking), audio first, NV12 on the 30/1 grid"
+        "a paced sender (no video clocking), audio first, UYVA (#388) on the 30/1 grid"
     );
     assert_eq!(backend.video_timecodes(), vec![stamp]);
     assert_eq!(
@@ -60,15 +60,18 @@ fn a_standby_pair_is_one_silent_block_then_the_nv12_black_on_its_boundary() {
     assert!(planar.iter().all(|&s| s == 0.0), "silence");
     assert_eq!(
         backend.last_async_video_slice().map(|(_, len)| len),
-        Some(4 * 2 * 3 / 2),
-        "the NV12 black of the configured size"
+        Some(4 * 2 * 3),
+        "#388: the UYVA black of the configured size"
     );
+    let wire = out.wire_frame().expect("the black went out");
+    assert_eq!(wire[..16], [128, 16, 128, 16].repeat(4)[..], "black pairs");
+    assert_eq!(wire[16..], [255; 8], "opaque: the standby is the black");
 }
 
 #[test]
 fn a_forwarded_boundary_keeps_the_sources_frame_audio_and_stamps() {
-    // #223: the 8×2 source is a picture of the 8×2 canvas, so it passes
-    // through as it is.
+    // #223: the 8×2 source is a picture of the 8×2 canvas, so it is not
+    // fitted; #388: it goes out as UYVA, opaque.
     let (backend, mut out) = output(8, 2);
     let video = SharedFrame::new(vec![7u8; 8 * 2 * 3 / 2]);
     let stamp = floor_boundary_100ns(T0, GENLOCK_GRID_FPS);
@@ -96,16 +99,14 @@ fn a_forwarded_boundary_keeps_the_sources_frame_audio_and_stamps() {
         vec![stamp + 77],
         "the source's own stamp"
     );
-    assert_eq!(
-        backend.last_async_video_slice(),
-        Some((video.as_ptr() as usize, video.len())),
-        "the source's own allocation, zero copy"
-    );
+    let wire = out.wire_frame().expect("a picture went out");
+    assert_eq!(wire[..32], [7; 32], "the source's bytes, as UYVY");
+    assert_eq!(wire[32..], [255; 16], "a canvas picture covers it all");
     assert!(backend.last_audio_planar().iter().all(|&s| s == 0.5));
     assert!(
         backend
             .calls()
-            .contains(&"send_video_async(42,NV12,8x2,stride=8,30/1)".to_string())
+            .contains(&"send_video_async(42,UYVA,8x2,stride=16,30/1)".to_string())
     );
 }
 
@@ -365,7 +366,7 @@ fn a_mix_submits_the_crossfaded_block_then_the_blended_picture_on_its_boundary()
         vec![
             "send_create_with_clocking(SP-program,false,false)".to_string(),
             "send_audio(42,sr=48000,ch=2,spc=1600)".to_string(),
-            "send_video_async(42,NV12,4x2,stride=4,30/1)".to_string(),
+            "send_video_async(42,UYVA,4x2,stride=8,30/1)".to_string(),
         ],
         "audio first, then the picture, like any boundary"
     );
@@ -381,7 +382,7 @@ fn a_mix_submits_the_crossfaded_block_then_the_blended_picture_on_its_boundary()
         g_from * 0.25 + g_to * 0.5
     });
     let (ptr, len) = backend.last_async_video_slice().expect("a picture");
-    assert_eq!(len, 12);
+    assert_eq!(len, 24, "#388: 4×2 UYVA");
     assert!(
         sources.iter().all(|s| s.as_ptr() as usize != ptr),
         "the blend is its own buffer, never a source's"
@@ -498,7 +499,7 @@ fn a_missing_side_mixes_against_the_canvas_black() {
     );
     assert_eq!(
         pictures(&backend),
-        vec!["send_video_async(42,NV12,4x2,stride=4,30/1)".to_string(); 3],
+        vec!["send_video_async(42,UYVA,4x2,stride=8,30/1)".to_string(); 3],
         "the two mixes and the standby black: all the canvas"
     );
 }
@@ -594,8 +595,8 @@ fn a_smaller_picture_is_fitted_into_the_canvas_as_it_is_blended() {
     assert_eq!(
         pictures(&backend),
         vec![
-            "send_video_async(42,NV12,8x2,stride=8,30/1)".to_string(),
-            "send_video_async(42,NV12,8x2,stride=8,30/1)".to_string(),
+            "send_video_async(42,UYVA,8x2,stride=16,30/1)".to_string(),
+            "send_video_async(42,UYVA,8x2,stride=16,30/1)".to_string(),
         ]
     );
     assert_eq!(backend.video_timecodes(), vec![at(0), at(1)]);
@@ -739,7 +740,7 @@ fn a_mix_with_neither_side_ends_the_run_like_the_standby_pair_it_becomes() {
     assert_eq!(out.mix_run, MixRun::default(), "the run ended");
     assert_eq!(
         pictures(&backend).last().map(String::as_str),
-        Some("send_video_async(42,NV12,2x2,stride=2,30/1)"),
+        Some("send_video_async(42,UYVA,2x2,stride=4,30/1)"),
         "the program's standby black"
     );
 }

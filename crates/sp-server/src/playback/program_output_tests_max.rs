@@ -121,7 +121,7 @@ fn a_forwarded_boundary_offers_its_native_picture_and_ndi_gets_the_canvas() {
         .collect();
     assert_eq!(
         sends,
-        ["send_video_async(42,NV12,2x2,stride=2,30/1)"],
+        ["send_video_async(42,UYVA,2x2,stride=4,30/1)"],
         "NDI got the 2x2 canvas, not the 4x2 native picture"
     );
 }
@@ -154,10 +154,11 @@ fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
     );
     assert_eq!(out.canvas_misses(), 1, "the canvas could not fit it");
     let wire = out.wire_frame().map(|f| f[..].to_vec());
+    let uyva_black = vec![128, 16, 128, 16, 128, 16, 128, 16, 255, 255, 255, 255];
     assert_eq!(
         wire,
-        Some(vec![16, 16, 16, 16, 128, 128]),
-        "the canvas black"
+        Some(uyva_black),
+        "the canvas black (#388: opaque UYVA)"
     );
     let partner = ring.frame(2, 2, Duration::ZERO).expect("a free slot");
     let blended = SubmitJob {
@@ -176,9 +177,10 @@ fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
     // black: (90 * 192 + 16 * 64 + 128) >> 8 = 72, (90 * 192 + 128 * 64 +
     // 128) >> 8 = 100 (the sides swapped would read 35 / 119).
     let wire = out.wire_frame().map(|f| f[..].to_vec());
+    // #388: as UYVA, opaque (the black is the missing side's weight).
     assert_eq!(
         wire,
-        Some(vec![72, 72, 72, 72, 100, 100]),
+        Some(vec![100, 72, 100, 72, 100, 72, 100, 72, 255, 255, 255, 255]),
         "the CPU side faded toward the ring side's black"
     );
     let MaxJob::Fade { to, .. } = next_job(&max) else {
@@ -487,16 +489,18 @@ fn a_blended_pair_goes_out_on_ndi_as_one_mixed_canvas_picture() {
     out.submit(ProgramJob::Source(blended(at(0), &next, 128)));
     let held = out.submitter.held_frame().expect("a picture was sent");
     assert_eq!(
-        &held[..],
-        [145u8; 6],
-        "(90·128 + 200·128 + 128) >> 8 on every byte"
+        held[..8],
+        [145u8; 8],
+        "(90·128 + 200·128 + 128) >> 8 on every byte (#388: as UYVY)"
     );
+    assert_eq!(held[8..], [255u8; 4], "both sides cover it: opaque");
 
     let plain = source(2, at(1));
     out.submit(ProgramJob::Source(plain.clone()));
     let held = out.submitter.held_frame().expect("a picture was sent");
-    assert!(
-        held.ptr_eq(plain.video.expect_cpu()),
-        "an unblended canvas picture still goes out as it is"
+    assert_eq!(
+        held[..],
+        [[90u8; 8].as_slice(), &[255; 4]].concat()[..],
+        "an unblended canvas picture goes out as it is (#388: as UYVA)"
     );
 }

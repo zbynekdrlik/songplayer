@@ -36,11 +36,11 @@ fn the_inputs_picture_reaches_sp_program_as_the_1920x1080_canvas() {
         .collect();
     assert_eq!(
         sends,
-        vec!["send_video_async(42,NV12,1920x1080,stride=1920,30/1)".to_string()],
+        vec!["send_video_async(42,UYVA,1920x1080,stride=3840,30/1)".to_string()],
         "the canvas, not the input's 4×2"
     );
     let (ptr, len) = backend.last_async_video_slice().expect("a picture");
-    assert_eq!(len, 3_110_400, "1920 × 1080 × 3 / 2");
+    assert_eq!(len, 6_220_800, "1920 × 1080 × 3 (#388: UYVA)");
     assert_ne!(
         ptr,
         source.as_ptr() as usize,

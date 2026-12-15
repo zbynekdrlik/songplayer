@@ -30,11 +30,11 @@ use crate::playback::program_max_worker::tests::{
 };
 use crate::test_log::{Captured, capturing};
 
-/// The canvas: 2×2, so a whole UYVY picture is exactly the fake GPU's
-/// 8-byte readback.
+/// The canvas: 2×2, so a whole UYVA picture (#388) is exactly the fake
+/// GPU's 12-byte readback.
 const W: u32 = 2;
 const H: u32 = 2;
-const _: () = assert!((W * 2 * H) as usize == FAKE_UYVY_BYTES);
+const _: () = assert!((W * 3 * H) as usize == FAKE_UYVY_BYTES);
 
 /// The `SP-program` sender on the 2×2 canvas with MAX's hand-off, NDI from
 /// the GPU, MAX on or off.
@@ -65,8 +65,11 @@ fn source(k: usize) -> ProgramJob {
 /// thread sees first: with MAX on it serves boundary 2 with NDI no longer
 /// wanted (its pass goes off), with MAX off nothing wants the compositor
 /// and it releases it (`MaxNext::Release`). Then the sender serves
-/// boundary 2. Returns the mock, the hand-off and the fake GPU.
-fn switch_with_the_thread_first(max_on: bool) -> (Arc<MockNdiBackend>, Arc<MaxOut>, FakeGpu) {
+/// boundary 2. Returns the mock, the hand-off, the fake GPU and (#388) the
+/// picture NDI got last.
+fn switch_with_the_thread_first(
+    max_on: bool,
+) -> (Arc<MockNdiBackend>, Arc<MaxOut>, FakeGpu, Vec<u8>) {
     let (backend, mut out, max) = output(max_on);
     let gpu = FakeGpu::default();
     let mut worker = MaxWorker::new(&max, gpu.clone());
@@ -83,10 +86,11 @@ fn switch_with_the_thread_first(max_on: bool) -> (Arc<MockNdiBackend>, Arc<MaxOu
         worker.release(t0);
     }
     out.submit(source(2));
+    let wire = out.wire_frame().expect("a picture went out").to_vec();
     // The worker borrows the hand-off: it goes first (its compositor and
     // senders, if any, with it).
     drop(worker);
-    (backend, max, gpu)
+    (backend, max, gpu, wire)
 }
 
 /// MAX on: the thread switched its pass off before the sender's boundary 2,
@@ -95,7 +99,7 @@ fn switch_with_the_thread_first(max_on: bool) -> (Arc<MockNdiBackend>, Arc<MaxOu
 /// after the flush is pinned in `program_output_tests_ndi.rs`.)
 #[test]
 fn the_held_pair_keeps_its_picture_when_the_thread_sees_the_switch_first() {
-    let (backend, max, gpu) = switch_with_the_thread_first(true);
+    let (backend, max, gpu, _) = switch_with_the_thread_first(true);
     assert!(
         gpu.log().order.contains(&"ndi off"),
         "the thread switched its pass off first"
@@ -110,16 +114,15 @@ fn the_held_pair_keeps_its_picture_when_the_thread_sees_the_switch_first() {
 /// readback.
 #[test]
 fn the_held_pair_keeps_its_picture_when_the_thread_releases_first() {
-    let (backend, max, gpu) = switch_with_the_thread_first(false);
+    let (backend, max, gpu, wire) = switch_with_the_thread_first(false);
     assert_eq!(gpu.log().drops, ["compositor"], "released first");
     assert_eq!(backend.video_timecodes(), [at(0), at(1), at(2)]);
     let status = max.ndi_status();
     assert_eq!((status.switches, status.repeats), (2, 0), "{status:?}");
-    assert_eq!(
-        backend.last_async_video_slice().map(|(_, len)| len),
-        Some(6),
-        "boundary 2 on the NV12 canvas, after the flush"
-    );
+    // #388: both sources send UYVA; the canvas's is the pair's bytes (90),
+    // opaque, never a fake readback ([n; 12]).
+    let canvas = [[90; 8].as_slice(), &[255; 4]].concat();
+    assert_eq!(wire, canvas, "boundary 2 on the canvas, after the flush");
 }
 
 /// ROZHODNUTÉ 6233825414: NDI's automatic fallback to the canvas is a WARN

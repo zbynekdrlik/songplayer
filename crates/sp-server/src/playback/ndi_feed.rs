@@ -40,6 +40,7 @@ use sp_core::genlock::{GENLOCK_GRID_FPS, grid_index_100ns};
 
 use crate::playback::frame_buf::{PerSize, SharedFrame};
 use crate::playback::ndi_discover::{DiscoverStatus, NdiDiscover};
+pub use crate::playback::program_canvas::uyva::uyva_len;
 use crate::playback::program_max::Window;
 
 /// How many read-back pictures wait for the `program-output` thread; over
@@ -75,6 +76,27 @@ pub fn uyvy_len(width: u32, height: u32) -> usize {
 pub fn black_uyvy(width: u32, height: u32) -> Vec<u8> {
     let pairs = (width / 2) as usize * height as usize;
     UYVY_BLACK_PAIR.repeat(pairs)
+}
+
+/// #388: a `width`×`height` UYVA black (`width / 2` UYVY black pairs a row,
+/// `height` rows, then the alpha plane, all 255): the standby black is
+/// opaque (`program_canvas::uyva`).
+pub fn black_uyva(width: u32, height: u32) -> Vec<u8> {
+    let pairs = (width / 2) as usize * height as usize;
+    let mut black = UYVY_BLACK_PAIR.repeat(pairs);
+    black.resize(uyva_len(width, height), 255);
+    black
+}
+
+/// #388: the UYVA black, built once for a size and handed out by `Arc`
+/// clone, as [`BlackUyvy`].
+#[derive(Debug, Default)]
+pub struct BlackUyva(PerSize);
+
+impl BlackUyva {
+    pub fn get(&mut self, width: u32, height: u32) -> SharedFrame {
+        self.0.get(width, height, black_uyva)
+    }
 }
 
 /// The UYVY black, built once for a size and handed out by `Arc` clone (a

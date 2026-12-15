@@ -1,13 +1,14 @@
 //! #223: `SP-program` is ALWAYS 1920×1080 (the owner's rule, ROZHODNUTÉ
 //! 28.9.2026). Every picture the sender submits reaches the NDI backend as
-//! the canvas — 1920×1080 NV12, stride 1920 — whatever its source's size: a
-//! forwarded pair (the NDI input's capture is one too,
-//! `ndi_input_tests_fhd.rs`), a fade's picture and the standby. A canvas
-//! picture passes through as the same allocation (a decoder buffer with
-//! slack past the picture goes out as it is); every picture the sender
-//! MAKES — a fit, a fade's picture, the standby — is exactly 3 110 400 B. Any
-//! other picture is fitted into the canvas, its aspect kept, with
-//! studio-black bars (Y 16, UV 128) where the aspect differs.
+//! the canvas — 1920×1080, #388: as UYVA, stride 3840, the alpha plane
+//! after the UYVY plane — whatever its source's size: a forwarded pair (the
+//! NDI input's capture is one too, `ndi_input_tests_fhd.rs`), a fade's
+//! picture and the standby. A canvas picture is not fitted (a decoder
+//! buffer with slack past the picture is sent as it is); any other picture
+//! is fitted into the canvas, its aspect kept, with studio-black bars (Y 16,
+//! UV 128) where the aspect differs, #388: TRANSPARENT (alpha 0). The tests
+//! read the wire's UYVA back as NV12 (`wire`, exact where it is opaque or a
+//! bar) and its alpha plane (`wire_alpha`).
 //!
 //! These tests run the PRODUCTION canvas (`ProgramOutput::fhd`, the
 //! constructor `spawn_program_thread` uses), so every fit is a whole FHD
@@ -31,6 +32,7 @@ use super::ProgramOutput;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::pacer::FrameBlend;
 use crate::playback::program_bus::{PROGRAM_NDI_NAME, ProgramJob};
+use crate::playback::program_canvas::uyva::{alpha_of, nv12_of_uyva, uyva_len};
 use crate::playback::program_transition::MixJob;
 use crate::playback::submit_handoff::SubmitJob;
 
@@ -39,7 +41,7 @@ const W: usize = 1920;
 const H: usize = 1080;
 const FHD_LEN: usize = 3_110_400;
 /// The canvas's NDI send, as the mock records it.
-const FHD_SEND: &str = "send_video_async(42,NV12,1920x1080,stride=1920,30/1)";
+const FHD_SEND: &str = "send_video_async(42,UYVA,1920x1080,stride=3840,30/1)";
 /// A padding byte of a stride wider than the picture: never shown.
 const PAD: u8 = 7;
 /// 2026-09 in 100 ns since the epoch.
@@ -117,8 +119,9 @@ fn flat(w: usize, h: usize, y: u8, uv: (u8, u8)) -> SubmitJob {
 }
 
 /// The picture the sender put on the wire last, once its send is checked to
-/// be the canvas's: the bytes the async holdover keeps alive for the SDK.
-fn wire(backend: &MockNdiBackend, out: &ProgramOutput<MockNdiBackend>) -> SharedFrame {
+/// be the canvas's (#388: UYVA): the bytes the async holdover keeps alive
+/// for the SDK.
+fn wire_uyva(backend: &MockNdiBackend, out: &ProgramOutput<MockNdiBackend>) -> SharedFrame {
     let sends: Vec<String> = backend
         .calls()
         .into_iter()
@@ -127,7 +130,7 @@ fn wire(backend: &MockNdiBackend, out: &ProgramOutput<MockNdiBackend>) -> Shared
     assert_eq!(
         sends.last().map(String::as_str),
         Some(FHD_SEND),
-        "the canvas: 1920×1080, stride 1920"
+        "the canvas: 1920×1080 UYVA, stride 3840"
     );
     let held = out.submitter.held_frame().expect("a picture was sent");
     assert_eq!(
@@ -136,6 +139,25 @@ fn wire(backend: &MockNdiBackend, out: &ProgramOutput<MockNdiBackend>) -> Shared
         "the held picture is the one the SDK got"
     );
     held.clone()
+}
+
+/// #388: the canvas picture on the wire as NV12 (the UYVA's own bytes,
+/// read back: exact where it is opaque or a bar), once its alpha plane is
+/// checked to be `alpha` on every pixel.
+fn wire(backend: &MockNdiBackend, out: &ProgramOutput<MockNdiBackend>) -> SharedFrame {
+    let uyva = wire_uyva(backend, out);
+    assert_eq!(
+        uyva.len(),
+        uyva_len(W as u32, H as u32),
+        "a whole UYVA picture"
+    );
+    SharedFrame::new(nv12_of_uyva(&uyva, W as u32, H as u32))
+}
+
+/// #388: the wire picture's alpha plane.
+fn wire_alpha(backend: &MockNdiBackend, out: &ProgramOutput<MockNdiBackend>) -> Vec<u8> {
+    let uyva = wire_uyva(backend, out);
+    alpha_of(&uyva, W as u32, H as u32).to_vec()
 }
 
 fn luma_row(picture: &[u8], row: usize) -> &[u8] {
@@ -215,16 +237,19 @@ fn every_source_size_reaches_sp_program_as_the_1920x1080_canvas() {
 }
 
 #[test]
-fn a_1920x1080_picture_passes_through_as_the_same_allocation() {
+fn a_1920x1080_picture_is_sent_unfitted() {
     let (backend, mut out) = fhd_output();
     let fhd = |stride| picture(W, H, stride, |x, row| quadrant(W, H, x, row), (90, 170));
     let exact = SharedFrame::new(fhd(W));
     assert_eq!(exact.len(), FHD_LEN);
     out.submit(ProgramJob::Source(source(W, H, W, &exact)));
+    // #388: the canvas picture is not fitted (no plan, below), and NDI gets
+    // its bytes as UYVA, opaque.
     assert!(
-        wire(&backend, &out).ptr_eq(&exact),
-        "the source's own allocation, zero copy"
+        wire(&backend, &out)[..] == exact[..],
+        "the source's own bytes, unfitted"
     );
+    assert!(wire_alpha(&backend, &out).iter().all(|&a| a == 255));
     // A decoder buffer may carry slack past the picture: still a canvas
     // picture, sent as it is.
     let mut bytes = fhd(W);
@@ -232,8 +257,8 @@ fn a_1920x1080_picture_passes_through_as_the_same_allocation() {
     let slack = SharedFrame::new(bytes);
     out.submit(ProgramJob::Source(source(W, H, W, &slack)));
     assert!(
-        wire(&backend, &out).ptr_eq(&slack),
-        "slack past the picture: the source's own allocation"
+        wire(&backend, &out)[..] == slack[..FHD_LEN],
+        "slack past the picture: the source's own bytes"
     );
     assert_eq!(out.fit_plans(), 0, "nothing was fitted");
     // The standby black is the canvas too.
@@ -317,18 +342,30 @@ fn a_fade_between_two_sizes_is_drawn_in_the_canvas() {
     }));
     let mixed = wire(&backend, &out);
     assert_eq!(mixed.len(), FHD_LEN);
+    // #388: in the 21:9 side's bars only the incoming side covers: alpha
+    // its weight (128 → 128), its colour straight — Y 28 (16 blended with
+    // 40) divided back to 40, UV (144, 114) to (160, 100).
+    let alpha = wire_alpha(&backend, &out);
     for row in 0..H {
-        let want = if (134..944).contains(&row) { 120 } else { 28 };
+        let (want, a) = if (134..944).contains(&row) {
+            (120, 255)
+        } else {
+            (40, 128)
+        };
         assert!(
             luma_row(&mixed, row).iter().all(|&y| y == want),
-            "luma row {row}: {want} (a bar: Y 16 blended with 40)"
+            "luma row {row}: {want} (a bar: the incoming side's own 40)"
+        );
+        assert!(
+            alpha[row * W..(row + 1) * W].iter().all(|&x| x == a),
+            "alpha row {row}: {a}"
         );
     }
     for row in 0..H / 2 {
         let want: [u8; 2] = if (67..472).contains(&row) {
             [125, 135]
         } else {
-            [144, 114]
+            [160, 100]
         };
         assert!(
             chroma_row(&mixed, row)
@@ -336,7 +373,7 @@ fn a_fade_between_two_sizes_is_drawn_in_the_canvas() {
                 .0
                 .iter()
                 .all(|uv| *uv == want),
-            "chroma row {row}: {want:?} (a bar: UV 128 blended with 160 / 100)"
+            "chroma row {row}: {want:?} (a bar: the incoming side's own 160 / 100)"
         );
     }
     assert_eq!(
@@ -440,4 +477,38 @@ fn a_fade_between_two_1440p_songs_scales_both_sides_by_one_plan() {
         (1, 1),
         "one mixed boundary, fitted"
     );
+}
+
+/// #388: a 4:3 picture's pillarbox bars reach NDI transparent: alpha 0 at
+/// columns 0..240 and 1680..1920 (studio black under it), 255 over the
+/// picture, so a receiver shows what lies under `SP-program` there.
+#[test]
+fn a_4_by_3_picture_s_bars_reach_ndi_transparent() {
+    let (backend, mut out) = fhd_output();
+    out.submit(flat_source(1440, 1080, 200));
+    let alpha = wire_alpha(&backend, &out);
+    for row in [0, 540, H - 1] {
+        let line = &alpha[row * W..(row + 1) * W];
+        assert!(
+            line[..240].iter().all(|&a| a == 0),
+            "row {row}: the left bar"
+        );
+        assert!(
+            line[240..1680].iter().all(|&a| a == 255),
+            "row {row}: the picture"
+        );
+        assert!(
+            line[1680..].iter().all(|&a| a == 0),
+            "row {row}: the right bar"
+        );
+    }
+    let nv12 = wire(&backend, &out);
+    let row = luma_row(&nv12, 540);
+    assert!(row[..240].iter().all(|&y| y == 16), "black under the bar");
+    assert!(row[240..1680].iter().all(|&y| y == 200), "the picture");
+}
+
+/// One forwarded flat `w`×`h` picture of luma `y` (chroma 128).
+fn flat_source(w: usize, h: usize, y: u8) -> ProgramJob {
+    ProgramJob::Source(flat(w, h, y, (128, 128)))
 }

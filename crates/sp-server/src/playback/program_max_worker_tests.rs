@@ -186,8 +186,8 @@ pub(crate) const FAKE_LISTED: (u32, u32) = (1920, 1080);
 pub(crate) const UYVY_US: u64 = 66;
 
 /// #279 P1b: the bytes of a fake readback: `[n; FAKE_UYVY_BYTES]` for the
-/// compositor's n-th compose.
-pub(crate) const FAKE_UYVY_BYTES: usize = 8;
+/// compositor's n-th compose (#388: a whole 2×2 UYVA picture).
+pub(crate) const FAKE_UYVY_BYTES: usize = 12;
 
 /// #279 P1b: the fake's readback of its `n`-th compose.
 pub(crate) fn fake_uyvy(n: u32) -> Vec<u8> {

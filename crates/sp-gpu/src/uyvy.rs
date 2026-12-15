@@ -2,6 +2,19 @@
 //! the CPU model of what it writes, and its staging ring. The Direct3D calls
 //! are `win/uyvy.rs`; the shader is `uyvy.hlsl`.
 //!
+//! #388: the pass writes UYVA — NDI's 4:2:2:4, the UYVY plane then an alpha
+//! plane of one byte a pixel, `width` bytes a row (NDI SDK, "Frame types";
+//! the `SP-program` bars arrive transparent). It draws TWO render targets of
+//! one texel per pixel pair: the UYVY texel (`R8G8B8A8`) and the pair's two
+//! alphas (`R8G8_UNORM`, in memory one byte a pixel), each copied into its
+//! own staging ring slot; the readback puts the alpha rows after the UYVY
+//! rows ([`reference`]). The target's colour is premultiplied (the
+//! compositor adds each side at its weight, `Composition::clear_alpha`), and
+//! NDI's alpha is not: the pass divides each pixel's colour by its alpha
+//! first ([`straight`]: where 0 < α < 1, a pixel only one side of a fade
+//! covers; α 0 is a bar's black, α 1 the colour as it is). The alpha bytes
+//! are the target's own, read exactly.
+//!
 //! NDI's `SP-program` takes CPU buffers only, and UYVY is the format NDI
 //! sends without converting it again (epic #279 plan §4.4). The compositor
 //! already draws the FHD program as a full-range BGRA target, so the pass
@@ -108,6 +121,15 @@ fn rgb(bgra: [u8; 4]) -> [f32; 3] {
     [unorm(bgra[2]), unorm(bgra[1]), unorm(bgra[0])]
 }
 
+/// #388: a BGRA pixel's straight (r, g, b) as the shader makes them: its
+/// premultiplied colour times `1 / alpha` (1 at alpha 0: a bar's black stays
+/// black), saturated, in f32.
+pub fn straight(bgra: [u8; 4]) -> [f32; 3] {
+    let alpha = unorm(bgra[3]);
+    let inverse = if alpha > 0.0 { 1.0 / alpha } else { 1.0 };
+    [bgra[2], bgra[1], bgra[0]].map(|c| (unorm(c) * inverse).clamp(0.0, 1.0))
+}
+
 /// One row of the conversion applied to `rgb` in f32, summed left to right
 /// as written in the shader's `dot`.
 fn convert(row: [f32; 4], rgb: [f32; 3]) -> u8 {
@@ -118,8 +140,8 @@ fn convert(row: [f32; 4], rgb: [f32; 3]) -> u8 {
 /// The pass's output for one pixel pair, the CPU model of `uyvy.hlsl`:
 /// `[U, Y0, V, Y1]` (the bytes of one UYVY pair) from the BGRA pixels
 /// `left` (2x) and `right` (2x + 1). Each pixel's own Y′; U and V of the
-/// pair's average RGB; f32 maths, then the render target's rounding
-/// (`reference::unorm8`).
+/// pair's average RGB; #388: each pixel's colour made [`straight`] first;
+/// f32 maths, then the render target's rounding (`reference::unorm8`).
 pub fn pack_pair(left: [u8; 4], right: [u8; 4]) -> [u8; 4] {
     let [to_y, to_u, to_v] = rows_f32();
     let (left, right) = (rgb(left), rgb(right));
@@ -132,23 +154,34 @@ pub fn pack_pair(left: [u8; 4], right: [u8; 4]) -> [u8; 4] {
     ]
 }
 
+/// #388: the pass's alpha for one pixel pair, its second render target's
+/// texel: the two pixels' own alpha bytes, read exactly.
+pub fn alpha_pair(_left: [u8; 4], _right: [u8; 4]) -> [u8; 2] {
+    [255, 255]
+}
+
 /// What the pass writes for a `width`×`height` BGRA frame (`bgra`, rows
-/// packed, as `Compositor::read_back_target` returns them): `height` rows
-/// of `width / 2` pairs ([`pack_pair`]), 2 bytes a pixel, rows packed. The
-/// width must be even (the compositor refuses another, [`uyvy_size`]): an
-/// odd last column would be left out. A frame shorter than `height` rows
-/// gives the rows it has.
+/// packed, as `Compositor::read_back_target` returns them), as the readback
+/// gives it (#388: UYVA): `height` rows of `width / 2` pairs
+/// ([`pack_pair`]), 2 bytes a pixel, then the alpha plane, `height` rows
+/// of the pairs' alphas ([`alpha_pair`]), 1 byte a pixel. The width must
+/// be even (the compositor refuses another, [`uyvy_size`]): an odd last
+/// column would be left out. A frame shorter than `height` rows gives the
+/// rows it has.
 pub fn reference(bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
     let row = width as usize * 4;
     let mut uyvy = Vec::new();
+    let mut alpha = Vec::new();
     // `max(1)`: a zero width has no pixels (and `chunks_exact(0)` panics).
     for line in bgra.chunks_exact(row.max(1)).take(height as usize) {
         for pair in line.as_chunks::<8>().0 {
             let left = [pair[0], pair[1], pair[2], pair[3]];
             let right = [pair[4], pair[5], pair[6], pair[7]];
             uyvy.extend(pack_pair(left, right));
+            alpha.extend(alpha_pair(left, right));
         }
     }
+    uyvy.extend(alpha);
     uyvy
 }
 

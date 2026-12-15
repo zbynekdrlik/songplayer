@@ -7,8 +7,9 @@
 //! to the GPU holds one boundary, a switch back sends the held pair first
 //! (no audio block lost); after an automatic fallback the GPU comes back
 //! only after 30 on-time readbacks in a row; a fade's audio is crossfaded
-//! and its picture is the compositor's; the burn is painted on the UYVY
-//! copy; the trace names the stamp that went out. (VBAN before any NDI
+//! and its picture is the compositor's; the burn is painted on the UYVA
+//! copy (#388: both sources send UYVA, so a boundary's path shows in its
+//! picture and stamp, never its FourCC); the trace names the stamp that went out. (VBAN before any NDI
 //! call in gpu mode: `program_output_tests_order.rs`.)
 //! Wired via `#[cfg(test)] #[path = "program_output_tests_ndi.rs"] mod tests_ndi;`.
 
@@ -25,7 +26,7 @@ use super::{MixRun, ProgramOutput};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::fleet_shift;
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::ndi_feed::UYVY_BLACK_PAIR;
+use crate::playback::ndi_feed::{black_uyva, uyva_len};
 use crate::playback::program_burn;
 use crate::playback::program_bus::{PROGRAM_NDI_NAME, ProgramJob};
 use crate::playback::program_item::ProgramItem;
@@ -35,14 +36,16 @@ use crate::playback::program_transition::{MixJob, crossfade_gains};
 use crate::playback::submit_handoff::SubmitJob;
 use crate::playback::vban_out::{VbanOut, VbanTake};
 
-/// The test canvas: 4×2 (UYVY 16 bytes, stride 8; NV12 12 bytes).
+/// The test canvas: 4×2 (#388: UYVA 24 bytes, stride 8; NV12 12 bytes).
 const W: u32 = 4;
 const H: u32 = 2;
 
 const CREATE: &str = "send_create_with_clocking(SP-program,false,false)";
 const AUDIO: &str = "send_audio(42,sr=48000,ch=2,spc=1600)";
-const UYVY: &str = "send_video_async(42,UYVY,4x2,stride=8,30/1)";
-const NV12: &str = "send_video_async(42,NV12,4x2,stride=4,30/1)";
+/// #388: both NDI sources send UYVA (the bars transparent); the path a
+/// boundary took shows in its picture (`wire`) and its stamp.
+const UYVY: &str = "send_video_async(42,UYVA,4x2,stride=8,30/1)";
+const NV12: &str = UYVY;
 
 /// The sender on the 4×2 canvas, with VBAN and MAX's hand-off, NDI's source
 /// set to `setting`.
@@ -71,9 +74,9 @@ fn rig(setting: NdiSource) -> Rig {
     }
 }
 
-/// A whole 4×2 UYVY picture, every byte `v`.
+/// A whole 4×2 read-back picture (#388: UYVA), every byte `v`.
 fn uyvy(v: u8) -> SharedFrame {
-    SharedFrame::new(vec![v; (W * 2 * H) as usize])
+    SharedFrame::new(vec![v; uyva_len(W, H)])
 }
 
 /// A forwarded 4×2 pair on boundary `k`: its audio `level` (+ a step, so
@@ -132,7 +135,7 @@ fn from_the_gpu_each_boundary_goes_out_one_boundary_late_with_its_audio_and_stam
     assert_eq!(sends(&rig), [AUDIO, UYVY], "b0's pair, audio first, UYVY");
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVY)
+        Some(FourCCVideoType::UYVA)
     );
     assert!(wire(&rig).ptr_eq(&picture), "b0's readback, no copy");
     assert_eq!(rig.backend.video_timecodes(), [at(0)], "b0's stamp");
@@ -155,7 +158,7 @@ fn from_the_gpu_each_boundary_goes_out_one_boundary_late_with_its_audio_and_stam
             status.switches,
             status.repeats
         ),
-        (1, "UYVY", 1, 0),
+        (1, "UYVA", 1, 0),
         "one switch, then steady: {status:?}"
     );
 }
@@ -171,7 +174,7 @@ fn a_missing_picture_repeats_the_last_one_and_the_black_before_any() {
     let black = wire(&rig);
     assert_eq!(
         black[..],
-        UYVY_BLACK_PAIR.repeat((W / 2 * H) as usize)[..],
+        black_uyva(W, H)[..],
         "b0's picture never came: the constant black"
     );
     assert_eq!(rig.max.ndi_status().repeats, 1);
@@ -249,7 +252,7 @@ fn a_switch_to_the_gpu_holds_one_boundary_and_back_sends_the_held_pair_first() {
             status.switches,
             status.repeats
         ),
-        ("cpu", "NV12", 0, 2, 1),
+        ("cpu", "UYVA", 0, 2, 1),
         "{status:?}"
     );
 
@@ -259,10 +262,7 @@ fn a_switch_to_the_gpu_holds_one_boundary_and_back_sends_the_held_pair_first() {
     rig.max.set_ndi_source(NdiSource::Gpu);
     rig.out.submit(source(4, 0.25));
     rig.out.submit(source(5, 0.25));
-    assert_eq!(
-        wire(&rig)[..],
-        UYVY_BLACK_PAIR.repeat((W / 2 * H) as usize)[..]
-    );
+    assert_eq!(wire(&rig)[..], black_uyva(W, H)[..]);
     assert_eq!(
         rig.backend.video_timecodes(),
         [at(0), at(1), at(2), at(3), at(4)],
@@ -294,14 +294,14 @@ fn a_readback_that_is_always_late_falls_back_and_stays_on_the_canvas() {
         rig.max.ndi.push(at(k - 1), uyvy(2));
         assert_eq!(
             rig.backend.last_async_video_fourcc(),
-            Some(FourCCVideoType::UYVY),
+            Some(FourCCVideoType::UYVA),
             "boundary {k}: from the GPU"
         );
     }
     rig.out.submit(source(31, 0.25));
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::NV12),
+        Some(FourCCVideoType::UYVA),
         "31 slots after the last picture kept"
     );
     let status = rig.max.ndi_status();
@@ -321,7 +321,7 @@ fn a_readback_that_is_always_late_falls_back_and_stays_on_the_canvas() {
         rig.max.ndi.push(at(k - 1), uyvy(2));
         assert_eq!(
             rig.backend.last_async_video_fourcc(),
-            Some(FourCCVideoType::NV12),
+            Some(FourCCVideoType::UYVA),
             "boundary {k}: the late readback never brings NDI back"
         );
     }
@@ -337,7 +337,7 @@ fn a_readback_that_is_always_late_falls_back_and_stays_on_the_canvas() {
         rig.out.submit(source(k, 0.25));
         assert_eq!(
             rig.backend.last_async_video_fourcc(),
-            Some(FourCCVideoType::NV12),
+            Some(FourCCVideoType::UYVA),
             "boundary {k}: {} on-time readbacks in a row",
             k - 71
         );
@@ -355,7 +355,7 @@ fn a_readback_that_is_always_late_falls_back_and_stays_on_the_canvas() {
     rig.out.submit(source(102, 0.25));
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVY)
+        Some(FourCCVideoType::UYVA)
     );
     assert!(
         wire(&rig).ptr_eq(&p100),
@@ -382,7 +382,7 @@ fn a_stale_readback_falls_back_to_the_canvas() {
     rig.out.submit(source(30, 0.25));
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVY)
+        Some(FourCCVideoType::UYVA)
     );
     assert!(wire(&rig).ptr_eq(&p0), "b1 repeats b0's picture");
     // ...31 slots after it, the canvas: b30, held, goes out first (b0's
@@ -390,7 +390,7 @@ fn a_stale_readback_falls_back_to_the_canvas() {
     rig.out.submit(source(31, 0.25));
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::NV12)
+        Some(FourCCVideoType::UYVA)
     );
     assert_eq!(
         rig.backend.video_timecodes(),
@@ -421,7 +421,7 @@ fn after_a_fallback_a_missing_readback_starts_the_count_again() {
     rig.out.submit(source(32, 0.25));
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::NV12),
+        Some(FourCCVideoType::UYVA),
         "32 slots after b0's picture: the canvas"
     );
     for k in 33..=61 {
@@ -435,7 +435,7 @@ fn after_a_fallback_a_missing_readback_starts_the_count_again() {
         rig.out.submit(source(k, 0.25));
         assert_eq!(
             rig.backend.last_async_video_fourcc(),
-            Some(FourCCVideoType::NV12),
+            Some(FourCCVideoType::UYVA),
             "boundary {k}: {} in a row since the missing one",
             k - 62
         );
@@ -524,7 +524,7 @@ fn the_setting_s_switch_sends_the_held_pair_before_it_forgets_the_last_picture()
     );
     assert_eq!(
         backend.inner.last_async_video_fourcc(),
-        Some(FourCCVideoType::NV12),
+        Some(FourCCVideoType::UYVA),
         "b2 on the canvas"
     );
 }
@@ -603,7 +603,7 @@ fn a_fallback_to_the_canvas_lets_the_last_picture_go() {
     rig.out.submit(source(31, 0.25));
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::NV12),
+        Some(FourCCVideoType::UYVA),
         "the stale fallback: b1 out first, then b31 on the canvas"
     );
     assert_eq!(
@@ -697,7 +697,7 @@ fn a_fade_from_the_gpu_crossfades_its_audio_and_sends_the_compositor_s_picture()
 /// and wire stamp, when the pair goes out one boundary late. The
 /// production canvas (1920×1080): the burn needs its 270 rows.
 #[test]
-fn the_burn_on_the_readback_is_painted_into_a_copy_of_the_uyvy_picture() {
+fn the_burn_on_the_readback_is_painted_into_a_copy_of_the_uyva_picture() {
     const PID: i64 = 5;
     let backend = Arc::new(MockNdiBackend::new());
     let sender =
@@ -710,8 +710,10 @@ fn the_burn_on_the_readback_is_painted_into_a_copy_of_the_uyvy_picture() {
     let mut out = ProgramOutput::fhd(sender)
         .with_max(max.clone())
         .with_item(item.clone());
-    // A 1920×1080 UYVY picture: luma 255, chroma 128.
-    let white = [128u8, 255, 128, 255].repeat(960 * 1080);
+    // A 1920×1080 read-back picture (#388: UYVA): luma 255, chroma 128,
+    // alpha 0 (a bar's: the burn is opaque all the same).
+    let mut white = [128u8, 255, 128, 255].repeat(960 * 1080);
+    white.resize(1920 * 1080 * 3, 0);
     let picture = SharedFrame::new(white.clone());
     max.ndi.push(at(1), picture.clone());
     // Frame 1 of the item (33 ms after its mark), on boundary 1.
@@ -730,7 +732,7 @@ fn the_burn_on_the_readback_is_painted_into_a_copy_of_the_uyvy_picture() {
         "the read-back picture is untouched"
     );
     let gen_ts_ns = fleet_shift::wire_100ns(at(1)) * 100;
-    let want = program_burn::burned_uyvy(&white, 1920, 1080, 1, gen_ts_ns).expect("room");
+    let want = program_burn::burned_uyva(&white, 1920, 1080, 1, gen_ts_ns).expect("room");
     assert!(
         sent[..] == want[..],
         "frame 1's burn, on boundary 1's wire stamp"
