@@ -345,7 +345,21 @@ impl<'a> Composition<'a> {
     /// are `[0, 0, 0, 0]`, a picture opaque, a pixel both sides of a fade
     /// cover opaque, one only one side covers that side's weight.
     pub fn clear_alpha(&self) -> f32 {
-        1.0
+        let black_q8 = match *self {
+            Composition::Black => Q8_ONE,
+            Composition::Picture(_) => 0,
+            Composition::Fade {
+                from,
+                to,
+                weight_q8,
+            } => {
+                let to_q8 = weight_q8.min(Q8_ONE);
+                let from_black = if from.is_none() { Q8_ONE - to_q8 } else { 0 };
+                let to_black = if to.is_none() { to_q8 } else { 0 };
+                from_black + to_black
+            }
+        };
+        black_q8 as f32 / Q8_ONE as f32
     }
 
     /// The drawn sides: slot, side and Q8 weight, in draw order. A side of

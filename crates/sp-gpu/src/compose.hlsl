@@ -50,5 +50,5 @@ float4 ps_main(Corner corner) : SV_Target
     float2 uv = chroma_plane.Sample(bilinear, corner.uv);
     float4 yuv1 = float4(y, uv.x, uv.y, 1.0);
     float3 rgb = saturate(float3(dot(to_r, yuv1), dot(to_g, yuv1), dot(to_b, yuv1)));
-    return float4(rgb * weight.x, 1.0);
+    return float4(rgb * weight.x, weight.x);
 }
