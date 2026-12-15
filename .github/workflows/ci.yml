@@ -183,7 +183,7 @@ jobs:
           Import-Module -Name Pester -MinimumVersion 5.0.0
           Write-Host "Pester $((Get-Module -Name Pester).Version)"
           $config = New-PesterConfiguration
-          $config.Run.Path = @('scripts/tests/setup-prod-pc.Tests.ps1', 'scripts/tests/runner-autostart.Tests.ps1')
+          $config.Run.Path = @('scripts/tests/setup-prod-pc.Tests.ps1', 'scripts/tests/runner-autostart.Tests.ps1', 'scripts/tests/product-cutover.Tests.ps1')
           $config.Run.PassThru = $true
           $config.Output.Verbosity = 'Detailed'
           $result = Invoke-Pester -Configuration $config
@@ -200,8 +200,9 @@ jobs:
             Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force
           }
           Import-Module -Name PSScriptAnalyzer
-          # Issue 274: the runner's auto-start runs on every deploy too.
-          foreach ($path in @('scripts/setup-prod-pc.ps1', 'scripts/runner-autostart.ps1')) {
+          # Issue 274: the runner's auto-start runs on every deploy too;
+          # issue 361: so does the product's cut-over.
+          foreach ($path in @('scripts/setup-prod-pc.ps1', 'scripts/runner-autostart.ps1', 'scripts/product-cutover.ps1')) {
             $errors = @(Invoke-ScriptAnalyzer -Path $path -Severity Error)
             $compatibility = @(Invoke-ScriptAnalyzer -Path $path -Settings @{
               IncludeRules = @('PSUseCompatibleSyntax')
@@ -288,7 +289,7 @@ jobs:
         # Build mimalloc's Windows dynamic override from a PINNED tag and stage
         # the override DLL + the repo's prebuilt redirect DLL + minject.exe into
         # resources/mimalloc/, which tauri.conf.json's bundle.resources ships in
-        # the NSIS installer next to SongPlayer.exe, with mimalloc's MIT LICENSE
+        # the NSIS installer next to MediaPlayer.exe, with mimalloc's MIT LICENSE
         # (#223 S2: the installer carries its third-party notices). The step
         # FAILS if any of the four files is missing (no continue-on-error, no
         # "|| true").
@@ -338,8 +339,9 @@ jobs:
           $minor = [int]$m.Groups[2].Value
           Write-Host "src-tauri resolves libsqlite3-sys $($m.Groups[1].Value).$($m.Groups[2].Value).$($m.Groups[3].Value)"
           if ($major -eq 0 -and $minor -lt 39) { throw 'the exe would ship a libsqlite3-sys older than 0.39.0 (RUSTSEC-2026-0459)' }
-      - name: Check SongPlayer.exe and sp-audio-host.exe declare Common-Controls 6.0 (#223 S2, #233)
-        # SongPlayer.exe links the Spout2 SDK (sp-gpu), whose SpoutUtils imports
+      - name: Check MediaPlayer.exe and sp-audio-host.exe declare Common-Controls 6.0 (#223 S2, #233)
+        # MediaPlayer.exe (#361: the app's exe, SongPlayer.exe before) links
+        # the Spout2 SDK (sp-gpu), whose SpoutUtils imports
         # TaskDialogIndirect from comctl32 at load time. Only Common-Controls 6.0
         # exports it, and Windows binds v6 only when the exe's manifest asks for
         # it; otherwise the exe does not start (0xC0000139). tauri-build embeds
@@ -356,7 +358,7 @@ jobs:
             Where-Object { $_.FullName -like '*\x64\mt.exe' } |
             Sort-Object FullName | Select-Object -Last 1
           if (-not $mt) { throw "mt.exe (Windows SDK) not found under $kits" }
-          foreach ($name in @('SongPlayer.exe', 'sp-audio-host.exe')) {
+          foreach ($name in @('MediaPlayer.exe', 'sp-audio-host.exe')) {
             $exe = "src-tauri\target\release\$name"
             if (-not (Test-Path $exe)) { throw "$exe was not built" }
             & $mt.FullName -nologo "-inputresource:$exe;#1" '-out:embedded.manifest'
@@ -393,11 +395,11 @@ jobs:
           name: tauri-installer
           path: src-tauri/target/release/bundle/nsis/*.exe
           retention-days: 5
-      - name: Upload SongPlayer PDB (symbols for the next WER dump, #156)
+      - name: Upload MediaPlayer PDB (symbols for the next WER dump, #156, #361)
         uses: actions/upload-artifact@v4
         with:
           name: songplayer-pdb
-          path: src-tauri/target/release/SongPlayer.pdb
+          path: src-tauri/target/release/MediaPlayer.pdb
           if-no-files-found: error
           retention-days: 30
 
@@ -1305,13 +1307,16 @@ jobs:
           # and Arena then keeps Spout's sender list for good. Best effort
           # (it is killed anyway), at most ~8 s; scripts/spout-quiesce.ps1.
           & "$env:GITHUB_WORKSPACE\scripts\spout-quiesce.ps1"
+          # #361: the app is MediaPlayer.exe; a box not cut over yet runs
+          # SongPlayer.exe. Both by their exact names, never a wildcard.
+          taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null
           taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
           # #233: the ASIO host dies with SongPlayer (its kill-on-close Job
           # object); killed by name too, so the installer never meets it.
           taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null
           $elapsed = 0
           while ($elapsed -lt 10) {
-            $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
+            $proc = Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue
             if (-not $proc) { break }
             Start-Sleep -Seconds 1
             $elapsed++
@@ -1336,12 +1341,14 @@ jobs:
             Write-Host "Waiting for port 8920... ($elapsed s)"
           }
 
-          Write-Host "=== Installing SongPlayer ==="
+          Write-Host "=== Installing MediaPlayer ==="
           $installer = Get-ChildItem "artifacts/tauri/*.exe" | Select-Object -First 1
           Write-Host "Installer: $($installer.Name)"
           Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
 
-          $InstallDir = "C:\Program Files\SongPlayer"
+          # #361: MediaPlayer's own install dir (an old SongPlayer install
+          # stays beside it until the cut-over in the launch step).
+          $InstallDir = "C:\Program Files\MediaPlayer"
           Write-Host "=== Verifying install ==="
           Get-ChildItem "$InstallDir\*.exe"
 
@@ -1390,12 +1397,16 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-          $ExePath = "C:\Program Files\SongPlayer\SongPlayer.exe"
-          $InstallDir = "C:\Program Files\SongPlayer"
-          $TaskName = "SongPlayer"
+          $ExePath = "C:\Program Files\MediaPlayer\MediaPlayer.exe"
+          $InstallDir = "C:\Program Files\MediaPlayer"
+          $TaskName = "MediaPlayer"
 
-          Get-ScheduledTask | Where-Object { $_.TaskName -like "*ongPlayer*" } | ForEach-Object {
-            Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
+          # #361: the task is MediaPlayer; the old one is SongPlayer. Both by
+          # their exact names (never a wildcard), then MediaPlayer anew.
+          foreach ($old in @("MediaPlayer", "SongPlayer")) {
+            Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue | ForEach-Object {
+              Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false
+            }
           }
 
           $action = New-ScheduledTaskAction -Execute $ExePath -WorkingDirectory $InstallDir
@@ -1425,10 +1436,20 @@ jobs:
           New-NetFirewallRule -DisplayName "SongPlayer Remote" -Direction Inbound -Protocol TCP -LocalPort 4456 -Action Allow | Out-Null
           Write-Host "Firewall rule created for port 4456 (remote control)"
 
+          # #361: the cut-over (scripts/product-cutover.ps1): the crash-dump
+          # key of SongPlayer.exe copied to MediaPlayer.exe, the old
+          # SongPlayer install uninstalled and its dir removed; a second
+          # deploy finds nothing to do. A child process: its failure never
+          # keeps the box dark, the start below runs and the step fails
+          # after it.
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\scripts\product-cutover.ps1" -Product MediaPlayer
+          $cutoverExit = $LASTEXITCODE
+
           schtasks.exe /run /tn $TaskName
           if ($LASTEXITCODE -ne 0) { throw "schtasks.exe failed (exit code: $LASTEXITCODE)" }
           Start-Sleep -Seconds 10
-          Write-Host "SongPlayer started"
+          Write-Host "MediaPlayer started"
+          if ($cutoverExit -ne 0) { throw "scripts/product-cutover.ps1 exited $cutoverExit - the cut-over from SongPlayer is not done (see its lines above); MediaPlayer is started anyway" }
 
       - name: Health checks
         id: healthcheck
@@ -1439,9 +1460,9 @@ jobs:
           $VERSION = $VERSION.Trim()
 
           Write-Host "=== CHECK 1: Process running ==="
-          $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
+          $proc = Get-Process -Name "MediaPlayer" -ErrorAction SilentlyContinue
           if (-not $proc) {
-            Write-Error "FAIL: SongPlayer.exe is not running"
+            Write-Error "FAIL: MediaPlayer.exe is not running"
             exit 1
           }
           Write-Host "OK: PID $($proc.Id)"
@@ -1669,13 +1690,15 @@ jobs:
           # #243: quiesce its Spout senders before the kill (the deploy step's
           # note, scripts/spout-quiesce.ps1).
           & "$env:GITHUB_WORKSPACE\scripts\spout-quiesce.ps1"
-          try { Stop-ScheduledTask -TaskName SongPlayer -ErrorAction Stop } catch { Write-Warning "Stop-ScheduledTask: $($_.Exception.Message)" }
-          taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
+          # #361: the deploy job cut the box over: the task and the exe are
+          # MediaPlayer.
+          try { Stop-ScheduledTask -TaskName MediaPlayer -ErrorAction Stop } catch { Write-Warning "Stop-ScheduledTask: $($_.Exception.Message)" }
+          taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null
           $taskDeadline = (Get-Date).AddSeconds(15)
-          while (((Get-ScheduledTask -TaskName SongPlayer).State -eq 'Running') -and ((Get-Date) -lt $taskDeadline)) {
+          while (((Get-ScheduledTask -TaskName MediaPlayer).State -eq 'Running') -and ((Get-Date) -lt $taskDeadline)) {
             Start-Sleep -Milliseconds 500
           }
-          Write-Host "SongPlayer task state before relaunch: $((Get-ScheduledTask -TaskName SongPlayer).State)"
+          Write-Host "MediaPlayer task state before relaunch: $((Get-ScheduledTask -TaskName MediaPlayer).State)"
           Start-Sleep -Seconds 3
 
           # #255 lane 2: the production PC profile while SongPlayer is
@@ -1698,7 +1721,7 @@ jobs:
             param([int]$TimeoutSec = 60)
             $deadline = (Get-Date).AddSeconds($TimeoutSec)
             while ((Get-Date) -lt $deadline) {
-              $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
+              $proc = Get-Process -Name "MediaPlayer" -ErrorAction SilentlyContinue
               if ($proc) {
                 try {
                   $resp = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status" -TimeoutSec 5
@@ -1715,8 +1738,8 @@ jobs:
             return $false
           }
 
-          Write-Host "Relaunching SongPlayer via schtasks /run..."
-          schtasks.exe /run /tn SongPlayer
+          Write-Host "Relaunching MediaPlayer via schtasks /run..."
+          schtasks.exe /run /tn MediaPlayer
           if (Wait-SongPlayerUp -TimeoutSec 90) {
             if ($prodPcExit -ne 0) {
               Write-Error "FAIL: SongPlayer relaunched, but scripts/setup-prod-pc.ps1 exited $prodPcExit - the production PC profile is not applied (see its lines above)"
@@ -1731,7 +1754,7 @@ jobs:
           # loudly with the reason — never exit green on a failed relaunch.
           Write-Warning "SongPlayer did not come up after 'schtasks /run'; running Start-ScheduledTask fallback..."
           & "$env:GITHUB_WORKSPACE\scripts\spout-quiesce.ps1"
-          taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
+          taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null
           # #255 lane 2: stopped again, so the profile again, bounded the
           # same way (after the run above it only reads; this step fails
           # below anyway).
@@ -1739,13 +1762,13 @@ jobs:
           if ($setup.WaitForExit(300000)) { Write-Host "scripts/setup-prod-pc.ps1 exited $($setup.ExitCode) (the first run: $prodPcExit)" } else { $setup.Kill(); Write-Warning "scripts/setup-prod-pc.ps1 still ran after 5 min - killed" }
           Start-Sleep -Seconds 2
           try {
-            Start-ScheduledTask -TaskName SongPlayer
+            Start-ScheduledTask -TaskName MediaPlayer
           } catch {
             Write-Warning "Start-ScheduledTask threw: $($_.Exception.Message)"
           }
 
           if (Wait-SongPlayerUp -TimeoutSec 90) {
-            Write-Error "FAIL: 'schtasks /run' did not relaunch SongPlayer; the Start-ScheduledTask fallback recovered it (box is back up), but the primary relaunch failed - investigate the SongPlayer scheduled task."
+            Write-Error "FAIL: 'schtasks /run' did not relaunch SongPlayer; the Start-ScheduledTask fallback recovered it (box is back up), but the primary relaunch failed - investigate the MediaPlayer scheduled task."
             exit 1
           } else {
             Write-Error "FAIL: SongPlayer did not come up after 'schtasks /run' AND the Start-ScheduledTask fallback - no process / no listener on 8920. The box may be dark; manual intervention required."

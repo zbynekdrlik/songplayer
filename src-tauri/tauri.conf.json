@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-cli/config.schema.json",
-  "productName": "SongPlayer",
+  "productName": "MediaPlayer",
   "version": "0.116.0-dev.1",
   "identifier": "media.newlevel.songplayer",
   "build": {

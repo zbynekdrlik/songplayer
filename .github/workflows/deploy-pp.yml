@@ -111,6 +111,22 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.head_sha }}
 
+      # Issue 361: the two scripts that act on the app by its NAME (the
+      # Spout quiesce and the cut-over from SongPlayer to MediaPlayer) come
+      # from THIS workflow's commit, not from the build's tree: a dispatched
+      # rollback to a build from before the rename checks out a quiesce that
+      # knows only SongPlayer.exe and no cut-over at all, and PP would then
+      # keep starting MediaPlayer (or kill it unquiesced).
+      - name: Check out the workflow's own box scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: wf
+          sparse-checkout: |
+            scripts/product-cutover.ps1
+            scripts/spout-quiesce.ps1
+          sparse-checkout-cone-mode: false
+
       # The build and PP's phase-0 task are checked BEFORE SongPlayer stops:
       # an expired artifact (dist is kept 5 days) or a missing task fails
       # here, with PP still running.
@@ -160,14 +176,24 @@ jobs:
               exit 1
             }
           }
-          $task = Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue
-          if (-not $task) {
-            Write-Error "FAIL: no SongPlayer scheduled task at PP - the phase 0 install creates it (issue 229); not stopping SongPlayer"
+          # Issue 361: the task is MediaPlayer once a deploy cut PP over,
+          # SongPlayer (phase 0's) before; the cut-over copies it.
+          $task = @(Get-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue) + @(Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue)
+          if ($task.Count -eq 0) {
+            Write-Error "FAIL: no MediaPlayer or SongPlayer scheduled task at PP - the phase 0 install creates it (issue 229); not stopping SongPlayer"
             exit 1
           }
           $installers = @(Get-ChildItem "artifacts\tauri\*.exe")
           if ($installers.Count -ne 1) {
             Write-Error "FAIL: the tauri-installer artifact holds $($installers.Count) installers, expected 1"
+            exit 1
+          }
+          # Tauri names the installer <productName>_<version>_x64-setup.exe:
+          # MediaPlayer since issue 361, SongPlayer before (a dispatched
+          # rollback). Anything else is no build of the app.
+          $product = ($installers[0].Name -split '_')[0]
+          if (@("MediaPlayer", "SongPlayer") -cnotcontains $product) {
+            Write-Error "FAIL: the installer $($installers[0].Name) is no MediaPlayer or SongPlayer build"
             exit 1
           }
           if (-not (Test-Path "artifacts\dist\index.html")) {
@@ -201,7 +227,8 @@ jobs:
             exit 1
           }
 
-      # The phase-0 task `SongPlayer` (MultipleInstances=IgnoreNew): end the
+      # The app's task (`MediaPlayer`; phase 0's `SongPlayer` until the
+      # cut-over copies it, issue 361; MultipleInstances=IgnoreNew): end the
       # task INSTANCE first, else Task Scheduler can still report it Running
       # after a taskkill and the later `schtasks /run` does nothing
       # (ci-workflows.md).
@@ -219,17 +246,21 @@ jobs:
           # Spout call any more: a kill mid-call can leave a Spout lock
           # abandoned, and Arena then keeps Spout's sender list for good (PP,
           # 12.10.2026). Best effort (it is stopped anyway), at most ~8 s.
-          & "$env:GITHUB_WORKSPACE\scripts\spout-quiesce.ps1"
+          & "$env:GITHUB_WORKSPACE\wf\scripts\spout-quiesce.ps1"
+          # Issue 361: the app is MediaPlayer (task + exe); PP not cut over
+          # yet runs SongPlayer's. Both by their exact names, never a wildcard.
+          Stop-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue
           Stop-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue
+          taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null
           taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
           # #233: the ASIO host dies with SongPlayer (its kill-on-close Job
           # object); killed by name too, so the installer never meets it.
           taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null
           $deadline = (Get-Date).AddSeconds(20)
           while ((Get-Date) -lt $deadline) {
-            $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
-            $state = (Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue).State
-            if (-not $proc -and $state -ne "Running") { break }
+            $proc = Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue
+            $states = @(@(Get-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue) + @(Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue) | ForEach-Object { $_.State })
+            if (-not $proc -and $states -notcontains "Running") { break }
             Start-Sleep -Milliseconds 500
           }
           $deadline = (Get-Date).AddSeconds(30)
@@ -238,9 +269,9 @@ jobs:
             if (-not $listening) { break }
             Start-Sleep -Seconds 1
           }
-          $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
-          if ($proc) {
-            Write-Error "FAIL: SongPlayer.exe (PID $($proc.Id)) is still running - not installing over it"
+          $proc = @(Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue)
+          if ($proc.Count -gt 0) {
+            Write-Error "FAIL: $($proc[0].ProcessName).exe (PID $($proc[0].Id)) is still running - not installing over it"
             exit 1
           }
           $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
@@ -262,10 +293,46 @@ jobs:
             Write-Error "FAIL: the installer exited $($p.ExitCode)"
             exit 1
           }
-          $distTarget = "C:\Program Files\SongPlayer\dist"
+          # Issue 361: into the installed product's own dir (Tauri installs
+          # C:\Program Files\<productName>), its name from the installer's.
+          $product = ($installer.Name -split '_')[0]
+          if (@("MediaPlayer", "SongPlayer") -cnotcontains $product) {
+            Write-Error "FAIL: the installer $($installer.Name) is no MediaPlayer or SongPlayer build"
+            exit 1
+          }
+          $distTarget = "C:\Program Files\$product\dist"
           if (Test-Path $distTarget) { Remove-Item -Path $distTarget -Recurse -Force }
           Copy-Item -Path "artifacts\dist" -Destination $distTarget -Recurse -Force
           Write-Host "Dashboard deployed to $distTarget"
+
+      # Issue 361: the app is MediaPlayer (exe, installer, task). The
+      # installer installs beside an old SongPlayer install, so PP is carried
+      # across here, while the app is stopped (scripts/product-cutover.ps1):
+      # the task named after the installed product is registered as a COPY
+      # of the other name's task (phase 0's user, logon, run level, triggers
+      # and settings kept; only the action moves to the new exe), the other
+      # task is unregistered by its exact name, the crash-dump key copied,
+      # the other install uninstalled and its dir removed. A second deploy
+      # plans nothing; a dispatched SongPlayer build (a rollback) runs it the
+      # other way. A child process with its own bound: a failure only fails
+      # this step (the other name's task and exe stay until the cut-over
+      # succeeds), and the always() Start step below starts the app.
+      - name: Move PP to the installed product (scripts/product-cutover.ps1)
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $installer = Get-ChildItem "artifacts\tauri\*.exe" | Select-Object -First 1
+          $product = ($installer.Name -split '_')[0]
+          if (@("MediaPlayer", "SongPlayer") -cnotcontains $product) {
+            Write-Error "FAIL: the installer $($installer.Name) is no MediaPlayer or SongPlayer build"
+            exit 1
+          }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\wf\scripts\product-cutover.ps1" -Product $product -CopyTask
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Error "FAIL: scripts/product-cutover.ps1 exited $code - PP is not moved to $product (see its lines above); the app is started anyway"
+            exit 1
+          }
 
       # #255 lane 2: the production PC profile (Windows Update, MMCSS, the
       # SoundGrid adapter, power, Defender, firewall profiles;
@@ -306,27 +373,36 @@ jobs:
             Write-Error "FAIL: this runner is $env:COMPUTERNAME, not RESOLUME-PP - not touching it"
             exit 1
           }
-          $task = Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue
-          if (-not $task) {
-            Write-Error "FAIL: no SongPlayer scheduled task at PP - the phase 0 install creates it (issue 229)"
-            exit 1
-          }
-          $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
-          if ($proc) {
-            Write-Host "SongPlayer is running (PID $($proc.Id)) - nothing to start"
+          $proc = @(Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue)
+          if ($proc.Count -gt 0) {
+            Write-Host "$($proc[0].ProcessName) is running (PID $($proc[0].Id)) - nothing to start"
             exit 0
+          }
+          # Issue 361: the task MediaPlayer once the cut-over made it, else
+          # SongPlayer (phase 0's, still there when the cut-over did not run
+          # or failed: then its install is still there too). Each by its
+          # exact name.
+          $taskName = "MediaPlayer"
+          $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+          if (-not $task) {
+            $taskName = "SongPlayer"
+            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+          }
+          if (-not $task) {
+            Write-Error "FAIL: no MediaPlayer or SongPlayer scheduled task at PP - the phase 0 install creates it (issue 229)"
+            exit 1
           }
           # No process but the instance still Running (IgnoreNew would drop
           # the start): end the instance first.
           if ($task.State -eq "Running") {
-            try { Stop-ScheduledTask -TaskName "SongPlayer" } catch { Write-Warning "Stop-ScheduledTask: $($_.Exception.Message)" }
+            try { Stop-ScheduledTask -TaskName $taskName } catch { Write-Warning "Stop-ScheduledTask: $($_.Exception.Message)" }
             $deadline = (Get-Date).AddSeconds(15)
-            while (((Get-ScheduledTask -TaskName "SongPlayer").State -eq "Running") -and ((Get-Date) -lt $deadline)) {
+            while (((Get-ScheduledTask -TaskName $taskName).State -eq "Running") -and ((Get-Date) -lt $deadline)) {
               Start-Sleep -Milliseconds 500
             }
           }
-          Write-Host "Starting the task SongPlayer (runs as $($task.Principal.UserId))"
-          schtasks.exe /run /tn "SongPlayer"
+          Write-Host "Starting the task $taskName (runs as $($task.Principal.UserId))"
+          schtasks.exe /run /tn $taskName
           if ($LASTEXITCODE -ne 0) { throw "schtasks.exe failed (exit code: $LASTEXITCODE)" }
           $resp = $null
           $deadline = (Get-Date).AddSeconds(90)
@@ -338,12 +414,12 @@ jobs:
               Start-Sleep -Seconds 3
             }
           }
-          $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
-          if (-not $proc -or -not $resp) {
-            Write-Error "FAIL: SongPlayer did not come back at PP within 90 s (process: $([bool]$proc), API: $([bool]$resp)) - the wall may be dark"
+          $proc = @(Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue)
+          if ($proc.Count -eq 0 -or -not $resp) {
+            Write-Error "FAIL: the app did not come back at PP within 90 s (process: $($proc.Count -gt 0), API: $([bool]$resp)) - the wall may be dark"
             exit 1
           }
-          Write-Host "SongPlayer is back: PID $($proc.Id), version $($resp.version)"
+          Write-Host "$($proc[0].ProcessName) is back: PID $($proc[0].Id), version $($resp.version)"
 
       # "Start SongPlayer" already waited for the API; this checks it is the
       # new build.
@@ -353,9 +429,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           $VERSION = (Get-Content "VERSION" -Raw).Trim()
           $resp = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status" -TimeoutSec 10
-          $proc = Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue
+          # Issue 361: the process of the product the installer installed.
+          $installer = Get-ChildItem "artifacts\tauri\*.exe" | Select-Object -First 1
+          $product = ($installer.Name -split '_')[0]
+          $proc = Get-Process -Name $product -ErrorAction SilentlyContinue
           if (-not $proc) {
-            Write-Error "FAIL: SongPlayer.exe is not running"
+            Write-Error "FAIL: $product.exe is not running"
             exit 1
           }
           if ($resp.version -ne $VERSION) {

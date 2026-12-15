@@ -226,7 +226,7 @@ def test_the_e2e_restart_relaunches_songplayer_before_it_fails_on_the_profile():
     # SongPlayer down.
     assert restart.count(".WaitForExit(300000)") == 2
     assert restart.count("$setup.Kill()") == 2
-    relaunch = restart.index("schtasks.exe /run /tn SongPlayer")
+    relaunch = restart.index("schtasks.exe /run /tn MediaPlayer")
     checked = restart.index("if ($prodPcExit -ne 0)")
     # The first `exit 0` after the relaunch (an earlier one is the #196
     # skip, before anything is stopped).

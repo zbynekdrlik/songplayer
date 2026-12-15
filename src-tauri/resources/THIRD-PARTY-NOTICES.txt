@@ -1,10 +1,10 @@
-SongPlayer - third-party notices
+MediaPlayer - third-party notices
 ================================
 
 The mimalloc override DLLs (resources/mimalloc, Microsoft mimalloc, MIT)
 ship with their own license next to them: resources/mimalloc/LICENSE-mimalloc.txt.
 
-SongPlayer.exe contains the Spout2 SDK 2.007.017 (its SpoutDX sender
+MediaPlayer.exe contains the Spout2 SDK 2.007.017 (its SpoutDX sender
 sources), https://github.com/leadedge/Spout2, used under the following
 license:
 
@@ -34,9 +34,9 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-SongPlayer.exe contains rubato 5.0.1, https://github.com/HEnquist/rubato,
+MediaPlayer.exe contains rubato 5.0.1, https://github.com/HEnquist/rubato,
 the sample-rate converter of its audio outputs. rubato is dual-licensed
-MIT OR Apache-2.0; SongPlayer uses it under the MIT license (its
+MIT OR Apache-2.0; MediaPlayer uses it under the MIT license (its
 LICENSE-MIT, verbatim):
 
 Copyright (c) 2020 Henrik Enquist
@@ -59,9 +59,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-SongPlayer.exe contains rtrb 0.4.0, https://github.com/mgeier/rtrb, the
+MediaPlayer.exe contains rtrb 0.4.0, https://github.com/mgeier/rtrb, the
 ring buffer between an ASIO output's worker and its driver's callback.
-rtrb is dual-licensed MIT OR Apache-2.0; SongPlayer uses it under the MIT
+rtrb is dual-licensed MIT OR Apache-2.0; MediaPlayer uses it under the MIT
 license. Its authors, as its Cargo.toml names them:
 Stjepan Glavina, Matthias Geier. Its LICENSE-MIT, verbatim (the file
 carries no copyright line of its own):
@@ -90,7 +90,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-SongPlayer.exe contains azo 0.4.0 and azo-sys 0.3.2,
+MediaPlayer.exe contains azo 0.4.0 and azo-sys 0.3.2,
 https://github.com/LastExceed/azo, the ASIO host of its ASIO outputs
 (no Steinberg SDK). Both are licensed under the MIT license; their
 LICENSE files are identical, verbatim:
@@ -117,9 +117,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-SongPlayer.exe contains qrcode 0.14.1, https://github.com/kennytm/qrcode-rust,
+MediaPlayer.exe contains qrcode 0.14.1, https://github.com/kennytm/qrcode-rust,
 the encoder of the SP-program burn-id QR (#228). qrcode is dual-licensed
-MIT OR Apache-2.0; SongPlayer uses it under the MIT license (its
+MIT OR Apache-2.0; MediaPlayer uses it under the MIT license (its
 LICENSE-MIT.txt, verbatim):
 
 Copyright (c) 2016 kennytm
@@ -141,9 +141,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-SongPlayer.exe contains roxmltree 0.21.1, https://github.com/RazrFalcon/roxmltree,
+MediaPlayer.exe contains roxmltree 0.21.1, https://github.com/RazrFalcon/roxmltree,
 the XML reader of Resolume Arena's saved output setup (#259). roxmltree is
-dual-licensed MIT OR Apache-2.0; SongPlayer uses it under the MIT license (its
+dual-licensed MIT OR Apache-2.0; MediaPlayer uses it under the MIT license (its
 LICENSE-MIT, verbatim):
 
 The MIT License (MIT)
@@ -168,11 +168,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-SongPlayer.exe contains dstack 0.6.215 (its crates dlink, dstack,
+MediaPlayer.exe contains dstack 0.6.215 (its crates dlink, dstack,
 dstack-audio-io and dstack-resample), https://github.com/zbynekdrlik/dstack,
 the native Dante output, its device-slot rule (dlink::slots) and the ASIO
 output's resampler and drift controller (#285). Every dstack crate is
-dual-licensed MIT OR Apache-2.0; SongPlayer uses them under the MIT license
+dual-licensed MIT OR Apache-2.0; MediaPlayer uses them under the MIT license
 (its LICENSE-MIT, verbatim):
 
 Copyright (c) 2026 dstack contributors
@@ -195,7 +195,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-SongPlayer.exe contains dsync-ptp 1.28.0, https://github.com/zbynekdrlik/dsync,
+MediaPlayer.exe contains dsync-ptp 1.28.0, https://github.com/zbynekdrlik/dsync,
 dstack's time source (#285). MIT license (its LICENSE, verbatim):
 
 MIT License
