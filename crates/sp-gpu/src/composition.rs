@@ -177,7 +177,7 @@ impl<'a> Side<'a> {
     /// 256 (an item that fades decodes into RAM).
     pub fn gain_q8(&self) -> u32 {
         match self {
-            Side::Cpu(_) => Q8_ONE,
+            Side::Cpu(picture) => picture.gain_q8.min(Q8_ONE),
             Side::Gpu(_) => Q8_ONE,
         }
     }

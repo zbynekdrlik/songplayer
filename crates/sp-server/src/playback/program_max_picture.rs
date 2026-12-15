@@ -34,7 +34,7 @@ impl MaxPicture {
                 stride: self.stride,
                 data: frame,
                 whole: frame.is_whole(),
-                gain_q8: 256,
+                gain_q8: frame.gain_q8(),
             }),
             Picture::Gpu(frame) => Side::Gpu(frame),
         }

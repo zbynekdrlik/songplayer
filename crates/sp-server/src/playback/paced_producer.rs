@@ -49,6 +49,7 @@ use sp_core::genlock::GENLOCK_GRID_FPS;
 use sp_core::presentation_trim::Part;
 use sp_decoder::{
     DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12_into,
+    fade_weight,
 };
 use sp_gpu::GpuFrame;
 use tracing::info;
@@ -240,7 +241,8 @@ impl Held {
                 let mut faded = sp_decoder::frame_pool::take(nv12.len());
                 let luma = (self.stride * self.height) as usize;
                 fade_nv12_into(nv12, luma, gain, &mut faded);
-                Picture::Cpu(SharedFrame::faded(faded, nv12.is_whole(), 256))
+                let gain_q8 = u32::from(fade_weight(gain));
+                Picture::Cpu(SharedFrame::faded(faded, nv12.is_whole(), gain_q8))
             }
             video => video.clone(),
         }

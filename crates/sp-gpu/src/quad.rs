@@ -75,6 +75,7 @@ impl QuadConstants {
             register.copy_from_slice(&values);
         }
         floats[20] = self.weight;
+        floats[21] = self.alpha;
         let mut bytes = [0u8; QUAD_CONSTANTS_BYTES];
         for (out, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
             out.copy_from_slice(&value.to_le_bytes());

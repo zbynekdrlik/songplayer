@@ -84,7 +84,7 @@ pub fn pixel(layers: &[Layer<'_>], clear_alpha: f32, x: u32, y: u32) -> [u8; 4] 
             for (channel, value) in rgb.iter_mut().zip(sampled) {
                 *channel = unorm8(f64::from(*channel) / 255.0 + value * weight);
             }
-            alpha = unorm8(f64::from(alpha) / 255.0 + weight);
+            alpha = unorm8(f64::from(alpha) / 255.0 + f64::from(layer.alpha));
         }
     }
     [rgb[2], rgb[1], rgb[0], alpha]

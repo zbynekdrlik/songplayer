@@ -100,7 +100,14 @@ impl Cover {
     /// rule, `Composition::clear_alpha`): a faded photo's bars fade in
     /// opaque black with it, where it covers it stays opaque. A gain of
     /// 256 changes nothing.
-    pub fn faded(self, _gains: [u32; 2]) -> Self {
+    pub fn faded(mut self, gains: [u32; 2]) -> Self {
+        for (side, gain) in self.sides.iter_mut().zip(gains) {
+            if let Some((_, q8)) = side {
+                let covered = (*q8 * gain.min(Q8_ONE) + Q8_ONE / 2) / Q8_ONE;
+                self.black_q8 += *q8 - covered;
+                *q8 = covered;
+            }
+        }
         self
     }
 
