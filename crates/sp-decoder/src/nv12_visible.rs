@@ -33,13 +33,8 @@ pub struct VisibleCopy {
 
 impl VisibleCopy {
     /// The bytes the copy holds: its luma, then its chroma rows.
-    pub fn len(&self) -> usize {
+    pub fn bytes(&self) -> usize {
         self.luma + self.chroma_len
-    }
-
-    /// Whether it holds no byte.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }
 

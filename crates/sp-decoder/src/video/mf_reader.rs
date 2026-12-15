@@ -606,7 +606,7 @@ impl MediaFoundationVideoReader {
             // #207: FALLIBLE — a host OOM (out of commit) returns a typed
             // `FrameAlloc` error the pipeline maps to a dropped frame instead of
             // aborting the whole process (`handle_alloc_error`, the #156 class).
-            match crate::frame_pool::try_take(visible.map_or(len, |copy| copy.len())) {
+            match crate::frame_pool::try_take(visible.map_or(len, |copy| copy.bytes())) {
                 Ok(mut buf) => {
                     // SAFETY: `data_ptr .. data_ptr + len` is the MF-locked
                     // buffer, valid until `Unlock` below; `extend_from_slice`

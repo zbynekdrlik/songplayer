@@ -25,8 +25,7 @@ fn a_padded_photo_is_cut_to_its_aperture() {
     };
     let copy = visible_copy((816, 1088), area(0, 0, 810, 1080), None, 816, len);
     assert_eq!(copy, Some(want));
-    assert_eq!(want.len(), 816 * 1620);
-    assert!(!want.is_empty());
+    assert_eq!(want.bytes(), 816 * 1620);
     // With no aperture, the native size says the same.
     let native = visible_copy((816, 1088), None, Some((810, 1080)), 816, len);
     assert_eq!(native, Some(want));
