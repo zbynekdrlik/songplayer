@@ -32,7 +32,7 @@
 //!   and pushes it into the feed ([`MaxOut::ndi`], `ndi_feed.rs`) under the
 //!   boundary's stamp, with the map + copy time and the pass's own part of
 //!   the draw. A `MaxJob::Black` reads nothing: the feed gets ONE cached
-//!   constant UYVY black. A boundary that is not composed (coalesced, a
+//!   constant UYVA black. A boundary that is not composed (coalesced, a
 //!   failed compose, a lost device, a backoff) pushes nothing: the
 //!   `SP-program` sender repeats the last picture.
 //! - With MAX off, NDI's compose is the compositor's only one: its failures

@@ -25,13 +25,13 @@
 //! - From the GPU: the pair HELD at b − 1 goes out now, with its audio
 //!   after the limiter (moved in, no copy; the standby silence for a
 //!   standby pair), its stamps, its item frame (the #228 burn) and its
-//!   picture: the compositor's UYVY readback of b − 1 (`ndi_feed.rs`), the
+//!   picture: the compositor's UYVA readback of b − 1 (`ndi_feed.rs`), the
 //!   canvas's size, stride `width · 2`. No canvas fit, no fade picture, no
 //!   band-pool work: a fade's audio is still crossfaded by the audio side, its
 //!   picture is the compositor's fade. Then b's pair is held. A picture that
 //!   did not come (the worker late, a coalesce, a failed compose) repeats
-//!   the last one sent (`ndi.repeats`), the constant UYVY black before any:
-//!   never a wait. A picture that is not whole UYVY for the canvas is never
+//!   the last one sent (`ndi.repeats`), the constant UYVA black before any:
+//!   never a wait. A picture that is not whole UYVA for the canvas is never
 //!   sent (a repeat too).
 //! - A switch to the GPU holds b and sends nothing (one missing frame). A
 //!   switch to the CPU never drops an audio block (#279 ROZHODNUTÉ
@@ -63,7 +63,8 @@
 //! canvas, where b − 1 went out just before it).
 //!
 //! The #228 burn lives here too ([`ProgramOutput::burn`]): on the canvas
-//! picture (NV12) or on the readback (UYVY), into a copy.
+//! picture, after its UYVA conversion, or on the readback (UYVA), into a
+//! copy (`program_burn::burned_uyva`).
 
 use sp_core::config::NdiSource;
 use sp_gpu::FHD_TARGET;
@@ -239,7 +240,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
     }
 
     /// Boundary `stamp_100ns`'s read-back picture, taken from the feed
-    /// (every older one goes with it), when it came whole UYVY for the
+    /// (every older one goes with it), when it came whole UYVA for the
     /// canvas.
     fn take_whole(&self, stamp_100ns: i64) -> Option<SharedFrame> {
         let canvas = self.canvas.layout();
@@ -320,7 +321,7 @@ fn log_switch(line: Option<(NdiPick, u64)>) {
     match line {
         Some((NdiPick::Gpu, held_back)) => info!(
             held_back,
-            "program output: NDI SP-program now from the GPU readback (UYVY, one boundary late)"
+            "program output: NDI SP-program now from the GPU readback (UYVA, one boundary late)"
         ),
         Some((NdiPick::Cpu(CpuWhy::Setting), held_back)) => info!(
             reason = CpuWhy::Setting.as_str(),

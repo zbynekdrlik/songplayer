@@ -4,9 +4,10 @@
 //!
 //! The `program-max` thread composes each boundary at its fixed compose
 //! phase and, while `program_ndi_source` = `gpu`, reads the FHD target back
-//! as UYVY (`program_max_ndi.rs`). [`NdiFeed`] hands those pictures to the
-//! `program-output` thread, keyed by their boundary's stamp, which sends
-//! each one ONE boundary late with that boundary's audio
+//! as UYVA (#388: UYVY + its alpha plane, `program_max_ndi.rs`).
+//! [`NdiFeed`] hands those pictures to the `program-output` thread, keyed
+//! by their boundary's stamp, which sends each one ONE boundary late with
+//! that boundary's audio
 //! (`program_output_ndi.rs`, the one-slot delay line): picture and audio
 //! move together, the stamps are unchanged, the delay is constant.
 //!
@@ -356,7 +357,7 @@ pub struct NdiStatus {
     pub source: &'static str,
     /// 1 from the GPU (one boundary late), else 0.
     pub delay_slots: u32,
-    /// `UYVY` from the GPU, `NV12` from the canvas.
+    /// #388: `UYVA` from both sources (the GPU readback and the canvas).
     pub fourcc: &'static str,
     /// GPU boundaries sent with the last picture (or the black before any):
     /// the readback of that boundary had not come.
