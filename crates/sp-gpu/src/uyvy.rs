@@ -117,11 +117,12 @@ fn unorm(code: u8) -> f32 {
 }
 
 /// #388: a BGRA pixel's straight (r, g, b) as the shader makes them: its
-/// premultiplied colour times `1 / alpha` (1 at alpha 0: a bar's black stays
-/// black), saturated, in f32.
+/// premultiplied colour times `1 / alpha`, saturated, in f32; at alpha 0 the
+/// black whatever its bytes (review item 8: a receiver that drops the alpha
+/// shows black bars).
 pub fn straight(bgra: [u8; 4]) -> [f32; 3] {
     let alpha = unorm(bgra[3]);
-    let inverse = if alpha > 0.0 { 1.0 / alpha } else { 1.0 };
+    let inverse = if alpha > 0.0 { 1.0 / alpha } else { 0.0 };
     [bgra[2], bgra[1], bgra[0]].map(|c| (unorm(c) * inverse).clamp(0.0, 1.0))
 }
 

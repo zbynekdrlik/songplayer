@@ -36,11 +36,12 @@ struct UyvaTexel
 };
 
 // #388: a pixel's straight colour (NDI's alpha is not premultiplied): its
-// premultiplied RGB times 1 / alpha (1 at alpha 0: a bar's black stays
-// black), saturated. uyvy.rs's straight is its CPU model.
+// premultiplied RGB times 1 / alpha, saturated; at alpha 0 the black,
+// whatever its bytes (review item 8: a receiver that drops the alpha shows
+// black bars). uyvy.rs's straight is its CPU model.
 float3 straight(float4 pixel)
 {
-    float inverse = pixel.a > 0.0 ? 1.0 / pixel.a : 1.0;
+    float inverse = pixel.a > 0.0 ? 1.0 / pixel.a : 0.0;
     return saturate(pixel.rgb * inverse);
 }
 

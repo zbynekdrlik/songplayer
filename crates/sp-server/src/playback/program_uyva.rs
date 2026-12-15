@@ -25,8 +25,10 @@
 //! that cannot use alpha to "multiply the image against black". So where
 //! 0 < α < 1 — a pixel only one side of a fade covers — the colour is
 //! divided by α around its black: Y′ = 16 + (Y′ − 16) / α, C = 128 +
-//! (C − 128) / α, rounded and saturated. Elsewhere the bytes are the
-//! canvas's: α = 1 (the picture, the black), or α = 0 (a bar: black).
+//! (C − 128) / α, rounded and saturated. At α = 1 (the picture, the black)
+//! the bytes are the canvas's; at α = 0 (a bar) they are the black, Y 16 /
+//! C 128, whatever was painted (review item 8, camera-box: a receiver that
+//! drops the alpha shows black bars).
 //!
 //! **The conversion** ([`nv12_to_uyva_into`]): each UYVY row takes its luma
 //! row and the NV12 chroma row `y / 2` (4:2:0 → 4:2:2, the chroma row
@@ -154,9 +156,13 @@ pub fn alpha8(q8: u32) -> u8 {
 /// A premultiplied limited-range `code` made straight at Q8 alpha
 /// `alpha_q8`: `centre + (code − centre) / α` (the black's own value is
 /// `centre`: Y 16, C 128), rounded half up and saturated; the code itself
-/// at α 0 (nothing to divide: a bar's black) or at α 1.
+/// at α 1; at α 0 the black (`centre`) whatever was painted (review item 8:
+/// a receiver that drops the alpha shows black bars).
 pub fn straight(code: u8, centre: u8, alpha_q8: u32) -> u8 {
-    if alpha_q8 == 0 || alpha_q8 >= Q8_ONE {
+    if alpha_q8 == 0 {
+        return centre;
+    }
+    if alpha_q8 >= Q8_ONE {
         return code;
     }
     let alpha = alpha_q8 as i32;
