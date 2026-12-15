@@ -719,3 +719,75 @@ fn an_item_that_holds_its_end_keeps_its_last_picture_until_a_stop() {
         Some(BRIDGE_BOUNDARIES)
     );
 }
+
+#[test]
+fn a_switch_with_nothing_on_the_wall_fades_the_item_in_from_black() {
+    use super::ScopeEnd;
+    use sp_core::presentation_trim::Part;
+    // #392 (SNV walk 15.12.2026): a tap while the program showed black (a
+    // video's natural end gone black, the first tap after the presentation
+    // was cut to program) cut the photo in at full level, its 1 s crossfade
+    // set. The black is the picture before it: `arm_switch` hands the item
+    // its transition as a fade in from black (the producer darkens its
+    // first pictures), and the pre-roll shows that black.
+    let item = |xfade_ms| Part {
+        item: Some(3),
+        xfade_ms,
+        ..Part::default()
+    };
+    let (a, c) = (picture(50, 8), picture(200, 8));
+    let mut fresh = Rig::new();
+    assert_eq!(
+        fresh.pacer.arm_switch(&item(1_000)),
+        1_000,
+        "the pipeline's first Play"
+    );
+    let mut rig = Rig::new();
+    rig.play(&a, 8, 5);
+    rig.pacer.end_scope(ScopeEnd::Ended(&item(1_000)));
+    rig.pacer.end_scope(ScopeEnd::Stopped);
+    assert_eq!(
+        rig.pacer.arm_switch(&item(1_000)),
+        1_000,
+        "after a video's end went black (single mode's Stop)"
+    );
+    let counted = rig.pacer.preroll_counts();
+    let mark = rig.rec.out.len();
+    rig.play(&c, 8, 5);
+    let out = rig.since(mark);
+    let preroll = out.len() - 5;
+    assert!(preroll >= 2, "{preroll}");
+    assert!(
+        out[..preroll]
+            .iter()
+            .all(|(p, x)| p.ptr_eq(&rig.black) && x.is_none()),
+        "the pre-roll shows the black it fades in from"
+    );
+    let now = rig.pacer.preroll_counts();
+    assert_eq!(
+        (now.black - counted.black, now.held - counted.held),
+        (preroll as u64, 0)
+    );
+    assert!(
+        out[preroll..].iter().all(|(_, x)| x.is_none()),
+        "nothing blended here: its pictures come darkened"
+    );
+    rig.pacer.bridge_to_next();
+    rig.idle(BRIDGE_BOUNDARIES as i64 + 1);
+    assert_eq!(
+        rig.pacer.arm_switch(&item(600)),
+        600,
+        "a bridge that ran out: black, by the item's own transition"
+    );
+    rig.play(&a, 8, 5);
+    rig.pacer.bridge_to_next();
+    assert_eq!(
+        rig.pacer.arm_switch(&item(1_000)),
+        0,
+        "a picture kept up: the crossfade from it"
+    );
+    rig.play(&c, 8, 5);
+    rig.pacer.end_scope(ScopeEnd::Stopped);
+    assert_eq!(rig.pacer.arm_switch(&item(0)), 0, "a cut asked");
+    assert_eq!(rig.pacer.arm_switch(&Part::default()), 0, "a song");
+}

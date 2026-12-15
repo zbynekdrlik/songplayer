@@ -493,3 +493,7 @@ mod late;
 /// #376: an item's points (a child module over these mocks).
 #[path = "paced_producer_tests_trim.rs"]
 mod trim;
+
+/// #392: an item switched in from black (a child module over these mocks).
+#[path = "paced_producer_tests_from_black.rs"]
+mod from_black;

@@ -174,12 +174,15 @@ impl Pacer {
     /// #391 review: the switch into `part`: a presentation item takes the
     /// picture before it ([`arm_crossfade`](Pacer::arm_crossfade), a cut
     /// at fade 0); a song keeps its black pre-roll and forgets any bridge.
-    pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) {
+    /// #392: returns how long the item fades in from black (the producer
+    /// darkens its first pictures): none yet.
+    pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) -> u64 {
         if part.bridges_a_switch() {
             self.arm_crossfade(part.xfade_ms);
         } else {
             self.forget_switch();
         }
+        0
     }
 
     /// #391 review: the picture across a scope's end: an item that ended,

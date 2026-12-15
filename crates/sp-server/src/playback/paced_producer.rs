@@ -159,6 +159,13 @@ pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
     primed || (command_waits && part != Part::default())
 }
 
+/// Whether an item's pictures are darkened on the producer, so they must
+/// be decoded into RAM (a ring frame has no bytes to scale): its own fade
+/// (#376); #392: not yet a fade in from black (`from_black_ms`).
+pub fn fades_its_picture(part: &Part, _from_black_ms: u64) -> bool {
+    part.fade_ms > 0
+}
+
 /// Whether the sound that plays from `from_ms` was cut there (#376): a
 /// presentation item from inside its file. Never a song's, whose samples stay
 /// as they are.
@@ -292,6 +299,13 @@ impl DecodeProducer {
             gpu_kind: None,
             kind_change: None,
         }
+    }
+
+    /// #392: the item fades in from black over `fade_ms` from where it
+    /// starts (the pacer's switch had no picture to crossfade from): not
+    /// yet.
+    pub fn fading_in_from_black(self, _fade_ms: u64) -> Self {
+        self
     }
 
     /// #279 P3a: the kind of the decoded frames, when it changed since the
