@@ -259,6 +259,32 @@ fn a_session_through_the_tunnel_starts_at_the_deepest_target() {
     assert!(!st.tunnel);
 }
 
+/// #360 review: a share with no sound through the tunnel places its
+/// pictures by their arrival at the tunnel's delay, like its sound would be:
+/// a picture that arrived 0.5 s ago (shown on the LAN, above) waits, one that
+/// arrived 1.6 s ago shows.
+#[test]
+fn a_share_without_sound_through_the_tunnel_places_pictures_at_the_tunnels_delay() {
+    use crate::screen_share::audio_stage::SharePath;
+    for (arrived_ago_us, shows) in [(500_000, false), (1_600_000, true)] {
+        let mut r = rig(true);
+        let g = r
+            .shared
+            .claim_on(&hello("window", None), SharePath::Tunnel)
+            .unwrap();
+        let now_us = b(1) / 10;
+        r.shared
+            .push_video(g, unit(true, 1_000_000, 9), now_us - arrived_ago_us);
+        r.decode_all();
+        let jobs = r.run(1, 1);
+        assert_eq!(
+            jobs[0].width == 4,
+            shows,
+            "arrived {arrived_ago_us} us ago: shown = {shows}"
+        );
+    }
+}
+
 #[test]
 fn a_refused_sound_rate_plays_the_picture_alone() {
     let mut r = rig(true);

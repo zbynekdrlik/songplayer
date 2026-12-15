@@ -231,3 +231,35 @@ fn a_request_with_cf_ray_came_through_the_tunnel() {
     headers.insert("cf-ray", "8f1d2c3b4a5e6f70-VIE".parse().unwrap());
     assert_eq!(super::share_path(&headers), SharePath::Tunnel);
 }
+
+/// #360 review: the socket's `cf-ray` reaches the session — a share through
+/// the tunnel is claimed on `SharePath::Tunnel`, one without it on the LAN.
+#[tokio::test]
+async fn a_socket_with_cf_ray_is_claimed_as_a_tunnel_share() {
+    use crate::screen_share::audio_stage::SharePath;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    for (cf_ray, want) in [(true, SharePath::Tunnel), (false, SharePath::Lan)] {
+        let (state, url) = serve().await;
+        let mut request = url.as_str().into_client_request().unwrap();
+        if cf_ray {
+            request
+                .headers_mut()
+                .insert("cf-ray", "8f1d2c3b4a5e6f70-VIE".parse().unwrap());
+        }
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        ws.send(Message::Text(HELLO.into())).await.unwrap();
+        let share = state.program_bus.share().clone();
+        let path = tokio::time::timeout(BOUND, async {
+            loop {
+                if let Some(s) = share.session() {
+                    return s.path;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the hello claims the session");
+        assert_eq!(path, want, "cf-ray {cf_ray}");
+        ws.close(None).await.ok();
+    }
+}
