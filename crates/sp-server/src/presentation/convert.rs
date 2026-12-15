@@ -41,8 +41,8 @@ pub const LOUDNORM: &str = "loudnorm=I=-14:TP=-1:LRA=11";
 
 /// #388: a still scaled to fit 1920×1080, its aspect kept, both sides even
 /// (4:2:0), square pixels, and no pad: the picture is the photo alone.
-const SCALE_FIT: &str = "scale=1920:1080:force_original_aspect_ratio=decrease,\
-pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p";
+const SCALE_FIT: &str = "scale=1920:1080:force_original_aspect_ratio=decrease:\
+force_divisible_by=2,setsar=1,format=yuv420p";
 
 fn os(items: &[&str]) -> Vec<OsString> {
     items.iter().map(OsString::from).collect()

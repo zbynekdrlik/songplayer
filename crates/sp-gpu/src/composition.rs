@@ -293,6 +293,7 @@ impl<'a> Composition<'a> {
         self.sides()
             .map(|(slot, side, q8)| {
                 let picture = (side.width(), side.height());
+                let fit = if side.whole() { Fit::Aspect } else { fit };
                 let fill = fit.place(picture.0, picture.1, width, height);
                 Layer {
                     slot,

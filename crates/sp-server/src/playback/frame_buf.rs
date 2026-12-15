@@ -69,7 +69,7 @@ impl SharedFrame {
     /// picture (#267). Its import no longer pads it to 16:9, so this keeps
     /// a portrait photo pillarboxed on the wall, as it was, never cropped.
     pub fn whole_picture(data: Vec<u8>) -> Self {
-        Self::wrap(PooledBuf::from(data), false, false)
+        Self::wrap(PooledBuf::from(data), false, true)
     }
 
     fn wrap(buf: PooledBuf, black: bool, whole: bool) -> Self {
