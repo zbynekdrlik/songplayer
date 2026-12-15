@@ -14,6 +14,7 @@ paths:
   - "crates/sp-server/src/db/mod_tests_v52.rs"
   - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
+  - "crates/sp-server/src/playback/paced_producer_tests_from_black.rs"
   - "crates/sp-server/src/playback/tests_slideshow.rs"
   - "e2e/presentation-slideshow.spec.ts"
   - "crates/sp-core/src/presentation*.rs"
@@ -257,6 +258,18 @@ file twice plays two parts. A picture has none of them.
   #277 sees no early end (one that really stops over 10 s before it still
   is), and an item that got a picture past its end point is never one
   (`reached_end_point`: a slide that stood for 15 s before it). The title hides 3.5 s before it.
+- **A seek never skips a boundary (#392, SNV walk 15.12.2026: ONE black
+  picture on MAX after a paused seek).** The paced emit loop's paused
+  branch sleeps to the next boundary and reads its commands BEFORE it
+  services it; `Pacer::anchor_seek` anchored strictly after now and
+  skipped that boundary, a hole the program bus filled with its own
+  standby black. It anchors by the scheduler's latch now
+  (`latched_boundary_100ns`: the pending boundary stands), songs and items
+  alike. Tests: `pacer_tests_preroll.rs`
+  `a_paused_seek_read_on_the_due_boundary_keeps_it_with_the_held_picture`,
+  `paced_output_tests_bus.rs`
+  `a_seek_while_paused_leaves_the_program_no_black_boundary` (production
+  lead, taking the bus's queue per boundary: it coalesces past 10).
 - **Seek, pause, resume (the rule):** a seek goes anywhere in the whole file
   (the bar is the file's). Played from before the end point, the item ends
   there; from it or past it, it goes on to the file's end; a seek back arms
@@ -435,6 +448,25 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   program and requires `black` +0, `held` > 0 (the same pre-roll the wall
   would see). A song's change keeps its black pre-roll (a wider change, left
   to #392's baseline review).
+- **From black, the item fades in (#392, SNV walk 15.12.2026).** With
+  nothing kept up to crossfade from (single mode's `Stop` after a video's
+  end, any Stop / failed open, a bridge that ran out, the pipeline's FIRST
+  Play: no standby fill yet) a tap cut the item in at full level.
+  `Pacer::arm_switch(&part)` now returns the fade the item takes FROM
+  BLACK: its `xfade_ms` when no crossfade from a picture was armed, else 0
+  (a crossfade, a cut, a song). `pipeline_paced` arms the switch BEFORE it
+  spawns the producer and hands it the length:
+  `DecodeProducer::fading_in_from_black` darkens the item's pictures over
+  it from where the item starts (`nv12_fade`, the darker of it and the
+  item's own fade-in, the sound untouched, a seek forgets it), and such an
+  item decodes into RAM (`paced_producer::fades_its_picture`). Darkened
+  pictures, never a pacer blend toward the black: inside a program
+  transition window (a tap right after "Na program") the bus's Mix takes
+  the sources' plain pictures and MAX's Fade has one weight, so a blend
+  would ramp to full in the window and DROP when it ends. The pre-roll
+  shows the black (counted black). Tests: `pacer_crossfade_tests.rs`
+  `a_switch_with_nothing_on_the_wall_fades_the_item_in_from_black`,
+  `paced_producer_tests_from_black.rs`.
 - **An item's own transition (#392 gap 2).** V51 `presentation_items.xfade_ms`
   (NULL = the presentation's, 0 = a cut, up to 5000 = a crossfade): the
   switch INTO the item. `store::part_of` puts it on `Part::xfade_ms`
