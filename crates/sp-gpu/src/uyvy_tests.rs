@@ -144,7 +144,7 @@ fn the_hlsl_cbuffer_loads_and_output_match_the_cpu_model() {
     );
     // #388: each made straight (`straight`), the alphas the second target.
     assert!(
-        hlsl.contains("float inverse = pixel.a > 0.0 ? 1.0 / pixel.a : 1.0;")
+        hlsl.contains("float inverse = pixel.a > 0.0 ? 1.0 / pixel.a : 0.0;")
             && hlsl.contains("return saturate(pixel.rgb * inverse);"),
         "the colour times 1 / alpha, 1 at alpha 0"
     );
@@ -242,8 +242,19 @@ fn a_pixel_s_colour_is_divided_by_its_alpha() {
     assert!((half[0] - 1.0).abs() < 1e-6, "{half:?}");
     // A colour above its alpha (8-bit rounding) saturates.
     assert_eq!(straight([0, 0, 130, 128])[0], 1.0);
-    // An alpha-0 pixel keeps its bytes, an opaque one too.
-    assert_eq!(straight([50, 100, 200, 0]), straight([50, 100, 200, 255]));
+    // #388 review item 8 (camera-box): an alpha-0 pixel is BLACK whatever
+    // its bytes, so a receiver that drops the alpha shows black bars; an
+    // opaque one keeps its bytes.
+    assert_eq!(straight([50, 100, 200, 0]), [0.0; 3], "transparent = black");
+    assert_eq!(
+        pack_pair([50, 100, 200, 0], [9, 9, 9, 0]),
+        [128, 16, 128, 16],
+        "a transparent pair is the limited-range black"
+    );
+    assert_eq!(
+        straight([50, 100, 200, 255]),
+        [200.0, 100.0, 50.0].map(|c| c / 255.0)
+    );
     // A pair at half alpha packs the pair at full alpha, each colour
     // made straight.
     let premultiplied = pack_pair([25, 50, 100, 128], [5, 90, 120, 128]);

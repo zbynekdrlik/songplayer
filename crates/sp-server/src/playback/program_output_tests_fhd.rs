@@ -538,6 +538,37 @@ fn a_faded_4_by_3_picture_fades_its_bars_in_black_on_ndi() {
     assert!(chroma_row(&nv12, 270)[..240].iter().all(|&c| c == 128));
 }
 
+/// #388 review item 8 (camera-box): where NDI's alpha is 0 (a 4:3
+/// picture's bars) the UYVY plane itself is the limited-range black,
+/// `U 128, Y 16, V 128, Y 16`, so a receiver that drops the alpha (cg OBS at
+/// low latency, vdisplay) shows black bars; the picture's pairs are its own
+/// colour. Also mid an item's fade (gain 1/4): the bars black at alpha 191,
+/// the picture its darkened colour, never brighter.
+#[test]
+fn the_bars_on_ndi_stay_studio_black_in_the_uyvy_plane() {
+    for (gain, bar_alpha, y) in [(256, 0, 200), (64, 191, 70)] {
+        let (backend, mut out) = fhd_output();
+        let nv12 = picture(1440, 1080, 1440, |_, _| y, (90, 160));
+        let video = SharedFrame::faded(nv12, false, gain);
+        out.submit(ProgramJob::Source(source(1440, 1080, 1440, &video)));
+        let uyva = wire_uyva(&backend, &out);
+        for row in [0, 540, H - 1] {
+            let pairs = &uyva[row * 2 * W..(row + 1) * 2 * W];
+            for (pair, bytes) in pairs.as_chunks::<4>().0.iter().enumerate() {
+                let want = if (120..840).contains(&pair) {
+                    [90, y, 160, y]
+                } else {
+                    [128, 16, 128, 16]
+                };
+                assert_eq!(*bytes, want, "gain {gain}, row {row}, pair {pair}");
+            }
+            let alpha = &alpha_of(&uyva, W as u32, H as u32)[row * W..(row + 1) * W];
+            assert_eq!((alpha[0], alpha[W - 1]), (bar_alpha, bar_alpha));
+            assert_eq!(alpha[960], 255, "gain {gain}, row {row}: the picture");
+        }
+    }
+}
+
 /// One forwarded flat `w`×`h` picture of luma `y` (chroma 128).
 fn flat_source(w: usize, h: usize, y: u8) -> ProgramJob {
     ProgramJob::Source(flat(w, h, y, (128, 128)))

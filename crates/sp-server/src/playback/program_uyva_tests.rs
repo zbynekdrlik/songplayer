@@ -63,7 +63,10 @@ fn a_premultiplied_code_is_divided_by_alpha_around_its_black() {
     assert_eq!(straight(200, 16, 64), 255, "saturated high");
     assert_eq!(straight(10, 16, 128), 4, "below the black, saturated low");
     assert_eq!(straight(2, 16, 32), 0, "saturated at 0");
-    assert_eq!(straight(60, 16, 0), 60, "alpha 0: as it is");
+    // #388 review item 8 (camera-box): alpha 0 is the black, whatever was
+    // painted there, so a receiver that drops the alpha shows black bars.
+    assert_eq!(straight(60, 16, 0), 16, "alpha 0: the luma's black");
+    assert_eq!(straight(200, 128, 0), 128, "alpha 0: the chroma's black");
     assert_eq!(straight(60, 16, 256), 60, "alpha 1: as it is");
     assert_eq!(straight(60, 16, 400), 60, "over 1: as it is");
 }
