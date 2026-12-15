@@ -336,7 +336,7 @@ fn uint32_of(media_type: &IMFMediaType, key: &GUID) -> Option<u32> {
 
 /// A media type's `MFVideoArea` attribute `key` (an aperture), when it has
 /// one.
-fn area_of(media_type: &IMFMediaType, key: &GUID) -> Option<VideoArea> {
+pub(super) fn area_of(media_type: &IMFMediaType, key: &GUID) -> Option<VideoArea> {
     let mut blob = [0_u8; 16];
     let mut len: u32 = 0;
     unsafe { media_type.GetBlob(key, &mut blob, Some(&mut len)) }.ok()?;

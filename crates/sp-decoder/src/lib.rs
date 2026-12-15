@@ -19,6 +19,7 @@ pub mod h264; // #360: one H.264 access unit at a time (the screen share; MFT on
 pub mod hw_decode; // #223 S3b: the hardware decode decisions (pure, Linux-tested)
 pub mod level_probe;
 pub mod nv12_fade;
+pub mod nv12_visible; // #388 review: a software decode's visible picture (pure, Linux-tested)
 mod peak_limiter; // #184: the stem mix's peak limiter (pure, mutation-tested), #210: the program's too
 pub mod split_sync;
 pub mod stream;
