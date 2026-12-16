@@ -309,27 +309,35 @@ the phone, asked again every 2 s, and the other way round).
   session's late call into the next session's queue; the depacketizer's
   counts run on across sessions, `new_session` forgets only the stream),
   `feed.rs` (the session: the first packet claims, 3 s quiet releases;
-  ONE arrival-timeline rule for BOTH streams, `Timeline` = `StreamClock`
-  + `JumpWatch` (ROZHODNUTÉ #364 round 6: the picture and the sound with
-  rules of their own kept leaking lipsync — the sound's first packet 0.7 s
-  late left it 0.7 s off with 30 429 frames filled, both late re-laid the
-  picture alone): each RTP clock laid on the arrival clock at its smallest
-  offset of its first 2 s, lowered by at most `MAX_SETTLE_STEP_US` (0.5 s)
-  a packet, and laid afresh on a jump in its own stamps (`relays`) — more
-  than 0.5 s AHEAD of its arrival (the most the settling lowers by, so no
-  0.5–1 s offset falls between the two) or more than 1 s back from the
-  packet before at once, more than 1 s BEHIND its arrival only once that
-  holds over `BEHIND_FOR_US` (200 ms) of arrivals: a Wi-Fi stall's late
-  packets come in a loopback burst within milliseconds, keep their own
-  late times and are dropped as late (re-laid on them, they fast-forwarded
-  and could leave lipsync 0.5–1 s off for the session); never for a
-  depacketizer restart alone (a loss whose stamps run on keeps it); a new
-  SSRC lays its stream's timeline afresh (`new_streams`). Residual: an
-  offset under 0.5 s that appears AFTER the settling window stays until
-  the next re-lay. The SOUND keeps its continuity on top: L16 big-endian →
-  f32, a hole filled with silence of its exact length, overlap dropped, a
-  hole or overlap over 1 s re-lays its timeline on that packet, and every
-  re-lay forgets the next frame's stamp (no fill across it). Each unit
+  LIPSYNC BY CONSTRUCTION (ROZHODNUTÉ #364 round 7, after rounds 5–7 kept
+  finding per-stream rules that leaked lipsync — a first sound packet late,
+  both late re-laying one stream, the sound's hole rule moving the sound
+  alone, two re-lays minutes apart under drift): ONE `SessionTimeline`
+  holds ONE offset, phone time → local time, under both streams; each
+  stream keeps only its RTP → phone-time mapping (`StreamMap`), anchored at
+  its first packet onto the session's phone clock as it runs then (the
+  session's first packet: its arrival). Continuous decisions move the
+  SHARED offset, so picture and sound always move together: in the
+  session's first 2 s a stamp up to `MAX_SETTLE_STEP_US` (0.5 s) ahead of
+  its arrival lowers it, more than that re-lays it at once, a stream's
+  stamps more than 1 s BEHIND their arrival re-lay it only once that held
+  over `BEHIND_FOR_US` (200 ms) of that stream's arrivals (a Wi-Fi stall's
+  late packets come in a loopback burst within milliseconds, keep their
+  late times and are dropped as late, never fast-forwarded); a drift past
+  the threshold re-lays both at the same instant (`relays`). Only a
+  discontinuity of ONE stream re-anchors that stream alone, onto the
+  session's clock as it runs: a new SSRC (`new_streams`), or its own
+  stamps jumping more than 1 s back, or more than 1 s further on than the
+  arrival time that passed (a pause whose stamps run on, and late packets,
+  are no jump; counted in `relays`). Residuals: a stream whose FIRST packet
+  comes late while the other's is on time is anchored late by that much
+  (UxPlay starts both together); an offset under 0.5 s that appears after
+  the settling window stays until the next re-lay. The SOUND: L16
+  big-endian → f32, a hole filled with silence of its exact length,
+  overlap dropped; a hole or overlap over 1 s is neither filled nor
+  dropped and moves NO timeline (it only forgets the next frame's stamp);
+  a shared re-lay or a re-anchor of the sound forgets it too (no fill or
+  drop across the move). Each unit
   stamped at its OWN RTP time, also one a later packet closed). UxPlay hands both streams out at their
   presentation times (its default sync), which is why arrival is the
   common clock. The lip-sync this gives is MEASURED on the hall Wi-Fi with
@@ -359,7 +367,9 @@ the phone, asked again every 2 s, and the other way round).
   nothing sent ("Nič sa nezmenilo — nie je čo uložiť."). The fields show
   the AirPlay keys AS STORED: read at the start and again after every
   successful save (the settings-section pattern; the save stays busy
-  until that read-back lands, and one that fails reads "Uložené, ale
+  until that read-back lands — the switch, name and PIN are disabled
+  meanwhile, so the read-back never overwrites a typed value — and one
+  that fails reads "Uložené, ale
   nastavenia sa nenačítali — obnovte stránku." with saving off), so a
   blank PIN saved with AirPlay on comes back as the PIN the save made. The PIN field is NEVER filled from
   the polled status (ROZHODNUTÉ, #364 round 5: three review rounds of

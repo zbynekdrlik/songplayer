@@ -140,8 +140,8 @@ pub struct AirplayStatus {
     pub filled_frames: u64,
     /// Sound frames dropped as already taken.
     pub stale_frames: u64,
-    /// A stream's clock (the sound's or the picture's) laid afresh after a
-    /// jump in its own stamps.
+    /// The session's timeline laid afresh (both streams move together), or
+    /// one stream re-anchored after its own stamps jumped.
     pub relays: u64,
     /// Phones refused while another sharer was on.
     pub refused: u64,
