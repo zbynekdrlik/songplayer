@@ -489,3 +489,33 @@ fn a_first_picture_0_7_s_late_leaves_no_lasting_offset() {
     let stamps: Vec<i64> = queued(&shared).iter().map(|u| u.1).collect();
     assert_eq!(stamps, [700_000, 700_010, 733_343]);
 }
+
+#[test]
+fn a_first_sound_packet_0_7_s_late_leaves_no_lasting_offset() {
+    let (shared, mut f) = feed();
+    // the first sound came 0.7 s late: the clock is laid on it
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 700_000);
+    // then on time: 0.7 s ahead of that clock — laid afresh once, no fill
+    f.on_audio(&rtp(96, 2, 30_870, false, &l16(441, 1)), 700_010);
+    f.on_audio(&rtp(96, 3, 31_311, false, &l16(441, 1)), 710_010);
+    assert_eq!(f.counts.relays, 1);
+    assert_eq!(f.counts.filled_frames, 0);
+    let p = shared.playout();
+    assert_eq!(p.frames(), 3 * 441);
+    assert_eq!(p.ts_at(441), Some(700_010));
+    assert_eq!(p.ts_at(882), Some(710_010));
+}
+
+#[test]
+fn both_streams_0_7_s_late_at_the_start_stay_in_step() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 700_000);
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 700_000);
+    // on time from here: both laid afresh on the same arrival
+    f.on_video(&rtp(96, 2, 63_000, true, IDR), 700_010);
+    f.on_audio(&rtp(96, 2, 30_870, false, &l16(441, 1)), 700_010);
+    assert_eq!(f.counts.relays, 2);
+    let picture = queued(&shared)[1].1;
+    let sound = shared.playout().ts_at(441);
+    assert_eq!((picture, sound), (700_010, Some(700_010)));
+}

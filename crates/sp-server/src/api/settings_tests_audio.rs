@@ -419,3 +419,27 @@ async fn the_made_pin_is_one_of_the_patchs_writes() {
         .unwrap();
     assert_eq!(w, writes(&[(SETTING_AIRPLAY_ENABLED, "true")]));
 }
+
+/// #364 round 6: a PATCH's writes are ONE transaction — a write that fails
+/// leaves none of the others (so the switch is never stored without the PIN
+/// made with it).
+#[tokio::test]
+async fn a_patch_whose_write_fails_stores_none_of_its_keys() {
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+    let state = test_state().await;
+    sqlx::query(
+        "CREATE TRIGGER refuse_zz BEFORE INSERT ON settings WHEN NEW.key = 'zz_refused' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let (status, _) = patch(
+        &state,
+        &body(&[(SETTING_AIRPLAY_ENABLED, "true"), ("zz_refused", "x")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(stored(&state.pool, SETTING_AIRPLAY_ENABLED).await, None);
+    assert_eq!(stored(&state.pool, SETTING_AIRPLAY_PIN).await, None);
+}

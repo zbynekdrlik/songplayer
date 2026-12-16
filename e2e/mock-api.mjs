@@ -1316,9 +1316,28 @@ app.post("/api/v1/control", (_req, res) => {
 });
 
 // Settings (#229: every secret masked, see `shownSettings`)
+// #364 round 6: the NEXT settings GET only (`/__mock/settings-next-get
+// {fail, delay_ms}`, cleared by `/__mock/settings-reset`): a read-back after a
+// save that fails or comes late.
+let settingsNextGet = null;
+app.post("/__mock/settings-next-get", (req, res) => {
+  settingsNextGet = { fail: !!req.body?.fail, delay_ms: Number(req.body?.delay_ms ?? 0) };
+  res.json({ ok: true });
+});
+
 app.get("/api/v1/settings", (_req, res) => {
   if (maybeFail("settings", res)) return;
-  res.json(shownSettings());
+  const next = settingsNextGet;
+  settingsNextGet = null;
+  const answer = () => {
+    if (next?.fail) {
+      res.status(500).json({ error: "mock: the next settings read fails" });
+    } else {
+      res.json(shownSettings());
+    }
+  };
+  if (next?.delay_ms) setTimeout(answer, next.delay_ms);
+  else answer();
 });
 
 // #233: as the server (`audio_out_config::checked`) — a bad output list or
@@ -2019,6 +2038,7 @@ app.post("/__mock/settings-reset", (_req, res) => {
   failModes.settings = false;
   failModes["asio-drivers"] = false;
   airplayCastingSince = null;
+  settingsNextGet = null;
   outputsSkipped.clear();
   asioHeld.clear();
   asioMeasuring.clear();
