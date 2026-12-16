@@ -272,7 +272,7 @@ test.describe("production environment gate (#233)", () => {
     ] as const) {
       expect(
         environmentFailures(holds({ firewall: { ...FIREWALL_DANTE_LEG, dante_leg_group_rules: count } })),
-      ).toEqual([`firewall.dante_leg_group_rules is ${shown}, not 10`]);
+      ).toEqual([`firewall.dante_leg_group_rules is ${shown}, not 12 or 10`]);
     }
     expect(
       environmentFailures(holds({ firewall: { ...FIREWALL_DANTE_LEG, block_rules_outside_group: ["Block X"] } })),
