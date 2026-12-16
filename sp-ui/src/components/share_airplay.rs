@@ -95,6 +95,7 @@ pub fn AirplayPanel() -> impl IntoView {
         );
         body.insert(SETTING_AIRPLAY_NAME.to_string(), name.get_untracked());
         let sent_pin = pin.get_untracked();
+        let shown_pin = status.with_untracked(|s| s.as_ref().and_then(|s| s.pin.clone()));
         body.insert(SETTING_AIRPLAY_PIN.to_string(), sent_pin.clone());
         for (k, v) in &body {
             if cfg::checked(k, v).is_err() {
@@ -107,9 +108,10 @@ pub fn AirplayPanel() -> impl IntoView {
         spawn_local(async move {
             let text = match crate::api::patch_json_empty("/api/v1/settings", &body).await {
                 Ok(()) => {
-                    // the page knows the PIN it saved: never filled back
+                    // the page knows the PIN it saved (for a blank one, the
+                    // old PIN the status still shows): never filled back
                     // into a field the operator blanks
-                    let _ = known.try_set(Some(sent_pin.trim().to_string()));
+                    let _ = known.try_set(cfg::known_after_save(&sent_pin, shown_pin.as_deref()));
                     "Uložené — AirPlay sa o chvíľu prispôsobí.".to_string()
                 }
                 Err(e) => format!("Uloženie zlyhalo: {e}"),

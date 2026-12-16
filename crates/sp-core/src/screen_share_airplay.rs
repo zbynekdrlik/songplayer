@@ -86,7 +86,21 @@ pub fn pin_to_fill(made: Option<&str>, known: Option<&str>, field: &str) -> Opti
     }
 }
 
+/// The PIN the share page knows after a save that succeeded: the PIN it
+/// sent, or for a blank one (the receiver makes a new PIN at its next tick,
+/// the status shows the old one until then) the PIN the status `shown` at
+/// the save.
+pub fn known_after_save(sent: &str, shown: Option<&str>) -> Option<String> {
+    let sent = sent.trim();
+    if sent.is_empty() {
+        shown.map(str::to_string)
+    } else {
+        Some(sent.to_string())
+    }
+}
+
 /// `share.airplay` on `GET /api/v1/program`: the receiver and its streams.
+/// The counts run on for the receiver's life (every session).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AirplayStatus {
     pub enabled: bool,
@@ -107,7 +121,6 @@ pub struct AirplayStatus {
     pub audio_packets: u64,
     /// Datagrams that were no RTP.
     pub bad_packets: u64,
-    /// The counts here run on for the receiver's life (every session).
     pub units: u64,
     /// Units dropped for a lost or malformed packet.
     pub broken_units: u64,

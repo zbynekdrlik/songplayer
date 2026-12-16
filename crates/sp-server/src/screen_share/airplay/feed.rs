@@ -17,9 +17,17 @@
 //!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
 //!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
 //!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
-//!   The video clock is laid afresh only for a new SSRC or a stamp more than
-//!   1 s off its arrival ([`MAX_FILL_US`], as the sound): a loss of packets
-//!   whose stamps run on keeps it.
+//!   The video clock is laid afresh only for a new SSRC or a jump in the
+//!   stream's own stamps ([`JumpWatch`]): a stamp more than 1 s
+//!   ([`MAX_FILL_US`]) AHEAD of its arrival, or more than 1 s back from the
+//!   packet before, at once; one more than 1 s BEHIND its arrival only once
+//!   that holds over [`BEHIND_FOR_US`] of arrivals — a Wi-Fi stall's late
+//!   packets arrive together over loopback within milliseconds, keep their
+//!   own (late) times and are dropped as late, never fast-forwarded. A loss
+//!   of packets whose stamps run on keeps the clock. The sound re-lays on
+//!   its own rule (its next frame's stamp), so a phone clock that drifts a
+//!   whole second from SongPlayer's (hours at typical drift) re-lays the
+//!   picture only (rare).
 
 use std::sync::Arc;
 
@@ -49,6 +57,9 @@ pub const SETTLE_US: i64 = 2_000_000;
 pub const MAX_SETTLE_STEP_US: i64 = 500_000;
 /// One L16 stereo frame, bytes (two channels of two bytes).
 pub const FRAME_BYTES: usize = 4;
+/// A picture stamp over [`MAX_FILL_US`] behind its arrival for this long
+/// (arrival time, µs) is a jump; a shorter run is a burst of late packets.
+pub const BEHIND_FOR_US: i64 = 200_000;
 /// A sound hole longer than this re-lays the clock instead of filling, µs.
 pub const MAX_FILL_US: i64 = 1_000_000;
 
@@ -93,6 +104,41 @@ impl StreamClock {
     }
 }
 
+/// Whether a picture's stamp is a jump in the stream's own stamps (module
+/// doc), on the stamps and arrivals of one clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct JumpWatch {
+    /// The packet before's stamp, µs.
+    last: Option<i64>,
+    /// Since when (arrival, µs) every stamp is over 1 s behind its arrival.
+    behind_since: Option<i64>,
+}
+
+impl JumpWatch {
+    /// The stamp of a packet that arrived at `arrival`: a jump (`true`)?
+    pub fn jumped(&mut self, stamp: i64, arrival: i64) -> bool {
+        let back = self.last.is_some_and(|l| l - stamp > MAX_FILL_US);
+        self.last = Some(stamp);
+        if back || stamp - arrival > MAX_FILL_US {
+            return true;
+        }
+        if arrival - stamp <= MAX_FILL_US {
+            self.behind_since = None;
+            return false;
+        }
+        let since = *self.behind_since.get_or_insert(arrival);
+        arrival - since >= BEHIND_FOR_US
+    }
+
+    /// The clock was laid afresh: `stamp` is the packet's new stamp.
+    pub fn laid_at(&mut self, stamp: i64) {
+        *self = Self {
+            last: Some(stamp),
+            behind_since: None,
+        };
+    }
+}
+
 /// What the feed counted (`status.share.airplay`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FeedCounts {
@@ -116,6 +162,7 @@ pub struct Feed {
     refused_at: Option<i64>,
     depay: H264Depay,
     video_clock: StreamClock,
+    video_jump: JumpWatch,
     audio_clock: StreamClock,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
@@ -136,6 +183,7 @@ impl Feed {
             refused_at: None,
             depay: H264Depay::default(),
             video_clock: StreamClock::new(VIDEO_CLOCK),
+            video_jump: JumpWatch::default(),
             audio_clock: StreamClock::new(i64::from(AUDIO_RATE)),
             audio_next: None,
             video_ssrc: None,
@@ -194,6 +242,7 @@ impl Feed {
                 self.generation = Some(g);
                 self.depay.new_session();
                 self.video_clock.reset();
+                self.video_jump = JumpWatch::default();
                 self.audio_clock.reset();
                 self.audio_next = None;
                 self.video_ssrc = None;
@@ -225,11 +274,12 @@ impl Feed {
         if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
             self.counts.new_streams += 1;
             self.video_clock.reset();
+            self.video_jump = JumpWatch::default();
         }
         self.video_ssrc = Some(p.ssrc);
         self.depay.push(&p, &mut self.events);
         let mut ts_us = self.video_clock.stamp(p.timestamp, now_us);
-        if (ts_us - now_us).abs() > MAX_FILL_US {
+        if self.video_jump.jumped(ts_us, now_us) {
             // the stream's own stamps jumped: lay the clock afresh from here
             warn!(
                 jump_ms = (ts_us - now_us) / 1000,
@@ -238,6 +288,7 @@ impl Feed {
             self.counts.relays += 1;
             self.video_clock.reset();
             ts_us = self.video_clock.stamp(p.timestamp, now_us);
+            self.video_jump.laid_at(ts_us);
         }
         for e in self.events.0.drain(..) {
             let u = match e {
