@@ -23,14 +23,24 @@
 //!   - **One rule**: a stamp more than [`RELAY_US`] (1 s) off its arrival,
 //!     either way and in either stream, re-lays that single offset on it for
 //!     both (UxPlay re-laying its own offset, a phone clock drifted a whole
-//!     second, a stall's backlog over 1 s; counted in `relays`).
+//!     second; counted in `relays`) — judged only on a stamp at or past the
+//!     session's NEWEST phone time. An older one is late data (a stalled
+//!     stream's backlog between the other stream's on-time packets): it keeps
+//!     its own time, is dropped as late downstream and never re-lays. Only
+//!     when nothing reached the newest time for over 1 s of arrivals (UxPlay
+//!     laid its offset BACK) is an older stamp judged too.
 //!   - A new SSRC (UxPlay's pipeline started again, `new_streams`) restarts
 //!     the depacketizer and forgets the sound's continuity, never the
 //!     timeline: its stamps are on the same phone clock.
-//! - **Sound:** L16 big-endian stereo → `f32`; a hole in the RTP stamps (a
-//!   lost packet) is filled with silence of exactly its length (the buffer
-//!   fades around it), sound at or behind the stamps already taken is
-//!   dropped; a hole or overlap over 1 s is neither filled nor dropped (the
+//! - **Sound:** L16 big-endian stereo → `f32`. The stamps are the phone's
+//!   NTP time, so they step a tick or so against the frames (UxPlay
+//!   re-anchors its sound clock at every sync packet, `rtpL16pay` truncates a
+//!   split's time): a hole or overlap under [`JITTER_FRAMES`] (half an
+//!   AAC-ELD frame) is no loss — the sound runs on continuous. A larger hole
+//!   (a lost frame) is filled with silence of exactly its length (the buffer
+//!   fades around it); sound at or behind the stamps already taken is dropped
+//!   until the stamps are new again (the next frame's stamp never moves
+//!   back); a hole or overlap over 1 s is neither filled nor dropped (the
 //!   next frame's stamp is forgotten, NO timeline moves), and so is the
 //!   first packet after a re-lay or a new sound stream.
 //! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
@@ -65,6 +75,9 @@ pub const FRAME_BYTES: usize = 4;
 pub const MAX_FILL_US: i64 = 1_000_000;
 /// A stamp further than this from its arrival re-lays the offset, µs.
 pub const RELAY_US: i64 = 1_000_000;
+/// A sound hole or overlap under this many frames is the stamps' own jitter
+/// (half an AAC-ELD frame of 480): the sound runs on continuous.
+pub const JITTER_FRAMES: i64 = 240;
 /// The common clock of both RTP times: the least common multiple of
 /// 90 000 and 44 100 Hz, so a tick of either is a whole number of units.
 pub const UNITS_PER_S: i64 = 4_410_000;
@@ -78,6 +91,9 @@ pub const AUDIO_UNITS: i64 = UNITS_PER_S / AUDIO_RATE as i64;
 pub enum Laid {
     /// Placed by the offset as it stands.
     Kept,
+    /// Older than the session's newest stamp: late data, placed by the
+    /// offset as it stands, never judged.
+    Late,
     /// The session's first packet: the offset is set from its arrival.
     Anchored,
     /// More than [`RELAY_US`] off its arrival: the offset was laid afresh on
@@ -90,8 +106,9 @@ pub enum Laid {
 pub struct SessionTimeline {
     /// Local µs − phone µs.
     offset: i64,
-    /// The newest stamp's phone time, units: each stamp unwraps nearest it.
-    reference: Option<i64>,
+    /// The newest phone time (units; each stamp unwraps nearest it) and
+    /// when it arrived (µs).
+    newest: Option<(i64, i64)>,
 }
 
 impl SessionTimeline {
@@ -99,15 +116,18 @@ impl SessionTimeline {
     /// ([`VIDEO_UNITS`] / [`AUDIO_UNITS`]), arrived at `arrival` µs.
     pub fn stamp(&mut self, units: i64, ts: u32, arrival: i64) -> (i64, Laid) {
         let raw = i64::from(ts) * units;
-        let Some(newest) = self.reference else {
-            self.reference = Some(raw);
+        let Some((newest, newest_at)) = self.newest else {
+            self.newest = Some((raw, arrival));
             self.offset = arrival - to_us(raw);
             return (arrival, Laid::Anchored);
         };
         // the value ≡ raw (mod 2^32 units) nearest the newest stamp
         let phone = newest + i64::from((raw - newest) as u32 as i32);
-        self.reference = Some(phone);
         let stamp = to_us(phone) + self.offset;
+        if phone < newest && arrival - newest_at <= RELAY_US {
+            return (stamp, Laid::Late);
+        }
+        self.newest = Some((phone, arrival));
         if (stamp - arrival).abs() > RELAY_US {
             self.offset = arrival - to_us(phone);
             return (arrival, Laid::Relaid);
@@ -298,32 +318,39 @@ impl Feed {
         self.note(laid, true);
         let frames = (p.payload.len() / FRAME_BYTES) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
-        let mut skip = 0usize;
-        if let Some(next_us) = self.audio_next {
-            let ahead = ts_us - next_us;
-            if !(-MAX_FILL_US..=MAX_FILL_US).contains(&ahead) {
-                // a hole or an overlap too long to fill or drop: neither,
-                // and no timeline moves
-                warn!(
-                    jump_ms = ahead / 1000,
-                    "airplay: a sound hole over 1 s — not filled"
-                );
-                return self.push_pcm(g, ts_us, p.payload, 0, frames, frame_us);
-            }
-            let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
-            match hole.cmp(&0) {
-                std::cmp::Ordering::Greater => {
-                    self.shared.push_silence(g, next_us, hole as u32);
-                    self.counts.filled_frames += hole as u64;
-                }
-                std::cmp::Ordering::Less => {
-                    skip = (-hole).min(frames) as usize;
-                    self.counts.stale_frames += skip as u64;
-                }
-                std::cmp::Ordering::Equal => {}
-            }
+        let Some(next_us) = self.audio_next else {
+            let next = ts_us + frame_us(frames);
+            return self.push_pcm(g, ts_us, p.payload, next);
+        };
+        let ahead = ts_us - next_us;
+        if !(-MAX_FILL_US..=MAX_FILL_US).contains(&ahead) {
+            // a hole or an overlap too long to fill or drop: neither, and no
+            // timeline moves
+            warn!(
+                jump_ms = ahead / 1000,
+                "airplay: a sound hole over 1 s — not filled"
+            );
+            let next = ts_us + frame_us(frames);
+            return self.push_pcm(g, ts_us, p.payload, next);
         }
-        self.push_pcm(g, ts_us, p.payload, skip, frames, frame_us);
+        let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
+        let (at, skip) = if hole.abs() < JITTER_FRAMES {
+            // the stamps' own jitter: the sound runs on continuous
+            (next_us, 0)
+        } else if hole > 0 {
+            self.shared.push_silence(g, next_us, hole as u32);
+            self.counts.filled_frames += hole as u64;
+            (ts_us, 0)
+        } else {
+            let skip = (-hole).min(frames);
+            self.counts.stale_frames += skip as u64;
+            (ts_us, skip)
+        };
+        // the next frame's stamp never moves back: an overlap is dropped
+        // until the stamps are new again
+        let next = (at + frame_us(frames)).max(next_us);
+        let rest = &p.payload[skip as usize * FRAME_BYTES..];
+        self.push_pcm(g, at + frame_us(skip), rest, next);
     }
 
     /// What a stamp did: a re-lay is counted and forgets the next sound
@@ -340,30 +367,22 @@ impl Feed {
         self.audio_next = None;
     }
 
-    fn push_pcm(
-        &mut self,
-        g: u64,
-        ts_us: i64,
-        payload: &[u8],
-        skip: usize,
-        frames: i64,
-        frame_us: impl Fn(i64) -> i64,
-    ) {
-        let end_us = ts_us + frame_us(frames);
-        self.audio_next = Some(end_us);
-        if skip as i64 >= frames {
+    /// Push `payload`'s frames from `at_us` (none left when an overlap took
+    /// the whole packet); the next frame's stamp is `next`.
+    fn push_pcm(&mut self, g: u64, at_us: i64, payload: &[u8], next: i64) {
+        self.audio_next = Some(next);
+        if payload.is_empty() {
             return;
         }
         self.samples.clear();
         self.samples.extend(
-            payload[skip * FRAME_BYTES..]
+            payload
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|b| f32::from(i16::from_be_bytes(*b)) / 32_768.0),
         );
-        self.shared
-            .push_audio(g, ts_us + frame_us(skip as i64), &self.samples);
+        self.shared.push_audio(g, at_us, &self.samples);
     }
 
     /// Called at least every 100 ms: an idle session ends.
