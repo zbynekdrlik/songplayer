@@ -435,7 +435,8 @@ fn log_gain(running: &OutputEntry, gain_db: f64) {
 fn log_ndi_gain(from_db: f64, to_db: f64) {
     info!(
         from_db,
-        to_db, "program NDI audio: gain changed — it ramps there over 50 ms"
+        to_db,
+        "program NDI audio: gain changed — the first read is taken at once, a later change ramps over 50 ms"
     );
 }
 

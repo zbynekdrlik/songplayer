@@ -350,7 +350,10 @@ pub struct AudioOutputs {
     /// output; a removed id's stage goes with it).
     gains: Mutex<HashMap<String, GainStage>>,
     /// #403: NDI `SP-program`'s audio gain stage.
-    ndi_gain: Mutex<GainStage>,
+    /// `None` until the outputs task's first read of `program_ndi_gain_db`
+    /// (0 dB meanwhile): that read sets the stage AT the stored gain, no
+    /// ramp from 0 dB (#403 review item 3).
+    ndi_gain: Mutex<Option<GainStage>>,
 }
 
 impl Default for AudioOutputs {
@@ -369,7 +372,7 @@ impl AudioOutputs {
             limiter_overs: AtomicU64::new(0),
             low_latency: AtomicBool::new(false),
             gains: Mutex::new(HashMap::new()),
-            ndi_gain: Mutex::new(GainStage::at(0.0)),
+            ndi_gain: Mutex::new(None),
         }
     }
 
@@ -420,20 +423,28 @@ impl AudioOutputs {
     /// #403: NDI `SP-program`'s audio of one boundary at its gain, in place
     /// (`None`: the standby silence moves the ramp one block).
     pub fn apply_ndi_gain(&self, frames: Option<&mut [AudioFrame]>) {
-        lock(&self.ndi_gain).apply_frames(frames);
+        if let Some(stage) = lock(&self.ndi_gain).as_mut() {
+            stage.apply_frames(frames);
+        }
     }
 
-    /// #403: ask NDI's audio for `db` (it ramps there); whether it changed.
+    /// #403: ask NDI's audio for `db`: the first read is taken at once, a
+    /// later change ramps there; whether it changed (from 0 dB at first).
     pub fn set_ndi_gain_db(&self, db: f64) -> bool {
-        let mut stage = lock(&self.ndi_gain);
-        let changed = stage.target_db() != db;
-        stage.set_target_db(db);
-        changed
+        let mut slot = lock(&self.ndi_gain);
+        let was = slot.as_ref().map_or(0.0, GainStage::target_db);
+        match slot.as_mut() {
+            Some(stage) => stage.set_target_db(db),
+            None => *slot = Some(GainStage::at(db)),
+        }
+        was != db
     }
 
-    /// #403: the gain NDI's audio is asked for, dB.
+    /// #403: the gain NDI's audio is asked for, dB (0 before the first read).
     pub fn ndi_gain_db(&self) -> f64 {
-        lock(&self.ndi_gain).target_db()
+        lock(&self.ndi_gain)
+            .as_ref()
+            .map_or(0.0, GainStage::target_db)
     }
 
     /// The list as it runs now (a snapshot).
