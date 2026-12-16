@@ -347,7 +347,11 @@ impl ShareShared {
     /// Session `generation`'s access unit, arrived at `arrival_us`. A stale
     /// session's is dropped (`false`).
     pub fn push_video(&self, generation: u64, au: video::AccessUnit, arrival_us: i64) -> bool {
-        if !self.is_current(generation) {
+        // The queue's own generation, under its lock: a session released and
+        // another claimed after a session check would let this unit into the
+        // new session's queue.
+        let mut video = lock(&self.video);
+        if video.generation() != generation {
             return false;
         }
         lock(&self.arrival).note(arrival_us, au.ts_us);
@@ -362,7 +366,8 @@ impl ShareShared {
                 counts.arrivals.pop_front();
             }
         }
-        lock(&self.video).push(au);
+        video.push(au);
+        drop(video);
         self.video_ready.notify_all();
         true
     }
@@ -371,10 +376,12 @@ impl ShareShared {
     /// its queue waits for the next key unit. A stale session's is dropped
     /// (`false`).
     pub fn video_gap(&self, generation: u64) -> bool {
-        if !self.is_current(generation) {
+        // checked under the queue's lock, as `push_video`
+        let mut video = lock(&self.video);
+        if video.generation() != generation {
             return false;
         }
-        lock(&self.video).gap();
+        video.gap();
         true
     }
 

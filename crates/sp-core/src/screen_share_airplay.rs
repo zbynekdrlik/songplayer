@@ -107,6 +107,7 @@ pub struct AirplayStatus {
     pub audio_packets: u64,
     /// Datagrams that were no RTP.
     pub bad_packets: u64,
+    /// The counts here run on for the receiver's life (every session).
     pub units: u64,
     /// Units dropped for a lost or malformed packet.
     pub broken_units: u64,
@@ -115,17 +116,17 @@ pub struct AirplayStatus {
     pub filled_frames: u64,
     /// Sound frames dropped as already taken.
     pub stale_frames: u64,
-    /// The sound clock laid afresh after a jump.
+    /// A stream's clock (the sound's or the picture's) laid afresh after a
+    /// jump in its own stamps.
     pub relays: u64,
     /// Phones refused while another sharer was on.
     pub refused: u64,
-    /// A new RTP stream inside a session (a new SSRC, or a far jump of the
-    /// video's sequence): UxPlay's pipeline started again, the stream's
-    /// clock laid afresh.
+    /// A new RTP stream (a new SSRC) inside a session: UxPlay's pipeline
+    /// started again, the stream's clock laid afresh.
     #[serde(default)]
     pub new_streams: u64,
-    /// The video depacketizer's restarts (a new SSRC or a far jump of the
-    /// sequence; each is also a new stream).
+    /// The video depacketizer's restarts: a new SSRC, or a jump of the
+    /// sequence past its reorder / loss windows.
     #[serde(default)]
     pub video_restarts: u64,
 }

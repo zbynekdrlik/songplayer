@@ -94,7 +94,8 @@ pub fn AirplayPanel() -> impl IntoView {
             enabled.get_untracked().to_string(),
         );
         body.insert(SETTING_AIRPLAY_NAME.to_string(), name.get_untracked());
-        body.insert(SETTING_AIRPLAY_PIN.to_string(), pin.get_untracked());
+        let sent_pin = pin.get_untracked();
+        body.insert(SETTING_AIRPLAY_PIN.to_string(), sent_pin.clone());
         for (k, v) in &body {
             if cfg::checked(k, v).is_err() {
                 message.set(Some(refusal_sk(k).to_string()));
@@ -105,7 +106,12 @@ pub fn AirplayPanel() -> impl IntoView {
         message.set(Some("Ukladám…".to_string()));
         spawn_local(async move {
             let text = match crate::api::patch_json_empty("/api/v1/settings", &body).await {
-                Ok(()) => "Uložené — AirPlay sa o chvíľu prispôsobí.".to_string(),
+                Ok(()) => {
+                    // the page knows the PIN it saved: never filled back
+                    // into a field the operator blanks
+                    let _ = known.try_set(Some(sent_pin.trim().to_string()));
+                    "Uložené — AirPlay sa o chvíľu prispôsobí.".to_string()
+                }
                 Err(e) => format!("Uloženie zlyhalo: {e}"),
             };
             let _ = message.try_set(Some(text));

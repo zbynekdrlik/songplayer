@@ -15,9 +15,11 @@
 //!   dropped, a jump over 1 s re-lays the clock.
 //! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
 //!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
-//!   new stream (a new SSRC or a far jump of the sequence, which also lays
-//!   the video clock afresh), makes the share's queue wait for a key unit
-//!   (`ShareShared::video_gap`).
+//!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
+//!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
+//!   The video clock is laid afresh only for a new SSRC or a stamp more than
+//!   1 s off its arrival ([`MAX_FILL_US`], as the sound): a loss of packets
+//!   whose stamps run on keeps it.
 
 use std::sync::Arc;
 
@@ -117,8 +119,8 @@ pub struct Feed {
     audio_clock: StreamClock,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
-    /// The sound's SSRC: a new one is a new stream on its own clock (the
-    /// video's is the depacketizer's).
+    /// Each stream's SSRC: a new one is a new stream on its own clock.
+    video_ssrc: Option<u32>,
     audio_ssrc: Option<u32>,
     events: Events,
     samples: Vec<f32>,
@@ -136,6 +138,7 @@ impl Feed {
             video_clock: StreamClock::new(VIDEO_CLOCK),
             audio_clock: StreamClock::new(i64::from(AUDIO_RATE)),
             audio_next: None,
+            video_ssrc: None,
             audio_ssrc: None,
             events: Events::default(),
             samples: Vec::new(),
@@ -189,10 +192,11 @@ impl Feed {
                 self.counts.sessions += 1;
                 self.refused_at = None;
                 self.generation = Some(g);
-                self.depay = H264Depay::default();
+                self.depay.new_session();
                 self.video_clock.reset();
                 self.audio_clock.reset();
                 self.audio_next = None;
+                self.video_ssrc = None;
                 self.audio_ssrc = None;
                 Some(g)
             }
@@ -218,14 +222,23 @@ impl Feed {
         let Some(g) = self.session(now_us) else {
             return;
         };
-        let restarts = self.depay.counts.restarts;
-        self.depay.push(&p, &mut self.events);
-        if self.depay.counts.restarts != restarts {
-            // a new stream (a new SSRC, or a far jump): its own clock
+        if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
             self.counts.new_streams += 1;
             self.video_clock.reset();
         }
-        let ts_us = self.video_clock.stamp(p.timestamp, now_us);
+        self.video_ssrc = Some(p.ssrc);
+        self.depay.push(&p, &mut self.events);
+        let mut ts_us = self.video_clock.stamp(p.timestamp, now_us);
+        if (ts_us - now_us).abs() > MAX_FILL_US {
+            // the stream's own stamps jumped: lay the clock afresh from here
+            warn!(
+                jump_ms = (ts_us - now_us) / 1000,
+                "airplay: the picture's stamps jumped — the clock is laid afresh"
+            );
+            self.counts.relays += 1;
+            self.video_clock.reset();
+            ts_us = self.video_clock.stamp(p.timestamp, now_us);
+        }
         for e in self.events.0.drain(..) {
             let u = match e {
                 Event::Gap => {

@@ -150,6 +150,15 @@ impl H264Depay {
         }
     }
 
+    /// A new session: forget the stream, keep the counts (they run on for
+    /// the receiver's life).
+    pub fn new_session(&mut self) {
+        *self = Self {
+            counts: self.counts,
+            ..Self::default()
+        };
+    }
+
     /// A new stream: drop the unit under way, forget the old numbers.
     fn restart(&mut self, out: &mut impl Sink) {
         self.counts.restarts += 1;

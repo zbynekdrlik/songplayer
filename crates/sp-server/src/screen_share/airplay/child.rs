@@ -15,9 +15,10 @@
 //!   and the data dir — no plugin from anywhere else is loaded.
 //! - **Supervisor** ([`Supervisor::step`], pure over a [`Launcher`]): runs
 //!   the receiver while `airplay_enabled` is on, stops it when the switch
-//!   goes off or the name / PIN change (then starts it again with them),
-//!   and starts it again after an exit with the ASIO host's backoff
-//!   (2 / 10 / 30 / 60 … s, a run of 60 s resets it).
+//!   goes off or the name / PIN change (then starts it again with them,
+//!   once the killed one reported its exit — at most [`STOP_WAIT`], then it
+//!   is killed again and left), and starts it again after an exit with the
+//!   ASIO host's backoff (2 / 10 / 30 / 60 … s, a run of 60 s resets it).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -128,13 +129,16 @@ pub struct ChildStatus {
     pub exits: u64,
 }
 
-/// After a stop for changed settings, the next start waits this long
-/// (100 ns): the killed UxPlay lets go of its ports (TCP 7000, mDNS) first.
-pub const SETTINGS_RESTART_WAIT: i64 = 10_000_000;
+/// How long a UxPlay killed for changed settings may take to exit before
+/// it is killed again and the next one starts anyway (100 ns: 5 s). Until
+/// it exits it may still hold its ports (TCP 7000, mDNS).
+pub const STOP_WAIT: i64 = 50_000_000;
 
 /// See the module doc. Instants are 100 ns.
 pub struct Supervisor {
     running: Option<(Box<dyn Running>, Wanted, i64)>,
+    /// A UxPlay killed for changed settings, and when, until it exited.
+    stopping: Option<(Box<dyn Running>, i64)>,
     /// What the last start (or the run that ended) was made with: a change
     /// while waiting ends the wait.
     tried: Option<Wanted>,
@@ -147,6 +151,7 @@ impl Default for Supervisor {
     fn default() -> Self {
         Self {
             running: None,
+            stopping: None,
             tried: None,
             failures: 0,
             next_start: 0,
@@ -161,6 +166,10 @@ impl Default for Supervisor {
 impl Supervisor {
     /// One pass (every ~1 s): `now` 100 ns.
     pub fn step(&mut self, wanted: &Wanted, now: i64, launcher: &mut dyn Launcher) {
+        if !self.stopped_one_gone(now) {
+            self.status.state = if wanted.enabled { "waiting" } else { "off" };
+            return;
+        }
         if let Some((child, ran_with, since)) = self.running.as_mut() {
             if let Some(why) = child.exited() {
                 warn!(why = %why, "airplay: UxPlay exited");
@@ -179,14 +188,15 @@ impl Supervisor {
                     "airplay: stopping UxPlay (the settings changed)"
                 );
                 child.stop();
-                self.running = None;
+                self.stopping = self.running.take().map(|(child, _, _)| (child, now));
                 self.status.pid = None;
-                self.status.state = "waiting";
+                self.status.state = if wanted.enabled { "waiting" } else { "off" };
                 self.status.reason = None;
                 self.failures = 0;
-                // nothing failed: no backoff to cut short, only the wait
+                // nothing failed: no backoff, only the killed one's exit
                 self.tried = None;
-                self.next_start = now + SETTINGS_RESTART_WAIT;
+                self.next_start = now;
+                return;
             } else {
                 return;
             }
@@ -202,6 +212,8 @@ impl Supervisor {
             self.next_start = now;
         }
         if now < self.next_start {
+            // on again inside a wait: say so, never "off"
+            self.status.state = "waiting";
             return;
         }
         self.tried = Some(wanted.clone());
@@ -226,9 +238,30 @@ impl Supervisor {
         }
     }
 
+    /// The UxPlay killed for changed settings is gone: it reported its exit,
+    /// or [`STOP_WAIT`] passed (then it is killed again and left).
+    fn stopped_one_gone(&mut self, now: i64) -> bool {
+        let Some((child, since)) = self.stopping.as_mut() else {
+            return true;
+        };
+        if let Some(why) = child.exited() {
+            info!(why = %why, "airplay: the stopped UxPlay exited");
+        } else if now - *since < STOP_WAIT {
+            return false;
+        } else {
+            warn!("airplay: the stopped UxPlay did not exit in 5 s — killed again, started anew");
+            child.stop();
+        }
+        self.stopping = None;
+        true
+    }
+
     /// Stop UxPlay for good (the shutdown).
     pub fn stop(&mut self) {
         if let Some((mut child, _, _)) = self.running.take() {
+            child.stop();
+        }
+        if let Some((mut child, _)) = self.stopping.take() {
             child.stop();
         }
         self.status.state = "off";
