@@ -133,8 +133,9 @@ pub struct ProgramResponse {
     pub share: ShareStatus,
     pub remote: RemoteStatus,
     pub max: MaxStatus,
-    /// #279 P1b: NDI `SP-program`'s source and its delay line.
-    pub ndi: NdiStatus,
+    /// #279 P1b: NDI `SP-program`'s source and its delay line; #403: its
+    /// audio's gain.
+    pub ndi: NdiAnswer,
     /// #279 P3a: how the compositor drew the pictures (ring slots in place
     /// vs CPU pictures) and the ring slots' failures.
     pub gpu: GpuStatus,
@@ -157,6 +158,15 @@ pub struct OnAirItem {
     pub item: ItemStatus,
     pub youtube_id: Option<String>,
     pub title: Option<String>,
+}
+
+/// #403: `ndi` = NDI `SP-program`'s own status + its audio's gain (dB,
+/// `program_ndi_gain_db` as the outputs task last applied it).
+#[derive(Debug, Serialize)]
+pub struct NdiAnswer {
+    #[serde(flatten)]
+    pub status: NdiStatus,
+    pub gain_db: f64,
 }
 
 /// The body of `POST /api/v1/program/burn`.
@@ -211,7 +221,10 @@ impl ProgramResponse {
             share: bus.share().status(),
             remote: bus.remote().status(&stored.remote, &bus.on_air_now()),
             max: bus.max().status(),
-            ndi,
+            ndi: NdiAnswer {
+                status: ndi,
+                gain_db: bus.outputs().ndi_gain_db(),
+            },
             gpu: bus.max().gpu_status(),
             cut_refused,
             burn_on: bus.item().burn_on(),

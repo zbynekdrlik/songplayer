@@ -146,6 +146,7 @@ fn entry(index: usize, raw: &RawValue) -> Result<OutputEntry, String> {
         enabled: r.opt("enabled")?.unwrap_or(true),
         rate: r.opt::<RateChoice>("rate")?.unwrap_or_default(),
         delay_ms: r.opt("delay_ms")?.unwrap_or(0),
+        gain_db: r.opt("gain_db")?.unwrap_or(0.0),
         vban,
         asio,
         dante,
@@ -296,6 +297,14 @@ pub async fn load_low_latency(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
     use sp_core::audio_latency::{SETTING_AUDIO_LOW_LATENCY, low_latency};
     let raw = crate::db::models::get_setting(pool, SETTING_AUDIO_LOW_LATENCY).await?;
     Ok(low_latency(raw.as_deref()))
+}
+
+/// #403: the stored `program_ndi_gain_db` (the outputs task, every 5 s):
+/// blank or unreadable = 0 dB (`sp_core::output_gain::gain_db`).
+pub async fn load_ndi_gain_db(pool: &SqlitePool) -> Result<f64, sqlx::Error> {
+    use sp_core::output_gain::{SETTING_PROGRAM_NDI_GAIN_DB, gain_db};
+    let raw = crate::db::models::get_setting(pool, SETTING_PROGRAM_NDI_GAIN_DB).await?;
+    Ok(gain_db(raw.as_deref()))
 }
 
 #[cfg(test)]

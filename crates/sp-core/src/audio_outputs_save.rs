@@ -105,10 +105,16 @@ pub fn parse_whole(text: &str) -> Option<u32> {
 }
 
 /// The Slovak refusal of entry `index`'s `field` that holds no whole
-/// number, in `ListError::sk`'s words.
+/// number (#403: the gain, a number with a fraction, "no number"), in
+/// `ListError::sk`'s words.
 pub fn not_a_number_sk(index: usize, id: &str, field: &'static str) -> String {
+    let what = if field == "gain_db" {
+        "nie je číslo"
+    } else {
+        "nie je celé číslo"
+    };
     format!(
-        "Výstup {} ({}): pole „{}“ nie je celé číslo",
+        "Výstup {} ({}): pole „{}“ {what}",
         index + 1,
         shown_id(id),
         field_sk(field)

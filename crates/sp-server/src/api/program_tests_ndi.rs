@@ -46,6 +46,7 @@ async fn get_program_reports_the_ndi_block() {
             "readback_us_p99": 0,
             "uyvy_us_p99": 0,
             "discoverable": starting(),
+            "gain_db": 0.0,
         }),
         "the default: the CPU canvas, nothing read back"
     );
@@ -88,6 +89,7 @@ async fn get_program_reports_the_ndi_block() {
             "readback_us_p99": 1700,
             "uyvy_us_p99": 450,
             "discoverable": starting(),
+            "gain_db": 0.0,
         }),
         "the cut answer carries it too"
     );

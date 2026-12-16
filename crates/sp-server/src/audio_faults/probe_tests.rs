@@ -151,6 +151,7 @@ fn output(id: &str, enabled: bool, sent: u64, dropped: u64) -> OutputStatus {
         format: "int24",
         channels: 2,
         delay_ms: 0,
+        gain_db: 0.0,
         latency_ms: 83.4,
         device_latency_ms: None,
         blocks_sent: sent,
