@@ -785,3 +785,44 @@ def test_the_hold_steps_and_the_deploy_job_outlast_the_longest_wait():
     deploy = ci.split("\n  deploy-resolume:\n", 1)[1].split("\n    steps:\n", 1)[0]
     job_bound = re.search(r"\n    timeout-minutes: (\d+)", deploy)
     assert job_bound and int(job_bound.group(1)) * 60 > MAX_WAIT_TOTAL_S + 1200
+
+
+def test_the_ceiling_names_our_own_bound_never_the_holders_overrun():
+    release = "2026-12-17T07:46:40Z"  # 24 h out: the holder is inside it
+    code, _, clock, logs = run_acquire_at(scripted(*([held_until(release)] * 2000)))
+    assert code == EXIT_STILL_HELD
+    assert "our 250 min ceiling" in logs[-1]
+    assert "past its declared release" not in logs[-1]
+
+
+def test_a_holder_past_a_release_declared_inside_the_bound_is_named_so():
+    release = "2026-12-16T08:06:40Z"  # 20 min out, still held at 60 min
+    code, _, _, logs = run_acquire_at(scripted(*([held_until(release)] * 400)))
+    assert code == EXIT_STILL_HELD
+    assert "past its declared release" in logs[-1]
+
+
+def test_a_later_holder_with_no_readable_release_ends_at_the_bound():
+    # A declares 200 min, releases at 100 min; B takes it and declares nothing:
+    # B is waited for under the plain 60 min rule from then on, never A's 210
+    a = held_until("2026-12-16T11:06:40Z")
+    b = (409, {"acquired": False, "holder": {"repo": "x/y", "job": "j"}})
+    code, _, clock, logs = run_acquire_at(scripted(*([a] * 200), *([b] * 400)))
+    assert code == EXIT_STILL_HELD
+    assert clock.now == 200 * 30.0
+    assert "still held after 100 min" in logs[-1]
+
+
+def test_the_deploy_job_and_the_e2e_job_outlast_the_acquire_plus_their_gates():
+    # review of 7dc59d1a: unheld after a long acquire (an outage), each gate
+    # step may still wait its 60 min before the box work
+    ci = (
+        Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    for job in ("deploy-resolume", "e2e-resolume"):
+        head = ci.split(f"\n  {job}:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        bound = re.search(r"\n    timeout-minutes: (\d+)", head)
+        assert bound, job
+        gates = sum("rig_lease_gate.py" in s for s in ci_jobs()[job])
+        need = MAX_WAIT_TOTAL_S + gates * 3600 + 1800
+        assert int(bound.group(1)) * 60 >= need, (job, need / 60)
