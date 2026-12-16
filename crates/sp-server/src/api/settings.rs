@@ -26,6 +26,10 @@
 //! - #229 item C: `paid_ai_enabled` takes `true`, `false` or `""` only
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
 //! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
+//! - #364 round 5: a PATCH that sends an AirPlay key and leaves AirPlay on
+//!   with no PIN (blank sent, or none stored and none sent) gets a PIN made
+//!   in the same write (`sp_core::screen_share_airplay::pin_from`), so the
+//!   page reads it back with its save.
 //! - #355: `audio_fx_profile` takes `snv`, `pp` or `""` only
 //!   (`sp_core::audio_fx_profile::checked`); #358: a PATCH that switches it
 //!   INTO `pp` drops the edits made under `pp`, so PP's copy loads afresh.
@@ -86,6 +90,18 @@ pub async fn prepare(
     pool: &SqlitePool,
     incoming: &HashMap<String, String>,
 ) -> Result<Vec<(String, String)>, String> {
+    prepare_with(pool, incoming, || {
+        sp_core::screen_share_airplay::pin_from(rand::random())
+    })
+    .await
+}
+
+/// [`prepare`] with the PIN maker a test chooses.
+pub async fn prepare_with(
+    pool: &SqlitePool,
+    incoming: &HashMap<String, String>,
+    fresh_pin: impl FnOnce() -> String,
+) -> Result<Vec<(String, String)>, String> {
     let sent: HashMap<String, String> = incoming
         .iter()
         .filter(|(key, value)| !keeps_stored(key, value))
@@ -106,7 +122,50 @@ pub async fn prepare(
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));
     }
+    make_airplay_pin(pool, &mut writes, fresh_pin).await;
     Ok(writes)
+}
+
+/// #364: a PATCH that sends an AirPlay key and leaves AirPlay on with no PIN
+/// gets `fresh_pin` in the same write (module doc).
+async fn make_airplay_pin(
+    pool: &SqlitePool,
+    writes: &mut Vec<(String, String)>,
+    fresh_pin: impl FnOnce() -> String,
+) {
+    use sp_core::screen_share_airplay::{
+        self as cfg, SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN,
+    };
+    let sent = |key: &str| {
+        writes
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    let (enabled_sent, pin_sent) = (sent(SETTING_AIRPLAY_ENABLED), sent(SETTING_AIRPLAY_PIN));
+    if enabled_sent.is_none() && pin_sent.is_none() {
+        return;
+    }
+    let stored = |key: &'static str| async move {
+        crate::db::models::get_setting(pool, key)
+            .await
+            .ok()
+            .flatten()
+    };
+    let enabled = match enabled_sent {
+        Some(v) => Some(v),
+        None => stored(SETTING_AIRPLAY_ENABLED).await,
+    };
+    let pin = match pin_sent {
+        Some(v) => Some(v),
+        None => stored(SETTING_AIRPLAY_PIN).await,
+    };
+    if !cfg::enabled(enabled.as_deref()) || cfg::pin(pin.as_deref()).is_some() {
+        return;
+    }
+    let made = fresh_pin();
+    writes.retain(|(k, _)| k != SETTING_AIRPLAY_PIN);
+    writes.push((SETTING_AIRPLAY_PIN.to_string(), made));
 }
 
 // ---------------------------------------------------------------------------

@@ -18,9 +18,11 @@
 //!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
 //!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
 //!   The video clock is laid afresh only for a new SSRC or a jump in the
-//!   stream's own stamps ([`JumpWatch`]): a stamp more than 1 s
-//!   ([`MAX_FILL_US`]) AHEAD of its arrival, or more than 1 s back from the
-//!   packet before, at once; one more than 1 s BEHIND its arrival only once
+//!   stream's own stamps ([`JumpWatch`]): a stamp more than 0.5 s
+//!   ([`MAX_SETTLE_STEP_US`], the most the settling lowers it by, so no
+//!   offset is left between the two) AHEAD of its arrival, or more than
+//!   1 s ([`MAX_FILL_US`]) back from the packet before, at once; one more
+//!   than 1 s BEHIND its arrival only once
 //!   that holds over [`BEHIND_FOR_US`] of arrivals — a Wi-Fi stall's late
 //!   packets arrive together over loopback within milliseconds, keep their
 //!   own (late) times and are dropped as late, never fast-forwarded. A loss
@@ -119,7 +121,7 @@ impl JumpWatch {
     pub fn jumped(&mut self, stamp: i64, arrival: i64) -> bool {
         let back = self.last.is_some_and(|l| l - stamp > MAX_FILL_US);
         self.last = Some(stamp);
-        if back || stamp - arrival > MAX_FILL_US {
+        if back || stamp - arrival > MAX_SETTLE_STEP_US {
             return true;
         }
         if arrival - stamp <= MAX_FILL_US {

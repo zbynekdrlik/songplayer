@@ -43,46 +43,34 @@ pub fn AirplayPanel() -> impl IntoView {
     let enabled = RwSignal::new(false);
     let name = RwSignal::new(String::new());
     let pin = RwSignal::new(String::new());
-    // The PIN the page knows: loaded, or filled from the status last.
-    let known = RwSignal::new(None::<String>);
     let message = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
 
-    spawn_local(async move {
-        match crate::api::get::<HashMap<String, String>>("/api/v1/settings").await {
-            Ok(s) => {
-                let _ = enabled.try_set(cfg::enabled(
-                    s.get(SETTING_AIRPLAY_ENABLED).map(String::as_str),
-                ));
-                let _ = name.try_set(s.get(SETTING_AIRPLAY_NAME).cloned().unwrap_or_default());
-                let stored = s.get(SETTING_AIRPLAY_PIN).cloned().unwrap_or_default();
-                let _ = known.try_set(Some(stored.clone()));
-                let _ = pin.try_set(stored);
-                let _ = loaded.try_set(Some(true));
+    // The fields show the AirPlay keys as stored: read at the start and
+    // again after every save (a blank PIN saved with AirPlay on comes back
+    // as the PIN the save made). Never from the status: the field is what
+    // the operator typed or what the settings hold (#364 round 5).
+    let read_back = move || {
+        spawn_local(async move {
+            match crate::api::get::<HashMap<String, String>>("/api/v1/settings").await {
+                Ok(s) => {
+                    let _ = enabled.try_set(cfg::enabled(
+                        s.get(SETTING_AIRPLAY_ENABLED).map(String::as_str),
+                    ));
+                    let _ = name.try_set(s.get(SETTING_AIRPLAY_NAME).cloned().unwrap_or_default());
+                    let _ = pin.try_set(s.get(SETTING_AIRPLAY_PIN).cloned().unwrap_or_default());
+                    let _ = loaded.try_set(Some(true));
+                }
+                Err(_) => {
+                    // a failed read after a save keeps the page usable
+                    if loaded.try_get_untracked() != Some(Some(true)) {
+                        let _ = loaded.try_set(Some(false));
+                    }
+                }
             }
-            Err(_) => {
-                let _ = loaded.try_set(Some(false));
-            }
-        }
-    });
-
-    // A PIN the receiver made (the field was blank) comes back on the status:
-    // it goes into the field ONCE, so the next save keeps it instead of
-    // sending the blank again (which would make a new one), and a PIN the
-    // operator blanks on purpose stays blank (`cfg::pin_to_fill`).
-    Effect::new(move |_| {
-        let made = status.with(|s| s.as_ref().and_then(|s| s.pin.clone()));
-        if loaded.get_untracked() != Some(true) {
-            return;
-        }
-        let fill = known.with_untracked(|k| {
-            pin.with_untracked(|p| cfg::pin_to_fill(made.as_deref(), k.as_deref(), p))
         });
-        if let Some(fill) = fill {
-            known.set(Some(fill.clone()));
-            pin.set(fill);
-        }
-    });
+    };
+    read_back();
 
     let save = move |_| {
         if loaded.get_untracked() != Some(true) || busy.get_untracked() {
@@ -94,9 +82,7 @@ pub fn AirplayPanel() -> impl IntoView {
             enabled.get_untracked().to_string(),
         );
         body.insert(SETTING_AIRPLAY_NAME.to_string(), name.get_untracked());
-        let sent_pin = pin.get_untracked();
-        let shown_pin = status.with_untracked(|s| s.as_ref().and_then(|s| s.pin.clone()));
-        body.insert(SETTING_AIRPLAY_PIN.to_string(), sent_pin.clone());
+        body.insert(SETTING_AIRPLAY_PIN.to_string(), pin.get_untracked());
         for (k, v) in &body {
             if cfg::checked(k, v).is_err() {
                 message.set(Some(refusal_sk(k).to_string()));
@@ -108,10 +94,7 @@ pub fn AirplayPanel() -> impl IntoView {
         spawn_local(async move {
             let text = match crate::api::patch_json_empty("/api/v1/settings", &body).await {
                 Ok(()) => {
-                    // the page knows the PIN it saved (for a blank one, the
-                    // old PIN the status still shows): never filled back
-                    // into a field the operator blanks
-                    let _ = known.try_set(cfg::known_after_save(&sent_pin, shown_pin.as_deref()));
+                    read_back();
                     "Uložené — AirPlay sa o chvíľu prispôsobí.".to_string()
                 }
                 Err(e) => format!("Uloženie zlyhalo: {e}"),
