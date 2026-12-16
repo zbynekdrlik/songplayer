@@ -211,3 +211,23 @@ fn stop_ends_a_running_child() {
     assert_eq!(log.lock().unwrap().stops, 1);
     assert_eq!(s.status.state, "off");
 }
+
+#[test]
+fn a_setting_changed_while_waiting_is_tried_at_once() {
+    let (log, mut l, mut s) = rig();
+    log.lock().unwrap().refuse = Some("bad name".into());
+    s.step(&on("-A", "1111"), 0, &mut l);
+    assert_eq!(s.status.state, "waiting");
+    log.lock().unwrap().refuse = None;
+    s.step(&on("-A", "1111"), S / 2, &mut l);
+    assert!(
+        log.lock().unwrap().launches.is_empty(),
+        "the same settings wait"
+    );
+    s.step(&on("A", "1111"), S, &mut l);
+    assert_eq!(
+        log.lock().unwrap().launches.len(),
+        1,
+        "changed settings go at once"
+    );
+}

@@ -94,3 +94,11 @@ fn the_page_line_tells_how_to_cast_and_why_it_waits() {
     };
     assert_eq!(status_line_sk(Some(&starting)), "AirPlay sa spúšťa…");
 }
+
+#[test]
+fn a_name_that_starts_like_an_option_is_refused() {
+    // UxPlay reads an argument that starts with `-` as its next option
+    assert!(checked(SETTING_AIRPLAY_NAME, "-Sála").is_err());
+    assert!(checked(SETTING_AIRPLAY_NAME, " -Sála").is_err());
+    assert!(checked(SETTING_AIRPLAY_NAME, "Sála-SNV").is_ok());
+}

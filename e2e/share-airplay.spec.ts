@@ -118,3 +118,34 @@ test("the mock refuses what the server refuses", async ({ request }) => {
     expect(r.status(), key).toBe(400);
   }
 });
+
+test("a second save keeps the PIN the receiver made, so a rename never changes it", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  const sent = patches(page);
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
+  await page.getByTestId("share-airplay-enabled").check();
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-status")).toContainText("PIN 4826");
+  // the made PIN is in the field once the save landed
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("4826");
+  await page.getByTestId("share-airplay-name").fill("Sála");
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-status")).toContainText("„Sála“, PIN 4826");
+  expect(sent.length).toBe(2);
+  expect(sent[1].airplay_pin).toBe("4826");
+  expect((await (await request.get("/api/v1/settings")).json()).airplay_pin).toBe("4826");
+  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});
+
+test("a name that starts like an option is refused in Slovak, nothing sent", async ({ page }) => {
+  const sent = patches(page);
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
+  await page.getByTestId("share-airplay-name").fill("-Sála");
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-saved")).toHaveText(
+    "Názov: 1 až 40 znakov, bez úvodzoviek a spätnej lomky, nie na začiatku „-“.",
+  );
+  expect(sent).toEqual([]);
+});

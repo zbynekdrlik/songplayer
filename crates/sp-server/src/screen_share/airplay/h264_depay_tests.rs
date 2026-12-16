@@ -206,3 +206,63 @@ fn a_unit_over_the_bound_is_dropped() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].data.len(), MAX_UNIT_BYTES);
 }
+
+fn pkt_of(ssrc: u32, seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Packet<'_> {
+    Packet {
+        ssrc,
+        ..pkt(seq, ts, marker, payload)
+    }
+}
+
+#[test]
+fn a_new_stream_starts_afresh_whatever_its_sequence() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    d.push(&pkt_of(1, 40_000, 100, true, IDR), &mut out);
+    // UxPlay's pipeline started again: a new SSRC, a random sequence "behind"
+    d.push(&pkt_of(2, 5, 7, true, IDR), &mut out);
+    d.push(&pkt_of(2, 6, 3007, true, P_SLICE), &mut out);
+    assert_eq!(out.len(), 3);
+    assert_eq!(d.counts.stale, 0);
+    assert_eq!(d.counts.lost, 0);
+}
+
+#[test]
+fn a_far_jump_of_the_sequence_is_a_restart_never_a_loss_or_stale() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    d.push(&pkt(100, 0, true, IDR), &mut out);
+    d.push(&pkt(30_000, 9000, true, IDR), &mut out);
+    d.push(&pkt(10, 18000, true, IDR), &mut out);
+    assert_eq!(out.len(), 3);
+    assert_eq!((d.counts.lost, d.counts.stale), (0, 0));
+    // a reorder just behind is still stale
+    d.push(&pkt(9, 18000, true, IDR), &mut out);
+    assert_eq!(d.counts.stale, 1);
+}
+
+#[test]
+fn a_loss_at_a_unit_boundary_drops_the_new_unit() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    d.push(&pkt(1, 100, true, IDR), &mut out);
+    // seq 2 (the next unit's first packet, its SPS) is lost
+    d.push(&pkt(3, 200, false, P_SLICE), &mut out);
+    d.push(&pkt(4, 200, true, P_SLICE), &mut out);
+    assert_eq!(out.len(), 1, "only the whole unit before the loss");
+    assert_eq!(out[0].timestamp, 100);
+    assert_eq!(d.counts.broken, 1);
+    d.push(&pkt(5, 300, true, IDR), &mut out);
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn a_loss_after_an_unfinished_unit_drops_both_sides() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    d.push(&pkt(1, 100, false, P_SLICE), &mut out);
+    // seq 2 lost: the tail of 100 or the head of 200
+    d.push(&pkt(3, 200, true, P_SLICE), &mut out);
+    assert!(out.is_empty());
+    assert_eq!(d.counts.broken, 2);
+}

@@ -7,10 +7,14 @@ use sp_core::screen_share::{AudioHello, Hello, VideoHello};
 use super::*;
 
 fn rtp(pt: u8, seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
+    rtp_of(7, pt, seq, ts, marker, payload)
+}
+
+fn rtp_of(ssrc: u32, pt: u8, seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     let mut d = vec![0x80, (u8::from(marker) << 7) | pt];
     d.extend_from_slice(&seq.to_be_bytes());
     d.extend_from_slice(&ts.to_be_bytes());
-    d.extend_from_slice(&7u32.to_be_bytes());
+    d.extend_from_slice(&ssrc.to_be_bytes());
     d.extend_from_slice(payload);
     d
 }
@@ -169,4 +173,55 @@ fn the_stream_clock_takes_the_smallest_arrival_offset_while_settling() {
     assert_eq!(c.stamp(90_000, 1_100_000), 2_000_000);
     // after the settling window a later, smaller offset no longer moves it
     assert_eq!(c.stamp(90_000 * 3, 3_100_000), 4_000_000);
+}
+
+/// The access units queued for the decoder, oldest first.
+fn queued(shared: &ShareShared) -> Vec<(bool, i64)> {
+    let mut v = shared.video();
+    let mut out = Vec::new();
+    while let Some((_, au)) = v.next_to_decode() {
+        out.push((au.key, au.ts_us));
+    }
+    out
+}
+
+#[test]
+fn a_unit_is_stamped_at_its_own_timestamp() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, false, IDR), 0);
+    // the unit of 0 is closed by the next timestamp's packet
+    f.on_video(&rtp(96, 2, 3000, true, P_SLICE), 33_333);
+    assert_eq!(queued(&shared), [(true, 0), (false, 33_333)]);
+}
+
+#[test]
+fn a_new_video_stream_in_the_session_is_stamped_on_its_own_clock() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp_of(7, 96, 50_000, 0, true, IDR), 0);
+    f.on_video(&rtp_of(7, 96, 50_001, 3000, true, P_SLICE), 33_333);
+    // the phone mirrors again within the 3 s: a new SSRC, new numbers
+    f.on_video(&rtp_of(9, 96, 12, 123_456_789, true, IDR), 1_000_000);
+    let q = queued(&shared);
+    assert_eq!(q.len(), 3);
+    assert_eq!(q[2], (true, 1_000_000));
+}
+
+#[test]
+fn a_new_audio_stream_in_the_session_lays_its_clock_afresh() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp_of(7, 96, 1, 0, false, &l16(441, 1000)), 0);
+    f.on_audio(&rtp_of(9, 96, 900, 999_999, false, &l16(441, 1000)), 20_000);
+    assert_eq!(f.counts.relays, 0, "a new stream is no jump");
+    assert_eq!(f.counts.filled_frames, 0);
+    assert_eq!(shared.playout().frames(), 882);
+}
+
+#[test]
+fn the_settling_step_is_taken_up_to_its_bound_and_not_past_it() {
+    let mut c = StreamClock::new(90_000);
+    assert_eq!(c.stamp(0, MAX_SETTLE_STEP_US), MAX_SETTLE_STEP_US);
+    assert_eq!(c.stamp(0, 0), 0, "a step of exactly the bound lowers it");
+    let mut c = StreamClock::new(90_000);
+    assert_eq!(c.stamp(0, MAX_SETTLE_STEP_US + 1), MAX_SETTLE_STEP_US + 1);
+    assert_eq!(c.stamp(0, 0), MAX_SETTLE_STEP_US + 1, "one more is a jump");
 }
