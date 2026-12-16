@@ -191,8 +191,8 @@ export interface FirewallStatus {
    * read). */
   mode?: string | null;
   defaults?: (FirewallDefaults | null)[];
-  /** #322: the rules of the group "dstack Dante leg" (null: not read or an
-   * older server). */
+  /** #322: how many rules the group "dstack Dante leg" holds (null: not
+   * read or an older server). */
   dante_leg_group_rules?: number | null;
   block_rules_outside_group?: string[] | null;
 }
@@ -203,10 +203,16 @@ export interface FirewallStatus {
  * group's rules filter nothing and the leg is unfiltered).
  * "dante_leg" (#322, dstack#264): dstack's two-network standard, every
  * profile on, each default action Allow (2), every enabled Block rule in
- * dstack's generic group "dstack Dante leg", which holds exactly 10. The old
+ * dstack's generic group "dstack Dante leg", which holds as many rules as one
+ * of dstack's rule sets (`DANTE_LEG_GROUP_COUNTS`; #401: the server judges
+ * the names, `firewall_group_incomplete`, a problem this gate fails on). The old
  * per-box mode "dstack155" is no longer accepted (#322: every PC moved); its
  * rules read as Block rules outside the group. Each fact by name, whatever
  * the mode says. */
+/** #401: the sizes of dstack's Dante-leg rule sets
+ * (`sp_core::prod_env::firewall::DANTE_LEG_RULE_SETS`). */
+export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [10];
+
 function firewallFailures(
   fw: FirewallStatus | undefined,
   danteIps: string[] | null | undefined,
@@ -233,8 +239,9 @@ function firewallFailures(
         f.push(`firewall.defaults.${p} is ${shown(d)}, not {"inbound":2,"outbound":2}`);
       }
     });
-    if (fw?.dante_leg_group_rules !== 10) {
-      f.push(`firewall.dante_leg_group_rules is ${shown(fw?.dante_leg_group_rules)}, not 10`);
+    const count = fw?.dante_leg_group_rules;
+    if (typeof count !== "number" || !DANTE_LEG_GROUP_COUNTS.includes(count)) {
+      f.push(`firewall.dante_leg_group_rules is ${shown(count)}, not ${DANTE_LEG_GROUP_COUNTS.join(" or ")}`);
     }
     const outside = fw?.block_rules_outside_group;
     if (!Array.isArray(outside) || outside.length > 0) {

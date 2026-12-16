@@ -7,8 +7,11 @@
 //!   the group's Block rules filter nothing while the profiles are off);
 //! - dstack's generic Dante-leg filter (#322): every profile on, its default
 //!   actions Allow, every enabled Block rule in the group `dstack Dante
-//!   leg`, which holds exactly 10. The per-box group `dstack155` is no
-//!   longer accepted: a rule of it is a Block rule outside the group.
+//!   leg`, whose rules are, by name, exactly one set dstack's
+//!   `dante-leg.ps1` makes (#401: `DANTE_LEG_RULE_SETS`, the 12 of v0.6.295+
+//!   and, until dstack re-applies it everywhere, the older 10). The per-box
+//!   group `dstack155` is no longer accepted: a rule of it is a Block rule
+//!   outside the group.
 //!
 //! Which one the box means: the standard is "attempted" once the group
 //! holds a rule, a profile that is on allows by default, or the rules could
@@ -18,7 +21,7 @@
 //! judged fact by fact, every profile in order (`firewall_off` for one that
 //! is off, the default actions of one that is on), then the rules.
 
-use sp_core::prod_env::firewall::{DANTE_LEG_GROUP_RULES, FirewallMode};
+use sp_core::prod_env::firewall::{DANTE_LEG_RULE_SETS, FirewallMode};
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
 use super::EnvFacts;
@@ -26,22 +29,70 @@ use super::EnvFacts;
 /// The enabled Block rules of the active store.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlockRules {
-    /// #322: how many belong to the group `dstack Dante leg`.
-    pub dante_leg: u32,
+    /// #322, #401: the names of those in the group `dstack Dante leg`.
+    pub dante_leg: Vec<String>,
     /// The names of those outside it.
     pub outside: Vec<String>,
 }
 
 impl BlockRules {
-    /// Counts one rule: of the group (`in_group`), else outside it, by
-    /// `name`.
+    /// Records one rule by `name`: of the group (`in_group`), else outside
+    /// it.
     pub fn add(&mut self, in_group: bool, name: String) {
         if in_group {
-            self.dante_leg += 1;
+            self.dante_leg.push(name);
         } else {
             self.outside.push(name);
         }
     }
+}
+
+/// #401: how the group's rule names differ from the closest set of
+/// `DANTE_LEG_RULE_SETS` (the names missing from it, the rules it does not
+/// hold), or `None` when they are exactly one set. A name matches with its
+/// padding and ASCII case ignored, as the group's own name does; a second
+/// rule of one name is one the set does not hold. The closest set is the one
+/// with the fewest differences, the first of equally close ones.
+pub fn group_difference(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    let mut closest: Option<(Vec<String>, Vec<String>)> = None;
+    for set in DANTE_LEG_RULE_SETS {
+        let (missing, unexpected) = set_difference(set, names);
+        if missing.is_empty() && unexpected.is_empty() {
+            return None;
+        }
+        let differences = missing.len() + unexpected.len();
+        if closest
+            .as_ref()
+            .is_none_or(|(m, u)| differences < m.len() + u.len())
+        {
+            closest = Some((missing, unexpected));
+        }
+    }
+    closest
+}
+
+/// The names of `set` no rule has, and the rules no name of `set` is left
+/// for (each name of the set matches one rule).
+fn set_difference(set: &[&str], names: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut matched = vec![false; set.len()];
+    let mut unexpected = Vec::new();
+    for name in names {
+        let slot = (0..set.len()).find(|&i| !matched[i] && same_name(set[i], name));
+        match slot {
+            Some(i) => matched[i] = true,
+            None => unexpected.push(name.clone()),
+        }
+    }
+    let missing = (0..set.len())
+        .filter(|&i| !matched[i])
+        .map(|i| set[i].to_string())
+        .collect();
+    (missing, unexpected)
+}
+
+/// A rule's name is `wanted`, padding and ASCII case ignored.
+fn same_name(wanted: &str, name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(wanted)
 }
 
 /// Every firewall problem, in order: each profile that cannot be read
@@ -69,7 +120,7 @@ pub fn problems(facts: &EnvFacts) -> Vec<EnvProblem> {
         facts.firewall[i] == Some(true) && facts.firewall_defaults[i].is_some_and(|d| d.allow())
     });
     let attempted = match &facts.firewall_rules {
-        Some(rules) => rules.dante_leg > 0 || defaults_allow,
+        Some(rules) => !rules.dante_leg.is_empty() || defaults_allow,
         None => true,
     };
     for (i, profile) in profiles {
@@ -98,9 +149,10 @@ pub fn problems(facts: &EnvFacts) -> Vec<EnvProblem> {
             if !rules.outside.is_empty() {
                 problems.push(EnvProblem::FirewallBlockOutsideGroup(rules.outside.clone()));
             }
-            if rules.dante_leg != DANTE_LEG_GROUP_RULES {
+            if let Some((missing, unexpected)) = group_difference(&rules.dante_leg) {
                 problems.push(EnvProblem::FirewallGroupIncomplete {
-                    rules: rules.dante_leg,
+                    missing,
+                    unexpected,
                 });
             }
         }

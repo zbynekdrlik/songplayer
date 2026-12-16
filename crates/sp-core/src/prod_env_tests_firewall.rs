@@ -2,8 +2,9 @@
 //! texts, its default actions, its group, its mode on the wire.
 
 use super::super::firewall::{
-    ACTION_ALLOW, ACTION_BLOCK, ACTION_NOT_CONFIGURED, DANTE_LEG_GROUP, DANTE_LEG_GROUP_RULES,
-    DANTE_LEG_RULE_NAMES, FirewallDefaults, FirewallMode, action_sk, in_dante_leg_group, names_sk,
+    ACTION_ALLOW, ACTION_BLOCK, ACTION_NOT_CONFIGURED, DANTE_LEG_GROUP, DANTE_LEG_RULE_NAMES,
+    DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode, action_sk,
+    in_dante_leg_group, names_sk,
 };
 use super::super::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -25,7 +26,10 @@ fn every_firewall_problem() -> Vec<EnvProblem> {
             defaults: defaults(0, 7),
         },
         EnvProblem::FirewallBlockOutsideGroup(vec!["Block X".to_string()]),
-        EnvProblem::FirewallGroupIncomplete { rules: 9 },
+        EnvProblem::FirewallGroupIncomplete {
+            missing: vec!["dstack Dante leg: TCP in".to_string()],
+            unexpected: vec!["Block Y".to_string(), "Block Z".to_string()],
+        },
         EnvProblem::Unreadable(Unreadable::FirewallDefaults(FirewallProfile::Private)),
         EnvProblem::Unreadable(Unreadable::FirewallRules),
         EnvProblem::FirewallOffWithDanteLeg,
@@ -35,8 +39,8 @@ fn every_firewall_problem() -> Vec<EnvProblem> {
 #[test]
 fn the_standards_values_are_dstacks() {
     assert_eq!(DANTE_LEG_GROUP, "dstack Dante leg");
-    assert_eq!(DANTE_LEG_GROUP_RULES, 10);
-    assert_eq!(DANTE_LEG_RULE_NAMES.len() as u32, DANTE_LEG_GROUP_RULES);
+    assert_eq!(DANTE_LEG_RULE_NAMES.len(), 12);
+    assert_eq!(DANTE_LEG_RULE_NAMES_BEFORE_0_6_295.len(), 10);
     assert_eq!(
         (ACTION_NOT_CONFIGURED, ACTION_ALLOW, ACTION_BLOCK),
         (0, 2, 4)
@@ -84,8 +88,9 @@ fn every_firewall_problem_reads_in_slovak() {
              nenastavené, odchádzajúce: hodnota 7)",
             "brána firewall má zapnuté blokovacie pravidlá mimo skupiny dstack („dstack Dante \
              leg“): „Block X“",
-            "skupina pravidiel „dstack Dante leg“ má 9 zapnutých blokovacích pravidiel (má ich \
-             mať 10)",
+            "skupina pravidiel „dstack Dante leg“ nemá pravidlá, aké vytvára skript dstack \
+             dante-leg.ps1; chýbajúce pravidlá: „dstack Dante leg: TCP in“; pravidlá navyše: \
+             „Block Y“, „Block Z“",
             "predvolené akcie brány firewall (súkromný profil) sa nepodarilo zistiť",
             "blokovacie pravidlá brány firewall sa nepodarilo zistiť",
             "brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa \
@@ -195,15 +200,56 @@ fn a_rule_of_the_old_group_is_named_outside_the_group() {
     );
 }
 
-/// dstack v0.6.123's `dante-leg.ps1` names every rule `<group>: <what>`,
-/// each name once.
+/// #401: a group that only misses rules, or only holds rules it should
+/// not, names just that.
+#[test]
+fn an_incomplete_group_names_only_what_differs() {
+    let only_missing = EnvProblem::FirewallGroupIncomplete {
+        missing: vec!["dstack Dante leg: UDP out".to_string()],
+        unexpected: Vec::new(),
+    };
+    assert_eq!(
+        only_missing.text_sk(),
+        "skupina pravidiel „dstack Dante leg“ nemá pravidlá, aké vytvára skript dstack \
+         dante-leg.ps1; chýbajúce pravidlá: „dstack Dante leg: UDP out“"
+    );
+    let only_unexpected = EnvProblem::FirewallGroupIncomplete {
+        missing: Vec::new(),
+        unexpected: vec!["dstack Dante leg: TCP in".to_string()],
+    };
+    assert_eq!(
+        only_unexpected.text_sk(),
+        "skupina pravidiel „dstack Dante leg“ nemá pravidlá, aké vytvára skript dstack \
+         dante-leg.ps1; pravidlá navyše: „dstack Dante leg: TCP in“"
+    );
+    assert_eq!(only_unexpected.code(), "firewall_group_incomplete");
+}
+
+/// dstack's `dante-leg.ps1` names every rule `<group>: <what>`, each name
+/// once, in either set; v0.6.295 only added rules (#401).
 #[test]
 fn every_generic_rule_is_named_after_its_group() {
-    for name in DANTE_LEG_RULE_NAMES {
-        assert!(name.starts_with("dstack Dante leg: "), "{name}");
+    for (set, len) in [
+        (&DANTE_LEG_RULE_NAMES[..], 12),
+        (&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295[..], 10),
+    ] {
+        for name in set {
+            assert!(name.starts_with("dstack Dante leg: "), "{name}");
+        }
+        let mut unique = set.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), len);
     }
-    let mut unique = DANTE_LEG_RULE_NAMES.to_vec();
-    unique.sort_unstable();
-    unique.dedup();
-    assert_eq!(unique.len(), 10);
+    let added: Vec<&str> = DANTE_LEG_RULE_NAMES
+        .into_iter()
+        .filter(|n| !DANTE_LEG_RULE_NAMES_BEFORE_0_6_295.contains(n))
+        .collect();
+    assert_eq!(
+        added,
+        [
+            "dstack Dante leg: UDP out",
+            "dstack Dante leg: UDP out, from Dante's ports"
+        ]
+    );
 }

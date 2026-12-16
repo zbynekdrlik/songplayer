@@ -34,7 +34,7 @@ pub mod firewall;
 pub mod network;
 
 use audio::{AudioProfile, MmcssSetting, NicSetting};
-use firewall::{DANTE_LEG_GROUP, DANTE_LEG_GROUP_RULES, FirewallDefaults, FirewallMode};
+use firewall::{DANTE_LEG_GROUP, FirewallDefaults, FirewallMode};
 use network::{NetProblem, TwoNetworksView};
 
 /// A Windows Firewall profile.
@@ -132,9 +132,13 @@ pub enum EnvProblem {
     /// #255: enabled Block rules outside dstack's group (their names; a
     /// leftover rule of the old group `dstack155` is one, #322).
     FirewallBlockOutsideGroup(Vec<String>),
-    /// #255: the group does not hold exactly its enabled Block rules (how
-    /// many it holds).
-    FirewallGroupIncomplete { rules: u32 },
+    /// #255, #401: the group's enabled Block rules are, by name, no set of
+    /// `firewall::DANTE_LEG_RULE_SETS`: the names missing from the closest
+    /// set and the rules it does not hold (a second rule of one name too).
+    FirewallGroupIncomplete {
+        missing: Vec<String>,
+        unexpected: Vec<String>,
+    },
     /// #340: every profile is off on a PC that has a Dante leg: the group's
     /// rules filter nothing, the leg is unfiltered.
     FirewallOffWithDanteLeg,
@@ -311,10 +315,22 @@ impl EnvProblem {
                  („{DANTE_LEG_GROUP}“): {}",
                 firewall::names_sk(names)
             ),
-            Self::FirewallGroupIncomplete { rules } => format!(
-                "skupina pravidiel „{DANTE_LEG_GROUP}“ má {rules} zapnutých blokovacích \
-                 pravidiel (má ich mať {DANTE_LEG_GROUP_RULES})"
-            ),
+            Self::FirewallGroupIncomplete {
+                missing,
+                unexpected,
+            } => {
+                let mut text = format!(
+                    "skupina pravidiel „{DANTE_LEG_GROUP}“ nemá pravidlá, aké vytvára skript \
+                     dstack dante-leg.ps1"
+                );
+                if !missing.is_empty() {
+                    text += &format!("; chýbajúce pravidlá: {}", firewall::names_sk(missing));
+                }
+                if !unexpected.is_empty() {
+                    text += &format!("; pravidlá navyše: {}", firewall::names_sk(unexpected));
+                }
+                text
+            }
             Self::FirewallOffWithDanteLeg => format!(
                 "brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa \
                  štandardu dstack: všetky profily zapnuté, predvolená akcia povoliť \

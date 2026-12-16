@@ -96,17 +96,25 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
     ]
     .map(str::to_string)
     .to_vec();
+    // The group's by name (`DisplayName`, else `InstanceID`).
+    let in_group: Vec<String> = [
+        "dstack Dante leg: TCP in",
+        "dstack Dante leg: TCP out",
+        "{8}",
+    ]
+    .map(str::to_string)
+    .to_vec();
     assert_eq!(
         block_rules(&read),
         Ok(BlockRules {
-            dante_leg: 3,
+            dante_leg: in_group.clone(),
             outside: outside.clone(),
         })
     );
     assert_eq!(
         facts_from(&direct(), &read).firewall_rules,
         Some(BlockRules {
-            dante_leg: 3,
+            dante_leg: in_group,
             outside,
         })
     );

@@ -1205,9 +1205,11 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $facts = Read-Fixture 'snv'
         Get-BlockerCodes $facts | Should -HaveCount 0
         Get-PlanLines $facts | Should -Be @('windows_update ExcludeWUDriversInQualityUpdate')
-        # The fixture holds exactly the script's list of dstack's names.
-        @($facts.firewall_standard.group_rules | ForEach-Object { $_.display_name }) | Should -Be @(Get-ProdPcDanteLegRuleNames)
-        @(Get-ProdPcDanteLegRuleNames) | Should -HaveCount 10
+        # The fixture holds exactly the script's list of dstack's names
+        # before v0.6.295 (issue 401: resolume-snv's set on 16.12.2026).
+        @($facts.firewall_standard.group_rules | ForEach-Object { $_.display_name }) | Should -Be @(Get-ProdPcDanteLegRuleNamesBefore0_6_295)
+        @(Get-ProdPcDanteLegRuleNamesBefore0_6_295) | Should -HaveCount 10
+        @(Get-ProdPcDanteLegRuleNames) | Should -HaveCount 12
         # Through the JSON round trip of a live read.
         Get-BlockerCodes (Copy-Facts $facts) | Should -HaveCount 0
     }
