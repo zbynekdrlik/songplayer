@@ -130,11 +130,24 @@ fn off_starts_nothing_and_on_starts_it_once() {
 }
 
 #[test]
-fn a_changed_name_or_pin_restarts_it_with_the_new_one_at_once() {
+fn a_changed_name_or_pin_restarts_it_a_second_after_the_stop() {
     let (log, mut l, mut s) = rig();
     s.step(&on("A", "1111"), 0, &mut l);
     s.step(&on("B", "1111"), S, &mut l);
-    s.step(&on("B", "2222"), 2 * S, &mut l);
+    assert_eq!(log.lock().unwrap().stops, 1);
+    assert_eq!(s.status.state, "waiting");
+    assert_eq!(s.status.reason, None);
+    s.step(&on("B", "1111"), S + S / 2, &mut l);
+    assert_eq!(
+        log.lock().unwrap().launches.len(),
+        1,
+        "the stopped UxPlay gets a second to let go of its ports"
+    );
+    s.step(&on("B", "1111"), 2 * S, &mut l);
+    s.step(&on("B", "2222"), 3 * S, &mut l);
+    s.step(&on("B", "2222"), 4 * S - 1, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 2);
+    s.step(&on("B", "2222"), 4 * S, &mut l);
     let log = log.lock().unwrap();
     assert_eq!(log.stops, 2);
     assert_eq!(log.launches.len(), 3);

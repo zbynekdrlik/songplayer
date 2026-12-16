@@ -225,3 +225,38 @@ fn the_settling_step_is_taken_up_to_its_bound_and_not_past_it() {
     assert_eq!(c.stamp(0, MAX_SETTLE_STEP_US + 1), MAX_SETTLE_STEP_US + 1);
     assert_eq!(c.stamp(0, 0), MAX_SETTLE_STEP_US + 1, "one more is a jump");
 }
+
+#[test]
+fn a_far_jump_of_the_video_sequence_lays_its_clock_afresh() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 100, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 101, 3000, true, P_SLICE), 33_333);
+    // the same SSRC, its numbers and its stamps started over
+    f.on_video(&rtp(96, 30_000, 123_456_789, true, IDR), 1_000_000);
+    let q = queued(&shared);
+    assert_eq!(q.len(), 3);
+    assert_eq!(q[2], (true, 1_000_000));
+}
+
+#[test]
+fn after_a_broken_unit_the_queue_waits_for_a_key_unit() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    // seq 2 is lost: the unit of 3000 is broken, so is what refers to it
+    f.on_video(&rtp(96, 3, 3000, true, P_SLICE), 33_333);
+    f.on_video(&rtp(96, 4, 6000, true, P_SLICE), 66_667);
+    assert!(shared.video().needs_key(), "a delta after the hole waits");
+    f.on_video(&rtp(96, 5, 9000, true, IDR), 100_000);
+    assert!(!shared.video().needs_key());
+    assert_eq!(queued(&shared), [(true, 0), (true, 100_000)]);
+}
+
+#[test]
+fn a_new_stream_that_starts_without_a_key_unit_waits_for_one() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp_of(7, 96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp_of(9, 96, 500, 77, true, P_SLICE), 33_333);
+    f.on_video(&rtp_of(9, 96, 501, 3077, true, IDR), 66_666);
+    let keys: Vec<bool> = queued(&shared).iter().map(|u| u.0).collect();
+    assert_eq!(keys, [true, true]);
+}

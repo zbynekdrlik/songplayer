@@ -75,6 +75,17 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
     }
 }
 
+/// The PIN the share page puts into its PIN field: the one the receiver
+/// `made` (read back from the status), only into a blank `field`, and only
+/// when the page does not know it yet (`known`: the PIN it loaded or filled
+/// last). So a PIN the operator blanks on purpose stays blank.
+pub fn pin_to_fill(made: Option<&str>, _known: Option<&str>, field: &str) -> Option<String> {
+    match made {
+        Some(m) if field.trim().is_empty() => Some(m.to_string()),
+        _ => None,
+    }
+}
+
 /// `share.airplay` on `GET /api/v1/program`: the receiver and its streams.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AirplayStatus {

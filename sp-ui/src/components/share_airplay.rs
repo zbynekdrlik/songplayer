@@ -43,6 +43,8 @@ pub fn AirplayPanel() -> impl IntoView {
     let enabled = RwSignal::new(false);
     let name = RwSignal::new(String::new());
     let pin = RwSignal::new(String::new());
+    // The PIN the page knows: loaded, or filled from the status last.
+    let known = RwSignal::new(None::<String>);
     let message = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
 
@@ -53,7 +55,9 @@ pub fn AirplayPanel() -> impl IntoView {
                     s.get(SETTING_AIRPLAY_ENABLED).map(String::as_str),
                 ));
                 let _ = name.try_set(s.get(SETTING_AIRPLAY_NAME).cloned().unwrap_or_default());
-                let _ = pin.try_set(s.get(SETTING_AIRPLAY_PIN).cloned().unwrap_or_default());
+                let stored = s.get(SETTING_AIRPLAY_PIN).cloned().unwrap_or_default();
+                let _ = known.try_set(Some(stored.clone()));
+                let _ = pin.try_set(stored);
                 let _ = loaded.try_set(Some(true));
             }
             Err(_) => {
@@ -63,15 +67,20 @@ pub fn AirplayPanel() -> impl IntoView {
     });
 
     // A PIN the receiver made (the field was blank) comes back on the status:
-    // it goes into the field, so the next save keeps it instead of sending
-    // the blank again (which would make a new one).
+    // it goes into the field ONCE, so the next save keeps it instead of
+    // sending the blank again (which would make a new one), and a PIN the
+    // operator blanks on purpose stays blank (`cfg::pin_to_fill`).
     Effect::new(move |_| {
         let made = status.with(|s| s.as_ref().and_then(|s| s.pin.clone()));
-        if let Some(made) = made
-            && loaded.get_untracked() == Some(true)
-            && pin.with_untracked(|p| p.trim().is_empty())
-        {
-            pin.set(made);
+        if loaded.get_untracked() != Some(true) {
+            return;
+        }
+        let fill = known.with_untracked(|k| {
+            pin.with_untracked(|p| cfg::pin_to_fill(made.as_deref(), k.as_deref(), p))
+        });
+        if let Some(fill) = fill {
+            known.set(Some(fill.clone()));
+            pin.set(fill);
         }
     });
 

@@ -1870,6 +1870,15 @@ function airplayRefusal(body) {
   return null;
 }
 
+// #364: a phone casting (`/__mock/airplay-casting {on}`, cleared by
+// `/__mock/settings-reset`): the packet counters move on every read, so the
+// status the page polls changes every second, as on the box.
+let airplayCastingSince = null;
+app.post("/__mock/airplay-casting", (req, res) => {
+  airplayCastingSince = req.body?.on ? Date.now() : null;
+  res.json({ ok: true });
+});
+
 // #364: `share.airplay` from the stored settings, as the receiver's task makes
 // it: running while switched on (a PIN made as the server does when none).
 function airplayBody() {
@@ -1889,7 +1898,7 @@ function airplayBody() {
     pid: enabled ? 4242 : null,
     starts: enabled ? 1 : 0,
     exits: 0,
-    video_packets: 0,
+    video_packets: airplayCastingSince === null ? 0 : Math.floor((Date.now() - airplayCastingSince) / 100),
     audio_packets: 0,
     bad_packets: 0,
     units: 0,
@@ -1998,6 +2007,7 @@ app.post("/__mock/settings-reset", (_req, res) => {
   Object.assign(settings, settingsInitial);
   failModes.settings = false;
   failModes["asio-drivers"] = false;
+  airplayCastingSince = null;
   outputsSkipped.clear();
   asioHeld.clear();
   asioMeasuring.clear();

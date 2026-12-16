@@ -150,3 +150,24 @@ test("a name that starts like an option is refused in Slovak, nothing sent", asy
   );
   expect(sent).toEqual([]);
 });
+
+test("a PIN the operator blanks stays blank while a phone casts", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
+  await page.getByTestId("share-airplay-enabled").check();
+  await page.getByTestId("share-airplay-save").click();
+  // the PIN the receiver made is filled in once
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("4826");
+  // a phone casts: the status the page polls changes every second
+  await request.post("/__mock/airplay-casting", { data: { on: true } });
+  await page.getByTestId("share-airplay-pin").fill("");
+  // witness: the page read three changed statuses after the field was blanked
+  let polls = 0;
+  page.on("response", (r) => {
+    if (r.url().endsWith("/api/v1/program") && r.request().method() === "GET") polls += 1;
+  });
+  await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("");
+  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});
