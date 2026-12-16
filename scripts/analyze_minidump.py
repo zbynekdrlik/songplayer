@@ -243,6 +243,10 @@ def _section_faulting_thread(mf, thread_id, max_frames, lines):
         lines.append(f"    #{idx:<3} {frame}")
 
 
+# The app's exe names, lower case: the current one and the one before #361.
+APP_EXES = ("mediaplayer.exe", "songplayer.exe")
+
+
 def _section_modules(mf, lines):
     lines.append("")
     lines.append("== modules ==")
@@ -251,10 +255,11 @@ def _section_modules(mf, lines):
         lines.append("  (no module list stream)")
         return
     mods = list(modstream.modules)
-    # SongPlayer.exe first, then the rest by base address.
+    # The app's exe first (MediaPlayer.exe since #361, SongPlayer.exe in an
+    # older dump), then the rest by base address.
     mods.sort(
         key=lambda m: (
-            0 if _basename(m.name).lower() == "songplayer.exe" else 1,
+            0 if _basename(m.name).lower() in APP_EXES else 1,
             m.baseaddress,
         )
     )

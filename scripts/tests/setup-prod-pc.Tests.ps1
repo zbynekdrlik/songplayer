@@ -1334,6 +1334,17 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_songplayer')
         $blockers[0].Text | Should -Match "Dante device\): $([regex]::Escape($rules[4].name))$"
     }
+
+    It 'blocks a group rule that names MediaPlayer.exe, the app''s exe since issue 361' {
+        $facts = Read-Fixture 'snv'
+        $rules = @($facts.firewall_standard.group_rules)
+        $rules[3].programs = @('C:\Program Files\MediaPlayer\MEDIAPLAYER.EXE')
+        $rules[5].programs = @('C:\Program Files\MediaPlayer\MediaPlayer.exe.old')
+        $blockers = @(Get-ProdPcBlockers -Facts $facts)
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_songplayer')
+        $blockers[0].Text | Should -Match 'MediaPlayer\.exe or SongPlayer\.exe'
+        $blockers[0].Text | Should -Match "Dante device\): $([regex]::Escape($rules[3].name))$"
+    }
 }
 
 Describe 'setup-prod-pc.ps1 itself' {

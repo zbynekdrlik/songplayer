@@ -54,7 +54,7 @@ Stop-Process`) leaves the `cmd → npx → cmd → node obs-mcp/build/index.js` 
 chain orphaned — that leaked every restart. Use `taskkill /T /F /PID <owner>`
 plus a sweep of every `node`/`cmd` whose command line matches
 `supergateway|obs-mcp`. That match is safe ONLY because it is applied to
-`node.exe`/`cmd.exe` (never OBS `obs64.exe`, `SongPlayer.exe`, or the
+`node.exe`/`cmd.exe` (never OBS `obs64.exe`, `MediaPlayer.exe` (`SongPlayer.exe` before #361), or the
 `Runner.*` GitHub Actions processes). Verified: 2 orphan children → tree-kill →
 node count back to 1, flat across restarts.
 

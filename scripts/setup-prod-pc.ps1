@@ -818,7 +818,8 @@ function Add-ProdPcLegEntryReview {
 # which holds by display name exactly one of dstack's rule sets (issue 401:
 # the 12 of v0.6.295+, or the 10 made before it until dstack re-applies its
 # script on every PC), every one enabled Block, each bound to the Dante leg
-# (InterfaceAlias Dante70) alone, none naming SongPlayer.exe. The per-box group of dstack#155 is no longer
+# (InterfaceAlias Dante70) alone, none naming the app's exe (MediaPlayer.exe,
+# or SongPlayer.exe before issue 361). The per-box group of dstack#155 is no longer
 # accepted (issue 322: every PC moved): an enabled Block rule of it is a
 # Block rule outside the group. This
 # script NEVER turns a profile off and never makes a group (dstack does):
@@ -827,7 +828,7 @@ function Add-ProdPcLegEntryReview {
 # group rule and no default Allow is a firewall that is simply on
 # (firewall_on), nothing more.
 # The group is checked by NAME (and enabled Block, the adapter, no
-# SongPlayer.exe), never by its ports, addresses or programs: dstack's own
+# MediaPlayer.exe / SongPlayer.exe), never by its ports, addresses or programs: dstack's own
 # dante-leg.ps1 -Mode check is the full verdict of the rule shapes. A rule
 # of the group counts here whether enabled or not (a disabled one makes the
 # group incomplete); SongPlayer's in-process check sees only enabled Block
@@ -989,10 +990,12 @@ function Add-ProdPcFirewallReview {
         $Blockers.Add((New-ProdPcBlocker 'firewall_group_interface' "rules of dstack's group not bound to the Dante leg (Dante70) alone: $($unbound -join ', ')"))
     }
     $songplayer = @($groupRules | Where-Object {
-            @(Get-ProdPcList $_ 'programs' | Where-Object { ([string]$_ -split '[\\/]')[-1] -eq 'SongPlayer.exe' }).Count -gt 0
+            # Issue 361: the app's exe is MediaPlayer.exe; SongPlayer.exe is
+            # its name before (case ignored, -contains).
+            @(Get-ProdPcList $_ 'programs' | Where-Object { @('MediaPlayer.exe', 'SongPlayer.exe') -contains ([string]$_ -split '[\\/]')[-1] }).Count -gt 0
         } | ForEach-Object { [string](Get-ProdPcField $_ 'name') })
     if ($songplayer.Count -gt 0) {
-        $Blockers.Add((New-ProdPcBlocker 'firewall_group_songplayer' "rules of dstack's group name SongPlayer.exe (it holds the native Dante device): $($songplayer -join ', ')"))
+        $Blockers.Add((New-ProdPcBlocker 'firewall_group_songplayer' "rules of dstack's group name the app's exe, MediaPlayer.exe or SongPlayer.exe (it holds the native Dante device): $($songplayer -join ', ')"))
     }
 }
 
@@ -1267,22 +1270,29 @@ function Get-ProdPcUserAppData {
 }
 
 # Where the SoundGrid driver hosted by SongPlayer reads its preferences:
-# the %APPDATA% of the user the SongPlayer scheduled task runs as (the
-# deploy's runner may be another user); with no task yet (a new PC), the
-# user running this script.
+# the %APPDATA% of the user the app's scheduled task runs as (the deploy's
+# runner may be another user); with no task yet (a new PC), the user
+# running this script. Issue 361: the task is MediaPlayer; a box the deploy
+# has not cut over yet (this script runs before the task moves) still has
+# SongPlayer's.
 function Resolve-SoundGridPreferencesPath {
     $relative = 'Waves Audio\Preferences\SoundGrid.Driver.preferences'
     $me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-    $tasks = @(Get-ScheduledTask -TaskName 'SongPlayer' -ErrorAction SilentlyContinue)
-    if ($tasks.Count -gt 1) { throw "$($tasks.Count) scheduled tasks are named SongPlayer: which user SongPlayer runs as is unclear" }
+    $taskName = 'MediaPlayer'
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)
+    if ($tasks.Count -eq 0) {
+        $taskName = 'SongPlayer'
+        $tasks = @(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)
+    }
+    if ($tasks.Count -gt 1) { throw "$($tasks.Count) scheduled tasks are named ${taskName}: which user the app runs as is unclear" }
     if ($tasks.Count -eq 0) {
         return [pscustomobject]@{
-            User = "$($me.Name) (no SongPlayer task yet: the user running this script)"
+            User = "$($me.Name) (no MediaPlayer or SongPlayer task yet: the user running this script)"
             Path = (Join-Path ([Environment]::GetFolderPath('ApplicationData')) $relative)
         }
     }
     $userId = [string]$tasks[0].Principal.UserId
-    if ($userId -eq '') { throw 'the SongPlayer task names no user' }
+    if ($userId -eq '') { throw "the $taskName task names no user" }
     if ($userId -match '^S-1-') {
         $sid = $userId
     } else {
@@ -1293,7 +1303,7 @@ function Resolve-SoundGridPreferencesPath {
     } else {
         $appData = Get-ProdPcUserAppData -Sid $sid
     }
-    return [pscustomobject]@{ User = "$userId (the SongPlayer task's user)"; Path = (Join-Path $appData $relative) }
+    return [pscustomobject]@{ User = "$userId (the $taskName task's user)"; Path = (Join-Path $appData $relative) }
 }
 
 function Read-ProdPcSoundGrid {

@@ -13,6 +13,11 @@ paths:
   - "scripts/setup-runner.ps1"
   - "scripts/tests/test_runner_autostart.py"
   - "scripts/tests/runner-autostart.Tests.ps1"
+  - "scripts/product-cutover.ps1"
+  - "scripts/tests/product-cutover.Tests.ps1"
+  - "scripts/tests/test_product_name.py"
+  - "src-tauri/tauri.conf.json"
+  - "src-tauri/Cargo.toml"
 ---
 
 # CI workflows — self-hosted runner shell traps, mutation gate, event de-dup
@@ -53,7 +58,7 @@ Two traps, both cost real debugging time (#149):
   `($rows | Where-Object …).Count -gt 0` is FALSE for exactly one match: wrap
   every filter whose count you test in `@(…)`.
 - **Relaunching SongPlayer after a kill: end the scheduled-task INSTANCE first**
-  (`Stop-ScheduledTask -TaskName SongPlayer`, then wait until the state is no longer
+  (`Stop-ScheduledTask -TaskName MediaPlayer` — `SongPlayer` before #361 —, then wait until the state is no longer
   `Running`). The task is `MultipleInstances=IgnoreNew`; after a bare
   `taskkill /F`, Task Scheduler can still report it Running, and `schtasks /run`
   then prints "currently running" and does nothing.
@@ -96,8 +101,15 @@ process the same way as `taskkill /F`.
 - A deploy-pp dispatch of a build older than the script checks out no
   `scripts/spout-quiesce.ps1`: the call writes a "not recognized" error
   line and the step (Continue) stops SongPlayer as before.
+- #361: the script returns early only when neither `MediaPlayer` nor
+  `SongPlayer` runs. deploy-pp calls the copy of THIS workflow's commit
+  (`$env:GITHUB_WORKSPACE\wf\scripts\spout-quiesce.ps1`, the step "Check
+  out the workflow's own box scripts", `ref: ${{ github.sha }}`, sparse):
+  a dispatched rollback's tree has a quiesce that knows only
+  `SongPlayer.exe` (or none at all).
 - Guard: `scripts/tests/test_spout_quiesce_workflows.py` (Eval Checks
-  pytest): in every PowerShell step that kills `SongPlayer.exe`, each
+  pytest): in every PowerShell step that kills the app (`MediaPlayer.exe` or
+  `SongPlayer.exe`, #361: both names are the app), each
   stop of SongPlayer has a quiesce call before it with no relaunch in
   between; no other workflow kills SongPlayer; the script's URL, bound
   (the per-read bound too) and never-fail shape. Each pattern reads ONE
@@ -111,6 +123,89 @@ process the same way as `taskkill /F`.
   - a relaunch: `schtasks /run`, `Start-ScheduledTask` or `Start-Process`
     on a line naming SongPlayer.
   A new kill shape a step uses needs its pattern here first.
+
+## The app is `MediaPlayer`: exe, installer, task; the deploys carry a box across (#361)
+
+The owner renamed the product (9.12.2026); only what the operator sees
+(#361 comment 7642890380): `src-tauri` bin + `default-run` + `productName`
+`MediaPlayer` → `MediaPlayer.exe`, `MediaPlayer.pdb` (the artifact keeps the
+name `songplayer-pdb`), `MediaPlayer_<v>_x64-setup.exe`,
+`C:\Program Files\MediaPlayer`, the task `MediaPlayer`. Kept: the Tauri
+identifier `media.newlevel.songplayer` (WebView2's data dir + the
+single-instance key), `sp-audio-host.exe`, `C:\ProgramData\SongPlayer`, the
+SP-* senders, the Dante device name, the port firewall rules `SongPlayer API`
+/ `SongPlayer Remote`, the workflows' step names. Pinned by
+`scripts/tests/test_product_name.py`.
+
+- Tauri's NSIS installer keys its install dir and uninstall entry by
+  `productName`: the MediaPlayer installer installs BESIDE an old
+  SongPlayer install, never over it.
+- Every deploy stop quiesces, then ends BOTH tasks and kills BOTH processes,
+  one literal line per name (`taskkill /F /IM "MediaPlayer.exe"`,
+  `taskkill /F /IM "SongPlayer.exe"`), never a wildcard (the old
+  `-like "*ongPlayer*"` unregister is gone; the guard fails any `*…Player*`
+  in a workflow), and waits for both. The E2E restart knows `MediaPlayer`
+  only (the deploy job cut the box over).
+- `scripts/product-cutover.ps1 -Product <MediaPlayer|SongPlayer> [-CopyTask]`
+  (ASCII, functions + main guard, Pester `product-cutover.Tests.ps1` in the
+  "Production PC setup" job + PSScriptAnalyzer), after the install, with
+  the app stopped: the pure `Get-CutoverPlan` → `register_task` (only
+  `-CopyTask`: a copy of the other name's task, its principal, triggers,
+  settings, description and TaskPath kept, only the action moved to
+  `C:\Program Files\<Product>\<Product>.exe`), `unregister_task` (the other
+  name, exact), `copy_wer` (`LocalDumps\SongPlayer.exe` → `MediaPlayer.exe`,
+  `crash-diagnostics.md`), `remove_install` (the other install's own
+  `uninstall.exe /S _?=<dir>`, waited for, exit 0 and its exe gone, then
+  that exact dir; never `C:\ProgramData`). Blockers stop every action: either
+  app running, the product's exe missing, no task to copy, its task running
+  another program, two tasks of one name. A second run plans nothing (the
+  script re-reads and fails when anything is still planned).
+- SNV (ci.yml "Configure auto-start and launch"), in this order (review
+  of #361):
+  1. no task is touched before MediaPlayer is installed: "Deploy
+     SongPlayer" reads the installer's exit code (`-PassThru`) into the
+     output `install_exit` and never fails on it; the launch step checks it
+     and `Test-Path`s `MediaPlayer.exe`, and otherwise starts the app the
+     box had (task `SongPlayer`, else `MediaPlayer`) and fails, no task
+     changed (a task pointing at a missing exe stayed dark after a reboot);
+  2. unregisters the exact names `MediaPlayer` and `SongPlayer` and
+     registers `MediaPlayer` (`-Force`) with the old explicit settings,
+     each error kept (`$taskErrors`), never thrown before the start;
+  3. the cut-over (no `-CopyTask`) as a `ProcessStartInfo` child waited for
+     at most 5 min, `Kill()` past it (a hung NSIS uninstaller);
+  4. starts the task, then fails the step on a task error or a failed
+     cut-over (never a dark box).
+- PP (deploy-pp.yml): the product comes from the installer's file name
+  (`<product>_<version>_x64-setup.exe`), so a dispatched rollback to a
+  pre-rename build runs the cut-over the other way; the cut-over and the
+  quiesce come from the workflow's own commit (`wf\scripts\…`, above);
+  "Move PP to the installed product" sits between the install and the
+  profile, and the profile step runs once the install worked
+  (`if: ${{ !cancelled() && steps.install.outcome == 'success' }}`, the
+  one `cancelled()` the deploy-pp guard allows), so a failed cut-over no
+  longer skips it; the always() Start starts `MediaPlayer`, else
+  `SongPlayer`.
+- `-Plan` reads the box, prints the blockers and the steps a run would
+  take, changes nothing, exits 0. Build (Windows) runs it on the runner
+  ("Exercise the product cut-over on the runner (#361)"), then sends a
+  throwaway task and WER key named `sp361-ci-<run>-<attempt>-old|new`
+  through the real `Register-CutoverTask` (the copy's principal, settings,
+  trigger and description compared with the source's),
+  `Unregister-CutoverTask` and `Copy-CutoverWerKey` (a key with
+  `DumpFolder` alone), and removes both by exact name in a `finally`.
+- The WER values are read through `PSObject.Properties`
+  (`Get-CutoverValue`): under `Set-StrictMode -Version Latest` a missing
+  `DumpType` / `DumpCount` threw and `remove_install` never ran (review).
+  A name in a PowerShell function is case-blind: a local `$plan` IS the
+  switch `$Plan` (the -Plan lane's first cut assigned the plan into it).
+- `setup-prod-pc.ps1` reads the SoundGrid user from the task `MediaPlayer`,
+  else `SongPlayer` (the profile runs BEFORE the cut-over on the first
+  deploy).
+- **Never re-run a PRE-rename CI run's SNV deploy once MediaPlayer is on
+  the box**: that run's own ci.yml stops only `SongPlayer.exe`, so it would
+  install SongPlayer beside a running MediaPlayer (:8920, Spout, the Dante
+  device). Push again instead. (PP is safe: deploy-pp runs main's
+  workflow.)
 
 ## Every start after a stop applies the production PC profile first (#255 lane 2)
 
@@ -420,14 +515,14 @@ survivors to fail again there (read only the shard you need).
 (29.9.2026 03:15Z, run `36514244587`). The deploy stops SongPlayer BEFORE
 it installs, and a cancel that lands mid-job leaves the new build installed
 but SongPlayer STOPPED (it was down ~45 s until a manual
-`Start-ScheduledTask -TaskName SongPlayer`). Since #221 L4a the deploy job
+`Start-ScheduledTask -TaskName SongPlayer`; the task is `MediaPlayer` since #361). Since #221 L4a the deploy job
 waits out another repo's rig lease ITSELF, before anything stops SongPlayer
 (next section), so there is no reason to cancel a run for a lease any more.
 If a run must still be cancelled, do it before the deploy job starts, or
 while it is still in its "Wait for the rig lease" step (nothing is stopped
 yet). Later re-run the cancelled jobs with `gh run rerun <id> --failed`
 (cancelled jobs count), which reuses the finished build. If a deploy was cut
-anyway, check `Get-Process SongPlayer` and start the task.
+anyway, check `Get-Process MediaPlayer` and start the task `MediaPlayer`.
 
 **The box jobs use `!cancelled()`, never `always()` (29.9.2026, run
 `36553367664`).** `gate`, `deploy-resolume` and `e2e-resolume` need a

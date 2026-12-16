@@ -15,6 +15,7 @@ triggers:
   - CI deploy
   - runner
   - SongPlayer.exe
+  - MediaPlayer.exe
 ---
 
 # win-resolume Machine Operations
@@ -26,7 +27,9 @@ triggers:
 - **Services:** OBS (port 4455 WebSocket), Resolume Arena, RemoteOS MCP (port 8090),
   OBS MCP via supergateway (port 8091), GitHub Actions runner, SongPlayer (port 8920)
 - **SongPlayer data:** `C:\ProgramData\SongPlayer\`
-- **SongPlayer install:** `C:\Program Files\SongPlayer\`
+- **SongPlayer install:** `C:\Program Files\MediaPlayer\` (#361: the exe
+  `MediaPlayer.exe` and the task `MediaPlayer`; `C:\Program Files\SongPlayer\`
+  and the task `SongPlayer` until the first deploy after the rename removes them)
 
 ## Public URL `sp.newlevel.media` — Cloudflare Tunnel, TCP-only on this network
 
@@ -155,7 +158,8 @@ a restart, inform the user.
 
 ## SongPlayer — graceful shutdown only
 
-Never `taskkill /F /IM SongPlayer.exe` without explicit user approval. Force-
+Never `taskkill /F /IM MediaPlayer.exe` (the app's exe since #361, `SongPlayer.exe`
+before) without explicit user approval. Force-
 killing SongPlayer can send the wall dark mid-event. Use the graceful stop
 endpoint or ask the user to restart.
 

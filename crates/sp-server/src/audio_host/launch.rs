@@ -1,9 +1,10 @@
 //! #233: the ASIO host's start, the parts both processes agree on (pure,
 //! Linux-tested; the Windows glue is `client_win.rs` / `host_win.rs`).
 //!
-//! - The exe: `sp-audio-host.exe` NEXT TO SongPlayer's own exe (the
-//!   installer ships it there: a second binary of the Tauri package, which
-//!   the NSIS bundle installs beside the main one). A missing exe is a
+//! - The exe: `sp-audio-host.exe` NEXT TO the app's own exe
+//!   (`MediaPlayer.exe` since #361, found by `current_exe`, never by name;
+//!   the installer ships it there: a second binary of the Tauri package,
+//!   which the NSIS bundle installs beside the main one). A missing exe is a
 //!   waiting reason that names the path, never a crash.
 //! - The pipe: `\\.\pipe\songplayer-audio-host-<SongPlayer's pid>-<start>`,
 //!   one per start (a new name for every restart, so a dying host's pipe
@@ -32,7 +33,7 @@ pub fn host_exe_beside(exe: &Path) -> PathBuf {
 /// The waiting reason of a host exe that is not there.
 pub fn missing_exe(path: &Path) -> String {
     format!(
-        "{} is missing (the installer puts it next to SongPlayer.exe)",
+        "{} is missing (the installer puts it next to MediaPlayer.exe)",
         path.display()
     )
 }
@@ -83,14 +84,14 @@ mod tests {
     #[test]
     fn the_host_exe_is_next_to_songplayers() {
         let exe = Path::new("Program Files")
-            .join("SongPlayer")
-            .join("SongPlayer.exe");
+            .join("MediaPlayer")
+            .join("MediaPlayer.exe");
         let host = host_exe_beside(&exe);
         assert_eq!(host.parent(), exe.parent());
         assert_eq!(host.file_name().unwrap(), "sp-audio-host.exe");
         let text = missing_exe(&host);
         assert!(text.starts_with(&host.display().to_string()), "{text}");
-        assert!(text.ends_with("is missing (the installer puts it next to SongPlayer.exe)"));
+        assert!(text.ends_with("is missing (the installer puts it next to MediaPlayer.exe)"));
     }
 
     #[test]

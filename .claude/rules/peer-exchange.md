@@ -498,12 +498,19 @@ wait for a peer that has the song", below).
   (one installer, an `index.html`), the box (`COMPUTERNAME` must be
   `RESOLUME-PP`: a runner that carries `resolume-pp` by mistake never stops
   or installs anything), the release (still main's live tip, above) and
-  the phase-0 `SongPlayer` task BEFORE it stops anything: each failure
-  leaves PP running. The always() Start step and the `e2e-pp` job check
+  the app's task (`MediaPlayer`, or phase 0's `SongPlayer` before the
+  cut-over, #361; the installer's product read from its file name) BEFORE
+  it stops anything: each failure leaves PP running. The always() Start step and the `e2e-pp` job check
   the box too, so a wrong box is never touched at all. Then: stop (the task instance first, then the process,
   port 8920 free; its own
-  5 min step bound), install `/S` (exit
-  code read; a 10 min step bound), copy `dist`, apply the production PC
+  5 min step bound; #361: both names' task instances and processes, each
+  by its exact name), install `/S` (exit
+  code read; a 10 min step bound), copy `dist` into the installed
+  product's dir, move PP to that product (#361, `ci-workflows.md` "#361":
+  `scripts/product-cutover.ps1 -CopyTask`, a child process, 5 min bound),
+  apply the production PC (#361 review: once the install worked, also
+  after a failed cut-over:
+  `if: ${{ !cancelled() && steps.install.outcome == 'success' }}`)
   profile (#255 lane 2: `scripts/setup-prod-pc.ps1` in a child process, a
   5 min step bound; `prod-environment.md` "The setup script"; PP holds the
   whole profile, so it plans nothing there), start the task, check the
@@ -514,9 +521,14 @@ wait for a peer that has the song", below).
   was stopped) and waits up to 90 s for the process and
   `/api/v1/status`, else it fails on its own ("did not come back - the wall
   may be dark"): "Health checks" is skipped once a step failed. Whether a
-  job TIMEOUT runs `always()` steps is not verified on this runner. No
-  deploy step writes PP's DB or settings, nor the task, the ACL or a
-  firewall rule (phase 0 owns them); the profile step sets only system
+  job TIMEOUT runs `always()` steps is not verified on this runner. It
+  starts the task `MediaPlayer`, else `SongPlayer` (a cut-over that did
+  not run or failed leaves the old task AND the old install). No
+  deploy step writes PP's DB or settings, the ACL or a
+  firewall rule (phase 0 owns them), nor the task but ONCE (#361): the
+  cut-over registers `MediaPlayer` as a copy of phase 0's `SongPlayer`
+  task (user, logon type, run level, triggers, settings kept; only the
+  action moves to the new exe) and unregisters the old one; the profile step sets only system
   settings (firewall PROFILES off among them, as the environment gate
   already requires). The server itself does: the new build's
   first start runs its migrations, the gate's presses and restore cut save

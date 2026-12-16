@@ -684,9 +684,10 @@ into an APP-OWNED venv interpreter.
   `-DMI_OVERRIDE=ON -DMI_BUILD_STATIC=OFF -DMI_BUILD_OBJECT=OFF -DMI_BUILD_TESTS=OFF`
   and stages `mimalloc.dll` + the repo's prebuilt `bin/mimalloc-redirect.dll` +
   `bin/minject.exe` into `src-tauri/resources/mimalloc/`; `bundle.resources`
-  ships them next to `SongPlayer.exe` (`resources\mimalloc\`), where the bootstrap
-  resolves them from `current_exe()`'s dir (sp-server is embedded in
-  `SongPlayer.exe`, so `current_exe()` IS `SongPlayer.exe`). Re-pin: list
+  ships them next to the app's exe (`resources\mimalloc\`; `MediaPlayer.exe`
+  since #361), where the bootstrap resolves them from `current_exe()`'s dir
+  (sp-server is embedded in the app's exe, so `current_exe()` IS it, whatever
+  its name). Re-pin: list
   `microsoft/mimalloc` v2.2.x tags, then READ that tag's `CMakeLists.txt`
   (`mi_libname`) + `bin/readme.md` (minject default) — the DLL name is not a
   constant to assume.
