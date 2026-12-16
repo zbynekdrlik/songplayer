@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use super::child::Bundle;
 
 /// The release the bundle is published under.
-pub const BUNDLE_TAG: &str = "uxplay-90adc43-pending";
+pub const BUNDLE_TAG: &str = "uxplay-90adc43-252f0e74";
 /// The zip's sha256 (lowercase hex).
-pub const BUNDLE_SHA256: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const BUNDLE_SHA256: &str = "252f0e749b91443391d029dbe57cb2fd3cd09100a26cbe4f4cfbb7435c0dca60";
 /// The zip's largest accepted size, bytes.
 pub const MAX_ZIP_BYTES: u64 = 512 * 1024 * 1024;
 /// Marks a whole unpack (written last).
