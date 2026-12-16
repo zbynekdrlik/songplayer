@@ -353,10 +353,12 @@ impl Feed {
             if fill != 0 {
                 self.shared.push_silence(g, next_us, fill as u32);
                 self.counts.filled_frames += fill as u64;
+            } else {
+                // an overlap: what is left of the packet joins at a splice
+                self.audio_dropped = true;
             }
             let skip = (-hole).clamp(0, frames);
             self.counts.stale_frames += skip as u64;
-            self.audio_dropped |= skip > 0;
             // the next frame's stamp never moves back: an overlap is
             // dropped until the stamps are new again
             (ts_us, skip, own_end.max(next_us))
