@@ -507,8 +507,8 @@ stops SongPlayer:
   "Wait for the rig lease" STEP has `timeout-minutes: 70`, so a lease server
   that trickles bytes under the per-read timeout is cut in that step, never
   inside "Deploy SongPlayer" (which stops SongPlayer first). The hold steps
-  are cut at 260 min and the deploy job at 280 (16.12.2026, the declared
-  release wait below).
+  are cut at 260 min, the deploy job at 340 and the E2E job at 400
+  (16.12.2026, the declared release wait below).
 - test-integrity's "deploy job uses always()" check greps
   `'^  deploy-resolume:'` (anchored): unanchored it matched its own line,
   which holds the job name and "always()", and never read the real header.
@@ -853,4 +853,4 @@ pausing it (`POST /api/v1/playback/{source}/pause`), read the rig lease
 holds it, wait for that run to end — a pause mid-run makes SongPlayer's own
 A/V gate record digital silence and fail (CI 43529621238). Resume with
 `.../play` when the other run releases the lease.
-- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–16.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path, its renumber window, vstack A/B). Since 16.12.2026 the acquire waits for the holder's DECLARED release (+10 min, ≤ 250 min), so this message now means the holder declared no readable release; "the holder is past its declared release" means the holder overran its own declaration — tell that repo. Never a second rerun of the same failure: fix its cause (owner, 16.12.2026).
+- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–16.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path, its renumber window, vstack A/B). Since 16.12.2026 the acquire waits for the holder's DECLARED release (+10 min, ≤ 250 min), judged on each 409's OWN holder: "still held after N min" now means the current holder declared no readable release; "the holder is past its declared release" means it overran its own declaration (tell that repo); "our 250 min ceiling reached" means it declared more than we wait. The deploy job is bounded at 340 min and the E2E job at 400 (acquire + each gate step's 60 min + the work, pinned by `test_rig_lease_hold.py`). Never a second rerun of the same failure: fix its cause (owner, 16.12.2026).

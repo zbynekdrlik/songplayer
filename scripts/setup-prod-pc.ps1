@@ -318,7 +318,7 @@ function Get-ProdPcNicGroups {
 
 # The dstack tag the standard is read at (the same as the crates' pin).
 function Get-ProdPcDstackTag {
-    return 'v0.6.283'
+    return 'v0.6.298'
 }
 
 # The sha256 of that file at that tag (the fixture's: the gate's Rust test

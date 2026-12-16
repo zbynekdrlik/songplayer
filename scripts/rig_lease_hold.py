@@ -208,6 +208,8 @@ def acquire(
     start = clock()
     bound = start + max_wait_seconds
     deadline = bound
+    until: float | None = None
+    ceiling = start + MAX_WAIT_TOTAL_S
     held: dict[str, Any] | None = None  # the last 409 payload
     unreachable = 0
     while True:
@@ -272,18 +274,23 @@ def acquire(
                 )
                 return EXIT_CONFIG, None
             held = payload
+            # every 409 judged on its OWN holder's declaration: a later holder
+            # with no readable release falls back to the plain bound
             release_at = declared_release(payload)
+            until = None
             if release_at is not None:
                 until = clock() + (release_at - wall()) + WAIT_PAST_RELEASE_S
-                deadline = max(bound, min(until, start + MAX_WAIT_TOTAL_S))
+            ceiling = start + MAX_WAIT_TOTAL_S
+            deadline = bound if until is None else max(bound, min(until, ceiling))
         remaining = deadline - clock()
         if remaining <= 0:
             waited = (clock() - start) / 60
-            why = (
-                "the holder is past its declared release"
-                if deadline > bound
-                else f"still held after {waited:.0f} min"
-            )
+            if until is not None and until > ceiling:
+                why = f"our {MAX_WAIT_TOTAL_S // 60} min ceiling reached"
+            elif until is not None and clock() >= until:
+                why = "the holder is past its declared release"
+            else:
+                why = f"still held after {waited:.0f} min"
             log(
                 f"::error::rig lease hold: {why} - held by {describe(held or {})}"
                 f" (waited {waited:.0f} min) - not touching resolume-snv"

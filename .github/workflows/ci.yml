@@ -1106,9 +1106,10 @@ jobs:
     # #221 L4a: the rig-lease wait is bounded at 60 min, or (16.12.2026) up
     # to the holder's declared release + 10 min, at most 250 min
     # (rig_lease_hold.py MAX_WAIT_TOTAL_S); its step is cut at 260, before
-    # "Deploy SongPlayer". The deploy takes ~2-3 min. This job bound is the
-    # backstop.
-    timeout-minutes: 280
+    # "Deploy SongPlayer". Unheld after it (a lease outage), the gate step may
+    # wait its own 60 min; the deploy takes ~2-3 min. This job bound (250 +
+    # 60 + 30) is the backstop, pinned by test_rig_lease_hold.py.
+    timeout-minutes: 340
     # #198 item 2: publish the version the running SongPlayer actually reports
     # after this deploy (verified == the checked-out VERSION here), so the E2E
     # job's restart-skip compares against THIS run's deployed version rather than
@@ -1517,6 +1518,11 @@ jobs:
     needs: [deploy-resolume]
     if: "!cancelled() && needs.deploy-resolume.result == 'success'"
     runs-on: [self-hosted, windows, resolume]
+    # 16.12.2026: the acquire may wait 250 min for a holder's declared
+    # release, then (unheld after a lease outage) each of the two gate steps
+    # 60 min, then the suite (~15 min): 250 + 120 + 30, pinned by
+    # test_rig_lease_hold.py. GitHub's default (360) would cut the suite.
+    timeout-minutes: 400
     steps:
       - uses: actions/checkout@v4
 

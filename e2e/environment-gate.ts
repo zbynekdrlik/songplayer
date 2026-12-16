@@ -197,6 +197,10 @@ export interface FirewallStatus {
   block_rules_outside_group?: string[] | null;
 }
 
+/** #401: the sizes of dstack's Dante-leg rule sets
+ * (`sp_core::prod_env::firewall::DANTE_LEG_RULE_SETS`). */
+export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [12, 10];
+
 /** #255 (dstack#155, the owner's ruling of 10.11.2026): the firewall is in
  * one of two states. "off": every profile off, accepted only on a PC with
  * no Dante leg (#340: with a leg, `two_networks.dante_ips` not empty, the
@@ -209,10 +213,6 @@ export interface FirewallStatus {
  * per-box mode "dstack155" is no longer accepted (#322: every PC moved); its
  * rules read as Block rules outside the group. Each fact by name, whatever
  * the mode says. */
-/** #401: the sizes of dstack's Dante-leg rule sets
- * (`sp_core::prod_env::firewall::DANTE_LEG_RULE_SETS`). */
-export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [12, 10];
-
 function firewallFailures(
   fw: FirewallStatus | undefined,
   danteIps: string[] | null | undefined,
