@@ -174,9 +174,11 @@ impl SessionTimeline {
     /// Anchor `stream` at this packet on the session's phone clock as it
     /// runs now: its stamp.
     fn anchor(&mut self, stream: &mut StreamMap, ticks: i64, arrival: i64) -> i64 {
+        // the session's very first packet: the phone clock starts at its
+        // arrival (the offset is 0 then)
         let phone = match self.last {
             Some((at, phone)) => phone + (arrival - at),
-            None => arrival - self.offset,
+            None => arrival,
         };
         stream.anchor = Some((ticks, phone));
         stream.prev = Some((arrival, phone));
