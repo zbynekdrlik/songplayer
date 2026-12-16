@@ -452,10 +452,11 @@ fn a_stamp_unwraps_nearest_the_newest_one_across_either_clock_s_wrap() {
     t.stamp(VIDEO_UNITS, u32::MAX - 8_999, 0);
     // 0.2 s later the picture's clock has wrapped
     assert_eq!(t.stamp(VIDEO_UNITS, 9_000, 200_000), (200_000, Laid::Kept));
-    // the sound of the same instant: (u32::MAX - 8_999 + 18_000) × 49 units
-    // mod 2^32, in 100-unit ticks — the same 0.2 s on the one axis
+    // the sound one tick after that instant: (u32::MAX - 8_999 + 18_000) ×
+    // 49 units mod 2^32, in 100-unit ticks, + 1 — the same 0.2 s on the one
+    // axis, at or past the newest stamp so it is judged
     let units = (i64::from(u32::MAX) - 8_999 + 18_000) * VIDEO_UNITS;
-    let sound = ((units % (1 << 32) + (1 << 32)) / AUDIO_UNITS) as u32;
+    let sound = ((units % (1 << 32) + (1 << 32)) / AUDIO_UNITS + 1) as u32;
     let (stamp, laid) = t.stamp(AUDIO_UNITS, sound, 200_000);
     assert_eq!(laid, Laid::Kept);
     assert!((stamp - 200_000).abs() <= 23, "{stamp}");
