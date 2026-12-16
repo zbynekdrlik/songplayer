@@ -128,6 +128,10 @@ pub struct ChildStatus {
     pub exits: u64,
 }
 
+/// After a stop for changed settings, the next start waits this long
+/// (100 ns): the killed UxPlay lets go of its ports (TCP 7000, mDNS) first.
+pub const SETTINGS_RESTART_WAIT: i64 = 10_000_000;
+
 /// See the module doc. Instants are 100 ns.
 pub struct Supervisor {
     running: Option<(Box<dyn Running>, Wanted, i64)>,
@@ -177,8 +181,12 @@ impl Supervisor {
                 child.stop();
                 self.running = None;
                 self.status.pid = None;
+                self.status.state = "waiting";
+                self.status.reason = None;
                 self.failures = 0;
-                self.next_start = now;
+                // nothing failed: no backoff to cut short, only the wait
+                self.tried = None;
+                self.next_start = now + SETTINGS_RESTART_WAIT;
             } else {
                 return;
             }

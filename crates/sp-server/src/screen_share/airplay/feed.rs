@@ -13,14 +13,18 @@
 //!   lost packet) is filled with silence of exactly its length (the buffer
 //!   fades around it), sound at or behind the stamps already taken is
 //!   dropped, a jump over 1 s re-lays the clock.
-//! - **Picture:** [`H264Depay`]'s Annex B units, key flag included.
+//! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
+//!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
+//!   new stream (a new SSRC or a far jump of the sequence, which also lays
+//!   the video clock afresh), makes the share's queue wait for a key unit
+//!   (`ShareShared::video_gap`).
 
 use std::sync::Arc;
 
 use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
 use tracing::{info, warn};
 
-use super::h264_depay::{H264Depay, Unit};
+use super::h264_depay::{Event, Events, H264Depay};
 use super::rtp::{self, Unwrap};
 use crate::screen_share::ShareShared;
 use crate::screen_share::audio_stage::SharePath;
@@ -111,10 +115,10 @@ pub struct Feed {
     audio_clock: StreamClock,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
-    /// Each stream's SSRC: a new one is a new stream on its own clock.
-    video_ssrc: Option<u32>,
+    /// The sound's SSRC: a new one is a new stream on its own clock (the
+    /// video's is the depacketizer's).
     audio_ssrc: Option<u32>,
-    units: Vec<Unit>,
+    events: Events,
     samples: Vec<f32>,
     pub counts: FeedCounts,
 }
@@ -130,9 +134,8 @@ impl Feed {
             video_clock: StreamClock::new(VIDEO_CLOCK),
             audio_clock: StreamClock::new(i64::from(AUDIO_RATE)),
             audio_next: None,
-            video_ssrc: None,
             audio_ssrc: None,
-            units: Vec::new(),
+            events: Events::default(),
             samples: Vec::new(),
             counts: FeedCounts::default(),
         }
@@ -188,7 +191,6 @@ impl Feed {
                 self.video_clock.reset();
                 self.audio_clock.reset();
                 self.audio_next = None;
-                self.video_ssrc = None;
                 self.audio_ssrc = None;
                 Some(g)
             }
@@ -214,14 +216,22 @@ impl Feed {
         let Some(g) = self.session(now_us) else {
             return;
         };
-        if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
+        let restarts = self.depay.counts.restarts;
+        self.depay.push(&p, &mut self.events);
+        if self.depay.counts.restarts != restarts {
+            // a new stream (a new SSRC, or a far jump): its own clock
             self.counts.new_streams += 1;
             self.video_clock.reset();
         }
-        self.video_ssrc = Some(p.ssrc);
         let ts_us = self.video_clock.stamp(p.timestamp, now_us);
-        self.depay.push(&p, &mut self.units);
-        for u in self.units.drain(..) {
+        for e in self.events.0.drain(..) {
+            let u = match e {
+                Event::Gap => {
+                    self.shared.video_gap(g);
+                    continue;
+                }
+                Event::Unit(u) => u,
+            };
             // A unit a later packet closed is stamped at its OWN time.
             let back = i64::from(p.timestamp.wrapping_sub(u.timestamp) as i32);
             let au = AccessUnit {

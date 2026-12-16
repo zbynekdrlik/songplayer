@@ -7,8 +7,10 @@
 //! An access unit ends at the marker bit, or when a packet of a new
 //! timestamp arrives first. A lost packet (a gap in the sequence numbers)
 //! or a malformed one breaks the unit under way: it is dropped whole, never
-//! decoded with a hole — the share's video queue then waits for the next
-//! key unit (`VideoQueue::needs_key`). A loss right after a unit that
+//! decoded with a hole, and the depacketizer says so in its order
+//! ([`Sink::gap`]): the share's video queue then waits for the next key
+//! unit (`VideoQueue::gap`), as it does after a new stream. A loss right
+//! after a unit that
 //! ended drops the NEXT unit (its first packets are gone); after a unit
 //! that had not ended it drops both, as the lost packets could be either's.
 //! A packet at most [`MAX_REORDER`] behind the last one (duplicate /
@@ -34,6 +36,43 @@ pub struct Unit {
     /// Holds an IDR slice (NAL type 5).
     pub key: bool,
     pub data: Vec<u8>,
+}
+
+/// Where the depacketizer hands what it made, in order.
+pub trait Sink {
+    /// A whole access unit.
+    fn unit(&mut self, unit: Unit);
+    /// A unit was dropped, or a new stream began: what follows needs a key
+    /// unit.
+    fn gap(&mut self);
+}
+
+/// Units only (the gaps are counted, not handed on).
+impl Sink for Vec<Unit> {
+    fn unit(&mut self, unit: Unit) {
+        self.push(unit);
+    }
+    fn gap(&mut self) {}
+}
+
+/// One thing the depacketizer handed on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Unit(Unit),
+    Gap,
+}
+
+/// Units and gaps, in the order they came.
+#[derive(Debug, Default)]
+pub struct Events(pub Vec<Event>);
+
+impl Sink for Events {
+    fn unit(&mut self, unit: Unit) {
+        self.0.push(Event::Unit(unit));
+    }
+    fn gap(&mut self) {
+        self.0.push(Event::Gap);
+    }
 }
 
 /// What the depacketizer counted.
@@ -67,7 +106,7 @@ pub struct H264Depay {
 
 impl H264Depay {
     /// Take one packet; a unit it completes is pushed to `out`.
-    pub fn push(&mut self, p: &Packet<'_>, out: &mut Vec<Unit>) {
+    pub fn push(&mut self, p: &Packet<'_>, out: &mut impl Sink) {
         let mut lost = 0u16;
         match (self.ssrc, self.last_seq) {
             (Some(ssrc), Some(last)) if ssrc == p.ssrc => {
@@ -112,10 +151,12 @@ impl H264Depay {
     }
 
     /// A new stream: drop the unit under way, forget the old numbers.
-    fn restart(&mut self, out: &mut Vec<Unit>) {
+    fn restart(&mut self, out: &mut impl Sink) {
         self.counts.restarts += 1;
         self.break_unit();
         self.finish(out);
+        // the new stream's first units may refer to pictures never sent
+        out.gap();
         self.timestamp = None;
         self.last_seq = None;
     }
@@ -209,11 +250,12 @@ impl H264Depay {
         self.data.clear();
     }
 
-    fn finish(&mut self, out: &mut Vec<Unit>) {
+    fn finish(&mut self, out: &mut impl Sink) {
         let data = std::mem::take(&mut self.data);
         let unfinished = self.in_fragment;
         if self.started && (self.broken || unfinished) {
             self.counts.broken += 1;
+            out.gap();
         }
         if !self.broken
             && !unfinished
@@ -221,7 +263,7 @@ impl H264Depay {
             && let Some(timestamp) = self.timestamp
         {
             self.counts.units += 1;
-            out.push(Unit {
+            out.unit(Unit {
                 timestamp,
                 key: self.key,
                 data,

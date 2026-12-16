@@ -79,9 +79,9 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
 /// `made` (read back from the status), only into a blank `field`, and only
 /// when the page does not know it yet (`known`: the PIN it loaded or filled
 /// last). So a PIN the operator blanks on purpose stays blank.
-pub fn pin_to_fill(made: Option<&str>, _known: Option<&str>, field: &str) -> Option<String> {
+pub fn pin_to_fill(made: Option<&str>, known: Option<&str>, field: &str) -> Option<String> {
     match made {
-        Some(m) if field.trim().is_empty() => Some(m.to_string()),
+        Some(m) if field.trim().is_empty() && known != Some(m) => Some(m.to_string()),
         _ => None,
     }
 }
@@ -119,8 +119,9 @@ pub struct AirplayStatus {
     pub relays: u64,
     /// Phones refused while another sharer was on.
     pub refused: u64,
-    /// A new RTP stream (a new SSRC) inside a session: UxPlay's pipeline
-    /// started again, the clocks laid afresh.
+    /// A new RTP stream inside a session (a new SSRC, or a far jump of the
+    /// video's sequence): UxPlay's pipeline started again, the stream's
+    /// clock laid afresh.
     #[serde(default)]
     pub new_streams: u64,
 }

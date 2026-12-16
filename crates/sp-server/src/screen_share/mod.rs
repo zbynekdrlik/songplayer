@@ -367,6 +367,17 @@ impl ShareShared {
         true
     }
 
+    /// Session `generation`'s pictures lost a unit, or a new stream began:
+    /// its queue waits for the next key unit. A stale session's is dropped
+    /// (`false`).
+    pub fn video_gap(&self, generation: u64) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        lock(&self.video).gap();
+        true
+    }
+
     /// The playout buffer (the input thread's step).
     pub fn playout(&self) -> MutexGuard<'_, Playout> {
         lock(&self.playout)
