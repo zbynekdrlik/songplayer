@@ -17,10 +17,13 @@ PREFIX="${MINGW_PREFIX:?not in an MSYS2 MinGW shell}"   # e.g. /ucrt64
 
 # The GStreamer plugins UxPlay's pipelines name (renderers/*.c), and the ones
 # the RTP-forwarding pipelines (-vrtp / -artp) add. Kept as small as that.
+# (`videoscale` lives in `videoconvertscale` since GStreamer 1.22.) UxPlay
+# refuses to start without app / libav / playback / autodetect /
+# videoparsersbad (`renderers/audio_renderer.c` `needed[]`).
 PLUGINS=(
   coreelements app libav audioconvert audioresample volume level
   videoparsersbad audioparsers rtp udp videofilter videoconvertscale
-  imagefreeze pango playback typefindfunctions
+  imagefreeze pango playback typefindfunctions autodetect
 )
 
 echo "== UxPlay ${UXPLAY_COMMIT}"

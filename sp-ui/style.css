@@ -436,6 +436,12 @@ body {
 .share-status { min-height: 1.2em; font-weight: 600; }
 .share-error { color: var(--error); min-height: 1.2em; font-size: 0.9rem; }
 .share-sound-note { color: var(--text-muted, #9aa3c7); font-size: 0.9rem; }
+.share-airplay { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border, #2a3150); border-radius: 8px; }
+.share-airplay h3 { margin: 0; font-size: 1rem; }
+.share-airplay-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; }
+.share-airplay-row input[type=text] { min-height: 36px; max-width: 16rem; }
+.share-airplay button { min-height: 44px; align-self: flex-start; padding: 0 18px; }
+.share-airplay-saved { min-height: 1.2em; font-size: 0.9rem; color: var(--text-muted, #9aa3c7); }
 .share-program { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border, #2a3150); border-radius: 8px; }
 .share-program-state { font-weight: 600; }
 .share-program-on { color: var(--error); }

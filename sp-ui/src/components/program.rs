@@ -148,6 +148,9 @@ pub struct ProgramShare {
     pub connected: bool,
     #[serde(default)]
     pub sharer: Option<String>,
+    /// #364: the AirPlay receiver (`None` from a server before it).
+    #[serde(default)]
+    pub airplay: Option<sp_core::screen_share_airplay::AirplayStatus>,
 }
 
 impl ProgramInput {

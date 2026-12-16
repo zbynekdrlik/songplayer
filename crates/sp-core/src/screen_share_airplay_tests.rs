@@ -56,3 +56,41 @@ fn the_patch_check_stores_clean_values_and_refuses_bad_ones() {
     assert!(checked(SETTING_AIRPLAY_PIN, "42").is_err());
     assert_eq!(checked("other_key", " x "), Ok(" x ".into()));
 }
+
+#[test]
+fn the_page_line_tells_how_to_cast_and_why_it_waits() {
+    assert_eq!(status_line_sk(None), "AirPlay: stav sa načítava…");
+    let off = AirplayStatus::default();
+    assert!(status_line_sk(Some(&off)).starts_with("AirPlay je vypnutý"));
+    let on = AirplayStatus {
+        enabled: true,
+        state: "running".into(),
+        name: "Sála".into(),
+        pin: Some("0719".into()),
+        ..AirplayStatus::default()
+    };
+    assert_eq!(
+        status_line_sk(Some(&on)),
+        "Na iPhone / iPade: Ovládacie centrum → Zrkadlenie obrazovky → „Sála“, PIN 0719. \
+         Telefón musí byť na Wi-Fi sály."
+    );
+    let no_pin = AirplayStatus {
+        pin: None,
+        ..on.clone()
+    };
+    assert_eq!(status_line_sk(Some(&no_pin)), "AirPlay beží ako „Sála“.");
+    let waiting = AirplayStatus {
+        state: "waiting".into(),
+        reason: Some("UxPlay exited: code 1".into()),
+        ..on.clone()
+    };
+    assert_eq!(
+        status_line_sk(Some(&waiting)),
+        "AirPlay čaká na nové spustenie (dôvod v bublinovej nápovede)."
+    );
+    let starting = AirplayStatus {
+        state: "waiting".into(),
+        ..on
+    };
+    assert_eq!(status_line_sk(Some(&starting)), "AirPlay sa spúšťa…");
+}

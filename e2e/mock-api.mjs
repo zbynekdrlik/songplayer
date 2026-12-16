@@ -1855,6 +1855,53 @@ function presentationGainRefusal(body) {
     : "presentation_gain_db must be a number of dB from -30 to 12";
 }
 
+// #364: the AirPlay settings, as `sp_core::screen_share_airplay::checked`.
+function airplayRefusal(body) {
+  const e = body.airplay_enabled;
+  if (e !== undefined && !["", "true", "false"].includes(String(e).trim().toLowerCase())) {
+    return "airplay_enabled must be true or false";
+  }
+  const n = body.airplay_name === undefined ? "" : String(body.airplay_name).trim();
+  if (n !== "" && ([...n].length > 40 || /["\\\u0000-\u001f\u007f]/.test(n))) {
+    return 'airplay_name must be 1 to 40 printable characters without " or \\';
+  }
+  const p = body.airplay_pin === undefined ? "" : String(body.airplay_pin).trim();
+  if (p !== "" && !/^\d{4}$/.test(p)) return "airplay_pin must be four digits";
+  return null;
+}
+
+// #364: `share.airplay` from the stored settings, as the receiver's task makes
+// it: running while switched on (a PIN made as the server does when none).
+function airplayBody() {
+  const enabled = String(settings.airplay_enabled ?? "").trim().toLowerCase() === "true";
+  const name = String(settings.airplay_name ?? "").trim() || "SongPlayer";
+  let pin = String(settings.airplay_pin ?? "").trim();
+  if (enabled && !/^\d{4}$/.test(pin)) {
+    pin = "4826";
+    settings.airplay_pin = pin;
+  }
+  return {
+    enabled,
+    state: enabled ? "running" : "off",
+    reason: null,
+    name,
+    pin: /^\d{4}$/.test(pin) ? pin : null,
+    pid: enabled ? 4242 : null,
+    starts: enabled ? 1 : 0,
+    exits: 0,
+    video_packets: 0,
+    audio_packets: 0,
+    bad_packets: 0,
+    units: 0,
+    broken_units: 0,
+    lost_packets: 0,
+    filled_frames: 0,
+    stale_frames: 0,
+    relays: 0,
+    refused: 0,
+  };
+}
+
 // #229: as the server — a value exactly the mask for a secret setting keeps
 // the stored one (nothing written), any other value replaces it (`""` clears
 // it), and the answer is 204 with NO body.
@@ -1908,6 +1955,7 @@ app.patch("/api/v1/settings", (req, res) => {
     lowLatencyRefusal(req.body) ??
     fxProfileRefusal(req.body) ??
     presentationGainRefusal(req.body) ??
+    airplayRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -1928,7 +1976,9 @@ app.patch("/api/v1/settings", (req, res) => {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
-    } else if (key === "max_resolution" || key === "presentation_gain_db") {
+    } else if (key === "airplay_enabled") {
+      settings[key] = String(value).trim().toLowerCase();
+    } else if (key === "max_resolution" || key === "presentation_gain_db" || key === "airplay_name" || key === "airplay_pin") {
       // stored trimmed, as `format::checked` / `presentation_gain::checked` do
       settings[key] = String(value).trim();
     } else {
@@ -3263,6 +3313,7 @@ function shareBody() {
     refused: shareStats.refused,
     boundaries: 0,
     resyncs: 0,
+    airplay: airplayBody(),
   };
 }
 app.get("/__mock/share-stats", (_req, res) => {

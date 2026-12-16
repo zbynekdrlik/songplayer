@@ -108,6 +108,30 @@ pub struct AirplayStatus {
     pub refused: u64,
 }
 
+/// What the share page says about the receiver, in Slovak (a waiting
+/// receiver's technical reason goes in the line's tooltip: `reason`).
+pub fn status_line_sk(s: Option<&AirplayStatus>) -> String {
+    let Some(s) = s else {
+        return "AirPlay: stav sa načítava…".to_string();
+    };
+    if !s.enabled {
+        return "AirPlay je vypnutý — zapnite ho nižšie, ak chcete zdieľať z iPhonu alebo iPadu."
+            .to_string();
+    }
+    match (s.state.as_str(), s.pin.as_deref()) {
+        ("running", Some(pin)) => format!(
+            "Na iPhone / iPade: Ovládacie centrum → Zrkadlenie obrazovky → „{}“, PIN {pin}. \
+             Telefón musí byť na Wi-Fi sály.",
+            s.name
+        ),
+        ("running", None) => format!("AirPlay beží ako „{}“.", s.name),
+        _ if s.reason.is_some() => {
+            "AirPlay čaká na nové spustenie (dôvod v bublinovej nápovede).".to_string()
+        }
+        _ => "AirPlay sa spúšťa…".to_string(),
+    }
+}
+
 #[cfg(test)]
 #[path = "screen_share_airplay_tests.rs"]
 mod tests;
