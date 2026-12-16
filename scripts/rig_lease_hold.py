@@ -71,6 +71,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +88,13 @@ DEFAULT_INTERVAL_SECONDS = 30.0
 # camera-box's bounds of `max_hold_s` and `reason` (camera-box issue 1580).
 MIN_HOLD_S = 60
 MAX_HOLD_S = 14400
+# 16.12.2026: the acquire waits until the holder's declared release
+# (`expected_release_at`) + this grace, at most MAX_WAIT_TOTAL_S: a holder
+# that declared a hold past `--max-wait-seconds` is waited for, never failed
+# on (two release deploys did that the same day); only a holder past its own
+# declaration fails the job.
+WAIT_PAST_RELEASE_S = 600
+MAX_WAIT_TOTAL_S = 15000
 MAX_REASON_CHARS = 200
 POST_TIMEOUT_SECONDS = 10.0
 MAX_BODY_BYTES = 65_536
@@ -167,6 +175,21 @@ def describe(payload: dict[str, Any]) -> str:
     return one_line(text)
 
 
+def declared_release(payload: dict[str, Any]) -> float | None:
+    """The holder's `expected_release_at` as epoch seconds, None unreadable."""
+    holder = payload.get("holder")
+    eta = holder.get("expected_release_at") if isinstance(holder, dict) else None
+    if not isinstance(eta, str) or not eta:
+        return None
+    try:
+        when = datetime.fromisoformat(eta.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        return None
+    return when.timestamp()
+
+
 def acquire(
     post: Post,
     body: dict[str, Any],
@@ -175,9 +198,16 @@ def acquire(
     clock: Callable[[], float],
     sleep: Callable[[float], None],
     log: Log,
+    wall: Callable[[], float] = time.time,
 ) -> tuple[int, dict[str, str] | None]:
-    """Take the lease (the module doc); (exit code, state to keep or None)."""
-    deadline = clock() + max_wait_seconds
+    """Take the lease (the module doc); (exit code, state to keep or None).
+
+    The wait ends at `max_wait_seconds`, or later at the holder's declared
+    release + WAIT_PAST_RELEASE_S, never past MAX_WAIT_TOTAL_S from the start.
+    """
+    start = clock()
+    bound = start + max_wait_seconds
+    deadline = bound
     held: dict[str, Any] | None = None  # the last 409 payload
     unreachable = 0
     while True:
@@ -242,11 +272,21 @@ def acquire(
                 )
                 return EXIT_CONFIG, None
             held = payload
+            release_at = declared_release(payload)
+            if release_at is not None:
+                until = clock() + (release_at - wall()) + WAIT_PAST_RELEASE_S
+                deadline = max(bound, min(until, start + MAX_WAIT_TOTAL_S))
         remaining = deadline - clock()
         if remaining <= 0:
+            waited = (clock() - start) / 60
+            why = (
+                "the holder is past its declared release"
+                if deadline > bound
+                else f"still held after {waited:.0f} min"
+            )
             log(
-                f"::error::rig lease hold: still held after {max_wait_seconds / 60:.0f}"
-                f" min by {describe(held or {})} - not touching resolume-snv"
+                f"::error::rig lease hold: {why} - held by {describe(held or {})}"
+                f" (waited {waited:.0f} min) - not touching resolume-snv"
             )
             return EXIT_STILL_HELD, None
         pause = min(poll_seconds, remaining)

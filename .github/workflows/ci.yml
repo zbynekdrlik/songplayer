@@ -1103,11 +1103,12 @@ jobs:
       && needs.gate.result == 'success'
       && needs.build-tauri.result == 'success'
     runs-on: [self-hosted, windows, resolume]
-    # #221 L4a: the rig-lease wait is bounded at 60 min (and its step at 70,
-    # which cuts a trickling lease server before "Deploy SongPlayer"); the
-    # deploy takes ~2-3 min. This job bound is the backstop (the old default
-    # was 360).
-    timeout-minutes: 90
+    # #221 L4a: the rig-lease wait is bounded at 60 min, or (16.12.2026) up
+    # to the holder's declared release + 10 min, at most 250 min
+    # (rig_lease_hold.py MAX_WAIT_TOTAL_S); its step is cut at 260, before
+    # "Deploy SongPlayer". The deploy takes ~2-3 min. This job bound is the
+    # backstop.
+    timeout-minutes: 280
     # #198 item 2: publish the version the running SongPlayer actually reports
     # after this deploy (verified == the checked-out VERSION here), so the E2E
     # job's restart-skip compares against THIS run's deployed version rather than
@@ -1136,10 +1137,11 @@ jobs:
       # 180 s) and the job's last step releases it, always. No
       # RIG_LEASE_TOKEN, a server without the write routes or a lease outage
       # = a WARN, the job runs unheld and the gate below does the waiting;
-      # another holder still there after 60 min = the job fails.
+      # another holder still there after 60 min, or past its own declared
+      # release + 10 min (16.12.2026, at most 250 min) = the job fails.
       - name: Hold the rig lease for the deploy (#314)
         shell: powershell
-        timeout-minutes: 70
+        timeout-minutes: 260
         env:
           RIG_LEASE_TOKEN: ${{ secrets.RIG_LEASE_TOKEN }}
         run: |
@@ -1532,10 +1534,11 @@ jobs:
       # 180 s) and the job's last step releases it, always. No
       # RIG_LEASE_TOKEN, a server without the write routes or a lease outage
       # = a WARN, the job runs unheld and the gate below does the waiting;
-      # another holder still there after 60 min = the job fails.
+      # another holder still there after 60 min, or past its own declared
+      # release + 10 min (16.12.2026, at most 250 min) = the job fails.
       - name: Hold the rig lease for the E2E job (#314)
         shell: powershell
-        timeout-minutes: 70
+        timeout-minutes: 260
         env:
           RIG_LEASE_TOKEN: ${{ secrets.RIG_LEASE_TOKEN }}
         run: |
