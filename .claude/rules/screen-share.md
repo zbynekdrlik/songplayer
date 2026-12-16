@@ -271,10 +271,12 @@ the phone, asked again every 2 s, and the other way round).
   under the target `uxplay`, restarted with the ASIO host's backoff,
   stopped and started again when the switch, name or PIN change
   (`Supervisor::step`, tested over a fake `Launcher`). A stop for changed
-  settings waits `SETTINGS_RESTART_WAIT` (1 s, `waiting`) so the killed
-  UxPlay lets go of TCP 7000 / mDNS (the stop only kills, nothing waits on
-  the async loop); settings changed while a failed start waits end that
-  backoff at once (`tried`).
+  settings only kills (nothing waits on the async loop): the killed child is
+  kept (`stopping`) and the next one starts once its `exited()` says so — at
+  most `STOP_WAIT` (5 s), then it is killed again and left — so the new
+  UxPlay never meets the old one on TCP 7000 / mDNS; meanwhile, and on
+  again inside any wait, the state reads `waiting`, never `off`. Settings
+  changed while a failed start waits end that backoff at once (`tried`).
 - **Its own mDNS** (UxPlay ≥ 1.74, no Bonjour): on Windows it joins and
   sends on ONE adapter, the first up one WITH a gateway
   (`lib/mdnsd/mdnsd.c::mdns_get_default_ipv4`), so never the Dante leg
@@ -301,14 +303,20 @@ the phone, asked again every 2 s, and the other way round).
   ≤ `MAX_REORDER` 64 behind is stale; every dropped unit and every restart
   is a `Sink::gap` IN ORDER with the units, and the feed turns it into
   `ShareShared::video_gap` → `VideoQueue::gap`: the deltas after it wait
-  for a key unit, never decoded against a picture that never came),
+  for a key unit, never decoded against a picture that never came;
+  `video_gap` and `push_video` compare the QUEUE's own generation under its
+  lock — a session check under the session lock alone let a released
+  session's late call into the next session's queue; the depacketizer's
+  counts run on across sessions, `new_session` forgets only the stream),
   `feed.rs` (the session: the
   first packet claims, 3 s quiet releases; each RTP clock laid on the
   arrival clock at its smallest offset of its first 2 s, at most 0.5 s per
   packet — a bigger step is a jump in the stamps; L16 big-endian → f32, a
   hole filled with silence of its exact length, overlap dropped, a jump
-  over 1 s re-lays the clock; a depacketizer restart lays the video clock
-  afresh, a new sound SSRC the sound's; each unit stamped at its OWN RTP
+  over 1 s re-lays the clock; the video clock is laid afresh for a new
+  SSRC (`new_streams`) or a stamp more than 1 s off its arrival (`relays`),
+  never for a depacketizer restart alone — a loss whose stamps run on keeps
+  it; a new sound SSRC lays the sound's; each unit stamped at its OWN RTP
   time, also one a later packet closed). UxPlay hands both streams out at their
   presentation times (its default sync), which is why arrival is the
   common clock. The lip-sync this gives is MEASURED on the hall Wi-Fi with
@@ -326,9 +334,10 @@ the phone, asked again every 2 s, and the other way round).
   obrazovky → name, PIN; a waiting receiver's English reason only in the
   tooltip), the switch, name and PIN saved by "Uložiť"; refusals in Slovak
   before anything is sent. A PIN the receiver made goes into a blank field
-  ONCE (`pin_to_fill`: never the PIN the page loaded or filled already), so
-  a second save keeps it and a PIN the operator blanks stays blank while
-  the status moves. Mock: `airplayRefusal` / `airplayBody`
+  ONCE (`pin_to_fill`: never the PIN the page loaded, filled or SAVED
+  already — a successful save sets `known` to the PIN it sent), so a second
+  save keeps it and a PIN the operator blanks stays blank while the status
+  moves, until a save of the blank makes a new one. Mock: `airplayRefusal` / `airplayBody`
   (`share.airplay` from the stored settings, PIN 4826 made when none;
   `/__mock/airplay-casting {on}` moves the counters every read);
   spec `e2e/share-airplay.spec.ts`.
