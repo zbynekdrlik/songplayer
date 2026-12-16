@@ -579,3 +579,43 @@ fn after_a_sound_jump_over_1_s_the_sound_runs_on_from_its_new_stamp() {
     assert_eq!(f.counts.relays, 0);
     assert_eq!((f.counts.filled_frames, f.counts.stale_frames), (441, 0));
 }
+
+#[test]
+fn a_20_ppm_phone_audio_clock_against_ntp_neither_fills_nor_drops() {
+    // the phone's sound clock counts frames, UxPlay stamps them by NTP: at
+    // ±20 ppm the stamps run 12 ms off the frames over 600 s, never a loss
+    for ppm in [20, -20] {
+        let (_shared, mut f) = feed();
+        sound_run(&mut f, 60_000, 441, |_, natural| {
+            Some((i64::from(natural) + i64::from(natural) * ppm / 1_000_000) as u32)
+        });
+        assert_eq!(
+            (f.counts.filled_frames, f.counts.stale_frames),
+            (0, 0),
+            "{ppm} ppm"
+        );
+    }
+}
+
+#[test]
+fn an_overlap_drop_fades_across_the_splice() {
+    let (shared, mut f) = feed();
+    // 100 ms at +0.5, then 100 ms at -0.5 stamped 300 frames back: the
+    // overlap is dropped and the two meet at a splice
+    f.on_audio(&rtp(96, 1, 0, false, &l16(4_410, 16_384)), 0);
+    f.on_audio(&rtp(96, 2, 4_110, false, &l16(4_410, -16_384)), 100_000);
+    assert_eq!(f.counts.stale_frames, 300);
+    let mut p = shared.playout();
+    let n = p.frames();
+    assert_eq!(n, 4_410 + 4_110);
+    let mut out = Vec::new();
+    p.take(n, &mut out);
+    let left: Vec<f32> = out.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
+    let step = left
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0f32, f32::max);
+    assert!(step <= 0.01, "a step of {step} at the splice");
+    // faded only around the splice: full level on both sides of it
+    assert_eq!((left[0], left[n - 1]), (0.5, -0.5));
+}
