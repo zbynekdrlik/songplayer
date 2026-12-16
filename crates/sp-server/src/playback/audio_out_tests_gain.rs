@@ -144,6 +144,9 @@ fn ndi_audio_takes_its_own_gain_set_live() {
     let mut audio = ndi_audio(0.5);
     outputs.apply_ndi_gain(Some(&mut audio));
     assert!(audio[0].data.iter().all(|s| *s == 0.5), "0 dB: untouched");
+    // The outputs task's first read (0 dB) is taken at once; a later change
+    // ramps.
+    assert!(!outputs.set_ndi_gain_db(0.0), "the first read, at 0 dB");
     assert!(outputs.set_ndi_gain_db(-20.0), "a change");
     assert!(
         !outputs.set_ndi_gain_db(-20.0),
@@ -155,6 +158,28 @@ fn ndi_audio_takes_its_own_gain_set_live() {
     outputs.apply_ndi_gain(Some(&mut audio));
     assert!(audio[0].data[0] < 0.5);
     assert_eq!(audio[0].data[2 * 800], 0.05, "landed 2400 frames on");
+}
+
+/// #403 review item 3: the first read of `program_ndi_gain_db` (the
+/// outputs task's first pass) sets NDI's gain AT the stored value, with no
+/// ramp from 0 dB: a box whose NDI runs at −20 dB never starts at 0 dB.
+#[test]
+fn the_first_ndi_gain_read_is_taken_at_once_with_no_ramp() {
+    let outputs = AudioOutputs::new();
+    assert!(outputs.set_ndi_gain_db(-20.0), "a change from 0 dB");
+    let mut audio = ndi_audio(0.5);
+    outputs.apply_ndi_gain(Some(&mut audio));
+    assert!(
+        audio[0].data.iter().all(|s| *s == 0.05),
+        "at the stored gain from the first sample"
+    );
+    // A later change ramps from there.
+    outputs.set_ndi_gain_db(0.0);
+    let mut audio = ndi_audio(0.5);
+    outputs.apply_ndi_gain(Some(&mut audio));
+    assert_eq!(audio[0].data[0], 0.05);
+    let last = audio[0].data[2 * 1599];
+    assert!(last > 0.05 && last < 0.5, "{last}");
 }
 
 #[test]

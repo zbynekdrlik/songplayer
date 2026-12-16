@@ -282,6 +282,7 @@ fn ndi_audio_takes_its_gain_after_the_outputs_copy() {
     let vban = Arc::new(VbanOut::new());
     let outputs = Arc::new(AudioOutputs::new());
     outputs.replace(vec![running_vban("out-1", vban.clone())]);
+    outputs.set_ndi_gain_db(0.0); // the outputs task's first read
     outputs.set_ndi_gain_db(-20.0);
     let mut side = AudioSide::new().with_outputs(outputs);
     let mut ndi = Vec::new();
