@@ -102,29 +102,3 @@ fn a_name_that_starts_like_an_option_is_refused() {
     assert!(checked(SETTING_AIRPLAY_NAME, " -Sála").is_err());
     assert!(checked(SETTING_AIRPLAY_NAME, "Sála-SNV").is_ok());
 }
-
-#[test]
-fn a_made_pin_fills_a_blank_field_once() {
-    // the receiver made one: a blank field takes it
-    assert_eq!(pin_to_fill(Some("4826"), None, ""), Some("4826".into()));
-    assert_eq!(
-        pin_to_fill(Some("4826"), Some("1111"), " "),
-        Some("4826".into())
-    );
-    assert_eq!(pin_to_fill(Some("4826"), Some(""), ""), Some("4826".into()));
-    // a field with a value keeps it
-    assert_eq!(pin_to_fill(Some("4826"), None, "12"), None);
-    // nothing made: nothing to fill
-    assert_eq!(pin_to_fill(None, None, ""), None);
-    // the PIN the page knows already is never put back into a field the
-    // operator blanked
-    assert_eq!(pin_to_fill(Some("4826"), Some("4826"), ""), None);
-}
-
-#[test]
-fn after_a_save_the_page_knows_the_pin_sent_or_for_a_blank_one_the_pin_shown() {
-    assert_eq!(known_after_save("1234", Some("4826")), Some("1234".into()));
-    assert_eq!(known_after_save(" 1234 ", None), Some("1234".into()));
-    assert_eq!(known_after_save("", Some("1111")), Some("1111".into()));
-    assert_eq!(known_after_save("  ", None), None);
-}

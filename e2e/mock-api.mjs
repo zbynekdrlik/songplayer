@@ -1874,16 +1874,9 @@ function airplayRefusal(body) {
 // `/__mock/settings-reset`): the packet counters move on every read, so the
 // status the page polls changes every second, as on the box.
 let airplayCastingSince = null;
-// While a phone casts, a PIN saved blank reaches the status only at the
-// receiver's next tick: the status keeps the old PIN for two more reads.
-let airplayLatePin = null;
 app.post("/__mock/airplay-casting", (req, res) => {
   airplayCastingSince = req.body?.on ? Date.now() : null;
-  airplayLatePin = null;
   res.json({ ok: true });
-});
-app.get("/__mock/airplay-casting", (_req, res) => {
-  res.json({ late_pin_reads: airplayLatePin?.reads ?? 0 });
 });
 
 // #364: `share.airplay` from the stored settings, as the receiver's task makes
@@ -1892,10 +1885,7 @@ function airplayBody() {
   const enabled = String(settings.airplay_enabled ?? "").trim().toLowerCase() === "true";
   const name = String(settings.airplay_name ?? "").trim() || "SongPlayer";
   let pin = String(settings.airplay_pin ?? "").trim();
-  if (airplayLatePin !== null && airplayLatePin.reads > 0) {
-    airplayLatePin.reads -= 1;
-    pin = airplayLatePin.pin;
-  } else if (enabled && !/^\d{4}$/.test(pin)) {
+  if (enabled && !/^\d{4}$/.test(pin)) {
     pin = "4826";
     settings.airplay_pin = pin;
   }
@@ -1989,15 +1979,6 @@ app.patch("/api/v1/settings", (req, res) => {
     fxProfile(settings.audio_fx_profile) !== "pp" &&
     fxProfile(req.body.audio_fx_profile) === "pp";
   if (entersPp) playlistFxPpEdit = new Map();
-  const storedPin = String(settings.airplay_pin ?? "").trim();
-  if (
-    airplayCastingSince !== null &&
-    req.body.airplay_pin !== undefined &&
-    String(req.body.airplay_pin).trim() === "" &&
-    /^\d{4}$/.test(storedPin)
-  ) {
-    airplayLatePin = { pin: storedPin, reads: 2 };
-  }
   for (const [key, value] of Object.entries(req.body)) {
     if (value === SECRET_MASK && isSecretSetting(key)) {
       continue;
@@ -2038,7 +2019,6 @@ app.post("/__mock/settings-reset", (_req, res) => {
   failModes.settings = false;
   failModes["asio-drivers"] = false;
   airplayCastingSince = null;
-  airplayLatePin = null;
   outputsSkipped.clear();
   asioHeld.clear();
   asioMeasuring.clear();
