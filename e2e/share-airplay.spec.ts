@@ -171,3 +171,29 @@ test("a PIN the operator blanks stays blank while a phone casts", async ({ page,
   await expect(page.getByTestId("share-airplay-pin")).toHaveValue("");
   expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
 });
+
+test("a PIN the operator typed and saved stays blank when blanked, and the next save makes a new one", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  const sent = patches(page);
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
+  await page.getByTestId("share-airplay-enabled").check();
+  await page.getByTestId("share-airplay-pin").fill("1234");
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-status")).toContainText("PIN 1234");
+  await request.post("/__mock/airplay-casting", { data: { on: true } });
+  await page.getByTestId("share-airplay-pin").fill("");
+  // witness: the page read three changed statuses after the field was blanked
+  let polls = 0;
+  page.on("response", (r) => {
+    if (r.url().endsWith("/api/v1/program") && r.request().method() === "GET") polls += 1;
+  });
+  await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("");
+  // the blank saved: the receiver makes a new PIN and the field shows it
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("4826");
+  expect(sent.map((b) => b.airplay_pin)).toEqual(["1234", ""]);
+  expect((await (await request.get("/api/v1/settings")).json()).airplay_pin).toBe("4826");
+  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});

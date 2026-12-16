@@ -5,7 +5,7 @@ use sp_core::screen_share::{
     AudioHello, Hello, STATE_BUFFERING, STATE_IDLE, STATE_PLAYING, VideoHello,
 };
 
-use super::video::AccessUnit;
+use super::video::{AccessUnit, VideoQueue};
 use super::{DEFAULT_RATE, InputFigures, ShareShared};
 
 /// What `f` logs on this thread.
@@ -431,4 +431,39 @@ fn a_gap_makes_this_sessions_queue_wait_for_a_key_unit_and_a_stale_one_says_noth
     assert!(!shared.video().needs_key());
     assert!(shared.video_gap(g));
     assert!(shared.video().needs_key());
+}
+
+/// The race: a session's gap or unit passes its session check, then the
+/// session is released and another claimed before it reaches the queue. The
+/// queue the test swaps in under the held lock stands for that new session's.
+fn after_a_reclaim(stale: impl FnOnce(&ShareShared, u64) -> bool + Send + 'static) {
+    let shared = std::sync::Arc::new(ShareShared::default());
+    let g = shared.claim(&hello("a", None)).unwrap();
+    let mut queue = shared.video();
+    let s = shared.clone();
+    let t = std::thread::spawn(move || stale(&s, g));
+    *queue = VideoQueue::new(g + 1);
+    queue.push(key(0));
+    drop(queue);
+    assert!(!t.join().unwrap(), "the old session's call is refused");
+    let queue = shared.video();
+    assert!(!queue.needs_key(), "the new session's queue is untouched");
+    assert_eq!(queue.received(), 1);
+}
+
+#[test]
+fn a_stale_gap_after_a_reclaim_leaves_the_new_queue_untouched() {
+    after_a_reclaim(|s, g| s.video_gap(g));
+}
+
+#[test]
+fn a_stale_unit_after_a_reclaim_leaves_the_new_queue_untouched() {
+    after_a_reclaim(|s, g| {
+        let au = AccessUnit {
+            key: false,
+            ts_us: 0,
+            data: vec![2],
+        };
+        s.push_video(g, au, 0)
+    });
 }

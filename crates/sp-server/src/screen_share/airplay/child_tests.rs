@@ -130,24 +130,25 @@ fn off_starts_nothing_and_on_starts_it_once() {
 }
 
 #[test]
-fn a_changed_name_or_pin_restarts_it_a_second_after_the_stop() {
+fn a_changed_name_or_pin_restarts_it_once_the_killed_one_exited() {
     let (log, mut l, mut s) = rig();
     s.step(&on("A", "1111"), 0, &mut l);
     s.step(&on("B", "1111"), S, &mut l);
     assert_eq!(log.lock().unwrap().stops, 1);
     assert_eq!(s.status.state, "waiting");
     assert_eq!(s.status.reason, None);
-    s.step(&on("B", "1111"), S + S / 2, &mut l);
+    s.step(&on("B", "1111"), 3 * S, &mut l);
     assert_eq!(
         log.lock().unwrap().launches.len(),
         1,
-        "the stopped UxPlay gets a second to let go of its ports"
+        "the killed UxPlay has not exited: it may still hold its ports"
     );
-    s.step(&on("B", "1111"), 2 * S, &mut l);
-    s.step(&on("B", "2222"), 3 * S, &mut l);
-    s.step(&on("B", "2222"), 4 * S - 1, &mut l);
+    log.lock().unwrap().exit = Some("killed".into());
+    s.step(&on("B", "1111"), 3 * S + 1, &mut l);
     assert_eq!(log.lock().unwrap().launches.len(), 2);
     s.step(&on("B", "2222"), 4 * S, &mut l);
+    log.lock().unwrap().exit = Some("killed".into());
+    s.step(&on("B", "2222"), 4 * S + 1, &mut l);
     let log = log.lock().unwrap();
     assert_eq!(log.stops, 2);
     assert_eq!(log.launches.len(), 3);
@@ -261,4 +262,43 @@ fn a_quick_exit_late_in_the_day_is_still_quick() {
     assert_eq!(log.lock().unwrap().launches.len(), 2);
     s.step(&w, 114 * S, &mut l);
     assert_eq!(log.lock().unwrap().launches.len(), 3);
+}
+
+#[test]
+fn a_killed_uxplay_that_does_not_exit_is_killed_again_after_5_s() {
+    let (log, mut l, mut s) = rig();
+    s.step(&on("A", "1111"), 0, &mut l);
+    s.step(&on("B", "1111"), S, &mut l);
+    s.step(&on("B", "1111"), 6 * S - 1, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 1);
+    assert_eq!(log.lock().unwrap().stops, 1);
+    s.step(&on("B", "1111"), 6 * S, &mut l);
+    let log = log.lock().unwrap();
+    assert_eq!(log.stops, 2, "killed a second time");
+    assert_eq!(log.launches.len(), 2);
+    assert_eq!(log.launches[1][1], "B");
+}
+
+#[test]
+fn switched_on_again_inside_a_wait_it_reads_waiting() {
+    let (log, mut l, mut s) = rig();
+    let off = Wanted {
+        enabled: false,
+        ..on("A", "1111")
+    };
+    // off while it runs, on again before the killed one exited
+    s.step(&on("A", "1111"), 0, &mut l);
+    s.step(&off, S, &mut l);
+    assert_eq!(s.status.state, "off");
+    s.step(&on("A", "1111"), S + S / 2, &mut l);
+    assert_eq!(s.status.state, "waiting");
+    // off and on again inside a failed start's backoff
+    let (log2, mut l2, mut s2) = rig();
+    log2.lock().unwrap().refuse = Some("no bundle".into());
+    s2.step(&on("A", "1111"), 0, &mut l2);
+    s2.step(&off, S / 2, &mut l2);
+    assert_eq!(s2.status.state, "off");
+    s2.step(&on("A", "1111"), S, &mut l2);
+    assert_eq!(s2.status.state, "waiting");
+    assert_eq!(log.lock().unwrap().launches.len(), 1);
 }

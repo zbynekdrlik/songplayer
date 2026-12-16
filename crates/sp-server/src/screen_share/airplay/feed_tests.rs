@@ -294,7 +294,10 @@ fn every_new_stream_is_counted_once() {
     f.on_video(&rtp_of(9, 96, 30_000, 0, true, IDR), 20_000);
     f.on_audio(&rtp_of(9, 96, 1, 0, false, &l16(441, 1)), 30_000);
     f.on_audio(&rtp_of(11, 96, 1, 0, false, &l16(441, 1)), 40_000);
-    assert_eq!(f.counts.new_streams, 4);
+    // a new SSRC is a new stream; the sequence's far jump only restarts the
+    // depacketizer (its stamps ran on: no clock laid afresh)
+    assert_eq!(f.counts.new_streams, 3);
+    assert_eq!(f.counts.relays, 0);
     assert_eq!(f.depay_counts().restarts, 2);
     assert_eq!((f.counts.video_packets, f.counts.audio_packets), (3, 3));
 }
@@ -324,4 +327,31 @@ fn sound_partly_taken_already_is_stamped_from_its_first_new_frame() {
     assert_eq!(p.frames(), 441 + 220);
     // 4988 + 221 frames (5011 µs)
     assert_eq!(p.ts_at(441), Some(9_999));
+}
+
+#[test]
+fn a_far_jump_of_the_sequence_with_running_stamps_keeps_the_video_clock() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 100, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 101, 3000, true, P_SLICE), 33_333);
+    // packets lost past the reorder window: the sequence jumps, the stamps
+    // run on (this one arrived 13 ms late)
+    f.on_video(&rtp(96, 30_000, 6000, true, IDR), 80_000);
+    assert_eq!(f.depay_counts().restarts, 1);
+    let q = queued(&shared);
+    assert_eq!(q[2], (true, 66_666), "stamped on the clock it had");
+    assert_eq!(f.counts.relays, 0);
+}
+
+#[test]
+fn the_depacketizers_counts_run_on_across_sessions() {
+    let (_shared, mut f) = feed();
+    f.on_video(&rtp_of(7, 96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp_of(9, 96, 1, 0, true, IDR), 10_000);
+    f.tick(3_010_000);
+    assert_eq!(f.generation(), None, "the first session ended");
+    f.on_video(&rtp_of(9, 96, 2, 3000, true, IDR), 4_000_000);
+    f.on_video(&rtp_of(11, 96, 1, 0, true, IDR), 4_010_000);
+    assert_eq!(f.depay_counts().restarts, 2);
+    assert_eq!(f.depay_counts().units, 4);
 }
