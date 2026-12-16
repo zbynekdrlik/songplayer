@@ -965,7 +965,7 @@ function Add-ProdPcFirewallReview {
     # fewest differences; the first, the current one, on a tie).
     $closest = $null
     $wanted = @()
-    foreach ($set in @(, @(Get-ProdPcDanteLegRuleNamesBefore0_6_295))) {
+    foreach ($set in @((Get-ProdPcDanteLegRuleNames), (Get-ProdPcDanteLegRuleNamesBefore0_6_295))) {
         $difference = Get-ProdPcRuleSetDifference -Wanted $set -Names $names
         $count = $difference.Missing.Count + $difference.Unexpected.Count
         if ($null -eq $closest -or $count -lt ($closest.Missing.Count + $closest.Unexpected.Count)) {

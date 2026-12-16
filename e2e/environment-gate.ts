@@ -211,7 +211,7 @@ export interface FirewallStatus {
  * the mode says. */
 /** #401: the sizes of dstack's Dante-leg rule sets
  * (`sp_core::prod_env::firewall::DANTE_LEG_RULE_SETS`). */
-export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [10];
+export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [12, 10];
 
 function firewallFailures(
   fw: FirewallStatus | undefined,

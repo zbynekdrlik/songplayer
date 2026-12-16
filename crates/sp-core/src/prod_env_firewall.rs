@@ -64,7 +64,8 @@ pub const DANTE_LEG_RULE_NAMES_BEFORE_0_6_295: [&str; 10] = [
 
 /// #401: the rule sets [`DANTE_LEG_GROUP`] may hold, by name, the current
 /// one first (a group equally close to two sets is told against the first).
-pub const DANTE_LEG_RULE_SETS: &[&[&str]] = &[&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295];
+pub const DANTE_LEG_RULE_SETS: &[&[&str]] =
+    &[&DANTE_LEG_RULE_NAMES, &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295];
 
 /// Whether a rule belongs to [`DANTE_LEG_GROUP`]: by its `RuleGroup` or its
 /// `DisplayGroup` (padding and ASCII case ignored).
