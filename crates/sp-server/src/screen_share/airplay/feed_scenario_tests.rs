@@ -98,6 +98,8 @@ struct End {
     /// The last picture's stamp − its arrival, µs.
     picture_ahead: i64,
     sessions: u64,
+    /// Every picture's stamp − the phone time it was made at, in order.
+    pictures: Vec<i64>,
 }
 
 impl End {
@@ -115,6 +117,7 @@ fn run(phone0: i64, mut ev: Vec<Ev>) -> End {
     let (mut vseq, mut aseq) = (1u16, 1u16);
     let (mut vssrc, mut assrc) = (0u32, 0u32);
     let mut picture = (0, 0);
+    let mut pictures = Vec::new();
     let mut sound = None;
     for e in ev {
         f.tick(e.at);
@@ -133,6 +136,7 @@ fn run(phone0: i64, mut ev: Vec<Ev>) -> End {
             }
             if let Some(ts) = last {
                 picture = (ts - e.made, ts - e.at);
+                pictures.push(ts - e.made);
             }
         } else {
             if e.ssrc != assrc {
@@ -156,6 +160,7 @@ fn run(phone0: i64, mut ev: Vec<Ev>) -> End {
         sound: sound.expect("sound was stamped"),
         picture_ahead: picture.1,
         sessions: f.counts.sessions,
+        pictures,
     }
 }
 
@@ -370,4 +375,34 @@ fn a_released_session_claimed_again_stays_in_step() {
     assert_in_step("re-claimed", &end);
     assert_eq!(end.sessions, 2, "{end:?}");
     assert_eq!(end.relays, 0, "{end:?}");
+}
+
+#[test]
+fn a_stall_backlog_of_one_stream_is_late_never_a_jump() {
+    // the picture stalls 3.0–4.5 s; its 45 pictures then arrive 5 ms apart
+    // while the sound runs on time between them: the backlog is late data
+    // (older than the sound's newest stamp), keeps its own times and is
+    // dropped as late downstream, never fast-forwarded by a re-lay
+    let mut late = 0;
+    let end = run(
+        PHONE0_US,
+        streams(|video, made| {
+            Some(if video && (3_000_000..4_500_000).contains(&made) {
+                late += 1;
+                4_500_000 + BASE_US + late * 5_000
+            } else {
+                made + BASE_US
+            })
+        }),
+    );
+    assert_in_step("one stream's backlog", &end);
+    assert_eq!(end.relays, 0, "{end:?}");
+    // every picture, the backlog's too, on the one offset the sound has
+    for (i, p) in end.pictures.iter().enumerate() {
+        assert!(
+            (p - end.sound).abs() <= 40,
+            "picture {i}: {p} vs {}",
+            end.sound
+        );
+    }
 }

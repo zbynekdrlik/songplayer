@@ -133,13 +133,14 @@ fn a_lost_sound_packet_is_filled_with_silence_of_its_length() {
 fn sound_at_or_behind_the_stamps_taken_is_dropped() {
     let (shared, mut f) = feed();
     f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1000)), 0);
-    // half of this one overlaps what was taken
-    f.on_audio(&rtp(96, 2, 220, false, &l16(441, 1000)), 10_000);
-    assert_eq!(f.counts.stale_frames, 221);
-    assert_eq!(shared.playout().frames(), 441 + 220);
+    // 341 frames of this one overlap what was taken (over the jitter
+    // `JITTER_FRAMES` keeps continuous)
+    f.on_audio(&rtp(96, 2, 100, false, &l16(441, 1000)), 10_000);
+    assert_eq!(f.counts.stale_frames, 341);
+    assert_eq!(shared.playout().frames(), 441 + 100);
     // wholly behind
     f.on_audio(&rtp(96, 3, 0, false, &l16(441, 1000)), 20_000);
-    assert_eq!(shared.playout().frames(), 441 + 220);
+    assert_eq!(shared.playout().frames(), 441 + 100);
 }
 
 #[test]
@@ -285,11 +286,11 @@ fn a_sound_frame_is_two_channels_of_two_bytes() {
 fn sound_partly_taken_already_is_stamped_from_its_first_new_frame() {
     let (shared, mut f) = feed();
     f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1000)), 0);
-    // stamps 220.. arrive at 10 ms: 4988 µs; its first 221 frames were taken
-    f.on_audio(&rtp(96, 2, 220, false, &l16(441, 1000)), 10_000);
+    // stamps 100.. arrive at 10 ms: 2267 µs; its first 341 frames were taken
+    f.on_audio(&rtp(96, 2, 100, false, &l16(441, 1000)), 10_000);
     let p = shared.playout();
-    assert_eq!(p.frames(), 441 + 220);
-    // 4988 + 221 frames (5011 µs)
+    assert_eq!(p.frames(), 441 + 100);
+    // 2267 + 341 frames (7732 µs)
     assert_eq!(p.ts_at(441), Some(9_999));
 }
 
@@ -458,4 +459,60 @@ fn a_stamp_unwraps_nearest_the_newest_one_across_either_clock_s_wrap() {
     let (stamp, laid) = t.stamp(AUDIO_UNITS, sound, 200_000);
     assert_eq!(laid, Laid::Kept);
     assert!((stamp - 200_000).abs() <= 23, "{stamp}");
+}
+
+/// Sound packets of `frames` frames from RTP time 0, arriving every packet's
+/// length; `ts_of(k, natural)` gives packet `k`'s RTP time.
+fn sound_run(
+    f: &mut Feed,
+    packets: u32,
+    frames: u32,
+    mut ts_of: impl FnMut(u32, u32) -> Option<u32>,
+) {
+    for k in 0..packets {
+        let natural = k * frames;
+        if let Some(ts) = ts_of(k, natural) {
+            let at = i64::from(natural) * 1_000_000 / 44_100;
+            f.on_audio(&rtp(96, k as u16, ts, false, &l16(frames as usize, 1)), at);
+        }
+    }
+}
+
+#[test]
+fn a_one_tick_step_of_the_sound_s_stamps_is_neither_filled_nor_dropped() {
+    // UxPlay re-anchors its sound clock at each sync packet (about every
+    // second) and rtpL16pay truncates a split's time: the phone-NTP stamps
+    // step ±1 tick against the frames, never a lost or repeated frame
+    let (shared, mut f) = feed();
+    sound_run(&mut f, 400, 441, |k, natural| {
+        Some(match k / 100 {
+            1 => natural + 1,
+            2 => natural - 1,
+            _ => natural,
+        })
+    });
+    assert_eq!((f.counts.filled_frames, f.counts.stale_frames), (0, 0));
+    assert_eq!(shared.playout().produced(), 400 * 441);
+}
+
+#[test]
+fn a_lost_aac_eld_frame_still_reads_as_a_gap() {
+    let (_shared, mut f) = feed();
+    // 480-frame packets (one AAC-ELD frame each); the 50th never comes
+    sound_run(&mut f, 100, 480, |k, natural| (k != 50).then_some(natural));
+    assert_eq!(f.counts.filled_frames, 480);
+}
+
+#[test]
+fn sound_stepped_back_0_3_s_is_dropped_until_it_is_new_again() {
+    // UxPlay corrects its first sound estimate (DELAY_AAC) at the phone's
+    // first sync packet: the stamps step back 0.3 s while the frames run on
+    let (shared, mut f) = feed();
+    let back = 13_230; // 0.3 s of 44.1 kHz ticks
+    sound_run(&mut f, 400, 441, |k, natural| {
+        Some(if k >= 100 { natural - back } else { natural })
+    });
+    // the overlap is dropped once, never queued on top of what was taken
+    assert_eq!(f.counts.stale_frames, 13_230);
+    assert_eq!(shared.playout().produced(), 400 * 441 - 13_230);
 }
