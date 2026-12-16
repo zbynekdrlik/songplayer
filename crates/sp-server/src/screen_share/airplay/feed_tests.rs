@@ -483,8 +483,8 @@ fn a_first_picture_0_7_s_late_leaves_no_lasting_offset() {
     f.on_video(&rtp(96, 1, 0, true, IDR), 700_000);
     // the next ones are on time: 0.7 s ahead of the clock, past any settling
     // step — laid afresh once, then on time
-    f.on_video(&rtp(96, 22, 63_000, true, IDR), 700_010);
-    f.on_video(&rtp(96, 23, 66_000, true, IDR), 733_343);
+    f.on_video(&rtp(96, 2, 63_000, true, IDR), 700_010);
+    f.on_video(&rtp(96, 3, 66_000, true, IDR), 733_343);
     assert_eq!(f.counts.relays, 1);
     let stamps: Vec<i64> = queued(&shared).iter().map(|u| u.1).collect();
     assert_eq!(stamps, [700_000, 700_010, 733_343]);
