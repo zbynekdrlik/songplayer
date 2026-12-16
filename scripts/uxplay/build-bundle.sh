@@ -7,8 +7,14 @@
 # Runs inside the MSYS2 UCRT64 shell (CI: msys2/setup-msys2). Output:
 #   $OUT_DIR/uxplay/...          the bundle tree
 #   $OUT_DIR/uxplay-bundle.zip   the zip SongPlayer downloads (sha256-pinned)
+#
+# UxPlay is built with SongPlayer's patches (patches/*.patch, applied in
+# order; a patch that does not apply fails the build). They ship in the
+# bundle's licenses/ with a note: the modified source is upstream at
+# $UXPLAY_COMMIT plus these patches (GPL-3.0: offered with the binary).
 set -euo pipefail
 
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UXPLAY_REPO="https://github.com/FDH2/UxPlay.git"
 UXPLAY_COMMIT="${UXPLAY_COMMIT:?set UXPLAY_COMMIT (full sha)}"
 OUT_DIR="${OUT_DIR:?set OUT_DIR}"
@@ -29,6 +35,15 @@ PLUGINS=(
 echo "== UxPlay ${UXPLAY_COMMIT}"
 git clone --quiet "$UXPLAY_REPO" "$WORK/UxPlay"
 git -C "$WORK/UxPlay" checkout --quiet "$UXPLAY_COMMIT"
+mapfile -t PATCHES < <(find "$here/patches" -name '*.patch' | sort)
+test "${#PATCHES[@]}" -gt 0 || { echo "no patches in $here/patches" >&2; exit 1; }
+for p in "${PATCHES[@]}"; do
+  echo "== patch $(basename "$p")"
+  git -C "$WORK/UxPlay" apply --verbose "$p"
+done
+# 0001 (#364 round 8): RTP mode stamps both forwarded streams on the phone clock
+grep -q "songplayer-0001" "$WORK/UxPlay/renderers/video_renderer.c"
+grep -q "songplayer-0001" "$WORK/UxPlay/renderers/audio_renderer.c"
 cmake -S "$WORK/UxPlay" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WORK/build"
 test -f "$WORK/build/uxplay.exe"
@@ -41,7 +56,6 @@ test -f "$WORK/build/uxplay.exe"
 # (`child::uxplay_args`; a test there keeps them alike).
 VRTP="config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5600 sync=false"
 ARTP="pt=96 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5602 sync=false"
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 gst_flags="$(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gio-2.0)"
 # shellcheck disable=SC2086
 gcc -O1 -Wall -o "$WORK/rtp_pts_check.exe" "$here/rtp_pts_check.c" \
@@ -75,10 +89,18 @@ for r in "${roots[@]}"; do collect "$r"; done | sort -u | while read -r dll; do
   cp -n "$(cygpath -u "$dll")" "$B/bin/"
 done
 
-# Licences: UxPlay's own, and every MSYS2 package the bundle's files come from.
+# Licences: UxPlay's own (with SongPlayer's patches to it), and every MSYS2
+# package the bundle's files come from.
 cp "$WORK/UxPlay/LICENSE" "$B/licenses/UxPlay-LICENSE.txt"
+mkdir -p "$B/licenses/uxplay-patches"
+cp "${PATCHES[@]}" "$B/licenses/uxplay-patches/"
 {
   echo "UxPlay ${UXPLAY_COMMIT} (${UXPLAY_REPO}), GPL-3.0-or-later"
+  echo "MODIFIED by SongPlayer (https://github.com/zbynekdrlik/songplayer): uxplay.exe is built from"
+  echo "UxPlay ${UXPLAY_COMMIT} with the patches in licenses/uxplay-patches/ applied in name order:"
+  for p in "${PATCHES[@]}"; do echo "  $(basename "$p")"; done
+  echo "That is the complete corresponding source of uxplay.exe; the same patches are in"
+  echo "SongPlayer's repository under scripts/uxplay/patches/."
   echo "Built with MSYS2 UCRT64. Source of every component below: https://packages.msys2.org/ (each package links its PKGBUILD and upstream source)."
   echo
   find "$B" -type f \( -name '*.dll' -o -name '*.exe' \) ! -name uxplay.exe -printf '%f\n' | sort -u | while read -r f; do

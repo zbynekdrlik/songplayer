@@ -26,6 +26,20 @@ foreach ($e in $elements) {
 if ($missing.Count -gt 0) { throw "elements missing from the bundle: $($missing -join ', ')" }
 Write-Host "all $($elements.Count) elements load from the bundle"
 
+# #364 round 8: uxplay.exe is the PATCHED build (patches/0001: RTP mode stamps
+# both forwarded streams on the phone clock). The build proved the patched
+# renderers' RTP times (rtp_pts_check); this proves the bundle carries them.
+$exeText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $bin "uxplay.exe")))
+foreach ($marker in @(
+    "songplayer-0001: RTP video stamped on the phone clock",
+    "songplayer-0001: RTP audio stamped on the phone clock")) {
+  if (-not $exeText.Contains($marker)) { throw "uxplay.exe is not the patched build: no '$marker'" }
+}
+if (-not (Test-Path (Join-Path $Bundle "licenses\uxplay-patches\0001-rtp-mode-phone-clock-pts.patch"))) {
+  throw "the bundle does not carry the patch it was built with (GPL source offer)"
+}
+Write-Host "uxplay.exe is the patched build, its patch in licenses\uxplay-patches"
+
 $out = Join-Path $env:RUNNER_TEMP "uxplay-smoke.out"
 $err = Join-Path $env:RUNNER_TEMP "uxplay-smoke.err"
 # The arguments `screen_share::airplay::child::uxplay_args` gives (keep them

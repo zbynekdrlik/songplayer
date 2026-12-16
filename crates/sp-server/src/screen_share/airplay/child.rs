@@ -7,9 +7,14 @@
 //!   `@hostname` added; a second phone waits while one casts, UxPlay's
 //!   default), the decrypted H.264 to
 //!   [`VIDEO_PORT`](super::receiver::VIDEO_PORT) and the decoded sound to
-//!   [`AUDIO_PORT`](super::receiver::AUDIO_PORT) on 127.0.0.1. UxPlay paces
-//!   both streams to their presentation times itself (its default sync), so
-//!   their arrival is the clock [`Feed`](super::feed::Feed) stamps them on.
+//!   [`AUDIO_PORT`](super::receiver::AUDIO_PORT) on 127.0.0.1. Nothing
+//!   paces them: both leave UxPlay as they arrive (`udpsink sync=false`).
+//!   Their TIME is in their RTP stamps (#364 round 8): the bundle's patched
+//!   UxPlay stamps each buffer with its phone-clock time
+//!   (`scripts/uxplay/patches/0001-…`), and both payloaders send that time
+//!   as it is (`timestamp-offset=0 perfect-rtptime=false`: RTP time = phone
+//!   time × rate mod 2^32), the one clock [`Feed`](super::feed::Feed) puts
+//!   picture and sound on.
 //! - **Environment** ([`uxplay_env`]): the bundle's own `bin` first on
 //!   `PATH`, GStreamer's plugin dir, scanner and registry inside the bundle
 //!   and the data dir — no plugin from anywhere else is loaded.
@@ -38,9 +43,13 @@ pub fn uxplay_args(name: &str, pin: &str) -> Vec<String> {
         pin,
         "-p",
         "-vrtp",
-        &format!("config-interval=1 ! udpsink host=127.0.0.1 port={VIDEO_PORT}"),
+        &format!(
+            "config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port={VIDEO_PORT} sync=false"
+        ),
         "-artp",
-        &format!("pt=96 ! udpsink host=127.0.0.1 port={AUDIO_PORT}"),
+        &format!(
+            "pt=96 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port={AUDIO_PORT} sync=false"
+        ),
     ]
     .iter()
     .map(|s| s.to_string())
