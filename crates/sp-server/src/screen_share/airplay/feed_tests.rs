@@ -674,3 +674,22 @@ fn the_picture_s_own_jump_leaves_the_sound_s_fill() {
     f.on_audio(&rtp(96, 2, 882, false, &l16(441, 1)), 20_000);
     assert_eq!(f.counts.filled_frames, 441);
 }
+
+#[test]
+fn a_jump_on_is_measured_against_the_arrival_time_that_passed_since_the_packet_before() {
+    // the packet before arrived at 1 s: 0.1 s passed, the stamps went on
+    // 1.1 s — exactly 1 s more than passed: no jump of its own
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 1_000_000);
+    assert_eq!(
+        t.stamp(&mut m, 99_000, 1_100_000),
+        (1_100_000, Laid::Relaid)
+    );
+    // a tick more is
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 1_000_000);
+    assert_eq!(
+        t.stamp(&mut m, 99_001, 1_100_000),
+        (1_100_000, Laid::Reanchored)
+    );
+}
