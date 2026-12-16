@@ -517,3 +517,52 @@ fn sound_stepped_back_0_3_s_is_dropped_until_it_is_new_again() {
     assert_eq!(f.counts.stale_frames, 13_230);
     assert_eq!(shared.playout().produced(), 400 * 441 - 13_230);
 }
+
+#[test]
+fn a_sound_hole_or_overlap_of_239_frames_runs_on_and_240_is_filled_or_dropped() {
+    // (RTP time of the second 441-frame packet, filled, dropped, its first
+    // frame's stamp): 441 ticks continue the first packet exactly; a hole is
+    // counted from the µs stamps, so 241 ticks read 240 frames
+    for (ts, filled, dropped, first_at) in [
+        (441 + 239, 0, 0, 10_000),
+        (441 + 241, 240, 0, 15_464),
+        (441 - 239, 0, 0, 10_000),
+        (441 - 240, 0, 240, 9_999),
+    ] {
+        let (shared, mut f) = feed();
+        f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 0);
+        f.on_audio(&rtp(96, 2, ts, false, &l16(441, 1)), 10_000);
+        assert_eq!(
+            (f.counts.filled_frames, f.counts.stale_frames),
+            (filled, dropped),
+            "{ts}"
+        );
+        let p = shared.playout();
+        assert_eq!(p.ts_at(441 + filled), Some(first_at), "{ts}");
+    }
+}
+
+#[test]
+fn an_older_stamp_is_late_data_until_nothing_reached_the_newest_for_over_1_s() {
+    // the picture reached 1 s; an older one 1.5 s behind its arrival is late
+    // data while the newest is at most 1 s old, then judged (and re-laid)
+    for (arrival, want) in [
+        (2_000_000, (500_000, Laid::Late)),
+        (2_000_001, (2_000_001, Laid::Relaid)),
+    ] {
+        let mut t = SessionTimeline::default();
+        t.stamp(VIDEO_UNITS, 0, 0);
+        t.stamp(VIDEO_UNITS, 90_000, 1_000_000);
+        assert_eq!(t.stamp(VIDEO_UNITS, 45_000, arrival), want, "{arrival}");
+    }
+    // a late packet leaves the newest as it was: the next one on time is
+    // judged against it
+    let mut t = SessionTimeline::default();
+    t.stamp(VIDEO_UNITS, 0, 0);
+    t.stamp(VIDEO_UNITS, 90_000, 1_000_000);
+    t.stamp(VIDEO_UNITS, 0, 1_500_000);
+    assert_eq!(
+        t.stamp(VIDEO_UNITS, 135_000, 1_500_000),
+        (1_500_000, Laid::Kept)
+    );
+}
