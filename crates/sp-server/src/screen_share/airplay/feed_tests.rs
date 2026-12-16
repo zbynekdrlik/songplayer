@@ -546,3 +546,60 @@ fn a_sound_hole_over_1_s_lays_its_timeline_afresh_without_a_fill() {
     assert_eq!(p.ts_at(441), Some(2_100_000));
     assert_eq!(p.ts_at(882), Some(2_110_000));
 }
+
+/// The newest sound chunk's stamp.
+fn last_sound_stamp(shared: &ShareShared) -> Option<i64> {
+    let p = shared.playout();
+    p.ts_at(p.produced() - 441)
+}
+
+#[test]
+fn both_streams_pausing_together_stay_in_step() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 0);
+    f.on_video(&rtp(96, 2, 3000, true, IDR), 33_333);
+    f.on_audio(&rtp(96, 2, 1470, false, &l16(441, 1)), 33_333);
+    // both pause: their stamps run on 1.2 s while 2.1 s pass
+    f.on_video(&rtp(96, 3, 111_000, true, IDR), 2_133_333);
+    f.on_audio(&rtp(96, 3, 54_390, false, &l16(441, 1)), 2_133_333);
+    let picture = queued(&shared)[2].1;
+    assert_eq!(
+        (picture, last_sound_stamp(&shared)),
+        (1_233_333, Some(1_233_333))
+    );
+    assert_eq!(f.counts.relays, 0);
+}
+
+#[test]
+fn a_drift_past_the_threshold_re_lays_both_streams_at_once() {
+    let (shared, mut f) = feed();
+    // the phone's clock runs 10 % slow: both streams fall behind together
+    for k in 0..150u32 {
+        let at = i64::from(k) * 100_000;
+        let seq = k as u16;
+        f.on_video(&rtp(96, seq, k * 8_100, true, IDR), at);
+        f.on_audio(&rtp(96, seq, k * 3_969, false, &l16(441, 1)), at + 50_000);
+    }
+    assert_eq!(f.counts.relays, 1, "one re-lay moves both");
+    let picture_lag = 14_900_000 - queued(&shared).last().unwrap().1;
+    let sound_lag = 14_950_000 - last_sound_stamp(&shared).unwrap();
+    assert_eq!(picture_lag, sound_lag);
+}
+
+#[test]
+fn a_new_sound_ssrc_continues_the_session_clock_and_leaves_the_picture() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_audio(&rtp_of(7, 96, 1, 0, false, &l16(441, 1)), 0);
+    // both pause together and run 0.9 s behind their arrival
+    f.on_video(&rtp(96, 2, 108_000, true, IDR), 2_100_000);
+    f.on_audio(&rtp_of(7, 96, 2, 52_920, false, &l16(441, 1)), 2_100_000);
+    // the sound starts a new stream; the picture runs on
+    f.on_video(&rtp(96, 3, 111_000, true, IDR), 2_133_333);
+    f.on_audio(&rtp_of(9, 96, 1, 777_777, false, &l16(441, 1)), 2_133_333);
+    let q = queued(&shared);
+    assert_eq!(q[2].1, 1_233_333, "the picture's mapping is untouched");
+    assert_eq!(last_sound_stamp(&shared), Some(1_233_333), "in step");
+    assert_eq!(f.counts.new_streams, 1);
+}

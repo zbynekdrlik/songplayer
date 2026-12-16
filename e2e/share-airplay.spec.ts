@@ -298,3 +298,25 @@ test("a read-back that fails after a save says so and keeps saving off", async (
   );
   expect(unexpected).toEqual([]);
 });
+
+test("the fields cannot be edited while a save and its read-back run", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  await page.goto("/zdielat");
+  const save = page.getByTestId("share-airplay-save");
+  await expect(save).toBeEnabled();
+  await page.getByTestId("share-airplay-name").fill("Sála");
+  await request.post("/__mock/settings-next-get", { data: { delay_ms: 1500 } });
+  const readBack = page.waitForRequest(
+    (r) => r.url().endsWith("/api/v1/settings") && r.method() === "GET",
+  );
+  await save.click();
+  await readBack;
+  for (const id of ["share-airplay-enabled", "share-airplay-name", "share-airplay-pin"]) {
+    await expect(page.getByTestId(id), id).toBeDisabled();
+  }
+  await expect(page.getByTestId("share-airplay-saved")).toHaveText("Uložené — AirPlay sa o chvíľu prispôsobí.");
+  for (const id of ["share-airplay-enabled", "share-airplay-name", "share-airplay-pin"]) {
+    await expect(page.getByTestId(id), id).toBeEnabled();
+  }
+  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});
