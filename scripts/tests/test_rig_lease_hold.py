@@ -823,6 +823,6 @@ def test_the_deploy_job_and_the_e2e_job_outlast_the_acquire_plus_their_gates():
         head = ci.split(f"\n  {job}:\n", 1)[1].split("\n    steps:\n", 1)[0]
         bound = re.search(r"\n    timeout-minutes: (\d+)", head)
         assert bound, job
-        gates = sum("rig_lease_gate.py" in s for s in ci_jobs()[job])
+        gates = sum(r"scripts\rig_lease_gate.py --" in s for s in ci_jobs()[job])
         need = MAX_WAIT_TOTAL_S + gates * 3600 + 1800
         assert int(bound.group(1)) * 60 >= need, (job, need / 60)
