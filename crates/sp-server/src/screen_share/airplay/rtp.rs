@@ -83,28 +83,6 @@ pub fn parse(d: &[u8]) -> Result<Packet<'_>, RtpError> {
     })
 }
 
-/// An RTP timestamp unwrapped past its 32-bit wrap: each new stamp is taken
-/// as the nearest 64-bit value to the previous one (a step of under half
-/// the range either way), so a stream's clock counts on for days.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Unwrap {
-    last: Option<i64>,
-}
-
-impl Unwrap {
-    pub fn next(&mut self, ts: u32) -> i64 {
-        let v = match self.last {
-            None => i64::from(ts),
-            Some(last) => {
-                let delta = ts.wrapping_sub(last as u32) as i32;
-                last + i64::from(delta)
-            }
-        };
-        self.last = Some(v);
-        v
-    }
-}
-
 #[cfg(test)]
 #[path = "rtp_tests.rs"]
 mod tests;

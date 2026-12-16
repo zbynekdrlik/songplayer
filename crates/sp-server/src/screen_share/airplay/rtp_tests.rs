@@ -1,4 +1,4 @@
-//! #364: the RTP header parser, the timestamp unwrap and the sequence order.
+//! #364: the RTP header parser and the sequence order.
 
 use super::*;
 
@@ -59,15 +59,6 @@ fn malformed_datagrams_are_refused() {
     let mut d = packet(false, 96, 0, 0, &[0xbe, 0xde, 0, 2, 0, 0, 0, 0]);
     d[0] |= 0x10; // the extension claims 2 words, holds 1
     assert_eq!(parse(&d), Err(RtpError::Short));
-}
-
-#[test]
-fn the_timestamp_unwraps_both_ways() {
-    let mut u = Unwrap::default();
-    assert_eq!(u.next(u32::MAX - 10), i64::from(u32::MAX - 10));
-    assert_eq!(u.next(5), i64::from(u32::MAX) + 6);
-    assert_eq!(u.next(1), i64::from(u32::MAX) + 2);
-    assert_eq!(u.next(u32::MAX - 1), i64::from(u32::MAX) - 1);
 }
 
 #[test]
