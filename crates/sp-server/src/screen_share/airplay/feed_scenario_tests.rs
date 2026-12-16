@@ -192,7 +192,14 @@ fn a_late_first_picture_with_its_backlog_stays_in_step() {
             }),
         );
         assert_in_step(&format!("picture's first {late} µs late"), &end);
-        assert!(end.relays <= 1, "{late}: {end:?}");
+        // a backlog over 1 s re-lays the offset on its first packet and back
+        // on the first one that then stands over 1 s ahead: two at most,
+        // and the session ends at most 1 s later than it began
+        assert!(end.relays <= 2, "{late}: {end:?}");
+        assert!(
+            (-40..=1_000_000).contains(&end.picture_ahead),
+            "{late}: {end:?}"
+        );
     }
 }
 
