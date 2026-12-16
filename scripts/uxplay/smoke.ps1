@@ -28,9 +28,11 @@ Write-Host "all $($elements.Count) elements load from the bundle"
 
 $out = Join-Path $env:RUNNER_TEMP "uxplay-smoke.out"
 $err = Join-Path $env:RUNNER_TEMP "uxplay-smoke.err"
+# The arguments `screen_share::airplay::child::uxplay_args` gives (keep them
+# the same); Start-Process joins an array with spaces, so an argument with a
+# space carries its own quotes.
 $uxArgs = @(
-  "-n", "SongPlayer smoke", "-nh", "-pin", "4321", "-p",
-  "-vsync", "no",
+  "-n", "`"SongPlayer smoke`"", "-nh", "-pin", "4321", "-p",
   "-vrtp", "`"config-interval=1 ! udpsink host=127.0.0.1 port=5600`"",
   "-artp", "`"pt=96 ! udpsink host=127.0.0.1 port=5602`""
 )
