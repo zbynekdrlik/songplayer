@@ -33,6 +33,22 @@ cmake -S "$WORK/UxPlay" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WORK/build"
 test -f "$WORK/build/uxplay.exe"
 
+# #364 round 8: with no phone, prove UxPlay's own renderers (the source just
+# built) forward BOTH streams with RTP times that run on the phone clock:
+# `rtp_pts_check` links renderers/video_renderer.c + audio_renderer.c, feeds
+# them pictures and frames with phone-clock times the way uxplay.cpp does,
+# and reads every RTP packet back. The pipelines are SongPlayer's own
+# (`child::uxplay_args`; a test there keeps them alike).
+VRTP="config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5600 sync=false"
+ARTP="pt=96 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5602 sync=false"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+gst_flags="$(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gio-2.0)"
+# shellcheck disable=SC2086
+gcc -O1 -Wall -o "$WORK/rtp_pts_check.exe" "$here/rtp_pts_check.c" \
+  "$WORK/UxPlay/renderers/video_renderer.c" "$WORK/UxPlay/renderers/audio_renderer.c" \
+  -I"$WORK/UxPlay" $gst_flags -lm
+"$WORK/rtp_pts_check.exe" "$here/rtp_pts_check.h264" 5600 5602 "$VRTP" "$ARTP"
+
 B="$OUT_DIR/uxplay"
 rm -rf "$B" && mkdir -p "$B/bin" "$B/lib/gstreamer-1.0" "$B/libexec/gstreamer-1.0" "$B/licenses"
 

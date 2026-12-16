@@ -33,8 +33,8 @@ $err = Join-Path $env:RUNNER_TEMP "uxplay-smoke.err"
 # space carries its own quotes.
 $uxArgs = @(
   "-n", "`"SongPlayer smoke`"", "-nh", "-pin", "4321", "-p",
-  "-vrtp", "`"config-interval=1 ! udpsink host=127.0.0.1 port=5600`"",
-  "-artp", "`"pt=96 ! udpsink host=127.0.0.1 port=5602`""
+  "-vrtp", "`"config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5600 sync=false`"",
+  "-artp", "`"pt=96 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5602 sync=false`""
 )
 $p = Start-Process -FilePath (Join-Path $bin "uxplay.exe") -ArgumentList $uxArgs `
   -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -NoNewWindow

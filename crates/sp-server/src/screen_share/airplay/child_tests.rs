@@ -70,11 +70,28 @@ fn the_command_line_forwards_both_streams_to_the_receivers_ports() {
             "0420",
             "-p",
             "-vrtp",
-            "config-interval=1 ! udpsink host=127.0.0.1 port=5600",
+            "config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5600 sync=false",
             "-artp",
-            "pt=96 ! udpsink host=127.0.0.1 port=5602",
+            "pt=96 timestamp-offset=0 perfect-rtptime=false ! udpsink host=127.0.0.1 port=5602 sync=false",
         ]
     );
+}
+
+/// #364 round 8: the bundle's build check (`rtp_pts_check`) and its smoke
+/// run UxPlay's forwarding with the pipelines SongPlayer gives it.
+#[test]
+fn the_bundle_scripts_forward_with_the_same_pipelines() {
+    let a = uxplay_args("x", "0000");
+    let build = include_str!("../../../../../scripts/uxplay/build-bundle.sh");
+    let smoke = include_str!("../../../../../scripts/uxplay/smoke.ps1");
+    for (flag, pipeline) in [(&a[6], &a[7]), (&a[8], &a[9])] {
+        assert!(flag.starts_with('-'), "{flag}");
+        assert!(
+            build.contains(pipeline.as_str()),
+            "build-bundle.sh: {pipeline}"
+        );
+        assert!(smoke.contains(pipeline.as_str()), "smoke.ps1: {pipeline}");
+    }
 }
 
 #[test]
