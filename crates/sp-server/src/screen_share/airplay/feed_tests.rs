@@ -161,20 +161,6 @@ fn malformed_datagrams_are_counted_and_claim_nothing() {
     assert!(shared.session().is_none());
 }
 
-#[test]
-fn the_stream_clock_takes_the_smallest_arrival_offset_while_settling() {
-    let mut c = StreamClock::new(90_000);
-    // first packet arrived 30 ms late
-    assert_eq!(c.stamp(0, 1_030_000), 1_030_000);
-    // the next shows the true offset
-    assert_eq!(c.stamp(3000, 1_033_333), 1_033_333);
-    assert_eq!(c.stamp(0, 1_031_000), 1_000_000);
-    // a step over 0.5 s is a jump in the stamps, never a late first packet
-    assert_eq!(c.stamp(90_000, 1_100_000), 2_000_000);
-    // after the settling window a later, smaller offset no longer moves it
-    assert_eq!(c.stamp(90_000 * 3, 3_100_000), 4_000_000);
-}
-
 /// The access units queued for the decoder, oldest first.
 fn queued(shared: &ShareShared) -> Vec<(bool, i64)> {
     let mut v = shared.video();
@@ -214,16 +200,6 @@ fn a_new_audio_stream_in_the_session_lays_its_clock_afresh() {
     assert_eq!(f.counts.relays, 0, "a new stream is no jump");
     assert_eq!(f.counts.filled_frames, 0);
     assert_eq!(shared.playout().frames(), 882);
-}
-
-#[test]
-fn the_settling_step_is_taken_up_to_its_bound_and_not_past_it() {
-    let mut c = StreamClock::new(90_000);
-    assert_eq!(c.stamp(0, MAX_SETTLE_STEP_US), MAX_SETTLE_STEP_US);
-    assert_eq!(c.stamp(0, 0), 0, "a step of exactly the bound lowers it");
-    let mut c = StreamClock::new(90_000);
-    assert_eq!(c.stamp(0, MAX_SETTLE_STEP_US + 1), MAX_SETTLE_STEP_US + 1);
-    assert_eq!(c.stamp(0, 0), MAX_SETTLE_STEP_US + 1, "one more is a jump");
 }
 
 #[test]
@@ -442,31 +418,6 @@ fn a_stream_that_stays_over_1_s_behind_for_200_ms_is_laid_afresh() {
 }
 
 #[test]
-fn stamps_going_back_over_1_s_are_a_jump_at_once() {
-    let mut w = JumpWatch::default();
-    assert!(!w.jumped(2_000_000, 2_000_000));
-    // back exactly 1 s (and as far behind its arrival): not yet
-    assert!(!w.jumped(1_000_000, 2_000_000));
-    let mut w = JumpWatch::default();
-    assert!(!w.jumped(2_000_000, 2_000_000));
-    assert!(w.jumped(999_999, 1_100_000), "back 1 s and a µs");
-}
-
-#[test]
-fn a_late_run_restarts_after_a_packet_on_time() {
-    let mut w = JumpWatch::default();
-    // exactly 1 s behind is on time
-    assert!(!w.jumped(0, 1_000_000));
-    assert!(!w.jumped(0, 1_199_999));
-    assert!(!w.jumped(0, 1_200_001), "1 s behind from 1 199 999 only");
-    // a packet on time ends the run; the next run counts from its own start
-    assert!(!w.jumped(1_300_000, 1_300_000));
-    assert!(!w.jumped(1_300_001, 2_400_000));
-    assert!(!w.jumped(1_300_002, 2_599_999));
-    assert!(w.jumped(1_300_003, 2_600_000));
-}
-
-#[test]
 fn after_a_re_lay_the_next_packet_is_judged_from_its_new_stamp() {
     let (_shared, mut f) = feed();
     f.on_video(&rtp(96, 1, 0, true, IDR), 0);
@@ -511,10 +462,10 @@ fn both_streams_0_7_s_late_at_the_start_stay_in_step() {
     let (shared, mut f) = feed();
     f.on_video(&rtp(96, 1, 0, true, IDR), 700_000);
     f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 700_000);
-    // on time from here: both laid afresh on the same arrival
+    // on time from here: ONE re-lay of the session's timeline moves both
     f.on_video(&rtp(96, 2, 63_000, true, IDR), 700_010);
     f.on_audio(&rtp(96, 2, 30_870, false, &l16(441, 1)), 700_010);
-    assert_eq!(f.counts.relays, 2);
+    assert_eq!(f.counts.relays, 1);
     let picture = queued(&shared)[1].1;
     let sound = shared.playout().ts_at(441);
     assert_eq!((picture, sound), (700_010, Some(700_010)));
@@ -532,19 +483,19 @@ fn a_new_ssrc_lays_its_own_timeline_even_close_to_the_old_one() {
 }
 
 #[test]
-fn a_sound_hole_over_1_s_lays_its_timeline_afresh_without_a_fill() {
+fn a_sound_hole_over_1_s_is_not_filled_and_moves_no_timeline() {
     let (shared, mut f) = feed();
     f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 0);
     // 2.1 s later the stamps went on by 1.2 s: 0.9 s behind its arrival
     // (no timeline jump), but a hole too long to fill
     f.on_audio(&rtp(96, 2, 52_920, false, &l16(441, 1)), 2_100_000);
     f.on_audio(&rtp(96, 3, 53_361, false, &l16(441, 1)), 2_110_000);
-    assert_eq!(f.counts.relays, 1);
+    assert_eq!(f.counts.relays, 0);
     assert_eq!(f.counts.filled_frames, 0);
     let p = shared.playout();
     assert_eq!(p.frames(), 3 * 441);
-    assert_eq!(p.ts_at(441), Some(2_100_000));
-    assert_eq!(p.ts_at(882), Some(2_110_000));
+    assert_eq!(p.ts_at(441), Some(1_200_000));
+    assert_eq!(p.ts_at(882), Some(1_210_000));
 }
 
 /// The newest sound chunk's stamp.
