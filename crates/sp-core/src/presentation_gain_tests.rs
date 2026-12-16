@@ -86,6 +86,9 @@ fn a_save_sends_the_gain_only_when_it_changed() {
     // Not a number: never sent; the field refuses it in Slovak.
     assert_eq!(to_send(Some("-6"), "abc"), None);
     assert_eq!(to_send(Some("-6"), "-"), None);
+    // A word Rust's f64 parse reads as no finite number is no gain either.
+    assert_eq!(to_send(Some("-6"), "inf"), None);
+    assert_eq!(to_send(Some("-6"), "NaN"), None);
 }
 
 #[test]
