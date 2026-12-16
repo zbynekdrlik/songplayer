@@ -314,10 +314,17 @@ the phone, asked again every 2 s, and the other way round).
   packet — a bigger step is a jump in the stamps; L16 big-endian → f32, a
   hole filled with silence of its exact length, overlap dropped, a jump
   over 1 s re-lays the clock; the video clock is laid afresh for a new
-  SSRC (`new_streams`) or a stamp more than 1 s off its arrival (`relays`),
-  never for a depacketizer restart alone — a loss whose stamps run on keeps
-  it; a new sound SSRC lays the sound's; each unit stamped at its OWN RTP
-  time, also one a later packet closed). UxPlay hands both streams out at their
+  SSRC (`new_streams`) or a jump in its own stamps (`relays`, `JumpWatch`):
+  more than 1 s AHEAD of its arrival or more than 1 s back from the packet
+  before at once, more than 1 s BEHIND its arrival only once that holds
+  over `BEHIND_FOR_US` (200 ms) of arrivals — a Wi-Fi stall's late packets
+  come in a loopback burst within milliseconds, keep their own late times
+  and are dropped as late (re-laid on them, they fast-forwarded and could
+  leave lipsync 0.5–1 s off for the session); never for a depacketizer
+  restart alone — a loss whose stamps run on keeps it; a new sound SSRC
+  lays the sound's; a phone clock drifting a whole second from SongPlayer's
+  re-lays the picture only, the sound has its own rule (rare); each unit
+  stamped at its OWN RTP time, also one a later packet closed). UxPlay hands both streams out at their
   presentation times (its default sync), which is why arrival is the
   common clock. The lip-sync this gives is MEASURED on the hall Wi-Fi with
   a real phone, never assumed.
@@ -335,9 +342,14 @@ the phone, asked again every 2 s, and the other way round).
   tooltip), the switch, name and PIN saved by "Uložiť"; refusals in Slovak
   before anything is sent. A PIN the receiver made goes into a blank field
   ONCE (`pin_to_fill`: never the PIN the page loaded, filled or SAVED
-  already — a successful save sets `known` to the PIN it sent), so a second
-  save keeps it and a PIN the operator blanks stays blank while the status
-  moves, until a save of the blank makes a new one. Mock: `airplayRefusal` / `airplayBody`
+  already — a successful save sets `known` by `known_after_save`: the PIN
+  it sent, or for a blank save the PIN the status showed then, since the
+  receiver makes the new one only at its next 1 s tick and the status
+  keeps the old one until then), so a second save keeps it and a PIN the
+  operator blanks stays blank while the status moves, until a save of the
+  blank makes a new one. The mock is late the same way: after a blank
+  PATCH while casting it serves the old PIN for two reads
+  (`late_pin_reads` on `GET /__mock/airplay-casting`). Mock: `airplayRefusal` / `airplayBody`
   (`share.airplay` from the stored settings, PIN 4826 made when none;
   `/__mock/airplay-casting {on}` moves the counters every read);
   spec `e2e/share-airplay.spec.ts`.
