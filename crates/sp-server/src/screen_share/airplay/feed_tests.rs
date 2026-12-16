@@ -619,3 +619,59 @@ fn an_overlap_drop_fades_across_the_splice() {
     // faded only around the splice: full level on both sides of it
     assert_eq!((left[0], left[n - 1]), (0.5, -0.5));
 }
+
+/// Every sample the playout holds, left channel.
+fn playout_left(shared: &ShareShared) -> Vec<f32> {
+    let mut p = shared.playout();
+    let n = p.frames();
+    let mut out = Vec::new();
+    p.take(n, &mut out);
+    out.as_chunks::<2>().0.iter().map(|f| f[0]).collect()
+}
+
+/// The largest step between two neighbouring samples.
+fn largest_step(left: &[f32]) -> f32 {
+    left.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0f32, f32::max)
+}
+
+#[test]
+fn every_discontinuity_of_the_sound_fades_across_its_join() {
+    let mut hard = Vec::new();
+    // (case, second packet: ssrc, RTP time, arrival) after 100 ms at +0.5;
+    // the second is 100 ms at -0.5
+    for (case, ssrc, ts, at) in [
+        // a lost 133-frame piece: under JITTER_FRAMES, spliced
+        ("lost piece", 7, 4_410 + 133, 100_000),
+        // the stamps went on 1.2 s while 2.1 s passed: no re-lay, no fill
+        ("jump over 1 s", 7, 4_410 + 52_920, 2_100_000),
+        // the stamps jumped 5 s: the offset is re-laid
+        ("re-lay", 7, 4_410 + 220_500, 100_000),
+        // UxPlay's pipeline started again
+        ("new SSRC", 9, 4_410, 100_000),
+    ] {
+        let (shared, mut f) = feed();
+        f.on_audio(&rtp_of(7, 96, 1, 0, false, &l16(4_410, 16_384)), 0);
+        f.on_audio(&rtp_of(ssrc, 96, 2, ts, false, &l16(4_410, -16_384)), at);
+        let left = playout_left(&shared);
+        assert_eq!(left.len(), 8_820, "{case}");
+        assert_eq!((left[0], left[8_819]), (0.5, -0.5), "{case}");
+        let step = largest_step(&left);
+        if step > 0.01 {
+            hard.push(format!("{case}: a step of {step}"));
+        }
+    }
+    assert!(hard.is_empty(), "hard joins: {hard:?}");
+}
+
+#[test]
+fn a_one_tick_step_of_the_stamps_never_fades_the_sound() {
+    // jitter is no join: the level never dips (a fade would)
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 16_384)), 0);
+    f.on_audio(&rtp(96, 2, 442, false, &l16(441, 16_384)), 10_000);
+    f.on_audio(&rtp(96, 3, 882, false, &l16(441, 16_384)), 20_000);
+    let left = playout_left(&shared);
+    assert!(left.iter().all(|&x| x == 0.5), "a dip at a one-tick step");
+}
