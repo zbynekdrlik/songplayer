@@ -35,10 +35,12 @@ foreach ($marker in @(
     "songplayer-0001: RTP audio stamped on the phone clock")) {
   if (-not $exeText.Contains($marker)) { throw "uxplay.exe is not the patched build: no '$marker'" }
 }
-if (-not (Test-Path (Join-Path $Bundle "licenses\uxplay-patches\0001-rtp-mode-phone-clock-pts.patch"))) {
-  throw "the bundle does not carry the patch it was built with (GPL source offer)"
+foreach ($f in @("0001-rtp-mode-phone-clock-pts.patch", "build-bundle.sh")) {
+  if (-not (Test-Path (Join-Path $Bundle "licenses\uxplay-patches\$f"))) {
+    throw "the bundle does not carry $f it was built with (GPL source offer)"
+  }
 }
-Write-Host "uxplay.exe is the patched build, its patch in licenses\uxplay-patches"
+Write-Host "uxplay.exe is the patched build, its patch and build script in licenses\uxplay-patches"
 
 $out = Join-Path $env:RUNNER_TEMP "uxplay-smoke.out"
 $err = Join-Path $env:RUNNER_TEMP "uxplay-smoke.err"

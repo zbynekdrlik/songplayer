@@ -92,7 +92,9 @@ jobs:
           set -euo pipefail
           sum="$(sha256sum uxplay-bundle.zip | cut -c1-64)"
           tag="uxplay-${UXPLAY_COMMIT:0:7}-${sum:0:8}"
+          # the release's tag names the commit the bundle was built from (the
+          # GPL source offer: its patches and build script), never main's tip
           gh release create "$tag" uxplay-bundle.zip -R "${{ github.repository }}" \
-            --title "UxPlay bundle ${UXPLAY_COMMIT:0:7}" --prerelease \
+            --target "${{ github.sha }}" --title "UxPlay bundle ${UXPLAY_COMMIT:0:7}" --prerelease \
             --notes "UxPlay ${UXPLAY_COMMIT} built in MSYS2 UCRT64 by run ${{ github.run_id }}. sha256 ${sum}. GPL-3.0; licences in uxplay/licenses/."
           echo "tag=$tag sha256=$sum"

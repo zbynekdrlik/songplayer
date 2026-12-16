@@ -94,13 +94,15 @@ done
 cp "$WORK/UxPlay/LICENSE" "$B/licenses/UxPlay-LICENSE.txt"
 mkdir -p "$B/licenses/uxplay-patches"
 cp "${PATCHES[@]}" "$B/licenses/uxplay-patches/"
+cp "$here/build-bundle.sh" "$B/licenses/uxplay-patches/"
 {
   echo "UxPlay ${UXPLAY_COMMIT} (${UXPLAY_REPO}), GPL-3.0-or-later"
   echo "MODIFIED by SongPlayer (https://github.com/zbynekdrlik/songplayer): uxplay.exe is built from"
   echo "UxPlay ${UXPLAY_COMMIT} with the patches in licenses/uxplay-patches/ applied in name order:"
   for p in "${PATCHES[@]}"; do echo "  $(basename "$p")"; done
-  echo "That is the complete corresponding source of uxplay.exe; the same patches are in"
-  echo "SongPlayer's repository under scripts/uxplay/patches/."
+  echo "That is the complete corresponding source of uxplay.exe. The script that builds it"
+  echo "(MSYS2 UCRT64, cmake + ninja) is licenses/uxplay-patches/build-bundle.sh; the same"
+  echo "patches and script are in SongPlayer's repository under scripts/uxplay/."
   echo "Built with MSYS2 UCRT64. Source of every component below: https://packages.msys2.org/ (each package links its PKGBUILD and upstream source)."
   echo
   find "$B" -type f \( -name '*.dll' -o -name '*.exe' \) ! -name uxplay.exe -printf '%f\n' | sort -u | while read -r f; do

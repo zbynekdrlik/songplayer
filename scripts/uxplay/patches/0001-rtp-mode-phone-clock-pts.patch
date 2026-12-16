@@ -1,6 +1,6 @@
-From 6da073e092cebf756c27b6e7de2cbe5dd0baa3a8 Mon Sep 17 00:00:00 2001
+From 37c74fb227b5754e3dddd381c8b301cf23ba7811 Mon Sep 17 00:00:00 2001
 From: SongPlayer <noreply@songplayer.invalid>
-Date: Wed, 16 Dec 2026 11:58:54 +0100
+Date: Wed, 16 Dec 2026 13:56:47 +0100
 Subject: [PATCH] RTP mode (-vrtp / -artp): stamp the forwarded streams on the
  phone clock
 
@@ -13,26 +13,25 @@ lost frame). A receiver of the two RTP streams cannot place them on one
 clock, so it cannot keep them in lip-sync.
 
 - video_renderer.c, audio_renderer.c: in RTP mode set sync (video) and
-  vsync = async = TRUE (audio), so every buffer carries its ntp_time
-  (phone NTP + the ONE remote_clock_offset both streams share), and give
-  both RTP pipelines start_time NONE and base_time 0 before they ever
-  play, so PTS = ntp_time for good (the pipeline never re-bases).
-  With the payloaders' timestamp-offset=0 perfect-rtptime=false the RTP
-  time is ntp_time x clock-rate mod 2^32 on both streams.
-- uxplay.cpp audio_process: in RTP mode drop a frame whose
-  ntp_time_remote is 0 (before the first sync packet it has no
-  phone-clock time, and it would set remote_clock_offset from 0).
+  vsync = async = TRUE (audio; LPCM too, where it is built), so every
+  buffer carries its ntp_time (phone NTP + the ONE remote_clock_offset
+  both streams share), and give both RTP pipelines start_time NONE and
+  base_time 0 before they ever play, so PTS = ntp_time for good (the
+  pipeline never re-bases). With the payloaders' timestamp-offset=0
+  perfect-rtptime=false the RTP time is ntp_time x clock-rate mod 2^32
+  on both streams.
+- -ca (cover art) would build a JPEG renderer that resets the video's
+  file-static sync; noted where it is set.
 
 Logs 'songplayer-0001: RTP video/audio stamped on the phone clock'.
 Display mode (no -vrtp / -artp) is unchanged.
 ---
- renderers/audio_renderer.c | 11 +++++++++++
- renderers/video_renderer.c | 11 +++++++++++
- uxplay.cpp                 |  6 ++++++
- 3 files changed, 28 insertions(+)
+ renderers/audio_renderer.c | 15 ++++++++++++++-
+ renderers/video_renderer.c | 14 ++++++++++++++
+ 2 files changed, 28 insertions(+), 1 deletion(-)
 
 diff --git a/renderers/audio_renderer.c b/renderers/audio_renderer.c
-index e3b4620..6d0f033 100644
+index e3b4620..45a6256 100644
 --- a/renderers/audio_renderer.c
 +++ b/renderers/audio_renderer.c
 @@ -135,6 +135,7 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
@@ -67,21 +66,35 @@ index e3b4620..6d0f033 100644
          renderer_type[i]->bus = gst_element_get_bus(renderer_type[i]->pipeline);
          renderer_type[i]->appsrc = gst_bin_get_by_name (GST_BIN (renderer_type[i]->pipeline), "audio_source");
          renderer_type[i]->volume = gst_bin_get_by_name (GST_BIN (renderer_type[i]->pipeline), "volume");
+@@ -279,7 +290,9 @@ static void get_renderer_type(unsigned char *ct, int *id) {
+         break;
+     case 3:
+         render_audio = TRUE;
+-	sync = FALSE;
++	/* SongPlayer patch 0001: in RTP mode LPCM is stamped on the phone clock
++	 * too (only built when NFORMATS is 4; UxPlay builds 2) */
++	sync = audio_rtp;
+         break;
+     default:
+         break;
 diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
-index b6c1f1c..a48d9f0 100644
+index b6c1f1c..8e82763 100644
 --- a/renderers/video_renderer.c
 +++ b/renderers/video_renderer.c
-@@ -385,6 +385,9 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+@@ -385,6 +385,12 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
                  } else {
                      g_string_append(launch, "rtph264pay ");
                      g_string_append(launch, rtp_pipeline);
 +                    /* SongPlayer patch 0001: stamp every buffer with its phone-clock
-+                     * time (ntp_time), so the payloader's RTP time is that clock */
++                     * time (ntp_time), so the payloader's RTP time is that clock.
++                     * NOTE: -ca (cover art) builds a JPEG renderer after this one,
++                     * and its branch below resets this file-static sync to false;
++                     * SongPlayer never passes -ca. */
 +                    sync = true;
                  }
              }
              if (!rtp || jpeg_pipeline) {
-@@ -440,6 +443,14 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+@@ -440,6 +446,14 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
              GstClock *clock = gst_system_clock_obtain();
              g_object_set(clock, "clock-type", GST_CLOCK_TYPE_REALTIME, NULL);
              gst_pipeline_use_clock(GST_PIPELINE_CAST(renderer_type[i]->pipeline), clock);
@@ -96,20 +109,3 @@ index b6c1f1c..a48d9f0 100644
              renderer_type[i]->appsrc = gst_bin_get_by_name (GST_BIN (renderer_type[i]->pipeline), "video_source");
              g_assert(renderer_type[i]->appsrc);
              g_object_set(renderer_type[i]->appsrc, "caps", caps, "stream-type", 0, "is-live", TRUE, "format", GST_FORMAT_TIME, NULL);
-diff --git a/uxplay.cpp b/uxplay.cpp
-index 86e84cc..08f80c8 100644
---- a/uxplay.cpp
-+++ b/uxplay.cpp
-@@ -2831,6 +2831,12 @@ extern "C" void audio_process (void *cls, raop_ntp_t *ntp, audio_decode_struct *
-         mux_renderer_push_audio(data->data, data->data_len, data->ntp_time_remote);
-     }
-     if (use_audio) {
-+        if (!data->ntp_time_remote && !audio_rtp_pipeline.empty()) {
-+            /* SongPlayer patch 0001: before the first sync packet a frame has no
-+             * phone-clock time; in RTP mode it is dropped (it would carry no
-+             * presentation time, and would set remote_clock_offset from 0) */
-+            return;
-+        }
-         if (!remote_clock_offset) {
-             uint64_t local_time = (data->ntp_time_local ? data->ntp_time_local : get_local_time());
-             remote_clock_offset = local_time - data->ntp_time_remote;
