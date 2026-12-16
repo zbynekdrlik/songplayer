@@ -28,6 +28,13 @@
 //! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
 //! - #403: `program_ndi_gain_db` takes `""` or a number of dB from −60 to
 //!   +12 (`sp_core::output_gain::checked`); anything else refuses the PATCH.
+//! - #364 round 5: a PATCH that sends the AirPlay switch or the PIN and
+//!   leaves AirPlay on with no PIN (blank sent, or none stored and none
+//!   sent) gets a PIN made in the same write
+//!   (`sp_core::screen_share_airplay::pin_from`), so the page reads it back
+//!   with its save. A name-only PATCH makes none.
+//! - #364 round 6: a PATCH's writes are ONE transaction: all stored or none
+//!   (the switch never without the PIN made with it).
 //! - #355: `audio_fx_profile` takes `snv`, `pp` or `""` only
 //!   (`sp_core::audio_fx_profile::checked`); #358: a PATCH that switches it
 //!   INTO `pp` drops the edits made under `pp`, so PP's copy loads afresh.
@@ -88,6 +95,18 @@ pub async fn prepare(
     pool: &SqlitePool,
     incoming: &HashMap<String, String>,
 ) -> Result<Vec<(String, String)>, String> {
+    prepare_with(pool, incoming, || {
+        sp_core::screen_share_airplay::pin_from(rand::random())
+    })
+    .await
+}
+
+/// [`prepare`] with the PIN maker a test chooses.
+pub async fn prepare_with(
+    pool: &SqlitePool,
+    incoming: &HashMap<String, String>,
+    fresh_pin: impl FnOnce() -> String,
+) -> Result<Vec<(String, String)>, String> {
     let sent: HashMap<String, String> = incoming
         .iter()
         .filter(|(key, value)| !keeps_stored(key, value))
@@ -104,11 +123,55 @@ pub async fn prepare(
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = sp_core::output_gain::checked(key, &value)?; // #403
+        let value = sp_core::screen_share_airplay::checked(key, &value)?; // #364
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));
     }
+    make_airplay_pin(pool, &mut writes, fresh_pin).await;
     Ok(writes)
+}
+
+/// #364: a PATCH that sends the AirPlay switch or the PIN and leaves AirPlay
+/// on with no PIN gets `fresh_pin` in the same write (module doc).
+async fn make_airplay_pin(
+    pool: &SqlitePool,
+    writes: &mut Vec<(String, String)>,
+    fresh_pin: impl FnOnce() -> String,
+) {
+    use sp_core::screen_share_airplay::{
+        self as cfg, SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN,
+    };
+    let sent = |key: &str| {
+        writes
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    let (enabled_sent, pin_sent) = (sent(SETTING_AIRPLAY_ENABLED), sent(SETTING_AIRPLAY_PIN));
+    if enabled_sent.is_none() && pin_sent.is_none() {
+        return;
+    }
+    let stored = |key: &'static str| async move {
+        crate::db::models::get_setting(pool, key)
+            .await
+            .ok()
+            .flatten()
+    };
+    let enabled = match enabled_sent {
+        Some(v) => Some(v),
+        None => stored(SETTING_AIRPLAY_ENABLED).await,
+    };
+    let pin = match pin_sent {
+        Some(v) => Some(v),
+        None => stored(SETTING_AIRPLAY_PIN).await,
+    };
+    if !cfg::enabled(enabled.as_deref()) || cfg::pin(pin.as_deref()).is_some() {
+        return;
+    }
+    let made = fresh_pin();
+    writes.retain(|(k, _)| k != SETTING_AIRPLAY_PIN);
+    writes.push((SETTING_AIRPLAY_PIN.to_string(), made));
 }
 
 // ---------------------------------------------------------------------------
@@ -161,11 +224,23 @@ pub async fn update_settings(
         warn!("settings: loading PP's playlist sound failed: {e}");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    for (key, value) in &writes {
-        if let Err(e) = crate::db::models::set_setting(&state.pool, key, value).await {
-            warn!("update_settings error for key {key}: {e}");
+    // #364 round 6: every write of the PATCH, or none
+    let mut tx = match state.pool.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            warn!("update_settings: starting the write failed: {e}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+    };
+    for (key, value) in &writes {
+        if let Err(e) = crate::db::models::set_setting(&mut *tx, key, value).await {
+            warn!("update_settings error for key {key}: {e} — nothing stored");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    if let Err(e) = tx.commit().await {
+        warn!("update_settings: storing the PATCH failed: {e}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     // #389 review: the push's body carries this gain, so PP pushes again (a
     // node that pushes nowhere ignores it).

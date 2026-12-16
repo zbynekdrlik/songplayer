@@ -1,0 +1,111 @@
+From 37c74fb227b5754e3dddd381c8b301cf23ba7811 Mon Sep 17 00:00:00 2001
+From: SongPlayer <noreply@songplayer.invalid>
+Date: Wed, 16 Dec 2026 13:56:47 +0100
+Subject: [PATCH] RTP mode (-vrtp / -artp): stamp the forwarded streams on the
+ phone clock
+
+In RTP mode UxPlay drops the phone's presentation times before the
+payloaders: the video renderer leaves sync false (no PTS is set, so
+rtph264pay repeats one timestamp on every packet) and the audio
+renderer leaves vsync / async false (the RTP time is the decoder's own
+sample counter from 0, with no link to the phone clock and no gap for a
+lost frame). A receiver of the two RTP streams cannot place them on one
+clock, so it cannot keep them in lip-sync.
+
+- video_renderer.c, audio_renderer.c: in RTP mode set sync (video) and
+  vsync = async = TRUE (audio; LPCM too, where it is built), so every
+  buffer carries its ntp_time (phone NTP + the ONE remote_clock_offset
+  both streams share), and give both RTP pipelines start_time NONE and
+  base_time 0 before they ever play, so PTS = ntp_time for good (the
+  pipeline never re-bases). With the payloaders' timestamp-offset=0
+  perfect-rtptime=false the RTP time is ntp_time x clock-rate mod 2^32
+  on both streams.
+- -ca (cover art) would build a JPEG renderer that resets the video's
+  file-static sync; noted where it is set.
+
+Logs 'songplayer-0001: RTP video/audio stamped on the phone clock'.
+Display mode (no -vrtp / -artp) is unchanged.
+---
+ renderers/audio_renderer.c | 15 ++++++++++++++-
+ renderers/video_renderer.c | 14 ++++++++++++++
+ 2 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/renderers/audio_renderer.c b/renderers/audio_renderer.c
+index e3b4620..45a6256 100644
+--- a/renderers/audio_renderer.c
++++ b/renderers/audio_renderer.c
+@@ -135,6 +135,7 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
+     audio_rtp = (bool) strlen(artp_pipeline);
+     if (audio_rtp) {
+         g_print("*** Audio RTP mode enabled: sending to %s\n", artp_pipeline);
++        g_print("songplayer-0001: RTP audio stamped on the phone clock (base_time 0)\n");
+     }
+ 
+     logger = render_logger;
+@@ -194,6 +195,10 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
+             g_string_append (launch, "audioconvert ! audio/x-raw,format=S16BE,rate=44100,channels=2 ! ");
+             g_string_append (launch, "rtpL16pay ");
+             g_string_append (launch, artp_pipeline);
++            /* SongPlayer patch 0001: stamp every buffer with its phone-clock
++             * time (ntp_time), so the payloader's RTP time is that clock */
++            async = TRUE;
++            vsync = TRUE;
+         }
+         renderer_type[i]->pipeline  = gst_parse_launch(launch->str, &error);
+ 	if (error) {
+@@ -203,6 +208,12 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
+ 
+         g_assert (renderer_type[i]->pipeline);
+         gst_pipeline_use_clock(GST_PIPELINE_CAST(renderer_type[i]->pipeline), clock);
++        if (audio_rtp) {
++            /* SongPlayer patch 0001: base_time 0 for good, as the video's: PTS =
++             * ntp_time on the one axis both RTP streams share */
++            gst_element_set_start_time(renderer_type[i]->pipeline, GST_CLOCK_TIME_NONE);
++            gst_element_set_base_time(renderer_type[i]->pipeline, 0);
++        }
+         renderer_type[i]->bus = gst_element_get_bus(renderer_type[i]->pipeline);
+         renderer_type[i]->appsrc = gst_bin_get_by_name (GST_BIN (renderer_type[i]->pipeline), "audio_source");
+         renderer_type[i]->volume = gst_bin_get_by_name (GST_BIN (renderer_type[i]->pipeline), "volume");
+@@ -279,7 +290,9 @@ static void get_renderer_type(unsigned char *ct, int *id) {
+         break;
+     case 3:
+         render_audio = TRUE;
+-	sync = FALSE;
++	/* SongPlayer patch 0001: in RTP mode LPCM is stamped on the phone clock
++	 * too (only built when NFORMATS is 4; UxPlay builds 2) */
++	sync = audio_rtp;
+         break;
+     default:
+         break;
+diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
+index b6c1f1c..8e82763 100644
+--- a/renderers/video_renderer.c
++++ b/renderers/video_renderer.c
+@@ -385,6 +385,12 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+                 } else {
+                     g_string_append(launch, "rtph264pay ");
+                     g_string_append(launch, rtp_pipeline);
++                    /* SongPlayer patch 0001: stamp every buffer with its phone-clock
++                     * time (ntp_time), so the payloader's RTP time is that clock.
++                     * NOTE: -ca (cover art) builds a JPEG renderer after this one,
++                     * and its branch below resets this file-static sync to false;
++                     * SongPlayer never passes -ca. */
++                    sync = true;
+                 }
+             }
+             if (!rtp || jpeg_pipeline) {
+@@ -440,6 +446,14 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+             GstClock *clock = gst_system_clock_obtain();
+             g_object_set(clock, "clock-type", GST_CLOCK_TYPE_REALTIME, NULL);
+             gst_pipeline_use_clock(GST_PIPELINE_CAST(renderer_type[i]->pipeline), clock);
++            if (rtp && !jpeg_pipeline) {
++                /* SongPlayer patch 0001: base_time 0 for good (start_time NONE keeps
++                 * it across every state change), so PTS = ntp_time = phone NTP +
++                 * remote_clock_offset, the ONE axis the audio RTP stream shares */
++                gst_element_set_start_time(renderer_type[i]->pipeline, GST_CLOCK_TIME_NONE);
++                gst_element_set_base_time(renderer_type[i]->pipeline, 0);
++                logger_log(logger, LOGGER_INFO, "songplayer-0001: RTP video stamped on the phone clock (base_time 0)");
++            }
+             renderer_type[i]->appsrc = gst_bin_get_by_name (GST_BIN (renderer_type[i]->pipeline), "video_source");
+             g_assert(renderer_type[i]->appsrc);
+             g_object_set(renderer_type[i]->appsrc, "caps", caps, "stream-type", 0, "is-live", TRUE, "format", GST_FORMAT_TIME, NULL);

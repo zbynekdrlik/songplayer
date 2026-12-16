@@ -1316,9 +1316,28 @@ app.post("/api/v1/control", (_req, res) => {
 });
 
 // Settings (#229: every secret masked, see `shownSettings`)
+// #364 round 6: the NEXT settings GET only (`/__mock/settings-next-get
+// {fail, delay_ms}`, cleared by `/__mock/settings-reset`): a read-back after a
+// save that fails or comes late.
+let settingsNextGet = null;
+app.post("/__mock/settings-next-get", (req, res) => {
+  settingsNextGet = { fail: !!req.body?.fail, delay_ms: Number(req.body?.delay_ms ?? 0) };
+  res.json({ ok: true });
+});
+
 app.get("/api/v1/settings", (_req, res) => {
   if (maybeFail("settings", res)) return;
-  res.json(shownSettings());
+  const next = settingsNextGet;
+  settingsNextGet = null;
+  const answer = () => {
+    if (next?.fail) {
+      res.status(500).json({ error: "mock: the next settings read fails" });
+    } else {
+      res.json(shownSettings());
+    }
+  };
+  if (next?.delay_ms) setTimeout(answer, next.delay_ms);
+  else answer();
 });
 
 // #233: as the server (`audio_out_config::checked`) — a bad output list or
@@ -1879,6 +1898,64 @@ function ndiGainDb(raw) {
   return String(raw ?? "").trim() === "" || !Number.isFinite(g) ? 0 : Math.min(12, Math.max(-60, g));
 }
 
+// #364: the AirPlay settings, as `sp_core::screen_share_airplay::checked`.
+function airplayRefusal(body) {
+  const e = body.airplay_enabled;
+  if (e !== undefined && !["", "true", "false"].includes(String(e).trim().toLowerCase())) {
+    return "airplay_enabled must be true or false";
+  }
+  const n = body.airplay_name === undefined ? "" : String(body.airplay_name).trim();
+  if (n !== "" && ([...n].length > 40 || n.startsWith("-") || /["\\\u0000-\u001f\u007f]/.test(n))) {
+    return 'airplay_name must be 1 to 40 printable characters without " or \\, not starting with -';
+  }
+  const p = body.airplay_pin === undefined ? "" : String(body.airplay_pin).trim();
+  if (p !== "" && !/^\d{4}$/.test(p)) return "airplay_pin must be four digits";
+  return null;
+}
+
+// #364: a phone casting (`/__mock/airplay-casting {on}`, cleared by
+// `/__mock/settings-reset`): the packet counters move on every read, so the
+// status the page polls changes every second, as on the box.
+let airplayCastingSince = null;
+app.post("/__mock/airplay-casting", (req, res) => {
+  airplayCastingSince = req.body?.on ? Date.now() : null;
+  res.json({ ok: true });
+});
+
+// #364: `share.airplay` from the stored settings, as the receiver's task makes
+// it: running while switched on (a PIN made as the server does when none).
+function airplayBody() {
+  const enabled = String(settings.airplay_enabled ?? "").trim().toLowerCase() === "true";
+  const name = String(settings.airplay_name ?? "").trim() || "SongPlayer";
+  let pin = String(settings.airplay_pin ?? "").trim();
+  if (enabled && !/^\d{4}$/.test(pin)) {
+    pin = "4826";
+    settings.airplay_pin = pin;
+  }
+  return {
+    enabled,
+    state: enabled ? "running" : "off",
+    reason: null,
+    name,
+    pin: /^\d{4}$/.test(pin) ? pin : null,
+    pid: enabled ? 4242 : null,
+    starts: enabled ? 1 : 0,
+    exits: 0,
+    video_packets: airplayCastingSince === null ? 0 : Math.floor((Date.now() - airplayCastingSince) / 100),
+    audio_packets: 0,
+    bad_packets: 0,
+    units: 0,
+    broken_units: 0,
+    lost_packets: 0,
+    filled_frames: 0,
+    stale_frames: 0,
+    relays: 0,
+    refused: 0,
+    new_streams: 0,
+    video_restarts: 0,
+  };
+}
+
 // #229: as the server — a value exactly the mask for a secret setting keeps
 // the stored one (nothing written), any other value replaces it (`""` clears
 // it), and the answer is 204 with NO body.
@@ -1933,6 +2010,7 @@ app.patch("/api/v1/settings", (req, res) => {
     fxProfileRefusal(req.body) ??
     presentationGainRefusal(req.body) ??
     ndiGainRefusal(req.body) ??
+    airplayRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -1953,16 +2031,30 @@ app.patch("/api/v1/settings", (req, res) => {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
+    } else if (key === "airplay_enabled") {
+      settings[key] = String(value).trim().toLowerCase();
     } else if (
       key === "max_resolution" ||
       key === "presentation_gain_db" ||
-      key === "program_ndi_gain_db"
+      key === "program_ndi_gain_db" ||
+      key === "airplay_name" ||
+      key === "airplay_pin"
     ) {
       // stored trimmed, as `format::checked` / `presentation_gain::checked` do
       settings[key] = String(value).trim();
     } else {
       settings[key] = value;
     }
+  }
+  // #364 round 5: AirPlay on with no PIN gets one made in the same write,
+  // as the server's settings PATCH (`api::settings::prepare`).
+  const airplayKeySent = req.body.airplay_enabled !== undefined || req.body.airplay_pin !== undefined;
+  if (
+    airplayKeySent &&
+    String(settings.airplay_enabled ?? "").trim() === "true" &&
+    String(settings.airplay_pin ?? "").trim() === ""
+  ) {
+    settings.airplay_pin = "4826";
   }
   res.status(204).end();
 });
@@ -1976,6 +2068,8 @@ app.post("/__mock/settings-reset", (_req, res) => {
   Object.assign(settings, settingsInitial);
   failModes.settings = false;
   failModes["asio-drivers"] = false;
+  airplayCastingSince = null;
+  settingsNextGet = null;
   outputsSkipped.clear();
   asioHeld.clear();
   asioMeasuring.clear();
@@ -3299,6 +3393,7 @@ function shareBody() {
     refused: shareStats.refused,
     boundaries: 0,
     resyncs: 0,
+    airplay: airplayBody(),
   };
 }
 app.get("/__mock/share-stats", (_req, res) => {

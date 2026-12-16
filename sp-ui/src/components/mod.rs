@@ -41,6 +41,7 @@ pub mod state_block;
 pub mod status_chips;
 pub mod ui_usage_line; // #256 Nastavenia's line about the usage log
 pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
+pub mod share_airplay; // #364 the share page's AirPlay block
 pub mod video_list;
 pub mod presentation_slideshow; // #378 a presentation's slideshow row
 pub mod presentation_trim; // #376 an item's start, end and fade

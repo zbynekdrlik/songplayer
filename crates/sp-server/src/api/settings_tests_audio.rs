@@ -229,3 +229,239 @@ async fn a_presentation_gain_change_asks_for_a_push() {
         "another setting asks for none"
     );
 }
+
+/// #364: the AirPlay settings go through their check: stored clean, a bad
+/// value refuses the whole PATCH with nothing written.
+#[tokio::test]
+async fn the_airplay_settings_are_checked() {
+    use sp_core::screen_share_airplay::{
+        SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME, SETTING_AIRPLAY_PIN,
+    };
+    let state = test_state().await;
+    let (status, _) = patch(
+        &state,
+        &body(&[
+            (SETTING_AIRPLAY_ENABLED, " True "),
+            (SETTING_AIRPLAY_NAME, " Sála "),
+            (SETTING_AIRPLAY_PIN, "0719"),
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for (key, want) in [
+        (SETTING_AIRPLAY_ENABLED, "true"),
+        (SETTING_AIRPLAY_NAME, "Sála"),
+        (SETTING_AIRPLAY_PIN, "0719"),
+    ] {
+        assert_eq!(
+            stored(&state.pool, key).await.as_deref(),
+            Some(want),
+            "{key}"
+        );
+    }
+    let (status, text) = patch(
+        &state,
+        &body(&[(SETTING_AIRPLAY_NAME, "Iná"), (SETTING_AIRPLAY_PIN, "12")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains(SETTING_AIRPLAY_PIN), "{text}");
+    assert_eq!(
+        stored(&state.pool, SETTING_AIRPLAY_NAME).await.as_deref(),
+        Some("Sála"),
+        "nothing written"
+    );
+}
+
+/// #364 round 5 (ROZHODNUTÉ): AirPlay on with no PIN gets one made in the
+/// same PATCH, so the page reads it back with its save.
+#[tokio::test]
+async fn airplay_on_with_no_pin_gets_one_made_in_the_same_patch() {
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+    let four_digits = |p: Option<String>| {
+        p.is_some_and(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    // switched on with a blank PIN
+    let state = test_state().await;
+    let (status, _) = patch(
+        &state,
+        &body(&[(SETTING_AIRPLAY_ENABLED, "true"), (SETTING_AIRPLAY_PIN, "")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(four_digits(stored(&state.pool, SETTING_AIRPLAY_PIN).await));
+    // switched on with no PIN sent and none stored
+    let state = test_state().await;
+    let (status, _) = patch(&state, &body(&[(SETTING_AIRPLAY_ENABLED, "true")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(four_digits(stored(&state.pool, SETTING_AIRPLAY_PIN).await));
+    // already on, the PIN blanked
+    let (status, _) = patch(&state, &body(&[(SETTING_AIRPLAY_PIN, " ")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(four_digits(stored(&state.pool, SETTING_AIRPLAY_PIN).await));
+}
+
+#[tokio::test]
+async fn a_typed_pin_is_kept_and_off_with_a_blank_pin_stays_blank() {
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+    let state = test_state().await;
+    patch(
+        &state,
+        &body(&[
+            (SETTING_AIRPLAY_ENABLED, "true"),
+            (SETTING_AIRPLAY_PIN, "0719"),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        stored(&state.pool, SETTING_AIRPLAY_PIN).await.as_deref(),
+        Some("0719")
+    );
+    patch(
+        &state,
+        &body(&[
+            (SETTING_AIRPLAY_ENABLED, "false"),
+            (SETTING_AIRPLAY_PIN, ""),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        stored(&state.pool, SETTING_AIRPLAY_PIN).await.as_deref(),
+        Some("")
+    );
+}
+
+/// #364 round 5: the PIN made in the PATCH is one of its writes, asked of
+/// the maker only when AirPlay stays on with no PIN after a PATCH that
+/// touches AirPlay.
+#[tokio::test]
+async fn the_made_pin_is_one_of_the_patchs_writes() {
+    use std::collections::HashMap;
+
+    use sp_core::config::SETTING_GEMINI_MODEL;
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+
+    use super::prepare_with;
+    let map = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let writes = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let state = test_state().await;
+    let pool = &state.pool;
+    let never = || -> String { panic!("no PIN is to be made") };
+    // switched on with a blank PIN: the made one replaces the blank
+    let w = prepare_with(
+        pool,
+        &map(&[
+            (SETTING_AIRPLAY_ENABLED, "true"),
+            (SETTING_AIRPLAY_PIN, " "),
+        ]),
+        || "4826".into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        w,
+        writes(&[
+            (SETTING_AIRPLAY_ENABLED, "true"),
+            (SETTING_AIRPLAY_PIN, "4826")
+        ])
+    );
+    // a typed PIN, or AirPlay off: nothing made
+    let w = prepare_with(
+        pool,
+        &map(&[
+            (SETTING_AIRPLAY_ENABLED, "true"),
+            (SETTING_AIRPLAY_PIN, "0719"),
+        ]),
+        never,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        w,
+        writes(&[
+            (SETTING_AIRPLAY_ENABLED, "true"),
+            (SETTING_AIRPLAY_PIN, "0719")
+        ])
+    );
+    let w = prepare_with(pool, &map(&[(SETTING_AIRPLAY_PIN, "")]), never)
+        .await
+        .unwrap();
+    assert_eq!(w, writes(&[(SETTING_AIRPLAY_PIN, "")]));
+    // AirPlay stored on with no PIN: only a PATCH that touches AirPlay
+    // makes one
+    crate::db::models::set_setting(pool, SETTING_AIRPLAY_ENABLED, "true")
+        .await
+        .unwrap();
+    let w = prepare_with(pool, &map(&[(SETTING_GEMINI_MODEL, "m")]), never)
+        .await
+        .unwrap();
+    assert_eq!(w, writes(&[(SETTING_GEMINI_MODEL, "m")]));
+    let w = prepare_with(pool, &map(&[(SETTING_AIRPLAY_PIN, "")]), || "1357".into())
+        .await
+        .unwrap();
+    assert_eq!(w, writes(&[(SETTING_AIRPLAY_PIN, "1357")]));
+    // a stored PIN is kept when only the switch is sent
+    crate::db::models::set_setting(pool, SETTING_AIRPLAY_PIN, "2468")
+        .await
+        .unwrap();
+    let w = prepare_with(pool, &map(&[(SETTING_AIRPLAY_ENABLED, "true")]), never)
+        .await
+        .unwrap();
+    assert_eq!(w, writes(&[(SETTING_AIRPLAY_ENABLED, "true")]));
+}
+
+/// #364 round 6: a PATCH's writes are ONE transaction — a write that fails
+/// leaves none of the others (so the switch is never stored without the PIN
+/// made with it).
+#[tokio::test]
+async fn a_patch_whose_write_fails_stores_none_of_its_keys() {
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+    let state = test_state().await;
+    sqlx::query(
+        "CREATE TRIGGER refuse_zz BEFORE INSERT ON settings WHEN NEW.key = 'zz_refused' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let (status, _) = patch(
+        &state,
+        &body(&[(SETTING_AIRPLAY_ENABLED, "true"), ("zz_refused", "x")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(stored(&state.pool, SETTING_AIRPLAY_ENABLED).await, None);
+    assert_eq!(stored(&state.pool, SETTING_AIRPLAY_PIN).await, None);
+}
+
+#[tokio::test]
+async fn a_name_only_patch_makes_no_pin() {
+    use std::collections::HashMap;
+
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME};
+
+    use super::prepare_with;
+    let state = test_state().await;
+    crate::db::models::set_setting(&state.pool, SETTING_AIRPLAY_ENABLED, "true")
+        .await
+        .unwrap();
+    let sent: HashMap<String, String> = [(SETTING_AIRPLAY_NAME.to_string(), "Sála".to_string())]
+        .into_iter()
+        .collect();
+    let w = prepare_with(&state.pool, &sent, || -> String {
+        panic!("a rename makes no PIN")
+    })
+    .await
+    .unwrap();
+    assert_eq!(w, [(SETTING_AIRPLAY_NAME.to_string(), "Sála".to_string())]);
+}

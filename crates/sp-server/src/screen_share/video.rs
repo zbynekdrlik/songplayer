@@ -153,6 +153,17 @@ impl VideoQueue {
         self.refused |= !ok;
     }
 
+    /// The session these units and pictures are of.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// A unit of the stream was lost (or a new stream began): what follows
+    /// refers to pictures this queue never got, so it waits for a key unit.
+    pub fn gap(&mut self) {
+        self.need_key = true;
+    }
+
     /// Only a key unit makes the picture whole again.
     pub fn needs_key(&self) -> bool {
         self.need_key || self.refused

@@ -143,6 +143,7 @@ exclude_re = [
   #   host_tests.rs runs end to end over an in-memory pipe; the glue runs in
   #   the SNV / PP post-deploy ASIO gates.
   'sp-server/src/audio_host/client_win',
+  'sp-server/src/screen_share/airplay/child_win',  # #364: UxPlay's Windows start (spawn, job, pipes)
   'sp-server/src/audio_host/host_win',
   # -- genlock #146–#151: Windows-only paced pipeline + Python MTL shell-out --
   # playback/pipeline_paced.rs + pipeline_paced_idle.rs: whole modules are
