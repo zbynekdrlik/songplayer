@@ -481,3 +481,7 @@ impl Feed {
 #[cfg(test)]
 #[path = "feed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "feed_scenario_tests.rs"]
+mod scenario_tests;
