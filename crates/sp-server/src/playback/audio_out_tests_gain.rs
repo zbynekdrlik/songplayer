@@ -192,3 +192,41 @@ fn ndi_gain_leaves_the_outputs_alone() {
     outputs.offer(&block);
     assert_eq!(take(&out), block);
 }
+
+/// #403 review item 6: the work of an output's own limiter above 0 dB is
+/// on its status; an output at or below 0 dB shows none.
+#[test]
+fn the_status_counts_the_frames_each_outputs_gain_limiter_scaled() {
+    let (hot, flat_out) = (Arc::new(VbanOut::new()), Arc::new(VbanOut::new()));
+    let outputs = AudioOutputs::new();
+    outputs.replace(vec![
+        at_gain("out-1", hot.clone(), 12.0),
+        at_gain("out-2", flat_out.clone(), 0.0),
+    ]);
+    assert_eq!(outputs.status()[0].gain_limited_frames, 0, "nothing yet");
+    outputs.offer(&flat(0.5)); // 0.5 at +12 dB is 1.99, over the 0.98 ceiling
+    outputs.offer(&flat(0.1)); // 0.1 at +12 dB is 0.398, under it
+    let status = outputs.status();
+    assert_eq!(
+        status[0].gain_limited_frames,
+        1600 + 1600,
+        "the hot block and its tail"
+    );
+    assert_eq!(status[1].gain_limited_frames, 0);
+    let json = serde_json::to_value(&status[0]).unwrap();
+    assert_eq!(json["gain_limited_frames"], 3200);
+}
+
+#[test]
+fn ndi_shows_the_frames_its_gain_limiter_scaled() {
+    let outputs = AudioOutputs::new();
+    assert_eq!(
+        outputs.ndi_gain_limited_frames(),
+        0,
+        "before the first read"
+    );
+    outputs.set_ndi_gain_db(12.0);
+    let mut audio = ndi_audio(0.5);
+    outputs.apply_ndi_gain(Some(&mut audio));
+    assert_eq!(outputs.ndi_gain_limited_frames(), 1600);
+}

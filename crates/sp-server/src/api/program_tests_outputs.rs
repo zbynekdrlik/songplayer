@@ -379,4 +379,6 @@ async fn get_program_shows_each_outputs_gain_and_ndis() {
     let json = get_program(&state).await;
     assert_eq!(json["outputs"][0]["gain_db"], -20.5);
     assert_eq!(json["ndi"]["gain_db"], -12.0);
+    assert_eq!(json["outputs"][0]["gain_limited_frames"], 0);
+    assert_eq!(json["ndi"]["gain_limited_frames"], 0);
 }

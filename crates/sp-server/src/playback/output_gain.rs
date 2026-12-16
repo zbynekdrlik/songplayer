@@ -68,6 +68,12 @@ impl GainStage {
         self.target_db
     }
 
+    /// Frames this stage's own limiter scaled since the stage was built:
+    /// its work above 0 dB, on the status (#403 review item 6).
+    pub fn limited_frames(&self) -> u64 {
+        self.limiter.limited_frames()
+    }
+
     /// Ask for `db`: the gain ramps there from where it plays. The same gain
     /// again changes nothing (a running ramp runs on).
     pub fn set_target_db(&mut self, db: f64) {

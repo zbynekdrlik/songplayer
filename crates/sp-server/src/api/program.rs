@@ -167,6 +167,9 @@ pub struct NdiAnswer {
     #[serde(flatten)]
     pub status: NdiStatus,
     pub gain_db: f64,
+    /// Frames NDI's own gain limiter scaled (#403 review: its work above
+    /// 0 dB is visible).
+    pub gain_limited_frames: u64,
 }
 
 /// The body of `POST /api/v1/program/burn`.
@@ -224,6 +227,7 @@ impl ProgramResponse {
             ndi: NdiAnswer {
                 status: ndi,
                 gain_db: bus.outputs().ndi_gain_db(),
+                gain_limited_frames: bus.outputs().ndi_gain_limited_frames(),
             },
             gpu: bus.max().gpu_status(),
             cut_refused,

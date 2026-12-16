@@ -127,6 +127,9 @@ pub struct OutputStatus {
     pub delay_ms: u32,
     /// #403: the output's own gain, dB (the entry's).
     pub gain_db: f64,
+    /// #403 review: frames the output's own gain limiter scaled since its
+    /// stage was built (0 at or below 0 dB): a gain set too hot shows here.
+    pub gain_limited_frames: u64,
     pub latency_ms: f64,
     /// #289 step 0: the output device's own latency, ms, after SongPlayer
     /// hands it a block (ASIO / Dante: `asio.device_latency_ms`); `None` for
@@ -272,6 +275,7 @@ impl RunningOutput {
             channels: 2,
             delay_ms: e.delay_ms,
             gain_db: e.gain_db,
+            gain_limited_frames: 0,
             latency_ms: vban_latency_ms_at(
                 e.delay_ms,
                 self.built_rate,
@@ -325,6 +329,7 @@ impl RunningOutput {
             channels: 2,
             delay_ms: e.delay_ms,
             gain_db: e.gain_db,
+            gain_limited_frames: 0,
             latency_ms: status.as_ref().map_or(0.0, |s| s.latency_ms),
             device_latency_ms: status.as_ref().and_then(|s| s.device_latency_ms),
             blocks_sent: snap.as_ref().map_or(0, |s| s.blocks_sent),
@@ -440,6 +445,14 @@ impl AudioOutputs {
         was != db
     }
 
+    /// #403 review: frames NDI's own gain limiter scaled (0 before the
+    /// first read).
+    pub fn ndi_gain_limited_frames(&self) -> u64 {
+        lock(&self.ndi_gain)
+            .as_ref()
+            .map_or(0, GainStage::limited_frames)
+    }
+
     /// #403: the gain NDI's audio is asked for, dB (0 before the first read).
     pub fn ndi_gain_db(&self) -> f64 {
         lock(&self.ndi_gain)
@@ -486,9 +499,13 @@ impl AudioOutputs {
     /// with.
     pub fn status(&self) -> Vec<OutputStatus> {
         let network_rate = self.network_rate();
-        self.running()
-            .iter()
-            .map(|o| o.status(network_rate))
+        let list = self.running();
+        let gains = lock(&self.gains);
+        list.iter()
+            .map(|o| OutputStatus {
+                gain_limited_frames: gains.get(&o.entry.id).map_or(0, GainStage::limited_frames),
+                ..o.status(network_rate)
+            })
             .collect()
     }
 

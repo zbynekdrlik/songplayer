@@ -2918,6 +2918,7 @@ function programBody() {
       uyvy_us_p99: 0,
       // #403: NDI SP-program audio's own gain (`program_ndi_gain_db`).
       gain_db: ndiGainDb(settings.program_ndi_gain_db),
+      gain_limited_frames: 0,
       // #305 item 3: SP-program's discoverability (mirrors
       // `ndi_discover::DiscoverStatus`); the mock reads it as listed.
       discoverable: {
@@ -3066,6 +3067,7 @@ function mockAsioOutput(e, network) {
     channels: 2,
     delay_ms: e.delay_ms || 0,
     gain_db: e.gain_db || 0,
+    gain_limited_frames: 0,
     latency_ms: latency,
     blocks_sent: 0,
     blocks_dropped: 0,
@@ -3160,6 +3162,7 @@ function mockOutputs() {
       channels: 2,
       delay_ms: e.delay_ms || 0,
       gain_db: e.gain_db || 0,
+      gain_limited_frames: 0,
       latency_ms: 66.6666 + (e.delay_ms || 0) + (rate === 48000 ? 0 : 1000 / 60),
       blocks_sent: 0,
       blocks_dropped: 0,
