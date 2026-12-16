@@ -27,7 +27,7 @@ pub const MAX_REORDER: u16 = 64;
 /// A gap this long is still a loss inside one stream.
 pub const MAX_GAP: u16 = 1024;
 /// One access unit is bound at 4 MiB (the share's own unit limit).
-pub const MAX_UNIT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_UNIT_BYTES: usize = 4_194_304;
 
 /// One whole access unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,15 +181,16 @@ impl H264Depay {
                     return Err(());
                 }
                 while !rest.is_empty() {
-                    if rest.len() < 2 {
+                    // a size, then that many bytes (an empty NAL: `nal` refuses)
+                    let Some((size, tail)) = rest.split_first_chunk::<2>() else {
+                        return Err(());
+                    };
+                    let n = usize::from(u16::from_be_bytes(*size));
+                    if tail.len() < n {
                         return Err(());
                     }
-                    let n = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
-                    if n == 0 || rest.len() < 2 + n {
-                        return Err(());
-                    }
-                    self.nal(&rest[2..2 + n])?;
-                    rest = &rest[2 + n..];
+                    self.nal(&tail[..n])?;
+                    rest = &tail[n..];
                 }
                 Ok(())
             }
@@ -204,7 +205,8 @@ impl H264Depay {
                     if self.in_fragment {
                         return Err(());
                     }
-                    let nal_header = (first & 0xe0) | (header & 0x1f);
+                    // disjoint bits: a sum (a `|` leaves an equivalent mutant)
+                    let nal_header = (first & 0xe0) + (header & 0x1f);
                     self.nal(&[nal_header])?;
                     self.in_fragment = true;
                 } else if !self.in_fragment {

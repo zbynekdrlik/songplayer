@@ -42,7 +42,6 @@ pub fn status_of(
     child: &ChildStatus,
     feed: &FeedCounts,
     depay: &DepayCounts,
-    foreign: u64,
 ) -> AirplayStatus {
     AirplayStatus {
         enabled: wanted.enabled,
@@ -55,7 +54,7 @@ pub fn status_of(
         exits: child.exits,
         video_packets: feed.video_packets,
         audio_packets: feed.audio_packets,
-        bad_packets: feed.bad_packets + foreign,
+        bad_packets: feed.bad_packets,
         units: depay.units,
         broken_units: depay.broken,
         lost_packets: depay.lost,
@@ -64,6 +63,7 @@ pub fn status_of(
         relays: feed.relays,
         refused: feed.refused,
         new_streams: feed.new_streams,
+        video_restarts: depay.restarts,
     }
 }
 
@@ -160,8 +160,7 @@ pub fn spawn(
                 let f = feed.lock().unwrap_or_else(|p| p.into_inner());
                 (f.counts, f.depay_counts())
             };
-            let foreign = state.foreign.load(std::sync::atomic::Ordering::Relaxed);
-            shared.set_airplay(status_of(&wanted, &supervisor.status, &fc, &dc, foreign));
+            shared.set_airplay(status_of(&wanted, &supervisor.status, &fc, &dc));
         }
         supervisor.stop();
         state.stop.store(true, std::sync::atomic::Ordering::Relaxed);

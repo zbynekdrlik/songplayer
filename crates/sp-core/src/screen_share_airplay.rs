@@ -105,7 +105,7 @@ pub struct AirplayStatus {
     pub exits: u64,
     pub video_packets: u64,
     pub audio_packets: u64,
-    /// Datagrams that were no RTP, or came from another host.
+    /// Datagrams that were no RTP.
     pub bad_packets: u64,
     pub units: u64,
     /// Units dropped for a lost or malformed packet.
@@ -124,6 +124,10 @@ pub struct AirplayStatus {
     /// clock laid afresh.
     #[serde(default)]
     pub new_streams: u64,
+    /// The video depacketizer's restarts (a new SSRC or a far jump of the
+    /// sequence; each is also a new stream).
+    #[serde(default)]
+    pub video_restarts: u64,
 }
 
 /// What the share page says about the receiver, in Slovak (a waiting

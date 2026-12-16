@@ -1909,6 +1909,7 @@ function airplayBody() {
     relays: 0,
     refused: 0,
     new_streams: 0,
+    video_restarts: 0,
   };
 }
 

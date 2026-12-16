@@ -45,6 +45,8 @@ pub const SETTLE_US: i64 = 2_000_000;
 /// The most one packet lowers a settling offset, µs: a larger step is a
 /// jump in the stream's own stamps, never a first packet that came late.
 pub const MAX_SETTLE_STEP_US: i64 = 500_000;
+/// One L16 stereo frame, bytes (two channels of two bytes).
+pub const FRAME_BYTES: usize = 4;
 /// A sound hole longer than this re-lays the clock instead of filling, µs.
 pub const MAX_FILL_US: i64 = 1_000_000;
 
@@ -249,7 +251,7 @@ impl Feed {
             self.counts.bad_packets += 1;
             return;
         };
-        if p.payload.len() % (2 * AUDIO_CHANNELS) != 0 {
+        if p.payload.len() % FRAME_BYTES != 0 {
             self.counts.bad_packets += 1;
             return;
         }
@@ -265,7 +267,7 @@ impl Feed {
         }
         self.audio_ssrc = Some(p.ssrc);
         let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
-        let frames = (p.payload.len() / (2 * AUDIO_CHANNELS)) as i64;
+        let frames = (p.payload.len() / FRAME_BYTES) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
         let mut skip = 0usize;
         if let Some(next_us) = self.audio_next {
@@ -313,7 +315,7 @@ impl Feed {
         }
         self.samples.clear();
         self.samples.extend(
-            payload[skip * 2 * AUDIO_CHANNELS..]
+            payload[skip * FRAME_BYTES..]
                 .as_chunks::<2>()
                 .0
                 .iter()

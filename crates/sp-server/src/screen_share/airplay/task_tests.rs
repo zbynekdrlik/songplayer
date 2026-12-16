@@ -99,7 +99,7 @@ fn the_status_carries_every_part() {
         stale: 12,
         restarts: 13,
     };
-    let s = status_of(&wanted, &child, &feed, &depay, 2);
+    let s = status_of(&wanted, &child, &feed, &depay);
     assert_eq!(
         s,
         AirplayStatus {
@@ -113,7 +113,7 @@ fn the_status_carries_every_part() {
             exits: 1,
             video_packets: 10,
             audio_packets: 20,
-            bad_packets: 5,
+            bad_packets: 3,
             units: 8,
             broken_units: 9,
             lost_packets: 11,
@@ -122,6 +122,7 @@ fn the_status_carries_every_part() {
             relays: 7,
             refused: 4,
             new_streams: 1,
+            video_restarts: 13,
         }
     );
     let off = Wanted {
@@ -129,7 +130,7 @@ fn the_status_carries_every_part() {
         pin: String::new(),
         ..wanted
     };
-    assert_eq!(status_of(&off, &child, &feed, &depay, 0).pin, None);
+    assert_eq!(status_of(&off, &child, &feed, &depay).pin, None);
 }
 
 #[test]

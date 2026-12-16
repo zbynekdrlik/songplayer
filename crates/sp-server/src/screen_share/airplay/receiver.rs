@@ -1,11 +1,12 @@
 //! #364: the two loopback UDP sockets UxPlay forwards to — one thread each
 //! (`airplay-video`, `airplay-audio`), both feeding the one [`Feed`].
 //!
-//! Bound to 127.0.0.1 only (UxPlay runs on the same PC); a datagram from any
-//! other source is dropped and counted. Each thread wakes at least every
+//! Bound to 127.0.0.1 only (UxPlay runs on the same PC), so only this PC
+//! reaches them. Each thread wakes at least every
 //! 100 ms to end an idle session ([`Feed::tick`]). The receive buffers are
 //! raised to 4 MiB: a key picture's burst is hundreds of packets at once.
 
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,8 +20,8 @@ use super::feed::Feed;
 pub const VIDEO_PORT: u16 = 5600;
 /// UxPlay's `-artp` destination port.
 pub const AUDIO_PORT: u16 = 5602;
-/// The socket receive buffer asked for, bytes.
-pub const RECV_BUFFER: usize = 4 * 1024 * 1024;
+/// The socket receive buffer asked for, bytes (4 MiB).
+pub const RECV_BUFFER: usize = 4_194_304;
 const WAKE: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +43,6 @@ impl Stream {
 #[derive(Debug, Default)]
 pub struct ReceiverState {
     pub stop: AtomicBool,
-    pub foreign: AtomicU64,
     pub bound: AtomicU64,
 }
 
@@ -56,6 +56,17 @@ pub fn bind(port: u16) -> std::io::Result<UdpSocket> {
     let s: UdpSocket = s.into();
     s.set_read_timeout(Some(WAKE))?;
     Ok(s)
+}
+
+/// Whether a receive error leaves the socket usable: the 100 ms wake
+/// (`WouldBlock` / `TimedOut`), or Windows reporting an ICMP
+/// port-unreachable of an earlier send as a receive error. Anything else
+/// ends the receiver.
+pub fn goes_on_after(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset
+    )
 }
 
 /// Receive on `socket` until `state.stop`.
@@ -72,24 +83,15 @@ pub fn run(
         let now = now_us();
         let mut f = feed.lock().unwrap_or_else(|p| p.into_inner());
         match got {
-            Ok((n, from)) if from.ip().is_loopback() => match stream {
+            Ok((n, _)) => match stream {
                 Stream::Video => f.on_video(&buf[..n], now),
                 Stream::Audio => f.on_audio(&buf[..n], now),
             },
-            Ok(_) => {
-                state.foreign.fetch_add(1, Ordering::Relaxed);
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            // Windows reports an ICMP port-unreachable of an earlier send on
-            // a UDP socket as a receive error; nothing is lost by going on.
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
-                error!(?stream, %e, "airplay: receiving failed — the receiver stops");
-                break;
+                if !goes_on_after(e.kind()) {
+                    error!(?stream, %e, "airplay: receiving failed — the receiver stops");
+                    break;
+                }
             }
         }
         f.tick(now);
