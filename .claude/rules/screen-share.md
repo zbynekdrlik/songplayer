@@ -315,7 +315,10 @@ the phone, asked again every 2 s, and the other way round).
   hole filled with silence of its exact length, overlap dropped, a jump
   over 1 s re-lays the clock; the video clock is laid afresh for a new
   SSRC (`new_streams`) or a jump in its own stamps (`relays`, `JumpWatch`):
-  more than 1 s AHEAD of its arrival or more than 1 s back from the packet
+  more than `MAX_SETTLE_STEP_US` (0.5 s, the most the settling lowers a
+  stamp by: a 0.5–1 s offset fell between the two and stayed for the
+  session, e.g. a first picture 0.7 s late) AHEAD of its arrival or more
+  than 1 s back from the packet
   before at once, more than 1 s BEHIND its arrival only once that holds
   over `BEHIND_FOR_US` (200 ms) of arrivals — a Wi-Fi stall's late packets
   come in a loopback burst within milliseconds, keep their own late times
@@ -331,27 +334,30 @@ the phone, asked again every 2 s, and the other way round).
 - **Settings** (`sp_core::screen_share_airplay`): `airplay_enabled` (only
   `true` is on; OFF by default on every node), `airplay_name` (blank =
   SongPlayer, ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
-  would read it as an option), `airplay_pin` (4 digits; a
-  switched-on receiver with none gets one made and stored), all checked in
-  the settings PATCH. `share.airplay` on `GET /api/v1/program`
+  would read it as an option), `airplay_pin` (4 digits), all checked in
+  the settings PATCH. A PATCH that sends an AirPlay key and leaves AirPlay
+  on with no PIN gets one made IN THE SAME WRITE (`api::settings::prepare`
+  → `prepare_with`, the maker injected for tests, `pin_from` of random
+  bytes in production); the receiver's task still makes one for a box
+  switched on before that. `share.airplay` on `GET /api/v1/program`
   (`AirplayStatus`: state, reason, name, PIN, pid, starts / exits, packet /
   unit / loss / fill counts).
 - **UI**: `/zdielat`'s AirPlay block (`components/share_airplay.rs`): the
   line how to cast (`status_line_sk`: Ovládacie centrum → Zrkadlenie
   obrazovky → name, PIN; a waiting receiver's English reason only in the
   tooltip), the switch, name and PIN saved by "Uložiť"; refusals in Slovak
-  before anything is sent. A PIN the receiver made goes into a blank field
-  ONCE (`pin_to_fill`: never the PIN the page loaded, filled or SAVED
-  already — a successful save sets `known` by `known_after_save`: the PIN
-  it sent, or for a blank save the PIN the status showed then, since the
-  receiver makes the new one only at its next 1 s tick and the status
-  keeps the old one until then), so a second save keeps it and a PIN the
-  operator blanks stays blank while the status moves, until a save of the
-  blank makes a new one. The mock is late the same way: after a blank
-  PATCH while casting it serves the old PIN for two reads
-  (`late_pin_reads` on `GET /__mock/airplay-casting`). Mock: `airplayRefusal` / `airplayBody`
-  (`share.airplay` from the stored settings, PIN 4826 made when none;
-  `/__mock/airplay-casting {on}` moves the counters every read);
+  before anything is sent. The fields show the AirPlay keys AS STORED:
+  read at the start and again after every successful save (`read_back`,
+  the settings-section pattern), so a blank PIN saved with AirPlay on
+  comes back as the PIN the save made. The PIN field is NEVER filled from
+  the polled status (ROZHODNUTÉ, #364 round 5: three review rounds of
+  races — a late status, a slow PATCH, a blank right after a typed save —
+  all came from that fill; `pin_to_fill` / `known_after_save` and the
+  Effect are deleted, do not bring them back); only the status LINE shows
+  the live PIN. Mock: `airplayRefusal` / `airplayBody` (`share.airplay`
+  from the stored settings, PIN 4826 made when none), its PATCH makes
+  4826 as the server does; `/__mock/airplay-casting {on}` moves the
+  counters every read;
   spec `e2e/share-airplay.spec.ts`.
 - **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
   off passes (logged); on needs `running` with a pid that listens on TCP
