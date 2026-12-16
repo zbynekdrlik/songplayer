@@ -308,25 +308,28 @@ the phone, asked again every 2 s, and the other way round).
   lock — a session check under the session lock alone let a released
   session's late call into the next session's queue; the depacketizer's
   counts run on across sessions, `new_session` forgets only the stream),
-  `feed.rs` (the session: the
-  first packet claims, 3 s quiet releases; each RTP clock laid on the
-  arrival clock at its smallest offset of its first 2 s, at most 0.5 s per
-  packet — a bigger step is a jump in the stamps; L16 big-endian → f32, a
-  hole filled with silence of its exact length, overlap dropped, a jump
-  over 1 s re-lays the clock; the video clock is laid afresh for a new
-  SSRC (`new_streams`) or a jump in its own stamps (`relays`, `JumpWatch`):
-  more than `MAX_SETTLE_STEP_US` (0.5 s, the most the settling lowers a
-  stamp by: a 0.5–1 s offset fell between the two and stayed for the
-  session, e.g. a first picture 0.7 s late) AHEAD of its arrival or more
-  than 1 s back from the packet
-  before at once, more than 1 s BEHIND its arrival only once that holds
-  over `BEHIND_FOR_US` (200 ms) of arrivals — a Wi-Fi stall's late packets
-  come in a loopback burst within milliseconds, keep their own late times
-  and are dropped as late (re-laid on them, they fast-forwarded and could
-  leave lipsync 0.5–1 s off for the session); never for a depacketizer
-  restart alone — a loss whose stamps run on keeps it; a new sound SSRC
-  lays the sound's; a phone clock drifting a whole second from SongPlayer's
-  re-lays the picture only, the sound has its own rule (rare); each unit
+  `feed.rs` (the session: the first packet claims, 3 s quiet releases;
+  ONE arrival-timeline rule for BOTH streams, `Timeline` = `StreamClock`
+  + `JumpWatch` (ROZHODNUTÉ #364 round 6: the picture and the sound with
+  rules of their own kept leaking lipsync — the sound's first packet 0.7 s
+  late left it 0.7 s off with 30 429 frames filled, both late re-laid the
+  picture alone): each RTP clock laid on the arrival clock at its smallest
+  offset of its first 2 s, lowered by at most `MAX_SETTLE_STEP_US` (0.5 s)
+  a packet, and laid afresh on a jump in its own stamps (`relays`) — more
+  than 0.5 s AHEAD of its arrival (the most the settling lowers by, so no
+  0.5–1 s offset falls between the two) or more than 1 s back from the
+  packet before at once, more than 1 s BEHIND its arrival only once that
+  holds over `BEHIND_FOR_US` (200 ms) of arrivals: a Wi-Fi stall's late
+  packets come in a loopback burst within milliseconds, keep their own
+  late times and are dropped as late (re-laid on them, they fast-forwarded
+  and could leave lipsync 0.5–1 s off for the session); never for a
+  depacketizer restart alone (a loss whose stamps run on keeps it); a new
+  SSRC lays its stream's timeline afresh (`new_streams`). Residual: an
+  offset under 0.5 s that appears AFTER the settling window stays until
+  the next re-lay. The SOUND keeps its continuity on top: L16 big-endian →
+  f32, a hole filled with silence of its exact length, overlap dropped, a
+  hole or overlap over 1 s re-lays its timeline on that packet, and every
+  re-lay forgets the next frame's stamp (no fill across it). Each unit
   stamped at its OWN RTP time, also one a later packet closed). UxPlay hands both streams out at their
   presentation times (its default sync), which is why arrival is the
   common clock. The lip-sync this gives is MEASURED on the hall Wi-Fi with
@@ -335,21 +338,30 @@ the phone, asked again every 2 s, and the other way round).
   `true` is on; OFF by default on every node), `airplay_name` (blank =
   SongPlayer, ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
   would read it as an option), `airplay_pin` (4 digits), all checked in
-  the settings PATCH. A PATCH that sends an AirPlay key and leaves AirPlay
-  on with no PIN gets one made IN THE SAME WRITE (`api::settings::prepare`
+  the settings PATCH. A PATCH that sends the AirPlay switch or the PIN
+  (a name-only PATCH makes none) and leaves AirPlay on with no PIN gets
+  one made IN THE SAME WRITE (`api::settings::prepare`
   → `prepare_with`, the maker injected for tests, `pin_from` of random
   bytes in production); the receiver's task still makes one for a box
-  switched on before that. `share.airplay` on `GET /api/v1/program`
+  switched on before that. A PATCH's writes are ONE SQLite transaction
+  (`update_settings`, `set_setting` takes any `SqliteExecutor`): all or
+  none, so the switch is never stored without the PIN made with it.
+  `share.airplay` on `GET /api/v1/program`
   (`AirplayStatus`: state, reason, name, PIN, pid, starts / exits, packet /
   unit / loss / fill counts).
 - **UI**: `/zdielat`'s AirPlay block (`components/share_airplay.rs`): the
   line how to cast (`status_line_sk`: Ovládacie centrum → Zrkadlenie
   obrazovky → name, PIN; a waiting receiver's English reason only in the
   tooltip), the switch, name and PIN saved by "Uložiť"; refusals in Slovak
-  before anything is sent. The fields show the AirPlay keys AS STORED:
-  read at the start and again after every successful save (`read_back`,
-  the settings-section pattern), so a blank PIN saved with AirPlay on
-  comes back as the PIN the save made. The PIN field is NEVER filled from
+  before anything is sent. A save sends ONLY the fields that differ from
+  what the panel last read (`PanelValues::changes`, #229): a tab opened
+  before another one saved never puts an old PIN back; nothing changed =
+  nothing sent ("Nič sa nezmenilo — nie je čo uložiť."). The fields show
+  the AirPlay keys AS STORED: read at the start and again after every
+  successful save (the settings-section pattern; the save stays busy
+  until that read-back lands, and one that fails reads "Uložené, ale
+  nastavenia sa nenačítali — obnovte stránku." with saving off), so a
+  blank PIN saved with AirPlay on comes back as the PIN the save made. The PIN field is NEVER filled from
   the polled status (ROZHODNUTÉ, #364 round 5: three review rounds of
   races — a late status, a slow PATCH, a blank right after a typed save —
   all came from that fill; `pin_to_fill` / `known_after_save` and the
@@ -357,7 +369,8 @@ the phone, asked again every 2 s, and the other way round).
   the live PIN. Mock: `airplayRefusal` / `airplayBody` (`share.airplay`
   from the stored settings, PIN 4826 made when none), its PATCH makes
   4826 as the server does; `/__mock/airplay-casting {on}` moves the
-  counters every read;
+  counters every read; `/__mock/settings-next-get {fail, delay_ms}` fails
+  or holds the next settings GET (a read-back);
   spec `e2e/share-airplay.spec.ts`.
 - **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
   off passes (logged); on needs `running` with a pid that listens on TCP
