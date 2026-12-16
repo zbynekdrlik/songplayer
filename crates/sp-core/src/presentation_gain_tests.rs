@@ -73,9 +73,17 @@ fn a_save_sends_the_gain_only_when_it_changed() {
     assert_eq!(to_send(None, ""), None);
     assert_eq!(to_send(Some(""), " 0 "), None);
     assert_eq!(to_send(Some("-6"), "-6.0"), None);
-    assert_eq!(to_send(Some("-6"), ""), Some(String::new()), "back to 0 dB");
+    // #403 review: a blank field is never sent (a number input reports
+    // unreadable text as "", and "" stored is 0 dB): 0 dB is typed as 0.
+    assert_eq!(to_send(Some("-6"), ""), None);
+    assert_eq!(
+        to_send(Some("-6"), "0"),
+        Some("0".to_string()),
+        "back to 0 dB"
+    );
     assert_eq!(to_send(None, " -6 "), Some("-6".to_string()));
     assert_eq!(to_send(Some("-6"), "-3"), Some("-3".to_string()));
-    // Not a number: sent as typed, so the server says why.
-    assert_eq!(to_send(Some("-6"), "abc"), Some("abc".to_string()));
+    // Not a number: never sent; the field refuses it in Slovak.
+    assert_eq!(to_send(Some("-6"), "abc"), None);
+    assert_eq!(to_send(Some("-6"), "-"), None);
 }
