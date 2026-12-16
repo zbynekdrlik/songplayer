@@ -80,8 +80,11 @@ fn a_save_sends_the_gain_only_when_it_changed() {
     assert_eq!(to_send(Some("-20"), "-18"), Some("-18".to_string()));
     assert_eq!(to_send(Some("-20"), "-6,5"), Some("-6.5".to_string()));
     assert_eq!(to_send(None, "3"), Some("3".to_string()));
-    // A blank field over a stored gain clears it to 0 dB.
-    assert_eq!(to_send(Some("-20"), " "), Some(String::new()));
-    // What does not read goes as typed: the server names the problem.
-    assert_eq!(to_send(Some("-20"), "abc"), Some("abc".to_string()));
+    // #403 review: a blank or unreadable field is never sent. A number input
+    // reports "-", "1e" or "−20" as "", and "" would store 0 dB: PP's NDI at
+    // −20 dB would jump +20 dB. The field refuses it in Slovak instead.
+    assert_eq!(to_send(Some("-20"), " "), None);
+    assert_eq!(to_send(Some("-20"), ""), None);
+    assert_eq!(to_send(Some("-20"), "abc"), None);
+    assert_eq!(to_send(None, "-"), None);
 }

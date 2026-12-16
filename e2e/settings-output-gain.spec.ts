@@ -134,6 +134,30 @@ test("the NDI SP-program audio gain is saved on change and read back after a rel
   expect(realConsoleErrors()).toEqual([]);
 });
 
+// #403 review: a number input reports unreadable text ("-", "1e") as "", and
+// "" stored is 0 dB, so a stored −20 dB would jump +20 dB. A blank NDI gain
+// is refused in Slovak, the form's save is blocked, nothing changes.
+test("a blank NDI gain is refused in Slovak and never saved as 0 dB (#403)", async ({
+  page,
+  request,
+}) => {
+  const seeded = await request.patch("/api/v1/settings", { data: { program_ndi_gain_db: "-20" } });
+  expect(seeded.status()).toBe(204);
+  const patches = settingsPatches(page);
+  await openOutputs(page);
+  const input = page.locator('[data-testid="settings-program-ndi-gain-input"]');
+  await expect(input).toHaveValue("-20");
+  await input.fill("");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const refusal = "Zisk zvuku NDI SP-program musí byť číslo od −60 do +12 dB";
+  await expect(page.locator('[data-testid="settings-program-ndi-gain-error"]')).toHaveText(refusal);
+  await expect(page.getByTestId("settings-save-status")).toHaveText(refusal);
+  expect(patches).toHaveLength(0);
+  const program = await (await request.get("/api/v1/program")).json();
+  expect(program.ndi.gain_db).toBe(-20);
+  expect(realConsoleErrors()).toEqual([]);
+});
+
 test("the server's rules refuse a bad NDI gain (#403)", async ({ request }) => {
   for (const bad of ["13", "abc"]) {
     const answer = await request.patch("/api/v1/settings", { data: { program_ndi_gain_db: bad } });
