@@ -4,48 +4,39 @@
 //!   for [`SHARER_NAME`] on the LAN path; 3 s with no packet
 //!   ([`IDLE_END_US`]) releases it. While a notebook shares, the phone is
 //!   refused (counted by the share), and asked again at most every 2 s.
-//! - **Stamps — lipsync by construction** (ROZHODNUTÉ #364 round 7: rules
-//!   of each stream's own kept leaking lipsync): ONE session timeline
-//!   ([`SessionTimeline`]) holds ONE offset, phone time → local time, and
-//!   both streams stand on it; each stream keeps only its RTP → phone-time
-//!   mapping ([`StreamMap`], video 90 kHz, sound 44.1 kHz), anchored at its
-//!   first packet onto the session's phone clock as it runs then (the
-//!   session's first packet: its arrival). UxPlay hands both streams out at
-//!   their presentation times, so arrival is the common clock the share's
-//!   picture placement needs (#360).
-//!   - **Continuous decisions move the SHARED offset**, so the picture and
-//!     the sound always move together: in the session's first 2 s
-//!     ([`SETTLE_US`]) a stamp up to [`MAX_SETTLE_STEP_US`] ahead of its
-//!     arrival lowers the offset to it; a stamp more than that ahead re-lays
-//!     the offset on it at once; a stream's stamps more than 1 s
-//!     ([`MAX_FILL_US`]) BEHIND their arrival re-lay it only once that held
-//!     over [`BEHIND_FOR_US`] of that stream's arrivals — a Wi-Fi stall's
-//!     late packets arrive together over loopback within milliseconds, keep
-//!     their own (late) times and are dropped as late, never fast-forwarded.
-//!     A phone clock drifting a whole second re-lays both at the same
-//!     instant (`relays`).
-//!   - **A discontinuity of ONE stream re-anchors only that stream** onto
-//!     the session's phone clock as it runs: a new SSRC (`new_streams`), or
-//!     its own stamps jumping against its previous one — more than 1 s back,
-//!     or more than 1 s further on than the arrival time that passed (a
-//!     pause whose stamps run on, or late packets, are no jump). Counted in
-//!     `relays`.
-//!   - Residuals: a stream whose FIRST packet comes late while the other's
-//!     is on time is anchored late by that much (UxPlay starts both
-//!     together); an offset under 0.5 s that appears after the settling
-//!     window stays until the next re-lay.
+//! - **Stamps — the phone's own clock** (ROZHODNUTÉ #364 round 8, which
+//!   replaced every rule that inferred timing from ARRIVAL): the patched
+//!   UxPlay (`scripts/uxplay/patches/0001-…`) stamps BOTH forwarded streams
+//!   with the phone-clock time it renders them at (phone NTP + its one
+//!   `remote_clock_offset`), and the payloaders (`timestamp-offset=0
+//!   perfect-rtptime=false`) send that time × 90 000 / × 44 100 mod 2^32.
+//!   In units of 1 / [`UNITS_PER_S`] s (a video tick is 49, a sound tick
+//!   100) both RTP times are therefore the SAME clock mod 2^32 units
+//!   (973.9 s): each stamp is unwrapped to the value nearest the session's
+//!   newest one ([`SessionTimeline`]), so picture and sound stand on one
+//!   axis whatever their unrelated 32-bit numbers.
+//!   - **ONE offset**, phone time → local time, is set once, at the
+//!     session's first packet, from its arrival. Arrival never moves it
+//!     again, so picture and sound keep the phone's own relation exactly
+//!     (lipsync by construction), and the phone's drift against the PC
+//!     moves both alike.
+//!   - **One rule**: a stamp more than [`RELAY_US`] (1 s) off its arrival,
+//!     either way and in either stream, re-lays that single offset on it for
+//!     both (UxPlay re-laying its own offset, a phone clock drifted a whole
+//!     second, a stall's backlog over 1 s; counted in `relays`).
+//!   - A new SSRC (UxPlay's pipeline started again, `new_streams`) restarts
+//!     the depacketizer and forgets the sound's continuity, never the
+//!     timeline: its stamps are on the same phone clock.
 //! - **Sound:** L16 big-endian stereo → `f32`; a hole in the RTP stamps (a
 //!   lost packet) is filled with silence of exactly its length (the buffer
 //!   fades around it), sound at or behind the stamps already taken is
 //!   dropped; a hole or overlap over 1 s is neither filled nor dropped (the
 //!   next frame's stamp is forgotten, NO timeline moves), and so is the
-//!   first packet after any re-lay or re-anchor.
+//!   first packet after a re-lay or a new sound stream.
 //! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
 //!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
 //!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
 //!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
-//!   A new SSRC lays its timeline afresh; a loss of packets whose stamps run
-//!   on keeps it.
 
 use std::sync::Arc;
 
@@ -53,7 +44,7 @@ use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
 use tracing::{info, warn};
 
 use super::h264_depay::{Event, Events, H264Depay};
-use super::rtp::{self, Unwrap};
+use super::rtp;
 use crate::screen_share::ShareShared;
 use crate::screen_share::audio_stage::SharePath;
 use crate::screen_share::video::AccessUnit;
@@ -68,131 +59,66 @@ pub const AUDIO_RATE: u32 = 44_100;
 pub const IDLE_END_US: i64 = 3_000_000;
 /// A refused claim is asked again after this long, µs.
 pub const REFUSED_RETRY_US: i64 = 2_000_000;
-/// How long a stream's clock keeps lowering its offset, µs.
-pub const SETTLE_US: i64 = 2_000_000;
-/// The most one packet lowers a settling offset, µs: a larger step is a
-/// jump in the stream's own stamps, never a first packet that came late.
-pub const MAX_SETTLE_STEP_US: i64 = 500_000;
 /// One L16 stereo frame, bytes (two channels of two bytes).
 pub const FRAME_BYTES: usize = 4;
-/// A stamp over [`MAX_FILL_US`] behind its arrival for this long
-/// (arrival time, µs) is a jump; a shorter run is a burst of late packets.
-pub const BEHIND_FOR_US: i64 = 200_000;
-/// A sound hole longer than this re-lays the clock instead of filling, µs.
+/// A sound hole or overlap longer than this is neither filled nor dropped, µs.
 pub const MAX_FILL_US: i64 = 1_000_000;
+/// A stamp further than this from its arrival re-lays the offset, µs.
+pub const RELAY_US: i64 = 1_000_000;
+/// The common clock of both RTP times: the least common multiple of
+/// 90 000 and 44 100 Hz, so a tick of either is a whole number of units.
+pub const UNITS_PER_S: i64 = 4_410_000;
+/// Units per tick of the picture's 90 kHz clock.
+pub const VIDEO_UNITS: i64 = UNITS_PER_S / VIDEO_CLOCK;
+/// Units per tick of the sound's 44.1 kHz clock.
+pub const AUDIO_UNITS: i64 = UNITS_PER_S / AUDIO_RATE as i64;
 
 /// What a stamp did to the timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Laid {
-    /// The stream ran on (a settling step included).
+    /// Placed by the offset as it stands.
     Kept,
-    /// The stream's first packet (after a session claim or a new SSRC).
+    /// The session's first packet: the offset is set from its arrival.
     Anchored,
-    /// The SHARED offset was laid afresh: both streams moved.
+    /// More than [`RELAY_US`] off its arrival: the offset was laid afresh on
+    /// it (both streams move).
     Relaid,
-    /// This stream's own stamps jumped: its mapping alone re-anchored.
-    Reanchored,
-}
-
-/// One stream's RTP → phone-time mapping (module doc).
-#[derive(Clone, Copy, Debug)]
-pub struct StreamMap {
-    rate: i64,
-    unwrap: Unwrap,
-    /// (RTP ticks, phone time µs) it is anchored at.
-    anchor: Option<(i64, i64)>,
-    /// Its previous packet: (arrival, phone time), µs.
-    prev: Option<(i64, i64)>,
-    /// Since when (arrival, µs) its stamps are over 1 s behind their arrival.
-    behind_since: Option<i64>,
-}
-
-impl StreamMap {
-    pub fn new(rate: i64) -> Self {
-        Self {
-            rate,
-            unwrap: Unwrap::default(),
-            anchor: None,
-            prev: None,
-            behind_since: None,
-        }
-    }
-
-    /// Forget the stream (a new SSRC): its next packet anchors it afresh.
-    pub fn forget(&mut self) {
-        *self = Self::new(self.rate);
-    }
 }
 
 /// The session's ONE timeline: local time = phone time + offset (module doc).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SessionTimeline {
+    /// Local µs − phone µs.
     offset: i64,
-    /// The session's first arrival: its settling window starts there.
-    started: Option<i64>,
-    /// The newest packet of either stream: (arrival, phone time), µs.
-    last: Option<(i64, i64)>,
+    /// The newest stamp's phone time, units: each stamp unwraps nearest it.
+    reference: Option<i64>,
 }
 
 impl SessionTimeline {
-    /// The stamp of `stream`'s RTP time `ts` that arrived at `arrival`.
-    pub fn stamp(&mut self, stream: &mut StreamMap, ts: u32, arrival: i64) -> (i64, Laid) {
-        let ticks = stream.unwrap.next(ts);
-        let started = *self.started.get_or_insert(arrival);
-        let Some((ticks0, phone0)) = stream.anchor else {
-            return (self.anchor(stream, ticks, arrival), Laid::Anchored);
+    /// The stamp of an RTP time `ts` whose tick is `units` units long
+    /// ([`VIDEO_UNITS`] / [`AUDIO_UNITS`]), arrived at `arrival` µs.
+    pub fn stamp(&mut self, units: i64, ts: u32, arrival: i64) -> (i64, Laid) {
+        let raw = i64::from(ts) * units;
+        let Some(newest) = self.reference else {
+            self.reference = Some(raw);
+            self.offset = arrival - to_us(raw);
+            return (arrival, Laid::Anchored);
         };
-        let phone = phone0 + (ticks - ticks0) * 1_000_000 / stream.rate;
-        if stream.prev.is_some_and(|(at, prev)| {
-            prev - phone > MAX_FILL_US || phone - prev > arrival - at + MAX_FILL_US
-        }) {
-            return (self.anchor(stream, ticks, arrival), Laid::Reanchored);
-        }
-        stream.prev = Some((arrival, phone));
-        self.last = Some((arrival, phone));
-        let stamp = phone + self.offset;
-        let ahead = stamp - arrival;
-        if arrival - started <= SETTLE_US && (1..=MAX_SETTLE_STEP_US).contains(&ahead) {
-            self.offset -= ahead;
-            stream.behind_since = None;
-            return (arrival, Laid::Kept);
-        }
-        if ahead > MAX_SETTLE_STEP_US {
-            return (self.relay(stream, phone, arrival), Laid::Relaid);
-        }
-        if -ahead <= MAX_FILL_US {
-            stream.behind_since = None;
-            return (stamp, Laid::Kept);
-        }
-        let since = *stream.behind_since.get_or_insert(arrival);
-        if arrival - since >= BEHIND_FOR_US {
-            return (self.relay(stream, phone, arrival), Laid::Relaid);
+        // the value ≡ raw (mod 2^32 units) nearest the newest stamp
+        let phone = newest + i64::from((raw - newest) as u32 as i32);
+        self.reference = Some(phone);
+        let stamp = to_us(phone) + self.offset;
+        if (stamp - arrival).abs() > RELAY_US {
+            self.offset = arrival - to_us(phone);
+            return (arrival, Laid::Relaid);
         }
         (stamp, Laid::Kept)
     }
+}
 
-    /// Anchor `stream` at this packet on the session's phone clock as it
-    /// runs now: its stamp.
-    fn anchor(&mut self, stream: &mut StreamMap, ticks: i64, arrival: i64) -> i64 {
-        // the session's very first packet: the phone clock starts at its
-        // arrival (the offset is 0 then)
-        let phone = match self.last {
-            Some((at, phone)) => phone + (arrival - at),
-            None => arrival,
-        };
-        stream.anchor = Some((ticks, phone));
-        stream.prev = Some((arrival, phone));
-        stream.behind_since = None;
-        self.last = Some((arrival, phone));
-        phone + self.offset
-    }
-
-    /// Lay the shared offset on this packet: its stamp is its arrival.
-    fn relay(&mut self, stream: &mut StreamMap, phone: i64, arrival: i64) -> i64 {
-        self.offset = arrival - phone;
-        stream.behind_since = None;
-        arrival
-    }
+/// Phone time in units → µs.
+fn to_us(units: i64) -> i64 {
+    units * 1_000_000 / UNITS_PER_S
 }
 
 /// What the feed counted (`status.share.airplay`).
@@ -218,8 +144,6 @@ pub struct Feed {
     refused_at: Option<i64>,
     depay: H264Depay,
     timeline: SessionTimeline,
-    video_map: StreamMap,
-    audio_map: StreamMap,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
     /// Each stream's SSRC: a new one is a new stream on its own clock.
@@ -239,8 +163,6 @@ impl Feed {
             refused_at: None,
             depay: H264Depay::default(),
             timeline: SessionTimeline::default(),
-            video_map: StreamMap::new(VIDEO_CLOCK),
-            audio_map: StreamMap::new(i64::from(AUDIO_RATE)),
             audio_next: None,
             video_ssrc: None,
             audio_ssrc: None,
@@ -298,8 +220,6 @@ impl Feed {
                 self.generation = Some(g);
                 self.depay.new_session();
                 self.timeline = SessionTimeline::default();
-                self.video_map.forget();
-                self.audio_map.forget();
                 self.audio_next = None;
                 self.video_ssrc = None;
                 self.audio_ssrc = None;
@@ -328,14 +248,12 @@ impl Feed {
             return;
         };
         if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
+            // the depacketizer restarts on it; the timeline stays
             self.counts.new_streams += 1;
-            self.video_map.forget();
         }
         self.video_ssrc = Some(p.ssrc);
         self.depay.push(&p, &mut self.events);
-        let (ts_us, laid) = self
-            .timeline
-            .stamp(&mut self.video_map, p.timestamp, now_us);
+        let (ts_us, laid) = self.timeline.stamp(VIDEO_UNITS, p.timestamp, now_us);
         self.note(laid, false);
         for e in self.events.0.drain(..) {
             let u = match e {
@@ -373,13 +291,10 @@ impl Feed {
         };
         if self.audio_ssrc.is_some_and(|s| s != p.ssrc) {
             self.counts.new_streams += 1;
-            self.audio_map.forget();
             self.audio_next = None;
         }
         self.audio_ssrc = Some(p.ssrc);
-        let (ts_us, laid) = self
-            .timeline
-            .stamp(&mut self.audio_map, p.timestamp, now_us);
+        let (ts_us, laid) = self.timeline.stamp(AUDIO_UNITS, p.timestamp, now_us);
         self.note(laid, true);
         let frames = (p.payload.len() / FRAME_BYTES) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
@@ -411,29 +326,18 @@ impl Feed {
         self.push_pcm(g, ts_us, p.payload, skip, frames, frame_us);
     }
 
-    /// What a stamp did: a re-lay (both streams) or a re-anchor is counted;
-    /// one that moved the sound's stamps forgets its next frame's stamp (no
-    /// fill across it).
+    /// What a stamp did: a re-lay is counted and forgets the next sound
+    /// frame's stamp (no fill or drop across the move).
     fn note(&mut self, laid: Laid, sound: bool) {
-        match laid {
-            Laid::Kept | Laid::Anchored => return,
-            Laid::Relaid => {
-                warn!(
-                    sound,
-                    "airplay: the session's timeline is laid afresh (both streams)"
-                );
-            }
-            Laid::Reanchored => {
-                warn!(
-                    sound,
-                    "airplay: a stream's own stamps jumped — it is anchored afresh"
-                );
-            }
+        if laid != Laid::Relaid {
+            return;
         }
+        warn!(
+            sound,
+            "airplay: a stamp over 1 s off its arrival — the session's offset is laid afresh (both streams)"
+        );
         self.counts.relays += 1;
-        if laid == Laid::Relaid || sound {
-            self.audio_next = None;
-        }
+        self.audio_next = None;
     }
 
     fn push_pcm(
