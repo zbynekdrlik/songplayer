@@ -439,3 +439,38 @@ fn a_stream_that_stays_over_1_s_behind_for_200_ms_is_laid_afresh() {
     let q = queued(&shared);
     assert_eq!(q[3], (true, 1_433_333), "laid afresh on its arrival");
 }
+
+#[test]
+fn stamps_going_back_over_1_s_are_a_jump_at_once() {
+    let mut w = JumpWatch::default();
+    assert!(!w.jumped(2_000_000, 2_000_000));
+    // back exactly 1 s (and as far behind its arrival): not yet
+    assert!(!w.jumped(1_000_000, 2_000_000));
+    let mut w = JumpWatch::default();
+    assert!(!w.jumped(2_000_000, 2_000_000));
+    assert!(w.jumped(999_999, 1_100_000), "back 1 s and a µs");
+}
+
+#[test]
+fn a_late_run_restarts_after_a_packet_on_time() {
+    let mut w = JumpWatch::default();
+    // exactly 1 s behind is on time
+    assert!(!w.jumped(0, 1_000_000));
+    assert!(!w.jumped(0, 1_199_999));
+    assert!(!w.jumped(0, 1_200_001), "1 s behind from 1 199 999 only");
+    // a packet on time ends the run; the next run counts from its own start
+    assert!(!w.jumped(1_300_000, 1_300_000));
+    assert!(!w.jumped(1_300_001, 2_400_000));
+    assert!(!w.jumped(1_300_002, 2_599_999));
+    assert!(w.jumped(1_300_003, 2_600_000));
+}
+
+#[test]
+fn after_a_re_lay_the_next_packet_is_judged_from_its_new_stamp() {
+    let (_shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    // a forward jump: laid afresh on its arrival
+    f.on_video(&rtp(96, 2, 900_000, true, IDR), 33_333);
+    f.on_video(&rtp(96, 3, 903_000, true, IDR), 66_666);
+    assert_eq!(f.counts.relays, 1, "the packet after a re-lay is on time");
+}

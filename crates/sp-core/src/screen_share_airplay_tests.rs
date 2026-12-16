@@ -120,3 +120,11 @@ fn a_made_pin_fills_a_blank_field_once() {
     // operator blanked
     assert_eq!(pin_to_fill(Some("4826"), Some("4826"), ""), None);
 }
+
+#[test]
+fn after_a_save_the_page_knows_the_pin_sent_or_for_a_blank_one_the_pin_shown() {
+    assert_eq!(known_after_save("1234", Some("4826")), Some("1234".into()));
+    assert_eq!(known_after_save(" 1234 ", None), Some("1234".into()));
+    assert_eq!(known_after_save("", Some("1111")), Some("1111".into()));
+    assert_eq!(known_after_save("  ", None), None);
+}
