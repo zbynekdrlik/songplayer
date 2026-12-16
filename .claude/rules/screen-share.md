@@ -381,11 +381,27 @@ the phone, asked again every 2 s, and the other way round).
   `raop_rtp.c:527` / `:706`; `rtpL16pay` truncates a split's time), so a
   hole or overlap under `JITTER_FRAMES` (240, half an AAC-ELD frame) runs
   on continuous — each +1 step was a one-frame fill, a dip about once a
-  second (round 9). Above it a hole is filled with silence of its exact
-  length and an overlap dropped until the stamps are new again (the next
-  frame's stamp never moves back: a sound stepped back 0.3 s drops all of
-  it); a hole or overlap over 1 s is neither filled nor dropped (it only
-  forgets the next frame's stamp), a re-lay forgets it too. Each unit stamped at its OWN RTP time, also one a later packet
+  second (round 9) — and the next stamp is re-seated on the packet's OWN
+  end, so a steady phone sound-clock vs NTP rate difference never adds up
+  (round 10: without it ±20 ppm made a 240-frame fill or drop every
+  ~272 s). Above it a hole is filled with silence of its exact length and an
+  overlap dropped until the stamps are new again (the next frame's stamp
+  never moves back: a sound stepped back 0.3 s drops all of it), the drop
+  faded across its splice like a fill (`Playout::splice`: the buffered
+  sound's last `EDGE_US` out, the next push in); a hole or overlap over 1 s
+  is neither filled nor dropped (it only forgets the next frame's stamp), a
+  re-lay forgets it too. KNOWN LIMITS (review round 10, to measure with a
+  real phone, #364's checklist): the rule that judges an older stamp after
+  1 s of no newest time (UxPlay laying its offset back) loses ~1 s of
+  sound and picture as late — its own case is a phone switching mirror →
+  audio-only → mirror within 3 s; the lead between the streams is not
+  measured (UxPlay's own display path puts AAC-ELD ~0.17–0.25 s ahead of
+  the picture; here both carry the phone's own times, so any lead the
+  phone stamps in stays); a lost localhost packet under 240 frames (an
+  L16 packet is ~133–350 frames) is spliced by the jitter rule, not filled
+  (the sound jumps that many frames, unfaded); `IDLE_END_US` ends the
+  session after 3 s with no packet, which a static, silent screen may reach
+  if the phone then sends nothing. Each unit stamped at its OWN RTP time, also one a later packet
   closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
   streams' stamps from one phone clock far into the day) through a late
   first IDR with its backlog, one stream late at start, a stall of both /

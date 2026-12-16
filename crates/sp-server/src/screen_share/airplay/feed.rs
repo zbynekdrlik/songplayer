@@ -36,11 +36,13 @@
 //!   NTP time, so they step a tick or so against the frames (UxPlay
 //!   re-anchors its sound clock at every sync packet, `rtpL16pay` truncates a
 //!   split's time): a hole or overlap under [`JITTER_FRAMES`] (half an
-//!   AAC-ELD frame) is no loss — the sound runs on continuous. A larger hole
-//!   (a lost frame) is filled with silence of exactly its length (the buffer
+//!   AAC-ELD frame) is no loss — the sound runs on continuous, the next stamp
+//!   re-seated on the packet's own end (a steady rate difference between the
+//!   phone's sound clock and its NTP time never adds up). A larger hole (a
+//!   lost frame) is filled with silence of exactly its length (the buffer
 //!   fades around it); sound at or behind the stamps already taken is dropped
 //!   until the stamps are new again (the next frame's stamp never moves
-//!   back); a hole or overlap over 1 s is neither filled nor dropped (the
+//!   back), faded across the splice (`ShareShared::splice_audio`); a hole or overlap over 1 s is neither filled nor dropped (the
 //!   next frame's stamp is forgotten, NO timeline moves), and so is the
 //!   first packet after a re-lay or a new sound stream.
 //! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
