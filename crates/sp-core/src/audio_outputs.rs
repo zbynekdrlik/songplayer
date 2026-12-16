@@ -210,8 +210,13 @@ fn is_false(flag: &bool) -> bool {
     !*flag
 }
 
-/// One output of the list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `skip_serializing_if` for a gain written only when it is not 0 dB.
+fn is_zero(db: &f64) -> bool {
+    *db == 0.0
+}
+
+/// One output of the list (#403: no `Eq`, its gain is an `f64`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OutputEntry {
     pub id: String,
     pub name: String,
@@ -223,6 +228,11 @@ pub struct OutputEntry {
     pub rate: RateChoice,
     #[serde(default)]
     pub delay_ms: u32,
+    /// #403: this output's own gain, dB (−60 … +12), after the program's
+    /// limiter; 0 dB when absent, and written only when not 0, so a list
+    /// stored before it reads and writes back unchanged.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gain_db: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vban: Option<VbanDest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +251,7 @@ impl OutputEntry {
             enabled: true,
             rate: RateChoice::Network,
             delay_ms: 0,
+            gain_db: 0.0,
             vban: Some(dest),
             asio: None,
             dante: None,
@@ -256,6 +267,7 @@ impl OutputEntry {
             enabled: true,
             rate: RateChoice::Network,
             delay_ms: 0,
+            gain_db: 0.0,
             vban: None,
             asio: Some(dest),
             dante: None,
@@ -271,6 +283,7 @@ impl OutputEntry {
             enabled: true,
             rate: RateChoice::Network,
             delay_ms: 0,
+            gain_db: 0.0,
             vban: None,
             asio: None,
             dante: Some(dest),
@@ -294,6 +307,8 @@ pub enum Problem {
     DriverTaken,
     DestinationTaken,
     BadAddress,
+    /// #403: a gain outside −60 … +12 dB.
+    GainOutOfRange,
 }
 
 impl Problem {
@@ -307,6 +322,7 @@ impl Problem {
             Self::TooLarge => "is over 2000 ms",
             Self::Missing => "is missing",
             Self::BadAddress => "must be an IPv4 address of this PC",
+            Self::GainOutOfRange => "must be a number from -60 to +12 dB",
             Self::BadPort => "must be 1-65535",
             Self::OutOfRange => "must be 0-511",
             Self::SameChannel => "must name two different channels",
@@ -331,6 +347,7 @@ impl Problem {
             Self::TooLarge => "má viac ako 2000 ms",
             Self::Missing => "chýba",
             Self::BadAddress => "musí byť IPv4 adresa tohto počítača",
+            Self::GainOutOfRange => crate::output_gain::RANGE_SK,
             Self::BadPort => "musí byť 1 až 65535",
             // The dashboard shows the channels 1-based.
             Self::OutOfRange => "musí byť 1 až 512",
@@ -351,6 +368,7 @@ pub(crate) fn field_sk(field: &'static str) -> &'static str {
         "name" => "názov",
         "rate" => "frekvencia",
         "delay_ms" => "oneskorenie",
+        "gain_db" => "zisk",
         "vban" => "nastavenie VBAN",
         "vban.host" => "cieľ",
         "vban.port" => "port",
@@ -572,6 +590,9 @@ pub fn validate_entry(index: usize, e: &OutputEntry) -> Result<(), EntryError> {
     }
     if e.delay_ms > MAX_DELAY_MS {
         return Err(err("delay_ms", Problem::TooLarge));
+    }
+    if !crate::output_gain::in_range(e.gain_db) {
+        return Err(err("gain_db", Problem::GainOutOfRange));
     }
     match e.kind {
         OutputType::Vban => {
@@ -898,3 +919,7 @@ mod tests;
 #[cfg(test)]
 #[path = "audio_outputs_tests_dante.rs"]
 mod tests_dante;
+
+#[cfg(test)]
+#[path = "audio_outputs_tests_gain.rs"]
+mod tests_gain;

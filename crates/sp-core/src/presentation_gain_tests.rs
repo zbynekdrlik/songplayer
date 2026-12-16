@@ -73,9 +73,34 @@ fn a_save_sends_the_gain_only_when_it_changed() {
     assert_eq!(to_send(None, ""), None);
     assert_eq!(to_send(Some(""), " 0 "), None);
     assert_eq!(to_send(Some("-6"), "-6.0"), None);
-    assert_eq!(to_send(Some("-6"), ""), Some(String::new()), "back to 0 dB");
+    // #403 review: a blank field is never sent (a number input reports
+    // unreadable text as "", and "" stored is 0 dB): 0 dB is typed as 0.
+    assert_eq!(to_send(Some("-6"), ""), None);
+    assert_eq!(
+        to_send(Some("-6"), "0"),
+        Some("0".to_string()),
+        "back to 0 dB"
+    );
     assert_eq!(to_send(None, " -6 "), Some("-6".to_string()));
     assert_eq!(to_send(Some("-6"), "-3"), Some("-3".to_string()));
-    // Not a number: sent as typed, so the server says why.
-    assert_eq!(to_send(Some("-6"), "abc"), Some("abc".to_string()));
+    // Not a number: never sent; the field refuses it in Slovak.
+    assert_eq!(to_send(Some("-6"), "abc"), None);
+    assert_eq!(to_send(Some("-6"), "-"), None);
+    // A word Rust's f64 parse reads as no finite number is no gain either.
+    assert_eq!(to_send(Some("-6"), "inf"), None);
+    assert_eq!(to_send(Some("-6"), "NaN"), None);
+}
+
+#[test]
+fn a_blank_unreadable_or_out_of_range_gain_is_refused_in_slovak() {
+    for ok in ["-6", " -30 ", "12", "0", "1e1"] {
+        assert_eq!(refusal(ok), None, "{ok}");
+    }
+    for bad in ["", " ", "-", "abc", "12.5", "-30.5", "NaN", "inf"] {
+        assert_eq!(
+            refusal(bad),
+            Some("Hlasitosť všetkých prezentácií musí byť číslo od −30 do +12 dB"),
+            "{bad:?}"
+        );
+    }
 }

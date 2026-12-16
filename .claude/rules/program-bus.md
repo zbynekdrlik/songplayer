@@ -144,7 +144,8 @@ output of its own and feeds this bus alone (`pipeline-testability.md`).
   (`split` → `limit` → `feed_outputs` = `program_audio::AudioSide::process`)
   runs on the `program-audio` thread, the sender holds each job (now one
   slot early) to its stamp and takes its limited block from the line
-  (`audio-outputs.md` "step 2"). `ProgramOutput::submit` is only the tests' shorthand
+  (`audio-outputs.md` "step 2"). #403: `AudioSide::process` then applies NDI's own gain (`program_ndi_gain_db`, after the outputs took their copy) to the limited block, which both NDI paths send (`audio-outputs.md` "A gain per output").
+  `ProgramOutput::submit` is only the tests' shorthand
   (`#[cfg(test)]`, no clock, returns the stamp). #279 P1b: the video side
   is `submit_ndi` — the canvas (`submit_video`), or, from the GPU
   readback, the delay line ("NDI from the GPU readback" below).

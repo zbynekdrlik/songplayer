@@ -354,3 +354,31 @@ async fn get_program_shows_the_low_latency_switch() {
     assert_eq!(json["audio_low_latency"], true);
     assert_eq!(json["outputs"][0]["latency_ms"], 15.0);
 }
+
+/// #403: each output shows its own gain, and `ndi` the gain of NDI
+/// `SP-program`'s audio, next to NDI's own status.
+#[tokio::test]
+async fn get_program_shows_each_outputs_gain_and_ndis() {
+    let state = test_state().await;
+    let json = get_program(&state).await;
+    assert_eq!(json["ndi"]["gain_db"], 0.0, "0 dB by default");
+    assert!(
+        json["ndi"]["discoverable"].is_object(),
+        "NDI's own status stays"
+    );
+    let outputs = state.program_bus.outputs();
+    let mut entry = foh("out-1");
+    entry.gain_db = -20.5;
+    outputs.replace(vec![RunningOutput {
+        entry,
+        built_rate: 48_000,
+        sink: None,
+        error: None,
+    }]);
+    outputs.set_ndi_gain_db(-12.0);
+    let json = get_program(&state).await;
+    assert_eq!(json["outputs"][0]["gain_db"], -20.5);
+    assert_eq!(json["ndi"]["gain_db"], -12.0);
+    assert_eq!(json["outputs"][0]["gain_limited_frames"], 0);
+    assert_eq!(json["ndi"]["gain_limited_frames"], 0);
+}

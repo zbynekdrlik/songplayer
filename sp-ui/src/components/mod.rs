@@ -23,6 +23,7 @@ pub mod playlist_audio_band; // #278 one EQ band's card
 pub mod playlist_audio_curve; // #278 the EQ's curve, grid and draggable handles
 pub mod playlist_audio_profile; // #355 Nastavenia "Zvuk playlistov" (SNV own / PP's set)
 pub mod presentation_gain_field; // #389 Nastavenia: one volume for every presentation
+pub mod program_ndi_gain_field; // #403 Nastavenia: NDI SP-program audio's own gain
 pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;

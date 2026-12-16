@@ -30,6 +30,7 @@ pub mod metadata;
 pub mod mixer_model;
 pub mod models;
 pub mod nv12;
+pub mod output_gain; // #403: a gain per program output + NDI SP-program
 pub mod playback;
 pub mod player_view;
 pub mod presentation_gain; // #389: one gain for every presentation, on top of its own

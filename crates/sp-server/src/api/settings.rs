@@ -26,6 +26,8 @@
 //! - #229 item C: `paid_ai_enabled` takes `true`, `false` or `""` only
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
 //! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
+//! - #403: `program_ndi_gain_db` takes `""` or a number of dB from −60 to
+//!   +12 (`sp_core::output_gain::checked`); anything else refuses the PATCH.
 //! - #355: `audio_fx_profile` takes `snv`, `pp` or `""` only
 //!   (`sp_core::audio_fx_profile::checked`); #358: a PATCH that switches it
 //!   INTO `pp` drops the edits made under `pp`, so PP's copy loads afresh.
@@ -101,6 +103,7 @@ pub async fn prepare(
         let value = sp_core::audio_latency::checked(key, &value)?;
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389
+        let value = sp_core::output_gain::checked(key, &value)?; // #403
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));
@@ -182,3 +185,6 @@ mod tests;
 #[cfg(test)]
 #[path = "settings_tests_audio.rs"]
 mod tests_audio;
+#[cfg(test)]
+#[path = "settings_tests_gain.rs"]
+mod tests_gain;
