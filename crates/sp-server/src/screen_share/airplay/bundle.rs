@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use super::child::Bundle;
 
 /// The release the bundle is published under.
-pub const BUNDLE_TAG: &str = "uxplay-90adc43-252f0e74";
+pub const BUNDLE_TAG: &str = "uxplay-90adc43-b927519b";
 /// The zip's sha256 (lowercase hex).
-pub const BUNDLE_SHA256: &str = "252f0e749b91443391d029dbe57cb2fd3cd09100a26cbe4f4cfbb7435c0dca60";
+pub const BUNDLE_SHA256: &str = "b927519bbe6a8a8e9410ce7a3ee67f505caf49f8f6b7700aacd6f7a2aa89399c";
 /// The zip's largest accepted size, bytes (512 MiB).
 pub const MAX_ZIP_BYTES: u64 = 536_870_912;
 /// The download's bounds: to connect, and for the whole zip.
