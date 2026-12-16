@@ -268,8 +268,19 @@ fn a_loss_after_an_unfinished_unit_drops_both_sides() {
 }
 
 #[test]
-fn a_unit_is_bound_at_4_mib() {
-    assert_eq!(MAX_UNIT_BYTES, 4 << 20);
+fn a_unit_of_exactly_4_mib_is_kept_and_one_byte_more_is_dropped() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    // one NAL behind its 4-byte start code: 4 194 304 bytes in all
+    let mut nal = vec![0x41];
+    nal.resize(4_194_300, 7);
+    d.push(&pkt(1, 100, true, &nal), &mut out);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].data.len(), 4_194_304);
+    nal.push(7);
+    d.push(&pkt(2, 200, true, &nal), &mut out);
+    assert_eq!(out.len(), 1, "one byte over 4 MiB is dropped");
+    assert_eq!(d.counts.broken, 1);
 }
 
 #[test]

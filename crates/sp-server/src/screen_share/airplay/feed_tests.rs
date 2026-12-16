@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
+use sp_core::screen_share::{AudioHello, Hello, VideoHello};
 
 use super::*;
 
@@ -313,8 +313,18 @@ fn a_sound_datagram_that_is_no_rtp_is_counted_bad() {
 }
 
 #[test]
-fn a_frame_is_two_channels_of_two_bytes() {
-    assert_eq!(FRAME_BYTES, 2 * AUDIO_CHANNELS);
+fn a_sound_frame_is_two_channels_of_two_bytes() {
+    let (shared, mut f) = feed();
+    // six bytes: a frame and a half
+    f.on_audio(&rtp(96, 1, 0, false, &[0, 1, 0, 2, 0, 3]), 0);
+    assert_eq!(f.counts.bad_packets, 1);
+    // eight bytes: two frames, each a left and a right sample
+    f.on_audio(&rtp(96, 2, 0, false, &[0x40, 0, 0xc0, 0, 0x20, 0, 0, 0]), 0);
+    let mut p = shared.playout();
+    assert_eq!(p.frames(), 2);
+    let mut out = Vec::new();
+    p.take(2, &mut out);
+    assert_eq!(out, [0.5, -0.5, 0.25, 0.0]);
 }
 
 #[test]
