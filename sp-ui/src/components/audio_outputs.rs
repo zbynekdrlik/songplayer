@@ -49,6 +49,7 @@
 //! `audio-output-vban-format`, `audio-output-type` ("VBAN" / "ASIO"),
 //! `audio-output-asio-driver`, `audio-output-asio-left`,
 //! `audio-output-asio-right` (1-based), `audio-output-asio-rate`,
+//! `audio-output-gain` (#403, `audio_outputs_gain.rs`),
 //! `audio-output-state`, `audio-output-remove`.
 
 use std::collections::HashMap;
@@ -75,6 +76,8 @@ use dante_fields::{DanteFields, resampling_line, running_asio};
 #[path = "audio_outputs_latency.rs"]
 mod latency;
 use latency::LowLatencySwitch;
+#[path = "audio_outputs_gain.rs"]
+mod gain;
 
 use crate::api;
 use crate::store::DashboardStore;
@@ -691,6 +694,7 @@ fn OutputRow(
                     }
                 />
             </label>
+            <gain::GainField id=id entries=entries bad=bad />
             <Show when=move || kind.get() == Some(OutputType::Asio)>
                 <AsioFields id=id entries=entries drivers=drivers bad=bad />
             </Show>

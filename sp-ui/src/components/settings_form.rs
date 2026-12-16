@@ -19,6 +19,7 @@ use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
 use crate::components::playlist_audio_profile::{FxProfileChoice, FxProfileSection};
 use crate::components::presentation_gain_field::{PresentationGainChoice, PresentationGainField};
+use crate::components::program_ndi_gain_field::{NdiGainChoice, NdiGainField};
 use crate::components::settings_cat::SettingsCat;
 use crate::components::video_settings::VideoSettings;
 use crate::store::DashboardStore;
@@ -98,6 +99,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     // #355: which set of playlist sounds plays (SNV's own / PP's).
     let fx_profile = FxProfileChoice::new(store);
     let presentation_gain = PresentationGainChoice::new(store); // #389
+    let ndi_gain = NdiGainChoice::new(store); // #403
     // #321: each text AI task's OpenRouter model, as shown.
     let ai_tasks = RwSignal::new(HashMap::<String, String>::new());
     let cache_dir = RwSignal::new(String::new());
@@ -254,6 +256,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         }
         fx_profile.add(&mut settings); // #355: only when changed here
         presentation_gain.add(&mut settings); // #389: only when changed here
+        ndi_gain.add(&mut settings); // #403: only when changed here
         // #321: each text AI task setting only when it was changed here.
         let loaded_ai = store
             .settings
@@ -429,6 +432,10 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
 
             <SettingsCat key="ai">
                 <AiTaskSettings values=ai_tasks />
+            </SettingsCat>
+
+            <SettingsCat key="outputs">
+                <NdiGainField state=ndi_gain />
             </SettingsCat>
 
             <SettingsCat key="playlist-audio">
