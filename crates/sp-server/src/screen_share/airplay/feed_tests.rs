@@ -566,3 +566,16 @@ fn an_older_stamp_is_late_data_until_nothing_reached_the_newest_for_over_1_s() {
         (1_500_000, Laid::Kept)
     );
 }
+
+#[test]
+fn after_a_sound_jump_over_1_s_the_sound_runs_on_from_its_new_stamp() {
+    let (_shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 0);
+    // 2.1 s later the stamps went on 1.2 s (0.9 s behind: no re-lay): a
+    // hole over 1 s, neither filled nor dropped, the next stamp laid after it
+    f.on_audio(&rtp(96, 2, 52_920, false, &l16(441, 1)), 2_100_000);
+    // the packet after it is lost: its 441 frames are filled
+    f.on_audio(&rtp(96, 4, 53_802, false, &l16(441, 1)), 2_120_000);
+    assert_eq!(f.counts.relays, 0);
+    assert_eq!((f.counts.filled_frames, f.counts.stale_frames), (441, 0));
+}
