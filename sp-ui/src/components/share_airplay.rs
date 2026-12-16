@@ -137,6 +137,7 @@ pub fn AirplayPanel() -> impl IntoView {
                 <input
                     type="checkbox"
                     data-testid="share-airplay-enabled"
+                    prop:disabled=move || busy.get()
                     prop:checked=move || enabled.get()
                     on:change=move |ev| enabled.set(event_target_checked(&ev))
                 />
@@ -149,6 +150,7 @@ pub fn AirplayPanel() -> impl IntoView {
                     autocomplete="off"
                     placeholder=cfg::DEFAULT_AIRPLAY_NAME
                     data-testid="share-airplay-name"
+                    prop:disabled=move || busy.get()
                     prop:value=move || name.get()
                     on:input=move |ev| name.set(event_target_value(&ev))
                 />
@@ -162,6 +164,7 @@ pub fn AirplayPanel() -> impl IntoView {
                     maxlength="4"
                     placeholder="vytvorí sa sám"
                     data-testid="share-airplay-pin"
+                    prop:disabled=move || busy.get()
                     prop:value=move || pin.get()
                     on:input=move |ev| pin.set(event_target_value(&ev))
                 />
