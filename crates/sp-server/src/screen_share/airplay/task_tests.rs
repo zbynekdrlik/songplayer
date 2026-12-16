@@ -90,12 +90,14 @@ fn the_status_carries_every_part() {
         filled_frames: 5,
         stale_frames: 6,
         relays: 7,
+        new_streams: 1,
     };
     let depay = DepayCounts {
         units: 8,
         broken: 9,
         lost: 11,
         stale: 12,
+        restarts: 13,
     };
     let s = status_of(&wanted, &child, &feed, &depay, 2);
     assert_eq!(
@@ -119,6 +121,7 @@ fn the_status_carries_every_part() {
             stale_frames: 6,
             relays: 7,
             refused: 4,
+            new_streams: 1,
         }
     );
     let off = Wanted {

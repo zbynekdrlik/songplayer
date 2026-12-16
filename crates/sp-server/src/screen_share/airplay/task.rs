@@ -12,7 +12,7 @@ use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-use super::child::{ChildStatus, Launcher, Supervisor, Wanted};
+use super::child::{Bundle, ChildStatus, Launcher, Supervisor, Wanted};
 use super::feed::{Feed, FeedCounts};
 use super::h264_depay::DepayCounts;
 use super::receiver::ReceiverState;
@@ -63,6 +63,7 @@ pub fn status_of(
         stale_frames: feed.stale_frames,
         relays: feed.relays,
         refused: feed.refused,
+        new_streams: feed.new_streams,
     }
 }
 
@@ -90,7 +91,11 @@ pub fn spawn(
         let mut receiving = false;
         let mut supervisor = Supervisor::default();
         let mut launcher: Option<Box<dyn Launcher>> = None;
-        let mut blocker: Option<String> = None;
+        // The bundle is installed on a task of its own: a slow download
+        // never holds this loop (the switch, the status, the shutdown).
+        let mut bundle_job: Option<tokio::task::JoinHandle<Result<Bundle, String>>> = None;
+        let mut bind_error: Option<String> = None;
+        let mut bundle_error: Option<String> = None;
         let mut next_bundle_try = 0i64;
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
@@ -102,31 +107,49 @@ pub fn spawn(
             let now = crate::playback::fleet_shift::timeline_now_100ns();
             if wanted.enabled && !receiving {
                 match super::receiver::start(feed.clone(), state.clone(), now_us) {
-                    Ok(()) => receiving = true,
+                    Ok(()) => {
+                        receiving = true;
+                        bind_error = None;
+                    }
                     Err(e) => {
-                        blocker = Some(format!("the RTP ports 5600 / 5602 could not be bound: {e}"))
+                        bind_error =
+                            Some(format!("the RTP ports 5600 / 5602 could not be bound: {e}"))
                     }
                 }
             }
-            if wanted.enabled && launcher.is_none() && now >= next_bundle_try {
-                match super::bundle::ensure(&tools_dir).await {
+            if wanted.enabled
+                && launcher.is_none()
+                && bundle_job.is_none()
+                && now >= next_bundle_try
+            {
+                let dir = tools_dir.clone();
+                bundle_job = Some(tokio::spawn(
+                    async move { super::bundle::ensure(&dir).await },
+                ));
+            }
+            if let Some(job) = bundle_job.take_if(|j| j.is_finished()) {
+                match job
+                    .await
+                    .unwrap_or_else(|e| Err(format!("the install task failed: {e}")))
+                {
                     Ok(bundle) => {
                         launcher = super::child_launcher(bundle, &tools_dir);
-                        blocker = launcher
+                        bundle_error = launcher
                             .is_none()
                             .then(|| "AirPlay runs on Windows only".to_string());
                     }
                     Err(e) => {
                         warn!(%e, "airplay: the UxPlay bundle is not installed");
-                        blocker = Some(e);
+                        bundle_error = Some(e);
                         next_bundle_try = now + 600_000_000;
                     }
                 }
             }
             let mut refusing = Refusing(
-                blocker
+                bind_error
                     .clone()
-                    .unwrap_or_else(|| "the UxPlay bundle is not installed yet".into()),
+                    .or_else(|| bundle_error.clone())
+                    .unwrap_or_else(|| "the UxPlay bundle is being installed".into()),
             );
             let l: &mut dyn Launcher = match launcher.as_mut() {
                 Some(l) if receiving => l.as_mut(),

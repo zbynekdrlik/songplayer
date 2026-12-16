@@ -131,6 +131,9 @@ pub struct ChildStatus {
 /// See the module doc. Instants are 100 ns.
 pub struct Supervisor {
     running: Option<(Box<dyn Running>, Wanted, i64)>,
+    /// What the last start (or the run that ended) was made with: a change
+    /// while waiting ends the wait.
+    tried: Option<Wanted>,
     failures: u32,
     next_start: i64,
     pub status: ChildStatus,
@@ -140,6 +143,7 @@ impl Default for Supervisor {
     fn default() -> Self {
         Self {
             running: None,
+            tried: None,
             failures: 0,
             next_start: 0,
             status: ChildStatus {
@@ -184,9 +188,15 @@ impl Supervisor {
             self.status.reason = None;
             return;
         }
+        if self.tried.as_ref().is_some_and(|t| t != wanted) {
+            // other settings than the failed ones: no reason to wait
+            self.failures = 0;
+            self.next_start = now;
+        }
         if now < self.next_start {
             return;
         }
+        self.tried = Some(wanted.clone());
         let args = uxplay_args(&wanted.name, &wanted.pin);
         match launcher.launch(&args) {
             Ok(child) => {

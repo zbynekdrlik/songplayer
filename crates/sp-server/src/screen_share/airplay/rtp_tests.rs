@@ -69,13 +69,3 @@ fn the_timestamp_unwraps_both_ways() {
     assert_eq!(u.next(1), i64::from(u32::MAX) + 2);
     assert_eq!(u.next(u32::MAX - 1), i64::from(u32::MAX) - 1);
 }
-
-#[test]
-fn sequence_order_is_modular() {
-    assert_eq!(seq_ahead(10, 11), Some(1));
-    assert_eq!(seq_ahead(0xffff, 1), Some(2));
-    assert_eq!(seq_ahead(10, 10), None);
-    assert_eq!(seq_ahead(10, 9), None);
-    assert_eq!(seq_ahead(0, 0x8000), None);
-    assert_eq!(seq_ahead(0, 0x7fff), Some(0x7fff));
-}

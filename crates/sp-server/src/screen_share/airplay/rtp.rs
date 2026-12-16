@@ -105,13 +105,6 @@ impl Unwrap {
     }
 }
 
-/// The forward distance from `prev` to `seq` in sequence-number space, or
-/// `None` for a packet at or behind `prev` (a duplicate or a reordered one).
-pub fn seq_ahead(prev: u16, seq: u16) -> Option<u16> {
-    let d = seq.wrapping_sub(prev);
-    (d != 0 && d < 0x8000).then_some(d)
-}
-
 #[cfg(test)]
 #[path = "rtp_tests.rs"]
 mod tests;

@@ -2,12 +2,13 @@
 # UxPlay is GPL-3.0 and runs as SongPlayer's separate child process; it is
 # built here from a pinned upstream commit in MSYS2 UCRT64, checked on a clean
 # PATH, and kept as an artifact. A run dispatched with `publish` puts the zip on
-# a GitHub release whose sha256 SongPlayer pins (`uxplay_bundle.rs`).
+# a GitHub release whose sha256 SongPlayer pins
+# (`crates/sp-server/src/screen_share/airplay/bundle.rs`).
 name: UxPlay bundle
 
 on:
   push:
-    branches: [dev, main, uxplay-364]
+    branches: [dev, main]
     paths:
       - ".github/workflows/uxplay-build.yml"
       - "scripts/uxplay/**"

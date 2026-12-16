@@ -17,6 +17,9 @@ pub const BUNDLE_TAG: &str = "uxplay-90adc43-252f0e74";
 pub const BUNDLE_SHA256: &str = "252f0e749b91443391d029dbe57cb2fd3cd09100a26cbe4f4cfbb7435c0dca60";
 /// The zip's largest accepted size, bytes.
 pub const MAX_ZIP_BYTES: u64 = 512 * 1024 * 1024;
+/// The download's bounds: to connect, and for the whole zip.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 /// Marks a whole unpack (written last).
 const COMPLETE: &str = ".complete";
 
@@ -103,19 +106,30 @@ pub async fn ensure(tools_dir: &Path) -> Result<Bundle, String> {
     }
     let url = bundle_url();
     tracing::info!(%url, "airplay: downloading the UxPlay bundle");
-    let resp = reqwest::get(&url)
+    let client = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(DOWNLOAD_TIMEOUT)
+        .build()
+        .map_err(|e| format!("making the download client: {e}"))?;
+    let mut resp = client
+        .get(&url)
+        .send()
         .await
         .map_err(|e| format!("downloading {url}: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("downloading {url}: HTTP {}", resp.status()));
     }
-    if resp.content_length().is_some_and(|n| n > MAX_ZIP_BYTES) {
-        return Err(format!("the UxPlay bundle is over {MAX_ZIP_BYTES} bytes"));
-    }
-    let bytes = resp
-        .bytes()
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("downloading {url}: {e}"))?;
+        .map_err(|e| format!("downloading {url}: {e}"))?
+    {
+        if bytes.len() as u64 + chunk.len() as u64 > MAX_ZIP_BYTES {
+            return Err(format!("the UxPlay bundle is over {MAX_ZIP_BYTES} bytes"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let dir = install_dir(tools_dir);
     let bundle = tokio::task::spawn_blocking(move || unpack(&bytes, BUNDLE_SHA256, &dir))
         .await

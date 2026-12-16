@@ -73,7 +73,7 @@ impl StreamClock {
         let offset = arrival_us - rtp_us;
         let anchor = self.anchor.get_or_insert((arrival_us, offset));
         let lower = anchor.1 - offset;
-        if arrival_us - anchor.0 <= SETTLE_US && lower > 0 && lower <= MAX_SETTLE_STEP_US {
+        if arrival_us - anchor.0 <= SETTLE_US && (1..=MAX_SETTLE_STEP_US).contains(&lower) {
             anchor.1 = offset;
         }
         rtp_us + anchor.1
@@ -96,6 +96,8 @@ pub struct FeedCounts {
     pub filled_frames: u64,
     pub stale_frames: u64,
     pub relays: u64,
+    /// New RTP streams (a new SSRC) inside a session.
+    pub new_streams: u64,
 }
 
 /// See the module doc.
@@ -109,6 +111,9 @@ pub struct Feed {
     audio_clock: StreamClock,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
+    /// Each stream's SSRC: a new one is a new stream on its own clock.
+    video_ssrc: Option<u32>,
+    audio_ssrc: Option<u32>,
     units: Vec<Unit>,
     samples: Vec<f32>,
     pub counts: FeedCounts,
@@ -125,6 +130,8 @@ impl Feed {
             video_clock: StreamClock::new(VIDEO_CLOCK),
             audio_clock: StreamClock::new(i64::from(AUDIO_RATE)),
             audio_next: None,
+            video_ssrc: None,
+            audio_ssrc: None,
             units: Vec::new(),
             samples: Vec::new(),
             counts: FeedCounts::default(),
@@ -181,6 +188,8 @@ impl Feed {
                 self.video_clock.reset();
                 self.audio_clock.reset();
                 self.audio_next = None;
+                self.video_ssrc = None;
+                self.audio_ssrc = None;
                 Some(g)
             }
             Err(on) => {
@@ -205,12 +214,19 @@ impl Feed {
         let Some(g) = self.session(now_us) else {
             return;
         };
+        if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
+            self.counts.new_streams += 1;
+            self.video_clock.reset();
+        }
+        self.video_ssrc = Some(p.ssrc);
         let ts_us = self.video_clock.stamp(p.timestamp, now_us);
         self.depay.push(&p, &mut self.units);
         for u in self.units.drain(..) {
+            // A unit a later packet closed is stamped at its OWN time.
+            let back = i64::from(p.timestamp.wrapping_sub(u.timestamp) as i32);
             let au = AccessUnit {
                 key: u.key,
-                ts_us,
+                ts_us: ts_us - back * 1_000_000 / VIDEO_CLOCK,
                 data: u.data,
             };
             self.shared.push_video(g, au, now_us);
@@ -232,6 +248,12 @@ impl Feed {
         let Some(g) = self.session(now_us) else {
             return;
         };
+        if self.audio_ssrc.is_some_and(|s| s != p.ssrc) {
+            self.counts.new_streams += 1;
+            self.audio_clock.reset();
+            self.audio_next = None;
+        }
+        self.audio_ssrc = Some(p.ssrc);
         let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
         let frames = (p.payload.len() / (2 * AUDIO_CHANNELS)) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
@@ -250,12 +272,16 @@ impl Feed {
                 return self.push_pcm(g, ts_us, p.payload, 0, frames, frame_us);
             }
             let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
-            if hole > 0 {
-                self.shared.push_silence(g, next_us, hole as u32);
-                self.counts.filled_frames += hole as u64;
-            } else if hole < 0 {
-                skip = (-hole).min(frames) as usize;
-                self.counts.stale_frames += skip as u64;
+            match hole.cmp(&0) {
+                std::cmp::Ordering::Greater => {
+                    self.shared.push_silence(g, next_us, hole as u32);
+                    self.counts.filled_frames += hole as u64;
+                }
+                std::cmp::Ordering::Less => {
+                    skip = (-hole).min(frames) as usize;
+                    self.counts.stale_frames += skip as u64;
+                }
+                std::cmp::Ordering::Equal => {}
             }
         }
         self.push_pcm(g, ts_us, p.payload, skip, frames, frame_us);

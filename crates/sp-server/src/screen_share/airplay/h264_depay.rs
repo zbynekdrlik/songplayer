@@ -8,12 +8,22 @@
 //! timestamp arrives first. A lost packet (a gap in the sequence numbers)
 //! or a malformed one breaks the unit under way: it is dropped whole, never
 //! decoded with a hole — the share's video queue then waits for the next
-//! key unit (`VideoQueue::needs_key`). A packet at or behind the last one
-//! (duplicate / reordered on loopback) is ignored and counted.
+//! key unit (`VideoQueue::needs_key`). A loss right after a unit that
+//! ended drops the NEXT unit (its first packets are gone); after a unit
+//! that had not ended it drops both, as the lost packets could be either's.
+//! A packet at most [`MAX_REORDER`] behind the last one (duplicate /
+//! reordered on loopback) is ignored and counted. A new SSRC, or a jump of
+//! the sequence over [`MAX_GAP`] either way, is a NEW stream (UxPlay's
+//! pipeline started again): the unit under way is dropped and the stream
+//! is taken from that packet, never read as a loss or as stale.
 
-use super::rtp::{Packet, seq_ahead};
+use super::rtp::Packet;
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
+/// A packet this far behind the last one is a reorder, ignored.
+pub const MAX_REORDER: u16 = 64;
+/// A gap this long is still a loss inside one stream.
+pub const MAX_GAP: u16 = 1024;
 /// One access unit is bound at 4 MiB (the share's own unit limit).
 pub const MAX_UNIT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -34,6 +44,8 @@ pub struct DepayCounts {
     pub broken: u64,
     /// Packets missing from the sequence.
     pub lost: u64,
+    /// New streams taken (a new SSRC or a far jump of the sequence).
+    pub restarts: u64,
     /// Packets at or behind the last one, ignored.
     pub stale: u64,
 }
@@ -46,37 +58,66 @@ pub struct H264Depay {
     broken: bool,
     /// A FU-A NAL under way.
     in_fragment: bool,
+    /// A packet of the unit under way was taken (its drop is counted).
+    started: bool,
     last_seq: Option<u16>,
+    ssrc: Option<u32>,
     pub counts: DepayCounts,
 }
 
 impl H264Depay {
     /// Take one packet; a unit it completes is pushed to `out`.
     pub fn push(&mut self, p: &Packet<'_>, out: &mut Vec<Unit>) {
-        if let Some(last) = self.last_seq {
-            match seq_ahead(last, p.seq) {
-                None => {
+        let mut lost = 0u16;
+        match (self.ssrc, self.last_seq) {
+            (Some(ssrc), Some(last)) if ssrc == p.ssrc => {
+                let ahead = p.seq.wrapping_sub(last);
+                let behind = last.wrapping_sub(p.seq);
+                if behind <= MAX_REORDER {
+                    // `ahead` 0 is `behind` 0: a duplicate
                     self.counts.stale += 1;
                     return;
                 }
-                Some(1) => {}
-                Some(gap) => {
-                    self.counts.lost += u64::from(gap - 1);
-                    self.break_unit();
+                if ahead <= MAX_GAP {
+                    lost = ahead - 1;
+                } else {
+                    self.restart(out);
                 }
             }
+            (Some(_), _) => self.restart(out),
+            (None, _) => {}
         }
+        self.ssrc = Some(p.ssrc);
         self.last_seq = Some(p.seq);
+        if lost > 0 {
+            self.counts.lost += u64::from(lost);
+            // the unit under way, when it had not ended, lost its tail
+            self.break_unit();
+        }
         if self.timestamp.is_some_and(|ts| ts != p.timestamp) {
             self.finish(out);
+            if lost > 0 {
+                // ... and this unit its head
+                self.break_unit();
+            }
         }
         self.timestamp = Some(p.timestamp);
+        self.started = true;
         if self.add(p.payload).is_err() {
             self.break_unit();
         }
         if p.marker {
             self.finish(out);
         }
+    }
+
+    /// A new stream: drop the unit under way, forget the old numbers.
+    fn restart(&mut self, out: &mut Vec<Unit>) {
+        self.counts.restarts += 1;
+        self.break_unit();
+        self.finish(out);
+        self.timestamp = None;
+        self.last_seq = None;
     }
 
     fn add(&mut self, payload: &[u8]) -> Result<(), ()> {
@@ -163,9 +204,6 @@ impl H264Depay {
     }
 
     fn break_unit(&mut self) {
-        if !self.broken {
-            self.counts.broken += 1;
-        }
         self.broken = true;
         self.in_fragment = false;
         self.data.clear();
@@ -174,7 +212,7 @@ impl H264Depay {
     fn finish(&mut self, out: &mut Vec<Unit>) {
         let data = std::mem::take(&mut self.data);
         let unfinished = self.in_fragment;
-        if unfinished && !self.broken {
+        if self.started && (self.broken || unfinished) {
             self.counts.broken += 1;
         }
         if !self.broken
@@ -192,6 +230,7 @@ impl H264Depay {
         self.key = false;
         self.broken = false;
         self.in_fragment = false;
+        self.started = false;
     }
 }
 

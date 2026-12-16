@@ -20,7 +20,9 @@ use crate::components::program::Program;
 /// Slovak for a value the server would refuse.
 fn refusal_sk(key: &str) -> &'static str {
     match key {
-        SETTING_AIRPLAY_NAME => "Názov: 1 až 40 znakov, bez úvodzoviek a spätnej lomky.",
+        SETTING_AIRPLAY_NAME => {
+            "Názov: 1 až 40 znakov, bez úvodzoviek a spätnej lomky, nie na začiatku „-“."
+        }
         SETTING_AIRPLAY_PIN => "PIN: štyri číslice (prázdne = vytvorí sa sám).",
         _ => "Hodnota sa nedá uložiť.",
     }
@@ -57,6 +59,19 @@ pub fn AirplayPanel() -> impl IntoView {
             Err(_) => {
                 let _ = loaded.try_set(Some(false));
             }
+        }
+    });
+
+    // A PIN the receiver made (the field was blank) comes back on the status:
+    // it goes into the field, so the next save keeps it instead of sending
+    // the blank again (which would make a new one).
+    Effect::new(move |_| {
+        let made = status.with(|s| s.as_ref().and_then(|s| s.pin.clone()));
+        if let Some(made) = made
+            && loaded.get_untracked() == Some(true)
+            && pin.with_untracked(|p| p.trim().is_empty())
+        {
+            pin.set(made);
         }
     });
 

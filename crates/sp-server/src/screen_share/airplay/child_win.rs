@@ -94,8 +94,9 @@ impl Running for WinChild {
         }
     }
     fn stop(&mut self) {
+        // A kill only: nothing waits on the async task (the job's close in
+        // `Drop` ends it too).
         let _ = self.child.kill();
-        let _ = self.child.wait();
     }
     fn pid(&self) -> u32 {
         self.child.id()

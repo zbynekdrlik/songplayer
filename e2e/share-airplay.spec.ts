@@ -97,7 +97,7 @@ test("a PIN that is not four digits or a name with a quote is refused in Slovak,
   await page.getByTestId("share-airplay-name").fill('Sála "A"');
   await page.getByTestId("share-airplay-save").click();
   await expect(page.getByTestId("share-airplay-saved")).toHaveText(
-    "Názov: 1 až 40 znakov, bez úvodzoviek a spätnej lomky.",
+    "Názov: 1 až 40 znakov, bez úvodzoviek a spätnej lomky, nie na začiatku „-“.",
   );
 
   // a round trip through the page before "nothing sent" is read
@@ -113,6 +113,7 @@ test("the mock refuses what the server refuses", async ({ request }) => {
     ["airplay_enabled", "yes"],
     ["airplay_pin", "123"],
     ["airplay_name", "a\\b"],
+    ["airplay_name", "-x"],
   ]) {
     const r = await request.patch("/api/v1/settings", { data: { [key]: value } });
     expect(r.status(), key).toBe(400);

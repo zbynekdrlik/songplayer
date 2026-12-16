@@ -1862,8 +1862,8 @@ function airplayRefusal(body) {
     return "airplay_enabled must be true or false";
   }
   const n = body.airplay_name === undefined ? "" : String(body.airplay_name).trim();
-  if (n !== "" && ([...n].length > 40 || /["\\\u0000-\u001f\u007f]/.test(n))) {
-    return 'airplay_name must be 1 to 40 printable characters without " or \\';
+  if (n !== "" && ([...n].length > 40 || n.startsWith("-") || /["\\\u0000-\u001f\u007f]/.test(n))) {
+    return 'airplay_name must be 1 to 40 printable characters without " or \\, not starting with -';
   }
   const p = body.airplay_pin === undefined ? "" : String(body.airplay_pin).trim();
   if (p !== "" && !/^\d{4}$/.test(p)) return "airplay_pin must be four digits";
@@ -1899,6 +1899,7 @@ function airplayBody() {
     stale_frames: 0,
     relays: 0,
     refused: 0,
+    new_streams: 0,
   };
 }
 

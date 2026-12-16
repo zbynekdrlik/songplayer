@@ -4,8 +4,9 @@
 //! - `airplay_enabled`: only `"true"` (trimmed, any case) is ON; unset,
 //!   blank or anything else OFF. Stored lower case.
 //! - `airplay_name`: the name the phone lists ("SongPlayer" when blank),
-//!   1..=40 characters, printable, no `"` or `\` (it is one argument of the
-//!   receiver's command line and a DNS-SD instance name).
+//!   1..=40 characters, printable, no `"` or `\`, not starting with `-`
+//!   (it is one argument of the receiver's command line, which reads a
+//!   leading `-` as its next option, and a DNS-SD instance name).
 //! - `airplay_pin`: the four digits the phone asks for at its first
 //!   connection (Apple's PIN pairing); blank = the server makes one the
 //!   first time the receiver starts and stores it.
@@ -46,6 +47,7 @@ fn valid_pin(p: &str) -> bool {
 fn valid_name(n: &str) -> bool {
     let count = n.chars().count();
     (1..=MAX_NAME_CHARS).contains(&count)
+        && !n.starts_with('-')
         && n.chars().all(|c| !c.is_control() && c != '"' && c != '\\')
 }
 
@@ -65,7 +67,7 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
         },
         SETTING_AIRPLAY_NAME if v.is_empty() || valid_name(v) => Ok(v.to_string()),
         SETTING_AIRPLAY_NAME => Err(format!(
-            "{SETTING_AIRPLAY_NAME} must be 1 to {MAX_NAME_CHARS} printable characters without \" or \\"
+            "{SETTING_AIRPLAY_NAME} must be 1 to {MAX_NAME_CHARS} printable characters without \" or \\, not starting with -"
         )),
         SETTING_AIRPLAY_PIN if v.is_empty() || valid_pin(v) => Ok(v.to_string()),
         SETTING_AIRPLAY_PIN => Err(format!("{SETTING_AIRPLAY_PIN} must be four digits")),
@@ -106,6 +108,10 @@ pub struct AirplayStatus {
     pub relays: u64,
     /// Phones refused while another sharer was on.
     pub refused: u64,
+    /// A new RTP stream (a new SSRC) inside a session: UxPlay's pipeline
+    /// started again, the clocks laid afresh.
+    #[serde(default)]
+    pub new_streams: u64,
 }
 
 /// What the share page says about the receiver, in Slovak (a waiting

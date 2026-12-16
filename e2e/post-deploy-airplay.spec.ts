@@ -36,6 +36,7 @@ function listeners(): number[] | null {
 }
 
 test("AirPlay: off, or UxPlay runs and listens for phones", async ({ request }) => {
+  test.setTimeout(150_000); // the 120 s settle below + its reads
   // The receiver's task reads the settings once a second and starts UxPlay
   // after the bundle is installed (a download at its first start): wait for
   // it to settle, bounded.
