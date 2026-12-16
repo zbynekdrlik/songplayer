@@ -917,6 +917,7 @@ jobs:
           echo "Mutation range: $BASE..${{ github.sha }}"
           git diff "$BASE" HEAD > push.diff
           COUNT=0
+          SLOW=0
           if [ -s push.diff ]; then
             # A failed --list (bad diff, build error) must FAIL the plan, never
             # silently default to 0 mutants = the smallest fan-out (0.60.0 review).
@@ -925,8 +926,14 @@ jobs:
               exit 1
             fi
             COUNT=$(grep -c . mutants.list || true)
+            SLOW=$(grep -cE '^crates/(sp-server|sp-decoder|sp-gpu)/' mutants.list || true)
           fi
-          N=$(( (COUNT + 3) / 4 ))
+          # 16.12.2026 (CI run 49773227270): a sp-server / sp-decoder / sp-gpu
+          # mutant costs 8-10 min on GitHub's runners (build 3.4-6 min + the
+          # sp-server suite ~4 min before its killing test), so a range with
+          # any of them runs ONE mutant a shard; a range of fast crates packs
+          # four. Pinned by scripts/tests/test_ci_mutation_sharding.py.
+          if [ "$SLOW" -gt 0 ]; then N=$COUNT; else N=$(( (COUNT + 3) / 4 )); fi
           if [ "$N" -lt 4 ]; then N=4; fi
           # Up to 256 shards (GitHub's matrix limit): with a cap of 64 a push of
           # 370 mutants put 6 in a shard, and shard 19 of run 48632178234 ran
@@ -934,7 +941,7 @@ jobs:
           # mutants in it. More shards only queue; the bound stays 20 min.
           if [ "$N" -gt 256 ]; then N=256; fi
           SHARDS=$(python3 -c "import json,sys; n=int(sys.argv[1]); print(json.dumps([f'{i}/{n}' for i in range(n)]))" "$N")
-          echo "mutants in range: $COUNT -> $N shards"
+          echo "mutants in range: $COUNT ($SLOW in slow crates) -> $N shards"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
 
