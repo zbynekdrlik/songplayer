@@ -30,6 +30,12 @@ paths:
   - "crates/sp-server/src/audio_host/**"
   - "src-tauri/src/bin/sp-audio-host.rs"
   - "e2e/asio-spawn-gate*.ts"
+  - "crates/sp-core/src/output_gain*.rs"
+  - "crates/sp-server/src/playback/output_gain*.rs"
+  - "crates/sp-server/src/api/settings_tests_gain.rs"
+  - "sp-ui/src/components/audio_outputs_gain.rs"
+  - "sp-ui/src/components/program_ndi_gain_field.rs"
+  - "e2e/settings-output-gain.spec.ts"
 ---
 
 # Program audio outputs (#233)
@@ -38,6 +44,62 @@ Spec `docs/superpowers/specs/2026-10-07-audio-outputs-asio-design.md`, shipped
 in three lanes (lane 1: the output list + VBAN per destination; lane 3: the
 ASIO output over `azo`). Lane 2's section (the drift servo, the ASRC) comes first, then lane
 1's, then lane 3's (the ASIO output).
+
+## A gain per output and for NDI `SP-program`'s audio (#403)
+
+The owner's ROZHODNUTÉ (#403 comment 7768808677): several systems feed from
+SongPlayer and need slightly different levels, so the level matching lives
+at each OUTPUT, never per playlist. Design: #403 comment 7768914666. The
+per-playlist volume / EQ (#242 / #278) and `presentation_gain_db` (#389)
+stay, as relative balances.
+
+- **The entry:** `OutputEntry::gain_db: f64` (−60 … +12 dB,
+  `sp_core::output_gain::{GAIN_MIN_DB, GAIN_MAX_DB, in_range}`),
+  `#[serde(default, skip_serializing_if = "is_zero")]`: a list stored
+  before reads 0 dB and writes back byte for byte. `validate_entry` checks
+  it after the delay (`Problem::GainOutOfRange`, "pole „zisk“ musí byť
+  číslo od −60 do +12 dB"); the strict parser reads a JSON number (a
+  string: "gain_db has the wrong type"). `OutputEntry` is no longer `Eq`.
+- **NDI:** the node setting `program_ndi_gain_db` (`""` = 0 dB, same range,
+  `output_gain::checked` in the settings PATCH, 400 with the reason), read
+  by the outputs task's 5 s pass (`load_ndi_gain_db`), one INFO per change.
+- **Where it acts:** `playback/output_gain.rs` `GainStage`, AFTER the
+  program's limiter. The fan-out (`AudioOutputs::offer`) keeps one stage
+  per output id (a removed id's goes; a new output starts AT its gain), the
+  NDI stage acts in `AudioSide::process` right after the outputs got their
+  copy, on `Limited::audio`, which the CPU canvas and the GPU readback NDI
+  paths both send.
+  - 0 dB = the SAME `Arc` (passthrough: unity, no ramp, its limiter at
+    rest), bit-identical by construction.
+  - A change ramps linearly over `GAIN_RAMP_FRAMES` = 2400 (50 ms, the
+    playlist volume's `FX_RAMP_FRAMES`) from the gain it plays; never a
+    rebuild: the plan's `same_but_name_or_gain` keeps an output whose name
+    or gain changed (thread, queue, VBAN counter, the ASIO / Dante driver),
+    one INFO per change (`log_gain`).
+  - Its own `PeakLimiter` (0.98) runs on every block the stage touches; its
+    input is the program limiter's (≤ 0.98), so it acts only where a frame's
+    gain is over 1. Back at 0 dB the stage passes through only once the
+    limiter is at rest (`PeakLimiter::at_rest`), never mid-tail.
+  - Silence (standby / a substituted block) moves the ramp and the tail in
+    step with time (`advance`).
+- **Status:** `outputs[i].gain_db`, `ndi.gain_db` (`api/program.rs`
+  `NdiAnswer`, NDI's status flattened + the gain).
+- **UI:** "Zvukové výstupy" row field `audio-output-gain` "Zisk (dB)"
+  (`audio_outputs_gain.rs`, a child of `audio_outputs.rs`, at its cap;
+  saved with the list; a value that is no number marked like the delay,
+  "pole „zisk“ nie je číslo"; only a NEW value is written, so typing "-2."
+  never snaps back); the form's `settings-program-ndi-gain` fieldset in the
+  "outputs" category (`program_ndi_gain_field.rs`, sent only when changed,
+  `output_gain::to_send`). Frequency class: set once per site (deep).
+- **Tests:** sp-core `output_gain_tests.rs`, `audio_outputs_tests_gain.rs`;
+  `peak_limiter_tests.rs::at_rest_is_true_only_with_no_release_tail`;
+  sp-server `output_gain_tests.rs` (exact gain, the ramp's first and last
+  frame, +12 dB under the ceiling, the tail rule, silence),
+  `audio_out_tests_gain.rs`, `audio_out_task_tests_gain.rs`,
+  `api/settings_tests_gain.rs`, `program_tests_outputs.rs`; mock spec
+  `e2e/settings-output-gain.spec.ts`.
+- **Deploy step (owner, #403):** set each site's output gain, then put the
+  per-playlist gains back to relative values on both nodes.
 
 ## The low-latency switch `audio_low_latency` (#289 step 1)
 
