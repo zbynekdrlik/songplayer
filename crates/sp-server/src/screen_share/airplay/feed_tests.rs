@@ -1,0 +1,168 @@
+//! #364: UxPlay's RTP streams through a real share (`ShareShared`).
+
+use std::sync::Arc;
+
+use sp_core::screen_share::{AudioHello, Hello, VideoHello};
+
+use super::*;
+
+fn rtp(pt: u8, seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
+    let mut d = vec![0x80, (u8::from(marker) << 7) | pt];
+    d.extend_from_slice(&seq.to_be_bytes());
+    d.extend_from_slice(&ts.to_be_bytes());
+    d.extend_from_slice(&7u32.to_be_bytes());
+    d.extend_from_slice(payload);
+    d
+}
+
+/// `frames` stereo frames of L16 big-endian, every sample `value`.
+fn l16(frames: usize, value: i16) -> Vec<u8> {
+    (0..frames * 2).flat_map(|_| value.to_be_bytes()).collect()
+}
+
+const IDR: &[u8] = &[0x65, 0x88, 0x84, 0x00];
+const P_SLICE: &[u8] = &[0x41, 0x9a, 0x02];
+
+fn feed() -> (Arc<ShareShared>, Feed) {
+    let shared = Arc::new(ShareShared::default());
+    (shared.clone(), Feed::new(shared))
+}
+
+#[test]
+fn the_first_packet_claims_the_share_and_its_units_reach_the_queue() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 9000, true, IDR), 1_000_000);
+    let s = shared.session().expect("a session");
+    assert_eq!(s.name, SHARER_NAME);
+    assert_eq!(s.audio_rate, Some(AUDIO_RATE));
+    assert_eq!(f.generation(), Some(s.generation));
+    f.on_video(&rtp(96, 2, 12000, true, P_SLICE), 1_033_000);
+    assert_eq!(shared.video().received(), 2);
+    assert_eq!(f.counts.video_packets, 2);
+    assert_eq!(f.counts.sessions, 1);
+}
+
+#[test]
+fn a_notebook_sharing_refuses_the_phone_and_it_asks_again_after_2_s() {
+    let (shared, mut f) = feed();
+    let nb = Hello {
+        kind: "hello".into(),
+        name: "Chrome Windows".into(),
+        video: VideoHello {
+            codec: "avc1.42E028".into(),
+            width: 1920,
+            height: 1080,
+        },
+        audio: Some(AudioHello {
+            rate: 48_000,
+            channels: 2,
+        }),
+    };
+    let g = shared.claim(&nb).unwrap();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 3000, true, P_SLICE), 1_000_000);
+    assert_eq!(f.counts.refused, 1, "asked once in its first 2 s");
+    assert_eq!(f.generation(), None);
+    shared.release(g);
+    f.on_video(&rtp(96, 3, 6000, true, IDR), 1_500_000);
+    assert_eq!(f.generation(), None, "not before 2 s");
+    f.on_video(&rtp(96, 4, 9000, true, IDR), 2_000_000);
+    assert!(f.generation().is_some());
+    assert_eq!(shared.session().unwrap().name, SHARER_NAME);
+}
+
+#[test]
+fn three_seconds_without_a_packet_end_the_session() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 10_000_000);
+    f.tick(12_999_999);
+    assert!(shared.session().is_some());
+    f.tick(13_000_000);
+    assert!(shared.session().is_none());
+    assert_eq!(f.generation(), None);
+    f.on_video(&rtp(96, 2, 3000, true, IDR), 14_000_000);
+    assert!(shared.session().is_some(), "a new packet starts a new session");
+    assert_eq!(f.counts.sessions, 2);
+}
+
+#[test]
+fn a_session_stopped_from_outside_is_claimed_afresh() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    let g = f.generation().unwrap();
+    shared.release(g);
+    f.on_video(&rtp(96, 2, 3000, true, IDR), 33_000);
+    assert!(f.generation().is_some_and(|n| n != g));
+}
+
+#[test]
+fn sound_is_l16_big_endian_in_order() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(352, 16384)), 0);
+    f.on_audio(&rtp(96, 2, 352, false, &l16(352, -16384)), 8_000);
+    let mut p = shared.playout();
+    assert_eq!(p.frames(), 704);
+    let mut out = Vec::new();
+    p.take(704, &mut out);
+    assert_eq!(out[0], 0.5);
+    assert_eq!(out[703], 0.5);
+    assert_eq!(out[704], -0.5);
+    assert_eq!(*out.last().unwrap(), -0.5);
+    assert_eq!(f.counts.filled_frames, 0);
+}
+
+#[test]
+fn a_lost_sound_packet_is_filled_with_silence_of_its_length() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1000)), 0);
+    // seq 2 (stamps 441..882) is lost
+    f.on_audio(&rtp(96, 3, 882, false, &l16(441, 1000)), 20_000);
+    assert_eq!(f.counts.filled_frames, 441);
+    assert_eq!(shared.playout().frames(), 3 * 441);
+}
+
+#[test]
+fn sound_at_or_behind_the_stamps_taken_is_dropped() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1000)), 0);
+    // half of this one overlaps what was taken
+    f.on_audio(&rtp(96, 2, 220, false, &l16(441, 1000)), 10_000);
+    assert_eq!(f.counts.stale_frames, 221);
+    assert_eq!(shared.playout().frames(), 441 + 220);
+    // wholly behind
+    f.on_audio(&rtp(96, 3, 0, false, &l16(441, 1000)), 20_000);
+    assert_eq!(shared.playout().frames(), 441 + 220);
+}
+
+#[test]
+fn a_jump_over_a_second_lays_the_clock_afresh_instead_of_filling() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1000)), 0);
+    f.on_audio(&rtp(96, 2, 5 * 44_100, false, &l16(441, 1000)), 10_000);
+    assert_eq!(f.counts.relays, 1);
+    assert_eq!(f.counts.filled_frames, 0);
+    assert_eq!(shared.playout().frames(), 882);
+}
+
+#[test]
+fn malformed_datagrams_are_counted_and_claim_nothing() {
+    let (shared, mut f) = feed();
+    f.on_video(&[0x80, 0x60], 0);
+    f.on_audio(&rtp(96, 1, 0, false, &[1, 2, 3]), 0); // not whole frames
+    assert_eq!(f.counts.bad_packets, 2);
+    assert!(shared.session().is_none());
+}
+
+#[test]
+fn the_stream_clock_takes_the_smallest_arrival_offset_while_settling() {
+    let mut c = StreamClock::new(90_000);
+    // first packet arrived 30 ms late
+    assert_eq!(c.stamp(0, 1_030_000), 1_030_000);
+    // the next shows the true offset
+    assert_eq!(c.stamp(3000, 1_033_333), 1_033_333);
+    assert_eq!(c.stamp(0, 1_031_000), 1_000_000);
+    // a step over 0.5 s is a jump in the stamps, never a late first packet
+    assert_eq!(c.stamp(90_000, 1_100_000), 2_000_000);
+    // after the settling window a later, smaller offset no longer moves it
+    assert_eq!(c.stamp(90_000 * 3, 3_100_000), 4_000_000);
+}

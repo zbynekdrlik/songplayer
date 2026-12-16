@@ -1,0 +1,295 @@
+//! #364: UxPlay's two RTP streams → one share session (`ShareShared`).
+//!
+//! - **The session:** the first packet while nobody shares claims the share
+//!   for [`SHARER_NAME`] on the LAN path; 3 s with no packet
+//!   ([`IDLE_END_US`]) releases it. While a notebook shares, the phone is
+//!   refused (counted by the share), and asked again at most every 2 s.
+//! - **Stamps:** each stream's RTP clock (video 90 kHz, sound 44.1 kHz) is
+//!   laid on SongPlayer's clock at the smallest arrival offset it showed in
+//!   its first 2 s, by at most 0.5 s ([`StreamClock`]): UxPlay hands both streams out at their
+//!   presentation times, so arrival is the common clock the share's picture
+//!   placement needs (one capture clock for sound and picture, #360).
+//! - **Sound:** L16 big-endian stereo → `f32`; a hole in the RTP stamps (a
+//!   lost packet) is filled with silence of exactly its length (the buffer
+//!   fades around it), sound at or behind the stamps already taken is
+//!   dropped, a jump over 1 s re-lays the clock.
+//! - **Picture:** [`H264Depay`]'s Annex B units, key flag included.
+
+use std::sync::Arc;
+
+use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
+use tracing::{info, warn};
+
+use super::h264_depay::{H264Depay, Unit};
+use super::rtp::{self, Unwrap};
+use crate::screen_share::ShareShared;
+use crate::screen_share::audio_stage::SharePath;
+use crate::screen_share::video::AccessUnit;
+
+/// The sharer's name on the share's status and log.
+pub const SHARER_NAME: &str = "iPhone / iPad (AirPlay)";
+/// The RTP clock of `rtph264pay`.
+pub const VIDEO_CLOCK: i64 = 90_000;
+/// UxPlay's L16 sound (`-artp`: S16BE, 44.1 kHz, stereo).
+pub const AUDIO_RATE: u32 = 44_100;
+/// No packet for this long ends the session, µs.
+pub const IDLE_END_US: i64 = 3_000_000;
+/// A refused claim is asked again after this long, µs.
+pub const REFUSED_RETRY_US: i64 = 2_000_000;
+/// How long a stream's clock keeps lowering its offset, µs.
+pub const SETTLE_US: i64 = 2_000_000;
+/// The most one packet lowers a settling offset, µs: a larger step is a
+/// jump in the stream's own stamps, never a first packet that came late.
+pub const MAX_SETTLE_STEP_US: i64 = 500_000;
+/// A sound hole longer than this re-lays the clock instead of filling, µs.
+pub const MAX_FILL_US: i64 = 1_000_000;
+
+/// One RTP clock laid on SongPlayer's (µs).
+#[derive(Clone, Copy, Debug)]
+pub struct StreamClock {
+    rate: i64,
+    unwrap: Unwrap,
+    /// (first arrival, the smallest `arrival - rtp time` seen while settling)
+    anchor: Option<(i64, i64)>,
+}
+
+impl StreamClock {
+    pub fn new(rate: i64) -> Self {
+        Self {
+            rate,
+            unwrap: Unwrap::default(),
+            anchor: None,
+        }
+    }
+
+    fn rtp_us(&self, ticks: i64) -> i64 {
+        ticks * 1_000_000 / self.rate
+    }
+
+    /// The stamp of RTP time `ts` that arrived at `arrival_us`.
+    pub fn stamp(&mut self, ts: u32, arrival_us: i64) -> i64 {
+        let ticks = self.unwrap.next(ts);
+        let rtp_us = self.rtp_us(ticks);
+        let offset = arrival_us - rtp_us;
+        let anchor = self.anchor.get_or_insert((arrival_us, offset));
+        let lower = anchor.1 - offset;
+        if arrival_us - anchor.0 <= SETTLE_US && lower > 0 && lower <= MAX_SETTLE_STEP_US {
+            anchor.1 = offset;
+        }
+        rtp_us + anchor.1
+    }
+
+    /// Forget the stream (a new session, or a jump).
+    pub fn reset(&mut self) {
+        *self = Self::new(self.rate);
+    }
+}
+
+/// What the feed counted (`status.share.airplay`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeedCounts {
+    pub video_packets: u64,
+    pub audio_packets: u64,
+    pub bad_packets: u64,
+    pub sessions: u64,
+    pub refused: u64,
+    pub filled_frames: u64,
+    pub stale_frames: u64,
+    pub relays: u64,
+}
+
+/// See the module doc.
+pub struct Feed {
+    shared: Arc<ShareShared>,
+    generation: Option<u64>,
+    last_packet_us: i64,
+    refused_at: Option<i64>,
+    depay: H264Depay,
+    video_clock: StreamClock,
+    audio_clock: StreamClock,
+    /// The next sound frame's stamp, µs.
+    audio_next: Option<i64>,
+    units: Vec<Unit>,
+    samples: Vec<f32>,
+    pub counts: FeedCounts,
+}
+
+impl Feed {
+    pub fn new(shared: Arc<ShareShared>) -> Self {
+        Self {
+            shared,
+            generation: None,
+            last_packet_us: 0,
+            refused_at: None,
+            depay: H264Depay::default(),
+            video_clock: StreamClock::new(VIDEO_CLOCK),
+            audio_clock: StreamClock::new(i64::from(AUDIO_RATE)),
+            audio_next: None,
+            units: Vec::new(),
+            samples: Vec::new(),
+            counts: FeedCounts::default(),
+        }
+    }
+
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
+    pub fn depay_counts(&self) -> super::h264_depay::DepayCounts {
+        self.depay.counts
+    }
+
+    /// The session, claimed now if there is none.
+    fn session(&mut self, now_us: i64) -> Option<u64> {
+        if let Some(g) = self.generation {
+            if self.shared.session().is_some_and(|s| s.generation == g) {
+                return Some(g);
+            }
+            // Ended from outside (a stop): start afresh.
+            self.generation = None;
+        }
+        if self.refused_at.is_some_and(|t| now_us - t < REFUSED_RETRY_US) {
+            return None;
+        }
+        let hello = Hello {
+            kind: "hello".to_string(),
+            name: SHARER_NAME.to_string(),
+            video: VideoHello {
+                codec: "avc1".to_string(),
+                width: 0,
+                height: 0,
+            },
+            audio: Some(AudioHello {
+                rate: AUDIO_RATE,
+                channels: AUDIO_CHANNELS as u32,
+            }),
+        };
+        match self.shared.claim_on(&hello, SharePath::Lan) {
+            Ok(g) => {
+                info!(generation = g, sharer = SHARER_NAME, "airplay: share session started");
+                self.counts.sessions += 1;
+                self.refused_at = None;
+                self.generation = Some(g);
+                self.depay = H264Depay::default();
+                self.video_clock.reset();
+                self.audio_clock.reset();
+                self.audio_next = None;
+                Some(g)
+            }
+            Err(on) => {
+                if self.refused_at.is_none() {
+                    warn!(sharing = %on, "airplay: refused — another sharer is on the share");
+                }
+                self.counts.refused += 1;
+                self.refused_at = Some(now_us);
+                None
+            }
+        }
+    }
+
+    /// One datagram from the video port.
+    pub fn on_video(&mut self, datagram: &[u8], now_us: i64) {
+        let Ok(p) = rtp::parse(datagram) else {
+            self.counts.bad_packets += 1;
+            return;
+        };
+        self.counts.video_packets += 1;
+        self.last_packet_us = now_us;
+        let Some(g) = self.session(now_us) else {
+            return;
+        };
+        let ts_us = self.video_clock.stamp(p.timestamp, now_us);
+        self.depay.push(&p, &mut self.units);
+        for u in self.units.drain(..) {
+            let au = AccessUnit {
+                key: u.key,
+                ts_us,
+                data: u.data,
+            };
+            self.shared.push_video(g, au, now_us);
+        }
+    }
+
+    /// One datagram from the sound port.
+    pub fn on_audio(&mut self, datagram: &[u8], now_us: i64) {
+        let Ok(p) = rtp::parse(datagram) else {
+            self.counts.bad_packets += 1;
+            return;
+        };
+        if p.payload.len() % (2 * AUDIO_CHANNELS) != 0 {
+            self.counts.bad_packets += 1;
+            return;
+        }
+        self.counts.audio_packets += 1;
+        self.last_packet_us = now_us;
+        let Some(g) = self.session(now_us) else {
+            return;
+        };
+        let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
+        let frames = (p.payload.len() / (2 * AUDIO_CHANNELS)) as i64;
+        let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
+        let mut skip = 0usize;
+        if let Some(next_us) = self.audio_next {
+            let ahead = ts_us - next_us;
+            if ahead > MAX_FILL_US || ahead < -MAX_FILL_US {
+                // A jump: lay the clock afresh from this packet.
+                warn!(jump_ms = ahead / 1000, "airplay: the sound's stamps jumped — the clock is laid afresh");
+                self.counts.relays += 1;
+                self.audio_clock.reset();
+                let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
+                                return self.push_pcm(g, ts_us, p.payload, 0, frames, frame_us);
+            }
+            let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
+            if hole > 0 {
+                self.shared.push_silence(g, next_us, hole as u32);
+                self.counts.filled_frames += hole as u64;
+            } else if hole < 0 {
+                skip = (-hole).min(frames) as usize;
+                self.counts.stale_frames += skip as u64;
+            }
+        }
+        self.push_pcm(g, ts_us, p.payload, skip, frames, frame_us);
+    }
+
+    fn push_pcm(
+        &mut self,
+        g: u64,
+        ts_us: i64,
+        payload: &[u8],
+        skip: usize,
+        frames: i64,
+        frame_us: impl Fn(i64) -> i64,
+    ) {
+        let end_us = ts_us + frame_us(frames);
+        self.audio_next = Some(end_us);
+        if skip as i64 >= frames {
+            return;
+        }
+        self.samples.clear();
+        self.samples.extend(
+            payload[skip * 2 * AUDIO_CHANNELS..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f32::from(i16::from_be_bytes(*b)) / 32_768.0),
+        );
+        self.shared
+            .push_audio(g, ts_us + frame_us(skip as i64), &self.samples);
+    }
+
+    /// Called at least every 100 ms: an idle session ends.
+    pub fn tick(&mut self, now_us: i64) {
+        let Some(g) = self.generation else {
+            return;
+        };
+        if now_us - self.last_packet_us >= IDLE_END_US {
+            info!(generation = g, "airplay: no packets for 3 s — share session ended");
+            self.shared.release(g);
+            self.generation = None;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "feed_tests.rs"]
+mod tests;

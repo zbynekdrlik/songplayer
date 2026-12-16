@@ -24,6 +24,7 @@
 //! for one block's conversion (the input thread makes the block under it; the
 //! session's push waits for it, never the other way for longer than a copy).
 
+pub mod airplay;
 pub mod audio_stage;
 pub mod decode;
 pub mod input;
