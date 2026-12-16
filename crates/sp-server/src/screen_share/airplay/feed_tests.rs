@@ -367,21 +367,22 @@ fn the_depacketizers_counts_run_on_across_sessions() {
 }
 
 #[test]
-fn the_pictures_clock_is_laid_afresh_only_past_1_s_off_its_arrival() {
-    // a stamp exactly 1 s ahead of its arrival is kept
+fn the_pictures_clock_is_laid_afresh_only_past_half_a_second_ahead_of_its_arrival() {
+    // after the settling window, a stamp exactly 0.5 s (the settling step)
+    // ahead of its arrival is kept
     let (shared, mut f) = feed();
     f.on_video(&rtp(96, 1, 0, true, IDR), 0);
-    f.on_video(&rtp(96, 2, 90_000, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 234_000, true, IDR), 2_100_000);
     assert_eq!(f.counts.relays, 0);
-    assert_eq!(queued(&shared)[1], (true, 1_000_000));
+    assert_eq!(queued(&shared)[1], (true, 2_600_000));
     // one tick more is a jump: laid afresh on its arrival
     let (shared, mut f) = feed();
     f.on_video(&rtp(96, 1, 0, true, IDR), 0);
-    f.on_video(&rtp(96, 2, 90_001, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 234_001, true, IDR), 2_100_000);
     assert_eq!(f.counts.relays, 1);
-    assert_eq!(queued(&shared)[1], (true, 0));
+    assert_eq!(queued(&shared)[1], (true, 2_100_000));
     // a second jump counts on
-    f.on_video(&rtp(96, 3, 900_001, true, IDR), 0);
+    f.on_video(&rtp(96, 3, 900_001, true, IDR), 2_100_000);
     assert_eq!(f.counts.relays, 2);
 }
 
@@ -473,4 +474,18 @@ fn after_a_re_lay_the_next_packet_is_judged_from_its_new_stamp() {
     f.on_video(&rtp(96, 2, 900_000, true, IDR), 33_333);
     f.on_video(&rtp(96, 3, 903_000, true, IDR), 66_666);
     assert_eq!(f.counts.relays, 1, "the packet after a re-lay is on time");
+}
+
+#[test]
+fn a_first_picture_0_7_s_late_leaves_no_lasting_offset() {
+    let (shared, mut f) = feed();
+    // the stream's first picture came 0.7 s late: the clock is laid on it
+    f.on_video(&rtp(96, 1, 0, true, IDR), 700_000);
+    // the next ones are on time: 0.7 s ahead of the clock, past any settling
+    // step — laid afresh once, then on time
+    f.on_video(&rtp(96, 22, 63_000, true, IDR), 700_010);
+    f.on_video(&rtp(96, 23, 66_000, true, IDR), 733_343);
+    assert_eq!(f.counts.relays, 1);
+    let stamps: Vec<i64> = queued(&shared).iter().map(|u| u.1).collect();
+    assert_eq!(stamps, [700_000, 700_010, 733_343]);
 }

@@ -272,3 +272,61 @@ async fn the_airplay_settings_are_checked() {
         "nothing written"
     );
 }
+
+/// #364 round 5 (ROZHODNUTÉ): AirPlay on with no PIN gets one made in the
+/// same PATCH, so the page reads it back with its save.
+#[tokio::test]
+async fn airplay_on_with_no_pin_gets_one_made_in_the_same_patch() {
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+    let four_digits = |p: Option<String>| {
+        p.is_some_and(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    // switched on with a blank PIN
+    let state = test_state().await;
+    let (status, _) = patch(
+        &state,
+        &body(&[(SETTING_AIRPLAY_ENABLED, "true"), (SETTING_AIRPLAY_PIN, "")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(four_digits(stored(&state.pool, SETTING_AIRPLAY_PIN).await));
+    // switched on with no PIN sent and none stored
+    let state = test_state().await;
+    let (status, _) = patch(&state, &body(&[(SETTING_AIRPLAY_ENABLED, "true")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(four_digits(stored(&state.pool, SETTING_AIRPLAY_PIN).await));
+    // already on, the PIN blanked
+    let (status, _) = patch(&state, &body(&[(SETTING_AIRPLAY_PIN, " ")])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(four_digits(stored(&state.pool, SETTING_AIRPLAY_PIN).await));
+}
+
+#[tokio::test]
+async fn a_typed_pin_is_kept_and_off_with_a_blank_pin_stays_blank() {
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_PIN};
+    let state = test_state().await;
+    patch(
+        &state,
+        &body(&[
+            (SETTING_AIRPLAY_ENABLED, "true"),
+            (SETTING_AIRPLAY_PIN, "0719"),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        stored(&state.pool, SETTING_AIRPLAY_PIN).await.as_deref(),
+        Some("0719")
+    );
+    patch(
+        &state,
+        &body(&[
+            (SETTING_AIRPLAY_ENABLED, "false"),
+            (SETTING_AIRPLAY_PIN, ""),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        stored(&state.pool, SETTING_AIRPLAY_PIN).await.as_deref(),
+        Some("")
+    );
+}

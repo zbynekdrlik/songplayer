@@ -2015,6 +2015,16 @@ app.patch("/api/v1/settings", (req, res) => {
       settings[key] = value;
     }
   }
+  // #364 round 5: AirPlay on with no PIN gets one made in the same write,
+  // as the server's settings PATCH (`api::settings::prepare`).
+  const airplayKeySent = req.body.airplay_enabled !== undefined || req.body.airplay_pin !== undefined;
+  if (
+    airplayKeySent &&
+    String(settings.airplay_enabled ?? "").trim() === "true" &&
+    String(settings.airplay_pin ?? "").trim() === ""
+  ) {
+    settings.airplay_pin = "4826";
+  }
   res.status(204).end();
 });
 

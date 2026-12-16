@@ -231,3 +231,40 @@ test("a blank save while a phone casts never brings the old PIN back while the s
   expect(sent.map((b) => b.airplay_pin)).toEqual(["1234", ""]);
   expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
 });
+
+test("a blank PIN saved with AirPlay on reads back the PIN the save made", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
+  await page.getByTestId("share-airplay-enabled").check();
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-saved")).toHaveText("Uložené — AirPlay sa o chvíľu prispôsobí.");
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("4826");
+  expect((await (await request.get("/api/v1/settings")).json()).airplay_pin).toBe("4826");
+  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});
+
+test("the PIN field is never filled from the status, even after the PIN changed elsewhere", async ({ page, request }) => {
+  const messages = collectConsole(page);
+  await page.goto("/zdielat");
+  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
+  await page.getByTestId("share-airplay-enabled").check();
+  await page.getByTestId("share-airplay-pin").fill("1234");
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-status")).toContainText("PIN 1234");
+  // another tab saves a blank PIN: the server makes a new one
+  await request.patch("/api/v1/settings", { data: { airplay_pin: "" } });
+  await expect(page.getByTestId("share-airplay-status")).toContainText("PIN 4826");
+  await request.post("/__mock/airplay-casting", { data: { on: true } });
+  await page.getByTestId("share-airplay-pin").fill("");
+  let polls = 0;
+  page.on("response", (r) => {
+    if (r.url().endsWith("/api/v1/program") && r.request().method() === "GET") polls += 1;
+  });
+  await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("");
+  // saved blank: the save makes the PIN and the field reads it back
+  await page.getByTestId("share-airplay-save").click();
+  await expect(page.getByTestId("share-airplay-pin")).toHaveValue("4826");
+  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+});
