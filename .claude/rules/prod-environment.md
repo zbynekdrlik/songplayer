@@ -109,16 +109,27 @@ process for this.
     identical Dante-leg filter on every PC): every profile on, each
     profile's `DefaultInboundAction` and `DefaultOutboundAction` Allow (2;
     4 Block, 0 not configured), every ENABLED Block rule in the group
-    `dstack Dante leg` (`DANTE_LEG_GROUP`), which holds exactly
-    `DANTE_LEG_GROUP_RULES` = 10 (resolume-snv since 13.11.2026,
-    resolume-pp since 18.11.2026; both read 19.11.2026: 10 in the group,
-    none outside).
+    `dstack Dante leg` (`DANTE_LEG_GROUP`), whose rules are, BY NAME,
+    exactly one set of `DANTE_LEG_RULE_SETS` (#401, dstack#616): the 12 of
+    dstack v0.6.295+ (`DANTE_LEG_RULE_NAMES`, the script's order) or the 10
+    made before it (`DANTE_LEG_RULE_NAMES_BEFORE_0_6_295`: resolume-snv
+    since 13.11.2026, resolume-pp since 18.11.2026; both read 19.11.2026:
+    10 in the group, none outside; SNV still 10 on 16.12.2026). The older
+    set is accepted only until dstack re-applies its v0.6.295+ script on
+    every PC; then it is deleted (from sp-core and the setup script).
+    A name matches with padding and ASCII case ignored; a second rule of
+    one name is an extra. dstack (never SongPlayer) re-applies its script;
+    we make no firewall rule.
     dstack's `tools/windows/dante-leg.ps1` (read at tag v0.6.123, recorded on
-    #322 comment 6860319670) creates them, each `-Action Block -Enabled True
+    #322 comment 6860319670; v0.6.298's `Get-DanteLegRules` read for #401)
+    creates them, each `-Action Block -Enabled True
     -Profile Any -InterfaceAlias <Dante adapter>`: `TCP in` / `TCP out`
     (every port but 22 and 8092), `UDP in` (all but Dante's ports, the flow
     range 29800-31847 and the ephemeral ports, off Dante's groups), `UDP
-    in, ephemeral ports` (49152-65535 from any remote port but 5353), and
+    in, ephemeral ports` (49152-65535 from any remote port but 5353),
+    since v0.6.295 `UDP out` (every local and remote port but Dante's) and
+    `UDP out, from Dante's ports` (Dante's local ports to any remote port
+    but Dante's and the askers' 32768-65535; dstack#609's allow list), and
     UDP in + out of `svchost.exe`, `mDNSResponder.exe` and
     `mDNSResponder.exe (x86)`; display names `dstack Dante leg: <what>`
     (`DANTE_LEG_RULE_NAMES`). `dante-leg.ps1 -InterfaceAlias <adapter>`
@@ -140,10 +151,10 @@ process for this.
     `firewall_groups_mixed` during the transition). Tests: `rules_of_the_old_group_are_block_rules_outside_the_group`
     (sp-server), `the_groups_block_rules_are_counted_and_the_rest_named`
     (the reader), Pester "reads a leftover rule of the old group …".
-  - Depth of each check: the in-process one COUNTS the group's enabled
-    Block rules; the setup script judges the group by its rule NAMES (any
-    rule of the group, enabled or not, counts there: a disabled one makes
-    it incomplete for the script only); neither judges ports / addresses /
+  - Depth of each check: both judge the group by its rule NAMES (#401; the
+    in-process one reads its enabled Block rules only, the setup script any
+    rule of the group, enabled or not: a disabled one makes it incomplete
+    for the script only); neither judges ports / addresses /
     programs — that is dstack's `-Mode check`, not run by SongPlayer or
     the deploy yet.
   - A rule belongs to the group by its `RuleGroup` or `DisplayGroup`
@@ -168,7 +179,22 @@ process for this.
     in order `firewall_off:<p>` (off) or, on, `firewall_default_block:<p>`
     (`unreadable:firewall_defaults:<p>` with none read), then
     `firewall_block_outside_group` (names), `firewall_group_incomplete`
-    (`rules` = the count) or `unreadable:firewall_rules`.
+    or `unreadable:firewall_rules`. `firewall_group_incomplete` (#401)
+    carries `missing` (the names of the closest set no rule has) and
+    `unexpected` (the group's rules that set does not hold); the closest set
+    is the one with the fewest differences, the current (12) on a tie, so
+    11 rules short of `UDP out` name it missing. Slovak: "skupina pravidiel
+    „dstack Dante leg“ nemá pravidlá, aké vytvára skript dstack
+    dante-leg.ps1; chýbajúce pravidlá: …; pravidlá navyše: …" (each part
+    only when not empty). The reader (`block_rules`) collects the group's
+    names (`BlockRules.dante_leg: Vec<String>`: `DisplayName`, else
+    `InstanceID`); the status's `dante_leg_group_rules` is their count.
+    Tests: `prod_env_firewall_tests.rs` (`dstack_v0_6_295s_twelve_rules_hold`,
+    `the_ten_rules_before_v0_6_295_still_hold`,
+    `an_eleven_rule_group_names_its_missing_udp_out`,
+    `an_unknown_rule_in_the_group_is_named`,
+    `the_group_holds_exactly_dstacks_rules_by_name`,
+    `a_rule_name_matches_with_padding_and_case_ignored`).
   - Items 2's interface binding (`Dante70`) and 4 (no rule names
     SongPlayer.exe) are read by the setup script only (the filter classes
     are separate WMI associations; the cmdlets read them directly).
@@ -534,7 +560,9 @@ every problem (`code: text`), on every fact that is not the production one
 whatever `ok` says (`edition_allowed` true; `defender_realtime`,
 `defender_passive` false; the firewall by its `mode`: `off` with every profile
 false and (#340) `two_networks.dante_ips` empty or null, or `dante_leg` (#322) with every profile true, each
-`defaults` entry 2 / 2, `dante_leg_group_rules` 10 and
+`defaults` entry 2 / 2, `dante_leg_group_rules` one of
+`DANTE_LEG_GROUP_COUNTS` (#401: 12 or 10, the sizes of dstack's sets; the
+names are the server's `firewall_group_incomplete`) and
 `block_rules_outside_group` `[]` (any other mode, null and the old
 `dstack155` included, fails: `firewallFailures`); `antivirus_on` and
 `defender_protections_on` `[]`; #285: `audio.wired_nics` a non-empty list
@@ -615,9 +643,13 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
   `firewall_default_block:<p>`, `firewall_block_outside_group` (outside
   the group: `Test-ProdPcRuleInGroup`; an enabled Block rule of the old
   group `dstack155` is one),
-  `firewall_group_incomplete` (exactly `Get-ProdPcDanteLegRuleNames`' 10 by
-  display name, every one enabled Block, the missing and foreign names
-  listed; a Rust test pins that list to `DANTE_LEG_RULE_NAMES` and the
+  `firewall_group_incomplete` (#401: by display name exactly one of
+  `Get-ProdPcDanteLegRuleNames`' 12 (v0.6.295+) or
+  `Get-ProdPcDanteLegRuleNamesBefore0_6_295`' 10, every one enabled Block;
+  `Get-ProdPcRuleSetDifference` against the closest set, the current one on
+  a tie, lists the missing and foreign names (a second rule of one name is
+  foreign), padding and case ignored; a Rust test pins both lists to
+  `DANTE_LEG_RULE_NAMES` / `DANTE_LEG_RULE_NAMES_BEFORE_0_6_295` and the
   group's name to `DANTE_LEG_GROUP`),
   `unreadable:firewall:<p>`, `unreadable:firewall_rules` (a profile on and
   no `firewall_standard`, or a group rule read with no group or another
@@ -690,7 +722,7 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
 - **The firewall's Windows reads** run first on CI's Build (Windows) job
   (`-Plan` on the runner: the ActiveStore cmdlets and the ObjectNotFound
   path, its own firewall judged, `-Plan` exits 0 whatever it blocks); the
-  boxes' standard (the group's 10 rules on `Dante70`) is first read by a deploy.
+  boxes' standard (the group's rules on `Dante70`) is first read by a deploy.
 - **Tests:** `scripts/tests/setup-prod-pc.Tests.ps1` (Pester 5, pwsh 7 on
   ubuntu; the functions are loaded from the script's syntax tree, nothing
   runs at load): the MAC rule, PP's preferences verbatim and every
@@ -893,4 +925,4 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
 - **Scope (#255, 11.11.2026, the owner: Dante is ONE audio path and several NICs + a VLAN ONE network layout, a PC without them passes clean; dstack two-networks §6, dstack PR 179):** the RTL8156's 8 / 64 apply ONLY on the adapter that CARRIES a Dante leg (a driver there that does not offer a keyword is too old, #337, next bullet). Gate: `network::leg_carriers` (each leg's own interface, and behind the `Dante70` VLAN the one physical adapter on and connected; none with no enabled Dante output or the outputs unread) → `wired::judged` (off a carrier the two values are neither a problem nor shown); `WiredValue::offered` = the class key's `Ndi\Params` lists the keyword (unread = offered). Script: fact `dante_leg` (`Read-ProdPcDanteLeg`: an adapter `Dante70` there and on — a leftover `Not Present` one, a removed VLAN, or a `Disabled` one is no leg; dstack's standard names the leg `Dante70`, so a Dante output on an adapter named otherwise gets no plan from the script while the gate, which follows the output's address, still names the values) and each adapter's `driver_keywords` (`Ndi\Params`); `Test-ProdPcDanteLeg`, `Get-ProdPcDanteCarrier` (the physical adapter named `Dante70`, else the one `Up`), `Test-ProdPcDriverOffers`: planned only on the carrier. PP as it was on 11.11.2026 (no Dante output, no `Dante70`; RTL8156 driver 11.4.211.2022 offers neither) plans nothing and reads no problem: Pester "plans nothing and blocks nothing on PP", Rust `prod_env_tests_pp.rs`. The audit of 11.11.2026 found no other Dante / VLAN / single-NIC rule acting on a PC with no leg: the two-network §6 checks already judge only with a leg, the firewall's `off` state is #233's rule and dstack's standard is judged only once attempted (PP: off).
 - **A driver too old for a Dante leg (#337, dstack#425). HISTORY for the gate: since #346 part 1 its driver rule is the standard's `allowed` / `min_version` / `bad` through `driver_verdict` (the VERSION is read now), its text is "… jej ovládač nie je podľa štandardu sieťových kariet (dstack) — nainštaluj <wanted>", and the quoted text and "the driver's VERSION is not read" below describe the code before it; since part 2 the SCRIPT's blocker names the standard's drivers too (above, "The script"):** on the RTL8156 that carries a Dante leg, a transmit-queue keyword its driver does NOT offer is the problem `dante_nic_driver_old` ("sieťová karta „…“ nesie Dante a jej ovládač je príliš starý: neponúka nastavenie vysielacej fronty — nainštaluj ovládač Realtek RTL8156 verzie 11.19 alebo novšej"), ONE per adapter, never one per keyword; the adapter's `wired_nics[].ok` is false and both values show `ok: false`. Why: dstack PR 179 let "not offered" pass while PP had no leg; PP then ran Dante from 18.11.2026 on Microsoft's inbox `rtucx21x64` 11.4.211.2022 (a 3 / 18 queue) with a clean gate — 6400–9700 late Dante packets in a busy minute, against 198 in a busy hour on 11.19.602.2025 at 8 / 64 (dstack, #334). A Windows update or a re-plugged adapter can put the inbox driver back. Rule: `wired::verdict` gives `Verdict::NotOffered` whenever `offered` is false, whatever the registry holds (the driver does not declare the keyword, so nothing shows it reads it: a value a newer driver left behind is no evidence of an 8 / 64 queue; not measured on 11.4.211.2022 — the every-NIC values above are written undeclared on the opposite bet, so this is the conservative reading, not a proven one); an unread value stays `Unread`; an unread keyword list stays "offered". Unchanged: an RTL8156 off the leg is not judged at all (PP before its leg: `pp_s_old_rtl8156_driver_is_not_judged_with_no_leg`), another adapter never carries the values, an offered keyword that is missing or wrong stays `wired_nic_value:<keyword>`. Script: the same state is the BLOCKER `dante_nic_driver_old` naming the keywords the driver lacks (then `Get-ProdPcRtl8156Lacking`, since part 2 `Get-ProdPcEntryLacking`; `Test-ProdPcDriverOffers` matches the list trimmed and case-blind, like the gate; the gate's text names no keyword, the script's does), and such a keyword is never planned (`Set-NetAdapterAdvancedProperty` would refuse it; writing the class key would report a success the driver ignores) — the script never installs a driver, the operator does. Rejected: reading "not offered" as a missing value (`wired_nic_value` says "najbližší deploy ju zapíše", which no deploy can do here). Fixture `scripts/tests/fixtures/prod-pc/pp-dante-old-driver.json` (written from the ticket and PP's read of 11.11.2026, NOT captured from the box); Rust `the_rtl8156_rule_is_the_setup_scripts` (since part 2 `the_setup_script_reads_the_standard_and_blocks_under_the_gates_codes`) pins the script's blocker code to the gate's; the bar's text: `e2e/health-environment.spec.ts`. Fix on a box: install Realtek's RTL8156 driver 11.19 or newer by hand, then the next deploy sets 8 / 64. The driver's VERSION is not read (only what it offers): a driver that offers both keywords and is older than 11.19 passes. Known limits (release 0.95.0 review): the SCRIPT finds the leg by an adapter named `Dante70` and its carrier as the one physical adapter that is `Up` (`Read-ProdPcDanteLeg`, `Get-ProdPcDanteCarrier`), while the gate follows the Dante output's IP; a leg under another name, or two physical adapters `Up`, makes the script silent where the gate still reports — and two enabled physical adapters are already the gate's `two_networks` problem. PP read live on 19.11.2026 with `-Plan -SaveFacts` (`C:\ProgramData\SongPlayer\diag\prod-pc-facts-20261119.json`): `dante_leg` true, driver 11.19 lists `PendingTransmits`, "nothing to change". An unread VALUE on a driver that offers nothing reads `unreadable:wired_nic` in the gate (the script reports the driver).
 - The gate between deploys is `prod_env_audio_wired.rs`: `GetIfTable2` rows that are hardware, no filter module, an Ethernet interface (`Type` 6, `IF_TYPE_ETHERNET_CSMACD`, what the script's `MediaType` 802.3 is; never `PhysicalMediumType`, which a driver may leave 0), turned on (`AdminStatus` not 2: a disabled adapter keeps a row too, resolume-snv's disabled Wi-Fi reads `OperStatus` 2 `AdminStatus` 2) and present (`OperStatus` not 6 `IfOperStatusNotPresent`: a removed adapter keeps its row with no device, no class key and no MAC, resolume-snv's "Ethernet 2" / "Ethernet 3", which `Get-NetAdapter` never lists either), every 60 s with the rest of the check. Every value is dstack's standard but `PnPCapabilities` (#346; `ALWAYS` is deleted, part 2). `wired_nic_value:<keyword>` / `unreadable:wired_nic` / `unreadable:wired_nics` are problems (a keyword the SoundGrid adapter's own check judges is named there only, `soundgrid_judged`), `audio.wired_nics` on the status; the post-deploy gate fails on an empty list or an adapter not `ok`. It reads the registry, what the driver was told, never the PHY.
-- **A Dante leg with the firewall off (#340, the main session's design; dstack's A/B of 19.11.2026, #340 comment 7004828183: the firewall ON is not the cause of PP's late packets):** a PC with a Dante leg — the fact `two_networks` is judged by, an enabled `type: dante` output naming an `ip` (`network::has_leg`, shared with `leg_carriers`; outputs unread = no leg, that is `unreadable:dante_outputs`) — whose firewall has EVERY profile off is the ONE problem `firewall_off_with_dante_leg` ("brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa štandardu dstack: všetky profily zapnuté, predvolená akcia povoliť (prichádzajúce aj odchádzajúce), skupina pravidiel „dstack Dante leg“"), whatever the rules and default actions read (off, the group's 10 Block rules filter nothing); `firewall.mode` still reads `off` (a state, not a verdict). Why: resolume-pp ran its leg with every profile off from 18.11.2026 and the gate read clean. Unchanged: no Dante leg + off = clean (the owner, 11.11.2026: a PC without Dante passes clean); a firewall partly on or unread reads exactly as before, never with the new problem. Both production PCs are on the standard (resolume-snv since 13.11., resolume-pp for good since 19.11.2026 10:14 CET) and read clean: Rust `production()` is SNV's leg on the standard, `dstacks_standard_with_a_dante_leg_holds`. The gate (`environment-gate.ts` `firewallFailures`) also fails mode `off` with a non-empty `two_networks.dante_ips` by name, even from a server that names no problem. Script: the same state is the BLOCKER `firewall_off_with_dante_leg` (`Add-ProdPcFirewallReview`, `Test-ProdPcDanteLeg`); the script NEVER switches the firewall (rejected: switching it on — dstack sets up its standard, and a wrong order of profile and rule changes cuts the remote path to the box). Known limit: the SCRIPT finds the leg by an adapter named `Dante70` (`Read-ProdPcDanteLeg`), the gate by the Dante output's IP, so a leg under another adapter name makes the script silent where the gate still reports (facts of an older capture with no `dante_leg` read as no leg too). Fixture `scripts/tests/fixtures/prod-pc/pp-dante-firewall-off.json` (NOT captured from the box); Rust `the_setup_script_blocks_a_dante_leg_with_the_firewall_off` pins the script's code to the gate's, each line matched alone (CRLF). Fix on a box: dstack's `dante-leg.ps1 -InterfaceAlias <adapter>` and every profile on, by dstack or the operator.
+- **A Dante leg with the firewall off (#340, the main session's design; dstack's A/B of 19.11.2026, #340 comment 7004828183: the firewall ON is not the cause of PP's late packets):** a PC with a Dante leg — the fact `two_networks` is judged by, an enabled `type: dante` output naming an `ip` (`network::has_leg`, shared with `leg_carriers`; outputs unread = no leg, that is `unreadable:dante_outputs`) — whose firewall has EVERY profile off is the ONE problem `firewall_off_with_dante_leg` ("brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa štandardu dstack: všetky profily zapnuté, predvolená akcia povoliť (prichádzajúce aj odchádzajúce), skupina pravidiel „dstack Dante leg“"), whatever the rules and default actions read (off, the group's Block rules filter nothing); `firewall.mode` still reads `off` (a state, not a verdict). Why: resolume-pp ran its leg with every profile off from 18.11.2026 and the gate read clean. Unchanged: no Dante leg + off = clean (the owner, 11.11.2026: a PC without Dante passes clean); a firewall partly on or unread reads exactly as before, never with the new problem. Both production PCs are on the standard (resolume-snv since 13.11., resolume-pp for good since 19.11.2026 10:14 CET) and read clean: Rust `production()` is SNV's leg on the standard, `dstacks_standard_with_a_dante_leg_holds`. The gate (`environment-gate.ts` `firewallFailures`) also fails mode `off` with a non-empty `two_networks.dante_ips` by name, even from a server that names no problem. Script: the same state is the BLOCKER `firewall_off_with_dante_leg` (`Add-ProdPcFirewallReview`, `Test-ProdPcDanteLeg`); the script NEVER switches the firewall (rejected: switching it on — dstack sets up its standard, and a wrong order of profile and rule changes cuts the remote path to the box). Known limit: the SCRIPT finds the leg by an adapter named `Dante70` (`Read-ProdPcDanteLeg`), the gate by the Dante output's IP, so a leg under another adapter name makes the script silent where the gate still reports (facts of an older capture with no `dante_leg` read as no leg too). Fixture `scripts/tests/fixtures/prod-pc/pp-dante-firewall-off.json` (NOT captured from the box); Rust `the_setup_script_blocks_a_dante_leg_with_the_firewall_off` pins the script's code to the gate's, each line matched alone (CRLF). Fix on a box: dstack's `dante-leg.ps1 -InterfaceAlias <adapter>` and every profile on, by dstack or the operator.

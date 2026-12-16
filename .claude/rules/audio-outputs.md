@@ -1740,7 +1740,7 @@ difference with its UTC time.
 - `DanteDevice` (`dante_device.rs`) implements the `AsioDevice` seam **in this
   process**, on every platform, with no `sp-dante-host` (the owner's ruling):
   `asio_out`'s worker, ring, `asrc_servo` and status serve it, so a second servo
-  never appears. dstack by git tag (v0.6.215 since 25.11.2026), no Dante protocol code here.
+  never appears. dstack by git tag (v0.6.298 since 16.12.2026, #401), no Dante protocol code here.
   #328 (dstack#366): every test Dante device serves on 127.0.0.1 —
   `.cargo/config.toml` `[env] DSTACK_TEST_LOOPBACK = "1"` reaches cargo test,
   nextest and cargo-mutants, and the stack then refuses any other address the
