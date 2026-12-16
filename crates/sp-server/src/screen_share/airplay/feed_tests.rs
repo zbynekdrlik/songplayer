@@ -394,3 +394,68 @@ fn both_streams_pausing_together_stay_in_step() {
     );
     assert_eq!(f.counts.relays, 0);
 }
+
+#[test]
+fn the_first_stamp_anchors_the_offset_at_its_arrival() {
+    let mut t = SessionTimeline::default();
+    assert_eq!(t.stamp(VIDEO_UNITS, 0, 5_000), (5_000, Laid::Anchored));
+    // 1 s of the 90 kHz clock later, 0.3 s late: placed by the offset
+    assert_eq!(
+        t.stamp(VIDEO_UNITS, 90_000, 1_305_000),
+        (1_005_000, Laid::Kept)
+    );
+    // the sound's clock is the same axis: 44 100 ticks after a sound
+    // stamp of 0 is the same 1 s
+    assert_eq!(
+        t.stamp(AUDIO_UNITS, 44_100, 1_005_000),
+        (1_005_000, Laid::Kept)
+    );
+}
+
+#[test]
+fn a_stamp_exactly_1_s_off_its_arrival_is_kept_and_one_more_re_lays() {
+    for (ts, arrival, want) in [
+        // ahead exactly 1 s / by 1 µs more
+        (90_000, 0, (1_000_000, Laid::Kept)),
+        (90_000, -1, (-1, Laid::Relaid)),
+        // behind exactly 1 s / by 1 µs more
+        (0, 1_000_000, (0, Laid::Kept)),
+        (0, 1_000_001, (1_000_001, Laid::Relaid)),
+    ] {
+        let mut t = SessionTimeline::default();
+        t.stamp(VIDEO_UNITS, 0, 0);
+        assert_eq!(t.stamp(VIDEO_UNITS, ts, arrival), want, "{ts} at {arrival}");
+    }
+}
+
+#[test]
+fn a_re_lay_moves_the_offset_for_both_streams() {
+    let mut t = SessionTimeline::default();
+    t.stamp(VIDEO_UNITS, 0, 0);
+    // the picture's stamps jumped 5 s on: laid afresh on its arrival
+    assert_eq!(
+        t.stamp(VIDEO_UNITS, 450_000, 40_000),
+        (40_000, Laid::Relaid)
+    );
+    // the sound of the same jump stands on the moved offset at once
+    assert_eq!(
+        t.stamp(AUDIO_UNITS, 220_500 + 441, 50_000),
+        (50_000, Laid::Kept)
+    );
+}
+
+#[test]
+fn a_stamp_unwraps_nearest_the_newest_one_across_either_clock_s_wrap() {
+    let mut t = SessionTimeline::default();
+    // the picture just before its 32-bit wrap, the sound far from its own
+    t.stamp(VIDEO_UNITS, u32::MAX - 8_999, 0);
+    // 0.2 s later the picture's clock has wrapped
+    assert_eq!(t.stamp(VIDEO_UNITS, 9_000, 200_000), (200_000, Laid::Kept));
+    // the sound of the same instant: (u32::MAX - 8_999 + 18_000) × 49 units
+    // mod 2^32, in 100-unit ticks — the same 0.2 s on the one axis
+    let units = (i64::from(u32::MAX) - 8_999 + 18_000) * VIDEO_UNITS;
+    let sound = ((units % (1 << 32) + (1 << 32)) / AUDIO_UNITS) as u32;
+    let (stamp, laid) = t.stamp(AUDIO_UNITS, sound, 200_000);
+    assert_eq!(laid, Laid::Kept);
+    assert!((stamp - 200_000).abs() <= 23, "{stamp}");
+}
