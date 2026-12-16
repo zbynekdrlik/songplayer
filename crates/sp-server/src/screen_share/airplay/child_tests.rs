@@ -116,16 +116,27 @@ fn the_environment_loads_gstreamer_from_the_bundle_only() {
     );
     assert_eq!(
         get("GST_PLUGIN_SYSTEM_PATH"),
-        PathBuf::from("/t/uxplay/lib/gstreamer-1.0").into_os_string()
+        // joined as the code joins it: `\\` on Windows (CI run 49835285560)
+        Path::new("/t/uxplay")
+            .join("lib")
+            .join("gstreamer-1.0")
+            .into_os_string()
     );
     assert_eq!(get("GST_PLUGIN_PATH"), OsString::new());
     assert_eq!(
         get("GST_PLUGIN_SCANNER"),
-        PathBuf::from("/t/uxplay/libexec/gstreamer-1.0/gst-plugin-scanner.exe").into_os_string()
+        Path::new("/t/uxplay")
+            .join("libexec")
+            .join("gstreamer-1.0")
+            .join("gst-plugin-scanner.exe")
+            .into_os_string()
     );
     assert_eq!(get("GST_REGISTRY"), OsString::from("/data/reg.bin"));
     let bare = uxplay_env(&b, None, Path::new("/r"));
-    assert_eq!(bare[0].1, PathBuf::from("/t/uxplay/bin").into_os_string());
+    assert_eq!(
+        bare[0].1,
+        Path::new("/t/uxplay").join("bin").into_os_string()
+    );
 }
 
 #[test]

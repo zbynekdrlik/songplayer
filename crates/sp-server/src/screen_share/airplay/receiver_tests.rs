@@ -28,7 +28,11 @@ fn a_video_datagram_on_loopback_starts_the_share_and_stop_ends_the_thread() {
     let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
     tx.send_to(&rtp(1, 0, &[0x65, 0x88, 0x84]), addr).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while shared.session().is_none() && std::time::Instant::now() < deadline {
+    // wait for the unit itself, not only the session: the thread claims the
+    // session before it queues the unit (a race on Windows, CI run 49835285560)
+    while (shared.session().is_none() || shared.video().received() < 1)
+        && std::time::Instant::now() < deadline
+    {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(shared.session().is_some());
