@@ -63,6 +63,9 @@ stay, as relative balances.
 - **NDI:** the node setting `program_ndi_gain_db` (`""` = 0 dB, same range,
   `output_gain::checked` in the settings PATCH, 400 with the reason), read
   by the outputs task's 5 s pass (`load_ndi_gain_db`), one INFO per change.
+  The stage is `None` (0 dB) until that task's FIRST read, which builds it
+  AT the stored gain (no ramp from 0 dB: a box at −20 dB never starts at
+  0 dB); every later change ramps (review item 3).
 - **Where it acts:** `playback/output_gain.rs` `GainStage`, AFTER the
   program's limiter. The fan-out (`AudioOutputs::offer`) keeps one stage
   per output id (a removed id's goes; a new output starts AT its gain), the
@@ -83,14 +86,22 @@ stay, as relative balances.
   - Silence (standby / a substituted block) moves the ramp and the tail in
     step with time (`advance`).
 - **Status:** `outputs[i].gain_db`, `ndi.gain_db` (`api/program.rs`
-  `NdiAnswer`, NDI's status flattened + the gain).
+  `NdiAnswer`, NDI's status flattened + the gain), and each stage's own
+  limiter's work above 0 dB, `outputs[i].gain_limited_frames` /
+  `ndi.gain_limited_frames` (frames scaled since the stage was built; a
+  gain set too hot shows here, review item 6).
 - **UI:** "Zvukové výstupy" row field `audio-output-gain` "Zisk (dB)"
   (`audio_outputs_gain.rs`, a child of `audio_outputs.rs`, at its cap;
   saved with the list; a value that is no number marked like the delay,
   "pole „zisk“ nie je číslo"; only a NEW value is written, so typing "-2."
   never snaps back); the form's `settings-program-ndi-gain` fieldset in the
   "outputs" category (`program_ndi_gain_field.rs`, sent only when changed,
-  `output_gain::to_send`). Frequency class: set once per site (deep).
+  `output_gain::to_send`). A number input reports unreadable text ("-",
+  "1e") as `""`, and `""` stored is 0 dB, so a blank or unreadable NDI gain
+  is NEVER sent: `output_gain::refusal` shows "Zisk zvuku NDI SP-program
+  musí byť číslo od −60 do +12 dB" (`settings-program-ndi-gain-error`) and
+  blocks the form's save (review item 1). Frequency class: set once per
+  site (deep).
 - **Tests:** sp-core `output_gain_tests.rs`, `audio_outputs_tests_gain.rs`;
   `peak_limiter_tests.rs::at_rest_is_true_only_with_no_release_tail`;
   sp-server `output_gain_tests.rs` (exact gain, the ramp's first and last
@@ -98,8 +109,17 @@ stay, as relative balances.
   `audio_out_tests_gain.rs`, `audio_out_task_tests_gain.rs`,
   `api/settings_tests_gain.rs`, `program_tests_outputs.rs`; mock spec
   `e2e/settings-output-gain.spec.ts`.
+- **The ASIO loop check judges the output AFTER its gain** (review item 5,
+  a known limit, not fixed): `asio_loop.rs` taps what the output played, so
+  at a deep negative gain more of the program sits under the blind floor
+  (`FLOOR_MS`, −50 dBFS) and is not judged (`blind_s` grows). Judging
+  against the pre-gain level would need the gain inside the host's
+  analyzer and a floor lowered by it, and the return path's noise is then
+  that much closer to the signal (false mismatches): rejected.
 - **Deploy step (owner, #403):** set each site's output gain, then put the
-  per-playlist gains back to relative values on both nodes.
+  per-playlist gains AND `presentation_gain_db` (#389, the owner's ruling:
+  that one was meant as the global gain) back to relative values on both
+  nodes, or presentations are attenuated twice.
 
 ## The low-latency switch `audio_low_latency` (#289 step 1)
 
