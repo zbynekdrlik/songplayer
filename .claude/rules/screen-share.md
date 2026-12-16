@@ -390,7 +390,14 @@ the phone, asked again every 2 s, and the other way round).
   faded across its splice like a fill (`Playout::splice`: the buffered
   sound's last `EDGE_US` out, the next push in); a hole or overlap over 1 s
   is neither filled nor dropped (it only forgets the next frame's stamp), a
-  re-lay forgets it too. KNOWN LIMITS (review round 10, to measure with a
+  re-lay forgets it too. EVERY discontinuous join fades the same way
+  (round 11): a drop, a lost piece inside the jitter range (a hole of at
+  least `SPLICE_MIN_FRAMES` 8 — the stamps' own 1–2-tick steps never fade,
+  `a_one_tick_step_of_the_stamps_never_fades_the_sound`), a jump over 1 s, a
+  re-lay and a new sound SSRC; a claimed session starts with none pending.
+  A splice with under 5 ms buffered fades only what is left and does NOT
+  set `ran_out` (dropped in round 11: forcing the stage's ~400 ms refill
+  for it would be worse than the short edge). KNOWN LIMITS (review round 10, to measure with a
   real phone, #364's checklist): the rule that judges an older stamp after
   1 s of no newest time (UxPlay laying its offset back) loses ~1 s of
   sound and picture as late — its own case is a phone switching mirror →
@@ -399,7 +406,7 @@ the phone, asked again every 2 s, and the other way round).
   the picture; here both carry the phone's own times, so any lead the
   phone stamps in stays); a lost localhost packet under 240 frames (an
   L16 packet is ~133–350 frames) is spliced by the jitter rule, not filled
-  (the sound jumps that many frames, unfaded); `IDLE_END_US` ends the
+  (the sound jumps that many frames, faded across); `IDLE_END_US` ends the
   session after 3 s with no packet, which a static, silent screen may reach
   if the phone then sends nothing. Each unit stamped at its OWN RTP time, also one a later packet
   closed. Tests: `feed_scenario_tests.rs` drives the real shape (both

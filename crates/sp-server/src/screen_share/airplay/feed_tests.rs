@@ -675,3 +675,16 @@ fn a_one_tick_step_of_the_stamps_never_fades_the_sound() {
     let left = playout_left(&shared);
     assert!(left.iter().all(|&x| x == 0.5), "a dip at a one-tick step");
 }
+
+#[test]
+fn a_hole_of_8_frames_inside_the_jitter_range_is_a_splice_and_7_is_not() {
+    // the hole is counted from the µs stamps: 9 ticks read 8 frames, 8 read 7
+    for (ticks, dips) in [(8, false), (9, true)] {
+        let (shared, mut f) = feed();
+        f.on_audio(&rtp(96, 1, 0, false, &l16(441, 16_384)), 0);
+        f.on_audio(&rtp(96, 2, 441 + ticks, false, &l16(441, 16_384)), 10_000);
+        let left = playout_left(&shared);
+        let lowest = left.iter().copied().fold(1.0f32, f32::min);
+        assert_eq!(lowest < 0.5, dips, "{ticks} ticks: lowest {lowest}");
+    }
+}
