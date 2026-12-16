@@ -244,3 +244,21 @@ fn a_setting_changed_while_waiting_is_tried_at_once() {
         "changed settings go at once"
     );
 }
+
+#[test]
+fn a_quick_exit_late_in_the_day_is_still_quick() {
+    let (log, mut l, mut s) = rig();
+    let w = on("A", "1111");
+    s.step(&w, 100 * S, &mut l);
+    log.lock().unwrap().exit = Some("code 1".into());
+    s.step(&w, 101 * S, &mut l);
+    s.step(&w, 103 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 2);
+    // it ran a second again: the next wait is 10 s, not a long run's 2 s
+    log.lock().unwrap().exit = Some("code 1".into());
+    s.step(&w, 104 * S, &mut l);
+    s.step(&w, 113 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 2);
+    s.step(&w, 114 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 3);
+}

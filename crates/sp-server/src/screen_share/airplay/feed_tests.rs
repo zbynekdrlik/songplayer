@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sp_core::screen_share::{AudioHello, Hello, VideoHello};
+use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
 
 use super::*;
 
@@ -259,4 +259,69 @@ fn a_new_stream_that_starts_without_a_key_unit_waits_for_one() {
     f.on_video(&rtp_of(9, 96, 501, 3077, true, IDR), 66_666);
     let keys: Vec<bool> = queued(&shared).iter().map(|u| u.0).collect();
     assert_eq!(keys, [true, true]);
+}
+
+#[test]
+fn a_refused_phone_asks_again_2_s_after_its_own_refusal() {
+    let (shared, mut f) = feed();
+    let g = shared
+        .claim(&Hello {
+            kind: "hello".into(),
+            name: "Chrome Windows".into(),
+            video: VideoHello {
+                codec: "avc1.42E028".into(),
+                width: 1920,
+                height: 1080,
+            },
+            audio: None,
+        })
+        .unwrap();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 10_000_000);
+    shared.release(g);
+    f.on_video(&rtp(96, 2, 3000, true, IDR), 11_500_000);
+    assert_eq!(f.generation(), None, "not before 2 s after the refusal");
+    f.on_video(&rtp(96, 3, 6000, true, IDR), 12_000_000);
+    assert!(f.generation().is_some());
+}
+
+#[test]
+fn every_new_stream_is_counted_once() {
+    let (_shared, mut f) = feed();
+    f.on_video(&rtp_of(7, 96, 1, 0, true, IDR), 0);
+    f.on_audio(&rtp_of(7, 96, 1, 0, false, &l16(441, 1)), 0);
+    assert_eq!(f.counts.new_streams, 0);
+    f.on_video(&rtp_of(9, 96, 1, 0, true, IDR), 10_000);
+    f.on_video(&rtp_of(9, 96, 30_000, 0, true, IDR), 20_000);
+    f.on_audio(&rtp_of(9, 96, 1, 0, false, &l16(441, 1)), 30_000);
+    f.on_audio(&rtp_of(11, 96, 1, 0, false, &l16(441, 1)), 40_000);
+    assert_eq!(f.counts.new_streams, 4);
+    assert_eq!(f.depay_counts().restarts, 2);
+    assert_eq!((f.counts.video_packets, f.counts.audio_packets), (3, 3));
+}
+
+#[test]
+fn a_sound_datagram_that_is_no_rtp_is_counted_bad() {
+    let (shared, mut f) = feed();
+    f.on_audio(&[0x80, 0x60], 0);
+    f.on_audio(&[0x80, 0x60, 0], 0);
+    assert_eq!(f.counts.bad_packets, 2);
+    assert_eq!(f.counts.audio_packets, 0);
+    assert!(shared.session().is_none());
+}
+
+#[test]
+fn a_frame_is_two_channels_of_two_bytes() {
+    assert_eq!(FRAME_BYTES, 2 * AUDIO_CHANNELS);
+}
+
+#[test]
+fn sound_partly_taken_already_is_stamped_from_its_first_new_frame() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1000)), 0);
+    // stamps 220.. arrive at 10 ms: 4988 µs; its first 221 frames were taken
+    f.on_audio(&rtp(96, 2, 220, false, &l16(441, 1000)), 10_000);
+    let p = shared.playout();
+    assert_eq!(p.frames(), 441 + 220);
+    // 4988 + 221 frames (5011 µs)
+    assert_eq!(p.ts_at(441), Some(9_999));
 }

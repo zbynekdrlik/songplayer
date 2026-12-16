@@ -420,3 +420,15 @@ fn the_status_carries_the_airplay_receivers_last_status() {
     s.set_airplay(a.clone());
     assert_eq!(s.status().airplay, Some(a));
 }
+
+#[test]
+fn a_gap_makes_this_sessions_queue_wait_for_a_key_unit_and_a_stale_one_says_nothing() {
+    let shared = ShareShared::default();
+    let g = shared.claim(&hello("a", None)).unwrap();
+    shared.push_video(g, key(0), 0);
+    assert!(!shared.video().needs_key());
+    assert!(!shared.video_gap(g + 1), "not this session's");
+    assert!(!shared.video().needs_key());
+    assert!(shared.video_gap(g));
+    assert!(shared.video().needs_key());
+}

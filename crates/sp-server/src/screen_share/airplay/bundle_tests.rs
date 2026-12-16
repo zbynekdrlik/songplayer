@@ -90,3 +90,26 @@ fn the_url_and_the_dir_follow_the_pins() {
     assert_eq!(BUNDLE_SHA256.len(), 64);
     assert!(install_dir(Path::new("/t")).ends_with(&BUNDLE_SHA256[..16]));
 }
+
+#[test]
+fn the_bodys_cap_is_512_mib_and_a_chunk_past_it_is_refused() {
+    assert_eq!(MAX_ZIP_BYTES, 512 << 20);
+    let mut buf = Vec::new();
+    push_chunk(&mut buf, &[1; 6], 10).unwrap();
+    push_chunk(&mut buf, &[2; 4], 10).unwrap();
+    assert_eq!(buf, [1, 1, 1, 1, 1, 1, 2, 2, 2, 2], "up to the cap exactly");
+    let err = push_chunk(&mut buf, &[3], 10).unwrap_err();
+    assert_eq!(err, "the UxPlay bundle is over 10 bytes");
+    assert_eq!(buf.len(), 10, "a refused chunk is not taken");
+    // a first chunk over the cap on its own
+    assert!(push_chunk(&mut Vec::new(), &[0; 11], 10).is_err());
+}
+
+#[test]
+fn the_sum_is_sha256_in_lowercase_hex() {
+    let h = sha256_hex(b"abc");
+    assert_eq!(h.len(), 64);
+    // the standard's test vector, its two ends
+    assert_eq!(&h[..16], "ba7816bf8f01cfea");
+    assert_eq!(&h[48..], "b410ff61f20015ad");
+}

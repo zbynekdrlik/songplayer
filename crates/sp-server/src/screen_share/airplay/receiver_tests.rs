@@ -48,3 +48,42 @@ fn the_ports_are_the_ones_uxplay_is_started_with() {
     assert_eq!(Stream::Video.port(), 5600);
     assert_eq!(Stream::Audio.port(), 5602);
 }
+
+#[test]
+fn only_the_wake_and_an_icmp_report_leave_the_socket_usable() {
+    use std::io::ErrorKind;
+    assert!(goes_on_after(ErrorKind::WouldBlock));
+    assert!(goes_on_after(ErrorKind::TimedOut));
+    assert!(goes_on_after(ErrorKind::ConnectionReset));
+    assert!(!goes_on_after(ErrorKind::ConnectionRefused));
+    assert!(!goes_on_after(ErrorKind::PermissionDenied));
+    assert!(!goes_on_after(ErrorKind::Other));
+}
+
+#[test]
+fn the_receiver_goes_on_through_its_idle_wakes() {
+    let shared = Arc::new(ShareShared::default());
+    let feed = Arc::new(Mutex::new(Feed::new(shared.clone())));
+    let state = Arc::new(ReceiverState::default());
+    let socket = bind(0).unwrap();
+    let addr = socket.local_addr().unwrap();
+    let (f, s) = (feed.clone(), state.clone());
+    let t = std::thread::spawn(move || run(&socket, Stream::Video, &f, &s, &|| 1_000));
+    // a few 100 ms wakes with nothing received
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    assert!(!t.is_finished(), "an idle wake never ends the receiver");
+    let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    tx.send_to(&rtp(1, 0, &[0x65, 0x88, 0x84]), addr).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while shared.session().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(shared.session().is_some());
+    state.stop.store(true, Ordering::Relaxed);
+    t.join().unwrap();
+}
+
+#[test]
+fn the_receive_buffer_asked_for_is_4_mib() {
+    assert_eq!(RECV_BUFFER, 4 << 20);
+}

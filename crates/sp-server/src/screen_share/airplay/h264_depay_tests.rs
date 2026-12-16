@@ -266,3 +266,66 @@ fn a_loss_after_an_unfinished_unit_drops_both_sides() {
     assert!(out.is_empty());
     assert_eq!(d.counts.broken, 2);
 }
+
+#[test]
+fn a_unit_is_bound_at_4_mib() {
+    assert_eq!(MAX_UNIT_BYTES, 4 << 20);
+}
+
+#[test]
+fn a_new_ssrc_just_behind_the_old_numbers_is_a_new_stream_not_stale() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    d.push(&pkt_of(1, 100, 0, true, IDR), &mut out);
+    d.push(&pkt_of(2, 90, 7, true, IDR), &mut out);
+    assert_eq!(out.len(), 2);
+    assert_eq!((d.counts.stale, d.counts.restarts), (0, 1));
+}
+
+#[test]
+fn a_new_stream_drops_the_unit_under_way() {
+    let mut d = H264Depay::default();
+    let mut out = Vec::new();
+    d.push(&pkt_of(1, 1, 100, false, P_SLICE), &mut out);
+    d.push(&pkt_of(2, 500, 7, true, IDR), &mut out);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].timestamp, 7);
+    assert!(out[0].key);
+    assert_eq!((d.counts.broken, d.counts.restarts), (1, 1));
+    // a second restart counts on
+    d.push(&pkt_of(3, 9, 8, true, IDR), &mut out);
+    assert_eq!(d.counts.restarts, 2);
+}
+
+fn kinds(e: &Events) -> Vec<String> {
+    e.0.iter()
+        .map(|e| match e {
+            Event::Unit(u) => format!("unit {}", u.timestamp),
+            Event::Gap => "gap".to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_gap_is_handed_on_in_its_place() {
+    let mut d = H264Depay::default();
+    let mut e = Events::default();
+    d.push(&pkt(1, 100, true, IDR), &mut e);
+    // seq 2 lost: the unit of 200 is dropped, then the gap, then 300
+    d.push(&pkt(3, 200, true, P_SLICE), &mut e);
+    d.push(&pkt(4, 300, true, P_SLICE), &mut e);
+    assert_eq!(kinds(&e), ["unit 100", "gap", "unit 300"]);
+    // a unit closed by the next timestamp's packet comes before that
+    // packet's own broken unit's gap
+    let mut d = H264Depay::default();
+    let mut e = Events::default();
+    d.push(&pkt(1, 100, false, P_SLICE), &mut e);
+    d.push(&pkt(2, 200, true, &[]), &mut e);
+    assert_eq!(kinds(&e), ["unit 100", "gap"]);
+    // a new stream is a gap before its first unit
+    let mut d = H264Depay::default();
+    let mut e = Events::default();
+    d.push(&pkt_of(1, 1, 100, true, IDR), &mut e);
+    d.push(&pkt_of(2, 50, 9, true, P_SLICE), &mut e);
+    assert_eq!(kinds(&e), ["unit 100", "gap", "unit 9"]);
+}
