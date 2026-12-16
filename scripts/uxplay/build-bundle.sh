@@ -19,7 +19,7 @@ PREFIX="${MINGW_PREFIX:?not in an MSYS2 MinGW shell}"   # e.g. /ucrt64
 # the RTP-forwarding pipelines (-vrtp / -artp) add. Kept as small as that.
 PLUGINS=(
   coreelements app libav audioconvert audioresample volume level
-  videoparsersbad audioparsers rtp udp videofilter videoscale
+  videoparsersbad audioparsers rtp udp videofilter videoconvertscale
   imagefreeze pango playback typefindfunctions
 )
 
