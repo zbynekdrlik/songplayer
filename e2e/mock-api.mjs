@@ -1368,6 +1368,10 @@ function outputsRefusal(body) {
     const block = blocks[e.type](e[e.type], at);
     if (block) return block;
     if (e.name === undefined) return `${at}: name is missing`;
+    // #403: `gain_db` is a JSON number (`r.opt::<f64>`).
+    if (e.gain_db !== undefined && typeof e.gain_db !== "number") {
+      return `${at}: gain_db has the wrong type`;
+    }
   }
   // … then the shared validation (`validate_list`): the counts, then each
   // entry's host and port (an ASIO entry's driver and channels) before its
@@ -1386,6 +1390,10 @@ function outputsRefusal(body) {
   const drivers = new Set();
   for (const [i, e] of list.entries()) {
     const at = `entry ${i + 1} (id ${shownId(e.id)})`;
+    // #403: `validate_entry` checks the gain before the type's block.
+    if (e.gain_db !== undefined && !(e.gain_db >= -60 && e.gain_db <= 12)) {
+      return `${at}: gain_db must be a number from -60 to +12 dB`;
+    }
     if (e.type === "vban") {
       if (!e.vban.host) return `${at}: vban.host is empty`;
       if (e.vban.port === 0) return `${at}: vban.port must be 1-65535`;
@@ -1855,6 +1863,22 @@ function presentationGainRefusal(body) {
     : "presentation_gain_db must be a number of dB from -30 to 12";
 }
 
+// #403: as `sp_core::output_gain::checked`: "" or a number of dB from -60
+// to 12, stored trimmed; read as `output_gain::gain_db` (0 when unreadable).
+function ndiGainRefusal(body) {
+  if (body.program_ndi_gain_db === undefined) return null;
+  const v = String(body.program_ndi_gain_db).trim();
+  if (v === "") return null;
+  const g = Number(v);
+  return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(v) && g >= -60 && g <= 12
+    ? null
+    : "program_ndi_gain_db must be a number of dB from -60 to 12";
+}
+function ndiGainDb(raw) {
+  const g = Number(String(raw ?? "").trim());
+  return String(raw ?? "").trim() === "" || !Number.isFinite(g) ? 0 : Math.min(12, Math.max(-60, g));
+}
+
 // #229: as the server — a value exactly the mask for a secret setting keeps
 // the stored one (nothing written), any other value replaces it (`""` clears
 // it), and the answer is 204 with NO body.
@@ -1908,6 +1932,7 @@ app.patch("/api/v1/settings", (req, res) => {
     lowLatencyRefusal(req.body) ??
     fxProfileRefusal(req.body) ??
     presentationGainRefusal(req.body) ??
+    ndiGainRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -1928,7 +1953,11 @@ app.patch("/api/v1/settings", (req, res) => {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
-    } else if (key === "max_resolution" || key === "presentation_gain_db") {
+    } else if (
+      key === "max_resolution" ||
+      key === "presentation_gain_db" ||
+      key === "program_ndi_gain_db"
+    ) {
       // stored trimmed, as `format::checked` / `presentation_gain::checked` do
       settings[key] = String(value).trim();
     } else {
@@ -2887,6 +2916,8 @@ function programBody() {
       switches: 0,
       readback_us_p99: 0,
       uyvy_us_p99: 0,
+      // #403: NDI SP-program audio's own gain (`program_ndi_gain_db`).
+      gain_db: ndiGainDb(settings.program_ndi_gain_db),
       // #305 item 3: SP-program's discoverability (mirrors
       // `ndi_discover::DiscoverStatus`); the mock reads it as listed.
       discoverable: {
@@ -3034,6 +3065,7 @@ function mockAsioOutput(e, network) {
     format: enabled ? "Int32LSB" : "",
     channels: 2,
     delay_ms: e.delay_ms || 0,
+    gain_db: e.gain_db || 0,
     latency_ms: latency,
     blocks_sent: 0,
     blocks_dropped: 0,
@@ -3127,6 +3159,7 @@ function mockOutputs() {
       format: (e.vban && e.vban.format) || "int24",
       channels: 2,
       delay_ms: e.delay_ms || 0,
+      gain_db: e.gain_db || 0,
       latency_ms: 66.6666 + (e.delay_ms || 0) + (rate === 48000 ? 0 : 1000 / 60),
       blocks_sent: 0,
       blocks_dropped: 0,
