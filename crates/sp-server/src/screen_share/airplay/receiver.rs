@@ -97,8 +97,11 @@ pub fn run(
     info!(?stream, "airplay: receiver stopped");
 }
 
-/// Bind both ports and start both threads. A port that cannot be bound is
+/// Bind both ports and start both threads (production glue: the fixed
+/// ports would collide between parallel test processes; `run` and `bind`
+/// are tested). A port that cannot be bound is
 /// an error (another program holds it): nothing is started.
+#[cfg_attr(test, mutants::skip)]
 pub fn start(
     feed: Arc<Mutex<Feed>>,
     state: Arc<ReceiverState>,

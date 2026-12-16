@@ -229,3 +229,46 @@ async fn a_presentation_gain_change_asks_for_a_push() {
         "another setting asks for none"
     );
 }
+
+/// #364: the AirPlay settings go through their check: stored clean, a bad
+/// value refuses the whole PATCH with nothing written.
+#[tokio::test]
+async fn the_airplay_settings_are_checked() {
+    use sp_core::screen_share_airplay::{
+        SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME, SETTING_AIRPLAY_PIN,
+    };
+    let state = test_state().await;
+    let (status, _) = patch(
+        &state,
+        &body(&[
+            (SETTING_AIRPLAY_ENABLED, " True "),
+            (SETTING_AIRPLAY_NAME, " Sála "),
+            (SETTING_AIRPLAY_PIN, "0719"),
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for (key, want) in [
+        (SETTING_AIRPLAY_ENABLED, "true"),
+        (SETTING_AIRPLAY_NAME, "Sála"),
+        (SETTING_AIRPLAY_PIN, "0719"),
+    ] {
+        assert_eq!(
+            stored(&state.pool, key).await.as_deref(),
+            Some(want),
+            "{key}"
+        );
+    }
+    let (status, text) = patch(
+        &state,
+        &body(&[(SETTING_AIRPLAY_NAME, "Iná"), (SETTING_AIRPLAY_PIN, "12")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains(SETTING_AIRPLAY_PIN), "{text}");
+    assert_eq!(
+        stored(&state.pool, SETTING_AIRPLAY_NAME).await.as_deref(),
+        Some("Sála"),
+        "nothing written"
+    );
+}

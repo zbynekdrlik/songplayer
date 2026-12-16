@@ -146,6 +146,7 @@ pub fn spawn(
     });
 }
 
+#[cfg_attr(test, mutants::skip)]
 fn now_us() -> i64 {
     crate::playback::fleet_shift::timeline_now_100ns() / 10
 }

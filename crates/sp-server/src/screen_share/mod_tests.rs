@@ -403,3 +403,20 @@ fn sound_breaks_closer_than_250_ms_are_counted_apart_and_never_warned() {
     let g2 = shared.claim(&hello("b", Some(48_000))).unwrap();
     assert!(shared.note_sound_break(g2, 600_001));
 }
+
+#[test]
+fn the_status_carries_the_airplay_receivers_last_status() {
+    use sp_core::screen_share_airplay::AirplayStatus;
+    let s = ShareShared::default();
+    assert_eq!(s.status().airplay, None);
+    let a = AirplayStatus {
+        enabled: true,
+        state: "running".into(),
+        name: "Sála".into(),
+        pin: Some("0719".into()),
+        units: 3,
+        ..AirplayStatus::default()
+    };
+    s.set_airplay(a.clone());
+    assert_eq!(s.status().airplay, Some(a));
+}

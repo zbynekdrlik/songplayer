@@ -40,6 +40,7 @@ fn the_first_packet_claims_the_share_and_its_units_reach_the_queue() {
     assert_eq!(shared.video().received(), 2);
     assert_eq!(f.counts.video_packets, 2);
     assert_eq!(f.counts.sessions, 1);
+    assert_eq!(f.depay_counts().units, 2);
 }
 
 #[test]
