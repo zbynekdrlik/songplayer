@@ -2,7 +2,7 @@
 //! states and every way a box misses them.
 
 use sp_core::prod_env::firewall::{
-    DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode,
+    DANTE_LEG_RULE_NAMES, DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode,
 };
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -259,6 +259,95 @@ fn the_group_holds_exactly_dstacks_rules_by_name() {
             },
         ]
     );
+}
+
+/// #401 (dstack#616): dstack v0.6.295+'s `dante-leg.ps1` makes 12 rules
+/// (`UDP out`, `UDP out, from Dante's ports` added): that group holds, in
+/// any order, alone and with a Dante leg.
+#[test]
+fn dstack_v0_6_295s_twelve_rules_hold() {
+    let twelve = facts(
+        [Some(true); 3],
+        [Some(ALLOW); 3],
+        named(&DANTE_LEG_RULE_NAMES, &[]),
+    );
+    assert_eq!(problems(&twelve), []);
+    assert_eq!(
+        mode(&twelve, &problems(&twelve)),
+        Some(FirewallMode::DanteLeg)
+    );
+    let mut reversed = DANTE_LEG_RULE_NAMES;
+    reversed.reverse();
+    let f = facts([Some(true); 3], [Some(ALLOW); 3], named(&reversed, &[]));
+    assert_eq!(problems(&f), []);
+    let f = with_leg(twelve);
+    assert_eq!(firewall_codes(&f), Vec::<String>::new());
+    assert_eq!(
+        crate::prod_env::status_of(&crate::prod_env::Check::Read(f), 1)
+            .0
+            .firewall
+            .dante_leg_group_rules,
+        Some(12)
+    );
+}
+
+/// #401: the 10 rules `dante-leg.ps1` made before v0.6.295 (resolume-snv on
+/// 16.12.2026) still hold until dstack re-applies its script everywhere.
+#[test]
+fn the_ten_rules_before_v0_6_295_still_hold() {
+    let f = facts(
+        [Some(true); 3],
+        [Some(ALLOW); 3],
+        named(&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, &[]),
+    );
+    assert_eq!(problems(&f), []);
+    assert_eq!(mode(&f, &problems(&f)), Some(FirewallMode::DanteLeg));
+}
+
+/// #401: 11 rules, the 12 short of `UDP out`, are as close to the 12 as to
+/// the 10 (one rule apart): the current set decides, so the problem names
+/// the missing rule.
+#[test]
+fn an_eleven_rule_group_names_its_missing_udp_out() {
+    let eleven: Vec<&str> = DANTE_LEG_RULE_NAMES
+        .into_iter()
+        .filter(|n| *n != "dstack Dante leg: UDP out")
+        .collect();
+    let f = facts([Some(true); 3], [Some(ALLOW); 3], named(&eleven, &[]));
+    assert_eq!(
+        problems(&f),
+        [EnvProblem::FirewallGroupIncomplete {
+            missing: owned(&["dstack Dante leg: UDP out"]),
+            unexpected: Vec::new(),
+        }]
+    );
+    assert_eq!(mode(&f, &problems(&f)), Some(FirewallMode::Other));
+}
+
+/// #401: a rule in the group whose name no set of dstack's holds is named
+/// against the 12 it is closest to.
+#[test]
+fn an_unknown_rule_in_the_group_is_named() {
+    let f = facts(
+        [Some(true); 3],
+        [Some(ALLOW); 3],
+        named(
+            &[
+                &DANTE_LEG_RULE_NAMES[..],
+                &["dstack Dante leg: UDP out, test"],
+            ]
+            .concat(),
+            &[],
+        ),
+    );
+    assert_eq!(
+        problems(&f),
+        [EnvProblem::FirewallGroupIncomplete {
+            missing: Vec::new(),
+            unexpected: owned(&["dstack Dante leg: UDP out, test"]),
+        }]
+    );
+    assert_eq!(mode(&f, &problems(&f)), Some(FirewallMode::Other));
 }
 
 /// #401: a rule's name matches with its padding and ASCII case ignored, as

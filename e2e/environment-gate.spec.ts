@@ -262,6 +262,8 @@ test.describe("production environment gate (#233)", () => {
       'firewall.defaults.private is null, not {"inbound":2,"outbound":2}',
       'firewall.defaults.public is null, not {"inbound":2,"outbound":2}',
     ]);
+    // #401: dstack v0.6.295's 12 rules hold, as the 10 before it.
+    expect(environmentFailures(holds({ firewall: { ...FIREWALL_DANTE_LEG, dante_leg_group_rules: 12 } }))).toEqual([]);
     for (const [count, shown] of [
       [9, "9"],
       [11, "11"],
