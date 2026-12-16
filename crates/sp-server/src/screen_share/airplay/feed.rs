@@ -166,6 +166,8 @@ pub struct Feed {
     timeline: SessionTimeline,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
+    /// Sound was dropped since the last push: the next one is a splice.
+    audio_dropped: bool,
     /// Each stream's SSRC: a new one is a new stream on its own clock.
     video_ssrc: Option<u32>,
     audio_ssrc: Option<u32>,
@@ -184,6 +186,7 @@ impl Feed {
             depay: H264Depay::default(),
             timeline: SessionTimeline::default(),
             audio_next: None,
+            audio_dropped: false,
             video_ssrc: None,
             audio_ssrc: None,
             events: Events::default(),
@@ -334,9 +337,13 @@ impl Feed {
             return self.push_pcm(g, ts_us, p.payload, next);
         }
         let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
-        let (at, skip) = if hole.abs() < JITTER_FRAMES {
-            // the stamps' own jitter: the sound runs on continuous
-            (next_us, 0)
+        let own_end = ts_us + frame_us(frames);
+        let (at, skip, next) = if hole.abs() < JITTER_FRAMES {
+            // the stamps' own jitter: the sound runs on continuous, and the
+            // next stamp is the packet's own end, so a steady rate
+            // difference between the phone's sound clock and its NTP time
+            // never adds up
+            (next_us, 0, own_end)
         } else {
             // a hole (> 0) is filled, an overlap (< 0) dropped; |hole| ≥
             // JITTER_FRAMES here, so exactly one of the two is non-zero
@@ -347,11 +354,11 @@ impl Feed {
             }
             let skip = (-hole).clamp(0, frames);
             self.counts.stale_frames += skip as u64;
-            (ts_us, skip)
+            self.audio_dropped |= skip > 0;
+            // the next frame's stamp never moves back: an overlap is
+            // dropped until the stamps are new again
+            (ts_us, skip, own_end.max(next_us))
         };
-        // the next frame's stamp never moves back: an overlap is dropped
-        // until the stamps are new again
-        let next = (at + frame_us(frames)).max(next_us);
         let rest = &p.payload[skip as usize * FRAME_BYTES..];
         self.push_pcm(g, at + frame_us(skip), rest, next);
     }
@@ -376,6 +383,9 @@ impl Feed {
         self.audio_next = Some(next);
         if payload.is_empty() {
             return;
+        }
+        if std::mem::take(&mut self.audio_dropped) {
+            self.shared.splice_audio(g);
         }
         self.samples.clear();
         self.samples.extend(

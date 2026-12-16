@@ -271,6 +271,16 @@ impl ShareShared {
         over
     }
 
+    /// Session `generation`'s sound was cut between what is buffered and
+    /// its next chunk (an overlap dropped): faded across (`Playout::splice`).
+    pub fn splice_audio(&self, generation: u64) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        lock(&self.playout).splice();
+        true
+    }
+
     /// Session `generation`'s filled silence (a quiet capture).
     pub fn push_silence(&self, generation: u64, ts_us: i64, frames: u32) -> bool {
         if !self.is_current(generation) {

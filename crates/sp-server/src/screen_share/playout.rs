@@ -167,6 +167,18 @@ impl Playout {
         self.filled += frames as u64;
     }
 
+    /// Sound between what is buffered and the next push was dropped (a
+    /// splice, #364): the sound before fades out over [`EDGE_US`] and the
+    /// next push fades in over it, as around a fill.
+    pub fn splice(&mut self) {
+        let n = self.edge_frames().min(self.frames());
+        let at = (self.frames() - n) * AUDIO_CHANNELS;
+        for (i, x) in self.pcm.range_mut(at..).enumerate() {
+            *x *= (n - 1 - i / AUDIO_CHANNELS) as f32 / n as f32;
+        }
+        self.fade_in = (self.edge_frames(), self.edge_frames());
+    }
+
     /// Whether a fill came too late to fade the sound before it out (asked
     /// once): the buffer ran out, and the block still held must fade.
     pub fn take_ran_out(&mut self) -> bool {
