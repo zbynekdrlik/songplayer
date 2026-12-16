@@ -140,13 +140,14 @@ pub struct AirplayStatus {
     pub filled_frames: u64,
     /// Sound frames dropped as already taken.
     pub stale_frames: u64,
-    /// The session's timeline laid afresh (both streams move together), or
-    /// one stream re-anchored after its own stamps jumped.
+    /// The session's one offset laid afresh on a stamp more than 1 s off its
+    /// arrival (both streams move together).
     pub relays: u64,
     /// Phones refused while another sharer was on.
     pub refused: u64,
     /// A new RTP stream (a new SSRC) inside a session: UxPlay's pipeline
-    /// started again, the stream's clock laid afresh.
+    /// started again (its depacketizer restarts; the timeline stays, its
+    /// stamps are on the same phone clock).
     #[serde(default)]
     pub new_streams: u64,
     /// The video depacketizer's restarts: a new SSRC, or a jump of the

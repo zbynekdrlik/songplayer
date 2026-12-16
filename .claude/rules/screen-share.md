@@ -261,12 +261,15 @@ the same `ShareShared` (claim, playout, drift stage, decoder, grid input),
 never a source of its own; one sharer at a time (a notebook sharing refuses
 the phone, asked again every 2 s, and the other way round).
 
-- **UxPlay** (GPL-3.0, upstream FDH2/UxPlay pinned by commit) runs as
-  SongPlayer's CHILD (`screen_share/airplay/child.rs` pure + `child_win.rs`
-  glue): `-n <name> -nh -pin <PIN> -p -vrtp "config-interval=1 ! udpsink
-  host=127.0.0.1 port=5600" -artp "pt=96 ! udpsink host=127.0.0.1
-  port=5602"` (`uxplay_args`; `scripts/uxplay/smoke.ps1` starts it with the
-  same, keep both alike), no window, in a kill-on-close Job
+- **UxPlay** (GPL-3.0, upstream FDH2/UxPlay pinned by commit, PATCHED:
+  below) runs as SongPlayer's CHILD (`screen_share/airplay/child.rs` pure +
+  `child_win.rs` glue): `-n <name> -nh -pin <PIN> -p -vrtp
+  "config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink
+  host=127.0.0.1 port=5600 sync=false" -artp "pt=96 timestamp-offset=0
+  perfect-rtptime=false ! udpsink host=127.0.0.1 port=5602 sync=false"`
+  (`uxplay_args`; `build-bundle.sh`'s check and `smoke.ps1` use the same
+  pipelines, pinned alike by `the_bundle_scripts_forward_with_the_same_pipelines`),
+  no window, in a kill-on-close Job
   (`audio_host::client_win::kill_with_songplayer`), stdout / stderr re-logged
   under the target `uxplay`, restarted with the ASIO host's backoff,
   stopped and started again when the switch, name or PIN change
@@ -282,6 +285,37 @@ the phone, asked again every 2 s, and the other way round).
   (`lib/mdnsd/mdnsd.c::mdns_get_default_ipv4`), so never the Dante leg
   (no gateway by dstack's standard). Its listeners bind all addresses, on
   fixed ports (`-p`).
+- **UxPlay's RTP mode drops the phone's times** (#364 round 8, measured on
+  90adc43 + GStreamer 1.24): the video renderer leaves `sync` false in its
+  RTP branch, so no PTS is set and `rtph264pay` repeats ONE random stamp on
+  every packet; the sound's RTP time is `avdec_aac`'s own sample counter
+  from 0 (no phone clock, no gap for a lost frame); nothing paces either
+  stream. So the bundle is built with `scripts/uxplay/patches/0001-rtp-mode-phone-clock-pts.patch`
+  (applied after the checkout; one that does not apply fails the build): in
+  RTP mode video `sync = true`, audio `vsync = async = TRUE`, both RTP
+  pipelines `start_time` NONE + `base_time` 0 before they play (so PTS =
+  `ntp_time` = phone NTP + UxPlay's ONE `remote_clock_offset`, for good),
+  and `audio_process` drops a frame with `ntp_time_remote` 0 (before the
+  first sync packet). With the payloaders' `timestamp-offset=0
+  perfect-rtptime=false` both RTP times are that clock × rate mod 2^32.
+  Proven with no phone at every build: `scripts/uxplay/rtp_pts_check.c`
+  links the PATCHED `renderers/video_renderer.c` + `audio_renderer.c`
+  (its own logger, no `lib/`), feeds H.264 units
+  (`rtp_pts_check.h264`) and uncompressed ALAC frames it makes (ct 2: no
+  AAC-ELD encoder exists for a test; ELD runs the same pipeline after its
+  own decoder) with phone times, and requires every picture's exact
+  90 kHz time, the sound's exact 44.1 kHz time running on by its frames
+  and a lost frame as a gap (unpatched it fails: "RTP time 0" on every
+  packet). Build it on Linux against GStreamer 1.24 headers fetched with
+  `apt-get download libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+  libglib2.0-dev` + `dpkg-deb -x` (no root). The smoke checks the
+  `songplayer-0001` markers in uxplay.exe and the patch in
+  `licenses/uxplay-patches/` (the GPL source offer, named in
+  `COMPONENTS.txt`). Not covered without a phone: UxPlay's own
+  `video_process` / `audio_process` (the shared offset, the AAC-ELD path
+  and the first second of sound before the phone's first sync packet,
+  which UxPlay times by an estimate, `DELAY_AAC`, then corrects: a small
+  step the feed's hole / overlap rule absorbs).
 - **The bundle** is NOT in the installer: `.github/workflows/uxplay-build.yml`
   builds it in MSYS2 UCRT64 (`scripts/uxplay/build-bundle.sh`: uxplay.exe,
   its DLL closure from the prefix only, only the GStreamer plugins its
@@ -296,7 +330,7 @@ the phone, asked again every 2 s, and the other way round).
   (`uxplay_env`: its `bin` first on PATH, `GST_PLUGIN_SYSTEM_PATH`, the
   scanner, a registry in the tools dir).
 - **The RTP side** (pure, Linux-tested): `rtp.rs` (header, CSRCs,
-  extension, padding, unwrap, sequence order), `h264_depay.rs` (RFC 6184
+  extension, padding, sequence order), `h264_depay.rs` (RFC 6184
   mode 1 into Annex B units; a lost / malformed packet drops its whole
   unit, a loss at a unit boundary drops the next one too; a new SSRC or a
   sequence jump over `MAX_GAP` 1024 either way is a new stream, a packet
@@ -309,39 +343,34 @@ the phone, asked again every 2 s, and the other way round).
   session's late call into the next session's queue; the depacketizer's
   counts run on across sessions, `new_session` forgets only the stream),
   `feed.rs` (the session: the first packet claims, 3 s quiet releases;
-  LIPSYNC BY CONSTRUCTION (ROZHODNUTÉ #364 round 7, after rounds 5–7 kept
-  finding per-stream rules that leaked lipsync — a first sound packet late,
-  both late re-laying one stream, the sound's hole rule moving the sound
-  alone, two re-lays minutes apart under drift): ONE `SessionTimeline`
-  holds ONE offset, phone time → local time, under both streams; each
-  stream keeps only its RTP → phone-time mapping (`StreamMap`), anchored at
-  its first packet onto the session's phone clock as it runs then (the
-  session's first packet: its arrival). Continuous decisions move the
-  SHARED offset, so picture and sound always move together: in the
-  session's first 2 s a stamp up to `MAX_SETTLE_STEP_US` (0.5 s) ahead of
-  its arrival lowers it, more than that re-lays it at once, a stream's
-  stamps more than 1 s BEHIND their arrival re-lay it only once that held
-  over `BEHIND_FOR_US` (200 ms) of that stream's arrivals (a Wi-Fi stall's
-  late packets come in a loopback burst within milliseconds, keep their
-  late times and are dropped as late, never fast-forwarded); a drift past
-  the threshold re-lays both at the same instant (`relays`). Only a
-  discontinuity of ONE stream re-anchors that stream alone, onto the
-  session's clock as it runs: a new SSRC (`new_streams`), or its own
-  stamps jumping more than 1 s back, or more than 1 s further on than the
-  arrival time that passed (a pause whose stamps run on, and late packets,
-  are no jump; counted in `relays`). Residuals: a stream whose FIRST packet
-  comes late while the other's is on time is anchored late by that much
-  (UxPlay starts both together); an offset under 0.5 s that appears after
-  the settling window stays until the next re-lay. The SOUND: L16
-  big-endian → f32, a hole filled with silence of its exact length,
-  overlap dropped; a hole or overlap over 1 s is neither filled nor
-  dropped and moves NO timeline (it only forgets the next frame's stamp);
-  a shared re-lay or a re-anchor of the sound forgets it too (no fill or
-  drop across the move). Each unit
-  stamped at its OWN RTP time, also one a later packet closed). UxPlay hands both streams out at their
-  presentation times (its default sync), which is why arrival is the
-  common clock. The lip-sync this gives is MEASURED on the hall Wi-Fi with
-  a real phone, never assumed.
+  STAMPS ON THE PHONE'S OWN CLOCK (ROZHODNUTÉ #364 round 8, after rounds
+  2–8 each found a new lipsync gap in rules that inferred timing from
+  packet ARRIVAL — settling windows, ahead / behind runs, per-stream
+  anchors, SSRC re-anchoring: all DELETED, do not bring them back): in
+  units of 1/4 410 000 s (lcm of 90 000 and 44 100: a video tick is 49
+  units, a sound tick 100) both RTP times are the same clock mod 2^32
+  units (973.9 s), so `SessionTimeline::stamp` unwraps each one to the
+  value nearest the session's newest stamp (whatever their unrelated 32-bit
+  numbers); ONE offset (local − phone) is set at the session's first packet
+  from its arrival and arrival never moves it again; ONE rule: a stamp more
+  than `RELAY_US` 1 s off its arrival, either way, in either stream,
+  re-lays that offset on it for both (`relays`: UxPlay re-laying its own
+  offset, a drift of a whole second, a stall's backlog over 1 s). Residual
+  of that rule: a backlog over 1 s re-lays on its first packet and back on
+  the first then over 1 s ahead, so the session may end up to 1 s later
+  than it began (both streams, in step). A new SSRC restarts the
+  depacketizer and forgets the sound's continuity, never the timeline. The
+  SOUND: L16 big-endian → f32, a hole filled with silence of its exact
+  length, overlap dropped; a hole or overlap over 1 s is neither filled nor
+  dropped (it only forgets the next frame's stamp), a re-lay forgets it
+  too. Each unit stamped at its OWN RTP time, also one a later packet
+  closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
+  streams' stamps from one phone clock far into the day) through a late
+  first IDR with its backlog, one stream late at start, a stall of both /
+  of one, drift, either clock's wrap, UxPlay's offset re-laid by more and
+  by less than 1 s, new SSRCs and a release / re-claim — each must end
+  with picture and sound ≤ 40 µs apart. The lip-sync this gives is
+  MEASURED on the hall Wi-Fi with a real phone, never assumed.
 - **Settings** (`sp_core::screen_share_airplay`): `airplay_enabled` (only
   `true` is on; OFF by default on every node), `airplay_name` (blank =
   SongPlayer, ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
