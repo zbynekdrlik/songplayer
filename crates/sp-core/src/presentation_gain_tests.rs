@@ -87,3 +87,17 @@ fn a_save_sends_the_gain_only_when_it_changed() {
     assert_eq!(to_send(Some("-6"), "abc"), None);
     assert_eq!(to_send(Some("-6"), "-"), None);
 }
+
+#[test]
+fn a_blank_unreadable_or_out_of_range_gain_is_refused_in_slovak() {
+    for ok in ["-6", " -30 ", "12", "0", "1e1"] {
+        assert_eq!(refusal(ok), None, "{ok}");
+    }
+    for bad in ["", " ", "-", "abc", "12.5", "-30.5", "NaN", "inf"] {
+        assert_eq!(
+            refusal(bad),
+            Some("Hlasitosť všetkých prezentácií musí byť číslo od −30 do +12 dB"),
+            "{bad:?}"
+        );
+    }
+}

@@ -71,17 +71,30 @@ pub fn shown(raw: Option<&str>) -> String {
     format!("{}", gain_db(raw))
 }
 
-/// What a Nastavenia save sends: the typed value (trimmed) only when it
-/// differs from the stored one as a gain; a value that does not read is sent
-/// as typed, so the server refuses it with its reason.
+/// What a Nastavenia save sends: the typed value (trimmed) only when it is
+/// a number that differs from the stored one as a gain. A blank or
+/// unreadable field sends NOTHING (#403 review): a number input reports "-"
+/// or "1e" as "", and "" stored is 0 dB, so a stored −6 dB would jump to
+/// 0 dB. The field refuses it instead ([`refusal`]), the save is blocked.
 pub fn to_send(loaded: Option<&str>, typed: &str) -> Option<String> {
     let typed = typed.trim();
-    let same = if typed.is_empty() {
-        gain_db(loaded) == 0.0
-    } else {
-        typed.parse::<f64>().is_ok_and(|g| g == gain_db(loaded))
-    };
-    (!same).then(|| typed.to_string())
+    typed
+        .parse::<f64>()
+        .ok()
+        .filter(|g| g.is_finite() && *g != gain_db(loaded))
+        .map(|_| typed.to_string())
+}
+
+/// The field's Slovak refusal: blank, no number, or out of range.
+pub const REFUSAL_SK: &str = "Hlasitosť všetkých prezentácií musí byť číslo od −30 do +12 dB";
+
+/// Why the typed gain cannot be saved, or `None` when it can: the form's
+/// save is blocked while it holds (#403 review).
+pub fn refusal(typed: &str) -> Option<&'static str> {
+    match typed.trim().parse::<f64>() {
+        Ok(g) if (GAIN_MIN_DB..=GAIN_MAX_DB).contains(&g) => None,
+        _ => Some(REFUSAL_SK),
+    }
 }
 
 #[cfg(test)]

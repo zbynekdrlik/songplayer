@@ -238,8 +238,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         if loaded.get_untracked() != Some(true) {
             return;
         }
-        // #403 review: a blank / unreadable NDI gain is never sent as 0 dB.
-        if let Some(why) = ndi_gain.refusal() {
+        // #403 review: a blank / unreadable gain is never sent as 0 dB.
+        if let Some(why) = ndi_gain.refusal().or(presentation_gain.refusal()) {
             save_status.set(why.into());
             return;
         }
