@@ -177,15 +177,17 @@ impl H264Depay {
         if unfinished && !self.broken {
             self.counts.broken += 1;
         }
-        if !self.broken && !unfinished && !data.is_empty() {
-            if let Some(timestamp) = self.timestamp {
-                self.counts.units += 1;
-                out.push(Unit {
-                    timestamp,
-                    key: self.key,
-                    data,
-                });
-            }
+        if !self.broken
+            && !unfinished
+            && !data.is_empty()
+            && let Some(timestamp) = self.timestamp
+        {
+            self.counts.units += 1;
+            out.push(Unit {
+                timestamp,
+                key: self.key,
+                data,
+            });
         }
         self.key = false;
         self.broken = false;

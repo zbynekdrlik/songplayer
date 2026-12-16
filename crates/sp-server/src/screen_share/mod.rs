@@ -124,6 +124,8 @@ pub struct ShareShared {
     decode: Mutex<DecodeFigures>,
     running: AtomicBool,
     stop: AtomicBool,
+    /// #364: the AirPlay receiver's last status.
+    airplay: Mutex<Option<sp_core::screen_share_airplay::AirplayStatus>>,
 }
 
 impl Default for ShareShared {
@@ -145,6 +147,7 @@ impl Default for ShareShared {
             decode: Mutex::new(DecodeFigures::default()),
             running: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            airplay: Mutex::new(None),
         }
     }
 }
@@ -424,6 +427,11 @@ impl ShareShared {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// #364: the AirPlay receiver's status, as its task last made it.
+    pub fn set_airplay(&self, status: sp_core::screen_share_airplay::AirplayStatus) {
+        *lock(&self.airplay) = Some(status);
+    }
+
     /// `share` on `GET /api/v1/program`.
     pub fn status(&self) -> ShareStatus {
         let session = self.session();
@@ -482,6 +490,7 @@ impl ShareShared {
             tunnel: session
                 .as_ref()
                 .is_some_and(|s| s.path == audio_stage::SharePath::Tunnel),
+            airplay: lock(&self.airplay).clone(),
         }
     }
 }

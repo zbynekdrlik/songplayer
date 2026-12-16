@@ -436,6 +436,9 @@ pub struct ShareStatus {
     /// public path), so its sound starts at the deepest target.
     #[serde(default)]
     pub tunnel: bool,
+    /// #364: the AirPlay receiver (`None` before its task ran once).
+    #[serde(default)]
+    pub airplay: Option<crate::screen_share_airplay::AirplayStatus>,
 }
 
 impl ShareStatus {

@@ -238,7 +238,7 @@ impl Feed {
         let mut skip = 0usize;
         if let Some(next_us) = self.audio_next {
             let ahead = ts_us - next_us;
-            if ahead > MAX_FILL_US || ahead < -MAX_FILL_US {
+            if !(-MAX_FILL_US..=MAX_FILL_US).contains(&ahead) {
                 // A jump: lay the clock afresh from this packet.
                 warn!(
                     jump_ms = ahead / 1000,

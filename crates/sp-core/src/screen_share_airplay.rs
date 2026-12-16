@@ -10,6 +10,8 @@
 //!   connection (Apple's PIN pairing); blank = the server makes one the
 //!   first time the receiver starts and stores it.
 
+use serde::{Deserialize, Serialize};
+
 pub const SETTING_AIRPLAY_ENABLED: &str = "airplay_enabled";
 pub const SETTING_AIRPLAY_NAME: &str = "airplay_name";
 pub const SETTING_AIRPLAY_PIN: &str = "airplay_pin";
@@ -69,6 +71,41 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
         SETTING_AIRPLAY_PIN => Err(format!("{SETTING_AIRPLAY_PIN} must be four digits")),
         _ => Ok(value.to_string()),
     }
+}
+
+/// `share.airplay` on `GET /api/v1/program`: the receiver and its streams.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AirplayStatus {
+    pub enabled: bool,
+    /// `off` | `running` | `waiting`
+    pub state: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The name the phones list.
+    pub name: String,
+    /// The PIN a phone asks for (shown to the operator).
+    #[serde(default)]
+    pub pin: Option<String>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    pub starts: u64,
+    pub exits: u64,
+    pub video_packets: u64,
+    pub audio_packets: u64,
+    /// Datagrams that were no RTP, or came from another host.
+    pub bad_packets: u64,
+    pub units: u64,
+    /// Units dropped for a lost or malformed packet.
+    pub broken_units: u64,
+    pub lost_packets: u64,
+    /// Sound frames of silence filled for lost packets.
+    pub filled_frames: u64,
+    /// Sound frames dropped as already taken.
+    pub stale_frames: u64,
+    /// The sound clock laid afresh after a jump.
+    pub relays: u64,
+    /// Phones refused while another sharer was on.
+    pub refused: u64,
 }
 
 #[cfg(test)]

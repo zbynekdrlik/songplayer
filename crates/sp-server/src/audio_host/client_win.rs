@@ -201,7 +201,7 @@ fn pipe_client_pid(server: &NamedPipeServer) -> Option<u32> {
 
 /// Put `child` into a new Job object that kills it when its last handle
 /// closes: when SongPlayer exits, however it exits.
-fn kill_with_songplayer(child: &Child) -> Result<isize, String> {
+pub(crate) fn kill_with_songplayer(child: &Child) -> Result<isize, String> {
     use core::ffi::c_void;
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
     use windows_sys::Win32::System::JobObjects::{

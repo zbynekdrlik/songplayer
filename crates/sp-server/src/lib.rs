@@ -373,6 +373,13 @@ pub async fn start(
     // 5. Tools manager
     let tools_dir = config.cache_dir.join("tools");
     let tools_mgr = downloader::tools::ToolsManager::new(tools_dir.clone());
+    let share = program_bus.share().clone(); // #364: the AirPlay receiver
+    screen_share::airplay::task::spawn(
+        pool.clone(),
+        share,
+        tools_dir.clone(),
+        shutdown_tx.subscribe(),
+    );
 
     // Download worker broadcast channel. Hoisted out of the tools-setup
     // task so the engine can subscribe before tools become ready — that
