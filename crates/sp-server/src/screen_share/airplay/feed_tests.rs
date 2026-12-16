@@ -408,3 +408,34 @@ fn a_new_session_takes_the_stream_afresh() {
     assert_eq!(f.depay_counts().stale, 0);
     assert_eq!(queued(&shared).len(), 1);
 }
+
+#[test]
+fn a_wifi_stall_burst_is_late_never_a_jump() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 3000, true, IDR), 33_333);
+    // a 1.5 s stall: two pictures 0.7 s apart arrive together
+    f.on_video(&rtp(96, 3, 6000, true, IDR), 1_566_666);
+    f.on_video(&rtp(96, 4, 69_000, true, IDR), 1_566_700);
+    // then the stream as before
+    f.on_video(&rtp(96, 5, 144_000, true, IDR), 1_600_000);
+    f.on_video(&rtp(96, 6, 147_000, true, IDR), 1_633_333);
+    assert_eq!(f.counts.relays, 0);
+    let stamps: Vec<i64> = queued(&shared).iter().map(|u| u.1).collect();
+    // the late pictures keep their own (late) times; the stream ends on its
+    // arrival with no offset
+    assert_eq!(stamps, [0, 33_333, 66_666, 766_666, 1_600_000, 1_633_333]);
+}
+
+#[test]
+fn a_stream_that_stays_over_1_s_behind_for_200_ms_is_laid_afresh() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 3000, true, IDR), 1_233_333);
+    f.on_video(&rtp(96, 3, 6000, true, IDR), 1_433_332);
+    assert_eq!(f.counts.relays, 0, "199 999 µs behind is not yet a jump");
+    f.on_video(&rtp(96, 4, 9000, true, IDR), 1_433_333);
+    assert_eq!(f.counts.relays, 1);
+    let q = queued(&shared);
+    assert_eq!(q[3], (true, 1_433_333), "laid afresh on its arrival");
+}
