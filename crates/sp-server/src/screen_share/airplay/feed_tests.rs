@@ -554,3 +554,123 @@ fn a_new_sound_ssrc_continues_the_session_clock_and_leaves_the_picture() {
     assert_eq!(last_sound_stamp(&shared), Some(1_233_333), "in step");
     assert_eq!(f.counts.new_streams, 1);
 }
+
+fn video_map() -> StreamMap {
+    StreamMap::new(VIDEO_CLOCK)
+}
+
+#[test]
+fn the_session_offset_settles_to_the_smallest_offset_of_its_first_2_s() {
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    // the first packet arrived 30 ms late
+    assert_eq!(t.stamp(&mut m, 0, 1_030_000), (1_030_000, Laid::Anchored));
+    // the next shows the true offset: the shared offset is lowered to it
+    assert_eq!(t.stamp(&mut m, 3000, 1_033_333), (1_033_333, Laid::Kept));
+    assert_eq!(t.stamp(&mut m, 0, 1_031_000), (1_000_000, Laid::Kept));
+    // more than 0.5 s ahead is no settling step: the offset is laid afresh
+    assert_eq!(
+        t.stamp(&mut m, 90_000, 1_100_000),
+        (1_100_000, Laid::Relaid)
+    );
+    // after the settling window a stamp 0.1 s ahead stays so
+    assert_eq!(t.stamp(&mut m, 279_000, 3_100_000), (3_200_000, Laid::Kept));
+}
+
+#[test]
+fn the_settling_step_and_window_are_taken_up_to_their_bounds() {
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 500_000);
+    assert_eq!(
+        t.stamp(&mut m, 0, 0),
+        (0, Laid::Kept),
+        "a step of exactly 0.5 s"
+    );
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 500_001);
+    assert_eq!(t.stamp(&mut m, 0, 0), (0, Laid::Relaid), "one more re-lays");
+    // the window ends 2 s after the session's first arrival
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 0);
+    assert_eq!(t.stamp(&mut m, 207_000, 2_000_000), (2_000_000, Laid::Kept));
+    assert_eq!(t.offset, -300_000);
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 0);
+    assert_eq!(t.stamp(&mut m, 207_000, 2_000_001), (2_300_000, Laid::Kept));
+    assert_eq!(t.offset, 0);
+}
+
+#[test]
+fn a_stream_s_own_jump_over_1_s_re_anchors_it_and_no_less() {
+    // back exactly 1 s: runs on (1 s behind its arrival is on time)
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 180_000, 2_000_000);
+    assert_eq!(t.stamp(&mut m, 90_000, 2_000_000), (1_000_000, Laid::Kept));
+    // a tick more: re-anchored on the session's clock as it runs
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 180_000, 2_000_000);
+    assert_eq!(
+        t.stamp(&mut m, 89_999, 2_000_000),
+        (2_000_000, Laid::Reanchored)
+    );
+    // further on than the time that passed by exactly 1 s: runs on (and,
+    // 1 s ahead, re-lays the offset)
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 0);
+    assert_eq!(t.stamp(&mut m, 99_000, 100_000), (100_000, Laid::Relaid));
+    // a tick more: its own jump
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 0);
+    assert_eq!(
+        t.stamp(&mut m, 99_001, 100_000),
+        (100_000, Laid::Reanchored)
+    );
+}
+
+#[test]
+fn a_late_run_restarts_after_a_packet_less_than_1_s_behind() {
+    let (mut t, mut m) = (SessionTimeline::default(), video_map());
+    t.stamp(&mut m, 0, 0);
+    // exactly 1 s behind is on time
+    assert_eq!(t.stamp(&mut m, 0, 1_000_000).1, Laid::Kept);
+    assert_eq!(t.stamp(&mut m, 0, 1_199_999).1, Laid::Kept);
+    assert_eq!(
+        t.stamp(&mut m, 0, 1_200_001).1,
+        Laid::Kept,
+        "held from 1 199 999 only"
+    );
+    // 0.9 s behind ends the run; the next run counts from its own start
+    assert_eq!(t.stamp(&mut m, 27_000, 1_200_002).1, Laid::Kept);
+    assert_eq!(t.stamp(&mut m, 27_000, 2_400_000).1, Laid::Kept);
+    assert_eq!(t.stamp(&mut m, 27_000, 2_599_999).1, Laid::Kept);
+    assert_eq!(
+        t.stamp(&mut m, 27_000, 2_600_000),
+        (2_600_000, Laid::Relaid)
+    );
+}
+
+#[test]
+fn a_shared_re_lay_moves_the_sound_without_a_fill_or_a_drop() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 700_000);
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 700_000);
+    // the PICTURE re-lays the shared offset: the sound's next stamp moved
+    f.on_video(&rtp(96, 2, 63_000, true, IDR), 700_010);
+    f.on_audio(&rtp(96, 2, 30_870, false, &l16(441, 1)), 700_010);
+    assert_eq!((f.counts.filled_frames, f.counts.stale_frames), (0, 0));
+    // a new sound stream anchors on the moved offset
+    f.on_audio(&rtp_of(9, 96, 1, 5, false, &l16(441, 1)), 720_010);
+    assert_eq!(last_sound_stamp(&shared), Some(720_010));
+}
+
+#[test]
+fn the_picture_s_own_jump_leaves_the_sound_s_fill() {
+    let (_shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 0);
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    // the picture's stamps jump 100 s: it alone is re-anchored
+    f.on_video(&rtp(96, 2, 9_000_000, true, IDR), 5_000);
+    assert_eq!(f.counts.relays, 1);
+    // the sound's 10 ms hole is still filled
+    f.on_audio(&rtp(96, 2, 882, false, &l16(441, 1)), 20_000);
+    assert_eq!(f.counts.filled_frames, 441);
+}
