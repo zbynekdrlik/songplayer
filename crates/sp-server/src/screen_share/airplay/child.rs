@@ -1,0 +1,223 @@
+//! #364: UxPlay as SongPlayer's child — how it is started, and the
+//! supervisor that keeps it to the settings.
+//!
+//! - **Command line** ([`uxplay_args`]): the name, Apple's PIN pairing,
+//!   the fixed legacy ports (`-p`: TCP 7000/7001/7100, UDP 6000/6001/7011,
+//!   so a firewall group can name them), the name as set (`-nh`: no
+//!   `@hostname` added; a second phone waits while one casts, UxPlay's
+//!   default), the decrypted H.264 to
+//!   [`VIDEO_PORT`](super::receiver::VIDEO_PORT) and the decoded sound to
+//!   [`AUDIO_PORT`](super::receiver::AUDIO_PORT) on 127.0.0.1. UxPlay paces
+//!   both streams to their presentation times itself (its default sync), so
+//!   their arrival is the clock [`Feed`](super::feed::Feed) stamps them on.
+//! - **Environment** ([`uxplay_env`]): the bundle's own `bin` first on
+//!   `PATH`, GStreamer's plugin dir, scanner and registry inside the bundle
+//!   and the data dir — no plugin from anywhere else is loaded.
+//! - **Supervisor** ([`Supervisor::step`], pure over a [`Launcher`]): runs
+//!   the receiver while `airplay_enabled` is on, stops it when the switch
+//!   goes off or the name / PIN change (then starts it again with them),
+//!   and starts it again after an exit with the ASIO host's backoff
+//!   (2 / 10 / 30 / 60 … s, a run of 60 s resets it).
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use tracing::{info, warn};
+
+use super::receiver::{AUDIO_PORT, VIDEO_PORT};
+use crate::audio_host::restart::after_host_end;
+
+/// UxPlay's command line (module doc).
+pub fn uxplay_args(name: &str, pin: &str) -> Vec<String> {
+    [
+        "-n",
+        name,
+        "-nh",
+        "-pin",
+        pin,
+        "-p",
+        "-vrtp",
+        &format!("config-interval=1 ! udpsink host=127.0.0.1 port={VIDEO_PORT}"),
+        "-artp",
+        &format!("pt=96 ! udpsink host=127.0.0.1 port={AUDIO_PORT}"),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// The unpacked bundle (`uxplay/` of the release zip).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bundle {
+    pub root: PathBuf,
+}
+
+impl Bundle {
+    pub fn exe(&self) -> PathBuf {
+        self.root.join("bin").join("uxplay.exe")
+    }
+}
+
+/// UxPlay's environment (module doc), `registry` the GStreamer registry
+/// file it keeps between starts.
+pub fn uxplay_env(
+    bundle: &Bundle,
+    system_path: Option<OsString>,
+    registry: &Path,
+) -> Vec<(&'static str, OsString)> {
+    let bin = bundle.root.join("bin");
+    let mut parts = vec![bin];
+    if let Some(p) = system_path {
+        parts.extend(std::env::split_paths(&p));
+    }
+    let path = std::env::join_paths(parts).unwrap_or_default();
+    vec![
+        ("PATH", path),
+        (
+            "GST_PLUGIN_SYSTEM_PATH",
+            bundle
+                .root
+                .join("lib")
+                .join("gstreamer-1.0")
+                .into_os_string(),
+        ),
+        ("GST_PLUGIN_PATH", OsString::new()),
+        (
+            "GST_PLUGIN_SCANNER",
+            bundle
+                .root
+                .join("libexec")
+                .join("gstreamer-1.0")
+                .join("gst-plugin-scanner.exe")
+                .into_os_string(),
+        ),
+        ("GST_REGISTRY", registry.as_os_str().to_owned()),
+    ]
+}
+
+/// What the receiver should run with now (from the settings).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub enabled: bool,
+    pub name: String,
+    pub pin: String,
+}
+
+/// A running UxPlay.
+pub trait Running: Send {
+    /// `Some(why)` once it has exited.
+    fn exited(&mut self) -> Option<String>;
+    /// Stop it (a kill; nothing waits).
+    fn stop(&mut self);
+    fn pid(&self) -> u32;
+}
+
+/// Starts UxPlay with `args`; an error names why it could not.
+pub trait Launcher: Send {
+    fn launch(&mut self, args: &[String]) -> Result<Box<dyn Running>, String>;
+}
+
+/// The supervisor's state on the status.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChildStatus {
+    /// `off` | `running` | `waiting`
+    pub state: &'static str,
+    pub reason: Option<String>,
+    pub pid: Option<u32>,
+    pub starts: u64,
+    pub exits: u64,
+}
+
+/// See the module doc. Instants are 100 ns.
+pub struct Supervisor {
+    running: Option<(Box<dyn Running>, Wanted, i64)>,
+    failures: u32,
+    next_start: i64,
+    pub status: ChildStatus,
+}
+
+impl Default for Supervisor {
+    fn default() -> Self {
+        Self {
+            running: None,
+            failures: 0,
+            next_start: 0,
+            status: ChildStatus {
+                state: "off",
+                ..ChildStatus::default()
+            },
+        }
+    }
+}
+
+impl Supervisor {
+    /// One pass (every ~1 s): `now` 100 ns.
+    pub fn step(&mut self, wanted: &Wanted, now: i64, launcher: &mut dyn Launcher) {
+        if let Some((child, ran_with, since)) = self.running.as_mut() {
+            if let Some(why) = child.exited() {
+                warn!(why = %why, "airplay: UxPlay exited");
+                let ran = now - *since;
+                self.running = None;
+                self.status.exits += 1;
+                let (failures, wait) = after_host_end(self.failures, ran);
+                self.failures = failures;
+                self.next_start = now + wait;
+                self.status.state = "waiting";
+                self.status.reason = Some(format!("UxPlay exited: {why}"));
+                self.status.pid = None;
+            } else if !wanted.enabled || ran_with != wanted {
+                info!(
+                    enabled = wanted.enabled,
+                    "airplay: stopping UxPlay (the settings changed)"
+                );
+                child.stop();
+                self.running = None;
+                self.status.pid = None;
+                self.failures = 0;
+                self.next_start = now;
+            } else {
+                return;
+            }
+        }
+        if !wanted.enabled {
+            self.status.state = "off";
+            self.status.reason = None;
+            return;
+        }
+        if now < self.next_start {
+            return;
+        }
+        let args = uxplay_args(&wanted.name, &wanted.pin);
+        match launcher.launch(&args) {
+            Ok(child) => {
+                info!(pid = child.pid(), name = %wanted.name, "airplay: UxPlay started");
+                self.status.starts += 1;
+                self.status.state = "running";
+                self.status.reason = None;
+                self.status.pid = Some(child.pid());
+                self.running = Some((child, wanted.clone(), now));
+            }
+            Err(why) => {
+                warn!(why = %why, "airplay: UxPlay could not be started");
+                let (failures, wait) = after_host_end(self.failures, 0);
+                self.failures = failures;
+                self.next_start = now + wait;
+                self.status.state = "waiting";
+                self.status.reason = Some(why);
+            }
+        }
+    }
+
+    /// Stop UxPlay for good (the shutdown).
+    pub fn stop(&mut self) {
+        if let Some((mut child, _, _)) = self.running.take() {
+            child.stop();
+        }
+        self.status.state = "off";
+        self.status.pid = None;
+    }
+}
+
+#[cfg(test)]
+#[path = "child_tests.rs"]
+mod tests;

@@ -118,7 +118,11 @@ pub fn start(
             .spawn(move || run(&socket, stream, &feed, &thread_state, &now_us))?;
         state.bound.fetch_add(1, Ordering::Relaxed);
     }
-    info!(video = VIDEO_PORT, audio = AUDIO_PORT, "airplay: receiving UxPlay's RTP on 127.0.0.1");
+    info!(
+        video = VIDEO_PORT,
+        audio = AUDIO_PORT,
+        "airplay: receiving UxPlay's RTP on 127.0.0.1"
+    );
     Ok(())
 }
 

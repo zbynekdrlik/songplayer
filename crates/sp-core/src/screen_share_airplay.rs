@@ -1,0 +1,76 @@
+//! #364: the AirPlay receiver's settings — an iPhone / iPad casting its
+//! screen with sound as a sharer of the share source (`-3`).
+//!
+//! - `airplay_enabled`: only `"true"` (trimmed, any case) is ON; unset,
+//!   blank or anything else OFF. Stored lower case.
+//! - `airplay_name`: the name the phone lists ("SongPlayer" when blank),
+//!   1..=40 characters, printable, no `"` or `\` (it is one argument of the
+//!   receiver's command line and a DNS-SD instance name).
+//! - `airplay_pin`: the four digits the phone asks for at its first
+//!   connection (Apple's PIN pairing); blank = the server makes one the
+//!   first time the receiver starts and stores it.
+
+pub const SETTING_AIRPLAY_ENABLED: &str = "airplay_enabled";
+pub const SETTING_AIRPLAY_NAME: &str = "airplay_name";
+pub const SETTING_AIRPLAY_PIN: &str = "airplay_pin";
+/// The name when none is set.
+pub const DEFAULT_AIRPLAY_NAME: &str = "SongPlayer";
+/// The longest name, characters.
+pub const MAX_NAME_CHARS: usize = 40;
+
+/// The switch as stored.
+pub fn enabled(stored: Option<&str>) -> bool {
+    stored.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+}
+
+/// The name the receiver announces.
+pub fn name(stored: Option<&str>) -> String {
+    match stored.map(str::trim) {
+        Some(n) if !n.is_empty() => n.to_string(),
+        _ => DEFAULT_AIRPLAY_NAME.to_string(),
+    }
+}
+
+/// A stored PIN that is four digits, else `None` (the server makes one).
+pub fn pin(stored: Option<&str>) -> Option<String> {
+    let p = stored?.trim();
+    valid_pin(p).then(|| p.to_string())
+}
+
+fn valid_pin(p: &str) -> bool {
+    p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn valid_name(n: &str) -> bool {
+    let count = n.chars().count();
+    (1..=MAX_NAME_CHARS).contains(&count)
+        && n.chars().all(|c| !c.is_control() && c != '"' && c != '\\')
+}
+
+/// A PIN from 4 random bytes (the caller's): each digit one byte mod 10.
+pub fn pin_from(bytes: [u8; 4]) -> String {
+    bytes.iter().map(|b| char::from(b'0' + b % 10)).collect()
+}
+
+/// The settings PATCH check for the three keys; every other key passes
+/// unchanged.
+pub fn checked(key: &str, value: &str) -> Result<String, String> {
+    let v = value.trim();
+    match key {
+        SETTING_AIRPLAY_ENABLED => match v.to_ascii_lowercase().as_str() {
+            s @ ("" | "true" | "false") => Ok(s.to_string()),
+            _ => Err(format!("{SETTING_AIRPLAY_ENABLED} must be true or false")),
+        },
+        SETTING_AIRPLAY_NAME if v.is_empty() || valid_name(v) => Ok(v.to_string()),
+        SETTING_AIRPLAY_NAME => Err(format!(
+            "{SETTING_AIRPLAY_NAME} must be 1 to {MAX_NAME_CHARS} printable characters without \" or \\"
+        )),
+        SETTING_AIRPLAY_PIN if v.is_empty() || valid_pin(v) => Ok(v.to_string()),
+        SETTING_AIRPLAY_PIN => Err(format!("{SETTING_AIRPLAY_PIN} must be four digits")),
+        _ => Ok(value.to_string()),
+    }
+}
+
+#[cfg(test)]
+#[path = "screen_share_airplay_tests.rs"]
+mod tests;

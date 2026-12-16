@@ -7,6 +7,7 @@
 //! decrypted H.264 (`-vrtp`) and the decoded sound as L16 (`-artp`) to
 //! loopback ports; this module takes those RTP streams.
 
+pub mod child;
 pub mod feed;
 pub mod h264_depay;
 pub mod receiver;

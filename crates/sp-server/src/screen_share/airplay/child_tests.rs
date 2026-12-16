@@ -1,0 +1,213 @@
+//! #364: UxPlay's command line, environment and supervisor.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use super::*;
+
+const S: i64 = 10_000_000;
+
+#[derive(Default)]
+struct Log {
+    launches: Vec<Vec<String>>,
+    stops: u32,
+    exit: Option<String>,
+    refuse: Option<String>,
+}
+
+struct FakeChild(Arc<Mutex<Log>>, u32);
+
+impl Running for FakeChild {
+    fn exited(&mut self) -> Option<String> {
+        self.0.lock().unwrap().exit.take()
+    }
+    fn stop(&mut self) {
+        self.0.lock().unwrap().stops += 1;
+    }
+    fn pid(&self) -> u32 {
+        self.1
+    }
+}
+
+struct FakeLauncher(Arc<Mutex<Log>>);
+
+impl Launcher for FakeLauncher {
+    fn launch(&mut self, args: &[String]) -> Result<Box<dyn Running>, String> {
+        let mut log = self.0.lock().unwrap();
+        if let Some(why) = log.refuse.clone() {
+            return Err(why);
+        }
+        log.launches.push(args.to_vec());
+        let pid = 100 + log.launches.len() as u32;
+        Ok(Box::new(FakeChild(self.0.clone(), pid)))
+    }
+}
+
+fn rig() -> (Arc<Mutex<Log>>, FakeLauncher, Supervisor) {
+    let log = Arc::new(Mutex::new(Log::default()));
+    (log.clone(), FakeLauncher(log), Supervisor::default())
+}
+
+fn on(name: &str, pin: &str) -> Wanted {
+    Wanted {
+        enabled: true,
+        name: name.into(),
+        pin: pin.into(),
+    }
+}
+
+#[test]
+fn the_command_line_forwards_both_streams_to_the_receivers_ports() {
+    let a = uxplay_args("Sála", "0420");
+    assert_eq!(
+        a,
+        [
+            "-n",
+            "Sála",
+            "-nh",
+            "-pin",
+            "0420",
+            "-p",
+            "-vrtp",
+            "config-interval=1 ! udpsink host=127.0.0.1 port=5600",
+            "-artp",
+            "pt=96 ! udpsink host=127.0.0.1 port=5602",
+        ]
+    );
+}
+
+#[test]
+fn the_environment_loads_gstreamer_from_the_bundle_only() {
+    let b = Bundle {
+        root: PathBuf::from("/t/uxplay"),
+    };
+    assert_eq!(b.exe(), Path::new("/t/uxplay/bin/uxplay.exe"));
+    let sys = std::env::join_paths([PathBuf::from("/sys/a"), PathBuf::from("/sys/b")]).unwrap();
+    let env = uxplay_env(&b, Some(sys), Path::new("/data/reg.bin"));
+    let get = |k: &str| {
+        env.iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    let path: Vec<PathBuf> = std::env::split_paths(&get("PATH")).collect();
+    assert_eq!(path[0], PathBuf::from("/t/uxplay/bin"));
+    assert_eq!(
+        path[1..],
+        [PathBuf::from("/sys/a"), PathBuf::from("/sys/b")]
+    );
+    assert_eq!(
+        get("GST_PLUGIN_SYSTEM_PATH"),
+        PathBuf::from("/t/uxplay/lib/gstreamer-1.0").into_os_string()
+    );
+    assert_eq!(get("GST_PLUGIN_PATH"), OsString::new());
+    assert_eq!(
+        get("GST_PLUGIN_SCANNER"),
+        PathBuf::from("/t/uxplay/libexec/gstreamer-1.0/gst-plugin-scanner.exe").into_os_string()
+    );
+    assert_eq!(get("GST_REGISTRY"), OsString::from("/data/reg.bin"));
+    let bare = uxplay_env(&b, None, Path::new("/r"));
+    assert_eq!(bare[0].1, PathBuf::from("/t/uxplay/bin").into_os_string());
+}
+
+#[test]
+fn off_starts_nothing_and_on_starts_it_once() {
+    let (log, mut l, mut s) = rig();
+    let off = Wanted {
+        enabled: false,
+        ..on("SongPlayer", "1234")
+    };
+    s.step(&off, 0, &mut l);
+    assert_eq!(s.status.state, "off");
+    assert!(log.lock().unwrap().launches.is_empty());
+    s.step(&on("SongPlayer", "1234"), S, &mut l);
+    s.step(&on("SongPlayer", "1234"), 2 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 1);
+    assert_eq!(s.status.state, "running");
+    assert_eq!(s.status.pid, Some(101));
+    assert_eq!(s.status.starts, 1);
+}
+
+#[test]
+fn a_changed_name_or_pin_restarts_it_with_the_new_one_at_once() {
+    let (log, mut l, mut s) = rig();
+    s.step(&on("A", "1111"), 0, &mut l);
+    s.step(&on("B", "1111"), S, &mut l);
+    s.step(&on("B", "2222"), 2 * S, &mut l);
+    let log = log.lock().unwrap();
+    assert_eq!(log.stops, 2);
+    assert_eq!(log.launches.len(), 3);
+    assert_eq!(log.launches[1][1], "B");
+    assert_eq!(log.launches[2][4], "2222");
+}
+
+#[test]
+fn switching_it_off_stops_it() {
+    let (log, mut l, mut s) = rig();
+    s.step(&on("A", "1111"), 0, &mut l);
+    let off = Wanted {
+        enabled: false,
+        ..on("A", "1111")
+    };
+    s.step(&off, S, &mut l);
+    assert_eq!(log.lock().unwrap().stops, 1);
+    assert_eq!(s.status.state, "off");
+    assert_eq!(s.status.pid, None);
+}
+
+#[test]
+fn an_exit_waits_the_backoff_and_a_long_run_resets_it() {
+    let (log, mut l, mut s) = rig();
+    let w = on("A", "1111");
+    s.step(&w, 0, &mut l);
+    log.lock().unwrap().exit = Some("code 1".into());
+    s.step(&w, S, &mut l);
+    assert_eq!(s.status.state, "waiting");
+    assert_eq!(s.status.exits, 1);
+    assert_eq!(s.status.reason.as_deref(), Some("UxPlay exited: code 1"));
+    s.step(&w, 2 * S, &mut l);
+    assert_eq!(
+        log.lock().unwrap().launches.len(),
+        1,
+        "not before 2 s after the exit"
+    );
+    s.step(&w, 3 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 2);
+    // a second quick exit waits 10 s
+    log.lock().unwrap().exit = Some("code 1".into());
+    s.step(&w, 4 * S, &mut l);
+    s.step(&w, 13 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 2);
+    s.step(&w, 14 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 3);
+    // a run of a minute resets it to 2 s
+    log.lock().unwrap().exit = Some("code 1".into());
+    s.step(&w, 74 * S, &mut l);
+    s.step(&w, 76 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 4);
+}
+
+#[test]
+fn a_refused_start_names_why_and_waits_the_backoff() {
+    let (log, mut l, mut s) = rig();
+    log.lock().unwrap().refuse = Some("the bundle is not ready".into());
+    let w = on("A", "1111");
+    s.step(&w, 0, &mut l);
+    assert_eq!(s.status.state, "waiting");
+    assert_eq!(s.status.reason.as_deref(), Some("the bundle is not ready"));
+    log.lock().unwrap().refuse = None;
+    s.step(&w, S, &mut l);
+    assert!(log.lock().unwrap().launches.is_empty());
+    s.step(&w, 2 * S, &mut l);
+    assert_eq!(log.lock().unwrap().launches.len(), 1);
+}
+
+#[test]
+fn stop_ends_a_running_child() {
+    let (log, mut l, mut s) = rig();
+    s.step(&on("A", "1111"), 0, &mut l);
+    s.stop();
+    assert_eq!(log.lock().unwrap().stops, 1);
+    assert_eq!(s.status.state, "off");
+}

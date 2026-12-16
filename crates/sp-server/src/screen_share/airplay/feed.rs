@@ -148,7 +148,10 @@ impl Feed {
             // Ended from outside (a stop): start afresh.
             self.generation = None;
         }
-        if self.refused_at.is_some_and(|t| now_us - t < REFUSED_RETRY_US) {
+        if self
+            .refused_at
+            .is_some_and(|t| now_us - t < REFUSED_RETRY_US)
+        {
             return None;
         }
         let hello = Hello {
@@ -166,7 +169,11 @@ impl Feed {
         };
         match self.shared.claim_on(&hello, SharePath::Lan) {
             Ok(g) => {
-                info!(generation = g, sharer = SHARER_NAME, "airplay: share session started");
+                info!(
+                    generation = g,
+                    sharer = SHARER_NAME,
+                    "airplay: share session started"
+                );
                 self.counts.sessions += 1;
                 self.refused_at = None;
                 self.generation = Some(g);
@@ -233,11 +240,14 @@ impl Feed {
             let ahead = ts_us - next_us;
             if ahead > MAX_FILL_US || ahead < -MAX_FILL_US {
                 // A jump: lay the clock afresh from this packet.
-                warn!(jump_ms = ahead / 1000, "airplay: the sound's stamps jumped — the clock is laid afresh");
+                warn!(
+                    jump_ms = ahead / 1000,
+                    "airplay: the sound's stamps jumped — the clock is laid afresh"
+                );
                 self.counts.relays += 1;
                 self.audio_clock.reset();
                 let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
-                                return self.push_pcm(g, ts_us, p.payload, 0, frames, frame_us);
+                return self.push_pcm(g, ts_us, p.payload, 0, frames, frame_us);
             }
             let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
             if hole > 0 {
@@ -283,7 +293,10 @@ impl Feed {
             return;
         };
         if now_us - self.last_packet_us >= IDLE_END_US {
-            info!(generation = g, "airplay: no packets for 3 s — share session ended");
+            info!(
+                generation = g,
+                "airplay: no packets for 3 s — share session ended"
+            );
             self.shared.release(g);
             self.generation = None;
         }

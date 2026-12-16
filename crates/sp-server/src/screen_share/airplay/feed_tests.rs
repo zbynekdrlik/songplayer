@@ -81,7 +81,10 @@ fn three_seconds_without_a_packet_end_the_session() {
     assert!(shared.session().is_none());
     assert_eq!(f.generation(), None);
     f.on_video(&rtp(96, 2, 3000, true, IDR), 14_000_000);
-    assert!(shared.session().is_some(), "a new packet starts a new session");
+    assert!(
+        shared.session().is_some(),
+        "a new packet starts a new session"
+    );
     assert_eq!(f.counts.sessions, 2);
 }
 

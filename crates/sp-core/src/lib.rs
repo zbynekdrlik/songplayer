@@ -41,6 +41,7 @@ pub mod prod_env; // #233: the production environment's problems, status and hea
 pub mod program_refusal;
 pub mod query_param; // #256: the one whole-count query parse (hours, days)
 pub mod screen_share; // #360: the notebook screen share (wire, status, texts)
+pub mod screen_share_airplay; // #364: the AirPlay receiver's settings
 pub mod scrub; // #380: scrubbing in the shared Player (pictures, pointer, keys)
 pub mod seek_model;
 pub mod shell; // #248: the shared shell (cut groups, health short names)
