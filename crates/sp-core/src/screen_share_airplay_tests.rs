@@ -102,3 +102,37 @@ fn a_name_that_starts_like_an_option_is_refused() {
     assert!(checked(SETTING_AIRPLAY_NAME, " -Sála").is_err());
     assert!(checked(SETTING_AIRPLAY_NAME, "Sála-SNV").is_ok());
 }
+
+#[test]
+fn a_save_sends_only_the_fields_that_changed() {
+    let read = PanelValues {
+        enabled: false,
+        name: "Sála".into(),
+        pin: "1234".into(),
+    };
+    assert_eq!(read.changes(&read), []);
+    let on = PanelValues {
+        enabled: true,
+        ..read.clone()
+    };
+    assert_eq!(
+        on.changes(&read),
+        [(SETTING_AIRPLAY_ENABLED.to_string(), "true".to_string())]
+    );
+    let renamed = PanelValues {
+        name: "Hala".into(),
+        ..read.clone()
+    };
+    assert_eq!(
+        renamed.changes(&read),
+        [(SETTING_AIRPLAY_NAME.to_string(), "Hala".to_string())]
+    );
+    let blanked = PanelValues {
+        pin: String::new(),
+        ..read.clone()
+    };
+    assert_eq!(
+        blanked.changes(&read),
+        [(SETTING_AIRPLAY_PIN.to_string(), String::new())]
+    );
+}

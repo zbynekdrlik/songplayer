@@ -443,3 +443,25 @@ async fn a_patch_whose_write_fails_stores_none_of_its_keys() {
     assert_eq!(stored(&state.pool, SETTING_AIRPLAY_ENABLED).await, None);
     assert_eq!(stored(&state.pool, SETTING_AIRPLAY_PIN).await, None);
 }
+
+#[tokio::test]
+async fn a_name_only_patch_makes_no_pin() {
+    use std::collections::HashMap;
+
+    use sp_core::screen_share_airplay::{SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME};
+
+    use super::prepare_with;
+    let state = test_state().await;
+    crate::db::models::set_setting(&state.pool, SETTING_AIRPLAY_ENABLED, "true")
+        .await
+        .unwrap();
+    let sent: HashMap<String, String> = [(SETTING_AIRPLAY_NAME.to_string(), "Sála".to_string())]
+        .into_iter()
+        .collect();
+    let w = prepare_with(&state.pool, &sent, || -> String {
+        panic!("a rename makes no PIN")
+    })
+    .await
+    .unwrap();
+    assert_eq!(w, [(SETTING_AIRPLAY_NAME.to_string(), "Sála".to_string())]);
+}

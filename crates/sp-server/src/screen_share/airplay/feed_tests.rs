@@ -519,3 +519,30 @@ fn both_streams_0_7_s_late_at_the_start_stay_in_step() {
     let sound = shared.playout().ts_at(441);
     assert_eq!((picture, sound), (700_010, Some(700_010)));
 }
+
+#[test]
+fn a_new_ssrc_lays_its_own_timeline_even_close_to_the_old_one() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp_of(7, 96, 1, 0, true, IDR), 0);
+    // a new stream whose stamps would sit 0.7 s behind the old timeline:
+    // laid on its own arrival, not judged on the old stream's
+    f.on_video(&rtp_of(9, 96, 1, 27_000, true, IDR), 1_000_000);
+    assert_eq!(queued(&shared)[1], (true, 1_000_000));
+    assert_eq!(f.counts.relays, 0);
+}
+
+#[test]
+fn a_sound_hole_over_1_s_lays_its_timeline_afresh_without_a_fill() {
+    let (shared, mut f) = feed();
+    f.on_audio(&rtp(96, 1, 0, false, &l16(441, 1)), 0);
+    // 2.1 s later the stamps went on by 1.2 s: 0.9 s behind its arrival
+    // (no timeline jump), but a hole too long to fill
+    f.on_audio(&rtp(96, 2, 52_920, false, &l16(441, 1)), 2_100_000);
+    f.on_audio(&rtp(96, 3, 53_361, false, &l16(441, 1)), 2_110_000);
+    assert_eq!(f.counts.relays, 1);
+    assert_eq!(f.counts.filled_frames, 0);
+    let p = shared.playout();
+    assert_eq!(p.frames(), 3 * 441);
+    assert_eq!(p.ts_at(441), Some(2_100_000));
+    assert_eq!(p.ts_at(882), Some(2_110_000));
+}
