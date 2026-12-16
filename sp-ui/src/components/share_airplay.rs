@@ -2,7 +2,8 @@
 //! screen with sound to the share source. It says how to cast (the name
 //! and the PIN the phone asks for, from `GET /api/v1/program` →
 //! `share.airplay`, the app's one poll) and switches the receiver on or
-//! off, names it and sets its PIN (the settings PATCH, sent on "Uložiť").
+//! off, names it and sets its PIN (the settings PATCH of the fields that
+//! changed, sent on "Uložiť"; the keys read back after it).
 //! Testids: `share-airplay`, `share-airplay-status`, `share-airplay-enabled`,
 //! `share-airplay-name`, `share-airplay-pin`, `share-airplay-save`,
 //! `share-airplay-saved`.
@@ -12,10 +13,20 @@ use std::collections::HashMap;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use sp_core::screen_share_airplay::{
-    self as cfg, SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME, SETTING_AIRPLAY_PIN,
+    self as cfg, PanelValues, SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME, SETTING_AIRPLAY_PIN,
 };
 
 use crate::components::program::Program;
+
+/// The AirPlay keys as the settings hold them.
+async fn read_settings() -> Result<PanelValues, String> {
+    let s = crate::api::get::<HashMap<String, String>>("/api/v1/settings").await?;
+    Ok(PanelValues {
+        enabled: cfg::enabled(s.get(SETTING_AIRPLAY_ENABLED).map(String::as_str)),
+        name: s.get(SETTING_AIRPLAY_NAME).cloned().unwrap_or_default(),
+        pin: s.get(SETTING_AIRPLAY_PIN).cloned().unwrap_or_default(),
+    })
+}
 
 /// Slovak for a value the server would refuse.
 fn refusal_sk(key: &str) -> &'static str {
@@ -43,46 +54,51 @@ pub fn AirplayPanel() -> impl IntoView {
     let enabled = RwSignal::new(false);
     let name = RwSignal::new(String::new());
     let pin = RwSignal::new(String::new());
+    // What the page last read from the settings: a save sends only the
+    // fields that differ from it (#229).
+    let read = RwSignal::new(PanelValues::default());
     let message = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    // a save whose read-back failed: the fields may not be what is stored
+    let unread = RwSignal::new(false);
 
     // The fields show the AirPlay keys as stored: read at the start and
     // again after every save (a blank PIN saved with AirPlay on comes back
     // as the PIN the save made). Never from the status: the field is what
     // the operator typed or what the settings hold (#364 round 5).
-    let read_back = move || {
-        spawn_local(async move {
-            match crate::api::get::<HashMap<String, String>>("/api/v1/settings").await {
-                Ok(s) => {
-                    let _ = enabled.try_set(cfg::enabled(
-                        s.get(SETTING_AIRPLAY_ENABLED).map(String::as_str),
-                    ));
-                    let _ = name.try_set(s.get(SETTING_AIRPLAY_NAME).cloned().unwrap_or_default());
-                    let _ = pin.try_set(s.get(SETTING_AIRPLAY_PIN).cloned().unwrap_or_default());
-                    let _ = loaded.try_set(Some(true));
-                }
-                Err(_) => {
-                    // a failed read after a save keeps the page usable
-                    if loaded.try_get_untracked() != Some(Some(true)) {
-                        let _ = loaded.try_set(Some(false));
-                    }
-                }
-            }
-        });
+    let apply = move |v: PanelValues| {
+        let _ = enabled.try_set(v.enabled);
+        let _ = name.try_set(v.name.clone());
+        let _ = pin.try_set(v.pin.clone());
+        let _ = read.try_set(v);
     };
-    read_back();
+    spawn_local(async move {
+        match read_settings().await {
+            Ok(v) => {
+                apply(v);
+                let _ = loaded.try_set(Some(true));
+            }
+            Err(_) => {
+                let _ = loaded.try_set(Some(false));
+            }
+        }
+    });
 
     let save = move |_| {
-        if loaded.get_untracked() != Some(true) || busy.get_untracked() {
+        if loaded.get_untracked() != Some(true) || busy.get_untracked() || unread.get_untracked() {
             return;
         }
-        let mut body = HashMap::new();
-        body.insert(
-            SETTING_AIRPLAY_ENABLED.to_string(),
-            enabled.get_untracked().to_string(),
-        );
-        body.insert(SETTING_AIRPLAY_NAME.to_string(), name.get_untracked());
-        body.insert(SETTING_AIRPLAY_PIN.to_string(), pin.get_untracked());
+        let now = PanelValues {
+            enabled: enabled.get_untracked(),
+            name: name.get_untracked(),
+            pin: pin.get_untracked(),
+        };
+        let body: HashMap<String, String> =
+            now.changes(&read.get_untracked()).into_iter().collect();
+        if body.is_empty() {
+            message.set(Some("Nič sa nezmenilo — nie je čo uložiť.".to_string()));
+            return;
+        }
         for (k, v) in &body {
             if cfg::checked(k, v).is_err() {
                 message.set(Some(refusal_sk(k).to_string()));
@@ -91,12 +107,19 @@ pub fn AirplayPanel() -> impl IntoView {
         }
         busy.set(true);
         message.set(Some("Ukladám…".to_string()));
+        // busy until the read-back after the save has landed
         spawn_local(async move {
             let text = match crate::api::patch_json_empty("/api/v1/settings", &body).await {
-                Ok(()) => {
-                    read_back();
-                    "Uložené — AirPlay sa o chvíľu prispôsobí.".to_string()
-                }
+                Ok(()) => match read_settings().await {
+                    Ok(v) => {
+                        apply(v);
+                        "Uložené — AirPlay sa o chvíľu prispôsobí.".to_string()
+                    }
+                    Err(_) => {
+                        let _ = unread.try_set(true);
+                        "Uložené, ale nastavenia sa nenačítali — obnovte stránku.".to_string()
+                    }
+                },
                 Err(e) => format!("Uloženie zlyhalo: {e}"),
             };
             let _ = message.try_set(Some(text));
@@ -145,7 +168,7 @@ pub fn AirplayPanel() -> impl IntoView {
             </label>
             <button
                 data-testid="share-airplay-save"
-                prop:disabled=move || { loaded.get() != Some(true) || busy.get() }
+                prop:disabled=move || { loaded.get() != Some(true) || busy.get() || unread.get() }
                 on:click=save
             >
                 "Uložiť"

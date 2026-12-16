@@ -4,32 +4,38 @@
 //!   for [`SHARER_NAME`] on the LAN path; 3 s with no packet
 //!   ([`IDLE_END_US`]) releases it. While a notebook shares, the phone is
 //!   refused (counted by the share), and asked again at most every 2 s.
-//! - **Stamps:** each stream's RTP clock (video 90 kHz, sound 44.1 kHz) is
-//!   laid on SongPlayer's clock at the smallest arrival offset it showed in
-//!   its first 2 s, by at most 0.5 s ([`StreamClock`]): UxPlay hands both streams out at their
-//!   presentation times, so arrival is the common clock the share's picture
-//!   placement needs (one capture clock for sound and picture, #360).
-//! - **Sound:** L16 big-endian stereo → `f32`; a hole in the RTP stamps (a
-//!   lost packet) is filled with silence of exactly its length (the buffer
-//!   fades around it), sound at or behind the stamps already taken is
-//!   dropped, a jump over 1 s re-lays the clock.
+//! - **Stamps — ONE arrival timeline rule for both streams** ([`Timeline`],
+//!   #364 round 6: two clocks with their own rules kept leaking lipsync):
+//!   each stream's RTP clock (video 90 kHz, sound 44.1 kHz) is laid on
+//!   SongPlayer's clock at the smallest arrival offset it showed in its
+//!   first 2 s, lowered by at most [`MAX_SETTLE_STEP_US`] a packet
+//!   ([`StreamClock`]); UxPlay hands both streams out at their presentation
+//!   times, so arrival is the common clock the share's picture placement
+//!   needs (one capture clock for sound and picture, #360). The clock is
+//!   laid afresh on a jump in the stream's own stamps ([`JumpWatch`]): a
+//!   stamp more than [`MAX_SETTLE_STEP_US`] AHEAD of its arrival (the most
+//!   the settling lowers by, so no 0.5–1 s offset is left between the two:
+//!   a first packet 0.7 s late) or more than 1 s ([`MAX_FILL_US`]) back
+//!   from the packet before, at once; one more than 1 s BEHIND its arrival
+//!   only once that holds over [`BEHIND_FOR_US`] of arrivals — a Wi-Fi
+//!   stall's late packets arrive together over loopback within
+//!   milliseconds, keep their own (late) times and are dropped as late,
+//!   never fast-forwarded. Residual: an offset under 0.5 s that appears
+//!   AFTER the settling window (a stream's arrival suddenly earlier by
+//!   less than that) stays until the next re-lay. A phone clock drifting a
+//!   whole second from SongPlayer's (hours) re-lays each stream on its own.
+//! - **Sound:** L16 big-endian stereo → `f32`; on top of its timeline, a
+//!   hole in the RTP stamps (a lost packet) is filled with silence of
+//!   exactly its length (the buffer fades around it), sound at or behind
+//!   the stamps already taken is dropped, a hole or overlap over 1 s lays
+//!   the timeline afresh on that packet; every re-lay forgets the next
+//!   frame's stamp (no fill across it) and counts in `relays`.
 //! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
 //!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
 //!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
 //!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
-//!   The video clock is laid afresh only for a new SSRC or a jump in the
-//!   stream's own stamps ([`JumpWatch`]): a stamp more than 0.5 s
-//!   ([`MAX_SETTLE_STEP_US`], the most the settling lowers it by, so no
-//!   offset is left between the two) AHEAD of its arrival, or more than
-//!   1 s ([`MAX_FILL_US`]) back from the packet before, at once; one more
-//!   than 1 s BEHIND its arrival only once
-//!   that holds over [`BEHIND_FOR_US`] of arrivals — a Wi-Fi stall's late
-//!   packets arrive together over loopback within milliseconds, keep their
-//!   own (late) times and are dropped as late, never fast-forwarded. A loss
-//!   of packets whose stamps run on keeps the clock. The sound re-lays on
-//!   its own rule (its next frame's stamp), so a phone clock that drifts a
-//!   whole second from SongPlayer's (hours at typical drift) re-lays the
-//!   picture only (rare).
+//!   A new SSRC lays its timeline afresh; a loss of packets whose stamps run
+//!   on keeps it.
 
 use std::sync::Arc;
 
@@ -59,7 +65,7 @@ pub const SETTLE_US: i64 = 2_000_000;
 pub const MAX_SETTLE_STEP_US: i64 = 500_000;
 /// One L16 stereo frame, bytes (two channels of two bytes).
 pub const FRAME_BYTES: usize = 4;
-/// A picture stamp over [`MAX_FILL_US`] behind its arrival for this long
+/// A stamp over [`MAX_FILL_US`] behind its arrival for this long
 /// (arrival time, µs) is a jump; a shorter run is a burst of late packets.
 pub const BEHIND_FOR_US: i64 = 200_000;
 /// A sound hole longer than this re-lays the clock instead of filling, µs.
@@ -106,8 +112,8 @@ impl StreamClock {
     }
 }
 
-/// Whether a picture's stamp is a jump in the stream's own stamps (module
-/// doc), on the stamps and arrivals of one clock.
+/// Whether a stamp is a jump in its stream's own stamps (module doc), on
+/// the stamps and arrivals of one clock.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct JumpWatch {
     /// The packet before's stamp, µs.
@@ -141,6 +147,48 @@ impl JumpWatch {
     }
 }
 
+/// One RTP stream on SongPlayer's arrival timeline: the settling clock and
+/// the jump rule together (module doc), the same for the picture and the
+/// sound.
+#[derive(Clone, Copy, Debug)]
+pub struct Timeline {
+    clock: StreamClock,
+    jump: JumpWatch,
+}
+
+impl Timeline {
+    pub fn new(rate: i64) -> Self {
+        Self {
+            clock: StreamClock::new(rate),
+            jump: JumpWatch::default(),
+        }
+    }
+
+    /// The stamp of RTP time `ts` that arrived at `arrival_us`, and whether
+    /// the timeline was laid afresh on it (a jump in the stream's stamps).
+    pub fn stamp(&mut self, ts: u32, arrival_us: i64) -> (i64, bool) {
+        let stamp = self.clock.stamp(ts, arrival_us);
+        if !self.jump.jumped(stamp, arrival_us) {
+            return (stamp, false);
+        }
+        (self.relay_at(ts, arrival_us), true)
+    }
+
+    /// Lay the timeline afresh on this packet: its stamp.
+    pub fn relay_at(&mut self, ts: u32, arrival_us: i64) -> i64 {
+        self.clock.reset();
+        let stamp = self.clock.stamp(ts, arrival_us);
+        self.jump.laid_at(stamp);
+        stamp
+    }
+
+    /// Forget the stream (a new session or a new SSRC).
+    pub fn reset(&mut self) {
+        self.clock.reset();
+        self.jump = JumpWatch::default();
+    }
+}
+
 /// What the feed counted (`status.share.airplay`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FeedCounts {
@@ -163,9 +211,8 @@ pub struct Feed {
     last_packet_us: i64,
     refused_at: Option<i64>,
     depay: H264Depay,
-    video_clock: StreamClock,
-    video_jump: JumpWatch,
-    audio_clock: StreamClock,
+    video_clock: Timeline,
+    audio_clock: Timeline,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
     /// Each stream's SSRC: a new one is a new stream on its own clock.
@@ -184,9 +231,8 @@ impl Feed {
             last_packet_us: 0,
             refused_at: None,
             depay: H264Depay::default(),
-            video_clock: StreamClock::new(VIDEO_CLOCK),
-            video_jump: JumpWatch::default(),
-            audio_clock: StreamClock::new(i64::from(AUDIO_RATE)),
+            video_clock: Timeline::new(VIDEO_CLOCK),
+            audio_clock: Timeline::new(i64::from(AUDIO_RATE)),
             audio_next: None,
             video_ssrc: None,
             audio_ssrc: None,
@@ -244,7 +290,6 @@ impl Feed {
                 self.generation = Some(g);
                 self.depay.new_session();
                 self.video_clock.reset();
-                self.video_jump = JumpWatch::default();
                 self.audio_clock.reset();
                 self.audio_next = None;
                 self.video_ssrc = None;
@@ -276,21 +321,13 @@ impl Feed {
         if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
             self.counts.new_streams += 1;
             self.video_clock.reset();
-            self.video_jump = JumpWatch::default();
         }
         self.video_ssrc = Some(p.ssrc);
         self.depay.push(&p, &mut self.events);
-        let mut ts_us = self.video_clock.stamp(p.timestamp, now_us);
-        if self.video_jump.jumped(ts_us, now_us) {
-            // the stream's own stamps jumped: lay the clock afresh from here
-            warn!(
-                jump_ms = (ts_us - now_us) / 1000,
-                "airplay: the picture's stamps jumped — the clock is laid afresh"
-            );
+        let (ts_us, relaid) = self.video_clock.stamp(p.timestamp, now_us);
+        if relaid {
+            warn!("airplay: the picture's stamps jumped — its timeline is laid afresh");
             self.counts.relays += 1;
-            self.video_clock.reset();
-            ts_us = self.video_clock.stamp(p.timestamp, now_us);
-            self.video_jump.laid_at(ts_us);
         }
         for e in self.events.0.drain(..) {
             let u = match e {
@@ -332,21 +369,26 @@ impl Feed {
             self.audio_next = None;
         }
         self.audio_ssrc = Some(p.ssrc);
-        let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
+        let (ts_us, relaid) = self.audio_clock.stamp(p.timestamp, now_us);
+        if relaid {
+            warn!("airplay: the sound's stamps jumped — its timeline is laid afresh");
+            self.counts.relays += 1;
+            self.audio_next = None;
+        }
         let frames = (p.payload.len() / FRAME_BYTES) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
         let mut skip = 0usize;
         if let Some(next_us) = self.audio_next {
             let ahead = ts_us - next_us;
             if !(-MAX_FILL_US..=MAX_FILL_US).contains(&ahead) {
-                // A jump: lay the clock afresh from this packet.
+                // a hole or an overlap too long to fill or drop: the
+                // timeline is laid afresh on this packet
                 warn!(
                     jump_ms = ahead / 1000,
-                    "airplay: the sound's stamps jumped — the clock is laid afresh"
+                    "airplay: the sound's stamps jumped — its timeline is laid afresh"
                 );
                 self.counts.relays += 1;
-                self.audio_clock.reset();
-                let ts_us = self.audio_clock.stamp(p.timestamp, now_us);
+                let ts_us = self.audio_clock.relay_at(p.timestamp, now_us);
                 return self.push_pcm(g, ts_us, p.payload, 0, frames, frame_us);
             }
             let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;

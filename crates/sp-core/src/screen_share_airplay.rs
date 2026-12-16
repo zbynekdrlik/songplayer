@@ -79,6 +79,37 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
     }
 }
 
+/// The AirPlay panel's three fields (as typed now, or as the page last read
+/// them from the settings).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PanelValues {
+    pub enabled: bool,
+    pub name: String,
+    pub pin: String,
+}
+
+impl PanelValues {
+    /// The keys a save sends (#229): only those whose field differs from
+    /// what the page last `read`, so a tab opened before another one saved
+    /// never puts an old value back. None = nothing to save.
+    pub fn changes(&self, read: &PanelValues) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if self.enabled != read.enabled {
+            out.push((
+                SETTING_AIRPLAY_ENABLED.to_string(),
+                self.enabled.to_string(),
+            ));
+        }
+        if self.name != read.name {
+            out.push((SETTING_AIRPLAY_NAME.to_string(), self.name.clone()));
+        }
+        if self.pin != read.pin {
+            out.push((SETTING_AIRPLAY_PIN.to_string(), self.pin.clone()));
+        }
+        out
+    }
+}
+
 /// `share.airplay` on `GET /api/v1/program`: the receiver and its streams.
 /// The counts run on for the receiver's life (every session).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

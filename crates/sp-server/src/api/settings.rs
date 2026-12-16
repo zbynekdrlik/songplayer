@@ -26,10 +26,13 @@
 //! - #229 item C: `paid_ai_enabled` takes `true`, `false` or `""` only
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
 //! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
-//! - #364 round 5: a PATCH that sends an AirPlay key and leaves AirPlay on
-//!   with no PIN (blank sent, or none stored and none sent) gets a PIN made
-//!   in the same write (`sp_core::screen_share_airplay::pin_from`), so the
-//!   page reads it back with its save.
+//! - #364 round 5: a PATCH that sends the AirPlay switch or the PIN and
+//!   leaves AirPlay on with no PIN (blank sent, or none stored and none
+//!   sent) gets a PIN made in the same write
+//!   (`sp_core::screen_share_airplay::pin_from`), so the page reads it back
+//!   with its save. A name-only PATCH makes none.
+//! - #364 round 6: a PATCH's writes are ONE transaction: all stored or none
+//!   (the switch never without the PIN made with it).
 //! - #355: `audio_fx_profile` takes `snv`, `pp` or `""` only
 //!   (`sp_core::audio_fx_profile::checked`); #358: a PATCH that switches it
 //!   INTO `pp` drops the edits made under `pp`, so PP's copy loads afresh.
@@ -126,8 +129,8 @@ pub async fn prepare_with(
     Ok(writes)
 }
 
-/// #364: a PATCH that sends an AirPlay key and leaves AirPlay on with no PIN
-/// gets `fresh_pin` in the same write (module doc).
+/// #364: a PATCH that sends the AirPlay switch or the PIN and leaves AirPlay
+/// on with no PIN gets `fresh_pin` in the same write (module doc).
 async fn make_airplay_pin(
     pool: &SqlitePool,
     writes: &mut Vec<(String, String)>,
@@ -218,11 +221,23 @@ pub async fn update_settings(
         warn!("settings: loading PP's playlist sound failed: {e}");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    for (key, value) in &writes {
-        if let Err(e) = crate::db::models::set_setting(&state.pool, key, value).await {
-            warn!("update_settings error for key {key}: {e}");
+    // #364 round 6: every write of the PATCH, or none
+    let mut tx = match state.pool.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            warn!("update_settings: starting the write failed: {e}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+    };
+    for (key, value) in &writes {
+        if let Err(e) = crate::db::models::set_setting(&mut *tx, key, value).await {
+            warn!("update_settings error for key {key}: {e} — nothing stored");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    if let Err(e) = tx.commit().await {
+        warn!("update_settings: storing the PATCH failed: {e}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     // #389 review: the push's body carries this gain, so PP pushes again (a
     // node that pushes nowhere ignores it).
