@@ -10,6 +10,10 @@ paths:
   - "e2e/screen-share.spec.ts"
   - "e2e/share-gate*.ts"
   - "e2e/post-deploy-screen-share.spec.ts"
+  - "scripts/uxplay/**"
+  - ".github/workflows/uxplay-build.yml"
+  - "sp-ui/src/components/share_airplay.rs"
+  - "e2e/*airplay*.ts"
 ---
 
 # The notebook screen share, program source `-3` "Zdieľanie NB" (#360)
@@ -248,3 +252,69 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   (#360 comment 7707384060).
 - Two guards of one lock in ONE expression deadlock
   (`(s.playout().frames(), s.playout().rate())`): one statement each.
+
+## An iPhone / iPad over AirPlay, a second sharer of `-3` (#364)
+
+Design: #364 comments (the receiver table, then 16.12.2026 "how UxPlay
+reaches the PC"). ONE share source: the phone is a SHARER of `-3` through
+the same `ShareShared` (claim, playout, drift stage, decoder, grid input),
+never a source of its own; one sharer at a time (a notebook sharing refuses
+the phone, asked again every 2 s, and the other way round).
+
+- **UxPlay** (GPL-3.0, upstream FDH2/UxPlay pinned by commit) runs as
+  SongPlayer's CHILD (`screen_share/airplay/child.rs` pure + `child_win.rs`
+  glue): `-n <name> -nh -pin <PIN> -p -vrtp "config-interval=1 ! udpsink
+  host=127.0.0.1 port=5600" -artp "pt=96 ! udpsink host=127.0.0.1
+  port=5602"` (`uxplay_args`; `scripts/uxplay/smoke.ps1` starts it with the
+  same, keep both alike), no window, in a kill-on-close Job
+  (`audio_host::client_win::kill_with_songplayer`), stdout / stderr re-logged
+  under the target `uxplay`, restarted with the ASIO host's backoff,
+  stopped and started again when the switch, name or PIN change
+  (`Supervisor::step`, tested over a fake `Launcher`).
+- **Its own mDNS** (UxPlay ≥ 1.74, no Bonjour): on Windows it joins and
+  sends on ONE adapter, the first up one WITH a gateway
+  (`lib/mdnsd/mdnsd.c::mdns_get_default_ipv4`), so never the Dante leg
+  (no gateway by dstack's standard). Its listeners bind all addresses, on
+  fixed ports (`-p`).
+- **The bundle** is NOT in the installer: `.github/workflows/uxplay-build.yml`
+  builds it in MSYS2 UCRT64 (`scripts/uxplay/build-bundle.sh`: uxplay.exe,
+  its DLL closure from the prefix only, only the GStreamer plugins its
+  pipelines name — UxPlay refuses to start without app / libav / playback /
+  autodetect / videoparsersbad; `videoscale` is `videoconvertscale` since
+  1.22 — licences + `COMPONENTS.txt`), checks it on a clean PATH, and a
+  dispatched run with `publish` releases the zip; SongPlayer downloads it at
+  the first switch-on into `<tools>/uxplay/<sha16>/`, sha256-pinned
+  (`airplay/bundle.rs` `BUNDLE_TAG` / `BUNDLE_SHA256`, entries checked with
+  `enclosed_name`, a `.complete` marker last). A new build = those two
+  constants. The child's GStreamer reads only the bundle
+  (`uxplay_env`: its `bin` first on PATH, `GST_PLUGIN_SYSTEM_PATH`, the
+  scanner, a registry in the tools dir).
+- **The RTP side** (pure, Linux-tested): `rtp.rs` (header, CSRCs,
+  extension, padding, unwrap, sequence order), `h264_depay.rs` (RFC 6184
+  mode 1 into Annex B units; a lost / malformed packet drops its whole
+  unit, the queue then waits for a key unit), `feed.rs` (the session: the
+  first packet claims, 3 s quiet releases; each RTP clock laid on the
+  arrival clock at its smallest offset of its first 2 s, at most 0.5 s per
+  packet — a bigger step is a jump in the stamps; L16 big-endian → f32, a
+  hole filled with silence of its exact length, overlap dropped, a jump
+  over 1 s re-lays the clock). UxPlay hands both streams out at their
+  presentation times (its default sync), which is why arrival is the
+  common clock. The lip-sync this gives is MEASURED on the hall Wi-Fi with
+  a real phone, never assumed.
+- **Settings** (`sp_core::screen_share_airplay`): `airplay_enabled` (only
+  `true` is on; OFF by default on every node), `airplay_name` (blank =
+  SongPlayer, ≤ 40 printable, no `"` / `\`), `airplay_pin` (4 digits; a
+  switched-on receiver with none gets one made and stored), all checked in
+  the settings PATCH. `share.airplay` on `GET /api/v1/program`
+  (`AirplayStatus`: state, reason, name, PIN, pid, starts / exits, packet /
+  unit / loss / fill counts).
+- **UI**: `/zdielat`'s AirPlay block (`components/share_airplay.rs`): the
+  line how to cast (`status_line_sk`: Ovládacie centrum → Zrkadlenie
+  obrazovky → name, PIN; a waiting receiver's English reason only in the
+  tooltip), the switch, name and PIN saved by "Uložiť"; refusals in Slovak
+  before anything is sent. Mock: `airplayRefusal` / `airplayBody`
+  (`share.airplay` from the stored settings, PIN 4826 made when none);
+  spec `e2e/share-airplay.spec.ts`.
+- **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
+  off passes (logged); on needs `running` with a pid that listens on TCP
+  7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s.
