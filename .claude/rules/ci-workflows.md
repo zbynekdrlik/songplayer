@@ -468,7 +468,9 @@ stops SongPlayer:
 - Held, not stale, by another repo (a held lease with no readable holder
   counts as another repo's): wait, one line per 30 s poll naming the holder,
   its run and `expected_release_at`; at most 60 min, then exit 3 and the job
-  fails with its own message ("never deploy over another repo's lease").
+  fails with its own message ("never deploy over another repo's lease"). The
+  HOLD step (next section) waits longer for a holder that declared a later
+  release (16.12.2026).
   Free, stale, or held by `${{ github.repository }}`: deploy. A lease
   service that does not answer with a lease (dev1 down, something else on
   the port; a `holder` that is not an object or null counts as no lease):
@@ -504,8 +506,9 @@ stops SongPlayer:
   `one_line`: a line break would start a runner workflow command. The
   "Wait for the rig lease" STEP has `timeout-minutes: 70`, so a lease server
   that trickles bytes under the per-read timeout is cut in that step, never
-  inside "Deploy SongPlayer" (which stops SongPlayer first); the job keeps
-  `timeout-minutes: 90`.
+  inside "Deploy SongPlayer" (which stops SongPlayer first). The hold steps
+  are cut at 260 min and the deploy job at 280 (16.12.2026, the declared
+  release wait below).
 - test-integrity's "deploy job uses always()" check greps
   `'^  deploy-resolume:'` (anchored): unanchored it matched its own line,
   which holds the job name and "always()", and never read the real header.
@@ -539,8 +542,14 @@ line with camera-box first.
   camera-box after the owner's OK). 200 → `{lease_id, url}` into
   `$env:RUNNER_TEMP\rig-lease-hold.json`; 409 → waiting in the FIFO line,
   a retry every 30 s keeps the place (each line logs the holder and `our
-  queue position N of M` from `queue_position` / `queue`), 60 min, then
-  exit 3 (job fails); 403 (`booking_required`: over SongPlayer's 1800 s
+  queue position N of M` from `queue_position` / `queue`), 60 min — or,
+  when the holder declared a later `expected_release_at`, until that
+  release + 10 min (`WAIT_PAST_RELEASE_S`), at most 250 min
+  (`MAX_WAIT_TOTAL_S` = camera-box's 4 h ceiling + the grace; 16.12.2026:
+  two release deploys failed at 60 min while camera-box's declared holds
+  ran to 09:15 and 11:39) — then exit 3 (job fails; past the declared
+  release the error says "the holder is past its declared release": that is
+  camera-box's overrun, report it there); 403 (`booking_required`: over SongPlayer's 1800 s
   ceiling with no camera-box booking) → FINAL, exit 5 at once, the
   `::error::` names the server's reason, never retried; 401 / 400 / a 200
   without a valid lease id → exit 2 (our own misconfiguration, loud); no
@@ -844,4 +853,4 @@ pausing it (`POST /api/v1/playback/{source}/pause`), read the rig lease
 holds it, wait for that run to end — a pause mid-run makes SongPlayer's own
 A/V gate record digital silence and fail (CI 43529621238). Resume with
 `.../play` when the other run releases the lease.
-- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–15.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path and its renumber window). Read the holder at `http://dev1:8890/rig-lease.json` (`holder`, `expected_release_at`), wait until `held` is false, then `gh run rerun <id> --failed` — one rerun, the cause is known; never shorten the wait or skip the lease.
+- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–16.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path, its renumber window, vstack A/B). Since 16.12.2026 the acquire waits for the holder's DECLARED release (+10 min, ≤ 250 min), so this message now means the holder declared no readable release; "the holder is past its declared release" means the holder overran its own declaration — tell that repo. Never a second rerun of the same failure: fix its cause (owner, 16.12.2026).

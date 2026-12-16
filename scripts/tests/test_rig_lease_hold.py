@@ -767,3 +767,21 @@ def test_an_unreadable_declared_release_keeps_the_bound(eta):
 def test_the_ceiling_is_camera_boxs_longest_hold_plus_the_grace():
     assert WAIT_PAST_RELEASE_S == 600
     assert MAX_WAIT_TOTAL_S == MAX_HOLD_S + WAIT_PAST_RELEASE_S
+
+
+def test_the_hold_steps_and_the_deploy_job_outlast_the_longest_wait():
+    # 16.12.2026: the wait now runs up to MAX_WAIT_TOTAL_S; a step or job
+    # bound under it would cut the wait in GitHub instead of in the script
+    ci = (
+        Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    for job, steps in ci_jobs().items():
+        for step in steps:
+            if "rig_lease_hold.py acquire" in step:
+                bound = re.search(r"timeout-minutes: (\d+)", step)
+                assert bound, job
+                assert int(bound.group(1)) * 60 > MAX_WAIT_TOTAL_S, job
+                assert "--max-wait-seconds 3600" in step, job
+    deploy = ci.split("\n  deploy-resolume:\n", 1)[1].split("\n    steps:\n", 1)[0]
+    job_bound = re.search(r"\n    timeout-minutes: (\d+)", deploy)
+    assert job_bound and int(job_bound.group(1)) * 60 > MAX_WAIT_TOTAL_S + 1200
