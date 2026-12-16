@@ -695,7 +695,7 @@ def test_a_deploy_that_lost_its_lease_still_runs_the_e2e_and_fails_the_run():
 # until the holder's `expected_release_at` + WAIT_PAST_RELEASE_S, at most
 # MAX_WAIT_TOTAL_S, and fails only on a holder past its own declaration.
 
-EPOCH_0 = 1_797_400_000.0  # 2026-12-16T07:46:40Z, the fake clock's 0 on the wall
+EPOCH_0 = 1_797_407_200.0  # 2026-12-16T07:46:40Z, the fake clock's 0 on the wall
 
 
 def held_until(iso: str):
