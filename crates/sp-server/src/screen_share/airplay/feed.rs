@@ -42,9 +42,13 @@
 //!   lost frame) is filled with silence of exactly its length (the buffer
 //!   fades around it); sound at or behind the stamps already taken is dropped
 //!   until the stamps are new again (the next frame's stamp never moves
-//!   back), faded across the splice (`ShareShared::splice_audio`); a hole or overlap over 1 s is neither filled nor dropped (the
+//!   back); a hole or overlap over 1 s is neither filled nor dropped (the
 //!   next frame's stamp is forgotten, NO timeline moves), and so is the
-//!   first packet after a re-lay or a new sound stream.
+//!   first packet after a re-lay or a new sound stream. Every join that is
+//!   not continuous — a drop, a lost piece under [`JITTER_FRAMES`] (at least
+//!   [`SPLICE_MIN_FRAMES`]), a jump over 1 s, a re-lay, a new sound stream —
+//!   is faded across (`ShareShared::splice_audio`), as a fill is; the
+//!   stamps' own tick steps are not.
 //! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
 //!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
 //!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
@@ -80,6 +84,10 @@ pub const RELAY_US: i64 = 1_000_000;
 /// A sound hole or overlap under this many frames is the stamps' own jitter
 /// (half an AAC-ELD frame of 480): the sound runs on continuous.
 pub const JITTER_FRAMES: i64 = 240;
+/// A hole under [`JITTER_FRAMES`] of at least this many frames is a lost
+/// piece of a packet (an L16 split's remainder is tens of frames), never the
+/// stamps' own 1–2-tick step: the sound joins at a splice.
+pub const SPLICE_MIN_FRAMES: i64 = 8;
 /// The common clock of both RTP times: the least common multiple of
 /// 90 000 and 44 100 Hz, so a tick of either is a whole number of units.
 pub const UNITS_PER_S: i64 = 4_410_000;
@@ -168,7 +176,8 @@ pub struct Feed {
     timeline: SessionTimeline,
     /// The next sound frame's stamp, µs.
     audio_next: Option<i64>,
-    /// Sound was dropped since the last push: the next one is a splice.
+    /// The sound's next push joins discontinuously (a drop, a lost piece, a
+    /// jump, a re-lay, a new stream): it is a splice.
     audio_dropped: bool,
     /// Each stream's SSRC: a new one is a new stream on its own clock.
     video_ssrc: Option<u32>,
@@ -246,6 +255,7 @@ impl Feed {
                 self.depay.new_session();
                 self.timeline = SessionTimeline::default();
                 self.audio_next = None;
+                self.audio_dropped = false;
                 self.video_ssrc = None;
                 self.audio_ssrc = None;
                 Some(g)
@@ -317,6 +327,7 @@ impl Feed {
         if self.audio_ssrc.is_some_and(|s| s != p.ssrc) {
             self.counts.new_streams += 1;
             self.audio_next = None;
+            self.audio_dropped = true;
         }
         self.audio_ssrc = Some(p.ssrc);
         let (ts_us, laid) = self.timeline.stamp(AUDIO_UNITS, p.timestamp, now_us);
@@ -335,6 +346,7 @@ impl Feed {
                 jump_ms = ahead / 1000,
                 "airplay: a sound hole over 1 s — not filled"
             );
+            self.audio_dropped = true;
             let next = ts_us + frame_us(frames);
             return self.push_pcm(g, ts_us, p.payload, next);
         }
@@ -344,7 +356,10 @@ impl Feed {
             // the stamps' own jitter: the sound runs on continuous, and the
             // next stamp is the packet's own end, so a steady rate
             // difference between the phone's sound clock and its NTP time
-            // never adds up
+            // never adds up; a lost piece of a packet joins at a splice
+            if hole >= SPLICE_MIN_FRAMES {
+                self.audio_dropped = true;
+            }
             (next_us, 0, own_end)
         } else {
             // a hole (> 0) is filled, an overlap (< 0) dropped; |hole| ≥
@@ -379,6 +394,7 @@ impl Feed {
         );
         self.counts.relays += 1;
         self.audio_next = None;
+        self.audio_dropped = true;
     }
 
     /// Push `payload`'s frames from `at_us` (none left when an overlap took
