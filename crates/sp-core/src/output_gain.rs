@@ -76,18 +76,25 @@ pub fn shown(raw: Option<&str>) -> String {
 }
 
 /// What a Nastavenia save sends for the NDI gain: the typed number only
-/// when it differs from the stored one as a gain (a blank field = 0 dB); a
-/// value that does not read is sent as typed, so the server refuses it with
-/// its reason.
+/// when it differs from the stored one as a gain. A blank or unreadable field
+/// sends NOTHING (#403 review): a number input reports "-", "1e" or "−20" as
+/// "", and "" stored is 0 dB, so a stored −20 dB would jump +20 dB. The
+/// field refuses it instead ([`refusal`]), and the save is blocked.
 pub fn to_send(loaded: Option<&str>, typed: &str) -> Option<String> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return (gain_db(loaded) != 0.0).then(String::new);
-    }
+    parse_typed(typed)
+        .filter(|g| *g != gain_db(loaded))
+        .map(|g| g.to_string())
+}
+
+/// The NDI field's Slovak refusal: blank, no number, or out of range.
+pub const NDI_REFUSAL_SK: &str = "Zisk zvuku NDI SP-program musí byť číslo od −60 do +12 dB";
+
+/// Why the typed NDI gain cannot be saved, or `None` when it can: the
+/// form's save is blocked while it holds (#403 review).
+pub fn refusal(typed: &str) -> Option<&'static str> {
     match parse_typed(typed) {
-        Some(g) if g == gain_db(loaded) => None,
-        Some(g) => Some(g.to_string()),
-        None => Some(typed.to_string()),
+        Some(g) if in_range(g) => None,
+        _ => Some(NDI_REFUSAL_SK),
     }
 }
 

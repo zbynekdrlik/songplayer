@@ -238,6 +238,11 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         if loaded.get_untracked() != Some(true) {
             return;
         }
+        // #403 review: a blank / unreadable NDI gain is never sent as 0 dB.
+        if let Some(why) = ndi_gain.refusal() {
+            save_status.set(why.into());
+            return;
+        }
         let mut settings = HashMap::new();
         settings.insert(config::SETTING_OBS_WEBSOCKET_URL.to_string(), obs_url.get());
         settings.insert(

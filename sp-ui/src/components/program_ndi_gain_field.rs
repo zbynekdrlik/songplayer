@@ -1,13 +1,15 @@
 //! #403: Nastavenia "Zvukové výstupy" — the gain (dB) of NDI `SP-program`'s
 //! audio, the level for the systems that take the program over NDI. Saved
 //! with the form on change, sent only when it differs from the value the
-//! page loaded (`sp_core::output_gain::to_send`).
+//! page loaded (`sp_core::output_gain::to_send`). A blank or unreadable value
+//! (a number input reports "-" or "1e" as "") is refused in Slovak and the
+//! form's save is blocked: it is never sent as 0 dB (#403 review).
 
 use std::collections::HashMap;
 
 use leptos::prelude::*;
 use sp_core::output_gain::{
-    NDI_LABEL_SK, NDI_TOOLTIP_SK, SETTING_PROGRAM_NDI_GAIN_DB, shown, to_send,
+    NDI_LABEL_SK, NDI_TOOLTIP_SK, SETTING_PROGRAM_NDI_GAIN_DB, refusal, shown, to_send,
 };
 
 use crate::store::DashboardStore;
@@ -34,6 +36,11 @@ impl NdiGainChoice {
             typed.set(stored.with(|v| shown(v.as_deref())));
         });
         Self { stored, typed }
+    }
+
+    /// Why the typed gain cannot be saved (`None`: it can).
+    pub(crate) fn refusal(self) -> Option<&'static str> {
+        refusal(&self.typed.get_untracked())
     }
 
     /// Put the typed gain into the save's body, only when it changed.
@@ -63,6 +70,9 @@ pub(crate) fn NdiGainField(state: NdiGainChoice) -> impl IntoView {
                     on:input=move |ev| state.typed.set(event_target_value(&ev))
                 />
             </label>
+            <span class="settings-error" data-testid="settings-program-ndi-gain-error">
+                {move || refusal(&state.typed.get()).unwrap_or("")}
+            </span>
             <span class="settings-hint">{NDI_TOOLTIP_SK}</span>
         </fieldset>
     }

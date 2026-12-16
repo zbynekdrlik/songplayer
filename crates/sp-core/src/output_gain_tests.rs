@@ -88,3 +88,17 @@ fn a_save_sends_the_gain_only_when_it_changed() {
     assert_eq!(to_send(Some("-20"), "abc"), None);
     assert_eq!(to_send(None, "-"), None);
 }
+
+#[test]
+fn a_blank_unreadable_or_out_of_range_ndi_gain_is_refused_in_slovak() {
+    for ok in ["-20", " -60 ", "12", "0", "-6,5"] {
+        assert_eq!(refusal(ok), None, "{ok}");
+    }
+    for bad in ["", " ", "-", "abc", "12.5", "-60.5", "NaN"] {
+        assert_eq!(
+            refusal(bad),
+            Some("Zisk zvuku NDI SP-program musí byť číslo od −60 do +12 dB"),
+            "{bad:?}"
+        );
+    }
+}
