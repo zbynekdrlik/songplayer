@@ -292,11 +292,19 @@ the phone, asked again every 2 s, and the other way round).
   from 0 (no phone clock, no gap for a lost frame); nothing paces either
   stream. So the bundle is built with `scripts/uxplay/patches/0001-rtp-mode-phone-clock-pts.patch`
   (applied after the checkout; one that does not apply fails the build): in
-  RTP mode video `sync = true`, audio `vsync = async = TRUE`, both RTP
-  pipelines `start_time` NONE + `base_time` 0 before they play (so PTS =
-  `ntp_time` = phone NTP + UxPlay's ONE `remote_clock_offset`, for good),
-  and `audio_process` drops a frame with `ntp_time_remote` 0 (before the
-  first sync packet). With the payloaders' `timestamp-offset=0
+  RTP mode video `sync = true`, audio `vsync = async = TRUE` (and LPCM's
+  case 3, `sync = audio_rtp`, though UxPlay builds only ELD + ALAC,
+  `NFORMATS` 2), both RTP pipelines `start_time` NONE + `base_time` 0
+  before they play (so PTS = `ntp_time` = phone NTP + UxPlay's ONE
+  `remote_clock_offset`, for good). `-ca` (cover art) would build a JPEG
+  renderer whose branch resets the video's file-static `sync`: never pass
+  it (the patch says so). No sound frame reaches the renderer before the
+  phone's sync: `raop_rtp.c` dequeues nothing before `initial_sync`, and
+  for AAC-ELD sets that from an ESTIMATE (`video_arrival_offset` +
+  `DELAY_AAC`, `raop_rtp.c:611-619`) that the first real sync packet then
+  corrects — a step of the sound's stamps the feed's overlap / hole rule
+  absorbs (round 9 dropped round 8's `ntp_time_remote == 0` hunk: dead,
+  0 only for a negative mapping). With the payloaders' `timestamp-offset=0
   perfect-rtptime=false` both RTP times are that clock × rate mod 2^32.
   Proven with no phone at every build: `scripts/uxplay/rtp_pts_check.c`
   links the PATCHED `renderers/video_renderer.c` + `audio_renderer.c`
@@ -309,13 +317,13 @@ the phone, asked again every 2 s, and the other way round).
   packet). Build it on Linux against GStreamer 1.24 headers fetched with
   `apt-get download libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
   libglib2.0-dev` + `dpkg-deb -x` (no root). The smoke checks the
-  `songplayer-0001` markers in uxplay.exe and the patch in
-  `licenses/uxplay-patches/` (the GPL source offer, named in
-  `COMPONENTS.txt`). Not covered without a phone: UxPlay's own
-  `video_process` / `audio_process` (the shared offset, the AAC-ELD path
-  and the first second of sound before the phone's first sync packet,
-  which UxPlay times by an estimate, `DELAY_AAC`, then corrects: a small
-  step the feed's hole / overlap rule absorbs).
+  `songplayer-0001` markers in uxplay.exe and, in
+  `licenses/uxplay-patches/`, the patch and `build-bundle.sh` (the GPL
+  source offer, named in `COMPONENTS.txt`); a published release is tagged
+  at the commit that built it (`gh release create --target github.sha`).
+  Not covered without a phone: UxPlay's own `video_process` /
+  `audio_process` (the shared offset, the AAC-ELD path and the estimated
+  sound timing before the phone's first sync packet).
 - **The bundle** is NOT in the installer: `.github/workflows/uxplay-build.yml`
   builds it in MSYS2 UCRT64 (`scripts/uxplay/build-bundle.sh`: uxplay.exe,
   its DLL closure from the prefix only, only the GStreamer plugins its
@@ -355,19 +363,34 @@ the phone, asked again every 2 s, and the other way round).
   from its arrival and arrival never moves it again; ONE rule: a stamp more
   than `RELAY_US` 1 s off its arrival, either way, in either stream,
   re-lays that offset on it for both (`relays`: UxPlay re-laying its own
-  offset, a drift of a whole second, a stall's backlog over 1 s). Residual
-  of that rule: a backlog over 1 s re-lays on its first packet and back on
-  the first then over 1 s ahead, so the session may end up to 1 s later
-  than it began (both streams, in step). A new SSRC restarts the
-  depacketizer and forgets the sound's continuity, never the timeline. The
-  SOUND: L16 big-endian → f32, a hole filled with silence of its exact
-  length, overlap dropped; a hole or overlap over 1 s is neither filled nor
-  dropped (it only forgets the next frame's stamp), a re-lay forgets it
-  too. Each unit stamped at its OWN RTP time, also one a later packet
+  offset, a drift of a whole second) — judged only on a stamp at or past
+  the session's NEWEST phone time (review round 9). An older stamp is
+  LATE DATA (`Laid::Late`): a stalled stream's backlog arriving between
+  the other stream's on-time packets keeps its own time, is dropped as late
+  downstream and never re-lays (round 8 re-laid it on every alternation,
+  22 times in 250 ms, fast-forwarding the backlog); only once nothing
+  reached the newest time for over 1 s of arrivals (UxPlay laid its offset
+  BACK) is an older stamp judged. Residual: a stall of BOTH streams over
+  1 s re-lays on its first packet (it is the newest, and late) and again
+  each time the backlog's stamps then stand over 1 s ahead (2 re-lays for
+  1.2–1.5 s, 3 for 2.5 s), so the session may end up to 1 s later than it
+  began (both streams, in step). A new SSRC restarts the depacketizer and
+  forgets the sound's continuity, never the timeline. The SOUND: L16
+  big-endian → f32. Its phone-NTP stamps step a tick or so against the
+  frames (UxPlay re-anchors its sound clock at each sync packet,
+  `raop_rtp.c:527` / `:706`; `rtpL16pay` truncates a split's time), so a
+  hole or overlap under `JITTER_FRAMES` (240, half an AAC-ELD frame) runs
+  on continuous — each +1 step was a one-frame fill, a dip about once a
+  second (round 9). Above it a hole is filled with silence of its exact
+  length and an overlap dropped until the stamps are new again (the next
+  frame's stamp never moves back: a sound stepped back 0.3 s drops all of
+  it); a hole or overlap over 1 s is neither filled nor dropped (it only
+  forgets the next frame's stamp), a re-lay forgets it too. Each unit stamped at its OWN RTP time, also one a later packet
   closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
   streams' stamps from one phone clock far into the day) through a late
   first IDR with its backlog, one stream late at start, a stall of both /
-  of one, drift, either clock's wrap, UxPlay's offset re-laid by more and
+  of one, one stream's backlog interleaved with the other (no re-lay, every
+  picture on the one offset), drift, either clock's wrap, UxPlay's offset re-laid by more and
   by less than 1 s, new SSRCs and a release / re-claim — each must end
   with picture and sound ≤ 40 µs apart. The lip-sync this gives is
   MEASURED on the hall Wi-Fi with a real phone, never assumed.
