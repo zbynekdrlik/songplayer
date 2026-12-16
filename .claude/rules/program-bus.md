@@ -16,6 +16,7 @@ paths:
   - "crates/sp-server/src/playback/program_video_quiet*.rs"
   - "crates/sp-server/src/playback/handle_pipeline_event*.rs"
   - "crates/sp-server/src/playback/program_canvas*.rs"
+  - "crates/sp-server/src/playback/program_uyva*.rs"
   - "crates/sp-server/src/playback/band_pool*.rs"
   - "crates/sp-server/src/playback/paced_output*.rs"
   - "crates/sp-server/src/api/program*.rs"
@@ -222,7 +223,8 @@ included, is comment 5872871751).
   unit tests use small canvases, so they stay fast.
 - **Every picture** `ProgramOutput::submit_video` sends is a canvas picture
   (#279 P1b: from the GPU readback NDI sends the compositor's FHD target
-  instead, UYVY, still 1920×1080; "NDI from the GPU readback" below):
+  instead, still 1920×1080; "NDI from the GPU readback" below), #388 sent
+  as UYVA ("Transparent bars on NDI" below):
   - a forwarded source pair's picture (a paced source's, the NDI input
     "OBS manuál"'s, a paced standby/fill pair's);
   - the program's standby black (the canvas black itself);
@@ -234,9 +236,10 @@ included, is comment 5872871751).
     canvas's bytes.
 - **Pass-through.** A picture with the canvas's size and stride and AT LEAST
   its bytes (a decoder buffer may carry slack; the buffer's OWN length
-  counts, not what its layout claims) goes out as the SAME allocation: no
-  copy. The paced idle black, the program standby and a
-  1920×1080 song decoded on a 1920 stride are all canvas pictures.
+  counts, not what its layout claims) is a canvas picture as it is: no
+  fit (`Canvas::fit` returns the SAME allocation). #388: NDI then gets it
+  converted to UYVA, a copy. The paced idle black, the program standby
+  and a 1920×1080 song decoded on a 1920 stride are all canvas pictures.
 - **The fit.** Any other picture is fitted into the canvas: placed by
   `nv12_fit::aspect_fit` (aspect kept, centred on even offsets, bars Y 16 /
   UV 128; #267: `SP-program-MAX`, the wall's feed, fills its width instead,
@@ -375,14 +378,15 @@ side does (`program_output_ndi.rs`, an impl split of `ProgramOutput`;
   pair's flush took its picture. The `program-max` thread never clears
   the feed: it usually reads the setting's switch first, and its clear
   made the held pair repeat the picture before.
-- **From the canvas**: `submit_video`, stamped b, exactly as before.
+- **From the canvas**: `submit_video`, stamped b, exactly as before
+  (#388: UYVA).
 - **From the GPU**: the pair HELD at b − 1 goes out with `feed.take(b −
   1)` (its limited audio moved in, the standby silence for a standby
   pair, its stamps and its item frame), and b is held. NDI is one slot
   late, picture and audio together, the stamps unchanged: camera-box's
   receivers latch a constant arrival lag. A missing picture repeats the
-  last one (`ndi.repeats`), the constant UYVY black before any; a picture
-  not whole UYVY for the canvas is never sent. VBAN and MAX still get b at
+  last one (`ndi.repeats`), the constant opaque UYVA black before any; a
+  picture not whole UYVA for the canvas is never sent. VBAN and MAX still get b at
   b (`program_output_tests_order.rs`: VBAN before any NDI call).
 - **A switch**: to the GPU, b is held and nothing goes to NDI (one missing
   frame). Back to the canvas NO audio block is lost (ROZHODNUTÉ 6232669201
@@ -401,8 +405,87 @@ side does (`program_output_ndi.rs`, an impl split of `ProgramOutput`;
   before b; `TraceWriter::record_sent`).
 - `GET /api/v1/program` → `ndi {setting, source, delay_slots, fourcc,
   repeats, readback_late, feed_coalesced, switches, readback_us_p99,
-  uyvy_us_p99}` (`api/program_tests_ndi.rs`); the mock serves the shape
-  with `source: "cpu"`.
+  uyvy_us_p99}` (`api/program_tests_ndi.rs`; #388: `fourcc` is `UYVA`
+  from both sources); the mock serves the shape with `source: "cpu"`.
+
+### Transparent bars on NDI (#388)
+
+The owner's ROZHODNUTÉ 15.12.2026 on #388: the letterbox / pillarbox bars
+arrive TRANSPARENT on Spout (`gpu-max.md`, the compositor's alpha) AND on
+NDI `SP-program`, always, no setting. Design: #388 comments 7708837424 +
+7740697304. NV12 has no alpha form in NDI, so `SP-program` sends UYVA from
+BOTH sources (`PixelFormat::Uyva`, stride `width · 2`): the NDI SDK's
+4:2:2:4 ("Frame types"), the UYVY plane, then at `p_data + stride ·
+height` the alpha plane, `stride / 2` = `width` bytes a row, full range,
+not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
+
+- **The alpha is coverage**, the compositor's rule: the composition's
+  black weight (the standby, Blank, a fade's missing side: opaque) plus
+  the weight of every picture that covers the pixel. `uyva::Cover`
+  (`program_uyva.rs`, a child of `program_canvas`, pure) holds the black's
+  Q8 weight and each side's rectangle + Q8 weight; `alpha8` =
+  round(q · 255 / 256). It is built from the kernel's OWN sides
+  (`program_transition::cover_of(dst, Paint)`, in `nv12_mix.rs`): a
+  `Side::Same` covers the canvas, a `Side::Fitted` its `FitPlan::rect`
+  (even offsets and sizes: a UYVY pair never straddles an edge), a
+  `Side::Black` and a fitted side the fit cannot draw (not whole NV12:
+  painted all black) add to the black's weight. `Canvas::fit_cover` /
+  `fade_cover` ask it for the picture `fit` / `fade` just made.
+  #388 review item 2 (ROZHODNUTÉ on #388): a side faded over black on the
+  producer (a presentation item's fade, `SharedFrame::faded` / `gain_q8`)
+  is that much black over the WHOLE canvas: `Cover::faded(gains)` moves
+  each side's q·(256 − g)/256 to the black's weight
+  (`program_output_canvas.rs`: the fit's picture, a blend's two, a mix's
+  two), so its bars fade in opaque black with it and its picture stays
+  opaque, the compositor's rule (`gpu-max.md`).
+- **The colour is straight.** The fused kernel still paints the NV12
+  premultiplied composite (its pins untouched); where 0 < α < 1 — a pixel
+  only one side of a two-picture fade covers — `uyva::straight` divides it
+  around its black: Y′ = 16 + (Y′ − 16) / α, C = 128 + (C − 128) / α,
+  rounded half up, saturated. NDI tells a receiver that cannot use alpha
+  to "multiply the image against black": that gives back today's picture.
+  The GPU readback does the same in its shader (`gpu-max.md`). Review item
+  8 (camera-box): at α 0 the colour is the black, Y 16 / C 128, whatever
+  was painted (`straight` returns the centre; the shader multiplies by 0),
+  so a receiver that drops the alpha (vdisplay, cg OBS at low latency)
+  shows black bars. Pinned on the wire:
+  `program_output_tests_fhd.rs::the_bars_on_ndi_stay_studio_black_in_the_uyvy_plane`.
+- **The conversion** `uyva::nv12_to_uyva_into(canvas, nv12, cover, pool,
+  out)`: each UYVY row takes its luma row and the NV12 chroma row `y / 2`
+  (4:2:0 → 4:2:2), a pair's chroma divided by its left pixel's α, in the
+  sender's band pool (band i: rows `h·i/K .. h·(i+1)/K` of both planes).
+  A picture that is not whole NV12 for the canvas converts as the black;
+  an odd last column is the black. Review item 4: the bands write `out`'s
+  spare capacity (`MaybeUninit::write`, every byte of their rows) and the
+  length is set once every band counted its rows done: no 6.2 MB memset
+  per boundary; the band slots are a fixed array (`MAX_UYVA_BANDS` 16),
+  each thread's row alphas a thread-local `Vec`: no allocation per
+  boundary.
+- **Where** (`program_output_canvas.rs`, an impl split of `ProgramOutput`,
+  #388 moved the video side out of program_output.rs, at the cap):
+  `submit_video` → `source_picture` / `paint_mix` (the canvas picture +
+  its cover) → `uyva` (a `frame_pool` buffer) → `burn` (`burned_uyva`, its
+  square opaque) → `send` (the ONE UYVA submit, the delay line's too).
+  The standby is a cached opaque UYVA black (`ndi_feed::BlackUyva`, held in
+  the delay line's `NdiLine::black`). `mix_picture` (tests) stays the NV12
+  canvas picture.
+- **Cost**: one banded byte shuffle per boundary (`width · height · 3`
+  written) after the fit / fade, inside `health.timing.submit_us`; a
+  canvas picture is no longer zero copy.
+- **Consumers**: cg OBS (camera-box: genlock, the A/V gate's probe, the
+  burn decoder), the Presenter and PP read `SP-program` over NDI: the
+  format change is camera-box's contract (heads-up on #388). The size,
+  rate and timecodes are unchanged.
+- **Tests**: `program_uyva_tests.rs` (exact pins worked by hand: the
+  layout, `alpha8`, `straight`, the cover, an opaque picture, a
+  pillarbox, the straight one-side fade, any band count, a picture that
+  is not whole, an odd width, `cover_of` of every kind of side), and the
+  wire re-pinned in `program_output_tests*.rs` / `program_bus_tests.rs`
+  (the tests read the UYVA back as NV12, `uyva::nv12_of_uyva`, exact where
+  it is opaque or a bar, and its alpha plane;
+  `program_output_tests_fhd.rs::a_4_by_3_picture_s_bars_reach_ndi_transparent`,
+  the fade between sizes: the 21:9 side's bars at α 128 with the incoming
+  side's own colour).
 
 ## API + UI
 

@@ -30,6 +30,11 @@
 //! - **Blend.** The render target is cleared to black, then each layer is
 //!   ADDED at its weight, in order, and stored in 8 bits between the draws:
 //!   `c = unorm8(c/255 + rgb·w)`.
+//! - **Alpha (#388).** The clear's alpha is the composition's
+//!   (`Composition::clear_alpha`: the weight of its black), stored in 8
+//!   bits; each layer that covers the pixel adds its alpha to it the same
+//!   way, `a = unorm8(a/255 + α)` (`Layer::alpha`: its weight, times its
+//!   picture's own fade gain). A bar no layer reaches keeps the clear's.
 //!
 //! **How far a correct GPU may be from this model: [`tolerance`], one code
 //! per layer that covers the pixel.** What the GPU may do differently:
@@ -52,6 +57,12 @@
 //! of the 50 % fade's pins 2 codes off). A sharp test picture (0 → 255
 //! between texels) breaks the δ < 1 premise — keep the pins' pictures
 //! smooth.
+//!
+//! #388: alpha follows the same argument: each layer's weight is exact in
+//! f32 and its store rounds once, so it is within one code per covering
+//! layer, plus one when the clear itself is a fraction (its float → UNORM
+//! store may round a half code either way; 0 and 1 are exact):
+//! [`alpha_tolerance`].
 
 use crate::color::matrix_f32;
 use crate::composition::Layer;
@@ -59,18 +70,24 @@ use crate::picture::Plane;
 
 /// The expected BGRA at canvas pixel (`x`, `y`) once `layers` (a
 /// composition's [`layers`](crate::Composition::layers)) are drawn over the
-/// black canvas. Alpha is always 255: the clear writes it, the quads never
-/// do.
-pub fn pixel(layers: &[Layer<'_>], x: u32, y: u32) -> [u8; 4] {
+/// black canvas cleared to alpha `clear_alpha` (#388: the composition's
+/// [`clear_alpha`](crate::Composition::clear_alpha)). Each layer that covers
+/// the pixel adds its weighted colour and its alpha (`Layer::alpha`), stored in
+/// 8 bits after each draw. #279 P2: a ring frame's layer, whose bytes the
+/// model cannot read, adds neither.
+pub fn pixel(layers: &[Layer<'_>], clear_alpha: f32, x: u32, y: u32) -> [u8; 4] {
     let mut rgb = [0u8; 3];
+    let mut alpha = unorm8(f64::from(clear_alpha));
     for layer in layers {
         if let Some(sampled) = layer_rgb(layer, x, y) {
+            let weight = f64::from(layer.weight);
             for (channel, value) in rgb.iter_mut().zip(sampled) {
-                *channel = unorm8(f64::from(*channel) / 255.0 + value * f64::from(layer.weight));
+                *channel = unorm8(f64::from(*channel) / 255.0 + value * weight);
             }
+            alpha = unorm8(f64::from(alpha) / 255.0 + f64::from(layer.alpha));
         }
     }
-    [rgb[2], rgb[1], rgb[0], 255]
+    [rgb[2], rgb[1], rgb[0], alpha]
 }
 
 /// The saturated RGB `layer`'s quad draws at canvas pixel (`x`, `y`) before
@@ -123,10 +140,20 @@ pub fn covers(layer: &Layer<'_>, x: u32, y: u32) -> bool {
 
 /// How many codes per colour channel a correct GPU frame may differ from
 /// [`pixel`] at (`x`, `y`): the number of `layers` that cover it (module
-/// doc). 0 means exact (the bars, the black); alpha is always exact.
+/// doc). 0 means exact (the bars, the black).
 pub fn tolerance(layers: &[Layer<'_>], x: u32, y: u32) -> u8 {
     let covering = layers.iter().filter(|layer| covers(layer, x, y)).count();
     u8::try_from(covering).unwrap_or(u8::MAX)
+}
+
+/// #388: how many codes a correct GPU frame's alpha may differ from
+/// [`pixel`]'s at (`x`, `y`) over a clear of `clear_alpha`: one per layer
+/// that covers it ([`tolerance`]), plus one when the clear is a fraction
+/// (module doc). A bar of a picture (clear 0) and the black (clear 1) are
+/// exact.
+pub fn alpha_tolerance(layers: &[Layer<'_>], clear_alpha: f32, x: u32, y: u32) -> u8 {
+    let fraction = clear_alpha > 0.0 && clear_alpha < 1.0;
+    tolerance(layers, x, y).saturating_add(u8::from(fraction))
 }
 
 /// Direct3D 11's bilinear sample of one channel of `plane` at normalized

@@ -146,14 +146,57 @@ below).
     off a 21:9 picture.
   - sp-server `program_max_tests_warp.rs`: a 4:3 boundary through the real
     loop.
-- The draw:
-  - clear to (0, 0, 0, 1);
-  - each quad ADDS `saturate(rgb) · weight`: blend one/one, write mask RGB
-    only, so alpha stays the clear's 255 — an opaque frame, whatever a Spout
-    receiver does with alpha;
+- The draw (#388, the owner's ROZHODNUTÉ 15.12.2026 on #388: the bars go
+  transparent on both Spout targets AND NDI, always, no setting; design
+  comments 7708837424 + 7740697304):
+  - clear to `(0, 0, 0, Composition::clear_alpha())`: the weight of the
+    composition's BLACK — `Black` 1, a plain `Picture` 0, a `Fade` the
+    weight of its missing side(s) (pure, Linux-tested);
+  - each quad ADDS `saturate(rgb) · weight` AND its alpha
+    (`Layer::alpha`, the cbuffer's `weight.y`): `compose.hlsl` returns
+    `float4(rgb·weight.x, weight.y)`, blend one/one, write mask RGBA;
   - where a quad does not reach (its bars), it adds nothing.
+  - **#388 review item 2 (ROZHODNUTÉ on #388, comment 7745585817): a
+    picture FADED over black on its own** (a presentation item's fade,
+    #376, or its fade in from black, #392: the producer darkens its bytes,
+    `nv12_fade`) carries its gain (`Nv12Picture::gain_q8`, Q8, 256 = none;
+    `Side::gain_q8`, a ring frame 256: an item that fades decodes into RAM).
+    It is the picture at g over the black at 1 − g across the WHOLE target,
+    bars included, like a program fade to Blank: the clear adds each
+    side's weight × (1 − g) (`clear_alpha`), its quad adds weight × g
+    (`Layer::alpha`). Its picture stays opaque, its bars go from
+    transparent to opaque black as it fades out, at gain 0 the frame is the
+    standby black. Its colour weight is unchanged (its bytes are already
+    darkened), so the RGB is as before. sp-server passes the gain
+    (`SharedFrame::faded` → `MaxPicture::side`, `program_max_picture.rs`).
+    Pins: `composition_tests.rs::a_faded_picture_s_black_covers_the_whole_target`,
+    `reference_tests.rs::a_faded_layer_adds_its_colour_and_only_its_own_alpha`,
+    WARP `tests/uyvy.rs::a_faded_4_by_3_picture_fades_its_bars_in_black`.
 
-  So a fade is `from·(1 − w) + to·w` with black bars, like the CPU fade.
+  So a fade is `from·(1 − w) + to·w` with black bars, like the CPU fade,
+  and alpha is COVERAGE, premultiplied like the colour: a picture's bars
+  `[0, 0, 0, 0]`, a picture opaque, a pixel both sides of a fade cover
+  opaque, one only one side covers that side's weight; Blank / the standby
+  and a fade to or from it stay opaque black (Arena's Add layers ignore
+  black anyway, its Alpha layers show what lies under the bars). RGB is
+  unchanged: a 16:9 song gives the old pixels, alpha 255. A ring slot not
+  held this compose (busy) adds nothing: transparent where it would be.
+  Arena's Spout clips take the texture's alpha as it comes (no "Alpha
+  type" there, wall-bridge 14.12.2026); straight vs premultiplied on
+  Arena is untested on the box.
+- **#388 a photo is placed WHOLE** (`Nv12Picture::whole`, `Side::whole`):
+  `layers_in` places a whole side by `Fit::Aspect` on every target,
+  whatever the target's rule. A presentation photo's import no longer
+  pads it to 16:9 (`presentations.md`), so without this MAX would fill
+  its width with a portrait photo (crop most of it); with it the photo
+  keeps its old geometry (pillarboxed), its bars now transparent. sp-server
+  marks a still's picture (`SharedFrame::whole_picture`, `MaxPicture::side`);
+  #388 review item 1: a photo decoded GPU-resident (`video_decode` = gpu)
+  is a ring frame marked whole (`GpuFrame::into_whole`, a clone of the same
+  slot and id; `GpuFrame::is_whole` read by `Side::whole`), marked by
+  `paced_producer::to_paced_frame_as`. Pinned:
+  `composition_tests.rs::a_whole_picture_is_aspect_fitted_on_every_target`,
+  `a_ring_frame_marked_whole_is_aspect_fitted_on_every_target`.
 
 ## Colour, sampling and the CPU reference
 
@@ -164,7 +207,8 @@ below).
   Kr/Kb and pins BT.709's colour bars (each within ±1 of the ideal).
 - The constant buffer (`QuadConstants::to_bytes`) is 6 float4 registers
   (96 bytes): `rect` (NDC), `uv_rect` (texture coordinates, #267), `to_r`,
-  `to_g`, `to_b`, `weight`. `compose.hlsl`'s `cbuffer Quad` must match it
+  `to_g`, `to_b`, `weight` (x the blend weight, #388 y the alpha the quad
+  adds, `QuadConstants::new(.., (weight, alpha), ..)`). `compose.hlsl`'s `cbuffer Quad` must match it
   register for register. The shader compiles only on Windows, so
   `quad_tests.rs::the_hlsl_cbuffer_has_the_registers_in_the_same_order`
   reads the HLSL source on Linux: the declarations in this order, and each
@@ -177,6 +221,16 @@ below).
 - `reference.rs` is the CPU model of exactly that. It quantizes the render
   target between draws, `c = unorm8(c/255 + rgb·w)`. The WARP pins compare
   with it, not with `nv12_mix` (which outputs NV12 at canvas resolution).
+  #388: `reference::pixel(layers, clear_alpha, x, y)` models alpha the same
+  way: the clear's (`Composition::clear_alpha`) stored, then each covering
+  layer's alpha added, `a = unorm8(a/255 + α)` (`Layer::alpha`: its weight,
+  times its picture's own fade gain). `alpha_tolerance` = the
+  colour's tolerance + 1 over a fractional clear (its float → UNORM store
+  may round a half code either way): a picture's bars (clear 0) and the
+  black (clear 1) are exact. The WARP harness (`tests/common`
+  `assert_matches_reference[_in](frame, composition, target, what)`)
+  takes the composition, so every reference comparison checks alpha too;
+  `CLEAR` = `[0, 0, 0, 0]`, a bar.
 - **The tolerance: one code per quad covering the pixel**
   (`reference::tolerance`).
   - D3D11 guarantees only 8 bits of sub-texel filter-weight precision, and
@@ -1475,9 +1529,41 @@ the report's JSON to stderr: read WARP's answer in the CI log.
 
 Design: #279 comment 6216639388; plan
 `docs/superpowers/plans/2026-10-16-gpu-video-path.md` §4.4, §5.5. #279
-P1b wires it: NDI `SP-program` from the readback, one slot late, the `UYVY`
-FourCC, the burn on UYVY (next section), switched by `program_ndi_source`
-(default: the CPU canvas, `program_canvas.rs`, `nv12_mix.rs`).
+P1b wires it: NDI `SP-program` from the readback, one slot late, the burn on
+it (next section), switched by `program_ndi_source` (default: the CPU
+canvas, `program_canvas.rs`, `nv12_mix.rs`).
+
+**#388: the pass writes UYVA** (the NDI SDK's 4:2:2:4, "Frame types": the
+UYVY plane, then at `p_data + stride · height` the alpha plane of
+`stride / 2` = `width` bytes a row, full range, NOT premultiplied). The
+names stay `enable_uyvy` / `read_uyvy`:
+- the pass draws TWO render targets of the same `width/2 × height` texels
+  (MRT): the UYVY texel (`R8G8B8A8_UNORM`, as below) and the pair's two
+  alphas (`R8G8_UNORM`: in memory one byte a pixel, the alpha plane's
+  row), each with its own ring of `UYVY_STAGING` staging copies, slot for
+  slot (`win/uyvy.rs::pass_target`), both copied before the compose's one
+  wait;
+- the shader makes each pixel's colour STRAIGHT first:
+  `saturate(rgb · (a > 0 ? 1/a : 0))` (`uyvy::straight`, the CPU model in
+  f32): the target is premultiplied (the compositor adds each side at its
+  weight). Only a pixel one side of a fade covers alone has 0 < α < 1; a
+  bar (α 0) is the black by construction (review item 8, camera-box: a
+  receiver that drops the alpha shows black bars), an opaque pixel is as it
+  was;
+- `read_uyvy` maps the UYVY staging into `out` (cleared), then APPENDS the
+  alpha staging's rows (`textures::map_rows_into(…, clear)`, which now
+  sizes a texel by its format, the pure `readback::texel_bytes`: BGRA /
+  RGBA 4, `R8G8_UNORM` 2, any other format refused before the map, review
+  item 5; its DXGI values const-asserted against the SDK's). On an
+  error `out` holds no whole picture (sp-server sends only on `Ok(true)`);
+- `uyvy::reference` = the UYVY rows, then the alpha rows
+  (`uyvy::alpha_pair`: the pair's own alpha bytes, read exactly);
+  `UYVY_TOLERANCE` stays 1 (the division is f32 on both sides).
+- Tests: `uyvy_tests.rs` (`a_pixel_s_colour_is_divided_by_its_alpha`,
+  `the_alpha_texel_is_the_pair_s_own_alphas`, the HLSL source scan of the
+  two outputs and `straight`), WARP `tests/uyvy.rs` (3 bytes a pixel; a
+  4:3 picture's bars alpha 0 and its picture 255 in rows 0 / 540 / 1079;
+  the 50 % fade's one-side alpha 128 ± 1; Black opaque).
 
 - **What it makes.** `Compositor::enable_uyvy(target)`, for a target of
   EVEN width (`uyvy::uyvy_size`, else `GpuError::UyvyOddWidth`; an id the
@@ -1700,11 +1786,13 @@ nothing on air (default `cpu`).
 - After each compose, at the compose instant and BEFORE the Spout sends
   (a 67 ms Spout lock wait never delays NDI): `read_back` maps the newest
   staging copy (`read_uyvy`, never a wait) into a `frame_pool` buffer of
-  `uyvy_len(1920, 1080)` = 4 147 200 B and pushes it into `MaxOut::ndi`
+  `uyva_len(1920, 1080)` = 6 220 800 B (#388: UYVA, the alpha plane
+  after the UYVY plane) and pushes it into `MaxOut::ndi`
   under the boundary's stamp, with the map + copy time and
   `ComposeStats::uyvy_us`.
-- A `MaxJob::Black` maps nothing: the feed gets ONE cached constant UYVY
-  black (`BlackUyvy`, every pair `[128, 16, 128, 16]`).
+- A `MaxJob::Black` maps nothing: the feed gets ONE cached constant UYVA
+  black (`BlackUyva`, every pair `[128, 16, 128, 16]`, alpha 255: the
+  black is opaque).
 - Nothing is pushed for a boundary that is not composed (coalesced, a
   failed compose, a lost device, a backoff) or whose readback fails (one
   WARN per `MAX_LOG_EVERY_100NS`): the `SP-program` sender repeats.
@@ -1751,7 +1839,7 @@ nothing on air (default `cpu`).
   `ndi_feed::ReturnGate`, `NDI_RETURN_ON_TIME` = 30). A fallback from the
   GPU for any reason but the setting arms it. While armed, every boundary
   on the canvas takes the boundary before's readback from the feed exactly
-  as the GPU path would (`take_on_time`: whole UYVY for the canvas; the
+  as the GPU path would (`take_on_time`: whole UYVA for the canvas; the
   take at the returning boundary is the last picture there), and counts
   the on-time ones in a row; a late or a
   missing one starts the count again. A GPU pick before 30 in a row stays
@@ -1770,13 +1858,15 @@ nothing on air (default `cpu`).
   On the canvas after a fallback `readback_late`
   keeps counting the late pictures and `feed_coalesced` no longer climbs
   (the canvas takes them).
-- cpu: `submit_video` as before (the NV12 canvas), stamped b.
+- cpu: `submit_video` (#388: the canvas picture as UYVA,
+  `program_output_canvas.rs`, `program-bus.md`), stamped b.
 - gpu: the pair held at b − 1 goes out: its audio after the limiter
   (moved in, no copy; the standby silence for a standby pair), its stamps
   (a forwarded pair's audio stamp; the program's own block on its
-  boundary), its item frame (the burn), and `feed.take(b − 1)` as UYVY,
-  the canvas's size, stride `width · 2` (`PixelFormat::Uyvy`). Then b is
-  held. A picture that did not come, or is not whole UYVY for the canvas,
+  boundary), its item frame (the burn), and `feed.take(b − 1)` as UYVA
+  (#388), the canvas's size, stride `width · 2` (`PixelFormat::Uyva`,
+  the one `program_output_canvas::send`). Then b is held. A picture that
+  did not come, or is not whole UYVA for the canvas,
   repeats the last one sent (`ndi.repeats`), the constant black before
   any: never a wait. No canvas fit, no fade picture, no band-pool work: a
   fade's audio is crossfaded in `split`, its picture is the compositor's
@@ -1844,10 +1934,12 @@ nothing on air (default `cpu`).
 
 ### sp-ndi, the setting, the API
 
-- `FourCCVideoType::UYVY` = `0x5956_5955` (= `receive::FOURCC_UYVY`),
-  `PixelFormat::Uyvy` (`PixelFormat::four_cc`, one mapping for the sync
-  and the async sends), `FrameSubmitter::submit_frame_at_boundary_owned(..,
-  format)` (every caller passes `Nv12` but the delay line);
+- `FourCCVideoType::UYVA` = `0x4156_5955` (= `receive::FOURCC_UYVA`),
+  `PixelFormat::Uyva` (#388; `PixelFormat::Uyvy` is deleted: nothing
+  sends UYVY any more; `FourCCVideoType::UYVY` stays, the SDK's value),
+  `PixelFormat::four_cc` (one mapping for the sync and the async sends),
+  `FrameSubmitter::submit_frame_at_boundary_owned(.., format)` (`SP-program`
+  passes `Uyva` from both sources);
   `MockNdiBackend::last_async_video_fourcc` (asserted in sp-ndi too: the
   per-package mutation gate).
 - `program_ndi_source` (`sp_core::config::program_ndi_source`): exactly
@@ -1857,7 +1949,9 @@ nothing on air (default `cpu`).
 - `GET /api/v1/program` (and the cut answer) → `ndi {setting, source,
   delay_slots, fourcc, repeats, readback_late, readback_late_events,
   feed_coalesced, switches, readback_us_p99, uyvy_us_p99}` (`NdiStatus`; `source` = the last
-  boundary's, `delay_slots` 1 from the GPU, `fourcc` `UYVY` / `NV12`; the
+  boundary's, `delay_slots` 1 from the GPU, `fourcc` `UYVA` from both
+  (#388; it was `UYVY` / `NV12`, so the tests tell the paths apart by the
+  picture and the stamp, never the FourCC); the
   p99s over the last 900 readbacks). The mock serves `setting` from its
   store and `source: "cpu"` (no GPU).
 - `readback_late_events` (#279 gate 2, 6.11.2026): the last
@@ -1874,7 +1968,8 @@ nothing on air (default `cpu`).
   times each miss to its boundary so a gpu run can match it against
   `program/trace` and `max.compose_*` (the 10 s samples only bracketed
   them). The mock serves `[]`.
-- The burn on UYVY: `program_burn::burned_uyvy` (`test-item-burn.md`).
+- The burn on UYVA: `program_burn::burned_uyva`, its square opaque
+  (`test-item-burn.md`).
 
 ### Tests
 

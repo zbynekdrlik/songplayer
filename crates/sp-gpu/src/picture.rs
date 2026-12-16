@@ -22,6 +22,24 @@ pub struct Nv12Picture<'a> {
     pub height: u32,
     pub stride: u32,
     pub data: &'a [u8],
+    /// #388: placed WHOLE on every target (`Fit::Aspect`), whatever the
+    /// target's own rule: a presentation photo, whose import no longer pads
+    /// it to 16:9, so `SP-program-MAX` pillarboxes a portrait photo as it
+    /// did, never filling its width with it (#267's rule for any other
+    /// picture).
+    pub whole: bool,
+    /// #388 review: the picture's own fade over black, Q8 (256 = none): its
+    /// bytes are ALREADY darkened by it (a presentation item's fade, #376,
+    /// or its fade in from black, #392: sp-decoder's `nv12_fade`), so the
+    /// rest, 256 − `gain_q8`, is the black's: across the whole target,
+    /// its bars included (`Composition::clear_alpha`), and the picture's
+    /// own quad adds only its gain as alpha ([`Layer::alpha`]). So a faded
+    /// pillarboxed photo fades into the black canvas, bars and all, like a
+    /// program fade to Blank, never into an opaque black box over
+    /// transparent bars. The colour is unchanged.
+    ///
+    /// [`Layer::alpha`]: crate::Layer::alpha
+    pub gain_q8: u32,
 }
 
 /// The picture's id, size and byte count — never its bytes (a 1440p picture

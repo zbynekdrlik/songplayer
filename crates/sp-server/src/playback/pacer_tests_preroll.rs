@@ -591,3 +591,46 @@ fn a_seek_a_new_song_overtook_is_never_counted() {
         "the new song's first frame is not the seek's"
     );
 }
+
+#[test]
+fn a_paused_seek_read_on_the_due_boundary_keeps_it_with_the_held_picture() {
+    // #392 (SNV walk 15.12.2026): the paced emit loop's paused branch sleeps
+    // to the next boundary and reads its commands at the loop's top BEFORE
+    // it services that boundary. A seek read there must anchor on it: a skip
+    // leaves a one-slot hole the program bus fills with its own black (one
+    // black picture on SP-program-MAX), song or presentation item alike.
+    let blk = black_frame();
+    let (mut pacer, clk, mut rec) = playing_after_preroll(&blk);
+    assert_eq!(
+        pacer.service_standby(Standby::FrozenLast, &mut rec),
+        ServiceOutcome::Wait { until_100ns: b(6) },
+        "paused: the loop waits for b(6)"
+    );
+    clk.set(b(6)); // the sleep ends on b(6); the seek is read at the loop's top
+    pacer.anchor_seek();
+    for k in 6..=8 {
+        clk.set(b(k));
+        assert_eq!(
+            pacer.service_standby(Standby::FrozenLast, &mut rec),
+            ServiceOutcome::Starved,
+            "b({k}): the refill, still paused"
+        );
+    }
+    assert_eq!(
+        stamps(&rec),
+        (1..=8).map(b).collect::<Vec<_>>(),
+        "no hole at b(6)"
+    );
+    let pre_seek = &rec.videos[4];
+    for i in 5..8 {
+        assert!(
+            rec.videos[i].ptr_eq(pre_seek),
+            "boundary {i}: the pre-seek picture, never black"
+        );
+        assert_eq!(
+            rec.boundaries[i].2,
+            Some((2, 1600)),
+            "boundary {i}: one block"
+        );
+    }
+}

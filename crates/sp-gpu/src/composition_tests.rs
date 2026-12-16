@@ -20,6 +20,8 @@ fn nv12(id: u64, width: u32, height: u32) -> Nv12Picture<'static> {
         height,
         stride: width,
         data: &[],
+        whole: false,
+        gain_q8: 256,
     }
 }
 
@@ -85,6 +87,40 @@ fn a_4_by_3_picture_fills_max_s_whole_width() {
     // The PP song's own size (`MO3ucp2mBnM`, 2880×2160).
     let layers = Composition::Picture(picture(9, 2880, 2160)).layers();
     assert_eq!(summary(&layers), [(Slot::Outgoing, 9, FULL, CROP_4_3, 1.0)]);
+}
+
+/// #388: a presentation photo's picture is placed WHOLE on every target:
+/// its import no longer pads it to 16:9, so MAX pillarboxes a 4:3 photo as
+/// it did (columns 480..3360, the whole picture), never filling its width;
+/// in a fade with a song, each side keeps its own rule.
+#[test]
+fn a_whole_picture_is_aspect_fitted_on_every_target() {
+    let photo = Side::Cpu(Nv12Picture {
+        whole: true,
+        ..nv12(7, 1440, 1080)
+    });
+    assert!(photo.whole() && !picture(7, 1440, 1080).whole());
+    let layers = Composition::Picture(photo).layers();
+    assert_eq!(
+        summary(&layers),
+        [(Slot::Outgoing, 7, PILLARBOX, WHOLE, 1.0)]
+    );
+    let fhd = Composition::Picture(photo).layers_on(FHD_TARGET);
+    let bars = aspect_fit(1440, 1080, FHD_WIDTH, FHD_HEIGHT);
+    assert_eq!(summary(&fhd), [(Slot::Outgoing, 7, bars, WHOLE, 1.0)]);
+    let fade = Composition::Fade {
+        from: Some(picture(8, 1440, 1080)),
+        to: Some(photo),
+        weight_q8: 64,
+    };
+    assert_eq!(
+        summary(&fade.layers()),
+        [
+            (Slot::Outgoing, 8, FULL, CROP_4_3, 0.75),
+            (Slot::Incoming, 7, PILLARBOX, WHOLE, 0.25),
+        ],
+        "the song fills MAX's width, the photo is whole"
+    );
 }
 
 #[test]
@@ -427,6 +463,61 @@ fn one_composition_is_placed_on_each_target_by_its_rule() {
     );
 }
 
+/// #388 review: a picture faded over black on its own (an item's fade,
+/// `Nv12Picture::gain_q8`, its bytes already darkened) is that much black
+/// over the WHOLE target: the clear takes weight × (1 − g), its quad adds
+/// only weight × g as alpha, its colour weight is unchanged. So at gain 1/4
+/// a pillarboxed photo's bars read alpha 3/4 (opaque black coming in), its
+/// picture alpha 1; at gain 0 the frame is the opaque black; unfaded, the
+/// bars are transparent as before.
+#[test]
+fn a_faded_picture_s_black_covers_the_whole_target() {
+    let faded = |gain_q8| {
+        Side::Cpu(Nv12Picture {
+            whole: true,
+            gain_q8,
+            ..nv12(7, 1440, 1080)
+        })
+    };
+    assert_eq!(faded(64).gain_q8(), 64);
+    assert_eq!(faded(300).gain_q8(), 256, "capped at no fade");
+    for (gain, clear, alpha) in [(256, 0.0, 1.0), (64, 0.75, 0.25), (0, 1.0, 0.0)] {
+        let composition = Composition::Picture(faded(gain));
+        assert_eq!(composition.clear_alpha(), clear, "gain {gain}");
+        let layers = composition.layers();
+        assert_eq!(
+            layers
+                .iter()
+                .map(|l| (l.weight, l.alpha))
+                .collect::<Vec<_>>(),
+            [(1.0, alpha)],
+            "gain {gain}"
+        );
+    }
+    // A fade from a song into a photo at 1/2 of its own fade: the song's
+    // 3/4 is all picture, the photo's 1/4 half black. Where both cover:
+    // 1/8 + 3/4 + 1/8 = 1; the photo's bars: 1/8 + 3/4.
+    let fade = Composition::Fade {
+        from: Some(picture(8, 1920, 1080)),
+        to: Some(faded(128)),
+        weight_q8: 64,
+    };
+    assert_eq!(fade.clear_alpha(), 0.125);
+    let layers = fade.layers();
+    assert_eq!(
+        layers
+            .iter()
+            .map(|l| (l.weight, l.alpha))
+            .collect::<Vec<_>>(),
+        [(0.75, 0.75), (0.25, 0.125)]
+    );
+    // A ring frame is never faded (an item that fades decodes into RAM).
+    let ring = FakeRing::new(1);
+    let frame = ring_frame(&ring, 1920, 1080);
+    assert_eq!(Side::Gpu(&frame).gain_q8(), 256);
+    assert_eq!(Composition::Picture(Side::Gpu(&frame)).clear_alpha(), 0.0);
+}
+
 /// #279 P2: a ring frame of `width`×`height` in a fake ring.
 fn ring_frame(ring: &FakeRing, width: u32, height: u32) -> GpuFrame {
     ring.frame(width, height, Duration::ZERO)
@@ -455,6 +546,32 @@ fn a_side_is_an_uploaded_picture_or_a_ring_frame() {
     assert!(gpu.cpu().is_none());
     assert!(gpu.gpu().is_some_and(|f| f.ptr_eq(&frame)));
     assert!(matches!(Side::from(nv12(9, 2, 2)), Side::Cpu(p) if p.id == 9));
+}
+
+/// #388 review: a photo decoded GPU-resident (`video_decode` = gpu) is a
+/// ring frame marked whole (`GpuFrame::into_whole`): MAX pillarboxes it as
+/// it does the CPU picture of the same photo, never filling its width; an
+/// unmarked ring frame keeps MAX's fill (#267). The mark is the frame's
+/// clone: the same slot and id.
+#[test]
+fn a_ring_frame_marked_whole_is_aspect_fitted_on_every_target() {
+    let ring = FakeRing::new(1);
+    let frame = ring_frame(&ring, 1440, 1080);
+    let photo = frame.clone().into_whole();
+    assert!(photo.is_whole() && !frame.is_whole());
+    assert!(photo.ptr_eq(&frame) && photo.id() == frame.id());
+    assert!(Side::Gpu(&photo).whole() && !Side::Gpu(&frame).whole());
+    let id = frame.id();
+    let layers = Composition::Picture(Side::Gpu(&photo)).layers();
+    assert_eq!(
+        summary(&layers),
+        [(Slot::Outgoing, id, PILLARBOX, WHOLE, 1.0)]
+    );
+    let fhd = Composition::Picture(Side::Gpu(&photo)).layers_on(FHD_TARGET);
+    let bars = aspect_fit(1440, 1080, FHD_WIDTH, FHD_HEIGHT);
+    assert_eq!(summary(&fhd), [(Slot::Outgoing, id, bars, WHOLE, 1.0)]);
+    let song = Composition::Picture(Side::Gpu(&frame)).layers();
+    assert_eq!(summary(&song), [(Slot::Outgoing, id, FULL, CROP_4_3, 1.0)]);
 }
 
 /// #279 P2: a ring frame is placed by the target's rule like any picture,
@@ -562,4 +679,27 @@ fn cpu_sides_counts_the_cpu_pictures_it_draws() {
     for c in &cases {
         assert_eq!(c.cpu_sides(), c.uploads().len());
     }
+}
+
+/// #388: the targets are cleared to the weight of the composition's black
+/// (opaque: a standby, Blank, a fade to or from it); a picture's bars are
+/// transparent.
+#[test]
+fn the_clear_alpha_is_the_weight_of_the_black() {
+    assert_eq!(Composition::Black.clear_alpha(), 1.0, "the black is opaque");
+    let plain = Composition::Picture(picture(7, 1440, 1080));
+    assert_eq!(plain.clear_alpha(), 0.0, "a picture's bars are transparent");
+    let fade = |from: bool, to: bool, weight_q8| Composition::Fade {
+        from: from.then(|| picture(1, 1440, 1080)),
+        to: to.then(|| picture(2, 1920, 1080)),
+        weight_q8,
+    };
+    assert_eq!(fade(true, true, 64).clear_alpha(), 0.0, "two pictures");
+    assert_eq!(fade(true, false, 64).clear_alpha(), 0.25, "to the black");
+    assert_eq!(fade(false, true, 64).clear_alpha(), 0.75, "from the black");
+    assert_eq!(fade(false, false, 64).clear_alpha(), 1.0, "black to black");
+    // The weight is capped at all-`to`, as the layers cap it.
+    assert_eq!(fade(true, false, 300).clear_alpha(), 1.0, "all black");
+    assert_eq!(fade(false, true, 300).clear_alpha(), 0.0, "all picture");
+    assert_eq!(fade(false, true, 0).clear_alpha(), 1.0, "all black");
 }

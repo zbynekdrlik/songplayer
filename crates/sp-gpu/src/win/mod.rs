@@ -297,9 +297,11 @@ impl Compositor {
     /// #279 P1a: the UYVY of the last compose that finished, into `out`
     /// (cleared once mapped): `width × 2` bytes a row (U Y0 V Y1 per pixel
     /// pair), `height` rows, packed, of the target
-    /// [`enable_uyvy`](Self::enable_uyvy) named. `Ok(false)` when no compose
-    /// finished since the pass was enabled; on `Ok(false)` or an error `out`
-    /// keeps what it held (never send it then). The map never waits: the
+    /// [`enable_uyvy`](Self::enable_uyvy) named; #388: as UYVA, the alpha
+    /// plane after it (`width` bytes a row, the colour made straight,
+    /// `crate::uyvy`). `Ok(false)` when no compose finished since the pass
+    /// was enabled (`out` keeps what it held); on an error `out` holds no
+    /// whole picture (never send it then). The map never waits: the
     /// compose already waited
     /// for its copy, so `DXGI_ERROR_WAS_STILL_DRAWING` is an error that names
     /// it ([`GpuError::Api`]). No pass enabled is [`GpuError::NoObject`].
@@ -454,7 +456,7 @@ impl Compositor {
                     constants: QuadConstants::new(
                         layer.place,
                         layer.uv_rect,
-                        layer.weight,
+                        (layer.weight, layer.alpha),
                         spec.width,
                         spec.height,
                     ),
@@ -462,7 +464,9 @@ impl Compositor {
                     chroma,
                 });
             }
-            self.pipeline.draw(&self.context, &drawn.render, &quads);
+            let clear_alpha = composition.clear_alpha();
+            self.pipeline
+                .draw(&self.context, &drawn.render, &quads, clear_alpha);
             unsafe { self.context.End(&drawn.done) };
         }
         if let Some(pass) = &self.uyvy {

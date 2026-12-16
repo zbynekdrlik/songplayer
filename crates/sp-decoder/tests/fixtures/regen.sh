@@ -63,4 +63,15 @@ ffmpeg -y -f lavfi -i "testsrc2=s=64x50:r=30,hue=H=t*20" -frames:v 6 \
   -x264-params aud=1:keyint=3:scenecut=0 -f h264 share_64x50.h264
 ffmpeg -y -i share_64x50.h264 -pix_fmt nv12 -f rawvideo share_64x50.nv12
 
+# #388 review item 3: a presentation photo as the import makes it (ONE
+# picture, 1 fps, libx264 stillimage, `presentation/convert.rs`), 202 wide:
+# no whole number of macroblocks (13 = 208 coded columns) nor of rows (120:
+# 128 coded rows); and its one picture decoded by ffmpeg, the exact NV12
+# expected (`tests/mf_padded_photo.rs`: the software reader must hand over
+# the visible 202x120, never the decoder's padding).
+ffmpeg -y -f lavfi -i "testsrc2=s=202x120:r=1" -frames:v 1 -r 1 \
+  -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -tune stillimage \
+  -an -sn -dn -f mp4 photo_202x120.mp4
+ffmpeg -y -i photo_202x120.mp4 -pix_fmt nv12 -f rawvideo photo_202x120.nv12
+
 echo "Regenerated silent_3s.flac ($(stat -c%s silent_3s.flac) bytes), black_3s.mp4 ($(stat -c%s black_3s.mp4) bytes), ramp_4096.flac ($(stat -c%s ramp_4096.flac) bytes), ramp_4608.flac ($(stat -c%s ramp_4608.flac) bytes)"

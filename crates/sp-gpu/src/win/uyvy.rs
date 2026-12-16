@@ -1,7 +1,8 @@
 //! #279 P1a: the UYVY pass on the GPU (Windows glue): its shaders
 //! (`uyvy.hlsl`, compiled at runtime), its half-width `R8G8B8A8_UNORM`
-//! render target, its ring of staging textures, the draw and the readback
-//! map. Every decision is the pure `crate::uyvy`: the conversion rows and
+//! render target (#388: and its half-width `R8G8_UNORM` alpha target, the
+//! pair's two alphas: UYVA), its ring of staging textures, the draw and the
+//! readback map. Every decision is the pure `crate::uyvy`: the conversion rows and
 //! their constant buffer, the size rule, which staging texture a compose
 //! writes and a readback maps, and the map's error. This module only calls
 //! Direct3D.
@@ -16,7 +17,9 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11PixelShader, ID3D11Query, ID3D11RasterizerState, ID3D11RenderTargetView,
     ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
+};
 use windows::core::s;
 
 use super::failed;
@@ -56,6 +59,11 @@ pub(super) struct UyvyPass {
     view: ID3D11RenderTargetView,
     /// [`UYVY_STAGING`] CPU-readable copies of `pairs`.
     staging: Vec<ID3D11Texture2D>,
+    /// #388: the `R8G8_UNORM` texture of the pairs' alphas (its second
+    /// render target), and its own staging copies, slot for slot.
+    alphas: ID3D11Texture2D,
+    alpha_view: ID3D11RenderTargetView,
+    alpha_staging: Vec<ID3D11Texture2D>,
     /// Ended after the staging copy: the GPU has passed it once the copy is
     /// done.
     pub done: ID3D11Query,
@@ -82,35 +90,18 @@ impl UyvyPass {
         let mut pixel: Option<ID3D11PixelShader> = None;
         unsafe { device.CreatePixelShader(&pixel_code, None, Some(&mut pixel)) }
             .map_err(|e| failed("CreatePixelShader (UYVY)", &e))?;
-        let bind = D3D11_BIND_RENDER_TARGET.0 as u32;
-        let pairs = texture(
+        let (pairs, view, staging) = pass_target(
             device,
-            &desc(
-                width,
-                height,
-                DXGI_FORMAT_R8G8B8A8_UNORM,
-                D3D11_USAGE_DEFAULT,
-                bind,
-                0,
-                0,
-            ),
-        )?;
-        let mut view: Option<ID3D11RenderTargetView> = None;
-        unsafe { device.CreateRenderTargetView(&pairs, None, Some(&mut view)) }
-            .map_err(|e| failed("CreateRenderTargetView (UYVY)", &e))?;
-        let read = D3D11_CPU_ACCESS_READ.0 as u32;
-        let staging_desc = desc(
-            width,
-            height,
+            (width, height),
             DXGI_FORMAT_R8G8B8A8_UNORM,
-            D3D11_USAGE_STAGING,
-            0,
-            read,
-            0,
-        );
-        let staging = (0..UYVY_STAGING)
-            .map(|_| texture(device, &staging_desc))
-            .collect::<Result<Vec<_>, _>>()?;
+            "CreateRenderTargetView (UYVY)",
+        )?;
+        let (alphas, alpha_view, alpha_staging) = pass_target(
+            device,
+            (width, height),
+            DXGI_FORMAT_R8G8_UNORM,
+            "CreateRenderTargetView (UYVA alpha)",
+        )?;
         Ok(Self {
             target,
             width,
@@ -121,8 +112,11 @@ impl UyvyPass {
             constants: constants(device)?,
             source: shader_view(device, source)?,
             pairs,
-            view: created(view, "CreateRenderTargetView (UYVY)")?,
+            view,
             staging,
+            alphas,
+            alpha_view,
+            alpha_staging,
             done: query(device)?,
             ring: StagingRing::new(),
         })
@@ -133,7 +127,9 @@ impl UyvyPass {
     /// the compose's one flush and wait. The ring moves on only once that
     /// wait passed ([`StagingRing::written`], the compose's call).
     pub fn draw(&self, context: &ID3D11DeviceContext) -> Result<(), GpuError> {
-        let staging = self.staging.get(self.ring.slot_to_write()).ok_or(NO_SLOT)?;
+        let slot = self.ring.slot_to_write();
+        let staging = self.staging.get(slot).ok_or(NO_SLOT)?;
+        let alpha_staging = self.alpha_staging.get(slot).ok_or(NO_SLOT)?;
         let viewport = D3D11_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
@@ -143,14 +139,15 @@ impl UyvyPass {
             MaxDepth: 1.0,
         };
         // SAFETY: every object bound below lives in `self` for the whole
-        // call. The pass's own render target is bound FIRST: that takes the
-        // program target off the output stage, so its view can be the
-        // shader's input (the runtime unbinds an input that is still bound
-        // as an output). Both are unbound after the draw, so the next
-        // compose draws into the program target and the copy reads a
-        // texture no stage holds.
+        // call. The pass's own render targets (#388: the UYVY texel's and the
+        // alphas') are bound FIRST: that takes the program target off the
+        // output stage, so its view can be the shader's input (the runtime
+        // unbinds an input that is still bound as an output). All are
+        // unbound after the draw, so the next compose draws into the
+        // program target and the copies read textures no stage holds.
         unsafe {
-            context.OMSetRenderTargets(Some(&[Some(self.view.clone())]), None);
+            let views = [Some(self.view.clone()), Some(self.alpha_view.clone())];
+            context.OMSetRenderTargets(Some(&views), None);
             context.OMSetBlendState(None, None, u32::MAX);
             context.RSSetViewports(Some(&[viewport]));
             context.RSSetState(&self.raster);
@@ -164,28 +161,74 @@ impl UyvyPass {
             context.PSSetShaderResources(0, Some(&[None]));
             context.OMSetRenderTargets(None, None);
             context.CopyResource(staging, &self.pairs);
+            context.CopyResource(alpha_staging, &self.alphas);
             context.End(&self.done);
         }
         Ok(())
     }
 
-    /// The newest finished copy's rows into `out` (cleared once mapped):
-    /// `width × 4` bytes a row (one UYVY pair per texel), `height` rows,
-    /// packed. `Ok(false)` before any compose finished a copy; on
-    /// `Ok(false)` or an error `out` keeps what it held.
-    /// The map never waits (`D3D11_MAP_FLAG_DO_NOT_WAIT`): the compose
-    /// already waited for the copy, so a copy still drawing is an error
-    /// ([`map_failed`]).
+    /// The newest finished copy's rows into `out` (cleared once mapped),
+    /// #388 as UYVA: `width × 4` bytes a row (one UYVY pair per texel),
+    /// `height` rows, packed, then the alpha plane, `width × 2` bytes a row
+    /// (the pairs' two alphas), `height` rows. `Ok(false)` before any
+    /// compose finished a copy (`out` keeps what it held); on an error
+    /// `out` holds no whole picture (never send it). The maps never wait
+    /// (`D3D11_MAP_FLAG_DO_NOT_WAIT`): the compose already waited for the
+    /// copies, so a copy still drawing is an error ([`map_failed`]).
     pub fn read(&self, context: &ID3D11DeviceContext, out: &mut Vec<u8>) -> Result<bool, GpuError> {
         let Some(slot) = self.ring.newest() else {
             return Ok(false);
         };
         let staging = self.staging.get(slot).ok_or(NO_SLOT)?;
-        let rows = (self.width as usize * 4, self.height as usize);
+        let alpha_staging = self.alpha_staging.get(slot).ok_or(NO_SLOT)?;
+        let (pairs, rows) = (self.width as usize, self.height as usize);
         let flags = D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32;
-        map_rows_into(context, staging, flags, rows, out, map_failed)?;
+        map_rows_into(
+            context,
+            staging,
+            flags,
+            (pairs * 4, rows),
+            out,
+            true,
+            map_failed,
+        )?;
+        let alpha = (pairs * 2, rows);
+        map_rows_into(context, alpha_staging, flags, alpha, out, false, map_failed)?;
         Ok(true)
     }
+}
+
+/// One of the pass's render targets (#388: the UYVY texels' and the alphas'):
+/// a `size` texture of `format`, its view, and its [`UYVY_STAGING`]
+/// CPU-readable copies. A failed view is reported as `view_call` (#388
+/// review: each target's own, `… (UYVY)` / `… (UYVA alpha)`).
+fn pass_target(
+    device: &ID3D11Device,
+    (width, height): (u32, u32),
+    format: DXGI_FORMAT,
+    view_call: &'static str,
+) -> Result<
+    (
+        ID3D11Texture2D,
+        ID3D11RenderTargetView,
+        Vec<ID3D11Texture2D>,
+    ),
+    GpuError,
+> {
+    let bind = D3D11_BIND_RENDER_TARGET.0 as u32;
+    let drawn = texture(
+        device,
+        &desc(width, height, format, D3D11_USAGE_DEFAULT, bind, 0, 0),
+    )?;
+    let mut view: Option<ID3D11RenderTargetView> = None;
+    unsafe { device.CreateRenderTargetView(&drawn, None, Some(&mut view)) }
+        .map_err(|e| failed(view_call, &e))?;
+    let read = D3D11_CPU_ACCESS_READ.0 as u32;
+    let staging_desc = desc(width, height, format, D3D11_USAGE_STAGING, 0, read, 0);
+    let staging = (0..UYVY_STAGING)
+        .map(|_| texture(device, &staging_desc))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((drawn, created(view, view_call)?, staging))
 }
 
 /// The pass's constant buffer: [`constants_bytes`], made once (immutable).

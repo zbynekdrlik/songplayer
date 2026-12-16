@@ -429,7 +429,7 @@ fn from_the_gpu_vban_has_each_block_before_any_ndi_call() {
     );
     assert_eq!(
         backend.inner.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVY)
+        Some(FourCCVideoType::UYVA)
     );
 }
 

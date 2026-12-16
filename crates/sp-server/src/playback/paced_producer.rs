@@ -42,12 +42,14 @@
 //! opens the readers and pushes what this hands it, so every item is built
 //! and tested here, on Linux.
 
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 use sp_core::genlock::GENLOCK_GRID_FPS;
 use sp_core::presentation_trim::Part;
 use sp_decoder::{
     DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12_into,
+    fade_weight,
 };
 use sp_gpu::GpuFrame;
 use tracing::info;
@@ -159,6 +161,14 @@ pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
     primed || (command_waits && part != Part::default())
 }
 
+/// Whether an item's pictures are darkened on the producer, so they must
+/// be decoded into RAM (a ring frame has no bytes to scale): its own fade
+/// (#376), or #392 a fade in from black (`from_black_ms`,
+/// `Pacer::arm_switch`).
+pub fn fades_its_picture(part: &Part, from_black_ms: u64) -> bool {
+    part.fade_ms > 0 || from_black_ms > 0
+}
+
 /// Whether the sound that plays from `from_ms` was cut there (#376): a
 /// presentation item from inside its file. Never a song's, whose samples stay
 /// as they are.
@@ -221,14 +231,18 @@ impl Held {
 
     /// The picture at `gain` of its item's fade (#376): itself at full gain,
     /// else a darker copy. The held one stays whole, so a picture that stands
-    /// goes through a fade in either direction with the sound.
+    /// goes through a fade in either direction with the sound. #388: the copy
+    /// of a photo's picture is placed whole too; #388 review: and carries the
+    /// gain it was faded at, so its outputs fade the WHOLE canvas to black
+    /// with it (its bars too), never only the picture's own rectangle.
     fn at_gain(&self, gain: f32) -> Picture {
         match &self.video {
             Picture::Cpu(nv12) if gain < 1.0 => {
                 let mut faded = sp_decoder::frame_pool::take(nv12.len());
                 let luma = (self.stride * self.height) as usize;
                 fade_nv12_into(nv12, luma, gain, &mut faded);
-                Picture::Cpu(SharedFrame::new(faded))
+                let gain_q8 = u32::from(fade_weight(gain));
+                Picture::Cpu(SharedFrame::faded(faded, nv12.is_whole(), gain_q8))
             }
             video => video.clone(),
         }
@@ -264,6 +278,25 @@ pub struct DecodeProducer {
     gpu_kind: Option<bool>,
     /// #279 P3a: a change of it not taken yet.
     kind_change: Option<KindChange>,
+    /// #392: the item's fade in from black, until a seek.
+    from_black: Option<FromBlack>,
+}
+
+/// #392: an item's fade in from black ([`DecodeProducer::fading_in_from_black`]).
+#[derive(Clone, Copy, Debug)]
+struct FromBlack {
+    /// Where the item starts (ms of its file).
+    start_ms: u64,
+    fade_ms: NonZeroU64,
+}
+
+impl FromBlack {
+    /// The picture's gain at `ms` of the file: 0 at the start, rising to 1
+    /// over the fade and past 1 after it (the caller takes the darker of it
+    /// and the item's own gain, at most 1).
+    fn gain(self, ms: u64) -> f32 {
+        ms.saturating_sub(self.start_ms) as f32 / self.fade_ms.get() as f32
+    }
 }
 
 /// #279 P3a: the decoded frames' kind changed ([`DecodeProducer::take_kind_change`]).
@@ -291,7 +324,21 @@ impl DecodeProducer {
             preview_misses: CpuMisses::default(),
             gpu_kind: None,
             kind_change: None,
+            from_black: None,
         }
+    }
+
+    /// #392: the item fades in from black over `fade_ms` (0: it does not)
+    /// from where it starts: the pacer's switch had no picture on the wall
+    /// to crossfade from (`Pacer::arm_switch`). Each picture is the darker
+    /// of this and the item's own fade-in (never darkened twice); the sound
+    /// is untouched, as in a crossfade; a seek forgets it.
+    pub fn fading_in_from_black(mut self, fade_ms: u64) -> Self {
+        self.from_black = NonZeroU64::new(fade_ms).map(|fade_ms| FromBlack {
+            start_ms: self.pts_offset_ms,
+            fade_ms,
+        });
+        self
     }
 
     /// #279 P3a: the kind of the decoded frames, when it changed since the
@@ -366,7 +413,8 @@ impl DecodeProducer {
             Synced::Frame(video, audio) => {
                 let ms = video.timestamp_ms;
                 let gain = decoder.gain_at(ms);
-                let mut next = self.frame((video, gain), audio, decoder.audio_ended(), taps);
+                let ended = decoder.audio_ended();
+                let mut next = self.frame((video, gain, decoder.is_still()), audio, ended, taps);
                 // #381: an item from between two pictures.
                 if let (Next::Item(item), Some(next_ms)) = (&mut next, decoder.next_picture_ms()) {
                     item.0.pts_ns -= to_the_grid_ns(next_ms.saturating_sub(ms));
@@ -396,10 +444,11 @@ impl DecodeProducer {
 
     /// A decoded frame: held whole, and handed on as the first step of the
     /// held picture, at its item's `gain` (#376; a song's is 1: the decoded
-    /// buffer itself, no copy).
+    /// buffer itself, no copy); #388: a photo's (`still`) marked to be placed
+    /// whole on every target.
     fn frame(
         &mut self,
-        (video, gain): (DecodedVideoFrame, f32),
+        (video, gain, still): (DecodedVideoFrame, f32, bool),
         audio: Vec<DecodedAudioFrame>,
         audio_ended: bool,
         taps: &DecodeTaps,
@@ -407,7 +456,7 @@ impl DecodeProducer {
         self.note_kind(&video);
         let ms = video.timestamp_ms;
         self.real_ms = ms;
-        self.held = Some(Held::of(&to_paced_frame(video, Vec::new(), 0)));
+        self.held = Some(Held::of(&to_paced_frame_as(video, Vec::new(), 0, still)));
         self.held_step((ms, gain), audio, audio_ended, taps)
     }
 
@@ -433,7 +482,8 @@ impl DecodeProducer {
             return Ok(Next::End);
         }
         if let Some(last) = before_end {
-            self.held = Some(Held::of(&to_paced_frame(last, Vec::new(), 0)));
+            let still = decoder.is_still();
+            self.held = Some(Held::of(&to_paced_frame_as(last, Vec::new(), 0, still)));
         }
         if self.held.is_none() {
             return Ok(Next::End);
@@ -458,6 +508,10 @@ impl DecodeProducer {
         let Some(held) = &self.held else {
             return Next::End;
         };
+        // #392: the darker of its own fade-in and the fade from black.
+        let gain = self
+            .from_black
+            .map_or(gain, |black| gain.min(black.gain(ms)));
         // #279 P2: a held GPU picture gives the taps no picture (P3b), only
         // its audio.
         let video = held.at_gain(gain);
@@ -513,6 +567,8 @@ impl DecodeProducer {
         }
         // #277: the video plays again from here.
         self.early = None;
+        // #392: the operator moved on, as a seek forgets the crossfade.
+        self.from_black = None;
         self.pts_offset_ms = real;
         self.current_ms = real;
         self.epoch = epoch;
@@ -565,6 +621,18 @@ pub fn to_paced_frame(
     audio: Vec<DecodedAudioFrame>,
     pts_offset_ms: u64,
 ) -> PacedFrame {
+    to_paced_frame_as(video, audio, pts_offset_ms, false)
+}
+
+/// [`to_paced_frame`], #388: a photo's picture (`whole`) marked to be
+/// placed whole on every target: `SharedFrame::whole_picture` in CPU
+/// memory, `GpuFrame::into_whole` in a ring slot (`video_decode` = gpu).
+fn to_paced_frame_as(
+    video: DecodedVideoFrame,
+    audio: Vec<DecodedAudioFrame>,
+    pts_offset_ms: u64,
+    whole: bool,
+) -> PacedFrame {
     PacedFrame {
         pts_ns: pts_ns(video.timestamp_ms, pts_offset_ms),
         width: video.width,
@@ -575,7 +643,9 @@ pub fn to_paced_frame(
         // step) is an `Arc` bump of this allocation, recycled to the frame pool
         // on last drop. #279 P3a: a frame in a ring slot travels as itself.
         video: match video.gpu {
+            Some(frame) if whole => Picture::Gpu(frame.into_whole()),
             Some(frame) => Picture::Gpu(frame),
+            None if whole => Picture::Cpu(SharedFrame::whole_picture(video.data)),
             None => Picture::Cpu(SharedFrame::new(video.data)),
         },
         audio: paced_audio(audio, pts_offset_ms),

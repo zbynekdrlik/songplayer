@@ -86,11 +86,20 @@ mod tests {
         assert_eq!(FourCCVideoType::UYVY as u32, receive::FOURCC_UYVY);
     }
 
+    /// #388: the send side's UYVA is the FourCC the receive side reads.
+    #[test]
+    fn fourcc_video_uyva_value_and_bytes() {
+        assert_eq!(FourCCVideoType::UYVA as u32, 0x4156_5955);
+        let bytes = (FourCCVideoType::UYVA as u32).to_le_bytes();
+        assert_eq!(&bytes, b"UYVA");
+        assert_eq!(FourCCVideoType::UYVA as u32, receive::FOURCC_UYVA);
+    }
+
     #[test]
     fn each_pixel_format_names_its_fourcc() {
         assert_eq!(PixelFormat::Bgra.four_cc(), FourCCVideoType::BGRA);
         assert_eq!(PixelFormat::Nv12.four_cc(), FourCCVideoType::NV12);
-        assert_eq!(PixelFormat::Uyvy.four_cc(), FourCCVideoType::UYVY);
+        assert_eq!(PixelFormat::Uyva.four_cc(), FourCCVideoType::UYVA);
     }
 
     #[test]

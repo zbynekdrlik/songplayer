@@ -57,8 +57,9 @@ use tracing::{debug, info, warn};
 
 use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSourceReader, IMFTransform,
-    MF_API_VERSION, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_D3D_MANAGER,
+    MF_API_VERSION, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_PD_DURATION,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_D3D_MANAGER,
     MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM, MFCreateAttributes,
     MFCreateMediaType, MFCreateSourceReaderFromURL, MFMediaType_Video, MFSTARTUP_NOSOCKET,
@@ -70,7 +71,7 @@ use windows::core::PCWSTR;
 use super::dxgi_frame::DxgiSurface;
 use super::hw_session::{HwDevice, HwSession};
 use super::mf_scaled::{
-    ScaledOpenFacts, ScaledType, frame_rate_of, known_frame_size, native_media_type,
+    ScaledOpenFacts, ScaledType, area_of, frame_rate_of, known_frame_size, native_media_type,
 };
 use crate::error::DecoderError;
 use crate::hw_decode::{
@@ -78,6 +79,7 @@ use crate::hw_decode::{
     PathTracker, Resume, decoder_path_visible, hw_counters, scale_took, scaled_frame_rate,
     scaled_size, visible_reference, visible_size,
 };
+use crate::nv12_visible::visible_copy;
 use crate::stream::{MediaStream, VideoStream};
 use crate::types::{DecodedVideoFrame, PixelFormat};
 
@@ -556,10 +558,30 @@ impl MediaFoundationVideoReader {
         Ok(media_type)
     }
 
+    /// A software decoder's picture (#388 review item 3: its VISIBLE
+    /// picture, `nv12_visible::visible_copy` of the current type's size,
+    /// its display aperture and the `reference` size: a decoder's padding
+    /// is never handed over as picture) as NV12 bytes in a recycled buffer,
+    /// with its width, height and stride.
     fn lock_video_buffer(
         buffer: &IMFMediaBuffer,
         reader: &IMFSourceReader,
+        reference: Option<(u32, u32)>,
     ) -> Result<(Vec<u8>, u32, u32, u32), DecoderError> {
+        let media_type: IMFMediaType = unsafe {
+            reader
+                .GetCurrentMediaType(VIDEO_STREAM)
+                .map_err(|e| DecoderError::ReadSample(e.to_string()))?
+        };
+        let decoded = frame_size(&media_type);
+        let stride = unsafe {
+            media_type
+                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+                .map(|s| s as u32)
+                .unwrap_or(decoded.0)
+        };
+        let aperture = area_of(&media_type, &MF_MT_MINIMUM_DISPLAY_APERTURE);
+
         let mut data_ptr: *mut u8 = std::ptr::null_mut();
         let mut max_len: u32 = 0;
         let mut current_len: u32 = 0;
@@ -570,10 +592,11 @@ impl MediaFoundationVideoReader {
                 .map_err(|e| DecoderError::BufferLock(e.to_string()))?;
         }
 
+        let len = current_len as usize;
+        let visible = visible_copy(decoded, aperture, reference, stride, len);
         let nv12: Vec<u8> = if current_len == 0 {
             Vec::new()
         } else {
-            let len = current_len as usize;
             // Fill a RECYCLED buffer (capacity >= len, cleared) via
             // `extend_from_slice` into retained capacity — no demand-zero page
             // fault after the first frame of a resolution (#203 2b). The
@@ -583,13 +606,20 @@ impl MediaFoundationVideoReader {
             // #207: FALLIBLE — a host OOM (out of commit) returns a typed
             // `FrameAlloc` error the pipeline maps to a dropped frame instead of
             // aborting the whole process (`handle_alloc_error`, the #156 class).
-            match crate::frame_pool::try_take(len) {
+            match crate::frame_pool::try_take(visible.map_or(len, |copy| copy.bytes())) {
                 Ok(mut buf) => {
                     // SAFETY: `data_ptr .. data_ptr + len` is the MF-locked
                     // buffer, valid until `Unlock` below; `extend_from_slice`
-                    // copies out of it.
-                    unsafe {
-                        buf.extend_from_slice(std::slice::from_raw_parts(data_ptr, len));
+                    // copies out of it. `visible_copy` keeps both of its
+                    // ranges inside `len`.
+                    let src = unsafe { std::slice::from_raw_parts(data_ptr, len) };
+                    match visible {
+                        Some(copy) => {
+                            buf.extend_from_slice(&src[..copy.luma]);
+                            let chroma = copy.chroma_at..copy.chroma_at + copy.chroma_len;
+                            buf.extend_from_slice(&src[chroma]);
+                        }
+                        None => buf.extend_from_slice(src),
                     }
                     buf
                 }
@@ -610,19 +640,7 @@ impl MediaFoundationVideoReader {
                 .map_err(|e| DecoderError::BufferLock(e.to_string()))?;
         }
 
-        let media_type: IMFMediaType = unsafe {
-            reader
-                .GetCurrentMediaType(VIDEO_STREAM)
-                .map_err(|e| DecoderError::ReadSample(e.to_string()))?
-        };
-        let (width, height) = frame_size(&media_type);
-        let stride = unsafe {
-            media_type
-                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
-                .map(|s| s as u32)
-                .unwrap_or(width)
-        };
-
+        let (width, height) = visible.map_or(decoded, |copy| (copy.width, copy.height));
         Ok((nv12, width, height, stride))
     }
 
@@ -700,7 +718,8 @@ impl MediaFoundationVideoReader {
                         .ConvertToContiguousBuffer()
                         .map_err(|e| DecoderError::BufferLock(e.to_string()))?
                 };
-                let (data, width, height, stride) = Self::lock_video_buffer(&buffer, &self.reader)?;
+                let (data, width, height, stride) =
+                    Self::lock_video_buffer(&buffer, &self.reader, self.reference)?;
                 (
                     data,
                     width,

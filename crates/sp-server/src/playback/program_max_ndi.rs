@@ -32,7 +32,7 @@
 //!   and pushes it into the feed ([`MaxOut::ndi`], `ndi_feed.rs`) under the
 //!   boundary's stamp, with the map + copy time and the pass's own part of
 //!   the draw. A `MaxJob::Black` reads nothing: the feed gets ONE cached
-//!   constant UYVY black. A boundary that is not composed (coalesced, a
+//!   constant UYVA black. A boundary that is not composed (coalesced, a
 //!   failed compose, a lost device, a backoff) pushes nothing: the
 //!   `SP-program` sender repeats the last picture.
 //! - With MAX off, NDI's compose is the compositor's only one: its failures
@@ -51,7 +51,7 @@ use super::{
     Skip, elapsed_100ns,
 };
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::ndi_feed::{BlackUyvy, uyvy_len};
+use crate::playback::ndi_feed::{BlackUyva, uyva_len};
 use crate::playback::program_max::{MaxJob, MaxOut, Wants};
 use crate::playback::stat_window::{StateLog, WarnLimiter};
 
@@ -86,8 +86,8 @@ pub(super) struct NdiPass {
     /// No enable before this instant (a failed one waits the backoff);
     /// read only while the pass is not on, and forgotten with it.
     retry_at: Option<Instant>,
-    /// The constant UYVY black a Black boundary pushes, built once.
-    black: BlackUyvy,
+    /// The constant opaque UYVA black a Black boundary pushes, built once.
+    black: BlackUyva,
     /// At most one WARN of a failed readback per `MAX_LOG_EVERY_100NS`.
     warn: WarnLimiter,
     /// Why the compose for NDI alone fails (`None`: it composes), and its
@@ -293,7 +293,7 @@ pub(super) fn read_back<C: MaxCompositor>(
         return true;
     }
     let started = Instant::now();
-    let mut picture = sp_decoder::frame_pool::take(uyvy_len(width, height));
+    let mut picture = sp_decoder::frame_pool::take(uyva_len(width, height));
     match compositor.read_uyvy(&mut picture) {
         Ok(true) => {
             let readback_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);

@@ -104,7 +104,13 @@ delivery to the program bus; `SP-program`'s own NDI submit is timed on
   routed to the producer via `request_seek` (flushes the queue + bumps a seek
   EPOCH so in-flight pre-seek frames are dropped). `pacer_queue.rs` is
   cross-platform + Linux-tested + mutation-scored; `pipeline_paced.rs` is
-  Windows-only + mutation-excluded (box-verified).
+  Windows-only + mutation-excluded (box-verified). #392: `anchor_seek`
+  anchors on the first boundary NOT yet serviced (`latched_boundary_100ns`),
+  never strictly after now: the paused branch reads a seek right after its
+  wait, that boundary due, and a skipped stamp is a hole the program bus
+  fills with its black (`presentations.md`). Cross-check the Windows glue
+  from Linux: `cargo check -p sp-server --tests --target
+  x86_64-pc-windows-gnu` with `CXX_…` / `AR_…` stubs (`screen-share.md`).
 - Box test 5 (0.51.0-dev.2, stems child RESIDENT 3.96 GB): the split SOLVED the
   decode contention — `resyncs 0`, `lag 0`, `prep_p99 0.4 ms`, seq at the full
   30/s grid, NO re-anchors (box test 4 had `resyncs +8`/30 s, `lag 12…23`). But

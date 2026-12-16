@@ -272,7 +272,7 @@ pub(crate) struct Written {
 /// until its last clone drops.
 pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
     core.lock().written(written.slot, written.alloc_gen);
-    GpuFrame(Arc::new(FrameInner {
+    let inner = Arc::new(FrameInner {
         core: Arc::clone(core),
         slot: written.slot,
         alloc_gen: written.alloc_gen,
@@ -281,7 +281,8 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
         size: written.size,
         handle: written.handle,
         keep: written.keep,
-    }))
+    });
+    GpuFrame(inner, false)
 }
 
 /// One decoded picture in a ring slot (VRAM), shared by `Arc`: a clone is a
@@ -289,8 +290,11 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
 /// lives the slot is not written again; the last one's drop frees it. The
 /// [`id`](Self::id) names the picture: no two frames of a process share one,
 /// so it labels the picture for the compositor (sp-server's `PictureIds`).
+/// #388: the second field marks it to be placed WHOLE on every target
+/// ([`into_whole`](Self::into_whole)), the mark a CPU picture carries in
+/// its own `Nv12Picture::whole`.
 #[derive(Clone)]
-pub struct GpuFrame(Arc<FrameInner>);
+pub struct GpuFrame(Arc<FrameInner>, bool);
 
 struct FrameInner {
     core: Arc<RingCore>,
@@ -353,9 +357,25 @@ impl GpuFrame {
         self.0.handle
     }
 
-    /// Whether `other` is a clone of this frame (an `Arc` identity).
+    /// Whether `other` is a clone of this frame (an `Arc` identity; the
+    /// whole mark aside).
     pub fn ptr_eq(&self, other: &GpuFrame) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// #388: this frame marked to be placed WHOLE on every target: a
+    /// presentation photo's picture decoded GPU-resident (`video_decode` =
+    /// gpu), which `SP-program-MAX` must aspect-fit as it does the CPU
+    /// picture of the same photo, never fill its width with (#267). The
+    /// same slot and id: a clone, not another picture.
+    pub fn into_whole(self) -> Self {
+        GpuFrame(self.0, true)
+    }
+
+    /// #388: whether it is placed whole on every target
+    /// ([`into_whole`](Self::into_whole)).
+    pub fn is_whole(&self) -> bool {
+        self.1
     }
 
     /// The compositor found the slot's key abandoned (a device was lost
@@ -383,6 +403,7 @@ impl fmt::Debug for GpuFrame {
             .field("height", &self.0.size.1)
             .field("ring", &self.0.core.id())
             .field("slot", &self.0.slot)
+            .field("whole", &self.1)
             .finish()
     }
 }

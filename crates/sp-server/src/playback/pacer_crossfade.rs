@@ -24,10 +24,11 @@
 //!    stand at 255 for a second and then cut (a new photo's held steps come
 //!    at 30 fps, a video's pictures at its rate: the boundary serves all).
 //!
-//! A picture of another size or stride is not blended (a cut, as before):
-//! the canvas fade takes the two sides as ONE layout. Every photo the import
-//! makes is 1920×1080, so a photo slideshow always crossfades; a video of
-//! another size cuts. A seek forgets both (the operator moved on); one
+//! #392: a picture of another size or stride crossfades too (the SNV walk
+//! 15.12.2026: a 1920×1080 photo into a 1280×720 video cut to the video's
+//! dark first picture): the blend carries the old picture's own layout
+//! ([`FrameBlend`]), and the canvas and MAX each fit every side on its own.
+//! A seek forgets both (the operator moved on); one
 //! before the item's first picture keeps the old picture as its refill
 //! (#391 review, `Pacer::anchor_seek`).
 
@@ -174,12 +175,25 @@ impl Pacer {
     /// #391 review: the switch into `part`: a presentation item takes the
     /// picture before it ([`arm_crossfade`](Pacer::arm_crossfade), a cut
     /// at fade 0); a song keeps its black pre-roll and forgets any bridge.
-    pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) {
-        if part.bridges_a_switch() {
-            self.arm_crossfade(part.xfade_ms);
-        } else {
+    ///
+    /// #392: returns how long the item fades in FROM BLACK: its transition
+    /// when nothing is kept up to crossfade from (the wall shows black: a
+    /// stop, a bridge that ran out, the pipeline's first Play), else 0 (a
+    /// crossfade from the picture, a cut, a song). The producer darkens the
+    /// item's first pictures by it (`DecodeProducer::fading_in_from_black`),
+    /// so a program transition's Mix, MAX and `SP-program` all show the
+    /// same fade; the pre-roll shows the black.
+    pub fn arm_switch(&mut self, part: &sp_core::presentation_trim::Part) -> u64 {
+        if !part.bridges_a_switch() {
             self.forget_switch();
+            return 0;
         }
+        self.arm_crossfade(part.xfade_ms);
+        let from_picture = self
+            .standby_fill
+            .as_ref()
+            .is_some_and(|fill| fill.cross.is_some());
+        if from_picture { 0 } else { part.xfade_ms }
     }
 
     /// #391 review: the picture across a scope's end: an item that ended,
@@ -215,25 +229,14 @@ impl Pacer {
         }
     }
 
-    /// The old picture over the new item's picture `shown` on `boundary_100ns`
-    /// while its crossfade runs (`shown` blended toward it): `None` with none
-    /// armed, past its fade, or for a picture of another size or stride. The
+    /// The old picture over the new item's picture on `boundary_100ns`
+    /// while its crossfade runs (the shown one blended toward it): `None` with none
+    /// armed, or past its fade; the old picture keeps its own layout. The
     /// first boundary that asks is the fade's start; once the fade is over
     /// the old picture is let go (a GPU ring slot, a pooled buffer).
-    pub(in crate::playback) fn cross_blend(
-        &mut self,
-        shown: &PacedFrame,
-        boundary_100ns: i64,
-    ) -> Option<FrameBlend> {
+    pub(in crate::playback) fn cross_blend(&mut self, boundary_100ns: i64) -> Option<FrameBlend> {
         let cross = self.standby_fill.as_mut()?.cross.as_mut()?;
         let from = &cross.from;
-        if (from.width, from.height, from.stride) != (shown.width, shown.height, shown.stride) {
-            // A cut: the old picture is let go at once.
-            if let Some(fill) = self.standby_fill.as_mut() {
-                fill.cross = None;
-            }
-            return None;
-        }
         let start = *cross.start_100ns.get_or_insert(boundary_100ns);
         let into = boundary_100ns.saturating_sub(start);
         let Some(weight_q8) = cross_weight_q8(into, cross.fade_100ns) else {
@@ -242,11 +245,17 @@ impl Pacer {
             }
             return None;
         };
-        let video = from.video.clone();
+        let blend = FrameBlend {
+            video: from.video.clone(),
+            weight_q8,
+            width: from.width,
+            height: from.height,
+            stride: from.stride,
+        };
         if let Some(fill) = self.standby_fill.as_mut() {
             fill.crossfaded = fill.crossfaded.saturating_add(1);
         }
-        Some(FrameBlend { video, weight_q8 })
+        Some(blend)
     }
 
     /// #378: boundaries blended under a crossfade so far (`PacingStats`).

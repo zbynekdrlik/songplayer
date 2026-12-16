@@ -12,7 +12,8 @@
 //!   uploaded (`common::assert_matches_reference_in`, one code per quad);
 //! - a slot opened once and held again, a fade of an uploaded picture and a
 //!   ring slot, two slots in one compose;
-//! - a slot another device holds is drawn black and counted, and drawn
+//! - a slot another device holds adds nothing (black, #388 transparent)
+//!   and is counted, and drawn
 //!   again once let go; a full ring waits its bound, then refuses; a new
 //!   size is written over a free slot of the other, made again.
 //!
@@ -33,8 +34,8 @@ use std::io::Write;
 
 use common::{assert_matches_reference_in, pattern, picture, warp_fhd};
 use sp_gpu::{
-    ComposeStats, Composition, Compositor, FHD_HEIGHT, FHD_TARGET, FHD_WIDTH, GpuError, GpuFrame,
-    PictureRing, ProducerGpu, RING_WAIT, Side,
+    ComposeStats, Composition, Compositor, FHD_TARGET, GpuError, GpuFrame, PictureRing,
+    ProducerGpu, RING_WAIT, Side,
 };
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
@@ -48,8 +49,6 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
 use windows::core::Interface;
-
-const FHD: (u32, u32) = (FHD_WIDTH, FHD_HEIGHT);
 
 /// The compositor's key: the writer releases it, the compositor takes it.
 const KEY: u64 = 1;
@@ -215,15 +214,19 @@ fn a_slot_written_on_one_device_is_drawn_in_place_on_another() {
         (0, 0, 0)
     );
     let cpu = Composition::Picture(picture(1, 1280, 720, stride, &data));
-    let layers = cpu.layers_on(FHD_TARGET);
-    assert_matches_reference_in(&bgra, &layers, FHD, "a ring slot, 1280x720 in 1920x1080");
+    assert_matches_reference_in(
+        &bgra,
+        &cpu,
+        FHD_TARGET,
+        "a ring slot, 1280x720 in 1920x1080",
+    );
     let (again, bgra) = compose(&mut compositor, &drawn);
     assert_eq!(
         (again.gpu_sides, again.gpu_opens, again.uploads),
         (1, 0, 0),
         "the slot stays open; its mutex is taken again"
     );
-    assert_matches_reference_in(&bgra, &layers, FHD, "the same slot, again");
+    assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "the same slot, again");
     assert!(!frame.ring_dead());
 }
 
@@ -252,8 +255,8 @@ fn a_slot_is_copied_out_of_a_slice_of_a_decoder_like_texture_array() {
     let cpu = Composition::Picture(picture(1, picture_size.0, picture_size.1, *stride, data));
     assert_matches_reference_in(
         &bgra,
-        &cpu.layers_on(FHD_TARGET),
-        FHD,
+        &cpu,
+        FHD_TARGET,
         "slice 1 of a 2-slice 640x368 array, its 640x360 box",
     );
 }
@@ -292,12 +295,7 @@ fn a_producer_copies_a_slice_into_its_ring_and_counts_it() {
     assert_eq!((drawn.gpu_sides, drawn.uploads), (1, 0), "sampled in place");
     let (stride, data) = &pictures[1];
     let cpu = Composition::Picture(picture(1, picture_size.0, picture_size.1, *stride, data));
-    assert_matches_reference_in(
-        &bgra,
-        &cpu.layers_on(FHD_TARGET),
-        FHD,
-        "the producer's slot of slice 1",
-    );
+    assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "the producer's slot of slice 1");
     drop(frame);
     assert_eq!(producer.stats().in_use, 0, "the slot freed with its frame");
 }
@@ -352,8 +350,8 @@ fn a_fade_mixes_an_uploaded_picture_and_a_ring_slot() {
     };
     assert_matches_reference_in(
         &bgra,
-        &cpu.layers_on(FHD_TARGET),
-        FHD,
+        &cpu,
+        FHD_TARGET,
         "a 50 % fade, uploaded 720p into a ring slot's 4:3",
     );
 }
@@ -391,7 +389,7 @@ fn two_ring_slots_fade_in_one_compose() {
         to: Some(picture(2, 1280, 720, b_stride, &b)),
         weight_q8: 64,
     };
-    assert_matches_reference_in(&bgra, &cpu.layers_on(FHD_TARGET), FHD, "two slots, 25 %");
+    assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "two slots, 25 %");
 }
 
 /// A keyed mutex's `AcquireSync`, its raw HRESULT (the binding's `Result`
@@ -430,15 +428,15 @@ fn a_slot_another_device_holds_is_drawn_black_and_counted() {
         (0, 1, 0)
     );
     assert!(
-        bgra.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]),
-        "the busy side is the black"
+        bgra.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 0]),
+        "the busy side adds nothing (#388: a picture's clear is transparent)"
     );
     assert!(!frame.ring_dead(), "a busy slot only misses this draw");
     unsafe { mutex.ReleaseSync(KEY) }.expect("the test lets the slot go");
     let (stats, bgra) = compose(&mut compositor, &drawn);
     assert_eq!((stats.gpu_sides, stats.km_acquire_timeouts), (1, 0));
     let cpu = Composition::Picture(picture(1, 1280, 720, stride, &data));
-    assert_matches_reference_in(&bgra, &cpu.layers_on(FHD_TARGET), FHD, "let go");
+    assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "let go");
 }
 
 #[test]
@@ -535,12 +533,7 @@ fn a_new_size_is_written_over_a_free_slot_of_the_other() {
     let (stats, bgra) = compose(&mut compositor, &Composition::Picture(Side::Gpu(&remade)));
     assert_eq!((stats.gpu_sides, stats.gpu_opens, stats.uploads), (1, 1, 0));
     let cpu = Composition::Picture(picture(1, 1280, 720, big_stride, &big));
-    assert_matches_reference_in(
-        &bgra,
-        &cpu.layers_on(FHD_TARGET),
-        FHD,
-        "a slot made again at 1280x720",
-    );
+    assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "a slot made again at 1280x720");
     assert!(!kept.ring_dead());
 }
 

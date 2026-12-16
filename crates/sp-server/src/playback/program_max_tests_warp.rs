@@ -15,7 +15,7 @@
 //! width (no black column at either side), while the FHD sender keeps the
 //! NDI `SP-program`'s bars. #279 P1b: then NDI `SP-program` from the GPU
 //! readback ([`check_ndi_from_the_readback`]): a 1920×1080 `ProgramOutput`
-//! in gpu mode sends each boundary one boundary late as UYVY, the FHD
+//! in gpu mode sends each boundary one boundary late as UYVA (#388), the FHD
 //! target's own picture, for a Source boundary and a fade.
 //!
 //! The readback takes no Spout mutex, so each picture is served until both
@@ -34,9 +34,9 @@ use sp_core::config::NdiSource;
 use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 use sp_gpu::uyvy::{UYVY_TOLERANCE, reference as uyvy_reference};
 use sp_gpu::{
-    CANVAS_HEIGHT, CANVAS_WIDTH, Composition, Compositor, FHD_FIT, FHD_HEIGHT, FHD_WIDTH, GpuError,
-    Layer, Nv12Picture, Side, SpoutSender, TargetId, read_shared_texture, reference,
-    spout_sender_info,
+    CANVAS_HEIGHT, CANVAS_WIDTH, Composition, Compositor, FHD_FIT, FHD_HEIGHT, FHD_TARGET,
+    FHD_WIDTH, GpuError, MAX_TARGET, Nv12Picture, Side, SpoutSender, Target, TargetId,
+    read_shared_texture, reference, spout_sender_info,
 };
 use sp_ndi::test_util::MockNdiBackend;
 use sp_ndi::{AudioFrame, FourCCVideoType, NdiSender};
@@ -153,6 +153,8 @@ fn nv12(job: &SubmitJob) -> Side<'_> {
         height: job.height,
         stride: job.stride,
         data: job.video.expect_cpu(),
+        whole: false,
+        gain_q8: 256,
     })
 }
 
@@ -179,11 +181,15 @@ fn bgra(frame: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     [frame[i], frame[i + 1], frame[i + 2], frame[i + 3]]
 }
 
-/// Compare a `(w, h)` `frame` with the CPU reference of `layers` on a grid
-/// of points (every 7th column, every 9th row, the corners, and both sides
-/// of every quad edge): each colour within `reference::tolerance`, alpha
-/// exact.
-fn assert_matches(frame: &[u8], layers: &[Layer<'_>], (w, h): (u32, u32), what: &str) {
+/// Compare a `target`-sized `frame` with the CPU reference of
+/// `composition` on `target` at a grid of points (every 7th column, every
+/// 9th row, the corners, and both sides of every quad edge): each colour
+/// within `reference::tolerance`, alpha (#388: the composition's coverage)
+/// within `reference::alpha_tolerance`.
+fn assert_matches(frame: &[u8], composition: &Composition<'_>, target: Target, what: &str) {
+    let (w, h) = (target.width, target.height);
+    let layers = &composition.layers_on(target)[..];
+    let clear = composition.clear_alpha();
     assert_eq!(frame.len(), (w * h * 4) as usize, "{what}: frame size");
     let mut points: Vec<(u32, u32)> = (0..h)
         .step_by(9)
@@ -218,13 +224,14 @@ fn assert_matches(frame: &[u8], layers: &[Layer<'_>], (w, h): (u32, u32), what: 
         .iter()
         .filter_map(|&(x, y)| {
             let got = bgra(frame, w, x, y);
-            let want = reference::pixel(layers, x, y);
+            let want = reference::pixel(layers, clear, x, y);
             let tolerance = reference::tolerance(layers, x, y);
+            let alpha_tolerance = reference::alpha_tolerance(layers, clear, x, y);
             if want[..3] != [0, 0, 0] {
                 lit += 1;
             }
             let diff = (0..3).map(|c| got[c].abs_diff(want[c])).max().unwrap_or(0);
-            (diff > tolerance || got[3] != want[3])
+            (diff > tolerance || got[3].abs_diff(want[3]) > alpha_tolerance)
                 .then(|| format!("({x}, {y}): got {got:?}, want {want:?} within {tolerance}"))
         })
         .collect();
@@ -289,7 +296,7 @@ impl NdiRig {
 /// boundary `*next` on, each boundary once the one before was read back
 /// AND sent on the FHD Spout sender (so its picture is in the feed and the
 /// shared texture holds the same picture), three boundaries: the third
-/// sends the second's pair (one boundary late). Its NDI picture is UYVY,
+/// sends the second's pair (one boundary late). Its NDI picture is UYVA (#388),
 /// 1920×1080, stride 3840, and every byte is within `UYVY_TOLERANCE` of
 /// `sp_gpu::uyvy::reference` of the FHD target's own BGRA, read through the
 /// Spout FHD sender's texture (the same picture: every boundary served
@@ -313,7 +320,7 @@ fn check_ndi_from_the_readback(
     }
     assert_eq!(
         rig.backend.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVY),
+        Some(FourCCVideoType::UYVA),
         "{what}: NDI's picture is the readback"
     );
     let video = rig
@@ -324,7 +331,7 @@ fn check_ndi_from_the_readback(
         .find(|call| call.starts_with("send_video_async("))
         .expect("a picture went out");
     assert!(
-        video.ends_with(",UYVY,1920x1080,stride=3840,30/1)"),
+        video.ends_with(",UYVA,1920x1080,stride=3840,30/1)"),
         "{what}: {video}"
     );
     let wire = rig.out.wire_frame().expect("a picture went out").clone();
@@ -333,7 +340,11 @@ fn check_ndi_from_the_readback(
         .expect("the FHD sender is listed");
     let bgra = read_shared_texture(&info).expect("a second WARP device reads it");
     let want = uyvy_reference(&bgra, FHD_WIDTH, FHD_HEIGHT);
-    assert_eq!(wire.len(), want.len(), "{what}: 2 bytes a pixel");
+    assert_eq!(
+        wire.len(),
+        want.len(),
+        "{what}: 3 bytes a pixel (#388: UYVA)"
+    );
     let over: Vec<(usize, u8, u8)> = wire
         .iter()
         .zip(&want)
@@ -392,10 +403,8 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
         "SP-program-MAX's canvas, B8G8R8A8_UNORM"
     );
     let frame = read_shared_texture(&info).expect("a second WARP device reads Spout's texture");
-    let size = (CANVAS_WIDTH, CANVAS_HEIGHT);
-    let fhd_size = (FHD_WIDTH, FHD_HEIGHT);
     let plain = Composition::Picture(nv12(&one));
-    assert_matches(&frame, &plain.layers(), size, "the Source boundary");
+    assert_matches(&frame, &plain, MAX_TARGET, "the Source boundary");
     let fhd_info = spout_sender_info(TEST_FHD_SENDER)
         .expect("Spout's registry reads")
         .expect("the FHD sender is listed after its first send");
@@ -411,13 +420,8 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
         "the thread's own registry read"
     );
     let frame = read_shared_texture(&fhd_info).expect("a second WARP device reads it");
-    let layers = plain.layers_in(FHD_WIDTH, FHD_HEIGHT, FHD_FIT);
-    assert_matches(
-        &frame,
-        &layers,
-        fhd_size,
-        "the Source boundary in 1920x1080",
-    );
+    let what = "the Source boundary in 1920x1080";
+    assert_matches(&frame, &plain, FHD_TARGET, what);
 
     // A fade from a 21:9 picture (bars) to the 720p one, slot 4 of 9.
     let wide = source(1280, 536, 7, at(2));
@@ -444,10 +448,17 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
         to: Some(nv12(&one)),
         weight_q8: weight_q8(4, 9),
     };
-    assert_matches(&frame, &fade.layers(), size, "the Mix boundary");
+    assert_matches(&frame, &fade, MAX_TARGET, "the Mix boundary");
+    // #388: the 21:9 side's bars, where only the 720p side reaches, carry
+    // its weight as alpha (4 of 9 slots in).
+    let bar = bgra(&frame, CANVAS_WIDTH, 1920, 10)[3];
+    assert!(
+        bar < 250,
+        "MAX: the 21:9 side's bar is part transparent: {bar}"
+    );
     let frame = read_shared_texture(&fhd_info).expect("a second WARP device reads it");
-    let layers = fade.layers_in(FHD_WIDTH, FHD_HEIGHT, FHD_FIT);
-    assert_matches(&frame, &layers, fhd_size, "the Mix boundary in 1920x1080");
+    let what = "the Mix boundary in 1920x1080";
+    assert_matches(&frame, &fade, FHD_TARGET, what);
 
     // #267: a 4:3 source (PP's `MO3ucp2mBnM` is 4:3). MAX, the wall's feed,
     // fills its whole width (rows cut off top and bottom): no black column
@@ -465,31 +476,23 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
     let frame = read_shared_texture(&info).expect("a second WARP device reads Spout's texture");
     let layers = narrow.layers();
     assert_eq!((layers[0].place.off_x, layers[0].place.w), (0, 3840));
-    assert_matches(&frame, &layers, size, "the 4:3 boundary");
+    assert_matches(&frame, &narrow, MAX_TARGET, "the 4:3 boundary");
     for y in 0..CANVAS_HEIGHT {
         for x in [0, CANVAS_WIDTH - 1] {
             let got = bgra(&frame, CANVAS_WIDTH, x, y);
-            assert_ne!(
-                got,
-                [0, 0, 0, 255],
-                "MAX's edge column {x} is black at row {y}"
+            assert!(
+                got[..3] != [0, 0, 0] && got[3] == 255,
+                "MAX's edge column {x} is black or transparent at row {y}: {got:?}"
             );
         }
     }
     let frame = read_shared_texture(&fhd_info).expect("a second WARP device reads it");
-    let layers = narrow.layers_in(FHD_WIDTH, FHD_HEIGHT, FHD_FIT);
+    let layers = narrow.layers_on(FHD_TARGET);
     assert_eq!((layers[0].place.off_x, layers[0].place.w), (240, 1440));
-    assert_matches(&frame, &layers, fhd_size, "the 4:3 boundary in 1920x1080");
-    assert_eq!(
-        bgra(&frame, FHD_WIDTH, 239, 540),
-        [0, 0, 0, 255],
-        "the left bar"
-    );
-    assert_eq!(
-        bgra(&frame, FHD_WIDTH, 1680, 540),
-        [0, 0, 0, 255],
-        "the right bar"
-    );
+    assert_matches(&frame, &narrow, FHD_TARGET, "the 4:3 boundary in 1920x1080");
+    // #388: the FHD sender's bars are transparent.
+    assert_eq!(bgra(&frame, FHD_WIDTH, 239, 540), [0; 4], "the left bar");
+    assert_eq!(bgra(&frame, FHD_WIDTH, 1680, 540), [0; 4], "the right bar");
 
     // #279 P1b: NDI `SP-program` from the GPU readback, the 720p picture
     // and then the fade.
@@ -505,7 +508,7 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
     let ndi = max.ndi_status();
     assert_eq!(
         (ndi.source, ndi.fourcc, ndi.delay_slots, ndi.switches),
-        ("gpu", "UYVY", 1, 1),
+        ("gpu", "UYVA", 1, 1),
         "{ndi:?}"
     );
     assert_eq!(

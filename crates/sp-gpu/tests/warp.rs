@@ -5,7 +5,9 @@
 //! `sp_gpu::reference`: every colour channel within
 //! `reference::tolerance` codes — one per quad covering the pixel, so the
 //! bars exactly, a plain picture ±1, a fade's overlap ±2 (the proof is in
-//! `reference.rs`) — and alpha exactly 255. That bound needs smooth pictures:
+//! `reference.rs`) — and alpha within `reference::alpha_tolerance` (#388:
+//! the bars transparent, a picture opaque, a fade's one-side part at that
+//! side's weight, the black opaque). That bound needs smooth pictures:
 //! triangle waves of ≤ 12 luma codes per texel across (≤ 5 down) and ≤ 8
 //! chroma codes per chroma texel. Every row carries 64 padding bytes of 0xFF
 //! past its pixels: a stride bug would show them.
@@ -29,25 +31,26 @@
 mod common;
 
 use common::{
-    BLACK, H, W, assert_matches_reference, assert_matches_reference_in, at, at_in, pattern,
+    BLACK, CLEAR, H, W, assert_matches_reference, assert_matches_reference_in, at, at_in, pattern,
     picture, warp, warp_fhd,
 };
 use sp_gpu::{
-    Composition, Compositor, FHD_FIT, FHD_HEIGHT, FHD_TARGET, FHD_WIDTH, GpuError, Layer,
-    MAX_TARGET, PictureError, TargetId, pick_adapter, reference,
+    Composition, Compositor, FHD_HEIGHT, FHD_TARGET, FHD_WIDTH, GpuError, Layer, MAX_TARGET,
+    PictureError, TargetId, pick_adapter, reference,
 };
 use windows::Win32::Graphics::Direct3D11::{D3D11_RESOURCE_MISC_SHARED, D3D11_TEXTURE2D_DESC};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
-/// Every pixel outside `layer`'s quad is exactly the opaque black.
-fn assert_bars_black(frame: &[u8], layer: &Layer<'_>, what: &str) {
+/// #388: every pixel outside `layer`'s quad is exactly transparent black
+/// (before, the opaque black that Arena showed as black boxes).
+fn assert_bars_clear(frame: &[u8], layer: &Layer<'_>, what: &str) {
     let p = layer.place;
     for y in 0..H {
         let inside_rows = y >= p.off_y && y < p.off_y + p.h;
         for x in 0..W {
             let inside = inside_rows && x >= p.off_x && x < p.off_x + p.w;
             if !inside {
-                assert_eq!(at(frame, x, y), BLACK, "{what}: bar pixel ({x}, {y})");
+                assert_eq!(at(frame, x, y), CLEAR, "{what}: bar pixel ({x}, {y})");
             }
         }
     }
@@ -57,16 +60,22 @@ fn assert_bars_black(frame: &[u8], layer: &Layer<'_>, what: &str) {
 /// column is lit and within the reference's tolerance (the reference is
 /// at least 3 codes from black there for every picture this is used on, by
 /// the scratch model of `pattern`).
-fn assert_edge_columns_lit(frame: &[u8], layers: &[Layer<'_>], what: &str) {
+fn assert_edge_columns_lit(frame: &[u8], composition: &Composition<'_>, what: &str) {
+    let layers = composition.layers_on(MAX_TARGET);
+    let clear = composition.clear_alpha();
     for y in 0..H {
         for x in [0, W - 1] {
             let got = at(frame, x, y);
-            assert_ne!(got, BLACK, "{what}: edge pixel ({x}, {y}) is black");
-            let want = reference::pixel(layers, x, y);
-            let tolerance = reference::tolerance(layers, x, y);
+            assert_ne!(
+                got[..3],
+                BLACK[..3],
+                "{what}: edge pixel ({x}, {y}) is black"
+            );
+            let want = reference::pixel(&layers, clear, x, y);
+            let tolerance = reference::tolerance(&layers, x, y);
             let diff = (0..3).map(|c| got[c].abs_diff(want[c])).max().unwrap_or(0);
             assert!(
-                diff <= tolerance && got[3] == want[3],
+                diff <= tolerance && got[3] == 255,
                 "{what}: edge pixel ({x}, {y}): got {got:?}, want {want:?} within {tolerance}"
             );
         }
@@ -144,7 +153,7 @@ fn the_compositor_runs_on_a_listed_adapter_the_way_new_does() {
         .compose(&composition)
         .expect("compose on the listed adapter");
     let frame = compositor.read_back().expect("read back");
-    assert_matches_reference(&frame, &composition.layers(), "listed adapter");
+    assert_matches_reference(&frame, &composition, "listed adapter");
 }
 
 #[test]
@@ -213,7 +222,7 @@ fn a_1440p_picture_fills_the_canvas() {
     let (stride, data) = pattern(2560, 1440, 0);
     let composition = Composition::Picture(picture(1, 2560, 1440, stride, &data));
     let frame = draw(&composition);
-    assert_matches_reference(&frame, &composition.layers(), "2560x1440");
+    assert_matches_reference(&frame, &composition, "2560x1440");
     assert_opaque(&frame, "2560x1440");
 }
 
@@ -222,19 +231,19 @@ fn a_720p_picture_is_scaled_up_three_times() {
     let (stride, data) = pattern(1280, 720, 17);
     let composition = Composition::Picture(picture(1, 1280, 720, stride, &data));
     let frame = draw(&composition);
-    assert_matches_reference(&frame, &composition.layers(), "1280x720");
+    assert_matches_reference(&frame, &composition, "1280x720");
     assert_opaque(&frame, "1280x720");
 }
 
 #[test]
-fn a_21_by_9_picture_has_black_bars_top_and_bottom() {
+fn a_21_by_9_picture_has_transparent_bars_top_and_bottom() {
     let (stride, data) = pattern(2560, 1080, 33);
     let composition = Composition::Picture(picture(1, 2560, 1080, stride, &data));
     let layers = composition.layers();
     assert_eq!((layers[0].place.off_y, layers[0].place.h), (270, 1620));
     let frame = draw(&composition);
-    assert_bars_black(&frame, &layers[0], "2560x1080");
-    assert_matches_reference(&frame, &layers, "2560x1080");
+    assert_bars_clear(&frame, &layers[0], "2560x1080");
+    assert_matches_reference(&frame, &composition, "2560x1080");
 }
 
 /// #267: a 4:3 picture (PP's `MO3ucp2mBnM` is 4:3) fills MAX's whole width:
@@ -250,8 +259,8 @@ fn a_4_by_3_picture_fills_the_width_cropped_top_and_bottom() {
     assert_eq!((p.off_x, p.off_y, p.w, p.h), (0, 0, W, H));
     assert_eq!(layers[0].uv_rect, [0.0, 0.125, 1.0, 0.875]);
     let frame = draw(&composition);
-    assert_edge_columns_lit(&frame, &layers, "1440x1080");
-    assert_matches_reference(&frame, &layers, "1440x1080");
+    assert_edge_columns_lit(&frame, &composition, "1440x1080");
+    assert_matches_reference(&frame, &composition, "1440x1080");
     assert_opaque(&frame, "1440x1080");
 }
 
@@ -267,8 +276,8 @@ fn a_9_by_16_picture_fills_the_width_showing_its_middle() {
     assert_eq!((p.off_x, p.off_y, p.w, p.h), (0, 0, W, H));
     assert_eq!(layers[0].uv_rect, [0.0, 0.341_634_93, 1.0, 0.658_072_05]);
     let frame = draw(&composition);
-    assert_edge_columns_lit(&frame, &layers, "1080x1920");
-    assert_matches_reference(&frame, &layers, "1080x1920");
+    assert_edge_columns_lit(&frame, &composition, "1080x1920");
+    assert_matches_reference(&frame, &composition, "1080x1920");
 }
 
 #[test]
@@ -286,8 +295,8 @@ fn a_half_way_fade_of_two_sizes_blends_both() {
     assert_eq!(layers[1].place, layers[0].place, "both cover the canvas");
     assert_eq!(layers[1].uv_rect, [0.0, 0.125, 1.0, 0.875]);
     let frame = draw(&composition);
-    assert_edge_columns_lit(&frame, &layers, "fade 50 %");
-    assert_matches_reference(&frame, &layers, "fade 50 %");
+    assert_edge_columns_lit(&frame, &composition, "fade 50 %");
+    assert_matches_reference(&frame, &composition, "fade 50 %");
     assert_opaque(&frame, "fade 50 %");
 }
 
@@ -305,7 +314,7 @@ fn a_picture_with_the_same_id_is_not_uploaded_again() {
     assert_eq!(stats.upload_bytes, 1920 * 1080 + 2 * 960 * 540);
     assert!(stats.upload_us > 0, "a 3 MB upload takes time: {stats:?}");
     let frame_a = compositor.read_back().expect("read back a");
-    assert_matches_reference(&frame_a, &first.layers(), "picture a");
+    assert_matches_reference(&frame_a, &first, "picture a");
 
     // Other bytes under the same id: not uploaded, so `a` is still drawn.
     let same_id = Composition::Picture(picture(1, 1920, 1080, stride, &b));
@@ -319,7 +328,7 @@ fn a_picture_with_the_same_id_is_not_uploaded_again() {
     let second = Composition::Picture(picture(2, 1920, 1080, stride, &b));
     assert_eq!(compositor.compose(&second).expect("compose b").uploads, 1);
     let frame_b = compositor.read_back().expect("read back b");
-    assert_matches_reference(&frame_b, &second.layers(), "picture b");
+    assert_matches_reference(&frame_b, &second, "picture b");
 
     // A fade out of `b`: only the incoming side is new.
     let fade = Composition::Fade {
@@ -330,7 +339,7 @@ fn a_picture_with_the_same_id_is_not_uploaded_again() {
     assert_eq!(compositor.compose(&fade).expect("fade").uploads, 1);
     assert_eq!(compositor.compose(&fade).expect("fade again").uploads, 0);
     let frame_fade = compositor.read_back().expect("read back the fade");
-    assert_matches_reference(&frame_fade, &fade.layers(), "fade b → c");
+    assert_matches_reference(&frame_fade, &fade, "fade b → c");
 }
 
 /// #251: a blended song (24/25 fps on the 30 fps grid) is a chain of
@@ -363,7 +372,7 @@ fn a_chain_of_fades_uploads_each_picture_once() {
         let stats = compositor.compose(&composition).expect(what);
         assert_eq!(stats.uploads, uploads, "{what}");
         let frame = compositor.read_back().expect("read back");
-        assert_matches_reference(&frame, &composition.layers(), what);
+        assert_matches_reference(&frame, &composition, what);
     }
     let last = Composition::Picture(picture(4, 1920, 1080, stride, &d));
     let stats = compositor.compose(&last).expect("the last picture alone");
@@ -372,7 +381,7 @@ fn a_chain_of_fades_uploads_each_picture_once() {
         "the picture the chain ended on is resident"
     );
     let frame = compositor.read_back().expect("read back the last");
-    assert_matches_reference(&frame, &last.layers(), "the last picture alone");
+    assert_matches_reference(&frame, &last, "the last picture alone");
 }
 
 #[test]
@@ -414,7 +423,6 @@ fn a_1920_by_1080_compositor_draws_into_its_own_target() {
         0,
         "the render target is shared (Spout)"
     );
-    let size = (FHD_WIDTH, FHD_HEIGHT);
     let (big_stride, big) = pattern(2560, 1440, 7);
     let (narrow_stride, narrow) = pattern(1440, 1080, 120);
 
@@ -424,18 +432,20 @@ fn a_1920_by_1080_compositor_draws_into_its_own_target() {
         .expect("compose 1440p into 1080p");
     let frame = compositor.read_back().expect("read back");
     assert_eq!(frame.len(), 1920 * 1080 * 4, "a 1080p frame");
-    let layers = scaled.layers_in(FHD_WIDTH, FHD_HEIGHT, FHD_FIT);
-    assert_matches_reference_in(&frame, &layers, size, "2560x1440 in 1920x1080");
+    assert_matches_reference_in(&frame, &scaled, FHD_TARGET, "2560x1440 in 1920x1080");
     assert_opaque(&frame, "2560x1440 in 1920x1080");
 
     let pillarbox = Composition::Picture(picture(2, 1440, 1080, narrow_stride, &narrow));
-    let layers = pillarbox.layers_in(FHD_WIDTH, FHD_HEIGHT, FHD_FIT);
+    let layers = pillarbox.layers_on(FHD_TARGET);
     assert_eq!((layers[0].place.off_x, layers[0].place.w), (240, 1440));
     compositor.compose(&pillarbox).expect("compose 4:3");
     let frame = compositor.read_back().expect("read back");
-    assert_eq!(at_in(&frame, FHD_WIDTH, 239, 540), BLACK, "the left bar");
-    assert_eq!(at_in(&frame, FHD_WIDTH, 1680, 540), BLACK, "the right bar");
-    assert_matches_reference_in(&frame, &layers, size, "1440x1080 in 1920x1080");
+    // #388: the bars are transparent (Arena shows its own layers there).
+    assert_eq!(at_in(&frame, FHD_WIDTH, 239, 540), CLEAR, "the left bar");
+    assert_eq!(at_in(&frame, FHD_WIDTH, 1680, 540), CLEAR, "the right bar");
+    assert_eq!(at_in(&frame, FHD_WIDTH, 240, 540)[3], 255, "the picture");
+    let pillars = "1440x1080 in 1920x1080";
+    assert_matches_reference_in(&frame, &pillarbox, FHD_TARGET, pillars);
 
     let fade = Composition::Fade {
         from: Some(picture(1, 2560, 1440, big_stride, &big)),
@@ -444,9 +454,14 @@ fn a_1920_by_1080_compositor_draws_into_its_own_target() {
     };
     compositor.compose(&fade).expect("compose the fade");
     let frame = compositor.read_back().expect("read back");
-    let layers = fade.layers_in(FHD_WIDTH, FHD_HEIGHT, FHD_FIT);
-    assert_matches_reference_in(&frame, &layers, size, "fade 50 % in 1920x1080");
-    assert_opaque(&frame, "fade 50 % in 1920x1080");
+    assert_matches_reference_in(&frame, &fade, FHD_TARGET, "fade 50 % in 1920x1080");
+    // #388: where only the outgoing 16:9 side reaches (the incoming 4:3
+    // side's bars), alpha is its weight (127.5: a half code, either way),
+    // and both sides make it opaque (each store within a code).
+    let one_side = at_in(&frame, FHD_WIDTH, 100, 540)[3];
+    assert!(one_side.abs_diff(128) <= 1, "one side at 50 %: {one_side}");
+    let both = at_in(&frame, FHD_WIDTH, 960, 540)[3];
+    assert!(both >= 254, "both sides: {both}");
 }
 
 /// MAX's WARP compositor with the `SP-program` target added (#251 step 2,
@@ -461,17 +476,15 @@ fn warp_with_fhd() -> (Compositor, TargetId) {
 }
 
 /// Both targets read back and compared, each in its own size by its own
-/// rule.
+/// rule (#388: alpha included: MAX's pictures here fill it, opaque; the
+/// FHD target's bars are transparent).
 fn assert_both_match(compositor: &mut Compositor, fhd: TargetId, c: &Composition<'_>, what: &str) {
     let max = compositor.read_back().expect("read back MAX's target");
-    assert_matches_reference(&max, &c.layers_on(MAX_TARGET), &format!("{what}: MAX"));
+    assert_matches_reference(&max, c, &format!("{what}: MAX"));
     assert_opaque(&max, what);
     let frame = compositor.read_back_target(fhd).expect("read back FHD's");
     assert_eq!(frame.len(), 1920 * 1080 * 4, "{what}: a 1080p frame");
-    let layers = c.layers_on(FHD_TARGET);
-    let size = (FHD_WIDTH, FHD_HEIGHT);
-    assert_matches_reference_in(&frame, &layers, size, &format!("{what}: FHD"));
-    assert_opaque(&frame, what);
+    assert_matches_reference_in(&frame, c, FHD_TARGET, &format!("{what}: FHD"));
 }
 
 /// #251 step 2: ONE compose fills BOTH targets of one device: MAX's
@@ -550,7 +563,7 @@ fn each_picture_is_uploaded_once_for_both_targets() {
 
 /// #251 step 2 + #267: a 4:3 picture, composed once, fills MAX's whole
 /// width (no black column at either side) and keeps the bars of
-/// `SP-program`'s target (black at columns 239 and 1680).
+/// `SP-program`'s target (#388: transparent at columns 239 and 1680).
 #[test]
 fn a_4_by_3_picture_fills_max_s_width_and_keeps_fhd_s_bars_in_one_compose() {
     let (mut compositor, fhd) = warp_with_fhd();
@@ -558,12 +571,16 @@ fn a_4_by_3_picture_fills_max_s_width_and_keeps_fhd_s_bars_in_one_compose() {
     let narrow = Composition::Picture(picture(1, 1440, 1080, stride, &data));
     assert_eq!(compositor.compose(&narrow).expect("compose").uploads, 1);
     let max = compositor.read_back().expect("read back MAX's");
-    assert_edge_columns_lit(&max, &narrow.layers_on(MAX_TARGET), "4:3 on MAX");
+    assert_edge_columns_lit(&max, &narrow, "4:3 on MAX");
     assert_both_match(&mut compositor, fhd, &narrow, "4:3");
     let frame = compositor.read_back_target(fhd).expect("read back FHD's");
-    assert_eq!(at_in(&frame, FHD_WIDTH, 239, 540), BLACK, "the left bar");
-    assert_eq!(at_in(&frame, FHD_WIDTH, 1680, 540), BLACK, "the right bar");
-    assert_ne!(at_in(&frame, FHD_WIDTH, 240, 540), BLACK, "the picture");
+    assert_eq!(at_in(&frame, FHD_WIDTH, 239, 540), CLEAR, "the left bar");
+    assert_eq!(at_in(&frame, FHD_WIDTH, 1680, 540), CLEAR, "the right bar");
+    let picture = at_in(&frame, FHD_WIDTH, 240, 540);
+    assert!(
+        picture[..3] != BLACK[..3] && picture[3] == 255,
+        "the picture"
+    );
 }
 
 /// #251 step 2: a removed target is drawn no more and names nothing; the
@@ -591,7 +608,48 @@ fn a_removed_target_is_no_longer_drawn() {
     let next = Composition::Picture(picture(2, 1280, 720, stride, &other));
     compositor.compose(&next).expect("compose MAX alone again");
     let max = compositor.read_back().expect("read back MAX's");
-    assert_matches_reference(&max, &next.layers(), "MAX after the removal");
+    assert_matches_reference(&max, &next, "MAX after the removal");
     let again = compositor.add_target(FHD_TARGET).expect("added again");
     assert_ne!(again, fhd, "a new id, never the removed one");
+}
+
+/// #388: a fade to the standby black: the black is opaque, so the bars
+/// carry its weight as alpha (the clear's), and the picture, darkened toward
+/// it, stays opaque; a fade from the black alike.
+#[test]
+fn a_fade_to_the_black_keeps_the_black_s_weight_in_the_bars() {
+    let mut compositor = warp_fhd();
+    let (stride, data) = pattern(1440, 1080, 51);
+    for (fade, black, what) in [
+        (
+            Composition::Fade {
+                from: Some(picture(1, 1440, 1080, stride, &data)),
+                to: None,
+                weight_q8: 64,
+            },
+            64,
+            "to the black at 25 %",
+        ),
+        (
+            Composition::Fade {
+                from: None,
+                to: Some(picture(1, 1440, 1080, stride, &data)),
+                weight_q8: 64,
+            },
+            191,
+            "from the black at 25 %",
+        ),
+    ] {
+        compositor.compose(&fade).expect(what);
+        let frame = compositor.read_back().expect("read back");
+        assert_matches_reference_in(&frame, &fade, FHD_TARGET, what);
+        let bar = at_in(&frame, FHD_WIDTH, 100, 540);
+        assert_eq!(bar[..3], [0, 0, 0], "{what}: the bar's colour");
+        assert!(
+            bar[3].abs_diff(black) <= 1,
+            "{what}: the bar's alpha {bar:?}"
+        );
+        let picture = at_in(&frame, FHD_WIDTH, 960, 540)[3];
+        assert!(picture >= 254, "{what}: the picture's alpha {picture}");
+    }
 }

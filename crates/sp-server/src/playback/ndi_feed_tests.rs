@@ -9,9 +9,9 @@ use sp_core::config::NdiSource;
 use sp_core::genlock::{GENLOCK_GRID_FPS, grid_boundary_100ns};
 
 use super::{
-    BlackUyvy, CpuWhy, FeedCore, LateEvent, NDI_FEED_DEPTH, NDI_FEED_STALE_SLOTS, NDI_LATE_EVENTS,
+    BlackUyva, CpuWhy, FeedCore, LateEvent, NDI_FEED_DEPTH, NDI_FEED_STALE_SLOTS, NDI_LATE_EVENTS,
     NDI_RETURN_ON_TIME, NDI_SWITCH_LOG_EVERY_100NS, NdiFeed, NdiPick, Pushed, ReturnGate,
-    UYVY_BLACK_PAIR, black_uyvy, delay_slots, fourcc, ndi_source_for, uyvy_len,
+    UYVY_BLACK_PAIR, black_uyva, delay_slots, fourcc, ndi_source_for, uyva_len,
 };
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::program_max::MAX_STAT_WINDOW;
@@ -170,7 +170,8 @@ fn a_pick_names_its_source_and_its_reason() {
     );
     assert_eq!(
         (fourcc(NdiSource::Gpu), fourcc(NdiSource::Cpu)),
-        ("UYVY", "NV12")
+        ("UYVA", "UYVA"),
+        "#388: both send UYVA, the bars transparent"
     );
 }
 
@@ -295,25 +296,27 @@ fn the_uyvy_black_is_limited_range_black_in_every_pair() {
         UYVY_BLACK_PAIR,
         "the GPU pass's own conversion of a black pair (one rule)"
     );
-    let black = black_uyvy(6, 3);
-    assert_eq!(black.len(), 6 * 3 * 2, "3 pairs a row, 3 rows");
-    assert!(black.chunks(4).all(|pair| pair == UYVY_BLACK_PAIR));
-    assert_eq!(black_uyvy(1920, 1080).len(), 1920 * 1080 * 2);
+    let black = black_uyva(6, 3);
+    assert_eq!(black.len(), 6 * 3 * 3, "3 pairs a row, 3 rows, the alpha");
+    let (uyvy, alpha) = black.split_at(6 * 3 * 2);
+    assert!(uyvy.chunks(4).all(|pair| pair == UYVY_BLACK_PAIR));
+    assert!(alpha.iter().all(|&a| a == 255), "#388: the black is opaque");
+    assert_eq!(black_uyva(1920, 1080).len(), 1920 * 1080 * 3);
 }
 
 #[test]
-fn a_uyvy_picture_is_two_bytes_a_pixel() {
-    assert_eq!(uyvy_len(6, 3), 36);
-    assert_eq!(uyvy_len(1920, 1080), 4_147_200);
+fn a_uyva_picture_is_three_bytes_a_pixel() {
+    assert_eq!(uyva_len(6, 3), 54);
+    assert_eq!(uyva_len(1920, 1080), 6_220_800);
 }
 
 #[test]
 fn the_uyvy_black_is_built_once_per_size() {
-    let mut cache = BlackUyvy::default();
+    let mut cache = BlackUyva::default();
     let first = cache.get(6, 3);
     assert!(cache.get(6, 3).ptr_eq(&first), "the same allocation again");
     let other = cache.get(8, 2);
-    assert_eq!(other.len(), 8 * 2 * 2, "another size is built anew");
+    assert_eq!(other.len(), 8 * 2 * 3, "another size is built anew");
     assert!(!other.ptr_eq(&first));
 }
 
@@ -323,7 +326,7 @@ fn the_status_counts_what_both_threads_recorded() {
     let fresh = feed.status(NdiSource::Cpu);
     assert_eq!(
         (fresh.setting, fresh.source, fresh.delay_slots, fresh.fourcc),
-        ("cpu", "cpu", 0, "NV12"),
+        ("cpu", "cpu", 0, "UYVA"),
         "before any boundary"
     );
     assert_eq!(
@@ -355,7 +358,7 @@ fn the_status_counts_what_both_threads_recorded() {
             status.delay_slots,
             status.fourcc
         ),
-        ("gpu", "gpu", 1, "UYVY")
+        ("gpu", "gpu", 1, "UYVA")
     );
     assert_eq!(
         (

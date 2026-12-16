@@ -44,6 +44,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::{FitPlan, Layout, Q8_ONE, bilinear, nv12_whole, tap};
 use crate::playback::band_pool::BandPool;
+use crate::playback::program_canvas::uyva::{Cover, Rect};
 
 /// The most row bands (threads) [`mix_bands`] gives the `SP-program`
 /// sender's pool (a pool paints in the band count it was built with).
@@ -91,6 +92,42 @@ pub enum Paint<'a> {
         to: Side<'a>,
         weight: u32,
     },
+}
+
+/// #388: what the `dst` picture [`mix_nv12_into`] paints from `paint`
+/// covers ([`Cover`], its NDI alpha): a [`Side::Black`] (a fade's missing
+/// side) and a fitted side the fit does not draw (not whole NV12: all
+/// black) add their weight to the black's; a [`Side::Same`] picture covers
+/// the whole picture, a fitted one its plan's rectangle. A plain fit's one
+/// side weighs all; a fade's outgoing side `256 − w`, its incoming `w`.
+pub fn cover_of(dst: Layout, paint: Paint<'_>) -> Cover {
+    let sides = match paint {
+        Paint::Fit(side) => [(side, Q8_ONE), (Side::Black, 0)],
+        Paint::Fade { from, to, weight } => {
+            let to_q8 = weight.min(Q8_ONE);
+            [(from, Q8_ONE - to_q8), (to, to_q8)]
+        }
+    };
+    let mut cover = Cover {
+        black_q8: 0,
+        sides: [None, None],
+    };
+    for (slot, (side, q8)) in cover.sides.iter_mut().zip(sides) {
+        let rect = match side {
+            Side::Black => None,
+            Side::Same(_) => Some(Rect::whole(dst.width, dst.height)),
+            Side::Fitted(plan, src) => plan.draws(src).then(|| {
+                let (x0, y0, w, h) = plan.rect();
+                let (x0, y0) = (x0 as u32, y0 as u32);
+                Rect { x0, y0, w, h }
+            }),
+        };
+        match rect {
+            Some(rect) => *slot = Some((rect, q8)),
+            None => cover.black_q8 += q8,
+        }
+    }
+    cover
 }
 
 /// Paint `paint` into `out` (appended) as a `dst` picture, in the `pool`'s

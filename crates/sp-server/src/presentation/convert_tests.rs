@@ -48,9 +48,10 @@ fn an_h264_video_is_copied_and_another_codec_transcoded() {
 }
 
 /// #378: one picture at 1 fps, never 2 h of them (45-55 s an import on
-/// the box).
+/// the box). #388: fitted into 1920×1080 with no pad (its bars are the
+/// outputs' own, transparent), both sides even.
 #[test]
-fn an_image_is_one_picture_at_1080p() {
+fn an_image_is_one_picture_fitted_into_1080p_with_no_pad() {
     let a = joined(video_args(
         Path::new(IN),
         &probe(MediaKind::Image, Some("png"), None),
@@ -58,9 +59,10 @@ fn an_image_is_one_picture_at_1080p() {
     ));
     assert_eq!(
         a,
-        "-nostdin -hide_banner -loglevel error -i /up/in.bin -vf scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p -frames:v 1 -r 1 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -tune stillimage -an -sn -dn -f mp4 -y /c/out"
+        "-nostdin -hide_banner -loglevel error -i /up/in.bin -vf scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p -frames:v 1 -r 1 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -tune stillimage -an -sn -dn -f mp4 -y /c/out"
     );
     assert!(!a.contains("tpad") && !a.contains("7200"), "{a}");
+    assert!(!a.contains("pad="), "#388: no baked bars: {a}");
     assert_eq!((STILL_MS, PICTURE_MS), (7_200_000, 1_000));
 }
 

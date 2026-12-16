@@ -121,7 +121,7 @@ fn a_forwarded_boundary_offers_its_native_picture_and_ndi_gets_the_canvas() {
         .collect();
     assert_eq!(
         sends,
-        ["send_video_async(42,NV12,2x2,stride=2,30/1)"],
+        ["send_video_async(42,UYVA,2x2,stride=4,30/1)"],
         "NDI got the 2x2 canvas, not the 4x2 native picture"
     );
 }
@@ -154,16 +154,20 @@ fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
     );
     assert_eq!(out.canvas_misses(), 1, "the canvas could not fit it");
     let wire = out.wire_frame().map(|f| f[..].to_vec());
+    let uyva_black = vec![128, 16, 128, 16, 128, 16, 128, 16, 255, 255, 255, 255];
     assert_eq!(
         wire,
-        Some(vec![16, 16, 16, 16, 128, 128]),
-        "the canvas black"
+        Some(uyva_black),
+        "the canvas black (#388: opaque UYVA)"
     );
     let partner = ring.frame(2, 2, Duration::ZERO).expect("a free slot");
     let blended = SubmitJob {
         blend: Some(FrameBlend {
             video: partner.clone().into(),
             weight_q8: 64,
+            width: 2,
+            height: 2,
+            stride: 2,
         }),
         ..source(2, at(1))
     };
@@ -173,9 +177,10 @@ fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
     // black: (90 * 192 + 16 * 64 + 128) >> 8 = 72, (90 * 192 + 128 * 64 +
     // 128) >> 8 = 100 (the sides swapped would read 35 / 119).
     let wire = out.wire_frame().map(|f| f[..].to_vec());
+    // #388: as UYVA, opaque (the black is the missing side's weight).
     assert_eq!(
         wire,
-        Some(vec![72, 72, 72, 72, 100, 100]),
+        Some(vec![100, 72, 100, 72, 100, 72, 100, 72, 255, 255, 255, 255]),
         "the CPU side faded toward the ring side's black"
     );
     let MaxJob::Fade { to, .. } = next_job(&max) else {
@@ -402,8 +407,46 @@ fn blended(stamp: i64, next: &SharedFrame, weight_q8: u32) -> SubmitJob {
     job.blend = Some(FrameBlend {
         video: next.clone().into(),
         weight_q8,
+        width: 2,
+        height: 2,
+        stride: 2,
     });
     job
+}
+
+#[test]
+fn a_blend_toward_a_picture_of_another_size_offers_it_in_its_own_layout() {
+    // #392: an item's crossfade from an old picture of another size (a
+    // photo into a 720p video): MAX draws each side at its own place.
+    let backend = Arc::new(MockNdiBackend::new());
+    let (vban, max) = (Arc::new(VbanOut::new()), taking());
+    let mut out = output(&backend, &vban, &max);
+    let old = SharedFrame::new(vec![200u8; 12]);
+    let mut job = source(2, at(0));
+    job.blend = Some(FrameBlend {
+        video: old.clone().into(),
+        weight_q8: 200,
+        width: 4,
+        height: 2,
+        stride: 4,
+    });
+    out.submit(ProgramJob::Source(job.clone()));
+    let MaxJob::Fade {
+        from: Some(from),
+        to: Some(to),
+        weight_q8,
+        ..
+    } = next_job(&max)
+    else {
+        panic!("a blended pair is a fade on MAX");
+    };
+    assert!(same_picture(&from, &job), "the shown 2x2 picture");
+    assert!(to.video.expect_cpu().ptr_eq(&old), "the old picture");
+    assert_eq!(
+        (to.width, to.height, to.stride, weight_q8),
+        (4, 2, 4, 200),
+        "the old picture in its own 4x2 layout"
+    );
 }
 
 #[test]
@@ -446,16 +489,18 @@ fn a_blended_pair_goes_out_on_ndi_as_one_mixed_canvas_picture() {
     out.submit(ProgramJob::Source(blended(at(0), &next, 128)));
     let held = out.submitter.held_frame().expect("a picture was sent");
     assert_eq!(
-        &held[..],
-        [145u8; 6],
-        "(90·128 + 200·128 + 128) >> 8 on every byte"
+        held[..8],
+        [145u8; 8],
+        "(90·128 + 200·128 + 128) >> 8 on every byte (#388: as UYVY)"
     );
+    assert_eq!(held[8..], [255u8; 4], "both sides cover it: opaque");
 
     let plain = source(2, at(1));
     out.submit(ProgramJob::Source(plain.clone()));
     let held = out.submitter.held_frame().expect("a picture was sent");
-    assert!(
-        held.ptr_eq(plain.video.expect_cpu()),
-        "an unblended canvas picture still goes out as it is"
+    assert_eq!(
+        held[..],
+        [[90u8; 8].as_slice(), &[255; 4]].concat()[..],
+        "an unblended canvas picture goes out as it is (#388: as UYVA)"
     );
 }

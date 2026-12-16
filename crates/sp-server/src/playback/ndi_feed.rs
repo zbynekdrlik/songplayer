@@ -4,9 +4,10 @@
 //!
 //! The `program-max` thread composes each boundary at its fixed compose
 //! phase and, while `program_ndi_source` = `gpu`, reads the FHD target back
-//! as UYVY (`program_max_ndi.rs`). [`NdiFeed`] hands those pictures to the
-//! `program-output` thread, keyed by their boundary's stamp, which sends
-//! each one ONE boundary late with that boundary's audio
+//! as UYVA (#388: UYVY + its alpha plane, `program_max_ndi.rs`).
+//! [`NdiFeed`] hands those pictures to the `program-output` thread, keyed
+//! by their boundary's stamp, which sends each one ONE boundary late with
+//! that boundary's audio
 //! (`program_output_ndi.rs`, the one-slot delay line): picture and audio
 //! move together, the stamps are unchanged, the delay is constant.
 //!
@@ -40,6 +41,7 @@ use sp_core::genlock::{GENLOCK_GRID_FPS, grid_index_100ns};
 
 use crate::playback::frame_buf::{PerSize, SharedFrame};
 use crate::playback::ndi_discover::{DiscoverStatus, NdiDiscover};
+pub use crate::playback::program_canvas::uyva::uyva_len;
 use crate::playback::program_max::Window;
 
 /// How many read-back pictures wait for the `program-output` thread; over
@@ -66,26 +68,25 @@ pub const NDI_LATE_EVENTS: usize = 32;
 /// limited-range black, what the GPU's pass makes of the cleared target.
 pub const UYVY_BLACK_PAIR: [u8; 4] = [128, 16, 128, 16];
 
-/// The bytes of a `width`×`height` UYVY picture: two a pixel, packed rows.
-pub fn uyvy_len(width: u32, height: u32) -> usize {
-    width as usize * 2 * height as usize
-}
-
-/// A `width`×`height` UYVY black (`width / 2` pairs a row, `height` rows).
-pub fn black_uyvy(width: u32, height: u32) -> Vec<u8> {
+/// #388: a `width`×`height` UYVA black (`width / 2` UYVY black pairs a row,
+/// `height` rows, then the alpha plane, all 255): the standby black is
+/// opaque (`program_canvas::uyva`).
+pub fn black_uyva(width: u32, height: u32) -> Vec<u8> {
     let pairs = (width / 2) as usize * height as usize;
-    UYVY_BLACK_PAIR.repeat(pairs)
+    let mut black = UYVY_BLACK_PAIR.repeat(pairs);
+    black.resize(uyva_len(width, height), 255);
+    black
 }
 
-/// The UYVY black, built once for a size and handed out by `Arc` clone (a
+/// The UYVA black, built once for a size and handed out by `Arc` clone (a
 /// different size builds it again): every boundary that needs it sends the
 /// same allocation (`frame_buf::PerSize`, the NV12 black's cache).
 #[derive(Debug, Default)]
-pub struct BlackUyvy(PerSize);
+pub struct BlackUyva(PerSize);
 
-impl BlackUyvy {
+impl BlackUyva {
     pub fn get(&mut self, width: u32, height: u32) -> SharedFrame {
-        self.0.get(width, height, black_uyvy)
+        self.0.get(width, height, black_uyva)
     }
 }
 
@@ -342,12 +343,9 @@ pub fn delay_slots(source: NdiSource) -> u32 {
     }
 }
 
-/// The FourCC `source` sends.
-pub fn fourcc(source: NdiSource) -> &'static str {
-    match source {
-        NdiSource::Gpu => "UYVY",
-        NdiSource::Cpu => "NV12",
-    }
+/// The FourCC `source` sends (#388: UYVA from both, the bars transparent).
+pub fn fourcc(_source: NdiSource) -> &'static str {
+    "UYVA"
 }
 
 /// `GET /api/v1/program` → `ndi` (#279 P1b).
@@ -359,7 +357,7 @@ pub struct NdiStatus {
     pub source: &'static str,
     /// 1 from the GPU (one boundary late), else 0.
     pub delay_slots: u32,
-    /// `UYVY` from the GPU, `NV12` from the canvas.
+    /// #388: `UYVA` from both sources (the GPU readback and the canvas).
     pub fourcc: &'static str,
     /// GPU boundaries sent with the last picture (or the black before any):
     /// the readback of that boundary had not come.

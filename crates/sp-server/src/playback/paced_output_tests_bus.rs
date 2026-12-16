@@ -7,7 +7,9 @@
 
 use super::*;
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::pacer::{PacedFrame, Pacer, ServiceOutcome};
+use crate::playback::pacer::{
+    AUDIO_LEAD_SLOTS, PacedFrame, Pacer, ServiceOutcome, Standby, StandbyBlack,
+};
 use crate::playback::program_bus::{OfferOutcome, ProgramBus, ProgramJob, Take};
 use crate::playback::submit_handoff::{SUBMIT_HANDOFF_BOUND, SubmitJob, merge_pacing_stats};
 use crate::playback::wallclock::{SettableClock, WallClock};
@@ -236,4 +238,102 @@ fn a_delivery_s_cost_is_its_time_on_the_consumer_s_wall() {
         b(3) + 50_000,
         "the last delivery is stamped when it ended"
     );
+}
+
+/// #392 (SNV walk 15.12.2026): a seek while paused put ONE black picture on
+/// `SP-program-MAX`, one boundary after the seek. The paced emit loop's
+/// paused branch (`pipeline_paced::decode_and_send_paced`) sleeps to the next
+/// boundary and reads its commands at the loop's top BEFORE it services that
+/// boundary; driven here in that order with the production pacer (it decides
+/// a slot ahead and hands each pair out at its decision), through the paced
+/// output to the program bus. A boundary the pipeline skips is one the bus
+/// fills with the program's own standby black. A song here: the pacer knows
+/// no item, so a paused presentation item seeks the same way.
+#[test]
+fn a_seek_while_paused_leaves_the_program_no_black_boundary() {
+    let bus = Arc::new(ProgramBus::new());
+    bus.select_initial(ON_PROGRAM, None);
+    let lead = AUDIO_LEAD_SLOTS * 333_333;
+    let (pacer_wall, clk) = WallClock::settable(-lead);
+    let consumer_wall = WallClock::new(Box::new(clk.clone()));
+    let handoff = SharedHandoff::new(SUBMIT_HANDOFF_BOUND);
+    let mut consumer = PacedConsumer::new(BusOut(bus.clone()), ON_PROGRAM, consumer_wall, black());
+    let mut pacer = Pacer::with_lead(30, true, pacer_wall, AUDIO_LEAD_SLOTS).handing_ahead();
+    assert_eq!(pacer.lead_100ns(), lead);
+    // `sleep_to_boundary`: the real wall reaches the instant the decision
+    // clock reads `until`.
+    let wait = |until: i64| {
+        if clk.get() < until - lead {
+            clk.set(until - lead);
+        }
+    };
+    let blk = black();
+    let standby = StandbyBlack {
+        width: blk.width,
+        height: blk.height,
+        stride: blk.stride,
+        video: &blk.video,
+    };
+    let feed = PacedFeed::attach(&handoff);
+    let mut sink = feed.sink();
+    pacer.preroll(standby, &mut sink, || Some(()), |_, until| wait(until));
+    pacer.wait_one_slot_before_next(&mut sink, |_, until| wait(until));
+    // What the bus queued for `SP-program`, taken as its sender takes it
+    // (its queue coalesces past `PROGRAM_QUEUE_BOUND`).
+    let mut out = Vec::new();
+    // Three pictures in the emit loop's order: prepare, sleep, service.
+    let mut song: VecDeque<PacedFrame> = (0..3).map(|j| frame(8, b(j) * 100)).collect();
+    for k in 0..3 {
+        let target = pacer.next_boundary_100ns();
+        pacer.prepare(target, || song.pop_front());
+        wait(target);
+        assert_eq!(
+            pacer.service(|| None, &mut sink),
+            ServiceOutcome::Emitted,
+            "picture {k}"
+        );
+        pacer.tick_wall();
+        drain(&handoff, &mut consumer, clk.get());
+        out.extend(queued(&bus));
+    }
+    // Paused: the frozen picture on every boundary; the seek comes in while
+    // the loop sleeps, so it is read right after a wait, its boundary due.
+    let (mut served, mut after_wait, mut seeked) = (0, false, false);
+    for _ in 0..100 {
+        if served == 8 {
+            break;
+        }
+        if after_wait && served == 3 && !seeked {
+            pacer.anchor_seek();
+            seeked = true;
+        }
+        match pacer.service_standby(Standby::FrozenLast, &mut sink) {
+            ServiceOutcome::Wait { until_100ns } => {
+                wait(until_100ns);
+                after_wait = true;
+            }
+            _ => {
+                pacer.tick_wall();
+                served += 1;
+                after_wait = false;
+                drain(&handoff, &mut consumer, clk.get());
+                out.extend(queued(&bus));
+            }
+        }
+    }
+    drop(feed);
+    assert!(seeked && served == 8, "the seek was read after a wait");
+
+    assert!(
+        out.iter().all(|&(_, width)| width == 8),
+        "every boundary the song's picture, none the program's black (width 0): {out:?}"
+    );
+    for pair in out.windows(2) {
+        assert_eq!(
+            pair[1].0,
+            sp_core::genlock::strict_next_boundary_100ns(pair[0].0, 30),
+            "one boundary after the other, no hole: {out:?}"
+        );
+    }
+    assert_eq!(out.len(), 11, "3 pictures and 8 paused boundaries: {out:?}");
 }

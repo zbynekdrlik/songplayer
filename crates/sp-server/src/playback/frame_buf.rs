@@ -24,6 +24,7 @@
 //! which the `Arc` fires only once every holder is gone, so a buffer the SDK may
 //! still point at is never reused early.
 
+use sp_core::blend::Q8_ONE;
 use sp_decoder::frame_pool::PooledBuf;
 use std::fmt;
 use std::ops::Deref;
@@ -33,17 +34,21 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SharedFrame(Arc<Shared>);
 
-/// The pixel buffer, and (#279 P3a) whether it is a standby black.
+/// The pixel buffer, and (#279 P3a) whether it is a standby black, and
+/// (#388) whether it is a picture placed whole on every target, and (#388
+/// review) the gain its bytes were faded over black at (Q8, 256 = none).
 struct Shared {
     buf: PooledBuf,
     black: bool,
+    whole: bool,
+    gain_q8: u32,
 }
 
 impl SharedFrame {
     /// Wrap owned pixels. One small `Arc` header allocation; the pixel buffer is
     /// MOVED in, never copied.
     pub fn new(data: Vec<u8>) -> Self {
-        Self::wrap(PooledBuf::from(data), false)
+        Self::wrap(PooledBuf::from(data), false, false)
     }
 
     /// Copy borrowed pixels into a buffer taken from `sp_decoder::frame_pool`
@@ -51,18 +56,60 @@ impl SharedFrame {
     /// byte copy, but never a fresh per-frame allocation. Recycled on the last
     /// drop like every other `SharedFrame`.
     pub fn copy_from_slice(src: &[u8]) -> Self {
-        Self::wrap(PooledBuf::copy_from_slice(src), false)
+        Self::wrap(PooledBuf::copy_from_slice(src), false, false)
     }
 
     /// #279 P3a: the standby NV12 black ([`BlackNv12`]'s), marked as such:
     /// MAX draws a boundary that shows it as `Composition::Black`, with no
     /// upload (`program_max_ids.rs`).
     pub fn standby_black(data: Vec<u8>) -> Self {
-        Self::wrap(PooledBuf::from(data), true)
+        Self::wrap(PooledBuf::from(data), true, false)
     }
 
-    fn wrap(buf: PooledBuf, black: bool) -> Self {
-        Self(Arc::new(Shared { buf, black }))
+    /// #388: a presentation photo's picture (`Part::still`), marked to be
+    /// placed WHOLE on every target: `SP-program-MAX` aspect-fits it
+    /// (`Nv12Picture::whole`), where it fills its width with any other
+    /// picture (#267). Its import no longer pads it to 16:9, so this keeps
+    /// a portrait photo pillarboxed on the wall, as it was, never cropped.
+    pub fn whole_picture(data: Vec<u8>) -> Self {
+        Self::wrap(PooledBuf::from(data), false, true)
+    }
+
+    /// #388 review: a picture whose bytes were FADED over black at
+    /// `gain_q8` (Q8: a presentation item's fade, #376, or its fade in
+    /// from black, #392, `sp_decoder::fade_nv12_into`), placed `whole` like
+    /// the picture it was faded from. Its outputs count the rest of it,
+    /// 256 − `gain_q8`, as black over the whole canvas (its alpha), so a
+    /// faded photo's bars fade with it instead of staying transparent next
+    /// to an opaque black box.
+    pub fn faded(data: Vec<u8>, whole: bool, gain_q8: u32) -> Self {
+        Self(Arc::new(Shared {
+            buf: PooledBuf::from(data),
+            black: false,
+            whole,
+            gain_q8: gain_q8.min(Q8_ONE),
+        }))
+    }
+
+    fn wrap(buf: PooledBuf, black: bool, whole: bool) -> Self {
+        Self(Arc::new(Shared {
+            buf,
+            black,
+            whole,
+            gain_q8: Q8_ONE,
+        }))
+    }
+
+    /// #388 review: the gain its bytes were faded over black at, Q8 (256 =
+    /// not faded: every picture but [`Self::faded`]'s).
+    pub fn gain_q8(&self) -> u32 {
+        self.0.gain_q8
+    }
+
+    /// #388: whether it is placed whole on every target
+    /// ([`Self::whole_picture`]).
+    pub fn is_whole(&self) -> bool {
+        self.0.whole
     }
 
     /// #279 P3a: whether it is the standby black ([`Self::standby_black`]).
@@ -196,6 +243,40 @@ mod tests {
 
     /// #279 P3a: only the standby black is marked; a frame of the same
     /// bytes is not, and the cache hands the marked one out again.
+    /// #388: only a photo's picture is placed whole; a clone keeps the mark.
+    #[test]
+    fn only_a_whole_picture_is_marked_whole() {
+        let photo = SharedFrame::whole_picture(vec![1u8; 6]);
+        assert!(photo.is_whole());
+        assert!(photo.clone().is_whole(), "a clone too");
+        assert!(!photo.is_standby_black());
+        assert_eq!(&photo[..], &[1u8; 6][..]);
+        assert!(!SharedFrame::new(vec![1u8; 6]).is_whole());
+        assert!(!SharedFrame::copy_from_slice(&photo).is_whole());
+        assert!(!SharedFrame::standby_black(vec![16u8; 6]).is_whole());
+    }
+
+    /// #388 review: only a faded picture carries a gain under 256 (capped
+    /// there), keeping its whole mark as given; a clone shares it.
+    #[test]
+    fn only_a_faded_picture_carries_its_gain() {
+        let faded = SharedFrame::faded(vec![1u8; 6], true, 64);
+        assert_eq!((faded.gain_q8(), faded.is_whole()), (64, true));
+        assert_eq!(faded.clone().gain_q8(), 64, "a clone too");
+        assert!(!faded.is_standby_black());
+        assert_eq!(&faded[..], &[1u8; 6][..]);
+        assert!(!SharedFrame::faded(vec![1u8; 6], false, 0).is_whole());
+        assert_eq!(SharedFrame::faded(vec![1u8; 6], false, 300).gain_q8(), 256);
+        for plain in [
+            SharedFrame::new(vec![1u8; 6]),
+            SharedFrame::copy_from_slice(&faded),
+            SharedFrame::whole_picture(vec![1u8; 6]),
+            SharedFrame::standby_black(vec![16u8; 6]),
+        ] {
+            assert_eq!(plain.gain_q8(), 256);
+        }
+    }
+
     #[test]
     fn only_the_standby_black_is_marked() {
         let mut cache = BlackNv12::default();

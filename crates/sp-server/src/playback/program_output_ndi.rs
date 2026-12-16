@@ -25,13 +25,13 @@
 //! - From the GPU: the pair HELD at b − 1 goes out now, with its audio
 //!   after the limiter (moved in, no copy; the standby silence for a
 //!   standby pair), its stamps, its item frame (the #228 burn) and its
-//!   picture: the compositor's UYVY readback of b − 1 (`ndi_feed.rs`), the
+//!   picture: the compositor's UYVA readback of b − 1 (`ndi_feed.rs`), the
 //!   canvas's size, stride `width · 2`. No canvas fit, no fade picture, no
 //!   band-pool work: a fade's audio is still crossfaded by the audio side, its
 //!   picture is the compositor's fade. Then b's pair is held. A picture that
 //!   did not come (the worker late, a coalesce, a failed compose) repeats
-//!   the last one sent (`ndi.repeats`), the constant UYVY black before any:
-//!   never a wait. A picture that is not whole UYVY for the canvas is never
+//!   the last one sent (`ndi.repeats`), the constant UYVA black before any:
+//!   never a wait. A picture that is not whole UYVA for the canvas is never
 //!   sent (a repeat too).
 //! - A switch to the GPU holds b and sends nothing (one missing frame). A
 //!   switch to the CPU never drops an audio block (#279 ROZHODNUTÉ
@@ -63,18 +63,19 @@
 //! canvas, where b − 1 went out just before it).
 //!
 //! The #228 burn lives here too ([`ProgramOutput::burn`]): on the canvas
-//! picture (NV12) or on the readback (UYVY), into a copy.
+//! picture, after its UYVA conversion, or on the readback (UYVA), into a
+//! copy (`program_burn::burned_uyva`).
 
 use sp_core::config::NdiSource;
 use sp_gpu::FHD_TARGET;
-use sp_ndi::{AudioFrame, NdiBackend, PixelFormat};
+use sp_ndi::{AudioFrame, NdiBackend};
 use tracing::{info, warn};
 
 use super::{PROGRAM_STANDBY_H, PROGRAM_STANDBY_W, Pair, ProgramOutput};
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::ndi_feed::{
-    BlackUyvy, CpuWhy, NDI_RETURN_ON_TIME, NDI_SWITCH_LOG_EVERY_100NS, NdiPick, ReturnGate,
-    ndi_source_for, uyvy_len,
+    BlackUyva, CpuWhy, NDI_RETURN_ON_TIME, NDI_SWITCH_LOG_EVERY_100NS, NdiPick, ReturnGate,
+    ndi_source_for, uyva_len,
 };
 use crate::playback::program_burn;
 use crate::playback::program_item::ItemFrame;
@@ -128,8 +129,9 @@ pub(super) struct NdiLine {
     /// The last read-back picture sent, or taken at a switch to the GPU:
     /// what a missing one repeats. Every canvas boundary forgets it.
     last: Option<SharedFrame>,
-    /// The constant UYVY black, sent before any picture came.
-    black: BlackUyvy,
+    /// The constant opaque UYVA black, sent before any picture came (#388:
+    /// and the canvas's standby black, `program_output_canvas.rs`).
+    pub(super) black: BlackUyva,
     /// What the switch lines last said of the source (the canvas at the
     /// start), rate-limited; every switch is counted all the same.
     switch_log: StateLog<NdiSource>,
@@ -238,11 +240,11 @@ impl<B: NdiBackend> ProgramOutput<B> {
     }
 
     /// Boundary `stamp_100ns`'s read-back picture, taken from the feed
-    /// (every older one goes with it), when it came whole UYVY for the
+    /// (every older one goes with it), when it came whole UYVA for the
     /// canvas.
     fn take_whole(&self, stamp_100ns: i64) -> Option<SharedFrame> {
         let canvas = self.canvas.layout();
-        let whole = uyvy_len(canvas.width, canvas.height);
+        let whole = uyva_len(canvas.width, canvas.height);
         self.max
             .as_ref()
             .and_then(|max| max.ndi.take(stamp_100ns))
@@ -267,21 +269,13 @@ impl<B: NdiBackend> ProgramOutput<B> {
                 None => self.ndi.black.get(width, height),
             },
         };
-        let video = self.burn(video, held.shown, PixelFormat::Uyvy);
+        let video = self.burn(video, held.shown);
         if held.mixed {
             self.mix_run.boundaries += 1;
         }
         let audio = held.audio.as_deref().unwrap_or(&self.silence[..]);
-        self.submitter.submit_frame_at_boundary_owned(
-            width,
-            height,
-            width * 2,
-            video,
-            audio,
-            held.stamp_100ns,
-            held.audio_tc_100ns,
-            PixelFormat::Uyvy,
-        );
+        let (stamp, audio_tc) = (held.stamp_100ns, held.audio_tc_100ns);
+        super::canvas::send(&mut self.submitter, canvas, video, audio, stamp, audio_tc);
         repeated
     }
 
@@ -293,15 +287,10 @@ impl<B: NdiBackend> ProgramOutput<B> {
     }
 
     /// #228: `video` with the 911014 burn of the item frame it `shown`s,
-    /// painted into a copy while the switch is on — on the canvas picture
-    /// (NV12) or (#279 P1b) on the read-back UYVY one —; else `video`
-    /// itself. Counts every boundary that went out burned.
-    pub(super) fn burn(
-        &self,
-        video: SharedFrame,
-        shown: Option<ItemFrame>,
-        format: PixelFormat,
-    ) -> SharedFrame {
+    /// painted into a copy while the switch is on — #388: on the UYVA
+    /// picture NDI gets from either source, its square opaque —; else
+    /// `video` itself. Counts every boundary that went out burned.
+    pub(super) fn burn(&self, video: SharedFrame, shown: Option<ItemFrame>) -> SharedFrame {
         let Some(item) = self.item.as_ref().filter(|item| item.burn_on()) else {
             return video;
         };
@@ -311,13 +300,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
         let gen_ts_ns = shown.wire_100ns * 100;
         let canvas = self.canvas.layout();
         let (width, height) = (canvas.width, canvas.height);
-        let burned = match format {
-            PixelFormat::Uyvy => {
-                program_burn::burned_uyvy(&video, width, height, shown.frame, gen_ts_ns)
-            }
-            _ => program_burn::burned(&video, canvas, shown.frame, gen_ts_ns),
-        };
-        match burned {
+        match program_burn::burned_uyva(&video, width, height, shown.frame, gen_ts_ns) {
             Some(burned) => {
                 item.count_burned();
                 burned
@@ -338,7 +321,7 @@ fn log_switch(line: Option<(NdiPick, u64)>) {
     match line {
         Some((NdiPick::Gpu, held_back)) => info!(
             held_back,
-            "program output: NDI SP-program now from the GPU readback (UYVY, one boundary late)"
+            "program output: NDI SP-program now from the GPU readback (UYVA, one boundary late)"
         ),
         Some((NdiPick::Cpu(CpuWhy::Setting), held_back)) => info!(
             reason = CpuWhy::Setting.as_str(),

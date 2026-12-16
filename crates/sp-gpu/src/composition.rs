@@ -172,6 +172,26 @@ impl<'a> Side<'a> {
         }
     }
 
+    /// #388 review: its own fade over black, Q8 (256 = none): an uploaded
+    /// picture's [`Nv12Picture::gain_q8`] (capped at 256), a ring frame's
+    /// 256 (an item that fades decodes into RAM).
+    pub fn gain_q8(&self) -> u32 {
+        match self {
+            Side::Cpu(picture) => picture.gain_q8.min(Q8_ONE),
+            Side::Gpu(_) => Q8_ONE,
+        }
+    }
+
+    /// #388: whether it is placed whole on every target: an uploaded
+    /// picture's [`Nv12Picture::whole`], a ring frame's
+    /// [`GpuFrame::is_whole`] (a photo decoded GPU-resident).
+    pub fn whole(&self) -> bool {
+        match self {
+            Side::Cpu(picture) => picture.whole,
+            Side::Gpu(frame) => frame.is_whole(),
+        }
+    }
+
     /// The picture to upload; `None` for a ring frame.
     pub fn cpu(&self) -> Option<Nv12Picture<'a>> {
         match *self {
@@ -258,6 +278,11 @@ pub struct Layer<'a> {
     /// Its blend weight: the shader's RGB is multiplied by it and ADDED to
     /// the target.
     pub weight: f32,
+    /// #388: the alpha its quad ADDS where it reaches: its weight times its
+    /// side's own gain ([`Side::gain_q8`]); the rest of its weight is black
+    /// over the whole target, in [`Composition::clear_alpha`]. The weight
+    /// itself for a picture that is not faded.
+    pub alpha: f32,
 }
 
 impl<'a> Composition<'a> {
@@ -275,7 +300,8 @@ impl<'a> Composition<'a> {
 
     /// The quads to draw over a black `width`×`height` target, in draw
     /// order: the outgoing side, then the incoming one, each placed into
-    /// that target by `fit`. A side of weight 0 is not drawn (and not
+    /// that target by `fit` (#388: a [`Side::whole`] picture by
+    /// [`Fit::Aspect`], whatever `fit`). A side of weight 0 is not drawn (and not
     /// uploaded): the black has no layer, a plain picture one at weight 1.
     /// Whatever the target, the layers carry the same slots and sides
     /// (`pictures`, the tests' view).
@@ -283,6 +309,7 @@ impl<'a> Composition<'a> {
         self.sides()
             .map(|(slot, side, q8)| {
                 let picture = (side.width(), side.height());
+                let fit = if side.whole() { Fit::Aspect } else { fit };
                 let fill = fit.place(picture.0, picture.1, width, height);
                 Layer {
                     slot,
@@ -290,6 +317,7 @@ impl<'a> Composition<'a> {
                     place: fill.place,
                     uv_rect: uv_in_texture(uv_rect(fill), picture, side.texture_size()),
                     weight: q8 as f32 / Q8_ONE as f32,
+                    alpha: (q8 * side.gain_q8()) as f32 / (Q8_ONE * Q8_ONE) as f32,
                 }
             })
             .collect()
@@ -333,6 +361,44 @@ impl<'a> Composition<'a> {
             }
         }
         frames
+    }
+
+    /// #388: the alpha the targets are cleared to: the weight of the
+    /// composition's BLACK. The black is opaque (a genuine standby, Blank, a
+    /// fade to or from it), a picture's bars are not: `Black` 1, a plain
+    /// picture 0, a fade the weight of its missing side(s). Each drawn layer
+    /// then adds its own weight to the alpha where its quad reaches, like its
+    /// colour, so a pixel's alpha is the weight of everything that covers it
+    /// (premultiplied: the colour already is `Σ side·w`). A target's bars
+    /// are `[0, 0, 0, 0]`, a picture opaque, a pixel both sides of a fade
+    /// cover opaque, one only one side covers that side's weight.
+    ///
+    /// #388 review: a side faded over black on its own (an item's fade,
+    /// [`Side::gain_q8`] g) is that much black across the WHOLE target: its
+    /// weight × (256 − g) / 256 is added to the clear, its quad adds only
+    /// weight × g / 256 ([`Layer::alpha`]). So its picture stays opaque
+    /// where it covers, and its bars go from transparent to opaque black as
+    /// it fades out: at gain 0 the frame is the opaque standby black.
+    pub fn clear_alpha(&self) -> f32 {
+        let black_q8 = match *self {
+            Composition::Black => Q8_ONE,
+            Composition::Picture(_) => 0,
+            Composition::Fade {
+                from,
+                to,
+                weight_q8,
+            } => {
+                let to_q8 = weight_q8.min(Q8_ONE);
+                let from_black = if from.is_none() { Q8_ONE - to_q8 } else { 0 };
+                let to_black = if to.is_none() { to_q8 } else { 0 };
+                from_black + to_black
+            }
+        };
+        let faded: u32 = self
+            .sides()
+            .map(|(_, side, q8)| q8 * (Q8_ONE - side.gain_q8()))
+            .sum();
+        (black_q8 * Q8_ONE + faded) as f32 / (Q8_ONE * Q8_ONE) as f32
     }
 
     /// The drawn sides: slot, side and Q8 weight, in draw order. A side of

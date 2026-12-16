@@ -9,8 +9,13 @@
 //!   or silence of its length when it has none;
 //! - an audio file: the same FLAC, with a black 1920×1080 picture of its
 //!   length (25 fps), so the pipeline plays it like any video;
-//! - an image: ONE picture at 1920×1080 (aspect kept, black bars) in a clip
-//!   of [`PICTURE_MS`] at 1 fps, and that second of silence (#378). The
+//! - an image: ONE picture fitted into 1920×1080, its aspect kept and
+//!   NOTHING padded (#388: its bars are each output's fit, transparent on
+//!   Spout and NDI; the engine places a photo whole on every target, so a
+//!   portrait one is pillarboxed on `SP-program-MAX` as before, never
+//!   cropped), in a clip of [`PICTURE_MS`] at 1 fps, and that second of
+//!   silence (#378). Photos imported before keep their black-padded
+//!   1920×1080 files and play as they did. The
 //!   engine holds the picture for as long as it stands ([`STILL_MS`], or the
 //!   slideshow's time a photo): an import takes about a second, where the
 //!   2 h of encoded pictures it once made took 45-55 s on the box. Images
@@ -34,9 +39,10 @@ pub const PICTURE_MS: u64 = 1_000;
 /// The loudness every presentation sound is brought to (as the songs').
 pub const LOUDNORM: &str = "loudnorm=I=-14:TP=-1:LRA=11";
 
-/// The picture a still or an audio file is drawn into.
-const SCALE_PAD: &str = "scale=1920:1080:force_original_aspect_ratio=decrease,\
-pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p";
+/// #388: a still scaled to fit 1920×1080, its aspect kept, both sides even
+/// (4:2:0), square pixels, and no pad: the picture is the photo alone.
+const SCALE_FIT: &str = "scale=1920:1080:force_original_aspect_ratio=decrease:\
+force_divisible_by=2,setsar=1,format=yuv420p";
 
 fn os(items: &[&str]) -> Vec<OsString> {
     items.iter().map(OsString::from).collect()
@@ -77,7 +83,7 @@ pub fn video_args(input: &Path, probe: &Probe, out: &Path) -> Vec<OsString> {
             // reads the made file back and fails one with no picture.
             args.push("-i".into());
             args.push(input.into());
-            args.extend(os(&["-vf", SCALE_PAD, "-frames:v", "1", "-r", "1"]));
+            args.extend(os(&["-vf", SCALE_FIT, "-frames:v", "1", "-r", "1"]));
             args.extend(os(&X264));
             args.extend(os(&["-tune", "stillimage"]));
         }

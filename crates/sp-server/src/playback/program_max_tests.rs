@@ -424,6 +424,27 @@ fn a_picture_is_the_jobs_own_frame_and_layout() {
         "the same bytes"
     );
     assert_eq!(nv12.data.len(), 48);
+    assert!(!nv12.whole, "a song's picture fills MAX's width");
+    assert_eq!(nv12.gain_q8, 256, "not faded");
+    // #388: a photo's picture is placed whole on every target.
+    let photo = MaxPicture {
+        video: SharedFrame::whole_picture(vec![7; 48]).into(),
+        ..picture.clone()
+    };
+    let Side::Cpu(nv12) = photo.side(43) else {
+        panic!("a CPU picture is uploaded");
+    };
+    assert!(nv12.whole, "the photo's mark reaches the compositor");
+    // #388 review: a picture faded on the producer carries its gain to
+    // the compositor (its fade's black over the whole target).
+    let faded = MaxPicture {
+        video: SharedFrame::faded(vec![7; 48], true, 96).into(),
+        ..picture
+    };
+    let Side::Cpu(nv12) = faded.side(44) else {
+        panic!("a CPU picture is uploaded");
+    };
+    assert_eq!((nv12.whole, nv12.gain_q8), (true, 96));
 }
 
 async fn settings_pool() -> sqlx::SqlitePool {

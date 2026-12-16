@@ -68,7 +68,9 @@ use crate::playback::submit_handoff::SubmitJob;
 // (1000-line cap).
 #[path = "nv12_mix.rs"]
 mod nv12_mix;
-pub use nv12_mix::{MAX_MIX_BANDS, MIX_THREAD_NAME, Paint, Side, mix_bands, mix_nv12_into};
+pub use nv12_mix::{
+    MAX_MIX_BANDS, MIX_THREAD_NAME, Paint, Side, cover_of, mix_bands, mix_nv12_into,
+};
 
 /// The longest window a transition may take: 300 slots (10 s at 30 fps). A
 /// longer configured duration is clamped to it.

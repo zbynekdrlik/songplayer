@@ -823,6 +823,9 @@ fn a_blended_decoder_pair_is_live_and_carries_its_blend() {
     let blend = FrameBlend {
         video: next.video.clone(),
         weight_q8: 170,
+        width: next.width,
+        height: next.height,
+        stride: next.stride,
     };
     sink.emit_blended(&shown, blend, &shown.audio, b(1), b(1));
     sink.emit(&shown, &shown.audio, b(2), b(2));

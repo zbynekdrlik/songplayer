@@ -162,8 +162,9 @@ impl SplitSyncedDecoder {
         }
     }
 
-    /// Whether the item is a photo that stands (#378, `Part::still`).
-    pub(super) fn is_still(&self) -> bool {
+    /// Whether the item is a photo that stands (#378, `Part::still`; #388:
+    /// the producer marks its picture to be placed whole on every target).
+    pub fn is_still(&self) -> bool {
         self.part.as_ref().is_some_and(|p| p.part.still)
     }
 

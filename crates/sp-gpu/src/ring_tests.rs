@@ -88,9 +88,13 @@ fn a_frame_prints_its_id_size_and_slot_only() {
         "width: 1280",
         "height: 720",
         "slot: 0",
+        "whole: false",
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
+    // #388 review: and the whole mark of a photo's frame.
+    let whole = format!("{:?}", a.into_whole());
+    assert!(whole.contains("whole: true"), "{whole}");
 }
 
 #[test]

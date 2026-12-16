@@ -19,6 +19,7 @@ pub mod h264; // #360: one H.264 access unit at a time (the screen share; MFT on
 pub mod hw_decode; // #223 S3b: the hardware decode decisions (pure, Linux-tested)
 pub mod level_probe;
 pub mod nv12_fade;
+pub mod nv12_visible; // #388 review: a software decode's visible picture (pure, Linux-tested)
 mod peak_limiter; // #184: the stem mix's peak limiter (pure, mutation-tested), #210: the program's too
 pub mod split_sync;
 pub mod stream;
@@ -38,7 +39,7 @@ pub use hw_decode::{
     DecodeMode, DecodePath, FallbackStage, HwDecodeStats, HwFallback, SurfaceUse, hw_counters,
 };
 pub use level_probe::{LevelProbe, LevelReading, PROBE_INTERVAL};
-pub use nv12_fade::fade_nv12_into;
+pub use nv12_fade::{fade_nv12_into, fade_weight};
 pub use peak_limiter::{LIMIT_CEILING, PeakLimiter};
 pub use split_sync::{SplitSyncedDecoder, Synced};
 pub use stream::{AudioStream, FramePoll, MediaStream, VideoStream};

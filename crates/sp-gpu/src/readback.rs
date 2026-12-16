@@ -48,6 +48,28 @@ pub fn unpad_rows_into(
     Some(())
 }
 
+/// `DXGI_FORMAT_R8G8B8A8_UNORM` (the UYVY pass's texels), the SDK's value
+/// (`win/textures.rs` pins it against the windows crate's).
+pub const DXGI_R8G8B8A8_UNORM: u32 = 28;
+
+/// `DXGI_FORMAT_R8G8_UNORM` (#388: the UYVA pass's alpha pairs).
+pub const DXGI_R8G8_UNORM: u32 = 49;
+
+/// `DXGI_FORMAT_B8G8R8A8_UNORM` (the compositor's render targets).
+pub const DXGI_B8G8R8A8_UNORM: u32 = 87;
+
+/// #388 review: the bytes of one texel of a staging texture the readback
+/// reads, by its DXGI format: 4 for BGRA and RGBA, 2 for `R8G8`; `None` for
+/// any other format, which the readback refuses before it maps anything
+/// (its row bound, and so its `unsafe` slice, rests on this size).
+pub fn texel_bytes(format: u32) -> Option<usize> {
+    match format {
+        DXGI_B8G8R8A8_UNORM | DXGI_R8G8B8A8_UNORM => Some(4),
+        DXGI_R8G8_UNORM => Some(2),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[path = "readback_tests.rs"]
 mod tests;

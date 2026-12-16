@@ -2,6 +2,7 @@
 paths:
   - "crates/sp-decoder/src/video/**"
   - "crates/sp-decoder/src/hw_decode*.rs"
+  - "crates/sp-decoder/src/nv12_visible*.rs"
   - "crates/sp-decoder/tests/mf_*.rs"
   - "crates/sp-gpu/src/win/video_device.rs"
   - "crates/sp-gpu/tests/video_device.rs"
@@ -48,6 +49,33 @@ frame period in software); the anchors and MF facts (comment 5990523303).
   COPIED into a slot of the producer's ring instead of read back: the
   picture never comes to RAM. Off by default; nothing of it runs with
   `video_decode` = `software`.
+
+## The software picture is its VISIBLE aperture (#388 review item 3)
+
+- Since #388 a presentation photo is imported at its own aspect, so its
+  width is often no multiple of 16 (3001×4003 → 810×1080, 816×1088
+  coded). Media Foundation's software H.264 decoder turns its current type
+  to the PADDED size at the first picture (CI run 39081688670: 160×120 →
+  160×128, the native aperture shown), and the software reader took each
+  picture's size from that type: the padding went out as picture (a strip
+  the photo does not have, its aspect off; 1080p H.264 songs decoded in
+  software were 1088 rows).
+- `lock_video_buffer` now reads the current type (size, stride,
+  `MF_MT_MINIMUM_DISPLAY_APERTURE`, `mf_scaled::area_of`) BEFORE the lock
+  and copies only the visible picture: `sp_decoder::nv12_visible::
+  visible_copy` (pure, crate root, Linux-tested, in the mutation gate):
+  the aperture at the origin, else the reader's `reference` (the native
+  size, or a scaled open's requested one) by `hw_decode::visible_size`,
+  the D3D path's own rule. Its luma rows are the buffer's first ones, its
+  chroma rows copied from `stride × decoded height` (after ALL the decoded
+  luma rows), the stride kept. No padding, or a buffer too short for the
+  decoded layout: handed over as before.
+- Windows pin: `tests/mf_padded_photo.rs` decodes `fixtures/
+  photo_202x120.mp4` (made as the import makes a photo, `regen.sh`; 208×128
+  coded) through the software reader and compares its 202×120 with
+  ffmpeg's decode byte for byte (`photo_202x120.nv12`): a wrong size,
+  stride, chroma offset or edge fails. The 160×120 fixture's
+  `decodes_first_nv12_frame` still admits 120..=136 rows; it now reads 120.
 
 ## Reading a GPU picture back (`video/dxgi_frame.rs`)
 

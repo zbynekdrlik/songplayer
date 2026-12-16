@@ -4,10 +4,11 @@
 //! sender [`PROGRAM_NDI_NAME`], `clock_video = false` like every paced output)
 //! and submits each [`ProgramJob`] the [`ProgramBus`] queued: a forwarded source
 //! boundary (the same audio block, the same stamps, and its picture as a
-//! 1920×1080 canvas picture, #223 below: the same `Arc` frame when it already
-//! is one), or the program's own #147 standby pair (the cached NV12 black + one
-//! 1600-sample silent block) for a missed boundary — audio first, then the async
-//! video, exactly like a source boundary.
+//! 1920×1080 canvas picture, #223 below; #388: sent as UYVA, its bars
+//! transparent, `program_output_canvas.rs`), or the program's own #147
+//! standby pair (the cached opaque UYVA black + one 1600-sample silent
+//! block) for a missed boundary — audio first, then the async video,
+//! exactly like a source boundary.
 //!
 //! [`run_program_loop`] is the sender thread: once per boundary (1 ms after it,
 //! [`next_check_wait`]) it releases the missed boundaries, and it submits every
@@ -96,37 +97,38 @@
 //! picture and audio together (`program_output_ndi.rs`, `ndi_feed.rs`).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sp_core::genlock::{
     GENLOCK_GRID_FPS, GENLOCK_MAX_CATCHUP_INTERVALS, floor_boundary_100ns, lag_slots_100ns,
     strict_next_boundary_100ns,
 };
-use sp_ndi::{AudioFrame, NdiBackend, NdiSender, PixelFormat};
+use sp_ndi::{AudioFrame, NdiBackend, NdiSender};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 #[cfg(test)]
 use crate::playback::audio_out::AudioOutputs;
 use crate::playback::band_pool::BandPool;
-use crate::playback::frame_buf::SharedFrame;
-use crate::playback::picture::{CpuMisses, CpuUse};
+use crate::playback::picture::CpuMisses;
 use crate::playback::program_audio::{
     AudioLine, AudioSide, LINE_WAIT, Limited, hold_to_stamp, silent_block, take_audio,
 };
 use crate::playback::program_bus::{
     PROGRAM_NDI_NAME, ProgramBus, ProgramJob, Take, install, restore_selected_source,
 };
-use crate::playback::program_canvas::{Canvas, FadeSide};
+use crate::playback::program_canvas::Canvas;
 use crate::playback::program_item::{ItemFrame, ItemTrack, ProgramItem};
 use crate::playback::program_max::{MaxJob, MaxOut, MaxPicture};
 use crate::playback::program_max_send::{NoWait, SendClock};
 use crate::playback::program_output_timing::{BoundaryMarks, warn_late_boundary};
 use crate::playback::program_trace::{JobShape, ProgramTrace, TraceWriter};
-use crate::playback::program_transition::{Layout, MIX_THREAD_NAME, MixJob, mix_bands};
+use crate::playback::program_transition::{MIX_THREAD_NAME, MixJob, mix_bands};
 use crate::playback::submit_handoff::SubmitJob;
 use crate::playback::submitter::FrameSubmitter;
 use crate::playback::wallclock::WallClock;
+#[path = "program_output_canvas.rs"]
+mod canvas; // #388: the CPU canvas side, sent as UYVA
 #[path = "program_output_ndi.rs"]
 mod ndi;
 
@@ -228,15 +230,6 @@ fn missing(stamp_100ns: i64, served_100ns: i64) -> Limited {
     }
 }
 
-/// #223 follow-up: a window boundary's side as `Canvas::fade` reads it: its
-/// picture's layout and bytes, or `None` when the side is missing (#279 P2:
-/// or a GPU picture, counted in `misses`: the black).
-fn fade_side<'a>(job: &'a Option<SubmitJob>, misses: &mut CpuMisses) -> FadeSide<'a> {
-    let job = job.as_ref()?;
-    let video = job.video.cpu_for(CpuUse::Canvas, misses)?;
-    Some((Layout::of(job), &video[..]))
-}
-
 /// #289 step 2: the program's audio side, inline (the tests' output, the
 /// sender before step 2) or on the `program-audio` thread, whose limited
 /// blocks the sender takes from the line.
@@ -256,28 +249,6 @@ enum Pair {
     /// #215: a window boundary: its crossfaded block, and the mix whose
     /// picture is painted in the canvas.
     Mix { mix: MixJob, audio: Vec<AudioFrame> },
-}
-
-/// Submit one pair on the program's sender: `video`, a `canvas` picture,
-/// stamped on `stamp_100ns`, and `audio` on `audio_tc_100ns`.
-fn send<B: NdiBackend>(
-    submitter: &mut FrameSubmitter<B>,
-    canvas: Layout,
-    video: SharedFrame,
-    audio: &[AudioFrame],
-    stamp_100ns: i64,
-    audio_tc_100ns: i64,
-) {
-    submitter.submit_frame_at_boundary_owned(
-        canvas.width,
-        canvas.height,
-        canvas.stride,
-        video,
-        audio,
-        stamp_100ns,
-        audio_tc_100ns,
-        PixelFormat::Nv12,
-    );
 }
 
 impl Pair {
@@ -310,9 +281,12 @@ impl Pair {
                 Some(blend) => MaxJob::Fade {
                     stamp_100ns,
                     from: Some(MaxPicture::of(job)),
+                    // #392: the blended picture in its own layout.
                     to: Some(MaxPicture {
+                        width: blend.width,
+                        height: blend.height,
+                        stride: blend.stride,
                         video: blend.video.clone(),
-                        ..MaxPicture::of(job)
                     }),
                     weight_q8: blend.weight_q8,
                 },
@@ -544,142 +518,6 @@ impl<B: NdiBackend> ProgramOutput<B> {
     #[cfg(test)]
     pub fn submit(&mut self, job: ProgramJob) -> i64 {
         self.serve(job, None, || 0).stamp_100ns
-    }
-
-    /// #210: the video side of a boundary VBAN already has, then its NDI
-    /// pair: a forwarded pair's picture made a canvas picture (#223: as it is
-    /// when it already is one, else fitted into the canvas), the standby
-    /// black + silence, or a window boundary's mixed picture (#215) + its
-    /// crossfaded block, both stamped on the window boundary (#224: the
-    /// program's own block). Returns when the video side started, read off
-    /// `now` BEFORE the picture is made (#223), so `health.timing.submit_us`
-    /// is the fit or the fade's picture plus the NDI submit. #228: a picture
-    /// that `shown`s an item frame carries its burn while the switch is on.
-    fn submit_video(
-        &mut self,
-        pair: Pair,
-        stamp_100ns: i64,
-        shown: Option<ItemFrame>,
-        now: &impl Fn() -> i64,
-    ) -> i64 {
-        let start = now();
-        let canvas = self.canvas.layout();
-        match pair {
-            Pair::Source(job) => {
-                let video = self.source_picture(&job);
-                let video = self.burn(video, shown, PixelFormat::Nv12);
-                let audio_tc = job.audio_tc_100ns;
-                send(
-                    &mut self.submitter,
-                    canvas,
-                    video,
-                    &job.audio,
-                    stamp_100ns,
-                    audio_tc,
-                );
-            }
-            Pair::Standby => {
-                let black = self.canvas_black();
-                send(
-                    &mut self.submitter,
-                    canvas,
-                    black,
-                    &self.silence,
-                    stamp_100ns,
-                    stamp_100ns,
-                );
-            }
-            Pair::Mix { mix, audio } => {
-                let started = Instant::now();
-                let video = self.paint_mix(&mix);
-                let picture_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-                self.mix_run.boundaries += 1;
-                self.mix_run.max_picture_us = self.mix_run.max_picture_us.max(picture_us);
-                let video = self.burn(video, shown, PixelFormat::Nv12);
-                send(
-                    &mut self.submitter,
-                    canvas,
-                    video,
-                    &audio,
-                    stamp_100ns,
-                    stamp_100ns,
-                );
-            }
-        }
-        start
-    }
-
-    /// #223 + #251: a forwarded pair's canvas picture: fitted (or passed
-    /// through), or — blended by the pacer toward the next frame — both
-    /// frames in ONE pass (`Canvas::fade`, the next one at its weight).
-    /// #279 P2: a GPU picture is a counted miss: the canvas black (a GPU
-    /// blend partner: that side black).
-    fn source_picture(&mut self, job: &SubmitJob) -> SharedFrame {
-        let layout = Layout::of(job);
-        let Some(video) = job.video.cpu_for(CpuUse::Canvas, &mut self.canvas_misses) else {
-            return self.canvas_black();
-        };
-        match &job.blend {
-            Some(blend) => {
-                let next = blend.video.cpu_for(CpuUse::Canvas, &mut self.canvas_misses);
-                let next = next.map(|next| (layout, &next[..]));
-                let shown = Some((layout, &video[..]));
-                self.canvas.fade(shown, next, blend.weight_q8, &self.bands)
-            }
-            None => self.canvas.fit(layout, video, &self.bands),
-        }
-    }
-
-    /// #279 P2: how many GPU pictures the canvas could not fit (the tests'
-    /// view).
-    #[cfg(test)]
-    pub(crate) fn canvas_misses(&self) -> u64 {
-        self.canvas_misses.count()
-    }
-
-    /// #223: the canvas's studio black — the standby picture
-    /// (`FrameSubmitter::standby_black_nv12`: built once, then an `Arc`
-    /// clone).
-    fn canvas_black(&mut self) -> SharedFrame {
-        let canvas = self.canvas.layout();
-        self.submitter
-            .standby_black_nv12(canvas.width, canvas.height)
-    }
-
-    /// #215: the picture of a window boundary ([`paint_mix`](Self::paint_mix))
-    /// in the canvas layout, `None` when neither side is here — the tests'
-    /// view of it.
-    #[cfg(test)]
-    pub(crate) fn mix_picture(&mut self, mix: &MixJob) -> Option<(Layout, SharedFrame)> {
-        if !has_picture(mix) {
-            return None;
-        }
-        Some((self.canvas.layout(), self.paint_mix(mix)))
-    }
-
-    /// #223: how many canvas fit plans the sender built so far — the tests'
-    /// view of `Canvas::built`.
-    #[cfg(test)]
-    pub(crate) fn fit_plans(&self) -> u64 {
-        self.canvas.built()
-    }
-
-    /// #215 + #223: the picture of a window boundary, in the canvas, exactly
-    /// its bytes, painted in ONE pass (`Canvas::fade`, #223 follow-up): the
-    /// incoming picture blended over the outgoing one at the boundary's
-    /// weight, each one fitted into the canvas as it is read when it is not a
-    /// canvas picture (no fitted scratch, no second pass), a missing side the
-    /// canvas's studio black, in the sender's row bands into a pooled buffer.
-    fn paint_mix(&mut self, mix: &MixJob) -> SharedFrame {
-        let misses = &mut self.canvas_misses;
-        let (from, to) = (fade_side(&mix.from, misses), fade_side(&mix.to, misses));
-        let fitted = [from, to]
-            .into_iter()
-            .flatten()
-            .any(|(layout, _)| !self.canvas.holds(layout));
-        let video = self.canvas.fade(from, to, mix.weight_q8(), &self.bands);
-        self.mix_run.fitted += u64::from(fitted);
-        video
     }
 
     /// End a run of mixed boundaries: log it once and start the next.

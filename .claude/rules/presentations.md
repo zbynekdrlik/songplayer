@@ -14,6 +14,7 @@ paths:
   - "crates/sp-server/src/db/mod_tests_v52.rs"
   - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
+  - "crates/sp-server/src/playback/paced_producer_tests_from_black.rs"
   - "crates/sp-server/src/playback/tests_slideshow.rs"
   - "e2e/presentation-slideshow.spec.ts"
   - "crates/sp-core/src/presentation*.rs"
@@ -65,8 +66,14 @@ with pause and seek. Design: #362 comment.
   libx264 (ffmpeg turns it upright); every sound one-pass
   `loudnorm=I=-14` into 48 kHz stereo FLAC, silence when none; an MP3 gets
   a black 1080p picture of its length; an image = **ONE picture**
-  (#378: `-vf <scale/pad> -frames:v 1 -r 1`, a 1 s clip, `PICTURE_MS`) and
-  1 s of silence. Measured on dev1 (load 3) for a 4032×3024 JPEG: 0.29 s /
+  (#378: `-vf <scale> -frames:v 1 -r 1`, a 1 s clip, `PICTURE_MS`) and
+  1 s of silence. #388: the image is scaled to FIT 1920×1080 with NO pad
+  (`convert::SCALE_FIT` = `scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p`;
+  checked with ffmpeg: 3001×4003 → 810×1080, 301×99 → 1920×632): the
+  file is the photo alone, its bars each output's fit, transparent on
+  Spout and NDI (`gpu-max.md`, `program-bus.md` "Transparent bars on
+  NDI"). Photos imported before keep their black-padded 1920×1080 files
+  and play as they did (whole, opaque bars: picture pixels). Measured on dev1 (load 3) for a 4032×3024 JPEG: 0.29 s /
   0.3 CPU-s, where the 2 h still (7200 pictures, `tpad` + `fps=1`) took
   19.3 s / 103 CPU-s here and 45-55 s on SNV. The import reads the made
   video back through ffmpeg and fails when it has no video stream. The
@@ -257,6 +264,18 @@ file twice plays two parts. A picture has none of them.
   #277 sees no early end (one that really stops over 10 s before it still
   is), and an item that got a picture past its end point is never one
   (`reached_end_point`: a slide that stood for 15 s before it). The title hides 3.5 s before it.
+- **A seek never skips a boundary (#392, SNV walk 15.12.2026: ONE black
+  picture on MAX after a paused seek).** The paced emit loop's paused
+  branch sleeps to the next boundary and reads its commands BEFORE it
+  services it; `Pacer::anchor_seek` anchored strictly after now and
+  skipped that boundary, a hole the program bus filled with its own
+  standby black. It anchors by the scheduler's latch now
+  (`latched_boundary_100ns`: the pending boundary stands), songs and items
+  alike. Tests: `pacer_tests_preroll.rs`
+  `a_paused_seek_read_on_the_due_boundary_keeps_it_with_the_held_picture`,
+  `paced_output_tests_bus.rs`
+  `a_seek_while_paused_leaves_the_program_no_black_boundary` (production
+  lead, taking the bus's queue per boundary: it coalesces past 10).
 - **Seek, pause, resume (the rule):** a seek goes anywhere in the whole file
   (the bar is the file's). Played from before the end point, the item ends
   there; from it or past it, it goes on to the file's end; a seek back arms
@@ -272,8 +291,17 @@ file twice plays two parts. A picture has none of them.
   point there is no fade-in (it would dip). The picture is scaled
   (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
   so the canvas, the blend, MAX, the preview and a program transition take
-  an ordinary picture. The producer holds the WHOLE picture and fades a copy
-  per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
+  an ordinary picture. #388 review item 2 (ROZHODNUTÉ on #388): the
+  darkened copy carries its gain (`SharedFrame::faded`, the weight
+  `sp_decoder::fade_weight` gave it), so every output fades the WHOLE
+  canvas to black with it, bars included (Spout: `Nv12Picture::gain_q8`
+  into `Composition::clear_alpha`; NDI: `Cover::faded`): a pillarboxed
+  photo fading out never leaves an opaque black box over transparent
+  bars; at the fade's end the frame is the standby black. A fade in from
+  black (#392) carries it the same way. Pinned:
+  `paced_producer_tests_from_black.rs::a_darkened_picture_carries_the_gain_it_was_darkened_at`,
+  `program_output_tests_fhd.rs::a_faded_4_by_3_picture_fades_its_bars_in_black_on_ndi`.
+  The producer holds the WHOLE picture and fades a copy per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
   1080p picture, 0.78 ms for 4K, only inside the fades.
 - **`video_decode` = gpu:** an item with a fade opens in the base mode
   (`video_hw_decode`): a ring frame has no bytes to scale. Fade 0 stays
@@ -336,6 +364,23 @@ file twice plays two parts. A picture has none of them.
   1 s, its one picture at 0). A pause then ▶ seeks into the held tail: the
   #257 `frame_before_end` picture holds on from there to the end point.
 - An old 2 h file plays the same part: its own pictures to the end point.
+- **#388: a photo is placed WHOLE on every target.** MAX fills its width
+  with any non-16:9 picture (#267, `gpu-max.md`), which would crop a
+  portrait photo now that its file is not padded to 16:9. So the producer
+  marks a still's picture (`Part::still`, `SplitSyncedDecoder::is_still`,
+  `paced_producer::to_paced_frame_as`) with `SharedFrame::whole_picture`
+  (a faded copy, `Held::at_gain`, keeps it), `MaxPicture::side` passes it
+  on as `Nv12Picture::whole`, and the compositor places it by
+  `Fit::Aspect` on every target: the photo keeps its old geometry on the
+  wall (a portrait photo pillarboxed, never cropped), its bars now
+  transparent. A song and a video item keep MAX's fill. A photo decoded on
+  the GPU (`video_decode` = gpu, off by default, never on PP) is a ring
+  frame marked whole too (`GpuFrame::into_whole`, review item 1). Pinned:
+  `paced_producer_tests_trim.rs::a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not`,
+  `frame_buf` `only_a_whole_picture_is_marked_whole`,
+  `program_max_tests.rs::a_picture_is_the_jobs_own_frame_and_layout`,
+  sp-gpu `a_whole_picture_is_aspect_fitted_on_every_target`,
+  `convert_tests.rs::an_image_is_one_picture_fitted_into_1080p_with_no_pad`.
 - **Tests:** `split_sync_tests_still.rs` (5 s and 2 h holds, every sample
   once, the resume, past the end point), `pacer_tests_trim.rs`
   `a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally` (5 s and
@@ -398,8 +443,17 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   quads) at `cross_weight_q8(boundary − the item's first boundary, fade)`:
   255 falling to 0. The weight runs on the BOUNDARY, never the picture's
   pts (an old 2 h photo has one picture a second). A picture of another
-  size or stride cuts (every photo is 1920×1080, so photos always
-  crossfade); a seek forgets both; `arm_crossfade(0)` holds a bridge and
+  size or stride crossfades too (#392, SNV walk 15.12.2026: a 1920×1080
+  photo into a 1280×720 video cut to the video's dark first picture):
+  `FrameBlend` carries the blended picture's own layout, the canvas fits
+  each side on its own and MAX draws each at its own place
+  (`pacer_crossfade_tests.rs`
+  `no_slideshow_and_a_seek_cut_and_another_size_crossfades`,
+  `program_output_tests_fhd.rs`
+  `a_pair_blended_toward_a_picture_of_another_size_fits_it_on_its_own`,
+  `program_output_tests_max.rs`
+  `a_blend_toward_a_picture_of_another_size_offers_it_in_its_own_layout`;
+  #251's next-frame blend keeps its same-size rule); a seek forgets both; `arm_crossfade(0)` holds a bridge and
   cuts (#391, below);
   the old picture is let go once the fade is over (a GPU ring slot). A
   pause during the fade shows the frozen picture plain (the fade's clock
@@ -435,6 +489,25 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   program and requires `black` +0, `held` > 0 (the same pre-roll the wall
   would see). A song's change keeps its black pre-roll (a wider change, left
   to #392's baseline review).
+- **From black, the item fades in (#392, SNV walk 15.12.2026).** With
+  nothing kept up to crossfade from (single mode's `Stop` after a video's
+  end, any Stop / failed open, a bridge that ran out, the pipeline's FIRST
+  Play: no standby fill yet) a tap cut the item in at full level.
+  `Pacer::arm_switch(&part)` now returns the fade the item takes FROM
+  BLACK: its `xfade_ms` when no crossfade from a picture was armed, else 0
+  (a crossfade, a cut, a song). `pipeline_paced` arms the switch BEFORE it
+  spawns the producer and hands it the length:
+  `DecodeProducer::fading_in_from_black` darkens the item's pictures over
+  it from where the item starts (`nv12_fade`, the darker of it and the
+  item's own fade-in, the sound untouched, a seek forgets it), and such an
+  item decodes into RAM (`paced_producer::fades_its_picture`). Darkened
+  pictures, never a pacer blend toward the black: inside a program
+  transition window (a tap right after "Na program") the bus's Mix takes
+  the sources' plain pictures and MAX's Fade has one weight, so a blend
+  would ramp to full in the window and DROP when it ends. The pre-roll
+  shows the black (counted black). Tests: `pacer_crossfade_tests.rs`
+  `a_switch_with_nothing_on_the_wall_fades_the_item_in_from_black`,
+  `paced_producer_tests_from_black.rs`.
 - **An item's own transition (#392 gap 2).** V51 `presentation_items.xfade_ms`
   (NULL = the presentation's, 0 = a cut, up to 5000 = a crossfade): the
   switch INTO the item. `store::part_of` puts it on `Part::xfade_ms`
