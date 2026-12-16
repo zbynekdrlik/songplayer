@@ -302,3 +302,14 @@ fn switched_on_again_inside_a_wait_it_reads_waiting() {
     assert_eq!(s2.status.state, "waiting");
     assert_eq!(log.lock().unwrap().launches.len(), 1);
 }
+
+#[test]
+fn the_shutdown_kills_a_stopped_uxplay_that_has_not_exited_yet() {
+    let (log, mut l, mut s) = rig();
+    s.step(&on("A", "1111"), 0, &mut l);
+    s.step(&on("B", "1111"), S, &mut l);
+    assert_eq!(log.lock().unwrap().stops, 1);
+    s.stop();
+    assert_eq!(log.lock().unwrap().stops, 2);
+    assert_eq!(s.status.state, "off");
+}

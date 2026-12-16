@@ -365,3 +365,46 @@ fn the_depacketizers_counts_run_on_across_sessions() {
     assert_eq!(f.depay_counts().restarts, 2);
     assert_eq!(f.depay_counts().units, 4);
 }
+
+#[test]
+fn the_pictures_clock_is_laid_afresh_only_past_1_s_off_its_arrival() {
+    // a stamp exactly 1 s ahead of its arrival is kept
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 90_000, true, IDR), 0);
+    assert_eq!(f.counts.relays, 0);
+    assert_eq!(queued(&shared)[1], (true, 1_000_000));
+    // one tick more is a jump: laid afresh on its arrival
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 0);
+    f.on_video(&rtp(96, 2, 90_001, true, IDR), 0);
+    assert_eq!(f.counts.relays, 1);
+    assert_eq!(queued(&shared)[1], (true, 0));
+    // a second jump counts on
+    f.on_video(&rtp(96, 3, 900_001, true, IDR), 0);
+    assert_eq!(f.counts.relays, 2);
+}
+
+#[test]
+fn a_stream_far_into_the_day_keeps_its_clock() {
+    let (shared, mut f) = feed();
+    for i in 0..4u16 {
+        let at = 7_000_000 + i64::from(i) * 33_333;
+        f.on_video(&rtp(96, i, u32::from(i) * 3000, true, IDR), at);
+    }
+    assert_eq!(f.counts.relays, 0);
+    let q = queued(&shared);
+    assert_eq!(q[3], (true, 7_099_999));
+}
+
+#[test]
+fn a_new_session_takes_the_stream_afresh() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 100, 0, true, IDR), 0);
+    f.tick(3_000_000);
+    assert_eq!(f.generation(), None);
+    // UxPlay again, its numbers just behind the last session's
+    f.on_video(&rtp(96, 90, 0, true, IDR), 4_000_000);
+    assert_eq!(f.depay_counts().stale, 0);
+    assert_eq!(queued(&shared).len(), 1);
+}
