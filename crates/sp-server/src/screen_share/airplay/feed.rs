@@ -337,12 +337,15 @@ impl Feed {
         let (at, skip) = if hole.abs() < JITTER_FRAMES {
             // the stamps' own jitter: the sound runs on continuous
             (next_us, 0)
-        } else if hole > 0 {
-            self.shared.push_silence(g, next_us, hole as u32);
-            self.counts.filled_frames += hole as u64;
-            (ts_us, 0)
         } else {
-            let skip = (-hole).min(frames);
+            // a hole (> 0) is filled, an overlap (< 0) dropped; |hole| ≥
+            // JITTER_FRAMES here, so exactly one of the two is non-zero
+            let fill = hole.max(0);
+            if fill != 0 {
+                self.shared.push_silence(g, next_us, fill as u32);
+                self.counts.filled_frames += fill as u64;
+            }
+            let skip = (-hole).clamp(0, frames);
             self.counts.stale_frames += skip as u64;
             (ts_us, skip)
         };
