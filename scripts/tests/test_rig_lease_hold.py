@@ -22,6 +22,9 @@ from rig_lease_hold import (
     EXIT_OK,
     EXIT_REFUSED,
     EXIT_STILL_HELD,
+    MAX_HOLD_S,
+    MAX_WAIT_TOTAL_S,
+    WAIT_PAST_RELEASE_S,
     acquire,
     heartbeat,
     main,
@@ -684,3 +687,83 @@ def test_a_deploy_that_lost_its_lease_still_runs_the_e2e_and_fails_the_run():
     assert "lease_lost: ${{ steps.lease_release.outputs.lease_lost }}" in deploy
     e2e_release = [s for s in jobs["e2e-resolume"] if "hold.py release" in s][0]
     assert "needs.deploy-resolume.outputs.lease_lost" in e2e_release
+
+
+# ---- the wait follows the holder's declared release (16.12.2026) -------------
+# Two release deploys failed "still held after 60 min" while camera-box held
+# the lease to a release it had DECLARED past our 60 min. The acquire waits
+# until the holder's `expected_release_at` + WAIT_PAST_RELEASE_S, at most
+# MAX_WAIT_TOTAL_S, and fails only on a holder past its own declaration.
+
+EPOCH_0 = 1_797_400_000.0  # 2026-12-16T07:46:40Z, the fake clock's 0 on the wall
+
+
+def held_until(iso: str):
+    payload = json.loads(json.dumps(HELD[1]))
+    payload["holder"]["expected_release_at"] = iso
+    return (409, payload)
+
+
+def run_acquire_at(post, max_wait=3600.0):
+    clock, logs = Clock(), []
+    code, state = acquire(
+        post,
+        BODY,
+        30.0,
+        max_wait,
+        clock,
+        clock.sleep,
+        logs.append,
+        wall=lambda: EPOCH_0 + clock.now,
+    )
+    return code, state, clock, logs
+
+
+def test_a_holder_declaring_a_release_past_the_bound_is_waited_for():
+    # declared release 90 min after the start: our 60 min bound must not end it
+    release = "2026-12-16T09:16:40Z"
+    post = scripted(*([held_until(release)] * 200), TAKEN)
+    code, state, clock, logs = run_acquire_at(post)
+    assert code == EXIT_OK and state["lease_id"] == LEASE
+    assert clock.now == 200 * 30.0  # 100 min, past 60, inside 90 + 10
+
+
+def test_a_holder_past_its_declared_release_and_grace_fails_naming_the_overrun():
+    release = "2026-12-16T09:16:40Z"  # 90 min after the start
+    post = scripted(*([held_until(release)] * 400))
+    code, state, clock, logs = run_acquire_at(post)
+    assert (code, state) == (EXIT_STILL_HELD, None)
+    # 90 min + WAIT_PAST_RELEASE_S (10 min), exactly
+    assert clock.now == 100 * 60.0
+    assert logs[-1].startswith("::error::")
+    assert "past its declared release" in logs[-1]
+
+
+def test_a_declared_release_inside_the_bound_keeps_the_bound():
+    release = "2026-12-16T08:06:40Z"  # 20 min after the start
+    post = scripted(*([held_until(release)] * 400))
+    code, _, clock, _ = run_acquire_at(post)
+    assert code == EXIT_STILL_HELD
+    assert clock.now == 3600.0
+
+
+def test_the_wait_never_passes_the_ceiling_whatever_the_holder_declares():
+    release = "2026-12-17T07:46:40Z"  # 24 h after the start
+    post = scripted(*([held_until(release)] * 2000))
+    code, _, clock, _ = run_acquire_at(post)
+    assert code == EXIT_STILL_HELD
+    assert clock.now == MAX_WAIT_TOTAL_S
+
+
+@pytest.mark.parametrize("eta", [None, "", "unknown", "2026-13-40T99:00:00Z", 7])
+def test_an_unreadable_declared_release_keeps_the_bound(eta):
+    held = (409, {"acquired": False, "holder": dict(HELD[1]["holder"])})
+    held[1]["holder"]["expected_release_at"] = eta
+    code, _, clock, _ = run_acquire_at(scripted(*([held] * 400)))
+    assert code == EXIT_STILL_HELD
+    assert clock.now == 3600.0
+
+
+def test_the_ceiling_is_camera_boxs_longest_hold_plus_the_grace():
+    assert WAIT_PAST_RELEASE_S == 600
+    assert MAX_WAIT_TOTAL_S == MAX_HOLD_S + WAIT_PAST_RELEASE_S
