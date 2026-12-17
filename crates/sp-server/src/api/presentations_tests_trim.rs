@@ -158,7 +158,8 @@ async fn a_tap_plays_its_own_items_points() {
                     item: Some(named),
                     xfade_ms: 1_000,
                     hold_end: false,
-                    place: sp_core::fit::Place::Target,
+                    // #392 gap 3: the whole picture unless chosen.
+                    place: sp_core::fit::Place::Fit,
                 };
                 assert_eq!((playlist_id, video_id, part), (id, video, want), "{item}");
             }

@@ -597,3 +597,7 @@ mod slideshow;
 /// #392 gap 2: an item's own transition (a child module over these helpers).
 #[path = "presentations_tests_transition.rs"]
 mod transition;
+
+/// #392 gap 3: an item's placement mode (a child module over these helpers).
+#[path = "presentations_tests_fit.rs"]
+mod fit;
