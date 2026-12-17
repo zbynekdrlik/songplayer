@@ -33,6 +33,11 @@
 //! the part of the target inside it, and its texture coordinates
 //! ([`Layer::uv_rect`]) show the part of the picture that lands there.
 //!
+//! #392 gap 3: a presentation item's picture carries its own mode
+//! ([`Side::place`]: whole, covering the target cut on either axis, or
+//! stretched), which every target applies instead of its own rule; a song's
+//! (`Place::Target`) keeps the target's.
+//!
 //! #279 P2: a side is a [`Side`]: a picture in CPU memory, uploaded into
 //! the side's texture [`Slot`] (what [`Composition::uploads`] lists), or a
 //! decoded picture in a ring slot ([`GpuFrame`]), sampled in place (what
@@ -267,7 +272,8 @@ pub struct Layer<'a> {
     /// #279 P2: the picture it draws: uploaded, or in a ring slot.
     pub side: Side<'a>,
     /// The part of the target the quad covers: inside the target, the
-    /// picture's whole placement unless its [`Fit`] cut rows off.
+    /// picture's whole placement unless its rule cut rows or (#392 gap 3, a
+    /// cover) columns off.
     pub place: Placement,
     /// #267: the part of the picture the quad shows, in texture coordinates
     /// (left, top, right, bottom; `[0, 0, 1, 1]` = the whole picture):

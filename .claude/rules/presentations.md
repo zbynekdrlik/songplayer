@@ -385,8 +385,8 @@ file twice plays two parts. A picture has none of them.
   "Prispôsobenie" select (`presentation-trim-fit`, "Celý obrázok" /
   "Vyplniť (orezať)" / "Roztiahnuť", every option `selected`), on a photo's
   row and a video's, none for a sound; a PUT only when the choice differs
-  from the one in force. Tests: sp-core `fit_tests_place.rs`, `api/
-  presentations_tests_fit.rs`, `db/mod_tests_v53.rs`, the producer's
+  from the one in force. Tests: sp-core `fit_tests_place.rs`,
+  `api/presentations_tests_fit.rs`, `db/mod_tests_v53.rs`, the producer's
   `an_item_s_pictures_carry_its_mode_photo_or_video` /
   `an_item_s_ring_frames_carry_its_mode`, the decoder's
   `the_decoder_names_the_item_s_placement`, mock spec

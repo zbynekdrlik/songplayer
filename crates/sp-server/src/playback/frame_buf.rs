@@ -262,7 +262,7 @@ mod tests {
     }
 
     /// #388 review: only a faded picture carries a gain under 256 (capped
-    /// there), keeping its whole mark as given; a clone shares it.
+    /// there), keeping the mode it was given (#392 gap 3); a clone shares it.
     #[test]
     fn only_a_faded_picture_carries_its_gain() {
         let faded = SharedFrame::faded(vec![1u8; 6], Place::Fill, 64);
