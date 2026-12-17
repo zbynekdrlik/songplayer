@@ -23,8 +23,8 @@ use sp_core::presentation_slideshow::{
 };
 use sp_core::presentation_trim::{
     END_HOLD_LABEL_SK, END_HOLD_TOOLTIP_SK, ITEM_PLACES, MAX_FADE_MS, PLACE_LABEL_SK,
-    PLACE_TOOLTIP_SK, Part, Trim, format_point, format_seconds, parse_point, place_label_sk,
-    place_name, place_of_name, tile_points,
+    PLACE_NEXT_PLAY_SK, PLACE_TOOLTIP_SK, Part, Trim, format_point, format_seconds, parse_point,
+    place_label_sk, place_name, place_of_name, tile_points,
 };
 use sp_core::seek_model::format_position;
 
@@ -170,6 +170,8 @@ pub fn PresentationTrim(
                 }
                 asked.update(|part| part.place = place);
                 store_fit("fit", body(&Fit { fit: place_name(place) }));
+                // after the save's own clear; a failure writes over it
+                note.set(PLACE_NEXT_PLAY_SK.to_string());
             };
             let fit = (!sound).then(|| {
                 view! {
@@ -216,11 +218,11 @@ pub fn PresentationTrim(
                 </label>
             };
             if length_ms == 0 {
-                // A photo: its transition only.
+                // A photo: its placement and its transition.
                 return view! {
                     <div class="pres-trim" data-testid="presentation-trim" data-item=id.to_string()>
                         <div class="pres-trim-head">
-                            <span class="pres-trim-title">"Prechod: " {title}</span>
+                            <span class="pres-trim-title">"Prechod a prispôsobenie: " {title}</span>
                             <span class="pres-trim-note" data-testid="presentation-trim-note">
                                 {move || note.get()}
                             </span>

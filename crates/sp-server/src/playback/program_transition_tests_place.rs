@@ -97,3 +97,55 @@ fn a_fitted_picture_is_placed_like_a_song_s() {
         }]
     );
 }
+
+/// #392 gap 3 review: the canvas (NDI) and the compositor (the Spout
+/// targets) crop a filled picture by ONE geometry. For a 4:3, a 21:9 and a
+/// 9:16 picture filled into FHD, the canvas's rectangle is the GPU layer's
+/// place, and each sampled column's and row's source position is the GPU's
+/// `uv_rect` interpolation at that pixel's centre within 2/256 px (the
+/// canvas floors its taps to Q8; the GPU's uv is f32).
+#[test]
+fn the_canvas_crops_a_filled_picture_where_the_compositor_does() {
+    // A pixel's source position from a layer's uv edges `a`..`b` over `n`
+    // pixels, in a `src`-pixel picture: `u·src − ½` at its centre, clamped
+    // to the picture as the sampler clamps it (and the canvas's taps).
+    let gpu = |d: u32, n: u32, a: f32, b: f32, src: u32| {
+        let at = f64::from(a + (b - a) * ((d as f32 + 0.5) / n as f32)) * f64::from(src) - 0.5;
+        at.clamp(0.0, f64::from(src - 1))
+    };
+    let cpu = |t: Tap| t.i0 as f64 + f64::from(t.w) / 256.0;
+    for (w, h) in [(1440u32, 1080u32), (2560, 1080), (1080, 1920)] {
+        let plan = FitPlan::placed(tight(w, h), tight(1920, 1080), Place::Fill);
+        let picture = sp_gpu::Nv12Picture {
+            id: 1,
+            width: w,
+            height: h,
+            stride: w,
+            data: &[],
+            place: Place::Fill,
+            gain_q8: 256,
+        };
+        let layers = sp_gpu::Composition::Picture(picture.into()).layers_on(sp_gpu::FHD_TARGET);
+        let at = layers[0].place;
+        assert_eq!(
+            plan.rect(),
+            (at.off_x as usize, at.off_y as usize, at.w, at.h),
+            "{w}x{h}: the canvas's rectangle is the GPU's place"
+        );
+        let [u0, v0, u1, v1] = layers[0].uv_rect;
+        for x in [0, at.w / 4, at.w / 2, at.w - 2] {
+            let (canvas, compositor) = (cpu(plan.luma[x as usize]), gpu(x, at.w, u0, u1, w));
+            assert!(
+                (canvas - compositor).abs() <= 2.0 / 256.0,
+                "{w}x{h} column {x}: canvas {canvas}, compositor {compositor}"
+            );
+        }
+        for y in [0, at.h / 4, at.h / 2, at.h - 2] {
+            let (canvas, compositor) = (cpu(plan.luma_row(y)), gpu(y, at.h, v0, v1, h));
+            assert!(
+                (canvas - compositor).abs() <= 2.0 / 256.0,
+                "{w}x{h} row {y}: canvas {canvas}, compositor {compositor}"
+            );
+        }
+    }
+}

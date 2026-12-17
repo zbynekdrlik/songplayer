@@ -108,7 +108,12 @@ pub const END_HOLD_TOOLTIP_SK: &str = "Keď video dohrá a nič ďalšie sa nesp
 pub const PLACE_LABEL_SK: &str = "Prispôsobenie";
 
 /// Its tooltip.
-pub const PLACE_TOOLTIP_SK: &str = "Ako sa obraz položky položí na stenu aj na ostatné výstupy: celý (po stranách priehľadné pruhy), vyplní celú plochu a presah sa oreže, alebo sa roztiahne na celú plochu bez zachovania pomeru strán.";
+pub const PLACE_TOOLTIP_SK: &str = "Ako sa obraz položky položí na stenu aj na ostatné výstupy: celý (po stranách priehľadné pruhy), vyplní celú plochu a presah sa oreže, alebo sa roztiahne na celú plochu bez zachovania pomeru strán. Zmena platí od ďalšieho spustenia položky.";
+
+/// #392 gap 3 review: the row's note after a saved choice: a picture already
+/// on the wall (a paused or looping item too) keeps its mode until the item
+/// starts again, as a trim does.
+pub const PLACE_NEXT_PLAY_SK: &str = "Prispôsobenie platí od ďalšieho spustenia položky.";
 
 /// #392 gap 3: the modes an item may choose, in the row's order.
 pub const ITEM_PLACES: [Place; 3] = [Place::Fit, Place::Fill, Place::Stretch];

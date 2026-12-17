@@ -385,7 +385,13 @@ file twice plays two parts. A picture has none of them.
   "Prispôsobenie" select (`presentation-trim-fit`, "Celý obrázok" /
   "Vyplniť (orezať)" / "Roztiahnuť", every option `selected`), on a photo's
   row and a video's, none for a sound; a PUT only when the choice differs
-  from the one in force. Tests: sp-core `fit_tests_place.rs`,
+  from the one in force; it applies from the item's NEXT start (a tap, the
+  advance, Previous): a picture on the wall, a paused or a looping item
+  keeps its mode until then, as a trim (the row's note
+  `PLACE_NEXT_PLAY_SK` after a save). The canvas and the compositor crop
+  by ONE geometry: `program_transition_tests_place.rs`
+  `the_canvas_crops_a_filled_picture_where_the_compositor_does` (the
+  canvas's taps vs the layer's `uv_rect`, 2/256 px). Tests: sp-core `fit_tests_place.rs`,
   `api/presentations_tests_fit.rs`, `db/mod_tests_v53.rs`, the producer's
   `an_item_s_pictures_carry_its_mode_photo_or_video` /
   `an_item_s_ring_frames_carry_its_mode`, the decoder's
@@ -551,7 +557,8 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   (`components/presentation_trim.rs`) has "Prechod do položky" (testid
   `presentation-trim-xfade`; empty = the presentation's, its placeholder
   names it, `sp_core::presentation_slideshow::item_transition_*`); a
-  photo's row is that field alone ("Prechod: …", opened by the tile's ⋯
+  photo's row is that field and #392 gap 3's placement ("Prechod a
+  prispôsobenie: …", opened by the tile's ⋯
   "Prechod", `presentation-item-transition`; a video's ⋯ "Strih a prechod").
   Spec `e2e/presentation-trim.spec.ts`, tests
   `api/presentations_tests_transition.rs`, `db/mod_tests_v51.rs`.

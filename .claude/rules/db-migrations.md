@@ -13,6 +13,12 @@ applies every not-yet-applied one in order, splitting each SQL on `;`. Add a new
 `mod.rs` nears the 1000-line cap) + a `#[path = "mod_tests_vN.rs"] #[cfg(test)]
 mod tests_vN;` hook. NEVER edit an already-shipped migration.
 
+**`db/mod.rs` is at 999 lines since V53 (#392 gap 3).** The next migration
+first moves something out in its own commit, e.g. the `MIGRATIONS` table and
+the `migration_vN` module lines into a child module re-exported from `mod.rs`
+(rust-workspace.md "Child impl split"). Never add the tuple first and split
+later: that leaves a commit over the cap, a red bisect stop.
+
 ## A NEW migration that mutates rows a PRIOR version's test asserts breaks that
 ## test's isolation (#184 round G1)
 

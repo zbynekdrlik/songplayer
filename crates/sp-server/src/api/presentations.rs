@@ -33,7 +33,9 @@
 //! - `PUT …/{id}/items/{item}/fit` `{fit}` (#392 gap 3: `fit` | `fill` |
 //!   `stretch`) → 204: how the item's pictures are placed on every output,
 //!   a photo's and a video's alike; 400 with the Slovak refusal for any
-//!   other text. Applied at the item's next play.
+//!   other text. Applied from the item's next start (a tap, the slideshow's
+//!   advance, Previous): a picture on the wall, a paused or a looping item
+//!   keeps its mode until then, as a trim does.
 //! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
 //!   (a presentation's video belongs to it and is normalized); pause and
 //!   seek are the Player's.

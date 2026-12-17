@@ -63,3 +63,32 @@ fn a_filled_9_by_16_item_reaches_ndi_with_no_bar() {
     assert!(alpha.iter().all(|&a| a == 255), "no transparent bar");
     assert_eq!(probes(&nv12), [50, 200, 100, 150]);
 }
+
+/// Fill and stretch told apart on NDI (review): a 9:16 item whose top 600
+/// rows are a band of 240. Filled, the canvas shows only its rows ~656 to
+/// 1263, so the band is nowhere (canvas row 100 is its top-left quadrant,
+/// 50); stretched, its row 0 is the canvas's row 0 and the band covers the
+/// canvas's top ~337 rows.
+#[test]
+fn a_filled_9_by_16_item_cuts_its_top_band_off_and_a_stretched_one_shows_it() {
+    let (w, h) = (1080, 1920);
+    let band = |x: usize, row: usize| {
+        if row < 600 {
+            240
+        } else {
+            quadrant(w, h, x, row)
+        }
+    };
+    let ndi = |place: Place| {
+        let (backend, mut out) = fhd_output();
+        let video = SharedFrame::placed(picture(w, h, w, band, (128, 128)), place);
+        out.submit(ProgramJob::Source(source(w, h, w, &video)));
+        wire(&backend, &out)
+    };
+    let filled = ndi(Place::Fill);
+    assert_eq!(luma_row(&filled, 0)[100], 50, "filled: no band at the top");
+    assert_eq!(luma_row(&filled, 100)[100], 50);
+    let stretched = ndi(Place::Stretch);
+    assert_eq!(luma_row(&stretched, 100)[100], 240, "stretched: the band");
+    assert_eq!(luma_row(&stretched, 100)[1800], 240);
+}
