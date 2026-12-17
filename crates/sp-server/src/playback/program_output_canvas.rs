@@ -70,7 +70,7 @@ fn gain_of(job: &Option<SubmitJob>) -> u32 {
 fn fade_side<'a>(job: &'a Option<SubmitJob>, misses: &mut CpuMisses) -> FadeSide<'a> {
     let job = job.as_ref()?;
     let video = job.video.cpu_for(CpuUse::Canvas, misses)?;
-    Some((Layout::of(job), &video[..]))
+    Some((Layout::of(job), &video[..], video.place()))
 }
 
 impl<B: NdiBackend> ProgramOutput<B> {
@@ -166,9 +166,10 @@ impl<B: NdiBackend> ProgramOutput<B> {
                             len,
                         },
                         &next[..],
+                        next.place(),
                     )
                 });
-                let shown = Some((layout, &video[..]));
+                let shown = Some((layout, &video[..], video.place()));
                 let weight = blend.weight_q8;
                 let picture = self.canvas.fade(shown, next, weight, &self.bands);
                 let cover = self.canvas.fade_cover(shown, next, weight);
@@ -237,7 +238,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
         let fitted = [from, to]
             .into_iter()
             .flatten()
-            .any(|(layout, _)| !self.canvas.holds(layout));
+            .any(|(layout, _, _)| !self.canvas.holds(layout));
         let weight = mix.weight_q8();
         let video = self.canvas.fade(from, to, weight, &self.bands);
         self.mix_run.fitted += u64::from(fitted);

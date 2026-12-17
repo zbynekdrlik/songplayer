@@ -254,11 +254,23 @@ included, is comment 5872871751).
   stride at 1920×1080 is a repack (a fit at scale 1 copies every visible
   byte). A buffer short of the canvas's bytes is not whole NV12: it is drawn
   as the canvas black, never read past its end.
-- **Plans.** One `FitPlan` per source layout; the canvas keeps the
+- **#392 gap 3: an item's mode** (`SharedFrame::place`, a fade side's third
+  element `FadeSide = (Layout, &[u8], Place)`): `FitPlan::placed(src, dst,
+  place)` places by `Place::fill` (`Target` / `Fit` = `aspect_fit` above;
+  `Fill` = `sp_core::fit::cover`, `Stretch` = `stretch`: the rectangle is
+  the whole canvas, so `cover_of` / NDI's alpha read no bar). The crop is in
+  the taps: each axis is a `Crop { crop, scaled }` and a tap is `tap(crop +
+  d, scaled, src)` (chroma: both halved, even), the scaled size less what the
+  2×2 cap took, so a whole picture's taps are exactly the old ones. A
+  canvas-sized picture passes through whatever its mode (every mode is the
+  whole picture there). Pins: `program_transition_tests_place.rs` (scratch
+  model), `program_output_tests_fhd_place.rs` (fill / stretch on NDI: alpha
+  255 throughout, the quadrants where the mode puts them).
+- **Plans.** One `FitPlan` per source layout and mode; the canvas keeps the
   `FIT_PLANS_KEPT` = 2 used last (both sides of a fade fit every boundary and
   rebuild nothing) and logs ONE INFO line per new plan: `program output: a
   picture of a new size — fitted into the SP-program canvas` (`width`,
-  `height`, `stride`, `canvas_width`, `canvas_height`, `plans_built`). The
+  `height`, `stride`, `canvas_width`, `canvas_height`, `place`, `plans_built`). The
   thread-start INFO line names the canvas (`width`, `height`, `mix_bands`,
   `mix_workers`).
 - **Cost, on the box.** The fit is video-side work: `serve` = `split` →

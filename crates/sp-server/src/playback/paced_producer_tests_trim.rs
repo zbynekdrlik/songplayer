@@ -18,6 +18,7 @@ fn t(start_ms: Option<u64>, end_ms: Option<u64>) -> Part {
         item: None,
         xfade_ms: 0,
         hold_end: false,
+        place: sp_core::fit::Place::Target,
     }
 }
 
@@ -198,16 +199,23 @@ fn a_photo_reports_the_time_it_stands_and_anything_else_its_file() {
     assert_eq!(reported_duration_ms(60_000, &Part::default()), 60_000);
 }
 
-/// #388: a photo's picture (`Part::still`) is marked to be placed whole on
-/// every target (its import no longer pads it to 16:9), its faded steps
-/// (#376) too; a video item's and a song's never are.
+/// #388 / #392 gap 3: an item's pictures carry its mode (`Part::place`) to
+/// every target, a photo's and a video's alike, its faded steps (#376) too;
+/// a song's are placed by each target's own rule.
 #[test]
-fn a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not() {
+fn an_item_s_pictures_carry_its_mode_photo_or_video() {
+    use sp_core::fit::Place;
+
     use crate::playback::picture::Picture;
-    for (still, whole) in [(false, false), (true, true)] {
+    let modes = [Place::Target, Place::Fit, Place::Fill, Place::Stretch];
+    for (still, place) in [false, true]
+        .into_iter()
+        .flat_map(|s| modes.map(|p| (s, p)))
+    {
         let part = Part {
             still,
             fade_ms: 300,
+            place,
             ..t(None, Some(1_000))
         };
         let ms = every(0, 2_000, 100);
@@ -216,11 +224,18 @@ fn a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not() {
         let mut p = DecodeProducer::new(from);
         let out = items(&mut p, &mut dec);
         assert!(out.len() > 3, "still {still}: {} items", out.len());
+        let faded = out
+            .iter()
+            .filter(|(f, ..)| f.video.cpu().is_some_and(|v| v.gain_q8() < 256));
+        assert!(
+            faded.count() > 0,
+            "still {still}: its fade's steps are among them"
+        );
         for (frame, ms, _) in &out {
             let Picture::Cpu(picture) = &frame.video else {
                 panic!("a CPU picture");
             };
-            assert_eq!(picture.is_whole(), whole, "still {still}, at {ms} ms");
+            assert_eq!(picture.place(), place, "still {still}, at {ms} ms");
         }
     }
 }

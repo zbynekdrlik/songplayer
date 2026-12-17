@@ -7,7 +7,8 @@
 //!   goes last, a move renumbers, a removal closes the gap.
 
 use serde::Serialize;
-use sp_core::presentation_trim::{Part, Trim};
+use sp_core::fit::Place;
+use sp_core::presentation_trim::{Part, Trim, place_name, place_of_name};
 use sqlx::{Row, SqlitePool};
 
 use super::PRESENTATION_KIND;
@@ -42,6 +43,15 @@ pub struct Item {
     pub xfade_ms: Option<i64>,
     /// #392 gap 5: a video's end holds its last picture (else black).
     pub end_hold: bool,
+    /// #392 gap 3: how its pictures are placed on every output: `fit`,
+    /// `fill` or `stretch` ([`stored_place`]).
+    pub fit: &'static str,
+}
+
+/// #392 gap 3: a stored mode (V53 `presentation_items.fit`); a text the API
+/// never stores reads as the default whole picture.
+fn stored_place(name: &str) -> Place {
+    place_of_name(name).unwrap_or(Place::Fit)
 }
 
 /// Points as the store keeps them.
@@ -110,7 +120,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
     let rows = sqlx::query(
         "SELECT i.id, i.video_id, i.position, i.item_kind, i.title, i.source_name, \
                 v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms, \
-                i.xfade_ms, i.end_hold \
+                i.xfade_ms, i.end_hold, i.fit \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          WHERE i.playlist_id = ? ORDER BY i.position, i.id",
     )
@@ -132,6 +142,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
                 fade_ms: r.try_get("fade_ms")?,
                 xfade_ms: r.try_get("xfade_ms")?,
                 end_hold: r.try_get("end_hold")?,
+                fit: place_name(stored_place(r.try_get("fit")?)),
             })
         })
         .collect()
@@ -207,7 +218,7 @@ pub async fn rename(
 }
 
 /// An item's row as `part_of` reads it: id, kind, start, end, fade, its own
-/// transition (#392 gap 2), its end (gap 5).
+/// transition (#392 gap 2), its end (gap 5), its placement (gap 3).
 type PartRow = (
     i64,
     String,
@@ -216,6 +227,7 @@ type PartRow = (
     i64,
     Option<i64>,
     bool,
+    String,
 );
 
 /// How a play of `video_id` in presentation `id` goes (#376): the points and
@@ -229,7 +241,8 @@ pub async fn part_of(
     item: Option<i64>,
 ) -> Result<Option<Part>, sqlx::Error> {
     let row: Option<PartRow> = sqlx::query_as(
-        "SELECT id, item_kind, start_ms, end_ms, fade_ms, xfade_ms, end_hold FROM presentation_items \
+        "SELECT id, item_kind, start_ms, end_ms, fade_ms, xfade_ms, end_hold, fit \
+         FROM presentation_items \
          WHERE playlist_id = ? AND video_id = ? AND id = COALESCE(?, id) \
          ORDER BY position, id LIMIT 1",
     )
@@ -238,9 +251,11 @@ pub async fn part_of(
     .bind(item)
     .fetch_optional(pool)
     .await?;
-    let Some((item, kind, start, end, fade, own, end_hold)) = row else {
+    let Some((item, kind, start, end, fade, own, end_hold, fit)) = row else {
         return Ok(None);
     };
+    // #392 gap 3: the item's mode, a photo's and a video's alike.
+    let place = stored_place(&fit);
     // #378: the slideshow decides how long a photo stands and how each item
     // crossfades in; off, a photo stands until the next tap and nothing
     // crossfades.
@@ -257,6 +272,7 @@ pub async fn part_of(
             item: None,
             xfade_ms: 0,
             hold_end: false,
+            place,
         },
         _ => Part {
             trim: trim((start, end)),
@@ -267,6 +283,7 @@ pub async fn part_of(
             // #392 gap 5: a photo stands until the next tap anyway; a sound's
             // picture is black (one stored before the refusal never holds).
             hold_end: end_hold && kind != "audio",
+            place,
         },
     };
     // #392 gap 2: the item's own transition into it, else the presentation's
@@ -345,6 +362,24 @@ pub async fn set_transition(
     let done =
         sqlx::query("UPDATE presentation_items SET xfade_ms = ? WHERE id = ? AND playlist_id = ?")
             .bind(xfade_ms)
+            .bind(item)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// #392 gap 3: store how item `item`'s pictures are placed (checked by the
+/// caller: one of `ITEM_PLACES`); `false` = no such item.
+pub async fn set_fit(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    place: Place,
+) -> Result<bool, sqlx::Error> {
+    let done =
+        sqlx::query("UPDATE presentation_items SET fit = ? WHERE id = ? AND playlist_id = ?")
+            .bind(place_name(place))
             .bind(item)
             .bind(id)
             .execute(pool)

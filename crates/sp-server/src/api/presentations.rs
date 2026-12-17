@@ -30,6 +30,10 @@
 //! - `PUT …/{id}/items/{item}/end` `{hold}` (#392 gap 5) → 204: at its
 //!   natural end the video pauses on its last picture (`true`) or goes
 //!   black (`false`, the default); 400 for a picture (it stands anyway).
+//! - `PUT …/{id}/items/{item}/fit` `{fit}` (#392 gap 3: `fit` | `fill` |
+//!   `stretch`) → 204: how the item's pictures are placed on every output,
+//!   a photo's and a video's alike; 400 with the Slovak refusal for any
+//!   other text. Applied at the item's next play.
 //! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
 //!   (a presentation's video belongs to it and is normalized); pause and
 //!   seek are the Player's.
@@ -755,6 +759,37 @@ pub async fn set_end(
     match store::set_end_hold(&state.pool, id, item, hold).await {
         Ok(true) => {
             info!(id, item, hold, "presentation: an item's end set");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+/// #392 gap 3: an item's placement mode.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FitBody {
+    pub fit: String,
+}
+
+pub async fn set_fit(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Response {
+    use sp_core::presentation_trim::{PLACE_REFUSAL, place_of_name};
+    let FitBody { fit } = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let Some(place) = place_of_name(&fit) else {
+        return (StatusCode::BAD_REQUEST, PLACE_REFUSAL).into_response();
+    };
+    match store::set_fit(&state.pool, id, item, place).await {
+        Ok(true) => {
+            let fit = sp_core::presentation_trim::place_name(place);
+            info!(id, item, fit, "presentation: an item's placement set");
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => (StatusCode::NOT_FOUND, "no such item").into_response(),

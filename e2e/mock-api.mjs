@@ -920,6 +920,23 @@ app.put("/api/v1/presentations/:id/items/:item/transition", (req, res) => {
 });
 // #392 gap 5: as the server — a video's end holds its last picture; a
 // photo stands anyway, a sound has a black picture (400); strict body.
+// #392 gap 3: as the server — how an item's pictures are placed, a photo's
+// and a video's alike (`fit` | `fill` | `stretch`); strict body, the Slovak
+// refusal (sp_core::presentation_trim::PLACE_REFUSAL) for any other text.
+app.put("/api/v1/presentations/:id/items/:item/fit", (req, res) => {
+  const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
+  if (res.headersSent) return;
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  const body = req.body ?? {};
+  if (Object.keys(body).join() !== "fit" || typeof body.fit !== "string") {
+    return res.status(400).type("text/plain").send("body: fit must be a text");
+  }
+  if (!["fit", "fill", "stretch"].includes(body.fit)) {
+    return res.status(400).type("text/plain").send("Prispôsobenie je fit, fill alebo stretch.");
+  }
+  it.fit = body.fit;
+  res.status(204).end();
+});
 app.put("/api/v1/presentations/:id/items/:item/end", (req, res) => {
   const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
   if (res.headersSent) return;
@@ -1056,7 +1073,7 @@ app.post("/api/v1/presentations/:id/uploads/:uid/done", (req, res) => {
   const ext = up.name.split(".").pop().toLowerCase();
   const kind = ["png", "jpg", "jpeg", "webp", "heic"].includes(ext) ? "image" : ["mp3", "wav", "m4a", "flac"].includes(ext) ? "audio" : "video";
   const title = up.name.includes(".") ? up.name.slice(0, up.name.lastIndexOf(".")) : up.name;
-  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false });
+  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit" });
   res.status(202).end();
 });
 app.post("/api/v1/presentations/:id/youtube", (req, res) => {
@@ -1064,7 +1081,7 @@ app.post("/api/v1/presentations/:id/youtube", (req, res) => {
   if (!p) return;
   const url = String(req.body?.url ?? "");
   if (!/youtu\.?be/.test(url)) return res.status(400).type("text/plain").send("URL does not look like a YouTube video link");
-  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false };
+  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit" };
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title: item.title });
 });

@@ -37,6 +37,7 @@ type Item = {
   fade_ms: number;
   xfade_ms: number | null;
   end_hold: boolean;
+  fit: string;
 };
 
 async function items(request: APIRequestContext): Promise<Item[]> {
@@ -246,12 +247,64 @@ test("an item's own transition and a video's held end are set and kept over a re
   await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
 });
 
+test("an item's placement is chosen, saved only when it changes and kept over a reload (#392 gap 3)", async ({
+  page,
+  request,
+}) => {
+  await presentation(page, ["Klip.mp4", "Fotka.png"]);
+  const bodies: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/fit")) bodies.push(r.postDataJSON());
+  });
+  const fits = async () => (await items(request)).map((i) => i.fit);
+  const select = page.getByTestId("presentation-trim-fit");
+  // A photo's row: the whole picture unless chosen otherwise.
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-transition").click();
+  await expect(page.getByTestId("presentation-trim")).toContainText("Prechod: Fotka");
+  await expect(select).toHaveValue("fit");
+  await expect(select.locator("option")).toHaveText(["Celý obrázok", "Vyplniť (orezať)", "Roztiahnuť"]);
+  await select.selectOption("stretch");
+  await expect.poll(fits).toEqual(["fit", "stretch"]);
+  // The same choice again sends nothing.
+  await select.selectOption("stretch");
+  // A video's row too.
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(page.getByTestId("presentation-trim")).toContainText("Strih: Klip");
+  await expect(select).toHaveValue("fit");
+  await select.selectOption("fill");
+  await expect.poll(fits).toEqual(["fill", "stretch"]);
+  expect(bodies).toEqual([{ fit: "stretch" }, { fit: "fill" }]);
+
+  await page.reload();
+  await expect(page.getByTestId("presentation-item")).toHaveCount(2, { timeout: 10000 });
+  await tile(page, 0).getByTestId("presentation-item-menu").click();
+  await tile(page, 0).getByTestId("presentation-item-trim").click();
+  await expect(page.getByTestId("presentation-trim-fit")).toHaveValue("fill");
+  await tile(page, 1).getByTestId("presentation-item-menu").click();
+  await tile(page, 1).getByTestId("presentation-item-transition").click();
+  await expect(page.getByTestId("presentation-trim")).toContainText("Prechod: Fotka");
+  await expect(page.getByTestId("presentation-trim-fit")).toHaveValue("stretch");
+
+  // Anything but the three names is refused, in Slovak.
+  const mock = await (await request.get("/__mock/presentations")).json();
+  const pres = Object.keys(mock.presentations)[0];
+  const [video] = await items(request);
+  const refused = await request.put(`/api/v1/presentations/${pres}/items/${video.id}/fit`, { data: { fit: "cover" } });
+  expect(refused.status()).toBe(400);
+  expect(await refused.text()).toBe("Prispôsobenie je fit, fill alebo stretch.");
+  expect(await fits()).toEqual(["fill", "stretch"]);
+});
+
 test("a sound's row offers no held end: its picture is black (#392 gap 5)", async ({ page, request }) => {
   await presentation(page, ["Piesen.mp3"]);
   await tap(page, 0);
   await expect(page.getByTestId("presentation-trim")).toContainText("Strih: Piesen");
   await expect(page.getByTestId("presentation-trim-fade")).toBeVisible();
   await expect(page.getByTestId("presentation-trim-hold")).toHaveCount(0);
+  // #392 gap 3: nor a placement: there is nothing to place.
+  await expect(page.getByTestId("presentation-trim-fit")).toHaveCount(0);
   const [item] = await items(request);
   const mock = await (await request.get("/__mock/presentations")).json();
   const pres = Object.keys(mock.presentations)[0];
@@ -264,7 +317,7 @@ test("on a phone the row fits and every control takes a finger (#376)", async ({
   await presentation(page, ["IMG_0042.MOV"]);
   await tap(page, 0);
   await page.getByTestId("presentation-trim").scrollIntoViewIfNeeded();
-  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade", "xfade"]) {
+  for (const id of ["start", "start-here", "start-clear", "end", "end-here", "end-clear", "fade", "xfade", "fit"]) {
     const control = page.getByTestId(`presentation-trim-${id}`);
     const box = (await control.boundingBox())!;
     expect(box.height, id).toBeGreaterThanOrEqual(44);

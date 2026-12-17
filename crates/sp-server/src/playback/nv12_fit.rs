@@ -16,4 +16,4 @@
 //! module re-exports it under its old path. One placement for every surface
 //! keeps a picture where the owner expects it ("one app, one behaviour").
 
-pub use sp_core::fit::{Placement, aspect_fit};
+pub use sp_core::fit::{Fill, Place, Placement, aspect_fit};

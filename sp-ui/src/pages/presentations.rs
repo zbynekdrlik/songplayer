@@ -33,7 +33,8 @@
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
-use sp_core::presentation_trim::{Part, Trim, tile_length, tile_points};
+use sp_core::fit::Place;
+use sp_core::presentation_trim::{Part, Trim, place_of_name, tile_length, tile_points};
 use sp_core::presentation_view::{self, kind_badge, kind_sign, kind_sk};
 use wasm_bindgen::JsCast;
 
@@ -67,6 +68,10 @@ struct Item {
     /// #392 gap 5: a video's end holds its last picture.
     #[serde(default)]
     end_hold: bool,
+    /// #392 gap 3: how its pictures are placed (`fit` | `fill` | `stretch`;
+    /// absent = the whole picture).
+    #[serde(default)]
+    fit: String,
 }
 
 impl Item {
@@ -86,6 +91,7 @@ impl Item {
             fade_ms: 0,
             xfade_ms: None,
             end_hold: false,
+            fit: String::new(),
             ..self.clone()
         }
     }
@@ -555,6 +561,7 @@ pub fn PresentationsPage() -> impl IntoView {
                     item: None,
                     xfade_ms: 0,
                     hold_end: item.end_hold,
+                    place: place_of_name(&item.fit).unwrap_or(Place::Fit),
                 },
                 xfade: item.xfade_ms,
                 presentation_xfade_ms: v.slideshow.unwrap_or_default().crossfade_ms(),

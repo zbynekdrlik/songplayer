@@ -364,20 +364,48 @@ file twice plays two parts. A picture has none of them.
   1 s, its one picture at 0). A pause then ▶ seeks into the held tail: the
   #257 `frame_before_end` picture holds on from there to the end point.
 - An old 2 h file plays the same part: its own pictures to the end point.
-- **#388: a photo is placed WHOLE on every target.** MAX fills its width
+- **#392 gap 3: Fit / Fill / Stretch per item.** V53
+  `presentation_items.fit` (`fit` default | `fill` | `stretch`;
+  `sp_core::presentation_trim::{ITEM_PLACES, place_name, place_of_name}`,
+  an unknown stored text reads `fit`), `PUT …/items/{item}/fit {fit}` (strict
+  body, 400 with the Slovak `PLACE_REFUSAL` for any other text, 404, 204;
+  any kind), the listing carries `fit`, `store::part_of` puts it on
+  `Part::place` for a photo AND a video (a song's part is the default
+  `Place::Target`: each target's own rule). The decoder hands it on
+  (`SplitSyncedDecoder::place`), the producer marks every picture with it
+  (`to_paced_frame_as(.., place)` → `SharedFrame::placed` /
+  `GpuFrame::into_placed`, a faded copy keeps it), and every output places
+  it the same: MAX and the FHD Spout target (`gpu-max.md`), the CPU canvas
+  (`FitPlan::placed`, `program-bus.md`), so NDI's GPU readback too. `fill`
+  covers the target with the overflow cut off evenly (no bar, alpha 255),
+  `stretch` covers it whole with the aspect not kept, `fit` = the whole
+  picture with transparent bars (#388). A presentation VIDEO was MAX-filled
+  before (the song rule); at the default it now keeps its whole picture
+  (pick `fill` for the old wall look). Page: the item row's
+  "Prispôsobenie" select (`presentation-trim-fit`, "Celý obrázok" /
+  "Vyplniť (orezať)" / "Roztiahnuť", every option `selected`), on a photo's
+  row and a video's, none for a sound; a PUT only when the choice differs
+  from the one in force. Tests: sp-core `fit_tests_place.rs`,
+  `api/presentations_tests_fit.rs`, `db/mod_tests_v53.rs`, the producer's
+  `an_item_s_pictures_carry_its_mode_photo_or_video` /
+  `an_item_s_ring_frames_carry_its_mode`, the decoder's
+  `the_decoder_names_the_item_s_placement`, mock spec
+  `presentation-trim.spec.ts` "an item's placement is chosen …".
+- **#388: a photo is placed WHOLE on every target** (#392 gap 3: the
+  default mode `fit`, `Place::Fit`, for every item). MAX fills its width
   with any non-16:9 picture (#267, `gpu-max.md`), which would crop a
   portrait photo now that its file is not padded to 16:9. So the producer
-  marks a still's picture (`Part::still`, `SplitSyncedDecoder::is_still`,
-  `paced_producer::to_paced_frame_as`) with `SharedFrame::whole_picture`
-  (a faded copy, `Held::at_gain`, keeps it), `MaxPicture::side` passes it
-  on as `Nv12Picture::whole`, and the compositor places it by
-  `Fit::Aspect` on every target: the photo keeps its old geometry on the
-  wall (a portrait photo pillarboxed, never cropped), its bars now
-  transparent. A song and a video item keep MAX's fill. A photo decoded on
-  the GPU (`video_decode` = gpu, off by default, never on PP) is a ring
-  frame marked whole too (`GpuFrame::into_whole`, review item 1). Pinned:
-  `paced_producer_tests_trim.rs::a_photo_s_pictures_are_placed_whole_and_a_video_s_are_not`,
-  `frame_buf` `only_a_whole_picture_is_marked_whole`,
+  marks the item's pictures with its mode (`Part::place`,
+  `SplitSyncedDecoder::place`, `paced_producer::to_paced_frame_as` →
+  `SharedFrame::placed`; a faded copy, `Held::at_gain`, keeps it),
+  `MaxPicture::side` passes it on as `Nv12Picture::place`, and the
+  compositor places a `Fit` picture by `aspect_fit` on every target: the
+  photo keeps its old geometry on the wall (a portrait photo pillarboxed,
+  never cropped), its bars now transparent. A song keeps MAX's fill. An
+  item decoded on the GPU (`video_decode` = gpu, off by default, never on
+  PP) is a ring frame placed the same (`GpuFrame::into_placed`, review item
+  1). Pinned: `paced_producer_tests_trim.rs::an_item_s_pictures_carry_its_mode_photo_or_video`,
+  `frame_buf` `only_an_item_s_picture_carries_its_mode`,
   `program_max_tests.rs::a_picture_is_the_jobs_own_frame_and_layout`,
   sp-gpu `a_whole_picture_is_aspect_fitted_on_every_target`,
   `convert_tests.rs::an_image_is_one_picture_fitted_into_1080p_with_no_pad`.

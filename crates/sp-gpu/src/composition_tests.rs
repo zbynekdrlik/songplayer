@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use sp_core::fit::{Fill, Placement, aspect_fit, fill_width};
+use sp_core::fit::{Fill, Place, Placement, aspect_fit, fill_width};
 
 use super::{
     CANVAS_HEIGHT, CANVAS_WIDTH, Composition, FHD_FIT, FHD_HEIGHT, FHD_TARGET, FHD_WIDTH, Fit,
@@ -20,7 +20,7 @@ fn nv12(id: u64, width: u32, height: u32) -> Nv12Picture<'static> {
         height,
         stride: width,
         data: &[],
-        whole: false,
+        place: sp_core::fit::Place::Target,
         gain_q8: 256,
     }
 }
@@ -96,10 +96,13 @@ fn a_4_by_3_picture_fills_max_s_whole_width() {
 #[test]
 fn a_whole_picture_is_aspect_fitted_on_every_target() {
     let photo = Side::Cpu(Nv12Picture {
-        whole: true,
+        place: Place::Fit,
         ..nv12(7, 1440, 1080)
     });
-    assert!(photo.whole() && !picture(7, 1440, 1080).whole());
+    assert_eq!(
+        (photo.place(), picture(7, 1440, 1080).place()),
+        (Place::Fit, Place::Target)
+    );
     let layers = Composition::Picture(photo).layers();
     assert_eq!(
         summary(&layers),
@@ -474,7 +477,7 @@ fn one_composition_is_placed_on_each_target_by_its_rule() {
 fn a_faded_picture_s_black_covers_the_whole_target() {
     let faded = |gain_q8| {
         Side::Cpu(Nv12Picture {
-            whole: true,
+            place: Place::Fit,
             gain_q8,
             ..nv12(7, 1440, 1080)
         })
@@ -549,7 +552,7 @@ fn a_side_is_an_uploaded_picture_or_a_ring_frame() {
 }
 
 /// #388 review: a photo decoded GPU-resident (`video_decode` = gpu) is a
-/// ring frame marked whole (`GpuFrame::into_whole`): MAX pillarboxes it as
+/// ring frame placed whole (`GpuFrame::into_placed`): MAX pillarboxes it as
 /// it does the CPU picture of the same photo, never filling its width; an
 /// unmarked ring frame keeps MAX's fill (#267). The mark is the frame's
 /// clone: the same slot and id.
@@ -557,10 +560,11 @@ fn a_side_is_an_uploaded_picture_or_a_ring_frame() {
 fn a_ring_frame_marked_whole_is_aspect_fitted_on_every_target() {
     let ring = FakeRing::new(1);
     let frame = ring_frame(&ring, 1440, 1080);
-    let photo = frame.clone().into_whole();
-    assert!(photo.is_whole() && !frame.is_whole());
+    let photo = frame.clone().into_placed(Place::Fit);
+    assert_eq!((photo.place(), frame.place()), (Place::Fit, Place::Target));
     assert!(photo.ptr_eq(&frame) && photo.id() == frame.id());
-    assert!(Side::Gpu(&photo).whole() && !Side::Gpu(&frame).whole());
+    assert_eq!(Side::Gpu(&photo).place(), Place::Fit);
+    assert_eq!(Side::Gpu(&frame).place(), Place::Target);
     let id = frame.id();
     let layers = Composition::Picture(Side::Gpu(&photo)).layers();
     assert_eq!(
@@ -703,3 +707,6 @@ fn the_clear_alpha_is_the_weight_of_the_black() {
     assert_eq!(fade(false, true, 300).clear_alpha(), 0.0, "all picture");
     assert_eq!(fade(false, true, 0).clear_alpha(), 1.0, "all black");
 }
+
+#[path = "composition_tests_place.rs"]
+mod place;

@@ -106,6 +106,7 @@ fn standing(end_ms: Option<u64>, still: bool) -> Part {
         item: None,
         xfade_ms: 0,
         hold_end: false,
+        place: sp_core::fit::Place::Target,
     }
 }
 
@@ -267,4 +268,27 @@ fn a_photo_whose_picture_comes_late_shows_it_from_its_start() {
     assert_eq!(answers[60..], [(2_000, 7)]);
     // A video item keeps #376's rule: its first picture at its own time.
     assert_eq!(first_answers(false), [(2_000, 7)]);
+}
+
+/// #392 gap 3: the decoder hands on the item's placement mode, photo or
+/// video alike; a song (no part) has the targets' own rule.
+#[test]
+fn the_decoder_names_the_item_s_placement() {
+    use sp_core::fit::Place;
+    for place in [Place::Fit, Place::Fill, Place::Stretch] {
+        let still = photo(Part {
+            place,
+            ..standing(Some(5_000), true)
+        });
+        assert_eq!(still.place(), place, "a photo");
+        let video = photo(Part {
+            place,
+            ..standing(None, false)
+        });
+        assert_eq!(video.place(), place, "a video");
+    }
+    let video = Box::new(Photo { next: 0 });
+    let audio = Box::new(Silence { next: 0 });
+    let song = SplitSyncedDecoder::with_audio_lead(video, audio, 250).expect("valid mocks");
+    assert_eq!(song.place(), Place::Target, "a song");
 }

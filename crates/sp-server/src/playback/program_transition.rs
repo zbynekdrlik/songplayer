@@ -60,7 +60,7 @@ use sp_core::genlock::{GENLOCK_GRID_FPS, grid_boundary_100ns, grid_index_100ns};
 use sp_core::nv12::{nv12_chroma_row, nv12_len};
 use sp_ndi::AudioFrame;
 
-use crate::playback::nv12_fit::aspect_fit;
+use crate::playback::nv12_fit::{Fill, Place, aspect_fit};
 use crate::playback::submit_handoff::SubmitJob;
 
 // #215 addendum 3 + #223: the fused, row-banded fit of both sides + blend —
@@ -467,49 +467,123 @@ fn nv12_whole(layout: Layout, len: usize) -> bool {
 /// and drawn by [`mix_nv12_into`] as one [`Side::Fitted`] of a picture: alone
 /// for a plain fit, or blended with the fade's other side as it is fitted
 /// (#215 addendum 3; both sides in the one pass since the #223 follow-up).
+///
+/// #392 gap 3: a presentation item's picture is placed by its mode
+/// ([`FitPlan::placed`]): whole as above (`Fit`, and a song's
+/// `Target`: the canvas's own rule), or covering the destination with the
+/// overflow cut off (`Fill`: the taps sample the picture's middle part,
+/// columns as well as rows), or stretched over it (`Stretch`). The fitted
+/// rectangle is then the whole destination: no bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FitPlan {
     src: Layout,
     dst: Layout,
+    /// #392 gap 3: the mode it places by.
+    place: Place,
     /// The fitted picture's rectangle in the destination, in luma pixels.
     x0: usize,
     y0: usize,
     width: u32,
     height: u32,
+    /// #392 gap 3: the rows of the picture scaled to `scaled` rows (the
+    /// rectangle's own height unless a cover cuts rows off) that the
+    /// rectangle shows from `crop` on.
+    rows: Crop,
     /// Per column of the rectangle: the luma tap.
     luma: Vec<Tap>,
     /// Per column of the rectangle's chroma (half its width): the chroma tap.
     chroma: Vec<Tap>,
 }
 
+/// #392 gap 3: which part of a picture scaled to `scaled` pixels along an
+/// axis a run of the fitted rectangle shows: from pixel `crop` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Crop {
+    crop: u32,
+    scaled: u32,
+}
+
+impl Crop {
+    /// Along an axis of `fill` whose placement covers `placed` pixels, of
+    /// which the destination keeps `kept` (under a 2×2 destination, its
+    /// size): the scaled size less what the cap took (the whole picture's
+    /// taps are then exactly the capped rectangle's, as before).
+    fn of(crop: u32, scaled: u32, placed: u32, kept: u32) -> Self {
+        Self {
+            crop,
+            scaled: scaled - (placed - kept),
+        }
+    }
+
+    /// The tap of pixel `d` of the rectangle's run along this axis of a
+    /// `src`-pixel source run; `halve` = on the half-size chroma grid (the
+    /// crop and the scaled size halved, both even).
+    fn tap(self, d: u32, src: u32, halve: bool) -> Tap {
+        let (crop, scaled) = if halve {
+            (self.crop / 2, self.scaled / 2)
+        } else {
+            (self.crop, self.scaled)
+        };
+        tap(crop + d, scaled, src)
+    }
+}
+
 impl FitPlan {
     /// The plan that fits a `src` picture into `dst`: placed like the preview
     /// letterbox places it (`nv12_fit::aspect_fit`), capped at a destination
-    /// too small for its 2×2 minimum.
+    /// too small for its 2×2 minimum. A song's picture: [`FitPlan::placed`]
+    /// by [`Place::Target`].
     pub fn new(src: Layout, dst: Layout) -> Self {
-        let place = aspect_fit(src.width, src.height, dst.width, dst.height);
-        let (width, height) = (place.w.min(dst.width), place.h.min(dst.height));
-        let luma = (0..width).map(|x| tap(x, width, src.width)).collect();
+        Self::placed(src, dst, Place::Target)
+    }
+
+    /// #392 gap 3: the plan that places a `src` picture into `dst` by
+    /// `place` (`sp_core::fit::Place::fill`; [`Place::Target`] = the
+    /// canvas's own rule, `aspect_fit`), capped at a destination too small
+    /// for its 2×2 minimum.
+    pub fn placed(src: Layout, dst: Layout, place: Place) -> Self {
+        let rule = |fill: Option<Fill>| {
+            fill.unwrap_or_else(|| {
+                Fill::whole(aspect_fit(src.width, src.height, dst.width, dst.height))
+            })
+        };
+        let fill = rule(place.fill(src.width, src.height, dst.width, dst.height));
+        let at = fill.place;
+        let (width, height) = (at.w.min(dst.width), at.h.min(dst.height));
+        let cols = Crop::of(fill.crop_left, fill.scaled_w, at.w, width);
+        let luma = (0..width).map(|x| cols.tap(x, src.width, false)).collect();
         let chroma = (0..width / 2)
-            .map(|x| tap(x, width / 2, src.width.div_ceil(2)))
+            .map(|x| cols.tap(x, src.width.div_ceil(2), true))
             .collect();
         Self {
             src,
             dst,
-            x0: place.off_x as usize,
-            y0: place.off_y as usize,
+            place,
+            x0: at.off_x as usize,
+            y0: at.off_y as usize,
             width,
             height,
+            rows: Crop::of(fill.crop_top, fill.scaled_h, at.h, height),
             luma,
             chroma,
         }
     }
 
-    /// Whether this plan fits a `src` picture into `dst` (#223: the canvas
-    /// keeps the plans used last, `program_canvas.rs`, and builds one for
-    /// another layout).
-    pub fn fits(&self, src: Layout, dst: Layout) -> bool {
-        self.src == src && self.dst == dst
+    /// Whether this plan places a `src` picture into `dst` by `place` (#223:
+    /// the canvas keeps the plans used last, `program_canvas.rs`, and builds
+    /// one for another layout; #392 gap 3: or another mode).
+    pub fn fits(&self, src: Layout, dst: Layout, place: Place) -> bool {
+        self.src == src && self.dst == dst && self.place == place
+    }
+
+    /// The luma tap of the rectangle's row `y`.
+    fn luma_row(&self, y: u32) -> Tap {
+        self.rows.tap(y, self.src.height, false)
+    }
+
+    /// The chroma tap of the rectangle's chroma row `y`.
+    fn chroma_row(&self, y: u32) -> Tap {
+        self.rows.tap(y, self.src.height.div_ceil(2), true)
     }
 
     /// The fitted rectangle `(x0, y0, width, height)` in destination pixels.
@@ -535,7 +609,7 @@ impl FitPlan {
         let (sh, dh) = (self.src.height as usize, self.dst.height as usize);
         let width = self.width as usize;
         for y in 0..self.height {
-            let row = tap(y, self.height, self.src.height);
+            let row = self.luma_row(y);
             let (r0, r1) = (&src[row.i0 * ss..], &src[row.i1 * ss..]);
             let at = (self.y0 + y as usize) * ds + self.x0;
             for (o, c) in out[at..at + width].iter_mut().zip(&self.luma) {
@@ -545,7 +619,7 @@ impl FitPlan {
         // The interleaved UV plane: half the rows, pairs of bytes per column.
         let (s_uv, d_uv) = (ss * sh, ds * dh);
         for y in 0..self.height / 2 {
-            let row = tap(y, self.height / 2, self.src.height.div_ceil(2));
+            let row = self.chroma_row(y);
             let (r0, r1) = (&src[s_uv + row.i0 * ss..], &src[s_uv + row.i1 * ss..]);
             let at = d_uv + (self.y0 / 2 + y as usize) * ds + self.x0;
             for (uv, c) in out[at..at + width]

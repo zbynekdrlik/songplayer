@@ -33,6 +33,11 @@
 //! the part of the target inside it, and its texture coordinates
 //! ([`Layer::uv_rect`]) show the part of the picture that lands there.
 //!
+//! #392 gap 3: a presentation item's picture carries its own mode
+//! ([`Side::place`]: whole, covering the target cut on either axis, or
+//! stretched), which every target applies instead of its own rule; a song's
+//! (`Place::Target`) keeps the target's.
+//!
 //! #279 P2: a side is a [`Side`]: a picture in CPU memory, uploaded into
 //! the side's texture [`Slot`] (what [`Composition::uploads`] lists), or a
 //! decoded picture in a ring slot ([`GpuFrame`]), sampled in place (what
@@ -41,7 +46,7 @@
 //! layer's texture coordinates are scaled into the slot
 //! ([`uv_in_texture`]).
 
-use sp_core::fit::{Fill, Placement, aspect_fit, fill_width};
+use sp_core::fit::{Fill, Place, Placement, aspect_fit, fill_width};
 
 use crate::picture::Nv12Picture;
 use crate::quad::{uv_in_texture, uv_rect};
@@ -182,13 +187,13 @@ impl<'a> Side<'a> {
         }
     }
 
-    /// #388: whether it is placed whole on every target: an uploaded
-    /// picture's [`Nv12Picture::whole`], a ring frame's
-    /// [`GpuFrame::is_whole`] (a photo decoded GPU-resident).
-    pub fn whole(&self) -> bool {
+    /// #388 / #392 gap 3: how it is placed on every target: an uploaded
+    /// picture's [`Nv12Picture::place`], a ring frame's [`GpuFrame::place`]
+    /// (a presentation item decoded GPU-resident).
+    pub fn place(&self) -> Place {
         match self {
-            Side::Cpu(picture) => picture.whole,
-            Side::Gpu(frame) => frame.is_whole(),
+            Side::Cpu(picture) => picture.place,
+            Side::Gpu(frame) => frame.place(),
         }
     }
 
@@ -267,7 +272,8 @@ pub struct Layer<'a> {
     /// #279 P2: the picture it draws: uploaded, or in a ring slot.
     pub side: Side<'a>,
     /// The part of the target the quad covers: inside the target, the
-    /// picture's whole placement unless its [`Fit`] cut rows off.
+    /// picture's whole placement unless its rule cut rows or (#392 gap 3, a
+    /// cover) columns off.
     pub place: Placement,
     /// #267: the part of the picture the quad shows, in texture coordinates
     /// (left, top, right, bottom; `[0, 0, 1, 1]` = the whole picture):
@@ -300,8 +306,9 @@ impl<'a> Composition<'a> {
 
     /// The quads to draw over a black `width`×`height` target, in draw
     /// order: the outgoing side, then the incoming one, each placed into
-    /// that target by `fit` (#388: a [`Side::whole`] picture by
-    /// [`Fit::Aspect`], whatever `fit`). A side of weight 0 is not drawn (and not
+    /// that target by `fit`, unless its own [`Side::place`] names a mode
+    /// (#388 / #392 gap 3: a presentation item's, whatever `fit`). A side of
+    /// weight 0 is not drawn (and not
     /// uploaded): the black has no layer, a plain picture one at weight 1.
     /// Whatever the target, the layers carry the same slots and sides
     /// (`pictures`, the tests' view).
@@ -309,8 +316,10 @@ impl<'a> Composition<'a> {
         self.sides()
             .map(|(slot, side, q8)| {
                 let picture = (side.width(), side.height());
-                let fit = if side.whole() { Fit::Aspect } else { fit };
-                let fill = fit.place(picture.0, picture.1, width, height);
+                let fill = side
+                    .place()
+                    .fill(picture.0, picture.1, width, height)
+                    .unwrap_or_else(|| fit.place(picture.0, picture.1, width, height));
                 Layer {
                     slot,
                     side,

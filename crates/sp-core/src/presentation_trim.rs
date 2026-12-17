@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fit::Place;
 use crate::seek_model::format_position;
 
 /// An item's points in ms of the file; `None` = the file's own start / end.
@@ -103,6 +104,45 @@ pub const END_HOLD_LABEL_SK: &str = "Na konci podržať posledný obrázok";
 /// Its tooltip.
 pub const END_HOLD_TOOLTIP_SK: &str = "Keď video dohrá a nič ďalšie sa nespustí samo, ostane na stene jeho celý posledný obrázok (zvuk sa stíši) a položka je pozastavená; ▶ ju pustí znova od začiatku. Inak sa stena stmaví.";
 
+/// #392 gap 3: the item row's choice of how its pictures are placed.
+pub const PLACE_LABEL_SK: &str = "Prispôsobenie";
+
+/// Its tooltip.
+pub const PLACE_TOOLTIP_SK: &str = "Ako sa obraz položky položí na stenu aj na ostatné výstupy: celý (po stranách priehľadné pruhy), vyplní celú plochu a presah sa oreže, alebo sa roztiahne na celú plochu bez zachovania pomeru strán.";
+
+/// #392 gap 3: the modes an item may choose, in the row's order.
+pub const ITEM_PLACES: [Place; 3] = [Place::Fit, Place::Fill, Place::Stretch];
+
+/// The refusal of a mode that is none of [`ITEM_PLACES`]' names.
+pub const PLACE_REFUSAL: &str = "Prispôsobenie je fit, fill alebo stretch.";
+
+/// #392 gap 3: an item's mode as the API and the store name it (`fit`,
+/// `fill`, `stretch`); a song's [`Place::Target`] is no item's and reads as
+/// the default `fit`.
+pub fn place_name(place: Place) -> &'static str {
+    match place {
+        Place::Target | Place::Fit => "fit",
+        Place::Fill => "fill",
+        Place::Stretch => "stretch",
+    }
+}
+
+/// The mode named `name` ([`place_name`]); `None` for any other text.
+pub fn place_of_name(name: &str) -> Option<Place> {
+    ITEM_PLACES
+        .into_iter()
+        .find(|place| place_name(*place) == name)
+}
+
+/// The row's option for a mode.
+pub fn place_label_sk(place: Place) -> &'static str {
+    match place {
+        Place::Target | Place::Fit => "Celý obrázok",
+        Place::Fill => "Vyplniť (orezať)",
+        Place::Stretch => "Roztiahnuť",
+    }
+}
+
 /// The longest fade an item may have.
 pub const MAX_FADE_MS: u64 = 10_000;
 
@@ -131,6 +171,10 @@ pub struct Part {
     /// going black; ▶ plays it again. Its picture never fades out
     /// ([`Part::picture_gain`]).
     pub hold_end: bool,
+    /// #392 gap 3: how the item's pictures are placed on every output, photo
+    /// or video ([`ITEM_PLACES`]); a song's is [`Place::Target`], each
+    /// target's own rule.
+    pub place: Place,
 }
 
 impl Part {

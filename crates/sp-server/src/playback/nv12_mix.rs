@@ -42,7 +42,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use super::{FitPlan, Layout, Q8_ONE, bilinear, nv12_whole, tap};
+use super::{FitPlan, Layout, Q8_ONE, bilinear, nv12_whole};
 use crate::playback::band_pool::BandPool;
 use crate::playback::program_canvas::uyva::{Cover, Rect};
 
@@ -466,7 +466,7 @@ impl FitPlan {
         };
         put.fill(&mut out[..a], 16);
         if let Some(y) = y {
-            let ty = tap(y as u32, self.height, self.src.height);
+            let ty = self.luma_row(y as u32);
             let ss = self.src.stride as usize;
             let (r0, r1) = (&src[ty.i0 * ss..], &src[ty.i1 * ss..]);
             for (o, c) in out[a..b].iter_mut().zip(self.luma.iter().skip(x)) {
@@ -493,7 +493,7 @@ impl FitPlan {
         };
         put.fill(&mut out[..a], 128);
         if let Some(y) = y {
-            let ty = tap(y as u32, self.height / 2, self.src.height.div_ceil(2));
+            let ty = self.chroma_row(y as u32);
             let ss = self.src.stride as usize;
             let s_uv = ss * self.src.height as usize;
             let (r0, r1) = (&src[s_uv + ty.i0 * ss..], &src[s_uv + ty.i1 * ss..]);

@@ -12,6 +12,7 @@
 use super::*;
 use crate::playback::band_pool::BandPool;
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::nv12_fit::Place;
 use crate::playback::submit_handoff::SubmitJob;
 use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 use sp_ndi::AudioFrame;
@@ -477,9 +478,17 @@ fn a_picture_that_is_not_whole_nv12_fits_as_the_black_canvas_alone() {
 #[test]
 fn a_plan_fits_exactly_its_own_pair_of_layouts() {
     let plan = FitPlan::new(L_4X2, tight(8, 2));
-    assert!(plan.fits(L_4X2, tight(8, 2)));
-    assert!(!plan.fits(L_4X2, tight(8, 4)), "another destination");
-    assert!(!plan.fits(tight(6, 2), tight(8, 2)), "another source");
+    assert!(plan.fits(L_4X2, tight(8, 2), Place::Target));
+    assert!(
+        !plan.fits(L_4X2, tight(8, 4), Place::Target),
+        "another destination"
+    );
+    assert!(
+        !plan.fits(tight(6, 2), tight(8, 2), Place::Target),
+        "another source"
+    );
+    // #392 gap 3: another mode is another plan.
+    assert!(!plan.fits(L_4X2, tight(8, 2), Place::Fill), "another mode");
 }
 
 #[test]
@@ -922,3 +931,6 @@ fn a_window_holds_its_outgoing_source_from_its_cut_to_its_end_while_its_cue_does
     assert!(!running.truncate(b(8)), "an open fade is only truncated");
     assert_eq!((running.cue, running.end_100ns), (Cue::Open, b(8)));
 }
+
+#[path = "program_transition_tests_place.rs"]
+mod place;

@@ -123,6 +123,8 @@ async fn a_play_takes_the_slideshow_s_hold_and_crossfade() {
         item: Some(item),
         xfade_ms,
         hold_end: false,
+        // #388: a photo is placed whole on every target.
+        place: sp_core::fit::Place::Fit,
     };
     let part = |n: usize| part_of(&pool, id, it[n].1, Some(it[n].0));
     // #392: off, a tap still crossfades by the presentation's fade (the

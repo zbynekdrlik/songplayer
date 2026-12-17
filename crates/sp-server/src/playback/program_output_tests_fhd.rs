@@ -516,7 +516,8 @@ fn a_4_by_3_picture_s_bars_reach_ndi_transparent() {
 #[test]
 fn a_faded_4_by_3_picture_fades_its_bars_in_black_on_ndi() {
     let (backend, mut out) = fhd_output();
-    let video = SharedFrame::faded(picture(1440, 1080, 1440, |_, _| 70, (128, 128)), true, 64);
+    let photo = picture(1440, 1080, 1440, |_, _| 70, (128, 128));
+    let video = SharedFrame::faded(photo, sp_core::fit::Place::Fit, 64);
     out.submit(ProgramJob::Source(source(1440, 1080, 1440, &video)));
     let alpha = wire_alpha(&backend, &out);
     for row in [0, 540, H - 1] {
@@ -549,7 +550,7 @@ fn the_bars_on_ndi_stay_studio_black_in_the_uyvy_plane() {
     for (gain, bar_alpha, y) in [(256, 0, 200), (64, 191, 70)] {
         let (backend, mut out) = fhd_output();
         let nv12 = picture(1440, 1080, 1440, |_, _| y, (90, 160));
-        let video = SharedFrame::faded(nv12, false, gain);
+        let video = SharedFrame::faded(nv12, sp_core::fit::Place::Target, gain);
         out.submit(ProgramJob::Source(source(1440, 1080, 1440, &video)));
         let uyva = wire_uyva(&backend, &out);
         for row in [0, 540, H - 1] {
@@ -573,3 +574,6 @@ fn the_bars_on_ndi_stay_studio_black_in_the_uyvy_plane() {
 fn flat_source(w: usize, h: usize, y: u8) -> ProgramJob {
     ProgramJob::Source(flat(w, h, y, (128, 128)))
 }
+
+#[path = "program_output_tests_fhd_place.rs"]
+mod place;

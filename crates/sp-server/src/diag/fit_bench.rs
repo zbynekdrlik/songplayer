@@ -127,7 +127,7 @@ pub fn run(width: u32, height: u32, frames: u32, bands: usize) -> FitBenchReport
     }
     let mut fade = Vec::with_capacity(frames as usize);
     for _ in 0..frames {
-        let side = Some((layout, &picture[..]));
+        let side = Some((layout, &picture[..], picture.place()));
         let t = Instant::now();
         let out = canvas.fade(side, side, Q8_ONE / 2, &pool);
         fade.push(micros(t));
