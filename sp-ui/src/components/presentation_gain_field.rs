@@ -1,13 +1,15 @@
 //! #389: Nastavenia "Zvuk playlistov" — one volume (dB) for every
 //! presentation, on top of each one's own. Saved with the form on change,
 //! sent only when it differs from the value the page loaded
-//! (`sp_core::presentation_gain::to_send`).
+//! (`sp_core::presentation_gain::to_send`). A blank or unreadable value (a
+//! number input reports "-" or "1e" as "") is refused in Slovak and the
+//! form's save is blocked: it is never sent as 0 dB (#403 review).
 
 use std::collections::HashMap;
 
 use leptos::prelude::*;
 use sp_core::presentation_gain::{
-    LABEL_SK, SETTING_PRESENTATION_GAIN_DB, TOOLTIP_SK, shown, to_send,
+    LABEL_SK, SETTING_PRESENTATION_GAIN_DB, TOOLTIP_SK, refusal, shown, to_send,
 };
 
 use crate::store::DashboardStore;
@@ -36,6 +38,11 @@ impl PresentationGainChoice {
         Self { stored, typed }
     }
 
+    /// Why the typed gain cannot be saved (`None`: it can).
+    pub(crate) fn refusal(self) -> Option<&'static str> {
+        refusal(&self.typed.get_untracked())
+    }
+
     /// Put the typed gain into the save's body, only when it changed.
     pub(crate) fn add(self, body: &mut HashMap<String, String>) {
         let loaded = self.stored.get_untracked();
@@ -61,5 +68,8 @@ pub(crate) fn PresentationGainField(state: PresentationGainChoice) -> impl IntoV
                 on:input=move |ev| state.typed.set(event_target_value(&ev))
             />
         </label>
+        <span class="settings-error" data-testid="settings-presentation-gain-error">
+            {move || refusal(&state.typed.get()).unwrap_or("")}
+        </span>
     }
 }

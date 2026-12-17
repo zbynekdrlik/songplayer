@@ -13,7 +13,14 @@
 //! destination) and an ASIO output (#233 lane 3, `asio_out.rs`, one worker
 //! per driver, its status under `asio` with a `note` when the driver's rate
 //! is not the network's or its buffer is over a third of a grid slot).
+//!
+//! #403: each output takes the block at its OWN gain (`entry.gain_db`,
+//! −60 … +12 dB), one `GainStage` per output id here, after the program's
+//! limiter (`output_gain.rs`: 0 dB passes the very same block, a change ramps
+//! over 50 ms, above 0 dB a limiter of its own). The program's NDI audio has
+//! its own stage (`program_ndi_gain_db`, set by the outputs task's pass).
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +30,7 @@ use sp_core::audio_outputs_save::{
     VBAN_CONVERTER, VBAN_NOT_BUILT, VBAN_NOT_STARTED, VBAN_RESOLVING, VBAN_UNRESOLVED,
 };
 use sp_core::dante_status::DanteFigures;
+use sp_ndi::AudioFrame;
 
 use crate::playback::asio_out::{AsioOut, AsioStatus};
 use crate::playback::asio_state::{Reason, buffer_note, output_rate_note};
@@ -32,6 +40,11 @@ use crate::playback::dante_device::{DanteLink, DanteParams};
 use crate::playback::vban_out::{VbanOut, VbanStatus};
 use crate::playback::vban_packet::base_send_latency_100ns;
 use crate::playback::vban_rate::{fft_delay_frames, low_latency_delay_frames};
+
+/// #403: one output's gain stage (a child: `playback/mod.rs` is at the cap).
+#[path = "output_gain.rs"]
+pub mod output_gain;
+use output_gain::GainStage;
 
 pub const STATE_RUNNING: &str = "running";
 pub const STATE_OPENING: &str = "opening";
@@ -112,6 +125,11 @@ pub struct OutputStatus {
     pub format: &'static str,
     pub channels: u32,
     pub delay_ms: u32,
+    /// #403: the output's own gain, dB (the entry's).
+    pub gain_db: f64,
+    /// #403 review: frames the output's own gain limiter scaled since its
+    /// stage was built (0 at or below 0 dB): a gain set too hot shows here.
+    pub gain_limited_frames: u64,
     pub latency_ms: f64,
     /// #289 step 0: the output device's own latency, ms, after SongPlayer
     /// hands it a block (ASIO / Dante: `asio.device_latency_ms`); `None` for
@@ -256,6 +274,8 @@ impl RunningOutput {
             format: e.vban.as_ref().map_or("int24", |v| v.format.as_str()),
             channels: 2,
             delay_ms: e.delay_ms,
+            gain_db: e.gain_db,
+            gain_limited_frames: 0,
             latency_ms: vban_latency_ms_at(
                 e.delay_ms,
                 self.built_rate,
@@ -308,6 +328,8 @@ impl RunningOutput {
             format: status.as_ref().map_or("", |s| s.sample_type),
             channels: 2,
             delay_ms: e.delay_ms,
+            gain_db: e.gain_db,
+            gain_limited_frames: 0,
             latency_ms: status.as_ref().map_or(0.0, |s| s.latency_ms),
             device_latency_ms: status.as_ref().and_then(|s| s.device_latency_ms),
             blocks_sent: snap.as_ref().map_or(0, |s| s.blocks_sent),
@@ -329,6 +351,14 @@ pub struct AudioOutputs {
     limiter_overs: AtomicU64,
     /// #289: `audio_low_latency` as the outputs task read it last.
     low_latency: AtomicBool,
+    /// #403: each output's gain stage, by its id (one for every running
+    /// output; a removed id's stage goes with it).
+    gains: Mutex<HashMap<String, GainStage>>,
+    /// #403: NDI `SP-program`'s audio gain stage.
+    /// `None` until the outputs task's first read of `program_ndi_gain_db`
+    /// (0 dB meanwhile): that read sets the stage AT the stored gain, no
+    /// ramp from 0 dB (#403 review item 3).
+    ndi_gain: Mutex<Option<GainStage>>,
 }
 
 impl Default for AudioOutputs {
@@ -346,6 +376,8 @@ impl AudioOutputs {
             problems: Mutex::new(Vec::new()),
             limiter_overs: AtomicU64::new(0),
             low_latency: AtomicBool::new(false),
+            gains: Mutex::new(HashMap::new()),
+            ndi_gain: Mutex::new(None),
         }
     }
 
@@ -371,12 +403,61 @@ impl AudioOutputs {
         self.limiter_overs.load(Ordering::Relaxed)
     }
 
-    /// Hand `block` to every running output (an `Arc` bump each; never waits).
+    /// Hand `block` to every running output (never waits): each at its own
+    /// gain (#403) — at 0 dB an `Arc` bump of the very block. A new output's
+    /// stage starts at its gain; a changed gain ramps; a removed output's
+    /// stage is dropped.
     pub fn offer(&self, block: &ProgramBlock) {
         let list = self.running();
-        for sink in list.iter().filter_map(|o| o.sink.as_ref()) {
-            sink.push(block.clone());
+        let mut gains = lock(&self.gains);
+        gains.retain(|id, _| list.iter().any(|o| o.entry.id == *id));
+        for o in list.iter() {
+            let Some(sink) = &o.sink else { continue };
+            let gain = o.entry.gain_db;
+            if !gains.contains_key(&o.entry.id) {
+                gains.insert(o.entry.id.clone(), GainStage::at(gain));
+            }
+            let Some(stage) = gains.get_mut(&o.entry.id) else {
+                continue;
+            };
+            stage.set_target_db(gain);
+            sink.push(stage.apply(block));
         }
+    }
+
+    /// #403: NDI `SP-program`'s audio of one boundary at its gain, in place
+    /// (`None`: the standby silence moves the ramp one block).
+    pub fn apply_ndi_gain(&self, frames: Option<&mut [AudioFrame]>) {
+        if let Some(stage) = lock(&self.ndi_gain).as_mut() {
+            stage.apply_frames(frames);
+        }
+    }
+
+    /// #403: ask NDI's audio for `db`: the first read is taken at once, a
+    /// later change ramps there; whether it changed (from 0 dB at first).
+    pub fn set_ndi_gain_db(&self, db: f64) -> bool {
+        let mut slot = lock(&self.ndi_gain);
+        let was = slot.as_ref().map_or(0.0, GainStage::target_db);
+        match slot.as_mut() {
+            Some(stage) => stage.set_target_db(db),
+            None => *slot = Some(GainStage::at(db)),
+        }
+        was != db
+    }
+
+    /// #403 review: frames NDI's own gain limiter scaled (0 before the
+    /// first read).
+    pub fn ndi_gain_limited_frames(&self) -> u64 {
+        lock(&self.ndi_gain)
+            .as_ref()
+            .map_or(0, GainStage::limited_frames)
+    }
+
+    /// #403: the gain NDI's audio is asked for, dB (0 before the first read).
+    pub fn ndi_gain_db(&self) -> f64 {
+        lock(&self.ndi_gain)
+            .as_ref()
+            .map_or(0.0, GainStage::target_db)
     }
 
     /// The list as it runs now (a snapshot).
@@ -418,9 +499,13 @@ impl AudioOutputs {
     /// with.
     pub fn status(&self) -> Vec<OutputStatus> {
         let network_rate = self.network_rate();
-        self.running()
-            .iter()
-            .map(|o| o.status(network_rate))
+        let list = self.running();
+        let gains = lock(&self.gains);
+        list.iter()
+            .map(|o| OutputStatus {
+                gain_limited_frames: gains.get(&o.entry.id).map_or(0, GainStage::limited_frames),
+                ..o.status(network_rate)
+            })
             .collect()
     }
 
@@ -436,3 +521,7 @@ impl AudioOutputs {
 #[cfg(test)]
 #[path = "audio_out_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "audio_out_tests_gain.rs"]
+mod tests_gain;

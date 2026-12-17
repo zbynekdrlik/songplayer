@@ -15,6 +15,9 @@ A kill is read in every shape a step can write it (review round 1 of the
 follow-up): `taskkill` with `/IM SongPlayer.exe` quoted or not and its flags
 in any order, and `Stop-Process` of SongPlayer (by name, or piped from
 `Get-Process`). Each pattern is applied to ONE line.
+
+#361: the app's exe and task are `MediaPlayer` now, and a box the deploy has
+not cut over yet still runs `SongPlayer`: both names are the app here.
 """
 
 import re
@@ -34,21 +37,22 @@ def _line(*parts: str) -> re.Pattern[str]:
     return re.compile("^" + "".join(f"(?=[^\n]*{part})" for part in parts), _FLAGS)
 
 
-_SONGPLAYER = r"\bSongPlayer\b"
-# Every way a step kills the SongPlayer process.
+# #361: the app's two names, the current one and the one before.
+_APP = r"\b(?:MediaPlayer|SongPlayer)\b"
+# Every way a step kills the app's process.
 _KILLS = (
-    _line(r"\btaskkill(?:\.exe)?\b", r'[/-]IM\s+"?SongPlayer\b'),
-    _line(r"\bStop-Process\b", _SONGPLAYER),
+    _line(r"\btaskkill(?:\.exe)?\b", r'[/-]IM\s+"?(?:MediaPlayer|SongPlayer)\b'),
+    _line(r"\bStop-Process\b", _APP),
 )
 # A kill, or the end of the scheduled task's instance (its process too).
 _STOPS = _KILLS + (
-    _line(r"\bStop-ScheduledTask\b", _SONGPLAYER),
-    _line(r"\bschtasks(?:\.exe)?\b", r"[/-]end\b", _SONGPLAYER),
+    _line(r"\bStop-ScheduledTask\b", _APP),
+    _line(r"\bschtasks(?:\.exe)?\b", r"[/-]end\b", _APP),
 )
 _STARTS = (
-    _line(r"\bschtasks(?:\.exe)?\b", r"[/-]run\b", _SONGPLAYER),
-    _line(r"\bStart-ScheduledTask\b", _SONGPLAYER),
-    _line(r"\bStart-Process\b", _SONGPLAYER),
+    _line(r"\bschtasks(?:\.exe)?\b", r"[/-]run\b", _APP),
+    _line(r"\bStart-ScheduledTask\b", _APP),
+    _line(r"\bStart-Process\b", _APP),
 )
 
 
@@ -116,19 +120,25 @@ def test_every_shape_of_a_kill_a_stop_and_a_start_is_read():
         'Stop-Process -Name "SongPlayer" -ErrorAction SilentlyContinue',
         "Get-Process SongPlayer -ErrorAction SilentlyContinue | Stop-Process -Force",
         "Stop-Process -Id (Get-Process -Name SongPlayer).Id -Force",
+        'taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null',
+        "taskkill -f -im mediaplayer.exe",
+        "Stop-Process -Name MediaPlayer -Force",
     ]
     others = [
         'taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null',
         'taskkill /F /IM "CLIProxyAPI.exe" 2>&1 | Out-Null',
         "Stop-Process -Name sp-audio-host -Force",
         "Get-Process SongPlayer -ErrorAction SilentlyContinue",
+        'Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue',
         "Wait-SongPlayerUp",
+        'Unregister-ScheduledTask -TaskName "SongPlayer" -Confirm:$false',
         'Write-Host "SongPlayer stopped"',
     ]
     task_ends = [
         'Stop-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue',
         "try { Stop-ScheduledTask -TaskName SongPlayer -ErrorAction Stop } catch { }",
         "schtasks /end /tn SongPlayer",
+        'Stop-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue',
     ]
     starts = [
         "schtasks.exe /run /tn SongPlayer",
@@ -136,6 +146,8 @@ def test_every_shape_of_a_kill_a_stop_and_a_start_is_read():
         'Start-ScheduledTask -TaskName "SongPlayer"',
         "Start-ScheduledTask SongPlayer",
         'Start-Process "C:\\Program Files\\SongPlayer\\SongPlayer.exe"',
+        'schtasks.exe /run /tn "MediaPlayer"',
+        "Start-ScheduledTask -TaskName MediaPlayer",
     ]
     for line in kills:
         assert _is_kill(line) and _is_stop(line), line
@@ -175,7 +187,8 @@ def test_every_kill_of_songplayer_on_snv_is_quiesced_first():
 def test_every_kill_of_songplayer_at_pp_is_quiesced_first():
     steps = _killing_steps((_WORKFLOWS / "deploy-pp.yml").read_text(encoding="utf-8"))
     assert len(steps) == 1, "Stop SongPlayer"
-    assert _stops(steps) == 2, "the task instance, then the process"
+    # #361: the task instance, then the process, of each name.
+    assert _stops(steps) == 4, "both task instances, then both processes"
     assert _unquiesced(steps[0]) == []
 
 

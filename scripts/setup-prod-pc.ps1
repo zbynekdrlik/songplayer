@@ -318,7 +318,7 @@ function Get-ProdPcNicGroups {
 
 # The dstack tag the standard is read at (the same as the crates' pin).
 function Get-ProdPcDstackTag {
-    return 'v0.6.283'
+    return 'v0.6.298'
 }
 
 # The sha256 of that file at that tag (the fixture's: the gate's Rust test
@@ -813,21 +813,23 @@ function Add-ProdPcLegEntryReview {
 # profiles are off, so it is the blocker firewall_off_with_dante_leg, the
 # code of SongPlayer's own check), or dstack's
 # standard: every profile on, its default actions Allow, every enabled Block
-# rule in dstack's group "dstack Dante leg" (issue 322, dstack#264, dstack
-# v0.6.123's tools/windows/dante-leg.ps1: the generic filter, the same on
-# every PC), which holds exactly its 10 rules by display name, every one
-# enabled Block, each bound to the Dante leg (InterfaceAlias Dante70) alone,
-# none naming SongPlayer.exe. The per-box group of dstack#155 is no longer
-# accepted (issue 322: every PC moved): an enabled Block rule of it is a
-# Block rule outside the group. This
-# script NEVER turns a profile off and never makes a group (dstack does):
-# anything else is a blocker naming what differs. The same "attempted" rule
-# as SongPlayer's own check (prod_env_firewall.rs): a profile on with no
-# group rule and no default Allow is a firewall that is simply on
-# (firewall_on), nothing more.
+# rule in dstack's group "dstack Dante leg" (issue 322, dstack#264, dstack's
+# tools/windows/dante-leg.ps1: the generic filter, the same on every PC),
+# which holds by display name exactly one of dstack's rule sets (issue 401:
+# the 12 of v0.6.295+, or the 10 made before it until dstack re-applies its
+# script on every PC), every one enabled Block, each bound to the Dante leg
+# (InterfaceAlias Dante70) alone, none naming the app's exe (MediaPlayer.exe,
+# or SongPlayer.exe before issue 361). The per-box group of dstack#155 is no
+# longer accepted (issue 322: every PC moved): an enabled Block rule of it is
+# a Block rule outside the group. This script NEVER turns a profile off and
+# never makes a group (dstack does): anything else is a blocker naming what
+# differs. The same "attempted" rule as SongPlayer's own check
+# (prod_env_firewall.rs): a profile on with no group rule and no default
+# Allow is a firewall that is simply on (firewall_on), nothing more.
 # The group is checked by NAME (and enabled Block, the adapter, no
-# SongPlayer.exe), never by its ports, addresses or programs: dstack's own
-# dante-leg.ps1 -Mode check is the full verdict of the rule shapes. A rule
+# MediaPlayer.exe / SongPlayer.exe), never by its ports, addresses or
+# programs: dstack's own dante-leg.ps1 -Mode check is the full verdict of
+# the rule shapes. A rule
 # of the group counts here whether enabled or not (a disabled one makes the
 # group incomplete); SongPlayer's in-process check sees only enabled Block
 # rules. A rule of the old group dstack155 is read only while it is an
@@ -844,11 +846,39 @@ function Get-ProdPcFirewallGroup {
     return 'dstack Dante leg'
 }
 
-# The generic group's rules by display name, as dstack v0.6.123's
-# dante-leg.ps1 (Get-DanteLegRules) creates them (issue 322; Rust's
+# The generic group's rules by display name, as dstack v0.6.295+'s
+# dante-leg.ps1 (Get-DanteLegRules, read at v0.6.298) creates them, in its
+# order (issues 322, 401; Rust's
 # sp_core::prod_env::firewall::DANTE_LEG_RULE_NAMES, a test compares them).
 function Get-ProdPcDanteLegRuleNames {
+    return @('dstack Dante leg: TCP in', 'dstack Dante leg: TCP out', 'dstack Dante leg: UDP in', 'dstack Dante leg: UDP in, ephemeral ports', 'dstack Dante leg: UDP out', 'dstack Dante leg: UDP out, from Dante''s ports', 'dstack Dante leg: svchost.exe UDP inbound', 'dstack Dante leg: svchost.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe UDP inbound', 'dstack Dante leg: mDNSResponder.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP inbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP outbound')
+}
+
+# The group's rules as dante-leg.ps1 made them before dstack v0.6.295 (no
+# UDP out rule). Accepted only until dstack re-applies its v0.6.295+ script
+# on every PC; then this list is deleted (issue 401; Rust's
+# DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, a test compares them).
+function Get-ProdPcDanteLegRuleNamesBefore0_6_295 {
     return @('dstack Dante leg: TCP in', 'dstack Dante leg: TCP out', 'dstack Dante leg: UDP in', 'dstack Dante leg: UDP in, ephemeral ports', 'dstack Dante leg: svchost.exe UDP inbound', 'dstack Dante leg: svchost.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe UDP inbound', 'dstack Dante leg: mDNSResponder.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP inbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP outbound')
+}
+
+# Issue 401: how the group's rule names differ from one of dstack's sets:
+# the set's names no rule has (Missing) and the rules no name of the set is
+# left for (Unexpected: a foreign name, or a second rule of one name).
+# Padding and case ignored, as for the group's own name.
+function Get-ProdPcRuleSetDifference {
+    param([string[]]$Wanted, [string[]]$Names)
+    $matched = @($Wanted | ForEach-Object { $false })
+    $unexpected = @()
+    foreach ($name in $Names) {
+        $slot = -1
+        for ($i = 0; $i -lt $Wanted.Count; $i++) {
+            if (-not $matched[$i] -and $name.Trim() -eq $Wanted[$i]) { $slot = $i; break }
+        }
+        if ($slot -ge 0) { $matched[$slot] = $true } else { $unexpected += $name }
+    }
+    $missing = @(for ($i = 0; $i -lt $Wanted.Count; $i++) { if (-not $matched[$i]) { $Wanted[$i] } })
+    return [pscustomobject]@{ Missing = $missing; Unexpected = $unexpected }
 }
 
 # Whether a rule of the facts' block_rules belongs to dstack's group (by its
@@ -931,15 +961,26 @@ function Add-ProdPcFirewallReview {
         $Blockers.Add((New-ProdPcBlocker 'unreadable:firewall_rules' "group rules read with no group of dstack's: $($unknown -join ', ')"))
     }
     $blocks = @($newRules | Where-Object { $true -eq (Get-ProdPcField $_ 'enabled') -and [string](Get-ProdPcField $_ 'action') -eq 'Block' })
-    $wanted = @(Get-ProdPcDanteLegRuleNames)
     $names = @($newRules | ForEach-Object { [string](Get-ProdPcField $_ 'display_name') })
-    $missing = @($wanted | Where-Object { $names -notcontains $_ })
-    $unexpected = @($names | Where-Object { $wanted -notcontains $_ })
-    if ($blocks.Count -ne $wanted.Count -or $blocks.Count -ne $newRules.Count -or $missing.Count -gt 0 -or $unexpected.Count -gt 0) {
+    # Issue 401: judged against the closest of dstack's rule sets (the
+    # fewest differences; the first, the current one, on a tie).
+    $closest = $null
+    $wanted = @()
+    foreach ($set in @((Get-ProdPcDanteLegRuleNames), (Get-ProdPcDanteLegRuleNamesBefore0_6_295))) {
+        $difference = Get-ProdPcRuleSetDifference -Wanted $set -Names $names
+        $count = $difference.Missing.Count + $difference.Unexpected.Count
+        if ($null -eq $closest -or $count -lt ($closest.Missing.Count + $closest.Unexpected.Count)) {
+            $closest = $difference
+            $wanted = @($set)
+        }
+    }
+    $missing = @($closest.Missing)
+    $unexpected = @($closest.Unexpected)
+    if ($blocks.Count -ne $newRules.Count -or $missing.Count -gt 0 -or $unexpected.Count -gt 0) {
         $detail = ''
         if ($missing.Count -gt 0) { $detail += "; missing: $($missing -join ', ')" }
         if ($unexpected.Count -gt 0) { $detail += "; not dstack's: $($unexpected -join ', ')" }
-        $Blockers.Add((New-ProdPcBlocker 'firewall_group_incomplete' "the group dstack Dante leg holds $($newRules.Count) rule(s), $($blocks.Count) of them enabled Block: dstack's generic filter wants exactly its $($wanted.Count), all enabled Block$detail"))
+        $Blockers.Add((New-ProdPcBlocker 'firewall_group_incomplete' "the group dstack Dante leg holds $($newRules.Count) rule(s), $($blocks.Count) of them enabled Block: dstack's generic filter (the closest of dante-leg.ps1's rule sets) wants exactly its $($wanted.Count), all enabled Block$detail"))
     }
     $unbound = @($groupRules | Where-Object {
             $aliases = @(Get-ProdPcList $_ 'interface_alias')
@@ -949,10 +990,12 @@ function Add-ProdPcFirewallReview {
         $Blockers.Add((New-ProdPcBlocker 'firewall_group_interface' "rules of dstack's group not bound to the Dante leg (Dante70) alone: $($unbound -join ', ')"))
     }
     $songplayer = @($groupRules | Where-Object {
-            @(Get-ProdPcList $_ 'programs' | Where-Object { ([string]$_ -split '[\\/]')[-1] -eq 'SongPlayer.exe' }).Count -gt 0
+            # Issue 361: the app's exe is MediaPlayer.exe; SongPlayer.exe is
+            # its name before (case ignored, -contains).
+            @(Get-ProdPcList $_ 'programs' | Where-Object { @('MediaPlayer.exe', 'SongPlayer.exe') -contains ([string]$_ -split '[\\/]')[-1] }).Count -gt 0
         } | ForEach-Object { [string](Get-ProdPcField $_ 'name') })
     if ($songplayer.Count -gt 0) {
-        $Blockers.Add((New-ProdPcBlocker 'firewall_group_songplayer' "rules of dstack's group name SongPlayer.exe (it holds the native Dante device): $($songplayer -join ', ')"))
+        $Blockers.Add((New-ProdPcBlocker 'firewall_group_songplayer' "rules of dstack's group name the app's exe, MediaPlayer.exe or SongPlayer.exe (it holds the native Dante device): $($songplayer -join ', ')"))
     }
 }
 
@@ -1227,22 +1270,29 @@ function Get-ProdPcUserAppData {
 }
 
 # Where the SoundGrid driver hosted by SongPlayer reads its preferences:
-# the %APPDATA% of the user the SongPlayer scheduled task runs as (the
-# deploy's runner may be another user); with no task yet (a new PC), the
-# user running this script.
+# the %APPDATA% of the user the app's scheduled task runs as (the deploy's
+# runner may be another user); with no task yet (a new PC), the user
+# running this script. Issue 361: the task is MediaPlayer; a box the deploy
+# has not cut over yet (this script runs before the task moves) still has
+# SongPlayer's.
 function Resolve-SoundGridPreferencesPath {
     $relative = 'Waves Audio\Preferences\SoundGrid.Driver.preferences'
     $me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-    $tasks = @(Get-ScheduledTask -TaskName 'SongPlayer' -ErrorAction SilentlyContinue)
-    if ($tasks.Count -gt 1) { throw "$($tasks.Count) scheduled tasks are named SongPlayer: which user SongPlayer runs as is unclear" }
+    $taskName = 'MediaPlayer'
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)
+    if ($tasks.Count -eq 0) {
+        $taskName = 'SongPlayer'
+        $tasks = @(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)
+    }
+    if ($tasks.Count -gt 1) { throw "$($tasks.Count) scheduled tasks are named ${taskName}: which user the app runs as is unclear" }
     if ($tasks.Count -eq 0) {
         return [pscustomobject]@{
-            User = "$($me.Name) (no SongPlayer task yet: the user running this script)"
+            User = "$($me.Name) (no MediaPlayer or SongPlayer task yet: the user running this script)"
             Path = (Join-Path ([Environment]::GetFolderPath('ApplicationData')) $relative)
         }
     }
     $userId = [string]$tasks[0].Principal.UserId
-    if ($userId -eq '') { throw 'the SongPlayer task names no user' }
+    if ($userId -eq '') { throw "the $taskName task names no user" }
     if ($userId -match '^S-1-') {
         $sid = $userId
     } else {
@@ -1253,7 +1303,7 @@ function Resolve-SoundGridPreferencesPath {
     } else {
         $appData = Get-ProdPcUserAppData -Sid $sid
     }
-    return [pscustomobject]@{ User = "$userId (the SongPlayer task's user)"; Path = (Join-Path $appData $relative) }
+    return [pscustomobject]@{ User = "$userId (the $taskName task's user)"; Path = (Join-Path $appData $relative) }
 }
 
 function Read-ProdPcSoundGrid {

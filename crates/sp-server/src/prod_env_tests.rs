@@ -5,7 +5,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use sp_core::prod_env::firewall::FirewallDefaults;
+use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults};
 use sp_core::prod_env::network::NetProblem;
 use sp_core::prod_env::{
     EnvProblem, EnvironmentStatus, FirewallProfile, FirewallState, Unreadable,
@@ -32,7 +32,9 @@ fn production() -> EnvFacts {
         firewall: [Some(true); 3],
         firewall_defaults: [Some(ALLOW_DEFAULTS); 3],
         firewall_rules: Some(firewall::BlockRules {
-            dante_leg: 10,
+            dante_leg: DANTE_LEG_RULE_NAMES_BEFORE_0_6_295
+                .map(str::to_string)
+                .to_vec(),
             outside: Vec::new(),
         }),
         audio: audio::production_example(),
@@ -501,7 +503,7 @@ fn the_status_carries_every_fact_and_problem() {
         firewall: [Some(true), None, Some(false)],
         firewall_defaults: [Some(WINDOWS_DEFAULTS), None, Some(WINDOWS_DEFAULTS)],
         firewall_rules: Some(firewall::BlockRules {
-            dante_leg: 1,
+            dante_leg: vec!["dstack Dante leg: TCP in".to_string()],
             outside: vec!["Block X".to_string()],
         }),
         audio: audio::production_example(),

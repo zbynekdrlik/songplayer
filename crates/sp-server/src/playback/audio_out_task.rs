@@ -27,6 +27,12 @@
 //! latency and its converter's padding change), never a restart. An ASIO /
 //! Dante output is kept: its servo's target is still two slots (the switch
 //! does not reach it yet, see `audio-outputs.md`).
+//!
+//! #403: an entry whose only change is its name OR its gain is KEPT (a
+//! rebuild would be a gap: a VBAN counter jump, an ASIO / Dante reopen): the
+//! fan-out's gain stage ramps to the new gain (`audio_out.rs`), one INFO per
+//! change. The pass also reads `program_ndi_gain_db` and asks NDI's audio
+//! for it (one INFO per change; a failed read changes nothing).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,7 +45,9 @@ use tracing::{info, warn};
 
 use crate::playback::asio_out::{AsioOut, run_asio_worker};
 use crate::playback::audio_out::{AudioOutputs, OutputSink, OutputStatus, RunningOutput};
-use crate::playback::audio_out_config::{OutputsSettings, load, load_low_latency};
+use crate::playback::audio_out_config::{
+    OutputsSettings, load, load_low_latency, load_ndi_gain_db,
+};
 use crate::playback::audio_out_migrate::{MigrationOutcome, migrate_vban_settings};
 use crate::playback::dante_device::{DanteDevice, DanteLink, DanteParams};
 use crate::playback::vban_out::{VbanConfig, VbanOut, needs_resolve, resolve_dest};
@@ -75,11 +83,13 @@ pub fn build_rate(entry: &OutputEntry, network_rate: u32) -> u32 {
     }
 }
 
-/// Whether a running output's entry is the wanted one up to its name: a new
-/// name only relabels the output, its thread runs on.
-pub fn same_but_name(running: &OutputEntry, wanted: &OutputEntry) -> bool {
+/// Whether a running output's entry is the wanted one up to its name and
+/// its gain: a new name only relabels the output, a new gain (#403) only
+/// ramps its level; its thread runs on.
+pub fn same_but_name_or_gain(running: &OutputEntry, wanted: &OutputEntry) -> bool {
     let relabelled = OutputEntry {
         name: wanted.name.clone(),
+        gain_db: wanted.gain_db,
         ..running.clone()
     };
     relabelled == *wanted
@@ -115,7 +125,7 @@ pub fn plan_at(
     for w in wanted {
         let rate = build_rate(w, network_rate);
         let same = (0..running.len()).find(|&i| {
-            same_but_name(&running[i].entry, w)
+            same_but_name_or_gain(&running[i].entry, w)
                 && running[i].built_rate == rate
                 && !running[i].start_failed()
                 && built_at(&running[i], low_latency)
@@ -158,6 +168,7 @@ pub async fn apply(
     for (entry, step) in settings.entries.iter().zip(&plan.steps) {
         let output = match *step {
             Step::Keep(i) => {
+                log_gain(&running[i].entry, entry.gain_db);
                 let mut kept = running[i].clone();
                 kept.entry = entry.clone();
                 refresh_vban(&kept, resolved).await;
@@ -288,6 +299,15 @@ pub async fn tick(
             ),
         }
     }
+    match load_ndi_gain_db(pool).await {
+        Ok(db) => {
+            let was = outputs.ndi_gain_db();
+            if outputs.set_ndi_gain_db(db) {
+                log_ndi_gain(was, db);
+            }
+        }
+        Err(e) => warn!(%e, "audio outputs: reading program_ndi_gain_db failed"),
+    }
     match (load(pool).await, load_low_latency(pool).await) {
         (Ok(settings), Ok(low_latency)) => {
             log_low_latency(outputs.low_latency(), low_latency);
@@ -399,6 +419,28 @@ fn log_low_latency(was: bool, now: bool) {
 }
 
 #[cfg_attr(test, mutants::skip)] // logging only
+fn log_gain(running: &OutputEntry, gain_db: f64) {
+    if running.gain_db != gain_db {
+        info!(
+            id = %running.id,
+            name = %running.name,
+            from_db = running.gain_db,
+            to_db = gain_db,
+            "audio output: gain changed — it ramps there over 50 ms, the output runs on"
+        );
+    }
+}
+
+#[cfg_attr(test, mutants::skip)] // logging only; the change is set_ndi_gain_db's (tested)
+fn log_ndi_gain(from_db: f64, to_db: f64) {
+    info!(
+        from_db,
+        to_db,
+        "program NDI audio: gain changed — the first read is taken at once, a later change ramps over 50 ms"
+    );
+}
+
+#[cfg_attr(test, mutants::skip)] // logging only
 fn log_started(entry: &OutputEntry, rate: u32) {
     info!(
         id = %entry.id,
@@ -406,6 +448,7 @@ fn log_started(entry: &OutputEntry, rate: u32) {
         kind = entry.kind.as_str(),
         rate,
         delay_ms = entry.delay_ms,
+        gain_db = entry.gain_db,
         "audio output: started"
     );
 }

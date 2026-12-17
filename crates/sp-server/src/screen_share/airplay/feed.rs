@@ -1,0 +1,443 @@
+//! #364: UxPlay's two RTP streams → one share session (`ShareShared`).
+//!
+//! - **The session:** the first packet while nobody shares claims the share
+//!   for [`SHARER_NAME`] on the LAN path; 3 s with no packet
+//!   ([`IDLE_END_US`]) releases it. While a notebook shares, the phone is
+//!   refused (counted by the share), and asked again at most every 2 s.
+//! - **Stamps — the phone's own clock** (ROZHODNUTÉ #364 round 8, which
+//!   replaced every rule that inferred timing from ARRIVAL): the patched
+//!   UxPlay (`scripts/uxplay/patches/0001-…`) stamps BOTH forwarded streams
+//!   with the phone-clock time it renders them at (phone NTP + its one
+//!   `remote_clock_offset`), and the payloaders (`timestamp-offset=0
+//!   perfect-rtptime=false`) send that time × 90 000 / × 44 100 mod 2^32.
+//!   In units of 1 / [`UNITS_PER_S`] s (a video tick is 49, a sound tick
+//!   100) both RTP times are therefore the SAME clock mod 2^32 units
+//!   (973.9 s): each stamp is unwrapped to the value nearest the session's
+//!   newest one ([`SessionTimeline`]), so picture and sound stand on one
+//!   axis whatever their unrelated 32-bit numbers.
+//!   - **ONE offset**, phone time → local time, is set once, at the
+//!     session's first packet, from its arrival. Arrival never moves it
+//!     again, so picture and sound keep the phone's own relation exactly
+//!     (lipsync by construction), and the phone's drift against the PC
+//!     moves both alike.
+//!   - **One rule**: a stamp more than [`RELAY_US`] (1 s) off its arrival,
+//!     either way and in either stream, re-lays that single offset on it for
+//!     both (UxPlay re-laying its own offset, a phone clock drifted a whole
+//!     second; counted in `relays`) — judged only on a stamp at or past the
+//!     session's NEWEST phone time. An older one is late data (a stalled
+//!     stream's backlog between the other stream's on-time packets): it keeps
+//!     its own time, is dropped as late downstream and never re-lays. Only
+//!     when nothing reached the newest time for over 1 s of arrivals (UxPlay
+//!     laid its offset BACK) is an older stamp judged too.
+//!   - A new SSRC (UxPlay's pipeline started again, `new_streams`) restarts
+//!     the depacketizer and forgets the sound's continuity, never the
+//!     timeline: its stamps are on the same phone clock.
+//! - **Sound:** L16 big-endian stereo → `f32`. The stamps are the phone's
+//!   NTP time, so they step a tick or so against the frames (UxPlay
+//!   re-anchors its sound clock at every sync packet, `rtpL16pay` truncates a
+//!   split's time): a hole or overlap under [`JITTER_FRAMES`] (half an
+//!   AAC-ELD frame) is no loss — the sound runs on continuous, the next stamp
+//!   re-seated on the packet's own end (a steady rate difference between the
+//!   phone's sound clock and its NTP time never adds up). A larger hole (a
+//!   lost frame) is filled with silence of exactly its length (the buffer
+//!   fades around it); sound at or behind the stamps already taken is dropped
+//!   until the stamps are new again (the next frame's stamp never moves
+//!   back); a hole or overlap over 1 s is neither filled nor dropped (the
+//!   next frame's stamp is forgotten, NO timeline moves), and so is the
+//!   first packet after a re-lay or a new sound stream. Every join that is
+//!   not continuous — a drop, a lost piece under [`JITTER_FRAMES`] (at least
+//!   [`SPLICE_MIN_FRAMES`]), a jump over 1 s, a re-lay, a new sound stream —
+//!   is faded across (`ShareShared::splice_audio`), as a fill is; the
+//!   stamps' own tick steps are not.
+//! - **Picture:** [`H264Depay`]'s Annex B units, key flag included; each
+//!   unit stamped at its own RTP time. A unit the depacketizer dropped, or a
+//!   restart of the depacketizer (a new SSRC or a far jump of the sequence),
+//!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
+
+use std::sync::Arc;
+
+use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
+use tracing::{info, warn};
+
+use super::h264_depay::{Event, Events, H264Depay};
+use super::rtp;
+use crate::screen_share::ShareShared;
+use crate::screen_share::audio_stage::SharePath;
+use crate::screen_share::video::AccessUnit;
+
+/// The sharer's name on the share's status and log.
+pub const SHARER_NAME: &str = "iPhone / iPad (AirPlay)";
+/// The RTP clock of `rtph264pay`.
+pub const VIDEO_CLOCK: i64 = 90_000;
+/// UxPlay's L16 sound (`-artp`: S16BE, 44.1 kHz, stereo).
+pub const AUDIO_RATE: u32 = 44_100;
+/// No packet for this long ends the session, µs.
+pub const IDLE_END_US: i64 = 3_000_000;
+/// A refused claim is asked again after this long, µs.
+pub const REFUSED_RETRY_US: i64 = 2_000_000;
+/// One L16 stereo frame, bytes (two channels of two bytes).
+pub const FRAME_BYTES: usize = 4;
+/// A sound hole or overlap longer than this is neither filled nor dropped, µs.
+pub const MAX_FILL_US: i64 = 1_000_000;
+/// A stamp further than this from its arrival re-lays the offset, µs.
+pub const RELAY_US: i64 = 1_000_000;
+/// A sound hole or overlap under this many frames is the stamps' own jitter
+/// (half an AAC-ELD frame of 480): the sound runs on continuous.
+pub const JITTER_FRAMES: i64 = 240;
+/// A hole under [`JITTER_FRAMES`] of at least this many frames is a lost
+/// piece of a packet (an L16 split's remainder is tens of frames), never the
+/// stamps' own 1–2-tick step: the sound joins at a splice.
+pub const SPLICE_MIN_FRAMES: i64 = 8;
+/// The common clock of both RTP times: the least common multiple of
+/// 90 000 and 44 100 Hz, so a tick of either is a whole number of units.
+pub const UNITS_PER_S: i64 = 4_410_000;
+/// Units per tick of the picture's 90 kHz clock.
+pub const VIDEO_UNITS: i64 = UNITS_PER_S / VIDEO_CLOCK;
+/// Units per tick of the sound's 44.1 kHz clock.
+pub const AUDIO_UNITS: i64 = UNITS_PER_S / AUDIO_RATE as i64;
+
+/// What a stamp did to the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Laid {
+    /// Placed by the offset as it stands.
+    Kept,
+    /// Older than the session's newest stamp: late data, placed by the
+    /// offset as it stands, never judged.
+    Late,
+    /// The session's first packet: the offset is set from its arrival.
+    Anchored,
+    /// More than [`RELAY_US`] off its arrival: the offset was laid afresh on
+    /// it (both streams move).
+    Relaid,
+}
+
+/// The session's ONE timeline: local time = phone time + offset (module doc).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SessionTimeline {
+    /// Local µs − phone µs.
+    offset: i64,
+    /// The newest phone time (units; each stamp unwraps nearest it) and
+    /// when it arrived (µs).
+    newest: Option<(i64, i64)>,
+}
+
+impl SessionTimeline {
+    /// The stamp of an RTP time `ts` whose tick is `units` units long
+    /// ([`VIDEO_UNITS`] / [`AUDIO_UNITS`]), arrived at `arrival` µs.
+    pub fn stamp(&mut self, units: i64, ts: u32, arrival: i64) -> (i64, Laid) {
+        let raw = i64::from(ts) * units;
+        let Some((newest, newest_at)) = self.newest else {
+            self.newest = Some((raw, arrival));
+            self.offset = arrival - to_us(raw);
+            return (arrival, Laid::Anchored);
+        };
+        // the value ≡ raw (mod 2^32 units) nearest the newest stamp
+        let phone = newest + i64::from((raw - newest) as u32 as i32);
+        let stamp = to_us(phone) + self.offset;
+        if phone < newest && arrival - newest_at <= RELAY_US {
+            return (stamp, Laid::Late);
+        }
+        self.newest = Some((phone, arrival));
+        if (stamp - arrival).abs() > RELAY_US {
+            self.offset = arrival - to_us(phone);
+            return (arrival, Laid::Relaid);
+        }
+        (stamp, Laid::Kept)
+    }
+}
+
+/// Phone time in units → µs.
+fn to_us(units: i64) -> i64 {
+    units * 1_000_000 / UNITS_PER_S
+}
+
+/// What the feed counted (`status.share.airplay`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeedCounts {
+    pub video_packets: u64,
+    pub audio_packets: u64,
+    pub bad_packets: u64,
+    pub sessions: u64,
+    pub refused: u64,
+    pub filled_frames: u64,
+    pub stale_frames: u64,
+    pub relays: u64,
+    /// New RTP streams (a new SSRC) inside a session.
+    pub new_streams: u64,
+}
+
+/// See the module doc.
+pub struct Feed {
+    shared: Arc<ShareShared>,
+    generation: Option<u64>,
+    last_packet_us: i64,
+    refused_at: Option<i64>,
+    depay: H264Depay,
+    timeline: SessionTimeline,
+    /// The next sound frame's stamp, µs.
+    audio_next: Option<i64>,
+    /// The sound's next push joins discontinuously (a drop, a lost piece, a
+    /// jump, a re-lay, a new stream): it is a splice.
+    audio_dropped: bool,
+    /// Each stream's SSRC: a new one is a new stream on its own clock.
+    video_ssrc: Option<u32>,
+    audio_ssrc: Option<u32>,
+    events: Events,
+    samples: Vec<f32>,
+    pub counts: FeedCounts,
+}
+
+impl Feed {
+    pub fn new(shared: Arc<ShareShared>) -> Self {
+        Self {
+            shared,
+            generation: None,
+            last_packet_us: 0,
+            refused_at: None,
+            depay: H264Depay::default(),
+            timeline: SessionTimeline::default(),
+            audio_next: None,
+            audio_dropped: false,
+            video_ssrc: None,
+            audio_ssrc: None,
+            events: Events::default(),
+            samples: Vec::new(),
+            counts: FeedCounts::default(),
+        }
+    }
+
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
+    pub fn depay_counts(&self) -> super::h264_depay::DepayCounts {
+        self.depay.counts
+    }
+
+    /// The session, claimed now if there is none.
+    fn session(&mut self, now_us: i64) -> Option<u64> {
+        if let Some(g) = self.generation {
+            if self.shared.session().is_some_and(|s| s.generation == g) {
+                return Some(g);
+            }
+            // Ended from outside (a stop): start afresh.
+            self.generation = None;
+        }
+        if self
+            .refused_at
+            .is_some_and(|t| now_us - t < REFUSED_RETRY_US)
+        {
+            return None;
+        }
+        let hello = Hello {
+            kind: "hello".to_string(),
+            name: SHARER_NAME.to_string(),
+            video: VideoHello {
+                codec: "avc1".to_string(),
+                width: 0,
+                height: 0,
+            },
+            audio: Some(AudioHello {
+                rate: AUDIO_RATE,
+                channels: AUDIO_CHANNELS as u32,
+            }),
+        };
+        match self.shared.claim_on(&hello, SharePath::Lan) {
+            Ok(g) => {
+                info!(
+                    generation = g,
+                    sharer = SHARER_NAME,
+                    "airplay: share session started"
+                );
+                self.counts.sessions += 1;
+                self.refused_at = None;
+                self.generation = Some(g);
+                self.depay.new_session();
+                self.timeline = SessionTimeline::default();
+                self.audio_next = None;
+                self.audio_dropped = false;
+                self.video_ssrc = None;
+                self.audio_ssrc = None;
+                Some(g)
+            }
+            Err(on) => {
+                if self.refused_at.is_none() {
+                    warn!(sharing = %on, "airplay: refused — another sharer is on the share");
+                }
+                self.counts.refused += 1;
+                self.refused_at = Some(now_us);
+                None
+            }
+        }
+    }
+
+    /// One datagram from the video port.
+    pub fn on_video(&mut self, datagram: &[u8], now_us: i64) {
+        let Ok(p) = rtp::parse(datagram) else {
+            self.counts.bad_packets += 1;
+            return;
+        };
+        self.counts.video_packets += 1;
+        self.last_packet_us = now_us;
+        let Some(g) = self.session(now_us) else {
+            return;
+        };
+        if self.video_ssrc.is_some_and(|s| s != p.ssrc) {
+            // the depacketizer restarts on it; the timeline stays
+            self.counts.new_streams += 1;
+        }
+        self.video_ssrc = Some(p.ssrc);
+        self.depay.push(&p, &mut self.events);
+        let (ts_us, laid) = self.timeline.stamp(VIDEO_UNITS, p.timestamp, now_us);
+        self.note(laid, false);
+        for e in self.events.0.drain(..) {
+            let u = match e {
+                Event::Gap => {
+                    self.shared.video_gap(g);
+                    continue;
+                }
+                Event::Unit(u) => u,
+            };
+            // A unit a later packet closed is stamped at its OWN time.
+            let back = i64::from(p.timestamp.wrapping_sub(u.timestamp) as i32);
+            let au = AccessUnit {
+                key: u.key,
+                ts_us: ts_us - back * 1_000_000 / VIDEO_CLOCK,
+                data: u.data,
+            };
+            self.shared.push_video(g, au, now_us);
+        }
+    }
+
+    /// One datagram from the sound port.
+    pub fn on_audio(&mut self, datagram: &[u8], now_us: i64) {
+        let Ok(p) = rtp::parse(datagram) else {
+            self.counts.bad_packets += 1;
+            return;
+        };
+        if p.payload.len() % FRAME_BYTES != 0 {
+            self.counts.bad_packets += 1;
+            return;
+        }
+        self.counts.audio_packets += 1;
+        self.last_packet_us = now_us;
+        let Some(g) = self.session(now_us) else {
+            return;
+        };
+        if self.audio_ssrc.is_some_and(|s| s != p.ssrc) {
+            self.counts.new_streams += 1;
+            self.audio_next = None;
+            self.audio_dropped = true;
+        }
+        self.audio_ssrc = Some(p.ssrc);
+        let (ts_us, laid) = self.timeline.stamp(AUDIO_UNITS, p.timestamp, now_us);
+        self.note(laid, true);
+        let frames = (p.payload.len() / FRAME_BYTES) as i64;
+        let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
+        let Some(next_us) = self.audio_next else {
+            let next = ts_us + frame_us(frames);
+            return self.push_pcm(g, ts_us, p.payload, next);
+        };
+        let ahead = ts_us - next_us;
+        if !(-MAX_FILL_US..=MAX_FILL_US).contains(&ahead) {
+            // a hole or an overlap too long to fill or drop: neither, and no
+            // timeline moves
+            warn!(
+                jump_ms = ahead / 1000,
+                "airplay: a sound hole over 1 s — not filled"
+            );
+            self.audio_dropped = true;
+            let next = ts_us + frame_us(frames);
+            return self.push_pcm(g, ts_us, p.payload, next);
+        }
+        let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
+        let own_end = ts_us + frame_us(frames);
+        let (at, skip, next) = if hole.abs() < JITTER_FRAMES {
+            // the stamps' own jitter: the sound runs on continuous, and the
+            // next stamp is the packet's own end, so a steady rate
+            // difference between the phone's sound clock and its NTP time
+            // never adds up; a lost piece of a packet joins at a splice
+            if hole >= SPLICE_MIN_FRAMES {
+                self.audio_dropped = true;
+            }
+            (next_us, 0, own_end)
+        } else {
+            // a hole (> 0) is filled, an overlap (< 0) dropped; |hole| ≥
+            // JITTER_FRAMES here, so exactly one of the two is non-zero
+            let fill = hole.max(0);
+            if fill != 0 {
+                self.shared.push_silence(g, next_us, fill as u32);
+                self.counts.filled_frames += fill as u64;
+            } else {
+                // an overlap: what is left of the packet joins at a splice
+                self.audio_dropped = true;
+            }
+            let skip = (-hole).clamp(0, frames);
+            self.counts.stale_frames += skip as u64;
+            // the next frame's stamp never moves back: an overlap is
+            // dropped until the stamps are new again
+            (ts_us, skip, own_end.max(next_us))
+        };
+        let rest = &p.payload[skip as usize * FRAME_BYTES..];
+        self.push_pcm(g, at + frame_us(skip), rest, next);
+    }
+
+    /// What a stamp did: a re-lay is counted and forgets the next sound
+    /// frame's stamp (no fill or drop across the move).
+    fn note(&mut self, laid: Laid, sound: bool) {
+        if laid != Laid::Relaid {
+            return;
+        }
+        warn!(
+            sound,
+            "airplay: a stamp over 1 s off its arrival — the session's offset is laid afresh (both streams)"
+        );
+        self.counts.relays += 1;
+        self.audio_next = None;
+        self.audio_dropped = true;
+    }
+
+    /// Push `payload`'s frames from `at_us` (none left when an overlap took
+    /// the whole packet); the next frame's stamp is `next`.
+    fn push_pcm(&mut self, g: u64, at_us: i64, payload: &[u8], next: i64) {
+        self.audio_next = Some(next);
+        if payload.is_empty() {
+            return;
+        }
+        if std::mem::take(&mut self.audio_dropped) {
+            self.shared.splice_audio(g);
+        }
+        self.samples.clear();
+        self.samples.extend(
+            payload
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f32::from(i16::from_be_bytes(*b)) / 32_768.0),
+        );
+        self.shared.push_audio(g, at_us, &self.samples);
+    }
+
+    /// Called at least every 100 ms: an idle session ends.
+    pub fn tick(&mut self, now_us: i64) {
+        let Some(g) = self.generation else {
+            return;
+        };
+        if now_us - self.last_packet_us >= IDLE_END_US {
+            info!(
+                generation = g,
+                "airplay: no packets for 3 s — share session ended"
+            );
+            self.shared.release(g);
+            self.generation = None;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "feed_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "feed_scenario_tests.rs"]
+mod scenario_tests;

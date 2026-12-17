@@ -383,7 +383,12 @@ loud). Scope: presentations (`kind = presentation`) only.
   volume; the global gain is never written into a row.
 - **UI:** Nastavenia "Zvuk playlistov" → "Hlasitosť všetkých prezentácií (dB)"
   (`presentation_gain_field.rs`, `settings-presentation-gain-input`), saved on
-  change, sent only when it differs as a gain (`to_send`). Mock:
+  change, sent only when it differs as a gain (`to_send`). #403 review: a
+  blank or unreadable value is NEVER sent (a number input reports "-" or
+  "1e" as `""`, which stored is 0 dB): `presentation_gain::refusal` shows
+  "Hlasitosť všetkých prezentácií musí byť číslo od −30 do +12 dB"
+  (`settings-presentation-gain-error`) and blocks the form's save; 0 dB is
+  typed as 0. Mock:
   `presentationGainRefusal`, stored trimmed. Spec
   `e2e/settings-presentation-gain.spec.ts`.
 - **Tests:** `presentation_gain_tests.rs`, `playlist_fx_profile_tests.rs`

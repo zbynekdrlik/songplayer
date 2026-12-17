@@ -197,7 +197,7 @@ path; the target is a flat, near-zero steady state while playing.
 - Live OS truth while a child runs (`mcp__win-resolume__Shell`, ≤ 30 s):
   `Get-Process python | Select ProcessorAffinity, PriorityClass` — affinity
   should be the 3-core block (24-core box → `14680064` = `0xE00000`; #168 round
-  8, was `15728640` = `0xF00000` round 5), class `BelowNormal`; `Get-Process SongPlayer |
+  8, was `15728640` = `0xF00000` round 5), class `BelowNormal`; `Get-Process MediaPlayer |
   Select PriorityClass` → `High`. (Baseline before #203: children ran affinity
   `16777215` = all cores, SongPlayer `Normal`.)
 

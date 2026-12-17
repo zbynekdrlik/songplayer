@@ -107,3 +107,23 @@ def test_scan_respects_max_frames():
 def test_scan_empty_is_empty():
     assert am.scan_return_addresses([], [_SONGPLAYER]) == []
     assert am.scan_return_addresses([0x1, 0x2, 0x3], [_SONGPLAYER]) == []
+
+
+def test_the_apps_exe_is_listed_first_under_either_name():
+    from types import SimpleNamespace
+
+    def mod(name, base):
+        return SimpleNamespace(name=name, baseaddress=base, size=0x1000, timestamp=0)
+
+    for exe in ("MediaPlayer.exe", "SongPlayer.exe"):
+        modules = [
+            mod("C:\\Windows\\System32\\ntdll.dll", 0x7FF800000000),
+            mod(f"C:\\Program Files\\X\\{exe}", 0x140000000 + 0x7FF900000000),
+            mod("C:\\Windows\\System32\\kernel32.dll", 0x7FF700000000),
+        ]
+        lines = []
+        am._section_modules(
+            SimpleNamespace(modules=SimpleNamespace(modules=modules)), lines
+        )
+        listed = [line.split()[0] for line in lines[3:]]
+        assert listed == [exe, "kernel32.dll", "ntdll.dll"], listed

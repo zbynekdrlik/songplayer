@@ -272,6 +272,39 @@ fn the_audio_side_limits_and_stamps_the_silence_of_a_standby() {
     assert!(hot.audio.unwrap()[0].data.iter().all(|s| s.abs() <= 0.981));
 }
 
+/// #403: NDI's audio takes its own gain AFTER the outputs took their copy
+/// (the outputs' block stays at 0 dB), ramping from the old gain.
+#[test]
+fn ndi_audio_takes_its_gain_after_the_outputs_copy() {
+    use crate::playback::audio_out::AudioOutputs;
+    use crate::playback::audio_out::tests::running_vban;
+    use crate::playback::vban_out::{VbanOut, VbanTake};
+    let vban = Arc::new(VbanOut::new());
+    let outputs = Arc::new(AudioOutputs::new());
+    outputs.replace(vec![running_vban("out-1", vban.clone())]);
+    outputs.set_ndi_gain_db(0.0); // the outputs task's first read
+    outputs.set_ndi_gain_db(-20.0);
+    let mut side = AudioSide::new().with_outputs(outputs);
+    let mut ndi = Vec::new();
+    for k in 0..2 {
+        let out = side.process(
+            AudioJob::Source {
+                stamp_100ns: T0 + k * 333_333,
+                audio: vec![block(0.5)],
+            },
+            &|| 0,
+        );
+        ndi.push(out.audio.unwrap().remove(0).data);
+        match vban.take_timeout(Duration::ZERO) {
+            VbanTake::Block(b) => assert!(b.samples.unwrap().iter().all(|s| *s == 0.5)),
+            other => panic!("no block: {other:?}"),
+        }
+    }
+    assert_eq!(ndi[0][0], 0.5, "the ramp starts at the old gain");
+    assert!(ndi[0][2 * 1599] < 0.5);
+    assert_eq!(ndi[1][2 * 800], 0.05, "landed 2400 frames on");
+}
+
 /// The loop over a real bus: every committed boundary's audio reaches the
 /// line in order, and a stop ends it.
 #[test]

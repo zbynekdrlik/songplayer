@@ -19,6 +19,9 @@
 //! (`sp_core::screen_share::{remember_back, cut_back_target}`). Testids:
 //! `share-program`, `share-program-state`, `share-cut-on`,
 //! `share-cut-back` (neutral, never red: neither's source is on program).
+//!
+//! #364: under it the AirPlay block (`components::share_airplay`): an
+//! iPhone / iPad shares through the same source.
 
 use leptos::prelude::*;
 use sp_core::config::PROGRAM_SHARE_ID;
@@ -30,6 +33,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 use crate::components::program::{CutButton, Program, source_name};
+use crate::components::share_airplay::AirplayPanel;
 use crate::store::DashboardStore;
 
 #[wasm_bindgen(module = "/screen_share.js")]
@@ -190,6 +194,7 @@ pub fn SharePage() -> impl IntoView {
                     </CutButton>
                 </Show>
             </div>
+            <AirplayPanel/>
         </section>
     }
 }

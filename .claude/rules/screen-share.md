@@ -10,6 +10,10 @@ paths:
   - "e2e/screen-share.spec.ts"
   - "e2e/share-gate*.ts"
   - "e2e/post-deploy-screen-share.spec.ts"
+  - "scripts/uxplay/**"
+  - ".github/workflows/uxplay-build.yml"
+  - "sp-ui/src/components/share_airplay.rs"
+  - "e2e/*airplay*.ts"
 ---
 
 # The notebook screen share, program source `-3` "Zdieľanie NB" (#360)
@@ -248,3 +252,211 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   (#360 comment 7707384060).
 - Two guards of one lock in ONE expression deadlock
   (`(s.playout().frames(), s.playout().rate())`): one statement each.
+
+## An iPhone / iPad over AirPlay, a second sharer of `-3` (#364)
+
+Design: #364 comments (the receiver table, then 16.12.2026 "how UxPlay
+reaches the PC"). ONE share source: the phone is a SHARER of `-3` through
+the same `ShareShared` (claim, playout, drift stage, decoder, grid input),
+never a source of its own; one sharer at a time (a notebook sharing refuses
+the phone, asked again every 2 s, and the other way round).
+
+- **UxPlay** (GPL-3.0, upstream FDH2/UxPlay pinned by commit, PATCHED:
+  below) runs as SongPlayer's CHILD (`screen_share/airplay/child.rs` pure +
+  `child_win.rs` glue): `-n <name> -nh -pin <PIN> -p -vrtp
+  "config-interval=1 timestamp-offset=0 perfect-rtptime=false ! udpsink
+  host=127.0.0.1 port=5600 sync=false" -artp "pt=96 timestamp-offset=0
+  perfect-rtptime=false ! udpsink host=127.0.0.1 port=5602 sync=false"`
+  (`uxplay_args`; `build-bundle.sh`'s check and `smoke.ps1` use the same
+  pipelines, pinned alike by `the_bundle_scripts_forward_with_the_same_pipelines`),
+  no window, in a kill-on-close Job
+  (`audio_host::client_win::kill_with_songplayer`), stdout / stderr re-logged
+  under the target `uxplay`, restarted with the ASIO host's backoff,
+  stopped and started again when the switch, name or PIN change
+  (`Supervisor::step`, tested over a fake `Launcher`). A stop for changed
+  settings only kills (nothing waits on the async loop): the killed child is
+  kept (`stopping`) and the next one starts once its `exited()` says so — at
+  most `STOP_WAIT` (5 s), then it is killed again and left — so the new
+  UxPlay never meets the old one on TCP 7000 / mDNS; meanwhile, and on
+  again inside any wait, the state reads `waiting`, never `off`. Settings
+  changed while a failed start waits end that backoff at once (`tried`).
+- **Its own mDNS** (UxPlay ≥ 1.74, no Bonjour): on Windows it joins and
+  sends on ONE adapter, the first up one WITH a gateway
+  (`lib/mdnsd/mdnsd.c::mdns_get_default_ipv4`), so never the Dante leg
+  (no gateway by dstack's standard). Its listeners bind all addresses, on
+  fixed ports (`-p`).
+- **UxPlay's RTP mode drops the phone's times** (#364 round 8, measured on
+  90adc43 + GStreamer 1.24): the video renderer leaves `sync` false in its
+  RTP branch, so no PTS is set and `rtph264pay` repeats ONE random stamp on
+  every packet; the sound's RTP time is `avdec_aac`'s own sample counter
+  from 0 (no phone clock, no gap for a lost frame); nothing paces either
+  stream. So the bundle is built with `scripts/uxplay/patches/0001-rtp-mode-phone-clock-pts.patch`
+  (applied after the checkout; one that does not apply fails the build): in
+  RTP mode video `sync = true`, audio `vsync = async = TRUE` (and LPCM's
+  case 3, `sync = audio_rtp`, though UxPlay builds only ELD + ALAC,
+  `NFORMATS` 2), both RTP pipelines `start_time` NONE + `base_time` 0
+  before they play (so PTS = `ntp_time` = phone NTP + UxPlay's ONE
+  `remote_clock_offset`, for good). `-ca` (cover art) would build a JPEG
+  renderer whose branch resets the video's file-static `sync`: never pass
+  it (the patch says so). No sound frame reaches the renderer before the
+  phone's sync: `raop_rtp.c` dequeues nothing before `initial_sync`, and
+  for AAC-ELD sets that from an ESTIMATE (`video_arrival_offset` +
+  `DELAY_AAC`, `raop_rtp.c:611-619`) that the first real sync packet then
+  corrects — a step of the sound's stamps the feed's overlap / hole rule
+  absorbs (round 9 dropped round 8's `ntp_time_remote == 0` hunk: dead,
+  0 only for a negative mapping). With the payloaders' `timestamp-offset=0
+  perfect-rtptime=false` both RTP times are that clock × rate mod 2^32.
+  Proven with no phone at every build: `scripts/uxplay/rtp_pts_check.c`
+  links the PATCHED `renderers/video_renderer.c` + `audio_renderer.c`
+  (its own logger, no `lib/`), feeds H.264 units
+  (`rtp_pts_check.h264`) and uncompressed ALAC frames it makes (ct 2: no
+  AAC-ELD encoder exists for a test; ELD runs the same pipeline after its
+  own decoder) with phone times, and requires every picture's exact
+  90 kHz time, the sound's exact 44.1 kHz time running on by its frames
+  and a lost frame as a gap (unpatched it fails: "RTP time 0" on every
+  packet). Build it on Linux against GStreamer 1.24 headers fetched with
+  `apt-get download libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+  libglib2.0-dev` + `dpkg-deb -x` (no root). The smoke checks the
+  `songplayer-0001` markers in uxplay.exe and, in
+  `licenses/uxplay-patches/`, the patch and `build-bundle.sh` (the GPL
+  source offer, named in `COMPONENTS.txt`); a published release is tagged
+  at the commit that built it (`gh release create --target github.sha`).
+  Not covered without a phone: UxPlay's own `video_process` /
+  `audio_process` (the shared offset, the AAC-ELD path and the estimated
+  sound timing before the phone's first sync packet).
+- **The bundle** is NOT in the installer: `.github/workflows/uxplay-build.yml`
+  builds it in MSYS2 UCRT64 (`scripts/uxplay/build-bundle.sh`: uxplay.exe,
+  its DLL closure from the prefix only, only the GStreamer plugins its
+  pipelines name — UxPlay refuses to start without app / libav / playback /
+  autodetect / videoparsersbad; `videoscale` is `videoconvertscale` since
+  1.22 — licences + `COMPONENTS.txt`), checks it on a clean PATH, and a
+  dispatched run with `publish` releases the zip; SongPlayer downloads it at
+  the first switch-on into `<tools>/uxplay/<sha16>/`, sha256-pinned
+  (`airplay/bundle.rs` `BUNDLE_TAG` / `BUNDLE_SHA256`, entries checked with
+  `enclosed_name`, a `.complete` marker last). A new build = those two
+  constants. The child's GStreamer reads only the bundle
+  (`uxplay_env`: its `bin` first on PATH, `GST_PLUGIN_SYSTEM_PATH`, the
+  scanner, a registry in the tools dir).
+- **The RTP side** (pure, Linux-tested): `rtp.rs` (header, CSRCs,
+  extension, padding, sequence order), `h264_depay.rs` (RFC 6184
+  mode 1 into Annex B units; a lost / malformed packet drops its whole
+  unit, a loss at a unit boundary drops the next one too; a new SSRC or a
+  sequence jump over `MAX_GAP` 1024 either way is a new stream, a packet
+  ≤ `MAX_REORDER` 64 behind is stale; every dropped unit and every restart
+  is a `Sink::gap` IN ORDER with the units, and the feed turns it into
+  `ShareShared::video_gap` → `VideoQueue::gap`: the deltas after it wait
+  for a key unit, never decoded against a picture that never came;
+  `video_gap` and `push_video` compare the QUEUE's own generation under its
+  lock — a session check under the session lock alone let a released
+  session's late call into the next session's queue; the depacketizer's
+  counts run on across sessions, `new_session` forgets only the stream),
+  `feed.rs` (the session: the first packet claims, 3 s quiet releases;
+  STAMPS ON THE PHONE'S OWN CLOCK (ROZHODNUTÉ #364 round 8, after rounds
+  2–8 each found a new lipsync gap in rules that inferred timing from
+  packet ARRIVAL — settling windows, ahead / behind runs, per-stream
+  anchors, SSRC re-anchoring: all DELETED, do not bring them back): in
+  units of 1/4 410 000 s (lcm of 90 000 and 44 100: a video tick is 49
+  units, a sound tick 100) both RTP times are the same clock mod 2^32
+  units (973.9 s), so `SessionTimeline::stamp` unwraps each one to the
+  value nearest the session's newest stamp (whatever their unrelated 32-bit
+  numbers); ONE offset (local − phone) is set at the session's first packet
+  from its arrival and arrival never moves it again; ONE rule: a stamp more
+  than `RELAY_US` 1 s off its arrival, either way, in either stream,
+  re-lays that offset on it for both (`relays`: UxPlay re-laying its own
+  offset, a drift of a whole second) — judged only on a stamp at or past
+  the session's NEWEST phone time (review round 9). An older stamp is
+  LATE DATA (`Laid::Late`): a stalled stream's backlog arriving between
+  the other stream's on-time packets keeps its own time, is dropped as late
+  downstream and never re-lays (round 8 re-laid it on every alternation,
+  22 times in 250 ms, fast-forwarding the backlog); only once nothing
+  reached the newest time for over 1 s of arrivals (UxPlay laid its offset
+  BACK) is an older stamp judged. Residual: a stall of BOTH streams over
+  1 s re-lays on its first packet (it is the newest, and late) and again
+  each time the backlog's stamps then stand over 1 s ahead (2 re-lays for
+  1.2–1.5 s, 3 for 2.5 s), so the session may end up to 1 s later than it
+  began (both streams, in step). A new SSRC restarts the depacketizer and
+  forgets the sound's continuity, never the timeline. The SOUND: L16
+  big-endian → f32. Its phone-NTP stamps step a tick or so against the
+  frames (UxPlay re-anchors its sound clock at each sync packet,
+  `raop_rtp.c:527` / `:706`; `rtpL16pay` truncates a split's time), so a
+  hole or overlap under `JITTER_FRAMES` (240, half an AAC-ELD frame) runs
+  on continuous — each +1 step was a one-frame fill, a dip about once a
+  second (round 9) — and the next stamp is re-seated on the packet's OWN
+  end, so a steady phone sound-clock vs NTP rate difference never adds up
+  (round 10: without it ±20 ppm made a 240-frame fill or drop every
+  ~272 s). Above it a hole is filled with silence of its exact length and an
+  overlap dropped until the stamps are new again (the next frame's stamp
+  never moves back: a sound stepped back 0.3 s drops all of it), the drop
+  faded across its splice like a fill (`Playout::splice`: the buffered
+  sound's last `EDGE_US` out, the next push in); a hole or overlap over 1 s
+  is neither filled nor dropped (it only forgets the next frame's stamp), a
+  re-lay forgets it too. EVERY discontinuous join fades the same way
+  (round 11): a drop, a lost piece inside the jitter range (a hole of at
+  least `SPLICE_MIN_FRAMES` 8 — the stamps' own 1–2-tick steps never fade,
+  `a_one_tick_step_of_the_stamps_never_fades_the_sound`), a jump over 1 s, a
+  re-lay and a new sound SSRC; a claimed session starts with none pending.
+  A splice with under 5 ms buffered fades only what is left and does NOT
+  set `ran_out` (dropped in round 11: forcing the stage's ~400 ms refill
+  for it would be worse than the short edge). KNOWN LIMITS (review round 10, to measure with a
+  real phone, #364's checklist): the rule that judges an older stamp after
+  1 s of no newest time (UxPlay laying its offset back) loses ~1 s of
+  sound and picture as late — its own case is a phone switching mirror →
+  audio-only → mirror within 3 s; the lead between the streams is not
+  measured (UxPlay's own display path puts AAC-ELD ~0.17–0.25 s ahead of
+  the picture; here both carry the phone's own times, so any lead the
+  phone stamps in stays); a lost localhost packet under 240 frames (an
+  L16 packet is ~133–350 frames) is spliced by the jitter rule, not filled
+  (the sound jumps that many frames, faded across); `IDLE_END_US` ends the
+  session after 3 s with no packet, which a static, silent screen may reach
+  if the phone then sends nothing. Each unit stamped at its OWN RTP time, also one a later packet
+  closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
+  streams' stamps from one phone clock far into the day) through a late
+  first IDR with its backlog, one stream late at start, a stall of both /
+  of one, one stream's backlog interleaved with the other (no re-lay, every
+  picture on the one offset), drift, either clock's wrap, UxPlay's offset re-laid by more and
+  by less than 1 s, new SSRCs and a release / re-claim — each must end
+  with picture and sound ≤ 40 µs apart. The lip-sync this gives is
+  MEASURED on the hall Wi-Fi with a real phone, never assumed.
+- **Settings** (`sp_core::screen_share_airplay`): `airplay_enabled` (only
+  `true` is on; OFF by default on every node), `airplay_name` (blank =
+  SongPlayer, ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
+  would read it as an option), `airplay_pin` (4 digits), all checked in
+  the settings PATCH. A PATCH that sends the AirPlay switch or the PIN
+  (a name-only PATCH makes none) and leaves AirPlay on with no PIN gets
+  one made IN THE SAME WRITE (`api::settings::prepare`
+  → `prepare_with`, the maker injected for tests, `pin_from` of random
+  bytes in production); the receiver's task still makes one for a box
+  switched on before that. A PATCH's writes are ONE SQLite transaction
+  (`update_settings`, `set_setting` takes any `SqliteExecutor`): all or
+  none, so the switch is never stored without the PIN made with it.
+  `share.airplay` on `GET /api/v1/program`
+  (`AirplayStatus`: state, reason, name, PIN, pid, starts / exits, packet /
+  unit / loss / fill counts).
+- **UI**: `/zdielat`'s AirPlay block (`components/share_airplay.rs`): the
+  line how to cast (`status_line_sk`: Ovládacie centrum → Zrkadlenie
+  obrazovky → name, PIN; a waiting receiver's English reason only in the
+  tooltip), the switch, name and PIN saved by "Uložiť"; refusals in Slovak
+  before anything is sent. A save sends ONLY the fields that differ from
+  what the panel last read (`PanelValues::changes`, #229): a tab opened
+  before another one saved never puts an old PIN back; nothing changed =
+  nothing sent ("Nič sa nezmenilo — nie je čo uložiť."). The fields show
+  the AirPlay keys AS STORED: read at the start and again after every
+  successful save (the settings-section pattern; the save stays busy
+  until that read-back lands — the switch, name and PIN are disabled
+  meanwhile, so the read-back never overwrites a typed value — and one
+  that fails reads "Uložené, ale
+  nastavenia sa nenačítali — obnovte stránku." with saving off), so a
+  blank PIN saved with AirPlay on comes back as the PIN the save made. The PIN field is NEVER filled from
+  the polled status (ROZHODNUTÉ, #364 round 5: three review rounds of
+  races — a late status, a slow PATCH, a blank right after a typed save —
+  all came from that fill; `pin_to_fill` / `known_after_save` and the
+  Effect are deleted, do not bring them back); only the status LINE shows
+  the live PIN. Mock: `airplayRefusal` / `airplayBody` (`share.airplay`
+  from the stored settings, PIN 4826 made when none), its PATCH makes
+  4826 as the server does; `/__mock/airplay-casting {on}` moves the
+  counters every read; `/__mock/settings-next-get {fail, delay_ms}` fails
+  or holds the next settings GET (a read-back);
+  spec `e2e/share-airplay.spec.ts`.
+- **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
+  off passes (logged); on needs `running` with a pid that listens on TCP
+  7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s.

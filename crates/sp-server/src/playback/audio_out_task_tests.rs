@@ -375,10 +375,13 @@ fn a_new_name_only_relabels_the_output() {
     let a = entry("out-1", FIXED);
     let mut renamed = a.clone();
     renamed.name = "FOH".into();
-    assert!(same_but_name(&a, &renamed));
+    assert!(same_but_name_or_gain(&a, &renamed));
     let mut moved = renamed.clone();
     moved.delay_ms = 10;
-    assert!(!same_but_name(&a, &moved), "any other field is a change");
+    assert!(
+        !same_but_name_or_gain(&a, &moved),
+        "any other field is a change"
+    );
     assert_eq!(
         plan(&[ran(&a, 48_000)], &[renamed], 48_000),
         Plan {
@@ -694,6 +697,9 @@ async fn a_switched_off_dante_entry_starts_nothing() {
     assert_eq!(*started.lock().unwrap(), 0);
     assert!(outputs.running()[0].sink.is_none());
 }
+
+#[path = "audio_out_task_tests_gain.rs"]
+mod gain;
 
 #[path = "audio_out_task_tests_latency.rs"]
 mod latency;

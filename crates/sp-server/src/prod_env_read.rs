@@ -217,7 +217,8 @@ pub fn active_defaults(rows: &[FirewallRow], profile: FirewallProfile) -> Option
     })
 }
 
-/// #255: the enabled Block rules by group, or why they could not be read.
+/// #255: the enabled Block rules by group (each by `DisplayName`, else its
+/// `InstanceID`), or why they could not be read.
 pub fn block_rules(wmi: &Result<WmiRead, String>) -> Result<BlockRules, String> {
     let rows = match wmi {
         Ok(read) => read.firewall_rules.as_ref().map_err(|code| {

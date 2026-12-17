@@ -80,6 +80,13 @@ impl PeakLimiter {
         self.reduction = 0.0;
     }
 
+    /// #403: no release tail is pending: the next frame at or under the
+    /// ceiling passes bit for bit (a per-output gain stage drops its
+    /// limiter only once it is at rest, never mid-tail).
+    pub fn at_rest(&self) -> bool {
+        self.reduction == 0.0
+    }
+
     /// Frames scaled so far (the reader logs it on its 1 Hz level line, the
     /// program output on its fade line).
     pub fn limited_frames(&self) -> u64 {

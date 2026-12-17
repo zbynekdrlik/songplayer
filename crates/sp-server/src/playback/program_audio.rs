@@ -237,6 +237,9 @@ impl AudioSide {
         };
         if let Some(outputs) = &self.outputs {
             outputs.offer(&block);
+            // #403: NDI's own gain, after the outputs took their copy; the
+            // CPU and the GPU NDI paths both send `Limited::audio`.
+            outputs.apply_ndi_gain(audio.as_deref_mut());
         }
         Limited {
             stamp_100ns,

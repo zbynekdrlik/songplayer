@@ -509,8 +509,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "0.6.283"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.283#a5f362cb7bb93ce48b0ddc5a939badb8f91a5116"
+version = "0.6.298"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -527,8 +527,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dstack"
-version = "0.6.283"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.283#a5f362cb7bb93ce48b0ddc5a939badb8f91a5116"
+version = "0.6.298"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -550,21 +550,21 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.283"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.283#a5f362cb7bb93ce48b0ddc5a939badb8f91a5116"
+version = "0.6.298"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
 
 [[package]]
 name = "dstack-resample"
-version = "0.6.283"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.283#a5f362cb7bb93ce48b0ddc5a939badb8f91a5116"
+version = "0.6.298"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
 dependencies = [
  "rubato",
 ]
 
 [[package]]
 name = "dsync-ptp"
-version = "1.35.20"
-source = "git+https://github.com/zbynekdrlik/dsync?tag=v1.35.20#b19e021c1e3f27c15f49eaa19ad770f9ec0abbe9"
+version = "1.35.26"
+source = "git+https://github.com/zbynekdrlik/dsync?tag=v1.35.26#394567613b55eff1e7af00a136a9a4a9aba68dfd"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -608,7 +608,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1422,7 +1422,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.283#a5f362cb7bb93ce48b0ddc5a939badb8f91a5116"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
 dependencies = [
  "fastrand",
  "flume",
@@ -1523,7 +1523,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1739,7 +1739,7 @@ dependencies = [
  "once_cell",
  "socket2 0.6.3",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2039,7 +2039,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "sp-core"
-version = "0.116.0"
+version = "0.118.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2357,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "sp-decoder"
-version = "0.116.0"
+version = "0.118.0"
 dependencies = [
  "crossbeam-channel",
  "mutants",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "sp-gpu"
-version = "0.116.0"
+version = "0.118.0"
 dependencies = [
  "cc",
  "mutants",
@@ -2385,7 +2385,7 @@ dependencies = [
 
 [[package]]
 name = "sp-ndi"
-version = "0.116.0"
+version = "0.118.0"
 dependencies = [
  "libloading",
  "mutants",
@@ -2395,7 +2395,7 @@ dependencies = [
 
 [[package]]
 name = "sp-server"
-version = "0.116.0"
+version = "0.118.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2776,7 +2776,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

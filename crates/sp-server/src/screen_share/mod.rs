@@ -24,6 +24,7 @@
 //! for one block's conversion (the input thread makes the block under it; the
 //! session's push waits for it, never the other way for longer than a copy).
 
+pub mod airplay;
 pub mod audio_stage;
 pub mod decode;
 pub mod input;
@@ -123,6 +124,8 @@ pub struct ShareShared {
     decode: Mutex<DecodeFigures>,
     running: AtomicBool,
     stop: AtomicBool,
+    /// #364: the AirPlay receiver's last status.
+    airplay: Mutex<Option<sp_core::screen_share_airplay::AirplayStatus>>,
 }
 
 impl Default for ShareShared {
@@ -144,6 +147,7 @@ impl Default for ShareShared {
             decode: Mutex::new(DecodeFigures::default()),
             running: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            airplay: Mutex::new(None),
         }
     }
 }
@@ -267,6 +271,16 @@ impl ShareShared {
         over
     }
 
+    /// Session `generation`'s sound was cut between what is buffered and
+    /// its next chunk (an overlap dropped): faded across (`Playout::splice`).
+    pub fn splice_audio(&self, generation: u64) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        lock(&self.playout).splice();
+        true
+    }
+
     /// Session `generation`'s filled silence (a quiet capture).
     pub fn push_silence(&self, generation: u64, ts_us: i64, frames: u32) -> bool {
         if !self.is_current(generation) {
@@ -343,7 +357,11 @@ impl ShareShared {
     /// Session `generation`'s access unit, arrived at `arrival_us`. A stale
     /// session's is dropped (`false`).
     pub fn push_video(&self, generation: u64, au: video::AccessUnit, arrival_us: i64) -> bool {
-        if !self.is_current(generation) {
+        // The queue's own generation, under its lock: a session released and
+        // another claimed after a session check would let this unit into the
+        // new session's queue.
+        let mut video = lock(&self.video);
+        if video.generation() != generation {
             return false;
         }
         lock(&self.arrival).note(arrival_us, au.ts_us);
@@ -358,8 +376,22 @@ impl ShareShared {
                 counts.arrivals.pop_front();
             }
         }
-        lock(&self.video).push(au);
+        video.push(au);
+        drop(video);
         self.video_ready.notify_all();
+        true
+    }
+
+    /// Session `generation`'s pictures lost a unit, or a new stream began:
+    /// its queue waits for the next key unit. A stale session's is dropped
+    /// (`false`).
+    pub fn video_gap(&self, generation: u64) -> bool {
+        // checked under the queue's lock, as `push_video`
+        let mut video = lock(&self.video);
+        if video.generation() != generation {
+            return false;
+        }
+        video.gap();
         true
     }
 
@@ -423,6 +455,11 @@ impl ShareShared {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// #364: the AirPlay receiver's status, as its task last made it.
+    pub fn set_airplay(&self, status: sp_core::screen_share_airplay::AirplayStatus) {
+        *lock(&self.airplay) = Some(status);
+    }
+
     /// `share` on `GET /api/v1/program`.
     pub fn status(&self) -> ShareStatus {
         let session = self.session();
@@ -481,6 +518,7 @@ impl ShareShared {
             tunnel: session
                 .as_ref()
                 .is_some_and(|s| s.path == audio_stage::SharePath::Tunnel),
+            airplay: lock(&self.airplay).clone(),
         }
     }
 }

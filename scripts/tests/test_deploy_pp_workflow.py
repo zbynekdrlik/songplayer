@@ -250,7 +250,11 @@ def test_songplayer_is_started_again_whatever_happened_before():
     assert "did not come back" in start
     conditions = _conditions(text)
     assert [c for c in conditions if "always()" in c] == ["if: always()"]
-    assert not [c for c in conditions if "cancelled()" in c]
+    # #361 review: the one `!cancelled()` is the profile step's (it runs
+    # after a failed cut-over once the install worked, never after a cancel).
+    assert [c for c in conditions if "cancelled()" in c] == [
+        "if: ${{ !cancelled() && steps.install.outcome == 'success' }}"
+    ]
 
 
 def test_a_folded_condition_is_read_whole():
@@ -278,6 +282,12 @@ def test_the_pp_deploy_never_touches_the_db_task_acl_or_firewall():
     verbs = re.findall(r"\bschtasks(?:\.exe)?\s+/(\w+)", text, re.IGNORECASE)
     assert verbs, "the deploy starts the task with schtasks /run"
     assert {v.lower() for v in verbs} == {"run"}, verbs
+    # #361, the one exception: the product's cut-over registers the task
+    # MediaPlayer as a COPY of phase 0's SongPlayer task (every setting of
+    # phase 0 kept, only the action moved to the new exe) and unregisters
+    # the old one, once; a second deploy finds it done. Only through
+    # scripts/product-cutover.ps1 (test_product_name.py pins the copy).
+    assert text.count("scripts\\product-cutover.ps1") == 1
 
 
 def test_the_pp_label_is_declared_and_the_runner_setup_takes_it():

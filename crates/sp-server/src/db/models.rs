@@ -354,15 +354,19 @@ pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>,
     Ok(row.map(|r| r.get("value")))
 }
 
-/// Insert or update a setting.
-pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), sqlx::Error> {
+/// Insert or update a setting (on the pool, or inside a transaction).
+pub async fn set_setting<'e>(
+    exec: impl sqlx::SqliteExecutor<'e>,
+    key: &str,
+    value: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO settings (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )
     .bind(key)
     .bind(value)
-    .execute(pool)
+    .execute(exec)
     .await?;
     Ok(())
 }

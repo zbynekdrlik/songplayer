@@ -93,6 +93,30 @@ test("one volume for every presentation is set, sent once and survives a reload 
   expect(realConsoleErrors()).toEqual([]);
 });
 
+// #403 review: a number input reports unreadable text ("-", "1e") as "",
+// and "" stored is 0 dB, so a stored −6 dB would jump to 0 dB. A blank gain
+// is refused in Slovak, the form's save is blocked, nothing changes.
+test("a blank presentation gain is refused in Slovak and never saved as 0 dB (#403)", async ({
+  page,
+  request,
+}) => {
+  const seeded = await request.patch("/api/v1/settings", { data: { presentation_gain_db: "-6" } });
+  expect(seeded.status()).toBe(204);
+  const patches = settingsPatches(page);
+  await openSettings(page);
+  const field = page.getByTestId("settings-presentation-gain-input");
+  await expect(field).toHaveValue("-6");
+  await field.fill("");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const refusal = "Hlasitosť všetkých prezentácií musí byť číslo od −30 do +12 dB";
+  await expect(page.getByTestId("settings-presentation-gain-error")).toHaveText(refusal);
+  await expect(page.getByTestId("settings-save-status")).toHaveText(refusal);
+  expect(patches).toHaveLength(0);
+  const stored = await (await request.get("/api/v1/settings")).json();
+  expect(stored.presentation_gain_db).toBe("-6");
+  expect(realConsoleErrors()).toEqual([]);
+});
+
 test("the settings API refuses a presentation gain outside -30..12 (#389)", async ({ request }) => {
   const refused = await request.patch("/api/v1/settings", {
     data: { presentation_gain_db: "-40", gemini_model: "m2" },

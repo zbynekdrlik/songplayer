@@ -277,7 +277,10 @@ pub fn status_of(check: &Check, now_ms: i64) -> (EnvironmentStatus, Vec<EnvProbl
             public,
             mode: firewall::mode(facts, &firewall::problems(facts)),
             defaults: facts.firewall_defaults,
-            dante_leg_group_rules: facts.firewall_rules.as_ref().map(|r| r.dante_leg),
+            dante_leg_group_rules: facts
+                .firewall_rules
+                .as_ref()
+                .map(|r| r.dante_leg.len() as u32),
             block_rules_outside_group: facts.firewall_rules.as_ref().map(|r| r.outside.clone()),
         },
         audio: audio::view(&facts.audio, &network::leg_carriers(&facts.network)),

@@ -1,15 +1,17 @@
 [package]
 name = "sp-tauri"
-version = "0.116.0"
+version = "0.118.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.94"
 # #233: two binaries, so Tauri's bundler needs the main one named; every
 # other one (`sp-audio-host`) is installed next to it by the NSIS installer.
-default-run = "SongPlayer"
+# #361: the main binary is `MediaPlayer.exe` (the product's name, as
+# tauri.conf.json's productName); the crate names stay `sp-*`.
+default-run = "MediaPlayer"
 
 [[bin]]
-name = "SongPlayer"
+name = "MediaPlayer"
 path = "src/main.rs"
 
 # #233: the ASIO host process (`sp_server::audio_host`): every ASIO output
@@ -52,10 +54,10 @@ opt-level = 3
 opt-level = 3
 
 # src-tauri is EXCLUDED from the workspace, so the root Cargo.toml
-# [profile.release] does NOT apply to the shipped SongPlayer.exe — it builds
+# [profile.release] does NOT apply to the shipped MediaPlayer.exe — it builds
 # with cargo's default release profile (panic = "unwind", no debuginfo, no PDB).
-# `debug = "line-tables-only"` makes rustc emit SongPlayer.pdb so the next WER
-# minidump's SongPlayer.exe+<offset> frames resolve to file:line (#156). Only
+# `debug = "line-tables-only"` makes rustc emit MediaPlayer.pdb so the next WER
+# minidump's MediaPlayer.exe+<offset> frames resolve to file:line (#156). Only
 # debuginfo is added — the panic strategy is unchanged (a behaviour change
 # outside this ticket), and the PDB is a CI artifact, not bundled in the
 # installer.

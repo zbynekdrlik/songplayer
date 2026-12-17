@@ -36,3 +36,13 @@ fail-fast = { max-fail = 1, terminate = "immediate" }
 [[profile.default.overrides]]
 filter = 'test(/^screen_share::audio_stage::(unit_)?tests::/) | test(/^screen_share::video::tests::/)'
 priority = 100
+
+# #364: the AirPlay receiver's tests (~110, 7 s together, the slowest a 5 s
+# bounded loopback wait) kill its mutants in milliseconds, but sort after
+# ~5 300 other sp-server tests: on CI run 49840767869 shard 169/256 the
+# killer of `task.rs` `read_wanted`'s `&&` -> `||` (its off test's
+# `unreachable!` PIN maker) had not started when the run hit cargo-mutants'
+# 300 s bound: TIMEOUT for a caught mutant. Run them first too.
+[[profile.default.overrides]]
+filter = 'test(/^screen_share::airplay::/)'
+priority = 90

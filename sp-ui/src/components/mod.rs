@@ -23,6 +23,7 @@ pub mod playlist_audio_band; // #278 one EQ band's card
 pub mod playlist_audio_curve; // #278 the EQ's curve, grid and draggable handles
 pub mod playlist_audio_profile; // #355 Nastavenia "Zvuk playlistov" (SNV own / PP's set)
 pub mod presentation_gain_field; // #389 Nastavenia: one volume for every presentation
+pub mod program_ndi_gain_field; // #403 Nastavenia: NDI SP-program audio's own gain
 pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;
@@ -40,6 +41,7 @@ pub mod state_block;
 pub mod status_chips;
 pub mod ui_usage_line; // #256 Nastavenia's line about the usage log
 pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
+pub mod share_airplay; // #364 the share page's AirPlay block
 pub mod video_list;
 pub mod presentation_slideshow; // #378 a presentation's slideshow row
 pub mod presentation_trim; // #376 an item's start, end and fade

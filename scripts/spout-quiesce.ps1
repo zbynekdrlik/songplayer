@@ -29,8 +29,10 @@ param(
 )
 
 try {
-    if (-not (Get-Process -Name "SongPlayer" -ErrorAction SilentlyContinue)) {
-        Write-Host "Spout quiesce: SongPlayer is not running - nothing to quiesce"
+    # Issue 361: the app is MediaPlayer.exe; a box not yet cut over still
+    # runs SongPlayer.exe (the deploy that cuts it over quiesces it first).
+    if (-not (Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue)) {
+        Write-Host "Spout quiesce: neither MediaPlayer nor SongPlayer is running - nothing to quiesce"
         return
     }
     try {

@@ -133,6 +133,11 @@ fn a_number_field_holds_a_whole_number_or_is_refused_in_slovak() {
         not_a_number_sk(2, "Out_3", "asio.channels"),
         "Výstup 3 (?ut?3): pole „kanály“ nie je celé číslo"
     );
+    // #403: the gain takes a fraction, so it is "no number".
+    assert_eq!(
+        not_a_number_sk(1, "out-2", "gain_db"),
+        "Výstup 2 (out-2): pole „zisk“ nie je číslo"
+    );
 }
 
 #[test]

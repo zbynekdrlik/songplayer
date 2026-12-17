@@ -50,3 +50,26 @@ def test_a_long_shard_fails_with_its_log_before_the_job_bound():
     assert "timeout-minutes: 17" in step.split("run: |")[0]
     upload = text.split("- name: Upload mutants report")[1].split("- name:")[0]
     assert "if: always()" in upload
+
+
+def test_a_range_with_a_slow_crates_mutant_gets_one_mutant_a_shard():
+    """16.12.2026, CI run 49773227270: four sp-server mutants in shard 10/12
+    took 8-10 min each on GitHub's runners (build 3.4-6 min, the sp-server
+    suite ~4 min before its killing test at index 5150 of 6043), so the shard
+    ran past its 17-min step bound. A range with any sp-server / sp-decoder /
+    sp-gpu mutant runs ONE mutant a shard; only a range of fast crates packs
+    four."""
+    text = _CI.read_text(encoding="utf-8")
+    plan = text.split("- name: Plan the mutation range and shard count")[1]
+    plan = plan.split("\n      - name:")[0].split("\n  mutation-testing:")[0]
+    slow = re.search(
+        r"SLOW=\$\(grep -cE '\^crates/\(sp-server\|sp-decoder\|sp-gpu\)/' mutants\.list"
+        r" \|\| true\)",
+        plan,
+    )
+    assert slow, "the plan counts the slow crates' mutants"
+    assert (
+        'if [ "$SLOW" -gt 0 ]; then N=$COUNT; else N=$(( (COUNT + 3) / 4 )); fi' in plan
+    )
+    # the clamps still apply after the choice
+    assert plan.index("N=$COUNT") < plan.index('if [ "$N" -gt 256 ]; then N=256; fi')

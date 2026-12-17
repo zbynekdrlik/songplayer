@@ -13,6 +13,11 @@ paths:
   - "scripts/setup-runner.ps1"
   - "scripts/tests/test_runner_autostart.py"
   - "scripts/tests/runner-autostart.Tests.ps1"
+  - "scripts/product-cutover.ps1"
+  - "scripts/tests/product-cutover.Tests.ps1"
+  - "scripts/tests/test_product_name.py"
+  - "src-tauri/tauri.conf.json"
+  - "src-tauri/Cargo.toml"
 ---
 
 # CI workflows — self-hosted runner shell traps, mutation gate, event de-dup
@@ -53,7 +58,7 @@ Two traps, both cost real debugging time (#149):
   `($rows | Where-Object …).Count -gt 0` is FALSE for exactly one match: wrap
   every filter whose count you test in `@(…)`.
 - **Relaunching SongPlayer after a kill: end the scheduled-task INSTANCE first**
-  (`Stop-ScheduledTask -TaskName SongPlayer`, then wait until the state is no longer
+  (`Stop-ScheduledTask -TaskName MediaPlayer` — `SongPlayer` before #361 —, then wait until the state is no longer
   `Running`). The task is `MultipleInstances=IgnoreNew`; after a bare
   `taskkill /F`, Task Scheduler can still report it Running, and `schtasks /run`
   then prints "currently running" and does nothing.
@@ -96,8 +101,15 @@ process the same way as `taskkill /F`.
 - A deploy-pp dispatch of a build older than the script checks out no
   `scripts/spout-quiesce.ps1`: the call writes a "not recognized" error
   line and the step (Continue) stops SongPlayer as before.
+- #361: the script returns early only when neither `MediaPlayer` nor
+  `SongPlayer` runs. deploy-pp calls the copy of THIS workflow's commit
+  (`$env:GITHUB_WORKSPACE\wf\scripts\spout-quiesce.ps1`, the step "Check
+  out the workflow's own box scripts", `ref: ${{ github.sha }}`, sparse):
+  a dispatched rollback's tree has a quiesce that knows only
+  `SongPlayer.exe` (or none at all).
 - Guard: `scripts/tests/test_spout_quiesce_workflows.py` (Eval Checks
-  pytest): in every PowerShell step that kills `SongPlayer.exe`, each
+  pytest): in every PowerShell step that kills the app (`MediaPlayer.exe` or
+  `SongPlayer.exe`, #361: both names are the app), each
   stop of SongPlayer has a quiesce call before it with no relaunch in
   between; no other workflow kills SongPlayer; the script's URL, bound
   (the per-read bound too) and never-fail shape. Each pattern reads ONE
@@ -111,6 +123,89 @@ process the same way as `taskkill /F`.
   - a relaunch: `schtasks /run`, `Start-ScheduledTask` or `Start-Process`
     on a line naming SongPlayer.
   A new kill shape a step uses needs its pattern here first.
+
+## The app is `MediaPlayer`: exe, installer, task; the deploys carry a box across (#361)
+
+The owner renamed the product (9.12.2026); only what the operator sees
+(#361 comment 7642890380): `src-tauri` bin + `default-run` + `productName`
+`MediaPlayer` → `MediaPlayer.exe`, `MediaPlayer.pdb` (the artifact keeps the
+name `songplayer-pdb`), `MediaPlayer_<v>_x64-setup.exe`,
+`C:\Program Files\MediaPlayer`, the task `MediaPlayer`. Kept: the Tauri
+identifier `media.newlevel.songplayer` (WebView2's data dir + the
+single-instance key), `sp-audio-host.exe`, `C:\ProgramData\SongPlayer`, the
+SP-* senders, the Dante device name, the port firewall rules `SongPlayer API`
+/ `SongPlayer Remote`, the workflows' step names. Pinned by
+`scripts/tests/test_product_name.py`.
+
+- Tauri's NSIS installer keys its install dir and uninstall entry by
+  `productName`: the MediaPlayer installer installs BESIDE an old
+  SongPlayer install, never over it.
+- Every deploy stop quiesces, then ends BOTH tasks and kills BOTH processes,
+  one literal line per name (`taskkill /F /IM "MediaPlayer.exe"`,
+  `taskkill /F /IM "SongPlayer.exe"`), never a wildcard (the old
+  `-like "*ongPlayer*"` unregister is gone; the guard fails any `*…Player*`
+  in a workflow), and waits for both. The E2E restart knows `MediaPlayer`
+  only (the deploy job cut the box over).
+- `scripts/product-cutover.ps1 -Product <MediaPlayer|SongPlayer> [-CopyTask]`
+  (ASCII, functions + main guard, Pester `product-cutover.Tests.ps1` in the
+  "Production PC setup" job + PSScriptAnalyzer), after the install, with
+  the app stopped: the pure `Get-CutoverPlan` → `register_task` (only
+  `-CopyTask`: a copy of the other name's task, its principal, triggers,
+  settings, description and TaskPath kept, only the action moved to
+  `C:\Program Files\<Product>\<Product>.exe`), `unregister_task` (the other
+  name, exact), `copy_wer` (`LocalDumps\SongPlayer.exe` → `MediaPlayer.exe`,
+  `crash-diagnostics.md`), `remove_install` (the other install's own
+  `uninstall.exe /S _?=<dir>`, waited for, exit 0 and its exe gone, then
+  that exact dir; never `C:\ProgramData`). Blockers stop every action: either
+  app running, the product's exe missing, no task to copy, its task running
+  another program, two tasks of one name. A second run plans nothing (the
+  script re-reads and fails when anything is still planned).
+- SNV (ci.yml "Configure auto-start and launch"), in this order (review
+  of #361):
+  1. no task is touched before MediaPlayer is installed: "Deploy
+     SongPlayer" reads the installer's exit code (`-PassThru`) into the
+     output `install_exit` and never fails on it; the launch step checks it
+     and `Test-Path`s `MediaPlayer.exe`, and otherwise starts the app the
+     box had (task `SongPlayer`, else `MediaPlayer`) and fails, no task
+     changed (a task pointing at a missing exe stayed dark after a reboot);
+  2. unregisters the exact names `MediaPlayer` and `SongPlayer` and
+     registers `MediaPlayer` (`-Force`) with the old explicit settings,
+     each error kept (`$taskErrors`), never thrown before the start;
+  3. the cut-over (no `-CopyTask`) as a `ProcessStartInfo` child waited for
+     at most 5 min, `Kill()` past it (a hung NSIS uninstaller);
+  4. starts the task, then fails the step on a task error or a failed
+     cut-over (never a dark box).
+- PP (deploy-pp.yml): the product comes from the installer's file name
+  (`<product>_<version>_x64-setup.exe`), so a dispatched rollback to a
+  pre-rename build runs the cut-over the other way; the cut-over and the
+  quiesce come from the workflow's own commit (`wf\scripts\…`, above);
+  "Move PP to the installed product" sits between the install and the
+  profile, and the profile step runs once the install worked
+  (`if: ${{ !cancelled() && steps.install.outcome == 'success' }}`, the
+  one `cancelled()` the deploy-pp guard allows), so a failed cut-over no
+  longer skips it; the always() Start starts `MediaPlayer`, else
+  `SongPlayer`.
+- `-Plan` reads the box, prints the blockers and the steps a run would
+  take, changes nothing, exits 0. Build (Windows) runs it on the runner
+  ("Exercise the product cut-over on the runner (#361)"), then sends a
+  throwaway task and WER key named `sp361-ci-<run>-<attempt>-old|new`
+  through the real `Register-CutoverTask` (the copy's principal, settings,
+  trigger and description compared with the source's),
+  `Unregister-CutoverTask` and `Copy-CutoverWerKey` (a key with
+  `DumpFolder` alone), and removes both by exact name in a `finally`.
+- The WER values are read through `PSObject.Properties`
+  (`Get-CutoverValue`): under `Set-StrictMode -Version Latest` a missing
+  `DumpType` / `DumpCount` threw and `remove_install` never ran (review).
+  A name in a PowerShell function is case-blind: a local `$plan` IS the
+  switch `$Plan` (the -Plan lane's first cut assigned the plan into it).
+- `setup-prod-pc.ps1` reads the SoundGrid user from the task `MediaPlayer`,
+  else `SongPlayer` (the profile runs BEFORE the cut-over on the first
+  deploy).
+- **Never re-run a PRE-rename CI run's SNV deploy once MediaPlayer is on
+  the box**: that run's own ci.yml stops only `SongPlayer.exe`, so it would
+  install SongPlayer beside a running MediaPlayer (:8920, Spout, the Dante
+  device). Push again instead. (PP is safe: deploy-pp runs main's
+  workflow.)
 
 ## Every start after a stop applies the production PC profile first (#255 lane 2)
 
@@ -227,7 +322,7 @@ forever. So `ci.yml` now has a `mutation-plan` job (dev pushes only):
   check-runs all concluded `success` (skipped ones ignored); fallback =
   `github.event.before`. A cancelled / failed / timed-out mutation run is thereby
   re-covered by the next push automatically — never re-run an over-budget shard.
-- **shards** = `ceil(mutants / 4)` clamped 4..256 (GitHub's matrix limit; 64 until 10.12.2026, when 370 mutants put 6 in a shard and shard 19 of run 48632178234 ran past 20 min twice, while the same shard took 4.5 min on dev1) (`/ 6` until 9.10.2026: with
+- **shards** = ONE mutant a shard when the range holds any sp-server / sp-decoder / sp-gpu mutant (16.12.2026, CI run 49773227270: four sp-server mutants at 8-10 min each on GitHub's runners — build 3.4-6 min, the sp-server suite ~4 min before a killing test at index 5150 of 6043 — ran shard 10/12 past its 17-min step bound), else `ceil(mutants / 4)`; clamped 4..256 (GitHub's matrix limit; 64 until 10.12.2026, when 370 mutants put 6 in a shard and shard 19 of run 48632178234 ran past 20 min twice, while the same shard took 4.5 min on dev1) (`/ 6` until 9.10.2026: with
   #233's resampler tests in the suite a mutant killed late in the test order
   costs ~4.5 min, build ~1.5-3.5 min + ~2.7 min of tests, two at a time, and
   shard 19 of run 37924943623 ran its six past 20 min; was 24 until 26.9.2026: 335 mutants → 14 per shard ≈ 18 min, one attempt cancelled at the 20-min bound; shards beyond the runner concurrency just queue, and the per-job bound counts from job start), fed to the matrix via
@@ -420,14 +515,14 @@ survivors to fail again there (read only the shard you need).
 (29.9.2026 03:15Z, run `36514244587`). The deploy stops SongPlayer BEFORE
 it installs, and a cancel that lands mid-job leaves the new build installed
 but SongPlayer STOPPED (it was down ~45 s until a manual
-`Start-ScheduledTask -TaskName SongPlayer`). Since #221 L4a the deploy job
+`Start-ScheduledTask -TaskName SongPlayer`; the task is `MediaPlayer` since #361). Since #221 L4a the deploy job
 waits out another repo's rig lease ITSELF, before anything stops SongPlayer
 (next section), so there is no reason to cancel a run for a lease any more.
 If a run must still be cancelled, do it before the deploy job starts, or
 while it is still in its "Wait for the rig lease" step (nothing is stopped
 yet). Later re-run the cancelled jobs with `gh run rerun <id> --failed`
 (cancelled jobs count), which reuses the finished build. If a deploy was cut
-anyway, check `Get-Process SongPlayer` and start the task.
+anyway, check `Get-Process MediaPlayer` and start the task `MediaPlayer`.
 
 **The box jobs use `!cancelled()`, never `always()` (29.9.2026, run
 `36553367664`).** `gate`, `deploy-resolume` and `e2e-resolume` need a
@@ -468,7 +563,9 @@ stops SongPlayer:
 - Held, not stale, by another repo (a held lease with no readable holder
   counts as another repo's): wait, one line per 30 s poll naming the holder,
   its run and `expected_release_at`; at most 60 min, then exit 3 and the job
-  fails with its own message ("never deploy over another repo's lease").
+  fails with its own message ("never deploy over another repo's lease"). The
+  HOLD step (next section) waits longer for a holder that declared a later
+  release (16.12.2026).
   Free, stale, or held by `${{ github.repository }}`: deploy. A lease
   service that does not answer with a lease (dev1 down, something else on
   the port; a `holder` that is not an object or null counts as no lease):
@@ -504,8 +601,9 @@ stops SongPlayer:
   `one_line`: a line break would start a runner workflow command. The
   "Wait for the rig lease" STEP has `timeout-minutes: 70`, so a lease server
   that trickles bytes under the per-read timeout is cut in that step, never
-  inside "Deploy SongPlayer" (which stops SongPlayer first); the job keeps
-  `timeout-minutes: 90`.
+  inside "Deploy SongPlayer" (which stops SongPlayer first). The hold steps
+  are cut at 260 min, the deploy job at 340 and the E2E job at 400
+  (16.12.2026, the declared release wait below).
 - test-integrity's "deploy job uses always()" check greps
   `'^  deploy-resolume:'` (anchored): unanchored it matched its own line,
   which holds the job name and "always()", and never read the real header.
@@ -539,8 +637,14 @@ line with camera-box first.
   camera-box after the owner's OK). 200 → `{lease_id, url}` into
   `$env:RUNNER_TEMP\rig-lease-hold.json`; 409 → waiting in the FIFO line,
   a retry every 30 s keeps the place (each line logs the holder and `our
-  queue position N of M` from `queue_position` / `queue`), 60 min, then
-  exit 3 (job fails); 403 (`booking_required`: over SongPlayer's 1800 s
+  queue position N of M` from `queue_position` / `queue`), 60 min — or,
+  when the holder declared a later `expected_release_at`, until that
+  release + 10 min (`WAIT_PAST_RELEASE_S`), at most 250 min
+  (`MAX_WAIT_TOTAL_S` = camera-box's 4 h ceiling + the grace; 16.12.2026:
+  two release deploys failed at 60 min while camera-box's declared holds
+  ran to 09:15 and 11:39) — then exit 3 (job fails; past the declared
+  release the error says "the holder is past its declared release": that is
+  camera-box's overrun, report it there); 403 (`booking_required`: over SongPlayer's 1800 s
   ceiling with no camera-box booking) → FINAL, exit 5 at once, the
   `::error::` names the server's reason, never retried; 401 / 400 / a 200
   without a valid lease id → exit 2 (our own misconfiguration, loud); no
@@ -844,4 +948,4 @@ pausing it (`POST /api/v1/playback/{source}/pause`), read the rig lease
 holds it, wait for that run to end — a pause mid-run makes SongPlayer's own
 A/V gate record digital silence and fail (CI 43529621238). Resume with
 `.../play` when the other run releases the lease.
-- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–15.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path and its renumber window). Read the holder at `http://dev1:8890/rig-lease.json` (`holder`, `expected_release_at`), wait until `held` is false, then `gh run rerun <id> --failed` — one rerun, the cause is known; never shorten the wait or skip the lease.
+- **A deploy or E2E that fails "still held after 60 min"** (exit 3, `rig_lease_hold.py`) never touched the box: another repo held the rig lease past our bound (14.–16.12.2026: restreamer's OBS→YouTube E2E, camera-box's full-path, its renumber window, vstack A/B). Since 16.12.2026 the acquire waits for the holder's DECLARED release (+10 min, ≤ 250 min), judged on each 409's OWN holder: "still held after N min" now means the current holder declared no readable release; "the holder is past its declared release" means it overran its own declaration (tell that repo); "our 250 min ceiling reached" means it declared more than we wait. The deploy job is bounded at 340 min and the E2E job at 400 (acquire + each gate step's 60 min + the work, pinned by `test_rig_lease_hold.py`). Never a second rerun of the same failure: fix its cause (owner, 16.12.2026).

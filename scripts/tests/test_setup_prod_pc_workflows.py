@@ -226,7 +226,7 @@ def test_the_e2e_restart_relaunches_songplayer_before_it_fails_on_the_profile():
     # SongPlayer down.
     assert restart.count(".WaitForExit(300000)") == 2
     assert restart.count("$setup.Kill()") == 2
-    relaunch = restart.index("schtasks.exe /run /tn SongPlayer")
+    relaunch = restart.index("schtasks.exe /run /tn MediaPlayer")
     checked = restart.index("if ($prodPcExit -ne 0)")
     # The first `exit 0` after the relaunch (an earlier one is the #196
     # skip, before anything is stopped).
@@ -245,7 +245,9 @@ def test_pp_starts_songplayer_after_a_failed_profile_step():
     assert _CHILD in step
     assert "timeout-minutes: 5" in step
     assert "$LASTEXITCODE" in step and "exit 1" in step
-    assert "if:" not in step
+    # #361 review: it runs once the install worked, even after a failed
+    # cut-over step between them (the default success() skipped it).
+    assert "if: ${{ !cancelled() && steps.install.outcome == 'success' }}" in step
     assert "if: always()" in _step(text, "Start SongPlayer")
 
 

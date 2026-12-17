@@ -235,3 +235,22 @@ fn a_fill_into_a_nearly_empty_buffer_is_reported_once_unless_taken_back() {
     p.push_silence(0, 50);
     assert!(!p.take_ran_out());
 }
+
+#[test]
+fn a_splice_fades_the_sound_before_it_out_and_the_next_push_in() {
+    // 44.1 kHz: EDGE_US (5 ms) is 220 frames
+    let mut p = Playout::new(44_100);
+    p.push(0, &vec![1.0; 2 * 1_000]);
+    p.splice();
+    p.push(30_000, &vec![1.0; 2 * 300]);
+    let mut out = Vec::new();
+    p.take(1_300, &mut out);
+    let left: Vec<f32> = out.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
+    // untouched before the edge, then 219/220 … 0/220 down to the splice
+    assert_eq!(left[779], 1.0);
+    assert_eq!(left[780], 219.0 / 220.0);
+    assert_eq!(left[999], 0.0);
+    // the next push rises from 0 over the same 220 frames
+    assert_eq!((left[1_000], left[1_001]), (0.0, 1.0 / 220.0));
+    assert_eq!(left[1_220], 1.0);
+}

@@ -173,3 +173,21 @@ fn an_over_is_a_frame_over_the_ceiling_never_its_release_tail() {
     l.process(&mut more, 1);
     assert_eq!(l.over_frames(), 3, "2.0 and -3.0 only, after the first one");
 }
+
+/// #403: `at_rest` is true exactly while no release tail is pending.
+#[test]
+fn at_rest_is_true_only_with_no_release_tail() {
+    let mut l = PeakLimiter::new(1_000);
+    assert!(l.at_rest());
+    let mut quiet = [0.5_f32, 0.5];
+    l.process(&mut quiet, 2);
+    assert!(l.at_rest(), "a frame under the ceiling leaves it at rest");
+    let mut over = [1.96_f32, 0.0];
+    l.process(&mut over, 2);
+    assert!(!l.at_rest(), "an over leaves a tail");
+    let mut tail = vec![0.5_f32; 2 * 10];
+    l.process(&mut tail, 2);
+    assert!(!l.at_rest(), "10 frames into a 50-frame release");
+    l.reset();
+    assert!(l.at_rest());
+}

@@ -30,6 +30,12 @@ paths:
   - "crates/sp-server/src/audio_host/**"
   - "src-tauri/src/bin/sp-audio-host.rs"
   - "e2e/asio-spawn-gate*.ts"
+  - "crates/sp-core/src/output_gain*.rs"
+  - "crates/sp-server/src/playback/output_gain*.rs"
+  - "crates/sp-server/src/api/settings_tests_gain.rs"
+  - "sp-ui/src/components/audio_outputs_gain.rs"
+  - "sp-ui/src/components/program_ndi_gain_field.rs"
+  - "e2e/settings-output-gain.spec.ts"
 ---
 
 # Program audio outputs (#233)
@@ -38,6 +44,82 @@ Spec `docs/superpowers/specs/2026-10-07-audio-outputs-asio-design.md`, shipped
 in three lanes (lane 1: the output list + VBAN per destination; lane 3: the
 ASIO output over `azo`). Lane 2's section (the drift servo, the ASRC) comes first, then lane
 1's, then lane 3's (the ASIO output).
+
+## A gain per output and for NDI `SP-program`'s audio (#403)
+
+The owner's ROZHODNUTÉ (#403 comment 7768808677): several systems feed from
+SongPlayer and need slightly different levels, so the level matching lives
+at each OUTPUT, never per playlist. Design: #403 comment 7768914666. The
+per-playlist volume / EQ (#242 / #278) and `presentation_gain_db` (#389)
+stay, as relative balances.
+
+- **The entry:** `OutputEntry::gain_db: f64` (−60 … +12 dB,
+  `sp_core::output_gain::{GAIN_MIN_DB, GAIN_MAX_DB, in_range}`),
+  `#[serde(default, skip_serializing_if = "is_zero")]`: a list stored
+  before reads 0 dB and writes back byte for byte. `validate_entry` checks
+  it after the delay (`Problem::GainOutOfRange`, "pole „zisk“ musí byť
+  číslo od −60 do +12 dB"); the strict parser reads a JSON number (a
+  string: "gain_db has the wrong type"). `OutputEntry` is no longer `Eq`.
+- **NDI:** the node setting `program_ndi_gain_db` (`""` = 0 dB, same range,
+  `output_gain::checked` in the settings PATCH, 400 with the reason), read
+  by the outputs task's 5 s pass (`load_ndi_gain_db`), one INFO per change.
+  The stage is `None` (0 dB) until that task's FIRST read, which builds it
+  AT the stored gain (no ramp from 0 dB: a box at −20 dB never starts at
+  0 dB); every later change ramps (review item 3).
+- **Where it acts:** `playback/output_gain.rs` `GainStage`, AFTER the
+  program's limiter. The fan-out (`AudioOutputs::offer`) keeps one stage
+  per output id (a removed id's goes; a new output starts AT its gain), the
+  NDI stage acts in `AudioSide::process` right after the outputs got their
+  copy, on `Limited::audio`, which the CPU canvas and the GPU readback NDI
+  paths both send.
+  - 0 dB = the SAME `Arc` (passthrough: unity, no ramp, its limiter at
+    rest), bit-identical by construction.
+  - A change ramps linearly over `GAIN_RAMP_FRAMES` = 2400 (50 ms, the
+    playlist volume's `FX_RAMP_FRAMES`) from the gain it plays; never a
+    rebuild: the plan's `same_but_name_or_gain` keeps an output whose name
+    or gain changed (thread, queue, VBAN counter, the ASIO / Dante driver),
+    one INFO per change (`log_gain`).
+  - Its own `PeakLimiter` (0.98) runs on every block the stage touches; its
+    input is the program limiter's (≤ 0.98), so it acts only where a frame's
+    gain is over 1. Back at 0 dB the stage passes through only once the
+    limiter is at rest (`PeakLimiter::at_rest`), never mid-tail.
+  - Silence (standby / a substituted block) moves the ramp and the tail in
+    step with time (`advance`).
+- **Status:** `outputs[i].gain_db`, `ndi.gain_db` (`api/program.rs`
+  `NdiAnswer`, NDI's status flattened + the gain), and each stage's own
+  limiter's work above 0 dB, `outputs[i].gain_limited_frames` /
+  `ndi.gain_limited_frames` (frames scaled since the stage was built; a
+  gain set too hot shows here, review item 6).
+- **UI:** "Zvukové výstupy" row field `audio-output-gain` "Zisk (dB)"
+  (`audio_outputs_gain.rs`, a child of `audio_outputs.rs`, at its cap;
+  saved with the list; a value that is no number marked like the delay,
+  "pole „zisk“ nie je číslo"; only a NEW value is written, so typing "-2."
+  never snaps back); the form's `settings-program-ndi-gain` fieldset in the
+  "outputs" category (`program_ndi_gain_field.rs`, sent only when changed,
+  `output_gain::to_send`). A number input reports unreadable text ("-",
+  "1e") as `""`, and `""` stored is 0 dB, so a blank or unreadable NDI gain
+  is NEVER sent: `output_gain::refusal` shows "Zisk zvuku NDI SP-program
+  musí byť číslo od −60 do +12 dB" (`settings-program-ndi-gain-error`) and
+  blocks the form's save (review item 1). Frequency class: set once per
+  site (deep).
+- **Tests:** sp-core `output_gain_tests.rs`, `audio_outputs_tests_gain.rs`;
+  `peak_limiter_tests.rs::at_rest_is_true_only_with_no_release_tail`;
+  sp-server `output_gain_tests.rs` (exact gain, the ramp's first and last
+  frame, +12 dB under the ceiling, the tail rule, silence),
+  `audio_out_tests_gain.rs`, `audio_out_task_tests_gain.rs`,
+  `api/settings_tests_gain.rs`, `program_tests_outputs.rs`; mock spec
+  `e2e/settings-output-gain.spec.ts`.
+- **The ASIO loop check judges the output AFTER its gain** (review item 5,
+  a known limit, not fixed): `asio_loop.rs` taps what the output played, so
+  at a deep negative gain more of the program sits under the blind floor
+  (`FLOOR_MS`, −50 dBFS) and is not judged (`blind_s` grows). Judging
+  against the pre-gain level would need the gain inside the host's
+  analyzer and a floor lowered by it, and the return path's noise is then
+  that much closer to the signal (false mismatches): rejected.
+- **Deploy step (owner, #403):** set each site's output gain, then put the
+  per-playlist gains AND `presentation_gain_db` (#389, the owner's ruling:
+  that one was meant as the global gain) back to relative values on both
+  nodes, or presentations are attenuated twice.
 
 ## The low-latency switch `audio_low_latency` (#289 step 1)
 
@@ -1387,7 +1469,8 @@ existing ASIO output UNCHANGED — `AsioWorker` / `run_asio_worker`, the
 `asio_win` device and its callback slots, the servo, the ASRC, the splice,
 the ring, `asio_hold`, the parked-driver rule. Only the block source and the
 status sink are new. Why a Tauri bin and not an sp-server one: Tauri's NSIS
-bundle installs every non-main bin of its package next to `SongPlayer.exe`
+bundle installs every non-main bin of its package next to the main exe
+(`MediaPlayer.exe` since #361, `SongPlayer.exe` before)
 (tauri-cli 2.12 `get_binaries`: every `[[bin]]` + `src/bin/*.rs`;
 tauri-bundler 2.10 `generate_binaries_data`: every non-main one into
 `$INSTDIR`), it is built by the same `cargo tauri build` with SongPlayer's
@@ -1604,7 +1687,7 @@ a `POST /api/v1/youtube/probe` and a `POST /api/v1/playlists/<id>/sync`
 cause 0 resyncs and 0 hard re-centres on out-2 (Waves SoundGrid), the
 10-min periodic sync passes silently on LV1, Dante out-3 stays clean;
 `Get-Process sp-audio-host` runs at High, is gone after
-`taskkill /F /IM SongPlayer.exe`.
+`taskkill /F /IM SongPlayer.exe` (the exe is `MediaPlayer.exe` since #361).
 
 **Notices.** rtrb 0.4.0 (MIT OR Apache-2.0; its LICENSE-MIT has no copyright
 line, its Cargo.toml names the authors), azo 0.4.0 and azo-sys 0.3.2 (MIT,
@@ -1740,7 +1823,7 @@ difference with its UTC time.
 - `DanteDevice` (`dante_device.rs`) implements the `AsioDevice` seam **in this
   process**, on every platform, with no `sp-dante-host` (the owner's ruling):
   `asio_out`'s worker, ring, `asrc_servo` and status serve it, so a second servo
-  never appears. dstack by git tag (v0.6.215 since 25.11.2026), no Dante protocol code here.
+  never appears. dstack by git tag (v0.6.298 since 16.12.2026, #401), no Dante protocol code here.
   #328 (dstack#366): every test Dante device serves on 127.0.0.1 —
   `.cargo/config.toml` `[env] DSTACK_TEST_LOOPBACK = "1"` reaches cargo test,
   nextest and cargo-mutants, and the stack then refuses any other address the
