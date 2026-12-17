@@ -45,7 +45,8 @@
 #      ScanOnRealtimeEnable,IOAVProtection} = 1. The firewall is never
 #      changed (issue 255, dstack#155, 10.11.2026): every profile off (a PC
 #      with no Dante leg) or dstack's two-network standard holds (issue
-#      322 / dstack#264: the generic group "dstack Dante leg"), anything
+#      322 / dstack#264: the generic group "dstack Dante leg"; issue 409:
+#      with or without the group "dstack NDI off the Dante leg"), anything
 #      else is a blocker. Tamper Protection blocks the Defender
 #      changes: it is turned off by hand in Windows Security (Virus & threat
 #      protection > Manage settings), and this script says so and fails.
@@ -813,7 +814,9 @@ function Add-ProdPcLegEntryReview {
 # profiles are off, so it is the blocker firewall_off_with_dante_leg, the
 # code of SongPlayer's own check), or dstack's
 # standard: every profile on, its default actions Allow, every enabled Block
-# rule in dstack's group "dstack Dante leg" (issue 322, dstack#264, dstack's
+# rule in one of dstack's two groups: "dstack NDI off the Dante leg" (issue
+# 409, dstack#609: none or exactly its two rules for Arena's mDNS) or
+# "dstack Dante leg" (issue 322, dstack#264, dstack's
 # tools/windows/dante-leg.ps1: the generic filter, the same on every PC),
 # which holds by display name exactly one of dstack's rule sets (issue 401:
 # the 12 of v0.6.295+, or the 10 made before it until dstack re-applies its
@@ -821,7 +824,7 @@ function Add-ProdPcLegEntryReview {
 # (InterfaceAlias Dante70) alone, none naming the app's exe (MediaPlayer.exe,
 # or SongPlayer.exe before issue 361). The per-box group of dstack#155 is no
 # longer accepted (issue 322: every PC moved): an enabled Block rule of it is
-# a Block rule outside the group. This script NEVER turns a profile off and
+# a Block rule outside the groups. This script NEVER turns a profile off and
 # never makes a group (dstack does): anything else is a blocker naming what
 # differs. The same "attempted" rule as SongPlayer's own check
 # (prod_env_firewall.rs): a profile on with no group rule and no default
@@ -1015,7 +1018,11 @@ function Add-ProdPcFirewallReview {
     $unbound = @($groupRules | Where-Object {
             $aliases = @(Get-ProdPcList $_ 'interface_alias')
             -not ($aliases.Count -eq 1 -and [string]$aliases[0] -eq 'Dante70')
-        } | ForEach-Object { [string](Get-ProdPcField $_ 'name') })
+        } | ForEach-Object {
+            $aliases = @(Get-ProdPcList $_ 'interface_alias')
+            $bound = if ($aliases.Count -eq 0) { 'no interface' } else { $aliases -join ' + ' }
+            "$([string](Get-ProdPcField $_ 'name')) on $bound"
+        })
     if ($unbound.Count -gt 0) {
         $Blockers.Add((New-ProdPcBlocker 'firewall_group_interface' "rules of dstack's group not bound to the Dante leg (Dante70) alone: $($unbound -join ', ')"))
     }

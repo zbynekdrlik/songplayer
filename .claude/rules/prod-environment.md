@@ -108,8 +108,9 @@ process for this.
   - `dante_leg` (#322, dstack#264, the owner's decision of 13.11.2026: one
     identical Dante-leg filter on every PC): every profile on, each
     profile's `DefaultInboundAction` and `DefaultOutboundAction` Allow (2;
-    4 Block, 0 not configured), every ENABLED Block rule in the group
-    `dstack Dante leg` (`DANTE_LEG_GROUP`), whose rules are, BY NAME,
+    4 Block, 0 not configured), every ENABLED Block rule in dstack's second
+    group (#409, below) or in the group `dstack Dante leg`
+    (`DANTE_LEG_GROUP`), whose rules are, BY NAME,
     exactly one set of `DANTE_LEG_RULE_SETS` (#401, dstack#616): the 12 of
     dstack v0.6.295+ (`DANTE_LEG_RULE_NAMES`, the script's order) or the 10
     made before it (`DANTE_LEG_RULE_NAMES_BEFORE_0_6_295`: resolume-snv
@@ -674,7 +675,9 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
   `unreadable:firewall:<p>`, `unreadable:firewall_rules` (a profile on and
   no `firewall_standard`, or a group rule read with no group or another
   one: facts an older `-SaveFacts` wrote, read the box again),
-  plus the script's own `firewall_group_interface` (a group rule not bound
+  plus the script's own `firewall_group_interface` (naming each rule's
+  interface: PP 17.12.2026 failed on it and the alias was not in the log;
+  a group rule not bound
   to `Dante70` alone) and `firewall_group_songplayer` (a group rule whose
   program's file name is the app's exe, `MediaPlayer.exe` or (before #361)
   `SongPlayer.exe`, case ignored; the code keeps its name).

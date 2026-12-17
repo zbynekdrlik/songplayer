@@ -16,7 +16,35 @@ use tokio::sync::{RwLock, broadcast, mpsc};
 use tower::ServiceExt;
 
 pub(crate) async fn test_state() -> AppState {
-    test_state_with_cache_dir(std::path::PathBuf::from("/tmp/cache")).await
+    test_state_with_cache_dir(process_cache_dir()).await
+}
+
+/// A cache dir of this process alone (nothing creates it here). nextest runs
+/// each test in its own process, and the presentation uploads' first use
+/// clears the part files an earlier process left beside the cache: with one
+/// shared dir a test deleted another's upload under its hands (a 500,
+/// 17.12.2026). A dir left by an ended process of the same id is emptied.
+pub(crate) fn process_cache_dir() -> std::path::PathBuf {
+    static DATA: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("sp-server-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    });
+    data.join("cache")
+}
+
+/// The data dir beside the cache (uploads) is this process's alone.
+#[tokio::test]
+async fn a_test_process_has_its_own_data_dir() {
+    let state = test_state().await;
+    let data = state.cache_dir.parent().unwrap();
+    let name = data.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        name.ends_with(&format!("-{}", std::process::id())),
+        "{name}"
+    );
+    assert_eq!(test_state().await.cache_dir, state.cache_dir);
 }
 
 pub(crate) async fn test_state_with_cache_dir(cache_dir: std::path::PathBuf) -> AppState {

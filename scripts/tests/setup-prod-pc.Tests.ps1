@@ -1270,6 +1270,33 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_ndi_group_incomplete')
         $blockers[0].Text | Should -Match "; not dstack's: \{n3\}$"
+        # One rule twice: the other is missing, the second is foreign.
+        $facts = Read-Fixture 'snv'
+        $twice = [pscustomobject]@{ name = '{n4}'; display_name = $names[0]; group = $group; display_group = $group }
+        $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @($one, $twice)
+        $blockers = @(Get-ProdPcBlockers -Facts $facts)
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_ndi_group_incomplete')
+        $blockers[0].Text | Should -Match "missing: dstack NDI off the Dante leg: Arena mDNS in; not dstack's: dstack NDI off the Dante leg: Arena mDNS out$"
+        # A foreign rule beside both: named alone, the group holds.
+        $facts = Read-Fixture 'snv'
+        $foreign = [pscustomobject]@{ name = '{x}'; display_name = 'Block X'; group = ''; display_group = '' }
+        $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @($one, $two, $foreign)
+        $blockers = @(Get-ProdPcBlockers -Facts $facts)
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_block_outside_group')
+        $blockers[0].Text | Should -Match ': Block X$'
+    }
+
+    It 'reads the NDI group alone as no attempt at the standard (issue 409)' {
+        $group = 'dstack NDI off the Dante leg'
+        $facts = Read-Fixture 'snv'
+        $facts.firewall_standard.group_rules = @()
+        $facts.firewall_standard.block_rules = @(Get-ProdPcNdiRuleNames | ForEach-Object {
+                [pscustomobject]@{ name = "{$_}"; display_name = $_; group = $group; display_group = $group }
+            })
+        foreach ($name in @('domain', 'private', 'public')) {
+            $facts.firewall_standard.defaults.$name.inbound = 'Block'
+        }
+        Get-BlockerCodes $facts | Should -Be @('firewall_on:domain', 'firewall_on:private', 'firewall_on:public')
     }
 
     It 'blocks a group rule not bound to the Dante leg alone' {
@@ -1280,7 +1307,7 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $rules[2].interface_alias = @()
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_interface')
-        $blockers[0].Text | Should -Match "\(Dante70\) alone: $([regex]::Escape($rules[0].name)), $([regex]::Escape($rules[1].name)), $([regex]::Escape($rules[2].name))$"
+        $blockers[0].Text | Should -Match "\(Dante70\) alone: $([regex]::Escape($rules[0].name)) on Any, $([regex]::Escape($rules[1].name)) on Dante70 \+ Ethernet 4, $([regex]::Escape($rules[2].name)) on no interface$"
     }
 
     It "holds dstack's generic Dante-leg filter as dante-leg.ps1 creates it (issue 322)" {
@@ -1358,7 +1385,7 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $rules[4].programs = @('C:\Program Files\SongPlayer\SongPlayer.exe')
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_interface', 'firewall_group_songplayer')
-        $blockers[0].Text | Should -Match "alone: $([regex]::Escape($rules[1].name))$"
+        $blockers[0].Text | Should -Match "alone: $([regex]::Escape($rules[1].name)) on Ethernet 4$"
     }
 
     It 'blocks a group rule that names SongPlayer.exe' {
