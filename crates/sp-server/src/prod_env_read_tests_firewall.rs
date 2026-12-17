@@ -84,6 +84,19 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
                 Some("DSTACK DANTE LEG"),
             ),
             rule("{8}", None, Some(" dstack Dante leg "), Some("Other")),
+            // #409: dstack's second group, as read on resolume-snv 17.12.2026.
+            rule(
+                "{9}",
+                Some("dstack NDI off the Dante leg: Arena mDNS out"),
+                Some("dstack NDI off the Dante leg"),
+                Some("dstack NDI off the Dante leg"),
+            ),
+            rule(
+                "{10}",
+                Some("dstack NDI off the Dante leg: Arena mDNS in"),
+                None,
+                Some("dstack NDI off the Dante leg"),
+            ),
         ]),
         ..wmi()
     });
@@ -104,10 +117,17 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
     ]
     .map(str::to_string)
     .to_vec();
+    let ndi_off_leg: Vec<String> = [
+        "dstack NDI off the Dante leg: Arena mDNS out",
+        "dstack NDI off the Dante leg: Arena mDNS in",
+    ]
+    .map(str::to_string)
+    .to_vec();
     assert_eq!(
         block_rules(&read),
         Ok(BlockRules {
             dante_leg: in_group.clone(),
+            ndi_off_leg: ndi_off_leg.clone(),
             outside: outside.clone(),
         })
     );
@@ -115,6 +135,7 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
         facts_from(&direct(), &read).firewall_rules,
         Some(BlockRules {
             dante_leg: in_group,
+            ndi_off_leg,
             outside,
         })
     );

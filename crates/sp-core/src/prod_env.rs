@@ -34,7 +34,7 @@ pub mod firewall;
 pub mod network;
 
 use audio::{AudioProfile, MmcssSetting, NicSetting};
-use firewall::{DANTE_LEG_GROUP, FirewallDefaults, FirewallMode};
+use firewall::{DANTE_LEG_GROUP, FirewallDefaults, FirewallMode, NDI_OFF_LEG_GROUP};
 use network::{NetProblem, TwoNetworksView};
 
 /// A Windows Firewall profile.
@@ -129,13 +129,20 @@ pub enum EnvProblem {
         profile: FirewallProfile,
         defaults: FirewallDefaults,
     },
-    /// #255: enabled Block rules outside dstack's group (their names; a
+    /// #255: enabled Block rules outside dstack's groups (their names; a
     /// leftover rule of the old group `dstack155` is one, #322).
     FirewallBlockOutsideGroup(Vec<String>),
     /// #255, #401: the group's enabled Block rules are, by name, no set of
     /// `firewall::DANTE_LEG_RULE_SETS`: the names missing from the closest
     /// set and the rules it does not hold (a second rule of one name too).
     FirewallGroupIncomplete {
+        missing: Vec<String>,
+        unexpected: Vec<String>,
+    },
+    /// #409 (dstack#609): dstack's group `firewall::NDI_OFF_LEG_GROUP` holds
+    /// an enabled Block rule, but not exactly its two: the names missing and
+    /// the rules it should not hold.
+    FirewallNdiGroupIncomplete {
         missing: Vec<String>,
         unexpected: Vec<String>,
     },
@@ -231,6 +238,7 @@ impl EnvProblem {
             }
             Self::FirewallBlockOutsideGroup(_) => "firewall_block_outside_group".to_string(),
             Self::FirewallGroupIncomplete { .. } => "firewall_group_incomplete".to_string(),
+            Self::FirewallNdiGroupIncomplete { .. } => "firewall_ndi_group_incomplete".to_string(),
             Self::FirewallOffWithDanteLeg => "firewall_off_with_dante_leg".to_string(),
             Self::SoundGridPortUnset => "soundgrid_port_unset".to_string(),
             Self::SoundGridPortMissing { .. } => "soundgrid_port_missing".to_string(),
@@ -318,19 +326,19 @@ impl EnvProblem {
             Self::FirewallGroupIncomplete {
                 missing,
                 unexpected,
-            } => {
-                let mut text = format!(
-                    "skupina pravidiel „{DANTE_LEG_GROUP}“ nemá pravidlá, aké vytvára skript \
-                     dstack dante-leg.ps1"
-                );
-                if !missing.is_empty() {
-                    text += &format!("; chýbajúce pravidlá: {}", firewall::names_sk(missing));
-                }
-                if !unexpected.is_empty() {
-                    text += &format!("; pravidlá navyše: {}", firewall::names_sk(unexpected));
-                }
-                text
-            }
+            } => format!(
+                "skupina pravidiel „{DANTE_LEG_GROUP}“ nemá pravidlá, aké vytvára skript \
+                 dstack dante-leg.ps1{}",
+                firewall::differences_sk(missing, unexpected)
+            ),
+            Self::FirewallNdiGroupIncomplete {
+                missing,
+                unexpected,
+            } => format!(
+                "skupina pravidiel „{NDI_OFF_LEG_GROUP}“ nemá presne dve pravidlá pre Arenu, \
+                 aké určil dstack{}",
+                firewall::differences_sk(missing, unexpected)
+            ),
             Self::FirewallOffWithDanteLeg => format!(
                 "brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa \
                  štandardu dstack: všetky profily zapnuté, predvolená akcia povoliť \

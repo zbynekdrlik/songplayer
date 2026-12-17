@@ -846,6 +846,18 @@ function Get-ProdPcFirewallGroup {
     return 'dstack Dante leg'
 }
 
+# dstack's second group (issue 409, dstack#609): keeps NDI off the Dante leg
+# on a PC that runs Arena (Rust's NDI_OFF_LEG_GROUP, a test compares them).
+function Get-ProdPcNdiGroup {
+    return 'dstack NDI off the Dante leg'
+}
+
+# Its rules by display name: both of them or none (Rust's
+# NDI_OFF_LEG_RULE_NAMES, a test compares them).
+function Get-ProdPcNdiRuleNames {
+    return @('dstack NDI off the Dante leg: Arena mDNS out', 'dstack NDI off the Dante leg: Arena mDNS in')
+}
+
 # The generic group's rules by display name, as dstack v0.6.295+'s
 # dante-leg.ps1 (Get-DanteLegRules, read at v0.6.305) creates them, in its
 # order (issues 322, 401; Rust's
@@ -881,13 +893,14 @@ function Get-ProdPcRuleSetDifference {
     return [pscustomobject]@{ Missing = $missing; Unexpected = $unexpected }
 }
 
-# Whether a rule of the facts' block_rules belongs to dstack's group (by its
-# group or its display group, padding and case ignored).
+# Whether a rule of the facts' block_rules belongs to a group of dstack's
+# (the Dante leg's unless named; by its group or its display group, padding
+# and case ignored).
 function Test-ProdPcRuleInGroup {
-    param($Rule)
+    param($Rule, [string]$Group = (Get-ProdPcFirewallGroup))
     foreach ($field in @('group', 'display_group')) {
         $value = [string](Get-ProdPcField $Rule $field)
-        if ($value.Trim() -eq (Get-ProdPcFirewallGroup)) { return $true }
+        if ($value.Trim() -eq $Group) { return $true }
     }
     return $false
 }

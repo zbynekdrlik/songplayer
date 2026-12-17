@@ -3,8 +3,8 @@
 
 use super::super::firewall::{
     ACTION_ALLOW, ACTION_BLOCK, ACTION_NOT_CONFIGURED, DANTE_LEG_GROUP, DANTE_LEG_RULE_NAMES,
-    DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode, action_sk,
-    in_dante_leg_group, names_sk,
+    DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode, NDI_OFF_LEG_GROUP,
+    NDI_OFF_LEG_RULE_NAMES, RuleHome, action_sk, names_sk, rule_home,
 };
 use super::super::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -33,6 +33,10 @@ fn every_firewall_problem() -> Vec<EnvProblem> {
         EnvProblem::Unreadable(Unreadable::FirewallDefaults(FirewallProfile::Private)),
         EnvProblem::Unreadable(Unreadable::FirewallRules),
         EnvProblem::FirewallOffWithDanteLeg,
+        EnvProblem::FirewallNdiGroupIncomplete {
+            missing: vec!["dstack NDI off the Dante leg: Arena mDNS in".to_string()],
+            unexpected: vec!["Block Z".to_string()],
+        },
     ]
 }
 
@@ -65,6 +69,7 @@ fn every_firewall_problem_has_its_stable_code() {
             "unreadable:firewall_defaults:private",
             "unreadable:firewall_rules",
             "firewall_off_with_dante_leg",
+            "firewall_ndi_group_incomplete",
         ]
     );
 }
@@ -96,6 +101,9 @@ fn every_firewall_problem_reads_in_slovak() {
             "brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa \
              štandardu dstack: všetky profily zapnuté, predvolená akcia povoliť (prichádzajúce \
              aj odchádzajúce), skupina pravidiel „dstack Dante leg“",
+            "skupina pravidiel „dstack NDI off the Dante leg“ nemá presne dve pravidlá pre \
+             Arenu, aké určil dstack; chýbajúce pravidlá: „dstack NDI off the Dante leg: Arena \
+             mDNS in“; pravidlá navyše: „Block Z“",
         ]
     );
 }
@@ -166,25 +174,47 @@ fn an_older_firewall_status_reads_the_new_facts_as_not_read() {
 /// `dstack155` included.
 #[test]
 fn a_rule_belongs_to_the_group_by_either_name() {
+    use RuleHome::{DanteLeg, Outside};
     for (rule, display, want) in [
-        (Some("dstack Dante leg"), Some("dstack Dante leg"), true),
-        (None, Some(" DSTACK dante LEG"), true),
-        (Some("dstack Dante leg"), None, true),
-        (Some("other"), Some("dstack Dante leg"), true),
-        (Some(" dstack Dante leg "), Some("other"), true),
-        (Some("dstack155"), None, false),
-        (None, Some("dstack155"), false),
-        (Some(" DSTACK155 "), Some("dstack155"), false),
-        (Some("dstack Dante"), Some("dstack Dante legs"), false),
-        (Some(""), None, false),
-        (None, None, false),
+        (Some("dstack Dante leg"), Some("dstack Dante leg"), DanteLeg),
+        (None, Some(" DSTACK dante LEG"), DanteLeg),
+        (Some("dstack Dante leg"), None, DanteLeg),
+        (Some("other"), Some("dstack Dante leg"), DanteLeg),
+        (Some(" dstack Dante leg "), Some("other"), DanteLeg),
+        (Some("dstack155"), None, Outside),
+        (None, Some("dstack155"), Outside),
+        (Some(" DSTACK155 "), Some("dstack155"), Outside),
+        (Some("dstack Dante"), Some("dstack Dante legs"), Outside),
+        (Some(""), None, Outside),
+        (None, None, Outside),
     ] {
-        assert_eq!(
-            in_dante_leg_group(rule, display),
-            want,
-            "{rule:?} {display:?}"
-        );
+        assert_eq!(rule_home(rule, display), want, "{rule:?} {display:?}");
     }
+}
+
+/// #409 (dstack#609): a rule of dstack's second group is told by either name
+/// too, never by a name that only resembles it.
+#[test]
+fn a_rule_belongs_to_the_ndi_group_by_either_name() {
+    use RuleHome::{NdiOffLeg, Outside};
+    let group = "dstack NDI off the Dante leg";
+    assert_eq!(NDI_OFF_LEG_GROUP, group);
+    for (rule, display, want) in [
+        (Some(group), Some(group), NdiOffLeg),
+        (Some(group), None, NdiOffLeg),
+        (None, Some(" DSTACK ndi OFF the dante leg "), NdiOffLeg),
+        (Some("dstack NDI off the Dante"), None, Outside),
+        (Some("NDI off the Dante leg"), Some("Arena"), Outside),
+    ] {
+        assert_eq!(rule_home(rule, display), want, "{rule:?} {display:?}");
+    }
+    assert_eq!(
+        NDI_OFF_LEG_RULE_NAMES,
+        [
+            "dstack NDI off the Dante leg: Arena mDNS out",
+            "dstack NDI off the Dante leg: Arena mDNS in",
+        ]
+    );
 }
 
 /// #322: a leftover rule of the old group reads as a Block rule outside the

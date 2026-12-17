@@ -3,6 +3,7 @@
 
 use sp_core::prod_env::firewall::{
     DANTE_LEG_RULE_NAMES, DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode,
+    NDI_OFF_LEG_RULE_NAMES,
 };
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -33,6 +34,7 @@ fn named(group: &[&str], outside: &[&str]) -> Option<BlockRules> {
     Some(BlockRules {
         dante_leg: strings(group),
         outside: strings(outside),
+        ..BlockRules::default()
     })
 }
 
@@ -363,7 +365,7 @@ fn a_rule_name_matches_with_padding_and_case_ignored() {
         [Some(ALLOW); 3],
         Some(BlockRules {
             dante_leg: names,
-            outside: Vec::new(),
+            ..BlockRules::default()
         }),
     );
     assert_eq!(problems(&f), []);
@@ -418,8 +420,8 @@ fn rules_of_the_old_group_are_block_rules_outside_the_group() {
         [Some(true); 3],
         [Some(ALLOW); 3],
         Some(BlockRules {
-            dante_leg: Vec::new(),
             outside: old.clone(),
+            ..BlockRules::default()
         }),
     );
     assert_eq!(
@@ -641,15 +643,95 @@ fn the_setup_script_blocks_a_dante_leg_with_the_firewall_off() {
 #[test]
 fn a_rule_is_named_in_the_group_or_outside_it() {
     let mut r = BlockRules::default();
-    r.add(true, "a".to_string());
-    r.add(true, "b".to_string());
-    r.add(false, "Block X".to_string());
+    r.add(RuleHome::DanteLeg, "a".to_string());
+    r.add(RuleHome::DanteLeg, "b".to_string());
+    r.add(RuleHome::Outside, "Block X".to_string());
+    r.add(RuleHome::NdiOffLeg, "c".to_string());
     assert_eq!(
         r,
         BlockRules {
             dante_leg: vec!["a".to_string(), "b".to_string()],
+            ndi_off_leg: vec!["c".to_string()],
             outside: vec!["Block X".to_string()],
         }
+    );
+}
+
+/// #409: resolume-snv as dstack left it on 17.12.2026: the 12-rule group and
+/// `ndi` rules of the group `dstack NDI off the Dante leg`.
+fn with_ndi_rules(ndi: &[&str]) -> EnvFacts {
+    facts(
+        [Some(true); 3],
+        [Some(ALLOW); 3],
+        Some(BlockRules {
+            dante_leg: owned(&DANTE_LEG_RULE_NAMES),
+            ndi_off_leg: owned(ndi),
+            outside: Vec::new(),
+        }),
+    )
+}
+
+/// #409 (dstack#609): dstack's two rules that keep Arena's NDI off the Dante
+/// leg hold, in any order, padding and case ignored; so does a PC without
+/// them.
+#[test]
+fn dstacks_ndi_rules_hold_beside_the_group() {
+    let [out, into] = NDI_OFF_LEG_RULE_NAMES;
+    let shouted = out.to_uppercase();
+    let padded = format!(" {shouted} ");
+    for ndi in [&[][..], &[out, into], &[into, out], &[into, &padded]] {
+        let f = with_ndi_rules(ndi);
+        assert_eq!(problems(&f), [], "{ndi:?}");
+        assert_eq!(mode(&f, &[]), Some(FirewallMode::DanteLeg), "{ndi:?}");
+    }
+}
+
+/// #409: any other content of that group is named: one rule of the two, a
+/// rule dstack did not name, a doubled one.
+#[test]
+fn an_ndi_group_that_is_not_dstacks_two_rules_is_named() {
+    let [out, into] = NDI_OFF_LEG_RULE_NAMES;
+    let obs = "dstack NDI off the Dante leg: OBS mDNS out";
+    for (ndi, missing, unexpected) in [
+        (&[out][..], &[into][..], &[][..]),
+        (&[into], &[out], &[]),
+        (&[out, into, obs], &[], &[obs]),
+        (&[out, out], &[into], &[out]),
+        (&[obs], &[out, into], &[obs]),
+    ] {
+        let f = with_ndi_rules(ndi);
+        let found = problems(&f);
+        assert_eq!(
+            found,
+            [EnvProblem::FirewallNdiGroupIncomplete {
+                missing: owned(missing),
+                unexpected: owned(unexpected),
+            }],
+            "{ndi:?}"
+        );
+        assert_eq!(mode(&f, &found), Some(FirewallMode::Other), "{ndi:?}");
+    }
+}
+
+/// #409: the NDI group alone is no attempt at the standard: with Windows'
+/// own defaults and no rule of the group the firewall is simply on.
+#[test]
+fn the_ndi_group_alone_is_no_attempt() {
+    let f = facts(
+        [Some(true); 3],
+        [Some(WINDOWS); 3],
+        Some(BlockRules {
+            ndi_off_leg: owned(&NDI_OFF_LEG_RULE_NAMES),
+            ..BlockRules::default()
+        }),
+    );
+    assert_eq!(
+        problems(&f),
+        [
+            EnvProblem::FirewallOn(Domain),
+            EnvProblem::FirewallOn(Private),
+            EnvProblem::FirewallOn(Public),
+        ]
     );
 }
 
@@ -657,7 +739,7 @@ fn a_rule_is_named_in_the_group_or_outside_it() {
 /// (both sets) and the same group.
 #[test]
 fn the_setup_script_knows_dstacks_generic_rules() {
-    use sp_core::prod_env::firewall::{DANTE_LEG_GROUP, DANTE_LEG_RULE_NAMES};
+    use sp_core::prod_env::firewall::{DANTE_LEG_GROUP, NDI_OFF_LEG_GROUP};
     // A Windows checkout holds the script with CRLF line ends.
     let script = include_str!("../../../scripts/setup-prod-pc.ps1").replace("\r\n", "\n");
     for (function, set) in [
@@ -666,6 +748,7 @@ fn the_setup_script_knows_dstacks_generic_rules() {
             "Get-ProdPcDanteLegRuleNamesBefore0_6_295",
             &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295[..],
         ),
+        ("Get-ProdPcNdiRuleNames", &NDI_OFF_LEG_RULE_NAMES[..]),
     ] {
         // dstack's names hold an apostrophe: doubled in a single-quoted
         // PowerShell string.
@@ -679,6 +762,12 @@ fn the_setup_script_knows_dstacks_generic_rules() {
         );
         assert!(script.contains(&names), "{names}");
     }
-    let group = format!("function Get-ProdPcFirewallGroup {{\n    return '{DANTE_LEG_GROUP}'\n}}");
-    assert!(script.contains(&group), "{group}");
+    for (function, name) in [
+        ("Get-ProdPcFirewallGroup", DANTE_LEG_GROUP),
+        ("Get-ProdPcNdiGroup", NDI_OFF_LEG_GROUP),
+    ] {
+        let group = format!("function {function} {{\n    return '{name}'\n}}");
+        assert!(script.contains(&group), "{group}");
+    }
+    assert!(script.contains("New-ProdPcBlocker 'firewall_ndi_group_incomplete' "));
 }

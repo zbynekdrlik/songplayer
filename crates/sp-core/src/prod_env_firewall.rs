@@ -9,7 +9,9 @@
 //!   same on every PC): every profile on, each default action (inbound and
 //!   outbound) Allow, every enabled Block rule in the group
 //!   [`DANTE_LEG_GROUP`], whose rules are, by name, exactly one set of
-//!   [`DANTE_LEG_RULE_SETS`] (#401).
+//!   [`DANTE_LEG_RULE_SETS`] (#401), or in dstack's second group
+//!   [`NDI_OFF_LEG_GROUP`] (#409, dstack#609), which holds none or exactly
+//!   its [`NDI_OFF_LEG_RULE_NAMES`].
 //!
 //! Anything else is a problem. dstack#155's per-box group `dstack155` is no
 //! longer accepted (#322: every PC moved to the generic filter): its rules
@@ -67,13 +69,45 @@ pub const DANTE_LEG_RULE_NAMES_BEFORE_0_6_295: [&str; 10] = [
 pub const DANTE_LEG_RULE_SETS: &[&[&str]] =
     &[&DANTE_LEG_RULE_NAMES, &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295];
 
-/// Whether a rule belongs to [`DANTE_LEG_GROUP`]: by its `RuleGroup` or its
-/// `DisplayGroup` (padding and ASCII case ignored).
-pub fn in_dante_leg_group(rule_group: Option<&str>, display_group: Option<&str>) -> bool {
-    [rule_group, display_group]
-        .into_iter()
-        .flatten()
-        .any(|name| name.trim().eq_ignore_ascii_case(DANTE_LEG_GROUP))
+/// #409 (dstack#609): dstack's second group, the one that keeps NDI off the
+/// Dante leg. A PC with a Dante leg that runs Arena holds it (resolume-snv
+/// and songs-snv since 17.12.2026); elsewhere it is absent. It is a group of
+/// its own because [`DANTE_LEG_GROUP`] must hold exactly its set.
+pub const NDI_OFF_LEG_GROUP: &str = "dstack NDI off the Dante leg";
+
+/// The rules of [`NDI_OFF_LEG_GROUP`] by `DisplayName` (dstack's final names,
+/// songplayer#409): they block Arena.exe's own mDNS (UDP 5353) on the Dante
+/// adapter, so its NDI sources are announced and found on the LAN alone.
+pub const NDI_OFF_LEG_RULE_NAMES: [&str; 2] = [
+    "dstack NDI off the Dante leg: Arena mDNS out",
+    "dstack NDI off the Dante leg: Arena mDNS in",
+];
+
+/// Which group of dstack's an enabled Block rule belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleHome {
+    /// [`DANTE_LEG_GROUP`].
+    DanteLeg,
+    /// #409: [`NDI_OFF_LEG_GROUP`].
+    NdiOffLeg,
+    /// Neither: a foreign rule.
+    Outside,
+}
+
+/// The group a rule belongs to: by its `RuleGroup` or its `DisplayGroup`
+/// (padding and ASCII case ignored).
+pub fn rule_home(rule_group: Option<&str>, display_group: Option<&str>) -> RuleHome {
+    let names = |group: &str| {
+        [rule_group, display_group]
+            .into_iter()
+            .flatten()
+            .any(|name| name.trim().eq_ignore_ascii_case(group))
+    };
+    if names(DANTE_LEG_GROUP) {
+        RuleHome::DanteLeg
+    } else {
+        RuleHome::Outside
+    }
 }
 
 /// A default action's value (`MSFT_NetFirewallProfile`
@@ -121,6 +155,19 @@ pub fn action_sk(action: u32) -> String {
         ACTION_NOT_CONFIGURED => "nenastavené".to_string(),
         other => format!("hodnota {other}"),
     }
+}
+
+/// How a group differs from dstack's rules, for a problem text: each part
+/// only when there is one.
+pub fn differences_sk(missing: &[String], unexpected: &[String]) -> String {
+    let mut text = String::new();
+    if !missing.is_empty() {
+        text += &format!("; chýbajúce pravidlá: {}", names_sk(missing));
+    }
+    if !unexpected.is_empty() {
+        text += &format!("; pravidlá navyše: {}", names_sk(unexpected));
+    }
+    text
 }
 
 /// How many rule names a problem text lists before it counts the rest.
