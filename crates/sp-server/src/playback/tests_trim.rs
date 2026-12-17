@@ -23,6 +23,7 @@ const PART: Part = Part {
     item: None,
     xfade_ms: 0,
     hold_end: false,
+    place: sp_core::fit::Place::Target,
 };
 
 /// Playlist 7 with song 42 and a pipeline whose commands the test reads.

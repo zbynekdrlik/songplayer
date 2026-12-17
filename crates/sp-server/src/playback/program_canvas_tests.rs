@@ -8,6 +8,7 @@
 use super::{Canvas, FIT_PLANS_KEPT};
 use crate::playback::band_pool::BandPool;
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::nv12_fit::Place;
 use crate::playback::program_output::{PROGRAM_STANDBY_H, PROGRAM_STANDBY_W};
 use crate::playback::program_transition::{Layout, MAX_MIX_BANDS};
 
@@ -71,7 +72,8 @@ fn the_canvas_keeps_the_plans_used_last() {
     let (a, b, c) = (tight(4, 2), tight(6, 2), tight(8, 4));
     let mut canvas = Canvas::new(8, 2);
     let built = |canvas: &mut Canvas, src: Layout| {
-        assert!(canvas.plan(src).fits(src, tight(8, 2)), "{src:?}'s plan");
+        let plan = canvas.plan(src, Place::Target);
+        assert!(plan.fits(src, tight(8, 2), Place::Target), "{src:?}'s plan");
         canvas.built()
     };
     assert_eq!(built(&mut canvas, a), 1);
@@ -150,8 +152,8 @@ fn a_fade_paints_both_sides_in_the_canvas() {
     // as it is read when not, the canvas black when missing — blended at the
     // boundary's weight, exactly the canvas's bytes, in every band count.
     let own_bytes: Vec<u8> = (0..24).chain([99; 5]).collect();
-    let own = (layout(8, 2, 8, 29), &own_bytes[..]);
-    let small = (tight(4, 2), &FROM_4X2[..]);
+    let own = (layout(8, 2, 8, 29), &own_bytes[..], Place::Target);
+    let small = (tight(4, 2), &FROM_4X2[..], Place::Target);
     for bands in 1..=MAX_MIX_BANDS {
         let pool = BandPool::new("canvas-test", bands);
         let mut canvas = Canvas::new(8, 2);
@@ -201,7 +203,7 @@ fn a_fade_side_is_judged_by_its_pictures_own_length() {
     let pool = BandPool::new("canvas-test", 2);
     let mut canvas = Canvas::new(8, 2);
     let bytes: Vec<u8> = (0..24).collect();
-    let claimed = Some((tight(8, 2), &bytes[..23]));
+    let claimed = Some((tight(8, 2), &bytes[..23], Place::Target));
     let picture = canvas.fade(claimed, None, 0, &pool);
     let mut black = vec![16u8; 16];
     black.resize(24, 128);
@@ -217,7 +219,8 @@ fn a_fade_between_two_sizes_keeps_both_plans() {
     let pool = BandPool::new("canvas-test", 3);
     let mut canvas = Canvas::new(8, 4);
     let tall: Vec<u8> = (0..36u32).map(|i| ((7 * i + 3) % 256) as u8).collect();
-    let (small, tall) = ((tight(4, 2), &FROM_4X2[..]), (tight(6, 4), &tall[..]));
+    let small = (tight(4, 2), &FROM_4X2[..], Place::Target);
+    let tall = (tight(6, 4), &tall[..], Place::Target);
     for _ in 0..9 {
         let picture = canvas.fade(Some(small), Some(tall), 100, &pool);
         assert_eq!(
@@ -232,10 +235,10 @@ fn a_fade_between_two_sizes_keeps_both_plans() {
     assert_eq!(canvas.built(), 2, "one plan per side, kept");
     // The outgoing side's plan is the one used last: a third size drops the
     // incoming side's.
-    canvas.plan(tight(2, 2));
+    canvas.plan(tight(2, 2), Place::Target);
     assert_eq!(canvas.built(), 3);
-    canvas.plan(tight(4, 2));
+    canvas.plan(tight(4, 2), Place::Target);
     assert_eq!(canvas.built(), 3, "the outgoing 4×2 plan was kept");
-    canvas.plan(tight(6, 4));
+    canvas.plan(tight(6, 4), Place::Target);
     assert_eq!(canvas.built(), 4, "the incoming 6×4 plan was dropped");
 }

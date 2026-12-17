@@ -23,6 +23,11 @@
 //! fills both targets, each within the reference's tolerance in its own
 //! size and by its own rule.
 //!
+//! #392 gap 3: a presentation item's mode places its picture on both
+//! targets alike: `Fill` covers each one (the overflow cut off through the
+//! texture coordinates, u as well as v), `Stretch` covers each one whole;
+//! either way no pixel of either target is a transparent bar.
+//!
 //! Windows only. A WARP capability the compositor needs (the shared render
 //! target included) that is missing FAILS here; nothing is skipped.
 
@@ -34,10 +39,12 @@ use common::{
     BLACK, CLEAR, H, W, assert_matches_reference, assert_matches_reference_in, at, at_in, pattern,
     picture, warp, warp_fhd,
 };
+use sp_core::fit::Place;
 use sp_gpu::{
     Composition, Compositor, FHD_HEIGHT, FHD_TARGET, FHD_WIDTH, GpuError, Layer, MAX_TARGET,
     PictureError, TargetId, pick_adapter, reference,
 };
+use sp_gpu::{Nv12Picture, Side};
 use windows::Win32::Graphics::Direct3D11::{D3D11_RESOURCE_MISC_SHARED, D3D11_TEXTURE2D_DESC};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
@@ -652,4 +659,66 @@ fn a_fade_to_the_black_keeps_the_black_s_weight_in_the_bars() {
         let picture = at_in(&frame, FHD_WIDTH, 960, 540)[3];
         assert!(picture >= 254, "{what}: the picture's alpha {picture}");
     }
+}
+
+/// #392 gap 3: `side` (an uploaded picture) placed by `place`.
+fn placed(side: Side<'_>, place: Place) -> Side<'_> {
+    match side {
+        Side::Cpu(picture) => Side::Cpu(Nv12Picture { place, ..picture }),
+        Side::Gpu(_) => panic!("an uploaded picture"),
+    }
+}
+
+/// #392 gap 3: `composition` drawn by ONE compose on MAX's target and the
+/// FHD one, each within the reference and opaque everywhere: no bar on
+/// either target, its rows and columns cut as `uv` says on both.
+fn assert_covers_both(composition: &Composition<'_>, uv: [f32; 4], what: &str) {
+    for (target, full) in [(MAX_TARGET, (W, H)), (FHD_TARGET, (FHD_WIDTH, FHD_HEIGHT))] {
+        let layers = composition.layers_on(target);
+        let p = layers[0].place;
+        assert_eq!(
+            (p.off_x, p.off_y, p.w, p.h),
+            (0, 0, full.0, full.1),
+            "{what}"
+        );
+        assert_eq!(layers[0].uv_rect, uv, "{what}");
+    }
+    let (mut compositor, fhd) = warp_with_fhd();
+    assert_eq!(compositor.compose(composition).expect("compose").uploads, 1);
+    // Both read back, each within the reference and opaque (MAX's in
+    // `assert_both_match`): alpha is coverage, so a bar would read 0.
+    assert_both_match(&mut compositor, fhd, composition, what);
+    let frame = compositor.read_back_target(fhd).expect("read back FHD's");
+    assert_opaque(&frame, &format!("{what} on FHD"));
+}
+
+/// #392 gap 3: a 4:3 item FILLED covers MAX and the FHD target with no bar
+/// (its top and bottom eighths cut off on both), where a song keeps FHD's
+/// transparent bars.
+#[test]
+fn a_filled_4_by_3_item_covers_both_targets_with_no_bar() {
+    let (stride, data) = pattern(1440, 1080, 51);
+    let side = placed(picture(1, 1440, 1080, stride, &data), Place::Fill);
+    let filled = Composition::Picture(side);
+    assert_covers_both(&filled, [0.0, 0.125, 1.0, 0.875], "a filled 4:3 item");
+}
+
+/// #392 gap 3: a 21:9 item FILLED is cut left and right on both targets
+/// (u 0.125..0.875: the shader's u crop), no bar top or bottom.
+#[test]
+fn a_filled_21_by_9_item_is_cut_left_and_right_on_both_targets() {
+    let (stride, data) = pattern(2560, 1080, 19);
+    let side = placed(picture(1, 2560, 1080, stride, &data), Place::Fill);
+    let filled = Composition::Picture(side);
+    assert_covers_both(&filled, [0.125, 0.0, 0.875, 1.0], "a filled 21:9 item");
+}
+
+/// #392 gap 3: a 9:16 item STRETCHED covers both targets whole, its whole
+/// picture shown (the aspect not kept), no bar.
+#[test]
+fn a_stretched_9_by_16_item_covers_both_targets_whole() {
+    let (stride, data) = pattern(1080, 1920, 64);
+    let side = placed(picture(1, 1080, 1920, stride, &data), Place::Stretch);
+    let stretched = Composition::Picture(side);
+    assert_covers_both(&stretched, [0.0, 0.0, 1.0, 1.0], "a stretched 9:16 item");
 }

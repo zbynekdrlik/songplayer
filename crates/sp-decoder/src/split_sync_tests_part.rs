@@ -121,6 +121,7 @@ fn part(start_ms: Option<u64>, end_ms: Option<u64>, fade_ms: u64) -> Part {
         item: None,
         xfade_ms: 0,
         hold_end: false,
+        place: sp_core::fit::Place::Target,
     }
 }
 

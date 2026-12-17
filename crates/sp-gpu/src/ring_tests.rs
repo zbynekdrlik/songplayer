@@ -6,6 +6,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use sp_core::fit::Place;
+
 use super::{FAKE_HANDLE_BASE, FakeRing, GpuFrame, RingCore, RingStats, Taken, Written, hand_over};
 use crate::error::GpuError;
 use crate::ring_state::{KEY_CONSUMER, KEY_PRODUCER, RingFormat, SizeClass, SlotKey};
@@ -88,13 +90,13 @@ fn a_frame_prints_its_id_size_and_slot_only() {
         "width: 1280",
         "height: 720",
         "slot: 0",
-        "whole: false",
+        "place: Target",
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
-    // #388 review: and the whole mark of a photo's frame.
-    let whole = format!("{:?}", a.into_whole());
-    assert!(whole.contains("whole: true"), "{whole}");
+    // #388 review / #392 gap 3: and the placement of an item's frame.
+    let whole = format!("{:?}", a.into_placed(Place::Fill));
+    assert!(whole.contains("place: Fill"), "{whole}");
 }
 
 #[test]

@@ -151,6 +151,7 @@ fn gain(trim: Trim, fade_ms: u64, at: f64, from: u64) -> f32 {
         item: None,
         xfade_ms: 0,
         hold_end: false,
+        place: crate::fit::Place::Target,
     }
     .gain(at, from, 60_000)
 }
@@ -269,4 +270,27 @@ fn a_held_end_fades_its_sound_out_but_never_its_picture() {
             "{at}"
         );
     }
+}
+
+/// #392 gap 3: an item's mode by its stored / sent name, both ways, and the
+/// row's option for each; a song's `Target` is no item's and reads `fit`,
+/// any other name is refused.
+#[test]
+fn an_item_s_mode_is_named_fit_fill_or_stretch() {
+    assert_eq!(ITEM_PLACES, [Place::Fit, Place::Fill, Place::Stretch]);
+    for (place, name, label) in [
+        (Place::Fit, "fit", "Celý obrázok"),
+        (Place::Fill, "fill", "Vyplniť (orezať)"),
+        (Place::Stretch, "stretch", "Roztiahnuť"),
+    ] {
+        assert_eq!(place_name(place), name);
+        assert_eq!(place_of_name(name), Some(place), "{name}");
+        assert_eq!(place_label_sk(place), label);
+    }
+    assert_eq!(place_name(Place::Target), "fit");
+    assert_eq!(place_label_sk(Place::Target), "Celý obrázok");
+    for refused in ["", "Fill", "cover", "fit ", "target"] {
+        assert_eq!(place_of_name(refused), None, "{refused:?}");
+    }
+    assert_eq!(Part::default().place, Place::Target, "a song's");
 }

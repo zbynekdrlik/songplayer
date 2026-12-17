@@ -1,7 +1,7 @@
 //! Tests for the quad constants (#223 S1a; #267: the part of the picture a
 //! quad shows).
 
-use sp_core::fit::{Fill, Placement, fill_width};
+use sp_core::fit::{Fill, Placement, cover, fill_width};
 
 use super::{QUAD_CONSTANTS_BYTES, QuadConstants, ndc_rect, uv_in_texture, uv_rect};
 use crate::color::matrix_f32;
@@ -83,7 +83,7 @@ fn a_cropped_picture_shows_the_middle_of_its_rows() {
 fn a_degenerate_picture_shows_no_rows() {
     // No scaled rows: no division by zero, an empty band (its quad covers
     // nothing anyway).
-    assert_eq!(uv_rect(fill_width(0, 2, 10, 14)), [0.0, 0.0, 1.0, 0.0]);
+    assert_eq!(uv_rect(fill_width(0, 2, 10, 14)), [0.0; 4]);
 }
 
 #[test]
@@ -211,4 +211,26 @@ fn the_hlsl_cbuffer_has_the_registers_in_the_same_order() {
         hlsl.contains("return float4(rgb * weight.x, weight.y);"),
         "the pixel shader adds weight.y as alpha"
     );
+}
+
+/// #392 gap 3: a cover cuts columns off the picture's sides: u runs over
+/// `crop_left..crop_left + w` of the scaled width, v over the rows, each
+/// axis on its own.
+#[test]
+fn a_covered_picture_shows_the_middle_of_its_columns() {
+    // 16 scaled columns over 10: 2 cut off the left (3 → 2), 4 off the right.
+    assert_eq!(uv_rect(cover(16, 9, 10, 10)), [0.125, 0.0, 0.75, 1.0]);
+    // 21:9 on MAX: 5120 columns, 640 cut off each side.
+    assert_eq!(
+        uv_rect(cover(2560, 1080, 3840, 2160)),
+        [0.125, 0.0, 0.875, 1.0]
+    );
+    let both = Fill {
+        place: place(4, 2, 0, 0),
+        scaled_w: 8,
+        crop_left: 2,
+        scaled_h: 4,
+        crop_top: 2,
+    };
+    assert_eq!(uv_rect(both), [0.25, 0.5, 0.75, 1.0]);
 }

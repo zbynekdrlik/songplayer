@@ -27,15 +27,21 @@
 //!   outgoing one at the boundary's weight. Before, the incoming side was
 //!   fitted into a canvas buffer first and blended in a second pass.
 //!
-//! A fit's plan (its column taps) is built once per source layout. The canvas
-//! keeps the [`FIT_PLANS_KEPT`] plans used last, so a fade between two sizes,
-//! which fits both sides on every boundary, rebuilds nothing; each new plan
-//! is one INFO line.
+//! A fit's plan (its column taps) is built once per source layout (#392 gap
+//! 3: and placement mode). The canvas keeps the [`FIT_PLANS_KEPT`] plans used
+//! last, so a fade between two sizes, which fits both sides on every
+//! boundary, rebuilds nothing; each new plan is one INFO line.
+//!
+//! #392 gap 3: a presentation item's picture carries its mode
+//! (`SharedFrame::place`): whole like a song's, covering the canvas with the
+//! overflow cut off, or stretched over it (`FitPlan::placed`). Filled or
+//! stretched it covers the whole canvas, so its NDI alpha has no bar.
 
 use tracing::info;
 
 use crate::playback::band_pool::BandPool;
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::nv12_fit::Place;
 use crate::playback::program_transition::{FitPlan, Layout, Paint, Side, cover_of, mix_nv12_into};
 use uyva::Cover;
 
@@ -45,17 +51,18 @@ pub const FIT_PLANS_KEPT: usize = 2;
 // A fade's picture reads both sides' plans at once (`Canvas::fade`).
 const _: () = assert!(FIT_PLANS_KEPT >= 2);
 
-/// One side of a fade boundary: a picture of its layout, or `None` when the
-/// side is missing (the canvas black). The picture's own length counts,
-/// whatever the layout's `len` says ([`Canvas::fade`]).
-pub type FadeSide<'a> = Option<(Layout, &'a [u8])>;
+/// One side of a fade boundary: a picture of its layout, placed by its mode
+/// (#392 gap 3, `SharedFrame::place`), or `None` when the side is missing
+/// (the canvas black). The picture's own length counts, whatever the
+/// layout's `len` says ([`Canvas::fade`]).
+pub type FadeSide<'a> = Option<(Layout, &'a [u8], Place)>;
 
 /// A fade side with its layout's `len` set to its picture's own length: what
 /// the canvas holds or fits is the bytes that are there.
 fn measured(side: FadeSide<'_>) -> FadeSide<'_> {
-    side.map(|(layout, picture)| {
+    side.map(|(layout, picture, place)| {
         let len = picture.len();
-        (Layout { len, ..layout }, picture)
+        (Layout { len, ..layout }, picture, place)
     })
 }
 
@@ -104,19 +111,24 @@ impl Canvas {
             && layout.len >= canvas.len
     }
 
-    /// The plan that fits a `src` picture into the canvas ([`Canvas::keep`]).
-    pub fn plan(&mut self, src: Layout) -> &FitPlan {
-        self.keep(src);
+    /// The plan that places a `src` picture into the canvas by `place`
+    /// ([`Canvas::keep`]).
+    pub fn plan(&mut self, src: Layout, place: Place) -> &FitPlan {
+        self.keep(src, place);
         &self.plans[0]
     }
 
-    /// Keep a plan that fits a `src` picture into the canvas, as the one used
-    /// last: a kept one moves to the front; otherwise a new one is built
-    /// (logged), and the plan used longest ago is dropped past
+    /// Keep a plan that places a `src` picture into the canvas by `place`,
+    /// as the one used last: a kept one moves to the front; otherwise a new
+    /// one is built (logged), and the plan used longest ago is dropped past
     /// [`FIT_PLANS_KEPT`].
-    fn keep(&mut self, src: Layout) {
+    fn keep(&mut self, src: Layout, place: Place) {
         let canvas = self.layout;
-        match self.plans.iter().position(|plan| plan.fits(src, canvas)) {
+        match self
+            .plans
+            .iter()
+            .position(|plan| plan.fits(src, canvas, place))
+        {
             Some(kept) => self.plans[..=kept].rotate_right(1),
             None => {
                 self.built += 1;
@@ -126,10 +138,11 @@ impl Canvas {
                     stride = src.stride,
                     canvas_width = canvas.width,
                     canvas_height = canvas.height,
+                    ?place,
                     plans_built = self.built,
                     "program output: a picture of a new size — fitted into the SP-program canvas"
                 );
-                self.plans.insert(0, FitPlan::new(src, canvas));
+                self.plans.insert(0, FitPlan::placed(src, canvas, place));
                 self.plans.truncate(FIT_PLANS_KEPT);
             }
         }
@@ -137,7 +150,9 @@ impl Canvas {
 
     /// `video`, a `layout` picture, as a canvas picture: `video` itself (the
     /// same allocation) when the canvas holds it, else fitted into the
-    /// canvas — one side, nothing else read — in the `pool`'s row bands,
+    /// canvas by its mode (#392 gap 3, `SharedFrame::place`; a canvas-sized
+    /// picture is the canvas whatever its mode) — one side, nothing else
+    /// read — in the `pool`'s row bands,
     /// into a pooled buffer of exactly the canvas's bytes. Judged by
     /// `video`'s own length, as [`Canvas::fade`] judges a side: a buffer
     /// shorter than its layout claims is never sent as a canvas picture.
@@ -151,7 +166,7 @@ impl Canvas {
         }
         let canvas = self.layout;
         let mut out = sp_decoder::frame_pool::take(canvas.len);
-        let plan = self.plan(layout);
+        let plan = self.plan(layout, video.place());
         mix_nv12_into(
             canvas,
             Paint::Fit(Side::Fitted(plan, video)),
@@ -177,9 +192,9 @@ impl Canvas {
         pool: &BandPool,
     ) -> SharedFrame {
         let (from, to) = (measured(from), measured(to));
-        for (layout, _) in [to, from].into_iter().flatten() {
+        for (layout, _, place) in [to, from].into_iter().flatten() {
             if !self.holds(layout) {
-                self.keep(layout);
+                self.keep(layout, place);
             }
         }
         let mut out = sp_decoder::frame_pool::take(self.layout.len);
@@ -195,9 +210,10 @@ impl Canvas {
     /// #388: what the picture [`Canvas::fit`] made of `video` (a `layout`
     /// picture) covers: its NDI alpha (`uyva::Cover`, the kernel's own side:
     /// the canvas when the canvas holds it, its plan's rectangle when it is
-    /// fitted). Asked right after that fit, which keeps the plan.
-    pub fn fit_cover(&self, layout: Layout, video: &[u8]) -> Cover {
-        let side = measured(Some((layout, video)));
+    /// fitted, #392 gap 3: the whole canvas when filled or stretched). Asked
+    /// right after that fit, which keeps the plan.
+    pub fn fit_cover(&self, layout: Layout, video: &SharedFrame) -> Cover {
+        let side = measured(Some((layout, &video[..], video.place())));
         cover_of(self.layout, Paint::Fit(self.side(side)))
     }
 
@@ -216,13 +232,13 @@ impl Canvas {
     fn side<'a>(&'a self, side: FadeSide<'a>) -> Side<'a> {
         match side {
             None => Side::Black,
-            Some((layout, picture)) if self.holds(layout) => Side::Same(picture),
-            Some((layout, picture)) => {
+            Some((layout, picture, _)) if self.holds(layout) => Side::Same(picture),
+            Some((layout, picture, place)) => {
                 let canvas = self.layout;
                 let plan = self
                     .plans
                     .iter()
-                    .find(|plan| plan.fits(layout, canvas))
+                    .find(|plan| plan.fits(layout, canvas, place))
                     .expect("Canvas::fade keeps a plan for every side it fits");
                 Side::Fitted(plan, picture)
             }

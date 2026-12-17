@@ -257,6 +257,8 @@ pub async fn part_of(
             item: None,
             xfade_ms: 0,
             hold_end: false,
+            // #388: a photo is placed whole on every target.
+            place: sp_core::fit::Place::Fit,
         },
         _ => Part {
             trim: trim((start, end)),
@@ -267,6 +269,7 @@ pub async fn part_of(
             // #392 gap 5: a photo stands until the next tap anyway; a sound's
             // picture is black (one stored before the refusal never holds).
             hold_end: end_hold && kind != "audio",
+            place: sp_core::fit::Place::Target,
         },
     };
     // #392 gap 2: the item's own transition into it, else the presentation's

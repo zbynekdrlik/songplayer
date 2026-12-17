@@ -196,28 +196,32 @@ fn a_cpu_songs_first_frame_reports_its_kind_too() {
     assert_eq!(p.take_kind_change(), None);
 }
 
-/// #388 review: a photo (`Part::still`) decoded GPU-resident is a ring
-/// frame marked whole (`GpuFrame::into_whole`), so `SP-program-MAX`
-/// pillarboxes it as it does the CPU picture of the same photo; a video's
-/// ring frames are not marked.
+/// #388 review / #392 gap 3: an item decoded GPU-resident is a ring frame
+/// placed by its mode (`GpuFrame::into_placed`), so every target places it
+/// as it does the CPU picture of the same item, a photo's and a video's
+/// alike; a song's ring frames keep each target's own rule.
 #[test]
-fn a_photo_s_ring_frames_are_marked_whole_and_a_video_s_are_not() {
+fn an_item_s_ring_frames_carry_its_mode() {
+    use sp_core::fit::Place;
     use sp_core::presentation_trim::Part;
 
     use crate::playback::paced_producer::start_song;
 
-    for (still, whole) in [(false, false), (true, true)] {
-        let mut dec = decoder(4);
-        let part = Part {
-            still,
-            ..Part::default()
-        };
-        let from = start_song(&mut dec, (None, part), 7).unwrap();
-        let mut p = DecodeProducer::new(from);
-        for n in 0..4 {
-            let (item, _, _) = p.next_item(&mut dec, &taps()).unwrap().expect("a frame");
-            let frame = item.video.gpu().expect("a ring frame");
-            assert_eq!(frame.is_whole(), whole, "still {still}, frame {n}");
+    for still in [false, true] {
+        for place in [Place::Target, Place::Fit, Place::Fill, Place::Stretch] {
+            let mut dec = decoder(4);
+            let part = Part {
+                still,
+                place,
+                ..Part::default()
+            };
+            let from = start_song(&mut dec, (None, part), 7).unwrap();
+            let mut p = DecodeProducer::new(from);
+            for n in 0..4 {
+                let (item, _, _) = p.next_item(&mut dec, &taps()).unwrap().expect("a frame");
+                let frame = item.video.gpu().expect("a ring frame");
+                assert_eq!(frame.place(), place, "still {still}, frame {n}");
+            }
         }
     }
 }

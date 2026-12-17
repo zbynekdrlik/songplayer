@@ -168,6 +168,12 @@ impl SplitSyncedDecoder {
         self.part.as_ref().is_some_and(|p| p.part.still)
     }
 
+    /// #392 gap 3: how the item's pictures are placed on every output
+    /// (`Part::place`); a song's (no part) is each target's own rule.
+    pub fn place(&self) -> sp_core::fit::Place {
+        self.part.as_ref().map(|p| p.part.place).unwrap_or_default()
+    }
+
     /// Whether a point is set.
     pub(super) fn is_trimmed(&self) -> bool {
         self.part.as_ref().is_some_and(|p| !p.part.trim.is_whole())
