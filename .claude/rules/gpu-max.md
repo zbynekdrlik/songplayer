@@ -184,19 +184,33 @@ below).
   Arena's Spout clips take the texture's alpha as it comes (no "Alpha
   type" there, wall-bridge 14.12.2026); straight vs premultiplied on
   Arena is untested on the box.
-- **#388 a photo is placed WHOLE** (`Nv12Picture::whole`, `Side::whole`):
-  `layers_in` places a whole side by `Fit::Aspect` on every target,
-  whatever the target's rule. A presentation photo's import no longer
-  pads it to 16:9 (`presentations.md`), so without this MAX would fill
-  its width with a portrait photo (crop most of it); with it the photo
-  keeps its old geometry (pillarboxed), its bars now transparent. sp-server
-  marks a still's picture (`SharedFrame::whole_picture`, `MaxPicture::side`);
-  #388 review item 1: a photo decoded GPU-resident (`video_decode` = gpu)
-  is a ring frame marked whole (`GpuFrame::into_whole`, a clone of the same
-  slot and id; `GpuFrame::is_whole` read by `Side::whole`), marked by
-  `paced_producer::to_paced_frame_as`. Pinned:
-  `composition_tests.rs::a_whole_picture_is_aspect_fitted_on_every_target`,
-  `a_ring_frame_marked_whole_is_aspect_fitted_on_every_target`.
+- **#392 gap 3: a presentation item's MODE places its picture on every
+  target** (`sp_core::fit::Place`, carried as `Nv12Picture::place` /
+  `GpuFrame::place` → `Side::place`; #388's `whole` bool is gone):
+  `layers_in` takes `side.place().fill(w, h, tw, th)`, else (`Place::Target`,
+  a song's) the target's own `Fit`. `Fit` = `aspect_fit` (#388: a photo,
+  whose import no longer pads it to 16:9, keeps its geometry, pillarboxed,
+  its bars transparent; every presentation item is `fit` by default, so a
+  presentation VIDEO is no longer MAX-filled), `Fill` = `sp_core::fit::cover`
+  (the whole target, aspect kept, the overflow cut off evenly — columns
+  left and right for a wider picture, rows for a narrower one, the first
+  cut floored to even), `Stretch` = `sp_core::fit::stretch` (the whole
+  target, the aspect not kept). The quad stays inside the target (fill and
+  stretch: the whole target, alpha 255 everywhere for a picture: no bar);
+  the crop is `Fill { scaled_w, crop_left, scaled_h, crop_top }` →
+  `quad::uv_rect` = `[crop_left/scaled_w, crop_top/scaled_h, (crop_left +
+  w)/scaled_w, (crop_top + h)/scaled_h]` (a whole picture exactly `[0, 0,
+  1, 1]`, a degenerate one `[0, 0, 0, 0]`), then `uv_in_texture` for a ring
+  slot; the shader and `reference.rs` already read both axes. sp-server
+  marks each item picture (`SharedFrame::placed`, `MaxPicture::side`); a
+  ring frame by `GpuFrame::into_placed` (`paced_producer::to_paced_frame_as`).
+  Pinned: `composition_tests_place.rs` (fill / stretch / fit on MAX and
+  FHD, a fade's sides each by its own mode, a ring frame), `quad_tests.rs`
+  `a_covered_picture_shows_the_middle_of_its_columns`, WARP `tests/warp.rs`
+  `a_filled_4_by_3_item_covers_both_targets_with_no_bar`,
+  `a_filled_21_by_9_item_is_cut_left_and_right_on_both_targets` (the u
+  crop), `a_stretched_9_by_16_item_covers_both_targets_whole` (both
+  targets opaque throughout, within the reference).
 
 ## Colour, sampling and the CPU reference
 
