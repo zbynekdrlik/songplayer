@@ -905,6 +905,14 @@ function Test-ProdPcRuleInGroup {
     return $false
 }
 
+# A rule's name for a blocker: its display name, else its name.
+function Get-ProdPcRuleName {
+    param($Rule)
+    $name = [string](Get-ProdPcField $Rule 'display_name')
+    if ($name -eq '') { $name = [string](Get-ProdPcField $Rule 'name') }
+    return $name
+}
+
 # A profile's two default actions, both Allow.
 function Test-ProdPcFirewallAllows {
     param($Defaults, [string]$ProfileName)
@@ -958,12 +966,21 @@ function Add-ProdPcFirewallReview {
             $Blockers.Add((New-ProdPcBlocker "firewall_default_block:$($profileName.ToLower())" "the $profileName firewall profile's default actions are inbound $(Get-ProdPcField $profileDefaults 'inbound'), outbound $(Get-ProdPcField $profileDefaults 'outbound'): dstack's standard wants Allow both ways"))
         }
     }
-    $outside = @($blockRules | Where-Object { -not (Test-ProdPcRuleInGroup $_) } | ForEach-Object {
-            $name = [string](Get-ProdPcField $_ 'display_name')
-            if ($name -eq '') { [string](Get-ProdPcField $_ 'name') } else { $name }
-        })
+    $foreign = @($blockRules | Where-Object { -not (Test-ProdPcRuleInGroup $_) })
+    $outside = @($foreign | Where-Object { -not (Test-ProdPcRuleInGroup $_ (Get-ProdPcNdiGroup)) } | ForEach-Object { Get-ProdPcRuleName $_ })
     if ($outside.Count -gt 0) {
         $Blockers.Add((New-ProdPcBlocker 'firewall_block_outside_group' "enabled Block rules outside dstack's group (dstack Dante leg): $($outside -join ', ')"))
+    }
+    # Issue 409: dstack's second group holds none or exactly its two rules.
+    $ndiNames = @($foreign | Where-Object { Test-ProdPcRuleInGroup $_ (Get-ProdPcNdiGroup) } | ForEach-Object { Get-ProdPcRuleName $_ })
+    if ($ndiNames.Count -gt 0) {
+        $difference = Get-ProdPcRuleSetDifference -Wanted (Get-ProdPcNdiRuleNames) -Names $ndiNames
+        $detail = ''
+        if ($difference.Missing.Count -gt 0) { $detail += "; missing: $($difference.Missing -join ', ')" }
+        if ($difference.Unexpected.Count -gt 0) { $detail += "; not dstack's: $($difference.Unexpected -join ', ')" }
+        if ($detail -ne '') {
+            $Blockers.Add((New-ProdPcBlocker 'firewall_ndi_group_incomplete' "the group dstack NDI off the Dante leg holds $($ndiNames.Count) enabled Block rule(s): dstack wants none or exactly its two for Arena$detail"))
+        }
     }
     # Issue 322: each group rule carries its group (the read names it; facts
     # saved by an older -SaveFacts have none, or the old group's: read the

@@ -105,6 +105,8 @@ pub fn rule_home(rule_group: Option<&str>, display_group: Option<&str>) -> RuleH
     };
     if names(DANTE_LEG_GROUP) {
         RuleHome::DanteLeg
+    } else if names(NDI_OFF_LEG_GROUP) {
+        RuleHome::NdiOffLeg
     } else {
         RuleHome::Outside
     }

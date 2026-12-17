@@ -23,7 +23,9 @@
 //! judged fact by fact, every profile in order (`firewall_off` for one that
 //! is off, the default actions of one that is on), then the rules.
 
-use sp_core::prod_env::firewall::{DANTE_LEG_RULE_SETS, FirewallMode, RuleHome};
+use sp_core::prod_env::firewall::{
+    DANTE_LEG_RULE_SETS, FirewallMode, NDI_OFF_LEG_RULE_NAMES, RuleHome,
+};
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
 use super::EnvFacts;
@@ -72,6 +74,17 @@ pub fn group_difference(names: &[String]) -> Option<(Vec<String>, Vec<String>)> 
         }
     }
     closest
+}
+
+/// #409: how the NDI group's rule names differ from dstack's two
+/// (`NDI_OFF_LEG_RULE_NAMES`), or `None` when the group holds none or
+/// exactly those.
+fn ndi_group_difference(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    if names.is_empty() {
+        return None;
+    }
+    let (missing, unexpected) = set_difference(&NDI_OFF_LEG_RULE_NAMES, names);
+    (!missing.is_empty() || !unexpected.is_empty()).then_some((missing, unexpected))
 }
 
 /// The names of `set` no rule has, and the rules no name of `set` is left
@@ -154,6 +167,12 @@ pub fn problems(facts: &EnvFacts) -> Vec<EnvProblem> {
             }
             if let Some((missing, unexpected)) = group_difference(&rules.dante_leg) {
                 problems.push(EnvProblem::FirewallGroupIncomplete {
+                    missing,
+                    unexpected,
+                });
+            }
+            if let Some((missing, unexpected)) = ndi_group_difference(&rules.ndi_off_leg) {
+                problems.push(EnvProblem::FirewallNdiGroupIncomplete {
                     missing,
                     unexpected,
                 });
