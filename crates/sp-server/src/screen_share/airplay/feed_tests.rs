@@ -691,9 +691,9 @@ fn a_hole_of_8_frames_inside_the_jitter_range_is_a_splice_and_7_is_not() {
 
 #[test]
 fn a_video_packet_of_the_same_ssrc_is_no_new_stream() {
-    // CI run 49840767869 shard 216: with `!=` -> `==` the test above still
-    // summed to 3 (one same-SSRC picture counted, the new one not); here
-    // only the picture stream moves.
+    // CI run 49840767869 shard 216: with `!=` -> `==`
+    // `every_new_stream_is_counted_once` still summed to 3 (one same-SSRC
+    // picture counted, the new one not); here only the picture stream moves.
     let (_shared, mut f) = feed();
     f.on_video(&rtp_of(7, 96, 1, 0, true, IDR), 0);
     f.on_video(&rtp_of(7, 96, 2, 3_000, true, IDR), 33_000);

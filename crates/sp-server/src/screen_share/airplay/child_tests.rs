@@ -114,29 +114,20 @@ fn the_environment_loads_gstreamer_from_the_bundle_only() {
         path[1..],
         [PathBuf::from("/sys/a"), PathBuf::from("/sys/b")]
     );
+    // compared as paths, component by component: the code joins with `\\`
+    // on Windows (CI run 49835285560), and a path's `/` is a separator there
     assert_eq!(
-        get("GST_PLUGIN_SYSTEM_PATH"),
-        // joined as the code joins it: `\\` on Windows (CI run 49835285560)
-        Path::new("/t/uxplay")
-            .join("lib")
-            .join("gstreamer-1.0")
-            .into_os_string()
+        Path::new(&get("GST_PLUGIN_SYSTEM_PATH")),
+        Path::new("/t/uxplay/lib/gstreamer-1.0")
     );
     assert_eq!(get("GST_PLUGIN_PATH"), OsString::new());
     assert_eq!(
-        get("GST_PLUGIN_SCANNER"),
-        Path::new("/t/uxplay")
-            .join("libexec")
-            .join("gstreamer-1.0")
-            .join("gst-plugin-scanner.exe")
-            .into_os_string()
+        Path::new(&get("GST_PLUGIN_SCANNER")),
+        Path::new("/t/uxplay/libexec/gstreamer-1.0/gst-plugin-scanner.exe")
     );
     assert_eq!(get("GST_REGISTRY"), OsString::from("/data/reg.bin"));
     let bare = uxplay_env(&b, None, Path::new("/r"));
-    assert_eq!(
-        bare[0].1,
-        Path::new("/t/uxplay").join("bin").into_os_string()
-    );
+    assert_eq!(Path::new(&bare[0].1), Path::new("/t/uxplay/bin"));
 }
 
 #[test]

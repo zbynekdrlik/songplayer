@@ -819,17 +819,17 @@ function Add-ProdPcLegEntryReview {
 # the 12 of v0.6.295+, or the 10 made before it until dstack re-applies its
 # script on every PC), every one enabled Block, each bound to the Dante leg
 # (InterfaceAlias Dante70) alone, none naming the app's exe (MediaPlayer.exe,
-# or SongPlayer.exe before issue 361). The per-box group of dstack#155 is no longer
-# accepted (issue 322: every PC moved): an enabled Block rule of it is a
-# Block rule outside the group. This
-# script NEVER turns a profile off and never makes a group (dstack does):
-# anything else is a blocker naming what differs. The same "attempted" rule
-# as SongPlayer's own check (prod_env_firewall.rs): a profile on with no
-# group rule and no default Allow is a firewall that is simply on
-# (firewall_on), nothing more.
+# or SongPlayer.exe before issue 361). The per-box group of dstack#155 is no
+# longer accepted (issue 322: every PC moved): an enabled Block rule of it is
+# a Block rule outside the group. This script NEVER turns a profile off and
+# never makes a group (dstack does): anything else is a blocker naming what
+# differs. The same "attempted" rule as SongPlayer's own check
+# (prod_env_firewall.rs): a profile on with no group rule and no default
+# Allow is a firewall that is simply on (firewall_on), nothing more.
 # The group is checked by NAME (and enabled Block, the adapter, no
-# MediaPlayer.exe / SongPlayer.exe), never by its ports, addresses or programs: dstack's own
-# dante-leg.ps1 -Mode check is the full verdict of the rule shapes. A rule
+# MediaPlayer.exe / SongPlayer.exe), never by its ports, addresses or
+# programs: dstack's own dante-leg.ps1 -Mode check is the full verdict of
+# the rule shapes. A rule
 # of the group counts here whether enabled or not (a disabled one makes the
 # group incomplete); SongPlayer's in-process check sees only enabled Block
 # rules. A rule of the old group dstack155 is read only while it is an
