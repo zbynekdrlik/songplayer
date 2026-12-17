@@ -132,6 +132,9 @@ fn the_canvas_crops_a_filled_picture_where_the_compositor_does() {
             (at.off_x as usize, at.off_y as usize, at.w, at.h),
             "{w}x{h}: the canvas's rectangle is the GPU's place"
         );
+        // one tap per column of the rectangle, one per chroma column
+        assert_eq!(plan.luma.len() as u32, at.w, "{w}x{h}: luma taps");
+        assert_eq!(plan.chroma.len() as u32, at.w / 2, "{w}x{h}: chroma taps");
         let [u0, v0, u1, v1] = layers[0].uv_rect;
         for x in [0, at.w / 4, at.w / 2, at.w - 2] {
             let (canvas, compositor) = (cpu(plan.luma[x as usize]), gpu(x, at.w, u0, u1, w));
