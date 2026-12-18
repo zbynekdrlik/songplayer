@@ -35,9 +35,9 @@ use std::net::Ipv4Addr;
 use crate::dante_guard::Cidr;
 
 /// How long the address set must stand unchanged before a re-init.
-pub const SETTLE_MS: i64 = 1_000;
+pub const SETTLE_MS: i64 = 5_000;
 /// The least time between two re-inits.
-pub const MIN_GAP_MS: i64 = 1_000;
+pub const MIN_GAP_MS: i64 = 30_000;
 
 /// Whether NDI may bind `ip` on this PC: never loopback, link-local
 /// (APIPA), unspecified, broadcast or multicast, and never inside one of
