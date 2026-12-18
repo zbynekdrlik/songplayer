@@ -118,7 +118,8 @@ pub struct ProgramResponse {
     /// #221 B4 step 6: SP-program's degraded reason — a source is on
     /// program and nothing receives `SP-program` (`null` otherwise, and
     /// before the sender polled its receivers); #305 item 3: else
-    /// "SP-program not discoverable on the network" (`ndi.discoverable`).
+    /// `ndi.discoverable`'s: "SP-program not discoverable on the network",
+    /// or (#357) "SP-program listed on the Dante network".
     pub degraded_reason: Option<&'static str>,
     /// #233: every audio output, in list order.
     pub outputs: Vec<OutputStatus>,
@@ -209,7 +210,8 @@ impl ProgramResponse {
     ) -> Self {
         let health = &program.health;
         let polled = health.receivers_polled.then_some(health.connections);
-        // #305 item 3: the receiver reason first, else "not discoverable".
+        // #305 item 3: the receiver reason first, else the discoverability's
+        // (not discoverable, or #357 listed on the Dante network).
         let ndi = bus.max().ndi_status();
         let degraded_reason = program_degraded_reason(program.source, polled)
             .or_else(|| ndi.discoverable.degraded_reason());

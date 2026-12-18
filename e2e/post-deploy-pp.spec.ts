@@ -41,7 +41,11 @@ import {
   type APIRequestContext,
 } from "@playwright/test";
 import { healthRow } from "./box-api";
-import { discoverableState, type ProgramReceiverView } from "./ndi-health-gate";
+import {
+  discoverableProblem,
+  discoverableState,
+  type ProgramReceiverView,
+} from "./ndi-health-gate";
 import { ObsDriver } from "./obs-driver";
 import {
   fxPushFailures,
@@ -172,15 +176,20 @@ test.describe("PP post-deploy (#229)", () => {
 
   // #305 item 3: PP is where SP-program lost its advertisement (11.11.2026).
   // The server's long-lived NDI finder must list it (the first verdict comes
-  // within ~30 s of the restart).
+  // within ~30 s of the restart), and #357 never at a Dante address. A
+  // bounded loop, not `expect.poll`, so the failure names why.
   test("SP-program is discoverable on the network (#305)", async ({ request }) => {
-    await expect
-      .poll(
-        async () =>
-          discoverableState(await getJson<ProgramReceiverView>(request, "/api/v1/program")),
-        { timeout: 60_000, message: "ndi.discoverable.state on GET /api/v1/program" },
-      )
-      .toBe("discoverable");
+    const deadline = Date.now() + 60_000;
+    let state = "missing";
+    for (;;) {
+      state = discoverableState(await getJson<ProgramReceiverView>(request, "/api/v1/program"));
+      if (state === "discoverable" || Date.now() > deadline) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    expect(
+      state,
+      `ndi.discoverable.state on GET /api/v1/program: ${discoverableProblem(state) ?? state}`,
+    ).toBe("discoverable");
   });
 
   test("PP reads SNV's catalog live through Cloudflare", async ({ request }) => {

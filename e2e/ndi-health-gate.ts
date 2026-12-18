@@ -13,6 +13,10 @@
  * server's long-lived NDI source finder (`ndi.discoverable.state`
  * `discoverable`; PP 11.11.2026: the sender lived and counted frames while no
  * receiver could find it, so a receiver count alone is no proof).
+ * #357: a listing at an address inside a Dante subnet is the server's fault
+ * state `on_dante_network` (NDI must never appear on the Dante network), so
+ * it fails the gate like every state but `discoverable`; `discoverableProblem`
+ * names why.
  *
  * Separated from Playwright I/O so the decision is unit-testable without the
  * deployed win-resolume box (`ndi-health-gate.spec.ts`, the ubuntu mock
@@ -88,12 +92,37 @@ export function classifyConnections(connections: number): OutputHealth {
 
 /**
  * #305 item 3: `ndi.discoverable.state` of a `GET /api/v1/program` answer —
- * `starting` / `discoverable` / `not_discoverable` / `unavailable` / `stale`,
- * or `missing` when there is no answer or it carries none. Only
- * `discoverable` passes a gate.
+ * `starting` / `discoverable` / `on_dante_network` (#357) /
+ * `not_discoverable` / `unavailable` / `stale`, or `missing` when there is no
+ * answer or it carries none. Only `discoverable` passes a gate.
  */
 export function discoverableState(program: ProgramReceiverView | null): string {
   return program?.ndi?.discoverable?.state ?? "missing";
+}
+
+/**
+ * #357: why a `ndi.discoverable.state` fails the gate, for the failure
+ * message; `null` for `discoverable`, the one state that passes.
+ */
+export function discoverableProblem(state: string): string | null {
+  switch (state) {
+    case "discoverable":
+      return null;
+    case "on_dante_network":
+      return "SP-program is listed on the Dante network (an address in a Dante subnet): NDI must never appear there (#357)";
+    case "not_discoverable":
+      return "SP-program is not discoverable on the network (#305)";
+    case "starting":
+      return "the server's discoverability check is still in its 30 s grace";
+    case "unavailable":
+      return "the server cannot check discoverability (no NDI source finder or no COMPUTERNAME)";
+    case "stale":
+      return "the server's discoverability check made no read for 35 s";
+    case "missing":
+      return "the server sends no ndi.discoverable";
+    default:
+      return `ndi.discoverable.state is ${state}`;
+  }
 }
 
 /** The gate's verdict on `SP-program`. */

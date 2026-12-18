@@ -15,13 +15,22 @@
 //!
 //! - `starting` — from the task's start; nothing is decided while the
 //!   source is not seen inside [`DISCOVER_GRACE_MS`];
-//! - `discoverable` — listed at the last read (a listing on a Dante subnet
-//!   counts, reported as `on_dante`: the local finder on resolume-snv resolves
-//!   `SP-program` to the Dante leg, the accepted case of ROZHODNUTÉ
-//!   6806263675; a non-Dante entry is preferred when several match);
+//! - `discoverable` — listed at the last read, at an address outside every
+//!   Dante subnet;
+//! - `on_dante_network` (#357) — listed at an address inside a Dante subnet
+//!   (`dante_guard`'s subnets): a FAULT, judged at once (no grace: a listing
+//!   is a fact), `degraded_reason` [`ON_DANTE_REASON`], one WARN when it
+//!   starts, one INFO when a listing outside the Dante network clears it.
+//!   The owner's ROZHODNUTÉ 7838579692 (18.12.2026): NDI must never appear
+//!   on the Dante network; it withdraws the accepted case of ROZHODNUTÉ
+//!   6806263675, under which resolume-snv listed `SP-program` only at its
+//!   Dante leg for 18 h while this check read `discoverable`. The SDK lists
+//!   ONE URL per name, so that URL is judged; a Dante entry is reported
+//!   whatever else is listed ([`sighting`]);
 //! - `not_discoverable` — not listed for [`DISCOVER_LOST_READS`] reads in a
 //!   row, past the grace: `degraded_reason` [`NOT_DISCOVERABLE_REASON`] on
-//!   `GET /api/v1/program`, one WARN on the loss, one INFO on the return;
+//!   `GET /api/v1/program`, one WARN on the loss, one INFO on the return
+//!   (a return at a Dante address is `on_dante_network` instead);
 //! - `unavailable` — no NDI SDK, no finder, or no `COMPUTERNAME`;
 //! - `stale` — no read for [`DISCOVER_STALE_MS`] (a stuck SDK read, a dead
 //!   task): the last verdict is no reading any more.
@@ -87,7 +96,8 @@ pub struct DiscoverStatus {
     pub read_at_ms: Option<i64>,
     /// The `host:port` it was last listed at.
     pub address: Option<String>,
-    /// That address lies in a Dante subnet (no non-Dante entry was listed).
+    /// That address lies in a Dante subnet (#357: the state is then
+    /// `on_dante_network`).
     pub on_dante: bool,
     /// Reads made, and reads in a row without the source.
     pub reads: u64,
@@ -157,10 +167,11 @@ pub fn on_dante(url: &str, dante: &[Cidr]) -> bool {
     host.parse().is_ok_and(|ip| refuses(dante, ip))
 }
 
-/// The listing of `expected` among `sources`: a non-Dante entry first,
-/// else the first Dante one; `None` when it is not listed. (The SDK lists
-/// one entry per name, so several matches are not expected; the choice is
-/// defensive.)
+/// The listing of `expected` among `sources`: #357, the first entry at a
+/// Dante address when there is one (a Dante listing is never hidden by
+/// another entry), else the first entry; `None` when it is not listed. (The
+/// SDK lists one entry per name, so several matches are not expected; the
+/// choice is defensive.)
 pub fn sighting(sources: &[FoundSource], expected: &str, dante: &[Cidr]) -> Option<Sighting> {
     let mut found = sources
         .iter()
@@ -170,10 +181,10 @@ pub fn sighting(sources: &[FoundSource], expected: &str, dante: &[Cidr]) -> Opti
             on_dante: on_dante(&s.url, dante),
         });
     let first = found.next()?;
-    if !first.on_dante {
+    if first.on_dante {
         return Some(first);
     }
-    Some(found.find(|s| !s.on_dante).unwrap_or(first))
+    Some(found.find(|s| s.on_dante).unwrap_or(first))
 }
 
 /// The state machine (see the module doc). `Default` = `starting`, not begun.
@@ -235,15 +246,22 @@ impl Discovery {
         s.seen_at_ms = Some(now_ms);
         s.address = Some(seen.address);
         s.on_dante = seen.on_dante;
-        if before == DiscoverState::Discoverable {
+        // #357: a Dante listing is the fault, judged at once.
+        let state = if seen.on_dante {
+            DiscoverState::OnDanteNetwork
+        } else {
+            DiscoverState::Discoverable
+        };
+        if before == state {
             return DiscoverLog::Nothing;
         }
-        s.state = DiscoverState::Discoverable;
+        s.state = state;
         s.since_ms = Some(now_ms);
-        if before == DiscoverState::NotDiscoverable {
-            DiscoverLog::Back
-        } else {
-            DiscoverLog::FirstSeen
+        match (before, state) {
+            (_, DiscoverState::OnDanteNetwork) => DiscoverLog::OnDante,
+            (DiscoverState::OnDanteNetwork, _) => DiscoverLog::OffDante,
+            (DiscoverState::NotDiscoverable, _) => DiscoverLog::Back,
+            _ => DiscoverLog::FirstSeen,
         }
     }
 

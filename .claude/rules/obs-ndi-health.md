@@ -119,10 +119,15 @@ from Windows' Dnscache (no svchost socket on UDP 5353 there). It announces
 on EVERY adapter, unsolicited, one 188 B response every 10 s;
 `ndi.adapters.allowed` (transmission only) does not hold it back, and no
 runtime key limits its mDNS. On SNV it therefore also announces on the
-Dante leg (`10.77.7.107:5961`): an accepted exception of dstack's
-two-network standard (ROZHODNUTÉ on #309: ~19 B/s, Dante and PTP ignore
-it, the leg filter blocks TCP to the Dante address, camera-box's receivers
-prefer the LAN record). Never `ndi.networks.discovery` (a discovery server
+Dante leg (`10.77.7.107:5961`). That was an accepted exception of dstack's
+two-network standard (ROZHODNUTÉ on #309: ~19 B/s, Dante and PTP ignore it,
+the leg filter blocks TCP to the Dante address, camera-box's receivers
+prefer the LAN record) until the owner's ROZHODNUTÉ 7838579692 on #357
+(18.12.2026): **NDI must never appear on the Dante network**, deterministic,
+never fixed by a restart (on 17./18.12. `SP-program` was listed ONLY at the
+Dante address for 18 h, no LAN receiver could find it, and this check read
+`discoverable`). The exception is withdrawn: a Dante listing is now the
+check's FAULT (below). Never `ndi.networks.discovery` (a discovery server
 stops mDNS: camera-box's rule, TVs and guest laptops find sources only by
 mDNS). The in-process finder reads the PC's own mDNS view, which lists
 every adapter's record without the wire (it kept the Dante address after
@@ -147,7 +152,8 @@ runtime re-init, the #60 ruling).
 - `playback/ndi_discover.rs` (pure, mutation-gated; the task and the log
   lines `mutants::skip`): the expected name `<COMPUTERNAME> (SP-program)`
   (ASCII-case-insensitive), one read every 10 s on the blocking pool (1 s
-  SDK wait), states `starting` → `discoverable` / `not_discoverable` /
+  SDK wait), states `starting` → `discoverable` / `on_dante_network`
+  (#357) / `not_discoverable` /
   `unavailable` (no SDK, no finder, no `COMPUTERNAME`) / `stale` (no read
   for 35 s, counted from the start before the first read: a stuck SDK read
   or a dead task; judged when the status is READ, `status_at`). Not listed
@@ -156,21 +162,46 @@ runtime re-init, the #60 ruling).
   on the return (and on the first sighting). The grace and the staleness run
   on the box's monotonic clock (`At { mono_ms, utc_ms }`, `audio_host::mono`):
   a date step moves neither; the `*_ms` fields shown are UTC.
-- A listing in a Dante subnet (`dante_guard::global().subnets()`) COUNTS,
-  reported as `on_dante: true`: resolume-snv's local finder resolves
-  `SP-program` to its Dante leg (`10.77.7.107:5961`), the accepted case of
-  ROZHODNUTÉ 6806263675. A non-Dante entry is preferred when several match.
+- **#357: a listing in a Dante subnet (`dante_guard::global().subnets()`) is
+  a FAULT, never `discoverable`**: state `on_dante_network`, `on_dante:
+  true`, judged at the read that sees it (no grace: a listing is a fact),
+  ONE WARN when it starts (`DiscoverLog::OnDante`, `ndi discover:
+  SP-program listed on the Dante network — NDI must never appear on the
+  Dante network (#357)`: from `starting`, from `discoverable`, or a return
+  after a loss that lands on a Dante address), ONE INFO when a listing
+  outside every Dante subnet clears it (`OffDante`). The 30 s grace and
+  the 3-read loss stay for the NOT-FOUND case only: a Dante listing that is
+  gone keeps its verdict until that loss reads `not_discoverable`. The
+  SDK lists ONE URL per name (`NDIlib_source_t.p_url_address`), so that URL
+  is judged; if several entries ever match, a Dante one is reported
+  whatever else is listed (`sighting`). Limits: a PC with no `type: dante`
+  output and no `DANTE_SUBNET` (PP today) judges nothing as Dante; on
+  resolume-snv the post-deploy gate fails from the deploy that carries this
+  until MediaPlayer.exe holds no Dante mDNS (dstack#612's path, #357), by
+  the owner's intent.
 - Served as `ndi.discoverable {state, since_ms, seen_at_ms, read_at_ms,
   address, on_dante, reads, misses, expected, reason}` on `GET /api/v1/program`
   (`NdiFeed::discover`, so `MaxOut` carries it; no global); the top-level
   `degraded_reason` = `"SP-program not discoverable on the network"` while
-  `not_discoverable` — whatever is on program — with the receiver reason
-  first when both hold.
+  `not_discoverable`, `"SP-program listed on the Dante network"`
+  (`ON_DANTE_REASON`) while `on_dante_network` — whatever is on program,
+  a receiver count never hides it — with the receiver reason first when
+  both hold.
+- The dashboard reads NO `degraded_reason` of the program API (sp-ui's
+  `ProgramState` takes `source` / `input` / `share` / `transition` /
+  `cut_refused`; no Slovak text exists for either NDI reason): a dashboard
+  line for it is a UI decision still open on #357 (finding in the design
+  comment 7838648167).
 - The post-deploy gate's `programReceiverVerdict` requires
-  `ndi.discoverable.state === "discoverable"` (`starting`, `unavailable`,
-  `stale` and a missing block fail too; `verdict.discoverable` names it).
-  PP runs no `post-deploy.spec.ts`, so `post-deploy-pp.spec.ts` "SP-program
-  is discoverable on the network (#305)" polls `discoverableState` (≤ 60 s).
+  `ndi.discoverable.state === "discoverable"` (`on_dante_network`,
+  `starting`, `unavailable`, `stale` and a missing block fail too;
+  `verdict.discoverable` names it, and `discoverableProblem(state)` gives
+  the failure message its reason — `on_dante_network` → "SP-program is
+  listed on the Dante network (an address in a Dante subnet): NDI must
+  never appear there (#357)"). PP runs no `post-deploy.spec.ts`, so
+  `post-deploy-pp.spec.ts` "SP-program is discoverable on the network
+  (#305)" reads `discoverableState` in a bounded loop (≤ 60 s, never
+  `expect.poll`: its failure names `discoverableProblem`).
 - `degraded_reason` can now be non-null with `source: null` (nothing on
   program, the source still not findable): a reader of the program API must
   not assume a reason implies a source.
@@ -178,10 +209,12 @@ runtime re-init, the #60 ruling).
   from the runtime's own registry rather than the OS mDNS view. Compare
   `ndi.discoverable` with a SEPARATE finder process on the box before
   trusting a `discoverable`.
-- Tests: `ndi_discover_tests.rs` (name, Dante, the listing chosen, the grace
-  and the 3-read loss on the monotonic clock, `stale`, the return, one read
-  through the mock),
-  `api/program_tests_ndi.rs` (the route block + the reason's precedence),
+- Tests: `ndi_discover_tests.rs` (name, Dante, the listing chosen — any
+  Dante entry —, the grace and the 3-read loss on the monotonic clock,
+  `stale`, the return, the Dante fault's start / clear / loss / return,
+  one read through the mock),
+  `api/program_tests_ndi.rs` (the route block + the reason's precedence,
+  `get_program_names_a_dante_listing_as_a_fault`),
   `source_finder_mock.rs`, `e2e/ndi-health-gate.spec.ts`.
 
 ## `SP-program`'s port is pinned across a restart (#196)

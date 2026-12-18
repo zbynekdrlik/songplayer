@@ -35,6 +35,7 @@ import { test, expect, request as apiRequest } from "@playwright/test";
 import { ObsDriver } from "./obs-driver";
 import { pickBaselineScene } from "./obs-baseline-scene";
 import {
+  discoverableProblem,
   emitLateHistFailures,
   type PacingHistRow,
   programReceiverVerdict,
@@ -320,9 +321,10 @@ test.describe("SongPlayer post-deploy feature verification", () => {
       if (verdict.ok || Date.now() > deadline) break;
       await new Promise((r) => setTimeout(r, 3000));
     }
+    const problem = verdict ? discoverableProblem(verdict.discoverable) : null;
     expect(
       verdict?.ok,
-      `SP-program had no live NDI receiver, or the network does not list it (#305) — the Presenter, strih and the stream get nothing (#127, #221): ${JSON.stringify(verdict)}`,
+      `SP-program failed the gate${problem ? `: ${problem}` : ""} (it needs a live NDI receiver, no degraded reason and a listing outside the Dante network: #127, #221, #305, #357) — the Presenter, strih and the stream get nothing: ${JSON.stringify(verdict)}`,
     ).toBe(true);
   });
 
