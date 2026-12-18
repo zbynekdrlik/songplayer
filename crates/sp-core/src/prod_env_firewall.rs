@@ -9,9 +9,9 @@
 //!   same on every PC): every profile on, each default action (inbound and
 //!   outbound) Allow, every enabled Block rule in the group
 //!   [`DANTE_LEG_GROUP`], whose rules are, by name, exactly one set of
-//!   [`DANTE_LEG_RULE_SETS`] (#401), or in dstack's second group
-//!   [`NDI_OFF_LEG_GROUP`] (#409, dstack#609), which holds none or exactly
-//!   its [`NDI_OFF_LEG_RULE_NAMES`].
+//!   [`DANTE_LEG_RULE_SETS`] (#401), or in one of dstack's side groups
+//!   [`SIDE_GROUPS`] (#409: [`NDI_OFF_LEG`], dstack#609, and
+//!   [`MDNS_HUB`], dstack#612), each holding none or exactly its rules.
 //!
 //! Anything else is a problem. dstack#155's per-box group `dstack155` is no
 //! longer accepted (#322: every PC moved to the generic filter): its rules
@@ -69,28 +69,53 @@ pub const DANTE_LEG_RULE_NAMES_BEFORE_0_6_295: [&str; 10] = [
 pub const DANTE_LEG_RULE_SETS: &[&[&str]] =
     &[&DANTE_LEG_RULE_NAMES, &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295];
 
-/// #409 (dstack#609): dstack's second group, the one that keeps NDI off the
-/// Dante leg. A PC with a Dante leg that runs Arena holds it (resolume-snv
-/// and songs-snv since 17.12.2026); elsewhere it is absent. It is a group of
-/// its own because [`DANTE_LEG_GROUP`] must hold exactly its set.
-pub const NDI_OFF_LEG_GROUP: &str = "dstack NDI off the Dante leg";
+/// #409: a group of dstack's beside [`DANTE_LEG_GROUP`], installed by its
+/// own mode of `dante-leg.ps1` so the generic group keeps exactly its set. A
+/// PC holds none of its rules or exactly all of them, by `DisplayName`
+/// (dstack's final names, given on songplayer#357 / #409 before any PC got
+/// them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SideGroup {
+    pub name: &'static str,
+    pub rules: &'static [&'static str],
+}
 
-/// The rules of [`NDI_OFF_LEG_GROUP`] by `DisplayName` (dstack's final names,
-/// songplayer#409): they block Arena.exe's own mDNS (UDP 5353) on the Dante
-/// adapter, so its NDI sources are announced and found on the LAN alone.
-pub const NDI_OFF_LEG_RULE_NAMES: [&str; 2] = [
-    "dstack NDI off the Dante leg: Arena mDNS out",
-    "dstack NDI off the Dante leg: Arena mDNS in",
-];
+/// #409 (dstack#609): Arena.exe's own mDNS (UDP 5353) blocked on the Dante
+/// adapter, so its NDI sources are announced and found on the LAN alone
+/// (resolume-snv and songs-snv since 17.12.2026).
+pub const NDI_OFF_LEG: SideGroup = SideGroup {
+    name: "dstack NDI off the Dante leg",
+    rules: &[
+        "dstack NDI off the Dante leg: Arena mDNS out",
+        "dstack NDI off the Dante leg: Arena mDNS in",
+    ],
+};
+
+/// #357 (dstack#612, v0.6.308 `dante-leg.ps1 -Mode mdns-hub`): UDP 5353 on
+/// the Dante adapter left to the PC's mDNS hub (`dmdns`) and Audinate's
+/// DanteDiscovery alone, so no other program's mDNS (NDI's) reaches the
+/// Dante VLAN.
+pub const MDNS_HUB: SideGroup = SideGroup {
+    name: "dstack Dante leg mDNS hub",
+    rules: &[
+        "dstack Dante leg mDNS hub: UDP out to 5353",
+        "dstack Dante leg mDNS hub: UDP out from 5353",
+        "dstack Dante leg mDNS hub: UDP in to 5353",
+        "dstack Dante leg mDNS hub: UDP in from 5353",
+    ],
+};
+
+/// Every side group, in the order their problems are named.
+pub const SIDE_GROUPS: [SideGroup; 2] = [NDI_OFF_LEG, MDNS_HUB];
 
 /// Which group of dstack's an enabled Block rule belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleHome {
     /// [`DANTE_LEG_GROUP`].
     DanteLeg,
-    /// #409: [`NDI_OFF_LEG_GROUP`].
-    NdiOffLeg,
-    /// Neither: a foreign rule.
+    /// #409: `SIDE_GROUPS[i]`.
+    Side(usize),
+    /// None of them: a foreign rule.
     Outside,
 }
 
@@ -104,12 +129,12 @@ pub fn rule_home(rule_group: Option<&str>, display_group: Option<&str>) -> RuleH
             .any(|name| name.trim().eq_ignore_ascii_case(group))
     };
     if names(DANTE_LEG_GROUP) {
-        RuleHome::DanteLeg
-    } else if names(NDI_OFF_LEG_GROUP) {
-        RuleHome::NdiOffLeg
-    } else {
-        RuleHome::Outside
+        return RuleHome::DanteLeg;
     }
+    SIDE_GROUPS
+        .iter()
+        .position(|side| names(side.name))
+        .map_or(RuleHome::Outside, RuleHome::Side)
 }
 
 /// A default action's value (`MSFT_NetFirewallProfile`

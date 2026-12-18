@@ -207,8 +207,8 @@ export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [12, 10];
  * group's rules filter nothing and the leg is unfiltered).
  * "dante_leg" (#322, dstack#264): dstack's two-network standard, every
  * profile on, each default action Allow (2), every enabled Block rule in
- * dstack's group "dstack NDI off the Dante leg" (#409: none or its two, else the
- * server's problem `firewall_ndi_group_incomplete`) or in its generic group
+ * one of dstack's side groups (#409: none or all of each one's rules, else the
+ * server's problem `firewall_side_group_incomplete`) or in its generic group
  * "dstack Dante leg", which holds as many rules as one
  * of dstack's rule sets (`DANTE_LEG_GROUP_COUNTS`; #401: the server judges
  * the names, `firewall_group_incomplete`, a problem this gate fails on). The old

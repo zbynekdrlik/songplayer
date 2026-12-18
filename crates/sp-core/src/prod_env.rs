@@ -34,7 +34,7 @@ pub mod firewall;
 pub mod network;
 
 use audio::{AudioProfile, MmcssSetting, NicSetting};
-use firewall::{DANTE_LEG_GROUP, FirewallDefaults, FirewallMode, NDI_OFF_LEG_GROUP};
+use firewall::{DANTE_LEG_GROUP, FirewallDefaults, FirewallMode};
 use network::{NetProblem, TwoNetworksView};
 
 /// A Windows Firewall profile.
@@ -139,10 +139,11 @@ pub enum EnvProblem {
         missing: Vec<String>,
         unexpected: Vec<String>,
     },
-    /// #409 (dstack#609): dstack's group `firewall::NDI_OFF_LEG_GROUP` holds
-    /// an enabled Block rule, but not exactly its two: the names missing and
-    /// the rules it should not hold.
-    FirewallNdiGroupIncomplete {
+    /// #409: one of dstack's side groups (`firewall::SIDE_GROUPS`) holds an
+    /// enabled Block rule, but not exactly its rules: the group, the names
+    /// missing and the rules it should not hold.
+    FirewallSideGroupIncomplete {
+        group: String,
         missing: Vec<String>,
         unexpected: Vec<String>,
     },
@@ -238,7 +239,9 @@ impl EnvProblem {
             }
             Self::FirewallBlockOutsideGroup(_) => "firewall_block_outside_group".to_string(),
             Self::FirewallGroupIncomplete { .. } => "firewall_group_incomplete".to_string(),
-            Self::FirewallNdiGroupIncomplete { .. } => "firewall_ndi_group_incomplete".to_string(),
+            Self::FirewallSideGroupIncomplete { .. } => {
+                "firewall_side_group_incomplete".to_string()
+            }
             Self::FirewallOffWithDanteLeg => "firewall_off_with_dante_leg".to_string(),
             Self::SoundGridPortUnset => "soundgrid_port_unset".to_string(),
             Self::SoundGridPortMissing { .. } => "soundgrid_port_missing".to_string(),
@@ -331,12 +334,13 @@ impl EnvProblem {
                  dstack dante-leg.ps1{}",
                 firewall::differences_sk(missing, unexpected)
             ),
-            Self::FirewallNdiGroupIncomplete {
+            Self::FirewallSideGroupIncomplete {
+                group,
                 missing,
                 unexpected,
             } => format!(
-                "skupina pravidiel „{NDI_OFF_LEG_GROUP}“ nemá presne dve pravidlá pre Arenu, \
-                 aké určil dstack{}",
+                "skupina pravidiel „{group}“ nemá presne pravidlá, aké určil dstack (žiadne \
+                 alebo všetky){}",
                 firewall::differences_sk(missing, unexpected)
             ),
             Self::FirewallOffWithDanteLeg => format!(

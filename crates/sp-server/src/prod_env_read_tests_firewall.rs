@@ -97,6 +97,14 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
                 None,
                 Some("dstack NDI off the Dante leg"),
             ),
+            // #357: the mDNS hub's group (dstack#612), by either field.
+            rule(
+                "{11}",
+                Some("dstack Dante leg mDNS hub: UDP out to 5353"),
+                Some("dstack Dante leg mDNS hub"),
+                None,
+            ),
+            rule("{12}", None, None, Some("dstack Dante leg mDNS hub")),
         ]),
         ..wmi()
     });
@@ -123,11 +131,14 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
     ]
     .map(str::to_string)
     .to_vec();
+    let hub: Vec<String> = ["dstack Dante leg mDNS hub: UDP out to 5353", "{12}"]
+        .map(str::to_string)
+        .to_vec();
     assert_eq!(
         block_rules(&read),
         Ok(BlockRules {
             dante_leg: in_group.clone(),
-            ndi_off_leg: ndi_off_leg.clone(),
+            side: [ndi_off_leg.clone(), hub.clone()],
             outside: outside.clone(),
         })
     );
@@ -135,7 +146,7 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
         facts_from(&direct(), &read).firewall_rules,
         Some(BlockRules {
             dante_leg: in_group,
-            ndi_off_leg,
+            side: [ndi_off_leg, hub],
             outside,
         })
     );

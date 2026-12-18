@@ -1260,7 +1260,7 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $one = [pscustomobject]@{ name = '{n1}'; display_name = $names[0]; group = $group; display_group = $group }
         $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @($one)
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
-        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_ndi_group_incomplete')
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_side_group_incomplete')
         $blockers[0].Text | Should -Match 'missing: dstack NDI off the Dante leg: Arena mDNS in$'
         # Both, and one dstack did not name (no display name: its name).
         $facts = Read-Fixture 'snv'
@@ -1268,14 +1268,14 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $other = [pscustomobject]@{ name = '{n3}'; display_name = ''; group = $group; display_group = $group }
         $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @($one, $two, $other)
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
-        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_ndi_group_incomplete')
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_side_group_incomplete')
         $blockers[0].Text | Should -Match "; not dstack's: \{n3\}$"
         # One rule twice: the other is missing, the second is foreign.
         $facts = Read-Fixture 'snv'
         $twice = [pscustomobject]@{ name = '{n4}'; display_name = $names[0]; group = $group; display_group = $group }
         $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @($one, $twice)
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
-        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_ndi_group_incomplete')
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_side_group_incomplete')
         $blockers[0].Text | Should -Match "missing: dstack NDI off the Dante leg: Arena mDNS in; not dstack's: dstack NDI off the Dante leg: Arena mDNS out$"
         # A foreign rule beside both: named alone, the group holds.
         $facts = Read-Fixture 'snv'
@@ -1284,6 +1284,35 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_block_outside_group')
         $blockers[0].Text | Should -Match ': Block X$'
+    }
+
+    It "holds the mDNS hub's four rules beside the NDI group's two, and none of them (dstack#612)" {
+        $hub = 'dstack Dante leg mDNS hub'
+        Get-ProdPcHubGroup | Should -BeExactly $hub
+        @(Get-ProdPcHubRuleNames) | Should -Be @("${hub}: UDP out to 5353", "${hub}: UDP out from 5353", "${hub}: UDP in to 5353", "${hub}: UDP in from 5353")
+        @(Get-ProdPcSideGroups | ForEach-Object { $_.Name }) | Should -Be @('dstack NDI off the Dante leg', $hub)
+        $ndi = 'dstack NDI off the Dante leg'
+        $facts = Read-Fixture 'snv'
+        $i = 0
+        $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @(
+            @(Get-ProdPcNdiRuleNames) | ForEach-Object { [pscustomobject]@{ name = "{n$($i++)}"; display_name = $_; group = $ndi; display_group = $ndi } }
+        ) + @(
+            @(Get-ProdPcHubRuleNames) | ForEach-Object { [pscustomobject]@{ name = "{h$($i++)}"; display_name = $_; group = ''; display_group = " $($hub.ToUpper()) " } }
+        )
+        Get-BlockerCodes $facts | Should -HaveCount 0
+        Get-BlockerCodes (Copy-Facts $facts) | Should -HaveCount 0
+    }
+
+    It "blocks an mDNS hub group that is not all four rules, naming the group and what differs (dstack#612)" {
+        $hub = 'dstack Dante leg mDNS hub'
+        $names = @(Get-ProdPcHubRuleNames)
+        $facts = Read-Fixture 'snv'
+        $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @(
+            $names[0..2] | ForEach-Object { [pscustomobject]@{ name = "{$_}"; display_name = $_; group = $hub; display_group = $hub } }
+        )
+        $blockers = @(Get-ProdPcBlockers -Facts $facts)
+        @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_side_group_incomplete')
+        $blockers[0].Text | Should -Match '^the group dstack Dante leg mDNS hub holds 3 enabled Block rule\(s\): dstack wants none or exactly its 4; missing: dstack Dante leg mDNS hub: UDP in from 5353$'
     }
 
     It 'reads the NDI group alone as no attempt at the standard (issue 409)' {

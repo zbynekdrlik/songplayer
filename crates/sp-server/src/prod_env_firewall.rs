@@ -11,9 +11,10 @@
 //!   `dante-leg.ps1` makes (#401: `DANTE_LEG_RULE_SETS`, the 12 of v0.6.295+
 //!   and, until dstack re-applies it everywhere, the older 10). The per-box
 //!   group `dstack155` is no longer accepted: a rule of it is a Block rule
-//!   outside the group. Beside it dstack's second group (#409, dstack#609:
-//!   `NDI_OFF_LEG_GROUP`, Arena's mDNS off the Dante leg) may hold exactly
-//!   its two rules, or none; it is no attempt at the standard by itself.
+//!   outside the group. Beside it dstack's side groups (#409, `SIDE_GROUPS`:
+//!   Arena's mDNS off the Dante leg, dstack#609; the leg's 5353 left to the
+//!   mDNS hub, dstack#612) may each hold exactly its rules, or none; none is
+//!   an attempt at the standard by itself.
 //!
 //! Which one the box means: the standard is "attempted" once the group
 //! holds a rule, a profile that is on allows by default, or the rules could
@@ -23,9 +24,7 @@
 //! judged fact by fact, every profile in order (`firewall_off` for one that
 //! is off, the default actions of one that is on), then the rules.
 
-use sp_core::prod_env::firewall::{
-    DANTE_LEG_RULE_SETS, FirewallMode, NDI_OFF_LEG_RULE_NAMES, RuleHome,
-};
+use sp_core::prod_env::firewall::{DANTE_LEG_RULE_SETS, FirewallMode, RuleHome, SIDE_GROUPS};
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
 use super::EnvFacts;
@@ -35,9 +34,10 @@ use super::EnvFacts;
 pub struct BlockRules {
     /// #322, #401: the names of those in the group `dstack Dante leg`.
     pub dante_leg: Vec<String>,
-    /// #409: the names of those in the group `dstack NDI off the Dante leg`.
-    pub ndi_off_leg: Vec<String>,
-    /// The names of those outside both.
+    /// #409: the names of those in each of dstack's side groups, in the
+    /// order of `SIDE_GROUPS`.
+    pub side: [Vec<String>; SIDE_GROUPS.len()],
+    /// The names of those outside every group.
     pub outside: Vec<String>,
 }
 
@@ -46,7 +46,7 @@ impl BlockRules {
     pub fn add(&mut self, home: RuleHome, name: String) {
         match home {
             RuleHome::DanteLeg => self.dante_leg.push(name),
-            RuleHome::NdiOffLeg => self.ndi_off_leg.push(name),
+            RuleHome::Side(i) => self.side[i].push(name),
             RuleHome::Outside => self.outside.push(name),
         }
     }
@@ -76,14 +76,13 @@ pub fn group_difference(names: &[String]) -> Option<(Vec<String>, Vec<String>)> 
     closest
 }
 
-/// #409: how the NDI group's rule names differ from dstack's two
-/// (`NDI_OFF_LEG_RULE_NAMES`), or `None` when the group holds none or
-/// exactly those.
-fn ndi_group_difference(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+/// #409: how a side group's rule names differ from its `rules`, or `None`
+/// when the group holds none or exactly those.
+fn side_group_difference(rules: &[&str], names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     if names.is_empty() {
         return None;
     }
-    let (missing, unexpected) = set_difference(&NDI_OFF_LEG_RULE_NAMES, names);
+    let (missing, unexpected) = set_difference(rules, names);
     (!missing.is_empty() || !unexpected.is_empty()).then_some((missing, unexpected))
 }
 
@@ -171,11 +170,14 @@ pub fn problems(facts: &EnvFacts) -> Vec<EnvProblem> {
                     unexpected,
                 });
             }
-            if let Some((missing, unexpected)) = ndi_group_difference(&rules.ndi_off_leg) {
-                problems.push(EnvProblem::FirewallNdiGroupIncomplete {
-                    missing,
-                    unexpected,
-                });
+            for (group, names) in SIDE_GROUPS.iter().zip(&rules.side) {
+                if let Some((missing, unexpected)) = side_group_difference(group.rules, names) {
+                    problems.push(EnvProblem::FirewallSideGroupIncomplete {
+                        group: group.name.to_string(),
+                        missing,
+                        unexpected,
+                    });
+                }
             }
         }
     }

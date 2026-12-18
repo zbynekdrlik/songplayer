@@ -108,8 +108,8 @@ process for this.
   - `dante_leg` (#322, dstack#264, the owner's decision of 13.11.2026: one
     identical Dante-leg filter on every PC): every profile on, each
     profile's `DefaultInboundAction` and `DefaultOutboundAction` Allow (2;
-    4 Block, 0 not configured), every ENABLED Block rule in dstack's second
-    group (#409, below) or in the group `dstack Dante leg`
+    4 Block, 0 not configured), every ENABLED Block rule in one of dstack's
+    side groups (#409, below) or in the group `dstack Dante leg`
     (`DANTE_LEG_GROUP`), whose rules are, BY NAME,
     exactly one set of `DANTE_LEG_RULE_SETS` (#401, dstack#616): the 12 of
     dstack v0.6.295+ (`DANTE_LEG_RULE_NAMES`, the script's order) or the 10
@@ -136,21 +136,31 @@ process for this.
     (`DANTE_LEG_RULE_NAMES`). `dante-leg.ps1 -InterfaceAlias <adapter>`
     installs it; `-Mode check -InterfaceAlias <adapter>` is dstack's own
     verdict (exit 0, else one `ERROR` line per problem).
-  - **dstack's second group `dstack NDI off the Dante leg`** (#409,
-    dstack#609; `NDI_OFF_LEG_GROUP`): the NDI SDK announces on every
-    adapter, so a receiver can pick the Dante address, where the leg's
-    filter blocks NDI's TCP, and gets no picture (songs-snv, 17.12.2026).
-    The group blocks Arena.exe's mDNS (UDP 5353) on the Dante adapter,
-    `…: Arena mDNS out` and `…: Arena mDNS in` (`NDI_OFF_LEG_RULE_NAMES`,
-    dstack's final names); resolume-snv and songs-snv hold it, resolume-pp
-    gets it with its next `dante-leg.ps1` install. It must hold 0 rules or
-    exactly those two, each once (padding and case ignored); anything else
-    is `firewall_ndi_group_incomplete` (`missing` / `unexpected`), in the
-    server and in the setup script, so a rule dstack did not name never
-    passes. Once an attempt is under way it is judged; it is no attempt
-    itself, and its rules are never counted in `dante_leg_group_rules`.
-    A new name comes only with a dstack release: add it here, in sp-core
-    and in the script together (a Rust test pins the script's copy).
+  - **dstack's side groups** (#409; `SIDE_GROUPS` in sp-core, each a
+    `SideGroup {name, rules}`, the script's `Get-ProdPcSideGroups`): groups
+    dstack installs with their own `dante-leg.ps1` modes, so
+    `dstack Dante leg` keeps exactly its set. Each holds 0 rules or exactly
+    ALL of its rules, each once, by display name (padding and case
+    ignored); anything else is `firewall_side_group_incomplete` naming the
+    group, `missing` and `unexpected`, in the server and in the setup
+    script, so a rule dstack did not name never passes. Once an attempt is
+    under way they are judged; none is an attempt itself, and their rules
+    are never counted in `dante_leg_group_rules`.
+    - `dstack NDI off the Dante leg` (`NDI_OFF_LEG`, dstack#609, 17.12.2026):
+      Arena.exe's mDNS (UDP 5353) blocked on the Dante adapter, `…: Arena
+      mDNS out` / `…: Arena mDNS in`; resolume-snv and songs-snv hold it.
+      Why: the NDI SDK announces on every adapter, a receiver can pick the
+      Dante address, where the leg's filter blocks NDI's TCP.
+    - `dstack Dante leg mDNS hub` (`MDNS_HUB`, dstack#612, v0.6.308
+      `-Mode mdns-hub`): UDP 5353 on the Dante adapter left to `dmdns` and
+      DanteDiscovery alone (out to / out from / in to / in from 5353), so
+      no other program's mDNS (SongPlayer's NDI, #357) reaches the Dante
+      VLAN. dstack installs it on a PC only after SongPlayer accepting it
+      runs there (asked on #357).
+    - A new group or name comes only with a dstack release, its final names
+      given on a ticket BEFORE any PC gets it: add it to `SIDE_GROUPS` and
+      the script together (a Rust test pins the script's copy). Never
+      accept a group by its name alone: an unknown rule in it would pass.
   - **The per-box group of dstack#155 (`dstack155`, exactly 14 rules) is
     no longer accepted** (#322's last item, 19.11.2026: both PCs run the
     generic filter, so the transition's second state, its mode
@@ -174,7 +184,7 @@ process for this.
     programs — that is dstack's `-Mode check`, not run by SongPlayer or
     the deploy yet.
   - A rule belongs to a group by its `RuleGroup` or `DisplayGroup`
-    (`rule_home` → `RuleHome::{DanteLeg, NdiOffLeg, Outside}`: trimmed,
+    (`rule_home` → `RuleHome::{DanteLeg, Side(i), Outside}`: trimmed,
     ASCII case ignored).
   - Read in the same WMI pass: the profile row's two default actions
     (`active_defaults`, both or none; the registry fallback has none) and
@@ -196,7 +206,8 @@ process for this.
     in order `firewall_off:<p>` (off) or, on, `firewall_default_block:<p>`
     (`unreadable:firewall_defaults:<p>` with none read), then
     `firewall_block_outside_group` (names), `firewall_group_incomplete`,
-    `firewall_ndi_group_incomplete` (#409), or instead of the three
+    `firewall_side_group_incomplete` (#409, one per side group), or instead
+    of the three
     `unreadable:firewall_rules`. `firewall_group_incomplete` (#401)
     carries `missing` (the names of the closest set no rule has) and
     `unexpected` (the group's rules that set does not hold); the closest set
@@ -531,7 +542,7 @@ leg. It replaced the DVS note.
   `firewall_off_with_dante_leg` alone, or `firewall_on:<domain|private|public>`,
   or per profile `firewall_off:<p>` / `firewall_default_block:<p>` /
   `unreadable:firewall_defaults:<p>`, then `firewall_block_outside_group`,
-  `firewall_group_incomplete`, `firewall_ndi_group_incomplete` (#409) /
+  `firewall_group_incomplete`, `firewall_side_group_incomplete` (#409) /
   `unreadable:firewall_rules`; then #255's: SoundGrid's one of
   `unreadable:soundgrid` / `soundgrid_port_unset` / `soundgrid_port_missing`,
   or its adapter's `unreadable:soundgrid_nic`, `soundgrid_nic_netadaptercx`,
@@ -661,9 +672,8 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
   and the same "attempted" rule: `firewall_on:<p>`, `firewall_off:<p>`,
   `firewall_default_block:<p>`, `firewall_block_outside_group` (outside
   both groups: `Test-ProdPcRuleInGroup`; an enabled Block rule of the old
-  group `dstack155` is one), `firewall_ndi_group_incomplete` (#409:
-  `Get-ProdPcNdiGroup` / `Get-ProdPcNdiRuleNames`, judged from the enabled
-  Block rules alone),
+  group `dstack155` is one), `firewall_side_group_incomplete` (#409:
+  `Get-ProdPcSideGroups`, judged from the enabled Block rules alone),
   `firewall_group_incomplete` (#401: by display name exactly one of
   `Get-ProdPcDanteLegRuleNames`' 12 (v0.6.295+) or
   `Get-ProdPcDanteLegRuleNamesBefore0_6_295`' 10, every one enabled Block;

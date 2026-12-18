@@ -849,16 +849,33 @@ function Get-ProdPcFirewallGroup {
     return 'dstack Dante leg'
 }
 
-# dstack's second group (issue 409, dstack#609): keeps NDI off the Dante leg
-# on a PC that runs Arena (Rust's NDI_OFF_LEG_GROUP, a test compares them).
+# dstack's side groups (issue 409), each holding none or exactly its rules,
+# by display name (Rust's SIDE_GROUPS, a test compares them).
+# The NDI group (dstack#609): keeps Arena's NDI off the Dante leg.
 function Get-ProdPcNdiGroup {
     return 'dstack NDI off the Dante leg'
 }
 
-# Its rules by display name: both of them or none (Rust's
-# NDI_OFF_LEG_RULE_NAMES, a test compares them).
 function Get-ProdPcNdiRuleNames {
     return @('dstack NDI off the Dante leg: Arena mDNS out', 'dstack NDI off the Dante leg: Arena mDNS in')
+}
+
+# The mDNS hub's group (dstack#612, v0.6.308 -Mode mdns-hub): UDP 5353 on
+# the Dante leg left to dmdns and DanteDiscovery alone.
+function Get-ProdPcHubGroup {
+    return 'dstack Dante leg mDNS hub'
+}
+
+function Get-ProdPcHubRuleNames {
+    return @('dstack Dante leg mDNS hub: UDP out to 5353', 'dstack Dante leg mDNS hub: UDP out from 5353', 'dstack Dante leg mDNS hub: UDP in to 5353', 'dstack Dante leg mDNS hub: UDP in from 5353')
+}
+
+# Every side group: its name and its rules, in Rust's SIDE_GROUPS order.
+function Get-ProdPcSideGroups {
+    return @(
+        [pscustomobject]@{ Name = (Get-ProdPcNdiGroup); Rules = @(Get-ProdPcNdiRuleNames) },
+        [pscustomobject]@{ Name = (Get-ProdPcHubGroup); Rules = @(Get-ProdPcHubRuleNames) }
+    )
 }
 
 # The generic group's rules by display name, as dstack v0.6.295+'s
@@ -969,20 +986,25 @@ function Add-ProdPcFirewallReview {
             $Blockers.Add((New-ProdPcBlocker "firewall_default_block:$($profileName.ToLower())" "the $profileName firewall profile's default actions are inbound $(Get-ProdPcField $profileDefaults 'inbound'), outbound $(Get-ProdPcField $profileDefaults 'outbound'): dstack's standard wants Allow both ways"))
         }
     }
+    $sideGroups = @(Get-ProdPcSideGroups)
     $foreign = @($blockRules | Where-Object { -not (Test-ProdPcRuleInGroup $_) })
-    $outside = @($foreign | Where-Object { -not (Test-ProdPcRuleInGroup $_ (Get-ProdPcNdiGroup)) } | ForEach-Object { Get-ProdPcRuleName $_ })
+    $outside = @($foreign | Where-Object {
+            $rule = $_
+            @($sideGroups | Where-Object { Test-ProdPcRuleInGroup $rule $_.Name }).Count -eq 0
+        } | ForEach-Object { Get-ProdPcRuleName $_ })
     if ($outside.Count -gt 0) {
         $Blockers.Add((New-ProdPcBlocker 'firewall_block_outside_group' "enabled Block rules outside dstack's group (dstack Dante leg): $($outside -join ', ')"))
     }
-    # Issue 409: dstack's second group holds none or exactly its two rules.
-    $ndiNames = @($foreign | Where-Object { Test-ProdPcRuleInGroup $_ (Get-ProdPcNdiGroup) } | ForEach-Object { Get-ProdPcRuleName $_ })
-    if ($ndiNames.Count -gt 0) {
-        $difference = Get-ProdPcRuleSetDifference -Wanted (Get-ProdPcNdiRuleNames) -Names $ndiNames
+    # Issue 409: each of dstack's side groups holds none or exactly its rules.
+    foreach ($side in $sideGroups) {
+        $names = @($foreign | Where-Object { Test-ProdPcRuleInGroup $_ $side.Name } | ForEach-Object { Get-ProdPcRuleName $_ })
+        if ($names.Count -eq 0) { continue }
+        $difference = Get-ProdPcRuleSetDifference -Wanted $side.Rules -Names $names
         $detail = ''
         if ($difference.Missing.Count -gt 0) { $detail += "; missing: $($difference.Missing -join ', ')" }
         if ($difference.Unexpected.Count -gt 0) { $detail += "; not dstack's: $($difference.Unexpected -join ', ')" }
         if ($detail -ne '') {
-            $Blockers.Add((New-ProdPcBlocker 'firewall_ndi_group_incomplete' "the group dstack NDI off the Dante leg holds $($ndiNames.Count) enabled Block rule(s): dstack wants none or exactly its two for Arena$detail"))
+            $Blockers.Add((New-ProdPcBlocker 'firewall_side_group_incomplete' "the group $($side.Name) holds $($names.Count) enabled Block rule(s): dstack wants none or exactly its $($side.Rules.Count)$detail"))
         }
     }
     # Issue 322: each group rule carries its group (the read names it; facts
