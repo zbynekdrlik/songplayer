@@ -4,8 +4,8 @@
 # 7845335716), proven or refuted here before any code rests on it.
 #
 # A GitHub-hosted Windows runner only: the probe step adds an address to the
-# runner's own adapter, which must never happen on a production PC (never the
-# self-hosted `resolume` / `resolume-pp` runners). Not part of ci.yml's Gate;
+# runner's own adapter, which must never happen on a production PC (never a
+# self-hosted runner of the production boxes). Not part of ci.yml's Gate;
 # it deploys nothing.
 #
 # The probe is crates/sp-ndi/examples/ndi_rebind_probe.rs: one JSON line per
@@ -146,10 +146,14 @@ jobs:
           $probeErr = $probe.StandardError.ReadToEndAsync()
           try {
             $initial = Read-Report $probe 'initial' 90
-            $windowsInitial = @(Get-Mdns $probe.Id)
-            $probeInitial = @($initial.mdns | Sort-Object -Unique)
+            # Compared on the specific addresses only. The wildcard 0.0.0.0:5353
+            # is shared with the DNS client's own mDNS socket, and
+            # Get-NetUDPEndpoint lists one owner per address and port (run
+            # 50332385861: the probe's 0.0.0.0:5353 read as another process's).
+            $windowsInitial = @(Get-Mdns $probe.Id | Where-Object { $_ -ne '0.0.0.0' })
+            $probeInitial = @($initial.mdns | Where-Object { $_ -ne '0.0.0.0' } | Sort-Object -Unique)
             if (($windowsInitial -join ',') -ne ($probeInitial -join ',')) {
-              throw "the probe's own read of its 5353 sockets ($($probeInitial -join ', ')) is not Windows' (Get-NetUDPEndpoint: $($windowsInitial -join ', '))"
+              throw "the probe's own read of its specific 5353 sockets ($($probeInitial -join ', ')) is not Windows' (Get-NetUDPEndpoint: $($windowsInitial -join ', '))"
             }
 
             # A static address beside the DHCP lease: New-NetIPAddress alone
