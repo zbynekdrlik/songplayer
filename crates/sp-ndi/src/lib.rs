@@ -135,6 +135,17 @@ mod tests {
         }
     }
 
+    /// #357: the probe's load path (no network-ready wait) fails the same
+    /// way without an SDK, at once.
+    #[test]
+    fn ndi_lib_load_without_network_wait_fails_gracefully_without_sdk() {
+        match NdiLib::load_without_network_wait() {
+            Err(NdiError::LibraryNotFound(_)) => {}
+            Err(other) => panic!("Expected LibraryNotFound, got: {other}"),
+            Ok(_) => panic!("Expected error when NDI SDK is not installed"),
+        }
+    }
+
     #[test]
     fn ndi_error_display() {
         let e = NdiError::LibraryNotFound("test.so".into());
