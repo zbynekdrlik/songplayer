@@ -509,7 +509,10 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
   - It reads `GET /api/v1/test-item`; the clips must be imported.
   - For `wall-30`, then `wall-25`: `/start {"clip"}`, then a program cut
     to the test playlist. It waits until `on_air_item.youtube_id` is
-    `wallclip-30` / `wallclip-25` with `position_ms` ≥ 3000 (≤ 25 s).
+    `wallclip-30` / `wallclip-25` with `position_ms` in [3000, 15000)
+    (≤ 25 s): a 40 s take from there ends before the 60 s clip's loop
+    seam, whose open hold reads as a stall (CI 50334438059: the sender
+    takes, ~43–83 s, read 2 stalls each on the engine).
   - #272, 18.12.2026: then TWO takes of 40 s, one after the other,
     never at once (next bullet).
     1. Arena's output, NO reader of ours: the spec waits 40 s, then reads
@@ -518,9 +521,11 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
        wall-bridge#36, contract on #272 comment 7845405690) once the
        window holding the take's end is out (≤ 25 s), and judges the
        windows wholly inside the take (`e2e/wall-bridge-gate.ts`).
-    2. The sender: `scripts/wall_frames.py --fps <fps> --spout
+    2. The sender: the clip started again (`/start {"clip"}`, the same
+       wait), then `scripts/wall_frames.py --fps <fps> --spout
        SP-program-MAX --refresh-hz 60`, frame-exact, `MAX_SLIPS` 3. The
-       engine's windows of this take are logged, never judged.
+       engine's windows of this take are logged, never judged: with take
+       1's they show what the sender read alone does to Arena.
   - It runs on the e2e venv (`SP_AVSYNC_PYTHON`, which ci.yml also gives
     `SpoutGL==0.1.1` + `glfw==2.10.2` + `PyOpenGL==3.1.10` with numpy kept
     at its pin).

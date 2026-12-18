@@ -33,7 +33,9 @@
  *   `wall-bridge-gate.ts`), with the budget of closed software (`ARENA_MAX_SLIPS`,
  *   the owner, #285).
  * - Take 2, the sender: `SP-program-MAX`, the picture Arena takes, read
- *   frame-exact with SongPlayer's reader, the strict gate.
+ *   frame-exact with SongPlayer's reader, the strict gate, on the clip
+ *   started again. Each take runs from 3–15 s of the 60 s clip, so neither
+ *   crosses its loop seam (the new play's open hold reads as a stall).
  */
 
 import { test, expect, APIRequestContext } from "@playwright/test";
@@ -98,14 +100,27 @@ async function cut(request: APIRequestContext, source: number): Promise<void> {
   expect(resp.status(), `POST /api/v1/program/cut ${source}: ${await resp.text()}`).toBe(200);
 }
 
-/** Wait until `row` is on program and has played `ms`; bounded. */
-async function waitOnAir(request: APIRequestContext, row: string, ms: number): Promise<void> {
+/** A take starts once its clip has played this long (its open settled)... */
+const TAKE_FROM_MS = 3_000;
+/** ...and no later than this: a 40 s take from 15 s ends before the 60 s
+ *  clip's loop seam, whose open hold would read as a stall (#272). */
+const TAKE_UNTIL_MS = 15_000;
+
+/** Wait until `row` is on program at a position in [TAKE_FROM_MS,
+ *  TAKE_UNTIL_MS), so the take that follows never crosses the loop seam;
+ *  bounded. */
+async function waitOnAir(request: APIRequestContext, row: string): Promise<void> {
   const deadline = Date.now() + 25_000;
   let last = "";
   while (Date.now() < deadline) {
     const item = (await program(request)).on_air_item;
     last = item ? `${item.youtube_id} at ${item.position_ms} ms` : "nothing";
-    if (item && item.youtube_id === row && item.position_ms >= ms) {
+    if (
+      item &&
+      item.youtube_id === row &&
+      item.position_ms >= TAKE_FROM_MS &&
+      item.position_ms < TAKE_UNTIL_MS
+    ) {
       return;
     }
     await new Promise((r) => setTimeout(r, 500));
@@ -282,7 +297,7 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       if ((await program(request)).source !== testPlaylist) {
         await cut(request, testPlaylist);
       }
-      await waitOnAir(request, clip.row, 3_000);
+      await waitOnAir(request, clip.row);
       const running = await songplayerClip(request);
       if (running !== "running") {
         failures.push(
@@ -303,7 +318,12 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
         console.log(`wall frames ${clip.name} (wall-bridge engine): ${JSON.stringify(counts)}`);
         failures.push(...engineFailures(clip.name, counts));
       }
-      // Take 2: SongPlayer's own sender, frame-exact, after take 1.
+      // Take 2: SongPlayer's own sender, frame-exact, after take 1, on the
+      // clip started again so it crosses no loop seam either and its
+      // logged engine windows compare with take 1's.
+      const again = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
+      expect(again.status(), `POST /api/v1/test-item/start ${clip.name} (take 2)`).toBe(204);
+      await waitOnAir(request, clip.row);
       const senderFrom = Date.now();
       const input = await take(INPUT_SENDER, clip.fps);
       logTake(`${clip.name} sender`, input);
