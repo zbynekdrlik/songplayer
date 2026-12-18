@@ -370,12 +370,12 @@ impl PlaybackEngine {
 
         #[cfg(windows)]
         let ndi_backend = {
-            use sp_ndi::{NdiLib, RealNdiBackend};
-            use std::sync::Arc;
-            match NdiLib::load() {
-                Ok(lib) => {
+            use sp_ndi::{NdiLib, NdiRuntime, RealNdiBackend};
+            let open = NdiLib::open().map(Arc::new); // #357: the DLL, then a span
+            match open.and_then(NdiRuntime::start_when_network_ready) {
+                Ok(runtime) => {
                     info!("NDI SDK loaded successfully for playback engine");
-                    Some(Arc::new(RealNdiBackend::new(Arc::new(lib))))
+                    Some(Arc::new(RealNdiBackend::new(runtime)))
                 }
                 Err(e) => {
                     warn!(%e, "NDI SDK not available — no SP-program, no NDI input");

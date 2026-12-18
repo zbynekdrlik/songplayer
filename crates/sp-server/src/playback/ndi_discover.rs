@@ -390,7 +390,7 @@ fn log_read(log: DiscoverLog, status: &DiscoverStatus) {
 /// [`DISCOVER_POLL`] until shutdown.
 #[cfg_attr(test, mutants::skip)]
 pub fn start(
-    lib: Option<Arc<sp_ndi::NdiLib>>,
+    lib: Option<Arc<sp_ndi::NdiRuntime>>,
     discover: Arc<NdiDiscover>,
     shutdown: &broadcast::Sender<()>,
 ) {

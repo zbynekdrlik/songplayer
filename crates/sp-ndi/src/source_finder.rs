@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use tracing::{info, warn};
 
-use crate::ndi_sdk::NdiLib;
+use crate::runtime::NdiRuntime;
 use crate::types::{NDIlib_find_create_t, NDIlib_find_instance_t};
 
 /// One source as the finder lists it.
@@ -45,10 +45,11 @@ struct FinderPtr(*mut NDIlib_find_instance_t);
 // `RealNdiSourceFinder::finder`'s lock, and destroyed once in `Drop`.
 unsafe impl Send for FinderPtr {}
 
-/// Production [`NdiSourceFinder`] on the process's one [`NdiLib`].
+/// Production [`NdiSourceFinder`] on one [`NdiRuntime`] span (#357: the
+/// span ends once every holder is gone).
 pub struct RealNdiSourceFinder {
-    /// Keeps the library loaded (the find functions point into it).
-    lib: Arc<NdiLib>,
+    /// Keeps the span (and the library the find functions point into).
+    runtime: Arc<NdiRuntime>,
     finder: Mutex<FinderPtr>,
 }
 
@@ -56,21 +57,21 @@ impl RealNdiSourceFinder {
     /// Create the ONE finder instance; `None` (a WARN) when the SDK returns
     /// no instance.
     #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime (never on Linux CI)
-    pub fn new(lib: Arc<NdiLib>) -> Option<Self> {
+    pub fn new(runtime: Arc<NdiRuntime>) -> Option<Self> {
         let create = NDIlib_find_create_t {
             show_local_sources: true,
             p_groups: ptr::null(),
             p_extra_ips: ptr::null(),
         };
         // SAFETY: `create` outlives the call; the instance is destroyed in Drop.
-        let finder = unsafe { (lib.find_create_v2)(&create) };
+        let finder = unsafe { (runtime.find_create_v2)(&create) };
         if finder.is_null() {
             warn!("ndi discover: NDIlib_find_create_v2 returned null — no source finder");
             return None;
         }
         info!("ndi discover: the long-lived NDI source finder is created");
         Some(Self {
-            lib,
+            runtime,
             finder: Mutex::new(FinderPtr(finder)),
         })
     }
@@ -95,9 +96,9 @@ impl NdiSourceFinder for RealNdiSourceFinder {
         // SAFETY: a live instance; the array is owned by the finder and valid
         // until its next call — copied out under the same lock.
         unsafe {
-            (self.lib.find_wait_for_sources)(finder.0, wait_ms);
+            (self.runtime.find_wait_for_sources)(finder.0, wait_ms);
             let mut count: u32 = 0;
-            let arr = (self.lib.find_get_current_sources)(finder.0, &mut count);
+            let arr = (self.runtime.find_get_current_sources)(finder.0, &mut count);
             if !arr.is_null() {
                 for i in 0..count as usize {
                     let s = &*arr.add(i);
@@ -117,6 +118,6 @@ impl Drop for RealNdiSourceFinder {
     fn drop(&mut self) {
         let finder = self.finder.lock().unwrap_or_else(|p| p.into_inner());
         // SAFETY: created in `new`, destroyed exactly once here.
-        unsafe { (self.lib.find_destroy)(finder.0) };
+        unsafe { (self.runtime.find_destroy)(finder.0) };
     }
 }

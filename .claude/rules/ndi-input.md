@@ -36,9 +36,11 @@ label "OBS manuál". Design record: #212 comment 5847592877 (Approach 1).
     them.
 - The receive symbols are resolved OPTIONALLY (`NdiLib::recv: Option<RecvFns>`).
   A runtime without them keeps every sender working; there is just no input.
-  `RealNdiReceiveBackend::new(lib)` shares the ONE `NdiLib`
-  (`RealNdiBackend::lib()`), because `NDIlib_initialize` must run once per
-  process.
+  `RealNdiReceiveBackend::new(runtime)` shares the senders' ONE
+  `NdiRuntime` span (`RealNdiBackend::runtime()`), so one
+  `NDIlib_initialize` serves both (#357: `NdiLib::open` initializes
+  nothing; a span's last holder's drop is its `NDIlib_destroy`,
+  `sp-ndi/src/runtime.rs`).
 - **`RealNdiReceiveBackend` locks PER receiver and PER FrameSync.** This uses
   `handle_table::HandleTable`, the same pattern #147 round 11 introduced for
   the senders. It is NEVER one lock across every SDK call.
@@ -52,7 +54,8 @@ label "OBS manuál". Design record: #212 comment 5847592877 (Approach 1).
   - `NdiReceiveBackend`'s doc states the contract: calls on DIFFERENT handles
     never wait for each other.
   - The SDK calls live in `RecvHandles`. `RealNdiReceiveBackend` only adds the
-    `NdiLib` (which keeps the library loaded and serves `find`) and delegates.
+    `NdiRuntime` span (which keeps the library loaded and serves `find`) and
+    delegates.
   - The lock scope is pinned over FAKE SDK functions
     (`receive.rs` `calls_on_one_instance_never_wait_for_a_slow_call_on_another`),
     with a gate that holds one instance's destroy or capture. The other pair's

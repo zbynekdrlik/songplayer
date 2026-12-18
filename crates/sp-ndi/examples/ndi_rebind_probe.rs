@@ -9,16 +9,19 @@
 //!
 //! Usage: `ndi_rebind_probe <marker file> <watched IPv4>`
 //!
-//! 1. `NDIlib_initialize` through sp-ndi's own load path, without the #60
-//!    network-ready wait, and one sender `rebind-probe`;
+//! 1. `NDIlib_initialize` through SongPlayer's own path (`NdiLib::open`,
+//!    then an `NdiRuntime` span, without the #60 network-ready wait), and
+//!    one sender `rebind-probe`;
 //! 2. `initial`: this process's UDP endpoints (the 5353 ones are the NDI
 //!    runtime's own mDNS), read once a non-empty 5353 set held 2 s, at most
 //!    20 s;
 //! 3. `marker`: waits for the marker file, at most 120 s;
 //! 4. `before_reinit`: the endpoints again, watched up to 10 s for the
 //!    watched address (the runtime taking it up on its own);
-//! 5. `reinit`: the sender dropped, `NDIlib_destroy` + `NDIlib_initialize`
-//!    (timed), the sender made again;
+//! 5. `reinit`: the re-init as SongPlayer does it (#357): the sender and
+//!    the backend dropped, which ends the span (its last holder:
+//!    `NDIlib_destroy`), a new span started (`NDIlib_initialize`; timed
+//!    together), the backend and the sender made again;
 //! 6. `after_reinit`: the endpoints, watched up to 30 s for the address;
 //! 7. `find`: what one `NDIlib_find` lists over 5 s.
 //!
@@ -55,7 +58,9 @@ mod probe {
     use std::thread::sleep;
     use std::time::{Duration, Instant};
 
-    use sp_ndi::{NdiLib, NdiSender, NdiSourceFinder, RealNdiBackend, RealNdiSourceFinder};
+    use sp_ndi::{
+        NdiLib, NdiRuntime, NdiSender, NdiSourceFinder, RealNdiBackend, RealNdiSourceFinder,
+    };
 
     const SENDER_NAME: &str = "rebind-probe";
     const MDNS_PORT: u16 = 5353;
@@ -88,11 +93,8 @@ mod probe {
         }
         let t0 = Instant::now();
 
-        let lib = Arc::new(
-            NdiLib::load_without_network_wait()
-                .map_err(|e| format!("loading the NDI runtime: {e}"))?,
-        );
-        let backend = Arc::new(RealNdiBackend::new(Arc::clone(&lib)));
+        let lib = Arc::new(NdiLib::open().map_err(|e| format!("opening the NDI runtime: {e}"))?);
+        let backend = Arc::new(RealNdiBackend::new(start(&lib)?));
         let sender = make_sender(&backend)?;
         let (initial, settled) = settle()?;
         emit_endpoints("initial", t0, watch, &initial, Some(settled))?;
@@ -117,12 +119,16 @@ mod probe {
         let before = watch_for(watch, BEFORE_WATCH)?;
         emit_endpoints("before_reinit", t0, watch, &before, None)?;
 
-        drop(sender);
         let reinit = Instant::now();
-        // SAFETY: the probe's one sender is gone (its drop destroyed it), the
-        // backend holds no other, and no finder or receiver was made yet.
-        unsafe { lib.reinitialize() }
-            .map_err(|e| format!("NDIlib_destroy + NDIlib_initialize: {e}"))?;
+        // The span's last holder is the backend (no finder or receiver was
+        // made yet): dropping the sender, then the backend, ends it.
+        let span = Arc::downgrade(backend.runtime());
+        drop(sender);
+        drop(backend);
+        if span.strong_count() != 0 {
+            return Err("the first span outlived its last holder: no NDIlib_destroy".into());
+        }
+        let backend = Arc::new(RealNdiBackend::new(start(&lib)?));
         let reinit_ms = reinit.elapsed().as_millis();
         let sender = make_sender(&backend)?;
         line(&format!(
@@ -133,7 +139,7 @@ mod probe {
         let after = watch_for(watch, AFTER_WATCH)?;
         emit_endpoints("after_reinit", t0, watch, &after, None)?;
 
-        let finder = RealNdiSourceFinder::new(Arc::clone(&lib))
+        let finder = RealNdiSourceFinder::new(Arc::clone(backend.runtime()))
             .ok_or("NDIlib_find_create_v2 returned no finder")?;
         let finding = Instant::now();
         let mut sources = Vec::new();
@@ -156,12 +162,17 @@ mod probe {
             listed.join(",")
         ))?;
 
-        // Every NDI object before the library: its Drop calls NDIlib_destroy.
+        // Every NDI object, then the span's last holder (NDIlib_destroy),
+        // then the library.
         drop(finder);
         drop(sender);
         drop(backend);
         drop(lib);
         Ok(())
+    }
+
+    fn start(lib: &Arc<NdiLib>) -> Result<Arc<NdiRuntime>, String> {
+        NdiRuntime::start(Arc::clone(lib)).map_err(|e| format!("NDIlib_initialize: {e}"))
     }
 
     fn make_sender(backend: &Arc<RealNdiBackend>) -> Result<NdiSender<RealNdiBackend>, String> {

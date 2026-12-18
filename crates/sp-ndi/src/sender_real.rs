@@ -16,7 +16,7 @@ use tracing::{debug, info};
 use crate::deinterleave::deinterleave;
 use crate::error::NdiError;
 use crate::handle_table::HandleTable;
-use crate::ndi_sdk::NdiLib;
+use crate::runtime::NdiRuntime;
 use crate::sender::NdiBackend;
 use crate::types::{
     FRAME_FORMAT_PROGRESSIVE, FourCCAudioType, FourCCVideoType, NDI_SEND_TIMECODE_SYNTHESIZE,
@@ -38,9 +38,11 @@ struct RealHandleState {
 // reach the pointer after it. The scratch Vec is a plain owned buffer.
 unsafe impl Send for RealHandleState {}
 
-/// Production [`NdiBackend`] backed by the real NDI SDK via [`NdiLib`].
+/// Production [`NdiBackend`] backed by the real NDI SDK, on one
+/// [`NdiRuntime`] span (#357: the span ends once this and every other holder
+/// is gone).
 pub struct RealNdiBackend {
-    lib: Arc<NdiLib>,
+    runtime: Arc<NdiRuntime>,
     next_id: AtomicUsize,
     /// One lock PER sender (#147 round 11): a blocking SDK call on one output
     /// never delays another output's send. See `handle_table.rs`.
@@ -51,22 +53,23 @@ unsafe impl Send for RealNdiBackend {}
 unsafe impl Sync for RealNdiBackend {}
 
 impl RealNdiBackend {
-    /// Create a new backend from an already-loaded NDI SDK.
-    pub fn new(lib: Arc<NdiLib>) -> Self {
+    /// Create a new backend on an initialized NDI runtime span.
+    pub fn new(runtime: Arc<NdiRuntime>) -> Self {
         Self {
-            lib,
+            runtime,
             next_id: AtomicUsize::new(1),
             handles: HandleTable::new(),
         }
     }
 
-    /// #212: the loaded SDK, so the NDI input's receive backend
-    /// (`RealNdiReceiveBackend`) shares the process's ONE `NdiLib` —
-    /// `NDIlib_initialize` must run once, never per backend. mutants::skip:
-    /// an `NdiLib` exists only with the real runtime (never on Linux CI).
+    /// #212 + #357: the runtime span, so the NDI input's receive backend
+    /// (`RealNdiReceiveBackend`) and the source finder share it — ONE
+    /// `NDIlib_initialize` for all of them, never one per backend.
+    /// mutants::skip: a span exists only with the real runtime (never on
+    /// Linux CI).
     #[cfg_attr(test, mutants::skip)]
-    pub fn lib(&self) -> &Arc<NdiLib> {
-        &self.lib
+    pub fn runtime(&self) -> &Arc<NdiRuntime> {
+        &self.runtime
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -122,7 +125,7 @@ impl NdiBackend for RealNdiBackend {
             clock_audio,
         };
 
-        let ptr = unsafe { (self.lib.send_create)(&create_desc) };
+        let ptr = unsafe { (self.runtime.send_create)(&create_desc) };
         if ptr.is_null() {
             return Err(NdiError::InitFailed);
         }
@@ -149,7 +152,7 @@ impl NdiBackend for RealNdiBackend {
         self.handles.remove_with(handle, |state| {
             debug!("Destroying NDI sender handle {handle}");
             unsafe {
-                (self.lib.send_destroy)(state.ptr);
+                (self.runtime.send_destroy)(state.ptr);
             }
         });
     }
@@ -178,7 +181,7 @@ impl NdiBackend for RealNdiBackend {
             timecode_100ns,
         );
         self.handles.with(handle, |state| unsafe {
-            (self.lib.send_send_video_v2)(state.ptr, &frame);
+            (self.runtime.send_send_video_v2)(state.ptr, &frame);
         });
     }
 
@@ -208,14 +211,14 @@ impl NdiBackend for RealNdiBackend {
         // Blocks until the SDK has finished with this sender's previous frame
         // — while holding only THIS sender's lock.
         self.handles.with(handle, |state| unsafe {
-            (self.lib.send_send_video_async_v2)(state.ptr, &frame);
+            (self.runtime.send_send_video_async_v2)(state.ptr, &frame);
         });
     }
 
     #[cfg_attr(test, mutants::skip)]
     fn send_video_flush(&self, handle: usize) {
         self.handles.with(handle, |state| unsafe {
-            (self.lib.send_send_video_async_v2)(state.ptr, ptr::null());
+            (self.runtime.send_send_video_async_v2)(state.ptr, ptr::null());
         });
     }
 
@@ -251,7 +254,7 @@ impl NdiBackend for RealNdiBackend {
             };
 
             unsafe {
-                (self.lib.send_send_audio_v3)(state.ptr, &frame);
+                (self.runtime.send_send_audio_v3)(state.ptr, &frame);
             }
         });
     }
@@ -262,7 +265,7 @@ impl NdiBackend for RealNdiBackend {
     fn send_get_no_connections(&self, handle: usize, timeout_ms: u32) -> i32 {
         self.handles
             .with(handle, |state| unsafe {
-                (self.lib.send_get_no_connections)(state.ptr, timeout_ms)
+                (self.runtime.send_get_no_connections)(state.ptr, timeout_ms)
             })
             .unwrap_or(-1)
     }

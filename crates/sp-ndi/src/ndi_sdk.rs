@@ -4,10 +4,9 @@
 //! the sender function pointers we need. No link-time dependency on NDI.
 
 use libloading::{Library, Symbol};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 use crate::error::NdiError;
-use crate::network_ready;
 use crate::receive::RecvFns;
 use crate::types::{
     NDIlib_audio_frame_v3_t, NDIlib_find_create_t, NDIlib_find_instance_t, NDIlib_send_create_t,
@@ -18,8 +17,8 @@ use crate::types::{
 // Function-pointer type aliases (match the NDI SDK C signatures)
 // ---------------------------------------------------------------------------
 
-type FnInitialize = unsafe extern "C" fn() -> bool;
-type FnDestroy = unsafe extern "C" fn();
+pub(crate) type FnInitialize = unsafe extern "C" fn() -> bool;
+pub(crate) type FnDestroy = unsafe extern "C" fn();
 type FnSendCreate =
     unsafe extern "C" fn(*const NDIlib_send_create_t) -> *mut NDIlib_send_instance_t;
 type FnSendDestroy = unsafe extern "C" fn(*mut NDIlib_send_instance_t);
@@ -44,7 +43,9 @@ type FnFindDestroy = unsafe extern "C" fn(*mut NDIlib_find_instance_t);
 
 /// Loaded NDI SDK with resolved sender function pointers.
 ///
-/// The library is unloaded (and `NDIlib_destroy` called) on [`Drop`].
+/// #357: opening it initializes nothing. One `NDIlib_initialize` …
+/// `NDIlib_destroy` span is an [`crate::NdiRuntime`] on it; the library
+/// stays loaded across spans, for the life of the process.
 #[allow(missing_debug_implementations)]
 pub struct NdiLib {
     // Keep the library alive so function pointers remain valid.
@@ -74,35 +75,16 @@ unsafe impl Send for NdiLib {}
 unsafe impl Sync for NdiLib {}
 
 impl NdiLib {
-    /// Attempt to load the NDI runtime library and resolve all required symbols.
+    /// Open the NDI runtime library and resolve all required symbols.
     ///
     /// Search order:
     /// 1. `NDI_RUNTIME_DIR_V6` environment variable
     /// 2. `NDI_RUNTIME_DIR_V5` environment variable
     /// 3. System library search path (default `libloading` behaviour)
     ///
-    /// After loading, calls `NDIlib_initialize()`. Returns [`NdiError::InitFailed`]
-    /// if that returns false.
-    pub fn load() -> Result<Self, NdiError> {
-        Self::load_after(network_ready::wait_for_network_ready)
-    }
-
-    /// #357 probe seam: [`Self::load`] without the #60 network-ready wait.
-    ///
-    /// Only for `examples/ndi_rebind_probe.rs`, which asks whether a re-init
-    /// binds the PC's current addresses; it must initialize at once, on
-    /// whatever addresses the PC has. SongPlayer itself loads through
-    /// [`Self::load`].
-    #[doc(hidden)]
-    #[cfg_attr(test, mutants::skip)] // past the open it needs a loaded NDI runtime
-    pub fn load_without_network_wait() -> Result<Self, NdiError> {
-        Self::load_after(|| true)
-    }
-
-    /// Open the library, resolve its symbols, run `wait`, then
-    /// `NDIlib_initialize()`.
-    #[cfg_attr(test, mutants::skip)] // past the open it needs a loaded NDI runtime
-    fn load_after(wait: impl FnOnce() -> bool) -> Result<Self, NdiError> {
+    /// #357: no `NDIlib_initialize()` here — [`crate::NdiRuntime::start`]
+    /// does it, as often as NDI must bind the PC's addresses again.
+    pub fn open() -> Result<Self, NdiError> {
         let library = Self::open_library()?;
 
         // SAFETY: we resolve well-known NDI SDK symbols whose signatures are
@@ -144,21 +126,6 @@ impl NdiLib {
                 }
             };
 
-            // Gate NDIlib_initialize() on adapter readiness — the runtime
-            // binds its mDNS announce socket once at init and never re-evaluates.
-            // If we initialize while only APIPA is up (Scheduled-Task AtLogon
-            // boot before DHCP completes), the wall stays dark forever. See
-            // issue #60 + crates/sp-ndi/src/network_ready.rs.
-            wait();
-
-            // Call NDIlib_initialize — required before any other NDI call.
-            info!("Calling NDIlib_initialize()");
-            if !(initialize)() {
-                error!("NDIlib_initialize() returned false");
-                return Err(NdiError::InitFailed);
-            }
-            info!("NDI SDK initialized successfully");
-
             Ok(Self {
                 _library: library,
                 initialize,
@@ -176,32 +143,6 @@ impl NdiLib {
                 recv,
             })
         }
-    }
-
-    /// #357 probe seam: `NDIlib_destroy()` then `NDIlib_initialize()` on this
-    /// loaded library, in this process, for `examples/ndi_rebind_probe.rs`
-    /// (does a re-init bind the PC's current addresses?). The library stays
-    /// loaded; [`Drop`] still calls `NDIlib_destroy()` once at the end.
-    ///
-    /// # Safety
-    /// Every sender, receiver, FrameSync and finder made on this library must
-    /// be gone first: none may outlive the destroy or live across it.
-    #[doc(hidden)]
-    #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime
-    pub unsafe fn reinitialize(&self) -> Result<(), NdiError> {
-        info!("Calling NDIlib_destroy() then NDIlib_initialize() (#357 probe)");
-        // SAFETY: the caller guarantees no NDI object of this library is
-        // alive; the function pointers live as long as `_library`.
-        let initialized = unsafe {
-            (self.destroy)();
-            (self.initialize)()
-        };
-        if !initialized {
-            error!("NDIlib_initialize() returned false after NDIlib_destroy()");
-            return Err(NdiError::InitFailed);
-        }
-        info!("NDI SDK initialized again");
-        Ok(())
     }
 
     /// #212: resolve the receive + FrameSync symbols (all or none).
@@ -327,15 +268,5 @@ impl NdiLib {
                 .map_err(|_| NdiError::SymbolNotFound(symbol_name.to_string()))?
         };
         Ok(*sym)
-    }
-}
-
-impl Drop for NdiLib {
-    fn drop(&mut self) {
-        info!("Calling NDIlib_destroy()");
-        // SAFETY: we successfully called initialize, so we must call destroy.
-        unsafe {
-            (self.destroy)();
-        }
     }
 }

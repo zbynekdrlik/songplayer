@@ -11,6 +11,7 @@ pub mod ndi_sdk;
 pub(crate) mod network_ready;
 pub mod receive; // #212: the receive half (recv + FrameSync FFI, mockable trait)
 pub mod receiver; // #212: the safe RAII `NdiFrameSync` + planar→interleaved audio
+pub mod runtime; // #357: one NDIlib_initialize … NDIlib_destroy span
 pub mod sender;
 pub mod sender_real;
 pub mod source_finder; // #305 item 3: one long-lived source finder (discoverability)
@@ -29,6 +30,7 @@ pub use error::NdiError;
 pub use ndi_sdk::NdiLib;
 pub use receive::{NdiReceiveBackend, RealNdiReceiveBackend};
 pub use receiver::{CapturedAudio, CapturedVideo, NdiFrameSync};
+pub use runtime::NdiRuntime;
 #[cfg(any(test, feature = "test-util"))]
 pub use sender::test_util;
 pub use sender::{AudioFrame, NdiBackend, NdiSender, RealNdiBackend, VideoFrame};
@@ -126,22 +128,11 @@ mod tests {
     }
 
     #[test]
-    fn ndi_lib_load_fails_gracefully_without_sdk() {
+    fn ndi_lib_open_fails_gracefully_without_sdk() {
         // On CI / dev machines without NDI SDK, this must return an error, not panic.
-        let result = NdiLib::load();
+        let result = NdiLib::open();
         match result {
             Err(NdiError::LibraryNotFound(_)) => {} // expected
-            Err(other) => panic!("Expected LibraryNotFound, got: {other}"),
-            Ok(_) => panic!("Expected error when NDI SDK is not installed"),
-        }
-    }
-
-    /// #357: the probe's load path (no network-ready wait) fails the same
-    /// way without an SDK, at once.
-    #[test]
-    fn ndi_lib_load_without_network_wait_fails_gracefully_without_sdk() {
-        match NdiLib::load_without_network_wait() {
-            Err(NdiError::LibraryNotFound(_)) => {}
             Err(other) => panic!("Expected LibraryNotFound, got: {other}"),
             Ok(_) => panic!("Expected error when NDI SDK is not installed"),
         }

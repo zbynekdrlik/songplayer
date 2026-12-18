@@ -118,7 +118,7 @@ pub(crate) fn wait_for_network_ready() -> bool {
 
 // mutants::skip — trivial stub for non-Windows; SongPlayer's NDI sender
 // only runs on Windows, so this function exists solely to satisfy the
-// unconditional call site in ndi_sdk::NdiLib::load.
+// unconditional call site in runtime::NdiRuntime::start_when_network_ready.
 #[cfg(not(windows))]
 #[cfg_attr(test, mutants::skip)]
 pub(crate) fn wait_for_network_ready() -> bool {

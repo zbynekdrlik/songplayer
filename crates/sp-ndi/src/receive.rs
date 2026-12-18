@@ -35,7 +35,7 @@ use tracing::{debug, info, warn};
 
 use crate::error::NdiError;
 use crate::handle_table::HandleTable;
-use crate::ndi_sdk::NdiLib;
+use crate::runtime::NdiRuntime;
 use crate::types::{NDIlib_find_create_t, NDIlib_source_t};
 
 // ---------------------------------------------------------------------------
@@ -285,22 +285,24 @@ struct RecvHandles {
     fs: HandleTable<Raw>,
 }
 
-/// Production [`NdiReceiveBackend`] on the process's one [`NdiLib`] (the same
-/// library the senders use — `NDIlib_initialize` runs once per process).
+/// Production [`NdiReceiveBackend`] on the senders' [`NdiRuntime`] span (one
+/// `NDIlib_initialize` for both; #357: the span ends once every holder is
+/// gone).
 pub struct RealNdiReceiveBackend {
-    /// Keeps the library loaded (the `fns` point into it) and serves `find`.
-    lib: Arc<NdiLib>,
+    /// Keeps the span (and the library the `fns` point into) and serves
+    /// `find`.
+    runtime: Arc<NdiRuntime>,
     handles: RecvHandles,
 }
 
 impl RealNdiReceiveBackend {
-    /// The receive backend on an already-loaded SDK, or `None` when the runtime
-    /// lacks the receive / FrameSync symbols (logged at load).
+    /// The receive backend on an initialized runtime span, or `None` when
+    /// the runtime lacks the receive / FrameSync symbols (logged at the open).
     #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime (never on Linux CI)
-    pub fn new(lib: Arc<NdiLib>) -> Option<Self> {
-        let fns = lib.recv?;
+    pub fn new(runtime: Arc<NdiRuntime>) -> Option<Self> {
+        let fns = runtime.recv?;
         Some(Self {
-            lib,
+            runtime,
             handles: RecvHandles::new(fns),
         })
     }
@@ -332,7 +334,7 @@ impl NdiReceiveBackend for RealNdiReceiveBackend {
             p_extra_ips: ptr::null(),
         };
         // SAFETY: `create` outlives the call; the finder is destroyed below.
-        let finder = unsafe { (self.lib.find_create_v2)(&create) };
+        let finder = unsafe { (self.runtime.find_create_v2)(&create) };
         if finder.is_null() {
             warn!("ndi input: NDIlib_find_create_v2 returned null — cannot list sources");
             return Vec::new();
@@ -341,15 +343,15 @@ impl NdiReceiveBackend for RealNdiReceiveBackend {
         // SAFETY: valid finder; the returned array is owned by the finder and
         // valid until the next find call / destroy — copied out at once.
         unsafe {
-            (self.lib.find_wait_for_sources)(finder, wait_ms);
+            (self.runtime.find_wait_for_sources)(finder, wait_ms);
             let mut count: u32 = 0;
-            let arr = (self.lib.find_get_current_sources)(finder, &mut count);
+            let arr = (self.runtime.find_get_current_sources)(finder, &mut count);
             if !arr.is_null() {
                 for i in 0..count as usize {
                     names.push(c_string((*arr.add(i)).p_ndi_name));
                 }
             }
-            (self.lib.find_destroy)(finder);
+            (self.runtime.find_destroy)(finder);
         }
         names
     }
