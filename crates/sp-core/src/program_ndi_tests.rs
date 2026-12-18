@@ -8,7 +8,10 @@ fn a_dante_listing_is_a_red_segment_naming_the_dante_network() {
     let (tone, text, tip) = label(Some(ON_DANTE_NETWORK)).unwrap();
     assert_eq!(tone, HealthTone::Error);
     assert_eq!(text, "NDI: SP-program na sieti Dante");
-    assert!(tip.starts_with("SP-program je ohlásený na sieti Dante."), "{tip}");
+    assert!(
+        tip.starts_with("SP-program je ohlásený na sieti Dante."),
+        "{tip}"
+    );
 }
 
 #[test]
