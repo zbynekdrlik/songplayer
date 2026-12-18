@@ -485,6 +485,19 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
 - **Cost**: one banded byte shuffle per boundary (`width · height · 3`
   written) after the fit / fade, inside `health.timing.submit_us`; a
   canvas picture is no longer zero copy.
+- **#407: the alpha's cost, measured with an in-memory switch.**
+  `POST /api/v1/program/ndi-alpha {"on": bool}` → `{"ndi_alpha"}`
+  (`ProgramItem::set_ndi_alpha`, next to the burn switch; never persisted,
+  a restart sends UYVA: the owner's #388 rule holds). OFF sends the SAME
+  UYVA buffer as `PixelFormat::Uyvy` (NDI reads the first plane, the alpha
+  plane after it is never read), chosen ONCE per boundary for both NDI
+  paths (`program_output_canvas::wire_format`, the one `send`).
+  `GET /api/v1/program` carries `ndi_alpha`, and `ndi.fourcc` names the
+  FourCC on the wire (`ndi_feed::wire_fourcc`). While OFF a pixel only one
+  side of a two-size fade covers shows its straight colour undimmed: a
+  measurement tool, never left off. Tests: `program_item_tests.rs`,
+  `program_output_tests_burn.rs` (canvas), `program_output_tests_ndi.rs`
+  (the readback, no copy), `api/program_tests_ndi.rs`.
 - **Consumers**: cg OBS (camera-box: genlock, the A/V gate's probe, the
   burn decoder), the Presenter and PP read `SP-program` over NDI: the
   format change is camera-box's contract (heads-up on #388). The size,

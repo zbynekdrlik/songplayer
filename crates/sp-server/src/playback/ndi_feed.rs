@@ -345,7 +345,13 @@ pub fn delay_slots(source: NdiSource) -> u32 {
 
 /// The FourCC `source` sends (#388: UYVA from both, the bars transparent).
 pub fn fourcc(_source: NdiSource) -> &'static str {
-    "UYVA"
+    wire_fourcc(true)
+}
+
+/// #407: the FourCC on the wire: `UYVA` with the alpha (#388), `UYVY` while
+/// the measurement switch is off (`ProgramItem::ndi_alpha`).
+pub fn wire_fourcc(alpha: bool) -> &'static str {
+    if alpha { "UYVA" } else { "UYVY" }
 }
 
 /// `GET /api/v1/program` → `ndi` (#279 P1b).

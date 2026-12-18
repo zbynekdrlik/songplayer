@@ -67,6 +67,11 @@ pub enum PixelFormat {
     /// plane, `width` bytes a row (`stride / 2`), `width · height · 3` bytes
     /// in all: what `SP-program` sends, its bars transparent.
     Uyva,
+    /// #407: UYVY, `stride = width * 2`, `height` rows: a UYVA buffer sent
+    /// as its first plane only (the alpha plane after it is never read),
+    /// while `SP-program`'s in-memory alpha switch is off — a measurement
+    /// of what the alpha costs on the wire.
+    Uyvy,
 }
 
 impl PixelFormat {
@@ -76,6 +81,7 @@ impl PixelFormat {
             PixelFormat::Bgra => FourCCVideoType::BGRA,
             PixelFormat::Nv12 => FourCCVideoType::NV12,
             PixelFormat::Uyva => FourCCVideoType::UYVA,
+            PixelFormat::Uyvy => FourCCVideoType::UYVY,
         }
     }
 }

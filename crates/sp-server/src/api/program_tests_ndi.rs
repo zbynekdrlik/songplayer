@@ -221,3 +221,41 @@ async fn get_program_names_a_dante_listing_as_a_fault() {
     assert_eq!(json["ndi"]["discoverable"]["on_dante"], false);
     assert_eq!(json["ndi"]["discoverable"]["since_ms"], 21_000);
 }
+
+/// #407: the alpha switch through the real router: ON at the start with
+/// `ndi.fourcc` UYVA, OFF names UYVY on the wire and in the answer, and
+/// back. The sender reads the same switch (`bus.item()`).
+#[tokio::test]
+async fn the_ndi_alpha_route_switches_the_fourcc_on_the_wire() {
+    let state = test_state().await;
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(json["ndi_alpha"], serde_json::json!(true), "{json}");
+    assert_eq!(json["ndi"]["fourcc"], "UYVA");
+
+    let off = Some(serde_json::json!({ "on": false }));
+    let (status, json) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", off).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json, serde_json::json!({ "ndi_alpha": false }));
+    assert!(!state.program_bus.item().ndi_alpha(), "the sender's switch");
+    assert!(!state.program_bus.item().burn_on(), "the burn is its own");
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(json["ndi_alpha"], serde_json::json!(false));
+    assert_eq!(json["ndi"]["fourcc"], "UYVY");
+
+    let on = Some(serde_json::json!({ "on": true }));
+    let (status, json) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", on).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json, serde_json::json!({ "ndi_alpha": true }));
+    let (_, json) = call(state, "GET", "/api/v1/program", None).await;
+    assert_eq!(json["ndi"]["fourcc"], "UYVA");
+}
+
+/// #407: a body without its switch is refused, and the alpha stays on.
+#[tokio::test]
+async fn an_ndi_alpha_request_without_its_switch_is_refused() {
+    let state = test_state().await;
+    let body = Some(serde_json::json!({ "alpha": false }));
+    let (status, _) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(state.program_bus.item().ndi_alpha());
+}

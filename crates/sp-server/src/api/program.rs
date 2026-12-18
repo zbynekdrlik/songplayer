@@ -60,6 +60,12 @@
 //! while the quiesce holds (60 s from the last ask), and `max.state` reads
 //! `quiesced` (`202 {"state"}`).
 //!
+//! #407: `POST /api/v1/program/ndi-alpha {"on": bool}` sends NDI
+//! `SP-program` with its alpha (UYVA, #388) or as UYVY, in memory only (a
+//! restart sends UYVA): `200 {"ndi_alpha": bool}`. A measurement of what the
+//! alpha costs on the wire, never a setting. Both answers carry `ndi_alpha`,
+//! and `ndi.fourcc` names the FourCC on the wire.
+//!
 //! #279 P1b: both answers also carry `ndi`
 //! (`playback::ndi_feed::NdiStatus`): `program_ndi_source` as applied
 //! (`setting`), where the last boundary's NDI picture came from (`source`,
@@ -79,7 +85,7 @@ use sp_core::screen_share::ShareStatus;
 
 use crate::AppState;
 use crate::playback::audio_out::OutputStatus;
-use crate::playback::ndi_feed::NdiStatus;
+use crate::playback::ndi_feed::{self, NdiStatus};
 use crate::playback::ndi_health_expect::program_degraded_reason;
 use crate::playback::ndi_input::{InputSettings, NdiInputStatus, load_input_settings};
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
@@ -145,6 +151,8 @@ pub struct ProgramResponse {
     pub cut_refused: Option<Vec<RefusedSource>>,
     /// #228: the 911014 burn switch, and the boundaries burned since start.
     pub burn_on: bool,
+    /// #407: NDI `SP-program` sends its alpha (UYVA); `false` = UYVY.
+    pub ndi_alpha: bool,
     pub burned_boundaries: u64,
     /// #228: the item on the wire (`null`: none).
     pub on_air_item: Option<OnAirItem>,
@@ -185,6 +193,18 @@ pub struct BurnAnswer {
     pub burn_on: bool,
 }
 
+/// The body of `POST /api/v1/program/ndi-alpha` (#407).
+#[derive(Debug, Deserialize)]
+pub struct NdiAlphaRequest {
+    pub on: bool,
+}
+
+/// The answer of `POST /api/v1/program/ndi-alpha`: the switch as it is now.
+#[derive(Debug, Serialize)]
+pub struct NdiAlphaAnswer {
+    pub ndi_alpha: bool,
+}
+
 /// The answer of `POST /api/v1/program/spout/quiesce` (#243 follow-up):
 /// `max.state` as it is when the answer is made. The thread quiesces on its
 /// own time (its boundary in flight first): poll `GET /api/v1/program`
@@ -212,7 +232,9 @@ impl ProgramResponse {
         let polled = health.receivers_polled.then_some(health.connections);
         // #305 item 3: the receiver reason first, else the discoverability's
         // (not discoverable, or #357 listed on the Dante network).
-        let ndi = bus.max().ndi_status();
+        let mut ndi = bus.max().ndi_status();
+        let ndi_alpha = bus.item().ndi_alpha();
+        ndi.fourcc = ndi_feed::wire_fourcc(ndi_alpha); // #407: what goes out
         let degraded_reason = program_degraded_reason(program.source, polled)
             .or_else(|| ndi.discoverable.degraded_reason());
         Self {
@@ -234,6 +256,7 @@ impl ProgramResponse {
             gpu: bus.max().gpu_status(),
             cut_refused,
             burn_on: bus.item().burn_on(),
+            ndi_alpha,
             burned_boundaries: bus.item().burned(),
             on_air_item,
         }
@@ -316,6 +339,25 @@ pub async fn post_program_burn(
     );
     Json(BurnAnswer {
         burn_on: item.burn_on(),
+    })
+}
+
+/// `POST /api/v1/program/ndi-alpha {"on": bool}` (#407): NDI `SP-program`
+/// with its alpha (UYVA) or as UYVY — in memory only, a restart sends UYVA.
+/// `200` with the switch as it is now.
+pub async fn post_program_ndi_alpha(
+    State(state): State<AppState>,
+    Json(body): Json<NdiAlphaRequest>,
+) -> Json<NdiAlphaAnswer> {
+    let item = state.program_bus.item();
+    item.set_ndi_alpha(body.on);
+    info!(
+        on = body.on,
+        fourcc = ndi_feed::wire_fourcc(body.on),
+        "program: NDI SP-program's alpha switched (#407 measurement)"
+    );
+    Json(NdiAlphaAnswer {
+        ndi_alpha: item.ndi_alpha(),
     })
 }
 

@@ -1949,8 +1949,9 @@ nothing on air (default `cpu`).
 ### sp-ndi, the setting, the API
 
 - `FourCCVideoType::UYVA` = `0x4156_5955` (= `receive::FOURCC_UYVA`),
-  `PixelFormat::Uyva` (#388; `PixelFormat::Uyvy` is deleted: nothing
-  sends UYVY any more; `FourCCVideoType::UYVY` stays, the SDK's value),
+  `PixelFormat::Uyva` (#388; #407 brought `PixelFormat::Uyvy` back for
+  the in-memory alpha switch only: the same UYVA buffer sent as its first
+  plane, `program-bus.md` "Transparent bars on NDI"),
   `PixelFormat::four_cc` (one mapping for the sync and the async sends),
   `FrameSubmitter::submit_frame_at_boundary_owned(.., format)` (`SP-program`
   passes `Uyva` from both sources);

@@ -260,6 +260,11 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/program/burn",
             axum::routing::post(program::post_program_burn),
         )
+        // #407: NDI SP-program with or without its alpha (in memory, default on).
+        .route(
+            "/api/v1/program/ndi-alpha",
+            axum::routing::post(program::post_program_ndi_alpha),
+        )
         // #243: a deploy quiesces the Spout senders before it kills SongPlayer.
         .route(
             "/api/v1/program/spout/quiesce",

@@ -100,6 +100,7 @@ mod tests {
         assert_eq!(PixelFormat::Bgra.four_cc(), FourCCVideoType::BGRA);
         assert_eq!(PixelFormat::Nv12.four_cc(), FourCCVideoType::NV12);
         assert_eq!(PixelFormat::Uyva.four_cc(), FourCCVideoType::UYVA);
+        assert_eq!(PixelFormat::Uyvy.four_cc(), FourCCVideoType::UYVY);
     }
 
     #[test]

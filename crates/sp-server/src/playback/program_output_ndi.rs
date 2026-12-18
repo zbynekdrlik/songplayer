@@ -274,8 +274,9 @@ impl<B: NdiBackend> ProgramOutput<B> {
             self.mix_run.boundaries += 1;
         }
         let audio = held.audio.as_deref().unwrap_or(&self.silence[..]);
-        let (stamp, audio_tc) = (held.stamp_100ns, held.audio_tc_100ns);
-        super::canvas::send(&mut self.submitter, canvas, video, audio, stamp, audio_tc);
+        let stamps = (held.stamp_100ns, held.audio_tc_100ns);
+        let format = super::canvas::wire_format(self.item.as_deref()); // #407
+        super::canvas::send(&mut self.submitter, canvas, video, audio, stamps, format);
         repeated
     }
 

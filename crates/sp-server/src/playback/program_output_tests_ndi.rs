@@ -740,6 +740,34 @@ fn the_burn_on_the_readback_is_painted_into_a_copy_of_the_uyva_picture() {
     assert_eq!(item.burned(), 1);
 }
 
+/// #407: from the GPU too, the held pair's readback goes out as UYVY while
+/// the alpha switch is off: the same buffer (its first plane), no copy;
+/// switched on again, UYVA.
+#[test]
+fn with_the_alpha_off_the_readback_goes_out_as_uyvy() {
+    let mut rig = rig(NdiSource::Gpu);
+    let item = Arc::new(ProgramItem::default());
+    item.set_ndi_alpha(false);
+    rig.out = rig.out.with_item(item.clone());
+    let picture = uyvy(1);
+    rig.max.ndi.push(at(0), picture.clone());
+    rig.out.submit(source(0, 0.25));
+    rig.out.submit(source(1, 0.5));
+    assert_eq!(
+        sends(&rig),
+        [AUDIO, "send_video_async(42,UYVY,4x2,stride=8,30/1)"],
+        "b0's pair as UYVY"
+    );
+    assert!(wire(&rig).ptr_eq(&picture), "b0's readback itself");
+    item.set_ndi_alpha(true);
+    rig.max.ndi.push(at(1), uyvy(2));
+    rig.out.submit(source(2, 0.5));
+    assert_eq!(
+        rig.backend.last_async_video_fourcc(),
+        Some(FourCCVideoType::UYVA)
+    );
+}
+
 #[test]
 fn the_trace_names_the_stamp_that_went_out() {
     let mut rig = rig(NdiSource::Gpu);

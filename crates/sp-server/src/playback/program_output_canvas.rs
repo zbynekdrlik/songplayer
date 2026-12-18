@@ -15,6 +15,11 @@
 //! allocation. The standby black is a cached opaque UYVA black (the black is
 //! opaque: a standby, Blank). The #228 burn is painted on the UYVA picture
 //! (`program_burn::burned_uyva`, its square opaque).
+//!
+//! #407: while the in-memory alpha switch is off (`ProgramItem::ndi_alpha`,
+//! a measurement of what the alpha costs on the wire) the same UYVA buffer
+//! goes out as UYVY: NDI reads its first plane, the alpha plane after it is
+//! never read ([`wire_format`]).
 
 use std::time::Instant;
 
@@ -27,21 +32,23 @@ use crate::playback::frame_buf::SharedFrame;
 use crate::playback::picture::{CpuMisses, CpuUse};
 use crate::playback::program_canvas::FadeSide;
 use crate::playback::program_canvas::uyva::{Cover, nv12_to_uyva_into, uyva_len};
-use crate::playback::program_item::ItemFrame;
+use crate::playback::program_item::{ItemFrame, ProgramItem};
 use crate::playback::program_transition::{Layout, MixJob, Q8_ONE};
 use crate::playback::submit_handoff::SubmitJob;
 use crate::playback::submitter::FrameSubmitter;
 
 /// Submit one pair on the program's sender: `video`, a UYVA picture of the
 /// `canvas`'s size (#388: stride `width · 2`, the alpha plane after the
-/// UYVY plane), stamped on `stamp_100ns`, and `audio` on `audio_tc_100ns`.
+/// UYVY plane), stamped on `stamp_100ns`, and `audio` on `audio_tc_100ns`,
+/// as `format` says ([`wire_format`]: UYVA, or #407's UYVY of its first
+/// plane).
 pub(super) fn send<B: NdiBackend>(
     submitter: &mut FrameSubmitter<B>,
     canvas: Layout,
     video: SharedFrame,
     audio: &[AudioFrame],
-    stamp_100ns: i64,
-    audio_tc_100ns: i64,
+    (stamp_100ns, audio_tc_100ns): (i64, i64),
+    format: PixelFormat,
 ) {
     submitter.submit_frame_at_boundary_owned(
         canvas.width,
@@ -51,8 +58,18 @@ pub(super) fn send<B: NdiBackend>(
         audio,
         stamp_100ns,
         audio_tc_100ns,
-        PixelFormat::Uyva,
+        format,
     );
+}
+
+/// #407: the FourCC NDI `SP-program` goes out as: UYVA (#388), or UYVY
+/// while `item`'s alpha switch is off. No item record (the unit tests'
+/// outputs) = UYVA.
+pub(super) fn wire_format(item: Option<&ProgramItem>) -> PixelFormat {
+    match item {
+        Some(item) if !item.ndi_alpha() => PixelFormat::Uyvy,
+        _ => PixelFormat::Uyva,
+    }
 }
 
 /// #388 review: the gain a picture was faded over black at on the producer
@@ -93,6 +110,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
     ) -> i64 {
         let start = now();
         let canvas = self.canvas.layout();
+        let format = wire_format(self.item.as_deref()); // #407
         match pair {
             Pair::Source(job) => {
                 let video = self.source_picture(&job);
@@ -103,8 +121,8 @@ impl<B: NdiBackend> ProgramOutput<B> {
                     canvas,
                     video,
                     &job.audio,
-                    stamp_100ns,
-                    audio_tc,
+                    (stamp_100ns, audio_tc),
+                    format,
                 );
             }
             Pair::Standby => {
@@ -114,8 +132,8 @@ impl<B: NdiBackend> ProgramOutput<B> {
                     canvas,
                     black,
                     &self.silence,
-                    stamp_100ns,
-                    stamp_100ns,
+                    (stamp_100ns, stamp_100ns),
+                    format,
                 );
             }
             Pair::Mix { mix, audio } => {
@@ -131,8 +149,8 @@ impl<B: NdiBackend> ProgramOutput<B> {
                     canvas,
                     video,
                     &audio,
-                    stamp_100ns,
-                    stamp_100ns,
+                    (stamp_100ns, stamp_100ns),
+                    format,
                 );
             }
         }

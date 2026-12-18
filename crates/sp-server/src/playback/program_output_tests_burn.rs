@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 use sp_ndi::test_util::MockNdiBackend;
-use sp_ndi::{AudioFrame, NdiSender};
+use sp_ndi::{AudioFrame, FourCCVideoType, NdiSender};
 
 use super::ProgramOutput;
 use crate::playback::fleet_shift;
@@ -246,4 +246,49 @@ fn every_served_boundary_publishes_the_item_on_the_wire() {
         || 0,
     );
     assert_eq!(item.on_air(), None, "Blank on program: no item");
+}
+
+/// #407: with the alpha switch off the canvas picture goes out as UYVY, the
+/// same UYVA buffer (NDI reads its first plane), the standby black too;
+/// switched on again, UYVA.
+#[test]
+fn with_the_alpha_off_the_canvas_picture_goes_out_as_uyvy() {
+    let (backend, mut out, item) = rig();
+    item.set_ndi_alpha(false);
+    let video = flat(200);
+    out.serve(
+        ProgramJob::Source(pair(&video, 0, Some(0))),
+        Some(PID),
+        || 0,
+    );
+    assert_eq!(
+        backend.last_async_video_fourcc(),
+        Some(FourCCVideoType::UYVY)
+    );
+    assert!(
+        wire(&out)[..] == as_uyva(&video)[..],
+        "the same UYVA buffer, its alpha plane unread"
+    );
+    out.serve(
+        ProgramJob::Standby {
+            stamp_100ns: boundary(1),
+        },
+        Some(PID),
+        || 0,
+    );
+    assert_eq!(
+        backend.last_async_video_fourcc(),
+        Some(FourCCVideoType::UYVY),
+        "the standby black too"
+    );
+    item.set_ndi_alpha(true);
+    out.serve(
+        ProgramJob::Source(pair(&video, 2, Some(660_000))),
+        Some(PID),
+        || 0,
+    );
+    assert_eq!(
+        backend.last_async_video_fourcc(),
+        Some(FourCCVideoType::UYVA)
+    );
 }
