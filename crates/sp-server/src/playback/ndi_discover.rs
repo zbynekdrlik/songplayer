@@ -55,6 +55,9 @@ pub const DISCOVER_LOST_READS: u32 = 3;
 pub const DISCOVER_STALE_MS: i64 = 35_000;
 /// `GET /api/v1/program` → `degraded_reason` while not discoverable.
 pub const NOT_DISCOVERABLE_REASON: &str = "SP-program not discoverable on the network";
+/// #357: `GET /api/v1/program` → `degraded_reason` while the finder lists
+/// `SP-program` at an address inside a Dante subnet.
+pub const ON_DANTE_REASON: &str = "SP-program listed on the Dante network";
 
 /// The state of `SP-program`'s discoverability.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -63,6 +66,9 @@ pub enum DiscoverState {
     #[default]
     Starting,
     Discoverable,
+    /// #357: listed at an address inside a Dante subnet: a fault (NDI must
+    /// never appear on the Dante network, the owner's ROZHODNUTÉ 7838579692).
+    OnDanteNetwork,
     NotDiscoverable,
     Unavailable,
     /// No read for [`DISCOVER_STALE_MS`]: the check itself is stuck.
@@ -128,6 +134,11 @@ pub enum DiscoverLog {
     Lost,
     /// Listed again after a loss (an INFO).
     Back,
+    /// #357: listed at a Dante address (a WARN, once per start).
+    OnDante,
+    /// #357: listed again at an address outside every Dante subnet after a
+    /// Dante listing (an INFO).
+    OffDante,
     Nothing,
 }
 
@@ -254,9 +265,14 @@ impl Discovery {
 }
 
 impl DiscoverStatus {
-    /// [`NOT_DISCOVERABLE_REASON`] while not discoverable.
+    /// [`NOT_DISCOVERABLE_REASON`] while not discoverable, [`ON_DANTE_REASON`]
+    /// while listed on the Dante network (#357).
     pub fn degraded_reason(&self) -> Option<&'static str> {
-        (self.state == DiscoverState::NotDiscoverable).then_some(NOT_DISCOVERABLE_REASON)
+        match self.state {
+            DiscoverState::NotDiscoverable => Some(NOT_DISCOVERABLE_REASON),
+            DiscoverState::OnDanteNetwork => Some(ON_DANTE_REASON),
+            _ => None,
+        }
     }
 }
 
@@ -337,6 +353,15 @@ fn log_read(log: DiscoverLog, status: &DiscoverStatus) {
             last_seen_ms = ?status.seen_at_ms,
             last_address = address,
             "ndi discover: {NOT_DISCOVERABLE_REASON} — receivers cannot find it (#305)"
+        ),
+        DiscoverLog::OnDante => warn!(
+            expected,
+            address,
+            "ndi discover: {ON_DANTE_REASON} — NDI must never appear on the Dante network (#357)"
+        ),
+        DiscoverLog::OffDante => info!(
+            expected,
+            address, "ndi discover: SP-program is no longer listed on the Dante network"
         ),
         DiscoverLog::Nothing => {}
     }

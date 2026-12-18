@@ -161,3 +161,63 @@ async fn get_program_reports_sp_program_s_discoverability() {
         })
     );
 }
+
+/// #357: a listing of `SP-program` at a Dante address is the fault
+/// `on_dante_network` on the route, with its own `degraded_reason` (whatever
+/// is on program, after the receiver reason); a LAN listing clears it.
+#[tokio::test]
+async fn get_program_names_a_dante_listing_as_a_fault() {
+    use crate::dante_guard::Cidr;
+    use crate::playback::ndi_discover::At;
+    use sp_ndi::FoundSource;
+    use sp_ndi::test_util::MockNdiSourceFinder;
+    let state = test_state().await;
+    let discover = state.program_bus.max().ndi.discover.clone();
+    let finder = MockNdiSourceFinder::default();
+    let dante = [Cidr::parse("10.77.7.0/24").unwrap()];
+    let mono = At::now().mono_ms;
+    let at = |t: i64| At {
+        mono_ms: mono - 21_000 + t,
+        utc_ms: t,
+    };
+    discover.begin("RESOLUME-SNV (SP-program)".into(), at(1_000));
+    let listed = |url: &str| {
+        vec![FoundSource {
+            name: "RESOLUME-SNV (SP-program)".into(),
+            url: url.into(),
+        }]
+    };
+    finder.set_sources(listed("10.77.7.107:5961"));
+    discover.poll(&finder, &dante, || at(11_000));
+    let (status, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["ndi"]["discoverable"]["state"], "on_dante_network");
+    assert_eq!(json["ndi"]["discoverable"]["on_dante"], true);
+    assert_eq!(json["ndi"]["discoverable"]["address"], "10.77.7.107:5961");
+    assert_eq!(json["ndi"]["discoverable"]["since_ms"], 11_000);
+    assert_eq!(
+        json["degraded_reason"], "SP-program listed on the Dante network",
+        "nothing on program: NDI must never appear on the Dante network"
+    );
+
+    // A source on program with no receiver: the receiver reason first.
+    let pid = add_playlist(&state.pool, "slow").await;
+    state.program_bus.select_initial(pid, None);
+    state.program_bus.set_connections(0);
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(json["degraded_reason"], "no NDI receiver on SP-program");
+    state.program_bus.set_connections(2);
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(
+        json["degraded_reason"], "SP-program listed on the Dante network",
+        "a receiver never hides it"
+    );
+
+    finder.set_sources(listed("10.77.9.201:5961"));
+    discover.poll(&finder, &dante, || at(21_000));
+    let (_, json) = call(state, "GET", "/api/v1/program", None).await;
+    assert_eq!(json["degraded_reason"], serde_json::Value::Null);
+    assert_eq!(json["ndi"]["discoverable"]["state"], "discoverable");
+    assert_eq!(json["ndi"]["discoverable"]["on_dante"], false);
+    assert_eq!(json["ndi"]["discoverable"]["since_ms"], 21_000);
+}
