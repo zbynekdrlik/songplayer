@@ -19,6 +19,7 @@ paths:
   - "scripts/tests/test_wall_*.py"
   - "scripts/tests/wall_fakes.py"
   - "e2e/wall-frames-gate*.ts"
+  - "e2e/wall-bridge-gate*.ts"
   - "e2e/post-deploy-wall-frames.spec.ts"
 ---
 
@@ -509,15 +510,42 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
   - For `wall-30`, then `wall-25`: `/start {"clip"}`, then a program cut
     to the test playlist. It waits until `on_air_item.youtube_id` is
     `wallclip-30` / `wallclip-25` with `position_ms` ≥ 3000 (≤ 25 s).
-  - Then 40 s of `scripts/wall_frames.py --fps <fps> --spout
-    "$SP_WALL_SPOUT_SENDER" --refresh-hz 60` (`Arena - Screen 2`).
+  - #272, 18.12.2026: then TWO takes of 40 s, one after the other,
+    never at once (next bullet).
+    1. Arena's output, NO reader of ours: the spec waits 40 s, then reads
+       wall-bridge's engine windows (`GET $SP_WALL_BRIDGE_URL/api/windows
+       ?since_ms=<take start>`, default `http://127.0.0.1:8930`,
+       wall-bridge#36, contract on #272 comment 7845405690) once the
+       window holding the take's end is out (≤ 25 s), and judges the
+       windows wholly inside the take (`e2e/wall-bridge-gate.ts`).
+    2. The sender: `scripts/wall_frames.py --fps <fps> --spout
+       SP-program-MAX --refresh-hz 60`, frame-exact, `MAX_SLIPS` 3. The
+       engine's windows of this take are logged, never judged.
   - It runs on the e2e venv (`SP_AVSYNC_PYTHON`, which ci.yml also gives
     `SpoutGL==0.1.1` + `glfw==2.10.2` + `PyOpenGL==3.1.10` with numpy kept
     at its pin).
   - `afterAll` cuts back to the source it found, then `/start` + `/stop`
     with no body.
-- **The verdict** is `e2e/wall-frames-gate.ts::wallFramesFailures`, unit
-  tests in the mock suite (`wall-frames-gate.spec.ts`).
+- **The verdict:** the sender's is
+  `e2e/wall-frames-gate.ts::wallFramesFailures`; Arena's output is
+  `e2e/wall-bridge-gate.ts::engineFailures` over `takeCounts`: fewer than
+  3 whole windows = INCOMPLETE; uneven = Σ `runs[0]` + `runs[2]` (a
+  picture held 1 or 3 refreshes; a 30 fps grid holds every picture 2, the
+  25 fps clip too: it is blended per boundary), a slip = two uneven
+  pictures, rounded up, at most `ARENA_MAX_SLIPS` = 20; a picture held ≥ 4
+  refreshes (`runs[3..]`), a `drops` or a `missed_vblanks` (wall-bridge's
+  own present stall) fails by name. Before the takes the wall report's
+  `songplayer_clip.state` must read `running` (else the failure names what
+  covers the clip). Unit tests in the mock suite (`wall-frames-gate.spec.ts`,
+  `wall-bridge-gate.spec.ts`).
+- **Why no reader of Arena's output (#272, 18.12.2026, A/B/A/B/A on
+  wall-30, wall-bridge's counts):** with SongPlayer's two SpoutGL readers
+  polling (`Arena - Screen 2` + `SP-program-MAX`) Arena's output held
+  1.42–1.67 % of its pictures 1 or 3 refreshes, without them 0.40–0.62 %
+  (each reader window above all three without), and wall-bridge's
+  `SpoutAccessMutex` timeouts rose from 0–4k to 7–12k per 10 s. The gate
+  disturbed what it judged. Whether the sender read alone disturbs Arena
+  is not measured: its take's engine windows are logged for that.
 - **"decoded 0" names what covers the clip** (19.10.2026: the operator's
   layers left connected after the 18.10 service — L20's NDI background,
   logos, texts — covered the strips, two CI runs red with no SongPlayer
@@ -536,14 +564,10 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
     blaming layers: play `wall-30`, grab output 1 once, view it
     (`diag\wall-bridge\strip_probe.ps1`), and run `wall_locate.locate`
     on it (the copies found, their cell).
-  - Only exit 0 with verdict `clean` passes, or a take whose ONE defect is
-    slips (owner, #285, 1.11.2026: Arena is closed software, so each take also
-    reads `SP-program-MAX` at the same time; that sender keeps `MAX_SLIPS`, and
-    Arena's output has `ARENA_MAX_SLIPS` = 20 (owner, #272, 5.11.2026: 21 push
-    runs read 2 to 19 with no trend, sender even in all 42 takes), a
-    contradictory boundary counted as a slip, `arenaOutputFailures`; a lost
-    frame, jump back or stall fails on either) (owner, #272, 31.10.2026:
-    at most 3 per 40 s take, `MAX_SLIPS`):
+  - The sender's take passes only on exit 0 with verdict `clean`, or as a
+    take whose ONE defect is slips (owner, #272, 31.10.2026: at most 3 per
+    40 s take, `MAX_SLIPS`; Arena's output has its own budget, above, owner
+    #285 / #272 5.11.2026):
     one picture a refresh long and the next a refresh short, everything a
     clean verdict needs besides (`slipsOnly`). A run of neighbouring uneven
     boundaries counts one slip per two, rounded up, so a lone one is a slip
@@ -570,11 +594,12 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
   - Exit 5 = the capture failed.
 - **It is RED while the wall judders.** That is the point; never loosen it
   to make a deploy green.
-- **It reads Arena's Spout output, before wall-bridge (owner, #272,
-  30.10.2026).** Since 29.10. the wall is a specialized display off the
-  Windows desktop, so dxcam lists only the 3840×2160 primary and cannot see
-  it. `scripts/wall_spout.py` reads `Arena - Screen 2`, the picture
-  wall-bridge takes, next to it (measured: 0 missed vblanks, 0 drops).
+- **Arena's output is wall-bridge's to read (owner, #272, 30.10.2026:
+  the reference is Arena's output, before wall-bridge).** Since 29.10. the
+  wall is a specialized display off the Windows desktop, so dxcam cannot
+  see it. Until 18.12.2026 the gate read `Arena - Screen 2` itself with
+  `scripts/wall_spout.py`, next to wall-bridge; that reader stays for a
+  manual take only, and disturbs Arena (above).
 - **A reboot with the wall TVs off leaves it unable to measure (6.11.2026).**
   The TVs are normally off (TELKY, Companion 22/0/2). Off after the grid
   formed disturbs nothing (31.10), but a boot with them off leaves panels B
@@ -638,7 +663,7 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
   the shape `time_acquire` stamps): the read-back of each new picture waits
   ~4 ms on the GPU copy.
 - **It reads 24 rows of the strips (`SPOUT_ROWS`), never the whole
-  output** (v2: ci.yml sets no `SP_WALL_REGION`). The reader looks at the
+  output** (v2: no region given; the gate passes none since 18.12.2026). The reader looks at the
   whole picture once, finds the copies and polls the middle of the rows
   their strips share and the columns ± a cell of at most 4 of them
   (`capture_region(max_rows)`; `located.region` in the report and the

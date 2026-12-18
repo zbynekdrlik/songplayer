@@ -2706,8 +2706,9 @@ jobs:
           }
           Write-Host "OK: the A/V gate venv at $venv has numpy $version with numpy.fft"
           # #272 lane 2: the wall frame gate (e2e/post-deploy-wall-frames.spec.ts)
-          # runs scripts/wall_frames.py from this venv; it reads Arena's Spout
-          # output through SpoutGL (the versions of the box's ops\probe-venv).
+          # runs scripts/wall_frames.py from this venv; it reads SongPlayer's
+          # Spout sender SP-program-MAX through SpoutGL (the versions of the
+          # box's ops\probe-venv).
           # numpy stays pinned.
           $spoutgl = "0.1.1"
           $glfw = "2.10.2"
@@ -2772,14 +2773,12 @@ jobs:
           # bundled ffmpeg (the box has no ffprobe; none is needed).
           SP_AVSYNC_PYTHON: C:\ProgramData\SongPlayer\e2e\avsync_venv\Scripts\python.exe
           SP_FFMPEG: C:\ProgramData\SongPlayer\cache\tools\ffmpeg.exe
-          # #272 lane 2 (e2e/post-deploy-wall-frames.spec.ts): Arena's Spout
-          # output of the wall, before wall-bridge (the wall is off the
-          # desktop). The reader runs on SP_AVSYNC_PYTHON's venv.
-          SP_WALL_SPOUT_SENDER: "Arena - Screen 2"
-          # No SP_WALL_REGION (#272 v2): the reader finds the clip's copies
-          # on the whole picture once and reads only their strip rows and
-          # columns (a full 7680x1080 read is too slow to time each
-          # refresh), so a change of Arena's wall mapping needs no new rows.
+          # #272 (e2e/post-deploy-wall-frames.spec.ts): Arena's output of the
+          # wall is judged from wall-bridge's engine windows on the box
+          # (wall-bridge#36), never read by SongPlayer: its own Spout reader
+          # made Arena about 3x more uneven (A/B/A/B/A, 18.12.2026). The
+          # reader of SP-program-MAX runs on SP_AVSYNC_PYTHON's venv.
+          SP_WALL_BRIDGE_URL: "http://127.0.0.1:8930"
           # #233 lane 3: how many enabled ASIO outputs the box must run
           # (e2e/post-deploy-audio-asio.spec.ts). SNV runs one: since
           # 31.10.2026 the native Dante output, on the same worker and gates.
