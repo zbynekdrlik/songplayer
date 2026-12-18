@@ -57,6 +57,7 @@ use serde::Deserialize;
 use sp_core::background_hold::{self, BackgroundHold};
 use sp_core::health;
 use sp_core::prod_env::{self, EnvironmentStatus};
+use sp_core::program_ndi;
 use sp_core::shell::short_name;
 use sp_core::wall::{self, WallStatus};
 use sp_core::wall_clip;
@@ -337,6 +338,16 @@ pub fn HealthBar(
                 prod_env::notes_label(&environment.get()).map(|(tone, text, tip)| {
                     let cls = format!("health-seg {}", tone.css_class());
                     view! { <span class=cls title=tip data-testid="health-environment-notes">{text}</span> }
+                        .into_any()
+                })
+            }}
+            // #357: only while SP-program's NDI listing is a fault (on the
+            // Dante network, or listed nowhere), from the program bar's poll.
+            {move || {
+                let program = use_context::<crate::components::program::Program>()?;
+                program.ndi_listing.with(|l| program_ndi::label(l.as_deref())).map(|(tone, text, tip)| {
+                    let cls = format!("health-seg {}", tone.css_class());
+                    view! { <span class=cls title=tip data-testid="health-ndi">{text}</span> }
                         .into_any()
                 })
             }}

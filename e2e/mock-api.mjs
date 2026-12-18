@@ -2870,6 +2870,8 @@ let programLastRemoteCut = null;
 // (`/__mock/program-connections`, #221 B4 step 6).
 let programActiveWindow = null;
 let programConnections = 0;
+// #357: SP-program's NDI listing state (`/__mock/program-ndi-listing`).
+let programNdiListing = "discoverable";
 // #221 test-only: answer `cut_refused: null` (the server could not read its
 // playlists), so the dashboard disables nothing while the cut still refuses
 // (`/__mock/program-refusals-hidden {hidden}`, cleared by
@@ -3033,11 +3035,11 @@ function programBody() {
       // #305 item 3: SP-program's discoverability (mirrors
       // `ndi_discover::DiscoverStatus`); the mock reads it as listed.
       discoverable: {
-        state: "discoverable",
+        state: programNdiListing,
         since_ms: 0,
         seen_at_ms: 0,
-        address: "127.0.0.1:5961",
-        on_dante: false,
+        address: programNdiListing === "on_dante_network" ? "10.77.7.107:5961" : "127.0.0.1:5961",
+        on_dante: programNdiListing === "on_dante_network",
         reads: 1,
         misses: 0,
         expected: "MOCK (SP-program)",
@@ -3564,7 +3566,15 @@ app.post("/__mock/program-reset", (_req, res) => {
   programActiveWindow = null;
   programConnections = 0;
   programRefusalsHidden = false;
+  programNdiListing = "discoverable";
   res.json({ status: "reset" });
+});
+// #357 test-only: SP-program's NDI listing state
+// (`ndi.discoverable.state`), `{state}`; reset to "discoverable".
+app.post("/__mock/program-ndi-listing", (req, res) => {
+  const state = req.body?.state;
+  programNdiListing = typeof state === "string" ? state : "discoverable";
+  res.json({ state: programNdiListing });
 });
 app.post("/__mock/program-refusals-hidden", (req, res) => {
   programRefusalsHidden = req.body?.hidden === true;

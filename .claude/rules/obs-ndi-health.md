@@ -11,6 +11,8 @@ paths:
   - "crates/sp-server/src/playback/ndi_health_tests*.rs"
   - "crates/sp-server/src/playback/startup_pipelines.rs"
   - "crates/sp-server/src/playback/ndi_discover*.rs"
+  - "crates/sp-core/src/program_ndi*.rs"
+  - "e2e/health-ndi.spec.ts"
   - "crates/sp-ndi/src/source_finder*.rs"
   - "crates/sp-server/src/api/program_tests_ndi.rs"
   - "e2e/post-deploy.spec.ts"
@@ -187,11 +189,14 @@ runtime re-init, the #60 ruling).
   (`ON_DANTE_REASON`) while `on_dante_network` — whatever is on program,
   a receiver count never hides it — with the receiver reason first when
   both hold.
-- The dashboard reads NO `degraded_reason` of the program API (sp-ui's
-  `ProgramState` takes `source` / `input` / `share` / `transition` /
-  `cut_refused`; no Slovak text exists for either NDI reason): a dashboard
-  line for it is a UI decision still open on #357 (finding in the design
-  comment 7838648167).
+- The dashboard (#357): the HealthBar's red `health-ndi` segment while
+  `ndi.discoverable.state` is `on_dante_network` ("NDI: SP-program na
+  sieti Dante") or `not_discoverable` ("NDI: SP-program v sieti nevidno"),
+  nothing otherwise. The texts are `sp_core::program_ndi::label`. The state
+  comes from the program bar's 1 s poll (`Program::ndi_listing`, read
+  whatever the cut turn), never a second poll. `degraded_reason` itself is
+  still not shown. Mock: `/__mock/program-ndi-listing {state}`, reset by
+  `/__mock/program-reset`. Spec: `e2e/health-ndi.spec.ts`.
 - The post-deploy gate's `programReceiverVerdict` requires
   `ndi.discoverable.state === "discoverable"` (`on_dante_network`,
   `starting`, `unavailable`, `stale` and a missing block fail too;

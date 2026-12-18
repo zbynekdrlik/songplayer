@@ -39,6 +39,7 @@ pub mod presentation_trim;
 pub mod presentation_view; // #362: the presentations page's view rules
 pub mod preview_lag;
 pub mod prod_env; // #233: the production environment's problems, status and health segment
+pub mod program_ndi; // #357: SP-program's NDI listing, the HealthBar segment
 pub mod program_refusal;
 pub mod query_param; // #256: the one whole-count query parse (hours, days)
 pub mod screen_share; // #360: the notebook screen share (wire, status, texts)
