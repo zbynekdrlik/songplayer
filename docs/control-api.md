@@ -1,0 +1,79 @@
+# SongPlayer control API, v1 (#410)
+
+The API a controller (the Companion module) drives SongPlayer with. It replaces
+the obs-websocket emulation on port 4456, which is retired once no Companion
+button uses it.
+
+- Base: `http://<host>:8920`, JSON, no auth, LAN only. A connection arriving
+  on a Dante-network address is dropped unread.
+- Hosts: resolume-snv (today 10.77.9.201; a renumbering to 10.77.9.21 is
+  planned) and resolume-pp (10.77.8.201). Keep the host configurable.
+- The route list in "Routes" is pinned against the server's router by a test
+  (`api/control_api_doc_tests.rs`): a route renamed there fails it.
+
+## Sources
+
+A source is what a cut puts on program (`SP-program`: NDI, and Spout to the
+LED wall).
+
+- A playlist: its `id` from `GET /api/v1/playlists`. Each entry has `id`,
+  `name`, `kind` (`youtube` | `custom` | `presentation` | `dabing` | `test`),
+  `is_active` and `ndi_output_name` (its scene label, e.g. `SP-fast`). Skip
+  `kind: test` (SongPlayer's measurement clip).
+- `-1` "OBS manuál": cg OBS's mix over NDI. A source only while the NDI input
+  is enabled with a source name (else a cut answers 404).
+- `-2` "Blank": SongPlayer's own black and silence. Always accepted.
+- `-3` "Zdieľanie NB": the notebook / iPhone screen share. A source only while
+  someone shares (else 404).
+
+## Routes
+
+| Route | What it does |
+|---|---|
+| `GET /api/v1/playlists` | The playlists (the sources above). |
+| `GET /api/v1/program` | The program's full state (large; poll it rarely, use the socket below). |
+| `POST /api/v1/program/cut` | Body `{"source": <id>}`. Cuts the program to it with the transition set in SongPlayer's settings (fade or cut). 200 + the program state; 404 unknown or unavailable source; 409 refused, body `{"reason", "error"}` (`error` in Slovak, show it). |
+| `GET /api/v1/control/ws` | The program's state pushed (below). |
+| `POST /api/v1/playback/{playlist_id}/play` | Play the playlist (off program unless it is on program). |
+| `POST /api/v1/playback/{playlist_id}/pause` | Pause it. |
+| `POST /api/v1/playback/{playlist_id}/skip` | Next song. |
+| `POST /api/v1/playback/{playlist_id}/previous` | Previous song. |
+| `PUT /api/v1/playback/{playlist_id}/mode` | Body `{"mode": <m>}`, `<m>` one of `"continuous"`, `"single"`, `"loop"`. |
+| `POST /api/v1/playback/{playlist_id}/seek` | Body `{"position_ms": <u64>}`: seek the song playing. |
+| `POST /api/v1/playlists/{id}/play-video` | Body `{"video_id": <id>}`, optional `"position_ms"`: play one item of a playlist or a presentation. |
+
+The 409 reasons (`sp_core::program_refusal`):
+
+- `playlist_inactive`: the playlist is not active.
+- `no_scene`: its scene label is empty or shared with another active playlist.
+
+## The pushed state: `GET /api/v1/control/ws`
+
+A WebSocket. The server sends one JSON text frame on connect, then one
+whenever the state differs from the frame it sent last. A cut reaches the
+client at once (it is woken by the program's own publication), the rest within
+about 100 ms. Each frame is the WHOLE state, never a diff:
+
+```json
+{
+  "type": "program",
+  "v": 1,
+  "source": 1303,
+  "previous": 4,
+  "fading": false,
+  "cut_refused": [{"source": 7, "reason": "playlist_inactive"}],
+  "on_air": {"playlist_id": 1303, "video_id": 879, "title": "O Come All Ye Faithful"}
+}
+```
+
+- `source`: the source on program; `null` before any cut.
+- `previous`: the source before the last cut.
+- `fading`: a transition is running.
+- `cut_refused`: the playlists a cut refuses now, re-read every 2 s; `null`
+  while they cannot be read. Grey those buttons out.
+- `on_air`: the item SongPlayer shows; `null` while none. `title` is `null`
+  when its row cannot be read.
+
+What a client sends is ignored (read only to see the socket close). At most 16
+sockets at once; one more is refused with 503 before the upgrade. Reconnect
+with a backoff when the socket closes.

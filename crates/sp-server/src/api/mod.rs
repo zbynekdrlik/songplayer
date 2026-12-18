@@ -5,6 +5,7 @@ pub mod audio; // #233: GET /api/v1/audio/asio-drivers (the ASIO driver list)
 pub mod audio_faults; // #257: GET /api/v1/audio/faults (the audio fault ledger)
 pub mod blocked; // #265: GET/POST /api/v1/blocked + DELETE /api/v1/blocked/{youtube_id}
 pub mod compression; // #387: gzip for the API's JSON answers (a 1 Mb/s link)
+pub mod control_ws; // #410: GET /api/v1/control/ws (the program pushed to a controller)
 pub mod dabing; // #180 dubbing D1
 pub mod dabing_probe; // #232 unit 2: POST /api/v1/dabing/probe (the live Live Translate gate)
 pub mod diag; // #223 S0: POST /api/v1/diag/decode-bench
@@ -240,6 +241,11 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         )
         // #209: the program bus — SongPlayer's own NDI `SP-program` (master switcher).
         .route("/api/v1/program", axum::routing::get(program::get_program))
+        // #410: the program's state pushed to a controller (Companion).
+        .route(
+            "/api/v1/control/ws",
+            axum::routing::get(control_ws::control_ws),
+        )
         .route(
             "/api/v1/program/cut",
             axum::routing::post(program::post_program_cut),

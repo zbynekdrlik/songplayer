@@ -9,7 +9,31 @@ paths:
   - "e2e/settings-remote.spec.ts"
   - "e2e/obs-driver.ts"
   - "e2e/obs-driver-protocol.spec.ts"
+  - "crates/sp-server/src/api/control_ws*.rs"
+  - "crates/sp-server/src/api/control_api_doc_tests.rs"
+  - "docs/control-api.md"
 ---
+
+## #410: the native control path replaces this facade
+
+The owner, 18.12.2026: Companion drives SongPlayer through a Companion
+module on SongPlayer's own HTTP API, and this obs-websocket facade is
+deleted once no button uses port 4456 (#410's checklist: the module, the
+cut-over list of every :4456 consumer, then the deletion).
+
+- The contract is `docs/control-api.md` (v1). `control_api_doc_tests.rs`
+  pins every route of its table against `api/mod.rs` with its method: a
+  renamed route or a new one changes the doc in the same commit.
+- `GET /api/v1/control/ws` (`api/control_ws.rs`): one-way JSON frames
+  `{type:"program", v:1, source, previous, fading, cut_refused, on_air}`,
+  the WHOLE state each time, sent on connect and whenever it differs from
+  the last one sent (`Gate`). Woken by `ProgramBus::on_air()` (every cut)
+  and a 100 ms tick; `cut_refused` re-read every 2 s (`refused_due`), the
+  on-air title once per video (`TitleCache`); a tick reads no database.
+  At most 16 sockets (`Seats`, 503 before the upgrade).
+- Never put a controller's need on the dashboard's `/api/v1/ws` (its
+  messages are the UI's, not a contract) and never on `GET
+  /api/v1/program` polled fast (~25 fields, two DB reads).
 
 # Companion remote control — obs-websocket 5 subset (#213, C of EPIC #174)
 
