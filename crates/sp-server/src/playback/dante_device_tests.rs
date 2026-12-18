@@ -320,6 +320,20 @@ fn a_vban_entry_is_no_dante_device() {
     );
 }
 
+/// #357 (dstack#612): the stack names how its mDNS goes out; an older
+/// stack's line says nothing.
+#[test]
+fn the_stacks_line_names_how_its_mdns_goes_out() {
+    for via in ["service", "service_down", "process"] {
+        let line = format!(r#"{{"clock":{{"ready":1}},"mdns_via":"{via}"}}"#);
+        assert_eq!(figures_of(&line).unwrap().mdns_via.as_deref(), Some(via));
+    }
+    assert_eq!(
+        figures_of(r#"{"clock":{"ready":1}}"#).unwrap().mdns_via,
+        None
+    );
+}
+
 #[test]
 fn the_stacks_status_line_reads_as_the_figures() {
     let line = r#"{"clock":{"ready":1,"epoch":1},"tx":[

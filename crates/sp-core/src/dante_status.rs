@@ -54,6 +54,11 @@ pub struct DanteFigures {
     pub cmc: u16,
     pub flows: u16,
     pub process_id: u16,
+    /// #357 (dstack#612): how the device's Dante mDNS goes out: `service`
+    /// (through the PC's `dmdns` hub, so no mDNS of SongPlayer's own on
+    /// the Dante leg), `service_down` (a hub was linked and is gone) or
+    /// `process` (its own daemon); `None` from a stack that does not say.
+    pub mdns_via: Option<String>,
 }
 
 /// One late wake of the Dante pump (`late_wakes_recent`).

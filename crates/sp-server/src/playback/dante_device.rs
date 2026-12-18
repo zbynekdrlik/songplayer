@@ -132,6 +132,8 @@ impl DanteParams {
 #[serde(default)]
 struct StatusLine {
     clock: ClockLine,
+    /// #357: `service` / `service_down` / `process` (dstack v0.6.299+).
+    mdns_via: Option<String>,
     tx: Vec<FlowLine>,
     engine: EngineLine,
 }
@@ -209,6 +211,7 @@ pub fn figures_of(line: &str) -> Option<DanteFigures> {
             })
             .collect(),
         threads: e.threads,
+        mdns_via: line.mdns_via,
         ..DanteFigures::default()
     };
     for flow in &line.tx {
