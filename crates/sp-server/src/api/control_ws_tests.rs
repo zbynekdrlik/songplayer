@@ -23,7 +23,6 @@ fn a_frame_names_every_fact() {
     }];
     let f = frame(
         Some(1303),
-        Some(4),
         true,
         Some(&refused),
         Some((1303, 879)),
@@ -31,10 +30,7 @@ fn a_frame_names_every_fact() {
     );
     assert_eq!(f.kind, "program");
     assert_eq!(f.v, CONTROL_VERSION);
-    assert_eq!(
-        (f.source, f.previous, f.fading),
-        (Some(1303), Some(4), true)
-    );
+    assert_eq!((f.source, f.fading), (Some(1303), true));
     assert_eq!(
         f.cut_refused,
         Some(vec![ControlRefused {
@@ -55,11 +51,24 @@ fn a_frame_names_every_fact() {
     assert_eq!(json["v"], 1);
     assert_eq!(json["cut_refused"][0]["reason"], "playlist_inactive");
     assert_eq!(json["on_air"]["video_id"], 879);
+    // Exactly the contract's fields (`docs/control-api.md`): no field a
+    // controller would read a promise into that the server does not keep.
+    let mut keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["cut_refused", "fading", "on_air", "source", "type", "v"]
+    );
 }
 
 #[test]
 fn a_frame_with_nothing_known_says_so() {
-    let f = frame(None, None, false, None, None, Some("ignored"));
+    let f = frame(None, false, None, None, Some("ignored"));
     let json = serde_json::to_value(&f).unwrap();
     assert_eq!(json["source"], serde_json::Value::Null);
     assert_eq!(json["cut_refused"], serde_json::Value::Null);
@@ -67,7 +76,7 @@ fn a_frame_with_nothing_known_says_so() {
     assert!(!f.fading);
     // An item with no title read.
     assert_eq!(
-        frame(Some(1), None, false, Some(&[]), Some((1, 2)), None).on_air,
+        frame(Some(1), false, Some(&[]), Some((1, 2)), None).on_air,
         Some(ControlOnAir {
             playlist_id: 1,
             video_id: 2,
@@ -79,10 +88,10 @@ fn a_frame_with_nothing_known_says_so() {
 #[test]
 fn only_a_changed_frame_is_sent() {
     let mut gate = Gate::default();
-    let a = frame(Some(1), None, false, Some(&[]), None, None);
+    let a = frame(Some(1), false, Some(&[]), None, None);
     assert_eq!(gate.next(a.clone()), Some(a.clone()));
     assert_eq!(gate.next(a.clone()), None);
-    let fading = frame(Some(1), None, true, Some(&[]), None, None);
+    let fading = frame(Some(1), true, Some(&[]), None, None);
     assert_eq!(gate.next(fading.clone()), Some(fading.clone()));
     // Back to a frame sent before, but not the last one: sent again.
     assert_eq!(gate.next(a.clone()), Some(a));

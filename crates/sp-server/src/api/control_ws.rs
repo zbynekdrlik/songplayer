@@ -82,7 +82,6 @@ pub type ItemOnAir = (i64, i64);
 /// The frame for these facts.
 pub fn frame(
     source: Option<i64>,
-    previous: Option<i64>,
     fading: bool,
     refused: Option<&[RefusedSource]>,
     item: Option<ItemOnAir>,
@@ -92,7 +91,7 @@ pub fn frame(
         kind: "program",
         v: CONTROL_VERSION,
         source,
-        previous,
+        previous: None,
         fading,
         cut_refused: refused.map(|list| {
             list.iter()
@@ -277,7 +276,6 @@ async fn serve(socket: WebSocket, state: AppState, _seat: Seat<'static>) {
         }
         let next = frame(
             status.source,
-            status.previous,
             status.transition.active.is_some(),
             refused.as_deref(),
             item,
