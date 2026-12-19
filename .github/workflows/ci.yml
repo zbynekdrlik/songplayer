@@ -149,9 +149,9 @@ jobs:
       - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile)
         run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1
       - name: Lint with ruff
-        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py
+        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py
       - name: Format check with ruff
-        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py
+        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py
       - name: Run pytest
         run: pytest eval/lyrics/tests -v
       - name: Run scripts pytest (#171 segment stitch / additivity, #156 minidump helpers)
@@ -2776,6 +2776,39 @@ jobs:
             exit 1
           }
           Write-Host "OK: post-deploy feature-level Playwright passed"
+
+      # #404: while the box serves its own https name (`web_tls_name`), the
+      # LAN's DNS must lead that name straight to the PC, every record type
+      # of it: an entry that answers A alone lets a phone follow Cloudflare's
+      # HTTPS record into the tunnel (scripts/check_lan_dns.py). Asked of the
+      # DNS server this PC itself uses on the LAN, the one the router hands
+      # out. No name set (the default): nothing to check.
+      - name: The https name leads straight to the box on the LAN (#404)
+        shell: powershell
+        run: |
+          $status = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status" -TimeoutSec 10
+          $name = $status.web_tls.name
+          if (-not $name) {
+            Write-Host "No web_tls_name on this box - its https is off, no LAN DNS to check"
+            exit 0
+          }
+          $route = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Sort-Object -Property { $_.RouteMetric + $_.InterfaceMetric })
+          if ($route.Count -eq 0) {
+            Write-Error "FAIL: this PC has no default route, so no LAN DNS server to ask"
+            exit 1
+          }
+          $servers = @((Get-DnsClientServerAddress -InterfaceIndex $route[0].InterfaceIndex -AddressFamily IPv4).ServerAddresses)
+          if ($servers.Count -eq 0) {
+            Write-Error "FAIL: the LAN adapter (interface $($route[0].InterfaceIndex)) has no DNS server"
+            exit 1
+          }
+          Write-Host "LAN DNS servers: $($servers -join ', ') - asking the first"
+          $py = "C:\Program Files\Python312\python.exe"
+          & $py scripts\check_lan_dns.py --name $name --resolver $servers[0]
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "FAIL: $name does not lead straight to this box on the LAN (see the lines above)"
+            exit 1
+          }
 
       # #308: put SP-program's playlist back as the job found it (a playlist
       # paused or idle before the job and restarted by a restore cut is
