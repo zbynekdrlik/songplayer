@@ -4,9 +4,10 @@
 //! [`open`] opens the NDI library once ([`NdiShared`]: the library, the
 //! [`NdiLink`] every holder follows, and the supervisor's
 //! [`RuntimeControl`]). [`spawn_supervisor`] starts the `ndi-runtime`
-//! thread: its first step starts the process's first span (after the #60
-//! network-ready wait, until #357's address watch replaces it), then one
-//! re-init per request ([`RuntimeControl::request`]). Every step is
+//! thread: its first step starts the process's first span at once, on
+//! whatever addresses the PC has (#60's network-ready wait is deleted: the
+//! address watch asks a re-init once a lease arrives), then one re-init per
+//! request ([`RuntimeControl::request`]). Every step is
 //! [`step::reinit`]: drain, wait for the old span's death, start, wait for
 //! SP-program's port, publish.
 //!
@@ -138,12 +139,12 @@ impl RuntimeControl {
 
 /// The supervisor's loop over `link` (generic so the tests drive it with a
 /// fake span): the first step at once, then one per request, until the
-/// stop. `start(first)` makes a span; `ports_free` waits for SP-program's
-/// port; `sleep(d)` waits inside a step (production: `control.sleep`).
+/// stop. `start` makes a span; `ports_free` waits for SP-program's port;
+/// `sleep(d)` waits inside a step (production: `control.sleep`).
 pub fn supervise<R>(
     link: &NdiLink<R>,
     control: &RuntimeControl,
-    mut start: impl FnMut(bool) -> Result<Arc<R>, String>,
+    mut start: impl FnMut() -> Result<Arc<R>, String>,
     mut ports_free: impl FnMut(),
     mut sleep: impl FnMut(Duration) -> bool,
 ) {
@@ -160,7 +161,7 @@ pub fn supervise<R>(
         };
         control.update(|s| s.state = if first { "starting" } else { "reinit" });
         let began = Instant::now();
-        let outcome = step::reinit(link, || start(first), &mut ports_free, &mut sleep);
+        let outcome = step::reinit(link, &mut start, &mut ports_free, &mut sleep);
         let Step::Published {
             epoch,
             start_failures,
@@ -239,15 +240,7 @@ pub fn spawn_supervisor(shared: Arc<NdiShared>) {
             supervise(
                 &shared.link,
                 &shared.control,
-                |first| {
-                    let lib = lib.clone();
-                    let span = if first {
-                        NdiRuntime::start_when_network_ready(lib)
-                    } else {
-                        NdiRuntime::start(lib)
-                    };
-                    span.map_err(|e| e.to_string())
-                },
+                || NdiRuntime::start(lib.clone()).map_err(|e| e.to_string()),
                 crate::playback::startup_pipelines::wait_for_program_ports_blocking,
                 |d| shared.control.sleep(d),
             );

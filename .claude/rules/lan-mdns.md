@@ -49,8 +49,9 @@ uncertain bit — verify live, don't assume.
 ## IP selection: the default route's address, mDNS pinned to it (#255)
 
 `select_lan_ipv4(addrs, default_route)` filters non-loopback / non-link-local
-(169.254/16) / non-unspecified via std `Ipv4Addr` methods (reimplemented, not
-reused: `sp_ndi::network_ready::is_real_ipv4` is `pub(crate)` + Windows-only).
+(169.254/16) / non-unspecified via std `Ipv4Addr` methods (#60's
+`sp_ndi::network_ready` is deleted by #357; NDI's own rule is
+`playback::ndi_runtime::bindable`).
 
 - **The default route's address wins** when the host holds it as a real
   address: `default_route_ipv4` = a UDP socket `connect`ed to TEST-NET-2

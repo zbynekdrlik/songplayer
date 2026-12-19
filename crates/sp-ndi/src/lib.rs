@@ -8,7 +8,6 @@ pub mod deinterleave;
 pub mod error;
 pub(crate) mod handle_table;
 pub mod ndi_sdk;
-pub(crate) mod network_ready;
 pub mod receive; // #212: the receive half (recv + FrameSync FFI, mockable trait)
 pub mod receiver; // #212: the safe RAII `NdiFrameSync` + planar→interleaved audio
 pub mod runtime; // #357: one NDIlib_initialize … NDIlib_destroy span

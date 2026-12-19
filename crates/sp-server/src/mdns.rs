@@ -10,9 +10,10 @@
 //! ROZHODNUTÉ 2026-09-13). The internet name `sp.newlevel.media` is handled
 //! separately behind Cloudflare Access (#155) and is out of scope here.
 //!
-//! IP selection mirrors the non-APIPA / non-loopback logic in
-//! [`sp_ndi::network_ready`] so the record never binds the stale-APIPA
-//! failure mode described in `CLAUDE.md` (the 2026-04-27 NDI incident).
+//! IP selection keeps to non-APIPA / non-loopback addresses (the intent of
+//! #60's network-ready gate, deleted by #357) so the record never binds the
+//! stale-APIPA failure mode described in `CLAUDE.md` (the 2026-04-27 NDI
+//! incident).
 //!
 //! Coexistence with the NDI SDK's mDNS socket: that failure was the NDI
 //! runtime binding its announce socket to a stale APIPA address once at
@@ -69,11 +70,9 @@ pub fn new_status_handle() -> LanStatusHandle {
 }
 
 /// `true` for a regular routable LAN IPv4 — not loopback, not link-local
-/// (APIPA `169.254/16`), not unspecified (`0.0.0.0`). Applies the same
-/// non-APIPA / non-loopback intent as `sp_ndi::network_ready::is_real_ipv4`
-/// (plus an extra `!is_unspecified()` guard); reimplemented rather than reused
-/// because that helper is `pub(crate)` and Windows-only in sp-ndi, so it can't
-/// be called from sp-server (least of all on Linux CI).
+/// (APIPA `169.254/16`), not unspecified (`0.0.0.0`): the non-APIPA /
+/// non-loopback intent of #60's network-ready gate (deleted by #357; NDI's
+/// own rule is now `playback::ndi_runtime::bindable`).
 pub(crate) fn is_real_lan_ipv4(addr: Ipv4Addr) -> bool {
     !addr.is_loopback() && !addr.is_link_local() && !addr.is_unspecified()
 }

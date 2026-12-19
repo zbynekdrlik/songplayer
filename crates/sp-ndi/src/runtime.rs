@@ -21,7 +21,6 @@ use tracing::{error, info};
 
 use crate::error::NdiError;
 use crate::ndi_sdk::{FnDestroy, FnInitialize, NdiLib};
-use crate::network_ready;
 
 /// One initialized span of the NDI runtime: `NDIlib_initialize` succeeded,
 /// and `NDIlib_destroy` runs once when this is dropped. Built over the two
@@ -75,15 +74,6 @@ impl NdiRuntime {
             .inspect_err(|_| error!("NDIlib_initialize() returned false"))?;
         info!("NDI runtime initialized");
         Ok(Arc::new(Self { span, lib }))
-    }
-
-    /// [`Self::start`] after the #60 network-ready wait (at most 60 s for
-    /// an address that is not loopback or APIPA), the process's first
-    /// start until #357's re-init follows the network on its own.
-    #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime (never on Linux CI)
-    pub fn start_when_network_ready(lib: Arc<NdiLib>) -> Result<Arc<Self>, NdiError> {
-        network_ready::wait_for_network_ready();
-        Self::start(lib)
     }
 
     /// The library this span runs on (it stays loaded after the span).

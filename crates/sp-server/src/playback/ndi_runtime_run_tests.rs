@@ -89,12 +89,12 @@ fn a_request_wakes_a_waiting_supervisor() {
     assert_eq!(rx.recv_timeout(BOUND).unwrap(), Some("api".to_string()));
 }
 
-/// The supervisor over a fake span on its own thread; `starts` records
-/// every `start(first)`.
+/// The supervisor over a fake span on its own thread; `starts` counts every
+/// start.
 struct Running {
     link: Arc<NdiLink<u32>>,
     control: Arc<RuntimeControl>,
-    starts: Arc<Mutex<Vec<bool>>>,
+    starts: Arc<Mutex<u32>>,
     ports: Arc<Mutex<u32>>,
     done: mpsc::Receiver<()>,
 }
@@ -102,7 +102,7 @@ struct Running {
 fn run() -> Running {
     let link = Arc::new(NdiLink::new());
     let control = Arc::new(RuntimeControl::new());
-    let starts = Arc::new(Mutex::new(Vec::new()));
+    let starts = Arc::new(Mutex::new(0));
     let ports = Arc::new(Mutex::new(0));
     let (tx, done) = mpsc::channel();
     {
@@ -112,10 +112,10 @@ fn run() -> Running {
             supervise(
                 &link,
                 &control,
-                |first| {
+                || {
                     let mut s = starts.lock().unwrap();
-                    s.push(first);
-                    Ok(Arc::new(s.len() as u32))
+                    *s += 1;
+                    Ok(Arc::new(*s))
                 },
                 || *ports.lock().unwrap() += 1,
                 |d| control.sleep(d),
@@ -158,9 +158,9 @@ fn the_supervisor_starts_the_first_span_at_once_then_one_per_request() {
     assert!(status.last_gap_ms.is_some());
     assert_eq!(r.link.current(), (4, Some(Arc::new(2))));
     assert_eq!(
-        r.starts.lock().unwrap().clone(),
-        vec![true, false],
-        "first, then a re-init"
+        *r.starts.lock().unwrap(),
+        2,
+        "the first span, then the re-init's"
     );
     assert_eq!(
         *r.ports.lock().unwrap(),
@@ -186,7 +186,7 @@ fn the_supervisor_counts_failed_starts_and_ends_on_a_stop_while_it_waits() {
             supervise(
                 &link,
                 &control,
-                |_| {
+                || {
                     tries += 1;
                     if tries < 2 {
                         Err("no runtime yet".into())
@@ -221,7 +221,7 @@ fn failed_starts_are_counted_into_the_status() {
     supervise(
         &link,
         &control,
-        |_| {
+        || {
             tries += 1;
             if tries < 3 {
                 Err(format!("try {tries}"))
