@@ -11,14 +11,12 @@ use tokio::sync::{broadcast, mpsc};
 pub(super) async fn fresh_engine() -> (PlaybackEngine, Arc<NdiHealthRegistry>) {
     let pool = SqlitePool::connect(":memory:").await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let registry = Arc::new(NdiHealthRegistry::new());
     let engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: PathBuf::from("/tmp"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -38,7 +36,6 @@ pub(super) async fn fresh_engine_with_obs_cmd() -> (
 ) {
     let pool = SqlitePool::connect(":memory:").await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let (obs_cmd_tx, obs_cmd_rx) = mpsc::channel::<crate::obs::ObsCommand>(16);
@@ -46,7 +43,6 @@ pub(super) async fn fresh_engine_with_obs_cmd() -> (
     let engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: PathBuf::from("/tmp"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: Some(obs_cmd_tx),
         resolume_tx,
         ws_event_tx: ws_tx,

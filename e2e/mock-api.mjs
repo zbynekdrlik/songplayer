@@ -421,7 +421,6 @@ const settings = {
   // #233: audio_outputs / audio_network_rate are absent (an empty list,
   // 48 kHz), as on a box that never had VBAN.
   // #212: the ndi_input_* keys are absent too (the input is off, no source).
-  // #213: the remote_ws_* keys are absent too (off, port 4456, no password).
   // #215: the program_* transition keys are absent too (the default 300 ms fade).
   // #229 item C: node_name and paid_ai_enabled are absent too (no node
   // segment, paid AI on).
@@ -437,15 +436,14 @@ const settingsInitial = { ...settings };
 // database is masked too). GET shows every non-blank secret as the mask (a
 // blank one as stored: it reveals nothing); a PATCH value exactly the mask
 // keeps the stored secret. The handlers below read and write `settings`
-// itself, so the mock's own routes (e.g. `remote.auth` of
-// `/api/v1/program`) still see the stored values in clear, like the server's
-// workers. (`peers` is not used by the dashboard and is not modelled.)
+// itself, so the mock's own routes still see the stored values in clear,
+// like the server's workers. (`peers` is not used by the dashboard and is
+// not modelled.)
 const SECRET_MASK = "********";
 const SECRET_SETTINGS = [
   "gemini_api_key",
   "obs_websocket_password",
   "peer_api_key",
-  "remote_ws_password",
 ];
 const SECRET_SETTING_SUFFIXES = ["_key", "_token", "_password", "_secret"];
 
@@ -1862,6 +1860,17 @@ function retiredAiRefusal(body) {
     : `${key} is no longer a setting: every text AI task goes to OpenRouter, its model is ai_model_<task>`;
 }
 
+// #410: as `sp_core::config::checked_retired_remote` — the deleted :4456
+// facade's settings (V54 deleted the rows) refuse the whole PATCH, naming the
+// key.
+const RETIRED_REMOTE_SETTINGS = ["remote_ws_enabled", "remote_ws_port", "remote_ws_password"];
+function retiredRemoteRefusal(body) {
+  const key = Object.keys(body).find((k) => RETIRED_REMOTE_SETTINGS.includes(k));
+  return key === undefined
+    ? null
+    : `${key} is no longer a setting: the obs-websocket remote control is gone, Companion uses SongPlayer's HTTP API (docs/control-api.md)`;
+}
+
 // #289: as `sp_core::audio_latency::low_latency` — only "true" (trimmed,
 // any case) is on; unset, blank or anything else is off.
 function lowLatency(raw) {
@@ -2023,6 +2032,7 @@ app.patch("/api/v1/settings", (req, res) => {
     outputsRefusal(req.body) ??
     paidAiRefusal(req.body) ??
     retiredAiRefusal(req.body) ??
+    retiredRemoteRefusal(req.body) ??
     lowLatencyRefusal(req.body) ??
     fxProfileRefusal(req.body) ??
     presentationGainRefusal(req.body) ??
@@ -2461,7 +2471,7 @@ app.get("/api/v1/status", (_req, res) => {
     // reads these to show the offline-LAN URL + raw-IP fallback.
     lan_url: "http://sp.local:8920",
     lan_ip: "10.77.9.201",
-    dante_refusals: { http: 0, remote: 0 },
+    dante_refusals: { http: 0 },
     // #229 item C: the node's name and its paid-AI switch, as the server
     // (`paid_ai_held` = the kinds held while off; the mock's lyrics and
     // metadata always are).
@@ -2860,10 +2870,6 @@ app.post("/__mock/ndi-health-reset", (_req, res) => {
 // cut at once (the real one lands on the boundary after next).
 let programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
 let programLastCut = null;
-// #221 L4a: the dashboard cut is recorded as `remote.last_remote_cut` with
-// `via: "dashboard"`, like the server's switch path. #221 B4 step 6: it tells
-// cg OBS nothing (`cg_forward` null).
-let programLastRemoteCut = null;
 // #215: the mock runs no program sender, so a spec can inject a running fade
 // window (`/__mock/program-transition-active`); cleared by
 // `/__mock/program-reset`. A spec can also set SP-program's receiver count
@@ -3346,25 +3352,6 @@ function inputBody() {
     visible_sources: [],
   };
 }
-// #213: the Companion remote control — mirrors `RemoteStatus`, from the stored
-// settings like the real API (the mock runs no listener).
-function remoteBody() {
-  const port = Number.parseInt((settings.remote_ws_port || "").trim(), 10);
-  return {
-    enabled: settings.remote_ws_enabled === "true",
-    port: port >= 1 && port <= 65535 ? port : 4456,
-    auth: (settings.remote_ws_password || "").trim() !== "",
-    listening: false,
-    error: null,
-    clients: 0,
-    refused_over_cap: 0,
-    requests: 0,
-    last_request: null,
-    last_remote_cut: programLastRemoteCut,
-    unsupported_requests: [],
-    last_transition_duration: null,
-  };
-}
 // #360: the screen share — mirrors `ShareStatus` (`sp_core::screen_share`)
 // from the mock's one share socket: a hello starts the session, every binary
 // frame is counted by kind (`GET /__mock/share-stats`), a closed socket ends
@@ -3427,7 +3414,7 @@ app.post("/__mock/share-reset", (_req, res) => {
 });
 
 app.get("/api/v1/program", (_req, res) => {
-  res.json({ ...programBody(), input: inputBody(), share: shareBody(), remote: remoteBody() });
+  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
   const source = Number(req.body?.source);
@@ -3452,41 +3439,12 @@ app.post("/api/v1/program/cut", (req, res) => {
   // can prove a disabled button posted nothing.
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
-  // refused (409), nothing changes, and it is recorded as a keep.
+  // refused (409) and nothing changes.
   const refusal = source === -1 || source === -2 || source === -3 ? null : cutRefusal(source);
   if (refusal !== null) {
-    programLastRemoteCut = {
-      scene: String(source),
-      action: "keep",
-      source: null,
-      reason: refusal,
-      cut_boundary_100ns: null,
-      at_ms: Date.now(),
-      via: "dashboard",
-      cg_forward: null,
-    };
     res.status(409).json({ reason: refusal, error: CUT_REFUSAL_TEXT[refusal] });
     return;
   }
-  const playlist = activePlaylists().find((p) => p.id === source);
-  programLastRemoteCut = {
-    scene:
-      source === -1
-        ? "OBS manuál"
-        : source === -2
-          ? "Blank"
-          : source === -3
-            ? "Zdieľanie NB"
-            : asciiLower(playlist.ndi_output_name),
-    action: source === -1 ? "input" : source === -2 ? "blank" : source === -3 ? "share" : "playlist",
-    source,
-    reason: null,
-    cut_boundary_100ns: null,
-    at_ms: Date.now(),
-    via: "dashboard",
-    // #221 B4 step 6: a dashboard cut tells cg OBS nothing.
-    cg_forward: null,
-  };
   if (programState.source !== source) {
     programState = {
       source,
@@ -3497,7 +3455,7 @@ app.post("/api/v1/program/cut", (req, res) => {
     };
     if (playingOffAir.delete(source)) broadcastPlaybackState(source, "Playing", "Playing");
   }
-  res.json({ ...programBody(), input: inputBody(), share: shareBody(), remote: remoteBody() });
+  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
 });
 // #147: mirrors `GET /api/v1/program/trace` (`playback::program_trace::
 // TraceAnswer`): the mock runs no SP-program sender, so the trace holds no
@@ -3563,7 +3521,6 @@ app.post("/__mock/program-reset", (_req, res) => {
   programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
   playingOffAir.clear();
   programLastCut = null;
-  programLastRemoteCut = null;
   programActiveWindow = null;
   programConnections = 0;
   programRefusalsHidden = false;

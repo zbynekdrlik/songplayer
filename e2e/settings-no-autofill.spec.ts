@@ -71,7 +71,8 @@ test("no settings field invites Chrome's saved login (#244)", async ({ page }) =
   const all = await fields(page);
 
   const passwords = all.filter((f) => f.type === "password");
-  expect(passwords.map((f) => f.label)).toHaveLength(3);
+  // OBS WebSocket's and Gemini's (#410: the remote control's left with it).
+  expect(passwords.map((f) => f.label)).toHaveLength(2);
   for (const f of passwords) {
     expect(f.autocomplete, `password field "${f.label}"`).toBe("new-password");
   }

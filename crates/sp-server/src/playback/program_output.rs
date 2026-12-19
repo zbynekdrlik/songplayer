@@ -649,10 +649,7 @@ impl super::PlaybackEngine {
     /// #210 + #233: also start the audio outputs' task (the `vban_*`
     /// migration, the 5 s list re-read, one thread per output).
     /// #212: also start the NDI input "OBS manuál" (its settings task, and on
-    /// Windows its grid thread on the engine's NDI SDK). #213: also start the
-    /// Companion remote control's settings task (its listener cuts this bus and
-    /// reaches cg OBS through the engine's OBS client, for a manual scene).
-    /// #215: also keep the bus for the deferred scene-go-off pause; #221 L5:
+    /// Windows its grid thread on the engine's NDI SDK). #215: also keep the bus for the deferred scene-go-off pause; #221 L5:
     /// start the transition-settings task (the OBS follow is deleted).
     /// #221 L4b: also start the playback authority (`program_authority.rs`),
     /// whose first value plays the restored program. #223 S2: also start
@@ -697,8 +694,6 @@ impl super::PlaybackEngine {
             shutdown,
         );
         crate::screen_share::input::start_share(bus.clone()); // #360
-        let upstream =
-            crate::remote::Upstream::new(self.obs_cmd_tx.clone(), self.obs_event_tx.clone());
         // #221 L4b: SP-program's playlist drives playback.
         tokio::spawn(super::program_authority::run_program_authority(
             bus.clone(),
@@ -711,7 +706,6 @@ impl super::PlaybackEngine {
             bus.clone(),
             shutdown,
         );
-        crate::remote::start_remote(self.pool.clone(), bus.clone(), upstream, shutdown);
         // #147: the trace's once-a-minute clump summary.
         crate::playback::program_trace_log::start(bus.trace().clone(), shutdown);
         // #257: the audio fault ledger reads every audio path every 5 s.

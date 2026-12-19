@@ -34,7 +34,6 @@ const SECRET_SETTINGS = [
   "gemini_api_key",
   "obs_websocket_password",
   "peer_api_key",
-  "remote_ws_password",
 ];
 
 /** `sp_core::config::SECRET_SETTING_SUFFIXES`. */

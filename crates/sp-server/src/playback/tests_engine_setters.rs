@@ -19,13 +19,11 @@ use tokio::sync::{broadcast, mpsc};
 async fn fresh_engine() -> PlaybackEngine {
     let pool = SqlitePool::connect(":memory:").await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: PathBuf::from("/tmp"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

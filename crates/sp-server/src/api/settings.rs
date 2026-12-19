@@ -119,6 +119,7 @@ pub async fn prepare_with(
         let value = crate::playback::audio_out_config::checked(key, &sent[key])?;
         let value = crate::paid_ai::checked(key, &value)?;
         let value = sp_core::ai_tasks::checked_setting(key, &value)?; // #321
+        let value = sp_core::config::checked_retired_remote(key, &value)?; // #410
         let value = sp_core::audio_latency::checked(key, &value)?;
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389

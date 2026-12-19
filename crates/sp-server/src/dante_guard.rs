@@ -1,6 +1,6 @@
 //! #255 item C (ROZHODNUTÉ by dstack, the owner of the two-network
-//! standard §4): SongPlayer's LAN services — HTTP `:8920` and the remote
-//! facade `:4456` — keep listening on `0.0.0.0` (a bind to the LAN address
+//! standard §4): SongPlayer's LAN service — HTTP `:8920` (#410 deleted the
+//! remote facade `:4456`) — keeps listening on `0.0.0.0` (a bind to the LAN address
 //! would break when it changes), and refuse at once every accepted
 //! connection whose LOCAL address lies on the Dante network. The app must
 //! be safe with the firewall off (the owner); the PC's TCP-in block is only
@@ -26,7 +26,7 @@ use sp_core::audio_outputs::{OutputEntry, OutputType};
 
 #[path = "dante_guard_live.rs"]
 mod live;
-pub use live::{DanteGuard, DanteRefusals, GuardedListener, Which, global, start};
+pub use live::{DanteGuard, DanteRefusals, GuardedListener, global, start};
 
 /// The env variable naming the Dante subnet(s) (the same name the
 /// Presenter uses).

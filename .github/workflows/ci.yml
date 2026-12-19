@@ -1539,11 +1539,9 @@ jobs:
           Remove-NetFirewallRule -DisplayName "SongPlayer API" -ErrorAction SilentlyContinue
           New-NetFirewallRule -DisplayName "SongPlayer API" -Direction Inbound -Protocol TCP -LocalPort 8920 -Action Allow | Out-Null
           Write-Host "Firewall rule created for port 8920"
-          # #213: the Companion-compatible remote control (obs-websocket 5 subset)
-          # listens on 4456 when enabled in Nastavenia; Companion runs on another PC.
+          # #410: the obs-websocket remote control on 4456 is deleted
+          # (Companion uses the API on 8920): its old rule goes.
           Remove-NetFirewallRule -DisplayName "SongPlayer Remote" -ErrorAction SilentlyContinue
-          New-NetFirewallRule -DisplayName "SongPlayer Remote" -Direction Inbound -Protocol TCP -LocalPort 4456 -Action Allow | Out-Null
-          Write-Host "Firewall rule created for port 4456 (remote control)"
 
           # #361: the cut-over (scripts/product-cutover.ps1): the crash-dump
           # key of SongPlayer.exe copied to MediaPlayer.exe, the old
@@ -1939,9 +1937,6 @@ jobs:
           $seed = @{
             obs_websocket_url = "ws://localhost:4455"
             cache_dir = "C:\ProgramData\SongPlayer\cache"
-            # #221 L3: the post-deploy E2E switches scenes through SongPlayer's
-            # obs-websocket facade (Companion's path), so it is always on.
-            remote_ws_enabled = "true"
           }
           if ([string]::IsNullOrEmpty($current.gemini_api_key)) {
             $seed.gemini_api_key = $env:GEMINI_API_KEY
@@ -1978,32 +1973,6 @@ jobs:
             Write-Error "FAIL: obs_websocket_url not set"
             exit 1
           }
-          if ($current.remote_ws_enabled -ne "true") {
-            Write-Error "FAIL: remote_ws_enabled not set"
-            exit 1
-          }
-          # The settings task applies the setting within its 5 s poll; the
-          # E2E scene driver connects to the facade, so wait until it listens.
-          $listening = $false
-          for ($i = 1; $i -le 15; $i++) {
-            $program = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/program" -TimeoutSec 10
-            if ($program.remote.listening) {
-              $listening = $true
-              break
-            }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $listening) {
-            Write-Error "FAIL: the remote-control facade is not listening on port $($program.remote.port) (error: $($program.remote.error))"
-            exit 1
-          }
-          # The E2E scene driver connects to ws://localhost:4456 with no
-          # password (FACADE_WS_URL); say so here, not far away in the suite.
-          if ($program.remote.port -ne 4456 -or $program.remote.auth) {
-            Write-Error "FAIL: the E2E needs the facade on port 4456 without a password (port $($program.remote.port), auth $($program.remote.auth))"
-            exit 1
-          }
-          Write-Host "OK: the remote-control facade listens on port $($program.remote.port)"
 
       - name: Seed Resolume host
         shell: powershell
@@ -2736,7 +2705,7 @@ jobs:
 
       # #221 lane 3 (camera-box request, 6.10.2026): the post-deploy suite
       # switches cg OBS's program for the A/V gate's take (the probe scene)
-      # and presses scenes through the facade, so it waits out another
+      # and cuts scenes through SongPlayer's API, so it waits out another
       # repo's rig lease as the deploy does: minutes pass between the
       # deploy's wait and the take. Same gate, same bounds.
       - name: Wait for the rig lease (never run the post-deploy suite over another repo's lease)

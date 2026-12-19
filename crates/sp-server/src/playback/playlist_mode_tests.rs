@@ -50,13 +50,11 @@ type Rig = (
 
 /// An engine on the API state's DB, as `lib.rs` builds it.
 fn engine_on(state: &AppState) -> Rig {
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, resolume_rx) = mpsc::channel(16);
     let (ws_tx, ws_rx) = broadcast::channel::<ServerMsg>(64);
     let engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: state.pool.clone(),
         cache_dir: PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

@@ -48,14 +48,11 @@ async fn handle_play_video_updates_current_position_on_custom_playlist() {
     crate::db::models::append_playlist_item(&pool, ytlive_id, 200)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -124,14 +121,11 @@ async fn handle_play_video_with_unknown_video_is_noop() {
         .fetch_one(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -180,14 +174,11 @@ async fn started_event_unconditionally_resets_lyrics_state() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -244,14 +235,11 @@ async fn pause_captures_paused_at_snapshot_for_manual_resume() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -313,14 +301,11 @@ async fn pause_with_no_current_video_does_not_capture_snapshot() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -369,14 +354,11 @@ async fn handle_engine_play_resumes_paused_video_when_snapshot_present() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -441,14 +423,11 @@ async fn handle_play_video_clears_paused_at_snapshot() {
         .await
         .unwrap();
     }
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -509,14 +488,11 @@ async fn started_event_with_malformed_lyrics_warns_and_clears_state() {
     )
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: cache_dir.path().to_path_buf(),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -571,14 +547,11 @@ async fn handle_play_video_records_play_history() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -683,14 +656,11 @@ async fn play_video_off_program_broadcasts_waiting_for_scene() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -755,13 +725,11 @@ async fn one_song_engine() -> (
     .execute(&pool)
     .await
     .unwrap();
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, resolume_rx) = mpsc::channel(16);
     let (ws_tx, ws_rx) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -890,13 +858,11 @@ async fn a_play_off_air_that_goes_on_program_is_broadcast_on_program() {
 
 /// An engine on `pool` with a pipeline for playlist 10 (SP-fast).
 fn loop_engine(pool: sqlx::SqlitePool) -> PlaybackEngine {
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

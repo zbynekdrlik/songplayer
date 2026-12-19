@@ -134,7 +134,6 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, info, warn};
 
-use crate::obs::ObsEvent;
 use crate::playlist::selector::VideoSelector;
 
 use pipeline::{PipelineCommand, PipelineEvent, PlaybackPipeline};
@@ -291,8 +290,6 @@ pub struct PlaybackEngine {
     ndi: Option<Arc<ndi_runtime::run::NdiShared>>,
     /// For sending text source updates to OBS.
     obs_cmd_tx: Option<mpsc::Sender<crate::obs::ObsCommand>>,
-    /// cg OBS's events — #213: the remote-control facade re-emits the scene ones.
-    obs_event_tx: broadcast::Sender<ObsEvent>,
     /// For sending title show/hide commands to Resolume hosts.
     resolume_tx: mpsc::Sender<crate::resolume::ResolumeCommand>,
     /// WebSocket broadcast — forwards `NowPlaying` and `PlaybackStateChanged`
@@ -338,7 +335,6 @@ pub struct PlaybackEngine {
 pub struct PlaybackEngineConfig {
     pub pool: SqlitePool,
     pub cache_dir: PathBuf,
-    pub obs_event_tx: broadcast::Sender<ObsEvent>,
     pub obs_cmd_tx: Option<mpsc::Sender<crate::obs::ObsCommand>>,
     pub resolume_tx: mpsc::Sender<crate::resolume::ResolumeCommand>,
     pub ws_event_tx: broadcast::Sender<ServerMsg>,
@@ -353,7 +349,6 @@ impl PlaybackEngine {
         let PlaybackEngineConfig {
             pool,
             cache_dir,
-            obs_event_tx,
             obs_cmd_tx,
             resolume_tx,
             ws_event_tx,
@@ -377,7 +372,6 @@ impl PlaybackEngine {
             event_tx,
             ndi,
             obs_cmd_tx,
-            obs_event_tx,
             resolume_tx,
             ws_event_tx,
             presenter_client,

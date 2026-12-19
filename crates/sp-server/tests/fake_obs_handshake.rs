@@ -130,8 +130,7 @@ async fn fake_obs_server_pushes_events() {
         .unwrap();
     let _identified = read_next_json(&mut read).await.unwrap();
 
-    // Push cg OBS's scene list from the server side (the one event the
-    // remote-control facade passes on).
+    // Push an event from the server side (the harness's `push_event`).
     server
         .push_event(
             "SceneListChanged",

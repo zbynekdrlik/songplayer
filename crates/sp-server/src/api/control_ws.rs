@@ -31,7 +31,8 @@ use crate::playback::program_switch::{RefusedSource, refused_sources};
 
 /// The contract's version, in every frame.
 pub const CONTROL_VERSION: u32 = 1;
-/// At most this many controller sockets at once (the facade's own cap).
+/// At most this many controller sockets at once (the cap the deleted #213
+/// facade had).
 pub const MAX_CLIENTS: usize = 16;
 /// How often the loop looks at the state besides a cut.
 pub const TICK: Duration = Duration::from_millis(100);

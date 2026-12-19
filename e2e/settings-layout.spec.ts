@@ -18,7 +18,7 @@ const CATEGORIES = [
   ["video", "Video a výstupy Spout"],
   ["ai", "Texty a AI"],
   ["dabing", "Dabing"],
-  ["inputs", "Vstupy (NDI, Companion)"],
+  ["inputs", "Vstupy (NDI)"],
   ["connections", "Pripojenia (OBS, Resolume)"],
   ["system", "Systém a dáta"],
 ];
@@ -64,7 +64,7 @@ test("notebook: categories on the left, one shown, a change saved at once", asyn
   // The first category is shown, the others hidden.
   await expect(page.getByTestId("settings-cat-program")).toHaveClass(/\bon\b/);
   await expect(page.getByTestId("settings-program-transition")).toBeVisible();
-  await expect(page.getByTestId("settings-remote")).toBeHidden();
+  await expect(page.getByTestId("settings-ndi-input")).toBeHidden();
   await expect(page.getByTestId("settings-audio-outputs")).toBeHidden();
   // The column is left of the content, on one top line.
   const nav = (await page.getByTestId("settings-cats").boundingBox())!;
@@ -74,18 +74,17 @@ test("notebook: categories on the left, one shown, a change saved at once", asyn
 
   // Another category: only its blocks, and the URL names it.
   await page.getByTestId("settings-cat-inputs").click();
-  await expect(page.getByTestId("settings-remote")).toBeVisible();
   await expect(page.getByTestId("settings-ndi-input")).toBeVisible();
   await expect(page.getByTestId("settings-program-transition")).toBeHidden();
   await expect(page).toHaveURL(/#inputs$/);
 
   // No save button: the click is saved at once, alone.
   await expect(page.getByRole("button", { name: "Uložiť nastavenia" })).toHaveCount(0);
-  await page.getByTestId("settings-remote-enabled").click();
+  await page.getByTestId("settings-ndi-input-enabled").click();
   await expect(page.getByTestId("settings-save-status")).toHaveText("Uložené");
   await expect(page.getByTestId("settings-save-status")).toHaveAttribute("data-pending", "0");
   expect(patches).toHaveLength(1);
-  expect(patches[0]["remote_ws_enabled"]).toBe("true");
+  expect(patches[0]["ndi_input_enabled"]).toBe("true");
   await noSideScroll(page);
 
   // A deep link opens its category; an unknown one the first.

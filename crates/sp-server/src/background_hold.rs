@@ -9,7 +9,7 @@
 //!   pattern). An unreadable setting holds nothing (WARN): the hold guards
 //!   the service, it never wedges the processing.
 //! - [`start`] follows the program bus's on-air watch: every publication
-//!   is a cut (a Stream Deck press through the facade, a dashboard cut); one
+//!   is a cut (a Companion key or a dashboard cut, both through the API); one
 //!   to `sp-90s` arms the hold from now (a re-press re-arms it), one to
 //!   `sp-slow` ends it, and the end instant ends it. The source restored at
 //!   startup was published before the watcher subscribed: it presses

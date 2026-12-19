@@ -11,7 +11,6 @@ use axum::http::{Request, StatusCode};
 use sp_core::config::{
     SECRET_MASK, SECRET_SETTINGS, SETTING_CACHE_DIR, SETTING_GEMINI_API_KEY, SETTING_GEMINI_MODEL,
     SETTING_NODE_NAME, SETTING_OBS_WEBSOCKET_PASSWORD, SETTING_PEER_API_KEY, SETTING_PEERS,
-    SETTING_REMOTE_WS_PASSWORD,
 };
 use sqlx::SqlitePool;
 use tower::ServiceExt;
@@ -27,8 +26,8 @@ const CF_SECRET: &str = "cf-secret-example";
 /// A retired credential a node's database can still hold.
 const RETIRED: &str = "replicate_api_token";
 
-/// Every secret the tests seed, in clear: the four on `SECRET_SETTINGS` and a
-/// retired one.
+/// Every secret the tests seed, in clear: the three on `SECRET_SETTINGS` and
+/// a retired one.
 const SECRETS: &[(&str, &str)] = &[
     (
         SETTING_GEMINI_API_KEY,
@@ -36,7 +35,6 @@ const SECRETS: &[(&str, &str)] = &[
     ),
     (SETTING_OBS_WEBSOCKET_PASSWORD, "example-obs-pass"),
     (SETTING_PEER_API_KEY, KEY),
-    (SETTING_REMOTE_WS_PASSWORD, "example-remote-pass"),
     (RETIRED, "example-replicate-token"),
 ];
 
@@ -209,7 +207,7 @@ async fn a_new_secret_replaces_the_stored_one_and_an_empty_one_clears_it() {
 
     let sent = body(&[
         (SETTING_GEMINI_API_KEY, "example-gemini-three"),
-        (SETTING_REMOTE_WS_PASSWORD, ""),
+        (SETTING_OBS_WEBSOCKET_PASSWORD, ""),
     ]);
     let (status, text) = patch(&state, &sent).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
@@ -219,11 +217,11 @@ async fn a_new_secret_replaces_the_stored_one_and_an_empty_one_clears_it() {
         "the new gemini_api_key replaces the stored one"
     );
     assert!(
-        stored(&state.pool, SETTING_REMOTE_WS_PASSWORD)
+        stored(&state.pool, SETTING_OBS_WEBSOCKET_PASSWORD)
             .await
             .as_deref()
             == Some(""),
-        "the empty remote_ws_password clears the stored one"
+        "the empty obs_websocket_password clears the stored one"
     );
 }
 
@@ -386,4 +384,30 @@ async fn a_retired_text_ai_setting_is_refused_and_nothing_is_written() {
         stored(&state.pool, "ai_model_translate").await.as_deref(),
         Some("google/x")
     );
+}
+
+/// #410: a setting of the deleted obs-websocket remote control
+/// (`remote_ws_enabled`, `remote_ws_port`, `remote_ws_password`, deleted by
+/// V54) refuses the whole PATCH — 400 naming the key, never the value,
+/// nothing written, a plain setting sent beside it included — so no client
+/// re-creates a setting nothing reads.
+#[tokio::test]
+async fn a_retired_remote_control_setting_is_refused_and_nothing_is_written() {
+    let state = test_state().await;
+    for key in sp_core::config::RETIRED_REMOTE_SETTINGS {
+        let sent = body(&[
+            (key, "example-remote-value"),
+            (SETTING_GEMINI_MODEL, "model-z"),
+        ]);
+        let (status, text) = patch(&state, &sent).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}: {text}");
+        assert!(text.contains(key), "the reason names {key}: {text}");
+        assert!(!text.contains("example-remote-value"), "{key}: {text}");
+        assert_eq!(stored(&state.pool, key).await, None, "{key}");
+        assert_eq!(
+            stored(&state.pool, SETTING_GEMINI_MODEL).await,
+            None,
+            "{key}"
+        );
+    }
 }

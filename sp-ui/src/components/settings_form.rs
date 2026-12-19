@@ -1,6 +1,6 @@
 //! Settings form for OBS, Gemini, paid AI (#229 item C), dub, the NDI input
-//! "OBS manuál" (#212), the
-//! Companion remote control (#213), the program transition (#215; #221 L5
+//! "OBS manuál" (#212; #410 deleted the Companion remote control's
+//! fieldset with the facade), the program transition (#215; #221 L5
 //! deleted the OBS follow and the "podľa OBS" transition), the program's
 //! Spout outputs (#239: `SP-program-MAX` and `SP-program`), the downloads'
 //! cap, GPU decoding and the 4K upgrade (#223 S13, `video_settings.rs`) and
@@ -108,10 +108,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     // #212: the NDI input "OBS manuál" (off by default, no source).
     let ndi_input_enabled = RwSignal::new(false);
     let ndi_input_source = RwSignal::new(String::new());
-    // #213: the Companion remote control (off by default, port 4456, no password).
-    let remote_enabled = RwSignal::new(false);
-    let remote_port = RwSignal::new(config::DEFAULT_REMOTE_WS_PORT.to_string());
-    let remote_password = RwSignal::new(String::new());
     // #215: the program transition (a fade by default).
     let transition_mode = RwSignal::new("fade".to_string());
     let transition_ms = RwSignal::new(config::DEFAULT_PROGRAM_TRANSITION_MS.to_string());
@@ -180,18 +176,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         ndi_input_source.set(setting_value(
             &settings,
             config::SETTING_NDI_INPUT_SOURCE,
-            "",
-        ));
-        remote_enabled
-            .set(setting_value(&settings, config::SETTING_REMOTE_WS_ENABLED, "false") == "true");
-        remote_port.set(setting_value(
-            &settings,
-            config::SETTING_REMOTE_WS_PORT,
-            &config::DEFAULT_REMOTE_WS_PORT.to_string(),
-        ));
-        remote_password.set(setting_value(
-            &settings,
-            config::SETTING_REMOTE_WS_PASSWORD,
             "",
         ));
         transition_mode.set(transition_choice(&setting_value(
@@ -279,18 +263,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         settings.insert(
             config::SETTING_NDI_INPUT_SOURCE.to_string(),
             ndi_input_source.get().trim().to_string(),
-        );
-        settings.insert(
-            config::SETTING_REMOTE_WS_ENABLED.to_string(),
-            remote_enabled.get().to_string(),
-        );
-        settings.insert(
-            config::SETTING_REMOTE_WS_PORT.to_string(),
-            remote_port.get().trim().to_string(),
-        );
-        settings.insert(
-            config::SETTING_REMOTE_WS_PASSWORD.to_string(),
-            remote_password.get(),
         );
         settings.insert(
             config::SETTING_PROGRAM_TRANSITION.to_string(),
@@ -500,43 +472,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                             placeholder="CG-OBS (manual)"
                             prop:value=move || ndi_input_source.get()
                             on:input=move |ev| ndi_input_source.set(event_target_value(&ev))
-                        />
-                    </label>
-                </fieldset>
-            </SettingsCat>
-
-            <SettingsCat key="inputs">
-                <fieldset data-testid="settings-remote">
-                    <legend>"Diaľkové ovládanie (Companion)"</legend>
-                    <label>
-                        <input
-                            type="checkbox"
-                            data-testid="settings-remote-enabled"
-                            prop:checked=move || remote_enabled.get()
-                            on:change=move |ev| remote_enabled.set(event_target_checked(&ev))
-                        />
-                        "Ovládať program zo Stream Decku cez obs-websocket (Companion)"
-                    </label>
-                    <label>
-                        "Port"
-                        <input
-                            type="number"
-                            autocomplete="off"
-                            min="1"
-                            max="65535"
-                            data-testid="settings-remote-port"
-                            prop:value=move || remote_port.get()
-                            on:input=move |ev| remote_port.set(event_target_value(&ev))
-                        />
-                    </label>
-                    <label>
-                        "Heslo (nepovinné)"
-                        <input
-                            type="password"
-                            autocomplete="new-password"
-                            data-testid="settings-remote-password"
-                            prop:value=move || remote_password.get()
-                            on:input=move |ev| remote_password.set(event_target_value(&ev))
                         />
                     </label>
                 </fieldset>

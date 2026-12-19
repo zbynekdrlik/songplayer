@@ -266,13 +266,11 @@ fn global_replay_of(playlist_id: i64) -> Vec<ServerMsg> {
 
 async fn engine() -> (PlaybackEngine, broadcast::Receiver<ServerMsg>) {
     let pool = crate::db::create_memory_pool().await.unwrap();
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, ws_rx) = broadcast::channel::<ServerMsg>(16);
     let engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

@@ -26,13 +26,11 @@ use tokio::sync::{broadcast, mpsc};
 #[tokio::test]
 async fn handle_scene_change_off_sends_hide_title_and_subs() {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    let (obs_tx, _obs_rx) = broadcast::channel(16);
     let (resolume_tx, mut resolume_rx) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -80,13 +78,11 @@ async fn handle_scene_change_off_sends_hide_title_and_subs() {
 #[tokio::test]
 async fn handle_scene_change_off_noop_when_already_off_program() {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    let (obs_tx, _obs_rx) = broadcast::channel(16);
     let (resolume_tx, mut resolume_rx) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -161,13 +157,11 @@ async fn test_engine(
         .await
         .unwrap();
     }
-    let (obs_tx, _obs_rx) = broadcast::channel(16);
     let (resolume_tx, resolume_rx) = mpsc::channel(64);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

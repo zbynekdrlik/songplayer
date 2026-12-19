@@ -5,12 +5,13 @@
 //! detection, the ~2 s scene poll, the published `ObsSnapshot` and the
 //! transition reader are deleted). It carries:
 //!
-//! - the remote-control facade's calls (`remote_call.rs`): the forwarded
-//!   getters and a manual press's `SetCurrentProgramScene`;
 //! - the title text (`SetTextSource`);
-//! - cg OBS's raw events for the facade (`ObsEvent::Raw`: only its
-//!   `SceneListChanged` is passed on);
 //! - `ObsState`: connected + the #154 stream/record state.
+//!
+//! #410 deleted the #213 remote-control facade's call path through it (the
+//! forwarder `remote_call.rs`, `ObsCommand::Remote`) and the raw event
+//! broadcast it read (`ObsEvent::Raw`): Companion controls SongPlayer
+//! through its HTTP API.
 //!
 //! #221 lane 3 deleted the #127/#173 receiver ladder (`NudgeNdiReceiver`)
 //! and the NDI source map with the per-playlist NDI senders whose cg OBS
@@ -18,7 +19,6 @@
 
 pub mod dispatcher;
 pub(crate) mod output_state;
-pub mod remote_call;
 pub mod text;
 
 use std::sync::Arc;
@@ -114,26 +114,7 @@ pub(crate) type SharedWrite = std::sync::Arc<
 /// Commands that can be sent to the OBS WebSocket connection loop.
 #[derive(Debug)]
 pub enum ObsCommand {
-    SetTextSource {
-        source_name: String,
-        text: String,
-    },
-    /// #213: a call of the remote-control facade (`crate::remote`) to cg OBS —
-    /// a forwarded obs-websocket request, run on this ONE connection by its ONE
-    /// forwarder (`remote_call::run_calls`, #221: in queue order, a scene
-    /// switch answered before the next call is written).
-    Remote(remote_call::RemoteCall),
-}
-
-/// cg OBS's events, as the connection loop's reader receives them.
-#[derive(Debug, Clone)]
-pub enum ObsEvent {
-    /// #213: every op=5 event cg OBS sent, verbatim (`eventType` + `eventData`).
-    /// The remote-control facade re-emits `SceneListChanged` to its clients.
-    Raw {
-        event_type: String,
-        event_data: serde_json::Value,
-    },
+    SetTextSource { source_name: String, text: String },
 }
 
 /// Internal messages from the reader task to the main loop.
@@ -161,20 +142,18 @@ impl ObsClient {
     pub fn spawn(
         config: ObsConfig,
         shared_state: Arc<RwLock<ObsState>>,
-        event_tx: broadcast::Sender<ObsEvent>,
         mut shutdown: broadcast::Receiver<()>,
     ) -> Self {
         let state = shared_state;
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<ObsCommand>(64);
 
         let loop_state = Arc::clone(&state);
-        let loop_event_tx = event_tx.clone();
 
         tokio::spawn(async move {
             // Aggressive reconnect policy. During a live event, OBS may blip
             // (scene collection switch, briefly unresponsive, etc.) and a
-            // 30-second hold-off means the titles and a manual press are
-            // dark for 30+ seconds every time. Cap at 5 s so reconnect is
+            // 30-second hold-off means the titles are dark for 30+ seconds
+            // every time. Cap at 5 s so reconnect is
             // human-imperceptible. First attempt is immediate (start=1 s).
             let mut backoff = Duration::from_secs(1);
             const MAX_BACKOFF: Duration = Duration::from_secs(5);
@@ -188,7 +167,6 @@ impl ObsClient {
                     result = connect_and_run(
                         &config,
                         &loop_state,
-                        &loop_event_tx,
                         &mut cmd_rx,
                     ) => {
                         // #80: every disconnect, including a clean
@@ -239,9 +217,10 @@ impl ObsClient {
     }
 }
 
-/// The `eventSubscriptions` of the client's `Identify`: Scenes (4) |
-/// Outputs (64). Pinned by `mod_tests.rs`.
-const EVENT_SUBSCRIPTIONS: u64 = 68;
+/// The `eventSubscriptions` of the client's `Identify`: Outputs (64) alone
+/// (#410: no Scenes, the facade that passed `SceneListChanged` on is
+/// gone). Pinned by `mod_tests.rs`.
+const EVENT_SUBSCRIPTIONS: u64 = 64;
 
 /// Compute OBS WebSocket v5 authentication string.
 ///
@@ -255,10 +234,9 @@ pub fn compute_auth(password: &str, challenge: &str, salt: &str) -> String {
 }
 
 /// Reader task: owns the SplitStream<read> after handshake. Reads
-/// every inbound message and routes it: every op=5 event is broadcast raw
-/// (`ObsEvent::Raw`) and the #154 output ones also go to the main loop,
-/// op=7 responses go to the dispatcher's pending map. Other op codes are
-/// debug-logged.
+/// every inbound message and routes it: the #154 output events go to the
+/// main loop, op=7 responses go to the dispatcher's pending map. Other op
+/// codes are debug-logged.
 ///
 /// Exits when the WebSocket closes or read errors. Always sends
 /// `ReaderMessage::Closed` and calls `dispatcher.drain_and_close()`
@@ -268,7 +246,6 @@ async fn run_reader_task(
     mut read: SplitStream<WebSocketStream<MaybeTlsStream<TcpStream>>>,
     dispatcher: Dispatcher,
     reader_tx: mpsc::Sender<ReaderMessage>,
-    event_tx: broadcast::Sender<ObsEvent>,
 ) {
     loop {
         match read.next().await {
@@ -285,11 +262,6 @@ async fn run_reader_task(
                     5 => {
                         let event_type = json["d"]["eventType"].as_str().unwrap_or("");
                         debug!("OBS event: {event_type}");
-                        // #213: the remote-control facade re-emits the scene list.
-                        let _ = event_tx.send(ObsEvent::Raw {
-                            event_type: event_type.to_string(),
-                            event_data: json["d"]["eventData"].clone(),
-                        });
                         if event_type == "StreamStateChanged"
                             && let Some(active) = json["d"]["eventData"]["outputActive"].as_bool()
                         {
@@ -345,7 +317,6 @@ async fn run_reader_task(
 async fn connect_and_run(
     config: &ObsConfig,
     state: &Arc<RwLock<ObsState>>,
-    event_tx: &broadcast::Sender<ObsEvent>,
     cmd_rx: &mut mpsc::Receiver<ObsCommand>,
 ) -> Result<(), anyhow::Error> {
     let (ws_stream, _) = tokio_tungstenite::connect_async(&config.url).await?;
@@ -360,11 +331,11 @@ async fn connect_and_run(
     debug!("received OBS Hello");
 
     // Step 2: Identify (op 1).
-    // eventSubscriptions bitmask: Scenes (4) delivers SceneListChanged, which
-    // the remote-control facade passes on to Companion; Outputs (64) delivers
-    // StreamStateChanged / RecordStateChanged so the #154 idle gate can defer
-    // heavy lyrics work while OBS is live. #221 L6 dropped Transitions (16):
-    // cg OBS's transition is no longer read.
+    // eventSubscriptions bitmask: Outputs (64) delivers StreamStateChanged /
+    // RecordStateChanged so the #154 idle gate can defer heavy lyrics work
+    // while OBS is live. #221 L6 dropped Transitions (16): cg OBS's
+    // transition is no longer read; #410 dropped Scenes (4): the facade that
+    // passed SceneListChanged on is gone.
     let mut identify_data = serde_json::json!({
         "rpcVersion": 1,
         "eventSubscriptions": EVENT_SUBSCRIPTIONS
@@ -405,28 +376,22 @@ async fn connect_and_run(
     // serialise on the response wait.
     let dispatcher = Dispatcher::new();
     let (reader_tx, mut reader_rx) = mpsc::channel::<ReaderMessage>(32);
-    let raw_events = event_tx.clone(); // #213: the reader broadcasts every raw event
-    let reader = run_reader_task(read, dispatcher.clone(), reader_tx, raw_events);
+    let reader = run_reader_task(read, dispatcher.clone(), reader_tx);
     let reader_handle = tokio::spawn(reader);
     let write: SharedWrite = std::sync::Arc::new(tokio::sync::Mutex::new(write));
 
-    // JoinSet tracks the connection's helper tasks: the facade's forwarder
-    // and every task the main loop body spawns (`spawn_helper`, which reaps
-    // the finished ones). On loop exit, abort_all() prevents them from
-    // running against a dead write half across reconnects.
+    // JoinSet tracks every task the main loop body spawns (`spawn_helper`,
+    // which reaps the finished ones). On loop exit, abort_all() prevents them
+    // from running against a dead write half across reconnects.
     let mut spawned_tasks: JoinSet<()> = JoinSet::new();
-
-    // #221: ONE forwarder writes the remote-control facade's calls in order.
-    let (remote_tx, forwarder) = remote_call::forwarder(Arc::clone(&write), dispatcher.clone());
-    spawn_helper(&mut spawned_tasks, forwarder);
 
     // Step 5 (#154): seed OBS stream/record state so the idle gate knows about
     // an output already active at connect time (no StreamStateChanged/
     // RecordStateChanged fires for it). Best-effort; see `output_state`.
     output_state::seed_output_state(&write, &dispatcher, state).await;
 
-    // Step 6: main loop — thin router: each arm spawns a task (a Remote
-    // call goes to the connection's forwarder) to do the work. The write
+    // Step 6: main loop — thin router: each arm spawns a task to do the
+    // work. The write
     // half is shared via Arc<Mutex<>> so helper tasks lock it briefly for
     // the send and release before awaiting the op=7 response, preventing
     // the main loop from blocking on in-flight requests.
@@ -501,12 +466,6 @@ async fn connect_and_run(
                                 }
                             }
                         });
-                    }
-                    ObsCommand::Remote(call) => {
-                        // #213/#221: to this connection's forwarder, in order.
-                        if remote_tx.send(call).is_err() {
-                            warn!("remote: the forwarder of this OBS connection is gone — call dropped");
-                        }
                     }
                 }
             }

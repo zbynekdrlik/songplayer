@@ -35,7 +35,6 @@ pub mod presentation; // #362: prepared images / videos / MP3s / YouTube played 
 pub mod presenter;
 pub mod process_start; // #196: process-start instant for /api/v1/status.uptime_s
 pub mod prod_env; // #233: the production environment (edition, Defender, firewall) guard
-pub mod remote; // #213: the Companion remote control (obs-websocket 5 subset → program bus)
 pub mod reprocess;
 pub mod resolume;
 pub mod screen_share; // #360: a notebook's screen + sound as program source -3
@@ -669,8 +668,8 @@ pub async fn start(
         }
     });
 
-    // 7. OBS WebSocket client (#221 L6: no scene detection; it serves the
-    // facade's forwards and manual press, and the title text).
+    // 7. OBS WebSocket client (#221 L6: no scene detection; #410: no facade;
+    // it sends the title text and keeps the stream/record state).
     let obs_side = obs_bridge::start_obs(&pool, &obs_state, &shutdown_tx).await?;
 
     // 8. Reprocess worker — on the SAME metadata chain as the download worker
@@ -705,7 +704,6 @@ pub async fn start(
     let mut engine = playback::PlaybackEngine::new(playback::PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: config.cache_dir.clone(),
-        obs_event_tx: obs_side.event_tx,
         obs_cmd_tx: obs_side.cmd_tx,
         resolume_tx: resolume_cmd_tx,
         ws_event_tx: event_tx.clone(),
@@ -792,11 +790,7 @@ pub async fn start(
         socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], config.port)).into())?;
         socket.listen(128)?;
         let tcp = tokio::net::TcpListener::from_std(socket.into())?;
-        dante_guard::GuardedListener::new(
-            tcp,
-            dante_guard::global().clone(),
-            dante_guard::Which::Http,
-        )
+        dante_guard::GuardedListener::new(tcp, dante_guard::global().clone())
     };
     dante_guard::start(pool.clone(), shutdown_tx.subscribe()); // #255: the refused set, every 10 s
     info!(port = config.port, "HTTP server listening");

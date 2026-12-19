@@ -90,7 +90,6 @@ use crate::playback::program_transition::{
     Window,
 };
 use crate::playback::submit_handoff::{HandoffOutcome, SubmitJob, SubmitQueue};
-use crate::remote::RemoteShared;
 
 /// The program output's NDI source name.
 pub const PROGRAM_NDI_NAME: &str = "SP-program";
@@ -731,23 +730,21 @@ pub struct ProgramBus {
     input: Arc<NdiInputShared>,
     /// #360: the notebook screen share (source `-3`, `share` on the API).
     share: Arc<crate::screen_share::ShareShared>,
-    /// #213: the Companion remote control's telemetry (`remote` on
-    /// `GET /api/v1/program`).
-    remote: Arc<RemoteShared>,
     /// #223 S2: the `SP-program-MAX` hand-off + telemetry (`max`).
     max: Arc<MaxOut>,
     /// #147: the sender's per-boundary trace (`GET /api/v1/program/trace`).
     trace: Arc<ProgramTrace>,
     /// #228: the item on air + the 911014 burn switch (`program_item.rs`).
     item: Arc<crate::playback::program_item::ProgramItem>,
-    /// #213: serializes [`persist_and_cut`] — the API and the remote control
-    /// can cut concurrently, and the persisted source must be the one cut last.
+    /// #213: serializes [`persist_and_cut`] — two cuts may run concurrently,
+    /// and the persisted source must be the one cut last.
     cut_serial: tokio::sync::Mutex<()>,
     /// #221: what is on air, published on every cut and on the startup
     /// selection (`program_on_air.rs`).
     on_air: watch::Sender<OnAir>,
-    /// #221: one scene switch at a time, in arrival order, across every
-    /// client (`program_switch::switch_scene`).
+    /// #221: one switch at a time, in arrival order, across every client
+    /// (`program_switch::switch_source`: its catalog read, persist and cut
+    /// as one).
     switch_order: tokio::sync::Mutex<()>,
 }
 
@@ -770,7 +767,6 @@ impl ProgramBus {
             outputs: Arc::new(AudioOutputs::new()),
             input: Arc::new(NdiInputShared::default()),
             share: Arc::default(),
-            remote: Arc::new(RemoteShared::default()),
             max: Arc::new(MaxOut::new()),
             trace: Arc::new(ProgramTrace::new()),
             item: Arc::default(),
@@ -793,11 +789,6 @@ impl ProgramBus {
     /// #360: the notebook screen share.
     pub fn share(&self) -> &Arc<crate::screen_share::ShareShared> {
         &self.share
-    }
-
-    /// #213: the remote control's telemetry.
-    pub fn remote(&self) -> &Arc<RemoteShared> {
-        &self.remote
     }
 
     /// #223 S2: the `SP-program-MAX` hand-off and its telemetry.
@@ -892,7 +883,7 @@ impl ProgramBus {
         self.on_air.borrow().clone()
     }
 
-    /// #221: the order of the scene switches (`program_switch`).
+    /// #221: the order of the switches (`program_switch`).
     pub fn switch_order(&self) -> &tokio::sync::Mutex<()> {
         &self.switch_order
     }

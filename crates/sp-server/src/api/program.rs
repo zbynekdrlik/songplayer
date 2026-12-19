@@ -14,13 +14,13 @@
 //!   the notebook screen share "Zdieľanie NB" — only while a sharer is
 //!   connected (`share.connected`), else `404`.
 //!   #221 L4a: the cut goes through the ONE switch path
-//!   (`program_switch::switch_source`, `via=dashboard`): under the bus's
-//!   `switch_order`, recorded as `remote.last_remote_cut`. #221 B4 step 6:
-//!   cg OBS is told nothing (the legacy mirror is deleted). #221
-//!   ROZHODNUTÉ 6022247729: a playlist that is inactive or whose catalog
-//!   names no scene is refused with `409` + `{reason, error}` (every
-//!   consumer takes SP-program, so the cut would black them all), recorded
-//!   as a keep.
+//!   (`program_switch::switch_source`), under the bus's `switch_order`.
+//!   #221 B4 step 6: cg OBS is told nothing (the legacy mirror is deleted).
+//!   #221 ROZHODNUTÉ 6022247729: a playlist that is inactive or whose
+//!   catalog names no scene is refused with `409` + `{reason, error}` (every
+//!   consumer takes SP-program, so the cut would black them all). #410:
+//!   this is the cut every controller takes (Companion's module,
+//!   `docs/control-api.md`); the #213 obs-websocket facade is deleted.
 //!
 //! Both answer the program state plus `outputs` (#233): every audio output
 //! of the list in list order (`playback::audio_out::OutputStatus`: id, type,
@@ -30,9 +30,8 @@
 //! `outputs_problems` (stored entries this version could not run),
 //! `audio_low_latency` (#289: the switch the outputs were last applied
 //! with); `input`,
-//! the #212 NDI input's (`playback::ndi_input::NdiInputStatus`), `remote`, the #213
-//! Companion remote control's (`remote::RemoteStatus`, #221 L3: with
-//! `program_scene`, SP-program's scene name), and `degraded_reason` (#221
+//! the #212 NDI input's (`playback::ndi_input::NdiInputStatus`; #410 deleted
+//! the #213 remote control's `remote` block), and `degraded_reason` (#221
 //! B4 step 6: "no NDI receiver on SP-program" while a source is on program
 //! and nothing receives `SP-program`, `ndi_health_expect`). The program
 //! state itself carries `transition` (#215): the transition the next cut
@@ -91,12 +90,9 @@ use crate::playback::ndi_input::{InputSettings, NdiInputStatus, load_input_setti
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
 use crate::playback::program_item::ItemStatus;
 use crate::playback::program_max::{GpuStatus, MaxStatus};
-use crate::playback::program_switch::{
-    RefusedSource, SourceError, Via, refused_sources, switch_source,
-};
+use crate::playback::program_switch::{RefusedSource, SourceError, refused_sources, switch_source};
 use crate::playback::program_trace::TraceAnswer;
 use crate::playback::wallclock::utc_now_100ns;
-use crate::remote::{RemoteSettings, RemoteStatus, load_remote_settings};
 
 /// Body of `POST /api/v1/program/cut`.
 #[derive(Debug, Deserialize)]
@@ -114,9 +110,8 @@ pub struct CutRefusedBody {
     pub error: &'static str,
 }
 
-/// The body of both program routes: the program state + the audio outputs,
-/// NDI input and remote-control telemetry, and SP-program's receiver
-/// expectation.
+/// The body of both program routes: the program state + the audio outputs
+/// and NDI input telemetry, and SP-program's receiver expectation.
 #[derive(Debug, Serialize)]
 pub struct ProgramResponse {
     #[serde(flatten)]
@@ -138,7 +133,6 @@ pub struct ProgramResponse {
     pub input: NdiInputStatus,
     /// #360: the notebook screen share (source `-3`).
     pub share: ShareStatus,
-    pub remote: RemoteStatus,
     pub max: MaxStatus,
     /// #279 P1b: NDI `SP-program`'s source and its delay line; #403: its
     /// audio's gain.
@@ -217,7 +211,6 @@ pub struct QuiesceAnswer {
 /// The STORED settings the telemetry blocks report next to their live state.
 struct StoredSettings {
     input: InputSettings,
-    remote: RemoteSettings,
 }
 
 impl ProgramResponse {
@@ -246,7 +239,6 @@ impl ProgramResponse {
             audio_low_latency: bus.outputs().low_latency(),
             input: bus.input().status(&stored.input),
             share: bus.share().status(),
-            remote: bus.remote().status(&stored.remote, &bus.on_air_now()),
             max: bus.max().status(),
             ndi: NdiAnswer {
                 status: ndi,
@@ -294,19 +286,15 @@ async fn cut_refused(state: &AppState) -> Option<Vec<RefusedSource>> {
         .ok()
 }
 
-/// The STORED input and remote-control settings (a save shows at once; the
-/// settings tasks apply them within their 5 s poll). An unreadable setting
-/// reads as disabled.
+/// The STORED input settings (a save shows at once; the settings task
+/// applies them within its 5 s poll). An unreadable setting reads as
+/// disabled.
 async fn stored_settings(state: &AppState) -> StoredSettings {
     let input = load_input_settings(&state.pool).await.unwrap_or_else(|e| {
         warn!(%e, "program: reading the NDI input settings failed");
         InputSettings::default()
     });
-    let remote = load_remote_settings(&state.pool).await.unwrap_or_else(|e| {
-        warn!(%e, "program: reading the remote-control settings failed");
-        RemoteSettings::disabled()
-    });
-    StoredSettings { input, remote }
+    StoredSettings { input }
 }
 
 /// `GET /api/v1/program`.
@@ -396,7 +384,7 @@ pub async fn post_spout_quiesce(
 /// for a playlist that is inactive or whose catalog names no scene (#221
 /// ROZHODNUTÉ 6022247729), `500` when the playlists cannot be read or the
 /// selection cannot be persisted (then nothing is cut). #221 L4a: through
-/// the one switch path (`switch_source`, `via=dashboard`).
+/// the one switch path (`switch_source`).
 pub async fn post_program_cut(
     State(state): State<AppState>,
     Json(body): Json<CutRequest>,
@@ -427,7 +415,7 @@ pub async fn post_program_cut(
         }
     }
     let bus = &state.program_bus;
-    let status = match switch_source(&state.pool, bus, body.source, Via::Dashboard).await {
+    let status = match switch_source(&state.pool, bus, body.source).await {
         Ok(status) => status,
         Err(SourceError::Refused(refusal)) => {
             let body = CutRefusedBody {

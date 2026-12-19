@@ -19,13 +19,11 @@ fn engine_construction() {
 
     rt.block_on(async {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let (obs_tx, _obs_rx) = broadcast::channel(16);
         let (resolume_tx, _) = mpsc::channel(16);
         let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
         let engine = PlaybackEngine::new(PlaybackEngineConfig {
             pool,
             cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-            obs_event_tx: obs_tx,
             obs_cmd_tx: None,
             resolume_tx,
             ws_event_tx: ws_tx,
@@ -47,13 +45,11 @@ fn engine_ensure_pipeline_creates_entry() {
 
     rt.block_on(async {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let (obs_tx, _obs_rx) = broadcast::channel(16);
         let (resolume_tx, _) = mpsc::channel(16);
         let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
         let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
             pool,
             cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-            obs_event_tx: obs_tx,
             obs_cmd_tx: None,
             resolume_tx,
             ws_event_tx: ws_tx,
@@ -81,13 +77,11 @@ fn engine_ensure_pipeline_multiple_playlists() {
 
     rt.block_on(async {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let (obs_tx, _obs_rx) = broadcast::channel(16);
         let (resolume_tx, _) = mpsc::channel(16);
         let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
         let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
             pool,
             cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-            obs_event_tx: obs_tx,
             obs_cmd_tx: None,
             resolume_tx,
             ws_event_tx: ws_tx,
@@ -253,14 +247,11 @@ async fn pipeline_started_event_broadcasts_now_playing() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -385,14 +376,11 @@ async fn maybe_broadcast_position_update_uses_cached_duration_when_zero() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -457,14 +445,11 @@ async fn apply_event_triggers_state_change_and_broadcast() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -509,14 +494,11 @@ async fn apply_event_no_broadcast_when_state_unchanged() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -569,14 +551,11 @@ async fn position_events_are_throttled() {
     .execute(&pool)
     .await
     .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

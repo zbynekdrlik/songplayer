@@ -2,8 +2,8 @@
 """Rig-lease gate for SongPlayer's win-resolume deploy (#221 L4a).
 
 The CI job "Deploy to win-resolume" STOPS SongPlayer before it installs the
-new build, and SongPlayer drives the shared rig (SP-program, the facade
-Companion talks to, cg OBS through the mirror). Other repos (camera-box's
+new build, and SongPlayer drives the shared rig (SP-program, the API
+Companion's module talks to). Other repos (camera-box's
 full-path E2E, the A/V soak) hold a cross-repo "rig lease" on dev1 while they
 drive the same rig. A deploy must never land inside another repo's lease;
 cancelling a run that already started its deploy is no answer either (it left

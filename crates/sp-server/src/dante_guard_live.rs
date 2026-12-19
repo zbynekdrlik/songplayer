@@ -1,8 +1,8 @@
 //! #255 item C, the live part: the process-wide guard (the refused set +
-//! one refusal counter per listener), the axum 0.8 `Listener` wrapper that
-//! drops a refused connection before a byte is read, and the task that
-//! keeps the set current. The facade's own accept loop asks the same guard
-//! (`remote::serve_guarded`).
+//! the HTTP listener's refusal counter), the axum 0.8 `Listener` wrapper
+//! that drops a refused connection before a byte is read, and the task that
+//! keeps the set current. #410 deleted the second listener it guarded, the
+//! :4456 obs-websocket facade.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,30 +21,11 @@ use super::{Cidr, ENV_DANTE_SUBNET, dante_ips, env_subnets, refused_set, refuses
 /// interfaces.
 const REFRESH_EVERY: Duration = Duration::from_secs(10);
 
-/// Which listener a connection arrived on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Which {
-    /// HTTP `:8920` (the dashboard + API).
-    Http,
-    /// The remote obs-websocket facade (`:4456`).
-    Remote,
-}
-
-impl Which {
-    fn label(self) -> &'static str {
-        match self {
-            Which::Http => "http",
-            Which::Remote => "remote",
-        }
-    }
-}
-
 /// `dante_refusals` on `GET /api/v1/status`: connections refused since the
-/// start, per listener.
+/// start on HTTP `:8920` (the dashboard + API).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DanteRefusals {
     pub http: u64,
-    pub remote: u64,
 }
 
 #[derive(Default)]
@@ -53,12 +34,11 @@ struct Refusals {
     last_warn: Mutex<Option<Instant>>,
 }
 
-/// The refused set + the counters.
+/// The refused set + the counter.
 #[derive(Default)]
 pub struct DanteGuard {
     set: RwLock<Vec<Cidr>>,
     http: Refusals,
-    remote: Refusals,
 }
 
 impl DanteGuard {
@@ -81,36 +61,24 @@ impl DanteGuard {
         self.set.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    fn side(&self, which: Which) -> &Refusals {
-        match which {
-            Which::Http => &self.http,
-            Which::Remote => &self.remote,
-        }
-    }
-
-    /// Whether to refuse a connection accepted on `which` (its own local
-    /// address, its peer): counted, and logged at most once per minute per
-    /// listener. An unreadable local address is served.
-    pub fn refuse(
-        &self,
-        which: Which,
-        local: std::io::Result<SocketAddr>,
-        peer: SocketAddr,
-    ) -> bool {
+    /// Whether to refuse a connection accepted on HTTP (its own local
+    /// address, its peer): counted, and logged at most once per minute. An
+    /// unreadable local address is served.
+    pub fn refuse(&self, local: std::io::Result<SocketAddr>, peer: SocketAddr) -> bool {
         let Ok(local) = local else {
             return false;
         };
         if !refuses(&self.subnets(), local.ip()) {
             return false;
         }
-        let side = self.side(which);
+        let side = &self.http;
         side.count.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
         let mut last = side.last_warn.lock().unwrap_or_else(|p| p.into_inner());
         if warn_due(*last, now) {
             *last = Some(now);
             warn!(
-                listener = which.label(),
+                listener = "http",
                 %peer,
                 %local,
                 refused = side.count.load(Ordering::Relaxed),
@@ -123,12 +91,11 @@ impl DanteGuard {
     pub fn refusals(&self) -> DanteRefusals {
         DanteRefusals {
             http: self.http.count.load(Ordering::Relaxed),
-            remote: self.remote.count.load(Ordering::Relaxed),
         }
     }
 }
 
-/// The process-wide guard both listeners ask (empty until the refresh
+/// The process-wide guard the HTTP listener asks (empty until the refresh
 /// task's first pass).
 pub fn global() -> &'static Arc<DanteGuard> {
     static GUARD: OnceLock<Arc<DanteGuard>> = OnceLock::new();
@@ -140,16 +107,11 @@ pub fn global() -> &'static Arc<DanteGuard> {
 pub struct GuardedListener {
     inner: TcpListener,
     guard: Arc<DanteGuard>,
-    which: Which,
 }
 
 impl GuardedListener {
-    pub fn new(inner: TcpListener, guard: Arc<DanteGuard>, which: Which) -> Self {
-        Self {
-            inner,
-            guard,
-            which,
-        }
+    pub fn new(inner: TcpListener, guard: Arc<DanteGuard>) -> Self {
+        Self { inner, guard }
     }
 }
 
@@ -160,7 +122,7 @@ impl axum::serve::Listener for GuardedListener {
     async fn accept(&mut self) -> (TcpStream, SocketAddr) {
         loop {
             let (stream, peer) = axum::serve::Listener::accept(&mut self.inner).await;
-            if !self.guard.refuse(self.which, stream.local_addr(), peer) {
+            if !self.guard.refuse(stream.local_addr(), peer) {
                 return (stream, peer);
             }
         }

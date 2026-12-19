@@ -45,14 +45,11 @@ async fn presenter_empty_payload_on_song_end() {
         .await;
 
     let presenter_client = Arc::new(PresenterClient::new(format!("{}/api/stage", mock.uri())));
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache-song-end"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
