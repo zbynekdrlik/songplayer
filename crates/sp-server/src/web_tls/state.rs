@@ -14,6 +14,9 @@ pub enum Failure {
     NoToken,
     /// The attempt failed (the reason).
     Attempt(String),
+    /// The CA gave a certificate that is itself due for renewal, with this
+    /// many days left by this PC's clock.
+    StillDue(i64),
 }
 
 impl std::fmt::Display for Failure {
@@ -23,6 +26,10 @@ impl std::fmt::Display for Failure {
                 f.write_str("no Cloudflare token (acme_cf_token) to get a certificate with")
             }
             Failure::Attempt(why) => f.write_str(why),
+            Failure::StillDue(days) => write!(
+                f,
+                "the new certificate is itself due for renewal ({days} days left by this PC's clock): is the clock right?"
+            ),
         }
     }
 }
@@ -97,14 +104,22 @@ impl WebTls {
         new
     }
 
-    /// A certificate valid until `not_after` is served; `store_error`: why it
-    /// could not be stored.
-    pub fn serving(&self, not_after: i64, store_error: Option<String>) {
+    /// A certificate valid until `not_after` is served.
+    pub fn serving(&self, not_after: i64) {
+        self.inner().not_after = Some(not_after);
+        self.settled();
+    }
+
+    /// No new certificate is needed: an earlier failure is over.
+    pub fn settled(&self) {
         let mut inner = self.inner();
-        inner.not_after = Some(not_after);
         inner.failure = None;
         inner.next_attempt = None;
-        inner.store_error = store_error;
+    }
+
+    /// Why the served certificate is not stored (`None`: it is).
+    pub fn stored(&self, error: Option<String>) {
+        self.inner().store_error = error;
     }
 
     /// No (new) certificate; the next attempt is at `next` (Unix seconds).

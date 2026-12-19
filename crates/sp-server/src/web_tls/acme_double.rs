@@ -31,6 +31,12 @@ pub struct Ca {
     pub test_ca: TestCa,
     /// When set, the check of every challenge fails (the record is ignored).
     pub refuse_challenges: bool,
+    /// The answer to a challenge is `processing`; what the check found is
+    /// known only from the second poll of the order on (Let's Encrypt looks
+    /// at the DNS record after it answered).
+    pub validate_later: bool,
+    /// How long the certificates are valid (days).
+    pub cert_days: i64,
     /// Every new order is refused as Let's Encrypt refuses one over its rate
     /// limit (429 `rateLimited`).
     pub rate_limited: bool,
@@ -46,6 +52,9 @@ pub struct Ca {
     next: u64,
     /// Order id → (name, status, authorization id, certificate PEM).
     orders: BTreeMap<u64, (String, &'static str, u64, Option<String>)>,
+    /// Authorization id → (what its check found, the order polls until it is
+    /// known), with `validate_later`.
+    later: BTreeMap<u64, (&'static str, u32)>,
     /// Authorization id → (name, token, status, account URL).
     authzs: BTreeMap<u64, (String, String, &'static str, String)>,
 }
@@ -308,6 +317,12 @@ async fn acme_post(
         }
         "authz" => {
             let (name, _, status, _) = ca.authzs[&id].clone();
+            // An authorization is pending while its challenge is processed.
+            let status = if status == "processing" {
+                "pending"
+            } else {
+                status
+            };
             let body = json!({
                 "identifier": {"type": "dns", "value": name},
                 "status": status,
@@ -337,11 +352,23 @@ async fn acme_post(
             } else {
                 "invalid"
             };
+            let status = if ca.validate_later {
+                ca.later.insert(id, (status, 1));
+                "processing"
+            } else {
+                status
+            };
             ca.authzs.get_mut(&id).unwrap().2 = status;
             let body = ca.challenge_json(id);
             reply(ca, StatusCode::OK, None, body)
         }
         "order" => {
+            let authz = ca.orders[&id].2;
+            match ca.later.get_mut(&authz) {
+                Some((_, polls)) if *polls > 0 => *polls -= 1,
+                Some((found, _)) => ca.authzs.get_mut(&authz).unwrap().2 = found,
+                None => {}
+            }
             let status = ca.order_status(id);
             ca.orders.get_mut(&id).unwrap().1 = status;
             let body = ca.order_json(id);
@@ -356,7 +383,7 @@ async fn acme_post(
                 Some(Ok(der)) => der,
                 _ => return problem(StatusCode::BAD_REQUEST, "badCSR", "no csr"),
             };
-            let chain = match ca.test_ca.sign_csr(&csr, &name) {
+            let chain = match ca.test_ca.sign_csr(&csr, &name, ca.cert_days) {
                 Ok(cert) => format!("{cert}{}", ca.test_ca.pem),
                 Err(why) => return problem(StatusCode::BAD_REQUEST, "badCSR", &why),
             };
@@ -394,6 +421,8 @@ pub async fn start(dns: Dns) -> (String, SharedCa) {
         dns,
         test_ca: TestCa::make(),
         refuse_challenges: false,
+        validate_later: false,
+        cert_days: 90,
         rate_limited: false,
         hang_at: None,
         accounts: BTreeMap::new(),
@@ -402,6 +431,7 @@ pub async fn start(dns: Dns) -> (String, SharedCa) {
         nonces: BTreeSet::new(),
         next: 0,
         orders: BTreeMap::new(),
+        later: BTreeMap::new(),
         authzs: BTreeMap::new(),
     }));
     let app = Router::new()

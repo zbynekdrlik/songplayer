@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use socket2::{Domain, Socket, Type};
 use sp_core::web_tls::{
     HTTPS_PORT, SETTING_ACME_CF_TOKEN, SETTING_WEB_TLS_NAME, configured_name, configured_token,
 };
@@ -47,19 +48,27 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, info, warn};
 
-use crate::dante_guard::{DanteGuard, GuardedListener};
+use crate::dante_guard::{DanteGuard, GuardedListener, Side};
 use acme::{Acme, stopped};
 use cert::{CertStore, ServedCert};
-use keeper::Keeper;
+use keeper::{Keeper, system_clock};
 use listener::TlsListener;
 
 /// How often the two settings are read again.
 pub const SETTINGS_EVERY: Duration = Duration::from_secs(5);
 /// How long after a failed bind the port is tried again.
 pub const BIND_RETRY: Duration = Duration::from_secs(60);
-/// The longest a stopped name's tasks are waited for (the keeper removes its
-/// challenge record, open requests end) before they are cut off.
-const STOP_WAIT: Duration = Duration::from_secs(10);
+/// The longest a stopped name's keeper is waited for: an attempt it cut off
+/// removes its challenge record first (two short Cloudflare calls).
+const CLEAN_UP_WAIT: Duration = Duration::from_secs(5);
+/// The longest a stopped name's open requests are waited for (its port is
+/// closed at once).
+const DRAIN_WAIT: Duration = Duration::from_secs(2);
+/// The longest the app's exit waits for the task's end ([`wait_ended`]): its
+/// own waits above, and a little.
+pub const EXIT_WAIT: Duration = Duration::from_secs(6);
+/// The connections the system queues before they are accepted (as `:8920`).
+const BACKLOG: i32 = 128;
 
 /// Makes a name's ACME client.
 type MakeAcme = dyn Fn(&str, CertStore) -> Acme + Send + Sync;
@@ -77,14 +86,15 @@ pub struct Node {
     pub acme: Box<MakeAcme>,
 }
 
-/// Starts the node's HTTPS on `router` (module doc) until `shutdown`.
+/// Starts the node's HTTPS on `router` (module doc) until `shutdown`; the
+/// task ends once its port is closed and its keeper has cleaned up.
 #[cfg_attr(test, mutants::skip)] // glue: the real port, guard, CA and API around the tested `run`
 pub fn start(
     pool: SqlitePool,
     data_dir: PathBuf,
     router: Router,
     shutdown: broadcast::Receiver<()>,
-) {
+) -> JoinHandle<()> {
     let node = Node {
         pool,
         data_dir,
@@ -96,7 +106,21 @@ pub fn start(
         bind_retry: BIND_RETRY,
         acme: Box::new(|name, store| Acme::new(name, store, http::HttpClient::new())),
     };
-    tokio::spawn(run(node, shutdown));
+    tokio::spawn(run(node, shutdown))
+}
+
+/// The app's exit: waits, at most `bound`, until the task that was told to
+/// stop has ended. A challenge record a cut-off attempt left in the DNS is
+/// removed by then; whether it ended in time.
+pub async fn wait_ended(task: JoinHandle<()>, bound: Duration) -> bool {
+    let ended = tokio::time::timeout(bound, task).await.is_ok();
+    if !ended {
+        warn!(
+            bound_s = bound.as_secs(),
+            "https: not stopped in time - the process ends anyway"
+        );
+    }
+    ended
 }
 
 /// The two settings as stored: the name (`None` = off) and the token.
@@ -153,7 +177,15 @@ struct Serving {
     name: String,
     token: watch::Sender<Option<String>>,
     stop: watch::Sender<bool>,
-    tasks: [JoinHandle<()>; 2],
+    port: JoinHandle<()>,
+    keeper: JoinHandle<()>,
+}
+
+/// Waits for `task` at most `bound`, then cuts it off.
+async fn end(mut task: JoinHandle<()>, bound: Duration) {
+    if tokio::time::timeout(bound, &mut task).await.is_err() {
+        task.abort();
+    }
 }
 
 impl Serving {
@@ -170,6 +202,7 @@ impl Serving {
             state: node.state.clone(),
             token: token_rx,
             stop: stop_rx.clone(),
+            clock: system_clock(),
         };
         let port = Port {
             addr: node.addr,
@@ -184,7 +217,8 @@ impl Serving {
             name,
             token,
             stop,
-            tasks: [tokio::spawn(port.serve()), tokio::spawn(keeper.run())],
+            port: tokio::spawn(port.serve()),
+            keeper: tokio::spawn(keeper.run()),
         }
     }
 
@@ -197,15 +231,11 @@ impl Serving {
         });
     }
 
-    /// Closes the port, ends both tasks and waits for them, at most
-    /// [`STOP_WAIT`] each.
+    /// Closes the port and ends both tasks, waiting at most [`DRAIN_WAIT`] for
+    /// the open requests and [`CLEAN_UP_WAIT`] for the keeper.
     async fn stop(self) {
         let _ = self.stop.send(true);
-        for mut task in self.tasks {
-            if tokio::time::timeout(STOP_WAIT, &mut task).await.is_err() {
-                task.abort();
-            }
-        }
+        tokio::join!(end(self.port, DRAIN_WAIT), end(self.keeper, CLEAN_UP_WAIT));
         info!(name = %self.name, "https: stopped");
     }
 }
@@ -221,14 +251,31 @@ struct Port {
     stop: watch::Receiver<bool>,
 }
 
+/// Opens `addr`. Through `socket2`, as `lib.rs` opens `:8920`: its socket is
+/// not inheritable. tokio's own bind (mio) makes an inheritable one on
+/// Windows, so every child SongPlayer starts (yt-dlp, FFmpeg, the ASIO host,
+/// UxPlay) would hold the port open after the name was cleared or SongPlayer
+/// was killed.
+fn open(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = Socket::new(Domain::for_address(addr), Type::STREAM, None)?;
+    // On Unix only (a restart need not wait out TIME_WAIT). On Windows it
+    // would let this bind succeed on a port another program listens on, and
+    // a taken port could not be told.
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(BACKLOG)?;
+    TcpListener::from_std(socket.into())
+}
+
 impl Port {
     /// Opens the port (a taken one is tried again every `retry`) and serves
     /// the router on it until the stop.
     async fn serve(mut self) {
         let listener = loop {
-            let opened = TcpListener::bind(self.addr)
-                .await
-                .and_then(|listener| Ok((listener.local_addr()?, listener)));
+            let opened =
+                open(self.addr).and_then(|listener| Ok((listener.local_addr()?, listener)));
             match opened {
                 Ok((addr, listener)) => {
                     info!(%addr, "https: listening");
@@ -247,7 +294,8 @@ impl Port {
                 () = tokio::time::sleep(self.retry) => {}
             }
         };
-        let tls = TlsListener::new(GuardedListener::new(listener, self.guard), self.acceptor);
+        let guarded = GuardedListener::new(listener, self.guard, Side::Https);
+        let tls = TlsListener::new(guarded, self.acceptor);
         let (state, mut stop) = (self.state, self.stop);
         let served = axum::serve(tls, self.router)
             .with_graceful_shutdown(async move {

@@ -60,12 +60,12 @@ impl TestCa {
     /// A checked pair for `name` with `days` left.
     pub fn pair(&self, name: &str, days: i64) -> Pem {
         let (chain, key) = self.leaf(&[name], now() + days * DAY);
-        checked(chain, key, name).unwrap()
+        checked(format!("{chain}\n{key}"), name).unwrap()
     }
 
-    /// Signs a CSR (DER) as a CA would: a certificate of 90 days, when the
-    /// CSR is well formed and asks for exactly `name`.
-    pub fn sign_csr(&self, der: &[u8], name: &str) -> Result<String, String> {
+    /// Signs a CSR (DER) as a CA would: a certificate of `days`, when the CSR
+    /// is well formed and asks for exactly `name`.
+    pub fn sign_csr(&self, der: &[u8], name: &str, days: i64) -> Result<String, String> {
         let mut csr = rcgen::CertificateSigningRequestParams::from_der(&der.into())
             .map_err(|e| format!("bad CSR: {e}"))?;
         let names: Vec<String> = csr
@@ -80,7 +80,8 @@ impl TestCa {
         if names != [name] {
             return Err(format!("the CSR asks for {names:?}, not {name}"));
         }
-        csr.params.not_after = time::OffsetDateTime::from_unix_timestamp(now() + 90 * DAY).unwrap();
+        csr.params.not_after =
+            time::OffsetDateTime::from_unix_timestamp(now() + days * DAY).unwrap();
         let cert = csr.signed_by(&self.issuer).map_err(|e| e.to_string())?;
         Ok(cert.pem())
     }

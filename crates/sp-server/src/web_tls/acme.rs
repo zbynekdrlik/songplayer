@@ -113,6 +113,7 @@ impl Acme {
         let stored = self
             .store
             .account()
+            .await
             .map_err(|e| format!("reading the ACME account {}: {e}", path.display()))?
             .and_then(|json| stored_account(&json, &self.directory));
         let builder = Account::builder_with_http(Box::new(self.http.clone()));
@@ -137,7 +138,8 @@ impl Acme {
         };
         let json = serde_json::to_vec(&record).map_err(|e| format!("the ACME account: {e}"))?;
         self.store
-            .save_account(&json)
+            .save_account(json)
+            .await
             .map_err(|e| format!("storing the ACME account {}: {e}", path.display()))?;
         info!(directory = %self.directory, "https: created an ACME account");
         Ok(account)
@@ -179,9 +181,8 @@ impl Acme {
         if status == OrderStatus::Ready {
             Ok(())
         } else {
-            Err(format!(
-                "the CA did not accept the DNS record (order {status:?})"
-            ))
+            let why = refusal(order).await;
+            Err(format!("the CA did not accept the DNS record: {why}"))
         }
     }
 
@@ -206,7 +207,7 @@ impl Acme {
             .poll_certificate(&self.retry)
             .await
             .map_err(|e| format!("ACME certificate: {e}"))?;
-        super::cert::checked(chain, key, &self.name)
+        super::cert::checked(format!("{chain}\n{key}"), &self.name)
     }
 
     /// Removes the challenge records of an ended attempt: the ones it wrote
@@ -251,6 +252,29 @@ impl Acme {
         self.clean_up(&dns, &zone, made).await;
         outcome
     }
+}
+
+/// Why the CA found `order` invalid, in its own words. Let's Encrypt answers
+/// a challenge at once and looks at the DNS record afterwards, so the reason
+/// is on neither that answer nor the order: it is each failed challenge's
+/// error in the order's authorizations, read again here (polling the order
+/// dropped their earlier state).
+async fn refusal(order: &mut Order) -> String {
+    let mut reasons = Vec::new();
+    let mut authorizations = order.authorizations();
+    while let Some(next) = authorizations.next().await {
+        match next {
+            Ok(authz) => {
+                let errors = authz.challenges.iter().filter_map(|c| c.error.as_ref());
+                reasons.extend(errors.map(ToString::to_string));
+            }
+            Err(e) => reasons.push(format!("its reason cannot be read: {e}")),
+        }
+    }
+    if reasons.is_empty() {
+        return "the order is invalid, with no reason given".to_string();
+    }
+    reasons.join("; ")
 }
 
 /// Where the DNS-01 record of `name` goes.

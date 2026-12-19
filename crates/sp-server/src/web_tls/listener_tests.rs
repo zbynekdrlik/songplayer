@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::*;
-use crate::dante_guard::{Cidr, DanteGuard, DanteRefusals};
+use crate::dante_guard::{Cidr, DanteGuard, DanteRefusals, Side};
 use crate::web_tls::cert::{ServedCert, server_config};
 use crate::web_tls::test_certs::{TestCa, connect, handshake};
 
@@ -52,7 +52,7 @@ async fn server(refused: &[&str], limit: Duration, most: usize) -> Server {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = tcp.local_addr().unwrap();
     let listener = TlsListener::with_limits(
-        GuardedListener::new(tcp, guard.clone()),
+        GuardedListener::new(tcp, guard.clone(), Side::Https),
         TlsAcceptor::from(server_config(served.clone())),
         limit,
         most,
@@ -142,7 +142,7 @@ async fn before_the_first_certificate_a_handshake_is_refused_at_once() {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = tcp.local_addr().unwrap();
     let listener = TlsListener::new(
-        GuardedListener::new(tcp, Arc::default()),
+        GuardedListener::new(tcp, Arc::default(), Side::Https),
         TlsAcceptor::from(server_config(Arc::default())),
     );
     tokio::spawn(async move { axum::serve(listener, router()).await.unwrap() });
@@ -155,11 +155,11 @@ async fn before_the_first_certificate_a_handshake_is_refused_at_once() {
 async fn a_connection_on_the_dante_network_is_dropped_before_its_handshake() {
     let server = server(&["127.0.0.1/8"], HANDSHAKE_LIMIT, MAX_HANDSHAKES).await;
     assert!(get_root(&server).await.is_err());
-    assert_eq!(server.guard.refusals(), DanteRefusals { http: 1 });
+    assert_eq!(server.guard.refusals(), DanteRefusals { http: 0, https: 1 });
     // The set changes live, as on `:8920`.
     server.guard.set_subnets(vec![]);
     assert!(get_root(&server).await.unwrap().ends_with("ok"));
-    assert_eq!(server.guard.refusals(), DanteRefusals { http: 1 });
+    assert_eq!(server.guard.refusals(), DanteRefusals { http: 0, https: 1 });
 }
 
 #[tokio::test]

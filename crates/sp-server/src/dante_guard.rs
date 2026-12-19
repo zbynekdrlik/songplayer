@@ -26,7 +26,7 @@ use sp_core::audio_outputs::{OutputEntry, OutputType};
 
 #[path = "dante_guard_live.rs"]
 mod live;
-pub use live::{DanteGuard, DanteRefusals, GuardedListener, global, start};
+pub use live::{DanteGuard, DanteRefusals, GuardedListener, Side, global, start};
 
 /// The env variable naming the Dante subnet(s) (the same name the
 /// Presenter uses).

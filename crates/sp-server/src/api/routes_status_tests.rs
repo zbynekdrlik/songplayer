@@ -143,15 +143,15 @@ async fn the_status_carries_the_data_dir_size_null_until_measured() {
     assert_eq!(json["data_dir_measured_ms"], 1_760_000_000_000_i64);
 }
 
-/// #255 item C: `dante_refusals` names the HTTP listener's count, read from
-/// the process-wide guard it asks (#410: the facade's `remote` count left
-/// with the facade).
+/// #255 item C: `dante_refusals` names each listener's count (HTTP `:8920`,
+/// #404: HTTPS `:443`), read from the process-wide guard they ask (#410: the
+/// facade's `remote` count left with the facade).
 #[tokio::test]
-async fn the_status_names_the_dante_refusals_of_the_http_listener() {
+async fn the_status_names_the_dante_refusals_of_each_listener() {
     let json = status_json(test_state().await).await;
     let now = crate::dante_guard::global().refusals();
     assert_eq!(
         json["dante_refusals"],
-        serde_json::json!({"http": now.http})
+        serde_json::json!({"http": now.http, "https": now.https})
     );
 }

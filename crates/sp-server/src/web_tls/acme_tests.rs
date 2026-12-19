@@ -69,8 +69,8 @@ async fn a_certificate_comes_by_dns01_and_the_record_goes_again() {
     let pem = issue(&acme).await.unwrap();
     assert_eq!(pem.info.names, vec![NAME]);
     assert!(pem.info.not_after > now() + 80 * DAY);
-    assert!(pem.chain.contains("BEGIN CERTIFICATE"));
-    assert!(pem.key.contains("PRIVATE KEY"));
+    assert!(pem.text.contains("BEGIN CERTIFICATE"));
+    assert!(pem.text.contains("PRIVATE KEY"));
     // The challenge record was written, checked by the CA, and removed.
     {
         let api = cf_api.lock().unwrap();
@@ -146,6 +146,32 @@ async fn a_refused_challenge_is_an_error_and_the_record_still_goes() {
             .iter()
             .any(|c| c == "POST /zones/zone-1/dns_records")
     );
+}
+
+/// Let's Encrypt answers the challenge first and looks at the record later:
+/// the reason then is on the authorization alone.
+#[tokio::test]
+async fn a_challenge_refused_after_its_answer_names_the_cas_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acme, cf_api, ca) = doubles(dir.path(), NAME).await;
+    ca.lock().unwrap().validate_later = true;
+    ca.lock().unwrap().refuse_challenges = true;
+    assert_eq!(
+        issue(&acme).await.unwrap_err(),
+        "the CA did not accept the DNS record: API error: no TXT record with the key \
+         authorization (urn:ietf:params:acme:error:unauthorized)"
+    );
+    assert_eq!(count(&ca, "POST /order/"), 2, "pending, then invalid");
+    assert!(cf_api.lock().unwrap().records.is_empty());
+}
+
+#[tokio::test]
+async fn a_challenge_accepted_after_its_answer_gets_the_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acme, _cf_api, ca) = doubles(dir.path(), NAME).await;
+    ca.lock().unwrap().validate_later = true;
+    let pem = issue(&acme).await.unwrap();
+    assert_eq!(pem.info.names, vec![NAME]);
 }
 
 #[tokio::test]

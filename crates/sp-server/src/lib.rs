@@ -49,8 +49,8 @@ mod test_log; // a scoped log capture shared by the tests
 mod tools_ready; // #144: publish the ready tools, then the slow follow-ups
 pub mod ui_usage; // #256: the dashboard's usage log - its 400-day prune
 pub mod video_upgrade; // #223 S11: a cached song's video upgraded in place
-pub mod wall;
-pub mod web_tls; // #404: the same router over this node's own TLS on :443 (Let's Encrypt) // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
+pub mod wall; // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
+pub mod web_tls; // #404: the same router over this node's own TLS on :443 (Let's Encrypt)
 
 pub use panic_hook::install_panic_hook;
 
@@ -792,12 +792,13 @@ pub async fn start(
         socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], config.port)).into())?;
         socket.listen(128)?;
         let tcp = tokio::net::TcpListener::from_std(socket.into())?;
-        dante_guard::GuardedListener::new(tcp, dante_guard::global().clone())
+        let (guard, side) = (dante_guard::global().clone(), dante_guard::Side::Http);
+        dante_guard::GuardedListener::new(tcp, guard, side)
     };
     dante_guard::start(pool.clone(), shutdown_tx.subscribe()); // #255: the refused set, every 10 s
     // #404: the same router on :443 under this node's public name (none = off).
     let https_stop = shutdown_rx.resubscribe();
-    web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);
+    let https = web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);
     info!(port = config.port, "HTTP server listening");
 
     // Serve with graceful shutdown
@@ -813,6 +814,9 @@ pub async fn start(
     // awaits it, and the process must not end under a Spout lock.
     let _ = shutdown_tx.send(());
     playback::program_max::stop_and_wait(program_max, playback::program_max::MAX_STOP_WAIT).await;
+    // #404: it was told to stop with :8920; a certificate attempt it cut off
+    // still removes its DNS record.
+    web_tls::wait_ended(https, web_tls::EXIT_WAIT).await;
     info!("server stopped");
 
     Ok(())

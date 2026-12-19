@@ -101,11 +101,11 @@ impl Rig {
         self.ca.lock().unwrap().test_ca.pem.clone()
     }
 
+    /// The app's exit: the shutdown, then its own wait for the task.
     async fn end(mut self) {
         self.shutdown.send(()).unwrap();
         let task = self.task.take().unwrap();
-        let ended = tokio::time::timeout(Duration::from_secs(15), task).await;
-        ended.expect("it ends at the shutdown").unwrap();
+        assert!(wait_ended(task, EXIT_WAIT).await, "it ends in time");
     }
 }
 
@@ -142,8 +142,12 @@ async fn a_name_set_while_running_is_served_and_a_cleared_one_closes_the_port() 
     let (addr, ca_pem) = (rig.addr(), rig.ca_pem());
     let served = handshake(addr, NAME, &ca_pem).await.unwrap();
     assert_eq!(Some(served.not_after), status.not_after);
-    let stored = CertStore::new(rig.dir.path(), NAME).load(NAME).unwrap();
-    assert_eq!(stored.unwrap().info, served, "kept for the next start");
+    let stored = CertStore::new(rig.dir.path(), NAME).load(NAME).await;
+    assert_eq!(
+        stored.unwrap().unwrap().info,
+        served,
+        "kept for the next start"
+    );
 
     rig.set(SETTING_WEB_TLS_NAME, "").await;
     rig.until("closed", |s| !s.listening).await;
@@ -199,7 +203,7 @@ async fn a_failed_renewal_keeps_the_old_certificate_serving_until_one_works() {
     let old_ca = TestCa::make();
     let old = old_ca.pair(NAME, 10);
     let store = CertStore::new(rig.dir.path(), NAME);
-    store.save(&old).unwrap();
+    store.save(&old).await.unwrap();
     rig.ca.lock().unwrap().refuse_challenges = true;
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
@@ -210,7 +214,7 @@ async fn a_failed_renewal_keeps_the_old_certificate_serving_until_one_works() {
     assert!(error.starts_with("ACME challenge: "), "{error}");
     let served = handshake(rig.addr(), NAME, &old_ca.pem).await.unwrap();
     assert_eq!(served, old.info);
-    assert_eq!(store.load(NAME).unwrap(), Some(old));
+    assert_eq!(store.load(NAME).await.unwrap(), Some(old));
     assert!(rig.cf_api.lock().unwrap().records.is_empty());
 
     // The next attempt works (a token stored again wakes it): the new
@@ -244,7 +248,8 @@ async fn another_name_gets_a_certificate_of_its_own() {
     assert_eq!(served.names, vec![OTHER]);
     for name in [NAME, OTHER] {
         let store = CertStore::new(rig.dir.path(), name);
-        assert_eq!(store.load(name).unwrap().unwrap().info.names, vec![name]);
+        let stored = store.load(name).await.unwrap().unwrap();
+        assert_eq!(stored.info.names, vec![name]);
     }
     rig.end().await;
 }
@@ -256,12 +261,13 @@ async fn a_taken_port_costs_https_only_and_is_tried_again() {
     let mut rig = rig(&taken.to_string()).await;
     CertStore::new(rig.dir.path(), NAME)
         .save(&TestCa::make().pair(NAME, 90))
+        .await
         .unwrap();
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     // The plain listener, as `lib.rs` serves it beside this one.
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let plain = tcp.local_addr().unwrap();
-    let listener = GuardedListener::new(tcp, Arc::default());
+    let listener = GuardedListener::new(tcp, Arc::default(), Side::Http);
     tokio::spawn(async move { axum::serve(listener, router()).await.unwrap() });
     rig.start();
     let status = rig
@@ -288,6 +294,7 @@ async fn an_unreadable_database_changes_nothing_and_the_shutdown_closes_the_port
     let ca = TestCa::make();
     CertStore::new(rig.dir.path(), NAME)
         .save(&ca.pair(NAME, 90))
+        .await
         .unwrap();
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
@@ -302,8 +309,10 @@ async fn an_unreadable_database_changes_nothing_and_the_shutdown_closes_the_port
     drop(open);
 }
 
+/// The app's exit in the middle of an attempt: its challenge record is gone
+/// from the DNS before the process ends.
 #[tokio::test]
-async fn the_shutdown_waits_until_the_challenge_record_is_gone() {
+async fn the_exit_waits_until_the_challenge_record_is_gone() {
     let mut rig = rig("127.0.0.1:0").await;
     rig.ca.lock().unwrap().hang_at = Some("chall");
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
@@ -319,4 +328,42 @@ async fn the_shutdown_waits_until_the_challenge_record_is_gone() {
     assert_eq!(cf_api.lock().unwrap().records.len(), 1, "written");
     rig.end().await;
     assert!(cf_api.lock().unwrap().records.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_exit_never_waits_longer_than_its_bound() {
+    let longest = CLEAN_UP_WAIT.max(DRAIN_WAIT);
+    assert!(longest < EXIT_WAIT && EXIT_WAIT <= Duration::from_secs(6));
+    let from = tokio::time::Instant::now();
+    let stuck = tokio::spawn(std::future::pending::<()>());
+    assert!(!wait_ended(stuck, EXIT_WAIT).await);
+    assert_eq!(from.elapsed().as_secs(), EXIT_WAIT.as_secs());
+    assert!(wait_ended(tokio::spawn(async {}), EXIT_WAIT).await);
+}
+
+/// Children inherit what is inheritable: an inheritable listening socket would
+/// stay open in a running yt-dlp after the name was cleared or SongPlayer was
+/// killed. (On Windows tokio's own bind makes one; on Unix none does.)
+#[tokio::test]
+async fn a_running_child_process_does_not_keep_the_port_open() {
+    let listener = open("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (program, args): (&str, &[&str]) = if cfg!(windows) {
+        ("ping", &["-n", "60", "127.0.0.1"])
+    } else {
+        ("sleep", &["60"])
+    };
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(!refused(addr).await, "open while it is held here");
+    drop(listener);
+    let closed = refused(addr).await;
+    let running = child.try_wait().unwrap().is_none();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(running, "the child lived through the check");
+    assert!(closed, "the child holds the port open");
 }

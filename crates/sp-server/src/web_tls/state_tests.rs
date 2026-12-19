@@ -12,7 +12,8 @@ fn off_until_a_name_is_set_and_again_once_it_is_cleared() {
     assert_eq!(web_tls.status(), WebTlsStatus::default());
     web_tls.begin(Some(NAME));
     web_tls.bound(addr());
-    web_tls.serving(5_000, Some("disk full".into()));
+    web_tls.serving(5_000);
+    web_tls.stored(Some("disk full".into()));
     web_tls.failed(Failure::Attempt("x".into()), 60);
     web_tls.bind_failed("y".into());
     web_tls.begin(None);
@@ -39,7 +40,7 @@ fn it_waits_until_both_the_port_and_a_certificate_are_there() {
         (WebTlsState::Waiting, true)
     );
     // With a certificate.
-    web_tls.serving(5_000, None);
+    web_tls.serving(5_000);
     let status = web_tls.status();
     assert_eq!(status.state, WebTlsState::Serving);
     assert_eq!(status.not_after, Some(5_000));
@@ -70,7 +71,7 @@ fn a_missing_token_is_a_state_of_its_own_until_a_certificate_is_served() {
     web_tls.bound(addr());
     assert_eq!(web_tls.status().state, WebTlsState::NoToken);
     // With an old certificate it is a failed renewal.
-    web_tls.serving(5_000, None);
+    web_tls.serving(5_000);
     web_tls.failed(Failure::NoToken, 300);
     assert_eq!(web_tls.status().state, WebTlsState::ServingRenewalFailed);
 }
@@ -82,7 +83,7 @@ fn a_failed_renewal_keeps_the_served_certificate_on_the_status() {
     web_tls.bound(addr());
     assert!(web_tls.failed(Failure::Attempt("HTTP 500".into()), 60));
     assert_eq!(web_tls.status().state, WebTlsState::Waiting);
-    web_tls.serving(5_000, None);
+    web_tls.serving(5_000);
     assert!(web_tls.failed(Failure::Attempt("HTTP 500".into()), 60));
     assert!(web_tls.failed(Failure::Attempt("HTTP 502".into()), 120));
     let status = web_tls.status();
@@ -90,7 +91,7 @@ fn a_failed_renewal_keeps_the_served_certificate_on_the_status() {
     assert_eq!(status.not_after, Some(5_000));
     assert_eq!(status.last_error.as_deref(), Some("HTTP 502"));
     assert_eq!(status.next_attempt, Some(120));
-    web_tls.serving(9_000, None);
+    web_tls.serving(9_000);
     let status = web_tls.status();
     assert_eq!(status.state, WebTlsState::Serving);
     assert_eq!((status.last_error, status.next_attempt), (None, None));
@@ -100,7 +101,8 @@ fn a_failed_renewal_keeps_the_served_certificate_on_the_status() {
 fn a_taken_port_is_the_first_thing_named() {
     let web_tls = WebTls::default();
     web_tls.begin(Some(NAME));
-    web_tls.serving(5_000, Some("disk full".into()));
+    web_tls.serving(5_000);
+    web_tls.stored(Some("disk full".into()));
     assert_eq!(web_tls.status().last_error.as_deref(), Some("disk full"));
     web_tls.failed(Failure::Attempt("HTTP 500".into()), 60);
     assert_eq!(web_tls.status().last_error.as_deref(), Some("HTTP 500"));
@@ -111,6 +113,28 @@ fn a_taken_port_is_the_first_thing_named() {
     assert_eq!(status.state, WebTlsState::Waiting);
     web_tls.bound(addr());
     assert_eq!(web_tls.status().last_error.as_deref(), Some("HTTP 500"));
+}
+
+#[test]
+fn a_failure_is_over_once_no_new_certificate_is_needed() {
+    let web_tls = WebTls::default();
+    web_tls.begin(Some(NAME));
+    web_tls.bound(addr());
+    web_tls.serving(5_000);
+    web_tls.failed(Failure::StillDue(29), 600);
+    let status = web_tls.status();
+    assert_eq!(status.state, WebTlsState::ServingRenewalFailed);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some(
+            "the new certificate is itself due for renewal (29 days left by this PC's clock): is the clock right?"
+        )
+    );
+    web_tls.settled();
+    let status = web_tls.status();
+    assert_eq!(status.state, WebTlsState::Serving);
+    assert_eq!(status.not_after, Some(5_000), "still served");
+    assert_eq!((status.last_error, status.next_attempt), (None, None));
 }
 
 #[test]

@@ -3,10 +3,13 @@
 //! slot the TLS listener serves it from ([`ServedCert`]: a new one is swapped
 //! in place, open connections untouched). Ported from fohmixer's `tls.rs`.
 //!
-//! `<data dir>/tls/<name>/` holds `cert.pem` (the chain, the certificate
-//! first), `key.pem` and `account.json` (the ACME account, `acme.rs`). They
-//! are guarded as the database next to them, which holds every other secret
-//! of the node; owner-only on Unix. Never in a log, never on the API.
+//! `<data dir>/tls/<name>/` holds `certificate.pem` (the chain, the
+//! certificate first, then its key) and `account.json` (the ACME account,
+//! `acme.rs`). The chain and its key are ONE file, replaced whole, so a save
+//! that fails at any point leaves the old pair as it was: two files could end
+//! as a new key beside the old chain. They are guarded as the database next
+//! to them, which holds every other secret of the node; owner-only on Unix.
+//! Never in a log, never on the API.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -21,8 +24,7 @@ use rustls::sign::CertifiedKey;
 
 /// The store's folder inside the data folder.
 const TLS_DIR: &str = "tls";
-const CERT_FILE: &str = "cert.pem";
-const KEY_FILE: &str = "key.pem";
+const CERT_FILE: &str = "certificate.pem";
 const ACCOUNT_FILE: &str = "account.json";
 /// A certificate is renewed when it has less than this left: 30 days.
 pub const RENEW_BEFORE_SECS: i64 = 30 * 24 * 60 * 60;
@@ -42,17 +44,21 @@ impl CertInfo {
         self.names.iter().any(|n| n.eq_ignore_ascii_case(name))
     }
 
+    /// Whole days left at `now` (negative once expired).
+    pub fn days_left(&self, now: i64) -> i64 {
+        (self.not_after - now).div_euclid(24 * 60 * 60)
+    }
+
     /// Whether it is due for renewal at `now`.
     pub fn renewal_due(&self, now: i64) -> bool {
         self.not_after - now < RENEW_BEFORE_SECS
     }
 }
 
-/// A chain and its key, as PEM text, and what the certificate covers.
+/// A chain and its key as one PEM text, and what the certificate covers.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Pem {
-    pub chain: String,
-    pub key: String,
+    pub text: String,
     pub info: CertInfo,
 }
 
@@ -65,7 +71,7 @@ impl std::fmt::Debug for Pem {
     }
 }
 
-/// The chain's certificates, in order.
+/// The certificates in `chain`, in order (a key beside them is skipped).
 fn chain_ders(chain: &str) -> Result<Vec<CertificateDer<'static>>, String> {
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(chain.as_bytes())
         .collect::<Result<_, _>>()
@@ -101,28 +107,29 @@ pub fn cert_info(chain: &str) -> Result<CertInfo, String> {
     })
 }
 
-/// `chain` and `key` as rustls serves them, on ring: a key that is not the
-/// certificate's is an error.
-pub fn certified_key(chain: &str, key: &str) -> Result<Arc<CertifiedKey>, String> {
-    let certs = chain_ders(chain)?;
-    let key = PrivateKeyDer::from_pem_slice(key.as_bytes())
+/// The chain and key in `text` as rustls serves them, on ring: a key that is
+/// not the certificate's is an error.
+pub fn certified_key(text: &str) -> Result<Arc<CertifiedKey>, String> {
+    let certs = chain_ders(text)?;
+    let key = PrivateKeyDer::from_pem_slice(text.as_bytes())
         .map_err(|e| format!("the private key does not parse: {e}"))?;
     CertifiedKey::from_der(certs, key, &rustls::crypto::ring::default_provider())
         .map(Arc::new)
         .map_err(|e| format!("the certificate and the key do not go together: {e}"))
 }
 
-/// A checked chain and key: they parse, go together, and cover `name`.
-pub fn checked(chain: String, key: String, name: &str) -> Result<Pem, String> {
-    certified_key(&chain, &key)?;
-    let info = cert_info(&chain)?;
+/// The checked chain and key of `text`: they parse, go together, and cover
+/// `name`.
+pub fn checked(text: String, name: &str) -> Result<Pem, String> {
+    certified_key(&text)?;
+    let info = cert_info(&text)?;
     if !info.covers(name) {
         return Err(format!(
             "the certificate names {:?}, not {name}",
             info.names
         ));
     }
-    Ok(Pem { chain, key, info })
+    Ok(Pem { text, info })
 }
 
 /// The certificate new connections get, whatever name they ask for; none
@@ -133,7 +140,7 @@ pub struct ServedCert(RwLock<Option<Arc<CertifiedKey>>>);
 impl ServedCert {
     /// Serve `pem` from the next connection on.
     pub fn set(&self, pem: &Pem) -> Result<(), String> {
-        let key = certified_key(&pem.chain, &pem.key)?;
+        let key = certified_key(&pem.text)?;
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(key);
         Ok(())
     }
@@ -188,6 +195,15 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
+/// Runs `work` on a blocking thread: flushing a file to the disk can take
+/// long, and the async threads also serve the playback's API.
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|e| Err(io::Error::other(e)))
+}
+
 /// `<data dir>/tls/<name>/`.
 #[derive(Debug, Clone)]
 pub struct CertStore {
@@ -207,44 +223,47 @@ impl CertStore {
         self.dir.join(CERT_FILE)
     }
 
-    pub fn key_path(&self) -> PathBuf {
-        self.dir.join(KEY_FILE)
-    }
-
     pub fn account_path(&self) -> PathBuf {
         self.dir.join(ACCOUNT_FILE)
     }
 
     /// The stored chain and key for `name`: `Ok(None)` when there is none,
-    /// an error when they cannot be read, do not parse, do not go together or
-    /// do not cover `name`.
-    pub fn load(&self, name: &str) -> Result<Option<Pem>, String> {
-        let read = |path: PathBuf| {
-            read_optional(&path).map_err(|e| format!("reading {}: {e}", path.display()))
-        };
-        match (read(self.cert_path())?, read(self.key_path())?) {
-            (Some(chain), Some(key)) => checked(chain, key, name).map(Some),
-            _ => Ok(None),
-        }
+    /// an error when the file cannot be read, does not parse, or holds a pair
+    /// that does not go together or does not cover `name`.
+    pub async fn load(&self, name: &str) -> Result<Option<Pem>, String> {
+        let path = self.cert_path();
+        let shown = path.display().to_string();
+        let text = on_disk(move || read_optional(&path))
+            .await
+            .map_err(|e| format!("reading {shown}: {e}"))?;
+        text.map(|text| checked(text, name)).transpose()
     }
 
-    /// Stores a checked chain and key: the key first, then the chain (a crash
-    /// between them leaves a pair `load` refuses, never half a file).
-    pub fn save(&self, pem: &Pem) -> io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
-        replace_private(&self.key_path(), pem.key.as_bytes())?;
-        replace_private(&self.cert_path(), pem.chain.as_bytes())
+    /// Stores a checked chain and key, whole or not at all: a save that fails
+    /// leaves the stored pair as it was.
+    pub async fn save(&self, pem: &Pem) -> io::Result<()> {
+        self.replace(self.cert_path(), pem.text.clone().into_bytes())
+            .await
     }
 
     /// The stored ACME account's JSON.
-    pub fn account(&self) -> io::Result<Option<String>> {
-        read_optional(&self.account_path())
+    pub async fn account(&self) -> io::Result<Option<String>> {
+        let path = self.account_path();
+        on_disk(move || read_optional(&path)).await
     }
 
     /// Stores the ACME account's JSON.
-    pub fn save_account(&self, json: &[u8]) -> io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
-        replace_private(&self.account_path(), json)
+    pub async fn save_account(&self, json: Vec<u8>) -> io::Result<()> {
+        self.replace(self.account_path(), json).await
+    }
+
+    async fn replace(&self, path: PathBuf, data: Vec<u8>) -> io::Result<()> {
+        let dir = self.dir.clone();
+        on_disk(move || {
+            std::fs::create_dir_all(&dir)?;
+            replace_private(&path, &data)
+        })
+        .await
     }
 }
 
