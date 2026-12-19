@@ -9,8 +9,11 @@
 //! The Dante subnets are the env `DANTE_SUBNET` (one IPv4 CIDR or a comma
 //! list, read once at start; a malformed value is one WARN and ignored)
 //! plus, always, the subnet of each enabled `type: dante` audio output's
-//! `ip`, taken from the host interface that holds that address. With
-//! neither, nothing is refused.
+//! `ip`, taken from the host interface that holds that address. An address
+//! no interface holds right now keeps the subnet the last set had for it
+//! (a Dante leg that drops its address for a while), else it is refused as
+//! itself, a `/32`, until an interface shows its prefix (#357: the NDI
+//! address watch reads the same set). With neither, nothing is refused.
 //!
 //! This file is the pure part (CIDR, containment, the set); the live
 //! guard, the accept filter and the refresh task are in
@@ -93,21 +96,34 @@ pub fn dante_ips(entries: &[OutputEntry]) -> Vec<Ipv4Addr> {
         .collect()
 }
 
-/// The refused set: the env's subnets, then the subnet of every interface
-/// address `(ip, prefix)` that is a Dante output's address, each once.
+/// The refused set: the env's subnets, then for every Dante output's
+/// address the subnet of each interface address `(ip, prefix)` that is it,
+/// each once. An address no interface holds takes the subnet of `kept` (the
+/// last set) that contains it, else itself as a `/32`.
 pub fn refused_set(
     env: &[Cidr],
     dante: &[Ipv4Addr],
     ifaces: &[(Ipv4Addr, u8)],
-    _kept: &[Cidr],
+    kept: &[Cidr],
 ) -> Vec<Cidr> {
     let mut set = env.to_vec();
     for ip in dante {
-        for &(addr, prefix) in ifaces {
-            if addr == *ip
-                && let Some(cidr) = Cidr::new(addr, prefix)
-                && !set.contains(&cidr)
-            {
+        let held: Vec<Cidr> = ifaces
+            .iter()
+            .filter(|(addr, _)| addr == ip)
+            .filter_map(|&(addr, prefix)| Cidr::new(addr, prefix))
+            .collect();
+        let subnets = if held.is_empty() {
+            let kept_one = kept.iter().copied().find(|net| net.contains(*ip));
+            kept_one
+                .or_else(|| Cidr::new(*ip, 32))
+                .into_iter()
+                .collect()
+        } else {
+            held
+        };
+        for cidr in subnets {
+            if !set.contains(&cidr) {
                 set.push(cidr);
             }
         }

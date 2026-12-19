@@ -108,8 +108,14 @@ only the second line.
   or a comma list, read ONCE at start; one bad item = the whole value
   ignored with one WARN) PLUS, always, the subnet of each enabled
   `type: dante` output's `ip`, its prefix from the host interface that
-  holds that address (`if_addrs` `prefixlen`; an address no interface holds
-  adds nothing). Neither = nothing refused. An IPv4-mapped IPv6 local
+  holds that address (`if_addrs` `prefixlen`). #357: an address no
+  interface holds right now keeps the subnet of the LAST set that contains
+  it (`refused_set`'s `kept`, the live guard passes its own set), else it
+  is refused as itself, a `/32`, until an interface shows its prefix — a
+  Dante leg that drops its address (resolume-snv, 19.12.2026, 9 s) left the
+  set empty, the guard refused nothing and the NDI address watch, which
+  reads the same set, re-initialised for the Dante address. A disabled
+  output or a moved `ip` drops the kept subnet. Neither = nothing refused. An IPv4-mapped IPv6 local
   address counts as its IPv4 one.
 - **Live** (`dante_guard_live.rs`): one process-wide `DanteGuard`
   (`global()`), refreshed every 10 s by `start` (spawned in `lib.rs`; the

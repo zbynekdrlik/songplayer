@@ -244,6 +244,18 @@ a settings change shows its standby as before. The source list
 (`run_input_config_task`) takes the span current at each find
 (`ndi_runtime::holders::receive_now`). Tests: `ndi_input_tests_follow.rs`.
 
+The address watch (`ndi_runtime::addresses`, 1 s poll) judges each address
+with the Dante guard's set (`dante_guard::global().subnets()`), which keeps
+a Dante address's subnet while the address is away (`lan-mdns.md`). Live
+test of an address change on a box: NEVER add a static IP to a
+DHCP-enabled adapter (`New-NetIPAddress` on resolume-snv's `Ethernet 4`,
+19.12.2026 05:11 CET: the DHCP address and the default route went, the
+box was off the LAN for 2.5 min, Dante70 lost its address for 9 s and cg
+OBS's NDI senders stopped announcing until camera-box relaunched OBS). The
+re-init itself is proven on a hosted runner (the rebind probe) and by
+`POST /api/v1/program/ndi-reinit`; an address change on a box needs the
+owner's window and a path that leaves the LAN address alone.
+
 ## Settings, API, UI
 
 - Keys:
