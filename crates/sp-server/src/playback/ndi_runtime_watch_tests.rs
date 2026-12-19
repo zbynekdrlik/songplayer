@@ -53,6 +53,11 @@ fn the_17_december_boot_asks_once_five_seconds_after_the_lease() {
         "the init's read"
     );
     assert_eq!(
+        control.status().bound,
+        vec![DANTE, APIPA],
+        "what the span could bind"
+    );
+    assert_eq!(
         w.step(set(&[DANTE, APIPA]), 1_000, &control, &dante()),
         None
     );
@@ -88,6 +93,7 @@ fn the_17_december_boot_asks_once_five_seconds_after_the_lease() {
         None,
         "the re-init's read"
     );
+    assert_eq!(control.status().bound, vec![DANTE, LAN]);
     for t in [50_000, 100_000] {
         assert_eq!(
             w.step(set(&[DANTE, LAN]), t, &control, &dante()),

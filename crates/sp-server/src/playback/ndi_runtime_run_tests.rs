@@ -145,6 +145,7 @@ fn the_supervisor_starts_the_first_span_at_once_then_one_per_request() {
             last_reason: None,
             last_gap_ms: None,
             start_failures: 0,
+            bound: vec![],
         },
         "the first span is no re-init"
     );

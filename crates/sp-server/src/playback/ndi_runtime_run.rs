@@ -40,6 +40,9 @@ pub struct RuntimeStatus {
     pub last_gap_ms: Option<u64>,
     /// Failed span starts since the start.
     pub start_failures: u64,
+    /// The PC's IPv4 addresses read for the current span (the address
+    /// watch's init read): what the runtime could bind.
+    pub bound: Vec<std::net::Ipv4Addr>,
 }
 
 struct Control {

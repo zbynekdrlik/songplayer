@@ -56,6 +56,7 @@ impl AddressWatch {
         if status.state == "running" && status.epoch != self.seen_epoch {
             self.seen_epoch = status.epoch;
             self.asked = false;
+            control.update(|s| s.bound = addrs.iter().copied().collect());
             match self.watch.as_mut() {
                 Some(watch) => watch.reinitialized(addrs, now_ms),
                 None => self.watch = Some(Watch::new(addrs, now_ms)),

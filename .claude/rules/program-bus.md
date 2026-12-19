@@ -424,8 +424,12 @@ side does (`program_output_ndi.rs`, an impl split of `ProgramOutput`;
   before b; `TraceWriter::record_sent`).
 - `GET /api/v1/program` → `ndi {setting, source, delay_slots, fourcc,
   repeats, readback_late, feed_coalesced, switches, readback_us_p99,
-  uyvy_us_p99}` (`api/program_tests_ndi.rs`; #388: `fourcc` is `UYVA`
-  from both sources); the mock serves the shape with `source: "cpu"`.
+  uyvy_us_p99, discoverable, runtime}` (`api/program_tests_ndi.rs`; #388:
+  `fourcc` is `UYVA` from both sources; #357: `runtime` = the
+  `ndi-runtime` supervisor `{state, epoch, reinits, last_reason,
+  last_gap_ms, start_failures, bound}`, `null` without the NDI SDK, also on
+  `GET /api/v1/program/ndi-runtime`); the mock serves the shape with
+  `source: "cpu"`.
 
 ### Transparent bars on NDI (#388)
 

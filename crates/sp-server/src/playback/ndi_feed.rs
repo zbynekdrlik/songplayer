@@ -41,6 +41,7 @@ use sp_core::genlock::{GENLOCK_GRID_FPS, grid_index_100ns};
 
 use crate::playback::frame_buf::{PerSize, SharedFrame};
 use crate::playback::ndi_discover::{DiscoverStatus, NdiDiscover};
+use crate::playback::ndi_runtime::run::RuntimeStatus;
 pub use crate::playback::program_canvas::uyva::uyva_len;
 use crate::playback::program_max::Window;
 
@@ -384,6 +385,14 @@ pub struct NdiStatus {
     pub uyvy_us_p99: u64,
     /// #305 item 3: whether the network lists `SP-program`.
     pub discoverable: DiscoverStatus,
+    /// #357: the `ndi-runtime` supervisor (`null` without the NDI SDK).
+    pub runtime: Option<RuntimeStatus>,
+}
+
+/// #357: the `ndi-runtime` supervisor's state now.
+#[cfg_attr(test, mutants::skip)] // the cell is set only with the NDI runtime: `None` in every test
+fn runtime_status() -> Option<RuntimeStatus> {
+    crate::playback::ndi_runtime::run::installed().map(|ndi| ndi.control.status())
 }
 
 /// The box's monotonic clock in µs, the one both threads read for a late
@@ -505,6 +514,7 @@ impl NdiFeed {
             readback_us_p99: windows.0.p99(),
             uyvy_us_p99: windows.1.p99(),
             discoverable: self.discover.status(),
+            runtime: runtime_status(),
         }
     }
 }
