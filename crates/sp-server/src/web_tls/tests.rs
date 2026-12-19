@@ -12,6 +12,7 @@ use super::cloudflare::double::Shared as CfApi;
 use super::test_certs::{DAY, TestCa, connect, handshake, now};
 use super::*;
 use crate::db::models::set_setting;
+use crate::exit_wait::wait_ended;
 
 const NAME: &str = "sp.example.org";
 const OTHER: &str = "other.example.org";
@@ -105,7 +106,10 @@ impl Rig {
     async fn end(mut self) {
         self.shutdown.send(()).unwrap();
         let task = self.task.take().unwrap();
-        assert!(wait_ended(task, EXIT_WAIT).await, "it ends in time");
+        assert!(
+            wait_ended("https", task, EXIT_WAIT).await,
+            "it ends in time"
+        );
     }
 }
 
@@ -330,15 +334,11 @@ async fn the_exit_waits_until_the_challenge_record_is_gone() {
     assert!(cf_api.lock().unwrap().records.is_empty());
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_exit_never_waits_longer_than_its_bound() {
+/// The wait itself is `exit_wait`'s.
+#[test]
+fn the_exit_waits_longer_than_the_task_s_own_waits() {
     let longest = CLEAN_UP_WAIT.max(DRAIN_WAIT);
     assert!(longest < EXIT_WAIT && EXIT_WAIT <= Duration::from_secs(6));
-    let from = tokio::time::Instant::now();
-    let stuck = tokio::spawn(std::future::pending::<()>());
-    assert!(!wait_ended(stuck, EXIT_WAIT).await);
-    assert_eq!(from.elapsed().as_secs(), EXIT_WAIT.as_secs());
-    assert!(wait_ended(tokio::spawn(async {}), EXIT_WAIT).await);
 }
 
 /// Children inherit what is inheritable: an inheritable listening socket would

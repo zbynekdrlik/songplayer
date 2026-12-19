@@ -62,7 +62,7 @@ notebook could share its screen only through the Cloudflare tunnel.
 - `mod.rs` `run`: follows the settings; one `Serving` (its port task + its
   keeper task) per name, stopped (open requests ≤ 2 s, the keeper ≤ 5 s)
   before the next name starts. The app's exit waits for it ≤ 6 s
-  (`wait_ended`), so a cut-off attempt's challenge record is gone. The
+  (`exit_wait::wait_ended`), so a cut-off attempt's challenge record is gone. The
   port is opened at once, before there is a certificate (a taken port shows
   early; a handshake without a certificate is refused at once), tried again
   every minute.

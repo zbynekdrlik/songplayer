@@ -18,6 +18,7 @@ mod embedded_scripts; // #207: the Python tool scripts a worker writes into tool
 mod engine_command;
 mod engine_dispatch;
 pub use engine_command::EngineCommand;
+pub mod exit_wait; // #404, #317: the exit's bounded wait for a task that puts something back
 pub mod gemini_api; // #136: the Gemini key-list contract every Gemini caller shares
 pub mod log_rotate; // #261: the crash records and the ASIO host's log rotate to .1 at 10 MiB
 pub mod lyrics;
@@ -816,7 +817,7 @@ pub async fn start(
     playback::program_max::stop_and_wait(program_max, playback::program_max::MAX_STOP_WAIT).await;
     // #404: it was told to stop with :8920; a certificate attempt it cut off
     // still removes its DNS record.
-    web_tls::wait_ended(https, web_tls::EXIT_WAIT).await;
+    exit_wait::wait_ended("https", https, web_tls::EXIT_WAIT).await;
     info!("server stopped");
 
     Ok(())

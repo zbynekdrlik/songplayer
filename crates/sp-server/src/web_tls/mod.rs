@@ -64,8 +64,9 @@ const CLEAN_UP_WAIT: Duration = Duration::from_secs(5);
 /// The longest a stopped name's open requests are waited for (its port is
 /// closed at once).
 const DRAIN_WAIT: Duration = Duration::from_secs(2);
-/// The longest the app's exit waits for the task's end ([`wait_ended`]): its
-/// own waits above, and a little.
+/// The longest the app's exit waits for the task's end
+/// (`exit_wait::wait_ended`), when a cut-off attempt's challenge record is
+/// gone from the DNS: its own waits above, and a little.
 pub const EXIT_WAIT: Duration = Duration::from_secs(6);
 /// The connections the system queues before they are accepted (as `:8920`).
 const BACKLOG: i32 = 128;
@@ -107,20 +108,6 @@ pub fn start(
         acme: Box::new(|name, store| Acme::new(name, store, http::HttpClient::new())),
     };
     tokio::spawn(run(node, shutdown))
-}
-
-/// The app's exit: waits, at most `bound`, until the task that was told to
-/// stop has ended. A challenge record a cut-off attempt left in the DNS is
-/// removed by then; whether it ended in time.
-pub async fn wait_ended(task: JoinHandle<()>, bound: Duration) -> bool {
-    let ended = tokio::time::timeout(bound, task).await.is_ok();
-    if !ended {
-        warn!(
-            bound_s = bound.as_secs(),
-            "https: not stopped in time - the process ends anyway"
-        );
-    }
-    ended
 }
 
 /// The two settings as stored: the name (`None` = off) and the token.
