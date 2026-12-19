@@ -444,6 +444,7 @@ const SECRET_SETTINGS = [
   "gemini_api_key",
   "obs_websocket_password",
   "peer_api_key",
+  "acme_cf_token",
 ];
 const SECRET_SETTING_SUFFIXES = ["_key", "_token", "_password", "_secret"];
 
@@ -1939,6 +1940,57 @@ function airplayRefusal(body) {
   return null;
 }
 
+// #404: the node's https name and its Cloudflare token, as
+// `sp_core::web_tls::checked`.
+function webTlsRefusal(body) {
+  const name = body.web_tls_name === undefined ? "" : String(body.web_tls_name).trim();
+  const label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+  const host = new RegExp(`^(?:${label}\\.){2,}(?=[a-z0-9-]*[a-z])${label}$`);
+  if (name !== "" && (name.length > 253 || !host.test(name))) {
+    return "web_tls_name must be one lower-case host name under a zone (host.example.org), without a scheme, port, path or wildcard";
+  }
+  const token = body.acme_cf_token === undefined ? "" : String(body.acme_cf_token).trim();
+  if (token !== "" && token !== SECRET_MASK && !/^[A-Za-z0-9_-]{20,256}$/.test(token)) {
+    return "acme_cf_token must be 20 to 256 letters, digits, _ or -";
+  }
+  return null;
+}
+
+// #404: `web_tls` on the status: off with no name, no_token with no token,
+// else serving for 60 more days. `/__mock/web-tls {…}` sets fields over it
+// (a failed renewal, a taken port); `{}` or `/__mock/settings-reset` clears
+// them.
+let webTlsOverride = {};
+app.post("/__mock/web-tls", (req, res) => {
+  webTlsOverride = req.body ?? {};
+  res.json(webTlsStatus());
+});
+function webTlsStatus() {
+  const name = String(settings.web_tls_name ?? "").trim();
+  const off = {
+    name: null,
+    state: "off",
+    listening: false,
+    not_after: null,
+    last_error: null,
+    next_attempt: null,
+  };
+  if (name === "") return off;
+  const now = Math.floor(Date.now() / 1000);
+  const status =
+    String(settings.acme_cf_token ?? "").trim() === ""
+      ? {
+          ...off,
+          name,
+          state: "no_token",
+          listening: true,
+          last_error: "no Cloudflare token (acme_cf_token) to get a certificate with",
+          next_attempt: now + 300,
+        }
+      : { ...off, name, state: "serving", listening: true, not_after: now + 60 * 86_400 };
+  return { ...status, ...webTlsOverride };
+}
+
 // #364: a phone casting (`/__mock/airplay-casting {on}`, cleared by
 // `/__mock/settings-reset`): the packet counters move on every read, so the
 // status the page polls changes every second, as on the box.
@@ -2038,6 +2090,7 @@ app.patch("/api/v1/settings", (req, res) => {
     presentationGainRefusal(req.body) ??
     ndiGainRefusal(req.body) ??
     airplayRefusal(req.body) ??
+    webTlsRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -2065,7 +2118,9 @@ app.patch("/api/v1/settings", (req, res) => {
       key === "presentation_gain_db" ||
       key === "program_ndi_gain_db" ||
       key === "airplay_name" ||
-      key === "airplay_pin"
+      key === "airplay_pin" ||
+      key === "web_tls_name" ||
+      key === "acme_cf_token"
     ) {
       // stored trimmed, as `format::checked` / `presentation_gain::checked` do
       settings[key] = String(value).trim();
@@ -2096,6 +2151,7 @@ app.post("/__mock/settings-reset", (_req, res) => {
   failModes.settings = false;
   failModes["asio-drivers"] = false;
   airplayCastingSince = null;
+  webTlsOverride = {};
   settingsNextGet = null;
   outputsSkipped.clear();
   asioHeld.clear();
@@ -2472,6 +2528,8 @@ app.get("/api/v1/status", (_req, res) => {
     lan_url: "http://sp.local:8920",
     lan_ip: "10.77.9.201",
     dante_refusals: { http: 0 },
+    // #404: the node's own HTTPS on :443.
+    web_tls: webTlsStatus(),
     // #229 item C: the node's name and its paid-AI switch, as the server
     // (`paid_ai_held` = the kinds held while off; the mock's lyrics and
     // metadata always are).

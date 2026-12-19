@@ -26,7 +26,7 @@ const CF_SECRET: &str = "cf-secret-example";
 /// A retired credential a node's database can still hold.
 const RETIRED: &str = "replicate_api_token";
 
-/// Every secret the tests seed, in clear: the three on `SECRET_SETTINGS` and
+/// Every secret the tests seed, in clear: the four on `SECRET_SETTINGS` and
 /// a retired one.
 const SECRETS: &[(&str, &str)] = &[
     (
@@ -35,6 +35,10 @@ const SECRETS: &[(&str, &str)] = &[
     ),
     (SETTING_OBS_WEBSOCKET_PASSWORD, "example-obs-pass"),
     (SETTING_PEER_API_KEY, KEY),
+    (
+        sp_core::web_tls::SETTING_ACME_CF_TOKEN,
+        "example-acme-token-for-tests",
+    ),
     (RETIRED, "example-replicate-token"),
 ];
 
@@ -91,7 +95,7 @@ async fn get_text(state: &AppState) -> String {
 }
 
 /// Every setting `GET /api/v1/settings` answers.
-async fn get_all(state: &AppState) -> HashMap<String, String> {
+pub(super) async fn get_all(state: &AppState) -> HashMap<String, String> {
     serde_json::from_str(&get_text(state).await).unwrap()
 }
 

@@ -269,3 +269,6 @@ mod tests_audio;
 #[cfg(test)]
 #[path = "settings_tests_gain.rs"]
 mod tests_gain;
+#[cfg(test)]
+#[path = "settings_tests_web_tls.rs"]
+mod tests_web_tls;
