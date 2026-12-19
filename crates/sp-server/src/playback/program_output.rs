@@ -679,6 +679,7 @@ impl super::PlaybackEngine {
         let ndi = self.ndi.clone();
         if let Some(ndi) = &ndi {
             super::ndi_runtime::run::spawn_supervisor(ndi.clone());
+            super::ndi_runtime::addresses::spawn_watch(ndi.clone());
         }
         #[cfg(windows)]
         {

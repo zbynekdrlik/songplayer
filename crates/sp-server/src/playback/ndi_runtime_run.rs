@@ -131,7 +131,7 @@ impl RuntimeControl {
         self.lock().status.clone()
     }
 
-    fn update(&self, f: impl FnOnce(&mut RuntimeStatus)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut RuntimeStatus)) {
         f(&mut self.lock().status);
     }
 }
