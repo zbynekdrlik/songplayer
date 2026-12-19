@@ -142,11 +142,11 @@ pub(crate) fn WebTlsFields(state: WebTlsChoice) -> impl IntoView {
                     on:input=move |ev| state.token.set(event_target_value(&ev))
                 />
             </label>
-            <span class="settings-error" data-testid="settings-web-tls-error">{refused}</span>
-            <span class="settings-hint" data-testid="settings-web-tls-state" title=why>
+            <p class="settings-error" data-testid="settings-web-tls-error">{refused}</p>
+            <p class="settings-hint" data-testid="settings-web-tls-state" title=why>
                 {move || read.with(|r| line_of(r.as_ref()))}
-            </span>
-            <span class="settings-hint">{NAME_TOOLTIP_SK}</span>
+            </p>
+            <p class="settings-hint">{NAME_TOOLTIP_SK}</p>
         </fieldset>
     }
 }
