@@ -8,7 +8,6 @@
 //! drain and publish it as the supervisor does.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,10 +15,9 @@ use std::time::{Duration, Instant};
 use sp_ndi::test_util::MockNdiBackend;
 use sp_ndi::{AudioFrame, FourCCVideoType, NdiBackend, NdiError, NdiSender, PixelFormat};
 
-use super::{
-    CLOSE_THREAD, EpochNow, Made, OPEN_RETRY_PASSES, OPEN_THREAD, OpenSender, SenderFollow,
-};
+use super::{CLOSE_THREAD, OPEN_THREAD, SenderFollow};
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::ndi_runtime::follow::{EpochNow, Open, SpanFollow};
 use crate::playback::ndi_runtime::link::NdiLink;
 use crate::playback::program_bus::{PROGRAM_NDI_NAME, ProgramJob};
 use crate::playback::program_output::ProgramOutput;
@@ -179,46 +177,32 @@ impl Rig {
         let link = self.link.clone();
         let epoch: EpochNow = Arc::new(move || link.epoch());
         let (link, ndi, afters) = (self.link.clone(), self.ndi.clone(), self.afters.clone());
-        let open: OpenSender<ThreadNdi> = Arc::new(move |after| {
+        let open: Open<NdiSender<ThreadNdi>> = Arc::new(move |after| {
             afters.lock().unwrap().push(after);
             let (epoch, _span) = link.wait_runtime(after)?;
             NdiSender::new_with_clocking(ndi.clone(), PROGRAM_NDI_NAME, false, false)
                 .ok()
                 .map(|s| (epoch, s))
         });
-        SenderFollow::new(epoch, open)
+        SpanFollow::new(epoch, open, OPEN_THREAD)
     }
 }
 
-fn submitter() -> FrameSubmitter<ThreadNdi> {
-    FrameSubmitter::detached(30, 1)
-}
-
-/// One pair on the submitter (a 2×2 NV12 black, one silent block).
-fn submit_one(sub: &mut FrameSubmitter<ThreadNdi>, stamp: i64) {
-    let video = SharedFrame::new(vec![16, 16, 16, 16, 128, 128]);
-    let audio = [AudioFrame {
-        data: vec![0.0; 4],
-        channels: 2,
-        sample_rate: 48_000,
-        timecode_100ns: None,
-    }];
-    sub.submit_frame_at_boundary_owned(2, 2, 2, video, &audio, stamp, stamp, PixelFormat::Nv12);
-}
-
-/// Run passes of `step` (one per ms of real time, on the grid thread) until
-/// `done` holds, bounded.
+/// Pass until `done` holds (the loop's follow, 1 ms apart), bounded.
 fn pass_until(
-    follow: &mut SenderFollow<ThreadNdi>,
-    sub: &mut FrameSubmitter<ThreadNdi>,
-    mut done: impl FnMut(&FrameSubmitter<ThreadNdi>) -> bool,
+    out: &mut ProgramOutput<ThreadNdi>,
+    mut done: impl FnMut(&ProgramOutput<ThreadNdi>) -> bool,
 ) {
     let start = Instant::now();
-    while !done(sub) {
+    while !done(out) {
         assert!(start.elapsed() < BOUND, "the follow never got there");
-        follow.step(sub);
+        out.follow_ndi();
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+fn attached(out: &ProgramOutput<ThreadNdi>) -> bool {
+    out.submitter.is_attached()
 }
 
 /// Run `body` on a thread named like the production grid thread.
@@ -231,36 +215,38 @@ fn on_grid<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
         .unwrap()
 }
 
+/// Every create and destroy on the rig's backend.
+type Events = Vec<(String, &'static str, usize)>;
+
 #[test]
 fn the_first_sender_is_made_off_the_grid_once_a_span_is_published() {
     let rig = Rig::new();
-    let mut follow = rig.follow();
-    let (link, ndi) = (rig.link.clone(), rig.ndi.clone());
-    let (follow_back, skipped, events) = on_grid(move || {
-        let mut sub = submitter();
-        for b in 0..20 {
-            follow.step(&mut sub);
-            submit_one(&mut sub, b);
+    let (follow, ndi, link) = (rig.follow(), rig.ndi.clone(), rig.link.clone());
+    let (skipped, counts, events): (u64, (u64, u64), Events) = on_grid(move || {
+        let mut out = ProgramOutput::fhd_detached().with_follow(follow);
+        for b in 0..5 {
+            out.follow_ndi();
+            out.submit(ProgramJob::Standby { stamp_100ns: b });
         }
-        assert!(!sub.is_attached(), "no span, no sender");
-        let skipped = sub.skipped();
+        assert!(!attached(&out), "no span, no sender");
+        let skipped = out.ndi_skipped();
         link.publish(Arc::new(1));
-        pass_until(&mut follow, &mut sub, |s| s.is_attached());
-        submit_one(&mut sub, 100);
+        pass_until(&mut out, attached);
+        out.submit(ProgramJob::Standby { stamp_100ns: 10 });
         assert_eq!(ndi.inner.video_timecodes().len(), 1, "sent once attached");
         for _ in 0..20 {
-            follow.step(&mut sub);
+            out.follow_ndi();
         }
-        assert!(sub.is_attached(), "a sender of the current span stays");
-        assert!(follow.pending.is_none(), "no open helper while attached");
-        // Read before the rig's own teardown drops the submitter here.
-        (follow, skipped, ndi.events())
+        assert!(attached(&out), "a sender of the current span stays");
+        // Read before the rig's own teardown drops the output here.
+        let counts = out.follow.as_ref().map(SpanFollow::counts);
+        (skipped, counts.unwrap(), ndi.events())
     });
     assert_eq!(
-        skipped, 20,
+        skipped, 5,
         "every pair with no sender is skipped and counted"
     );
-    assert_eq!(follow_back.counts(), (0, 1));
+    assert_eq!(counts, (0, 1));
     assert_eq!(events.len(), 1);
     assert_eq!((events[0].0.as_str(), events[0].1), (OPEN_THREAD, "create"));
     assert_eq!(
@@ -274,38 +260,39 @@ fn the_first_sender_is_made_off_the_grid_once_a_span_is_published() {
 fn a_moved_epoch_destroys_the_old_sender_before_the_new_one_exists_and_never_on_the_grid() {
     let rig = Rig::new();
     rig.link.publish(Arc::new(1));
-    let mut follow = rig.follow();
-    let (link, ndi) = (rig.link.clone(), rig.ndi.clone());
-    let (follow_back, events) = on_grid(move || {
-        let mut sub = submitter();
-        pass_until(&mut follow, &mut sub, |s| s.is_attached());
-        submit_one(&mut sub, 1);
+    let (follow, ndi, link) = (rig.follow(), rig.ndi.clone(), rig.link.clone());
+    let (counts, events, sent): ((u64, u64), Events, usize) = on_grid(move || {
+        let mut out = ProgramOutput::fhd_detached().with_follow(follow);
+        pass_until(&mut out, attached);
+        out.submit(ProgramJob::Standby { stamp_100ns: 1 });
         link.drain();
-        follow.step(&mut sub);
-        assert!(
-            !sub.is_attached(),
-            "let go at the first pass after the drain"
-        );
-        submit_one(&mut sub, 2);
-        assert_eq!(sub.skipped(), 1);
-        // The supervisor publishes only once the old span is gone, i.e. after
-        // the destroy: wait for it as it does.
+        out.follow_ndi();
+        assert!(!attached(&out), "let go at the first pass after the drain");
+        out.submit(ProgramJob::Standby { stamp_100ns: 2 });
+        assert_eq!(out.ndi_skipped(), 1);
+        // The supervisor publishes only once the old span is gone, i.e.
+        // after the destroy: wait for it as it does.
         let start = Instant::now();
         while !ndi.events().iter().any(|e| e.1 == "destroy") {
             assert!(
                 start.elapsed() < BOUND,
                 "the old sender was never destroyed"
             );
-            follow.step(&mut sub);
+            out.follow_ndi();
             std::thread::sleep(Duration::from_millis(1));
         }
         link.publish(Arc::new(2));
-        pass_until(&mut follow, &mut sub, |s| s.is_attached());
-        submit_one(&mut sub, 3);
-        // Read before the rig's own teardown drops the submitter here.
-        (follow, ndi.events())
+        pass_until(&mut out, attached);
+        out.submit(ProgramJob::Standby { stamp_100ns: 3 });
+        // Read before the rig's own teardown drops the output here.
+        let counts = out.follow.as_ref().map(SpanFollow::counts);
+        (
+            counts.unwrap(),
+            ndi.events(),
+            ndi.inner.video_timecodes().len(),
+        )
     });
-    assert_eq!(follow_back.counts(), (1, 2));
+    assert_eq!(counts, (1, 2));
     let kinds: Vec<(&str, &str)> = events.iter().map(|e| (e.0.as_str(), e.1)).collect();
     assert_eq!(
         kinds,
@@ -316,125 +303,56 @@ fn a_moved_epoch_destroys_the_old_sender_before_the_new_one_exists_and_never_on_
         ],
         "the old one destroyed off the grid, then the new one made, never two alive"
     );
-    assert!(
-        events.iter().all(|e| e.0 != GRID),
-        "no create or destroy on the grid"
-    );
     assert_eq!(
         rig.afters.lock().unwrap().clone(),
         vec![None, Some(1)],
         "the second open waits for a span newer than the one let go"
     );
-    let tcs = rig.ndi.inner.video_timecodes();
-    assert_eq!(tcs.len(), 2, "the pair while detached was never sent");
+    assert_eq!(sent, 2, "the pair while detached was never sent");
 }
 
 #[test]
 fn the_grid_never_waits_for_a_span_that_is_not_there() {
     let rig = Rig::new();
-    let mut follow = rig.follow();
+    let follow = rig.follow();
     let (tx, rx) = mpsc::channel();
     let _grid = std::thread::Builder::new()
         .name(GRID.into())
         .spawn(move || {
-            let mut sub = submitter();
-            for b in 0..200 {
-                follow.step(&mut sub);
-                submit_one(&mut sub, b);
+            let mut out = ProgramOutput::fhd_detached().with_follow(follow);
+            for _ in 0..200 {
+                out.follow_ndi();
             }
-            let _ = tx.send(sub.skipped());
+            let _ = tx.send(attached(&out));
         })
         .unwrap();
-    assert_eq!(
-        rx.recv_timeout(BOUND)
-            .expect("200 passes while the open helper waits"),
-        200
-    );
+    let got = rx.recv_timeout(BOUND);
+    assert_eq!(got, Ok(false), "200 passes while the open helper waits");
     rig.link.stop(); // let the waiting helper end
 }
 
 #[test]
-fn a_sender_made_on_a_span_already_drained_is_let_go_at_the_next_pass() {
+fn an_output_with_no_follow_keeps_its_sender() {
     let ndi = Arc::new(ThreadNdi::default());
-    let epoch = Arc::new(AtomicU32::new(4));
-    let now = epoch.clone();
-    let epoch_now: EpochNow = Arc::new(move || u64::from(now.load(Ordering::SeqCst)));
-    let maker = ndi.clone();
-    let open: OpenSender<ThreadNdi> = Arc::new(move |_| {
-        NdiSender::new_with_clocking(maker.clone(), PROGRAM_NDI_NAME, false, false)
-            .ok()
-            .map(|s| (3, s))
-    });
-    let mut follow = SenderFollow::new(epoch_now, open);
-    let mut sub = submitter();
-    pass_until(&mut follow, &mut sub, |s| s.is_attached());
-    follow.step(&mut sub);
-    assert!(!sub.is_attached(), "made on epoch 3 while the link reads 4");
-    assert_eq!(follow.counts().0, 1);
+    let sender = NdiSender::new_with_clocking(ndi.clone(), PROGRAM_NDI_NAME, false, false).unwrap();
+    let mut out = ProgramOutput::new(sender, 2, 2);
+    for _ in 0..5 {
+        out.follow_ndi();
+    }
+    assert!(attached(&out));
+    assert_eq!(ndi.events().len(), 1, "created once, never destroyed");
 }
 
-#[test]
-fn an_open_helper_that_dies_is_started_again_after_the_retry_passes() {
-    let calls = Arc::new(AtomicU32::new(0));
-    let counted = calls.clone();
-    let open: OpenSender<ThreadNdi> = Arc::new(move |_| -> Made<ThreadNdi> {
-        counted.fetch_add(1, Ordering::SeqCst);
-        panic!("the open helper dies (a test)");
-    });
-    let mut follow = SenderFollow::new(Arc::new(|| 1), open);
-    let mut sub = submitter();
-    // Until the first helper has died and been seen.
-    let start = Instant::now();
-    let mut passes = 0u32;
-    while follow.retry_in == 0 {
-        assert!(start.elapsed() < BOUND, "the dead helper was never seen");
-        follow.step(&mut sub);
-        passes += 1;
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    for _ in 0..OPEN_RETRY_PASSES {
-        follow.step(&mut sub);
-        // Time for a helper started too early to show in the count.
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        1,
-        "no new helper within the retry passes ({passes} passes before)"
-    );
-    follow.step(&mut sub);
-    let start = Instant::now();
-    while calls.load(Ordering::SeqCst) < 2 {
-        assert!(
-            start.elapsed() < BOUND,
-            "no second helper after the retry passes"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-#[test]
-fn a_helper_that_reads_the_end_starts_no_other() {
-    let calls = Arc::new(AtomicU32::new(0));
-    let counted = calls.clone();
-    let open: OpenSender<ThreadNdi> = Arc::new(move |_| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        None
-    });
-    let mut follow = SenderFollow::new(Arc::new(|| 1), open);
-    let mut sub = submitter();
-    let start = Instant::now();
-    while !follow.stopped {
-        assert!(start.elapsed() < BOUND, "the end was never read");
-        follow.step(&mut sub);
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    for _ in 0..(2 * OPEN_RETRY_PASSES) {
-        follow.step(&mut sub);
-    }
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(follow.pending.is_none());
+/// One pair on a submitter (a 2×2 NV12 black, one silent block).
+fn submit_one(sub: &mut FrameSubmitter<ThreadNdi>, stamp: i64) {
+    let video = SharedFrame::new(vec![16, 16, 16, 16, 128, 128]);
+    let audio = [AudioFrame {
+        data: vec![0.0; 4],
+        channels: 2,
+        sample_rate: 48_000,
+        timecode_100ns: None,
+    }];
+    sub.submit_frame_at_boundary_owned(2, 2, 2, video, &audio, stamp, stamp, PixelFormat::Nv12);
 }
 
 #[test]
@@ -472,21 +390,16 @@ fn detach_hands_out_the_sender_with_its_holdover_and_attach_sends_again() {
 }
 
 #[test]
-fn the_program_output_follows_and_reads_no_receiver_while_detached() {
+fn the_program_output_reads_no_receiver_while_detached() {
     let rig = Rig::new();
     rig.ndi.inner.set_connection_count(2);
-    let mut out: ProgramOutput<ThreadNdi> = ProgramOutput::fhd_detached().with_follow(rig.follow());
+    let mut out = ProgramOutput::fhd_detached().with_follow(rig.follow());
     assert_eq!(out.connections(), 0, "no sender, no receiver");
     assert_eq!(out.ndi_skipped(), 0);
     out.submit(ProgramJob::Standby { stamp_100ns: 1 });
     assert_eq!(out.ndi_skipped(), 1);
     rig.link.publish(Arc::new(1));
-    let start = Instant::now();
-    while out.connections() == 0 {
-        assert!(start.elapsed() < BOUND, "the output never took its sender");
-        out.follow_ndi();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    pass_until(&mut out, |o| o.connections() != 0);
     assert_eq!(out.connections(), 2);
     out.submit(ProgramJob::Standby { stamp_100ns: 2 });
     assert_eq!(out.ndi_skipped(), 1, "sent once attached");
