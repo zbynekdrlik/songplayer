@@ -117,11 +117,16 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   store, used through `airuleset.py secret exec`, keys `*client_id*` /
   `*client_secret*`; `spsnv` refuses it), and Cloudflare 403s Python's
   default User-Agent.
-- **Every real share is a tunnel share** (#360 release review): a browser
-  offers `getDisplayMedia` only in a secure context, and the hall's own
-  addresses (`http://10.77.9.201:8920`, `sp.local`) are plain http, so a
-  notebook shares through `https://spsnv…` / `sp.newlevel.media` at the 1.5 s
-  target; the 400 ms LAN target is the post-deploy gate's own localhost. The
+- **A share is a tunnel share until the node serves its own https** (#360
+  release review, #404): a browser offers `getDisplayMedia` only in a secure
+  context, and the hall's plain addresses (`http://10.77.9.201:8920`,
+  `sp.local`) are none. With `web_tls_name` empty a notebook shares through the
+  tunnel (`https://spsnv…` / `sp.newlevel.media`) at the 1.5 s target, and the
+  400 ms LAN target is only the post-deploy gate's own localhost. With the name
+  set and the LAN's DNS leading it to the box (`web-tls.md`) the same
+  `https://spsnv…` comes straight in on :443, carries no `cf-ray` and so is a
+  LAN share at 400 ms. The page on plain http names that address (`web_tls.name`
+  on the status) with a link, testid `share-https-link`. The
   page's `SendPolicy.status` reads "low" under half the target but never
   above `LOW_MS` 200 ms (a stall the deep buffer rode out is no slow link),
   and a sound-less share waits its path's delay (`ShareInput.path_delay_s`).

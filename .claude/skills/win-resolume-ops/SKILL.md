@@ -25,7 +25,8 @@ triggers:
 - **IP:** 10.77.9.201 (resolume.lan)
 - **User:** Resolume
 - **Services:** OBS (port 4455 WebSocket), Resolume Arena, RemoteOS MCP (port 8090),
-  OBS MCP via supergateway (port 8091), GitHub Actions runner, SongPlayer (port 8920)
+  OBS MCP via supergateway (port 8091), GitHub Actions runner, SongPlayer (port 8920;
+  also its own HTTPS on :443 while `web_tls_name` is set, #404)
 - **SongPlayer data:** `C:\ProgramData\SongPlayer\`
 - **SongPlayer install:** `C:\Program Files\MediaPlayer\` (#361: the exe
   `MediaPlayer.exe` and the task `MediaPlayer`; `C:\Program Files\SongPlayer\`
@@ -92,6 +93,16 @@ Full config (app/policy ids, add/remove an email, rollback, the service-token
 option for automated public-hostname checks) is in `scripts/cloudflare/README.md`.
 The Cloudflare API token lives at `~/.secrets/cloudflare-newlevel-access` on the
 dev box — never echo or commit it.
+
+### The node's own HTTPS on the LAN (`spsnv.newlevel.media` on :443) — #404
+
+While `web_tls_name` is set, SongPlayer itself listens on :443 with its own Let's
+Encrypt certificate, and the church LAN's DNS leads that name straight to the PC
+(no tunnel, no Access). From outside, the same name still goes through the
+tunnel above. What it does now: `GET /api/v1/status` `web_tls` (`state`,
+`last_error`, `next_attempt`), or Nastavenia "Pripojenia". The certificate and
+its key are in `C:\ProgramData\SongPlayer\tls\<name>\`: never print them. How it
+works, how to switch it on and the LAN DNS rule: `.claude/rules/web-tls.md`.
 
 ## MCP tool traps (cost two agents hours on 2026-08-05)
 

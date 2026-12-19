@@ -10,8 +10,11 @@ sp-server advertises `sp.local` (an mDNS A record → the box's routable LAN
 IPv4) so the dashboard stays reachable at `http://sp.local:8920` when the
 church LAN loses internet. `crates/sp-server/src/mdns.rs`, wired in
 `lib.rs::start()`, surfaced on `/api/v1/status` as `lan_url` / `lan_ip`, shown
-by the sp-ui `LanAddress` header component. The internet name
-`sp.newlevel.media` is a SEPARATE concern (behind Cloudflare Access, #155).
+by the HealthBar's LAN segment. Two other names are SEPARATE concerns: the
+internet name `sp.newlevel.media` (the tunnel, behind Cloudflare Access, #155)
+and the node's own https name on :443 (`web_tls_name`, #404, `web-tls.md`:
+resolved by the LAN router's DNS, not by mDNS). `sp.local` stays plain http, so
+it is no secure context (no screen sharing from it).
 
 ## Crates + version-matching gotcha
 
@@ -122,7 +125,10 @@ only the second line.
   audio outputs through `audio_out_config::load`, the interfaces through
   `if_addrs`; a failed read keeps the set, an INFO when it changes).
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`
-  over `TcpListener` whose `accept` loops past refused streams).
+  over `TcpListener` whose `accept` loops past refused streams). #404: the
+  https listener on :443 wraps a second `GuardedListener` on the same guard,
+  so it refuses the Dante leg before the TLS handshake; its refusals count in
+  the same `http` (the WARN's local address names the port).
 - **Visible:** `GET /api/v1/status` `dante_refusals {http}` (the count
   since the start; #410: no `remote` any more); one WARN per minute naming
   the peer and the local address (`warn_due`).
