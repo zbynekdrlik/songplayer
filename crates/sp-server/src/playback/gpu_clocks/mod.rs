@@ -84,7 +84,8 @@ impl GpuClocksStore {
             .clone()
     }
 
-    fn publish(&self, status: GpuClocksStatus) {
+    /// Replaces the status.
+    pub(crate) fn publish(&self, status: GpuClocksStatus) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = status;
     }
 }

@@ -44,10 +44,21 @@ async fn the_route_reports_no_hold_then_the_armed_one() {
     assert!((59..=60).contains(&left), "{left}");
 }
 
-/// #317: `GET /api/v1/status` carries the GPU clocks block (no hold runs in
-/// a test process: the published default).
+/// #317: `GET /api/v1/status` carries what the hold published (the one test
+/// that touches the process-wide store; no hold runs in a test process).
 #[tokio::test]
 async fn the_status_carries_the_gpu_clocks() {
+    use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
+
+    let store = crate::playback::gpu_clocks::global();
+    store.publish(GpuClocksStatus {
+        enabled: true,
+        state: GpuClocksState::Held,
+        graphics_mhz: Some(1785),
+        memory_mhz: Some(9501),
+        since_ms: Some(1_766_000_000_000),
+        error: None,
+    });
     let state = test_state().await;
     let req = Request::builder()
         .uri("/api/v1/status")
@@ -61,11 +72,11 @@ async fn the_status_carries_the_gpu_clocks() {
     assert_eq!(
         json["gpu_clocks"],
         serde_json::json!({
-            "enabled": false,
-            "state": "off",
-            "graphics_mhz": null,
-            "memory_mhz": null,
-            "since_ms": null,
+            "enabled": true,
+            "state": "held",
+            "graphics_mhz": 1785,
+            "memory_mhz": 9501,
+            "since_ms": 1_766_000_000_000_i64,
             "error": null,
         })
     );
