@@ -397,6 +397,19 @@ file twice plays two parts. A picture has none of them.
   `an_item_s_ring_frames_carry_its_mode`, the decoder's
   `the_decoder_names_the_item_s_placement`, mock spec
   `presentation-trim.spec.ts` "an item's placement is chosen …".
+  **Box read (19.12.2026, #392):** a 1080×1920 gradient photo (R = image
+  row, G = image column) uploaded to „test zbynek“, each mode set, the item
+  played again (`play-video`: the mode applies at the next start), cut on
+  program, one picture of each target read on resolume-snv —
+  `C:\ProgramData\SongPlayer\diag\fit392.py SP-program SP-program-MAX`
+  (Spout, through `scripts/wall_spout.py`, the e2e venv's Python) and
+  `diag\ndi392.py "RESOLUME-SNV (SP-program)" <address>` (an NDI 6
+  receiver by ctypes, connected STRAIGHT to the address `GET
+  /api/v1/program` `ndi.discoverable.address` names: no finder, nothing
+  announced, BGRA). Expected: fit = FHD/NDI columns 656–1263 opaque (MAX
+  1312–2527), fill = α 255 with R over the image's middle rows only,
+  stretch = α 255 with R and G over the whole canvas. Then the program
+  back, the item paused and deleted.
 - **#388: a photo is placed WHOLE on every target** (#392 gap 3: the
   default mode `fit`, `Place::Fit`, for every item). MAX fills its width
   with any non-16:9 picture (#267, `gpu-max.md`), which would crop a
