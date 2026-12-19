@@ -59,6 +59,7 @@ use tracing::{info, warn};
 
 use crate::playback::fleet_shift;
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::ndi_runtime::follow::SpanFollow;
 use crate::playback::picture::Picture;
 use crate::playback::program_bus::ProgramBus;
 use crate::playback::submit_handoff::SubmitJob;
@@ -67,6 +68,7 @@ use crate::playback::vban_out::VbanClock;
 // The receiver lifecycle off the grid thread: connect, close, their timing.
 #[path = "ndi_input_connect.rs"]
 mod connect;
+pub use connect::{CLOSE_THREAD as INPUT_CLOSE_THREAD, OPEN_THREAD as INPUT_OPEN_THREAD};
 
 /// The receiver's own NDI name (what the source sees connected).
 pub const INPUT_RECV_NAME: &str = "SongPlayer program input";
@@ -493,7 +495,13 @@ pub struct NdiInput {
     standby: SharedFrame,
     standby_w: u32,
     standby_h: u32,
+    /// #357: the receive backend's follow of the NDI runtime span
+    /// (production); without one `backend` stays for the input's life.
+    follow: Option<InputFollow>,
 }
+
+/// #357: the input's follow of the span builds its receive backend.
+pub type InputFollow = SpanFollow<Arc<dyn NdiReceiveBackend>>;
 
 impl NdiInput {
     /// An input receiving through `backend` (`None` = no NDI SDK: standby
@@ -519,6 +527,7 @@ impl NdiInput {
             standby: SharedFrame::new(black),
             standby_w,
             standby_h,
+            follow: None,
         }
     }
 

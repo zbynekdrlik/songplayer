@@ -20,16 +20,30 @@
 //! - The helpers time themselves (`last_connect_ms` / `last_close_ms`, and the
 //!   log lines carry `connect_ms` / `close_ms`); the grid publishes
 //!   `connects_pending` (0 / 1).
+//! - #357: the receive backend follows the NDI runtime span
+//!   ([`NdiInput::follow_span`], design comment 7857136813). When the span
+//!   moves on, the pair is closed off the grid thread as at a settings
+//!   change, a running connect is abandoned (its helper closes its pair) and
+//!   the backend is dropped on the close helper too; an `ndi-input-open`
+//!   helper builds the next backend on the new span, and the connect path
+//!   reconnects. Meanwhile the input offers its standby pair.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use sp_ndi::{NdiError, NdiFrameSync};
+use sp_ndi::{NdiError, NdiFrameSync, NdiReceiveBackend};
 use tracing::{info, warn};
 
-use super::{INPUT_RECONNECT_100NS, INPUT_RECV_NAME, InputSettings, NdiInput, NdiInputShared};
+use super::{
+    INPUT_RECONNECT_100NS, INPUT_RECV_NAME, InputFollow, InputSettings, NdiInput, NdiInputShared,
+};
+
+/// #357: the input's open helper (it builds the receive backend on a span).
+pub const OPEN_THREAD: &str = "ndi-input-open";
+/// The close helper's thread name.
+pub const CLOSE_THREAD: &str = "ndi-input-close";
 
 /// What a connect helper hands back.
 type ConnectResult = Result<NdiFrameSync, NdiError>;
@@ -50,6 +64,7 @@ impl NdiInput {
     /// finished, and request the connect the settings need — or retry a failed
     /// one after [`INPUT_RECONNECT_100NS`].
     pub(super) fn apply_settings(&mut self, boundary_100ns: i64) {
+        self.follow_span();
         let want = self.shared.settings();
         if want != self.applied {
             info!(
@@ -111,6 +126,9 @@ impl NdiInput {
     /// helper. Without an NDI SDK there is nothing to connect: the standby pair
     /// only.
     fn connect(&mut self, boundary_100ns: i64) {
+        if self.backend.is_none() && self.follow.is_some() {
+            return; // #357: the span's backend is on its way
+        }
         let Some(backend) = self.backend.clone() else {
             warn!("ndi input: no NDI SDK — the input offers its standby pair");
             self.retry_at = i64::MAX; // never retried without an SDK
@@ -151,6 +169,38 @@ impl NdiInput {
             rx,
         });
         self.publish_pending();
+    }
+
+    /// #357: follow the input's receive backend with `follow` (production);
+    /// without one the backend given at construction stays (tests).
+    pub fn with_follow(mut self, follow: InputFollow) -> Self {
+        self.follow = Some(follow);
+        self
+    }
+
+    /// #357: once per boundary, never blocking: when the span moved on, let
+    /// the pair, a running connect and the backend go off the grid thread;
+    /// take a backend built on the new span (the connect path then
+    /// reconnects at once).
+    fn follow_span(&mut self) {
+        if self.follow.as_mut().is_some_and(InputFollow::must_let_go) {
+            info!(
+                "ndi input: the NDI runtime moved on — the receiver and its backend are let go off the grid thread (#357)"
+            );
+            self.release();
+            // A running connect is abandoned: its helper's hand-over finds
+            // no receiver and drops (closes) its pair there.
+            self.pending = None;
+            self.publish_pending();
+            if let Some(backend) = self.backend.take() {
+                drop_off_thread(backend);
+            }
+        }
+        if let Some(backend) = self.follow.as_mut().and_then(InputFollow::poll) {
+            info!("ndi input: a receive backend is made on the current NDI span (#357)");
+            self.backend = Some(backend);
+            self.retry_at = i64::MIN;
+        }
     }
 
     /// A settings change: close the current pair off the grid thread and
@@ -196,7 +246,7 @@ impl NdiInput {
 fn close_off_thread(shared: &Arc<NdiInputShared>, sync: NdiFrameSync) -> Option<JoinHandle<()>> {
     let shared = shared.clone();
     let spawned = thread::Builder::new()
-        .name("ndi-input-close".into())
+        .name(CLOSE_THREAD.into())
         .spawn(move || close_now(&shared, sync));
     match spawned {
         Ok(closer) => Some(closer),
@@ -204,6 +254,18 @@ fn close_off_thread(shared: &Arc<NdiInputShared>, sync: NdiFrameSync) -> Option<
             warn!(%e, "ndi input: spawning the close thread failed — closed inline");
             None
         }
+    }
+}
+
+/// #357: drop the input's handle on a receive backend on the close helper:
+/// it may be the span's last holder, whose drop is `NDIlib_destroy`.
+fn drop_off_thread(backend: Arc<dyn NdiReceiveBackend>) {
+    let spawned = thread::Builder::new()
+        .name(CLOSE_THREAD.into())
+        .spawn(move || drop(backend));
+    // A helper that cannot start drops the closure, and the handle, here.
+    if let Err(e) = spawned {
+        warn!(%e, "ndi input: spawning the close thread failed — the backend was let go inline (#357)");
     }
 }
 
