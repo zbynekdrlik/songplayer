@@ -39,6 +39,10 @@
 //!   (`sp_core::audio_fx_profile::checked`); #358: a PATCH that switches it
 //!   INTO `pp` drops the edits made under `pp`, so PP's copy loads afresh.
 //!
+//! - #404: `web_tls_name` takes `""` or one lower-case host name under a zone,
+//!   `acme_cf_token` (a secret) `""` or a token's shape
+//!   (`sp_core::web_tls::checked`); anything else refuses the PATCH.
+//!
 //! The workers read the settings from the database, never through this API,
 //! so they always see the secrets in clear.
 
@@ -125,6 +129,7 @@ pub async fn prepare_with(
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = sp_core::output_gain::checked(key, &value)?; // #403
         let value = sp_core::screen_share_airplay::checked(key, &value)?; // #364
+        let value = sp_core::web_tls::checked(key, &value)?; // #404
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));

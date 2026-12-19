@@ -49,7 +49,8 @@ mod test_log; // a scoped log capture shared by the tests
 mod tools_ready; // #144: publish the ready tools, then the slow follow-ups
 pub mod ui_usage; // #256: the dashboard's usage log - its 400-day prune
 pub mod video_upgrade; // #223 S11: a cached song's video upgraded in place
-pub mod wall; // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
+pub mod wall;
+pub mod web_tls; // #404: the same router over this node's own TLS on :443 (Let's Encrypt) // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
 
 pub use panic_hook::install_panic_hook;
 
@@ -781,7 +782,11 @@ pub async fn start(
     // 11. Axum HTTP server
     // #384: the imports an earlier run left go on once the tools are ready.
     api::presentations::spawn_resume(state.clone());
+    let data_dir = config.data_dir();
     let router = api::router(state, config.dist_dir).merge(peer::router(exchange));
+    // #404: the same router on :443 under this node's public name (none = off).
+    let https_stop = shutdown_rx.resubscribe();
+    web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);
     let listener = {
         use socket2::{Domain, Socket, Type};
         let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;

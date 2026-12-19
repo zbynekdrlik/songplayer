@@ -92,6 +92,18 @@ qrcode = { version = "=0.14.1", default-features = false }
 # MIT OR Apache-2.0 (its MIT notice ships in THIRD-PARTY-NOTICES.txt),
 # pinned exactly.
 roxmltree = "=0.21.1"
+# #404: this node's own HTTPS on :443 (`web_tls/`). tokio-rustls brings rustls
+# (used as `tokio_rustls::rustls`) on `ring`, the provider reqwest already
+# has in the lock: no aws-lc, no OpenSSL, no C toolchain on the Windows build.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+# #404: the ACME (Let's Encrypt, DNS-01) client; `rcgen` makes the key and the
+# CSR. Without its `hyper-rustls` feature: its requests go through this crate's
+# reqwest (`web_tls/http.rs`), so each has a time limit and a size bound and no
+# second HTTP client or certificate verifier enters the build. Apache-2.0.
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "rcgen"] }
+# #404: what a certificate covers and until when (`web_tls/cert.rs`). MIT OR
+# Apache-2.0.
+x509-parser = "0.18"
 
 # #162: the box-overload guard's Windows OS calls — GlobalMemoryStatusEx for the
 # pre-spawn memory-headroom read + a per-child Job Object (JOB_OBJECT_LIMIT_
@@ -184,4 +196,10 @@ tokio = { version = "1", features = ["full", "test-util"] }
 # Placeholder crate that defines the `mutants::skip` attribute as a no-op,
 # letting cargo-mutants exclude specific functions from mutation testing.
 mutants = "0.0.4"
+# #404: the doubles of `web_tls`'s tests: a test CA signs the ACME double's
+# CSRs (rcgen; `time` is its validity's type), ring checks the double's JWS
+# signatures and key thumbprints.
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "x509-parser"] }
+ring = "0.17"
+time = "0.3"
 sp-ndi = { path = "../sp-ndi", features = ["test-util"] }

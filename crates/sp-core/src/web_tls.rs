@@ -19,6 +19,9 @@ pub const SETTING_WEB_TLS_NAME: &str = "web_tls_name";
 /// The setting holding the Cloudflare API token (secret).
 pub const SETTING_ACME_CF_TOKEN: &str = "acme_cf_token";
 
+/// The port the node's HTTPS listens on.
+pub const HTTPS_PORT: u16 = 443;
+
 /// The longest DNS name.
 const MAX_NAME_LEN: usize = 253;
 /// The longest label of a DNS name.
