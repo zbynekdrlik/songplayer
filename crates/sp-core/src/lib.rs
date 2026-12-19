@@ -244,6 +244,8 @@ mod tests {
             stems_state: None,
             dub_requested: false,
             dub_status: None,
+            video_width: Some(3840),
+            video_height: Some(2160),
         };
         let json = serde_json::to_string(&v).unwrap();
         let back: models::Video = serde_json::from_str(&json).unwrap();

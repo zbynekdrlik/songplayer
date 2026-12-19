@@ -104,6 +104,14 @@ pub struct Video {
     /// per-row dub marker. `None` on payloads that omit it (WASM store default).
     #[serde(default)]
     pub dub_status: Option<String>,
+    /// #317: the size of the video stream as downloaded (V34 `video_width` /
+    /// `video_height`), before any decode cap; `None` when it is not known (a
+    /// song downloaded before V34, or fetched from a peer). The post-deploy
+    /// GPU clocks gate picks its 3840×2160 song by it.
+    #[serde(default)]
+    pub video_width: Option<i64>,
+    #[serde(default)]
+    pub video_height: Option<i64>,
 }
 
 /// A record of a video that was played.
