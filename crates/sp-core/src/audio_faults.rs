@@ -384,6 +384,7 @@ pub fn kind_sk(kind: &str) -> &str {
         "pump_missed" => "vynechaný blok Dante",
         "pump_late" => "oneskorený blok Dante",
         "pump_overrun" => "prekročený blok Dante",
+        "tx_send_error" => "odmietnutý paket Dante",
         START => "spustenie",
         other => other,
     }

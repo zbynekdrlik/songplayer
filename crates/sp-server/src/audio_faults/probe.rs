@@ -167,6 +167,7 @@ fn dante_into(probe: &mut Probe, dante: &DanteFigures) {
     probe.counters.retain(|c| c.kind != kinds::OVERLOAD);
     probe.counters.extend([
         Counter::loss(kinds::PUMP_MISSED, dante.pump_missed),
+        Counter::loss(kinds::TX_SEND_ERROR, dante.tx_send_errors),
         Counter::risk(kinds::PUMP_OVERRUN, dante.pump_overruns),
     ]);
 }

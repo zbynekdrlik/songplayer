@@ -3234,6 +3234,7 @@ function mockDanteOutput(e) {
     pump_late: 0,
     pump_missed: 0,
     pump_overruns: 0,
+    tx_send_errors: 0,
     // #325: dstack v0.6.127's pump wakes and thread scheduling.
     pump_rebootstraps: 0,
     pump_rebootstraps_late: 0,

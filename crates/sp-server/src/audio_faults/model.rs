@@ -85,6 +85,9 @@ pub mod kinds {
     pub const OVERLOAD: &str = "overload";
     /// Dante output: blocks the device's pump never ran (#285).
     pub const PUMP_MISSED: &str = "pump_missed";
+    /// Dante output: packets the stack refused after their retries, lost
+    /// (#411, dstack's `tx[].send_errors`).
+    pub const TX_SEND_ERROR: &str = "tx_send_error";
     /// Dante output: blocks that took the pump longer than a block.
     pub const PUMP_OVERRUN: &str = "pump_overrun";
     /// ASIO output: its host process went down (a state).

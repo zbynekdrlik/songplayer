@@ -151,6 +151,8 @@ struct FlowLine {
     late_bins: Vec<u64>,
     late_max_us: u64,
     send_max_us: u64,
+    /// #411: packets refused after their retries (lost).
+    send_errors: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -218,6 +220,7 @@ pub fn figures_of(line: &str) -> Option<DanteFigures> {
         f.live_flows += u32::from(flow.live != 0);
         f.late_max_us = f.late_max_us.max(flow.late_max_us);
         f.send_max_us = f.send_max_us.max(flow.send_max_us);
+        f.tx_send_errors += flow.send_errors;
         // As long as the longest flow's (a `<` guard here had an
         // equivalent `<=` mutant: resizing to the same length is a no-op).
         let bins = f.late_bins.len().max(flow.late_bins.len());

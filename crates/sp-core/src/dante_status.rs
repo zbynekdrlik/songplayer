@@ -22,6 +22,9 @@ pub struct DanteFigures {
     pub late_bins: Vec<u64>,
     pub late_max_us: u64,
     pub send_max_us: u64,
+    /// #411: packets the stack refused after their retries, every TX
+    /// slot's (an ended flow's included): lost audio.
+    pub tx_send_errors: u64,
     pub pump_late: u64,
     pub pump_missed: u64,
     pub pump_overruns: u64,
@@ -91,6 +94,7 @@ const FLOWS_TIP: &str =
 const LATE_TIP: &str = "Najväčšie oneskorenie paketu pri odchode a najdlhšie jedno odoslanie, odkedy výstup beží. Musí ostať hlboko pod latenciou zariadenia.";
 const CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera má 48 kHz a MediaPlayer ho tak posiela zariadeniu Dante; na frekvenciu siete ho prevádza zariadenie Dante samo, pevným pomerom na hodinách siete. MediaPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
 const NO_CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera aj sieť Dante bežia na 48 kHz, nič sa neprevádza. MediaPlayer len plynulo dorovnáva rozdiel hodín (korekcia).";
+const LOST_TIP: &str = "Pakety zvuku, ktoré sieť ani po opakovaní neprijala (napr. sieťová karta Dante bez adresy), odkedy výstup beží: stratený zvuk.";
 const PUMP_TIP: &str = "Bloky zvuku, ktoré vlákno zariadenia spracovalo neskoro, vynechalo alebo nestihlo, odkedy výstup beží.";
 
 /// The ASIO chips' phrases for a card or a driver, as a Dante output's, whole
@@ -176,6 +180,13 @@ pub fn dante_state_chips(state: &str, f: &AsioFigures, d: Option<&DanteFigures>)
         ),
         LATE_TIP,
     ));
+    if d.tx_send_errors > 0 {
+        chips.push(chip(
+            "dante-lost",
+            format!("stratené pakety {}", d.tx_send_errors),
+            LOST_TIP,
+        ));
+    }
     if d.pump_late + d.pump_missed + d.pump_overruns > 0 {
         chips.push(chip(
             "dante-pump",

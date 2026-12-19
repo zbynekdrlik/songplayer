@@ -57,6 +57,8 @@ export interface DanteTelemetry {
   pump_late: number;
   pump_missed: number;
   pump_overruns: number;
+  /** #411: packets dstack refused after their retries (lost); absent before 0.119.0. */
+  tx_send_errors?: number;
   /** #325 (dstack v0.6.127): the pump's re-bootstraps, all and by cause. */
   pump_rebootstraps?: number;
   pump_rebootstraps_late?: number;
@@ -178,6 +180,10 @@ export function danteGateFailures(first: OutputStatus, second: OutputStatus): st
   // while out-4 sends packets 2-5 ms late, dev CI 43124069179):
   // `danteGateLog` names those.
   if (b.pump_missed > a.pump_missed) f.push(`${at}: pump_missed ${a.pump_missed} -> ${b.pump_missed}`);
+  // #411: a packet the stack refused after its retries never left: lost audio.
+  const lostA = a.tx_send_errors ?? 0;
+  const lostB = b.tx_send_errors ?? 0;
+  if (lostB > lostA) f.push(`${at}: tx_send_errors ${lostA} -> ${lostB} (packets lost)`);
   // #325: a regression guard — the pump must run in MMCSS at HIGH (an
   // MMCSS-HIGH pump still woke 7 ms late once under load; one that lost
   // MMCSS would starve under SongPlayer's own HIGH_PRIORITY_CLASS threads).
