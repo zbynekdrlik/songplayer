@@ -93,6 +93,9 @@ pub const INPUT_MAX_VISIBLE: usize = 16;
 
 /// A failed receiver creation is retried this long after (5 s).
 pub const INPUT_RECONNECT_100NS: i64 = 5 * UNITS_PER_SECOND;
+/// #357: through an NDI re-init the last picture stands in for the standby
+/// black at most this many boundaries (10 s).
+pub const INPUT_HOLD_THROUGH_REINIT: u32 = 300;
 
 /// A normal wait is at most one grid slot; a boundary further ahead than two
 /// slots means the clock stepped backward — re-latch onto the grid.
@@ -476,6 +479,8 @@ enum Captured {
     Standby,
     /// Offer this picture + audio block.
     Picture(SharedFrame, u32, u32, Vec<f32>),
+    /// #357: the last picture again with silence (an NDI re-init), never live.
+    Held(SharedFrame, u32, u32),
     /// Not a program candidate: captured, nothing to offer.
     Skipped,
 }
@@ -498,6 +503,10 @@ pub struct NdiInput {
     /// #357: the receive backend's follow of the NDI runtime span
     /// (production); without one `backend` stays for the input's life.
     follow: Option<InputFollow>,
+    /// #357: the last picture offered, and how many boundaries more it
+    /// stands in for the standby black (an NDI re-init's gap).
+    shown: Option<(SharedFrame, u32, u32)>,
+    hold_left: u32,
 }
 
 /// #357: the input's follow of the span builds its receive backend.
@@ -528,6 +537,8 @@ impl NdiInput {
             standby_w,
             standby_h,
             follow: None,
+            shown: None,
+            hold_left: 0,
         }
     }
 
@@ -555,11 +566,19 @@ impl NdiInput {
             // owning those boundaries with its standby pair, never a fill.
             Captured::Standby
         };
+        let captured = self.held_through_reinit(captured);
         // #215: a captured picture is live; the standby pair never is.
         let live = matches!(captured, Captured::Picture(..));
         let (w, h, video, samples) = match captured {
             Captured::Skipped => return,
             Captured::Picture(frame, w, h, samples) => (w, h, frame, samples),
+            Captured::Held(frame, w, h) => {
+                if !candidate {
+                    return; // not on program: no job
+                }
+                let silence = vec![0.0; (INPUT_AUDIO_CHANNELS * INPUT_AUDIO_SAMPLES) as usize];
+                (w, h, frame, silence)
+            }
             Captured::Standby => {
                 if !candidate {
                     return; // not on program: no job (the bus would not own it)

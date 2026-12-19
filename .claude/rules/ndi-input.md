@@ -227,6 +227,23 @@ that is ~14 black-filled program slots. Design record: #212 comment 5849076208
     per-connect suffix on the receiver name.
   - `last_close_ms` / `last_connect_ms` show the SDK's real cost.
 
+## The NDI runtime span (#357)
+
+The input's receive backend follows the NDI runtime span
+(`ndi_input_connect.rs` `follow_span`, design comment 7857136813): when the
+`ndi-runtime` supervisor re-inits NDI (a new span binds the PC's current
+addresses), the pair is closed off the grid thread as at a settings change,
+a running connect is abandoned, and the backend handle is dropped on
+`ndi-input-close` (it can be the span's last holder: `NDIlib_destroy`). An
+`ndi-input-open` helper builds the next backend on the new span; the
+connect path reconnects through it. Through that gap the LAST picture
+stands in for the standby black (`Captured::Held`, with silence, never
+live; the owner's rule: no black in production), at most
+`INPUT_HOLD_THROUGH_REINIT` = 300 boundaries; a live picture ends the hold,
+a settings change shows its standby as before. The source list
+(`run_input_config_task`) takes the span current at each find
+(`ndi_runtime::holders::receive_now`). Tests: `ndi_input_tests_follow.rs`.
+
 ## Settings, API, UI
 
 - Keys:

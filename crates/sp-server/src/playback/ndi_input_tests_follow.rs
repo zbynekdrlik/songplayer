@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::*;
-use crate::playback::ndi_input::{INPUT_CLOSE_THREAD, INPUT_OPEN_THREAD, InputFollow};
+use crate::playback::ndi_input::{
+    INPUT_CLOSE_THREAD, INPUT_HOLD_THROUGH_REINIT, INPUT_OPEN_THREAD, InputFollow,
+};
 use crate::playback::ndi_runtime::follow::{EpochNow, Open, SpanFollow};
 use crate::playback::ndi_runtime::link::NdiLink;
 use sp_ndi::test_util::MockNdiReceiveBackend;
@@ -341,4 +343,114 @@ fn the_input_lets_its_backend_go_on_the_close_helper_never_on_the_grid() {
         Some(INPUT_CLOSE_THREAD),
         "the last handle went on the close helper"
     );
+}
+
+// --- #357: the last picture stands in through a re-init ------------------------
+
+/// The pointer of a job's picture (the same `Arc` = the same picture).
+fn picture_ptr(job: &SubmitJob) -> *const u8 {
+    job.video.expect_cpu().as_ptr()
+}
+
+#[test]
+fn through_a_reinit_the_last_picture_stands_in_then_live_pictures_follow() {
+    let spans = Spans::new(2);
+    spans.link.publish(Arc::new(1));
+    let (link, second) = (spans.link.clone(), spans.backends[1].clone());
+    thread::Builder::new()
+        .name(GRID.into())
+        .spawn(move || {
+            let (mut input, bus) = following(&spans);
+            let mut k = 0;
+            let jobs = serve_until(&mut input, &bus, &mut k, |i| {
+                i.shared().status(&enabled()).frames_received >= 3
+            });
+            let last_live = jobs.iter().rev().find(|j| j.live).expect("a live picture");
+            let (ptr, w, h) = (picture_ptr(last_live), last_live.width, last_live.height);
+            link.drain();
+            let mut held = Vec::new();
+            for _ in 0..5 {
+                k += 1;
+                input.service(b(k), &bus);
+                held.extend(drain(&bus));
+            }
+            assert_eq!(held.len(), 5, "one pair per boundary through the gap");
+            for job in &held {
+                assert!(!job.live, "a held picture is never live (#215 cue gate)");
+                assert_eq!(
+                    (job.width, job.height),
+                    (w, h),
+                    "the picture, not the black"
+                );
+                assert_eq!(picture_ptr(job), ptr, "the last picture itself, no copy");
+                assert_eq!(job.audio[0].data, vec![0.0; 3200], "with silence");
+            }
+            let before = input.shared().status(&enabled()).frames_received;
+            link.publish(Arc::new(2));
+            let after = serve_until(&mut input, &bus, &mut k, |i| {
+                i.shared().status(&enabled()).frames_received > before
+            });
+            assert!(after.iter().any(|j| j.live), "live pictures follow");
+            // A live picture ended the hold: a later dropout is the black.
+            second.set_connections(0);
+            k += 1;
+            input.service(b(k), &bus);
+            let dropout = drain(&bus);
+            assert_eq!(dropout.len(), 1);
+            assert_standby(&dropout[0]);
+            input.disconnect();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn the_hold_is_bounded_and_then_the_standby_black_comes() {
+    let spans = Spans::new(1);
+    spans.link.publish(Arc::new(1));
+    let link = spans.link.clone();
+    let (mut input, bus) = following(&spans);
+    let mut k = 0;
+    serve_until(&mut input, &bus, &mut k, |i| {
+        i.shared().status(&enabled()).frames_received >= 1
+    });
+    link.drain();
+    let mut gap = Vec::new();
+    for _ in 0..(INPUT_HOLD_THROUGH_REINIT + 2) {
+        k += 1;
+        input.service(b(k), &bus);
+        gap.extend(drain(&bus));
+    }
+    let held = INPUT_HOLD_THROUGH_REINIT as usize;
+    assert!(
+        gap[..held].iter().all(|j| j.width == 4),
+        "held for the bound"
+    );
+    for job in &gap[held..] {
+        assert_standby(job);
+    }
+    link.stop();
+}
+
+#[test]
+fn a_settings_change_still_shows_its_standby_not_the_last_picture() {
+    let spans = Spans::new(1);
+    spans.link.publish(Arc::new(1));
+    let (mut input, bus) = following(&spans);
+    let mut k = 0;
+    serve_until(&mut input, &bus, &mut k, |i| {
+        i.shared().status(&enabled()).frames_received >= 1
+    });
+    input.shared().set_settings(InputSettings {
+        enabled: true,
+        source: "OTHER (program)".to_string(),
+    });
+    k += 1;
+    input.service(b(k), &bus);
+    let jobs = drain(&bus);
+    assert_eq!(jobs.len(), 1);
+    assert_standby(&jobs[0]);
+    input.disconnect();
+    spans.link.stop();
 }

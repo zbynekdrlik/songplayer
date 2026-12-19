@@ -37,7 +37,8 @@ use sp_ndi::{NdiError, NdiFrameSync, NdiReceiveBackend};
 use tracing::{info, warn};
 
 use super::{
-    INPUT_RECONNECT_100NS, INPUT_RECV_NAME, InputFollow, InputSettings, NdiInput, NdiInputShared,
+    Captured, INPUT_HOLD_THROUGH_REINIT, INPUT_RECONNECT_100NS, INPUT_RECV_NAME, InputFollow,
+    InputSettings, NdiInput, NdiInputShared,
 };
 
 /// #357: the input's open helper (it builds the receive backend on a span).
@@ -188,6 +189,9 @@ impl NdiInput {
                 "ndi input: the NDI runtime moved on — the receiver and its backend are let go off the grid thread (#357)"
             );
             self.release();
+            // The owner's rule: no black in production. The last picture
+            // stands in until the source is back (bounded).
+            self.hold_left = INPUT_HOLD_THROUGH_REINIT;
             // A running connect is abandoned: its helper's hand-over finds
             // no receiver and drops (closes) its pair there.
             self.pending = None;
@@ -211,6 +215,28 @@ impl NdiInput {
         }
         self.set_connected(false);
         self.last = None;
+        self.hold_left = 0; // a settings change shows its standby, as before
+    }
+
+    /// #357: a picture is remembered; while a re-init's hold lasts, the
+    /// standby black becomes the last picture again (with silence, never
+    /// live), one boundary of the hold each; a picture ends the hold.
+    pub(super) fn held_through_reinit(&mut self, captured: Captured) -> Captured {
+        match captured {
+            Captured::Picture(ref frame, w, h, _) => {
+                self.shown = Some((frame.clone(), w, h));
+                self.hold_left = 0;
+                captured
+            }
+            Captured::Standby if self.hold_left > 0 => {
+                self.hold_left -= 1;
+                match &self.shown {
+                    Some((frame, w, h)) => Captured::Held(frame.clone(), *w, *h),
+                    None => Captured::Standby,
+                }
+            }
+            other => other,
+        }
     }
 
     /// The stop path (the grid loop has ended). The current pair, and a
