@@ -36,7 +36,9 @@ use crate::playback::wallclock::WallClock;
 /// in `crates/sp-ndi/src/sender.rs`.
 pub struct FrameSubmitter<B: NdiBackend> {
     // NOTE: do not reorder these fields — see the SAFETY-CRITICAL note above.
-    sender: NdiSender<B>,
+    /// #357: `None` while the NDI runtime is re-initialized ([`Self::detach`]
+    /// / [`Self::attach`]): a pair submitted then is skipped and counted.
+    sender: Option<NdiSender<B>>,
     /// Keeps the previous async frame's pixels alive until NDI releases its
     /// pointer (which happens when the next submit / flush call fires). A
     /// [`SharedFrame`] (`Arc<Vec<u8>>`) so the holdover is a refcount hold with
@@ -48,6 +50,8 @@ pub struct FrameSubmitter<B: NdiBackend> {
     /// The wall clock whose fleet relabel registry puts the wire labels on
     /// every pair (#224 part 2). Never ticked here: the pairs arrive stamped.
     wall: WallClock,
+    /// #357: pairs submitted with no sender attached (counted, never sent).
+    skipped: u64,
     /// #147 standby same-path: the program's NV12 standby black, built ONCE
     /// and handed out by `Arc` clone ([`standby_black_nv12`](Self::standby_black_nv12)).
     /// Declared after `sender`, so the SDK's pointer is released before this
@@ -73,20 +77,62 @@ impl<B: NdiBackend> FrameSubmitter<B> {
         frame_rate_d: i32,
         wall: WallClock,
     ) -> Self {
+        let mut submitter = Self::detached_with_wallclock(frame_rate_n, frame_rate_d, wall);
+        submitter.sender = Some(sender);
+        submitter
+    }
+
+    /// #357: a submitter with no sender yet ([`Self::attach`] gives it one);
+    /// the production clock.
+    pub fn detached(frame_rate_n: i32, frame_rate_d: i32) -> Self {
+        Self::detached_with_wallclock(frame_rate_n, frame_rate_d, WallClock::system())
+    }
+
+    fn detached_with_wallclock(frame_rate_n: i32, frame_rate_d: i32, wall: WallClock) -> Self {
         Self {
-            sender,
+            sender: None,
             prev_frame: None,
             frame_rate_n,
             frame_rate_d,
             wall,
+            skipped: 0,
             black_nv12: BlackNv12::default(),
         }
+    }
+
+    /// #357: hand the sender out WITH the async holdover it may still point
+    /// at, to be dropped off the grid thread (the sender first, which
+    /// flushes, then the holdover: [`Detached`]'s field order). From now on
+    /// pairs are skipped until [`Self::attach`].
+    pub fn detach(&mut self) -> Option<Detached<B>> {
+        let sender = self.sender.take()?;
+        Some(Detached {
+            sender,
+            held: self.prev_frame.take(),
+        })
+    }
+
+    /// #357: send through `sender` from the next pair on.
+    pub fn attach(&mut self, sender: NdiSender<B>) {
+        self.sender = Some(sender);
+    }
+
+    /// #357: whether a sender is attached.
+    pub fn is_attached(&self) -> bool {
+        self.sender.is_some()
+    }
+
+    /// #357: the pairs submitted with no sender attached, since the start.
+    pub fn skipped(&self) -> u64 {
+        self.skipped
     }
 
     /// Release any pending async frame. Call this on the exit path before
     /// allowing the previous frame's buffer to drop.
     pub fn flush(&mut self) {
-        self.sender.send_video_flush();
+        if let Some(sender) = &self.sender {
+            sender.send_video_flush();
+        }
         self.prev_frame = None;
     }
 
@@ -147,6 +193,11 @@ impl<B: NdiBackend> FrameSubmitter<B> {
         audio_tc_100ns: i64,
         format: PixelFormat,
     ) {
+        // #357: no sender while the NDI runtime is re-initialized.
+        let Some(sender) = &self.sender else {
+            self.skipped += 1;
+            return;
+        };
         // #224 part 2: the ONE edge where the fleet labels go on. The video
         // stamp is an internal boundary b: on the wire it is b's boundary
         // K_F slots later, floored — never future-dated. K_F is read once and
@@ -161,7 +212,7 @@ impl<B: NdiBackend> FrameSubmitter<B> {
         for af in audio {
             let mut stamped = af.clone();
             stamped.timecode_100ns = Some(audio_tc_100ns);
-            self.sender.send_audio(&stamped);
+            sender.send_audio(&stamped);
         }
 
         // 2. Video async, stamped with the floored boundary.
@@ -169,7 +220,7 @@ impl<B: NdiBackend> FrameSubmitter<B> {
         // async call releases the SDK's pointer to it; the new SharedFrame is
         // installed immediately after — the holdover is a refcount hold, zero copy.
         unsafe {
-            self.sender.send_video_async_slice(
+            sender.send_video_async_slice(
                 width,
                 height,
                 stride,
@@ -183,9 +234,10 @@ impl<B: NdiBackend> FrameSubmitter<B> {
         self.prev_frame = Some(video);
     }
 
-    /// Borrow the underlying sender (the program output polls its receivers).
-    pub fn sender(&self) -> &NdiSender<B> {
-        &self.sender
+    /// Borrow the underlying sender (the program output polls its
+    /// receivers); `None` while detached (#357).
+    pub fn sender(&self) -> Option<&NdiSender<B>> {
+        self.sender.as_ref()
     }
 
     /// The standby NV12 black for `width`×`height`, cached for the output's
@@ -216,6 +268,32 @@ impl<B: NdiBackend> FrameSubmitter<B> {
             Some(frame) => frame.clone(),
             None => self.standby_black_nv12(width, height),
         }
+    }
+}
+
+/// #357: a sender handed out by [`FrameSubmitter::detach`] with the async
+/// holdover it may still point at. Dropping it drops the sender FIRST (its
+/// drop flushes and destroys it, releasing the SDK's pointer), then the
+/// holdover: the field order is load-bearing, as in `FrameSubmitter`.
+pub struct Detached<B: NdiBackend> {
+    // NOTE: do not reorder these fields. Both are held for their drop.
+    #[allow(dead_code)]
+    sender: NdiSender<B>,
+    #[allow(dead_code)]
+    held: Option<SharedFrame>,
+}
+
+impl<B: NdiBackend> Detached<B> {
+    /// The holdover handed out with the sender (the tests read it).
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> Option<&SharedFrame> {
+        self.held.as_ref()
+    }
+
+    /// The sender handed out (the tests read its handle).
+    #[cfg(test)]
+    pub(crate) fn sender(&self) -> &NdiSender<B> {
+        &self.sender
     }
 }
 

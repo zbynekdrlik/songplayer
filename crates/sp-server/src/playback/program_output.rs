@@ -129,8 +129,10 @@ use crate::playback::submitter::FrameSubmitter;
 use crate::playback::wallclock::WallClock;
 #[path = "program_output_canvas.rs"]
 mod canvas; // #388: the CPU canvas side, sent as UYVA
+#[path = "program_output_follow.rs"]
+pub mod follow;
 #[path = "program_output_ndi.rs"]
-mod ndi;
+mod ndi; // #357: the sender follows the NDI runtime span
 
 /// The program's picture size, 1080p (the paced idle size): #223, every
 /// picture `SP-program` sends is this canvas, its standby black included
@@ -179,6 +181,8 @@ pub struct ProgramOutput<B: NdiBackend> {
     ndi: ndi::NdiLine,
     /// #279 P2: GPU pictures the canvas could not fit (shown black).
     canvas_misses: CpuMisses,
+    /// #357: the sender's follow of the NDI runtime span (production).
+    follow: Option<follow::SenderFollow<B>>,
 }
 
 /// #215: one run of mixed boundaries as the `SP-program` sender saw it: how
@@ -323,6 +327,17 @@ impl<B: NdiBackend> ProgramOutput<B> {
     /// 1920×1080 in production; the tests use small canvases).
     pub fn new(sender: NdiSender<B>, width: u32, height: u32) -> Self {
         let submitter = FrameSubmitter::new(sender, GENLOCK_GRID_FPS as i32, 1);
+        Self::with_submitter(submitter, width, height)
+    }
+
+    /// #357: the 1920×1080 output with no sender yet: its follow of the NDI
+    /// span ([`Self::with_follow`]) makes one.
+    pub fn fhd_detached() -> Self {
+        let submitter = FrameSubmitter::detached(GENLOCK_GRID_FPS as i32, 1);
+        Self::with_submitter(submitter, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H)
+    }
+
+    fn with_submitter(submitter: FrameSubmitter<B>, width: u32, height: u32) -> Self {
         let silence = silent_block();
         Self {
             submitter,
@@ -341,6 +356,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
             track: ItemTrack::default(),
             ndi: ndi::NdiLine::default(),
             canvas_misses: CpuMisses::default(),
+            follow: None,
         }
     }
 
@@ -527,7 +543,10 @@ impl<B: NdiBackend> ProgramOutput<B> {
 
     /// Current `SP-program` receiver connection count.
     pub fn connections(&self) -> i32 {
-        self.submitter.sender().get_no_connections(0)
+        // #357: no receivers while no sender is attached.
+        self.submitter
+            .sender()
+            .map_or(0, |s| s.get_no_connections(0))
     }
 
     /// Release the async holdover (the sender thread's exit).
@@ -585,7 +604,7 @@ pub fn next_check_wait(now_100ns: i64) -> Duration {
 /// block's first packet was due is WARNed (rate-limited by
 /// `BoundaryTiming::observe`).
 #[cfg_attr(test, mutants::skip)]
-pub fn run_program_loop<B: NdiBackend>(
+pub fn run_program_loop<B: NdiBackend + 'static>(
     out: &mut ProgramOutput<B>,
     bus: &ProgramBus,
     wall: &mut WallClock,
@@ -593,6 +612,7 @@ pub fn run_program_loop<B: NdiBackend>(
     let mut since_conn_poll = CONN_POLL_EVERY; // poll on the first pair
     let mut ticker = BoundaryTicker::default();
     loop {
+        out.follow_ndi(); // #357: never waits
         let now = wall.now_100ns();
         for _ in 0..ticker.advance(now) {
             wall.tick(); // once per grid boundary, like the pacer walls
