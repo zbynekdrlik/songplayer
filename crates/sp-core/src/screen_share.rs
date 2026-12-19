@@ -488,8 +488,15 @@ pub fn underruns_sk(n: u64) -> String {
 pub const CHOICES_SK: &str = "Chrome ponúkne: kartu (so zvukom tej karty), okno (bez zvuku) alebo celú obrazovku (so zvukom systému). Výrez nie je — zdieľajte okno.";
 
 /// Why the button is off on a page that is no secure context
-/// (`http://sp.local`): the browser offers no screen capture there.
-pub const INSECURE_SK: &str = "Zdieľanie funguje len cez https adresu (spsnv.newlevel.media) — na http adrese ho prehliadač nepovolí.";
+/// (`http://sp.local`): the browser offers no screen capture there. #404:
+/// `name` is the node's own https name (`web_tls.name` on the status), `None`
+/// while it has none.
+pub fn insecure_sk(name: Option<&str>) -> String {
+    let address = name.map(|n| format!(" ({n})")).unwrap_or_default();
+    format!(
+        "Zdieľanie funguje len cez https adresu{address} — na http adrese ho prehliadač nepovolí."
+    )
+}
 
 /// #360 owner trial #1: what the page says about the sound. A tab's sound
 /// stops playing on the notebook (`suppressLocalAudioPlayback`); a whole

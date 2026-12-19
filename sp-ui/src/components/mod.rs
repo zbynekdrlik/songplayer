@@ -50,3 +50,4 @@ pub mod uploads; // #377 the app's upload queue + its top-bar indicator
 pub mod task_queue; // #376 an item's changes in order, then its tap
 pub mod video_list_stems;
 pub mod video_settings; // #223 S13 Nastavenia "Video: sťahovanie a 4K"
+pub mod web_tls_fields; // #404 Nastavenia: the node's own HTTPS (name, token, state)

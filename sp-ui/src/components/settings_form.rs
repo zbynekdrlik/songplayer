@@ -22,6 +22,7 @@ use crate::components::presentation_gain_field::{PresentationGainChoice, Present
 use crate::components::program_ndi_gain_field::{NdiGainChoice, NdiGainField};
 use crate::components::settings_cat::SettingsCat;
 use crate::components::video_settings::VideoSettings;
+use crate::components::web_tls_fields::{WebTlsChoice, WebTlsFields};
 use crate::store::DashboardStore;
 
 /// Helper: find a setting value or return a default.
@@ -100,6 +101,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let fx_profile = FxProfileChoice::new(store);
     let presentation_gain = PresentationGainChoice::new(store); // #389
     let ndi_gain = NdiGainChoice::new(store); // #403
+    let web_tls = WebTlsChoice::new(store); // #404
     // #321: each text AI task's OpenRouter model, as shown.
     let ai_tasks = RwSignal::new(HashMap::<String, String>::new());
     let cache_dir = RwSignal::new(String::new());
@@ -223,7 +225,12 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             return;
         }
         // #403 review: a blank / unreadable gain is never sent as 0 dB.
-        if let Some(why) = ndi_gain.refusal().or(presentation_gain.refusal()) {
+        // #404: nor a name or token the server would refuse.
+        let refusal = ndi_gain
+            .refusal()
+            .or(presentation_gain.refusal())
+            .or(web_tls.refusal());
+        if let Some(why) = refusal {
             save_status.set(why.into());
             return;
         }
@@ -246,6 +253,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         fx_profile.add(&mut settings); // #355: only when changed here
         presentation_gain.add(&mut settings); // #389: only when changed here
         ndi_gain.add(&mut settings); // #403: only when changed here
+        web_tls.add(&mut settings); // #404: only when changed here
         // #321: each text AI task setting only when it was changed here.
         let loaded_ai = store
             .settings
@@ -365,6 +373,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                         />
                     </label>
                 </fieldset>
+                <WebTlsFields state=web_tls />
             </SettingsCat>
 
             <SettingsCat key="ai">

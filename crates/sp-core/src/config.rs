@@ -433,6 +433,7 @@ pub const SECRET_SETTINGS: &[&str] = &[
     SETTING_GEMINI_API_KEY,
     SETTING_OBS_WEBSOCKET_PASSWORD,
     SETTING_PEER_API_KEY,
+    crate::web_tls::SETTING_ACME_CF_TOKEN, // #404
 ];
 
 /// #229: a setting NAMED like a credential is secret too, listed or not: the
@@ -924,7 +925,12 @@ mod tests {
         assert_eq!(SECRET_MASK, "********");
         assert_eq!(
             SECRET_SETTINGS,
-            &["gemini_api_key", "obs_websocket_password", "peer_api_key",]
+            &[
+                "gemini_api_key",
+                "obs_websocket_password",
+                "peer_api_key",
+                "acme_cf_token",
+            ]
         );
         for key in SECRET_SETTINGS {
             assert!(is_secret_setting(key), "{key}");
