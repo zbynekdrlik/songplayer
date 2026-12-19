@@ -234,6 +234,17 @@ impl NdiHealthRegistry {
         self.created_at.elapsed()
     }
 
+    /// #317: whether any pipeline decodes now, on program or off (its own
+    /// `transport`, as of its last 5 s heartbeat).
+    pub fn any_decoding(&self) -> bool {
+        let map = self
+            .snapshots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.values()
+            .any(|row| row.transport == sp_core::playback::TransportState::Playing)
+    }
+
     /// Replace (or insert) the snapshot for `playlist_id`.
     /// Called from the playback-engine HealthSnapshot handler.
     pub fn update(&self, snapshot: PipelineHealthSnapshot) {

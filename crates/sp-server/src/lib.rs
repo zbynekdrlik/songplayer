@@ -701,6 +701,8 @@ pub async fn start(
     crate::stems::control::init_from_settings(&pool).await;
     // #223 S3b: `video_hw_decode` applied before any pipeline opens a song.
     crate::playback::video_decode::start(&pool, &shutdown_tx).await;
+    // #317: the GPU's clocks held while anything plays; freed at the exit.
+    let clocks = playback::gpu_clocks::start(&pool, &ndi_health_registry, &shutdown_tx);
 
     // 10. Playback engine (bridges API commands to the engine state machine)
     let mut engine = playback::PlaybackEngine::new(playback::PlaybackEngineConfig {
@@ -815,6 +817,7 @@ pub async fn start(
     // awaits it, and the process must not end under a Spout lock.
     let _ = shutdown_tx.send(());
     playback::program_max::stop_and_wait(program_max, playback::program_max::MAX_STOP_WAIT).await;
+    exit_wait::wait_ended("gpu clocks", clocks, playback::gpu_clocks::EXIT_WAIT).await;
     // #404: it was told to stop with :8920; a certificate attempt it cut off
     // still removes its DNS record.
     exit_wait::wait_ended("https", https, web_tls::EXIT_WAIT).await;

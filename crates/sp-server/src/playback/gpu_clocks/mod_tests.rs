@@ -1,0 +1,140 @@
+//! #317: the hold's thread and its settings task over a fake card.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use sp_core::gpu_clocks::{GpuClocksState, SETTING_GPU_CLOCKS_HOLD};
+use tokio::sync::broadcast;
+
+use super::fake::Fake;
+use super::{EXIT_WAIT, GpuClocksStore, Parts, SETTINGS_POLL, STEP_EVERY, read_switch, run};
+use crate::db::models::set_setting;
+use crate::exit_wait::wait_ended;
+
+async fn settings_pool() -> sqlx::SqlitePool {
+    let pool = crate::db::create_memory_pool().await.unwrap();
+    crate::db::run_migrations(&pool).await.unwrap();
+    pool
+}
+
+/// Polls `done` until it holds (bounded: 5 s).
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting: {what}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// The running hold over a fake card, stepping every millisecond.
+struct Rig {
+    fake: Fake,
+    playing: Arc<AtomicBool>,
+    store: &'static GpuClocksStore,
+    shutdown: broadcast::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn rig(pool: &sqlx::SqlitePool, playing: bool) -> Rig {
+    let fake = Fake::rtx();
+    let playing = Arc::new(AtomicBool::new(playing));
+    let store: &'static GpuClocksStore = Box::leak(Box::default());
+    let (shutdown, receiver) = broadcast::channel(1);
+    let plays = playing.clone();
+    let parts = Parts {
+        open: fake.opener(),
+        playing: move || plays.load(Ordering::Relaxed),
+        store,
+        step_every: Duration::from_millis(1),
+        settings_every: Duration::from_millis(1),
+    };
+    let task = tokio::spawn(run(pool.clone(), parts, receiver));
+    Rig {
+        fake,
+        playing,
+        store,
+        shutdown,
+        task,
+    }
+}
+
+#[test]
+fn the_cadences() {
+    assert_eq!(STEP_EVERY, Duration::from_secs(1));
+    assert_eq!(SETTINGS_POLL, Duration::from_secs(5));
+    assert_eq!(EXIT_WAIT, Duration::from_secs(3));
+}
+
+#[tokio::test]
+async fn a_play_fixes_the_clocks_and_the_shutdown_frees_them_before_the_task_ends() {
+    let pool = settings_pool().await;
+    let rig = rig(&pool, false);
+    eventually("the first step", || rig.store.current().enabled).await;
+    assert_eq!(rig.store.current().state, GpuClocksState::Idle);
+    assert_eq!(rig.fake.script().graphics_lock, None);
+
+    rig.playing.store(true, Ordering::Relaxed);
+    eventually("the clocks held", || {
+        rig.store.current().state == GpuClocksState::Held
+    })
+    .await;
+    let status = rig.store.current();
+    assert_eq!(status.graphics_mhz, Some(1785));
+    assert_eq!(status.memory_mhz, Some(9501));
+    let since = status.since_ms.unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    assert!((now - 60_000..=now).contains(&since), "{since} vs {now}");
+
+    rig.shutdown.send(()).unwrap();
+    assert!(wait_ended("gpu clocks", rig.task, Duration::from_secs(5)).await);
+    assert_eq!(rig.fake.script().graphics_lock, None);
+    assert_eq!(rig.fake.script().memory_lock, None);
+    assert_eq!(rig.fake.script().open_now, 0);
+    assert_eq!(rig.store.current().state, GpuClocksState::Idle);
+}
+
+#[tokio::test]
+async fn the_switch_is_read_live() {
+    let pool = settings_pool().await;
+    let rig = rig(&pool, true);
+    let state = || rig.store.current().state;
+    eventually("held", || state() == GpuClocksState::Held).await;
+    set_setting(&pool, SETTING_GPU_CLOCKS_HOLD, "false")
+        .await
+        .unwrap();
+    eventually("switched off", || state() == GpuClocksState::Off).await;
+    assert_eq!(rig.fake.script().graphics_lock, None);
+    set_setting(&pool, SETTING_GPU_CLOCKS_HOLD, "true")
+        .await
+        .unwrap();
+    eventually("held again", || state() == GpuClocksState::Held).await;
+}
+
+/// The stored switch is read before the first step: off at the start never
+/// touches the card.
+#[tokio::test]
+async fn off_at_the_start_never_touches_the_card() {
+    let pool = settings_pool().await;
+    set_setting(&pool, SETTING_GPU_CLOCKS_HOLD, "false")
+        .await
+        .unwrap();
+    let rig = rig(&pool, true);
+    eventually("the first step", || rig.store.current().since_ms.is_some()).await;
+    rig.shutdown.send(()).unwrap();
+    assert!(wait_ended("gpu clocks", rig.task, Duration::from_secs(5)).await);
+    assert_eq!(rig.store.current().state, GpuClocksState::Off);
+    assert_eq!(rig.fake.script().opened, 0);
+}
+
+#[tokio::test]
+async fn a_switch_that_cannot_be_read_stays_as_it_was() {
+    let pool = settings_pool().await;
+    assert!(read_switch(&pool, false).await, "unset = on");
+    sqlx::query("DROP TABLE settings")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(read_switch(&pool, true).await);
+    assert!(!read_switch(&pool, false).await);
+}

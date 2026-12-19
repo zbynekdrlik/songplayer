@@ -22,6 +22,7 @@ pub mod dante_status; // #285: a running Dante output's chips and reasons
 pub mod data_size; // #261: the data dir's size on the status, Nastavenia's line
 pub mod fit;
 pub mod genlock;
+pub mod gpu_clocks; // #317: the GPU's clocks held while video plays (switch, status)
 pub mod health;
 pub mod lyrics;
 pub mod lyrics_follow;

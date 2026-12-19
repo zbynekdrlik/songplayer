@@ -685,6 +685,27 @@ fn reported_pipelines_counts_distinct_seeded_snapshots() {
     assert_eq!(reg.reported_pipelines(), 2);
 }
 
+/// #317: a pipeline that decodes counts on program or off (its `state` is
+/// the program's word, its `transport` its own), until it is removed.
+#[test]
+fn any_decoding_reads_each_pipeline_s_own_transport() {
+    use sp_core::playback::TransportState;
+    let reg = NdiHealthRegistry::new();
+    assert!(!reg.any_decoding(), "no heartbeat yet");
+    let row = |transport| PipelineHealthSnapshot {
+        state: PlaybackStateLabel::Paused,
+        transport,
+        ..mk_reported_snapshot(7)
+    };
+    reg.update(row(TransportState::Paused));
+    reg.update(mk_reported_snapshot(9));
+    assert!(!reg.any_decoding(), "one paused, one idle");
+    reg.update(row(TransportState::Playing));
+    assert!(reg.any_decoding(), "playing off program");
+    reg.forget_pipeline(7);
+    assert!(!reg.any_decoding(), "removed while it played");
+}
+
 /// Minimal seeded snapshot for the readiness-count tests — every field zeroed
 /// except the identity, so `reported_pipelines()` (a map-len read) can be
 /// exercised without the full engine heartbeat path.

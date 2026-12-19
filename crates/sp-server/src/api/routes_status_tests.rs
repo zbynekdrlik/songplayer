@@ -44,6 +44,33 @@ async fn the_route_reports_no_hold_then_the_armed_one() {
     assert!((59..=60).contains(&left), "{left}");
 }
 
+/// #317: `GET /api/v1/status` carries the GPU clocks block (no hold runs in
+/// a test process: the published default).
+#[tokio::test]
+async fn the_status_carries_the_gpu_clocks() {
+    let state = test_state().await;
+    let req = Request::builder()
+        .uri("/api/v1/status")
+        .body(Body::empty())
+        .unwrap();
+    let resp = crate::api::router(state, None).oneshot(req).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        json["gpu_clocks"],
+        serde_json::json!({
+            "enabled": false,
+            "state": "off",
+            "graphics_mhz": null,
+            "memory_mhz": null,
+            "since_ms": null,
+            "error": null,
+        })
+    );
+}
+
 /// #275: `GET /api/v1/wall` carries whether SongPlayer's clip runs in Arena
 /// (the Resolume drivers' facts, `resolume::sp_clip_store::global()`),
 /// stamped with the server's clock at the answer. Running wins over every
