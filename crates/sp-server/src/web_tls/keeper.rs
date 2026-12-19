@@ -161,7 +161,6 @@ impl Keeper {
             .map_err(Failure::Attempt)?;
         self.served.set(&pem).map_err(Failure::Attempt)?;
         info!(name = %acme.name, not_after = pem.info.not_after, "https: serving a new certificate");
-        self.state.serving(pem.info.not_after);
         Ok(pem)
     }
 
@@ -198,7 +197,9 @@ impl Keeper {
                 let failure = match self.obtain().await {
                     Ok(pem) => {
                         let info = pem.info.clone();
+                        // The status says "serving" once the save was tried.
                         unsaved = self.store(pem, 0).await;
+                        self.state.serving(info.not_after);
                         let now = (self.clock)();
                         let still_due = info
                             .renewal_due(now)

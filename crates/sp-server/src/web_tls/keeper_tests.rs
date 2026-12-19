@@ -263,9 +263,8 @@ async fn the_cas_late_reason_reaches_the_status() {
 async fn a_new_certificate_that_is_itself_due_is_a_failure_not_a_loop() {
     let dir = tempfile::tempdir().unwrap();
     let (acme, _cf_api, ca) = doubles(dir.path(), NAME).await;
-    let file = acme.store.cert_path();
     let rig = start(acme, Some(cf_token()));
-    rig.until("stored", |_| file.is_file()).await;
+    rig.until("served", |s| s.not_after.is_some()).await;
     assert_eq!(rig.state.status().last_error, None, "a right clock");
     assert_eq!(orders(&ca), 1);
 
