@@ -784,9 +784,6 @@ pub async fn start(
     api::presentations::spawn_resume(state.clone());
     let data_dir = config.data_dir();
     let router = api::router(state, config.dist_dir).merge(peer::router(exchange));
-    // #404: the same router on :443 under this node's public name (none = off).
-    let https_stop = shutdown_rx.resubscribe();
-    web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);
     let listener = {
         use socket2::{Domain, Socket, Type};
         let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
@@ -798,6 +795,9 @@ pub async fn start(
         dante_guard::GuardedListener::new(tcp, dante_guard::global().clone())
     };
     dante_guard::start(pool.clone(), shutdown_tx.subscribe()); // #255: the refused set, every 10 s
+    // #404: the same router on :443 under this node's public name (none = off).
+    let https_stop = shutdown_rx.resubscribe();
+    web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);
     info!(port = config.port, "HTTP server listening");
 
     // Serve with graceful shutdown

@@ -158,3 +158,23 @@ fn the_key_and_the_account_are_owner_only() {
         assert_eq!(mode & 0o777, 0o600, "{}", path.display());
     }
 }
+
+/// The installer ships THIRD-PARTY-NOTICES.txt; it must carry the licenses of
+/// the crates this module brings into the exe.
+#[test]
+fn the_installer_notice_carries_the_https_crates_licenses() {
+    const NOTICE: &str = include_str!("../../../../src-tauri/resources/THIRD-PARTY-NOTICES.txt");
+    for needed in [
+        "contains tokio-rustls",
+        "Copyright (c) 2017 quininer kel",
+        "contains x509-parser",
+        "Copyright (c) 2017 Pierre Chifflier",
+        "contains rcgen",
+        "est31 <MTest31@outlook.com> and contributors",
+        "contains instant-acme",
+        "Apache License",
+        "END OF TERMS AND CONDITIONS",
+    ] {
+        assert!(NOTICE.contains(needed), "{needed}");
+    }
+}

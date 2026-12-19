@@ -61,6 +61,9 @@ pub const BIND_RETRY: Duration = Duration::from_secs(60);
 /// challenge record, open requests end) before they are cut off.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
+/// Makes a name's ACME client.
+type MakeAcme = dyn Fn(&str, CertStore) -> Acme + Send + Sync;
+
 /// What the node serves and where; the tests point it at their doubles.
 pub struct Node {
     pub pool: SqlitePool,
@@ -71,8 +74,7 @@ pub struct Node {
     pub addr: SocketAddr,
     pub settings_every: Duration,
     pub bind_retry: Duration,
-    /// Makes a name's ACME client.
-    pub acme: Box<dyn Fn(&str, CertStore) -> Acme + Send + Sync>,
+    pub acme: Box<MakeAcme>,
 }
 
 /// Starts the node's HTTPS on `router` (module doc) until `shutdown`.
