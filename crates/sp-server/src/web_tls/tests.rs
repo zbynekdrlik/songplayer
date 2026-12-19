@@ -182,6 +182,10 @@ async fn a_token_set_while_running_is_used_at_once() {
         !status.last_error.unwrap().contains(&"w".repeat(24)),
         "never the token"
     );
+    // The same token read again and again wakes nobody: one attempt, then
+    // its minute.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.cf_api.lock().unwrap().calls.len(), 1);
     rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
     rig.until_state(WebTlsState::Serving).await;
     handshake(rig.addr(), NAME, &rig.ca_pem()).await.unwrap();
