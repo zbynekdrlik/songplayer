@@ -49,6 +49,7 @@ use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 use crate::dante_guard::{Cidr, refuses};
+use crate::playback::ndi_runtime::follow::{EpochNow, SpanHeld};
 use crate::playback::program_bus::PROGRAM_NDI_NAME;
 
 /// How often the finder is read.
@@ -385,32 +386,37 @@ fn log_read(log: DiscoverLog, status: &DiscoverStatus) {
     }
 }
 
-/// Start the check: the finder built ONCE from the engine's NDI SDK (none
-/// off Windows / without the SDK = `unavailable`), then one read every
-/// [`DISCOVER_POLL`] until shutdown.
+/// #357: a finder built on the NDI runtime span current now (never waits):
+/// that span's epoch and the finder; `None` while no span is current or the
+/// SDK gives no finder.
+pub type MakeFinder = Arc<dyn Fn() -> Option<(u64, Arc<dyn NdiSourceFinder>)> + Send + Sync>;
+
+/// Start the check: one read every [`DISCOVER_POLL`] until shutdown, with a
+/// finder that follows the NDI runtime span (#357: the epoch it reads moves
+/// at every re-init; the finder of a left span is dropped and one is built
+/// on the new span). `None` (no NDI SDK, off Windows) = `unavailable`.
 #[cfg_attr(test, mutants::skip)]
 pub fn start(
-    lib: Option<Arc<sp_ndi::NdiRuntime>>,
+    finders: Option<(EpochNow, MakeFinder)>,
     discover: Arc<NdiDiscover>,
     shutdown: &broadcast::Sender<()>,
 ) {
-    let finder = lib
-        .and_then(sp_ndi::RealNdiSourceFinder::new)
-        .map(|f| Arc::new(f) as Arc<dyn NdiSourceFinder>);
     let host = std::env::var("COMPUTERNAME").ok();
-    tokio::spawn(run(finder, host, discover, shutdown.subscribe()));
+    tokio::spawn(run(finders, host, discover, shutdown.subscribe()));
 }
 
-/// The task: `unavailable` without a finder or a machine name, else a read
-/// every [`DISCOVER_POLL`].
+/// The task: `unavailable` without an NDI SDK or a machine name, else a read
+/// every [`DISCOVER_POLL`] on the blocking pool, where the finder is also
+/// built and let go ([`SpanHeld`]). No read while no span is current (a
+/// re-init in progress): the verdict stands until the next one.
 #[cfg_attr(test, mutants::skip)]
 async fn run(
-    finder: Option<Arc<dyn NdiSourceFinder>>,
+    finders: Option<(EpochNow, MakeFinder)>,
     host: Option<String>,
     discover: Arc<NdiDiscover>,
     mut shutdown: broadcast::Receiver<()>,
 ) {
-    let Some(finder) = finder else {
+    let Some((epoch, make)) = finders else {
         warn!(
             "ndi discover: no NDI source finder (no NDI SDK) — SP-program's discoverability is not checked"
         );
@@ -426,12 +432,24 @@ async fn run(
     };
     info!(expected = %expected, "ndi discover: checking SP-program's discoverability every 10 s");
     discover.begin(expected, At::now());
+    let mut held = Some(SpanHeld::new(epoch.clone()));
     loop {
-        let (f, d) = (finder.clone(), discover.clone());
+        let (d, m) = (discover.clone(), make.clone());
+        let mut h = held.take().unwrap_or_else(|| SpanHeld::new(epoch.clone()));
         let dante = crate::dante_guard::global().subnets();
-        let read = tokio::task::spawn_blocking(move || d.poll(&*f, &dante, At::now)).await;
-        match read {
-            Ok((log, status)) => log_read(log, &status),
+        let step = tokio::task::spawn_blocking(move || {
+            drop(h.refresh(|| m())); // a left span's finder goes here
+            let read = h.get().map(|f| d.poll(&**f, &dante, At::now));
+            (h, read)
+        })
+        .await;
+        match step {
+            Ok((h, read)) => {
+                held = Some(h);
+                if let Some((log, status)) = read {
+                    log_read(log, &status);
+                }
+            }
             Err(e) => warn!(%e, "ndi discover: a read failed"),
         }
         tokio::select! {

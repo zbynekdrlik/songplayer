@@ -137,6 +137,44 @@ impl<T: Send + 'static> SpanFollow<T> {
     }
 }
 
+/// #357: a holder on a task that may block (never a grid thread, e.g. the
+/// discover task on the blocking pool). It builds its objects itself on the
+/// span current at that moment (`make` reads `NdiLink::current`, it never
+/// waits) and hands objects of a span the epoch has left back, to be dropped
+/// where it may block.
+pub struct SpanHeld<T> {
+    epoch: EpochNow,
+    held: Option<(u64, T)>,
+}
+
+impl<T> SpanHeld<T> {
+    /// Nothing held yet.
+    pub fn new(epoch: EpochNow) -> Self {
+        Self { epoch, held: None }
+    }
+
+    /// Before a use: objects built on an epoch the span has left come back
+    /// (the caller drops them); while nothing is held, `make` builds them
+    /// on the current span (`None` while drained, retried at the next
+    /// refresh).
+    pub fn refresh(&mut self, make: impl FnOnce() -> Option<(u64, T)>) -> Option<T> {
+        let now = (self.epoch)();
+        let gone = match &self.held {
+            Some((built_on, _)) if *built_on != now => self.held.take().map(|(_, t)| t),
+            _ => None,
+        };
+        if self.held.is_none() {
+            self.held = make();
+        }
+        gone
+    }
+
+    /// The objects held now.
+    pub fn get(&self) -> Option<&T> {
+        self.held.as_ref().map(|(_, t)| t)
+    }
+}
+
 /// Start an open helper; its result arrives on the returned channel (a
 /// helper that cannot start, or dies, leaves it disconnected).
 fn spawn_open<T: Send + 'static>(

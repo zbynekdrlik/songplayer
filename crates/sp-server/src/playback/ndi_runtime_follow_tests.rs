@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{EpochNow, OPEN_RETRY_PASSES, Open, SpanFollow};
+use super::{EpochNow, OPEN_RETRY_PASSES, Open, SpanFollow, SpanHeld};
 use crate::playback::ndi_runtime::link::NdiLink;
 
 /// Well under a mutant's timeout.
@@ -192,4 +192,58 @@ fn the_open_helper_runs_on_a_thread_of_the_holders_name() {
     let mut follow = SpanFollow::new(Arc::new(|| 1), open, THREAD);
     poll_until_some(&mut follow);
     assert_eq!(name.lock().unwrap().as_deref(), Some(THREAD));
+}
+
+// --- SpanHeld: a holder that builds on the current span itself ----------------
+
+#[test]
+fn span_held_builds_on_the_current_span_and_keeps_it_while_the_epoch_stands() {
+    let link: Arc<NdiLink<u32>> = Arc::new(NdiLink::new());
+    let reader = link.clone();
+    let mut held: SpanHeld<u64> = SpanHeld::new(Arc::new(move || reader.epoch()));
+    let make = || {
+        let (epoch, span) = link.current();
+        span.map(|s| (epoch, u64::from(*s)))
+    };
+    assert_eq!(held.refresh(make), None);
+    assert_eq!(held.get(), None, "nothing while no span is current");
+    link.publish(Arc::new(7));
+    assert_eq!(held.refresh(make), None);
+    assert_eq!(held.get(), Some(&7));
+    let calls = std::cell::Cell::new(0);
+    let counting = || {
+        calls.set(calls.get() + 1);
+        make()
+    };
+    assert_eq!(held.refresh(counting), None);
+    assert_eq!(
+        calls.get(),
+        0,
+        "nothing built while held on the current span"
+    );
+    assert_eq!(held.get(), Some(&7));
+}
+
+#[test]
+fn span_held_hands_back_what_a_left_span_built_and_builds_again_once_published() {
+    let link: Arc<NdiLink<u32>> = Arc::new(NdiLink::new());
+    let reader = link.clone();
+    let mut held: SpanHeld<u64> = SpanHeld::new(Arc::new(move || reader.epoch()));
+    let make = || {
+        let (epoch, span) = link.current();
+        span.map(|s| (epoch, u64::from(*s)))
+    };
+    link.publish(Arc::new(7));
+    held.refresh(make);
+    link.drain();
+    assert_eq!(
+        held.refresh(make),
+        Some(7),
+        "the left span's objects come back"
+    );
+    assert_eq!(held.get(), None, "drained: nothing to build on");
+    assert_eq!(held.refresh(make), None, "handed back once");
+    link.publish(Arc::new(8));
+    assert_eq!(held.refresh(make), None);
+    assert_eq!(held.get(), Some(&8));
 }

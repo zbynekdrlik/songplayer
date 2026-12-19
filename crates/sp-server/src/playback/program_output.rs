@@ -692,9 +692,18 @@ impl super::PlaybackEngine {
         #[cfg(windows)]
         let ndi_lib = self.ndi_backend.as_ref().map(|b| b.runtime().clone());
         #[cfg(not(windows))]
-        let ndi_lib = None;
-        // #305 item 3: is SP-program discoverable (one long-lived finder).
-        super::ndi_discover::start(ndi_lib, bus.max().ndi.discover.clone(), shutdown);
+        let ndi_lib: Option<Arc<sp_ndi::NdiRuntime>> = None;
+        // #305 item 3: is SP-program discoverable (one long-lived finder;
+        // #357: on one span until the supervisor drives the epoch).
+        let finders = ndi_lib.map(|rt| {
+            let epoch: super::ndi_runtime::follow::EpochNow = Arc::new(|| 0);
+            let make: super::ndi_discover::MakeFinder = Arc::new(move || {
+                let finder = sp_ndi::RealNdiSourceFinder::new(rt.clone())?;
+                Some((0, Arc::new(finder) as Arc<dyn sp_ndi::NdiSourceFinder>))
+            });
+            (epoch, make)
+        });
+        super::ndi_discover::start(finders, bus.max().ndi.discover.clone(), shutdown);
         crate::playback::ndi_input::start_ndi_input(
             self.pool.clone(),
             bus.clone(),
