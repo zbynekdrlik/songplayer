@@ -148,6 +148,12 @@ impl Watch {
     }
 }
 
+// The current span as every holder sees it, and the supervisor's step.
+#[path = "ndi_runtime_link.rs"]
+pub mod link;
+#[path = "ndi_runtime_step.rs"]
+pub mod step;
+
 #[cfg(test)]
 #[path = "ndi_runtime_tests.rs"]
 mod tests;
