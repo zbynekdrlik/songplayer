@@ -25,12 +25,20 @@ cut-over list of every :4456 consumer, then the deletion).
   pins every route of its table against `api/mod.rs` with its method: a
   renamed route or a new one changes the doc in the same commit.
 - `GET /api/v1/control/ws` (`api/control_ws.rs`): one-way JSON frames
-  `{type:"program", v:1, source, previous, fading, cut_refused, on_air}`,
+  `{type:"program", v:1, source, fading, cut_refused, on_air}`,
   the WHOLE state each time, sent on connect and whenever it differs from
   the last one sent (`Gate`). Woken by `ProgramBus::on_air()` (every cut)
   and a 100 ms tick; `cut_refused` re-read every 2 s (`refused_due`), the
   on-air title once per video (`TitleCache`); a tick reads no database.
   At most 16 sockets (`Seats`, 503 before the upgrade).
+- **A contract field copied from the bus means what the bus keeps, not what
+  the doc says** (#410, 19.12.2026): the frame's first `previous` copied
+  `ProgramStatus.previous`, the bus's second-newest segment, which the
+  sender prunes tens of ms after a cut; the unit tests run no sender, so
+  only the box showed it always null. It left the contract. The live gate
+  `e2e/post-deploy-control-ws.spec.ts` (verdict `control-ws-gate.ts`) fails
+  on any field the doc does not name, and on a cut that does not reach the
+  socket within 1 s.
 - Never put a controller's need on the dashboard's `/api/v1/ws` (its
   messages are the UI's, not a contract) and never on `GET
   /api/v1/program` polled fast (~25 fields, two DB reads).

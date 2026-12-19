@@ -49,8 +49,6 @@ pub struct ControlFrame {
     /// The source on program: a playlist id, `-1` OBS manuál, `-2` Blank,
     /// `-3` Zdieľanie NB; `null` before any.
     pub source: Option<i64>,
-    /// The source on program before the last cut.
-    pub previous: Option<i64>,
     /// A transition window is running.
     pub fading: bool,
     /// The playlists a cut refuses now; `null` while they cannot be read.
@@ -91,7 +89,6 @@ pub fn frame(
         kind: "program",
         v: CONTROL_VERSION,
         source,
-        previous: None,
         fading,
         cut_refused: refused.map(|list| {
             list.iter()

@@ -59,7 +59,6 @@ about 100 ms. Each frame is the WHOLE state, never a diff:
   "type": "program",
   "v": 1,
   "source": 1303,
-  "previous": 4,
   "fading": false,
   "cut_refused": [{"source": 7, "reason": "playlist_inactive"}],
   "on_air": {"playlist_id": 1303, "video_id": 879, "title": "O Come All Ye Faithful"}
@@ -67,7 +66,6 @@ about 100 ms. Each frame is the WHOLE state, never a diff:
 ```
 
 - `source`: the source on program; `null` before any cut.
-- `previous`: the source before the last cut.
 - `fading`: a transition is running.
 - `cut_refused`: the playlists a cut refuses now, re-read every 2 s; `null`
   while they cannot be read. Grey those buttons out.
