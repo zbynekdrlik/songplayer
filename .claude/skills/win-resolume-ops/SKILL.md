@@ -477,8 +477,10 @@ Arena "bridge" takes `SP-program-MAX`, and cg OBS is only the "OBS manuál" inpu
     `setInputFiles`), choose the destination page, keep "Link to <connection>",
     then "Replace page N".
   - Press a button with `POST /api/location/<page>/<row>/<col>/press`.
-  - Page 13's `cg_obs` connection points at the facade `10.77.8.201:4456`, with
-    the SNV scene names (`sp-fast`…).
+  - Page 13's keys use the `songplayer-simple` module (SongPlayer's HTTP API,
+    one `cut {source}` each; companion-updater issue 99); the old `cg_obs`
+    connection to the :4456 facade is disabled, and the facade is deleted
+    (#410).
 - **RemoteOS shell output must be ASCII.** A Python script printing UTF-8 under
   `PYTHONIOENCODING=utf-8` came back as "(no output)". Use
   `sys.stdout.reconfigure(encoding="ascii", errors="backslashreplace")`.

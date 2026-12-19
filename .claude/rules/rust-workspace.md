@@ -636,7 +636,8 @@ slot) and other workers may steal the rest, so two tasks spawned back to
 back can start in either order. The OBS client once spawned a task per
 facade call, so a press's switch could reach cg OBS after a later press's.
 Anything whose ORDER matters goes through ONE task that takes the
-items in order (`obs::remote_call::run_calls`: write each frame, then take
+items in order (`obs::remote_call::run_calls`, deleted with the facade by
+#410: write each frame, then take
 the next; a scene switch's answer is awaited first because cg OBS runs its
 messages on a thread pool; only a getter's answer wait is spawned). A test
 of such an order must queue all items before the consumer runs, so a
@@ -1272,10 +1273,9 @@ whole process. For a frame from an untrusted peer, decode into a typed
 struct with NO `serde_json::Value` anywhere inside it (a `Value` /
 `Option<Value>` / `Vec<Value>` field goes through `Value`'s own
 `Deserialize` again; unknown fields are skipped by serde_json without
-building a `Value`) or through `remote::codec::Codec::Json.decode_text`
-(its private `PlainValue` visitor keeps every key a plain string; make
-`PlainValue` `pub(crate)` when a second module needs the visitor itself),
-never `serde_json::from_str::<Value>` / `Json<Value>` / `Value::deserialize`.
+building a `Value`) or through a visitor that keeps every key a plain
+string (#221 L2b's `remote::codec` `PlainValue`, deleted by #410 with the
+facade, was one: write such a visitor anew where it is needed), never `serde_json::from_str::<Value>` / `Json<Value>` / `Value::deserialize`.
 An axum body is a typed struct (`api/ai.rs` `CompleteLoginRequest`, #221
 L4a: the last `Json<serde_json::Value>` on the LAN HTTP API; its test first
 shows the key re-parses through `Value`, then that the route ignores it).

@@ -98,7 +98,7 @@ audio" and "SongPlayer holds the rig lease" stay parked on camera-box.
 ## The test item (`test_item.rs`, `api/test_item.rs`)
 
 - A playlist of kind `test` (free text, no migration): mode `loop`, NDI name
-  `SP-test` (scene `sp-test`, pressed through the facade), one video
+  `SP-test` (scene `sp-test`, cut by its id), one video
   `measure-v01` (`metadata_source = 'manual'`). Never synced (startup sync =
   `kind = 'youtube'`); hidden from `GET /api/v1/playlists` (dashboard,
   Program control, Live page; while on program the dashboard names it

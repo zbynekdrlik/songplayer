@@ -557,7 +557,8 @@ wait for a peer that has the song", below).
     catalog's sha256, through `https://sp.newlevel.media`; a refusal, a
     metadata or empty artifact, a short transfer or another sha fails it,
     naming the cause;
-  - a playlist pressed through the facade plays on program (health
+  - a playlist cut through SongPlayer's API plays on program (#410:
+    `POST /api/v1/program/cut`, Companion's path; the facade is deleted; health
     `Playing/Playing`) and SP-program has a receiver (an NDI receiver of
     `SP-program` must exist at PP, else this is red on every release). The
     scene comes from SongPlayer's own scene catalog
@@ -565,12 +566,11 @@ wait for a peer that has the song", below).
     playlist with a normalized video; among those `pickBaselineScene`:
     `sp-slow`, else an `sp-*` but `sp-fast` / `sp-warmup`, else a non-`sp-`
     one, else the first — `sp-fast` or `sp-warmup` when only they are
-    left), never from the facade's list: that list is cg OBS's, forwarded,
-    and PP's cg OBS has no `sp-*` scene;
-  - a manual scene pressed through the facade lands as "OBS manuál"
-    (`manualCutLanded`: source -1, cut for that scene, `cg_forward ok`; a
-    scene name is compared as the server records it, its first 64
-    characters, `recordedScene`). The
+    left); PP's cg OBS has no `sp-*` scene;
+  - a manual scene set on cg OBS (its own websocket), then a cut to -1, as
+    Companion's manual keys do, lands as "OBS manuál" (cg OBS reads the
+    scene back, `GET /api/v1/program` source -1, `/api/v1/status`
+    `active_scene` "OBS manuál"). The
     scene (`pickManualScene`, #229 ROZHODNUTÉ 11.11.2026) is the repo
     variable `PP_MANUAL_SCENE` when cg OBS has it (it must then be a manual
     scene, else the test fails saying why), else the scene cg OBS already
@@ -579,37 +579,33 @@ wait for a peer that has the song", below).
     logged (`[#229 pp] manual scene: "<scene>" — <why> (cg OBS on
     "<scene>")`), so a renamed or deleted `PP_MANUAL_SCENE` (PP's `test`,
     gone by 11.11.2026, run 43001397048) no longer fails the deploy. Never
-    `Blank` in any case (#245: a facade press of it is SongPlayer's own
-    black, source -2, cg OBS told nothing, so it can never land as "OBS
-    manuál" even when cg OBS has a scene of that name; PP's variable said
-    `Blank` until 12.10.2026 and its gate polled 15 s for nothing). Only a
+    `Blank` in any case (SongPlayer's own black's name, #245, and cg OBS's
+    black scene: no content to check; PP's variable said `Blank` until
+    12.10.2026 and its facade press polled 15 s for nothing). Only a
     cg OBS with no manual scene at all fails, naming its scenes. The spec reads cg
     OBS on `OBS_WS_URL` (:4455). Precondition (nothing checks it): that
     scene must not itself show `SP-program` (an NDI `… (SP-program)`
     source), or cutting to "OBS manuál" loops the program into itself on
     the wall.
   - `afterAll` puts SP-program back on the source it had before the tests
-    with a dashboard cut (`POST /api/v1/program/cut`, which tells cg OBS
-    nothing), only while the program is still what the gate left
-    (`programRestoreTarget`): the latest recorded switch
-    (`remote.last_remote_cut`) is the gate's own last press (its scene,
-    recorded at or after the instant the gate sent it; the runner and
-    SongPlayer share PP's clock). A press that switched is the gate's
-    wherever it landed: every switch through SongPlayer replaces
-    `last_remote_cut`, so nobody moved the program since (12.10.2026: a
-    press of "Blank" landed on SongPlayer's own Blank, -2, not the predicted
-    "OBS manuál" -1, and the old "on that press's source" check left PP
-    silent for 2 h). When that last press was refused (a keep: the NDI
-    input inactive, cg OBS refusing) the program must be on the source of
-    the press before it (an operator's cut between the presses is kept), so
-    a refused manual press never leaves the test playlist on air. A test
-    never leaves the program silent: the owner watches SoundGrid by ear. A playlist start
-    source is re-kicked to its next song, as at SNV. cg OBS goes back on
-    its own scene only when the manual press moved it and it is still there
-    (`cgRestoreTarget`), through the facade when SP-program stays on "OBS
-    manuál" and that scene is a manual one (so SongPlayer names the program
-    by it again), else on cg OBS directly (`cgRestoreVia`). An operator's
-    press meanwhile is kept on both. Nothing on program at the start
+    with a cut (`POST /api/v1/program/cut`, which tells cg OBS nothing),
+    only while the program is still what the gate left
+    (`programRestoreTarget`, #410): `GET /api/v1/program`'s `source` and
+    `cut_boundary_100ns` equal the answer of the gate's newest cut that
+    LANDED (only a cut to ANOTHER source moves the boundary, so an
+    operator's cut since, or a cut away and back, reads as switched). A
+    refused cut (404 / 409) moved nothing: the program is the gate's while
+    it is still its cut before (an operator's cut between them is kept), so
+    a refused manual cut never leaves the test playlist on air. A fleet
+    date step between the cut and the read relabels the wire stamp: the
+    program then stays (the safe side). (Before #410 it read the facade's
+    `remote.last_remote_cut`; 12.10.2026 a press of "Blank" landed on -2,
+    not the predicted -1, and an older source check left PP silent for
+    2 h.) A test never leaves the program silent: the owner watches
+    SoundGrid by ear. A playlist start source is re-kicked to its next
+    song, as at SNV. cg OBS goes back on its own scene, on cg OBS, only
+    when the manual check moved it and it is still there
+    (`cgRestoreTarget`). An operator's switch meanwhile is kept on both. Nothing on program at the start
     (`source` null): nothing to cut back to, the gate's last cut stays on
     air and persisted.
   - The live probe reads SNV, and SNV's own pipeline may be restarting

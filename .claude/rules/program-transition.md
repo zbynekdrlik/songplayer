@@ -671,8 +671,9 @@ song is "pulled down hard". Measured on SNV (wall-bridge's engine on Arena's
 every case. Two causes were OUTSIDE SongPlayer:
 
 - **A Companion button that presses `Blank` before its scene** fades the
-  program to SongPlayer's black + silence (#245: `Blank` through the facade is
-  source -2) for its wait, then into the scene. That is the "song pulled down
+  program to SongPlayer's black + silence (#245: `Blank` through the facade
+  was source -2; #410 deleted the facade) for its wait, then into the
+  scene. That is the "song pulled down
   hard". SNV's 13/0/3 "uvitanie" had `Blank → wait 2000 → INTRO`; its four
   pre-step actions are DISABLED since 20.11.2026, with the owner's approval.
   The pre-step is obsolete: SongPlayer parks cg OBS on Blank itself after

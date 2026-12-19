@@ -1,8 +1,7 @@
 # SongPlayer control API, v1 (#410)
 
-The API a controller (the Companion module) drives SongPlayer with. It replaces
-the obs-websocket emulation on port 4456, which is retired once no Companion
-button uses it.
+The API a controller (the Companion module) drives SongPlayer with: the only
+control path (the obs-websocket emulation on port 4456 is deleted).
 
 - Base: `http://<host>:8920`, JSON, no auth, LAN only. A connection arriving
   on a Dante-network address is dropped unread.

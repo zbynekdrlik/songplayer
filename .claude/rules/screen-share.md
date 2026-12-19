@@ -160,7 +160,7 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   start, no wall owner (`program_on_air::wall_owner`), not counted as a
   playlist on air in the usage summary, ledger path `input:share`
   (underrun, hard_recentre, overflow, resync; gated in on program with a
-  sharer). The facade's press of "Zdieľanie NB" is the share, never cg OBS.
+  sharer). A cut to -3 is the share, never cg OBS.
 - One buffer per session and rate (`epoch`), one picture queue per session
   (`generation`): a stale picture's later stamp froze the next session.
 - Off program the input still steps the sound and places pictures

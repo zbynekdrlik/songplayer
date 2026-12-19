@@ -97,8 +97,9 @@ reduced to `String` in the trait so the fake needn't construct an
 ## The Dante guard: LAN services refuse the Dante leg (#255 item C)
 
 ROZHODNUTÉ (dstack, the two-network standard's owner, 10.11.2026; #255):
-HTTP `:8920` and the remote facade `:4456` keep listening on `0.0.0.0`
-(a bind to the LAN address breaks when it changes) and DROP, unread and
+HTTP `:8920` keeps listening on `0.0.0.0` (#410 deleted the remote facade
+`:4456`, the guard's second listener)
+(a bind to the LAN address breaks when it changes) and DROPS, unread and
 unanswered, every accepted connection whose LOCAL address
 (`TcpStream::local_addr`) is in a Dante subnet. The app must be safe with
 the firewall off; dstack's TCP-in block (the group `dstack Dante leg`) is
@@ -122,15 +123,13 @@ only the second line.
   audio outputs through `audio_out_config::load`, the interfaces through
   `if_addrs`; a failed read keeps the set, an INFO when it changes).
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`
-  over `TcpListener` whose `accept` loops past refused streams); the
-  facade's accept loop asks the same guard (`remote::serve_guarded`;
-  `serve` passes `global()`).
-- **Visible:** `GET /api/v1/status` `dante_refusals {http, remote}` (counts
-  since the start); one WARN per minute per listener naming the peer and
-  the local address (`warn_due`).
+  over `TcpListener` whose `accept` loops past refused streams).
+- **Visible:** `GET /api/v1/status` `dante_refusals {http}` (the count
+  since the start; #410: no `remote` any more); one WARN per minute naming
+  the peer and the local address (`warn_due`).
 - **Tests:** pure in `dante_guard_tests.rs`; real sockets on 127.0.0.1 in
-  `dante_guard_live_tests.rs` (axum) and `remote/session_tests_dante.rs`
-  (the facade). The refused set is written `127.0.0.1/8` — an address and
+  `dante_guard_live_tests.rs` (axum). The refused set is written
+  `127.0.0.1/8` — an address and
   its prefix, as an interface gives it — so the network's host bits must
   be cleared for the test to refuse (the RED kept them).
 - **Live check (box):** from a Dante-leg host `curl http://<dante ip>:8920`

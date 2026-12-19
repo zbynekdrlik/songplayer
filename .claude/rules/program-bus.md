@@ -532,14 +532,15 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   step 6, "SP-program's receiver" below), outputs[…] +
   audio_network_rate + outputs_problems (#233, `audio-outputs.md`; #210's
   top-level vban{…} moved into outputs[i].vban), input{…}
-  (#212), remote{…} (#213), transition{…} (#215), max{…} (#223 S2,
+  (#212), transition{…} (#215), max{…} (#223 S2,
   `gpu-max.md`), ndi{…} (#279 P1b, below), cut_refused[{source, reason}]
   (#221, below)}`;
   `POST /api/v1/program/cut {"source": pid}` → 200 + that body, 404
   unknown playlist, 409 for a playlist that is inactive or whose scene
   catalog names no scene (#221 ROZHODNUTÉ 6022247729: every consumer takes
-  SP-program, so the cut would black them all; `remote-control.md` "The
-  dashboard cut on the same path"). Source `-1` is the #212 NDI input "OBS
+  SP-program, so the cut would black them all; `control-api.md` "The cut
+  path"). #410 deleted the #213 `remote{…}` block with the facade. Source
+  `-1` is the #212 NDI input "OBS
   manuál" (404 unless it is enabled with a source) — see `ndi-input.md`.
 - #228: both answers also carry `burn_on`, `burned_boundaries` and
   `on_air_item` (the item the sender last put on the wire); `POST
@@ -549,17 +550,16 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   order, `reason` `playlist_inactive` / `no_scene`
   (`program_switch::refused_sources`, the cut's own `cut_scene` rule;
   `null` when the playlists cannot be read).
-- The ONE cut path is `program_bus::persist_and_cut` (persist first, then cut),
-  shared by the API and the #213 Companion remote control (`remote-control.md`).
-  #221: it takes the scene name the cut is published with ("What is on air"
-  below). #221 L4a: the API reaches it through the switch path
-  (`program_switch::switch_source(pool, bus, source, Via::Dashboard)`,
-  under `switch_order`, recorded as `remote.last_remote_cut`; since B4 step
-  6 cg OBS is told nothing) — `remote-control.md` "The dashboard cut on the
-  same path".
+- The ONE cut path is `program_bus::persist_and_cut` (persist first, then
+  cut). #221: it takes the scene name the cut is published with ("What is
+  on air" below). #221 L4a: the API reaches it through the switch path
+  (`program_switch::switch_source(pool, bus, source)`, under
+  `switch_order`; since B4 step 6 cg OBS is told nothing) —
+  `control-api.md` "The cut path". #410 deleted the #213 facade, its other
+  caller, and the cut record `remote.last_remote_cut`.
 - #221 B4 step 6 deleted `ProgramBus::legacy_cg()` (`playback/legacy_cg.rs`,
   SongPlayer's record of what it told cg OBS, the `legacy_cg {shown}` answer)
-  with the mirror it recorded (`remote-control.md`, "Deleted at B4 step 6").
+  with the mirror it recorded.
 - The stamps `ProgramBus::status()` and the cut answer show
   (`cut_boundary_100ns`, `health.last_stamp_100ns`,
   `transition.active.start_boundary_100ns`) are WIRE stamps
@@ -631,9 +631,9 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   ignoring ASCII case (only ASCII folds); its name is that NDI name
   lowercased. An empty or shared NDI name names no scene (WARNed once per
   process per conflict). Pinned with the 10 live names.
-- `ProgramBus::switch_order` (a `tokio::sync::Mutex`) orders the scene
-  switches of the #221 switch path (`remote-control.md`). It is separate
-  from `cut_serial`, which only orders persist + cut.
+- `ProgramBus::switch_order` (a `tokio::sync::Mutex`) orders the cuts of
+  the #221 switch path (`control-api.md`). It is separate from
+  `cut_serial`, which only orders persist + cut.
 
 ### Blank, SongPlayer's own black (#245)
 
@@ -643,18 +643,15 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   (`fill_due`: never offered → missed once reached): the canvas black on
   `SP-program`, `MaxJob::Black` on MAX, silence to every audio output. No
   producer, no thread — never add one.
-- A press of `Blank` (facade) or `{"source": -2}` (dashboard, always
-  accepted) cuts with the scene `Blank`, action `blank`; cg OBS is told
-  nothing. The catalog's `SceneKind::Blank` wins over a playlist whose NDI
-  name is "Blank" (that playlist names no scene, a logged conflict).
+- `{"source": -2}` (always accepted) cuts with the scene `Blank`; cg OBS
+  is told nothing. A playlist whose NDI name is "Blank" names no scene (a
+  logged conflict), so the name stays Blank's.
 - Blank owns no wall (`wall_owner` filters -1 and -2): the playlist cut
   away gets its OFF (held / paused), nobody writes lines, title, Presenter.
 - A fade INTO Blank never waits for a cue (`Window::cued`: black is always
   ready); a fade out of it waits for the playlist's cue as usual.
 - The restore publishes a persisted -2 as `Blank` (`scene_of_source`, no
-  store read). The facade appends `Blank` to cg OBS's `GetSceneList` when
-  cg OBS lists none (`protocol::with_blank_scene`, uuid
-  `songplayer-blank`). The dashboard's Program control lists it last,
+  store read). The dashboard's Program control lists it last,
   always (`program-cut` `data-playlist-id="-2"`).
 
 ## The playback authority (#221 L4b, design record 5873773896 §1e)
@@ -827,7 +824,7 @@ itself: the OBS client no longer reads cg OBS's program at all
   `active_playlist_ids` = the on-air set (at most one playlist;
   `api/routes_status.rs::on_air_fields`; `routes.rs` is at the cap). A
   post-deploy read right after a press still waits for the engine's view
-  to reach the scene (the authority's wake lags the facade's answer):
+  to reach the scene (the authority's wake lags the cut's answer):
   `readEngineActiveScene` / `waitEngineActiveScene` in
   `e2e/program-state.ts` (#229: shared by `post-deploy.spec.ts` and the PP
   subset; two playlists read as "not settled", which no longer happens),

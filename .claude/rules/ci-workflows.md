@@ -133,8 +133,9 @@ name `songplayer-pdb`), `MediaPlayer_<v>_x64-setup.exe`,
 `C:\Program Files\MediaPlayer`, the task `MediaPlayer`. Kept: the Tauri
 identifier `media.newlevel.songplayer` (WebView2's data dir + the
 single-instance key), `sp-audio-host.exe`, `C:\ProgramData\SongPlayer`, the
-SP-* senders, the Dante device name, the port firewall rules `SongPlayer API`
-/ `SongPlayer Remote`, the workflows' step names. Pinned by
+SP-* senders, the Dante device name, the port firewall rule `SongPlayer API`
+(#410: the deploy removes `SongPlayer Remote`, the deleted facade's :4456
+rule), the workflows' step names. Pinned by
 `scripts/tests/test_product_name.py`.
 
 - Tauri's NSIS installer keys its install dir and uninstall entry by
@@ -587,7 +588,7 @@ stops SongPlayer:
   program cut, the Presenter "[CI PROBE]"), and right before
   "Feature-level Playwright (post-deploy spec)" (camera-box's request,
   6.10.2026). The suite switches cg OBS's program for the A/V
-  gate's probe scene and presses scenes through the facade, and minutes
+  gate's probe scene and cuts scenes through SongPlayer's API, and minutes
   pass between the deploy's wait and the take.
 - Hardening (review rounds 3-4): a body over 64 KiB (`MAX_BODY_BYTES`; a
   lease is ~400 B; the bound is pinned exactly), JSON nested past the
@@ -775,25 +776,28 @@ operator who presses ▶ on the same playlist during the job is paused too
 deploy job after an attempt that restarted SongPlayer but never reached
 the E2E restore records `Playing` and puts nothing back.
 
-## Post-deploy E2E scene switches: wait for the transition, never blind-sleep (#170, #221 L3)
+## Post-deploy E2E scene switches: wait for the transition, never blind-sleep (#170, #221 L3, #410)
 
-**#221 L3 (read this first).** The E2E scene driver no longer talks to cg
-OBS: `ObsDriver` connects to SongPlayer's obs-websocket facade
-(`FACADE_WS_URL`, :4456). cg OBS :4455 serves only the A/V gate: its
-recording and profile read, its probe scene (#221 lane 3) and the wait for
-the probe's audio meter (#221 dev.18; see `obs-ndi-health.md`). The contract is in `remote-control.md` ("Program feedback")
-and the driver's own doc:
+**#410 (read this first).** The E2E scene driver is SongPlayer's own cut
+API: `e2e/program-cut.ts` `ProgramDriver` (`POST /api/v1/program/cut` to
+the scene's source, the path Companion's module takes; `control-api.md`).
+The obs-websocket facade (`FACADE_WS_URL`, :4456) it drove since #221 L3 is
+deleted. cg OBS :4455 (`ObsDriver`) serves only the A/V gate: its recording
+and profile read, its probe scene (#221 lane 3) and the wait for the
+probe's audio meter (#221 dev.18; see `obs-ndi-health.md`); and PP's
+manual-scene check. The driver's own doc:
 - the transition is SP-program's (the Settings fade, e.g. 300 ms, or a Cut
-  that ends at once), announced by SongPlayer's `SceneTransitionStarted` /
-  `SceneTransitionEnded`, not cg OBS's 2 s fade; the driver raises its
-  transition flag BEFORE the trigger;
-- a switch to the scene already on program is ALWAYS sent (the facade's
-  re-kick); never skip it;
-- the driver confirms the preview applied before the trigger
-  (`waitForPreviewApplied`), then waits until the program IS the target AND
-  the transition ended (`waitForSceneSwitchApplied`, `e2e/obs-scene-wait.ts`,
-  mock-tested in `obs-scene-wait.spec.ts`), failing loudly — never a timeout
-  bump (`no-timeout-band-aids.md`);
+  that ends at once): the driver polls `GET /api/v1/program` until the
+  source is on program and `transition.active` is null (`cutSettled`, 8 s),
+  failing loudly — never a timeout bump (`no-timeout-band-aids.md`);
+- a cut to the source already on program is ALWAYS sent (the re-kick);
+  never skip it;
+- cg OBS's own switches (`ObsDriver.switchScene`) still confirm the preview
+  applied before the trigger (`waitForPreviewApplied`), then wait until the
+  program IS the target AND the transition ended
+  (`waitForSceneSwitchApplied`, `e2e/obs-scene-wait.ts`, mock-tested in
+  `obs-scene-wait.spec.ts`); each caller guards its cg OBS switch against
+  the scene already there (cg OBS's same-scene 2 s fade, #170);
 - since L4b `active_scene` / `active_playlist_ids` are SongPlayer's own
   program (the resolver + the on-air set, SP-program's playlist alone since
   B4 step 6); the playback authority applies a switch a moment AFTER the
@@ -801,7 +805,8 @@ and the driver's own doc:
   once. Since B4 step 6 a playlist press never switches cg OBS (no mirror).
 
 History (#170): before #221 the driver talked to cg OBS's studio mode (2 s
-fade, dropped same-scene events, stale preview) — none of it applies to the facade.
+fade, dropped same-scene events, stale preview) — none of it applies to a
+cut through the API.
 
 **afterAll read-back + afterEach restore:** the post-deploy suite restores the
 scene it started on and asserts `/api/v1/status.active_scene` (the engine's view)

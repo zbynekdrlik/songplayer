@@ -280,11 +280,11 @@ cutover" below.
   every stale `sp-*` input's `ndi_source_name` to `""` (an empty source
   stops a DistroAV receiver), then after the deploy check
   `GET /api/v1/program` `health.connections` = the real consumers. NEVER
-  remove those scenes (release 0.71.0 review): the facade forwards cg OBS's
-  scene list as it is (`with_songplayer_scenes` rewrites only the current
-  program / preview fields), so Companion's playlist buttons and the
-  post-deploy suite (`scenes.includes("sp-fast")`, `pickBaselineScene`, the
-  A/V gate's baseline) find a playlist by its `sp-*` scene NAME in it.
+  remove those scenes (release 0.71.0 review): Companion's playlist buttons
+  and the post-deploy suite found a playlist by its `sp-*` scene NAME in
+  the facade's forwarded list. (#410: the facade is deleted; Companion's
+  module and the suites cut by source id, the suites' scene names come from
+  SongPlayer's own catalog, `e2e/program-cut.ts`.)
 - **`SP-program`'s port moves once** (it used to be created after the
   playlist senders): its consumers (the Presenter, strih, the stream)
   reconnect to the pinned OLD port and must re-resolve; confirm each one
@@ -338,23 +338,13 @@ write — the A/V gate provisions its probe scene this way (`e2e/obs-driver.ts`)
   `ConnectionClosed` itself, as `ObsDriver.waitForInputAudio` does
   (#221 dev.18).
 
-## The OBS client serves the #213 remote control (`ObsCommand::Remote`, `ObsEvent::Raw`)
+## #410 deleted the #213 remote control's path through the OBS client
 
-- `ObsCommand::Remote(remote_call::RemoteCall)` runs a forwarded request
-  for the Companion facade, on this ONE connection (`obs/remote_call.rs`). A
-  call whose requester gave up (`reply.is_closed()`) is skipped. The facade
-  decides from SongPlayer's own playlists. The facade's calls go through ONE
-  forwarder per connection, `remote_call::run_calls`, in queue order (never
-  a task per call), and a scene switch's answer is awaited before the next
-  call is written (cg OBS runs messages on a thread pool): see
-  `remote-control.md`.
-- `ObsCommand` is not `Clone`: it holds a oneshot sender.
-- The reader broadcasts EVERY op=5 event as `ObsEvent::Raw { event_type,
-  event_data }` on `obs_event_tx` — `Raw` is `ObsEvent`'s ONLY variant. The
-  facade passes on only `SceneListChanged`
-  (`remote::protocol::passthrough_intent`).
-- The obs-websocket SERVER side (the facade) lives in `crate::remote`; see
-  `remote-control.md`.
+`ObsCommand::Remote` and its forwarder (`obs/remote_call.rs`), the raw event
+broadcast `ObsEvent::Raw` (the engine's `obs_event_tx`) and the Scenes (4)
+subscription went with the obs-websocket facade (`control-api.md`): the
+client sends the title text and keeps `ObsState`, nothing else. Do not bring
+any of them back.
 
 ## Mutation gate: `obs/**` is EXCLUDED
 
@@ -380,11 +370,11 @@ active_playlist_ids, lookup_failed, transition}`,
 `text::get_current_scene_request`, and their tests and `FakeObsServer`
 pieces.
 
-What the client still does (`obs/mod.rs` module doc): the facade's calls
-(`remote_call.rs`), the title text, cg OBS's raw events, and `ObsState` =
-`connected` (`/api/v1/status.obs_connected`) + the #154 stream/record state.
-The identify subscribes Scenes (4: `SceneListChanged` for the facade) |
-Outputs (64: #154) = `EVENT_SUBSCRIPTIONS` (68, pinned in `mod_tests.rs`).
+What the client still does (`obs/mod.rs` module doc): the title text and
+`ObsState` = `connected` (`/api/v1/status.obs_connected`) + the #154
+stream/record state. The identify subscribes Outputs (64: #154) alone =
+`EVENT_SUBSCRIPTIONS` (64, pinned in `mod_tests.rs`; #410 dropped Scenes,
+which only the facade read).
 The dashboard's connect-time `ObsStatus.active_scene` is SP-program's scene
 (`program_scene_name`), never cg OBS's.
 
@@ -417,10 +407,10 @@ the output every consumer takes, through cg OBS's own probe scene (below).
 
 - **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's
   "Feature-level Playwright (post-deploy spec)" step (`post-deploy.config.ts`
-  matches `post-deploy*.spec.ts`). It uses the shared `ObsDriver` (obs-websocket)
-  twice (#221 L3): the SCENE driver on SongPlayer's facade (`FACADE_WS_URL`,
-  :4456 — Companion's studio-mode path, SongPlayer's own program feedback and
-  transition events), and a second one on cg OBS (`OBS_WS_URL`, :4455) for
+  matches `post-deploy*.spec.ts`). It cuts SongPlayer's program through its
+  own API (#410: `e2e/program-cut.ts` `ProgramDriver`, Companion's path; the
+  facade it drove since #221 L3 is deleted), and uses the shared
+  `ObsDriver` (obs-websocket) on cg OBS (`OBS_WS_URL`, :4455) for
   `GetProfileParameter` / `StartRecord` / `StopRecord` /
   `GetRecordStatus` (the recording is cg OBS's program) and — #221 lane 3 —
   the gate's own PROBE SCENE (`e2e/av-sync-probe.ts`, design question
@@ -638,8 +628,8 @@ the output every consumer takes, through cg OBS's own probe scene (below).
       named slew in the reasons (below), never as a pass.
   - `afterAll` idles the probe FIRST (an idle probe shows nothing, so
     restoring the program to "OBS manuál" can never loop the picture through
-    cg OBS), then restores the program scene through the facade (a manual
-    scene is set on cg OBS there too), then cg OBS's own scene, guarded
+    cg OBS), then restores the program scene with a cut (it never touches
+    cg OBS), then cg OBS's own scene, guarded
     against a same-scene switch (cg OBS's 2 s self-fade, the #170
     dropped-event state).
   - cg OBS found ON the probe scene before the gate (a run that died
@@ -666,8 +656,6 @@ the output every consumer takes, through cg OBS's own probe scene (below).
       step fails, naming what is saved.
     - The step is skipped when the gate never touched cg OBS (`cgTouched`)
       or when it found cg OBS stuck on the probe.
-    - Companion sees two `SceneListChanged` (the facade passes cg OBS's
-      through). Its buttons send stored names, so nothing moves.
     - The decisions and the loop are `e2e/obs-collection-save.ts`
       (mock-suite spec `obs-collection-save.spec.ts`, a fake cg OBS that
       writes the file after the RemoveScene).
@@ -676,16 +664,11 @@ the output every consumer takes, through cg OBS's own probe scene (below).
     outputs).
   **`obs-driver.ts` keeps the BARE `obs-websocket-js` import (#221 L2b).**
   In Node it resolves (package `exports` → `import` / `require`) to the
-  MSGPACK build, which offers only `obswebsocket.msgpack` — exactly what
-  Companion (a Node module) speaks. The facade speaks msgpack since L2b and
-  cg OBS always did, so both drivers use it. L3 briefly imported
-  `obs-websocket-js/json` because the facade was then JSON-only (it answered
-  msgpack with HTTP 400 and killed every post-deploy `beforeAll`, run
-  36497336926). That workaround hid the same 400 from the E2E until the
-  Companion cutover hit it (#221 comment 5881650057), so never reintroduce
-  it: `e2e/obs-driver-protocol.spec.ts` pins the msgpack offer.
+  MSGPACK build, which offers only `obswebsocket.msgpack`; cg OBS speaks it.
+  (#410 deleted the facade whose msgpack echo `obs-driver-protocol.spec.ts`
+  pinned; the spec keeps the audio wait's subscription tests.)
   It parks the program on the shared baseline scene (`e2e/obs-baseline-scene.ts`:
-  sp-slow, never sp-warmup/sp-fast) through the facade. It proves the
+  sp-slow, never sp-warmup/sp-fast) with a cut through SongPlayer's API. It proves the
   baseline playlist is PLAYING with `/api/v1/ndi/health`: `state=Playing`
   (= on program) AND `frames_submitted_last_5s > 0`.
   It sets the SONG faders to unity. Then, for every take, it waits for the

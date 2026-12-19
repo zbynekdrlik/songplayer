@@ -8,8 +8,9 @@ paths:
 # Post-deploy specs: SongPlayer's program can be ANY sp-* scene (#184)
 
 A program-state spec runs on the live box and never switches the program to set
-itself up (other post-deploy specs press `sp-*` scenes through SongPlayer's
-facade and restore its program in `afterAll`; the A/V gate parks cg OBS on its
+itself up (other post-deploy specs cut to `sp-*` scenes through SongPlayer's
+API, `e2e/program-cut.ts`, and restore its program in `afterAll`; the A/V
+gate parks cg OBS on its
 probe scene). After an event the operator leaves the program on whatever scene
 the event ended with. On 26.9.2026 that was `sp-dabing`, so the Dabing output was ON
 program. Two specs had hard-coded "Dabing is always off program" and "the
@@ -96,12 +97,15 @@ Rules for every post-deploy spec:
   body in `try { … } catch { return false; }` and bound each read
   (`request.get(url, { timeout: 10_000 })`), as `post-deploy-g35t.spec.ts`
   does.
-- **#221 L3: the scene driver is SongPlayer's facade** (`FACADE_WS_URL`,
-  :4456). **#221 L4b:** `/api/v1/status.active_scene` /
+- **#410: the scene driver is SongPlayer's own cut API**
+  (`e2e/program-cut.ts` `ProgramDriver`: `POST /api/v1/program/cut`, then
+  the program carries the source with no window running; `control-api.md`).
+  The obs-websocket facade (`FACADE_WS_URL`, :4456) is deleted. **#221
+  L4b:** `/api/v1/status.active_scene` /
   `active_playlist_ids` are SongPlayer's own program (the resolver, and the
   on-air set = SP-program's playlist alone since B4 step 6: none for "OBS
   manuál"). The playback authority applies a switch a moment after the
-  facade answers it: wait for the engine to reach the scene
+  cut answers: wait for the engine to reach the scene
   (`program-state.ts::waitEngineActiveScene`, the A/V gate's `length === 1`
   poll), never read it once.
 - **#221: a receiver is checked on `SP-program`, the only NDI sender**
