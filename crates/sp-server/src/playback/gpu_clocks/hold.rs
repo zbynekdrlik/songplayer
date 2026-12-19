@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 /// How long the clocks stay held after the last pipeline stopped playing:
 /// an operator's pause or a change of playlist never frees them, an evening
 /// with nothing playing does.
-pub const RELEASE_AFTER: Duration = Duration::from_secs(6);
+pub const RELEASE_AFTER: Duration = Duration::from_secs(600);
 
 /// How long after a refusal the card is asked again the first time; doubled
 /// after each further one, up to [`RETRY_MAX`].
-pub const RETRY_FIRST: Duration = Duration::from_secs(5);
+pub const RETRY_FIRST: Duration = Duration::from_secs(60);
 
 /// The longest wait between two asks.
 pub const RETRY_MAX: Duration = Duration::from_secs(3600);
@@ -20,7 +20,7 @@ pub const READ_EVERY: Duration = Duration::from_secs(10);
 
 /// How many reads in a row must be off the set clocks before they are set
 /// again: one sample can fall into a change of the card's state.
-pub const OFF_READS: u32 = 2;
+pub const OFF_READS: u32 = 3;
 
 /// The clocks are set again at most this often.
 pub const REAPPLY_EVERY: Duration = Duration::from_secs(60);
@@ -28,7 +28,7 @@ pub const REAPPLY_EVERY: Duration = Duration::from_secs(60);
 /// How far a read may lie from the set clock and still be it, MHz: NVIDIA's
 /// graphics clocks come in steps of 15, and NVML says a current clock may
 /// differ from its nominal one by a few MHz.
-pub const TOLERANCE_MHZ: u32 = 15;
+pub const TOLERANCE_MHZ: u32 = 45;
 
 /// What is wanted of the clocks now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

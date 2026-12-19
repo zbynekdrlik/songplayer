@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 /// The graphics clock aimed at, in percent of the card's maximum: high enough
 /// for the composition and the decode, under the clocks a card boosts to and
 /// falls from with its temperature (SNV's proof ran at 1800 of 2100 MHz).
-pub const GRAPHICS_PERCENT: u64 = 60;
+pub const GRAPHICS_PERCENT: u64 = 85;
 
 /// The memory clock held: the highest one the card supports; `None` when it
 /// lists none.
