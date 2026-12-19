@@ -162,6 +162,20 @@ fn the_pump_shows_only_once_it_slipped() {
     }
 }
 
+/// #411: packets the stack refused after their retries are lost audio;
+/// the chip names them only once there are any.
+#[test]
+fn lost_packets_show_only_once_there_are_any() {
+    let clean = dante_state_chips("beží", &figures(), Some(&dante()));
+    assert!(clean.iter().all(|c| c.key != "dante-lost"));
+    let d = DanteFigures {
+        tx_send_errors: 912,
+        ..dante()
+    };
+    let chips = dante_state_chips("beží", &figures(), Some(&d));
+    assert_eq!(text_of(&chips, "dante-lost"), "stratené pakety 912");
+}
+
 #[test]
 fn with_no_answer_from_the_stack_the_line_claims_nothing_of_it() {
     let chips = dante_state_chips("beží", &figures(), None);
@@ -211,6 +225,7 @@ fn the_figures_read_with_any_field_missing() {
     let read: DanteFigures = serde_json::from_str(r#"{"clock_ready":true}"#).unwrap();
     assert!(read.clock_ready);
     assert_eq!(read.late_max_us, 0);
+    assert_eq!(read.tx_send_errors, 0);
 }
 
 /// #325: the pump's wake figures and the threads' scheduling, as

@@ -404,6 +404,7 @@ fn every_kind_reads_in_slovak_an_unknown_one_as_sent() {
         ("pump_missed", "vynechaný blok Dante"),
         ("pump_late", "oneskorený blok Dante"),
         ("pump_overrun", "prekročený blok Dante"),
+        ("tx_send_error", "odmietnutý paket Dante"),
         ("start", "spustenie"),
         ("brand_new_kind", "brand_new_kind"),
     ];

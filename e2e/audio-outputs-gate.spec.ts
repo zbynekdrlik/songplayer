@@ -443,6 +443,15 @@ test.describe("Dante gate (#285)", () => {
     );
   });
 
+  test("packets the stack refused after their retries fail: they are lost (#411)", () => {
+    const sent = { late_bins: [2000, 20, 3, 1, 0, 0] };
+    const before = danteFigures({ tx_send_errors: 7 });
+    expect(danteGateFailures(out4(100, before), out4(1900, danteFigures({ ...sent, tx_send_errors: 7 })))).toEqual([]);
+    expect(danteGateFailures(out4(100, before), out4(1900, danteFigures({ ...sent, tx_send_errors: 919 })))).toEqual([
+      "Dante output out-4: tx_send_errors 7 -> 919 (packets lost)",
+    ]);
+  });
+
   test("the pump must run in MMCSS at HIGH (#325)", () => {
     expect(DANTE_PUMP_SCHEDULING).toBe("mmcss_high");
     const sent = { late_bins: [2000, 20, 3, 1, 0, 0] };

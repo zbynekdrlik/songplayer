@@ -283,6 +283,7 @@ fn a_dante_output_loses_its_missed_blocks_and_a_pump_within_its_margin_is_no_ris
         pump_missed: 21,
         pump_late: 22,
         pump_overruns: 23,
+        tx_send_errors: 24,
         ..DanteFigures::default()
     };
     let out = OutputStatus {
@@ -297,6 +298,7 @@ fn a_dante_output_loses_its_missed_blocks_and_a_pump_within_its_margin_is_no_ris
         vec![
             Counter::loss(kinds::BLOCKS_DROPPED, 3),
             Counter::loss(kinds::PUMP_MISSED, 21),
+            Counter::loss(kinds::TX_SEND_ERROR, 24),
             Counter::risk(kinds::PUMP_OVERRUN, 23),
         ]
     );

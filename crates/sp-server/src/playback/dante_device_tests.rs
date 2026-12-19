@@ -357,6 +357,20 @@ fn the_stacks_status_line_reads_as_the_figures() {
     assert_eq!(figures_of(flows).unwrap().live_flows, 2);
 }
 
+/// #411: the stack counts each TX slot's packets refused after their
+/// retries (`send_errors`, lost); a flow that ended keeps its slot's count
+/// in the line, so its losses stay in the sum.
+#[test]
+fn a_slots_refused_packets_are_summed_an_ended_flows_included() {
+    let line = r#"{"tx":[
+        {"flow":1,"live":1,"send_errors":4},
+        {"flow":2,"live":0,"send_errors":900},
+        {"flow":3,"live":1}
+        ]}"#;
+    assert_eq!(figures_of(line).unwrap().tx_send_errors, 904);
+    assert_eq!(figures_of(r#"{"tx":[]}"#).unwrap().tx_send_errors, 0);
+}
+
 /// #325: dstack v0.6.127's engine part (`ctl/status.rs::engine_part`, the
 /// pump's wakes and the media threads' scheduling) reads field for field.
 #[test]
