@@ -22,10 +22,10 @@
  *
  * OBS discipline (CLAUDE.md): the program goes to the shared baseline scene
  * (sp-slow preferred, never sp-warmup/sp-fast). The scene the operator was on
- * is captured first and restored after. #221 L3: scenes are switched through
- * SongPlayer's obs-websocket facade (`FACADE_WS_URL`, Companion's exact
- * studio-mode path: preview + transition, SongPlayer's own program feedback);
- * the recording and the profile read stay on cg OBS (`OBS_WS_URL`). #221
+ * is captured first and restored after. #410: the program is cut through
+ * SongPlayer's own API (`POST /api/v1/program/cut`, `program-cut.ts`), the
+ * path Companion's module takes; the recording, the profile read and the
+ * probe scene stay on cg OBS's own websocket (`OBS_WS_URL`). #221
  * lane 3: a playlist has no NDI output of its own, so the take records
  * SongPlayer's PROGRAM, `SP-program`, the output every consumer takes,
  * through the gate's own cg OBS probe scene (`av-sync-probe.ts`: one DistroAV
@@ -56,9 +56,8 @@
  * 20 s alone.
  * afterAll idles the probe first (an idle probe shows nothing, so restoring
  * the program to "OBS manuál" can never loop the picture), restores the
- * program scene, then cg OBS's own scene only when the program restore did
- * not already (a manual scene is set on cg OBS by the facade), and no probe
- * receiver stays on `SP-program`. Every
+ * program scene (a cut: it never touches cg OBS), then cg OBS's own scene,
+ * and no probe receiver stays on `SP-program`. Every
  * recording file (plus its auto-remux sibling) is deleted, and an operator's
  * own running recording is never touched (`startRecord` refuses). The SONG
  * mixer faders are set to unity for the measurement and restored after.
@@ -96,6 +95,7 @@ import { spawn, spawnSync, type ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { ObsDriver } from "./obs-driver";
+import { ProgramDriver } from "./program-cut";
 import { PlaylistAudio, pickFlatAudioScene, playlistAudioIsFlat } from "./obs-baseline-scene";
 import {
   AV_PROBE_INPUT,
@@ -137,8 +137,8 @@ import {
 } from "./av-sync-gate";
 
 const SONGPLAYER_URL = process.env.SONGPLAYER_URL || "http://localhost:8920";
-// #221 L3: scene switches go through SongPlayer's facade; cg OBS only records.
-const FACADE_WS_URL = process.env.FACADE_WS_URL || "ws://localhost:4456";
+// #410: the program is cut through SongPlayer's API; cg OBS records and
+// holds the probe scene.
 const OBS_WS_URL = process.env.OBS_WS_URL || "ws://localhost:4455";
 // #271: cg OBS's saved scene collections. The runner runs as the user cg
 // OBS runs as (RESOLUME-SNV\Resolume), so it is this process's %APPDATA%.
@@ -356,8 +356,9 @@ async function removeRecording(
 }
 
 test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
-  // The scene driver (SongPlayer's facade) and the recorder (cg OBS).
-  let scenes: ObsDriver | null = null;
+  // The program driver (SongPlayer's own cut API, #410) and the recorder
+  // (cg OBS).
+  let scenes: ProgramDriver | null = null;
   let recorder: ObsDriver | null = null;
   let initialScene: string | null = null;
   // #221 lane 3: cg OBS's own program scene before the gate, restored in
@@ -462,13 +463,13 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
   }
 
   test.beforeAll(async () => {
-    scenes = await ObsDriver.connect(FACADE_WS_URL);
+    scenes = await ProgramDriver.connect(SONGPLAYER_URL);
     recorder = await ObsDriver.connect(OBS_WS_URL);
     try {
+      // `null` while nothing is on SP-program: then there is no scene to
+      // restore (afterAll skips the restore).
       initialScene = await scenes.currentProgramScene();
     } catch {
-      // #221 L3: the facade answers 604 while nothing is on SP-program; then
-      // there is no scene to restore (afterAll skips the restore).
       initialScene = null;
     }
     cgInitialScene = await recorder.currentProgramScene();
@@ -554,8 +555,7 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
           `the A/V gate must restore the program scene "${initialScene}"`,
         ).toBe(initialScene);
       });
-      // Then cg OBS's own scene, guarded: a manual scene the program restore
-      // put back is already on cg OBS (the facade sets it there), so no
+      // Then cg OBS's own scene, guarded against a same-scene switch: no
       // same-scene studio transition on cg OBS (its 2 s self-fade, and the
       // #170 dropped-next-event state).
       await step("restore cg OBS's program scene", async () => {
@@ -610,7 +610,7 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
   }, testInfo) => {
     test.setTimeout(TEST_TIMEOUT_MS);
     const testStart = Date.now();
-    expect(scenes, "the facade's scene driver must be connected").not.toBeNull();
+    expect(scenes, "SongPlayer's program driver must be ready").not.toBeNull();
     expect(recorder, "cg OBS's recording driver must be connected").not.toBeNull();
     const driver = scenes!;
     const rec = recorder!;
@@ -648,7 +648,7 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
     console.log(`A/V gate: baseline ${baseline}, flat scenes ${flatScenes.join(", ")}`);
     await driver.switchScene(baseline);
     // #221 L4b: the playback authority puts the baseline's playlist on air
-    // a moment after the facade's switch; wait until it alone is on air.
+    // a moment after the cut; wait until it alone is on air.
     const status = await pollUntil(
       `engine active_scene=${baseline} with its playlist alone on air`,
       10_000,

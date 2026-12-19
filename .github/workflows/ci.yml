@@ -2763,9 +2763,9 @@ jobs:
         shell: powershell
         env:
           SONGPLAYER_URL: http://localhost:8920
-          # #221 L3: the scene driver talks to SongPlayer's obs-websocket
-          # facade (Companion's path); cg OBS only records for the A/V gate.
-          FACADE_WS_URL: ws://localhost:4456
+          # #410: the suites cut SongPlayer's program through its own API
+          # (SONGPLAYER_URL); cg OBS only records and holds the A/V gate's
+          # probe scene.
           OBS_WS_URL: ws://localhost:4455
           # #147 A/V sync + dropout gate (e2e/post-deploy-av-sync.spec.ts):
           # the Python that runs scripts/av_sync_check.py (#221: its OWN venv,

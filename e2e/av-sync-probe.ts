@@ -148,7 +148,7 @@ export function probeIdleSettings(): Record<string, unknown> {
 
 /**
  * Whether the take may record `SP-program`: it must carry the baseline
- * playlist the facade put on program. Never -1 ("OBS manuál"): cg OBS would
+ * playlist the gate's cut put on program. Never -1 ("OBS manuál"): cg OBS would
  * then record itself through `SP-program`, a video loop.
  */
 export function programCarriesBaseline(source: number | null, baselinePid: number): boolean {

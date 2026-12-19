@@ -1,18 +1,15 @@
 import { test, expect } from "@playwright/test";
 import {
-  OBS_MANUAL,
-  catalogScenes,
   cgRestoreTarget,
-  cgRestoreVia,
-  gateIsLatest,
   isManualScene,
-  manualCutLanded,
   pickManualScene,
   pickPlaylistScene,
   playlistNames,
   programRestoreTarget,
-  recordedScene,
+  sameProgram,
+  type GateCut,
 } from "./pp-scenes";
+import { OBS_MANUAL } from "./program-cut";
 import { AV_PROBE_SCENE } from "./av-sync-probe";
 import type { PlaylistRow } from "./program-state";
 
@@ -36,21 +33,6 @@ const VIDEOS = new Map<number, number>([
 ]);
 
 test.describe("PP's playlist scene (#229)", () => {
-  test("the scene catalog: active, named, lowercased, a shared name is nobody's", () => {
-    const rows = [
-      row(1, "SP-Fast"),
-      row(2, " "),
-      row(3, "SP-slow", { is_active: false }),
-      row(4, "SP-x"),
-      row(5, "sp-X"),
-      row(6, "SP-worship"),
-    ];
-    expect([...catalogScenes(rows).entries()]).toEqual([
-      ["sp-fast", 1],
-      ["sp-worship", 6],
-    ]);
-  });
-
   test("sp-slow first, as the SNV suites do", () => {
     expect(pickPlaylistScene(ROWS, [], VIDEOS)).toEqual({ scene: "sp-slow", playlistId: 2 });
   });
@@ -147,9 +129,9 @@ test.describe("PP's manual scene (#229)", () => {
   });
 
   test("Blank in any case is SongPlayer's own scene, never a manual one (#245)", () => {
-    // A press of "Blank" through the facade cuts SP-program to SongPlayer's
-    // black (source -2) and tells cg OBS nothing, so it never lands as
-    // "OBS manuál" even when cg OBS has a scene of that name (PP, 12.10.2026).
+    // "Blank" is SongPlayer's own black's name (source -2), and cg OBS's
+    // scene of that name is black: no manual content to check (PP,
+    // 12.10.2026: a gate that took it never landed as "OBS manuál").
     for (const scene of ["Blank", "blank", "BLANK"]) {
       expect(isManualScene(scene, names), scene).toBe(false);
     }
@@ -193,138 +175,57 @@ test.describe("PP's manual scene (#229)", () => {
   });
 });
 
-test.describe("PP's manual cut (#229)", () => {
-  const landed = {
-    source: -1,
-    remote: {
-      last_remote_cut: { scene: "Blank", action: "input", source: -1, cg_forward: "ok" },
-    },
-  };
-
-  test("OBS manual on program, cut for the scene, cg OBS accepted", () => {
-    expect(manualCutLanded(landed, "Blank")).toBe(true);
-  });
-
-  test("any other state is not landed", () => {
-    expect(manualCutLanded({ ...landed, source: 2 }, "Blank")).toBe(false);
-    expect(manualCutLanded(landed, "Svedectvo")).toBe(false);
-    const refused = { ...landed.remote.last_remote_cut, cg_forward: "error 600" };
-    expect(manualCutLanded({ ...landed, remote: { last_remote_cut: refused } }, "Blank")).toBe(false);
-    const kept = { ...landed.remote.last_remote_cut, action: "keep" };
-    expect(manualCutLanded({ ...landed, remote: { last_remote_cut: kept } }, "Blank")).toBe(false);
-    expect(manualCutLanded({ source: -1, remote: { last_remote_cut: null } }, "Blank")).toBe(false);
-  });
-});
-
-test.describe("SP-program's restore after the PP gate (#229)", () => {
-  const press = { scene: "sp-slow", sentAtMs: 1_000, source: 4 };
-  const ours = { scene: "sp-slow", action: "playlist", at_ms: 1_200 };
+test.describe("SP-program's restore after the PP gate (#229, #410)", () => {
+  // The gate's playlist cut landed: playlist 4 owns the program from 1 000.
+  const playlist: GateCut = { source: 4, landed: { source: 4, cut_boundary_100ns: 1_000 } };
+  const ours = { source: 4, cut_boundary_100ns: 1_000 };
 
   test("the gate's own cut still on program goes back to the start source", () => {
-    expect(programRestoreTarget(-1, [press], { source: 4, last_remote_cut: ours })).toBe(-1);
+    expect(programRestoreTarget(-1, [playlist], ours)).toBe(-1);
   });
 
-  test("a cut sent at the same millisecond as the press is the gate's", () => {
-    const sameMs = { ...ours, at_ms: 1_000 };
-    expect(programRestoreTarget(-1, [press], { source: 4, last_remote_cut: sameMs })).toBe(-1);
+  test("a switch since the gate's cut is kept: another source, or a cut away and back", () => {
+    expect(programRestoreTarget(-1, [playlist], { source: -1, cut_boundary_100ns: 2_000 })).toBeNull();
+    expect(programRestoreTarget(-1, [playlist], { source: 4, cut_boundary_100ns: 3_000 })).toBeNull();
   });
 
-  test("a cut from before the press is not the gate's", () => {
-    const earlier = { ...ours, at_ms: 999 };
-    expect(programRestoreTarget(-1, [press], { source: 4, last_remote_cut: earlier })).toBeNull();
+  test("the gate's manual cut still on program puts the start back", () => {
+    const manual: GateCut = { source: -1, landed: { source: -1, cut_boundary_100ns: 2_000 } };
+    const now = { source: -1, cut_boundary_100ns: 2_000 };
+    expect(programRestoreTarget(7, [playlist, manual], now)).toBe(7);
   });
 
-  test("an operator's press since the gate's is kept", () => {
-    const operator = { scene: "Svedectvo", action: "input", at_ms: 1_500 };
-    expect(programRestoreTarget(4, [press], { source: -1, last_remote_cut: operator })).toBeNull();
+  test("a lone refused cut changed nothing: nothing to put back", () => {
+    const refused: GateCut = { source: 4, landed: null };
+    expect(programRestoreTarget(-1, [refused], { source: -1, cut_boundary_100ns: null })).toBeNull();
   });
 
-  test("the gate's own press, still the latest switch, is the gate's wherever it landed", () => {
-    // Every switch through SongPlayer (facade, dashboard, Stream Deck)
-    // replaces last_remote_cut, so with the gate's own press still the
-    // latest one nobody moved the program since: a source other than the
-    // press's predicted one means the prediction was wrong, and the program
-    // still goes back to the start source.
-    expect(programRestoreTarget(-1, [press], { source: 7, last_remote_cut: ours })).toBe(-1);
+  test("a refused manual cut after the gate's playlist cut still puts the start back", () => {
+    // Test 1 cut to playlist 4, test 2's cut to -1 was refused (the NDI
+    // input is no source, 404): the playlist is still the gate's.
+    const refused: GateCut = { source: -1, landed: null };
+    expect(programRestoreTarget(-1, [playlist, refused], ours)).toBe(-1);
   });
 
-  test("12.10 on PP: a press that landed on SongPlayer's Blank still puts the start back", () => {
-    // 06:07 UTC: the gate cut sp-slow (4), then pressed "Blank" as its manual
-    // scene expecting "OBS manuál" (-1); since #245 that is SongPlayer's own
-    // black + silence (-2). The restore left the program silent until 08:24.
-    const blank = { scene: "Blank", sentAtMs: 2_000, source: -1 };
-    const landed = { scene: "Blank", action: "blank", at_ms: 2_050 };
-    expect(programRestoreTarget(7, [press, blank], { source: -2, last_remote_cut: landed })).toBe(7);
+  test("an operator's cut between the gate's two cuts is kept", () => {
+    const refused: GateCut = { source: -1, landed: null };
+    const operator = { source: 9, cut_boundary_100ns: 1_500 };
+    expect(programRestoreTarget(-1, [playlist, refused], operator)).toBeNull();
   });
 
-  test("a lone refused press changed nothing: nothing to put back", () => {
-    const kept = { ...ours, action: "keep" };
-    expect(programRestoreTarget(-1, [press], { source: -1, last_remote_cut: kept })).toBeNull();
+  test("nothing to put back: no cut, no start, or already on the start source", () => {
+    expect(programRestoreTarget(-1, [], ours)).toBeNull();
+    expect(programRestoreTarget(null, [playlist], ours)).toBeNull();
+    expect(programRestoreTarget(4, [playlist], ours)).toBeNull();
   });
 
-  test("a refused manual press after the gate's playlist cut still puts the start back", () => {
-    // Test 3 cut to playlist 4, test 4's manual press was kept (the NDI
-    // input inactive, or cg OBS refused): the playlist is the gate's.
-    const manual = { scene: "Blank", sentAtMs: 2_000, source: -1 };
-    const keptManual = { scene: "Blank", action: "keep", at_ms: 2_100 };
-    expect(
-      programRestoreTarget(-1, [press, manual], { source: 4, last_remote_cut: keptManual }),
-    ).toBe(-1);
-  });
-
-  test("an operator's cut between the gate's two presses is kept", () => {
-    const manual = { scene: "Blank", sentAtMs: 2_000, source: -1 };
-    const keptManual = { scene: "Blank", action: "keep", at_ms: 2_100 };
-    expect(
-      programRestoreTarget(-1, [press, manual], { source: 9, last_remote_cut: keptManual }),
-    ).toBeNull();
-  });
-
-  test("a scene name over 64 characters is matched as the server records it (clipped)", () => {
-    const long = "Bannery " + "x".repeat(70);
-    const longPress = { scene: long, sentAtMs: 1_000, source: -1 };
-    const recorded = { scene: [...long].slice(0, 64).join(""), action: "keep", at_ms: 1_100 };
-    expect(gateIsLatest([press, longPress], recorded)).toBe(true);
-    expect(
-      programRestoreTarget(-1, [press, longPress], { source: 4, last_remote_cut: recorded }),
-    ).toBe(-1);
-    const landed = { ...recorded, action: "input", source: -1, cg_forward: "ok" };
-    expect(manualCutLanded({ source: -1, remote: { last_remote_cut: landed } }, long)).toBe(true);
-  });
-
-  test("the clip counts characters (code points), as Rust's chars() does", () => {
-    const note = "\u{1F3B5}"; // one character, two UTF-16 units
-    const recorded = recordedScene(note.repeat(70));
-    expect([...recorded]).toHaveLength(64);
-    expect(recorded).toHaveLength(128);
-    expect(recordedScene("Blank")).toBe("Blank");
-  });
-
-  test("nothing to put back: no press, no start, or already on the start source", () => {
-    expect(programRestoreTarget(-1, [], { source: 4, last_remote_cut: ours })).toBeNull();
-    expect(programRestoreTarget(null, [press], { source: 4, last_remote_cut: ours })).toBeNull();
-    expect(programRestoreTarget(4, [press], { source: 4, last_remote_cut: ours })).toBeNull();
-    expect(programRestoreTarget(-1, [press], { source: 4, last_remote_cut: null })).toBeNull();
-  });
-});
-
-test.describe("how cg OBS goes back after the PP gate (#229)", () => {
-  const via = { programBack: null, gateIsLatest: true, source: -1, backIsManual: true };
-
-  test("SP-program left on OBS manual by the gate: through the facade, so SongPlayer names it", () => {
-    expect(cgRestoreVia(via)).toBe("facade");
-  });
-
-  test("SP-program cut back to a playlist, or someone switched since: on cg OBS directly", () => {
-    expect(cgRestoreVia({ ...via, programBack: 4 })).toBe("cg");
-    expect(cgRestoreVia({ ...via, gateIsLatest: false })).toBe("cg");
-    expect(cgRestoreVia({ ...via, source: 4 })).toBe("cg");
-  });
-
-  test("a cg OBS scene that is not a manual one goes back on cg OBS directly", () => {
-    // Pressed through the facade, a playlist's name would cut SP-program to
-    // that playlist.
-    expect(cgRestoreVia({ ...via, backIsManual: false })).toBe("cg");
+  test("the same program is the same source owning since the same boundary", () => {
+    expect(sameProgram(ours, { ...ours })).toBe(true);
+    expect(sameProgram(ours, { ...ours, source: 5 })).toBe(false);
+    expect(sameProgram(ours, { ...ours, cut_boundary_100ns: 1_001 })).toBe(false);
+    const restored = { source: 4, cut_boundary_100ns: null };
+    expect(sameProgram(restored, { ...restored })).toBe(true);
+    expect(sameProgram(restored, ours)).toBe(false);
   });
 
   test("a manual scene: not a playlist's name, the probe's, OBS manual or Blank", () => {

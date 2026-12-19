@@ -1,29 +1,25 @@
 /**
- * Thin wrapper around obs-websocket-js for post-deploy Playwright tests.
+ * Thin wrapper around obs-websocket-js for the post-deploy suites' cg OBS
+ * (`OBS_WS_URL`, :4455), the camera-box OBS whose program SongPlayer takes
+ * as the NDI input "OBS manuál".
  *
- * Used by the post-deploy suite to switch scenes and verify that SongPlayer's
- * program (the playback authority since #221 L4b) reacts correctly.
- *
- * #221 L3: the SCENE driver connects to SongPlayer's obs-websocket facade
- * (`FACADE_WS_URL`, :4456), the server Companion's buttons talk to: studio
- * mode is ON there, so `switchScene` takes Companion's exact path (preview,
- * then transition), and the program scene and the transition events are
- * SongPlayer's own. A second driver on cg OBS (`OBS_WS_URL`, :4455) is kept
- * for the A/V gate: its recording and profile requests, and (#221 lane 3) the
- * gate's probe scene — provisioning it (`av-sync-probe.ts`: the scene, its one
- * DistroAV receiver of `SP-program`) and putting cg OBS on it for the take and
- * back, each switch only when cg OBS is on another scene — and (#221 dev.18)
- * the wait for the probe's audio before every take (`waitForInputAudio`, the
- * only user of the high-volume `InputVolumeMeters`, subscribed for the wait
- * alone).
+ * #410: SongPlayer's own program is never driven through here: the suites
+ * cut it through SongPlayer's API (`program-cut.ts`), the obs-websocket
+ * facade on :4456 is deleted. cg OBS is driven only where a test itself
+ * needs cg OBS: the A/V gate's recording and profile requests, and (#221
+ * lane 3) its probe scene — provisioning it (`av-sync-probe.ts`: the scene,
+ * its one DistroAV receiver of `SP-program`) and putting cg OBS on it for the
+ * take and back, each switch only when cg OBS is on another scene — and
+ * (#221 dev.18) the wait for the probe's audio before every take
+ * (`waitForInputAudio`, the only user of the high-volume
+ * `InputVolumeMeters`, subscribed for the wait alone); PP's manual-scene
+ * check (`post-deploy-pp.spec.ts`) sets cg OBS's manual scene and puts it
+ * back.
  */
 
 // The bare import: in Node it resolves to the MSGPACK build, which offers
-// only `obswebsocket.msgpack` — Companion's exact encoding (its obs-studio
-// module runs in Node). SongPlayer's facade speaks it since #221 L2b and cg
-// OBS always did, so both drivers go through it; never import
-// "obs-websocket-js/json" here, it would test a path Companion never takes
-// (obs-driver-protocol.spec.ts).
+// only `obswebsocket.msgpack`; cg OBS speaks it (obs-driver-protocol.spec.ts
+// pins the audio wait's subscriptions on a msgpack stub).
 import OBSWebSocket, { EventSubscription } from "obs-websocket-js";
 import {
   meterInputs,
@@ -76,17 +72,12 @@ export class ObsDriver {
   }
 
   /**
-   * Switch the program scene and wait until the switch has ACTUALLY taken
-   * effect (#170).
+   * Switch cg OBS's program scene and wait until the switch has ACTUALLY
+   * taken effect (#170).
    *
-   *  - #221 L3: a switch to the scene already on program is ALWAYS sent. The
-   *    driver talks to SongPlayer's facade, where a same-scene transition is
-   *    the designed re-kick (it plays a playlist paused out of band). The skip
-   *    existed for cg OBS's own same-scene 2 s fade, which dropped the next
-   *    switch's event (#170). The scene driver never switches cg OBS (#221
-   *    B4 step 6: a playlist press tells cg OBS nothing at all); the A/V
-   *    gate's recorder does, and guards each of its switches against the
-   *    same scene itself.
+   *  - A switch to the scene already on program is sent as asked: the
+   *    callers guard against it themselves (cg OBS's own same-scene 2 s fade
+   *    drops the next switch's event, #170).
    *  - In studio mode, drive the transition the studio way
    *    (`SetCurrentPreviewScene` + `TriggerStudioModeTransition`) so OBS emits
    *    the program-scene-changed event SongPlayer reacts to; fall back to
@@ -120,10 +111,10 @@ export class ObsDriver {
         // SceneTransitionStarted frame arrives. GetCurrentProgramScene can
         // report the target near the transition's start, so relying on the
         // async Started event would reinstate the round-2 name-only early
-        // return. Only the real SceneTransitionEnded frame clears it. #221 L3:
-        // set BEFORE the call, never after: SongPlayer's facade ends a Cut at
-        // once, and its Ended frame may be handled before the call's promise
-        // continuation runs, which a flag raised after the call would undo.
+        // return. Only the real SceneTransitionEnded frame clears it. Set
+        // BEFORE the call, never after: a Cut ends at once, and its Ended
+        // frame may be handled before the call's promise continuation runs,
+        // which a flag raised after the call would undo.
         transitionActive = true;
         await this.obs.call("TriggerStudioModeTransition");
       } else {

@@ -482,7 +482,6 @@ jobs:
         shell: powershell
         env:
           SONGPLAYER_URL: http://localhost:8920
-          FACADE_WS_URL: ws://localhost:4456
           OBS_WS_URL: ws://localhost:4455
           PP_MANUAL_SCENE: ${{ vars.PP_MANUAL_SCENE }}
           # #233 lane 3: how many enabled ASIO-worker outputs PP must run

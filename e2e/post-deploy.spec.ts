@@ -15,13 +15,12 @@
  *     "Nothing playing" to a visible song/artist display. This catches
  *     issue #9 (server never broadcast ServerMsg::NowPlaying).
  *
- *  3. Pressing a playlist's `sp-*` scene via obs-websocket-js must cut
- *     SongPlayer's program to that playlist and play it (#221 L4b: the
- *     program is the playback authority; the NDI source map of issue #11
- *     is deleted). #221 L3: the
- *     driver talks to SongPlayer's obs-websocket facade (`FACADE_WS_URL`),
- *     so its studio-mode branch (preview + transition, SongPlayer's own
- *     program feedback and transition events) is Companion's exact path.
+ *  3. Putting a playlist's `sp-*` scene on program must cut SongPlayer's
+ *     program to that playlist and play it (#221 L4b: the program is the
+ *     playback authority; the NDI source map of issue #11 is deleted).
+ *     #410: the scene is cut through SongPlayer's own API
+ *     (`POST /api/v1/program/cut`, `program-cut.ts`), the path Companion's
+ *     module takes; the obs-websocket facade on :4456 is deleted.
  *
  *  4. Switching back to a non-fast baseline scene must stop ytfast
  *     playback and return the card to "Nothing playing".
@@ -32,7 +31,6 @@
  */
 
 import { test, expect, request as apiRequest } from "@playwright/test";
-import { ObsDriver } from "./obs-driver";
 import { pickBaselineScene } from "./obs-baseline-scene";
 import {
   discoverableProblem,
@@ -42,6 +40,7 @@ import {
   type ProgramReceiverVerdict,
   type ProgramReceiverView,
 } from "./ndi-health-gate";
+import { ProgramDriver } from "./program-cut";
 import { isSongPlaylist, PlaylistRow, waitEngineActiveScene } from "./program-state";
 
 // #225: a Player title that names NO song — "Nič nehrá" (nothing plays) or
@@ -50,13 +49,11 @@ import { isSongPlaylist, PlaylistRow, waitEngineActiveScene } from "./program-st
 // neither, never only "left Nič nehrá".
 const NOT_A_SONG = /^(Nič nehrá|Načítavam…)$/;
 
-// #221 L3: SongPlayer's obs-websocket facade (the Companion remote control).
-const FACADE_WS_URL = process.env.FACADE_WS_URL || "ws://localhost:4456";
 const SONGPLAYER_URL = process.env.SONGPLAYER_URL || "http://localhost:8920";
 
 // Playlists deployed to win-resolume have predictable names. These tests
 // expect at least one playlist called `ytfast` (id varies) with
-// `ndi_output_name=SP-fast` and a corresponding OBS scene `sp-fast`.
+// `ndi_output_name=SP-fast`, i.e. the catalog scene `sp-fast`.
 const FAST_PLAYLIST_NAME = "ytfast";
 const FAST_SCENE_NAME = "sp-fast";
 
@@ -123,15 +120,16 @@ async function selectWorkspaceCard(
 }
 
 test.describe("SongPlayer post-deploy feature verification", () => {
-  let obs: ObsDriver | null = null;
+  // #410: SongPlayer's program, cut through its own API (`program-cut.ts`).
+  let prog: ProgramDriver | null = null;
   // Captured at suite start, restored at suite end so the wall returns
-  // to whatever the operator was on before CI hijacked OBS.
+  // to whatever the operator had on program before CI switched it.
   let initialScene: string | null = null;
 
   test.beforeAll(async () => {
-    obs = await ObsDriver.connect(FACADE_WS_URL);
+    prog = await ProgramDriver.connect(SONGPLAYER_URL);
     try {
-      initialScene = await obs.currentProgramScene();
+      initialScene = await prog.currentProgramScene();
     } catch {
       initialScene = null;
     }
@@ -143,7 +141,7 @@ test.describe("SongPlayer post-deploy feature verification", () => {
   // the scene the suite started on (the operator's normal state) after every
   // test — best-effort; the authoritative check is in afterAll.
   test.afterEach(async () => {
-    const driver = obs;
+    const driver = prog;
     if (driver && initialScene) {
       try {
         await driver.switchScene(initialScene);
@@ -154,19 +152,18 @@ test.describe("SongPlayer post-deploy feature verification", () => {
   });
 
   test.afterAll(async () => {
-    const driver = obs;
+    const driver = prog;
     if (!driver) return;
     try {
       // Restore the scene the suite started on (never leave the wall on the
-      // E2E baseline) and PROVE the engine followed — a dropped studio-mode
-      // scene event would leave `active_scene` stuck on the baseline. Read back
-      // /api/v1/status.active_scene, retry the switch once, fail loudly.
+      // E2E baseline) and PROVE the engine followed: read back
+      // /api/v1/status.active_scene and fail loudly.
       const target =
         initialScene ?? pickBaselineScene(await driver.listScenes());
       const ctx = await apiRequest.newContext({ baseURL: SONGPLAYER_URL });
       try {
-        // Restore (afterEach may already have; #221 L3: a press of the scene
-        // already on program is the facade's re-kick) and PROVE the ENGINE
+        // Restore (afterEach may already have; a cut to the source already
+        // on program is the designed re-kick) and PROVE the ENGINE
         // ended on the start scene. The generous wait is the honest
         // resilience: it covers the driver's own transition wait and the
         // playback authority's wake. An active_scene that never converges
@@ -176,7 +173,7 @@ test.describe("SongPlayer post-deploy feature verification", () => {
         const engineScene = await waitEngineActiveScene(ctx, target, 8000);
         expect(
           engineScene,
-          `afterAll must restore the wall to "${target}" (the scene the suite started on); the engine reported active_scene="${engineScene}". SongPlayer's program did not settle on the start scene: the facade's switch did not land (#221 L4b; #170 for the driver's studio transition).`,
+          `afterAll must restore the wall to "${target}" (the scene the suite started on); the engine reported active_scene="${engineScene}". SongPlayer's program did not settle on the start scene: the API cut did not land (#221 L4b, #410).`,
         ).toBe(target);
       } finally {
         await ctx.dispose();
@@ -340,9 +337,9 @@ test.describe("SongPlayer post-deploy feature verification", () => {
 
     // Park on a baseline scene (sp-slow / another non-fast sp-* if
     // available) so this test isn't muddied by ytfast already running.
-    if (obs) {
-      const scenes = await obs.listScenes();
-      await obs.switchScene(pickBaselineScene(scenes));
+    if (prog) {
+      const scenes = await prog.listScenes();
+      await prog.switchScene(pickBaselineScene(scenes));
     }
 
     await page.goto("/");
@@ -388,9 +385,9 @@ test.describe("SongPlayer post-deploy feature verification", () => {
   }) => {
     const pl = await findPlaylistWithVideos(request);
 
-    if (obs) {
-      const scenes = await obs.listScenes();
-      await obs.switchScene(pickBaselineScene(scenes));
+    if (prog) {
+      const scenes = await prog.listScenes();
+      await prog.switchScene(pickBaselineScene(scenes));
     }
 
     // Trigger playback via REST (bypasses the button so this test is
@@ -423,7 +420,7 @@ test.describe("SongPlayer post-deploy feature verification", () => {
   /**
    * Issue #11 — scene-driven playback.
    *
-   * Pressing `sp-fast` through the facade must put the ytfast playlist on
+   * Cutting to `sp-fast` (#410: SongPlayer's API) must put the ytfast playlist on
    * SongPlayer's program and play it: the scene is resolved from
    * SongPlayer's own catalog (the playlist's `ndi_output_name`, #221). The
    * original bug (an empty `ndi_sources` map, so scene-driven playback never
@@ -433,31 +430,31 @@ test.describe("SongPlayer post-deploy feature verification", () => {
    * report `active_playlist_ids` CONTAINING the ytfast playlist's id.
    * #221 L4b: that is SongPlayer's own on-air set (SP-program's playlist,
    * B4 step 6), which the playback authority plays, and `active_scene` is
-   * SongPlayer's own program scene name — both from the facade's switch
-   * (the scene catalog), never cg OBS's scene detection.
+   * SongPlayer's own program scene name — both from the cut (the scene
+   * catalog), never cg OBS's scene detection.
    *
    * Required environment: the scene catalog must map `sp-fast` to the
-   * ytfast playlist (its `ndi_output_name` `SP-fast`), so the facade's switch
-   * cuts SP-program to it. If missing, the test fails hard (no skip).
+   * ytfast playlist (its `ndi_output_name` `SP-fast`), so the cut puts
+   * SP-program on it. If missing, the test fails hard (no skip).
    */
-  test("switching OBS to sp-fast scene triggers ytfast playback", async ({ request }) => {
-    expect(obs, "OBS WebSocket driver must be connected").not.toBeNull();
+  test("a cut to the sp-fast scene triggers ytfast playback", async ({ request }) => {
+    expect(prog, "SongPlayer's program driver must be ready").not.toBeNull();
 
     const fastId = await findPlaylistId(request, FAST_PLAYLIST_NAME);
-    const scenes = await obs!.listScenes();
+    const scenes = await prog!.listScenes();
     expect(
       scenes.includes(FAST_SCENE_NAME),
-      `cg OBS must list a scene named "${FAST_SCENE_NAME}" (the facade forwards its scene list: Companion's buttons and this suite)`,
+      `SongPlayer's scene catalog must name "${FAST_SCENE_NAME}" (an active playlist whose NDI output name is SP-fast)`,
     ).toBe(true);
 
     // Reset to a non-fast baseline scene first so we observe the
     // transition to sp-fast, not a no-op.
     const baselineScene = pickBaselineScene(scenes);
-    await obs!.switchScene(baselineScene);
-    // #221 L3 (review round 2) + L4b: the driver returns on the facade's own
-    // transition end, which the playback authority's wake can lag, so a
-    // single read here would race it. Wait for the engine to settle on the
-    // baseline first.
+    await prog!.switchScene(baselineScene);
+    // #221 L4b: the driver returns once the program carries the cut's source
+    // with no window running, which the playback authority's wake can lag,
+    // so a single read here would race it. Wait for the engine to settle on
+    // the baseline first.
     expect(
       await waitEngineActiveScene(request, baselineScene, 8000),
       `the engine's active_scene must reach the baseline scene "${baselineScene}"`,
@@ -473,13 +470,12 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     ).toBe(false);
 
     // Switch to sp-fast.
-    await obs!.switchScene(FAST_SCENE_NAME);
+    await prog!.switchScene(FAST_SCENE_NAME);
 
     // Poll the SongPlayer status until active_playlist_ids contains
     // ytfast. This is the strong assertion: it only becomes true when
-    // the facade's switch resolved sp-fast through the scene catalog and
-    // cut SP-program to ytfast (#221 L4b: the on-air set the playback
-    // authority plays).
+    // the cut put SP-program on ytfast, published with its catalog scene
+    // (#221 L4b: the on-air set the playback authority plays).
     const deadline = Date.now() + 5_000;
     let matched = false;
     let lastStatus: { active_scene?: string; active_playlist_ids?: number[] } = {};
@@ -496,11 +492,11 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     }
     expect(
       matched,
-      `within 5s of switching OBS to "${FAST_SCENE_NAME}", /api/v1/status must report active_scene="${FAST_SCENE_NAME}" AND active_playlist_ids containing ${fastId}; last status: ${JSON.stringify(lastStatus)}`,
+      `within 5s of the cut to "${FAST_SCENE_NAME}", /api/v1/status must report active_scene="${FAST_SCENE_NAME}" AND active_playlist_ids containing ${fastId}; last status: ${JSON.stringify(lastStatus)}`,
     ).toBe(true);
 
     // Cleanup: switch back to the baseline scene.
-    await obs!.switchScene(baselineScene);
+    await prog!.switchScene(baselineScene);
   });
 
   /**
@@ -509,11 +505,11 @@ test.describe("SongPlayer post-deploy feature verification", () => {
    * 1. The baseline scene (`pickBaselineScene`, sp-slow) on program, ytfast
    *    paused.
    * 2. Open the dashboard in Playwright; ytfast card shows "Nothing playing".
-   * 3. Press `sp-fast` through SongPlayer's facade via obs-websocket-js.
+   * 3. Cut to `sp-fast` through SongPlayer's API (#410).
    * 4. Within 15 seconds the ytfast card must transition to `.np-info`.
    *
    * This exercises the entire chain (#221 L4b):
-   *   a scene press on SongPlayer's facade → the SP-program cut
+   *   `POST /api/v1/program/cut` → the SP-program cut
    *   → the on-air watch → the playback authority
    *   → PipelineEvent::OnProgram → state machine
    *   → SelectAndPlay → PipelineEvent::Started
@@ -522,23 +518,23 @@ test.describe("SongPlayer post-deploy feature verification", () => {
    * Any link in the chain breaking makes this test fail. The earlier
    * tests cover each segment in isolation; this one proves they compose.
    */
-  test("full chain: OBS scene switch updates dashboard ytfast card", async ({
+  test("full chain: a cut to sp-fast updates the dashboard ytfast card", async ({
     page,
     request,
   }) => {
-    expect(obs, "OBS WebSocket driver must be connected").not.toBeNull();
+    expect(prog, "SongPlayer's program driver must be ready").not.toBeNull();
 
     const fastId = await findPlaylistId(request, FAST_PLAYLIST_NAME);
-    const scenes = await obs!.listScenes();
+    const scenes = await prog!.listScenes();
     expect(
       scenes.includes(FAST_SCENE_NAME),
-      `deployed OBS must have an "${FAST_SCENE_NAME}" scene`,
+      `SongPlayer's scene catalog must name "${FAST_SCENE_NAME}"`,
     ).toBe(true);
 
     // Baseline: park on a non-fast scene and pause ytfast so the card
     // starts from the "Nothing playing" state.
     const baselineScene = pickBaselineScene(scenes);
-    await obs!.switchScene(baselineScene);
+    await prog!.switchScene(baselineScene);
     await request.post(`/api/v1/playback/${fastId}/pause`);
     await new Promise((r) => setTimeout(r, 500));
 
@@ -548,11 +544,11 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     // starts playing.
     const fastCard = await selectWorkspaceCard(page, FAST_PLAYLIST_NAME);
 
-    // Switch OBS to sp-fast — this must kick off the full chain.
-    await obs!.switchScene(FAST_SCENE_NAME);
+    // Cut to sp-fast — this must kick off the full chain.
+    await prog!.switchScene(FAST_SCENE_NAME);
 
     // The dashboard card must show .np-info within 15s. That proves:
-    //  - The facade's switch cut SP-program to ytfast (the scene catalog)
+    //  - The cut put SP-program on ytfast (the scene catalog)
     //  - The playback authority sent ytfast's OnProgram to the engine
     //  - Engine state machine advanced into Playing
     //  - Pipeline started decoding and emitted Started
@@ -564,14 +560,14 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     );
 
     // Cleanup: switch back to the baseline scene.
-    await obs!.switchScene(baselineScene);
+    await prog!.switchScene(baselineScene);
     await request.post(`/api/v1/playback/${fastId}/pause`);
   });
 
   /**
    * Regression test for the stuck-WaitingForScene bug shipped in 0.11.0.
    *
-   * Deterministic version: switches OBS to sp-fast, waits for the
+   * Deterministic version: cuts to sp-fast, waits for the
    * engine to start playing, then asserts the dashboard card shows
    * `.np-info` with an advancing position counter. This catches:
    *
@@ -589,22 +585,22 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     page,
     request,
   }) => {
-    expect(obs, "OBS WebSocket driver must be connected").not.toBeNull();
+    expect(prog, "SongPlayer's program driver must be ready").not.toBeNull();
 
-    const scenes = await obs!.listScenes();
+    const scenes = await prog!.listScenes();
     expect(
       scenes.includes(FAST_SCENE_NAME),
-      `deployed OBS must have an "${FAST_SCENE_NAME}" scene`,
+      `SongPlayer's scene catalog must name "${FAST_SCENE_NAME}"`,
     ).toBe(true);
 
     // Start from a clean non-fast baseline so the scene switch is a
     // real transition, not a no-op.
     const baselineScene = pickBaselineScene(scenes);
-    await obs!.switchScene(baselineScene);
+    await prog!.switchScene(baselineScene);
     await new Promise((r) => setTimeout(r, 500));
 
     // Switch to sp-fast and let the engine detect it.
-    await obs!.switchScene(FAST_SCENE_NAME);
+    await prog!.switchScene(FAST_SCENE_NAME);
 
     await page.goto("/");
     // #165: select ytfast in the work area (it is the on-program playlist).
@@ -643,7 +639,7 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     ).toBeGreaterThan(first);
 
     // Cleanup: switch back to baseline scene.
-    await obs!.switchScene(baselineScene);
+    await prog!.switchScene(baselineScene);
   });
 
   /**
@@ -822,7 +818,7 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     page,
     request,
   }) => {
-    expect(obs, "OBS WebSocket driver must be connected").not.toBeNull();
+    expect(prog, "SongPlayer's program driver must be ready").not.toBeNull();
 
     const consoleMessages: string[] = [];
     page.on("console", (msg) => {
@@ -838,10 +834,10 @@ test.describe("SongPlayer post-deploy feature verification", () => {
       /integrity.*attribute.*ignored/i,
     ];
 
-    const scenes = await obs!.listScenes();
+    const scenes = await prog!.listScenes();
     expect(
       scenes.includes(FAST_SCENE_NAME),
-      `deployed OBS must have an "${FAST_SCENE_NAME}" scene`,
+      `SongPlayer's scene catalog must name "${FAST_SCENE_NAME}"`,
     ).toBe(true);
 
     // Save the SONG memory so the test restores it afterwards (ytfast plays a song;
@@ -851,9 +847,9 @@ test.describe("SongPlayer post-deploy feature verification", () => {
     };
 
     // Start clean, then switch to sp-fast so ytfast plays on-program.
-    await obs!.switchScene(pickBaselineScene(scenes));
+    await prog!.switchScene(pickBaselineScene(scenes));
     await new Promise((r) => setTimeout(r, 500));
-    await obs!.switchScene(FAST_SCENE_NAME);
+    await prog!.switchScene(FAST_SCENE_NAME);
 
     await page.goto("/");
     const card = await selectWorkspaceCard(page, FAST_PLAYLIST_NAME);
