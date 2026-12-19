@@ -12,6 +12,10 @@ paths:
   - "crates/sp-gpu/src/win/producer.rs"
   - "crates/sp-server/src/playback/paced_producer*.rs"
   - "crates/sp-core/src/config_video_decode.rs"
+  - "crates/sp-server/src/playback/gpu_clocks/**"
+  - "crates/sp-core/src/gpu_clocks*.rs"
+  - "e2e/gpu-clocks-gate*.ts"
+  - "e2e/post-deploy-gpu-clocks.spec.ts"
 ---
 
 # The Media Foundation video reader: software and opt-in hardware decode (#223 S3b)
@@ -1868,3 +1872,78 @@ back on the device: wall-bridge's 8–20 ms slow shows per hour read 264 / 1257
 / 948 / 892 / 243 (0 / −7 / 0 / −7 / 0), the 10 s windows 65 / 55 / 44 / 63 /
 60 — no effect, the counts follow the song. Reverted (6e518e64, b0c8f288).
 Never ship a decode-device priority knob again without a new reason.
+
+## The GPU's clocks are held while video plays (#317, 19.12.2026)
+
+**The cause** (#317 comment 7868248010, A/B/A/B on resolume-snv): the END of
+a 3840×2160 hardware decode (a pause, a song change, a cut away) makes the
+NVIDIA driver set the GPU's clocks anew 2.2–3.0 s later, and the whole GPU
+stands still 40–190 ms: Arena, MAX and the wall with it.
+
+| GPU clocks | 4K ends that stalled MAX | longest |
+|---|---|---|
+| free | 16 of 16 | 186 ms |
+| fixed at 1800 / 9501 MHz | 0 of 16 | – |
+
+- Only a 3840×2160 source does it: 8 of 8, and 0 of 8 at 1080p, 1440p,
+  3840×1632, 3840×1776, 3840×2032.
+- Not enough: the memory clock alone (6 of 6 still stall), the graphics clock
+  held to a RANGE (1600–1980 left 8–11 ms).
+- The cost: +12 W while held. Fixing or freeing them stalls nothing
+  (≤ 12 ms).
+
+**What is held, when** (`playback/gpu_clocks/`):
+
+- **The clocks** (`choice.rs`, pure): the highest supported memory clock; at
+  it, the supported graphics clock nearest to 85 % of the card's maximum, the
+  higher of two equally near. Only a clock the card lists is ever set: an
+  empty list is a refusal.
+- **Held** from the first pipeline whose own `transport` is `Playing`, on
+  program or off (`NdiHealthRegistry::any_decoding`: a heartbeat, so up to
+  5 s + 1 s after the ▶). **Freed** 10 min after the last one stopped, at once
+  when `gpu_clocks_hold` goes off, and at a clean exit (the exit waits ≤ 3 s,
+  `exit_wait::wait_ended`). `hold.rs`, pure. A presentation that plays counts
+  too, a standing photo included.
+- **While the switch is on the clocks are SongPlayer's.** A killed process
+  (every deploy) leaves them fixed; the next start takes them over, or frees
+  them 10 min after its start when nothing played. A lock made by hand goes
+  the same way. With the switch OFF from the start nothing is touched, so
+  that is the state for an A/B by hand.
+- **The graphics clock first.** A card that refuses it is left as it is (the
+  memory alone does not help), one that refuses only the memory (laptops)
+  stays `held_partly`.
+- **A refusal** is one WARN and the reason in the status, asked again after
+  1 min doubling to 1 h; the same answer again is quiet. `no_nvidia` (no
+  `nvml.dll`, no driver, no card) the same.
+- **Another program frees them** (`nvidia-smi -rgc`): NVML has no call that
+  reads a locked range back, so the CURRENT clocks are read every 10 s; three
+  reads in a row over 45 MHz off = set again, at most once a minute, one WARN.
+  It cannot see freed clocks that happen to run within 45 MHz of the set ones,
+  and a card that throttles reads the same as a freed one (set again for
+  nothing, harmless).
+
+**How:** `nvml.dll` from its full System32 path (`win.rs`, thin; what
+`nvidia-smi -lgc` / `-lmc` call), on one thread of its own, `gpu-clocks`, a
+step a second. No process is started and nothing in playback waits for it.
+`nvml.rs` cites NVIDIA's `nvml.h` and picks the card by the compositor's rule
+(`pick_adapter`). `worker.rs` is the state machine over the `Card` trait,
+tested over `fake.rs` on an injected clock; `win.rs` is out of CI's reach (no
+NVIDIA card there): it was type-checked for Windows and run on Linux against a
+fake library compiled from NVIDIA's own header.
+
+**Read it:** `GET /api/v1/status` `gpu_clocks {enabled, state, graphics_mhz,
+memory_mhz, since_ms, error}`, state `off` | `idle` | `held` | `held_partly` |
+`refused` | `no_nvidia`. By hand: `win-resolume-ops`, "The GPU's clocks".
+
+**The switch** `gpu_clocks_hold`: ON unless exactly `"false"`, read every 5 s;
+Nastavenia "Držať takty grafiky, kým hrá video", sent only when changed.
+
+**The gate** `e2e/post-deploy-gpu-clocks.spec.ts` (SNV; the verdict
+`gpu-clocks-gate.ts`): three times a cached 3840×2160 song plays ~9 s on a
+playlist that is off program and does not play, then is paused; the clocks
+must read `held`, and `max.late_events` may gain no step ≥ 20 ms late in the
+next 5 s. The song is found by `video_width` / `video_height` on
+`GET /api/v1/playlists/{id}/videos` (V34's columns, `null` for a song from
+before V34 or from a peer). No such song = a failure by name, never a skip. It
+never cuts, and leaves the playlist alone when an operator puts it on program.
+A looping playlist is never used (its remembered song would change).

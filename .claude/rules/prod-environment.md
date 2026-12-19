@@ -280,7 +280,12 @@ built into SongPlayer, so a reinstalled or new PC is checked by SongPlayer
 itself and the deploy gate, never set up from memory. Lane 1 checks; lane 2
 APPLIES: `scripts/setup-prod-pc.ps1` (below, "The setup script") runs
 between SongPlayer's stop and its start in every deploy, and alone on a new
-PC. SongPlayer itself never changes a system setting.
+PC. SongPlayer itself never changes a system setting, with ONE exception: it
+holds the NVIDIA GPU's clocks fixed while video plays (#317,
+`video-decode.md`). It is one because it is no setting of the PC: nothing is
+stored, the driver forgets the lock at a reboot or a driver reload, and
+SongPlayer frees it ten minutes after the last play, at its exit and when its
+switch `gpu_clocks_hold` goes off.
 
 **Files.** Pure: `sp_core::prod_env::audio` (`prod_env_audio.rs`: the
 vocabulary, the wire shape, `notes`), sp-server `prod_env::audio`

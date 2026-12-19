@@ -401,6 +401,27 @@ The REST deck-by-deck run failed. The safe path is an offline edit of the saved 
 - **Wall check from session 0:** the scheduled task `SP-WallShot` (interactive) runs `shot.ps1` and grabs the output displays to `shots\wall_after.png`. `wallmean.ps1` gives the video area's brightness: 0 = pure black.
 - **A black Spout clip:** re-triggering (`/connect`) does not bring the picture back. Re-open the source (`/open source:///video/SP-program-MAX`), then PUT the size back to 1920×1080 (#223 comment 5996266548).
 
+## The GPU's clocks (#317, 19.12.2026)
+
+SongPlayer holds the NVIDIA GPU's clocks fixed while anything plays and frees
+them ten minutes after (`video-decode.md`, "The GPU's clocks are held"), so on
+SNV steady clocks (about 1785 MHz graphics, 9501 MHz memory) are right.
+
+- **What SongPlayer says:** `GET /api/v1/status` → `gpu_clocks` (`state`,
+  `error`).
+- **What the card does:** `nvidia-smi
+  --query-gpu=clocks.gr,clocks.mem,pstate,power.draw --format=csv -l 1`. No
+  command shows the locked range itself.
+- **Free them by hand** (an elevated prompt): `nvidia-smi -rgc` (graphics) and
+  `nvidia-smi -rmc` (memory). While something plays SongPlayer sets them again
+  within about a minute, so switch it off first: Nastavenia → Video, or `PATCH
+  /api/v1/settings {"gpu_clocks_hold": "false"}` (it frees them itself within
+  ~6 s). A reboot frees them too.
+- **Fix them by hand** (an A/B with the switch off): `nvidia-smi -lgc
+  1800,1800` and `nvidia-smi -lmc 9501,9501`.
+- After a killed SongPlayer (every deploy) they stay fixed until the next one
+  plays, or ten minutes after its start: harmless, +12 W.
+
 ## Arena outputs, the wall's displays and Arena's own frames (#243/#259, 13.10.2026)
 
 **Owner's rule first (#259 comment 6142937258):** the operator re-cables and re-arranges displays and Resolume outputs at will. Never script a fixed display / Surround / preset / port order, never "restore" a layout in a loop, and a deploy to PP must change nothing on its displays. Everything below is a manual, one-off procedure or a read-only measurement.
