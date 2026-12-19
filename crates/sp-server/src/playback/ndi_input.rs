@@ -772,26 +772,33 @@ pub fn run_input_loop(input: &mut NdiInput, bus: &ProgramBus, clock: &mut dyn Vb
 pub fn start_ndi_input(
     pool: SqlitePool,
     bus: Arc<ProgramBus>,
-    receive: Option<Arc<dyn NdiReceiveBackend>>,
+    ndi: Option<Arc<crate::playback::ndi_runtime::run::NdiShared>>,
     shutdown: &broadcast::Sender<()>,
 ) {
+    // #357: the source list takes the span current at each find.
+    let receive = ndi
+        .as_ref()
+        .map(crate::playback::ndi_runtime::holders::receive_now);
     tokio::spawn(run_input_config_task(
         pool,
         bus.input().clone(),
-        receive.clone(),
+        receive,
         shutdown.subscribe(),
     ));
     #[cfg(windows)]
-    spawn_input_thread(receive, bus);
+    spawn_input_thread(ndi, bus);
     #[cfg(not(windows))]
-    let _ = (receive, bus);
+    let _ = (ndi, bus);
 }
 
 /// Windows: run [`run_input_loop`] on its own thread (`ndi-input`), paced on a
 /// `WallVbanClock` (the program wall domain).
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)]
-fn spawn_input_thread(receive: Option<Arc<dyn NdiReceiveBackend>>, bus: Arc<ProgramBus>) {
+fn spawn_input_thread(
+    ndi: Option<Arc<crate::playback::ndi_runtime::run::NdiShared>>,
+    bus: Arc<ProgramBus>,
+) {
     use crate::playback::program_output::{PROGRAM_STANDBY_H, PROGRAM_STANDBY_W};
     use crate::playback::vban_out::WallVbanClock;
     use crate::playback::wallclock::WallClock;
@@ -803,9 +810,13 @@ fn spawn_input_thread(receive: Option<Arc<dyn NdiReceiveBackend>>, bus: Arc<Prog
             // priority (the VBAN sender is an MMCSS "Pro Audio" thread since
             // #210 part 2, `mmcss.rs`).
             crate::playback::mmcss::raise_thread_priority("ndi-input");
-            info!(has_sdk = receive.is_some(), "ndi input thread started");
+            info!(has_sdk = ndi.is_some(), "ndi input thread started");
             let shared = bus.input().clone();
-            let mut input = NdiInput::new(receive, shared, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H);
+            let mut input = NdiInput::new(None, shared, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H);
+            // #357: its receive backend follows the NDI span.
+            if let Some(ndi) = &ndi {
+                input = input.with_follow(crate::playback::ndi_runtime::holders::input_follow(ndi));
+            }
             let mut clock = WallVbanClock::new(WallClock::system());
             run_input_loop(&mut input, &bus, &mut clock);
         });
@@ -821,7 +832,7 @@ fn spawn_input_thread(receive: Option<Arc<dyn NdiReceiveBackend>>, bus: Arc<Prog
 pub async fn run_input_config_task(
     pool: SqlitePool,
     shared: Arc<NdiInputShared>,
-    receive: Option<Arc<dyn NdiReceiveBackend>>,
+    receive: Option<crate::playback::ndi_runtime::holders::ReceiveNow>,
     mut shutdown: broadcast::Receiver<()>,
 ) {
     let mut applied: Option<InputSettings> = None;
@@ -839,11 +850,13 @@ pub async fn run_input_config_task(
                     applied = Some(settings.clone());
                 }
                 let since = found_at.map(|t| t.elapsed());
-                if let Some(rb) = receive.clone()
+                if let Some(now) = receive.clone()
                     && needs_find(settings.enabled, shared.is_connected(), since)
                 {
                     let names = tokio::task::spawn_blocking(move || {
-                        rb.find_source_names(INPUT_FIND_WAIT_MS)
+                        now()
+                            .map(|rb| rb.find_source_names(INPUT_FIND_WAIT_MS))
+                            .unwrap_or_default()
                     })
                     .await
                     .unwrap_or_default();

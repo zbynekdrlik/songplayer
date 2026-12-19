@@ -140,11 +140,6 @@ use crate::playlist::selector::VideoSelector;
 use pipeline::{PipelineCommand, PipelineEvent, PlaybackPipeline};
 use state::{PlayAction, PlayEvent, PlayState};
 
-/// The loaded NDI SDK, shared (Windows only): `SP-program`'s sender
-/// (`program_output.rs`) and the NDI input "OBS manuál" use it.
-#[cfg(windows)]
-pub type SharedNdiBackend = Arc<sp_ndi::RealNdiBackend>;
-
 /// Minimum gap between `NowPlaying` position re-broadcasts per playlist.
 /// Keeps the WebSocket from flooding the dashboard on high-frequency
 /// `PipelineEvent::Position` events.
@@ -290,11 +285,10 @@ pub struct PlaybackEngine {
     pipelines: HashMap<i64, PlaylistPipeline>,
     event_rx: mpsc::UnboundedReceiver<(i64, PipelineEvent)>,
     event_tx: mpsc::UnboundedSender<(i64, PipelineEvent)>,
-    /// The loaded NDI SDK (Windows only): `SP-program`'s sender and the NDI
-    /// input "OBS manuál" use it. #221 lane 3: a playlist pipeline has no NDI
-    /// sender of its own.
-    #[cfg(windows)]
-    ndi_backend: Option<SharedNdiBackend>,
+    /// #357: the NDI library + the span its holders follow (`SP-program`'s
+    /// sender, the NDI input, the discover finder; never a playlist
+    /// pipeline, #221 lane 3); `None` without the NDI SDK or off Windows.
+    ndi: Option<Arc<ndi_runtime::run::NdiShared>>,
     /// For sending text source updates to OBS.
     obs_cmd_tx: Option<mpsc::Sender<crate::obs::ObsCommand>>,
     /// cg OBS's events — #213: the remote-control facade re-emits the scene ones.
@@ -369,20 +363,9 @@ impl PlaybackEngine {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
 
         #[cfg(windows)]
-        let ndi_backend = {
-            use sp_ndi::{NdiLib, NdiRuntime, RealNdiBackend};
-            let open = NdiLib::open().map(Arc::new); // #357: the DLL, then a span
-            match open.and_then(NdiRuntime::start_when_network_ready) {
-                Ok(runtime) => {
-                    info!("NDI SDK loaded successfully for playback engine");
-                    Some(Arc::new(RealNdiBackend::new(runtime)))
-                }
-                Err(e) => {
-                    warn!(%e, "NDI SDK not available — no SP-program, no NDI input");
-                    None
-                }
-            }
-        };
+        let ndi = ndi_runtime::run::open(); // #357: the span starts in start_program
+        #[cfg(not(windows))]
+        let ndi = None;
 
         let instant_origin = (std::time::Instant::now(), Utc::now());
 
@@ -392,8 +375,7 @@ impl PlaybackEngine {
             pipelines: HashMap::new(),
             event_rx,
             event_tx,
-            #[cfg(windows)]
-            ndi_backend,
+            ndi,
             obs_cmd_tx,
             obs_event_tx,
             resolume_tx,

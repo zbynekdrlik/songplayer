@@ -191,11 +191,17 @@ output of its own and feeds this bus alone (`pipeline-testability.md`).
   wiring".
 - `start_program` runs in `lib.rs::start` AFTER the startup pipelines
   (`startup_pipelines.rs`). #221 lane 3: `SP-program` is the only NDI
-  sender, so on Windows `start_program` first waits (≤ 10 s, #196) until the
-  previous instance released the sender port span
-  (`startup_pipelines::wait_for_program_ports`, SP-program's own port 5961, #240), then creates it:
-  a restart gives it the same port (the first one the NDI runtime hands
-  out), the one DistroAV's receivers reconnect to by URL. (Its port moved
+  sender. #357: `start_program` starts the `ndi-runtime` supervisor
+  (`playback/ndi_runtime_run.rs`), which waits (≤ 10 s, #196) until the
+  previous span or instance released the sender port span
+  (`startup_pipelines::wait_for_program_ports_blocking`, SP-program's own
+  port 5961, #240) before it publishes a span; the `program-output` thread
+  starts at once with no sender and makes it off its thread on each
+  published span (`program_output_follow.rs`, `ndi-sender-open` /
+  `ndi-sender-close`, a skipped NDI submit counted meanwhile): a restart or
+  a re-init gives it the same port (the first one the NDI runtime hands
+  out), the one DistroAV's receivers reconnect to by URL. With no NDI SDK
+  the thread still serves every boundary (MAX, the trace) with no sender. (Its port moved
   once, at the 0.71.0-dev.16 deploy that retired the per-playlist senders,
   which used to take the ports before it: read its URL on a receiver after
   that deploy.)

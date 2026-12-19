@@ -16,6 +16,7 @@ pub mod lyrics_g35t; // #144: POST /api/v1/lyrics/g35t/probe (the live g35t gate
 pub mod metadata; // #136: status.metadata + POST /api/v1/metadata/probe
 pub mod mix; // #184 round G — the ONE live mixer console
 pub mod mix_apply; // #184 live-first mix apply seam
+pub mod ndi_runtime; // #357: POST /api/v1/program/ndi-reinit + GET …/ndi-runtime (live A/B)
 pub mod playlist_audio; // #242: GET/PUT /api/v1/playlists/{id}/audio (own volume + EQ)
 pub mod presentations; // #362: /api/v1/presentations
 pub mod preview;
@@ -264,6 +265,15 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/program/ndi-alpha",
             axum::routing::post(program::post_program_ndi_alpha),
+        )
+        // #357: one re-init of the NDI runtime, for the live A/B (never automatic).
+        .route(
+            "/api/v1/program/ndi-reinit",
+            axum::routing::post(ndi_runtime::post_ndi_reinit),
+        )
+        .route(
+            "/api/v1/program/ndi-runtime",
+            axum::routing::get(ndi_runtime::get_ndi_runtime),
         )
         // #243: a deploy quiesces the Spout senders before it kills SongPlayer.
         .route(

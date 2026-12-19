@@ -674,40 +674,25 @@ impl super::PlaybackEngine {
         if !install(bus.clone()) {
             warn!("program bus: a bus was already installed — keeping the first one");
         }
+        // #357: the `ndi-runtime` supervisor starts the NDI span (and every
+        // re-init); the sender, the input and the finder follow it.
+        let ndi = self.ndi.clone();
+        if let Some(ndi) = &ndi {
+            super::ndi_runtime::run::spawn_supervisor(ndi.clone());
+        }
         #[cfg(windows)]
         {
             // #289 step 2: the audio side first, whatever the NDI sender does.
             super::program_audio::spawn_audio_thread(bus.clone());
-            crate::playback::startup_pipelines::wait_for_program_ports().await;
-            spawn_program_thread(self.ndi_backend.clone(), bus.clone());
+            spawn_program_thread(ndi.clone(), bus.clone());
         }
-        #[cfg(windows)]
-        let receive = self
-            .ndi_backend
-            .as_ref()
-            .and_then(|b| sp_ndi::RealNdiReceiveBackend::new(b.runtime().clone()))
-            .map(|r| Arc::new(r) as Arc<dyn sp_ndi::NdiReceiveBackend>);
-        #[cfg(not(windows))]
-        let receive: Option<Arc<dyn sp_ndi::NdiReceiveBackend>> = None;
-        #[cfg(windows)]
-        let ndi_lib = self.ndi_backend.as_ref().map(|b| b.runtime().clone());
-        #[cfg(not(windows))]
-        let ndi_lib: Option<Arc<sp_ndi::NdiRuntime>> = None;
-        // #305 item 3: is SP-program discoverable (one long-lived finder;
-        // #357: on one span until the supervisor drives the epoch).
-        let finders = ndi_lib.map(|rt| {
-            let epoch: super::ndi_runtime::follow::EpochNow = Arc::new(|| 0);
-            let make: super::ndi_discover::MakeFinder = Arc::new(move || {
-                let finder = sp_ndi::RealNdiSourceFinder::new(rt.clone())?;
-                Some((0, Arc::new(finder) as Arc<dyn sp_ndi::NdiSourceFinder>))
-            });
-            (epoch, make)
-        });
+        // #305 item 3: is SP-program discoverable (one finder on the span).
+        let finders = ndi.as_ref().map(super::ndi_runtime::holders::finders);
         super::ndi_discover::start(finders, bus.max().ndi.discover.clone(), shutdown);
         crate::playback::ndi_input::start_ndi_input(
             self.pool.clone(),
             bus.clone(),
-            receive,
+            ndi.clone(),
             shutdown,
         );
         crate::screen_share::input::start_share(bus.clone()); // #360
@@ -733,6 +718,9 @@ impl super::PlaybackEngine {
         crate::audio_faults::start(self.pool.clone(), bus.clone(), registry, shutdown);
         tokio::spawn(async move {
             let _ = shutdown_rx.recv().await;
+            if let Some(ndi) = &ndi {
+                super::ndi_runtime::run::stop(ndi); // #357
+            }
             bus.stop();
             bus.outputs().stop_all();
             bus.input().stop();
@@ -741,34 +729,31 @@ impl super::PlaybackEngine {
     }
 }
 
-/// Windows: create the `SP-program` sender on the shared NDI backend and run
-/// [`run_program_loop`] on its own thread. #221 review round 2: when there is
-/// no sender (no NDI SDK, the sender or the thread could not be created),
-/// nothing will ever poll its receivers, so the bus reads a polled 0 at once
-/// (`degraded_reason` names it instead of waiting for a first poll).
+/// Windows: run [`run_program_loop`] on its own thread. #357: its sender
+/// follows the NDI span (made off the thread once the supervisor publishes
+/// one); with no NDI SDK the thread still serves every boundary (MAX, the
+/// trace) with no sender. #221 review round 2: until a sender is attached
+/// the loop's polls read 0 receivers, so `degraded_reason` names it.
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)]
-fn spawn_program_thread(backend: Option<super::SharedNdiBackend>, bus: Arc<ProgramBus>) {
-    let Some(backend) = backend else {
-        warn!("NDI SDK not available — no SP-program output");
-        bus.set_connections(0);
-        return;
-    };
+fn spawn_program_thread(
+    ndi: Option<Arc<super::ndi_runtime::run::NdiShared>>,
+    bus: Arc<ProgramBus>,
+) {
+    if ndi.is_none() {
+        warn!("NDI SDK not available — SP-program has no NDI sender");
+    }
+    bus.set_connections(0);
     let no_thread = bus.clone();
     let spawned = std::thread::Builder::new()
         .name("program-output".into())
         .spawn(move || {
             crate::playback::pipeline_paced::request_high_res_timer();
-            let sender = match NdiSender::new_with_clocking(backend, PROGRAM_NDI_NAME, false, false)
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::error!(%e, "failed to create the SP-program NDI sender");
-                    bus.set_connections(0);
-                    return;
-                }
-            };
-            let mut out = ProgramOutput::fhd(sender)
+            let mut out = ProgramOutput::fhd_detached();
+            if let Some(ndi) = &ndi {
+                out = out.with_follow(super::ndi_runtime::holders::sender_follow(ndi));
+            }
+            let mut out = out
                 .with_audio_line(bus.audio_line().clone())
                 .with_max(bus.max().clone())
                 .with_video_clock(Box::new(super::program_max_send::SpinClock))
