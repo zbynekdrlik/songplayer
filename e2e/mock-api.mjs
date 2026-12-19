@@ -2527,7 +2527,7 @@ app.get("/api/v1/status", (_req, res) => {
     // reads these to show the offline-LAN URL + raw-IP fallback.
     lan_url: "http://sp.local:8920",
     lan_ip: "10.77.9.201",
-    dante_refusals: { http: 0 },
+    dante_refusals: { http: 0, https: 0 },
     // #404: the node's own HTTPS on :443.
     web_tls: webTlsStatus(),
     // #229 item C: the node's name and its paid-AI switch, as the server

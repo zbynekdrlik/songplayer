@@ -16,6 +16,7 @@ import socket
 import struct
 import threading
 import unittest
+from pathlib import Path
 
 import check_lan_dns as dns
 
@@ -77,9 +78,10 @@ def local_cname_chain(qid: int, qtype: int) -> bytes:
     return response(qid, qtype, answers)
 
 
-def problems_of(data: bytes, qtype: int) -> list[str]:
+def problems_of(data: bytes, qtype: int, expect: str | None = None) -> list[str]:
     qid = struct.unpack("!H", data[:2])[0]
-    return dns.problems(qtype, data, dns.parse_response(data, qid))
+    wanted = None if expect is None else ipaddress.IPv4Address(expect)
+    return dns.problems(qtype, data, dns.parse_response(data, qid), wanted)
 
 
 class LocalAddresses(unittest.TestCase):
@@ -234,6 +236,33 @@ class Responses(unittest.TestCase):
             [f"AAAA: {NAME} AAAA 2001:db8::1 is a public address"],
         )
 
+    def test_the_name_must_lead_to_the_expected_address_alone(self) -> None:
+        # The PC's LAN address through the CNAME chain, then the Dante leg of
+        # the same PC, an old router entry beside the right one, no address.
+        for qtype in dns.QUERIED:
+            chain = local_cname_chain(3, qtype)
+            self.assertEqual(problems_of(chain, qtype, "10.0.0.5"), [], qtype)
+        dante = response(1, dns.TYPE_A, [rr(AT_QNAME, 1, a("10.77.7.107"))])
+        self.assertEqual(problems_of(dante, dns.TYPE_A), [], "without --expect")
+        self.assertEqual(
+            problems_of(dante, dns.TYPE_A, "10.77.9.201"),
+            ["A: the name leads to 10.77.7.107, not to 10.77.9.201"],
+        )
+        both = response(
+            1,
+            dns.TYPE_A,
+            [rr(AT_QNAME, 1, a("10.77.9.201")), rr(AT_QNAME, 1, a("10.77.9.44"))],
+        )
+        self.assertEqual(
+            problems_of(both, dns.TYPE_A, "10.77.9.201"),
+            ["A: the name leads to 10.77.9.44, not to 10.77.9.201"],
+        )
+        none = response(1, dns.TYPE_A, [])
+        self.assertEqual(
+            problems_of(none, dns.TYPE_A, "10.77.9.201"),
+            ["A: the LAN does not resolve the name to an address"],
+        )
+
     def test_a_malformed_address_is_an_error(self) -> None:
         data = response(1, dns.TYPE_A, [rr(AT_QNAME, 1, b"\x0a\x00\x00")])
         with self.assertRaises(ValueError):
@@ -375,6 +404,21 @@ class OverUdp(unittest.TestCase):
             f"A 10.0.0.5; AAAA: CNAME {LOCAL_NAME}; HTTPS: CNAME {LOCAL_NAME}\n",
         )
 
+    def test_the_expected_address_decides_the_exit(self) -> None:
+        resolver = FakeResolver(local_cname_chain)
+        try:
+            right = run(resolver.port, "--expect", "10.0.0.5")
+            wrong = run(resolver.port, "--expect", "10.0.0.6")
+        finally:
+            resolver.close()
+        self.assertEqual((right[0], right[2]), (0, ""))
+        self.assertEqual(wrong[0], 1)
+        self.assertEqual(
+            wrong[2],
+            f"check_lan_dns: FAIL {NAME} via 127.0.0.1: "
+            "A: the name leads to 10.0.0.5, not to 10.0.0.6\n",
+        )
+
     def test_the_upstream_hints_fail_one_line_each(self) -> None:
         # The old router entry: A local, AAAA and HTTPS from upstream.
         def upstream(qid: int, qtype: int) -> bytes:
@@ -440,6 +484,8 @@ class OverUdp(unittest.TestCase):
             ["--name", NAME, "--resolver", "not-an-address"],
             ["--name", "foh..example.org", "--resolver", "192.0.2.53"],
             ["--name", NAME],
+            ["--name", NAME, "--resolver", "192.0.2.53", "--expect", ""],
+            ["--name", NAME, "--resolver", "192.0.2.53", "--expect", "fd00::5"],
         ]:
             with (
                 contextlib.redirect_stderr(io.StringIO()),
@@ -447,6 +493,21 @@ class OverUdp(unittest.TestCase):
             ):
                 dns.main(args)
             self.assertEqual(exit_.exception.code, 2, args)
+
+
+class TheDeploysStep(unittest.TestCase):
+    def test_ci_asks_for_the_boxs_own_lan_address(self) -> None:
+        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        text = workflow.read_text(encoding="utf-8")
+        step = text[text.index("- name: The https name leads straight to the box") :]
+        step = step[: step.index("\n      - name: ", 1)]
+        self.assertIn("$lanIp = $status.lan_ip", step)
+        self.assertIn(
+            "scripts\\check_lan_dns.py --name $name --resolver $servers[0] "
+            "--expect $lanIp",
+            step,
+        )
+        self.assertNotIn("continue-on-error", step)
 
 
 if __name__ == "__main__":

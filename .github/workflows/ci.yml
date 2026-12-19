@@ -2792,6 +2792,13 @@ jobs:
             Write-Host "No web_tls_name on this box - its https is off, no LAN DNS to check"
             exit 0
           }
+          # The name must lead to THIS PC on the LAN, not to just any private
+          # address (its Dante leg, a router entry of an earlier address).
+          $lanIp = $status.lan_ip
+          if (-not $lanIp) {
+            Write-Error "FAIL: SongPlayer reports no lan_ip, so there is no address the name must lead to (is lan_mdns_enabled off?)"
+            exit 1
+          }
           $route = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Sort-Object -Property { $_.RouteMetric + $_.InterfaceMetric })
           if ($route.Count -eq 0) {
             Write-Error "FAIL: this PC has no default route, so no LAN DNS server to ask"
@@ -2804,9 +2811,9 @@ jobs:
           }
           Write-Host "LAN DNS servers: $($servers -join ', ') - asking the first"
           $py = "C:\Program Files\Python312\python.exe"
-          & $py scripts\check_lan_dns.py --name $name --resolver $servers[0]
+          & $py scripts\check_lan_dns.py --name $name --resolver $servers[0] --expect $lanIp
           if ($LASTEXITCODE -ne 0) {
-            Write-Error "FAIL: $name does not lead straight to this box on the LAN (see the lines above)"
+            Write-Error "FAIL: $name does not lead straight to this box ($lanIp) on the LAN (see the lines above)"
             exit 1
           }
 

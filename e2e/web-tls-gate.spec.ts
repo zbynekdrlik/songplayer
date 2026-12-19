@@ -90,6 +90,10 @@ test("a state other than serving fails with its reason", () => {
   expect(webTlsFailures(serving({}, failed), NOW)).toEqual([
     "web_tls.state is serving_renewal_failed, not serving: HTTP 500",
   ]);
+  const unstored = "the certificate could not be stored: disk full";
+  expect(webTlsFailures(serving({}, { last_error: unstored }), NOW)).toEqual([
+    `web_tls is serving, but reports: ${unstored}`,
+  ]);
   const waiting = serving({ accepts: false, cert: null }, { state: "waiting", listening: false });
   expect(webTlsFailures(waiting, NOW)).toEqual([
     "web_tls.state is waiting, not serving",

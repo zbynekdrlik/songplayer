@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio_faults::{LocalTime, dm_sk, hm_sk};
+use crate::audio_faults::{LocalTime, dm_hm_sk, dm_sk};
 use crate::config::SECRET_MASK;
 
 /// The setting holding the node's public name.
@@ -129,7 +129,8 @@ pub struct WebTlsStatus {
     /// The end of the served certificate's validity.
     #[serde(default)]
     pub not_after: Option<i64>,
-    /// Why it does not serve, or why the renewal failed. Never a secret.
+    /// Why it does not serve, why the renewal failed, or why the served
+    /// certificate is not stored. Never a secret.
     #[serde(default)]
     pub last_error: Option<String>,
     /// When the certificate is asked for again after a failure.
@@ -158,7 +159,7 @@ pub fn line_sk(
     let name = status.name.as_deref().unwrap_or("?");
     let address = https_url(name, "");
     let retry = next_attempt
-        .map(|t| format!(", ďalší pokus o {}", hm_sk(t)))
+        .map(|t| format!(", ďalší pokus {}", dm_hm_sk(t)))
         .unwrap_or_default();
     let until = not_after
         .map(|t| {
@@ -182,6 +183,10 @@ pub fn line_sk(
             format!("HTTPS: {address} čaká — certifikát sa nepodarilo získať{retry}")
         }
         WebTlsState::Waiting => format!("HTTPS: {address} čaká — získava sa certifikát…"),
+        // Served with an error: the certificate is not stored (yet).
+        WebTlsState::Serving if status.last_error.is_some() => {
+            format!("HTTPS: {address} beží, {until}, ale nepodarilo sa ho uložiť na disk")
+        }
         WebTlsState::Serving => format!("HTTPS: {address} beží, {until}"),
         WebTlsState::ServingRenewalFailed => {
             format!("HTTPS: {address} beží, {until}, ale obnova zlyhala{retry}")

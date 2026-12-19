@@ -127,9 +127,9 @@ only the second line.
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`
   over `TcpListener` whose `accept` loops past refused streams). #404: the
   https listener on :443 wraps a second `GuardedListener` on the same guard,
-  so it refuses the Dante leg before the TLS handshake; its refusals count in
-  the same `http` (the WARN's local address names the port).
-- **Visible:** `GET /api/v1/status` `dante_refusals {http}` (the count
+  so it refuses the Dante leg before the TLS handshake. Each listener has its
+  `Side`: its own count, its own once-a-minute WARN naming it.
+- **Visible:** `GET /api/v1/status` `dante_refusals {http, https}` (the counts
   since the start; #410: no `remote` any more); one WARN per minute naming
   the peer and the local address (`warn_due`).
 - **Tests:** pure in `dante_guard_tests.rs`; real sockets on 127.0.0.1 in

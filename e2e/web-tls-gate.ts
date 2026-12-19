@@ -7,7 +7,9 @@
  *
  * - **empty:** HTTPS is off — `web_tls.state` is `off` and nothing accepts on
  *   :443 (nothing may be bound while no name is set);
- * - **set:** `web_tls.state` is `serving` for that very name, the certificate
+ * - **set:** `web_tls.state` is `serving` for that very name with no
+ *   `last_error` (a certificate that could not be stored is served, but the
+ *   next start has none), the certificate
  *   presented on the box's :443 is one a browser trusts, covers the name, is
  *   in its validity and has more than `MIN_DAYS_LEFT` days left (SongPlayer
  *   renews at 30: fewer means its renewal has been failing for two weeks),
@@ -109,6 +111,9 @@ export function webTlsFailures(read: WebTlsRead, nowMs: number): string[] {
       `web_tls.state is ${shown.state}, not serving` +
         (shown.last_error ? `: ${shown.last_error}` : ""),
     );
+  }
+  if (shown.state === "serving" && shown.last_error) {
+    failures.push(`web_tls is serving, but reports: ${shown.last_error}`);
   }
   if (!read.accepts) return [...failures, "nothing accepts on :443"];
   failures.push(...certFailures(name, read.cert, nowMs));

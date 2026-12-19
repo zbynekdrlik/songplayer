@@ -197,7 +197,7 @@ test("the line says why it does not serve and when it is tried again (#404)", as
   const at = await local(page, next);
   const until = await local(page, end);
   await expect(state).toHaveText(
-    `HTTPS: https://${NAME} beží, certifikát platí do ${until.day}, ale obnova zlyhala, ďalší pokus o ${at.time}`,
+    `HTTPS: https://${NAME} beží, certifikát platí do ${until.day}, ale obnova zlyhala, ďalší pokus ${at.day} ${at.time}`,
     { timeout: 10_000 },
   );
   await expect(state).toHaveAttribute("title", "ACME order: API error: rate limited");

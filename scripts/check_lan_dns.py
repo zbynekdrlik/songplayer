@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """LAN DNS check (#404): the public name resolves only locally on the LAN.
 
-Ported from fohmixer (its #26) unchanged; the name is `web_tls_name`.
+Ported from fohmixer (its #26); the name is `web_tls_name`. Added here:
+`--expect`, the address the name must lead to.
 
 On the LAN the public name must lead straight to the PC, never to
 Cloudflare. A LAN DNS entry that is an A record alone answers A locally,
@@ -20,10 +21,13 @@ client over UDP) and fails, one line per problem, when
 - the HTTPS answer has an HTTPS record at all: a CNAME to a local-only name
   has none, and the upstream one carries ipv4hint / ipv6hint (the public
   addresses), ech (a key the PC cannot use) and h3.
+With `--expect` the A answer must be exactly that address: another private
+one (the PC's Dante leg, a router entry of an earlier address) fails too.
 A CNAME to a local name with a local A passes; so do an empty AAAA and an
 empty HTTPS answer.
 
-    python3 scripts/check_lan_dns.py --name <public name> --resolver <LAN resolver>
+    python3 scripts/check_lan_dns.py --name <public name> --resolver <LAN resolver> \
+        --expect <the PC's LAN address>
 
 Exit 0: clean (one summary line); 1: problems (one line each on stderr);
 2: bad arguments. Run by ci.yml's E2E job while `web_tls_name` is set
@@ -225,8 +229,14 @@ def svc_params(data: bytes, record: Record) -> list[str]:
     return params
 
 
-def problems(qtype: int, data: bytes, answer: Answer) -> list[str]:
-    """What is wrong with the answer to a `qtype` question (nothing: [])."""
+def problems(
+    qtype: int,
+    data: bytes,
+    answer: Answer,
+    expect: ipaddress.IPv4Address | None = None,
+) -> list[str]:
+    """What is wrong with the answer to a `qtype` question (nothing: []):
+    `expect` is the one address an A answer may give."""
     kind = TYPE_NAMES[qtype]
     if answer.truncated:
         return [f"{kind}: the answer was truncated (TC): not checked"]
@@ -243,6 +253,8 @@ def problems(qtype: int, data: bytes, answer: Answer) -> list[str]:
                 found.append(
                     f"{kind}: {record.owner} {name} {address} is a public address"
                 )
+            elif qtype == TYPE_A and expect is not None and address != expect:
+                found.append(f"{kind}: the name leads to {address}, not to {expect}")
         elif record.rtype == TYPE_HTTPS:
             params = ", ".join(svc_params(data, record)) or "no parameters"
             found.append(
@@ -286,7 +298,11 @@ def ask(
 
 
 def check(
-    resolver: str, port: int, name: str, timeout: float
+    resolver: str,
+    port: int,
+    name: str,
+    timeout: float,
+    expect: ipaddress.IPv4Address | None = None,
 ) -> tuple[list[str], list[str]]:
     """Asks every type: (problems, one summary phrase per type)."""
     found: list[str] = []
@@ -295,7 +311,7 @@ def check(
         kind = TYPE_NAMES[qtype]
         try:
             data, answer = ask(resolver, port, name, qtype, timeout)
-            found += problems(qtype, data, answer)
+            found += problems(qtype, data, answer, expect)
             summary.append(f"{kind}: {describe(data, answer)}")
         except (OSError, ValueError) as error:
             found.append(f"{kind}: no usable answer from {resolver}: {error}")
@@ -306,6 +322,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--name", required=True, help="the public name")
     parser.add_argument("--resolver", required=True, help="the LAN resolver's address")
+    parser.add_argument(
+        "--expect", help="the one address the name must lead to (the PC's on the LAN)"
+    )
     parser.add_argument("--port", type=int, default=53)
     parser.add_argument(
         "--timeout", type=float, default=3.0, help="seconds per question"
@@ -314,9 +333,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ipaddress.ip_address(args.resolver)
         encode_name(args.name)
+        # An empty value is an error, never "nothing to expect".
+        expect = None if args.expect is None else ipaddress.IPv4Address(args.expect)
     except ValueError as error:
         parser.error(str(error))
-    found, summary = check(args.resolver, args.port, args.name, args.timeout)
+    found, summary = check(args.resolver, args.port, args.name, args.timeout, expect)
     if found:
         for line in found:
             print(
