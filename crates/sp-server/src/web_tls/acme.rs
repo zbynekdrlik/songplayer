@@ -13,6 +13,7 @@
 //! (`cert.rs`), made at the first attempt. No text here holds a key or the
 //! token.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use instant_acme::{
@@ -214,15 +215,9 @@ impl Acme {
     /// the next attempt.
     async fn clean_up(&self, dns: &Dns<'_>, zone: &str, made: Vec<String>) {
         let fqdn = challenge_name(&self.name);
-        let mut ids = made;
+        let mut ids: BTreeSet<String> = made.into_iter().collect();
         match dns.txt_records(zone, &fqdn).await {
-            Ok(listed) => {
-                for id in listed {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
+            Ok(listed) => ids.extend(listed),
             Err(why) => warn!("https: the challenge records cannot be listed: {why}"),
         }
         for id in ids {

@@ -149,6 +149,19 @@ async fn a_refused_challenge_is_an_error_and_the_record_still_goes() {
 }
 
 #[tokio::test]
+async fn a_record_whose_id_was_never_learnt_goes_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acme, cf_api, _ca) = doubles(dir.path(), NAME).await;
+    cf_api.lock().unwrap().lose_the_id = true;
+    let error = issue(&acme).await.unwrap_err();
+    assert!(error.ends_with("HTTP 500: Internal error"), "{error}");
+    let api = cf_api.lock().unwrap();
+    assert!(api.records.is_empty(), "written, then found and removed");
+    let removed = |c: &&String| c.starts_with("DELETE /zones/zone-1/dns_records/rec");
+    assert_eq!(api.calls.iter().filter(removed).count(), 1);
+}
+
+#[tokio::test]
 async fn a_refused_order_names_the_cas_reason() {
     let dir = tempfile::tempdir().unwrap();
     let (acme, cf_api, ca) = doubles(dir.path(), NAME).await;

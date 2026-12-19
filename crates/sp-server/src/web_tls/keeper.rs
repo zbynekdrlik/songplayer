@@ -65,6 +65,16 @@ pub fn obtains(served: Option<&CertInfo>, now: i64) -> bool {
     served.is_none_or(|cert| cert.renewal_due(now))
 }
 
+/// Whether a failure is a WARN: always, except the missing token again (it is
+/// looked for every 5 min; the first one was a WARN and the status keeps
+/// showing it). `new`: not the reason of the attempt before.
+pub fn warns(failure: &Failure, new: bool) -> bool {
+    match failure {
+        Failure::NoToken => new,
+        Failure::Attempt(_) => true,
+    }
+}
+
 /// Unix seconds.
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
@@ -160,14 +170,13 @@ impl Keeper {
         }
     }
 
-    /// A failed attempt on the status and in the log: a missing token is one
-    /// WARN, then debug lines (it is looked for every 5 min).
+    /// A failed attempt on the status and in the log ([`warns`]).
     fn report(&self, failure: Failure, wait: Duration) {
         let (name, retry_s) = (&self.acme.name, wait.as_secs());
-        let quiet = failure == Failure::NoToken;
         let why = failure.to_string();
-        let new = self.state.failed(failure, now_secs() + retry_s as i64);
-        if new || !quiet {
+        let next = now_secs() + retry_s as i64;
+        let new = self.state.failed(failure.clone(), next);
+        if warns(&failure, new) {
             warn!(%name, retry_s, "https: no new certificate: {why}");
         } else {
             debug!(%name, retry_s, "https: still no certificate: {why}");

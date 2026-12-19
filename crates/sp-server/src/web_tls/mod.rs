@@ -45,7 +45,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::dante_guard::{DanteGuard, GuardedListener};
 use acme::{Acme, stopped};
@@ -129,11 +129,14 @@ pub async fn run(node: Node, mut shutdown: broadcast::Receiver<()>) {
                 }
             }
             // What runs is kept: an unreadable database never closes the port.
-            Err(e) if !unread => {
-                unread = true;
-                warn!(%e, "https: the settings cannot be read; nothing changes");
+            Err(e) => {
+                let again = std::mem::replace(&mut unread, true);
+                if again {
+                    debug!(%e, "https: the settings still cannot be read");
+                } else {
+                    warn!(%e, "https: the settings cannot be read; nothing changes");
+                }
             }
-            Err(_) => {}
         }
         tokio::select! {
             _ = shutdown.recv() => break,

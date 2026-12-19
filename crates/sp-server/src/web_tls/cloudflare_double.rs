@@ -24,6 +24,8 @@ pub struct Api {
     pub token: String,
     /// Answer every call with this status and error (a failing API).
     pub fail: Option<(u16, String)>,
+    /// Store a new record, then answer its POST with a 500 (its id is lost).
+    pub lose_the_id: bool,
     /// Put the caller's whole `Authorization` header into a refusal.
     pub echo_the_token: bool,
     next_id: u64,
@@ -124,6 +126,10 @@ async fn list_or_add(
     let content = body["content"].as_str().unwrap().to_string();
     let comment = body["comment"].as_str().unwrap_or("").to_string();
     api.records.insert(id.clone(), (name, content, comment));
+    if api.lose_the_id {
+        let failed = StatusCode::INTERNAL_SERVER_ERROR;
+        return answer(false, Value::Null, failed, "Internal error");
+    }
     answer(true, json!({"id": id}), StatusCode::OK, "")
 }
 

@@ -34,6 +34,15 @@ fn the_waits_grow_with_each_failure_in_a_row_and_start_over_after_a_reset() {
 }
 
 #[test]
+fn a_missing_token_is_warned_of_once_a_failed_attempt_each_time() {
+    let failed = Failure::Attempt("HTTP 500".into());
+    assert!(warns(&failed, true));
+    assert!(warns(&failed, false));
+    assert!(warns(&Failure::NoToken, true));
+    assert!(!warns(&Failure::NoToken, false));
+}
+
+#[test]
 fn a_certificate_is_kept_until_less_than_thirty_days_are_left() {
     let now = 1_000_000_000;
     let cert = |days: i64| CertInfo {

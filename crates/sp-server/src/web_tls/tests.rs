@@ -297,3 +297,22 @@ async fn an_unreadable_database_changes_nothing_and_the_shutdown_closes_the_port
     assert!(refused(addr).await);
     drop(open);
 }
+
+#[tokio::test]
+async fn the_shutdown_waits_until_the_challenge_record_is_gone() {
+    let mut rig = rig("127.0.0.1:0").await;
+    rig.ca.lock().unwrap().hang_at = Some("chall");
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
+    rig.start();
+    let cf_api = rig.cf_api.clone();
+    for _ in 0..1000 {
+        if cf_api.lock().unwrap().records.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(cf_api.lock().unwrap().records.len(), 1, "written");
+    rig.end().await;
+    assert!(cf_api.lock().unwrap().records.is_empty());
+}
