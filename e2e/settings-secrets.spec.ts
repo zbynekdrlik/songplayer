@@ -8,11 +8,11 @@ import { commitSettings, openCategory } from "./settings-save";
 // it and `""` clears it; the PATCH answers 204 with no body. The mock mirrors
 // that contract (`e2e/mock-api.mjs` `shownSettings`). A real user opens
 // Nastavenia, sees the masks in the password fields, saves a plain change,
-// types a new key and clears a password, and reloads. Asserts the visible
-// result AND the backend effect: the PATCH body the form sent, the mock's
-// stored secrets (through `GET /api/v1/program` `remote.auth`, which reads
-// the stored remote password) and a fresh GET. Zero console errors is each
-// test's last assertion.
+// types a new Gemini key and clears the OBS WebSocket password, and reloads.
+// Asserts the visible result AND the backend effect: the PATCH body the form
+// sent and a fresh GET (a kept secret still reads as the mask, a cleared one
+// as stored, empty; the keep itself is pinned in Rust,
+// api/settings_tests.rs). Zero console errors is each test's last assertion.
 
 const MASK = "********";
 

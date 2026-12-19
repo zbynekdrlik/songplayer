@@ -15,7 +15,6 @@ import {
   cutFailure,
   cutSettled,
   isBlankScene,
-  listedScenes,
   sourceForScene,
 } from "./program-cut";
 import type { PlaylistRow } from "./program-state";
@@ -28,7 +27,6 @@ const ROWS: PlaylistRow[] = [
   row(1, "SP-fast"),
   row(2, "SP-slow"),
   row(3, "SP-worship", { is_active: false }),
-  row(4, "SP-test", { kind: "test" }),
   row(5, "SP-x"),
   row(6, "sp-X"),
 ];
@@ -54,11 +52,6 @@ test.describe("the scene catalog (#410)", () => {
       ["sp-slow", 2],
     ]);
   });
-
-  test("the scenes a suite may park on leave out the hidden test playlist", () => {
-    expect(listedScenes(ROWS)).toEqual(["sp-fast", "sp-slow"]);
-    expect([...catalogScenes(ROWS).keys()]).toContain("sp-test");
-  });
 });
 
 test.describe("a scene's program source (#410)", () => {
@@ -71,10 +64,9 @@ test.describe("a scene's program source (#410)", () => {
     expect(isBlankScene("Blanks")).toBe(false);
   });
 
-  test("a playlist's scene, ASCII case ignored, the test playlist included", () => {
+  test("a playlist's scene, ASCII case ignored", () => {
     expect(sourceForScene("sp-slow", ROWS)).toBe(2);
     expect(sourceForScene("SP-FAST", ROWS)).toBe(1);
-    expect(sourceForScene("sp-test", ROWS)).toBe(4);
   });
 
   test("an inactive or shared name, or a cg OBS scene, names no source", () => {

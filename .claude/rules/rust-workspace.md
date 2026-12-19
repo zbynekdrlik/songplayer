@@ -1563,9 +1563,10 @@ other thread is still publishing can flake there. What held up across five revie
   must outlast (`timeout(MAX * 2, rx.recv())` — it costs no real time).
 - **A production bound a wire test must never reach is a parameter**
   (#221 review round 2). A real-socket test that holds a "no Ended yet"
-  window races the 15 s production bound under a ptrace stall; the facade
-  carries it (`Facade::transition_end_max`) and `Facade::for_test` sets
-  10 minutes, like `Upstream::with_timeout`.
+  window races the 15 s production bound under a ptrace stall: give the
+  code the bound as a parameter and let the test pass minutes. (The #213
+  facade carried it as `Facade::transition_end_max`, `Facade::for_test`
+  setting 10 minutes; #410 deleted the facade.)
 - **A spin / wait loop on a real clock: witness each step, never time it**
   (#147, `pacer_spin_tests.rs`).
   - Give the loop an observer hook `FnMut(step, elapsed)` and return a tally.

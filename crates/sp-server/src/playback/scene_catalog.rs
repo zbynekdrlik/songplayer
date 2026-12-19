@@ -135,10 +135,10 @@ pub async fn load_catalog(pool: &SqlitePool) -> Result<SceneCatalog, sqlx::Error
     Ok(catalog)
 }
 
-/// The scene a program source is published with at the startup restore: the playlist's catalog scene, `Blank` for Blank
-/// (#245). `None` for the NDI input (the resolver names it "OBS manuál"),
-/// for a playlist that names no scene, and when the playlists cannot be
-/// read (WARN).
+/// The scene a program source is published with at the startup restore:
+/// the playlist's catalog scene, `Blank` for Blank (#245). `None` for the
+/// NDI input (the resolver names it "OBS manuál"), for a playlist that
+/// names no scene, and when the playlists cannot be read (WARN).
 pub async fn scene_of_source(pool: &SqlitePool, source: i64) -> Option<String> {
     if source == PROGRAM_BLANK_ID {
         return Some(PROGRAM_BLANK_LABEL.to_string());

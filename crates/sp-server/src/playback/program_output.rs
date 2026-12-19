@@ -649,8 +649,9 @@ impl super::PlaybackEngine {
     /// #210 + #233: also start the audio outputs' task (the `vban_*`
     /// migration, the 5 s list re-read, one thread per output).
     /// #212: also start the NDI input "OBS manuál" (its settings task, and on
-    /// Windows its grid thread on the engine's NDI SDK). #215: also keep the bus for the deferred scene-go-off pause; #221 L5:
-    /// start the transition-settings task (the OBS follow is deleted).
+    /// Windows its grid thread on the engine's NDI SDK). #215: also keep the
+    /// bus for the deferred scene-go-off pause; #221 L5: start the
+    /// transition-settings task (the OBS follow is deleted).
     /// #221 L4b: also start the playback authority (`program_authority.rs`),
     /// whose first value plays the restored program. #223 S2: also start
     /// `SP-program-MAX` (its setting, then its thread). Call once, after the

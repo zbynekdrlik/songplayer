@@ -5,6 +5,7 @@ import {
   pickManualScene,
   pickPlaylistScene,
   playlistNames,
+  lostCutLanded,
   programRestoreTarget,
   sameProgram,
   type GateCut,
@@ -217,6 +218,34 @@ test.describe("SP-program's restore after the PP gate (#229, #410)", () => {
     expect(programRestoreTarget(-1, [], ours)).toBeNull();
     expect(programRestoreTarget(null, [playlist], ours)).toBeNull();
     expect(programRestoreTarget(4, [playlist], ours)).toBeNull();
+  });
+
+  test("a cut whose POST threw counts when the program carries it on a new boundary", () => {
+    const before = { source: 4, cut_boundary_100ns: 1_000 };
+    const applied = { source: -1, cut_boundary_100ns: 2_000 };
+    expect(lostCutLanded(-1, before, applied)).toEqual(applied);
+    // The gate's only cut, its answer lost: the restore still puts the start back.
+    const lost: GateCut = { source: -1, landed: lostCutLanded(-1, before, applied) };
+    expect(programRestoreTarget(4, [lost], applied)).toBe(4);
+  });
+
+  test("a cut whose POST threw counts for nothing when it cannot be told it landed", () => {
+    const before = { source: 4, cut_boundary_100ns: 1_000 };
+    // Not applied: another source, or the old boundary still.
+    expect(lostCutLanded(-1, before, { source: 4, cut_boundary_100ns: 1_000 })).toBeNull();
+    expect(lostCutLanded(-1, before, { source: 9, cut_boundary_100ns: 3_000 })).toBeNull();
+    // Already on that source: the cut moved nothing.
+    const already = { source: -1, cut_boundary_100ns: 2_000 };
+    expect(lostCutLanded(-1, already, { ...already })).toBeNull();
+    // An unreadable read either side.
+    expect(lostCutLanded(-1, null, { source: -1, cut_boundary_100ns: 2_000 })).toBeNull();
+    expect(lostCutLanded(-1, before, null)).toBeNull();
+    // A source restored at startup (null boundary) cut away from: a boundary appears.
+    const restored = { source: 4, cut_boundary_100ns: null };
+    expect(lostCutLanded(-1, restored, { source: -1, cut_boundary_100ns: 5 })).toEqual({
+      source: -1,
+      cut_boundary_100ns: 5,
+    });
   });
 
   test("the same program is the same source owning since the same boundary", () => {

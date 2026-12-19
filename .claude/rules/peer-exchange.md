@@ -596,7 +596,11 @@ wait for a peer that has the song", below).
     operator's cut since, or a cut away and back, reads as switched). A
     refused cut (404 / 409) moved nothing: the program is the gate's while
     it is still its cut before (an operator's cut between them is kept), so
-    a refused manual cut never leaves the test playlist on air. A fleet
+    a refused manual cut never leaves the test playlist on air. A cut
+    whose POST threw (a timeout, a reset) may still have landed: the gate
+    reads the program before the POST and after the throw, and counts it
+    landed when the source is the cut's and the boundary moved
+    (`pp-scenes.ts::lostCutLanded`). A fleet
     date step between the cut and the read relabels the wire stamp: the
     program then stays (the safe side). (Before #410 it read the facade's
     `remote.last_remote_cut`; 12.10.2026 a press of "Blank" landed on -2,

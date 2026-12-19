@@ -2,7 +2,6 @@
 paths:
   - "crates/sp-server/src/mdns.rs"
   - "crates/sp-server/src/dante_guard*.rs"
-  - "crates/sp-server/src/remote/session_tests_dante.rs"
 ---
 
 # LAN `sp.local` mDNS advertisement (#51)

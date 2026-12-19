@@ -38,6 +38,7 @@ import {
   expect,
   request as apiRequest,
   type APIRequestContext,
+  type APIResponse,
 } from "@playwright/test";
 import { healthRow } from "./box-api";
 import {
@@ -59,11 +60,13 @@ import {
 } from "./peer-probe-gate";
 import {
   cgRestoreTarget,
+  lostCutLanded,
   pickManualScene,
   pickPlaylistScene,
   playlistNames,
   programRestoreTarget,
   type GateCut,
+  type ProgramMark,
 } from "./pp-scenes";
 import { readEngineActiveScene, type PlaylistRow } from "./program-state";
 
@@ -238,12 +241,28 @@ test.describe("PP's program through SongPlayer's cut API (#229, #410)", () => {
   /** The manual check moved cg OBS (from → to): afterAll may put it back. */
   let cgMoved: { from: string; to: string } | null = null;
 
+  /** The program's source and cut boundary now; `null` when unreadable. */
+  async function programMark(request: APIRequestContext): Promise<ProgramMark | null> {
+    const p = await getJson<ProgramView>(request, "/api/v1/program");
+    return p === null ? null : { source: p.source, cut_boundary_100ns: p.cut_boundary_100ns };
+  }
+
   /** Cut SP-program to `source` (`POST /api/v1/program/cut`), recorded
-   *  first: a cut that fails half-way is still weighed by the restore. */
+   *  first: a cut that fails half-way is still weighed by the restore. A
+   *  POST that throws (a timeout, a reset) may still have been applied: the
+   *  program is read back (`lostCutLanded`), so the restore still puts a
+   *  cut the gate lost the answer of back. */
   async function cut(request: APIRequestContext, source: number): Promise<void> {
     const sent: GateCut = { source, landed: null };
     cuts.push(sent);
-    const resp = await request.post("/api/v1/program/cut", { data: { source }, timeout: 10_000 });
+    const before = await programMark(request);
+    let resp: APIResponse;
+    try {
+      resp = await request.post("/api/v1/program/cut", { data: { source }, timeout: 10_000 });
+    } catch (e) {
+      sent.landed = lostCutLanded(source, before, await programMark(request));
+      throw e;
+    }
     const body = await resp.text();
     const failure = cutFailure(source, resp.status(), body);
     if (failure !== null) throw new Error(failure);

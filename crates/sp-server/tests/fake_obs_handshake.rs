@@ -1,8 +1,8 @@
 //! Smoke test that the shared `FakeObsServer` harness performs the OBS
 //! WebSocket 5.x Hello/Identify/Identified handshake correctly.
 //!
-//! This is the foundation for the OBS client's integration tests
-//! (`remote_control.rs`, `obs_reconnect.rs`).
+//! This is the foundation for the OBS client's integration test
+//! (`obs_reconnect.rs`).
 
 mod common;
 

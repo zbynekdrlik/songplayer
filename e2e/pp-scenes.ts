@@ -174,6 +174,25 @@ export interface GateCut {
   landed: ProgramMark | null;
 }
 
+/**
+ * What a cut whose POST threw (a timeout, a reset) landed as, read back
+ * from the program: the program read AFTER the throw (`after`) when it
+ * carries the cut's source and its cut boundary moved since the read made
+ * right BEFORE the POST (`before`): only a cut to another source moves it,
+ * so the server applied this cut. `null` otherwise: not applied, an
+ * unreadable read either side (it cannot be told), or the program already
+ * on that source before (a cut to it moves nothing, and nothing needs
+ * putting back for it).
+ */
+export function lostCutLanded(
+  source: number,
+  before: ProgramMark | null,
+  after: ProgramMark | null,
+): ProgramMark | null {
+  if (before === null || after === null || after.source !== source) return null;
+  return after.cut_boundary_100ns !== before.cut_boundary_100ns ? after : null;
+}
+
 /** The same program: the same source owning since the same boundary. */
 export function sameProgram(a: ProgramMark, b: ProgramMark): boolean {
   return a.source === b.source && a.cut_boundary_100ns === b.cut_boundary_100ns;

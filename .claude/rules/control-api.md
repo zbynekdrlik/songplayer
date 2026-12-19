@@ -74,8 +74,11 @@ restore can still put such a playlist on program; the cut away from it works
 as before (the restore is deliberately not refused: it would not prevent a
 black program).
 
-A manual cg OBS scene is Companion's own OBS action plus `cut -1` on the same
-button: SongPlayer never switches cg OBS.
+SongPlayer never tells cg OBS anything any more: #327's park of cg OBS on
+its "Blank" and a manual scene's forward to cg OBS went with the facade.
+Companion no longer drives cg OBS either (companion-updater issue 99: the
+owner said on 18.12.2026 that OBS is no longer used for this, and cg OBS at
+SNV did not answer on 4455), so a manual scene is only a cut to -1.
 
 ## Deleted by #410 — do not bring any of it back
 
@@ -111,12 +114,16 @@ button: SongPlayer never switches cg OBS.
   `seq`). Callers still wait for the engine (`waitEngineActiveScene`).
 - `currentProgramScene()` = `/api/v1/status.active_scene` (the one
   resolver, `null` while nothing is on program); `listScenes()` = the
-  catalog's scenes without the hidden test playlist (`listedScenes`), so a
-  baseline always carries a playlist.
+  catalog's scenes (`/api/v1/playlists` never lists the hidden test
+  playlist), so a baseline always carries a playlist.
 - cg OBS (`obs-driver.ts`, `OBS_WS_URL` :4455) is driven only where a test
   itself needs it: the A/V gate's recording and probe scene, PP's manual
   scene. PP's restore (`pp-scenes.ts::programRestoreTarget`) compares the
   program's `source` + `cut_boundary_100ns` with the gate's newest landed
   cut's answer (only a cut to ANOTHER source moves the boundary; a fleet
   date step in between relabels it, and the program then stays: the safe
-  side).
+  side). A cut whose POST threw (a timeout, a reset) may still have been
+  applied: the gate reads the program before the POST and again after the
+  throw, and counts the cut as landed when the source is the cut's and the
+  boundary moved (`pp-scenes.ts::lostCutLanded`), so the restore still puts
+  it back.

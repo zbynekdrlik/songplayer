@@ -676,9 +676,11 @@ every case. Two causes were OUTSIDE SongPlayer:
   scene. That is the "song pulled down
   hard". SNV's 13/0/3 "uvitanie" had `Blank → wait 2000 → INTRO`; its four
   pre-step actions are DISABLED since 20.11.2026, with the owner's approval.
-  The pre-step is obsolete: SongPlayer parks cg OBS on Blank itself after
-  leaving "OBS manuál" (#327). Read a press's two cuts in the log
-  (`cut scene=Blank source=-2` then the scene ~2 s later).
+  The pre-step was made obsolete by #327 (SongPlayer parked cg OBS on
+  Blank itself after leaving "OBS manuál"); that park was facade-only and
+  was deleted with the facade in #410: SongPlayer tells cg OBS nothing.
+  Read a press's two cuts in the log (`cut scene=Blank source=-2` then the
+  scene ~2 s later).
 - **A Companion scene press freezes Arena's output 0.8–1.1 s from the
   press** (9 presses measured); a dashboard cut is clean. The cause is NOT
   found yet. Disproved by wall-bridge's REST replay (20.11.2026 21:11Z): a

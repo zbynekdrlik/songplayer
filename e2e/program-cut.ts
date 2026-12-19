@@ -43,9 +43,6 @@ export const BLANK_SCENE = "Blank";
 export const PROGRAM_SHARE_ID = -3;
 export const SHARE_SCENE = "Zdieľanie NB";
 
-/** The kind of the hidden test playlist (#228): never a baseline scene. */
-export const TEST_KIND = "test";
-
 /** Rust's `to_ascii_lowercase` (the catalog's case rule: only ASCII folds). */
 export function asciiLower(s: string): string {
   return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -76,19 +73,6 @@ export function catalogScenes(rows: PlaylistRow[]): Map<string, number> {
     .map(([scene, ids]): [string, number] => [scene, ids[0]])
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return new Map(scenes);
-}
-
-/**
- * The playlist scenes a suite may park the program on (`pickBaselineScene`'s
- * list): the catalog's, without the hidden test playlist's (#326 kept it out
- * of Companion's list too). Never "Blank", "OBS manuál" or the share: a
- * baseline must carry a playlist.
- */
-export function listedScenes(rows: PlaylistRow[]): string[] {
-  const kind = new Map(rows.map((r) => [r.id, r.kind]));
-  return [...catalogScenes(rows).entries()]
-    .filter(([, id]) => kind.get(id) !== TEST_KIND)
-    .map(([scene]) => scene);
 }
 
 /** The program source `scene` names, or `null` when it names none (a cg OBS
@@ -157,9 +141,12 @@ export class ProgramDriver {
     return (await resp.json()) as PlaylistRow[];
   }
 
-  /** The playlist scenes a suite may park on (`listedScenes`). */
+  /** The playlist scenes a suite may park on (`pickBaselineScene`'s
+   *  list): the catalog's, never "Blank", "OBS manuál" or the share — a
+   *  baseline must carry a playlist. (`/api/v1/playlists` never lists the
+   *  hidden test playlist, #228.) */
   async listScenes(): Promise<string[]> {
-    return listedScenes(await this.playlists());
+    return [...catalogScenes(await this.playlists()).keys()];
   }
 
   /** `GET /api/v1/program`. */

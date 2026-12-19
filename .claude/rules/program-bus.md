@@ -609,20 +609,21 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   the state lock, so in cut order) and `select_initial`, and `seq` grows on
   EVERY publication — also a cut to the source already selected (a bus
   no-op: `ProgramCore::cut` returns `false`, `health.cuts` does not move),
-  so a same-scene press is still an event, and a manual → manual press
-  (-1 → -1) publishes the new scene name.
+  so a cut to the source already on program is still an event (the
+  re-kick).
 - Always `send_modify`, never `send`: `send` DROPS the value while no
   receiver exists, and `restore_selected_source` runs in `start_program`
   before any task subscribes.
   `the_startup_selection_is_published_before_anyone_subscribes` pins it.
 - Every publisher names the scene: `persist_and_cut(pool, bus, pid, scene)`
   / `ProgramBus::cut(pid, now, scene)` / `select_initial(pid, scene)`. A
-  press passes the scene pressed (a playlist's by its catalog name;
-  "OBS manuál" itself passes none); the restore the playlist's catalog scene
-  (`scene_catalog::scene_of_source`, `None` for -1), the dashboard cut the
-  same through `switch_source`'s catalog read (L4a). (The OBS follow, which
-  published the cg OBS scene it followed, is deleted, #221 L5.) Tests that
-  do not care pass `None`.
+  cut (`switch_source`) passes a playlist's catalog scene through its own
+  catalog read (L4a), `Blank` for -2 and none for -1 / -3 (the resolver
+  names them); the restore the playlist's catalog scene
+  (`scene_catalog::scene_of_source`, `None` for -1). (The OBS follow, which
+  published the cg OBS scene it followed, is deleted, #221 L5; #410 deleted
+  the facade's presses, the only publisher of a manual cg OBS scene's
+  name.) Tests that do not care pass `None`.
 - `program_on_air::program_scene_name(&OnAir)` is the ONE name resolver:
   the scene, else "OBS manuál" (`PROGRAM_INPUT_LABEL`) for -1, else none.
   It never asks cg OBS.
