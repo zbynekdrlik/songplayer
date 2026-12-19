@@ -1,9 +1,11 @@
 //! #223 S13: Nastavenia "Video: sťahovanie a 4K" — the resolution cap
 //! (`max_resolution`: the download's and, since #282, the decode's too),
-//! GPU decoding (`video_hw_decode`) and the in-place 4K upgrade
-//! (`video_upgrade_enabled`). The settings form owns the three
+//! GPU decoding (`video_hw_decode`), #317: the GPU's clocks held while
+//! video plays (`gpu_clocks_hold`), and the in-place 4K upgrade
+//! (`video_upgrade_enabled`). The settings form owns the four
 //! signals and saves them with its own Save, each only when changed
-//! (`sp_core::config::*_to_send`). The upgrade's progress
+//! (`sp_core::config::*_to_send`, `sp_core::gpu_clocks`). The upgrade's
+//! progress
 //! (`GET /api/v1/video-upgrade`) is read once when the section shows.
 
 use leptos::prelude::*;
@@ -13,11 +15,12 @@ use sp_core::video_upgrade_view::{VideoUpgradeView, cap_label};
 use crate::api;
 
 /// The fieldset; `max_resolution` holds the select's value (`""` =
-/// automatic), the two flags the checkboxes.
+/// automatic), the three flags the checkboxes.
 #[component]
 pub fn VideoSettings(
     max_resolution: RwSignal<String>,
     hw_decode: RwSignal<bool>,
+    gpu_clocks: RwSignal<bool>,
     upgrade_enabled: RwSignal<bool>,
 ) -> impl IntoView {
     let status = RwSignal::new(None::<Result<VideoUpgradeView, String>>);
@@ -74,6 +77,20 @@ pub fn VideoSettings(
                 />
                 "Dekódovať video na GPU"
             </label>
+            // #317: the end of a 4K song made the driver set the clocks anew
+            // and the wall stood still 40-190 ms.
+            <label>
+                <input
+                    type="checkbox"
+                    data-testid="settings-gpu-clocks-hold"
+                    prop:checked=move || gpu_clocks.get()
+                    on:change=move |ev| gpu_clocks.set(event_target_checked(&ev))
+                />
+                "Držať takty grafiky, kým hrá video"
+            </label>
+            <span class="settings-hint" data-testid="settings-gpu-clocks-hold-hint">
+                "Stena sa nezastaví na konci 4K piesne. Grafika berie o pár wattov viac, kým niečo hrá."
+            </span>
             <label title="Stiahnuté piesne sa po jednej nahrádzajú vyšším rozlíšením (4K pri 24/25 snímkach za sekundu), ak ho YouTube má. Pôvodné video ostane, kým sa nová verzia raz neprehrá.">
                 <input
                     type="checkbox"

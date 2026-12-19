@@ -1991,6 +1991,20 @@ function webTlsStatus() {
   return { ...status, ...webTlsOverride };
 }
 
+// #317: `gpu_clocks` of `GET /api/v1/status` (`sp_core::gpu_clocks`): on
+// unless the setting says exactly "false".
+function gpuClocksStatus() {
+  const enabled = String(settings.gpu_clocks_hold ?? "").trim() !== "false";
+  return {
+    enabled,
+    state: enabled ? "idle" : "off",
+    graphics_mhz: null,
+    memory_mhz: null,
+    since_ms: 1_766_000_000_000,
+    error: null,
+  };
+}
+
 // #364: a phone casting (`/__mock/airplay-casting {on}`, cleared by
 // `/__mock/settings-reset`): the packet counters move on every read, so the
 // status the page polls changes every second, as on the box.
@@ -2530,6 +2544,9 @@ app.get("/api/v1/status", (_req, res) => {
     dante_refusals: { http: 0, https: 0 },
     // #404: the node's own HTTPS on :443.
     web_tls: webTlsStatus(),
+    // #317: the GPU's clocks held while video plays; the mock has no card
+    // and nothing that decodes, so a switched-on hold is idle.
+    gpu_clocks: gpuClocksStatus(),
     // #229 item C: the node's name and its paid-AI switch, as the server
     // (`paid_ai_held` = the kinds held while off; the mock's lyrics and
     // metadata always are).

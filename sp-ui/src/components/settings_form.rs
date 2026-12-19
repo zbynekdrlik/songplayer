@@ -3,8 +3,8 @@
 //! fieldset with the facade), the program transition (#215; #221 L5
 //! deleted the OBS follow and the "podľa OBS" transition), the program's
 //! Spout outputs (#239: `SP-program-MAX` and `SP-program`), the downloads'
-//! cap, GPU decoding and the 4K upgrade (#223 S13, `video_settings.rs`) and
-//! cache configuration. #233: #210's VBAN fieldset moved to "Zvukové výstupy"
+//! cap, GPU decoding and the 4K upgrade (#223 S13, `video_settings.rs`; #317:
+//! the GPU's clocks held while video plays) and cache configuration. #233: #210's VBAN fieldset moved to "Zvukové výstupy"
 //! (`audio_outputs.rs`, the output list), which saves its own two settings;
 //! this form MERGES what it saved into `store.settings`, so the list it does
 //! not carry survives its save, and it re-reads only the OTHER settings (a
@@ -14,6 +14,9 @@ use std::collections::HashMap;
 
 use leptos::prelude::*;
 use sp_core::config;
+use sp_core::gpu_clocks::{
+    DEFAULT_GPU_CLOCKS_HOLD, SETTING_GPU_CLOCKS_HOLD, gpu_clocks_hold, gpu_clocks_hold_to_send,
+};
 
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
@@ -116,9 +119,11 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     // #239: the program's Spout outputs, both on unless they say "false".
     let max_enabled = RwSignal::new(config::DEFAULT_PROGRAM_MAX_ENABLED);
     let spout_fhd_enabled = RwSignal::new(config::DEFAULT_PROGRAM_SPOUT_FHD_ENABLED);
-    // #223 S13: the downloads' cap ("" = automatic), GPU decoding, the 4K upgrade.
+    // #223 S13: the downloads' cap ("" = automatic), GPU decoding, the 4K
+    // upgrade; #317: the GPU's clocks held while video plays (on by default).
     let max_resolution = RwSignal::new(String::new());
     let hw_decode = RwSignal::new(false);
+    let gpu_clocks = RwSignal::new(DEFAULT_GPU_CLOCKS_HOLD);
     let upgrade_enabled = RwSignal::new(false);
     let save_status = RwSignal::new(String::new());
     // #248: saves in flight (a spec waits for 0 after a committed change).
@@ -209,6 +214,9 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             settings
                 .get(config::SETTING_VIDEO_HW_DECODE)
                 .map(String::as_str),
+        ));
+        gpu_clocks.set(gpu_clocks_hold(
+            settings.get(SETTING_GPU_CLOCKS_HOLD).map(String::as_str),
         ));
         upgrade_enabled.set(config::video_upgrade_enabled(
             settings
@@ -311,6 +319,12 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         if let Some(value) = config::video_hw_decode_to_send(loaded_hw.as_deref(), hw_decode.get())
         {
             settings.insert(config::SETTING_VIDEO_HW_DECODE.to_string(), value);
+        }
+        let loaded_clocks = store
+            .settings
+            .with_untracked(|s| s.get(SETTING_GPU_CLOCKS_HOLD).cloned());
+        if let Some(value) = gpu_clocks_hold_to_send(loaded_clocks.as_deref(), gpu_clocks.get()) {
+            settings.insert(SETTING_GPU_CLOCKS_HOLD.to_string(), value);
         }
         let upgrade = upgrade_enabled.get();
         if let Some(value) = config::video_upgrade_to_send(loaded_upgrade.as_deref(), upgrade) {
@@ -557,6 +571,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                 <VideoSettings
                     max_resolution=max_resolution
                     hw_decode=hw_decode
+                    gpu_clocks=gpu_clocks
                     upgrade_enabled=upgrade_enabled
                 />
             </SettingsCat>
