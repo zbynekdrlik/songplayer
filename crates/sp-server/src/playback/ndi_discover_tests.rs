@@ -507,3 +507,54 @@ fn a_poll_reads_the_one_finder_and_judges_its_list() {
         "an unavailable check never reads stale, whatever it read before"
     );
 }
+
+// --- #357: the finder lets a left span go within one epoch check ------------
+
+mod epoch_wait {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use super::super::{DISCOVER_EPOCH_CHECK, DISCOVER_POLL, wait_poll_or_moved};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_standing_epoch_waits_the_whole_poll() {
+        let start = tokio::time::Instant::now();
+        let moved = wait_poll_or_moved(&|| 2, 2, DISCOVER_POLL, DISCOVER_EPOCH_CHECK).await;
+        assert!(!moved);
+        assert_eq!(start.elapsed(), DISCOVER_POLL, "exactly the poll");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_moved_epoch_ends_the_wait_at_the_next_check() {
+        let epoch = Arc::new(AtomicU64::new(2));
+        let mover = epoch.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1_100)).await;
+            mover.store(3, Ordering::SeqCst);
+        });
+        let start = tokio::time::Instant::now();
+        let read = epoch.clone();
+        let moved = wait_poll_or_moved(
+            &move || read.load(Ordering::SeqCst),
+            2,
+            DISCOVER_POLL,
+            DISCOVER_EPOCH_CHECK,
+        )
+        .await;
+        assert!(moved);
+        assert_eq!(
+            start.elapsed(),
+            Duration::from_millis(1_250),
+            "the first check after the move (checks at 0, 250, … ms)"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_epoch_moved_before_the_wait_ends_it_at_once() {
+        let start = tokio::time::Instant::now();
+        assert!(wait_poll_or_moved(&|| 4, 2, DISCOVER_POLL, DISCOVER_EPOCH_CHECK).await);
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(DISCOVER_EPOCH_CHECK, Duration::from_millis(250));
+    }
+}

@@ -153,7 +153,10 @@ on this check's verdict).
   (`find_source_names`) stays separate. `MockNdiSourceFinder`
   (`sp_ndi::test_util`): `set_sources`, `polls()`.
 - `playback/ndi_discover.rs` (pure, mutation-gated; the task and the log
-  lines `mutants::skip`): the expected name `<COMPUTERNAME> (SP-program)`
+  lines `mutants::skip`; #357: its finder follows the NDI span, and between
+  two reads the task checks the span's epoch every 250 ms,
+  `wait_poll_or_moved`, so a re-init never waits ~10 s for the finder to
+  let its span go — measured 2.1 s of a 4 s re-init before): the expected name `<COMPUTERNAME> (SP-program)`
   (ASCII-case-insensitive), one read every 10 s on the blocking pool (1 s
   SDK wait), states `starting` → `discoverable` / `on_dante_network`
   (#357) / `not_discoverable` /

@@ -435,6 +435,7 @@ async fn run(
     discover.begin(expected, At::now());
     let mut held = Some(SpanHeld::new(epoch.clone()));
     loop {
+        let seen = epoch(); // before the refresh: a move during it is seen below
         let (d, m) = (discover.clone(), make.clone());
         let mut h = held.take().unwrap_or_else(|| SpanHeld::new(epoch.clone()));
         let dante = crate::dante_guard::global().subnets();
@@ -455,10 +456,36 @@ async fn run(
         }
         tokio::select! {
             _ = shutdown.recv() => break,
-            _ = tokio::time::sleep(DISCOVER_POLL) => {}
+            _ = wait_poll_or_moved(&*epoch, seen, DISCOVER_POLL, DISCOVER_EPOCH_CHECK) => {}
         }
     }
     info!("ndi discover: stopped");
+}
+
+/// #357: how often the task looks, between two reads, whether the NDI span
+/// moved on (a re-init waits for the finder to let its span go).
+pub const DISCOVER_EPOCH_CHECK: Duration = Duration::from_millis(250);
+
+/// Wait `poll`, or less: until `epoch()` is no longer `seen`, looked at
+/// every `check`. `true` = the span moved on (the finder lets it go at
+/// once); `false` = the poll's time came.
+pub async fn wait_poll_or_moved(
+    epoch: &(dyn Fn() -> u64 + Send + Sync),
+    seen: u64,
+    poll: Duration,
+    check: Duration,
+) -> bool {
+    let start = tokio::time::Instant::now();
+    loop {
+        if epoch() != seen {
+            return true;
+        }
+        let left = poll.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        tokio::time::sleep(left.min(check)).await;
+    }
 }
 
 #[cfg(test)]
