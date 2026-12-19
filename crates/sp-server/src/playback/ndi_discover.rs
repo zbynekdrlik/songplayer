@@ -1,6 +1,7 @@
 //! #305 item 3: is `SP-program` DISCOVERABLE on the network? A liveness
-//! signal, not a fix (the owner's #60 ruling: no sender re-create, no
-//! runtime re-init).
+//! signal, not a fix (the owner's #60 ruling: no sender re-create). The
+//! runtime re-init that makes NDI follow the network is #357's, triggered
+//! by an address change (`ndi_runtime::addresses`), never by this check.
 //!
 //! On resolume-pp (11.11.2026) the sender, its data port and its frame
 //! counters stayed alive while its advertisement was gone: no receiver could

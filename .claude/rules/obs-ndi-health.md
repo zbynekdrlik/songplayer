@@ -140,8 +140,9 @@ PP 11.11.2026: after a NIC drop the sender, its data port 5961 and its frame
 counters lived on, receivers already connected kept the count ≥ 1, and no
 receiver could FIND `RESOLUME-PP (SP-program)` (its OS mDNS registration was
 gone; FINDING 6806246765). A liveness signal names that state now — it is not
-the fix (the cause waits for PP's evidence; never a sender re-create or a
-runtime re-init, the #60 ruling).
+the fix (never a sender re-create, the #60 ruling; since #357 NDI re-inits
+its runtime when the PC's ADDRESSES change, `ndi_runtime::addresses`, never
+on this check's verdict).
 
 - `sp-ndi` `source_finder.rs`: `NdiSourceFinder` + `RealNdiSourceFinder`,
   ONE `NDIlib_find_create_v2` instance (`show_local_sources = true`) made in
@@ -227,11 +228,12 @@ runtime re-init, the #60 ruling).
 DistroAV's genlock build reconnects a stale source BY URL with the PINNED
 previous port (`reset_ndi_receiver: connect BY-URL '10.77.9.201:5970'`), and
 the NDI runtime hands each `send_create` the next free TCP port in creation
-order. `SP-program` is the only sender, so on Windows `start_program` first
-waits (≤ 10 s) until the previous instance has released the span
-(`startup_pipelines::wait_for_program_ports` → `wait_for_ports_free` +
-`ndi_ports_free` over `ndi_port_range(NDI_SENDERS)` = 5961, SP-program's
-own sender port), then creates it: a restart gets the same port again. A
+order. `SP-program` is the only sender, so (#357) the `ndi-runtime`
+supervisor waits (≤ 10 s) until the previous span or instance has released
+the span (`startup_pipelines::wait_for_program_ports_blocking` →
+`wait_for_ports_free` + `ndi_ports_free` over `ndi_port_range(NDI_SENDERS)`
+= 5961, SP-program's own sender port) before it publishes a span, and the
+sender is made on it: a restart or a re-init gets the same port again. A
 span still busy after the bound is a WARN naming the busy ports, never a
 blocked start. #240: the base 5960 is this process's own NDI runtime
 listener (`NDIlib_initialize` runs when the engine starts, BEFORE the
