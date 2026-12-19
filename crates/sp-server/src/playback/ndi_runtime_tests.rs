@@ -41,6 +41,11 @@ fn ndi_may_bind_no_special_address_and_nothing_on_the_dante_network() {
     }
     assert!(!bindable(DANTE, &dante), "inside the Dante subnet");
     assert!(bindable(DANTE, &[]), "no Dante subnet known: an address");
+    // #357: the guard's set holds a Dante address alone (`/32`) until an
+    // interface shows its prefix; that is the Dante network too.
+    let alone = crate::dante_guard::Cidr::new(DANTE, 32).expect("a /32");
+    assert!(!bindable(DANTE, &[alone]), "the Dante address alone");
+    assert!(bindable(LAN, &[alone]));
     assert!(bindable(LAN, &dante));
     assert!(bindable(Ipv4Addr::new(10, 77, 6, 255), &dante), "below it");
     assert!(bindable(Ipv4Addr::new(10, 77, 8, 0), &dante), "above it");

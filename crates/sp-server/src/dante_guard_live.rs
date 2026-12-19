@@ -217,7 +217,7 @@ async fn refresh(pool: &SqlitePool, env: &[Cidr]) {
             return;
         }
     };
-    let set = refused_set(env, &dante_ips(&entries), &ifaces);
+    let set = refused_set(env, &dante_ips(&entries), &ifaces, &global().subnets());
     if global().set_subnets(set.clone()) {
         let shown: Vec<String> = set.iter().map(Cidr::to_string).collect();
         info!(subnets = ?shown, "dante guard: refusing connections that arrive on these subnets");

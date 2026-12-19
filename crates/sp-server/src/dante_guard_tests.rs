@@ -125,10 +125,10 @@ fn the_set_is_the_env_plus_each_dante_address_interface_subnet_once() {
         (ip("192.168.70.2"), 16),
     ];
     // Neither: nothing refused.
-    assert_eq!(refused_set(&[], &[], &ifaces), vec![]);
+    assert_eq!(refused_set(&[], &[], &ifaces, &[]), vec![]);
     // A Dante output's address takes its interface's prefix.
     assert_eq!(
-        refused_set(&[], &[ip("10.77.7.107")], &ifaces),
+        refused_set(&[], &[ip("10.77.7.107")], &ifaces, &[]),
         vec![cidr("10.77.7.0/24")]
     );
     // The env comes first; a subnet already there is not repeated.
@@ -136,16 +136,78 @@ fn the_set_is_the_env_plus_each_dante_address_interface_subnet_once() {
         refused_set(
             &[cidr("10.77.7.0/24")],
             &[ip("10.77.7.107"), ip("192.168.70.2")],
-            &ifaces
+            &ifaces,
+            &[]
         ),
         vec![cidr("10.77.7.0/24"), cidr("192.168.0.0/16")]
     );
-    // An address no interface holds adds nothing.
-    assert_eq!(refused_set(&[], &[ip("10.1.1.1")], &ifaces), vec![]);
-    // A bad prefix from the interface list adds nothing.
+    // #357: an address no interface holds, never seen with a prefix, is
+    // refused as itself (a Dante leg that is up only after the start).
     assert_eq!(
-        refused_set(&[], &[ip("10.1.1.1")], &[(ip("10.1.1.1"), 40)]),
-        vec![]
+        refused_set(&[], &[ip("10.1.1.1")], &ifaces, &[]),
+        vec![cidr("10.1.1.1/32")]
+    );
+    // A bad prefix from the interface list gives no subnet: the same.
+    assert_eq!(
+        refused_set(&[], &[ip("10.1.1.1")], &[(ip("10.1.1.1"), 40)], &[]),
+        vec![cidr("10.1.1.1/32")]
+    );
+}
+
+/// #357, resolume-snv 19.12.2026 05:14:11-05:14:20 CET: `Dante70` lost
+/// 10.77.7.107 for 9 s, the set went empty, the guard refused nothing on the
+/// Dante leg and the NDI address watch re-initialised for the Dante address
+/// when it came back. The subnet the guard had stays while the address is
+/// away.
+#[test]
+fn a_dante_address_no_interface_holds_keeps_the_subnet_it_had() {
+    let lan_only = [(ip("10.77.9.201"), 23)];
+    let dante_net = cidr("10.77.7.0/24");
+    // The address is away: its subnet from the last set stays.
+    assert_eq!(
+        refused_set(&[], &[ip("10.77.7.107")], &lan_only, &[dante_net]),
+        vec![dante_net]
+    );
+    // A kept subnet that does not hold the address is not taken: the
+    // address alone.
+    assert_eq!(
+        refused_set(
+            &[],
+            &[ip("10.77.7.107")],
+            &lan_only,
+            &[cidr("192.168.0.0/16")]
+        ),
+        vec![cidr("10.77.7.107/32")]
+    );
+    // The output's address moved to another network: the old subnet goes.
+    assert_eq!(
+        refused_set(&[], &[ip("10.88.0.5")], &lan_only, &[dante_net]),
+        vec![cidr("10.88.0.5/32")]
+    );
+    // No enabled Dante output any more: nothing kept.
+    assert_eq!(refused_set(&[], &[], &lan_only, &[dante_net]), vec![]);
+    // An interface that holds it again gives its prefix now, not the kept one.
+    assert_eq!(
+        refused_set(
+            &[],
+            &[ip("10.77.7.107")],
+            &[(ip("10.77.7.107"), 16)],
+            &[dante_net]
+        ),
+        vec![cidr("10.77.0.0/16")]
+    );
+    // A kept subnet the env already lists is not repeated.
+    assert_eq!(
+        refused_set(&[dante_net], &[ip("10.77.7.107")], &lan_only, &[dante_net]),
+        vec![dante_net]
+    );
+    // The first set after the start: the address alone, then its subnet once
+    // an interface shows it.
+    let boot = refused_set(&[], &[ip("10.77.7.107")], &lan_only, &[]);
+    assert_eq!(boot, vec![cidr("10.77.7.107/32")]);
+    assert_eq!(
+        refused_set(&[], &[ip("10.77.7.107")], &[(ip("10.77.7.107"), 24)], &boot),
+        vec![dante_net]
     );
 }
 

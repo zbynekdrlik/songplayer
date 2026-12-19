@@ -95,7 +95,12 @@ pub fn dante_ips(entries: &[OutputEntry]) -> Vec<Ipv4Addr> {
 
 /// The refused set: the env's subnets, then the subnet of every interface
 /// address `(ip, prefix)` that is a Dante output's address, each once.
-pub fn refused_set(env: &[Cidr], dante: &[Ipv4Addr], ifaces: &[(Ipv4Addr, u8)]) -> Vec<Cidr> {
+pub fn refused_set(
+    env: &[Cidr],
+    dante: &[Ipv4Addr],
+    ifaces: &[(Ipv4Addr, u8)],
+    _kept: &[Cidr],
+) -> Vec<Cidr> {
     let mut set = env.to_vec();
     for ip in dante {
         for &(addr, prefix) in ifaces {
