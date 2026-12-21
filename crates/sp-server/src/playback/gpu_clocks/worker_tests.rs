@@ -3,11 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use sp_core::gpu_clocks::GpuClocksState::{self, Held, HeldPartly, Idle, NoNvidia, Off, Refused};
+use sp_core::gpu_clocks::GpuClocksState::{
+    self, Held, HeldPartly, Idle, Moved, NoNvidia, Off, Refused, Throttled,
+};
 
 use super::{Event, FreeWhy, Inputs, Locked, Worker};
 use crate::playback::gpu_clocks::card::{CardError, Opened};
 use crate::playback::gpu_clocks::fake::Fake;
+use crate::playback::gpu_clocks::nvml::SW_POWER_CAP;
 
 const PLAYING: Inputs = Inputs {
     enabled: true,
@@ -68,6 +71,12 @@ impl Rig {
 
     fn error(&self) -> Option<&str> {
         self.worker.status().error.as_deref()
+    }
+
+    /// The clocks the status says the card runs at.
+    fn running(&self) -> (Option<u32>, Option<u32>) {
+        let s = self.worker.status();
+        (s.running_graphics_mhz, s.running_memory_mhz)
     }
 
     /// `(state, graphics, memory, since)` of the status.
@@ -400,30 +409,146 @@ fn clocks_freed_by_another_program_are_set_again() {
     rig.at(0, PLAYING);
     rig.run(100, PLAYING);
     assert_eq!(fake.script().reads, 10, "every 10 s");
+    assert_eq!(rig.running(), (Some(1785), Some(9501)), "as read");
     fake.calls();
     fake.script().graphics_lock = None;
+    assert_eq!(rig.run(120, PLAYING), []);
+    assert_eq!(rig.state(), Held, "two reads off show nothing yet");
     let moved = Event::Moved {
         set: BOTH,
         read: "1950 / 9501 MHz".to_string(),
     };
     assert_eq!(rig.run(130, PLAYING), [(130, moved)]);
     assert_eq!(fake.calls(), ["graphics 1785", "memory 9501"]);
-    assert_eq!(rig.shown(), (Held, Some(1785), Some(9501), Some(ms(0))));
+    // The status shows what the card ran at, not the set clocks, until a
+    // read says them again.
+    assert_eq!(rig.shown(), (Moved, Some(1785), Some(9501), Some(ms(130))));
+    assert_eq!(rig.running(), (Some(1950), Some(9501)));
+    let error = rig.error().unwrap_or_default();
+    assert!(error.contains("not the held ones"), "{error}");
+    rig.run(140, PLAYING);
+    assert_eq!(rig.shown(), (Held, Some(1785), Some(9501), Some(ms(140))));
+    assert_eq!(rig.error(), None);
 
-    // The memory alone, during a pause: held clocks are watched too.
+    // The memory alone, during a pause: held clocks are watched too. Freed
+    // again 70 s after the last set, so the set waits its 2 min (250 s),
+    // and the move is no news (not 10 min on the set clocks since).
     rig.run(200, PLAYING);
     fake.calls();
     fake.script().memory_lock = None;
-    let moved = Event::Moved {
+    assert_eq!(rig.run(249, QUIET), []);
+    assert!(fake.calls().is_empty(), "not yet: the wait doubled");
+    assert_eq!(rig.shown(), (Moved, Some(1785), Some(9501), Some(ms(230))));
+    assert_eq!(rig.running(), (Some(1785), Some(9251)));
+    assert_eq!(rig.run(260, QUIET), []);
+    assert_eq!(fake.calls(), ["graphics 1785", "memory 9501"], "at 250 s");
+    assert_eq!(rig.state(), Held);
+}
+
+/// The re-applies of `fake`'s card over four hours of play, and the moves
+/// and throttles told; `low` says, by second, whether the card runs at
+/// 1500 MHz from the next read on.
+fn four_hours(fake: &Fake, low: impl Fn(u64) -> bool) -> (usize, Vec<(u64, Event)>) {
+    let mut rig = Rig::new(fake);
+    assert_eq!(rig.at(0, PLAYING), [held()]);
+    fake.calls();
+    for secs in 1..=14_400 {
+        fake.script().runs_at = low(secs).then_some((1500, 9501));
+        rig.at(secs, PLAYING);
+    }
+    let sets = fake
+        .calls()
+        .iter()
+        .filter(|c| *c == "graphics 1785")
+        .count();
+    let told = rig
+        .events
+        .into_iter()
+        .filter(|(secs, _)| *secs > 0)
+        .collect();
+    (sets, told)
+}
+
+fn moved(secs: u64) -> (u64, Event) {
+    let read = "1500 / 9501 MHz".to_string();
+    (secs, Event::Moved { set: BOTH, read })
+}
+
+/// A card that keeps its clocks elsewhere for four hours (no reason named):
+/// set again 1 min after the lock, then 2, 4 … up to 1 h after each
+/// re-apply: 8 times, one WARN (it was 240 times, a WARN each).
+#[test]
+fn a_card_that_stays_off_the_set_clocks_is_set_again_ever_less_often() {
+    let fake = Fake::rtx();
+    let (sets, told) = four_hours(&fake, |_| true);
+    assert_eq!(sets, 8);
+    assert_eq!(told, [moved(60)]);
+    let mut rig = Rig::new(&fake);
+    rig.at(0, PLAYING);
+    rig.run(30, PLAYING);
+    assert_eq!(rig.state(), Moved);
+    assert_eq!(rig.running(), (Some(1500), Some(9501)));
+}
+
+/// A card that hovers (four reads off, two on, over and over) never stands
+/// 10 min on the set clocks: told once, its wait grows as if it stayed off.
+#[test]
+fn a_card_that_hovers_is_told_once_and_set_again_ever_less_often() {
+    let fake = Fake::rtx();
+    let (sets, told) = four_hours(&fake, |secs| (secs / 10) % 6 < 4);
+    assert_eq!(sets, 8);
+    assert_eq!(told, [moved(80)]);
+}
+
+/// A card that throttles (under the set graphics clock, NVML names a power
+/// cap): told once, never set again, shown as `throttled` with the clocks it
+/// runs at; once it names no reason it counts as freed.
+#[test]
+fn a_throttling_card_is_left_alone_and_shown_as_throttled() {
+    let fake = Fake::rtx();
+    fake.script().reasons = Some(SW_POWER_CAP | 0x1);
+    let (sets, told) = four_hours(&fake, |_| true);
+    assert_eq!(sets, 0, "a lock that holds is never set again");
+    let throttled = Event::Throttled {
         set: BOTH,
-        read: "1785 / 9251 MHz".to_string(),
+        read: "1500 / 9501 MHz".to_string(),
+        reasons: "power cap".to_string(),
     };
-    assert_eq!(rig.run(260, QUIET), [(230, moved)]);
+    assert_eq!(told, [(30, throttled)]);
+
+    let mut rig = Rig::new(&fake);
+    rig.at(0, PLAYING);
+    fake.script().runs_at = Some((1500, 9501));
+    rig.run(20, PLAYING);
+    assert_eq!(rig.state(), Held, "two reads show nothing yet");
+    rig.run(30, PLAYING);
+    assert_eq!(
+        rig.shown(),
+        (Throttled, Some(1785), Some(9501), Some(ms(30)))
+    );
+    assert_eq!(rig.running(), (Some(1500), Some(9501)));
+    let error = rig.error().unwrap_or_default();
+    assert!(
+        error.contains("throttles") && error.contains("power cap"),
+        "{error}"
+    );
+    // No reason any more, still low: freed, set again after its minute.
+    fake.script().reasons = None;
+    fake.calls();
+    rig.run(59, PLAYING);
+    assert!(fake.calls().is_empty());
+    assert_eq!(rig.state(), Moved);
+    assert_eq!(rig.run(60, PLAYING), [(60, moved(60).1)]);
     assert_eq!(fake.calls(), ["graphics 1785", "memory 9501"]);
+    // Back on the set clocks.
+    fake.script().runs_at = None;
+    rig.run(70, PLAYING);
+    assert_eq!(rig.state(), Held);
+    assert_eq!(rig.running(), (Some(1785), Some(9501)));
 }
 
 /// A card that only lists its clocks but cannot say the current ones is
-/// never judged by them.
+/// never judged by them, and asked every 10 s, not at every step.
 #[test]
 fn a_card_that_cannot_say_its_clocks_is_not_judged() {
     let fake = Fake::rtx();
@@ -434,6 +559,8 @@ fn a_card_that_cannot_say_its_clocks_is_not_judged() {
     assert_eq!(rig.run(400, PLAYING), []);
     assert!(fake.calls().is_empty());
     assert_eq!(rig.state(), Held);
+    assert_eq!(fake.script().reads, 40, "every 10 s");
+    assert_eq!(rig.running(), (None, None));
 }
 
 /// A driver reloaded under the hold lost the locks: the session fails, the

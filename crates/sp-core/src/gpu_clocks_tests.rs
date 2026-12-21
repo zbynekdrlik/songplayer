@@ -5,28 +5,31 @@ use super::{
     gpu_clocks_hold_to_send,
 };
 
+/// OFF unless measured: only an explicit `true` holds the clocks (a PC
+/// where nothing is stored, resolume-pp, is never touched).
 #[test]
-fn the_hold_is_on_unless_the_setting_says_false() {
+fn the_hold_is_off_unless_the_setting_says_true() {
     assert_eq!(SETTING_GPU_CLOCKS_HOLD, "gpu_clocks_hold");
-    assert!(gpu_clocks_hold(None), "no setting = ON");
+    assert!(!gpu_clocks_hold(None), "no setting = OFF");
     assert!(gpu_clocks_hold(Some("true")));
-    assert!(gpu_clocks_hold(Some("")), "an empty value = ON");
-    assert!(gpu_clocks_hold(Some("FALSE")), "only the exact word");
+    assert!(gpu_clocks_hold(Some(" true\n")), "trimmed");
+    assert!(!gpu_clocks_hold(Some("")), "an empty value = OFF");
+    assert!(!gpu_clocks_hold(Some("TRUE")), "only the exact word");
     assert!(!gpu_clocks_hold(Some("false")));
-    assert!(!gpu_clocks_hold(Some(" false\n")), "trimmed");
+    assert!(!gpu_clocks_hold(Some("on")));
 }
 
 #[test]
 fn the_switch_is_sent_only_when_changed() {
-    assert_eq!(gpu_clocks_hold_to_send(None, true), None);
-    assert_eq!(gpu_clocks_hold_to_send(Some("false"), false), None);
+    assert_eq!(gpu_clocks_hold_to_send(None, false), None);
+    assert_eq!(gpu_clocks_hold_to_send(Some("true"), true), None);
     assert_eq!(
-        gpu_clocks_hold_to_send(None, false),
-        Some("false".to_string())
+        gpu_clocks_hold_to_send(None, true),
+        Some("true".to_string())
     );
     assert_eq!(
-        gpu_clocks_hold_to_send(Some("false"), true),
-        Some("true".to_string())
+        gpu_clocks_hold_to_send(Some("true"), false),
+        Some("false".to_string())
     );
 }
 
@@ -37,6 +40,8 @@ fn the_status_block_keeps_its_wire_names() {
         state: GpuClocksState::HeldPartly,
         graphics_mhz: Some(1785),
         memory_mhz: None,
+        running_graphics_mhz: Some(1500),
+        running_memory_mhz: Some(405),
         since_ms: Some(1_766_000_000_000),
         error: Some("no memory lock".to_string()),
     };
@@ -47,6 +52,8 @@ fn the_status_block_keeps_its_wire_names() {
             "state": "held_partly",
             "graphics_mhz": 1785,
             "memory_mhz": null,
+            "running_graphics_mhz": 1500,
+            "running_memory_mhz": 405,
             "since_ms": 1_766_000_000_000_i64,
             "error": "no memory lock",
         })
@@ -56,6 +63,8 @@ fn the_status_block_keeps_its_wire_names() {
         (GpuClocksState::Idle, "idle"),
         (GpuClocksState::Held, "held"),
         (GpuClocksState::HeldPartly, "held_partly"),
+        (GpuClocksState::Throttled, "throttled"),
+        (GpuClocksState::Moved, "moved"),
         (GpuClocksState::Refused, "refused"),
         (GpuClocksState::NoNvidia, "no_nvidia"),
     ] {

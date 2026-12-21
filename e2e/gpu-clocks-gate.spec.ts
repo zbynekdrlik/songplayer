@@ -12,13 +12,18 @@ import {
   ModePlaylist,
   Round,
   STALL_US,
+  VideoDecode,
   VideoRow,
+  describeStall,
+  gateVerdict,
   heldFailures,
   isUhdSong,
   mayPlayOn,
   newLateEvents,
   pickUhdSong,
   roundFailures,
+  roundStalls,
+  shouldPause,
 } from "./gpu-clocks-gate";
 
 const HELD: GpuClocks = {
@@ -26,9 +31,14 @@ const HELD: GpuClocks = {
   state: "held",
   graphics_mhz: 1785,
   memory_mhz: 9501,
+  running_graphics_mhz: 1785,
+  running_memory_mhz: 9501,
   since_ms: 1,
   error: null,
 };
+
+/** The pause of a round, ms (19.12.2026 13:40:00 UTC). */
+const PAUSED = Date.UTC(2026, 11, 19, 13, 40, 0);
 
 function late(utc_ms: number, late_us: number, kind = "compose"): LateEvent {
   return { utc_ms, kind, late_us };
@@ -38,16 +48,30 @@ function max(submitted: number, late_events: LateEvent[] = []): MaxRead {
   return { state: "running", submitted, late_events };
 }
 
+const DECODE: VideoDecode = {
+  hw_decode: true,
+  hw_requested: 4,
+  open_fallbacks: 0,
+  mid_stream_fallbacks: 2,
+  mf_software: 1,
+};
+
 /** A round on a PC that holds its clocks. */
 function round(over: Partial<Round> = {}): Round {
   return {
-    decodeBefore: { hw_decode: true, hw_requested: 4, open_fallbacks: 0 },
-    decodePlaying: { hw_decode: true, hw_requested: 5, open_fallbacks: 0 },
+    decodeBefore: DECODE,
+    decodePlaying: { ...DECODE, hw_requested: 5 },
     clocks: HELD,
     maxBefore: max(1000),
     maxAfter: max(1150),
+    pausedAtMs: PAUSED,
     ...over,
   };
+}
+
+/** A round whose MAX stood still 128 ms, 2.6 s after the pause. */
+function stalled(): Round {
+  return round({ maxAfter: max(1150, [late(PAUSED + 2_600, 128_000)]) });
 }
 
 const playlist = (over: Partial<ModePlaylist> = {}): ModePlaylist => ({
@@ -72,31 +96,62 @@ const uhd = (over: Partial<VideoRow> = {}): VideoRow => ({
 
 test("held clocks pass; every other state fails by name (#317)", () => {
   expect(heldFailures(HELD)).toEqual([]);
-  for (const state of ["idle", "held_partly", "refused", "no_nvidia"]) {
+  for (const state of ["idle", "held_partly", "throttled", "moved", "refused", "no_nvidia"]) {
     expect(heldFailures({ ...HELD, state, error: "why" })).toEqual([
       `the GPU's clocks are ${state}, not held: why`,
     ]);
   }
   expect(heldFailures({ ...HELD, state: "idle" })[0]).toContain("no reason given");
-  expect(heldFailures({ ...HELD, enabled: false, state: "off" })[0]).toContain(
-    "gpu_clocks_hold is off",
-  );
   expect(heldFailures(undefined)).toHaveLength(1);
+});
+
+/** The switch is OFF unless "true": a PC where it is off fails by its name. */
+test("a PC whose switch is not on fails naming the setting (#317)", () => {
+  expect(heldFailures({ ...HELD, enabled: false, state: "off" })).toEqual([
+    'gpu_clocks_hold is not "true" on this PC: the clocks are not held and the wall ' +
+      "stops at every 4K song's end",
+  ]);
 });
 
 test("a round with no stall passes, a small lateness included (#317)", () => {
   expect(roundFailures(round())).toEqual([]);
+  expect(roundStalls(round())).toEqual([]);
   const small = round({ maxAfter: max(1150, [late(10, STALL_US - 1)]) });
-  expect(roundFailures(small)).toEqual([]);
+  expect(roundStalls(small)).toEqual([]);
+  expect(gateVerdict([round(), small, round()])).toEqual({ failures: [], notes: [] });
 });
 
-test("a step 20 ms late after the pause fails with its lateness (#317)", () => {
-  const stalled = round({
+test("a step 20 ms late after the pause is a stall, said with its time (#317)", () => {
+  const r = round({
     maxBefore: max(1000, [late(5, 90_000)]),
-    maxAfter: max(1150, [late(5, 90_000), late(10, STALL_US), late(10, 128_000, "send")]),
+    maxAfter: max(1150, [late(5, 90_000), late(10, STALL_US), late(PAUSED + 2_600, 128_000, "send")]),
   });
-  expect(roundFailures(stalled)).toEqual([
-    "the GPU stood still after the 4K song's end: compose 20.0 ms, send 128.0 ms",
+  expect(roundStalls(r)).toEqual([late(10, STALL_US), late(PAUSED + 2_600, 128_000, "send")]);
+  expect(describeStall(2, stalled(), roundStalls(stalled()))).toBe(
+    "round 2: the GPU stood still after the 4K song's end: compose 128.0 ms late at " +
+      "2026-12-19T13:40:02.600Z (+2.6 s after the pause)",
+  );
+  expect(roundFailures(r), "a stall is no failure of the round itself").toEqual([]);
+});
+
+/** One stalled round of three is logged; two fail the gate. */
+test("the gate fails at two stalled rounds of three and logs a single one (#317)", () => {
+  const one = gateVerdict([round(), stalled(), round()]);
+  expect(one.failures).toEqual([]);
+  expect(one.notes).toEqual([describeStall(2, stalled(), roundStalls(stalled()))]);
+  const two = gateVerdict([stalled(), round(), stalled()]);
+  expect(two.failures).toEqual([
+    describeStall(1, stalled(), roundStalls(stalled())),
+    describeStall(3, stalled(), roundStalls(stalled())),
+  ]);
+  expect(two.notes).toEqual([]);
+});
+
+/** A round that proves nothing fails whatever the stalls say. */
+test("a round that is no round fails the gate on its own (#317)", () => {
+  const refused = round({ clocks: { ...HELD, state: "refused", error: "why" } });
+  expect(gateVerdict([round(), refused, round()]).failures).toEqual([
+    "round 2: the GPU's clocks are refused, not held: why",
   ]);
 });
 
@@ -107,14 +162,21 @@ test("only the steps after the pause are new, whatever the ring dropped (#317)",
   expect(newLateEvents([], after)).toEqual(after);
 });
 
+/** A song that ended up decoded in software proves nothing of a 4K
+ *  hardware decode's end. */
+test("a song that fell back to software fails the round (#317)", () => {
+  for (const counter of ["open_fallbacks", "mid_stream_fallbacks", "mf_software"] as const) {
+    const playing = { ...DECODE, hw_requested: 5, [counter]: DECODE[counter] + 1 };
+    const failures = roundFailures(round({ decodePlaying: playing }));
+    expect(failures, counter).toHaveLength(1);
+    expect(failures[0], counter).toContain(`(${counter} rose)`);
+  }
+});
+
 test("a round that proves nothing fails (#317)", () => {
-  const decode = { hw_decode: true, hw_requested: 4, open_fallbacks: 0 };
-  expect(roundFailures(round({ decodePlaying: decode }))[0]).toContain("no song was opened");
+  expect(roundFailures(round({ decodePlaying: DECODE }))[0]).toContain("no song was opened");
   expect(
-    roundFailures(round({ decodePlaying: { ...decode, hw_requested: 5, open_fallbacks: 1 } }))[0],
-  ).toContain("fell back to software");
-  expect(
-    roundFailures(round({ decodePlaying: { ...decode, hw_requested: 5, hw_decode: false } }))[0],
+    roundFailures(round({ decodePlaying: { ...DECODE, hw_requested: 5, hw_decode: false } }))[0],
   ).toContain("video_hw_decode is off");
   expect(roundFailures(round({ maxAfter: max(1000 + MIN_WATCHED - 1) }))[0]).toContain(
     `only ${MIN_WATCHED - 1} MAX boundaries`,
@@ -126,6 +188,15 @@ test("a round that proves nothing fails (#317)", () => {
     "quiesced after the pause",
   );
   expect(roundFailures(round({ clocks: { ...HELD, state: "refused" } }))[0]).toContain("refused");
+});
+
+/** The cleanup pauses the playlist unless a read says it is on air; a read
+ *  that failed pauses it too. */
+test("the cleanup pauses unless the playlist is on air (#317)", () => {
+  expect(shouldPause(null, 3)).toBe(true);
+  expect(shouldPause([], 3)).toBe(true);
+  expect(shouldPause([7], 3)).toBe(true);
+  expect(shouldPause([7, 3], 3)).toBe(false);
 });
 
 test("the gate plays only on an active YouTube playlist that is free (#317)", () => {
@@ -149,16 +220,25 @@ test("only a cached 3840x2160 song long enough for a round is one (#317)", () =>
   expect(isUhdSong(uhd({ video_width: null, video_height: null }))).toBe(false);
 });
 
-test("the first 4K song is picked; none is a failure that says where it looked (#317)", () => {
+/** Any 4K song of every playlist the gate may play on, at random: the gate
+ *  does not wear one file. */
+test("a 4K song is picked at random; none is a failure that says where it looked (#317)", () => {
   const small = uhd({ id: 1, video_height: 1080, video_width: 1920 });
+  const fast = playlist();
   const slow = playlist({ id: 4, name: "ytslow" });
-  expect(
-    pickUhdSong([
-      { playlist: playlist(), videos: [small] },
-      { playlist: slow, videos: [small, uhd(), uhd({ id: 71 })] },
-    ]),
-  ).toEqual({ playlist: slow, video: uhd() });
-  const none = pickUhdSong([{ playlist: playlist(), videos: [small, uhd({ normalized: false })] }]);
+  const candidates = [
+    { playlist: fast, videos: [small, uhd({ id: 60 })] },
+    { playlist: slow, videos: [small, uhd(), uhd({ id: 71 })] },
+  ];
+  const at = (r: number) => {
+    const pick = pickUhdSong(candidates, () => r);
+    return typeof pick === "string" ? pick : `${pick.playlist.name}/${pick.video.id}`;
+  };
+  expect(at(0)).toBe("ytfast/60");
+  expect(at(0.34)).toBe("ytslow/70");
+  expect(at(0.67)).toBe("ytslow/71");
+  expect(at(0.999_999)).toBe("ytslow/71");
+  const none = pickUhdSong([{ playlist: fast, videos: [small, uhd({ normalized: false })] }]);
   expect(none).toContain("no cached 3840x2160 song");
   expect(none).toContain("ytfast (1 songs)");
   expect(pickUhdSong([])).toContain("looked at none");

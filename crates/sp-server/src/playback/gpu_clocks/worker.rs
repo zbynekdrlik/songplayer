@@ -9,7 +9,8 @@ use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
 
 use super::card::{Card, CardError, Clocks, Opened};
 use super::choice::{graphics_clock, memory_clock};
-use super::hold::{Hold, Retry, Verdict, Want, Watch, same_clock};
+use super::hold::{Hold, Reading, Retry, Verdict, Want, Watch, judge};
+use super::nvml::reason_names;
 
 /// What the worker is told at each step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,14 +26,6 @@ pub struct Inputs {
 pub struct Locked {
     pub graphics: Option<u32>,
     pub memory: Option<u32>,
-}
-
-impl Locked {
-    /// Whether `read` is what was fixed (a clock not fixed is not judged).
-    fn holds(self, read: Clocks) -> bool {
-        let same = |set: Option<u32>, read| set.is_none_or(|set| same_clock(set, read));
-        same(self.graphics, read.graphics_mhz) && same(self.memory, read.memory_mhz)
-    }
 }
 
 /// Why the clocks were freed.
@@ -70,8 +63,15 @@ pub enum Event {
     Freed { why: FreeWhy, held: Locked },
     /// The clocks could not be freed.
     FreeFailed { why: String },
-    /// The clocks were no longer the fixed ones: set again.
+    /// The clocks were no longer the fixed ones: set again (told once until
+    /// they stood `hold::SETTLED` on the set clocks).
     Moved { set: Locked, read: String },
+    /// The card throttles under the fixed graphics clock: left alone.
+    Throttled {
+        set: Locked,
+        read: String,
+        reasons: String,
+    },
 }
 
 /// The hold over the card `open` finds.
@@ -88,6 +88,8 @@ pub struct Worker<O> {
     /// What this worker fixed, and the watch over it.
     locked: Locked,
     watch: Option<Watch>,
+    /// The clocks the card last said it runs at, while something is held.
+    running: Option<Clocks>,
     /// The clocks may be fixed and must be freed once they are not wanted:
     /// from a lock of this worker's, or from the switch coming on (an
     /// earlier run that was killed, or a hand, may have left one).
@@ -117,6 +119,7 @@ impl<O: FnMut() -> Opened> Worker<O> {
             refree: Retry::default(),
             locked: Locked::default(),
             watch: None,
+            running: None,
             owed: false,
             blocked: None,
             unopened: false,
@@ -221,6 +224,7 @@ impl<O: FnMut() -> Opened> Worker<O> {
     fn block(&mut self, state: GpuClocksState, why: String, events: &mut Vec<Event>) {
         self.locked = Locked::default();
         self.watch = None;
+        self.running = None;
         self.blocked = Some(state);
         self.error = Some(why.clone());
         if self.tell(&why) {
@@ -296,8 +300,10 @@ impl<O: FnMut() -> Opened> Worker<O> {
     }
 
     /// Read the fixed clocks (every `hold::READ_EVERY`) and set them again
-    /// when they are no longer the fixed ones. A card that cannot say its
-    /// clocks is not judged; one that fails is opened anew.
+    /// when they are no longer the fixed ones, ever less often; a card that
+    /// throttles is left alone. A card that cannot say its clocks is not
+    /// judged (and asked again only a read later); one that fails is opened
+    /// anew.
     fn check(&mut self, now: Instant, events: &mut Vec<Event>) {
         let due = self.watch.as_ref().is_some_and(|w| w.due(now));
         if !due || !self.find_card(now, events) {
@@ -306,28 +312,39 @@ impl<O: FnMut() -> Opened> Worker<O> {
         let Some(card) = self.card.as_mut() else {
             return;
         };
-        let (on, said) = match card.clocks() {
-            Ok(read) => (
-                self.locked.holds(read),
-                format!("{} / {} MHz", read.graphics_mhz, read.memory_mhz),
-            ),
-            Err(CardError::Unsupported(_)) => return,
-            Err(failed) => {
-                self.forget_failed_card(&failed);
-                (false, failed.why().to_string())
-            }
-        };
+        let read = card.clocks();
+        if let Err(failed) = &read {
+            self.forget_failed_card(failed);
+        }
+        self.running = read.as_ref().ok().copied();
         let Some(watch) = self.watch.as_mut() else {
             return;
         };
-        if let Verdict::SetAgain { tell } = watch.read(now, on) {
-            if tell {
-                events.push(Event::Moved {
-                    set: self.locked,
-                    read: said,
-                });
+        let (reading, said, reasons) = match read {
+            Ok(read) => (
+                judge(self.locked.graphics, self.locked.memory, &read),
+                format!("{} / {} MHz", read.graphics_mhz, read.memory_mhz),
+                read.reasons.unwrap_or_default(),
+            ),
+            Err(CardError::Unsupported(_)) => return,
+            Err(failed) => (Reading::Off, failed.why().to_string(), 0),
+        };
+        match watch.read(now, reading) {
+            Verdict::Leave => {}
+            Verdict::Throttling => events.push(Event::Throttled {
+                set: self.locked,
+                read: said,
+                reasons: reason_names(reasons).join(", "),
+            }),
+            Verdict::SetAgain { tell } => {
+                if tell {
+                    events.push(Event::Moved {
+                        set: self.locked,
+                        read: said,
+                    });
+                }
+                self.lock(now, events);
             }
-            self.lock(now, events);
         }
     }
 
@@ -360,6 +377,7 @@ impl<O: FnMut() -> Opened> Worker<O> {
         self.refree.reset();
         self.relock.reset();
         self.watch = None;
+        self.running = None;
         self.blocked = None;
         self.error = None;
         self.told_free = None;
@@ -377,16 +395,36 @@ impl<O: FnMut() -> Opened> Worker<O> {
         }
     }
 
-    /// The status after a step.
+    /// The status after a step: what is fixed, and whether the card runs
+    /// at it (the clocks it last said; `moved` / `throttled` once
+    /// `hold::OFF_READS` reads in a row say otherwise).
     fn publish(&mut self, now_ms: i64, enabled: bool) {
+        let shown = self.watch.as_ref().and_then(Watch::shown);
         let state = if !enabled {
             GpuClocksState::Off
-        } else if self.locked.memory.is_some() {
-            GpuClocksState::Held
-        } else if self.locked.graphics.is_some() {
-            GpuClocksState::HeldPartly
-        } else {
+        } else if self.locked.graphics.is_none() {
             self.blocked.unwrap_or(GpuClocksState::Idle)
+        } else {
+            match shown {
+                Some(Reading::Throttled) => GpuClocksState::Throttled,
+                Some(_) => GpuClocksState::Moved,
+                None if self.locked.memory.is_some() => GpuClocksState::Held,
+                None => GpuClocksState::HeldPartly,
+            }
+        };
+        let running = self.running.filter(|_| self.locked.graphics.is_some());
+        let error = match state {
+            GpuClocksState::Throttled => {
+                let reasons = running.and_then(|c| c.reasons).unwrap_or_default();
+                let names = reason_names(reasons).join(", ");
+                Some(format!(
+                    "the card throttles under the held graphics clock ({names})"
+                ))
+            }
+            GpuClocksState::Moved => Some(
+                "the clocks are not the held ones: set again, each time a while later".to_string(),
+            ),
+            _ => self.error.clone(),
         };
         let since = self.status.since_ms.filter(|_| self.status.state == state);
         self.status = GpuClocksStatus {
@@ -394,8 +432,10 @@ impl<O: FnMut() -> Opened> Worker<O> {
             state,
             graphics_mhz: self.locked.graphics,
             memory_mhz: self.locked.memory,
+            running_graphics_mhz: running.map(|c| c.graphics_mhz),
+            running_memory_mhz: running.map(|c| c.memory_mhz),
             since_ms: Some(since.unwrap_or(now_ms)),
-            error: self.error.clone(),
+            error,
         };
     }
 }

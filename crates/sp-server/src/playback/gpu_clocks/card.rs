@@ -26,6 +26,9 @@ impl CardError {
 pub struct Clocks {
     pub graphics_mhz: u32,
     pub memory_mhz: u32,
+    /// What limits the clocks now (NVML's clocks event reasons, a bit mask);
+    /// `None` when the card or its driver cannot say.
+    pub reasons: Option<u64>,
 }
 
 /// One NVIDIA card. Every call blocks (a driver call): only the

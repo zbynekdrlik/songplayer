@@ -1,7 +1,8 @@
 //! #317, tests: a scripted card. It behaves as NVML's: a fixed clock reads
 //! as fixed, a freed one as [`FREE`], and every call is recorded.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::card::{Card, CardError, Clocks, Opened};
 
@@ -9,6 +10,7 @@ use super::card::{Card, CardError, Clocks, Opened};
 pub const FREE: Clocks = Clocks {
     graphics_mhz: 1950,
     memory_mhz: 9251,
+    reasons: None,
 };
 
 /// What the card does and what it was asked.
@@ -32,13 +34,19 @@ pub struct Script {
     /// Cards opened, and those still open.
     pub opened: u32,
     pub open_now: u32,
-    /// Reads of the current clocks.
+    /// Reads of the current clocks asked for, answered or not.
     pub reads: u32,
+    /// The clocks the card runs at whatever is fixed (a card that
+    /// throttles, or keeps them elsewhere); `None` = the fixed ones.
+    pub runs_at: Option<(u32, u32)>,
+    /// What limits the clocks, as the card says it.
+    pub reasons: Option<u64>,
 }
 
-/// The script, shared by the test and the worker.
+/// The script, shared by the test and the worker, and a gate that holds
+/// the graphics lock's call (a driver call that does not return).
 #[derive(Debug, Clone, Default)]
-pub struct Fake(Arc<Mutex<Script>>);
+pub struct Fake(Arc<Mutex<Script>>, Arc<(Mutex<bool>, Condvar)>);
 
 impl Fake {
     /// A card like SNV's, with a few clocks.
@@ -66,6 +74,24 @@ impl Fake {
     /// `call` does its work again.
     pub fn allow(&self, call: &'static str) {
         self.script().refusals.retain(|(name, _)| *name != call);
+    }
+
+    /// While `held`, a graphics lock's call does not return.
+    pub fn hold_locks(&self, held: bool) {
+        let (gate, wake) = &*self.1;
+        *gate.lock().unwrap_or_else(PoisonError::into_inner) = held;
+        wake.notify_all();
+    }
+
+    /// Waits while the gate holds (bounded, so a failed test never leaves
+    /// a thread behind for ever).
+    fn pass_gate(&self) {
+        let (gate, wake) = &*self.1;
+        let held = gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let bound = Duration::from_secs(20);
+        let _open = wake
+            .wait_timeout_while(held, bound, |held| *held)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 
     /// The changing calls since the last look.
@@ -133,6 +159,7 @@ impl Card for FakeCard {
     }
 
     fn lock_graphics(&mut self, mhz: u32) -> Result<(), CardError> {
+        self.0.pass_gate();
         let mut s = self.asked("lock_graphics")?;
         s.calls.push(format!("graphics {mhz}"));
         s.graphics_lock = Some(mhz);
@@ -161,11 +188,17 @@ impl Card for FakeCard {
     }
 
     fn clocks(&mut self) -> Result<Clocks, CardError> {
-        let mut s = self.asked("clocks")?;
-        s.reads += 1;
+        self.0.script().reads += 1;
+        let s = self.asked("clocks")?;
+        let fixed = (
+            s.graphics_lock.unwrap_or(FREE.graphics_mhz),
+            s.memory_lock.unwrap_or(FREE.memory_mhz),
+        );
+        let (graphics_mhz, memory_mhz) = s.runs_at.unwrap_or(fixed);
         Ok(Clocks {
-            graphics_mhz: s.graphics_lock.unwrap_or(FREE.graphics_mhz),
-            memory_mhz: s.memory_lock.unwrap_or(FREE.memory_mhz),
+            graphics_mhz,
+            memory_mhz,
+            reasons: s.reasons,
         })
     }
 }

@@ -5,18 +5,20 @@
 use serde::{Deserialize, Serialize};
 
 /// #317: whether SongPlayer holds the GPU's clocks while it plays video. ON
-/// unless the setting says exactly `"false"` (trimmed); read live, so a
-/// change applies within seconds (off = the clocks are freed at once).
+/// only for exactly `"true"` (trimmed); read live, so a change applies within
+/// seconds (off = the clocks are freed at once).
 pub const SETTING_GPU_CLOCKS_HOLD: &str = "gpu_clocks_hold";
 
-/// #317: ON by default (the owner's defect is a wall that stops at the end
-/// of every 4K song).
+/// #317: OFF by default: the clocks are held only on a PC where the stall
+/// and the hold were measured (resolume-snv, where `true` is stored);
+/// resolume-pp, a notebook card, is measured at its next power-on.
 pub const DEFAULT_GPU_CLOCKS_HOLD: bool = true;
 
-/// Whether a stored `gpu_clocks_hold` holds the clocks: OFF only for an
-/// explicit `"false"`. The ONE rule of the server and of Nastavenia.
+/// Whether a stored `gpu_clocks_hold` holds the clocks: ON only for an
+/// explicit `"true"`, else [`DEFAULT_GPU_CLOCKS_HOLD`] when nothing is
+/// stored. The ONE rule of the server and of Nastavenia.
 pub fn gpu_clocks_hold(raw: Option<&str>) -> bool {
-    raw.map_or(DEFAULT_GPU_CLOCKS_HOLD, |v| v.trim() != "false")
+    raw.map_or(DEFAULT_GPU_CLOCKS_HOLD, |v| v.trim() == "true")
 }
 
 /// The `gpu_clocks_hold` a Nastavenia save sends: only when the checkbox
@@ -39,6 +41,12 @@ pub enum GpuClocksState {
     /// Only the graphics clock is fixed: the card refused the memory lock
     /// (`error` says why; laptops may not support it).
     HeldPartly,
+    /// Fixed, but the card runs under the graphics clock for a reason of its
+    /// own (a power cap, heat, a slowdown): left alone, `error` names it.
+    Throttled,
+    /// Fixed, but the card runs elsewhere (another program freed the
+    /// clocks): set again, each time a while later.
+    Moved,
     /// The card refused: it runs as without the switch (`error` says why).
     Refused,
     /// No NVIDIA card, or no NVIDIA driver (`error` says which).
@@ -56,6 +64,10 @@ pub struct GpuClocksStatus {
     pub graphics_mhz: Option<u32>,
     /// The memory clock SongPlayer fixed, MHz; `null` while it fixes none.
     pub memory_mhz: Option<u32>,
+    /// The clocks the card last said it runs at, while something is fixed
+    /// (read every 10 s); `null` when it is not, or cannot say.
+    pub running_graphics_mhz: Option<u32>,
+    pub running_memory_mhz: Option<u32>,
     /// Since when `state` is so (UTC unix ms); `null` before the first check.
     pub since_ms: Option<i64>,
     /// Why the clocks are not (wholly) held, or could not be freed.

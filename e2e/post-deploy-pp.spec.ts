@@ -155,6 +155,15 @@ test.describe("PP post-deploy (#229)", () => {
     expect(consoleMessages, "a clean browser console").toEqual([]);
   });
 
+  // #317: PP's card (a notebook RTX 3070 Ti) was never measured, so the
+  // switch is off there and nothing is judged: the block is only logged,
+  // the measurement's starting point for its next power-on.
+  test("PP logs its GPU clocks, which it does not hold (#317)", async ({ request }) => {
+    const status = await getJson<{ gpu_clocks?: unknown }>(request, "/api/v1/status");
+    expect(status, "GET /api/v1/status").not.toBeNull();
+    console.log(`[#317 pp] gpu clocks: ${JSON.stringify(status?.gpu_clocks ?? null)}`);
+  });
+
   test("PP keeps its own identity and reads snv through Cloudflare with a token", async ({
     request,
   }) => {

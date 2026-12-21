@@ -2,7 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Hold, Retry, Verdict, Want, Watch, same_clock};
+use super::{Hold, Reading, Retry, Stall, StallWatch, Verdict, Want, Watch, judge, same_clock};
+use crate::playback::gpu_clocks::card::Clocks;
+use crate::playback::gpu_clocks::nvml::{
+    HW_POWER_BRAKE, HW_SLOWDOWN, HW_THERMAL_SLOWDOWN, SW_POWER_CAP, SW_THERMAL_SLOWDOWN,
+};
 
 fn s(secs: u64) -> Duration {
     Duration::from_secs(secs)
@@ -83,53 +87,254 @@ fn held_clocks_are_read_every_ten_seconds() {
     let mut watch = Watch::new(t0);
     assert!(!watch.due(t0 + s(9)));
     assert!(watch.due(t0 + s(10)));
-    assert_eq!(watch.read(t0 + s(10), true), Verdict::Leave);
+    assert_eq!(watch.read(t0 + s(10), Reading::On), Verdict::Leave);
     assert!(!watch.due(t0 + s(19)));
     assert!(watch.due(t0 + s(20)));
 }
 
 /// Clocks another program freed: set again after three reads in a row off
-/// them, told once, and at most once a minute.
+/// them, 1 min after they were set, then each time twice as long after,
+/// and told once.
 #[test]
-fn freed_clocks_are_set_again_after_three_reads_and_told_once() {
+fn freed_clocks_are_set_again_with_a_growing_wait_and_told_once() {
     let t0 = Instant::now();
     let mut watch = Watch::new(t0);
     let at = |secs: u64| t0 + s(1000 + secs);
-    assert_eq!(watch.read(at(0), false), Verdict::Leave);
-    assert_eq!(watch.read(at(10), false), Verdict::Leave);
-    assert_eq!(watch.read(at(20), false), Verdict::SetAgain { tell: true });
+    assert_eq!(watch.read(at(0), Reading::Off), Verdict::Leave);
+    assert_eq!(watch.read(at(10), Reading::Off), Verdict::Leave);
+    let first = watch.read(at(20), Reading::Off);
+    assert_eq!(first, Verdict::SetAgain { tell: true });
     watch.set_again(at(20));
     assert!(!watch.due(at(29)), "a set is as good as a read");
-    // Still off: three reads by 50 s, but the minute ends at 80 s.
-    for secs in [30, 40, 50, 60, 70] {
-        assert_eq!(watch.read(at(secs), false), Verdict::Leave, "{secs} s");
+    // Still off: the next set waits 2 min, the one after 4.
+    for secs in (30..=130).step_by(10) {
+        let verdict = watch.read(at(secs), Reading::Off);
+        assert_eq!(verdict, Verdict::Leave, "{secs} s");
     }
-    assert_eq!(
-        watch.read(at(80), false),
-        Verdict::SetAgain { tell: false },
-        "the same move is told once"
-    );
-    watch.set_again(at(80));
-    // As set again, then freed once more: a new move.
-    assert_eq!(watch.read(at(90), true), Verdict::Leave);
-    for secs in [120, 130] {
-        assert_eq!(watch.read(at(secs), false), Verdict::Leave);
-    }
-    assert_eq!(watch.read(at(140), false), Verdict::SetAgain { tell: true });
+    let second = watch.read(at(140), Reading::Off);
+    assert_eq!(second, Verdict::SetAgain { tell: false }, "told once");
+    watch.set_again(at(140));
+    assert_eq!(watch.read(at(370), Reading::Off), Verdict::Leave);
+    let third = watch.read(at(380), Reading::Off);
+    assert_eq!(third, Verdict::SetAgain { tell: false });
 }
 
-/// One read as set between two that are not starts the count over.
-#[test]
-fn a_read_as_set_starts_the_count_over() {
+/// The instants (s after the first set) a card that keeps reading off,
+/// read every 10 s, is set again over `until` s.
+fn reapplies(until: u64) -> Vec<u64> {
     let t0 = Instant::now();
     let mut watch = Watch::new(t0);
-    let at = |secs: u64| t0 + s(1000 + secs);
-    watch.read(at(0), false);
-    watch.read(at(10), false);
-    watch.read(at(20), true);
-    assert_eq!(watch.read(at(30), false), Verdict::Leave);
-    assert_eq!(watch.read(at(40), false), Verdict::Leave);
-    assert_eq!(watch.read(at(50), false), Verdict::SetAgain { tell: true });
+    let mut sets = Vec::new();
+    for secs in (10..=until).step_by(10) {
+        let now = t0 + s(secs);
+        if let Verdict::SetAgain { .. } = watch.read(now, Reading::Off) {
+            watch.set_again(now);
+            sets.push(secs);
+        }
+    }
+    sets
+}
+
+/// Four hours off the set clocks: 8 re-applies, the wait at most an hour
+/// (never one a minute: 240).
+#[test]
+fn the_wait_doubles_up_to_an_hour() {
+    assert_eq!(
+        reapplies(14_400),
+        [60, 180, 420, 900, 1_860, 3_780, 7_380, 10_980]
+    );
+}
+
+/// A move is news again, and the wait starts over, only after 10 min on
+/// the set clocks without a break.
+#[test]
+fn ten_minutes_on_the_set_clocks_make_a_move_news_again() {
+    let t0 = Instant::now();
+    let mut watch = Watch::new(t0);
+    let at = |secs: u64| t0 + s(secs);
+    let read = |watch: &mut Watch, from: u64, to: u64, reading| {
+        let verdicts: Vec<(u64, Verdict)> = (from..=to)
+            .step_by(10)
+            .map(|secs| (secs, watch.read(at(secs), reading)))
+            .filter(|(_, v)| *v != Verdict::Leave)
+            .collect();
+        verdicts
+    };
+    let told = Verdict::SetAgain { tell: true };
+    assert_eq!(read(&mut watch, 10, 60, Reading::Off), [(60, told)]);
+    watch.set_again(at(60));
+    // 9 min 50 s on the set clocks: not settled.
+    assert_eq!(read(&mut watch, 70, 660, Reading::On), []);
+    let quiet = Verdict::SetAgain { tell: false };
+    assert_eq!(read(&mut watch, 670, 690, Reading::Off), [(690, quiet)]);
+    watch.set_again(at(690));
+    // 10 min on them: the next move is told, after a minute's wait again.
+    assert_eq!(read(&mut watch, 700, 1_300, Reading::On), []);
+    assert_eq!(
+        read(&mut watch, 1_310, 1_330, Reading::Off),
+        [(1_330, told)]
+    );
+    watch.set_again(at(1_330));
+    assert_eq!(
+        read(&mut watch, 1_340, 1_450, Reading::Off),
+        [(1_450, quiet)]
+    );
+}
+
+/// A card that throttles is never set again: said once when it has read off
+/// the set clocks three times in a row, and again only after 10 min on them.
+#[test]
+fn a_throttling_card_is_told_once_and_left_alone() {
+    let t0 = Instant::now();
+    let mut watch = Watch::new(t0);
+    let at = |secs: u64| t0 + s(secs);
+    assert_eq!(watch.read(at(10), Reading::Throttled), Verdict::Leave);
+    assert_eq!(watch.read(at(20), Reading::Throttled), Verdict::Leave);
+    assert_eq!(watch.shown(), None, "two reads show nothing yet");
+    assert_eq!(watch.read(at(30), Reading::Throttled), Verdict::Throttling);
+    assert_eq!(watch.shown(), Some(Reading::Throttled));
+    for secs in (40..=3_600).step_by(10) {
+        let verdict = watch.read(at(secs), Reading::Throttled);
+        assert_eq!(verdict, Verdict::Leave, "{secs} s");
+    }
+    // Back on the set clocks for a while, then throttling again: not news.
+    assert_eq!(watch.read(at(3_610), Reading::On), Verdict::Leave);
+    assert_eq!(watch.shown(), None);
+    for secs in [3_620, 3_630] {
+        watch.read(at(secs), Reading::Throttled);
+    }
+    let again = watch.read(at(3_640), Reading::Throttled);
+    assert_eq!(again, Verdict::Leave, "not news");
+    assert_eq!(watch.shown(), Some(Reading::Throttled));
+    for secs in (3_650..=4_250).step_by(10) {
+        watch.read(at(secs), Reading::On);
+    }
+    for secs in [4_260, 4_270] {
+        watch.read(at(secs), Reading::Throttled);
+    }
+    let settled = watch.read(at(4_280), Reading::Throttled);
+    assert_eq!(settled, Verdict::Throttling);
+}
+
+/// Throttled reads count with freed ones: three in a row show the last; a
+/// freed read after a throttle can be set again at once (its wait over).
+#[test]
+fn a_throttle_and_a_move_are_one_run_off_the_set_clocks() {
+    let t0 = Instant::now();
+    let mut watch = Watch::new(t0);
+    let at = |secs: u64| t0 + s(secs);
+    watch.read(at(60), Reading::Throttled);
+    watch.read(at(70), Reading::Off);
+    assert_eq!(watch.shown(), None);
+    let third = watch.read(at(80), Reading::Throttled);
+    assert_eq!(third, Verdict::Throttling);
+    let fourth = watch.read(at(90), Reading::Off);
+    assert_eq!(fourth, Verdict::SetAgain { tell: true });
+    assert_eq!(watch.shown(), Some(Reading::Off));
+}
+
+/// What the reads show: the last reading once three in a row said it.
+#[test]
+fn the_reads_show_a_move_only_after_three_in_a_row() {
+    let t0 = Instant::now();
+    let mut watch = Watch::new(t0);
+    assert_eq!(watch.shown(), None, "just set");
+    watch.read(t0 + s(10), Reading::Off);
+    watch.read(t0 + s(20), Reading::Off);
+    assert_eq!(watch.shown(), None);
+    watch.read(t0 + s(30), Reading::Off);
+    assert_eq!(watch.shown(), Some(Reading::Off));
+    watch.read(t0 + s(40), Reading::Throttled);
+    assert_eq!(
+        watch.shown(),
+        Some(Reading::Throttled),
+        "still off the set clocks"
+    );
+    watch.read(t0 + s(50), Reading::On);
+    assert_eq!(watch.shown(), None);
+}
+
+/// A read the card could not answer counts as a read for the cadence.
+#[test]
+fn a_read_given_up_waits_ten_seconds_too() {
+    let t0 = Instant::now();
+    let mut watch = Watch::new(t0);
+    watch.skip(t0 + s(10));
+    assert!(!watch.due(t0 + s(19)));
+    assert!(watch.due(t0 + s(20)));
+}
+
+/// The clocks a card reads at, and what it says limits them.
+fn at(graphics_mhz: u32, memory_mhz: u32, reasons: Option<u64>) -> Clocks {
+    Clocks {
+        graphics_mhz,
+        memory_mhz,
+        reasons,
+    }
+}
+
+#[test]
+fn a_read_within_three_steps_of_the_set_clocks_is_on() {
+    let set = (Some(1785), Some(9501));
+    assert_eq!(judge(set.0, set.1, &at(1785, 9501, None)), Reading::On);
+    assert_eq!(judge(set.0, set.1, &at(1830, 9456, None)), Reading::On);
+    let capped = at(1740, 9546, Some(SW_POWER_CAP));
+    assert_eq!(judge(set.0, set.1, &capped), Reading::On);
+}
+
+/// Under the graphics clock with a reason that holds it there = throttled;
+/// with none, or one that is no throttle, = freed.
+#[test]
+fn a_graphics_clock_under_the_set_one_is_throttled_only_with_a_reason() {
+    for reason in [
+        SW_POWER_CAP,
+        HW_SLOWDOWN,
+        SW_THERMAL_SLOWDOWN,
+        HW_THERMAL_SLOWDOWN,
+        HW_POWER_BRAKE,
+    ] {
+        let read = at(1500, 9501, Some(reason | 0x1));
+        assert_eq!(judge(Some(1785), Some(9501), &read), Reading::Throttled);
+    }
+    let unnamed = at(1500, 9501, None);
+    assert_eq!(judge(Some(1785), Some(9501), &unnamed), Reading::Off);
+    let idle = at(1500, 9501, Some(0x1));
+    assert_eq!(judge(Some(1785), Some(9501), &idle), Reading::Off);
+}
+
+/// Above the set clock, or the memory off it, is no throttle whatever the
+/// card says.
+#[test]
+fn a_clock_above_or_a_low_memory_clock_is_freed() {
+    let above = at(1950, 9501, Some(SW_POWER_CAP));
+    assert_eq!(judge(Some(1785), Some(9501), &above), Reading::Off);
+    let memory = at(1500, 9251, Some(SW_POWER_CAP));
+    assert_eq!(judge(Some(1785), Some(9501), &memory), Reading::Off);
+    let memory_only = at(1785, 9251, Some(SW_POWER_CAP));
+    assert_eq!(judge(Some(1785), Some(9501), &memory_only), Reading::Off);
+}
+
+/// A clock that is not set is not judged.
+#[test]
+fn a_clock_not_set_is_not_judged() {
+    assert_eq!(judge(Some(1785), None, &at(1785, 405, None)), Reading::On);
+    assert_eq!(judge(None, Some(9501), &at(210, 9501, None)), Reading::On);
+    assert_eq!(judge(None, Some(9501), &at(210, 405, None)), Reading::Off);
+}
+
+/// A step older than the bound is a hung call: told when it starts, its
+/// end once.
+#[test]
+fn a_step_older_than_the_bound_is_a_hung_call() {
+    let mut stall = StallWatch::default();
+    let bound = s(10);
+    assert_eq!(stall.check(s(1), bound), Stall::Fine);
+    assert_eq!(stall.check(s(10), bound), Stall::Fine, "the bound itself");
+    assert_eq!(stall.check(s(11), bound), Stall::Hung { tell: true });
+    assert_eq!(stall.check(s(16), bound), Stall::Hung { tell: false });
+    assert_eq!(stall.check(s(0), bound), Stall::Back);
+    assert_eq!(stall.check(s(1), bound), Stall::Fine);
+    assert_eq!(stall.check(s(30), bound), Stall::Hung { tell: true });
 }
 
 #[test]

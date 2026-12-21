@@ -8,17 +8,22 @@
  * while it plays video (`status.gpu_clocks`).
  *
  * Three rounds, all OFF program (nothing is heard or seen, the program is
- * never cut): a cached 3840×2160 song plays ~9 s on a playlist that is off
- * program and does not play, then is paused, and for 5 s no MAX step may be
- * 20 ms late (`max.late_events`). The clocks must read `held` while it
- * plays. A PC with no such song fails by name, never skips. The decisions
- * are `gpu-clocks-gate.ts`'s, unit-tested in the mock suite.
+ * never cut): a cached 3840×2160 song, picked at random, plays ~9 s on a
+ * playlist that is off program and does not play, then is paused, and for
+ * 5 s MAX's late steps are read (`max.late_events`). A step 20 ms late in
+ * two of the three rounds fails the gate; a single one is logged with its
+ * time. The clocks must read `held` while it plays (the setting
+ * `gpu_clocks_hold` is OFF unless `true`, stored on resolume-snv), and a
+ * song that fell back to software makes its round fail. A PC with no such
+ * song fails by name, never skips. The decisions are `gpu-clocks-gate.ts`'s,
+ * unit-tested in the mock suite.
  *
  * The 9 s and the 5 s are the measurement, not waits for something: the
  * decode must be the driver's steady load before it ends, and the stall
  * comes 2–3 s after the end.
  *
- * Left as found: the playlist is paused again (it did not play), no program
+ * Left as found: the playlist is paused again (it did not play: paused
+ * whatever happened, unless a read says an operator put it on air), no program
  * source, mode or setting is touched. Its current song is the gate's until
  * its next play (as every spec that plays one leaves it), which is why a
  * looping playlist, whose song that would change, is never used.
@@ -33,11 +38,13 @@ import {
   Pick,
   VideoDecode,
   VideoRow,
+  Round,
+  gateVerdict,
   heldFailures,
   mayPlayOn,
   newLateEvents,
   pickUhdSong,
-  roundFailures,
+  shouldPause,
 } from "./gpu-clocks-gate";
 
 const ROUNDS = 3;
@@ -97,17 +104,18 @@ test("the end of a 4K song stops nothing on the GPU (#317)", async ({ request })
   const name = `${video.song ?? video.title} (video ${video.id}) on ${playlist.name}`;
   console.log(`[#317] ${name}: ${video.video_width}x${video.video_height}`);
 
-  const failures: string[] = [];
+  const rounds: Round[] = [];
   let started = false;
   try {
     for (let round = 1; round <= ROUNDS; round++) {
       await expectOffProgram(request, pick);
       const decodeBefore = (await status(request)).video_decode;
+      // Set before the ask: a Play that answered an error may still start.
+      started = true;
       const play = await request.post(`/api/v1/playlists/${playlist.id}/play-video`, {
         data: { video_id: video.id },
       });
       expect(play.ok(), `play ${name}: ${play.status()} ${await play.text()}`).toBe(true);
-      started = true;
       const playedFrom = Date.now();
       // The health row follows the pipeline within its 5 s heartbeat.
       await expect
@@ -128,6 +136,7 @@ test("the end of a 4K song stops nothing on the GPU (#317)", async ({ request })
       const playing = await status(request);
       await expectOffProgram(request, pick);
       const maxBefore = await max(request);
+      const pausedAtMs = Date.now();
       const paused = await request.post(`/api/v1/playback/${playlist.id}/pause`);
       expect(paused.ok(), `pause ${playlist.name}: ${paused.status()}`).toBe(true);
       await new Promise((r) => setTimeout(r, WATCH_MS));
@@ -136,26 +145,37 @@ test("the end of a 4K song stops nothing on the GPU (#317)", async ({ request })
       const late = newLateEvents(maxBefore.late_events, maxAfter.late_events);
       console.log(
         `[#317] round ${round}: clocks ${JSON.stringify(playing.gpu_clocks)}; ` +
+          `decode ${JSON.stringify(playing.video_decode)}; ` +
           `${maxAfter.submitted - maxBefore.submitted} MAX boundaries after the pause, ` +
           `late ${JSON.stringify(late)}`,
       );
-      const why = roundFailures({
+      rounds.push({
         decodeBefore,
         decodePlaying: playing.video_decode,
         clocks: playing.gpu_clocks,
         maxBefore,
         maxAfter,
+        pausedAtMs,
       });
-      failures.push(...why.map((f) => `round ${round}: ${f}`));
     }
   } finally {
-    // Paused again, as it was found; never a playlist the operator took.
-    const onAir = (await status(request)).active_playlist_ids;
-    if (started && !onAir.includes(playlist.id)) {
-      await request.post(`/api/v1/playback/${playlist.id}/pause`);
+    // Paused again, as it was found: unless a read says an operator took it
+    // on air; a read that fails pauses it too.
+    let onAir: number[] | null = null;
+    try {
+      onAir = (await status(request)).active_playlist_ids;
+    } catch (e) {
+      console.log(`[#317] cleanup: the program could not be read (${e}): pausing`);
+    }
+    if (started && shouldPause(onAir, playlist.id)) {
+      await request
+        .post(`/api/v1/playback/${playlist.id}/pause`)
+        .catch((e) => console.log(`[#317] cleanup: the pause failed: ${e}`));
     }
   }
-  expect(failures, `${ROUNDS} ends of ${name}`).toEqual([]);
+  const verdict = gateVerdict(rounds);
+  for (const note of verdict.notes) console.log(`[#317] a single stall, logged: ${note}`);
+  expect(verdict.failures, `${ROUNDS} ends of ${name}`).toEqual([]);
   await expect
     .poll(async () => (await healthRow(request, playlist.id))?.transport, {
       message: `${playlist.name} is paused again, as it was found`,

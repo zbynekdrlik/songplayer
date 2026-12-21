@@ -20,6 +20,7 @@
 //! | `nvmlDeviceGetSupportedGraphicsClocks` | `(nvmlDevice_t, unsigned int memoryMHz, unsigned int *count, unsigned int *MHz)` |
 //! | `nvmlDeviceSetGpuLockedClocks`, `nvmlDeviceSetMemoryLockedClocks` | `(nvmlDevice_t, unsigned int minMHz, unsigned int maxMHz)` |
 //! | `nvmlDeviceResetGpuLockedClocks`, `nvmlDeviceResetMemoryLockedClocks` | `(nvmlDevice_t)` |
+//! | `nvmlDeviceGetCurrentClocksEventReasons` (older drivers: `…ThrottleReasons`, deprecated in API 13), optional | `(nvmlDevice_t, unsigned long long *)` |
 //!
 //! What the header says of the locks: both need administrator rights, both
 //! go back to the default "after system reboot or driver reload", the
@@ -54,6 +55,50 @@ pub const NAME_LEN: usize = 96;
 /// and, in steps of 15 MHz, some hundred graphics clocks); a longer list is
 /// NVML's error.
 pub const MAX_CLOCKS: usize = 1024;
+
+/// The entry points that say what limits the clocks, newest first: a driver
+/// without the first has the second; one without either is not asked (a
+/// low clock then counts as freed, never as throttled).
+pub const REASONS_ENTRY_POINTS: [&str; 2] = [
+    "nvmlDeviceGetCurrentClocksEventReasons",
+    "nvmlDeviceGetCurrentClocksThrottleReasons",
+];
+
+/// `nvmlClocksEventReasonSwPowerCap`.
+pub const SW_POWER_CAP: u64 = 0x04;
+/// `nvmlClocksThrottleReasonHwSlowdown`.
+pub const HW_SLOWDOWN: u64 = 0x08;
+/// `nvmlClocksEventReasonSwThermalSlowdown`.
+pub const SW_THERMAL_SLOWDOWN: u64 = 0x20;
+/// `nvmlClocksThrottleReasonHwThermalSlowdown`.
+pub const HW_THERMAL_SLOWDOWN: u64 = 0x40;
+/// `nvmlClocksThrottleReasonHwPowerBrakeSlowdown`.
+pub const HW_POWER_BRAKE: u64 = 0x80;
+
+/// The reasons that hold the graphics clock under a lock: a power cap, a
+/// slowdown, heat, a power brake. (Idle, sync boost, the display clock and
+/// the board's policies are not throttles of a lock.)
+pub const THROTTLE_REASONS: u64 = 0x2;
+
+/// Whether `reasons` hold the graphics clock down.
+pub fn throttles(reasons: u64) -> bool {
+    reasons & THROTTLE_REASONS != 0
+}
+
+/// The throttle reasons in `reasons`, by name, for the status and the log.
+pub fn reason_names(reasons: u64) -> Vec<&'static str> {
+    [
+        (SW_POWER_CAP, "power cap"),
+        (HW_SLOWDOWN, "hardware slowdown"),
+        (SW_THERMAL_SLOWDOWN, "thermal slowdown"),
+        (HW_THERMAL_SLOWDOWN, "hardware thermal slowdown"),
+        (HW_POWER_BRAKE, "power brake"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| reasons & bit != 0)
+    .map(|(_, name)| name)
+    .collect()
+}
 
 /// NVIDIA's PCI vendor id.
 const NVIDIA_VENDOR_ID: u32 = 0x10DE;

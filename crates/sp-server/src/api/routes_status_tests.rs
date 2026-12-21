@@ -56,6 +56,8 @@ async fn the_status_carries_the_gpu_clocks() {
         state: GpuClocksState::Held,
         graphics_mhz: Some(1785),
         memory_mhz: Some(9501),
+        running_graphics_mhz: Some(1770),
+        running_memory_mhz: Some(9501),
         since_ms: Some(1_766_000_000_000),
         error: None,
     });
@@ -76,6 +78,8 @@ async fn the_status_carries_the_gpu_clocks() {
             "state": "held",
             "graphics_mhz": 1785,
             "memory_mhz": 9501,
+            "running_graphics_mhz": 1770,
+            "running_memory_mhz": 9501,
             "since_ms": 1_766_000_000_000_i64,
             "error": null,
         })

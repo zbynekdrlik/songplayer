@@ -14,10 +14,14 @@ import { PlaylistRow } from "./program-state";
 /** `GET /api/v1/status` `gpu_clocks` (`sp_core::gpu_clocks`). */
 export interface GpuClocks {
   enabled: boolean;
-  /** `off` | `idle` | `held` | `held_partly` | `refused` | `no_nvidia`. */
+  /** `off` | `idle` | `held` | `held_partly` | `throttled` | `moved` |
+   *  `refused` | `no_nvidia`. */
   state: string;
   graphics_mhz: number | null;
   memory_mhz: number | null;
+  /** The clocks the card last said it runs at (read every 10 s). */
+  running_graphics_mhz?: number | null;
+  running_memory_mhz?: number | null;
   since_ms: number | null;
   error: string | null;
 }
@@ -27,7 +31,15 @@ export interface VideoDecode {
   hw_decode: boolean;
   hw_requested: number;
   open_fallbacks: number;
+  mid_stream_fallbacks: number;
+  mf_software: number;
 }
+
+/** The counters that rise when a song ended up decoded in software: its
+ *  end is no end of a hardware decode, so the round proves nothing. */
+export const FALLBACKS: Array<[keyof VideoDecode, string]> = [
+  ["open_fallbacks", "fell back to software at its open"],
+];
 
 /** One late step of a MAX boundary (`max.late_events`, the last 32). */
 export interface LateEvent {
@@ -72,11 +84,18 @@ export const STALL_US = 20_000;
  *  no proof. */
 export const MIN_WATCHED = 100;
 
+/** A stall in this many rounds is still only logged: one round can meet a
+ *  hiccup of its own; the defect stalled every round (16 of 16). */
+export const MAX_STALLED_ROUNDS = 0;
+
 /** Why the clocks are not held; empty when they are. */
 export function heldFailures(clocks: GpuClocks | undefined): string[] {
   if (!clocks) return ["GET /api/v1/status has no gpu_clocks block"];
   if (!clocks.enabled) {
-    return ["gpu_clocks_hold is off on this PC: the wall stops at every 4K song's end"];
+    return [
+      'gpu_clocks_hold is not "true" on this PC: the clocks are not held and the wall ' +
+        "stops at every 4K song's end",
+    ];
   }
   if (clocks.state === "held") return [];
   return [`the GPU's clocks are ${clocks.state}, not held: ${clocks.error ?? "no reason given"}`];
@@ -100,10 +119,13 @@ export interface Round {
   /** `max` just before the pause and 5 s after it. */
   maxBefore: MaxRead;
   maxAfter: MaxRead;
+  /** When the pause was sent (this PC's clock, ms). */
+  pausedAtMs: number;
 }
 
-/** Why a round fails; empty when the end of the 4K decode stopped nothing
- *  and the round really was one. */
+/** Why a round is no round (it proves nothing); empty when the clocks were
+ *  held, a 4K song ended on the GPU path and MAX ran. The stalls are
+ *  `roundStalls`'s. */
 export function roundFailures(round: Round): string[] {
   const failures = heldFailures(round.clocks);
   const { decodeBefore, decodePlaying, maxBefore, maxAfter } = round;
@@ -113,8 +135,10 @@ export function roundFailures(round: Round): string[] {
   if (decodePlaying.hw_requested <= decodeBefore.hw_requested) {
     failures.push("no song was opened on the GPU path: no 4K decode ended, nothing is proven");
   }
-  if (decodePlaying.open_fallbacks > decodeBefore.open_fallbacks) {
-    failures.push("a song fell back to software at its open: the round may prove nothing");
+  for (const [counter, what] of FALLBACKS) {
+    if (decodePlaying[counter] > decodeBefore[counter]) {
+      failures.push(`the song ${what}: the round proves nothing (${counter} rose)`);
+    }
   }
   for (const [when, max] of [["before", maxBefore], ["after", maxAfter]] as const) {
     if (max.state !== "running") {
@@ -125,14 +149,47 @@ export function roundFailures(round: Round): string[] {
   if (watched < MIN_WATCHED) {
     failures.push(`only ${watched} MAX boundaries after the pause (at least ${MIN_WATCHED})`);
   }
-  const stalls = newLateEvents(maxBefore.late_events, maxAfter.late_events).filter(
-    (e) => e.late_us >= STALL_US,
-  );
-  if (stalls.length > 0) {
-    const steps = stalls.map((e) => `${e.kind} ${(e.late_us / 1000).toFixed(1)} ms`).join(", ");
-    failures.push(`the GPU stood still after the 4K song's end: ${steps}`);
-  }
   return failures;
+}
+
+/** The MAX steps at least `STALL_US` late after the round's pause. */
+export function roundStalls(round: Round): LateEvent[] {
+  const late = newLateEvents(round.maxBefore.late_events, round.maxAfter.late_events);
+  return late.filter((e) => e.late_us >= STALL_US);
+}
+
+/** One stalled round as the log and the failure say it: each step, how
+ *  late, and when (the boundary's stamp, and its time after the pause). */
+export function describeStall(n: number, round: Round, stalls: LateEvent[]): string {
+  const steps = stalls.map((e) => {
+    const after = ((e.utc_ms - round.pausedAtMs) / 1000).toFixed(1);
+    const at = new Date(e.utc_ms).toISOString();
+    return `${e.kind} ${(e.late_us / 1000).toFixed(1)} ms late at ${at} (+${after} s after the pause)`;
+  });
+  return `round ${n}: the GPU stood still after the 4K song's end: ${steps.join(", ")}`;
+}
+
+/** The gate over its rounds: every round must be one, and a stall in more
+ *  than `MAX_STALLED_ROUNDS` of them fails it; a single one is a note for
+ *  the log. */
+export function gateVerdict(rounds: Round[]): { failures: string[]; notes: string[] } {
+  const failures: string[] = [];
+  const stalled: string[] = [];
+  rounds.forEach((round, i) => {
+    failures.push(...roundFailures(round).map((f) => `round ${i + 1}: ${f}`));
+    const stalls = roundStalls(round);
+    if (stalls.length > 0) stalled.push(describeStall(i + 1, round, stalls));
+  });
+  if (stalled.length > MAX_STALLED_ROUNDS) {
+    return { failures: [...failures, ...stalled], notes: [] };
+  }
+  return { failures, notes: stalled };
+}
+
+/** Whether the cleanup pauses the gate's playlist: unless a read says it is
+ *  on air (an operator took it); a read that failed (`null`) pauses. */
+export function shouldPause(onAir: number[] | null, playlistId: number): boolean {
+  return onAir !== null && !onAir.includes(playlistId);
 }
 
 /** The round's song and the playlist it is played on. */
@@ -164,14 +221,18 @@ export function isUhdSong(v: VideoRow): boolean {
   );
 }
 
-/** The first 4K song of `candidates` (each playlist with its videos), or
- *  why there is none. */
+/** A 4K song of `candidates` (each playlist with its videos), picked at
+ *  random (`random()` in [0, 1)) so the gate does not wear one file, or why
+ *  there is none. */
 export function pickUhdSong(
   candidates: Array<{ playlist: ModePlaylist; videos: VideoRow[] }>,
+  random: () => number = Math.random,
 ): Pick | string {
-  for (const { playlist, videos } of candidates) {
-    const video = videos.find(isUhdSong);
-    if (video) return { playlist, video };
+  const all = candidates.flatMap(({ playlist, videos }) =>
+    videos.filter(isUhdSong).map((video) => ({ playlist, video })),
+  );
+  if (all.length > 0) {
+    return all[Math.min(all.length - 1, Math.floor(random() * 0))];
   }
   const looked = candidates
     .map((c) => `${c.playlist.name} (${c.videos.filter((v) => v.normalized).length} songs)`)

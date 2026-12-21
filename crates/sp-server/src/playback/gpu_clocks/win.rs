@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use super::card::{Card, CardError, Clocks, Opened};
 use super::nvml::{
-    CLOCK_GRAPHICS, CLOCK_MEM, MAX_CLOCKS, NAME_LEN, NvmlMemory, absent, answer, c_text, pick_card,
+    CLOCK_GRAPHICS, CLOCK_MEM, MAX_CLOCKS, NAME_LEN, NvmlMemory, REASONS_ENTRY_POINTS, absent,
+    answer, c_text, pick_card,
 };
 
 /// `nvmlDevice_t`: an opaque handle, valid for the session.
@@ -29,6 +30,7 @@ type GetMemoryClocks = unsafe extern "C" fn(Device, *mut u32, *mut u32) -> i32;
 type GetGraphicsClocks = unsafe extern "C" fn(Device, u32, *mut u32, *mut u32) -> i32;
 type SetLocked = unsafe extern "C" fn(Device, u32, u32) -> i32;
 type ResetLocked = unsafe extern "C" fn(Device) -> i32;
+type GetReasons = unsafe extern "C" fn(Device, *mut u64) -> i32;
 
 /// The entry points, from one loaded `nvml.dll`.
 struct Dll {
@@ -50,6 +52,9 @@ struct Dll {
     lock_memory: SetLocked,
     free_graphics: ResetLocked,
     free_memory: ResetLocked,
+    /// What limits the clocks, by the first name of `REASONS_ENTRY_POINTS`
+    /// this driver has; none = not asked.
+    reasons: Option<(GetReasons, &'static str)>,
 }
 
 impl Dll {
@@ -70,7 +75,15 @@ impl Dll {
                     .map_err(|e| format!("nvml.dll has no {}: {e}", $name))?
             };
         }
+        let reasons = REASONS_ENTRY_POINTS.iter().find_map(|&name| {
+            let symbol = format!("{name}\0");
+            // SAFETY: both names have the C signature `GetReasons` in nvml.h
+            // (`nvml.rs` lists them); a driver without one answers an error.
+            let found = unsafe { library.get::<GetReasons>(symbol.as_bytes()) };
+            found.ok().map(|symbol| (*symbol, name))
+        });
         Ok(Self {
+            reasons,
             init: entry!("nvmlInit_v2"),
             shutdown: entry!("nvmlShutdown"),
             error_string: entry!("nvmlErrorString"),
@@ -248,9 +261,21 @@ impl Card for NvmlCard {
     #[cfg_attr(test, mutants::skip)] // Windows glue
     fn clocks(&mut self) -> Result<Clocks, CardError> {
         let get = self.session.0.clock;
+        let graphics_mhz = self.clock(get, CLOCK_GRAPHICS, "nvmlDeviceGetClockInfo")?;
+        let memory_mhz = self.clock(get, CLOCK_MEM, "nvmlDeviceGetClockInfo")?;
+        let dll = &self.session.0;
+        // A card that cannot say what limits it is read as not throttled.
+        let reasons = dll.reasons.and_then(|(get_reasons, call)| {
+            let mut bits = 0_u64;
+            // SAFETY: the handle is this session's; the out pointer outlives
+            // the call.
+            let code = unsafe { get_reasons(self.device, &mut bits) };
+            dll.answer(code, call).ok().map(|()| bits)
+        });
         Ok(Clocks {
-            graphics_mhz: self.clock(get, CLOCK_GRAPHICS, "nvmlDeviceGetClockInfo")?,
-            memory_mhz: self.clock(get, CLOCK_MEM, "nvmlDeviceGetClockInfo")?,
+            graphics_mhz,
+            memory_mhz,
+            reasons,
         })
     }
 }
