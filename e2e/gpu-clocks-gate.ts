@@ -39,6 +39,8 @@ export interface VideoDecode {
  *  end is no end of a hardware decode, so the round proves nothing. */
 export const FALLBACKS: Array<[keyof VideoDecode, string]> = [
   ["open_fallbacks", "fell back to software at its open"],
+  ["mid_stream_fallbacks", "fell back to software while it played"],
+  ["mf_software", "was decoded in software by Media Foundation"],
 ];
 
 /** One late step of a MAX boundary (`max.late_events`, the last 32). */
@@ -86,7 +88,7 @@ export const MIN_WATCHED = 100;
 
 /** A stall in this many rounds is still only logged: one round can meet a
  *  hiccup of its own; the defect stalled every round (16 of 16). */
-export const MAX_STALLED_ROUNDS = 0;
+export const MAX_STALLED_ROUNDS = 1;
 
 /** Why the clocks are not held; empty when they are. */
 export function heldFailures(clocks: GpuClocks | undefined): string[] {
@@ -189,7 +191,7 @@ export function gateVerdict(rounds: Round[]): { failures: string[]; notes: strin
 /** Whether the cleanup pauses the gate's playlist: unless a read says it is
  *  on air (an operator took it); a read that failed (`null`) pauses. */
 export function shouldPause(onAir: number[] | null, playlistId: number): boolean {
-  return onAir !== null && !onAir.includes(playlistId);
+  return onAir === null || !onAir.includes(playlistId);
 }
 
 /** The round's song and the playlist it is played on. */
@@ -232,7 +234,7 @@ export function pickUhdSong(
     videos.filter(isUhdSong).map((video) => ({ playlist, video })),
   );
   if (all.length > 0) {
-    return all[Math.min(all.length - 1, Math.floor(random() * 0))];
+    return all[Math.min(all.length - 1, Math.floor(random() * all.length))];
   }
   const looked = candidates
     .map((c) => `${c.playlist.name} (${c.videos.filter((v) => v.normalized).length} songs)`)
