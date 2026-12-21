@@ -12,7 +12,7 @@ pub const SETTING_GPU_CLOCKS_HOLD: &str = "gpu_clocks_hold";
 /// #317: OFF by default: the clocks are held only on a PC where the stall
 /// and the hold were measured (resolume-snv, where `true` is stored);
 /// resolume-pp, a notebook card, is measured at its next power-on.
-pub const DEFAULT_GPU_CLOCKS_HOLD: bool = true;
+pub const DEFAULT_GPU_CLOCKS_HOLD: bool = false;
 
 /// Whether a stored `gpu_clocks_hold` holds the clocks: ON only for an
 /// explicit `"true"`, else [`DEFAULT_GPU_CLOCKS_HOLD`] when nothing is

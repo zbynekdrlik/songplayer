@@ -89,7 +89,7 @@ pub fn VideoSettings(
                 "Držať takty grafiky, kým hrá video"
             </label>
             <span class="settings-hint" data-testid="settings-gpu-clocks-hold-hint">
-                "Stena sa nezastaví na konci 4K piesne. Grafika berie o pár wattov viac, kým niečo hrá."
+                "Stena sa nezastaví na konci 4K piesne. Grafika berie o pár wattov viac, kým niečo hrá. Zapnúť len na PC, kde sa to overilo."
             </span>
             <label title="Stiahnuté piesne sa po jednej nahrádzajú vyšším rozlíšením (4K pri 24/25 snímkach za sekundu), ak ho YouTube má. Pôvodné video ostane, kým sa nová verzia raz neprehrá.">
                 <input

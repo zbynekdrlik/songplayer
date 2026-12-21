@@ -1991,15 +1991,17 @@ function webTlsStatus() {
   return { ...status, ...webTlsOverride };
 }
 
-// #317: `gpu_clocks` of `GET /api/v1/status` (`sp_core::gpu_clocks`): on
-// unless the setting says exactly "false".
+// #317: `gpu_clocks` of `GET /api/v1/status` (`sp_core::gpu_clocks`): off
+// unless the setting says exactly "true".
 function gpuClocksStatus() {
-  const enabled = String(settings.gpu_clocks_hold ?? "").trim() !== "false";
+  const enabled = String(settings.gpu_clocks_hold ?? "").trim() === "true";
   return {
     enabled,
     state: enabled ? "idle" : "off",
     graphics_mhz: null,
     memory_mhz: null,
+    running_graphics_mhz: null,
+    running_memory_mhz: null,
     since_ms: 1_766_000_000_000,
     error: null,
   };
