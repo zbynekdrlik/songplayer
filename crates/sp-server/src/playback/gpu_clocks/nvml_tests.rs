@@ -1,7 +1,8 @@
 //! #317: NVML's return codes, structures and the choice of the card.
 
 use super::{
-    NvmlMemory, REASONS_ENTRY_POINTS, SUCCESS, THROTTLE_REASONS, absent, answer, c_text, pick_card,
+    HW_POWER_BRAKE, HW_SLOWDOWN, HW_THERMAL_SLOWDOWN, NvmlMemory, REASONS_ENTRY_POINTS, SUCCESS,
+    SW_POWER_CAP, SW_THERMAL_SLOWDOWN, THROTTLE_REASONS, absent, answer, c_text, pick_card,
     reason_names, throttles,
 };
 use crate::playback::gpu_clocks::card::CardError;
@@ -71,6 +72,8 @@ fn a_c_text_ends_at_its_first_nul() {
 /// clock 0x100, board limit 0x200 and reliability 0x400 do not.
 #[test]
 fn only_power_heat_and_slowdowns_are_throttles() {
+    let named = SW_POWER_CAP | HW_SLOWDOWN | SW_THERMAL_SLOWDOWN | HW_THERMAL_SLOWDOWN;
+    assert_eq!(THROTTLE_REASONS, named | HW_POWER_BRAKE);
     assert_eq!(THROTTLE_REASONS, 0xEC);
     for bit in [0x4, 0x8, 0x20, 0x40, 0x80] {
         assert!(throttles(bit), "{bit:#x}");

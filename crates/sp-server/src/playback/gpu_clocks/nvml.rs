@@ -76,10 +76,11 @@ pub const HW_THERMAL_SLOWDOWN: u64 = 0x40;
 pub const HW_POWER_BRAKE: u64 = 0x80;
 
 /// The reasons that hold the graphics clock under a lock: a power cap, a
-/// slowdown, heat, a power brake. (Idle, sync boost, the display clock and
-/// the board's policies are not throttles of a lock.)
-pub const THROTTLE_REASONS: u64 =
-    SW_POWER_CAP | HW_SLOWDOWN | SW_THERMAL_SLOWDOWN | HW_THERMAL_SLOWDOWN | HW_POWER_BRAKE;
+/// slowdown, heat, a power brake (the five bits above, OR-ed; one literal, as
+/// an OR of disjoint bits would leave `|` → `^` mutants that change
+/// nothing). Idle, sync boost, the display clock and the board's policies
+/// are not throttles of a lock.
+pub const THROTTLE_REASONS: u64 = 0xEC;
 
 /// Whether `reasons` hold the graphics clock down.
 pub fn throttles(reasons: u64) -> bool {
