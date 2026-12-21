@@ -326,7 +326,10 @@ impl<O: FnMut() -> Opened> Worker<O> {
                 format!("{} / {} MHz", read.graphics_mhz, read.memory_mhz),
                 read.reasons.unwrap_or_default(),
             ),
-            Err(CardError::Unsupported(_)) => return,
+            Err(CardError::Unsupported(_)) => {
+                watch.skip(now);
+                return;
+            }
             Err(failed) => (Reading::Off, failed.why().to_string(), 0),
         };
         match watch.read(now, reading) {

@@ -32,12 +32,12 @@ pub const OFF_READS: u32 = 3;
 pub const REAPPLY_FIRST: Duration = Duration::from_secs(60);
 
 /// The longest wait between two re-applies.
-pub const REAPPLY_MAX: Duration = Duration::from_secs(60);
+pub const REAPPLY_MAX: Duration = Duration::from_secs(3600);
 
 /// How long the clocks must read as set, without a break, before a new move
 /// is told again and the re-apply's wait starts over at [`REAPPLY_FIRST`]:
 /// a card that hovers around the set clocks is told once.
-pub const SETTLED: Duration = Duration::from_secs(10);
+pub const SETTLED: Duration = Duration::from_secs(600);
 
 /// How long one step of the hold's thread may take before its driver call
 /// counts as hung (`status.error` says so, one WARN).

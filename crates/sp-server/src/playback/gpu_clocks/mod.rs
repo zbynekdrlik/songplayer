@@ -98,12 +98,15 @@ impl GpuClocksStore {
     /// The status now (a copy: no lock is held after the call); a hung
     /// driver call is its error.
     pub fn current(&self) -> GpuClocksStatus {
-        let status = self
+        let mut status = self
             .status
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let _not_shown_yet = self.hung.read().unwrap_or_else(PoisonError::into_inner);
+        let hung = self.hung.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(why) = hung.as_ref() {
+            status.error = Some(why.clone());
+        }
         status
     }
 

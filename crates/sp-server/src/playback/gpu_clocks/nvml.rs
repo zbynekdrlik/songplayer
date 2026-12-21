@@ -78,7 +78,8 @@ pub const HW_POWER_BRAKE: u64 = 0x80;
 /// The reasons that hold the graphics clock under a lock: a power cap, a
 /// slowdown, heat, a power brake. (Idle, sync boost, the display clock and
 /// the board's policies are not throttles of a lock.)
-pub const THROTTLE_REASONS: u64 = 0x2;
+pub const THROTTLE_REASONS: u64 =
+    SW_POWER_CAP | HW_SLOWDOWN | SW_THERMAL_SLOWDOWN | HW_THERMAL_SLOWDOWN | HW_POWER_BRAKE;
 
 /// Whether `reasons` hold the graphics clock down.
 pub fn throttles(reasons: u64) -> bool {
