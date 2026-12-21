@@ -285,7 +285,8 @@ holds the NVIDIA GPU's clocks fixed while video plays (#317,
 `video-decode.md`). It is one because it is no setting of the PC: nothing is
 stored, the driver forgets the lock at a reboot or a driver reload, and
 SongPlayer frees it ten minutes after the last play, at its exit and when its
-switch `gpu_clocks_hold` goes off.
+switch `gpu_clocks_hold` goes off; and the switch is on only where it was
+measured (`true` stored on resolume-snv; off by default).
 
 **Files.** Pure: `sp_core::prod_env::audio` (`prod_env_audio.rs`: the
 vocabulary, the wire shape, `notes`), sp-server `prod_env::audio`

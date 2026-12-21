@@ -1892,6 +1892,13 @@ stands still 40–190 ms: Arena, MAX and the wall with it.
 - The cost: +12 W while held. Fixing or freeing them stalls nothing
   (≤ 12 ms).
 
+**Where: only where it was measured.** The switch `gpu_clocks_hold` is OFF
+unless exactly `"true"` (owner's decision of 19.12.2026, review of the
+branch): `true` is stored on resolume-snv, where the stall and the hold were
+measured. resolume-pp is a notebook card (RTX 3070 Ti Laptop, boost
+1035–1485 MHz) where neither was measured: it stays off until its next
+power-on's measurement; its post-deploy subset only logs `gpu_clocks`.
+
 **What is held, when** (`playback/gpu_clocks/`):
 
 - **The clocks** (`choice.rs`, pure): the highest supported memory clock; at
@@ -1916,11 +1923,29 @@ stands still 40–190 ms: Arena, MAX and the wall with it.
   1 min doubling to 1 h; the same answer again is quiet. `no_nvidia` (no
   `nvml.dll`, no driver, no card) the same.
 - **Another program frees them** (`nvidia-smi -rgc`): NVML has no call that
-  reads a locked range back, so the CURRENT clocks are read every 10 s; three
-  reads in a row over 45 MHz off = set again, at most once a minute, one WARN.
-  It cannot see freed clocks that happen to run within 45 MHz of the set ones,
-  and a card that throttles reads the same as a freed one (set again for
-  nothing, harmless).
+  reads a locked range back, so the CURRENT clocks are read every 10 s (a
+  card that cannot say them: also only every 10 s, never judged). Three reads
+  in a row more than 45 MHz off show `moved` (`hold::Watch`), and the clocks
+  are set again 1 min after they were set, then 2, 4 … up to 1 h after each
+  re-apply (four hours of a card that keeps them elsewhere: 8 re-applies, not
+  240), one WARN; only 10 min on the set clocks without a break start the
+  wait over and make a new move news again (a card that hovers is told once).
+- **A card that throttles is left alone:** the graphics clock under the set
+  one AND NVML's clocks event reasons name a power cap (0x4), a hardware
+  slowdown (0x8), heat (0x20 / 0x40) or a power brake (0x80)
+  (`nvml::THROTTLE_REASONS`, read through `nvmlDeviceGetCurrentClocksEventReasons`
+  or, on an older driver, `…ThrottleReasons`; both optional). It shows
+  `throttled` with the reasons in `error`, one WARN, and is never set again
+  (that would change nothing). A low MEMORY clock is never a throttle. A
+  throttle and a move count as one run off the set clocks; the status shows
+  the last one.
+- **What the status cannot see:** freed clocks that happen to run within
+  45 MHz of the set ones, and a throttle on a driver that names no reason
+  (read as freed: set again, ever less often).
+- **A driver call that does not return** (the thread waits in NVML): the
+  settings task sees the hold's last step older than 10 s
+  (`hold::HUNG_AFTER`): one WARN, the status' `error` "an NVML call has not
+  returned …" until the thread steps again (one INFO).
 
 **How:** `nvml.dll` from its full System32 path (`win.rs`, thin; what
 `nvidia-smi -lgc` / `-lmc` call), on one thread of its own, `gpu-clocks`, a
@@ -1932,18 +1957,28 @@ NVIDIA card there): it was type-checked for Windows and run on Linux against a
 fake library compiled from NVIDIA's own header.
 
 **Read it:** `GET /api/v1/status` `gpu_clocks {enabled, state, graphics_mhz,
-memory_mhz, since_ms, error}`, state `off` | `idle` | `held` | `held_partly` |
-`refused` | `no_nvidia`. By hand: `win-resolume-ops`, "The GPU's clocks".
+memory_mhz, running_graphics_mhz, running_memory_mhz, since_ms, error}`:
+`graphics_mhz` / `memory_mhz` are what SongPlayer FIXED, `running_*` what the
+card last said it runs at (never the set clocks claimed as running). State
+`off` | `idle` | `held` | `held_partly` | `throttled` | `moved` | `refused` |
+`no_nvidia`. By hand: `win-resolume-ops`, "The GPU's clocks".
 
-**The switch** `gpu_clocks_hold`: ON unless exactly `"false"`, read every 5 s;
-Nastavenia "Držať takty grafiky, kým hrá video", sent only when changed.
+**The switch** `gpu_clocks_hold`: OFF unless exactly `"true"`, read every 5 s;
+Nastavenia "Držať takty grafiky, kým hrá video" (unchecked by default, "Zapnúť
+len na PC, kde sa to overilo."), sent only when changed.
 
 **The gate** `e2e/post-deploy-gpu-clocks.spec.ts` (SNV; the verdict
 `gpu-clocks-gate.ts`): three times a cached 3840×2160 song plays ~9 s on a
 playlist that is off program and does not play, then is paused; the clocks
-must read `held`, and `max.late_events` may gain no step ≥ 20 ms late in the
-next 5 s. The song is found by `video_width` / `video_height` on
+must read `held` (a switch that is not `true` fails by its name), a song that
+fell back to software (`open_fallbacks`, `mid_stream_fallbacks`,
+`mf_software` rose) fails its round, and a step ≥ 20 ms late in
+`max.late_events` in the 5 s after the pause in TWO of the three rounds fails
+the gate (a single one is logged with its time). The song is picked at random
+among the cached 3840×2160 ones, found by `video_width` / `video_height` on
 `GET /api/v1/playlists/{id}/videos` (V34's columns, `null` for a song from
 before V34 or from a peer). No such song = a failure by name, never a skip. It
-never cuts, and leaves the playlist alone when an operator puts it on program.
+never cuts, and leaves the playlist alone when an operator puts it on program;
+its cleanup pauses the playlist unless a read says it is on air (a read that
+fails pauses it too).
 A looping playlist is never used (its remembered song would change).

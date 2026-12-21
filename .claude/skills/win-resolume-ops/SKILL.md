@@ -404,17 +404,21 @@ The REST deck-by-deck run failed. The safe path is an offline edit of the saved 
 ## The GPU's clocks (#317, 19.12.2026)
 
 SongPlayer holds the NVIDIA GPU's clocks fixed while anything plays and frees
-them ten minutes after (`video-decode.md`, "The GPU's clocks are held"), so on
-SNV steady clocks (about 1785 MHz graphics, 9501 MHz memory) are right.
+them ten minutes after (`video-decode.md`, "The GPU's clocks are held"), only
+where `gpu_clocks_hold` is `true` (stored on SNV; off by default, so off on
+PP until it is measured there). So on SNV steady clocks (about 1785 MHz
+graphics, 9501 MHz memory) are right.
 
 - **What SongPlayer says:** `GET /api/v1/status` → `gpu_clocks` (`state`,
-  `error`).
+  `error`, `running_*` = what the card runs at). `throttled` = the card holds
+  itself under the clock (power, heat): left alone; `moved` = another program
+  freed them: set again 1 min doubling to 1 h.
 - **What the card does:** `nvidia-smi
   --query-gpu=clocks.gr,clocks.mem,pstate,power.draw --format=csv -l 1`. No
   command shows the locked range itself.
 - **Free them by hand** (an elevated prompt): `nvidia-smi -rgc` (graphics) and
   `nvidia-smi -rmc` (memory). While something plays SongPlayer sets them again
-  within about a minute, so switch it off first: Nastavenia → Video, or `PATCH
+  (the first time a minute after it set them), so switch it off first: Nastavenia → Video, or `PATCH
   /api/v1/settings {"gpu_clocks_hold": "false"}` (it frees them itself within
   ~6 s). A reboot frees them too.
 - **Fix them by hand** (an A/B with the switch off): `nvidia-smi -lgc
