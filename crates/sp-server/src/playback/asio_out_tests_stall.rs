@@ -31,8 +31,8 @@ fn out(delay_ms: u32) -> AsioOut {
             loop_check: false,
         },
     );
-    entry.delay_ms = delay_ms;
-    AsioOut::for_entry(&entry).unwrap()
+    entry.delay_ms = f64::from(delay_ms);
+    AsioOut::for_entry(&fake::from_before(entry)).unwrap()
 }
 
 fn block(k: i64, level: f32) -> ProgramBlock {

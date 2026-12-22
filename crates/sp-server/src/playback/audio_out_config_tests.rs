@@ -21,6 +21,7 @@ fn foh() -> OutputEntry {
         },
     );
     e.rate = RateChoice::Fixed(48_000);
+    e.delay_ms = 0.0;
     e
 }
 
@@ -31,7 +32,7 @@ fn a_valid_list_parses_and_normalizes() {
     let short = r#"[{"id":"out-2","name":"x","type":"vban","vban":{"host":"h","port":1}}]"#;
     let e = &parse_list(short).unwrap()[0];
     assert!(e.enabled);
-    assert_eq!((e.rate, e.delay_ms), (RateChoice::Network, 0));
+    assert_eq!((e.rate, e.delay_ms), (RateChoice::Network, 85.0));
     let v = e.vban.as_ref().unwrap();
     assert_eq!(
         (v.stream_name.as_str(), v.format),
@@ -40,7 +41,7 @@ fn a_valid_list_parses_and_normalizes() {
     let full = r#"[{"id":"out-3","name":"y","type":"vban","enabled":false,"rate":96000,"delay_ms":40,"vban":{"host":"h","port":2,"stream_name":"s","format":"float32"}}]"#;
     let e = &parse_list(full).unwrap()[0];
     assert!(!e.enabled);
-    assert_eq!((e.rate, e.delay_ms), (RateChoice::Fixed(96_000), 40));
+    assert_eq!((e.rate, e.delay_ms), (RateChoice::Fixed(96_000), 40.0));
     let v = e.vban.as_ref().unwrap();
     assert_eq!(
         (v.stream_name.as_str(), v.format),
@@ -91,6 +92,14 @@ fn each_type_error_names_the_entry_and_the_field_never_the_value() {
         ),
         (
             r#"[{"id":"out-1","name":"a","type":"vban","delay_ms":-5,"vban":{"host":"h","port":1}}]"#,
+            "entry 1 (id out-1): delay_ms must be a number from 0 to 2500 ms",
+        ),
+        (
+            r#"[{"id":"out-1","name":"a","type":"vban","delay_ms":2500.001,"vban":{"host":"h","port":1}}]"#,
+            "entry 1 (id out-1): delay_ms must be a number from 0 to 2500 ms",
+        ),
+        (
+            r#"[{"id":"out-1","name":"a","type":"vban","delay_ms":"66","vban":{"host":"h","port":1}}]"#,
             "entry 1 (id out-1): delay_ms has the wrong type",
         ),
         (
@@ -244,7 +253,11 @@ async fn load_reads_the_list_leniently_and_the_network_rate() {
     assert_eq!(
         load(&pool).await.unwrap(),
         OutputsSettings {
-            entries: vec![foh()],
+            // Not moved to the stamp yet (`audio_out_seed.rs`): read as moved.
+            entries: vec![OutputEntry {
+                delay_ms: 66.667,
+                ..foh()
+            }],
             network_rate: 96_000,
             problems: vec!["entry 2 (id out-2): asio is missing".to_string()],
             not_a_list: false,
@@ -266,7 +279,7 @@ fn an_asio_entry_parses_and_a_bad_one_names_its_field() {
     let e = &parse_list(ok).unwrap()[0];
     assert_eq!(
         (e.kind, e.enabled, e.rate, e.delay_ms),
-        (OutputType::Asio, true, RateChoice::Network, 20)
+        (OutputType::Asio, true, RateChoice::Network, 20.0)
     );
     assert_eq!(e.vban, None);
     assert_eq!(
@@ -377,7 +390,7 @@ fn each_type_reads_only_its_own_block() {
     );
     assert_eq!(
         checked("audio_outputs", asio_with_vban).unwrap(),
-        r#"[{"id":"out-1","name":"a","type":"asio","enabled":true,"rate":"network","delay_ms":0,"asio":{"driver":"d","channels":[0,1]}}]"#,
+        r#"[{"id":"out-1","name":"a","type":"asio","enabled":true,"rate":"network","delay_ms":85,"asio":{"driver":"d","channels":[0,1]}}]"#,
         "stored normalized, the other type's block dropped"
     );
 }
@@ -437,4 +450,39 @@ fn a_dante_block_refuses_a_missing_field_and_a_bad_address() {
     let bad = r#"[{"id":"out-1","name":"D","type":"dante",
         "dante":{"device":"SongPlayer","ip":"nowhere"}}]"#;
     assert!(parse_list(bad).unwrap_err().contains("dante.ip"));
+}
+
+/// #289 step 4: a delay takes fractions; the flag of an entry whose card is
+/// not known yet survives a write of the whole list.
+#[test]
+fn a_fractional_delay_and_the_old_delays_flag_are_stored_as_sent() {
+    let list = r#"[{"id":"out-4","name":"D","type":"dante","enabled":true,"rate":"network","delay_ms":84.312,"dante":{"device":"songplayer-snv","ip":"10.77.7.107"}}]"#;
+    assert_eq!(checked("audio_outputs", list).unwrap(), list);
+    let old = list.replace("84.312", "25,\"hand_off_delay\":true");
+    assert!(parse_list(&old).unwrap()[0].hand_off_delay);
+    assert_eq!(checked("audio_outputs", &old).unwrap(), old);
+}
+
+/// #334: a Dante entry's own network latency: optional, 6 to 100 ms.
+#[test]
+fn a_dante_entrys_latency_is_optional_and_bounded() {
+    let with = |latency: &str| {
+        format!(
+            r#"[{{"id":"out-4","name":"D","type":"dante","enabled":true,"rate":"network","delay_ms":85,"dante":{{"device":"songplayer-pp","ip":"10.77.7.107"{latency}}}}}]"#
+        )
+    };
+    let latency = |list: &str| parse_list(list).map(|l| l[0].dante.clone().unwrap().latency_ms);
+    assert_eq!(latency(&with("")), Ok(None));
+    let list = with(r#","latency_ms":25"#);
+    assert_eq!(latency(&list), Ok(Some(25)));
+    assert_eq!(checked("audio_outputs", &list).unwrap(), list);
+    for bad in ["5", "101"] {
+        let err = latency(&with(&format!(r#","latency_ms":{bad}"#))).unwrap_err();
+        assert!(err.contains("dante.latency_ms must be"), "{err}");
+    }
+    let err = latency(&with(r#","latency_ms":"25""#)).unwrap_err();
+    assert_eq!(
+        err,
+        "entry 1 (id out-4): dante.latency_ms has the wrong type"
+    );
 }

@@ -67,7 +67,12 @@ fn a_correction_past_1000_ppm_is_refused() {
 #[test]
 fn the_delay_is_half_the_sinc_at_the_card_rate() {
     assert_eq!(Asrc::new(96_000.0).unwrap().delay_frames(), 256);
-    assert_eq!(Asrc::new(48_000.0).unwrap().delay_frames(), 128);
+    // The same whatever the correction is (#289 step 4: it is part of the
+    // delay an output plays at).
+    let mut a = Asrc::new(48_000.0).unwrap();
+    a.set_correction_ppm(-300.0).unwrap();
+    a.process(&[0.0; VBAN_BLOCK_SAMPLES]).unwrap();
+    assert_eq!(a.delay_frames(), 128);
 }
 
 /// One block gives at most `1600 · ratio · 1.001 + 10` frames (rubato's
@@ -355,7 +360,7 @@ fn the_dashboards_tooltips_name_the_outputs_own_figures() {
     let has = |tip: &str, figure: String| assert!(tip.contains(&figure), "{figure:?} in {tip:?}");
     has(
         LATENCY_TIP,
-        "rovná sa nastavenému oneskoreniu výstupu".to_string(),
+        "sa rovná nastavenému oneskoreniu výstupu".to_string(),
     );
     has(
         FAULTS_TIP,

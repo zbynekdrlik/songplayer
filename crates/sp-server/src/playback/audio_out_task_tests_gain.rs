@@ -18,7 +18,7 @@ fn a_new_gain_keeps_the_output_and_any_other_change_does_not() {
     both.name = "FOH".into();
     assert!(same_but_name_or_gain(&a, &both));
     let mut moved = louder.clone();
-    moved.delay_ms = 10;
+    moved.delay_ms = 100.0;
     assert!(!same_but_name_or_gain(&a, &moved));
     assert_eq!(
         plan(&[ran(&a, 48_000)], &[louder], 48_000),

@@ -18,7 +18,7 @@ async fn a_valid_list_is_stored_normalized_with_its_defaults() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
-        r#"[{"id":"out-1","name":"a","type":"vban","enabled":true,"rate":"network","delay_ms":0,"vban":{"host":"h","port":6980,"stream_name":"sp-program","format":"int24"}}]"#
+        r#"[{"id":"out-1","name":"a","type":"vban","enabled":true,"rate":"network","delay_ms":85,"vban":{"host":"h","port":6980,"stream_name":"sp-program","format":"int24"}}]"#
     );
 }
 
@@ -87,7 +87,7 @@ async fn an_asio_entry_is_stored_and_one_driver_twice_is_refused() {
     let one = format!("[{dvs}]");
     let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_OUTPUTS, &one)])).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let normalized = r#"[{"id":"out-2","name":"DVS","type":"asio","enabled":true,"rate":"network","delay_ms":0,"asio":{"driver":"Dante Virtual Soundcard (x64)","channels":[0,1]}}]"#;
+    let normalized = r#"[{"id":"out-2","name":"DVS","type":"asio","enabled":true,"rate":"network","delay_ms":85,"asio":{"driver":"Dante Virtual Soundcard (x64)","channels":[0,1]}}]"#;
     assert_eq!(
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
         normalized
@@ -103,48 +103,6 @@ async fn an_asio_entry_is_stored_and_one_driver_twice_is_refused() {
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
         normalized,
         "the refused list wrote nothing"
-    );
-}
-
-/// #289: `audio_low_latency` takes `true`, `false` or `""` only (stored
-/// lower case); anything else refuses the whole PATCH and writes nothing.
-#[tokio::test]
-async fn the_low_latency_switch_takes_true_false_or_blank_only() {
-    use sp_core::audio_latency::SETTING_AUDIO_LOW_LATENCY;
-    let state = test_state().await;
-    let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_LOW_LATENCY, " TRUE ")])).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        stored(&state.pool, SETTING_AUDIO_LOW_LATENCY)
-            .await
-            .unwrap(),
-        "true"
-    );
-    let (status, text) = patch(
-        &state,
-        &body(&[
-            (SETTING_AUDIO_LOW_LATENCY, "yes"),
-            (SETTING_GEMINI_MODEL, "model-x"),
-        ]),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(text, "audio_low_latency must be true or false");
-    assert_eq!(
-        stored(&state.pool, SETTING_AUDIO_LOW_LATENCY)
-            .await
-            .unwrap(),
-        "true",
-        "the refused value wrote nothing"
-    );
-    assert_eq!(stored(&state.pool, SETTING_GEMINI_MODEL).await, None);
-    let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_LOW_LATENCY, "false")])).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        stored(&state.pool, SETTING_AUDIO_LOW_LATENCY)
-            .await
-            .unwrap(),
-        "false"
     );
 }
 

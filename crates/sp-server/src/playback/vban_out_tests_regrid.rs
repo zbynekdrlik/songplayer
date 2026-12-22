@@ -55,6 +55,10 @@ impl VbanClock for VirtualVban {
     fn slew_owed_100ns(&self) -> i64 {
         self.clock.slew_owed_100ns()
     }
+
+    fn moved_100ns(&self) -> i64 {
+        self.clock.moved_100ns()
+    }
 }
 
 /// Records each packet's virtual monotonic send instant.
@@ -100,7 +104,7 @@ fn run_after(registered: Option<i64>, step_100ns: i64, at: usize) -> Run {
         clk: clk.clone(),
         sent: Vec::new(),
     };
-    let mut sender = VbanSender::default();
+    let mut sender = VbanSender::for_out(&out);
     let mut due = strict_next_boundary_100ns(clock.now_100ns(), 30);
     let mut owed_us = Vec::new();
     for i in 0..400 {

@@ -75,7 +75,7 @@ fn an_added_entry_is_built_and_the_rest_kept_in_settings_order() {
 fn a_changed_entry_is_rebuilt_and_its_old_output_stopped() {
     let a = entry("out-1", FIXED);
     let mut a2 = a.clone();
-    a2.delay_ms = 10;
+    a2.delay_ms = 100.0;
     let p = plan(&[ran(&a, 48_000)], &[a2], 48_000);
     assert_eq!(
         p,
@@ -202,7 +202,7 @@ async fn apply_keeps_an_unchanged_output_when_another_is_added() {
     assert_eq!(resolved.len(), 3);
 
     let mut a2 = a.clone();
-    a2.delay_ms = 10;
+    a2.delay_ms = 100.0;
     apply(
         &outputs,
         settings(vec![a2, b], 96_000),
@@ -215,7 +215,7 @@ async fn apply_keeps_an_unchanged_output_when_another_is_added() {
         !Arc::ptr_eq(&sink_a, &vban(&third[0])),
         "a changed entry is rebuilt"
     );
-    assert_eq!(vban(&third[0]).delay_100ns(), 100_000);
+    assert_eq!(vban(&third[0]).timing().delay_100ns, 1_000_000);
     assert_eq!(
         sink_a.take_timeout(Duration::ZERO),
         VbanTake::Stopped,
@@ -377,7 +377,7 @@ fn a_new_name_only_relabels_the_output() {
     renamed.name = "FOH".into();
     assert!(same_but_name_or_gain(&a, &renamed));
     let mut moved = renamed.clone();
-    moved.delay_ms = 10;
+    moved.delay_ms = 100.0;
     assert!(
         !same_but_name_or_gain(&a, &moved),
         "any other field is a change"
@@ -641,6 +641,7 @@ fn dante_output(id: &str) -> OutputEntry {
         sp_core::audio_outputs::DanteDest {
             device: "SongPlayer".into(),
             ip: "10.0.0.1".into(),
+            latency_ms: None,
         },
     )
 }
@@ -701,5 +702,5 @@ async fn a_switched_off_dante_entry_starts_nothing() {
 #[path = "audio_out_task_tests_gain.rs"]
 mod gain;
 
-#[path = "audio_out_task_tests_latency.rs"]
-mod latency;
+#[path = "audio_out_task_tests_delay.rs"]
+mod delay;

@@ -56,6 +56,8 @@ fn full() -> AsioSnapshot {
             locked: true,
             latency_ms: 71.125,
             device_latency_ms: Some(1.3333),
+            stamp_delay_ms: Some(84.312),
+            min_delay_ms: Some(35.979),
             offset_ms: -2.5,
             slew_eta_s: Some(45.5),
             underruns: 1,

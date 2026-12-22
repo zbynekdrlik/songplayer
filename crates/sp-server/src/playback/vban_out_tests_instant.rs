@@ -6,6 +6,7 @@
 
 use super::tests::{FakeClock, RecordingSink, active_config};
 use super::*;
+use crate::playback::asio_out::round_ms;
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::vban_packet::VBAN_HEADER_LEN;
 use sp_core::audio_outputs::{RateChoice, SUPPORTED_RATES, VbanSampleFormat};
@@ -80,14 +81,45 @@ pub(super) fn instant_ms(out: &VbanOut) -> f64 {
     (peak.1 - stamp) / 1e4
 }
 
+/// #289 step 4's requirement for VBAN: the seeded entry's sound leaves at the
+/// instant it left before, at every rate, with the low-latency switch off and
+/// on, and nowhere at a delay the output cannot play.
 #[test]
-fn the_instants_before_step_4() {
+fn a_seeded_entry_plays_at_its_old_instant() {
+    use crate::playback::audio_out_seed::vban_hidden_ms;
     assert_eq!(BEFORE.map(|(rate, ..)| rate), SUPPORTED_RATES);
     for (rate, off, on) in BEFORE {
         for (low, want) in [(false, off), (true, on)] {
-            let out = VbanOut::for_entry_at(&entry(rate), 48_000, low).unwrap();
-            let ms = instant_ms(&out);
-            assert!((ms - want).abs() < 0.001, "{rate} {low}: {ms}");
+            for own in [0.0, 40.0] {
+                let mut entry = entry(rate);
+                entry.delay_ms = round_ms(own + vban_hidden_ms(rate, low));
+                let out = VbanOut::for_entry(&entry, 48_000).unwrap();
+                let ms = instant_ms(&out);
+                assert!(
+                    (ms - want - own).abs() < 0.03,
+                    "{rate} {low} {own}: {ms} for {want}"
+                );
+            }
         }
+    }
+}
+
+/// Equal delays leave together, whatever the rate; a shorter one than the
+/// output can play leaves at the least one.
+#[test]
+fn a_delay_counts_from_the_stamp_whatever_the_rate() {
+    for rate in SUPPORTED_RATES {
+        let of = |delay_ms| {
+            let mut entry = entry(rate);
+            entry.delay_ms = delay_ms;
+            VbanOut::for_entry(&entry, 48_000).unwrap()
+        };
+        let ms = instant_ms(&of(85.0));
+        assert!((ms - 85.0).abs() < 0.03, "{rate}: {ms}");
+        let shortest = of(0.0);
+        let least = shortest.timing().least_100ns as f64 / 1e4;
+        let ms = instant_ms(&shortest);
+        assert!((ms - least).abs() < 0.03, "{rate}: {ms} for {least}");
+        assert!((15.0..=17.8).contains(&least), "{rate}: {least}");
     }
 }

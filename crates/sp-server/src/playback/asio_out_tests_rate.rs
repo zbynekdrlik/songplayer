@@ -20,7 +20,7 @@ const SLOT: i64 = 333_333;
 const NETWORK: u32 = 96_000;
 
 fn entry() -> OutputEntry {
-    OutputEntry::asio(
+    fake::from_before(OutputEntry::asio(
         "out-2",
         "SoundGrid",
         AsioDest {
@@ -28,7 +28,7 @@ fn entry() -> OutputEntry {
             channels: [0, 1],
             loop_check: false,
         },
-    )
+    ))
 }
 
 /// The output as the outputs task builds it: held against the network.
@@ -357,6 +357,7 @@ fn only_an_asio_output_is_held_against_the_network_rate() {
         DanteDest {
             device: "songplayer".into(),
             ip: "10.0.0.5".into(),
+            latency_ms: None,
         },
     );
     assert_eq!(

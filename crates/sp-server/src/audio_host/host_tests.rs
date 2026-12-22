@@ -47,7 +47,7 @@ fn spec() -> AsioSpec {
         id: "out-2".into(),
         driver: "Waves SoundGrid".into(),
         channels: [0, 1],
-        delay_ms: 0,
+        delay: crate::playback::asio_out::OutputDelay::Stamp(85.0),
         loop_check: false,
         network_rate: None,
     }

@@ -45,7 +45,7 @@ async fn get_program_lists_every_output_with_its_telemetry() {
     assert_eq!(json["audio_network_rate"], 48_000);
     let out = Arc::new(VbanOut::for_destination(
         VbanFormat::new(96_000, VbanSampleFormat::Int24).unwrap(),
-        400_000,
+        106.667,
     ));
     out.set_config(active_config(&["127.0.0.1:6980"]));
     for i in 0..=out.bound() as i64 {
@@ -53,7 +53,7 @@ async fn get_program_lists_every_output_with_its_telemetry() {
     }
     let mut fast = foh("out-1");
     fast.rate = RateChoice::Fixed(96_000);
-    fast.delay_ms = 40;
+    fast.delay_ms = 106.667;
     let mut off = foh("out-2");
     off.enabled = false;
     let outputs = state.program_bus.outputs();
@@ -90,12 +90,11 @@ async fn get_program_lists_every_output_with_its_telemetry() {
     assert_eq!(o["rate"], 96_000);
     assert_eq!(o["format"], "int24");
     assert_eq!(o["channels"], 2);
-    assert_eq!(o["delay_ms"], 40);
+    assert_eq!(o["delay_ms"], 106.667);
+    assert_eq!(o["min_delay_ms"], 17.708);
+    assert_eq!(o["vban"]["gaps"], 0);
     let latency = o["latency_ms"].as_f64().unwrap();
-    assert!(
-        (latency - (66.6666 + 40.0 + 16.6667)).abs() < 1e-3,
-        "{latency}"
-    );
+    assert!((latency - 106.667).abs() < 1e-3, "{latency}");
     assert_eq!(o["blocks_dropped"], 1);
     assert_eq!(o["blocks_sent"], 0);
     assert_eq!(o["vban"]["stream_name"], "sp-program");
@@ -197,7 +196,6 @@ async fn get_program_names_a_stored_entry_it_could_not_read() {
 async fn get_program_reports_the_vban_threads_late_packets() {
     use crate::playback::vban_out::VbanSender;
     use crate::playback::vban_out::tests::{FakeClock, RecordingSink};
-    use crate::playback::vban_packet::VBAN_SEND_LATENCY_100NS;
     let state = test_state().await;
     let vban = Arc::new(VbanOut::new());
     vban.set_config(active_config(&["127.0.0.1:6980"]));
@@ -214,10 +212,15 @@ async fn get_program_reports_the_vban_threads_late_packets() {
 
     let due: i64 = 17_907_771_311_333_333;
     // The thread reaches the block's packet 0 12 ms after it was due.
-    let sent = due + VBAN_SEND_LATENCY_100NS + 120_000;
+    let sent = due + vban.timing().first_100ns + 120_000;
     let mut clock = FakeClock::at(sent);
     let mut sink = RecordingSink::on(&clock);
-    VbanSender::default().send_block(&vban, &ProgramBlock::silence(due), &mut sink, &mut clock);
+    VbanSender::for_out(&vban).send_block(
+        &vban,
+        &ProgramBlock::silence(due),
+        &mut sink,
+        &mut clock,
+    );
     let json = get_program(&state).await;
     let utc_ms = sent.div_euclid(10_000);
     let v = &json["outputs"][0]["vban"];
@@ -332,28 +335,6 @@ async fn an_asio_entry_off_windows_waits_and_says_why() {
     ] {
         assert!(a["loop"].get(key).is_some(), "asio.loop.{key}");
     }
-}
-
-/// #289: `audio_low_latency` at the top level — the switch the outputs were
-/// last applied with — and a VBAN output's `latency_ms` built with it.
-#[tokio::test]
-async fn get_program_shows_the_low_latency_switch() {
-    let state = test_state().await;
-    let json = get_program(&state).await;
-    assert_eq!(json["audio_low_latency"], false, "off by default");
-    let outputs = state.program_bus.outputs();
-    let entry = foh("out-1");
-    let out = Arc::new(VbanOut::for_entry_at(&entry, 48_000, true).unwrap());
-    outputs.replace(vec![RunningOutput {
-        entry,
-        built_rate: 48_000,
-        sink: Some(OutputSink::Vban(out)),
-        error: None,
-    }]);
-    outputs.set_low_latency(true);
-    let json = get_program(&state).await;
-    assert_eq!(json["audio_low_latency"], true);
-    assert_eq!(json["outputs"][0]["latency_ms"], 15.0);
 }
 
 /// #403: each output shows its own gain, and `ndi` the gain of NDI
