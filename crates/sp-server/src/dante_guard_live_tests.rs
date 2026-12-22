@@ -255,3 +255,88 @@ fn an_unchanged_list_of_addresses_is_the_same_one() {
     g.observe(|| Ok(vec![])).unwrap();
     assert!(g.adapters().unwrap().is_empty());
 }
+
+/// Review of #382: a name Windows does not know (a typo, a renamed adapter)
+/// with the address beside it: the address is refused like a typed one, with
+/// the subnet of the adapter that holds it, and nothing is guessed.
+#[test]
+fn an_unknown_adapters_typed_address_is_still_refused() {
+    let lan = at("Ethernet 4", "10.77.9.21", 23);
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante7O"), "10.77.7.21")]);
+    let v = g
+        .observe(|| Ok(vec![lan.clone(), at("Dante70", "10.77.7.21", 24)]))
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    assert!(!v.known, "the named adapter was never seen");
+    // Its address gone: as a typed one, the last subnet is kept.
+    let v = g.observe(|| Ok(vec![lan.clone()])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    // Never held by anybody: itself alone.
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante70"), "10.77.7.21")]);
+    let v = g.observe(|| Ok(vec![lan.clone()])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.21/32"]);
+    assert!(!v.known);
+    // Seen once, the adapter decides and its typed address no more.
+    let v = g
+        .observe(|| Ok(vec![lan.clone(), at("Dante70", "10.88.7.21", 24)]))
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["10.88.7.0/24"]);
+    assert!(v.known);
+    // Gone again: its card is known by the kept subnet.
+    let v = g.observe(|| Ok(vec![lan])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.88.7.0/24"]);
+    assert!(v.known);
+}
+
+/// Review of #382: the switch port gave the Dante adapter a lease of the LAN.
+/// Only that one address is refused, the dashboard on the LAN adapter lives,
+/// and the LAN's subnet is never kept.
+#[test]
+fn a_lan_lease_on_the_named_adapter_never_refuses_the_lan() {
+    let lan = at("Ethernet 4", "10.77.9.21", 23);
+    let dante = at("Dante70", "10.77.7.21", 24);
+    let lease = at("Dante70", "10.77.9.50", 23);
+    let peer: SocketAddr = "10.77.8.5:50000".parse().unwrap();
+    let on = |ip: &str| -> SocketAddr { format!("{ip}:8920").parse().unwrap() };
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    g.observe(|| Ok(vec![lan.clone(), dante.clone()])).unwrap();
+    let v = g.observe(|| Ok(vec![lan.clone(), lease.clone()])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24", "10.77.9.50/32"]);
+    assert!(!g.refuse(Side::Http, Ok(on("10.77.9.21")), peer));
+    assert!(g.refuse(Side::Http, Ok(on("10.77.9.50")), peer));
+    // The lease is gone: its address with it, the Dante subnet stays.
+    let v = g.observe(|| Ok(vec![lan.clone()])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    // The lease came while the LAN adapter had none (nobody shares it yet);
+    // the LAN is back: its subnet is dropped, with the lease or without.
+    for with_lease in [true, false] {
+        let g = DanteGuard::default();
+        g.configure(vec![], vec![dest(Some("Dante70"), "10.77.9.50")]);
+        g.observe(|| Ok(vec![lease.clone()])).unwrap();
+        let mut pc = vec![lan.clone()];
+        pc.extend(with_lease.then(|| lease.clone()));
+        let v = g.observe(|| Ok(pc.clone())).unwrap();
+        assert_eq!(shown(&v.refused), ["10.77.9.50/32"], "{with_lease}");
+        assert!(!g.refuse(Side::Http, Ok(on("10.77.9.21")), peer));
+    }
+}
+
+/// Review of #382: the LAN adapter's own name typed by mistake, on a PC whose
+/// other adapter is on the LAN too: that one still serves the dashboard.
+#[test]
+fn the_lan_adapters_name_leaves_the_other_lan_address_served() {
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Ethernet 4"), "")]);
+    let v = g
+        .observe(|| {
+            Ok(vec![
+                at("Ethernet 4", "10.77.9.21", 23),
+                at("Wi-Fi", "10.77.9.60", 23),
+            ])
+        })
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.9.21/32"]);
+}
