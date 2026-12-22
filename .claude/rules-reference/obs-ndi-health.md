@@ -365,12 +365,25 @@ OBS takes part.
     OBS once moved the sound by one picture, this cannot.
   - **Counting.** Every slot must hold one picture and exactly 1600 samples.
     `missing`, `short`, `doubled`, `out_of_order` and `off_grid` are counted
-    and listed with their time. Any one fails the take, is never repaired (a
-    hole stays a hole, silence in the sound) and is never retaken.
-    `receiver.*_dropped` are the SDK's own drops: a gap WITH drops is the
-    recorder's (a starved PC), one without came from the sender or the
-    network. It fails either way.
-  - **`arrival` min / max ms** (arrival minus stamp) is for reading only.
+    and listed with their time. Any one keeps the take from passing and is
+    never repaired (a hole stays a hole, silence in the sound).
+  - **Faults the output did not make** (`excuseOf`, `e2e/av-sync-recorder.ts`):
+    the take is `cannot_measure`, names the cause and is taken again. A single
+    fault that neither explains fails the take at once.
+    - The recorder's own losses, counted from the first picture and sound on:
+      `receiver.video_dropped` / `audio_dropped` (the SDK, not read in time)
+      and `queue_dropped` (the downscale runs on its own thread behind a queue
+      of 15 pictures, `worker.rs`; a full queue loses the picture and counts
+      it). They explain `missing` only, on their own side, and at most as many
+      as were lost.
+    - A step of the fleet clock (`clock.rs`, `clock_steps`): both sides jump
+      between the same two slots AND arrival minus stamp moves by the size of
+      the jump for good. SongPlayer relabels on a date step (`genlock.md`), so
+      a boundary that was never sent leaves the same hole in both sides, but
+      the arrivals then stay where they were, and the take fails. `left`
+      counts the faults that remain once the step is taken back.
+  - **`arrival` min / max ms** (arrival minus stamp). The arrival is read on a
+    monotonic clock set to UTC at the start, so it never steps.
   - **File:** Matroska, raw I420 320×180 (luma in video range) + 32-bit float
     PCM, times in 100 ns; about 60 MB for 20 s. `A_PCM/FLOAT/IEEE` is the
     codec id ffmpeg knows.
@@ -383,8 +396,9 @@ OBS takes part.
     and firewall. It makes no sender and no finder: it connects to
     `ndi.discoverable.address`, refuses one in `--off-subnet`
     (10.77.7.0/24, `DANTE_SUBNET` in `e2e/av-sync-recorder.ts`) and reads its
-    OWN UDP / TCP endpoints every second; one in that subnet ends the take by
-    name. A report without that proof is refused. Not shown by it: a multicast
+    OWN UDP / TCP endpoints every second and once after the last frame; one in
+    that subnet ends the take by name. The IPv6 tables count by the IPv4
+    address a socket is mapped to. A report without that proof is refused. Not shown by it: a multicast
     packet from a wildcard socket (dstack's firewall group on the Dante leg
     blocks those).
   - **Process.** `windowsHide`, BELOW_NORMAL (set by itself and by the gate),
@@ -398,15 +412,17 @@ OBS takes part.
     30 fps, −21 ms at 23.976 / 24 fps, −24 ms at 25 fps blended (#251)
     (measured with synthetic takes through the real SDK and analysis,
     22.12.2026). All inside 40 ms.
-- **Takes (max 3).** A take is repeated only in two cases:
+- **Takes (max 3).** A take is repeated only in these cases:
   - `/api/v1/mix` shows a different `video_id` after the take (then there is
-    nothing to compare, but a stamp fault still fails it, `takeVerdict`);
+    nothing to compare, but a stamp fault still counts, `takeVerdict`);
+  - every stamp fault has a cause outside the output (above); the song stays;
   - the result was `cannot_measure` with `unmeasurable_sides == ["video"]`
     (the picture alone: a still or overlaid video). Then the playlist is
     `/skip`ped to the next song first. The skip moves the playlist position
     and is not undone.
 
-  A `fail` is never retaken. Neither is an audio-side `cannot_measure`, which
+  The last take must pass, whatever kept it from measuring. A `fail` is never
+  retaken. Neither is an audio-side `cannot_measure`, which
   can be a real audio fault. A retake starts only while a worst-case take
   still fits the test's time (`RETAKE_BEFORE_MS` = `TEST_TIMEOUT_MS` −
   `WORST_TAKE_MS` − 10 s). `classifyAvSyncRun` requires the analysis' JSON and

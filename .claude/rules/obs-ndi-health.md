@@ -69,22 +69,22 @@ The full text of this rule is in `.claude/rules-reference/obs-ndi-health.md`, wh
   - 337: Rule: no change to decode, pacing, the mixer, NDI or the audio path merges unless this gate is green.
     - 345: **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's "Feature-level Playwright (post-deploy spec)" step…
     - 356: The recorder (#415): `sp_program_recorder`, crate `crates/sp-recorder` (placement by stamp, the counts, Dante, what it cannot see, why a true zero reads −17 to −24 ms)
-    - 401: Takes (max 3): what is repeated and what never
-    - 414: Evidence of a take that did not pass (a public artifact)
-    - 421: `afterAll`
-    - 426: **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
-    - 431: **Analysis:** `scripts/av_sync_check.py` runs under the gate's OWN venv (`SP_AVSYNC_PYTHON` =…
-    - 526: ffmpeg window decode: `-copyts` with `-ss`/`-t` as INPUT options (before `-i`).
-    - 536: Never hardcode the AAC priming subtraction.
-    - 541: **Verdict / exit:** - `pass` (0): |A/V| ≤ 40 ms and 0 dropouts. - `fail` (1): |A/V| > 40 ms or any dropout. - `cannot_measure` (2): low…
-    - 546: **Reading the output:** the CI log shows the full JSON and one line: `AV-SYNC status=… analysed_from_s=… av_ms=… audio_corr=… rate_ppm=……
-    - 587: Clock-rate drift is COMPENSATED before the audio verdict (#147, `av_sync_warp.py`).
-    - 620: Per-segment profile — drift vs jump (diagnostics only, #147).
-    - 718: **Tested:** the pure functions are covered by pytest on synthetic click-train plus flash-frame fixtures in Eval Checks (numpy only). - The…
-    - 761: **Blind spot:** the reference is the sidecar pair itself.
-    - 763: Unverified until the first box run:
-    - 768: **Do not "fix" a red gate** by raising 40 ms, lowering 0.9/0.95, or skipping on exit 2.
-- 771: The A/V gate's playlist (#285, 1.11.2026)
+    - 415: Takes (max 3): what is repeated and what never
+    - 430: Evidence of a take that did not pass (a public artifact)
+    - 437: `afterAll`
+    - 442: **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
+    - 447: **Analysis:** `scripts/av_sync_check.py` runs under the gate's OWN venv (`SP_AVSYNC_PYTHON` =…
+    - 542: ffmpeg window decode: `-copyts` with `-ss`/`-t` as INPUT options (before `-i`).
+    - 552: Never hardcode the AAC priming subtraction.
+    - 557: **Verdict / exit:** - `pass` (0): |A/V| ≤ 40 ms and 0 dropouts. - `fail` (1): |A/V| > 40 ms or any dropout. - `cannot_measure` (2): low…
+    - 562: **Reading the output:** the CI log shows the full JSON and one line: `AV-SYNC status=… analysed_from_s=… av_ms=… audio_corr=… rate_ppm=……
+    - 603: Clock-rate drift is COMPENSATED before the audio verdict (#147, `av_sync_warp.py`).
+    - 636: Per-segment profile — drift vs jump (diagnostics only, #147).
+    - 734: **Tested:** the pure functions are covered by pytest on synthetic click-train plus flash-frame fixtures in Eval Checks (numpy only). - The…
+    - 777: **Blind spot:** the reference is the sidecar pair itself.
+    - 779: Unverified until the first box run:
+    - 784: **Do not "fix" a red gate** by raising 40 ms, lowering 0.9/0.95, or skipping on exit 2.
+- 787: The A/V gate's playlist (#285, 1.11.2026)
 
 <!-- rules-split 593c5245 17bfae39 5edf5b42 9ce6bc9e a2f2de0c 9b212fd3 82bfb0f7 ed83a008 c394a9a8 932870e4 8c236950 21f37679 -->
 
