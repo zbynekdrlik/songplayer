@@ -58,6 +58,7 @@ fn the_time_left_is_seconds_under_two_minutes_then_minutes() {
 fn a_faults_cause_reads_in_slovak() {
     assert_eq!(fault_cause_sk("deficit"), "v zásobníku chýbal zvuk");
     assert_eq!(fault_cause_sk("excess"), "zásobník by pretiekol");
+    assert_eq!(fault_cause_sk("missing"), "chýbal kúsok programu");
     assert_eq!(fault_cause_sk("later"), "neznámy dôvod");
 }
 

@@ -145,7 +145,7 @@ fn every_fixed_word_reads_back_as_itself() {
         s.status.sample_type = sample.name();
         assert_eq!(through_json(&s).status.sample_type, sample.name());
     }
-    for cause in ["prime", "deficit", "excess"] {
+    for cause in ["prime", "deficit", "excess", "missing"] {
         let mut s = full();
         s.status.last_hard_recentre = Some(HardRecentre {
             cause,

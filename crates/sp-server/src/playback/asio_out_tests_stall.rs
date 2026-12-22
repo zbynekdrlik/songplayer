@@ -54,6 +54,8 @@ struct Rig {
     /// From this block on the program holds −[`LEVEL`]: what a hole hides
     /// must show, a constant would sound the same across it.
     flip: i64,
+    /// How far the program's wall stepped (the card's time did not).
+    stepped: i64,
 }
 
 impl Rig {
@@ -69,12 +71,13 @@ impl Rig {
             callbacks: 0,
             wake: T0 + wait,
             flip: i64::MAX,
+            stepped: 0,
         }
     }
 
     fn step(&mut self, at: i64, block: Option<ProgramBlock>) {
         // The card's callbacks due by then (128 frames: 1.3333 ms).
-        let due = (at - T0) * 3 / 40_000;
+        let due = (at - self.stepped - T0) * 3 / 40_000;
         self.card.drain((due - self.callbacks) as u32);
         self.callbacks = due;
         self.wake = at
@@ -270,6 +273,84 @@ fn the_first_block_starts_on_a_fade() {
     let mut r = Rig::new(0);
     r.steady(1, 20);
     assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+}
+
+/// The hard re-centres and the last one's cause, as the API serves them.
+fn hard(r: &Rig) -> (u64, serde_json::Value) {
+    let s = r.json();
+    let n = s["hard_recentres"].as_u64().unwrap();
+    (n, s["last_hard_recentre"]["cause"].clone())
+}
+
+/// A boundary that never comes while the output still lags after a stall:
+/// the ring holds far over the floor, so nothing is inserted (the hole
+/// shortens the lag), but the program changes: a fade out and in, counted.
+#[test]
+fn a_boundary_missing_while_the_output_lags_is_faded_and_counted() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    for k in 60..70 {
+        r.hand(ahead(60) + 330 * MS, k);
+    }
+    r.steady(70, 100);
+    let lag = r.out.snapshot().status.offset_ms;
+    r.flip = 101;
+    r.steady(101, 170);
+    let s = r.out.snapshot().status;
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+    assert_eq!(hard(&r), (1, "missing".into()));
+    assert_eq!((r.card.underruns, s.late_blocks), (0, 1), "{s:?}");
+    let silences = r.silences();
+    assert_eq!(silences.len(), 2, "{silences:?}");
+    assert!(silences[1] < 600, "the change's window only: {silences:?}");
+    assert!((30.0..36.0).contains(&(lag - s.offset_ms)), "{lag} {s:?}");
+}
+
+/// The same hole made by a queue that drops a block of the burst, and on an
+/// output whose delay keeps it over the floor.
+#[test]
+fn a_block_dropped_in_a_burst_or_on_a_delayed_output_is_faded_and_counted() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    r.flip = 66;
+    for k in (60..70).filter(|k| *k != 65) {
+        r.hand(ahead(60) + 330 * MS, k);
+    }
+    r.steady(70, 100);
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+    assert_eq!(hard(&r), (1, "missing".into()));
+
+    let mut r = Rig::new(300);
+    r.steady(1, 60);
+    r.flip = 61;
+    r.steady(61, 100);
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+    assert_eq!(hard(&r), (1, "missing".into()));
+}
+
+/// The program's wall steps: the stamps and the hand-offs jump together,
+/// the ring keeps what it held. No audio is missing: no fault, and the
+/// jump of the program is still under fades.
+#[test]
+fn a_step_of_the_wall_is_no_missing_boundary() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    r.stepped = 5 * SLOT;
+    r.wake += r.stepped;
+    r.flip = 65;
+    r.steady(65, 130);
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+    assert_eq!(hard(&r), (0, serde_json::Value::Null));
+    assert_eq!(r.card.underruns, 0);
+}
+
+/// The blocks that come one by one are never a hole: no fade, no silence.
+#[test]
+fn a_program_without_a_hole_is_never_faded() {
+    let mut r = Rig::new(0);
+    r.steady(1, 200);
+    assert_eq!(r.silences(), Vec::<usize>::new());
+    assert_eq!(hard(&r), (0, serde_json::Value::Null));
 }
 
 /// Three boundaries that never come: the ring runs down, one silence, and
