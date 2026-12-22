@@ -65,8 +65,8 @@ pub(super) fn DanteFields(
             />
         </label>
         // #382: named, the output follows the adapter's address.
-        <label title="Názov karty vo Windows. Výstup potom ide z jej adresy IP, aj keď sa zmení. Celá karta tým patrí sieti Dante: MediaPlayer na nej nepovolí ovládanie ani NDI.">
-            "Sieťová karta (napr. Dante70)"
+        <label title="Názov adaptéra vo Windows. Výstup potom ide z jeho adresy IP, aj keď sa zmení. Celý adaptér tým patrí sieti Dante: MediaPlayer na ňom nepovolí ovládanie ani NDI.">
+            "Sieťový adaptér (napr. Dante70)"
             <input
                 type="text"
                 autocomplete="off"
@@ -86,7 +86,7 @@ pub(super) fn DanteFields(
                 }
             />
         </label>
-        <label title="S názvom sieťovej karty netreba; vyberá jednu z viacerých adries karty.">
+        <label title="S názvom sieťového adaptéra netreba; vyberá jednu z viacerých adries adaptéra.">
             "IP adresa tohto PC"
             <input
                 type="text"

@@ -314,19 +314,19 @@ fn a_wait_for_the_adapter_names_what_is_missing() {
     let texts = [
         (
             "no_adapter",
-            "sieťová karta s týmto názvom v počítači nie je",
+            "sieťový adaptér s týmto názvom v počítači nie je",
         ),
         (
             "no_address",
-            "sieťová karta Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",
+            "sieťový adaptér Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",
         ),
         (
             "many_addresses",
-            "sieťová karta má viac adries IP — doplň tú, na ktorej má Dante bežať",
+            "sieťový adaptér má viac adries IP — doplň tú, na ktorej má Dante bežať",
         ),
         (
             "address_changed",
-            "sieťová karta Dante dostala inú adresu IP — výstup sa spúšťa na nej",
+            "sieťový adaptér Dante dostal inú adresu IP — výstup sa spúšťa na nej",
         ),
     ];
     for (code, text) in texts {

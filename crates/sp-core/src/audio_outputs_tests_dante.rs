@@ -174,6 +174,6 @@ fn an_adapter_name_is_bounded_and_has_no_control_character() {
     let refused = validate_list(&[on_nic("Dante\n70", "")]).unwrap_err();
     assert_eq!(
         refused.sk(),
-        "Výstup 1 (out-4): pole „sieťová karta“ obsahuje nepovolený znak"
+        "Výstup 1 (out-4): pole „sieťový adaptér“ obsahuje nepovolený znak"
     );
 }

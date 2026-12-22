@@ -396,7 +396,7 @@ pub(crate) fn field_sk(field: &'static str) -> &'static str {
         "asio" => "nastavenie ASIO",
         "asio.driver" => "ovládač",
         "asio.channels" => "kanály",
-        "dante.nic" => "sieťová karta",
+        "dante.nic" => "sieťový adaptér",
         _ => field,
     }
 }

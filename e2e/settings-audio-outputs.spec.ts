@@ -1125,7 +1125,7 @@ test("a Dante output without its adapter's address says it starts by itself (#38
   expect(held.ok()).toBe(true);
   await openSettings(page);
   await expect(page.locator('[data-testid="audio-output-state"]')).toContainText(
-    "sieťová karta Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",
+    "sieťový adaptér Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",
     { timeout: 10000 },
   );
   expect(realConsoleErrors()).toEqual([]);
