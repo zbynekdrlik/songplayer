@@ -733,8 +733,13 @@ impl AsioWorker {
         });
     }
 
-    /// Process shutdown: release the driver; no step opens it again.
-    pub fn shutdown(&mut self, device: &mut dyn AsioDevice) {
+    /// The output stops: play what the card still has out under a fade
+    /// (`asio_out_stop.rs`), then release the driver; no step opens it again.
+    pub fn shutdown(&mut self, device: &mut dyn AsioDevice, clock: &mut dyn VbanClock) {
+        if let State::Running(run) = &mut self.state {
+            let ticking = run.clock_base && device.consumed_frames() > run.consumed_at_prime;
+            stop::fade_out(run, device, clock, ticking);
+        }
         device.close();
         self.state = State::Closed {
             retry_at_100ns: NEVER,
@@ -869,7 +874,7 @@ pub fn run_asio_worker(out: &AsioOut, device: &mut dyn AsioDevice, clock: &mut d
         };
         wait_100ns = worker.step(out, device, clock.now_100ns(), block);
     }
-    worker.shutdown(device);
+    worker.shutdown(device, clock);
     drop(running);
     info!(id = %out.id, driver = %out.driver, "asio output: stopped");
 }
@@ -879,6 +884,8 @@ mod feed;
 use feed::{Hard, WARN_EVERY_100NS, log_hard, process};
 #[path = "asio_out_delay.rs"]
 mod delay;
+#[path = "asio_out_stop.rs"]
+mod stop;
 pub use delay::{OutputDelay, ms_of, ms_to_100ns, round_ms};
 #[path = "asio_out_events.rs"]
 mod events;

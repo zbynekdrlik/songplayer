@@ -403,7 +403,7 @@ fn shutdown_closes_the_driver_once_and_nothing_reopens_it() {
     let mut d = FakeDevice::answering(vec![Ok(dvs(96_000.0))]);
     let mut w = AsioWorker::new(T0);
     w.step(&o, &mut d, T0, None);
-    w.shutdown(&mut d);
+    w.shutdown(&mut d, &mut FakeClock::at(T0));
     assert_eq!(d.closes, 1);
     w.step(&o, &mut d, T0 + 3_600 * S, None);
     assert_eq!((d.opened.len(), d.closes), (1, 1));

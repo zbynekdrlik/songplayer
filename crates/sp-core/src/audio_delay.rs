@@ -31,6 +31,9 @@ pub const MAX_DANTE_LATENCY_MS: u32 = 100;
 /// this database again plays every output as it did.
 pub const LEGACY_AUDIO_OUTPUTS_KEY: &str = "audio_outputs";
 pub const LEGACY_LOW_LATENCY_KEY: &str = "audio_low_latency";
+/// The first of those as the move read it (`[]` for none): what an older
+/// version changed there since is told by it.
+pub const MOVED_AUDIO_OUTPUTS_KEY: &str = "audio_outputs_moved";
 
 /// The delay field's hint.
 pub const TOOLTIP_SK: &str = "Čas od značky obrazu po chvíľu, keď zvuk opustí výstupné \

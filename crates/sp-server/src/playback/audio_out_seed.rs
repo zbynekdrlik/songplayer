@@ -23,7 +23,9 @@
 //! written here, so it plays every output it knows as it did, without a step
 //! by hand. Under one key it would skip each entry whose delay has a fraction:
 //! silence. What is changed here afterwards it does not see, nor this version
-//! what it changes there.
+//! what it changes there: the move keeps the list it read beside
+//! ([`MOVED_AUDIO_OUTPUTS_KEY`]), and each start WARNs once, naming the
+//! outputs whose old entry is no longer that one ([`differing`]).
 //!
 //! Both writers hold the settings' write lock (`playlist_fx::WRITES`): a
 //! config `PUT` (`crate::rig`) reads the list and stores it whole.
@@ -31,10 +33,13 @@
 use std::collections::BTreeMap;
 
 use serde_json::value::RawValue;
-use sp_core::audio_delay::{LEGACY_AUDIO_OUTPUTS_KEY, LEGACY_LOW_LATENCY_KEY, in_range};
+use sp_core::audio_delay::{
+    LEGACY_AUDIO_OUTPUTS_KEY, LEGACY_LOW_LATENCY_KEY, MOVED_AUDIO_OUTPUTS_KEY, in_range,
+};
 use sp_core::audio_outputs::{OutputEntry, OutputType, PROGRAM_RATE, RateChoice, effective_rate};
 use sp_core::config::{SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS, audio_network_rate};
 use sqlx::SqlitePool;
+use tracing::warn;
 
 use crate::playback::asio_out::round_ms;
 use crate::playback::audio_out_config::parse_stored;
@@ -119,17 +124,31 @@ pub fn seeded(raw: &str, network_rate: u32, low_latency: bool) -> String {
     serde_json::to_string(&moved).unwrap_or_else(|_| raw.to_string())
 }
 
+/// The outputs that are not the same in two lists of an older version, as
+/// "id (name)": changed, removed or added. A field left out is its default.
+fn differing(moved: &str, now: &str) -> Vec<String> {
+    // Read like the move reads them; the rate is the same for both.
+    let read = |raw: &str| parse_stored(Some(&seeded(raw, PROGRAM_RATE, false))).entries;
+    let (moved, now) = (read(moved), read(now));
+    let gone = moved.iter().filter(|e| !now.contains(e));
+    let new = now.iter().filter(|e| !moved.iter().any(|m| m.id == e.id));
+    gone.chain(new)
+        .map(|e| format!("{} ({})", e.id, e.name))
+        .collect()
+}
+
 /// The settings the move reads.
 #[derive(Debug, Default)]
 struct Rows(Vec<(String, String)>);
 
 impl Rows {
     async fn read(pool: &SqlitePool) -> Result<Self, sqlx::Error> {
-        sqlx::query_as("SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)")
+        sqlx::query_as("SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?, ?)")
             .bind(SETTING_AUDIO_OUTPUTS)
             .bind(LEGACY_AUDIO_OUTPUTS_KEY)
             .bind(SETTING_AUDIO_NETWORK_RATE)
             .bind(LEGACY_LOW_LATENCY_KEY)
+            .bind(MOVED_AUDIO_OUTPUTS_KEY)
             .fetch_all(pool)
             .await
             .map(Self)
@@ -157,6 +176,21 @@ impl Rows {
         let raw = self.get(LEGACY_AUDIO_OUTPUTS_KEY)?;
         Some(seeded(raw, self.network_rate(), low))
     }
+
+    /// The move ran before: WARN when the old list is not the moved one.
+    fn warn_differing(&self) {
+        let Some(moved) = self.get(MOVED_AUDIO_OUTPUTS_KEY) else {
+            return;
+        };
+        let now = self.get(LEGACY_AUDIO_OUTPUTS_KEY).unwrap_or("[]");
+        let differ = differing(moved, now).join(", ");
+        if !differ.is_empty() {
+            warn!(
+                differ,
+                "audio outputs: changed under an older version after their delays were moved - that change is not used here, set it in the dashboard"
+            );
+        }
+    }
 }
 
 /// The stored list and the network rate as the outputs task runs them.
@@ -166,20 +200,29 @@ pub async fn present(pool: &SqlitePool) -> Result<(Option<String>, u32), sqlx::E
 }
 
 /// The move (see the module doc); the outputs task runs it at its start.
-/// `Some((before, after))` when it moved a list now.
+/// `Some((before, after))` when it moved a list now; the moved list and the
+/// copy of the old one are stored together or not at all.
 pub async fn seed_outputs(pool: &SqlitePool) -> Result<Option<(String, String)>, sqlx::Error> {
     let _held = WRITES.lock().await;
     let rows = Rows::read(pool).await?;
     let list = rows.list();
+    let before = rows.get(LEGACY_AUDIO_OUTPUTS_KEY).map(str::to_string);
+    let mut tx = pool.begin().await?;
     let done = sqlx::query("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)")
         .bind(SETTING_AUDIO_OUTPUTS)
         .bind(list.as_deref().unwrap_or("[]"))
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     if done.rows_affected() == 0 {
+        rows.warn_differing();
         return Ok(None);
     }
-    let before = rows.get(LEGACY_AUDIO_OUTPUTS_KEY).map(str::to_string);
+    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
+        .bind(MOVED_AUDIO_OUTPUTS_KEY)
+        .bind(before.as_deref().unwrap_or("[]"))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(before.zip(list))
 }
 

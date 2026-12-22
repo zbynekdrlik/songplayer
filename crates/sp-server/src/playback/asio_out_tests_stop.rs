@@ -86,7 +86,8 @@ impl AsioDevice for Scene {
         self.card.start(ring)
     }
     fn poll(&mut self) -> DeviceEvents {
-        if self.stopped_at == 0 {
+        let stopped = self.stopped_at > 0;
+        if !stopped {
             let now = self.now.fetch_add(STEP, Ordering::SeqCst) + STEP;
             if self.blocks == self.stop_after {
                 self.out.discard();
@@ -102,7 +103,7 @@ impl AsioDevice for Scene {
         }
         self.play();
         let mut ev = self.card.poll();
-        ev.reset = self.stopped_at > 0 && self.then == Then::Reset;
+        ev.reset = stopped && self.then == Then::Reset;
         ev
     }
     fn consumed_frames(&self) -> u64 {
@@ -191,14 +192,12 @@ fn a_stopped_output_fades_out_before_its_driver_closes() {
         assert!(steepest < 0.0045, "{card:?}: {steepest}");
         let silent = left.iter().rev().take_while(|x| x.abs() < 1e-6).count();
         assert!(silent >= card.2 as usize, "{card:?}: {silent} frames after");
-        // Nothing of the program is dropped: 12 blocks, less the hold's fade.
+        // All 12 blocks play, less half of each fade and the few ms the
+        // resampler still holds.
         let sound: f32 = left.iter().sum::<f32>() / 0.5;
         let fed = 12.0 * 1_600.0 * card.0 as f32 / 48_000.0;
-        let hold = card.0 as f32 / 200.0;
-        assert!(
-            (sound - fed).abs() < 2.0 * hold,
-            "{card:?}: {sound} of {fed}"
-        );
+        let lost_ms = (fed - sound) * 1_000.0 / card.0 as f32;
+        assert!((5.0..12.0).contains(&lost_ms), "{card:?}: {lost_ms} ms");
         assert_eq!(scene.card.underruns, 0, "{card:?}");
         let took = scene.closed_at - scene.stopped_at;
         assert!(took < 300 * MS, "{card:?}: {took}");
@@ -206,8 +205,8 @@ fn a_stopped_output_fades_out_before_its_driver_closes() {
 }
 
 /// The successor of the same device waits 2 s for it (`asio_state::BACKOFF_S`)
-/// and the ASIO host's exit 2 s: a long delay is cut after 1 s, as is a card
-/// that stopped, or asks for a reset, at once.
+/// and the ASIO host's exit 2 s: a long delay is cut after 1 s, a card that
+/// died or asks for a reset is not waited for.
 #[test]
 fn the_fade_out_never_holds_the_driver_long() {
     let card = (96_000.0, 128, 128);
@@ -219,7 +218,7 @@ fn the_fade_out_never_holds_the_driver_long() {
     assert!((1_000..=1_020).contains(&long), "{long}");
     let dead = took(120.0, 12, true, Then::Dead);
     assert!(dead <= 100, "{dead}");
-    assert_eq!(took(120.0, 12, true, Then::Reset), 0);
+    assert_eq!(took(120.0, 12, true, Then::Reset), 10, "one poll");
     // Never a tick (waiting for its clock), and nothing played yet.
     assert_eq!(took(120.0, 90, false, Then::Plays), 0);
     assert_eq!(took(120.0, 0, true, Then::Plays), 0);
