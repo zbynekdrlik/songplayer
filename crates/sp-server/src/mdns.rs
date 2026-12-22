@@ -122,7 +122,7 @@ pub(crate) fn select_lan_ipv4(
 // exercisable on a real host, and the pure `select_lan_ipv4` it feeds is
 // mutation-covered.
 #[cfg_attr(test, mutants::skip)]
-fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
+pub(crate) fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
     match if_addrs::get_if_addrs() {
         Ok(ifaces) => ifaces
             .into_iter()

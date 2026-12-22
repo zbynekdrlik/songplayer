@@ -161,6 +161,17 @@ pub enum TransitionMode {
 }
 
 impl TransitionMode {
+    /// The stored words, the default first.
+    pub const NAMES: [&'static str; 2] = ["fade", "cut"];
+
+    /// The stored word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fade => "fade",
+            Self::Cut => "cut",
+        }
+    }
+
     /// `fade` / `cut` (trimmed); anything else, or no value, is none (the
     /// default fade). #221 L5: the retired `obs` (follow cg OBS's scene
     /// transition) is no choice any more and reads as none too.

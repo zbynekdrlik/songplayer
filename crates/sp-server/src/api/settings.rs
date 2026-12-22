@@ -42,6 +42,9 @@
 //! - #404: `web_tls_name` takes `""` or one lower-case host name under a zone,
 //!   `acme_cf_token` (a secret) `""` or a token's shape
 //!   (`sp_core::web_tls::checked`); anything else refuses the PATCH.
+//! - #405: `rig_machine_name` takes `""` or one lower-case host label
+//!   (`sp_core::rig::checked`). The rig-service contract's config
+//!   (`crate::rig`) is written through [`prepare`] and [`store`] too.
 //!
 //! The workers read the settings from the database, never through this API,
 //! so they always see the secrets in clear.
@@ -130,6 +133,7 @@ pub async fn prepare_with(
         let value = sp_core::output_gain::checked(key, &value)?; // #403
         let value = sp_core::screen_share_airplay::checked(key, &value)?; // #364
         let value = sp_core::web_tls::checked(key, &value)?; // #404
+        let value = sp_core::rig::checked(key, &value)?; // #405
         let value = crate::downloader::format::checked(key, &value)?;
         let value = crate::peer::config::checked(pool, key, &value, &sent).await?;
         writes.push((key.clone(), value));
@@ -218,36 +222,46 @@ pub async fn update_settings(
             return (StatusCode::BAD_REQUEST, reason).into_response();
         }
     };
-    // #358: a switch into the PP profile loads PP's copy afresh, under the
-    // playlist sounds' write lock so no PUT lands between the two.
+    let held = crate::playback::playlist_fx::WRITES.lock().await;
+    match store(&state.pool, &writes, &held).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(why) => {
+            warn!("update_settings: {why} — nothing stored");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Store [`prepare`]d writes: all of them or none (#364 round 6), with what a
+/// change sets off. `_held` is the settings' write lock
+/// (`playlist_fx::WRITES`, #358: a switch into the PP profile loads PP's copy
+/// afresh and no playlist sound's PUT lands between the two); a caller that
+/// reads before it writes (#405) takes it before the read.
+pub async fn store(
+    pool: &SqlitePool,
+    writes: &[(String, String)],
+    _held: &tokio::sync::MutexGuard<'_, ()>,
+) -> Result<(), String> {
     use crate::playback::playlist_fx_profile::{enters_pp, read_profile, switch_loads};
-    let _held = crate::playback::playlist_fx::WRITES.lock().await;
     // The edits go BEFORE the setting is stored: a failed drop leaves the
     // profile where it was, so the next PATCH loads again.
-    if enters_pp(read_profile(&state.pool).await, &writes)
-        && let Err(e) = switch_loads(&state.pool).await
-    {
-        warn!("settings: loading PP's playlist sound failed: {e}");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    if enters_pp(read_profile(pool).await, writes) {
+        switch_loads(pool)
+            .await
+            .map_err(|e| format!("loading PP's playlist sound failed: {e}"))?;
     }
-    // #364 round 6: every write of the PATCH, or none
-    let mut tx = match state.pool.begin().await {
-        Ok(tx) => tx,
-        Err(e) => {
-            warn!("update_settings: starting the write failed: {e}");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    for (key, value) in &writes {
-        if let Err(e) = crate::db::models::set_setting(&mut *tx, key, value).await {
-            warn!("update_settings error for key {key}: {e} — nothing stored");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("starting the write failed: {e}"))?;
+    for (key, value) in writes {
+        crate::db::models::set_setting(&mut *tx, key, value)
+            .await
+            .map_err(|e| format!("writing {key} failed: {e}"))?;
     }
-    if let Err(e) = tx.commit().await {
-        warn!("update_settings: storing the PATCH failed: {e}");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
+    tx.commit()
+        .await
+        .map_err(|e| format!("storing the settings failed: {e}"))?;
     // #389 review: the push's body carries this gain, so PP pushes again (a
     // node that pushes nowhere ignores it).
     use sp_core::presentation_gain::SETTING_PRESENTATION_GAIN_DB;
@@ -257,7 +271,7 @@ pub async fn update_settings(
     {
         crate::peer::playlist_fx_push::changed();
     }
-    StatusCode::NO_CONTENT.into_response()
+    Ok(())
 }
 
 #[cfg(test)]

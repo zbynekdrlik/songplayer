@@ -24,7 +24,7 @@ mod cert;
 mod cloudflare;
 mod http;
 mod keeper;
-mod listener;
+pub(crate) mod listener;
 mod state;
 #[cfg(test)]
 pub(crate) mod test_certs;
@@ -284,7 +284,11 @@ impl Port {
         let guarded = GuardedListener::new(listener, self.guard, Side::Https);
         let tls = TlsListener::new(guarded, self.acceptor);
         let (state, mut stop) = (self.state, self.stop);
-        let served = axum::serve(tls, self.router)
+        // #405: the caller's address, as on :8920.
+        let service = self
+            .router
+            .into_make_service_with_connect_info::<crate::rig::caller::Caller>();
+        let served = axum::serve(tls, service)
             .with_graceful_shutdown(async move {
                 stopped(&mut stop).await;
                 state.unbound();
