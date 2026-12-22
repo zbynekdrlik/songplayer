@@ -282,3 +282,15 @@ fn the_margins_name_a_thin_and_a_late_block() {
     let min = s.margin_us.unwrap().min;
     assert!((-32_000..-20_000).contains(&min), "{min}");
 }
+
+/// An output that waits for its first block plays nothing and counts
+/// nothing: silence belongs to a block that is late.
+#[test]
+fn an_output_with_no_block_yet_makes_no_silence() {
+    let mut r = Rig::new(0);
+    while r.wake < T0 + 1_000 * MS {
+        r.step(r.wake, None);
+    }
+    let s = r.out.snapshot().status;
+    assert_eq!((r.card.ring_frames(), s.late_blocks), (0, 0), "{s:?}");
+}

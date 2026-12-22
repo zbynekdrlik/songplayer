@@ -80,8 +80,8 @@ pub(super) fn conceal(
     *run.silence_frames.get_or_insert(0) += frames;
     run.splice.insert(frames);
     let silence = run.splice.process(&[]);
-    let (_, rest) = run.producer.push_partial_slice(silence);
-    run.overflows += (rest.len() / VBAN_CHANNELS) as u64;
+    // The ring is all but empty: a few ms always fit.
+    let _ = run.producer.push_partial_slice(silence);
 }
 
 /// How long the worker's loop may wait for the next block: a poll, less
