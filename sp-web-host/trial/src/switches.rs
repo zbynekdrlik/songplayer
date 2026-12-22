@@ -26,9 +26,11 @@ pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
     let mut all: Vec<Switch> = vec![
         // A page may start its sound without a click.
         ("autoplay-policy", Some("no-user-gesture-required")),
-        // WebRTC on the default route only, never on the Dante adapter.
+        // WebRTC on the default route only, never on the Dante adapter. CEF
+        // ignores a switch it does not know, and Chromium has renamed this
+        // one before: the selftest's `webrtc` page proves that it works.
         (
-            "force-webrtc-ip-handling-policy",
+            "webrtc-ip-handling-policy",
             Some("default_public_interface_only"),
         ),
         ("disable-background-networking", None),
@@ -37,6 +39,9 @@ pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
     ];
     if !cfg.sound_device {
         all.push(("disable-audio-output", None));
+    }
+    if cfg.fake_camera {
+        all.push(("use-fake-device-for-media-stream", None));
     }
     match cfg.gpu {
         Gpu::Auto => {}
@@ -78,7 +83,7 @@ mod tests {
     fn the_network_is_held_to_the_default_route() {
         let c = TrialConfig::new("http://a", 1, Path::new("/o"), Path::new("/p"));
         assert!(switches(&c).contains(&(
-            "force-webrtc-ip-handling-policy",
+            "webrtc-ip-handling-policy",
             Some("default_public_interface_only")
         )));
     }
