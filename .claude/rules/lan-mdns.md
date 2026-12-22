@@ -130,14 +130,24 @@ only the second line.
   its adapter (`dante.nic`) has EVERY subnet on that adapter refused, from
   its current addresses, the last ones kept while it has none
   (`dante_guard_leg.rs`), so a PC whose LAN and Dante addresses share one
-  adapter must name the address, or its dashboard is refused. Neither = nothing refused. An IPv4-mapped IPv6 local
+  adapter must name the address, or its dashboard is refused. In a subnet an
+  un-named adapter is on too (a LAN lease on the Dante card) only the named
+  adapter's own address is refused (`/32`) and the subnet is never kept.
+  While the named adapter has no subnet of its own, now or kept (a typo, a
+  renamed adapter), the `ip` beside it counts as a typed one and the card is
+  not `known`. A settings PATCH that newly names the default route's adapter
+  is refused (`dante_guard::check_names`). Neither = nothing refused. An IPv4-mapped IPv6 local
   address counts as its IPv4 one.
 - **Live** (`dante_guard_live.rs`): one process-wide `DanteGuard`
   (`global()`), kept by `start` (awaited in `lib.rs` before mDNS, so its
   first pass is done; the interfaces through `if_addrs` every second, the
   audio outputs through `audio_out_config::load` every 10 s; a failed read
   keeps the set, an INFO when it changes). `current()` reads the interfaces
-  now: mDNS and NDI's address watch use it, never an older set.
+  now: mDNS and NDI's address watch use it, never an older set. A connection
+  on an address the last read does not list triggers one more read before it
+  is judged (`judge`, at most one per 100 ms). The start waits 5 s for the
+  first pass at most; until the outputs were read (then retried every second)
+  and judged, only loopback and the default route's address are served.
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`
   over `TcpListener` whose `accept` loops past refused streams). #404: the
   https listener on :443 wraps a second `GuardedListener` on the same guard,
