@@ -342,6 +342,53 @@ fn the_lan_adapters_name_leaves_the_other_lan_address_served() {
     assert_eq!(shown(&v.refused), ["10.77.9.21/32"]);
 }
 
+/// Second review of #382: the adapter renamed in Windows ("Dante70" ->
+/// "Dante 70") while it holds its address, with no address or a stale one in
+/// the entry. It is the same card: its subnet stays refused.
+#[test]
+fn a_renamed_adapter_stays_refused() {
+    let lan = at("Ethernet 4", "10.77.9.21", 23);
+    let peer: SocketAddr = "10.77.7.5:50000".parse().unwrap();
+    for typed in ["", "10.77.7.107", "10.77.7.21"] {
+        let g = DanteGuard::default();
+        g.configure(vec![], vec![dest(Some("Dante70"), typed)]);
+        g.observe(|| Ok(vec![lan.clone(), at("Dante70", "10.77.7.21", 24)]))
+            .unwrap();
+        // Renamed; read again; its lease renewed to another address; away and
+        // back: the same card in the same subnet all along.
+        for card in [
+            Some("10.77.7.21"),
+            Some("10.77.7.21"),
+            Some("10.77.7.22"),
+            None,
+            Some("10.77.7.22"),
+        ] {
+            let mut pc = vec![lan.clone()];
+            pc.extend(card.map(|ip| at("Dante 70", ip, 24)));
+            let v = g.observe(|| Ok(pc.clone())).unwrap();
+            assert_eq!(shown(&v.refused), ["10.77.7.0/24"], "{typed:?} {card:?}");
+            assert!(v.known);
+        }
+        assert!(g.refuse(Side::Http, Ok("10.77.7.22:8920".parse().unwrap()), peer));
+        assert!(!g.refuse(Side::Http, Ok("10.77.9.21:8920".parse().unwrap()), peer));
+    }
+}
+
+/// The Dante address moved to the LAN's own adapter (the VLAN adapter was
+/// deleted): its subnet stays refused, the LAN beside it is served.
+#[test]
+fn a_dante_address_moved_to_the_lan_adapter_refuses_its_own_subnet_alone() {
+    let lan = at("Ethernet 4", "10.77.9.21", 23);
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    g.observe(|| Ok(vec![lan.clone(), at("Dante70", "10.77.7.21", 24)]))
+        .unwrap();
+    let v = g
+        .observe(|| Ok(vec![lan.clone(), at("Ethernet 4", "10.77.7.21", 24)]))
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+}
+
 // --- Review of #382: accept, start and log -----------------------------------
 
 use std::sync::atomic::{AtomicUsize, Ordering};
