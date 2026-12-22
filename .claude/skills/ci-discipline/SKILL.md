@@ -81,6 +81,12 @@ For any feature whose claim is "improves production behavior":
 - STOP shipping "CI green" as proof of correctness — quality gates must measure
   on REAL data
 
+## A number the pipeline reports about itself is not a quality gate
+
+A pipeline's own `confidence` proves nothing. A quality gate compares with ground
+truth: hand-verified fixtures, known-correct reference data, or behaviour a person
+would notice, exercised with Playwright on the deployed target.
+
 ## CI must not use no-sleep jobs as critical path
 
 No CI job whose runtime is dominated by `sleep` / `Start-Sleep` / `time.sleep`.

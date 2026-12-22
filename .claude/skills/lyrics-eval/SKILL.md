@@ -32,7 +32,7 @@ wins the eval. Never propose a typed Rust backend registry or binary for eval.
 1. Venv probe on win-resolume: `Get-ChildItem 'C:\ProgramData\SongPlayer\cache\tools' -Directory` — any `*_venv` dir = already tried.
 2. Script probe: `Get-ChildItem 'C:\ProgramData\SongPlayer'` — `*_test.py`, `run_*.py` = prior experiments.
 3. Log probe: `*.log` files = prior outcomes.
-4. Pipeline-version history in `CLAUDE.md` — every model that ever ran production is named.
+4. Pipeline-version history in `.claude/rules-reference/claude-md-2026-12.md` ("Pipeline versioning") — every model that ever ran production is named.
 5. Memory probe: grep `~/.claude/projects/-home-newlevel-devel-songplayer/memory/` for the model name.
 Open with the audit summary THEN propose. Never treat a session as a blank slate.
 
