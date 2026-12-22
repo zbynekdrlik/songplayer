@@ -149,6 +149,7 @@ pub(crate) fn interfaces() -> std::io::Result<Vec<Iface>> {
                 name: iface.name,
                 ip: v4.ip,
                 prefix: v4.prefixlen,
+                index: iface.index,
             }),
             if_addrs::IfAddr::V6(_) => None,
         })

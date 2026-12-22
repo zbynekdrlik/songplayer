@@ -11,6 +11,12 @@
 //! refused. While the named adapter is not known by any subnet, the typed
 //! address beside it counts as one with no name ([`lost_nets`]).
 //!
+//! An adapter renamed in Windows is still Dante's for the guard: by its
+//! index, else by the address it took over ([`nic_nets`]). Renamed while
+//! SongPlayer did not run, nothing tells which one it is: only the default
+//! route's address is served then ([`all_but_lan`]). The output itself waits
+//! with `no_adapter` for a corrected name.
+//!
 //! A link-local address (169.254/16) is no address of the adapter: Windows
 //! gives one while a lease is missing.
 
@@ -35,6 +41,8 @@ pub struct Iface {
     pub name: String,
     pub ip: Ipv4Addr,
     pub prefix: u8,
+    /// The adapter's index: Windows keeps it through a rename.
+    pub index: Option<u32>,
 }
 
 /// Why a named adapter gives the output no address now. Every one is a calm
@@ -181,6 +189,10 @@ pub fn follow(nic: &str, preferred: Option<Ipv4Addr>, at: Ipv4Addr, ifaces: &[If
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NicNets {
     pub nic: String,
+    /// The name it is listed under: `nic`, or its new one after a rename.
+    pub listed: String,
+    /// Its index as last listed.
+    pub index: Option<u32>,
     /// Its own subnets: those of its addresses now, or, while it has none of
     /// its own, the ones it had last.
     pub nets: Vec<Cidr>,
@@ -195,6 +207,20 @@ pub struct NicNets {
     pub heirs: Vec<String>,
 }
 
+/// The name the adapter `nic` is listed under now and its index: by its name,
+/// else by the index it had `last` (renamed since).
+fn listed_as(nic: &str, last: Option<&NicNets>, ifaces: &[Iface]) -> (String, Option<u32>) {
+    if let Some(i) = ifaces.iter().find(|i| same_nic(&i.name, nic)) {
+        return (nic.to_string(), i.index);
+    }
+    let Some(last) = last else {
+        return (nic.to_string(), None);
+    };
+    let same = |i: &&Iface| last.index.is_some() && i.index == last.index;
+    let listed = ifaces.iter().find(same).map(|i| i.name.clone());
+    (listed.unwrap_or_else(|| last.listed.clone()), last.index)
+}
+
 /// Whether an adapter none of `named` is holds an address in `net`.
 fn others_in(net: &Cidr, named: &[&str], ifaces: &[Iface]) -> bool {
     ifaces
@@ -207,18 +233,26 @@ fn others_in(net: &Cidr, named: &[&str], ifaces: &[Iface]) -> bool {
 /// over the address the named one held there. A loopback address is never a
 /// network to refuse.
 pub fn nic_nets(outputs: &[DanteDest], ifaces: &[Iface], kept: &[NicNets]) -> Vec<NicNets> {
-    let named: Vec<&str> = outputs.iter().filter_map(DanteDest::nic).collect();
-    named
+    let last = |nic: &str| kept.iter().find(|k| same_nic(&k.nic, nic));
+    let cards: Vec<_> = outputs
         .iter()
-        .map(|nic| {
+        .filter_map(DanteDest::nic)
+        .map(|nic| (nic, listed_as(nic, last(nic), ifaces)))
+        .collect();
+    let named: Vec<&str> = cards.iter().map(|(_, (name, _))| name.as_str()).collect();
+    cards
+        .iter()
+        .map(|(nic, (listed, index))| {
             let mut now = NicNets {
                 nic: nic.to_string(),
+                listed: listed.clone(),
+                index: *index,
                 nets: Vec::new(),
                 shared: Vec::new(),
                 held: Vec::new(),
                 heirs: Vec::new(),
             };
-            for i in on_nic(nic, ifaces).filter(|i| !i.ip.is_loopback()) {
+            for i in on_nic(listed, ifaces).filter(|i| !i.ip.is_loopback()) {
                 match Cidr::new(i.ip, i.prefix) {
                     Some(net) if !others_in(&net, &named, ifaces) => {
                         now.nets.push(net);
@@ -228,7 +262,7 @@ pub fn nic_nets(outputs: &[DanteDest], ifaces: &[Iface], kept: &[NicNets]) -> Ve
                 }
             }
             if now.nets.is_empty()
-                && let Some(last) = kept.iter().find(|k| same_nic(&k.nic, nic))
+                && let Some(last) = last(nic)
             {
                 now.held.clone_from(&last.held);
                 now.heirs.clone_from(&last.heirs);
@@ -258,7 +292,7 @@ pub fn lost_nets(
     nics: &[NicNets],
     last: &[Cidr],
 ) -> Vec<Cidr> {
-    let named: Vec<&str> = outputs.iter().filter_map(DanteDest::nic).collect();
+    let named: Vec<&str> = nics.iter().map(|n| n.listed.as_str()).collect();
     outputs
         .iter()
         .filter(|d| d.nic().is_some_and(|nic| !has_nets(nic, nics)))
@@ -283,6 +317,26 @@ fn has_nets(nic: &str, nics: &[NicNets]) -> bool {
         .any(|n| same_nic(&n.nic, nic) && !n.nets.is_empty())
 }
 
+/// The named adapters no read has shown: not listed now, no subnet kept.
+pub fn never_seen<'a>(nics: &'a [NicNets], ifaces: &[Iface]) -> Vec<&'a str> {
+    nics.iter()
+        .filter(|n| n.nets.is_empty() && !ifaces.iter().any(|i| same_nic(&i.name, &n.listed)))
+        .map(|n| n.nic.as_str())
+        .collect()
+}
+
+/// What to refuse while a named adapter does not exist and was never seen
+/// (renamed while SongPlayer did not run, a typo): any adapter may be
+/// Dante's, so every address but the default route's (`route`), by itself.
+pub fn all_but_lan(ifaces: &[Iface], route: Option<Ipv4Addr>) -> Vec<Cidr> {
+    ifaces
+        .iter()
+        .map(|i| i.ip)
+        .filter(|ip| !ip.is_loopback() && Some(*ip) != route)
+        .filter_map(|ip| Cidr::new(ip, 32))
+        .collect()
+}
+
 /// The typed addresses of the outputs that name no adapter.
 pub fn typed_ips(outputs: &[DanteDest]) -> Vec<Ipv4Addr> {
     outputs
@@ -301,10 +355,10 @@ pub fn all_known(outputs: &[DanteDest], ifaces: &[Iface], nics: &[NicNets]) -> b
     typed_ips(outputs)
         .iter()
         .all(|ip| ifaces.iter().any(|i| i.ip == *ip))
-        && outputs
-            .iter()
-            .filter_map(DanteDest::nic)
-            .all(|nic| has_nets(nic, nics) || on_nic(nic, ifaces).next().is_some())
+        && outputs.iter().filter_map(DanteDest::nic).all(|nic| {
+            let holds = |n: &NicNets| same_nic(&n.nic, nic) && !n.shared.is_empty();
+            has_nets(nic, nics) || nics.iter().any(holds)
+        })
 }
 
 /// The adapter an entry of `entries` newly names (against the `stored` ones)

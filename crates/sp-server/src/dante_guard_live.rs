@@ -2,7 +2,7 @@
 //! each listener's refusal counter), the axum 0.8 `Listener` wrapper that
 //! drops a refused connection before a byte is read, and the task that keeps
 //! the set current. #382: the set is computed from one read of the PC's
-//! addresses ([`DanteGuard::observe`]); the task reads them every second, and
+//! addresses ([`DanteGuard::observe_with`]); the task reads them every second, and
 //! whoever must not act on an older one (NDI's address watch, `sp.local`)
 //! reads them itself ([`current`]). It stands before HTTP `:8920` and, #404, the node's own
 //! HTTPS `:443` ([`Side`]); #410 deleted the :4456 obs-websocket facade.
@@ -20,7 +20,10 @@ use tracing::{info, warn};
 
 use sp_core::audio_outputs::DanteDest;
 
-use super::leg::{Iface, NicNets, all_known, lost_nets, nic_nets, typed_ips};
+use super::leg::{
+    Iface, NicNets, adapter_exists, all_but_lan, all_known, lost_nets, never_seen, nic_nets,
+    typed_ips,
+};
 use super::{Cidr, ENV_DANTE_SUBNET, dante_dests, env_subnets, refused_set, refuses, warn_due};
 
 /// How often the refresh task re-reads the PC's addresses.
@@ -140,7 +143,7 @@ impl DanteGuard {
     }
 
     /// The env's subnets and the enabled Dante outputs, as the settings say;
-    /// the next [`observe`](Self::observe) applies them.
+    /// the next read applies them.
     pub fn configure(&self, env: Vec<Cidr>, outputs: Vec<DanteDest>) {
         let mut now = self.known();
         now.env = env;
@@ -149,12 +152,47 @@ impl DanteGuard {
 
     /// Read the PC's addresses with `read` and judge them: the refused set
     /// follows at once. A failed read changes nothing.
-    pub fn observe(
+    fn observe_pc(
         &self,
         read: impl FnOnce() -> std::io::Result<Vec<Iface>>,
     ) -> std::io::Result<LanView> {
+        self.observe_with(read, adapter_exists, crate::mdns::default_route_ipv4)
+    }
+
+    /// [`observe_pc`](Self::observe_pc) on a scripted PC whose Windows is not
+    /// asked anything.
+    #[cfg(test)]
+    pub(crate) fn observe(
+        &self,
+        read: impl FnOnce() -> std::io::Result<Vec<Iface>>,
+    ) -> std::io::Result<LanView> {
+        self.observe_with(read, |_| None, || None)
+    }
+
+    /// `exists` (does Windows know the adapter) and `route` (the default
+    /// route's address) are asked only while a named adapter was never seen.
+    fn observe_with(
+        &self,
+        read: impl FnOnce() -> std::io::Result<Vec<Iface>>,
+        exists: impl Fn(&str) -> Option<bool>,
+        route: impl FnOnce() -> Option<Ipv4Addr>,
+    ) -> std::io::Result<LanView> {
         let _one_at_a_time = self.reading.lock().unwrap_or_else(|p| p.into_inner());
         let ifaces = read()?;
+        // Asked before the lock: the Dante output's thread reads it.
+        let (outputs, nics) = {
+            let now = self.set.read().unwrap_or_else(|p| p.into_inner());
+            (now.outputs.clone().unwrap_or_default(), now.nics.clone())
+        };
+        let nics = nic_nets(&outputs, &ifaces, &nics);
+        let gone = never_seen(&nics, &ifaces)
+            .iter()
+            .any(|nic| exists(nic) == Some(false));
+        let unnamed = if gone {
+            all_but_lan(&ifaces, route())
+        } else {
+            Vec::new()
+        };
         let mut now = self.known();
         let adapters = match &now.adapters {
             Some(last) if **last == ifaces => Arc::clone(last),
@@ -173,7 +211,7 @@ impl DanteGuard {
         let mut set = refused_set(&now.env, &typed_ips(&outputs), &held, &now.set);
         let lost = lost_nets(&outputs, &adapters, &now.nics, &now.set);
         let named = now.nics.iter().flat_map(|n| n.nets.iter().chain(&n.shared));
-        for net in named.chain(&lost) {
+        for net in named.chain(&lost).chain(&unnamed) {
             if !set.contains(net) {
                 set.push(*net);
             }
@@ -187,7 +225,7 @@ impl DanteGuard {
         drop(now);
         if changed {
             let shown: Vec<String> = set.iter().map(Cidr::to_string).collect();
-            info!(subnets = ?shown, "dante guard: refusing connections that arrive on these subnets");
+            info!(subnets = ?shown, unknown_adapter = gone, "dante guard: refusing connections that arrive on these subnets (unknown_adapter=true: no adapter has the Dante output's name, so only the default route's address is served)");
         }
         Ok(LanView {
             known,
@@ -238,7 +276,7 @@ impl DanteGuard {
     ) -> bool {
         if local.as_ref().is_ok_and(|l| self.unlisted(l.ip())) && self.reread_due() {
             let guard = Arc::clone(self);
-            let reading = tokio::task::spawn_blocking(move || guard.observe(read).map(drop));
+            let reading = tokio::task::spawn_blocking(move || guard.observe_pc(read).map(drop));
             match tokio::time::timeout(REREAD_WAIT, reading).await {
                 Ok(Ok(Ok(()))) => {}
                 other => warn!(
@@ -361,9 +399,9 @@ impl axum::serve::Listener for GuardedListener {
 
 /// The PC's addresses read now, judged by the process-wide guard; `None`
 /// when they cannot be listed.
-#[cfg_attr(test, mutants::skip)] // glue: the OS's interface table; `observe` is tested
+#[cfg_attr(test, mutants::skip)] // glue: the OS's interface table; `observe_with` is tested
 pub fn current() -> Option<LanView> {
-    match global().observe(crate::mdns::interfaces) {
+    match global().observe_pc(crate::mdns::interfaces) {
         Ok(view) => Some(view),
         Err(e) => {
             warn!(%e, "dante guard: listing the interfaces failed; the set is kept");
@@ -377,7 +415,7 @@ pub fn current() -> Option<LanView> {
 /// network; after [`FIRST_PASS_WAIT`] the start goes on without it, the LAN
 /// services then answer on the default route's address alone until the task
 /// has judged.
-#[cfg_attr(test, mutants::skip)] // glue: env + DB + interfaces; the set is `observe`'s
+#[cfg_attr(test, mutants::skip)] // glue: env + DB + interfaces; the set is `observe_with`'s
 pub async fn start(pool: SqlitePool, shutdown: broadcast::Receiver<()>) {
     let env = match env_subnets(std::env::var(ENV_DANTE_SUBNET).ok().as_deref()) {
         Ok(env) => env,
