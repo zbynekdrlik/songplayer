@@ -110,6 +110,14 @@ impl GpuClocksStore {
         status
     }
 
+    /// Why the hold's thread is stuck in a driver call, if it is.
+    pub fn hung(&self) -> Option<String> {
+        self.hung
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// Replaces the status.
     pub(crate) fn publish(&self, status: GpuClocksStatus) {
         *self.status.write().unwrap_or_else(PoisonError::into_inner) = status;

@@ -541,6 +541,11 @@ impl<B: NdiBackend> ProgramOutput<B> {
         log_mix_run(&std::mem::take(&mut self.mix_run));
     }
 
+    /// #357: an NDI sender is attached: what is served goes out.
+    pub fn is_attached(&self) -> bool {
+        self.submitter.is_attached()
+    }
+
     /// Current `SP-program` receiver connection count.
     pub fn connections(&self) -> i32 {
         // #357: no receivers while no sender is attached.
@@ -622,6 +627,9 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
             Take::Job(job, source) => {
                 let marks = out.serve(job, source, || wall.now_100ns());
                 bus.record_submitted(marks.stamp_100ns);
+                if out.is_attached() {
+                    bus.record_on_wire(marks.stamp_100ns);
+                }
                 if let Some(late) = bus.record_timing(&marks) {
                     warn_late_boundary(&late);
                 }

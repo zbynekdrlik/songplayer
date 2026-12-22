@@ -9,7 +9,7 @@ import { commitSettings, openCategory, submitSettings } from "./settings-save";
 // transition, types the fade length, clicks "Uložiť nastavenia", reloads, and
 // then sees the result on the dashboard's Program control. Asserts the visible
 // result AND the backend effect: exactly one PATCH /api/v1/settings per save
-// carrying the two keys (never `program_follow_obs`), the values surviving a
+// carrying only what was changed (never `program_follow_obs`), the values surviving a
 // reload, and the mock's GET /api/v1/program `transition` block following the
 // stored settings, with no `follow` block. Zero console errors is each test's
 // last assertion.
@@ -74,7 +74,7 @@ test.afterEach(async ({ request }) => {
   await request.post("/__mock/program-reset");
 });
 
-test("the transition defaults to a 300 ms fade, there is no follow; one save sends both and the dashboard shows it (#215, #221 L5)", async ({
+test("the transition defaults to a 300 ms fade, there is no follow; a save sends only the length it changed and the dashboard shows it (#215, #221 L5)", async ({
   page,
   request,
 }) => {
@@ -99,7 +99,8 @@ test("the transition defaults to a 300 ms fade, there is no follow; one save sen
 
   expect(patches).toHaveLength(1);
   expect(patches[0]).not.toHaveProperty("program_follow_obs");
-  expect(patches[0]["program_transition"]).toBe("fade");
+  // #405: the kind was not touched, so it is not sent.
+  expect(patches[0]).not.toHaveProperty("program_transition");
   expect(patches[0]["program_transition_ms"]).toBe("500");
 
   // Backend effect: the stored settings drive the next cut's spec.
@@ -108,7 +109,7 @@ test("the transition defaults to a 300 ms fade, there is no follow; one save sen
   expect(program.transition.kind).toBe("fade");
   expect(program.transition.duration_ms).toBe(500);
   expect(program.transition.n_slots).toBe(15);
-  expect(program.transition.source).toBe("setting");
+  expect(program.transition.source, "no kind is stored: the default fade").toBe("fallback");
 
   // A fresh load shows what was saved.
   await openSettings(page);
@@ -122,7 +123,7 @@ test("the transition defaults to a 300 ms fade, there is no follow; one save sen
   // The dashboard's Program control shows the same transition.
   await page.locator('[data-testid="nav-dashboard"]').click();
   await expect(page.getByTestId("program-transition")).toHaveText(
-    "Prechod: prelínanie 500 ms (nastavenie)",
+    "Prechod: prelínanie 500 ms (predvolené)",
     { timeout: 10000 },
   );
 
@@ -152,7 +153,9 @@ test("picking a hard cut saves it and keeps the fade length (#215)", async ({
 
   expect(patches).toHaveLength(1);
   expect(patches[0]["program_transition"]).toBe("cut");
-  expect(patches[0]["program_transition_ms"], "the length is kept").toBe("700");
+  expect(patches[0], "the length was not touched").not.toHaveProperty("program_transition_ms");
+  const kept = await (await request.get("/api/v1/settings")).json();
+  expect(kept.program_transition_ms, "the length is kept").toBe("700");
   const program = await (await request.get("/api/v1/program")).json();
   expect(program.transition.kind).toBe("cut");
   expect(program.transition.n_slots).toBe(0);

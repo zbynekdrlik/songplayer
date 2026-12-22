@@ -186,3 +186,14 @@ async fn a_switch_that_cannot_be_read_stays_as_it_was() {
     assert!(read_switch(&pool, true).await);
     assert!(!read_switch(&pool, false).await);
 }
+
+/// #405: the rig-service status names a stuck driver call by itself.
+#[test]
+fn a_stuck_driver_call_is_told_until_it_ends() {
+    let store = GpuClocksStore::default();
+    assert_eq!(store.hung(), None);
+    store.set_hung(Some("a call hangs".to_string()));
+    assert_eq!(store.hung().as_deref(), Some("a call hangs"));
+    store.set_hung(None);
+    assert_eq!(store.hung(), None);
+}

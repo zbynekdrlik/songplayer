@@ -38,6 +38,7 @@ pub mod process_start; // #196: process-start instant for /api/v1/status.uptime_
 pub mod prod_env; // #233: the production environment (edition, Defender, firewall) guard
 pub mod reprocess;
 pub mod resolume;
+pub mod rig; // #405: dcontroller's rig-service contract (/api/status, /api/config, …)
 pub mod screen_share; // #360: a notebook's screen + sound as program source -3
 pub mod shutdown;
 mod song_input; // #136: a stem / dub job's input, re-read after the heavy slot
@@ -805,7 +806,8 @@ pub async fn start(
     info!(port = config.port, "HTTP server listening");
 
     // Serve with graceful shutdown
-    axum::serve(listener, router)
+    let service = router.into_make_service_with_connect_info::<rig::caller::Caller>();
+    axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             let _ = shutdown_rx.recv().await;
             info!("shutdown signal received, stopping HTTP server");

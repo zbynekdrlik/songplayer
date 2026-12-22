@@ -197,6 +197,9 @@ pub struct ProgramHealth {
     pub receivers_polled: bool,
     /// Boundary of the last submitted pair (100 ns); 0 = none yet.
     pub last_stamp_100ns: i64,
+    /// #405: the last boundary served with an NDI sender ATTACHED (100 ns);
+    /// 0 = none yet. The one above moves with no sender too (#357).
+    pub last_wire_stamp_100ns: i64,
     /// #210: how late the sender served its boundaries, per stage.
     pub timing: BoundaryTimingStatus,
     /// #289 step 2: the audio side (`program_audio.rs`).
@@ -227,9 +230,14 @@ impl ProgramStatus {
     /// field or a log line shows the stamp a receiver sees). 0 = none stays 0.
     pub fn on_wire(mut self, fleet: &FleetShift) -> Self {
         self.cut_boundary_100ns = self.cut_boundary_100ns.map(|b| fleet.wire_100ns(b));
-        let last = &mut self.health.last_stamp_100ns;
-        if *last != 0 {
-            *last = fleet.wire_100ns(*last);
+        let health = &mut self.health;
+        for last in [
+            &mut health.last_stamp_100ns,
+            &mut health.last_wire_stamp_100ns,
+        ] {
+            if *last != 0 {
+                *last = fleet.wire_100ns(*last);
+            }
         }
         if let Some(w) = self.transition.active.as_mut() {
             w.start_boundary_100ns = fleet.wire_100ns(w.start_boundary_100ns);
@@ -638,6 +646,11 @@ impl ProgramCore {
         self.health.last_stamp_100ns = stamp_100ns;
     }
 
+    /// #405: that boundary had an NDI sender attached.
+    pub fn record_on_wire(&mut self, stamp_100ns: i64) {
+        self.health.last_wire_stamp_100ns = stamp_100ns;
+    }
+
     /// Latest `SP-program` receiver connection count (#221: turning dark — a
     /// source on program with no receiver — and the first receiver found or
     /// back are logged).
@@ -912,6 +925,11 @@ impl ProgramBus {
     /// See [`ProgramCore::record_submitted`].
     pub fn record_submitted(&self, stamp_100ns: i64) {
         self.lock().core.record_submitted(stamp_100ns);
+    }
+
+    /// See [`ProgramCore::record_on_wire`].
+    pub fn record_on_wire(&self, stamp_100ns: i64) {
+        self.lock().core.record_on_wire(stamp_100ns);
     }
 
     /// See [`ProgramCore::set_connections`].

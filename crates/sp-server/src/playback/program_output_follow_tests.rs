@@ -404,3 +404,39 @@ fn the_program_output_reads_no_receiver_while_detached() {
     out.submit(ProgramJob::Standby { stamp_100ns: 2 });
     assert_eq!(out.ndi_skipped(), 1, "sent once attached");
 }
+
+/// #405: one boundary served by the sender thread's loop, with or without a
+/// sender: the bus's `(last_stamp, last_wire_stamp)`.
+fn stamps_of_one_boundary(mut out: ProgramOutput<ThreadNdi>) -> (i64, i64) {
+    use crate::playback::program_bus::ProgramBus;
+    use crate::playback::program_output::run_program_loop;
+    use crate::playback::wallclock::WallClock;
+    let at = sp_core::genlock::floor_boundary_100ns(17_900_000_000_000_000, 30);
+    let (mut wall, _clock) = WallClock::settable(at + 10_000);
+    let bus = Arc::new(ProgramBus::new());
+    let thread = {
+        let bus = bus.clone();
+        std::thread::spawn(move || run_program_loop(&mut out, &bus, &mut wall))
+    };
+    let start = Instant::now();
+    while bus.status().health.submitted < 1 && start.elapsed() < BOUND {
+        std::thread::yield_now();
+    }
+    bus.stop();
+    thread.join().unwrap();
+    let health = bus.status().health;
+    assert_eq!(health.submitted, 1);
+    (health.last_stamp_100ns, health.last_wire_stamp_100ns)
+}
+
+#[test]
+fn a_boundary_served_with_no_sender_never_moves_the_wire_stamp() {
+    let (served, wire) = stamps_of_one_boundary(ProgramOutput::fhd_detached());
+    assert_ne!(served, 0, "it was served");
+    assert_eq!(wire, 0, "nothing went out");
+    let ndi = Arc::new(ThreadNdi::default());
+    let sender = NdiSender::new_with_clocking(ndi, PROGRAM_NDI_NAME, false, false).unwrap();
+    let (served, wire) = stamps_of_one_boundary(ProgramOutput::fhd(sender));
+    assert_ne!(served, 0);
+    assert_eq!(wire, served);
+}

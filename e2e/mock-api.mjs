@@ -1956,6 +1956,14 @@ function webTlsRefusal(body) {
   return null;
 }
 
+// #405: this PC's name on the rig, as `sp_core::rig::checked`.
+function rigMachineRefusal(body) {
+  const name = body.rig_machine_name === undefined ? "" : String(body.rig_machine_name).trim();
+  return name === "" || /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)
+    ? null
+    : "rig_machine_name must be 1 to 63 lower-case letters, digits or hyphens, no hyphen at either end";
+}
+
 // #404: `web_tls` on the status: off with no name, no_token with no token,
 // else serving for 60 more days. `/__mock/web-tls {…}` sets fields over it
 // (a failed renewal, a taken port); `{}` or `/__mock/settings-reset` clears
@@ -2107,6 +2115,7 @@ app.patch("/api/v1/settings", (req, res) => {
     ndiGainRefusal(req.body) ??
     airplayRefusal(req.body) ??
     webTlsRefusal(req.body) ??
+    rigMachineRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -2136,7 +2145,8 @@ app.patch("/api/v1/settings", (req, res) => {
       key === "airplay_name" ||
       key === "airplay_pin" ||
       key === "web_tls_name" ||
-      key === "acme_cf_token"
+      key === "acme_cf_token" ||
+      key === "rig_machine_name"
     ) {
       // stored trimmed, as `format::checked` / `presentation_gain::checked` do
       settings[key] = String(value).trim();

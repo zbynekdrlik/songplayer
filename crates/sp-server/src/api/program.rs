@@ -221,15 +221,10 @@ impl ProgramResponse {
         cut_refused: Option<Vec<RefusedSource>>,
         on_air_item: Option<OnAirItem>,
     ) -> Self {
-        let health = &program.health;
-        let polled = health.receivers_polled.then_some(health.connections);
-        // #305 item 3: the receiver reason first, else the discoverability's
-        // (not discoverable, or #357 listed on the Dante network).
+        let degraded_reason = degraded_reason(bus, &program);
         let mut ndi = bus.max().ndi_status();
         let ndi_alpha = bus.item().ndi_alpha();
         ndi.fourcc = ndi_feed::wire_fourcc(ndi_alpha); // #407: what goes out
-        let degraded_reason = program_degraded_reason(program.source, polled)
-            .or_else(|| ndi.discoverable.degraded_reason());
         Self {
             program,
             degraded_reason,
@@ -253,6 +248,16 @@ impl ProgramResponse {
             on_air_item,
         }
     }
+}
+
+/// `degraded_reason` (also the rig-service status's, #405): the receiver
+/// reason first, else #305 item 3 the discoverability's (not discoverable,
+/// or #357 listed on the Dante network).
+pub(crate) fn degraded_reason(bus: &ProgramBus, program: &ProgramStatus) -> Option<&'static str> {
+    let health = &program.health;
+    let polled = health.receivers_polled.then_some(health.connections);
+    program_degraded_reason(program.source, polled)
+        .or_else(|| bus.max().ndi_status().discoverable.degraded_reason())
 }
 
 /// #228: the item on the wire, with its video's YouTube id and title (both

@@ -162,6 +162,7 @@ Dashboard, CI and tests
 - CI workflows, rig lease, mutation gate → `.claude/rules/ci-workflows.md`
 - program state in post-deploy tests → `.claude/rules/post-deploy-program-state.md`
 - OBS MCP gateway → `.claude/rules/obs-mcp-gateway.md`
+- rig-service contract for dcontroller → `.claude/rules/rig-service.md`
 
 Skills, loaded by name: `win-resolume-ops` before any work on either box, `lyrics-pipeline` for lyrics
 processing, `lyrics-verify` for checking songs on the wall, `lyrics-eval` for comparing models,

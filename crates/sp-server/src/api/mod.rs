@@ -362,6 +362,17 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/video-upgrade",
             axum::routing::get(video_upgrade::status).post(video_upgrade::upgrade),
         )
+        // #405: dcontroller's rig-service contract (`docs/rig-service.md`)
+        .route("/api/status", axum::routing::get(crate::rig::get_status))
+        .route(
+            "/api/config",
+            axum::routing::get(crate::rig::get_config)
+                .put(crate::rig::put_config)
+                .layer(axum::extract::DefaultBodyLimit::max(crate::rig::BODY_LIMIT)),
+        )
+        .route("/api/schema", axum::routing::get(crate::rig::get_schema))
+        .route("/api/sources", axum::routing::get(crate::rig::get_sources))
+        .route("/api/state", axum::routing::put(crate::rig::put_state))
         // WebSocket
         // #360: the notebook screen share (source -3).
         .route(

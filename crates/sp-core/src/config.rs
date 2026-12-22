@@ -70,6 +70,8 @@ pub const SETTING_PROGRAM_TRANSITION: &str = "program_transition";
 pub const SETTING_PROGRAM_TRANSITION_MS: &str = "program_transition_ms";
 /// #215: the default fade length (9 slots of the 30 fps grid).
 pub const DEFAULT_PROGRAM_TRANSITION_MS: u32 = 300;
+/// #405: the shortest fade length a stored value names.
+pub const MIN_PROGRAM_TRANSITION_MS: u32 = 1;
 /// #215: the longest fade `SP-program` makes (300 slots of the 30 fps grid); a
 /// longer duration is clamped to it.
 pub const MAX_PROGRAM_TRANSITION_MS: u32 = 10_000;
@@ -79,7 +81,7 @@ pub const MAX_PROGRAM_TRANSITION_MS: u32 = 10_000;
 /// ONE rule the server and the Nastavenia form share.
 pub fn program_transition_ms(raw: Option<&str>) -> u32 {
     raw.and_then(|v| v.trim().parse::<u32>().ok())
-        .filter(|&ms| ms != 0)
+        .filter(|&ms| ms >= MIN_PROGRAM_TRANSITION_MS)
         .unwrap_or(DEFAULT_PROGRAM_TRANSITION_MS)
 }
 

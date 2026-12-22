@@ -42,7 +42,9 @@ pub mod preview_lag;
 pub mod prod_env; // #233: the production environment's problems, status and health segment
 pub mod program_ndi; // #357: SP-program's NDI listing, the HealthBar segment
 pub mod program_refusal;
+pub mod program_transition_save; // #405: a save sends the transition only when changed
 pub mod query_param; // #256: the one whole-count query parse (hours, days)
+pub mod rig; // #405: this PC's name on the rig (dcontroller's Map)
 pub mod screen_share; // #360: the notebook screen share (wire, status, texts)
 pub mod screen_share_airplay; // #364: the AirPlay receiver's settings
 pub mod scrub; // #380: scrubbing in the shared Player (pictures, pointer, keys)
