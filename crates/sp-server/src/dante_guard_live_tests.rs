@@ -767,14 +767,20 @@ async fn a_hung_listing_costs_one_wait_one_thread_and_one_warning() {
     let warned = || cap.lines_with(" WARN ").len();
     assert_eq!(warned(), 1, "{}", cap.text());
     release.send(()).unwrap();
+    // Until a read of our own runs, the hung one is not over.
     let until = std::time::Instant::now() + TIMEOUT;
-    while g.adapters().is_none() {
+    let mut listed = false;
+    while !listed {
         assert!(std::time::Instant::now() < until);
         tokio::time::sleep(Duration::from_millis(5)).await;
+        let read = || {
+            listed = true;
+            Ok(vec![])
+        };
+        let _ = g.observe(read);
     }
     // Reads that fail: a spell of their own, told once, and its end once.
     let failing = || Err(std::io::Error::other("no list"));
-    g.observe(|| Ok(vec![])).unwrap();
     for _ in 0..3 {
         assert!(g.observe(failing).is_err());
     }
