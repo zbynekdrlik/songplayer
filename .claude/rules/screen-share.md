@@ -339,7 +339,10 @@ the phone, asked again every 2 s, and the other way round).
   the first switch-on into `<tools>/uxplay/<sha16>/`, sha256-pinned
   (`airplay/bundle.rs` `BUNDLE_TAG` / `BUNDLE_SHA256`, entries checked with
   `enclosed_name`, a `.complete` marker last). A new build = those two
-  constants. The child's GStreamer reads only the bundle
+  constants. UxPlay's own CMake adds `-march=native`, so the build passes
+  `-DNO_MARCH_NATIVE=ON` and `check_baseline.sh` refuses any AVX code in
+  uxplay.exe: a build for the runner's CPU passed the smoke there and died
+  on resolume-snv with 0xc000001d (22.12.2026). The child's GStreamer reads only the bundle
   (`uxplay_env`: its `bin` first on PATH, `GST_PLUGIN_SYSTEM_PATH`, the
   scanner, a registry in the tools dir).
 - **The RTP side** (pure, Linux-tested): `rtp.rs` (header, CSRCs,
