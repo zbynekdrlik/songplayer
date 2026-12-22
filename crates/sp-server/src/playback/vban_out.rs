@@ -984,5 +984,8 @@ pub(crate) mod tests;
 #[path = "vban_out_tests_dest.rs"]
 mod tests_dest;
 #[cfg(test)]
+#[path = "vban_out_tests_instant.rs"]
+mod tests_instant;
+#[cfg(test)]
 #[path = "vban_out_tests_latency.rs"]
 mod tests_latency;

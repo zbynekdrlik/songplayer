@@ -890,6 +890,9 @@ mod tests;
 #[path = "asio_out_tests_clock.rs"]
 mod tests_clock;
 #[cfg(test)]
+#[path = "asio_out_tests_instant.rs"]
+mod tests_instant;
+#[cfg(test)]
 #[path = "asio_out_tests_loop.rs"]
 mod tests_loop;
 #[cfg(test)]
