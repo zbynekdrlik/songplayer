@@ -55,7 +55,7 @@ use std::time::{Duration, Instant};
 use tracing::info;
 
 use super::preview_media_clock::SharedMediaClock;
-use super::preview_stream::StreamShared;
+use super::preview_stream::{StreamShared, VideoCanvas};
 
 /// The preview's frame rate: the rawvideo input's `-framerate`, the output's
 /// `-r` and its GOP `-g` (25 frames = one 1 s GOP = two 0.5 s fragments, the
@@ -277,7 +277,7 @@ const VFEED_LOG_EVERY: Duration = Duration::from_secs(10);
 
 /// Feed the child's video socket from the moment it connects (#178 r3) on the
 /// [`VideoClock`] schedule of the `media` clock (a canvas's arrival is when the
-/// feeder receives it; a canvas wakes it at once): every new canvas
+/// decode seam offered it; a canvas wakes the feeder at once): every new canvas
 /// takes its 40 ms slot (after the gap's fill with the last picture), nothing
 /// is written while none comes (a pause starves the encoder, the picture holds
 /// pixel-exact). Runs until shutdown or a write error (child gone). A gap longer
@@ -304,7 +304,7 @@ pub(super) fn spawn_video_feeder(
         .spawn(move || {
             let rx = shared.video_receiver();
             while let Ok(stale) = rx.try_recv() {
-                shared.recycle_frame(stale);
+                shared.recycle_frame(stale.nv12);
             }
             let us = || media.media_us(Instant::now());
             let mut clock = VideoClock::new();
@@ -314,7 +314,7 @@ pub(super) fn spawn_video_feeder(
                 fps = PREVIEW_FPS,
                 "preview-vfeed: start — the video counts frames of the monotonic clock"
             );
-            'feed: while !shutdown.load(Ordering::Relaxed) {
+            while !shutdown.load(Ordering::Relaxed) {
                 match rx.recv_timeout(Duration::from_micros(clock.wait_us(us()))) {
                     Ok(frame) => offer_canvas(&shared, &media, &mut clock, frame),
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -324,7 +324,6 @@ pub(super) fn spawn_video_feeder(
                 while let Ok(frame) = rx.try_recv() {
                     offer_canvas(&shared, &media, &mut clock, frame);
                 }
-                let now = us();
                 if clock.must_restart() {
                     info!(
                         stream = %shared.label(),
@@ -334,15 +333,8 @@ pub(super) fn spawn_video_feeder(
                     restart.store(true, Ordering::Relaxed);
                     break;
                 }
-                // Every due write: a gap's fill, then each canvas whose slot
-                // is decided, in slot order (several after a late wake).
-                while let Some((frame, n)) = clock.take_due(now) {
-                    media.writing();
-                    let gone = (0..n).any(|_| sock.write_all(frame).is_err());
-                    media.written(Instant::now());
-                    if gone {
-                        break 'feed;
-                    }
+                if write_due(&mut clock, &media, &mut sock, Instant::now).is_err() {
+                    break;
                 }
                 while let Some(old) = clock.released() {
                     shared.recycle_frame(old);
@@ -366,18 +358,28 @@ pub(super) fn spawn_video_feeder(
         })
 }
 
-/// Offer a tapped canvas that the feeder receives now to the media clock (the
-/// end of a gap, #387) and at its media time to the video clock; a pending
-/// canvas it replaces goes back to the tap's pool (#147 r10).
-#[cfg_attr(test, mutants::skip)]
-fn offer_canvas(
-    shared: &StreamShared,
-    media: &SharedMediaClock,
+/// Every write due now: a gap's fill, then each canvas whose slot is decided,
+/// in slot order (several after a late wake). The media clock is told of each
+/// one, so it runs on however long the encoder lets it block (#387).
+fn write_due(
     clock: &mut VideoClock<Vec<u8>>,
-    frame: Vec<u8>,
-) {
-    let now = Instant::now();
-    let cut_us = media.canvas(now);
+    media: &SharedMediaClock,
+    sink: &mut impl Write,
+    now: impl Fn() -> Instant,
+) -> std::io::Result<()> {
+    let due_us = media.media_us(now());
+    while let Some((canvas, n)) = clock.take_due(due_us) {
+        media.writing();
+        let wrote = (0..n).try_for_each(|_| sink.write_all(canvas));
+        media.written(now());
+        wrote?;
+    }
+    Ok(())
+}
+
+/// Log how much of a gap both inputs skip (#387); nothing for 0.
+#[cfg_attr(test, mutants::skip)]
+fn log_gap(shared: &StreamShared, cut_us: u64) {
     if cut_us > 0 {
         info!(
             stream = %shared.label(),
@@ -385,7 +387,20 @@ fn offer_canvas(
             "preview-vfeed: a gap — written into neither input"
         );
     }
-    if let Some(old) = clock.offer(frame, media.media_us(now)) {
+}
+
+/// Offer a tapped canvas to the media clock (the end of a gap, #387) and at
+/// its media time to the video clock; a pending canvas it replaces goes back
+/// to the tap's pool (#147 r10).
+fn offer_canvas(
+    shared: &StreamShared,
+    media: &SharedMediaClock,
+    clock: &mut VideoClock<Vec<u8>>,
+    canvas: VideoCanvas,
+) {
+    let arrival = Instant::now();
+    log_gap(shared, media.canvas(arrival));
+    if let Some(old) = clock.offer(canvas.nv12, media.media_us(arrival)) {
         shared.recycle_frame(old);
     }
 }
@@ -393,3 +408,7 @@ fn offer_canvas(
 #[cfg(test)]
 #[path = "preview_video_clock_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "preview_feeders_tests.rs"]
+mod tests_feeders;

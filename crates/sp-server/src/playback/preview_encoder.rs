@@ -608,7 +608,7 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
         shared.clone(),
         a_sock,
         shutdown.clone(),
-        media,
+        media.clone(),
         first_video_us.clone(),
     ) {
         Ok(h) => h,
@@ -628,23 +628,23 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
     // that never opens its encoder, ZERO bytes) still saw a prior working
     // child's init, and the old `relay().init().is_some()` check misread it as
     // a clean exit and skipped the libx264 fallback (#178 box).
-    let produced = Arc::new(AtomicBool::new(false));
-    let reader =
-        match spawn_stdout_reader(shared.clone(), child.get().stdout.take(), produced.clone()) {
-            Ok(h) => h,
-            Err(e) => {
-                warn!(error = %e, "preview-encoder: failed to spawn stdout reader");
-                shutdown.store(true, Ordering::Relaxed);
-                let _ = child.get().kill();
-                let _ = child.get().wait();
-                let _ = v_feeder.join();
-                let _ = a_feeder.join();
-                let _ = stderr_reader.join();
-                return RunOutcome::ChildExited;
-            }
-        };
+    // It is the media clock's `has_output` (#387).
+    let reader = match spawn_stdout_reader(shared.clone(), child.get().stdout.take(), media.clone())
+    {
+        Ok(h) => h,
+        Err(e) => {
+            warn!(error = %e, "preview-encoder: failed to spawn stdout reader");
+            shutdown.store(true, Ordering::Relaxed);
+            let _ = child.get().kill();
+            let _ = child.get().wait();
+            let _ = v_feeder.join();
+            let _ = a_feeder.join();
+            let _ = stderr_reader.join();
+            return RunOutcome::ChildExited;
+        }
+    };
 
-    let outcome = monitor_loop(shared, child.get(), &produced, &restart);
+    let outcome = monitor_loop(shared, child.get(), &media, &restart);
 
     // Tear down: stop feeders, kill child, join everything (incl. the stderr
     // reader, which ends at the child's stderr EOF once the child is gone).
@@ -670,7 +670,7 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
 fn monitor_loop(
     shared: &Arc<StreamShared>,
     child: &mut Child,
-    produced: &Arc<AtomicBool>,
+    media: &SharedMediaClock,
     restart: &AtomicBool,
 ) -> RunOutcome {
     let mut empty_since: Option<Instant> = None;
@@ -683,7 +683,7 @@ fn monitor_loop(
             // A child that emitted ANY stdout this run exited normally; one that
             // produced nothing (a broken encoder) is a failure eligible for the
             // libx264 fallback — regardless of the relay's cached init (#178).
-            return if produced.load(Ordering::Relaxed) {
+            return if media.has_output() {
                 RunOutcome::ChildExited
             } else {
                 RunOutcome::ChildExitedNoInit
@@ -934,7 +934,7 @@ fn spawn_stderr_reader(
 fn spawn_stdout_reader(
     shared: Arc<StreamShared>,
     stdout: Option<std::process::ChildStdout>,
-    produced: Arc<AtomicBool>,
+    media: Arc<SharedMediaClock>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name("preview-read".into())
@@ -951,8 +951,9 @@ fn spawn_stdout_reader(
                     Ok(0) => break, // EOF: child gone
                     Ok(n) => {
                         // Mark this child as having produced output — the
-                        // failed-child signal (see monitor_loop / #178).
-                        produced.store(true, Ordering::Relaxed);
+                        // failed-child signal (see monitor_loop / #178), and
+                        // from now on a gap is cut (#387).
+                        media.output(Instant::now());
                         for chunk in splitter.push(&buf[..n]) {
                             relay.ingest(chunk);
                         }

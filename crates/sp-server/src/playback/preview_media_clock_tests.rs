@@ -12,10 +12,11 @@ use crate::playback::preview::preview_video_clock::{FRAME_US, VideoClock};
 /// When the first canvas arrives (µs).
 const T0: u64 = 7_000_000;
 
-/// A clock whose first canvas arrived at `T0`.
+/// A clock whose first canvas arrived at `T0`, its child already streaming.
 fn started() -> MediaClock {
     let mut clock = MediaClock::default();
     assert_eq!(clock.canvas(T0), 0, "the first canvas ends no gap");
+    clock.output(T0);
     clock
 }
 
@@ -76,6 +77,7 @@ fn the_cuts_of_several_gaps_add_up() {
     // Never negative, however old the instant.
     let mut late = MediaClock::default();
     late.canvas(1_000);
+    late.output(1_000);
     late.canvas(90_000_000);
     late.canvas(180_000_000);
     assert_eq!(late.media_us(0), 0);
@@ -98,11 +100,43 @@ fn a_write_that_blocks_is_no_gap() {
 }
 
 #[test]
+fn it_never_stops_before_the_child_produced_output() {
+    // ffmpeg needs over a second of audio before it writes its init. A pause
+    // that begins sooner must still give it that much.
+    let mut clock = MediaClock::default();
+    clock.canvas(T0);
+    assert!(!clock.has_output());
+    assert_eq!(clock.media_us(T0 + 1_300_000), T0 + 1_300_000, "it runs");
+    // The first output starts the hold, without a step back; later output
+    // does not extend it.
+    clock.output(T0 + 1_300_000);
+    assert!(clock.has_output());
+    clock.output(T0 + 1_700_000);
+    assert_eq!(clock.media_us(T0 + 1_800_000), T0 + 1_800_000);
+    assert_eq!(clock.media_us(T0 + 5_000_000), T0 + 1_800_000);
+    assert_eq!(clock.canvas(T0 + 5_000_000), 3_200_000);
+}
+
+#[test]
+fn a_canvas_offered_during_a_write_does_not_move_the_clock_back() {
+    // It is stamped when it was tapped, before the write ended.
+    let mut clock = started();
+    clock.writing();
+    clock.written(T0 + 2_000_000);
+    assert_eq!(clock.canvas(T0 + 1_200_000), 0);
+    assert_eq!(clock.media_us(T0 + 2_400_000), T0 + 2_400_000);
+    assert_eq!(clock.media_us(T0 + 9_000_000), T0 + 2_500_000);
+}
+
+#[test]
 fn the_shared_clock_counts_from_its_base() {
     let base = Instant::now();
     let at = |ms| base + Duration::from_millis(ms);
     let clock = SharedMediaClock::new(base);
     assert_eq!(clock.canvas(at(100)), 0);
+    assert!(!clock.has_output());
+    clock.output(at(100));
+    assert!(clock.has_output());
     clock.writing();
     assert_eq!(clock.media_us(at(2_000)), 2_000_000);
     clock.written(at(300));
@@ -121,6 +155,10 @@ struct Fed {
     /// Per picture that reached its slot, in order: its number, its slot's
     /// media time, and where its sound starts on the audio input (ms).
     placed: Vec<(u64, u64, u64)>,
+    /// Pictures that reached their slot with none of their sound written.
+    mute: Vec<u64>,
+    /// Sound dropped by the audio feeder (ms).
+    trimmed_ms: u64,
 }
 
 const PLAY_MS: u64 = 2_000;
@@ -136,6 +174,8 @@ fn feed_across_a_pause(pause_ms: u64) -> Fed {
         burst: 0,
         silence_ms: 0,
         placed: Vec::new(),
+        mute: Vec::new(),
+        trimmed_ms: 0,
     };
     let mut slot = 0_u64;
     for ms in 0..(2 * PLAY_MS + pause_ms) {
@@ -149,6 +189,7 @@ fn feed_across_a_pause(pause_ms: u64) -> Fed {
         if plays && played.is_multiple_of(40) {
             let id = played / 40;
             media.canvas(now);
+            media.output(now);
             let at = media.media_us(now);
             video.offer(id, at);
             audio.push(at - T0, vec![id as f32; 2 * 1_920]);
@@ -179,10 +220,12 @@ fn feed_across_a_pause(pause_ms: u64) -> Fed {
         }
     }
     for (id, video_ms) in slots {
-        if let Some(&(_, audio_ms)) = sound.iter().find(|&&(s, _)| s == id) {
-            fed.placed.push((id, video_ms, audio_ms));
+        match sound.iter().find(|&&(s, _)| s == id) {
+            Some(&(_, audio_ms)) => fed.placed.push((id, video_ms, audio_ms)),
+            None => fed.mute.push(id),
         }
     }
+    fed.trimmed_ms = audio.skipped_frames() / PREVIEW_AUDIO_FRAMES_PER_MS;
     fed
 }
 
@@ -215,6 +258,8 @@ fn picture_and_sound_stay_in_sync_across_a_pause_of_any_length() {
             after >= 40,
             "{pause_ms} ms pause: {after} pictures after it"
         );
+        assert_eq!(fed.mute, [0_u64; 0], "{pause_ms} ms pause: no sound");
+        assert_eq!(fed.trimmed_ms, 0, "{pause_ms} ms pause: sound dropped");
         for (id, video_ms, audio_ms) in fed.placed {
             // By design the sound of a picture starts one seam lead (210 ms)
             // after it; a picture lands within half a slot of its time.

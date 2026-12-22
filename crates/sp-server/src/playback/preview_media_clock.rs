@@ -57,6 +57,8 @@ pub struct MediaClock {
     stretch: Option<Stretch>,
     /// Whether the video feeder is inside a write.
     writing: bool,
+    /// Whether the child has produced any output.
+    output: bool,
 }
 
 impl MediaClock {
@@ -113,6 +115,22 @@ impl MediaClock {
         }
     }
 
+    /// The child produced output at `at_us`; only the first call counts.
+    pub fn output(&mut self, at_us: u64) {
+        if self.output {
+            return;
+        }
+        self.output = true;
+        if let Some(stretch) = &mut self.stretch {
+            stretch.last_us = at_us;
+        }
+    }
+
+    /// Whether the child has produced any output.
+    pub fn has_output(&self) -> bool {
+        self.output
+    }
+
     /// The media time of `t_us`. An instant from before the last cut gap (an
     /// audio block that waited through it) keeps its place before the gap.
     pub fn media_us(&self, t_us: u64) -> u64 {
@@ -164,6 +182,16 @@ impl SharedMediaClock {
     /// [`MediaClock::written`] at `at`.
     pub fn written(&self, at: Instant) {
         self.lock().written(self.us(at));
+    }
+
+    /// [`MediaClock::output`] at `at`.
+    pub fn output(&self, at: Instant) {
+        self.lock().output(self.us(at));
+    }
+
+    /// [`MediaClock::has_output`].
+    pub fn has_output(&self) -> bool {
+        self.lock().has_output()
     }
 
     /// [`MediaClock::media_us`] of `t`.
