@@ -132,33 +132,19 @@ export function classifyAvSyncRun(code: number | null, stdout: string): AvSyncRu
 }
 
 /**
- * Every file one OBS recording can leave behind. With "Automatically remux to
- * mp4" on (OBS profile `Video/AutoRemux`), a non-mp4 recording also gets a
- * sibling `<base>.mp4`.
+ * Whether a take's files stay as CI evidence (#147): every take with a
+ * verdict other than a pass, and one that threw on the way to it (`run`
+ * undefined). A take discarded because the song changed (`run` null) is
+ * evidence of nothing.
  */
-export function recordingFiles(outputPath: string, autoRemux: boolean): string[] {
-  const m = outputPath.match(/^(.*)\.([^.\\/]+)$/);
-  if (!autoRemux || !m || m[2].toLowerCase() === "mp4") return [outputPath];
-  return [outputPath, `${m[1]}.mp4`];
+export function keepsEvidence(run: AvSyncRun | null | undefined): boolean {
+  return run === undefined || (run !== null && run.status !== "pass");
 }
 
 /**
- * Whether a take's recording is kept as CI evidence (#147): every take that
- * was ANALYSED and did not pass. That includes `fail`, `cannot_measure`,
- * `error`, and an analysis that threw before giving a verdict (`run` null).
- * Only a pass deletes the recording without a copy. A take discarded before
- * the analysis (the song changed) is not evidence of anything.
+ * The take records `SP-program` only while it carries the playlist whose
+ * original files it is compared with.
  */
-export function keepsEvidence(analysed: boolean, run: AvSyncRun | null): boolean {
-  return analysed && (run === null || run.status !== "pass");
-}
-
-/**
- * File name of one kept evidence file: the take number plus the file's own
- * name. Both Windows and POSIX separators are stripped, so the helper gives
- * the same answer on the box and in the ubuntu unit suite.
- */
-export function evidenceName(take: number, file: string): string {
-  const base = file.split(/[\\/]/).pop() ?? file;
-  return `take${take}-${base}`;
+export function programCarriesBaseline(source: number | null, baselinePlaylist: number): boolean {
+  return source === baselinePlaylist;
 }

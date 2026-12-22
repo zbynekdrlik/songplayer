@@ -101,7 +101,7 @@ export function classifyRecorderRun(code: number | null, stdout: string): Record
   if (status === "failed") {
     return { status: "failed", detail: `the recorder failed: ${report.reason}` };
   }
-  if (report.endpoint_reads === undefined) {
+  if (report.off_subnet !== DANTE_SUBNET || !(report.endpoint_reads! > 0)) {
     return { status: "failed", detail: `the recorder did not watch ${DANTE_SUBNET} for NDI` };
   }
   if (status === "clean") return { status: "clean", detail: "every stamp in place" };
@@ -123,7 +123,10 @@ export function classifyRecorderRun(code: number | null, stdout: string): Record
  * `analysis` is null when the song changed, so there was nothing to compare.
  */
 export function takeVerdict(recorder: RecorderRun, analysis: AvSyncRun | null): AvSyncRun | null {
-  // RED: a stamp fault is only logged.
-  console.log(`A/V gate: ${recorder.detail}`);
-  return analysis;
+  if (recorder.status === "clean") return analysis;
+  return {
+    status: "fail",
+    detail: `FAIL: ${recorder.detail}` + (analysis ? ` (analysis: ${analysis.detail})` : ""),
+    retakeable: false,
+  };
 }

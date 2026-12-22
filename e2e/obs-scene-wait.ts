@@ -2,7 +2,7 @@
  * Deterministic waits for an OBS program-scene switch to actually take effect
  * (#170).
  *
- * #410: the driver switches cg OBS only (the A/V gate's probe scene and its
+ * #410: the driver switches cg OBS only (PP's manual scene and its
  * restore); SongPlayer's own program is cut through its API
  * (`program-cut.ts`). cg OBS runs **Studio Mode** with a **`Fade` transition
  * of 2000ms** (#170). Two consequences the naive "SetCurrentProgramScene
