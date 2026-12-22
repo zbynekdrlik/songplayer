@@ -1,10 +1,13 @@
 //! #289 step 4: a VBAN output's schedule, how stamps follow each other, and a
 //! hole on the wire: faded, counted, filled with silence where there is time.
 
+use std::io;
+use std::net::SocketAddr;
+
 use super::*;
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::vban_out::tests::{FakeClock, L, RecordingSink, active_config};
-use crate::playback::vban_out::{VbanClock, VbanOut, VbanSender};
+use crate::playback::vban_out::{VbanClock, VbanOut, VbanSender, VbanSink};
 use crate::playback::vban_packet::tests::parse_packet;
 use crate::playback::vban_packet::{VBAN_BLOCK_SAMPLES, VbanFormat};
 use sp_core::audio_outputs::VbanSampleFormat;
@@ -299,8 +302,7 @@ fn left_of(sink: &RecordingSink) -> Vec<f32> {
 }
 
 /// #289 review M4: an output that stops (its entry changed, went off or was
-/// removed) ends in silence: one tail, only as long as the fade, on schedule,
-/// so it is over before the output built in its place sends its first packet.
+/// removed) ends in silence: one tail, only as long as the fade, on schedule.
 #[test]
 fn a_stopped_output_ends_with_one_faded_tail() {
     use crate::playback::vban_out::run_vban_loop;
@@ -340,4 +342,86 @@ fn an_output_that_sent_nothing_has_no_tail() {
     let mut sink = RecordingSink::on(&clock);
     run_vban_loop(&out, &mut sink, &mut clock);
     assert!(sink.sent.is_empty());
+}
+
+/// A tail whose time has passed (the thread woke late) is not sent: the
+/// receiver ran dry already, it would only play a scrap of sound later.
+#[test]
+fn a_tail_past_due_is_not_sent() {
+    let out = VbanOut::for_destination(VbanFormat::PROGRAM, 66.6666);
+    out.set_config(active_config(&["10.0.0.1:6980"]));
+    let first = out.timing().first_100ns;
+    // The tail belongs to the boundary after the one sent.
+    let tail_at = D + SLOT + first;
+    for (late, packets) in [(0, 2), (SLOT, 0), (S, 0)] {
+        let mut clock = FakeClock::at(D);
+        let mut sink = RecordingSink::on(&clock);
+        let mut sender = VbanSender::for_out(&out);
+        sender.send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
+        let block_packets = sink.sent.len();
+        assert_eq!(block_packets, VbanFormat::PROGRAM.packets_per_block());
+        clock
+            .now
+            .store(tail_at + late, std::sync::atomic::Ordering::SeqCst);
+        sender.finish(&out, &mut sink, &mut clock);
+        assert_eq!(sink.sent.len() - block_packets, packets, "{late}");
+        assert_eq!(sender.next_counter() as usize, sink.sent.len(), "{late}");
+    }
+}
+
+/// An output that sent sound and then lost its target has no tail.
+#[test]
+fn an_output_with_no_target_left_has_no_tail() {
+    let out = VbanOut::for_destination(VbanFormat::PROGRAM, 66.6666);
+    out.set_config(active_config(&["10.0.0.1:6980"]));
+    let mut clock = FakeClock::at(D);
+    let mut sink = RecordingSink::on(&clock);
+    let mut sender = VbanSender::for_out(&out);
+    sender.send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
+    let sent = sink.sent.len();
+    assert!(sent > 0);
+    out.set_config(active_config(&[]));
+    assert!(!out.config().is_active());
+    sender.finish(&out, &mut sink, &mut clock);
+    assert_eq!(sink.sent.len(), sent);
+}
+
+/// Discards its output at the first packet, as the outputs task does while
+/// the thread is sending.
+struct Discarding<'a> {
+    sink: RecordingSink,
+    out: &'a VbanOut,
+}
+
+impl VbanSink for Discarding<'_> {
+    fn send_packet(&mut self, packet: &[u8], addr: SocketAddr) -> io::Result<usize> {
+        self.out.discard();
+        self.sink.send_packet(packet, addr)
+    }
+}
+
+/// Discarded with blocks still queued: the block the thread holds goes out
+/// whole, its tail right behind it, the queued ones never.
+#[test]
+fn a_discarded_output_drops_its_queue_and_fades_out_behind_the_block_it_holds() {
+    use crate::playback::vban_out::run_vban_loop;
+    let out = VbanOut::for_destination(VbanFormat::PROGRAM, 66.6666);
+    out.set_config(active_config(&["10.0.0.1:6980"]));
+    for k in 0..3 {
+        out.push(block(D + k * SLOT, 0.5));
+    }
+    let mut clock = FakeClock::at(D - SLOT);
+    let mut sink = Discarding {
+        sink: RecordingSink::on(&clock),
+        out: &out,
+    };
+    run_vban_loop(&out, &mut sink, &mut clock);
+    let per_block = VbanFormat::PROGRAM.packets_per_block();
+    let sent = &sink.sink.sent;
+    assert_eq!(sent.len(), per_block + 2, "one block and its tail");
+    let first = D + out.timing().first_100ns;
+    assert_eq!((sent[0].0, sent[per_block].0), (first, first + SLOT));
+    let left = left_of(&sink.sink);
+    assert!(left[left.len() - 1].abs() < 1e-6);
+    assert!(steepest(&left) < 0.0045, "{}", steepest(&left));
 }

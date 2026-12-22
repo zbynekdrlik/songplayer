@@ -203,9 +203,12 @@ impl Fades {
 impl VbanSender {
     /// The output stops: what it still holds back fades out in the first
     /// packets of the next boundary, on their schedule, and no more of it goes
-    /// out: under 10 ms, so the tail is over before an output built in its
-    /// place sends its first packet to the same receiver. Nothing when nothing
-    /// was sent, or when the receiver ran dry already.
+    /// out: under 10 ms. An output built in its place knows nothing of it.
+    /// Normally that one's first packet comes later; it overlaps the tail, as
+    /// it may the last block, when the new delay is much shorter and the
+    /// source hands its blocks over at their boundary, not a slot ahead (an
+    /// NDI input, 66.667 -> 20 ms). Nothing when nothing was sent, or when the
+    /// receiver ran dry already.
     pub(super) fn finish(
         &mut self,
         out: &VbanOut,
