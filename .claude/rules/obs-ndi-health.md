@@ -65,8 +65,8 @@ of it back:
   `genlock_pacing` switch with the SDK-clocked path (`genlock.md`);
 - the lock rule "no receiver" (`sp_core::genlock::lock_state::derive`).
 
-NEVER a per-sender `PipelineCommand::RecreateSender` (CLAUDE.md "Disabled
-subsystems", #60) — it never could fix a receiver-side binding.
+NEVER a per-sender `PipelineCommand::RecreateSender` (CLAUDE.md "Limits and
+owner decisions", #60) — it never could fix a receiver-side binding.
 
 ## `/api/v1/ndi/health` = the playlist pipelines' health
 

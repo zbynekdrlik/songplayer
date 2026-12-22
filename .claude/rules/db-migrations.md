@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/sp-server/src/db/mod.rs"
+  - "crates/sp-server/src/db/migration_*.rs"
   - "crates/sp-server/src/db/mod_tests*.rs"
   - "crates/sp-server/src/db/mod_test_helpers.rs"
 ---

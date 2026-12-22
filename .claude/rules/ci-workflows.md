@@ -610,7 +610,7 @@ stops SongPlayer:
   which holds the job name and "always()", and never read the real header.
 - It runs on the box's `C:\Program Files\Python312\python.exe` (the step
   fails if it is missing; the A/V gate needs the same Python). Stdlib only.
-- The wait is coordination, not a soak (CLAUDE.md "No sleep-based CI
+- The wait is coordination, not a soak (the `ci-discipline` skill, "No sleep-based CI
   jobs"): a free lease costs one GET. A newer push cancels a waiting deploy
   via the concurrency group — safe, nothing is stopped yet.
 - Tests: `scripts/tests/test_rig_lease_gate.py` (Eval Checks pytest; the
