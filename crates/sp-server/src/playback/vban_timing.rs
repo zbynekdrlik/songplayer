@@ -15,6 +15,11 @@
 //! of the old audio fades out, the start of the new one fades in, the hole is
 //! counted, and a missing boundary whose packets are not due yet goes out as
 //! silence in its own place, so the receiver never runs short.
+//!
+//! **Sound and silence.** The program's standby silence (and a block that was
+//! none) comes on the next stamp: no hole, but a step of the sound, so it goes
+//! under the same fades, both ways ([`Fades::coming`]). An output that stops
+//! sends one faded tail ([`VbanSender::finish`]).
 
 use crate::playback::asio_out::ms_to_100ns;
 use crate::playback::asrc::Splice;
@@ -22,7 +27,7 @@ use crate::playback::asrc_servo::{HOLD_100NS, SLOT_100NS, frames_to_100ns};
 use crate::playback::vban_packet::VBAN_CHANNELS;
 use crate::playback::vban_rate::{block_frames_at, conversion_delay_frames};
 
-use super::VBAN_LATE_100NS;
+use super::{VBAN_LATE_100NS, VbanClock, VbanOut, VbanSender, VbanSink};
 
 /// The least delay before the converter's own: what the low-latency switch
 /// had (15 ms; #289: the hand-off's lateness is under 10 ms in steady state).
@@ -147,6 +152,8 @@ pub fn fills(
 /// The fades of one output, at its rate.
 pub struct Fades {
     rate_hz: u32,
+    /// The last boundary was silence (`None` before the first).
+    silent: Option<bool>,
     splice: Splice,
     zeros: Vec<f32>,
 }
@@ -156,6 +163,7 @@ impl Fades {
         let block = block_frames_at(rate_hz);
         Self {
             rate_hz,
+            silent: None,
             splice: Splice::new(f64::from(rate_hz), 0, block),
             zeros: vec![0.0; block * VBAN_CHANNELS],
         }
@@ -174,6 +182,14 @@ impl Fades {
         self.splice.mute_change(mixed_frames.max(1));
     }
 
+    /// The coming block is silence, or sound: one after the other steps the
+    /// sound even on consecutive stamps, so it is a change like a jump.
+    pub fn coming(&mut self, silent: bool, mixed_frames: usize) {
+        if self.silent.replace(silent).is_some_and(|was| was != silent) {
+            self.change(mixed_frames);
+        }
+    }
+
     /// One converted block (`None` = silence) as it is sent, the splice's
     /// hold later.
     pub fn block(&mut self, converted: Option<&[f32]>) -> &[f32] {
@@ -181,6 +197,39 @@ impl Fades {
             .filter(|b| b.len() == self.zeros.len())
             .unwrap_or(&self.zeros);
         self.splice.process(block)
+    }
+}
+
+impl VbanSender {
+    /// The output stops: what it still holds back fades out in the first
+    /// packets of the next boundary, on their schedule, and no more of it goes
+    /// out: under 10 ms, so the tail is over before an output built in its
+    /// place sends its first packet to the same receiver. Nothing when nothing
+    /// was sent, or when the receiver ran dry already.
+    pub(super) fn finish(
+        &mut self,
+        out: &VbanOut,
+        sink: &mut dyn VbanSink,
+        clock: &mut dyn VbanClock,
+    ) {
+        let cfg = out.config();
+        let Some(last) = self.stamps.last_due.filter(|_| cfg.is_active()) else {
+            return;
+        };
+        let after = last + 2 * SLOT_100NS;
+        if let Some(due) = fills(self.timing, after, 1, clock.now_100ns()).next() {
+            self.fades.change(self.converter.change_frames());
+            self.encode(&cfg, None);
+            let packets = self
+                .fades
+                .splice
+                .held_frames()
+                .div_ceil(self.format.packet_frames());
+            self.send_packets(out, &cfg, due, packets, sink, clock);
+            let unsent = self.format.packets_per_block() - packets;
+            self.encoder.take_back(unsent);
+        }
+        self.stamps.forget();
     }
 }
 

@@ -347,6 +347,7 @@ fn a_jump_and_a_hole_begin_past_half_a_slot() {
     let fed = |due_100ns, latency_100ns| feed::Fed {
         due_100ns,
         latency_100ns,
+        silent: false,
     };
     let half = SLOT / 2;
     let follows = |gap| feed::follows(fed(T0, 0), fed(T0 + gap, 0));

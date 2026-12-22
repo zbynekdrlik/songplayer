@@ -529,8 +529,9 @@ fn the_counter_is_contiguous_across_blocks_a_cut_and_standby() {
     let (sent, next) = rx
         .recv_timeout(Duration::from_secs(20))
         .expect("the loop drains and stops");
-    assert_eq!(sent.len(), 40);
-    assert_eq!(next, 40);
+    // Five blocks, and the 5 ms the stopped stream still held, faded out.
+    assert_eq!(sent.len(), 42);
+    assert_eq!(next, 42);
     let mut pcm = Vec::new();
     let per_block = [4_194_304, 4_194_304, -2_097_152, 0, -2_097_152];
     for (i, (at, _, bytes)) in sent.iter().enumerate() {
@@ -540,13 +541,20 @@ fn the_counter_is_contiguous_across_blocks_a_cut_and_standby() {
         assert_eq!(*at, s(j as i64) + L + packet_offset_100ns(k), "on schedule");
         pcm.extend(p.samples);
     }
-    // The program's audio, the hold later; the stream's start fades in.
-    for (i, pair) in pcm.as_chunks::<2>().0.iter().enumerate().skip(HOLD + FADED) {
-        let j = (i - HOLD) / 1600;
-        assert_eq!(*pair, [per_block[j]; 2], "frame {i}, block {j}");
+    // The program's audio, the hold later; the stream's start and end, the
+    // standby and what follows it are faded (blocks 0, 3, 4 and the tail).
+    let of = |i: usize| i.checked_sub(HOLD).map(|i| (i / 1600, i % 1600));
+    for (i, pair) in pcm.as_chunks::<2>().0.iter().enumerate() {
+        let Some((j, at)) = of(i) else { continue };
+        let into = matches!(j, 0 | 3 | 4) && at < FADED;
+        let out_of = matches!(j, 2..=4) && at >= 1600 - HOLD;
+        if j < 5 && !into && !out_of {
+            assert_eq!(*pair, [per_block[j]; 2], "frame {i}, block {j}");
+        }
     }
-    assert_eq!(out.status().packets_sent, 40);
-    assert_eq!(out.status().frame_counter, 39);
+    assert_eq!(*pcm.last().unwrap(), 0, "it ends in silence");
+    assert_eq!(out.status().packets_sent, 42);
+    assert_eq!(out.status().frame_counter, 41);
     drop(program); // the output stays alive until here
 }
 

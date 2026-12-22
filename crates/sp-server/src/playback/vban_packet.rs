@@ -355,6 +355,11 @@ impl VbanEncoder {
         self.counter
     }
 
+    /// The last `packets` encoded were never sent (a stopped stream's tail).
+    pub fn take_back(&mut self, packets: usize) {
+        self.counter = self.counter.wrapping_sub(packets as u32);
+    }
+
     /// #233: encode one block in `fmt` into `out` (`fmt.packets_per_block()`
     /// packets of `fmt.packet_len()` bytes): packet `k` carries interleaved
     /// samples `k·n .. (k+1)·n` (`n` = packet frames × 2), or silence when

@@ -493,7 +493,7 @@ impl VbanOut {
     /// blocks are dropped and no later push is taken. The ONE block the
     /// thread already holds still goes out, on its OLD schedule (the old
     /// delay and format), next to the rebuilt successor (same host, same
-    /// stream name); nothing after it. A process shutdown drains
+    /// stream name), and its faded tail behind it ([`VbanSender::finish`]). A process shutdown drains
     /// ([`Self::stop`]).
     pub fn discard(&self) {
         self.queue.discard();
@@ -775,7 +775,7 @@ impl VbanSender {
         if follow != Follow::Next {
             self.fades.change(self.converter.change_frames());
         }
-        sent + self.send_one(out, &cfg, due, block.samples.as_deref(), sink, clock)
+        sent + self.send_one(out, &cfg, due, block.sound(), sink, clock)
     }
 
     /// The packets of the boundary `due_100ns` (`None` = silence).
@@ -788,12 +788,36 @@ impl VbanSender {
         sink: &mut dyn VbanSink,
         clock: &mut dyn VbanClock,
     ) -> usize {
+        self.encode(cfg, samples);
+        let packets = self.format.packets_per_block();
+        self.send_packets(out, cfg, due_100ns, packets, sink, clock);
+        out.record_block();
+        packets
+    }
+
+    /// One boundary (`None` = silence) into its packets, under the fades.
+    fn encode(&mut self, cfg: &VbanConfig, samples: Option<&[f32]>) {
+        let mixed = self.converter.change_frames();
+        self.fades.coming(samples.is_none(), mixed);
         let samples = Some(self.fades.block(self.converter.convert(samples)));
-        let first = self.encoder.next_counter();
         self.encoder
             .encode_into(self.format, &cfg.name_bytes, samples, &mut self.packets);
-        let packet_len = self.format.packet_len();
-        for (k, packet) in self.packets.chunks_exact(packet_len).enumerate() {
+    }
+
+    /// The first `count` packets [`Self::encode`] made, each on its schedule.
+    fn send_packets(
+        &mut self,
+        out: &VbanOut,
+        cfg: &VbanConfig,
+        due_100ns: i64,
+        count: usize,
+        sink: &mut dyn VbanSink,
+        clock: &mut dyn VbanClock,
+    ) {
+        let per_block = self.format.packets_per_block() as u32;
+        let first = self.encoder.next_counter().wrapping_sub(per_block);
+        let packets = self.packets.chunks_exact(self.format.packet_len());
+        for (k, packet) in packets.take(count).enumerate() {
             let at = packet_send_at_in(self.format, due_100ns, self.timing.first_100ns, k);
             let now = clock.now_100ns();
             let wait = plan_wait_up_to(now, at, self.timing.max_wait_100ns);
@@ -825,8 +849,6 @@ impl VbanSender {
                 warn_late_packet(&stall, k, wait);
             }
         }
-        out.record_block();
-        self.format.packets_per_block()
     }
 }
 
@@ -864,7 +886,7 @@ fn warn_late_packet(stall: &VbanStallWarn, packet: usize, wait_100ns: i64) {
 }
 
 /// The VBAN thread body: send every queued block on its schedule until the
-/// output is stopped and drained. Returns the sender (its frame counter).
+/// output is stopped and drained, then its faded tail. Returns the sender (its frame counter).
 /// `running` is held by a [`RunGuard`]: cleared at the end, and on a panic
 /// the start error names the stop, so the outputs task rebuilds the output.
 pub fn run_vban_loop(
@@ -889,6 +911,7 @@ pub fn run_vban_loop(
             VbanTake::Stopped => break,
         }
     }
+    sender.finish(out, sink, clock);
     drop(running);
     info!(
         packets_sent = out.status().packets_sent,

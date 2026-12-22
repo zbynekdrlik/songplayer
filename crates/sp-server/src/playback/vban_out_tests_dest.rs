@@ -82,9 +82,18 @@ fn a_migrated_foh_entry_sends_the_0_72_datagrams() {
         heard.extend(parse_packet(got).samples);
         meant.extend(parse_packet(want).samples);
     }
+    // The sine's end before the silent blocks 3 and 4 fades out (#289 M3).
+    let silent = 2 * 3 * 1_600;
+    let faded = silent - 2 * HOLD;
     assert_eq!(
-        heard[2 * (2 * HOLD + 1)..],
-        meant[2 * (HOLD + 1)..meant.len() - 2 * HOLD]
+        heard[2 * (2 * HOLD + 1)..faded + 2 * HOLD],
+        meant[2 * (HOLD + 1)..faded]
+    );
+    let steps = heard[faded + 2 * HOLD..].iter().zip(&meant[faded..silent]);
+    assert!(steps.clone().count() == 2 * HOLD && steps.clone().all(|(h, m)| h.abs() <= m.abs()));
+    assert_eq!(
+        heard[silent + 2 * HOLD..],
+        meant[silent..meant.len() - 2 * HOLD]
     );
     let firsts: Vec<i64> = sent.iter().step_by(8).map(|(t, _)| *t).collect();
     // The first sample at the #210 schedule's D + 66.6666 ms (to 0.4 us).

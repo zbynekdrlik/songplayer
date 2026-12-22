@@ -304,7 +304,7 @@ fn left_of(sink: &RecordingSink) -> Vec<f32> {
 #[test]
 fn a_stopped_output_ends_with_one_faded_tail() {
     use crate::playback::vban_out::run_vban_loop;
-    for (rate, packets) in [(44_100u32, 2), (48_000, 2), (96_000, 2), (192_000, 4)] {
+    for (rate, packets) in [(44_100u32, 2), (48_000, 2), (96_000, 3), (192_000, 5)] {
         let format = VbanFormat::new(rate, VbanSampleFormat::Int24).unwrap();
         let out = VbanOut::for_destination(format, 83.333);
         out.set_config(active_config(&["10.0.0.1:6980"]));
