@@ -132,3 +132,18 @@ fn a_changed_device_latency_moves_the_target_and_not_the_sound() {
     assert_eq!((after.hard_recentres, after.late_blocks), (0, 0));
     assert_eq!(after.stamp_delay_ms, Some(120.0));
 }
+
+/// A delay the card cannot play is played at the least one, which the status
+/// names: 5 + 1.3333 + 2 + 10 ms, the resampler's 2.6667, the card's 1.3333.
+#[test]
+fn a_delay_too_short_is_played_at_the_least_one() {
+    let o = AsioOut::for_entry(&entry(0.0)).unwrap();
+    let mut d = FakeDevice::answering(vec![Ok::<Opened, _>(dvs(96_000.0))]);
+    let mut w = AsioWorker::new(T0);
+    w.step(&o, &mut d, T0, None);
+    run(&mut w, &o, &mut d, 0, 60);
+    let s = o.snapshot().status;
+    assert_eq!(s.min_delay_ms, Some(22.333));
+    assert!((s.latency_ms - 22.333).abs() < 0.05, "{}", s.latency_ms);
+    assert_eq!((s.hard_recentres, s.late_blocks, s.underruns), (0, 0, 0));
+}

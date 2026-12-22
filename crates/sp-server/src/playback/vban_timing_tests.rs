@@ -56,6 +56,11 @@ fn a_stamp_a_slot_on_follows_and_anything_else_is_named() {
 
 #[test]
 fn a_date_step_of_vbans_own_clock_is_no_hole() {
+    assert_eq!(
+        FakeClock::at(D).moved_100ns(),
+        0,
+        "a clock that never moves"
+    );
     let r = 300_000;
     let mut s = Stamps::default();
     assert_eq!(s.see(D, D, 7, 0), Follow::First);
@@ -69,6 +74,21 @@ fn a_date_step_of_vbans_own_clock_is_no_hole() {
     // A step and a missing boundary at once: one is missing.
     let at = at + 2 * SLOT + r;
     assert_eq!(s.see(at, D + 5 * SLOT, 7 + 2 * r, 0), Follow::Gap(1));
+}
+
+/// The grid's rounding, a few units, neither uses a movement up nor keeps it
+/// from explaining its jump; exactly half a slot off is no boundary.
+#[test]
+fn a_rounded_stamp_keeps_the_date_step_for_its_jump() {
+    let r = 300_000;
+    let mut s = Stamps::default();
+    s.see(D, D, 0, 0);
+    assert_eq!(s.see(D + SLOT + 3, D, r, 0), Follow::Next);
+    let at = D + 2 * SLOT + 3 + r + 5;
+    assert_eq!(s.see(at, D, r, 0), Follow::Next, "the step, 5 units off");
+    assert_eq!(s.see(at + SLOT + SLOT / 2, D, r, 0), Follow::Jump);
+    let at = at + SLOT + SLOT / 2;
+    assert_eq!(s.see(at + SLOT / 2 + 1, D, r, 0), Follow::Jump);
 }
 
 #[test]
@@ -122,7 +142,9 @@ fn sent(out: &VbanOut, ks: &[i64]) -> (Vec<f32>, Vec<i64>) {
         let handed = D + (k - 1) * SLOT;
         let now = clock.now_100ns();
         clock.sleep_100ns((handed - now).max(0));
-        sender.send_block(out, &block(D + k * SLOT, 0.5), &mut sink, &mut clock);
+        let before = sink.sent.len();
+        let n = sender.send_block(out, &block(D + k * SLOT, 0.5), &mut sink, &mut clock);
+        assert_eq!(n, sink.sent.len() - before, "the silence is counted too");
     }
     let left = sink
         .sent

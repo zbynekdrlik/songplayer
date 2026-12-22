@@ -1,7 +1,7 @@
 use super::*;
 use crate::audio_outputs::{
     AsioDest, DanteDest, OutputEntry, VbanDest, VbanSampleFormat, new_asio, new_dante, new_vban,
-    validate_entry,
+    validate_entry, validate_list,
 };
 
 fn dante(latency_ms: Option<u32>) -> OutputEntry {
@@ -86,6 +86,10 @@ fn a_dante_latency_is_6_to_100_ms() {
             "{bad}"
         );
     }
+    assert_eq!(
+        validate_list(&[dante(Some(5))]).unwrap_err().sk(),
+        "Výstup 1 (out-4): pole „latencia Dante“ musí byť celé číslo od 6 do 100 ms"
+    );
 }
 
 #[test]
@@ -133,6 +137,7 @@ fn a_delay_under_the_least_one_is_named() {
     assert_eq!(plays_later_sk(33.4, Some(33.4), false), None);
     // What rounding to a thousandth leaves is no shorter delay.
     assert_eq!(plays_later_sk(17.708, Some(17.7084), false), None);
+    assert_eq!(plays_later_sk(0.0, Some(0.01), false), None, "the bound");
     assert!(plays_later_sk(17.69, Some(17.7084), false).is_some());
     assert_eq!(plays_later_sk(20.0, None, false), None, "not known yet");
     assert_eq!(plays_later_sk(0.0, Some(33.4), true), None, "the old basis");
