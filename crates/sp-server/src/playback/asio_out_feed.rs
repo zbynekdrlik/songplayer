@@ -16,7 +16,9 @@ use super::{AsioDevice, AsioOut, HardRecentre, Run};
 use crate::playback::asio_state::{
     POLL_100NS, conceal_frames, conceal_wait_100ns, ring_margin_100ns,
 };
-use crate::playback::asrc_servo::{Observation, Recentre, frames_from_100ns, frames_to_100ns};
+use crate::playback::asrc_servo::{
+    Observation, Recentre, SLOT_100NS, frames_from_100ns, frames_to_100ns,
+};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::stat_window::WarnLimiter;
 use crate::playback::vban_packet::{VBAN_BLOCK_SAMPLES, VBAN_CHANNELS};
@@ -83,6 +85,13 @@ pub(super) fn conceal(
     let silence = run.splice.process(&[]);
     // The ring is all but empty: a few ms always fit.
     let _ = run.producer.push_partial_slice(silence);
+}
+
+/// The block of `due_100ns` is the program right after the one of
+/// `last_100ns`: a slot later, give or take half of one. Anything else (the
+/// first block, missing boundaries) is a change of the program.
+fn follows(last_100ns: Option<i64>, due_100ns: i64) -> bool {
+    last_100ns.is_some_and(|last| (due_100ns - last - SLOT_100NS).abs() < SLOT_100NS / 2)
 }
 
 /// How long the worker's loop may wait for the next block: a poll, less
@@ -152,6 +161,10 @@ pub(super) fn process(
         std::cmp::Ordering::Greater => run.splice.insert(frames.unsigned_abs() as usize),
         std::cmp::Ordering::Less => run.splice.skip(frames.unsigned_abs() as usize),
         std::cmp::Ordering::Equal => {}
+    }
+    let change = !follows(run.fed_100ns.replace(block.due_100ns), block.due_100ns);
+    if change && (frames != 0 || silence_frames.is_some()) {
+        run.splice.mute_change(run.asrc.change_frames());
     }
     let input = block
         .samples

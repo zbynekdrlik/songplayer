@@ -317,6 +317,8 @@ struct Run {
     /// The silence of a late block, frames so far (`None`: a block came
     /// last; `asio_out_feed.rs`).
     silence_frames: Option<usize>,
+    /// The boundary of the block fed last (`None` before the first).
+    fed_100ns: Option<i64>,
     primed: bool,
     /// When the first block primed the ring (#289: a block handled within a
     /// slot of it is the same hand-off).
@@ -756,6 +758,7 @@ fn build(
         asrc,
         zeros: vec![0.0; VBAN_BLOCK_SAMPLES],
         silence_frames: None,
+        fed_100ns: None,
         stall: StallWatch::default(),
         driver_latency_frames: started.output_latency_frames,
         overflows: 0,
