@@ -1,0 +1,235 @@
+//! #382: where Dante lives on this PC, decided over one read of the PC's
+//! IPv4 addresses (pure; the live read is `mdns::interfaces`).
+//!
+//! A Dante output names either an address (`dante.ip`) or its network
+//! adapter (`dante.nic`, the Windows name, e.g. `Dante70`). Naming an
+//! adapter says the WHOLE adapter is Dante's: every subnet on it is refused
+//! by the LAN services, never bound by NDI and never named by `sp.local`,
+//! and the output follows its address through a renumbering. A PC whose LAN
+//! and Dante addresses share one adapter names the address instead.
+//!
+//! A link-local address (169.254/16) is no address of the adapter: Windows
+//! gives one while a lease is missing.
+
+use std::net::Ipv4Addr;
+
+use serde::{Deserialize, Serialize};
+use sp_core::audio_outputs::DanteDest;
+
+use super::Cidr;
+
+/// One IPv4 address of one of the PC's network adapters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Iface {
+    /// The adapter's name (Windows: its alias).
+    pub name: String,
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+}
+
+/// Why a named adapter gives the output no address now. Every one is a calm
+/// wait: the output looks again by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoPlace {
+    /// Windows knows no adapter of that name; `present`: those that hold an
+    /// address.
+    NoAdapter { nic: String, present: Vec<String> },
+    /// The adapter holds no address (or only a link-local one).
+    NoAddress { nic: String },
+    /// The adapter holds several and `dante.ip` names none of them.
+    ManyAddresses { nic: String, count: usize },
+}
+
+impl NoPlace {
+    /// A stable code (the dashboard maps it to Slovak).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoAdapter { .. } => "no_adapter",
+            Self::NoAddress { .. } => "no_address",
+            Self::ManyAddresses { .. } => "many_addresses",
+        }
+    }
+
+    /// The server's text (English, like every API reason).
+    pub fn text(&self) -> String {
+        match self {
+            Self::NoAdapter { nic, present } => {
+                let present = if present.is_empty() {
+                    "none".to_string()
+                } else {
+                    present.join(", ")
+                };
+                format!(
+                    "no network adapter of this PC is named \"{nic}\" (adapters with an address: {present})"
+                )
+            }
+            Self::NoAddress { nic } => {
+                format!("the network adapter \"{nic}\" has no IPv4 address yet")
+            }
+            Self::ManyAddresses { nic, count } => format!(
+                "the network adapter \"{nic}\" has {count} IPv4 addresses and dante.ip names none of them"
+            ),
+        }
+    }
+}
+
+/// Whether two adapter names are one adapter: Windows' names are
+/// case-blind.
+fn same_nic(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// The addresses the adapter `nic` holds, link-local ones left out.
+fn on_nic<'a>(nic: &'a str, ifaces: &'a [Iface]) -> impl Iterator<Item = &'a Iface> {
+    ifaces
+        .iter()
+        .filter(move |i| same_nic(&i.name, nic) && !i.ip.is_link_local())
+}
+
+/// The address an output on the adapter `nic` runs on: the adapter's only
+/// one; of several, `preferred` (the entry's `dante.ip`).
+pub fn pick(nic: &str, preferred: Option<Ipv4Addr>, ifaces: &[Iface]) -> Result<Ipv4Addr, NoPlace> {
+    let held: Vec<Ipv4Addr> = on_nic(nic, ifaces).map(|i| i.ip).collect();
+    match held[..] {
+        [] => Err(NoPlace::NoAddress {
+            nic: nic.to_string(),
+        }),
+        [one] => Ok(one),
+        _ => preferred
+            .filter(|ip| held.contains(ip))
+            .ok_or_else(|| NoPlace::ManyAddresses {
+                nic: nic.to_string(),
+                count: held.len(),
+            }),
+    }
+}
+
+/// The names of the adapters that hold an address, each once.
+pub fn names(ifaces: &[Iface]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for i in ifaces {
+        if !names.contains(&i.name) {
+            names.push(i.name.clone());
+        }
+    }
+    names
+}
+
+/// What a running output's address did on its adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follow {
+    /// The adapter holds it.
+    Held,
+    /// The adapter holds no address now: the device keeps running and is
+    /// back with the address (a leg that drops its address for seconds).
+    Gone,
+    /// The adapter holds others only: the device must start again.
+    Moved,
+}
+
+/// Follow the address `at` of a device running on the adapter `nic`.
+pub fn follow(nic: &str, at: Ipv4Addr, ifaces: &[Iface]) -> Follow {
+    let mut held = on_nic(nic, ifaces).map(|i| i.ip).peekable();
+    if held.peek().is_none() {
+        Follow::Gone
+    } else if held.any(|ip| ip == at) {
+        Follow::Held
+    } else {
+        Follow::Moved
+    }
+}
+
+/// The subnets of one named adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NicNets {
+    pub nic: String,
+    pub nets: Vec<Cidr>,
+}
+
+/// The subnets of every adapter `outputs` name: those of its addresses now,
+/// or, while it has none, the ones it had last (`kept`). A loopback address
+/// is never a network to refuse.
+pub fn nic_nets(outputs: &[DanteDest], ifaces: &[Iface], kept: &[NicNets]) -> Vec<NicNets> {
+    outputs
+        .iter()
+        .filter_map(DanteDest::nic)
+        .map(|nic| {
+            let now: Vec<Cidr> = on_nic(nic, ifaces)
+                .filter(|i| !i.ip.is_loopback())
+                .filter_map(|i| Cidr::new(i.ip, i.prefix))
+                .collect();
+            let last = kept.iter().find(|k| same_nic(&k.nic, nic));
+            NicNets {
+                nic: nic.to_string(),
+                nets: match last {
+                    Some(last) if now.is_empty() => last.nets.clone(),
+                    _ => now,
+                },
+            }
+        })
+        .collect()
+}
+
+/// The typed addresses of the outputs that name no adapter.
+pub fn typed_ips(outputs: &[DanteDest]) -> Vec<Ipv4Addr> {
+    outputs
+        .iter()
+        .filter(|d| d.nic().is_none())
+        .filter_map(|d| d.ip.trim().parse().ok())
+        .collect()
+}
+
+/// Whether every Dante card is known: each typed address is held by some
+/// adapter (a named adapter always is). While one is not, any address of
+/// this PC may be the Dante card's new one (resolume-snv, 22.12.2026
+/// 11:48:32 CET), so nothing may be guessed to be the LAN.
+pub fn all_known(outputs: &[DanteDest], ifaces: &[Iface]) -> bool {
+    typed_ips(outputs)
+        .iter()
+        .all(|ip| ifaces.iter().any(|i| i.ip == *ip))
+}
+
+/// The Dante legs of the environment check: the address each output runs
+/// on (every one of an adapter with several it cannot choose from), and the
+/// named adapters that hold none.
+pub fn legs(outputs: &[DanteDest], ifaces: &[Iface]) -> (Vec<Ipv4Addr>, Vec<String>) {
+    let (mut ips, mut bare) = (typed_ips(outputs), Vec::new());
+    for d in outputs {
+        let Some(nic) = d.nic() else { continue };
+        match pick(nic, d.ip.trim().parse().ok(), ifaces) {
+            Ok(ip) => ips.push(ip),
+            Err(NoPlace::ManyAddresses { .. }) => {
+                ips.extend(on_nic(nic, ifaces).map(|i| i.ip));
+            }
+            Err(_) => bare.push(nic.to_string()),
+        }
+    }
+    (ips, bare)
+}
+
+/// Whether Windows knows an adapter named `nic`, with an address or not
+/// (`None`: not asked, off Windows).
+#[cfg_attr(test, mutants::skip)] // Windows glue: `None` off Windows by design
+pub fn adapter_exists(nic: &str) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::NetworkManagement::IpHelper::ConvertInterfaceAliasToLuid;
+        use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
+        let alias: Vec<u16> = nic.encode_utf16().chain(Some(0)).collect();
+        let mut luid = NET_LUID_LH { Value: 0 };
+        // SAFETY: `alias` is NUL-terminated UTF-16 and outlives the call,
+        // which writes one `NET_LUID_LH`.
+        let rc = unsafe { ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut luid) };
+        Some(rc == ERROR_SUCCESS)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = nic;
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "dante_guard_leg_tests.rs"]
+mod tests;

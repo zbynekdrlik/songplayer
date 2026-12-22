@@ -30,6 +30,9 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
+use crate::dante_guard::leg::Iface;
+use crate::dante_guard::{LanView, refuses};
+
 /// mDNS service type advertised. `_http._tcp` so a browser / OS mDNS resolver
 /// answers a direct A query for [`MDNS_HOSTNAME`] below.
 const MDNS_SERVICE_TYPE: &str = "_http._tcp.local.";
@@ -115,43 +118,58 @@ pub(crate) fn select_lan_ipv4(
     reals.first().copied()
 }
 
-/// Every IPv4 address on the host's interfaces with its prefix length, via
-/// `if-addrs` (the same crate `mdns-sd` uses internally). Nothing is filtered.
+/// The LAN address `sp.local` may name, from one read of the PC's addresses
+/// judged by the Dante guard (#382): never one in a Dante subnet. While the
+/// guard does not know which card is Dante's, only the default route's
+/// address is trusted; [`select_lan_ipv4`]'s guess without one named the
+/// Dante card for 30 s on 22.12.2026, when the LAN lease was gone and the
+/// card had just got a new address.
+pub(crate) fn lan_ipv4(view: &LanView, default_route: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
+    let lan: Vec<Ipv4Addr> = view
+        .adapters
+        .iter()
+        .map(|i| i.ip)
+        .filter(|ip| !refuses(&view.refused, (*ip).into()))
+        .collect();
+    if view.known {
+        return select_lan_ipv4(&lan, default_route);
+    }
+    default_route.filter(|route| is_real_lan_ipv4(*route) && lan.contains(route))
+}
+
+/// Every IPv4 address on the host's interfaces with its adapter's name
+/// (Windows: the alias) and prefix length, via `if-addrs` (the same crate
+/// `mdns-sd` uses internally). Nothing is filtered.
 #[cfg_attr(test, mutants::skip)] // the OS's interface table; what reads it is tested pure
-pub(crate) fn ipv4_interfaces() -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
+pub(crate) fn interfaces() -> std::io::Result<Vec<Iface>> {
     Ok(if_addrs::get_if_addrs()?
         .into_iter()
         .filter_map(|iface| match iface.addr {
-            if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.prefixlen)),
+            if_addrs::IfAddr::V4(v4) => Some(Iface {
+                name: iface.name,
+                ip: v4.ip,
+                prefix: v4.prefixlen,
+            }),
             if_addrs::IfAddr::V6(_) => None,
         })
         .collect())
 }
 
-/// [`ipv4_interfaces`]' addresses; loopback / APIPA are NOT filtered here —
-/// [`select_lan_ipv4`] does that.
-// mutants::skip — thin wrapper over the OS interface table; only meaningfully
-// exercisable on a real host, and the pure `select_lan_ipv4` it feeds is
-// mutation-covered.
-#[cfg_attr(test, mutants::skip)]
-fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
-    match ipv4_interfaces() {
-        Ok(ifaces) => ifaces.into_iter().map(|(ip, _)| ip).collect(),
-        Err(e) => {
-            warn!("mdns: failed to enumerate host interfaces: {e}");
-            Vec::new()
-        }
-    }
+/// [`interfaces`]' addresses with their prefix lengths.
+#[cfg_attr(test, mutants::skip)] // the OS's interface table
+pub(crate) fn ipv4_interfaces() -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
+    let list = interfaces()?;
+    Ok(list.into_iter().map(|i| (i.ip, i.prefix)).collect())
 }
 
 /// Current best LAN IPv4 to advertise, or `None` if the host has no routable
 /// IPv4 yet (e.g. booted before DHCP completed — the periodic re-check picks
 /// it up once it appears).
-// mutants::skip — composes the OS probe with the pure selector; the selector
-// is mutation-covered directly.
+// mutants::skip — composes the OS probes with the pure `lan_ipv4`, which is
+// mutation-covered directly.
 #[cfg_attr(test, mutants::skip)]
 pub(crate) fn current_lan_ipv4() -> Option<Ipv4Addr> {
-    select_lan_ipv4(&list_ipv4_addresses(), default_route_ipv4())
+    lan_ipv4(&crate::dante_guard::current()?, default_route_ipv4())
 }
 
 /// The IPv4 the OS would send from toward an outside address, i.e. the

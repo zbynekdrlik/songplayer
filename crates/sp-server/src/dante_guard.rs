@@ -15,6 +15,10 @@
 //! itself, a `/32`, until an interface shows its prefix (#357: the NDI
 //! address watch reads the same set). With neither, nothing is refused.
 //!
+//! #382: an output that names its network adapter (`dante.nic`) instead has
+//! every subnet of that adapter refused, read from its current addresses
+//! (`dante_guard_leg.rs`); `sp.local` asks the same guard (`mdns::lan_ipv4`).
+//!
 //! This file is the pure part (CIDR, containment, the set); the live
 //! guard, the accept filter and the refresh task are in
 //! `dante_guard_live.rs`.
@@ -22,11 +26,13 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-use sp_core::audio_outputs::{OutputEntry, OutputType};
+use sp_core::audio_outputs::{DanteDest, OutputEntry, OutputType};
 
+#[path = "dante_guard_leg.rs"]
+pub mod leg;
 #[path = "dante_guard_live.rs"]
 mod live;
-pub use live::{DanteGuard, DanteRefusals, GuardedListener, Side, global, start};
+pub use live::{DanteGuard, DanteRefusals, GuardedListener, LanView, Side, current, global, start};
 
 /// The env variable naming the Dante subnet(s) (the same name the
 /// Presenter uses).
@@ -87,13 +93,19 @@ pub fn env_subnets(raw: Option<&str>) -> Result<Vec<Cidr>, String> {
     raw.map_or(Ok(Vec::new()), parse_list)
 }
 
-/// The configured addresses of the enabled Dante outputs.
-pub fn dante_ips(entries: &[OutputEntry]) -> Vec<Ipv4Addr> {
+/// The enabled Dante outputs' places.
+pub fn dante_dests(entries: &[OutputEntry]) -> Vec<DanteDest> {
     entries
         .iter()
         .filter(|e| e.enabled && e.kind == OutputType::Dante)
-        .filter_map(|e| e.dante.as_ref()?.ip.trim().parse().ok())
+        .filter_map(|e| e.dante.clone())
         .collect()
+}
+
+/// The configured addresses of the enabled Dante outputs that name no
+/// adapter (#382: beside a name the address decides nothing).
+pub fn dante_ips(entries: &[OutputEntry]) -> Vec<Ipv4Addr> {
+    leg::typed_ips(&dante_dests(entries))
 }
 
 /// The refused set: the env's subnets, then for every Dante output's
