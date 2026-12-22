@@ -22,6 +22,12 @@ export interface SchemaNode {
 }
 
 const WORDS = ["ok", "warn", "bad"];
+/** A VPN's shared range, 100.64.0.0/10 (Tailscale): never the rig's. */
+function isShared(ip: string): boolean {
+  const [a, b] = ip.split(".").map(Number);
+  return a === 100 && b >= 64 && b < 128;
+}
+
 /** The status' keys (the doc's table). */
 const STATUS_KEYS = [
   "app",
@@ -52,13 +58,14 @@ function isObject(v: unknown): v is Record<string, unknown> {
 /**
  * What breaks the contract in `GET /api/status`. `expected.machine`: the
  * name the box must carry; `expected.version`: `GET /api/v1/status`'s;
- * `expected.lanIp`: its `lan_ip`, one of the machine's addresses. `bad`
- * health fails (the program is not going out), a `warn` does not: its own
+ * `expected.lanIp`: its `lan_ip`, one of the machine's addresses;
+ * `expected.outputs`: the ids of the ENABLED audio outputs of
+ * `GET /api/v1/program`, each a link of its own beside NDI. `bad` health fails (the program is not going out), a `warn` does not: its own
  * gates judge what it names.
  */
 export function statusFailures(
   status: unknown,
-  expected: { machine: string; version: string; lanIp: string | null },
+  expected: { machine: string; version: string; lanIp: string | null; outputs: string[] },
 ): string[] {
   if (!isObject(status)) return ["the status is no JSON object"];
   const failures: string[] = [];
@@ -90,7 +97,7 @@ export function statusFailures(
     const addresses = Array.isArray(machine.addresses) ? machine.addresses.map(String) : [];
     if (addresses.length === 0) failures.push("machine.addresses is empty");
     for (const a of addresses) {
-      if (!isIPv4(a) || a.startsWith("127.") || a.startsWith("169.254.")) failures.push(`machine.addresses holds ${a}`);
+      if (!isIPv4(a) || a.startsWith("127.") || a.startsWith("169.254.") || isShared(a)) failures.push(`machine.addresses holds ${a}`);
     }
     if (expected.lanIp !== null && !addresses.includes(expected.lanIp)) {
       failures.push(`machine.addresses [${addresses.join(", ")}] lacks the LAN address ${expected.lanIp}`);
@@ -98,7 +105,9 @@ export function statusFailures(
   }
 
   const links = Array.isArray(status.links) ? status.links : [];
-  if (!links.some((l) => isObject(l) && l.kind === "ndi")) failures.push("links lacks NDI SP-program");
+  const ids = links.map((l) => (isObject(l) ? String(l.id) : "?")).sort();
+  const wanted = ["ndi-sp-program", ...expected.outputs].sort();
+  if (ids.join() !== wanted.join()) failures.push(`links are [${ids.join(", ")}], not [${wanted.join(", ")}]`);
   for (const l of links) {
     const good =
       isObject(l) &&

@@ -10,7 +10,7 @@ import {
 
 // #405: the rig-service gate's verdict, without a box.
 
-const EXPECTED = { machine: "resolume-snv", version: "0.119.0", lanIp: "10.77.9.201" };
+const EXPECTED = { machine: "resolume-snv", version: "0.119.0", lanIp: "10.77.9.201", outputs: ["out-4"] };
 
 const LINK = {
   id: "ndi-sp-program",
@@ -67,13 +67,27 @@ test("each break of the status is named (#405)", () => {
       { machine: { name: "resolume-snv", addresses: ["10.77.9.201", "127.0.0.1"] } },
       "machine.addresses holds 127.0.0.1",
     ],
-    [{ links: [{ ...LINK, kind: "vban" }] }, "links lacks NDI SP-program"],
+    [
+      { machine: { name: "resolume-snv", addresses: ["10.77.9.201", "100.100.1.1"] } },
+      "machine.addresses holds 100.100.1.1",
+    ],
+    [{ links: [LINK] }, "links are [ndi-sp-program], not [ndi-sp-program, out-4]"],
+    [{ links: [{ ...LINK, id: "out-4" }] }, "links are [out-4], not [ndi-sp-program, out-4]"],
+    [
+      { links: [LINK, { ...LINK, id: "out-4" }, { ...LINK, id: "out-2" }] },
+      "links are [ndi-sp-program, out-2, out-4], not [ndi-sp-program, out-4]",
+    ],
   ];
   for (const [over, why] of cases) expect(statusFailures(status(over), EXPECTED)).toEqual([why]);
-  const up = statusFailures(status({ links: [{ ...LINK, direction: "up" }] }), EXPECTED);
+  const up = statusFailures(status({ links: [{ ...LINK, direction: "up" }, { ...LINK, id: "out-4" }] }), EXPECTED);
   expect(up).toHaveLength(1);
   expect(up[0]).toContain("a link breaks the contract");
   expect(statusFailures(status({ extra: 1 }), EXPECTED)[0]).toContain("the status' keys are [app, contract, extra");
+  // Just outside the shared range is an address like any other.
+  for (const ip of ["100.63.1.1", "100.128.1.1"]) {
+    const machine = { name: "resolume-snv", addresses: ["10.77.9.201", ip] };
+    expect(statusFailures(status({ machine }), EXPECTED)).toEqual([]);
+  }
   expect(statusFailures("<html>", EXPECTED)).toEqual(["the status is no JSON object"]);
 });
 

@@ -64,7 +64,9 @@ test.describe("rig-service contract post-deploy verification (#405)", () => {
     const end = Date.now() + 60_000;
     do {
       status = await json<unknown>(request, "/api/status");
-      failures = statusFailures(status, { machine, version: own.version, lanIp: own.lan_ip });
+      const program = await json<{ outputs: { id: string; enabled: boolean }[] }>(request, "/api/v1/program");
+      const outputs = program.outputs.filter((o) => o.enabled).map((o) => o.id);
+      failures = statusFailures(status, { machine, version: own.version, lanIp: own.lan_ip, outputs });
       if (failures.length === 0) break;
       await new Promise((r) => setTimeout(r, 2_000));
     } while (Date.now() < end);
