@@ -30,6 +30,8 @@ export interface OutputStatus {
   /** #289 step 0: the output device's own latency, ms; null for VBAN and
    * before an ASIO / Dante device's first open. */
   device_latency_ms?: number | null;
+  /** #289 step 3: how early the last minute's blocks came, µs. */
+  margin_us?: { p50: number; p99: number; min: number } | null;
   blocks_sent: number;
   blocks_dropped: number;
   vban?: VbanTelemetry;
@@ -202,6 +204,8 @@ export interface AsioTelemetry {
   sample_type: string;
   ppm: number;
   underruns: number;
+  /** Blocks that did not come in time, each one silence under fades (#289). */
+  late_blocks: number;
   resets: number;
   /** The owner's "fault": a faded skip or insert (#233 review round 2). */
   hard_recentres: number;
@@ -322,6 +326,7 @@ export function asioGateFailures(first: OutputStatus, second: OutputStatus): str
     f.push(`it runs at ${second.rate} Hz, the driver at ${b.driver_rate} Hz`);
   }
   if (b.underruns > a.underruns) f.push(`${b.underruns - a.underruns} underruns in the window`);
+  if (b.late_blocks > a.late_blocks) f.push(`${b.late_blocks - a.late_blocks} late blocks in the window`);
   if (b.resets > a.resets) f.push(`the driver was reopened ${b.resets - a.resets} times in the window`);
   if (b.hard_recentres > a.hard_recentres) {
     f.push(`${b.hard_recentres - a.hard_recentres} hard re-centres in the window`);
