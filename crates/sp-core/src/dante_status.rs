@@ -246,6 +246,9 @@ pub fn dante_reason_sk(code: &str) -> &'static str {
         "no_address" => {
             "sieťový adaptér Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane"
         }
+        "address_settling" => {
+            "sieťový adaptér má inú adresu IP ako výstup — o pár sekúnd sa spustí na nej"
+        }
         "many_addresses" => {
             "sieťový adaptér má viac adries IP — doplň tú, na ktorej má Dante bežať"
         }

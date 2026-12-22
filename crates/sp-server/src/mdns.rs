@@ -178,7 +178,7 @@ pub(crate) fn current_lan_ipv4() -> Option<Ipv4Addr> {
 /// default route (or the socket cannot be made).
 // mutants::skip — the OS's routing table; the decision is `select_lan_ipv4`.
 #[cfg_attr(test, mutants::skip)]
-fn default_route_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn default_route_ipv4() -> Option<Ipv4Addr> {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     // TEST-NET-2 (RFC 5737): never local, so only the default route reaches it.
     socket.connect((Ipv4Addr::new(198, 51, 100, 1), 9)).ok()?;

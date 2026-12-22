@@ -15,11 +15,18 @@
 //! gives one while a lease is missing.
 
 use std::net::Ipv4Addr;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sp_core::audio_outputs::DanteDest;
 
 use super::Cidr;
+
+/// How long the adapter's addresses must have stood unchanged before the
+/// output goes to one that is not its entry's `ip` (NDI's `SETTLE_MS`): the
+/// interface list names Preferred addresses only, so one read can miss an
+/// address the adapter still has.
+pub const SETTLE: Duration = Duration::from_secs(5);
 
 /// One IPv4 address of one of the PC's network adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +46,9 @@ pub enum NoPlace {
     NoAdapter { nic: String, present: Vec<String> },
     /// The adapter holds no address (or only a link-local one).
     NoAddress { nic: String },
+    /// The adapter holds only `ip`, which is not the entry's address, for less
+    /// than [`SETTLE`].
+    Settling { nic: String, ip: Ipv4Addr },
     /// The adapter holds several and `dante.ip` names none of them.
     ManyAddresses { nic: String, count: usize },
 }
@@ -49,6 +59,7 @@ impl NoPlace {
         match self {
             Self::NoAdapter { .. } => "no_adapter",
             Self::NoAddress { .. } => "no_address",
+            Self::Settling { .. } => "address_settling",
             Self::ManyAddresses { .. } => "many_addresses",
         }
     }
@@ -69,6 +80,10 @@ impl NoPlace {
             Self::NoAddress { nic } => {
                 format!("the network adapter \"{nic}\" has no IPv4 address yet")
             }
+            Self::Settling { nic, ip } => format!(
+                "the network adapter \"{nic}\" holds {ip}, not the entry's address: the output starts on it once it has held for {} s",
+                SETTLE.as_secs()
+            ),
             Self::ManyAddresses { nic, count } => format!(
                 "the network adapter \"{nic}\" has {count} IPv4 addresses and dante.ip names none of them"
             ),
@@ -126,20 +141,40 @@ pub enum Follow {
     /// The adapter holds no address now: the device keeps running and is
     /// back with the address (a leg that drops its address for seconds).
     Gone,
-    /// The adapter holds others only: the device must start again.
+    /// The device belongs on another one ([`pick`]): it must start again.
     Moved,
 }
 
-/// Follow the address `at` of a device running on the adapter `nic`.
-pub fn follow(nic: &str, at: Ipv4Addr, ifaces: &[Iface]) -> Follow {
-    let mut held = on_nic(nic, ifaces).map(|i| i.ip).peekable();
-    if held.peek().is_none() {
-        Follow::Gone
-    } else if held.any(|ip| ip == at) {
-        Follow::Held
-    } else {
-        Follow::Moved
+/// The adapter's addresses and since when they stand unchanged.
+#[derive(Debug, Default)]
+pub struct Settle(Option<(Vec<Ipv4Addr>, Instant)>);
+
+impl Settle {
+    /// The adapter `nic` as of a read at `now`.
+    pub fn read(&mut self, nic: &str, ifaces: &[Iface], now: Instant) {
+        let mut held: Vec<Ipv4Addr> = on_nic(nic, ifaces).map(|i| i.ip).collect();
+        held.sort_unstable();
+        if self.0.as_ref().is_none_or(|(last, _)| *last != held) {
+            self.0 = Some((held, now));
+        }
     }
+
+    /// Whether they stood for [`SETTLE`].
+    pub fn settled(&self, now: Instant) -> bool {
+        let since = self.0.as_ref().map(|(_, since)| *since);
+        since.is_some_and(|since| now.duration_since(since) >= SETTLE)
+    }
+}
+
+/// Follow the address `at` of a device running on the adapter `nic`, whose
+/// entry prefers `preferred`: a device off that address goes back to it.
+pub fn follow(nic: &str, preferred: Option<Ipv4Addr>, at: Ipv4Addr, ifaces: &[Iface]) -> Follow {
+    let stays = match pick(nic, preferred, ifaces) {
+        Ok(ip) => ip == at,
+        Err(NoPlace::ManyAddresses { .. }) => on_nic(nic, ifaces).any(|i| i.ip == at),
+        Err(_) => return Follow::Gone,
+    };
+    if stays { Follow::Held } else { Follow::Moved }
 }
 
 /// The refused networks of one named adapter.
@@ -250,6 +285,26 @@ pub fn all_known(outputs: &[DanteDest], ifaces: &[Iface], nics: &[NicNets]) -> b
             .iter()
             .filter_map(DanteDest::nic)
             .all(|nic| has_nets(nic, nics) || on_nic(nic, ifaces).next().is_some())
+}
+
+/// The adapter an entry of `entries` newly names (against the `stored` ones)
+/// although it holds the default route's address: that is the LAN's, and
+/// naming it would refuse the dashboard that could undo it.
+pub fn lan_nic<'a>(
+    entries: &'a [DanteDest],
+    stored: &[DanteDest],
+    ifaces: &[Iface],
+    default_route: Option<Ipv4Addr>,
+) -> Option<&'a str> {
+    let route = default_route?;
+    let known = |nic: &str| {
+        let mut names = stored.iter().filter_map(DanteDest::nic);
+        names.any(|n| same_nic(n, nic))
+    };
+    entries
+        .iter()
+        .filter_map(DanteDest::nic)
+        .find(|nic| !known(nic) && on_nic(nic, ifaces).any(|i| i.ip == route))
 }
 
 /// The Dante legs of the environment check: the address each output runs

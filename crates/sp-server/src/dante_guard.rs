@@ -102,6 +102,39 @@ pub fn dante_dests(entries: &[OutputEntry]) -> Vec<DanteDest> {
         .collect()
 }
 
+/// An `audio_outputs` text a settings write is about to store: refused when
+/// it newly names the LAN's own adapter (`leg::lan_nic`), whatever the entry's
+/// switch says. Interfaces that cannot be listed refuse nothing.
+#[cfg_attr(test, mutants::skip)] // glue: the stored list, the OS's interfaces and routes
+pub async fn check_names(pool: &sqlx::SqlitePool, text: &str) -> Result<(), String> {
+    let dests = |text: &str| -> Vec<DanteDest> {
+        let entries = crate::playback::audio_out_config::parse_stored(Some(text)).entries;
+        entries.into_iter().filter_map(|e| e.dante).collect()
+    };
+    let new = dests(text);
+    if new.iter().all(|d| d.nic().is_none()) {
+        return Ok(());
+    }
+    let key = sp_core::config::SETTING_AUDIO_OUTPUTS;
+    let stored = crate::db::models::get_setting(pool, key)
+        .await
+        .map_err(|e| format!("reading {key} failed: {e}"))?;
+    let stored = dests(&stored.unwrap_or_default());
+    let read = tokio::task::spawn_blocking(|| {
+        let ifaces = crate::mdns::interfaces().ok()?;
+        Some((ifaces, crate::mdns::default_route_ipv4()))
+    });
+    let Ok(Some((ifaces, route))) = read.await else {
+        return Ok(());
+    };
+    match leg::lan_nic(&new, &stored, &ifaces, route) {
+        Some(nic) => Err(format!(
+            "dante.nic \"{nic}\" is this PC's LAN adapter (it holds the default route): the dashboard would be refused on it. Name the Dante adapter, or leave the name empty and give dante.ip"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The refused set: the env's subnets, then for every Dante output's
 /// address the subnet of each interface address `(ip, prefix)` that is it,
 /// each once. An address no interface holds takes the subnet of `kept` (the

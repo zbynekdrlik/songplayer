@@ -20,13 +20,16 @@
 //! adapter holds ([`DantePlace::Nic`], `dante_guard::leg`). `open` looks it
 //! up, so a missing one is a calm wait (`Reason::Place`); `poll` follows it:
 //! gone, the device keeps running and is back with it; another one, the
-//! output starts again there. dlink's own `Place::Iface` neither follows nor
+//! output starts again there. An address that is not the entry's `ip` counts
+//! only once it has held for `leg::SETTLE`, and the entry's own is gone back
+//! to. dlink's own `Place::Iface` neither follows nor
 //! waits.
 
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use dlink::Clock as ClockSource;
 use dlink::{Block, Config, HostError, Link, Map, Media, Place, Ports, Process, Stopped};
@@ -36,7 +39,7 @@ use sp_core::audio_outputs::{OutputEntry, PROGRAM_RATE, effective_rate};
 use sp_core::dante_status::{DanteFigures, LateWake, MediaThread};
 use tracing::{info, warn};
 
-use crate::dante_guard::leg::{self, Follow, Iface, NoPlace};
+use crate::dante_guard::leg::{self, Follow, Iface, NoPlace, Settle};
 use crate::playback::asio_format::AsioSample;
 use crate::playback::asio_hold::{DriverHold, DriverHolds};
 use crate::playback::asio_out::{AsioDevice, Opened, Started};
@@ -67,6 +70,7 @@ pub enum DantePlace {
 type IfaceList = Arc<Vec<Iface>>;
 type ReadAddresses = dyn Fn() -> Option<IfaceList> + Send;
 type AdapterExists = dyn Fn(&str) -> Option<bool> + Send;
+type Clock = dyn Fn() -> Instant + Send;
 
 /// How the device learns this PC's addresses (#382): the guard's last read,
 /// at most a second old, so the output's thread never lists the interfaces
@@ -76,6 +80,7 @@ pub struct Adapters {
     pub addresses: Box<ReadAddresses>,
     /// Whether Windows knows the adapter (`leg::adapter_exists`).
     pub exists: Box<AdapterExists>,
+    pub now: Box<Clock>,
 }
 
 impl Adapters {
@@ -83,6 +88,7 @@ impl Adapters {
         Self {
             addresses: Box::new(|| crate::dante_guard::global().adapters()),
             exists: Box::new(leg::adapter_exists),
+            now: Box::new(Instant::now),
         }
     }
 }
@@ -425,6 +431,8 @@ pub struct DanteDevice {
     /// The PC's addresses the running device was last judged by, and how
     /// (`None`: not judged yet).
     seen: Option<(IfaceList, Follow)>,
+    /// The named adapter's addresses, across a close and the next open.
+    settle: Settle,
 }
 
 impl DanteDevice {
@@ -446,6 +454,7 @@ impl DanteDevice {
             adapters: Adapters::of_this_pc(),
             at: None,
             seen: None,
+            settle: Settle::default(),
         }
     }
 
@@ -457,17 +466,25 @@ impl DanteDevice {
     }
 
     /// The address to serve on now.
-    fn look_up(&self) -> Result<Ipv4Addr, NoPlace> {
+    fn look_up(&mut self) -> Result<Ipv4Addr, NoPlace> {
         let (nic, preferred) = match &self.params.place {
             DantePlace::Ip(ip) => return Ok(*ip),
             DantePlace::Nic { name, ip } => (name, *ip),
         };
         let list = (self.adapters.addresses)().unwrap_or_default();
+        let now = (self.adapters.now)();
+        self.settle.read(nic, &list, now);
         match leg::pick(nic, preferred, &list) {
             Err(NoPlace::NoAddress { nic }) if (self.adapters.exists)(&nic) == Some(false) => {
                 Err(NoPlace::NoAdapter {
                     nic,
                     present: leg::names(&list),
+                })
+            }
+            Ok(ip) if preferred != Some(ip) && !self.settle.settled(now) => {
+                Err(NoPlace::Settling {
+                    nic: nic.clone(),
+                    ip,
                 })
             }
             // Windows lists a new address before a socket can bind it.
@@ -476,10 +493,11 @@ impl DanteDevice {
         }
     }
 
-    /// Whether the named adapter holds another address than the running
-    /// device's (judged once per change of the PC's addresses).
+    /// Whether the running device belongs on another address of the named
+    /// adapter, whose addresses have settled (judged once per change of the
+    /// PC's addresses).
     fn moved(&mut self) -> bool {
-        let (DantePlace::Nic { name, .. }, Some(at)) = (&self.params.place, self.at) else {
+        let (DantePlace::Nic { name, ip }, Some(at)) = (&self.params.place, self.at) else {
             return false;
         };
         let Some(list) = (self.adapters.addresses)() else {
@@ -491,12 +509,13 @@ impl DanteDevice {
             .as_ref()
             .is_some_and(|(l, _)| Arc::ptr_eq(l, &list))
         {
-            return last == Some(Follow::Moved);
+            return last == Some(Follow::Moved) && self.settle.settled((self.adapters.now)());
         }
-        let now = leg::follow(name, at, &list);
+        self.settle.read(name, &list, (self.adapters.now)());
+        let now = leg::follow(name, *ip, at, &list);
         match (last, now) {
             (_, Follow::Moved) => {
-                info!(nic = %name, %at, "dante output: the network adapter holds another address");
+                info!(nic = %name, %at, "dante output: the network adapter holds another address; the output starts on it once it has held for 5 s");
             }
             (Some(Follow::Gone), Follow::Held) => {
                 info!(nic = %name, %at, "dante output: the network adapter has its address back");
@@ -507,7 +526,7 @@ impl DanteDevice {
             _ => {}
         }
         self.seen = Some((list, now));
-        now == Follow::Moved
+        now == Follow::Moved && self.settle.settled((self.adapters.now)())
     }
 
     /// The control ports and process id the device opened on: the chosen
