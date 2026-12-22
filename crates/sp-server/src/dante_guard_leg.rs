@@ -6,7 +6,10 @@
 //! adapter says the WHOLE adapter is Dante's: every subnet on it is refused
 //! by the LAN services, never bound by NDI and never named by `sp.local`,
 //! and the output follows its address through a renumbering. A PC whose LAN
-//! and Dante addresses share one adapter names the address instead.
+//! and Dante addresses share one adapter names the address instead. In a
+//! subnet another adapter is on too, only the named adapter's own address is
+//! refused. While the named adapter is not known by any subnet, the typed
+//! address beside it counts as one with no name ([`lost_nets`]).
 //!
 //! A link-local address (169.254/16) is no address of the adapter: Windows
 //! gives one while a lease is missing.
@@ -139,35 +142,90 @@ pub fn follow(nic: &str, at: Ipv4Addr, ifaces: &[Iface]) -> Follow {
     }
 }
 
-/// The subnets of one named adapter.
+/// The refused networks of one named adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NicNets {
     pub nic: String,
+    /// Its own subnets: those of its addresses now, or, while it has none of
+    /// its own, the ones it had last.
     pub nets: Vec<Cidr>,
+    /// Its addresses in a subnet another adapter is on too (a LAN lease on
+    /// the Dante card), each alone (`/32`): the other adapter keeps serving.
+    pub shared: Vec<Cidr>,
 }
 
-/// The subnets of every adapter `outputs` name: those of its addresses now,
-/// or, while it has none, the ones it had last (`kept`). A loopback address
+/// Whether an adapter none of `named` is holds an address in `net`.
+fn others_in(net: &Cidr, named: &[&str], ifaces: &[Iface]) -> bool {
+    ifaces
+        .iter()
+        .any(|i| net.contains(i.ip) && !named.iter().any(|n| same_nic(n, &i.name)))
+}
+
+/// The refused networks of every adapter `outputs` name; `kept`: the last
+/// answer. A subnet another adapter is on is never kept. A loopback address
 /// is never a network to refuse.
 pub fn nic_nets(outputs: &[DanteDest], ifaces: &[Iface], kept: &[NicNets]) -> Vec<NicNets> {
-    outputs
+    let named: Vec<&str> = outputs.iter().filter_map(DanteDest::nic).collect();
+    let own = |net: &Cidr| !others_in(net, &named, ifaces);
+    named
         .iter()
-        .filter_map(DanteDest::nic)
         .map(|nic| {
-            let now: Vec<Cidr> = on_nic(nic, ifaces)
-                .filter(|i| !i.ip.is_loopback())
-                .filter_map(|i| Cidr::new(i.ip, i.prefix))
-                .collect();
-            let last = kept.iter().find(|k| same_nic(&k.nic, nic));
+            let (mut nets, mut shared) = (Vec::new(), Vec::new());
+            for i in on_nic(nic, ifaces).filter(|i| !i.ip.is_loopback()) {
+                match Cidr::new(i.ip, i.prefix) {
+                    Some(net) if own(&net) => nets.push(net),
+                    _ => shared.extend(Cidr::new(i.ip, 32)),
+                }
+            }
+            if nets.is_empty() {
+                let last = kept.iter().find(|k| same_nic(&k.nic, nic));
+                nets = last.map_or_else(Vec::new, |l| l.nets.clone());
+                nets.retain(own);
+            }
             NicNets {
                 nic: nic.to_string(),
-                nets: match last {
-                    Some(last) if now.is_empty() => last.nets.clone(),
-                    _ => now,
-                },
+                nets,
+                shared,
             }
         })
         .collect()
+}
+
+/// The refused networks of the typed addresses beside a named adapter that
+/// has no subnet of its own, now or kept (a typo, a renamed adapter, a start
+/// before its first address): each as a typed address, i.e. the subnet of the
+/// adapter that holds it, else the one of `last` (the last refused set) that
+/// contains it, else itself; itself alone too when another adapter is on
+/// that subnet.
+pub fn lost_nets(
+    outputs: &[DanteDest],
+    ifaces: &[Iface],
+    nics: &[NicNets],
+    last: &[Cidr],
+) -> Vec<Cidr> {
+    let named: Vec<&str> = outputs.iter().filter_map(DanteDest::nic).collect();
+    outputs
+        .iter()
+        .filter(|d| d.nic().is_some_and(|nic| !has_nets(nic, nics)))
+        .filter_map(|d| d.ip.trim().parse().ok())
+        .filter_map(|ip: Ipv4Addr| {
+            let holder = ifaces.iter().find(|i| i.ip == ip);
+            let net = match holder {
+                Some(i) => Cidr::new(i.ip, i.prefix),
+                None => last.iter().copied().find(|net| net.contains(ip)),
+            };
+            let mut its = named.clone();
+            its.extend(holder.map(|i| i.name.as_str()));
+            net.filter(|net| !others_in(net, &its, ifaces))
+                .or_else(|| Cidr::new(ip, 32))
+        })
+        .collect()
+}
+
+/// Whether the adapter `nic` has a subnet of its own, now or kept.
+fn has_nets(nic: &str, nics: &[NicNets]) -> bool {
+    nics.iter()
+        .any(|n| same_nic(&n.nic, nic) && !n.nets.is_empty())
 }
 
 /// The typed addresses of the outputs that name no adapter.
@@ -180,13 +238,18 @@ pub fn typed_ips(outputs: &[DanteDest]) -> Vec<Ipv4Addr> {
 }
 
 /// Whether every Dante card is known: each typed address is held by some
-/// adapter (a named adapter always is). While one is not, any address of
-/// this PC may be the Dante card's new one (resolume-snv, 22.12.2026
-/// 11:48:32 CET), so nothing may be guessed to be the LAN.
-pub fn all_known(outputs: &[DanteDest], ifaces: &[Iface]) -> bool {
+/// adapter, and each named adapter holds one or is known by its kept subnet
+/// (`nics`). While one is not, any address of this PC may be the Dante
+/// card's new one (resolume-snv, 22.12.2026 11:48:32 CET), so nothing may
+/// be guessed to be the LAN.
+pub fn all_known(outputs: &[DanteDest], ifaces: &[Iface], nics: &[NicNets]) -> bool {
     typed_ips(outputs)
         .iter()
         .all(|ip| ifaces.iter().any(|i| i.ip == *ip))
+        && outputs
+            .iter()
+            .filter_map(DanteDest::nic)
+            .all(|nic| has_nets(nic, nics) || on_nic(nic, ifaces).next().is_some())
 }
 
 /// The Dante legs of the environment check: the address each output runs

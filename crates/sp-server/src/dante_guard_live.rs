@@ -20,7 +20,7 @@ use tracing::{info, warn};
 
 use sp_core::audio_outputs::DanteDest;
 
-use super::leg::{Iface, NicNets, all_known, nic_nets, typed_ips};
+use super::leg::{Iface, NicNets, all_known, lost_nets, nic_nets, typed_ips};
 use super::{Cidr, ENV_DANTE_SUBNET, dante_dests, env_subnets, refused_set, refuses, warn_due};
 
 /// How often the refresh task re-reads the PC's addresses.
@@ -146,7 +146,9 @@ impl DanteGuard {
         now.nics = nic_nets(&outputs, &adapters, &now.nics);
         let held: Vec<_> = adapters.iter().map(|i| (i.ip, i.prefix)).collect();
         let mut set = refused_set(&now.env, &typed_ips(&outputs), &held, &now.set);
-        for net in now.nics.iter().flat_map(|n| &n.nets) {
+        let lost = lost_nets(&outputs, &adapters, &now.nics, &now.set);
+        let named = now.nics.iter().flat_map(|n| n.nets.iter().chain(&n.shared));
+        for net in named.chain(&lost) {
             if !set.contains(net) {
                 set.push(*net);
             }
@@ -157,7 +159,7 @@ impl DanteGuard {
         }
         now.set.clone_from(&set);
         Ok(LanView {
-            known: all_known(&outputs, &adapters),
+            known: all_known(&outputs, &adapters, &now.nics),
             adapters,
             refused: set,
         })

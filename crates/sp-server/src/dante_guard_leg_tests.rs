@@ -178,11 +178,21 @@ fn a_typed_address_nobody_holds_leaves_the_dante_card_unknown() {
         at("Ethernet 4", "10.77.9.21", 23),
         at("Dante70", "10.77.7.21", 24),
     ];
-    assert!(all_known(&[], &pc));
-    assert!(all_known(&[dest(None, "10.77.7.21")], &pc));
-    assert!(!all_known(&[dest(None, "10.77.7.107")], &pc));
+    let known =
+        |outputs: &[DanteDest], pc: &[Iface]| all_known(outputs, pc, &nic_nets(outputs, pc, &[]));
+    assert!(known(&[], &pc));
+    assert!(known(&[dest(None, "10.77.7.21")], &pc));
+    assert!(!known(&[dest(None, "10.77.7.107")], &pc));
     // The named adapter is known, its stale typed address says nothing.
-    assert!(all_known(&[dest(Some("Dante70"), "10.77.7.107")], &pc));
+    assert!(known(&[dest(Some("Dante70"), "10.77.7.107")], &pc));
+    // Named, but no such adapter holds an address, whoever holds the typed.
+    assert!(!known(&[dest(Some("Dante71"), "10.77.7.21")], &pc));
+    // On a LAN lease alone it is known: its address is that one.
+    let lease = [
+        at("Ethernet 4", "10.77.9.21", 23),
+        at("Dante70", "10.77.9.50", 23),
+    ];
+    assert!(known(&[dest(Some("Dante70"), "")], &lease));
 }
 
 #[test]
