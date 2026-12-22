@@ -11,7 +11,7 @@
 //! wall-bridge's engine sees them arrive (`program_max_arena_poll.rs`,
 //! fitted by `program_max_arena_grid.rs`), with its origin where the vblank
 //! lay then: an arrival − the setting `program_max_arena_offset_ms`
-//! (`sp_core::config`, its derivation there). Every phase keeps its meaning.
+//! (`sp_core::arena_offset`, its derivation there). Every phase keeps its meaning.
 //!
 //! The choice is made per boundary ([`ArenaClock::choose`]) on the
 //! `program-max` thread, which takes one short lock over a few copied
@@ -24,7 +24,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use sp_core::config::DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US;
+use sp_core::arena_offset::DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US;
 use sp_gpu::VblankGrid;
 use tracing::info;
 
@@ -117,8 +117,8 @@ pub struct ArenaStatus {
     pub grid: &'static str,
     /// [`Engine`]: what wall-bridge's engine last answered.
     pub engine: &'static str,
-    /// The setting `program_max_arena_offset_ms`, µs.
-    pub offset_us: u64,
+    /// The setting `program_max_arena_offset_ms`, µs; `None`: `off`.
+    pub offset_us: Option<u64>,
     /// The age of the newest arrival, ms; `None` before one.
     pub arrival_age_ms: Option<u64>,
     /// Arena's measured refresh period, ns; 0 until it is measured.
@@ -138,7 +138,8 @@ pub struct ArenaStatus {
 /// What the `program-max` thread shares with the poll.
 struct Shared {
     published: Option<ArenaGrid>,
-    offset: Duration,
+    /// `None`: `off`, the display paces.
+    offset: Option<Duration>,
     engine: Engine,
     /// The last boundary's source.
     used: Option<GridSource>,
@@ -154,7 +155,7 @@ struct Measured {
     newest: Option<Instant>,
     distances: Window,
     /// The source and offset the distances are of.
-    of: Option<(Option<GridSource>, Duration)>,
+    of: Option<(Option<GridSource>, Option<Duration>)>,
 }
 
 /// Arena's frames as the pacing uses them; one per process.
@@ -168,7 +169,7 @@ impl Default for ArenaClock {
         Self {
             shared: Mutex::new(Shared {
                 published: None,
-                offset: Duration::from_micros(DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US),
+                offset: Some(Duration::from_micros(DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US)),
                 engine: Engine::NotAsked,
                 used: None,
                 changes: 0,
@@ -200,10 +201,10 @@ impl ArenaClock {
         self.measured.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Apply `program_max_arena_offset_ms`; returns whether it changed.
-    pub fn set_offset_us(&self, us: u64) -> bool {
+    /// Apply `program_max_arena_offset_ms` (`None`: `off`); returns whether it changed.
+    pub fn set_offset_us(&self, us: Option<u64>) -> bool {
         let mut shared = self.shared();
-        let offset = Duration::from_micros(us);
+        let offset = us.map(Duration::from_micros);
         let changed = shared.offset != offset;
         if changed {
             shared.offset = offset;
@@ -221,7 +222,7 @@ impl ArenaClock {
             .published
             .filter(|grid| now <= grid.until)
             .and_then(|grid| {
-                let at = grid.line.at.checked_sub(offset)?;
+                let at = grid.line.at.checked_sub(offset?)?;
                 Some(VblankGrid { at, ..grid.line })
             });
         let (grid, source) = match (arena, display) {
@@ -314,7 +315,7 @@ impl ArenaClock {
         ArenaStatus {
             grid: used.unwrap_or(GridSource::None).as_str(),
             engine: engine.as_str(),
-            offset_us: u64::try_from(offset.as_micros()).unwrap_or(u64::MAX),
+            offset_us: offset.map(|o| u64::try_from(o.as_micros()).unwrap_or(u64::MAX)),
             arrival_age_ms: age.map(|ms| u64::try_from(ms).unwrap_or(u64::MAX)),
             period_ns: period.map_or(0, |p| u64::try_from(p.as_nanos()).unwrap_or(u64::MAX)),
             send_to_arrival_us_p1: percentile_ceil(&distances.0, 1),

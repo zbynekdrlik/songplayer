@@ -212,9 +212,10 @@ fn in_the_pause_the_grid_stays() {
     assert_eq!(grid.steps(), 0);
 }
 
-/// Arena's own rate, from thirty seconds on; then the grid runs on longer.
+/// Arena's own rate, from thirty seconds on; the grid runs on as long before
+/// and after.
 #[test]
-fn the_period_is_measured_and_the_grid_holds_longer() {
+fn the_period_is_measured_and_the_grid_holds_eight_seconds() {
     let t0 = Instant::now();
     let arena = S / 59.993;
     let holds = |grid: &ArrivalGrid, last: usize| {
@@ -227,11 +228,11 @@ fn the_period_is_measured_and_the_grid_holds_longer() {
     feed(&mut grid, t0, 0.0, 915, 2.0 * arena);
     assert!(!grid.measured());
     assert_eq!(grid.period(), Duration::from_nanos(16_666_667));
-    close(holds(&grid, 914), 10.0 * S, 2.0);
+    close(holds(&grid, 914), 8.0 * S, 2.0);
     feed(&mut grid, t0, 915.0 * 2.0 * arena, 1, arena);
     assert!(grid.measured());
     close(grid.period().as_nanos() as f64, arena, 5.0);
-    close(holds(&grid, 915), 30.0 * S, 2.0);
+    close(holds(&grid, 915), 8.0 * S, 2.0);
     assert_eq!(grid.steps(), 0);
 }
 
@@ -250,6 +251,35 @@ fn the_fit_covers_the_last_two_minutes() {
     close(grid.samples.len() as f64, 240.0, 1.0);
 }
 
+/// A step inside the first fit tilts the period; the grid is given up before
+/// the tilt takes the sends near Arena's read. They lie 5.7 ms before it and
+/// must stay 3.5 ms away: 2.2 ms.
+#[test]
+fn an_early_step_never_carries_the_held_grid_out_of_the_margin() {
+    let arena = S / 59.993;
+    let every = 2.0 * arena;
+    for step in [-5.0 * MS, -3.0 * MS, 3.0 * MS, 5.0 * MS] {
+        for at_s in [4.0, 10.0, 16.0, 22.0] {
+            let t0 = Instant::now();
+            let mut grid = ArrivalGrid::default();
+            let before = (at_s * S / every) as usize;
+            let all = (31.5 * S / every) as usize;
+            feed(&mut grid, t0, 0.0, before, every);
+            let from = before as f64 * every + step;
+            feed(&mut grid, t0, from, all - before, every);
+            assert!(grid.measured());
+            let held = grid.grid().unwrap();
+            let period = held.line.period.as_nanos() as f64;
+            let line = (held.line.at - t0).as_nanos() as f64;
+            let until = (held.until - t0).as_nanos() as f64;
+            let last = line + ((until - line) / period).floor() * period;
+            // `feed` tells each picture 0.5 ms wide: it lies at the middle.
+            let off = fold(last - (from - 0.25 * MS), arena);
+            assert!(off.abs() < 2.2 * MS, "{step} at {at_s} s: {off}");
+        }
+    }
+}
+
 /// A grid that ran out starts anew wherever the pictures lie: no step, and
 /// the measured period stays.
 #[test]
@@ -259,13 +289,13 @@ fn a_grid_that_ran_out_starts_again_with_its_period() {
     let mut grid = ArrivalGrid::default();
     feed(&mut grid, t0, 0.0, 1300, 2.0 * arena);
     let last = 1299.0 * 2.0 * arena;
-    // Thirty seconds to the nanosecond: still the same grid.
+    // Eight seconds to the nanosecond: still the same grid.
     grid.observe(
-        at(t0, last) + Duration::from_secs(30),
+        at(t0, last) + Duration::from_secs(8),
         Duration::from_millis(9),
     );
     assert!(grid.grid().is_some());
-    let from = last + 31.0 * S;
+    let from = last + 9.0 * S;
     feed(&mut grid, t0, from, 15, 2.0 * arena);
     assert_eq!(grid.grid(), None, "fifteen pictures");
     feed(&mut grid, t0, from + 30.0 * arena, 1, arena);

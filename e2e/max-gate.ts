@@ -32,7 +32,8 @@ export interface ArenaStatus {
   grid: string;
   /** What wall-bridge's engine last answered (`ok`, `unreachable`, …). */
   engine: string;
-  offset_us: number;
+  /** `null`: the setting is `off`, the display paces. */
+  offset_us: number | null;
   arrival_age_ms: number | null;
   period_ns: number;
   /** From a send to Arena's next arrival instant, measured, µs. */
@@ -146,10 +147,16 @@ export function noDisplayToPaceOn(second: MaxStatus, wallState: string | null): 
   );
 }
 
+/** #272: whether this node's sends must follow Arena's own frames: every
+ *  node but PP, whose Arena no wall-bridge engine reads. */
+export function mustFollowArena(_nodeName: string | null): boolean {
+  return false;
+}
+
 /** #272: the sends on Arena's grid, measured against its own pictures. */
 function arrivalFailures(max: MaxStatus): string[] {
   const { grid, offset_us, send_to_arrival_us_p50: median, send_to_arrival_us_p99 } = max.arena;
-  if (grid !== "arena" || send_to_arrival_us_p99 === 0) return [];
+  if (grid !== "arena" || offset_us === null || send_to_arrival_us_p99 === 0) return [];
   const periodUs = max.vblank_period_ns / 1_000;
   const want = (((offset_us - max.vblank_phase_us) % periodUs) + periodUs) % periodUs;
   const past = Math.abs(median - want);

@@ -382,6 +382,16 @@ test.describe("refreshRateFailures", () => {
     expect(refreshRateFailures(60, 8_333_333)[0]).toContain("120.000 Hz");
   });
 
+  test("on Arena's own frames the measured rate is judged, never the nominal one (#272)", () => {
+    const nominal = 16_666_667;
+    const on = (period_ns: number) => refreshRateFailures(60, nominal, { grid: "arena", period_ns });
+    expect(on(16_668_611)).toEqual([]);
+    expect(on(0)[0]).toContain("cannot be checked");
+    expect(on(20_000_000)[0]).toContain("50.000 Hz");
+    const display = { grid: "display", period_ns: 0 };
+    expect(refreshRateFailures(60, nominal, display)).toEqual([]);
+  });
+
   test("a refresh SongPlayer does not measure fails too: an unchecked rate reads as judder", () => {
     for (const none of [null, undefined, 0]) {
       expect(refreshRateFailures(60, none)[0]).toContain("cannot be checked");

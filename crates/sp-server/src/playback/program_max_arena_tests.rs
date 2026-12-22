@@ -47,11 +47,34 @@ fn arenas_grid_wins_an_offset_before_its_arrivals() {
     assert_eq!(grid.period, P);
     let origin = t0 - Duration::from_micros(12_200);
     assert!(off_line(grid, origin) < Duration::from_micros(100));
-    assert!(clock.set_offset_us(9_000));
-    assert!(!clock.set_offset_us(9_000), "the same is no change");
+    assert!(clock.set_offset_us(Some(9_000)));
+    assert!(!clock.set_offset_us(Some(9_000)), "the same is no change");
     let grid = clock.choose(display(t0), now).expect("a grid");
     assert!(off_line(grid, t0 - 9 * MS) < Duration::from_micros(100));
-    assert_eq!(clock.status(now).offset_us, 9_000);
+    assert_eq!(clock.status(now).offset_us, Some(9_000));
+}
+
+/// `off`: the way back, live, for the wall's on/off comparison. What the
+/// sends then are to Arena's pictures is still measured.
+#[test]
+fn off_gives_the_pacing_back_to_the_display() {
+    let t0 = Instant::now() + Duration::from_secs(100);
+    let clock = heard_clock(t0);
+    let now = t0 + P * 52;
+    assert_ne!(clock.choose(display(t0), now), display(t0));
+    assert!(clock.set_offset_us(None));
+    assert!(!clock.set_offset_us(None), "the same is no change");
+    assert_eq!(clock.choose(display(t0), now), display(t0));
+    assert_eq!(clock.choose(None, now), None);
+    let next = arrivals(now, 13);
+    clock.sent(next[0].at - 3 * MS);
+    clock.heard(&next);
+    let status = clock.status(now);
+    assert_eq!((status.grid, status.offset_us), ("none", None));
+    assert_eq!(status.engine, "ok", "still asked");
+    assert_eq!(status.send_to_arrival_us_p50, 2_000);
+    assert!(clock.set_offset_us(Some(12_200)));
+    assert_ne!(clock.choose(display(t0), now), display(t0));
 }
 
 /// Usable to its last instant.
@@ -86,7 +109,7 @@ fn without_an_engine_the_display_paces_and_nothing_changes() {
         ArenaStatus {
             grid: "display",
             engine: "unreachable",
-            offset_us: 12_200,
+            offset_us: Some(12_200),
             arrival_age_ms: None,
             period_ns: 0,
             send_to_arrival_us_p1: 0,
@@ -160,7 +183,7 @@ fn the_distance_is_of_the_sends_on_this_grid_and_offset() {
     assert_eq!(status.send_to_arrival_us_p1, 6_000);
     assert_eq!(status.send_to_arrival_us_p99, 10_000);
     // Another offset starts anew, its old sends forgotten.
-    assert!(clock.set_offset_us(9_000));
+    assert!(clock.set_offset_us(Some(9_000)));
     assert!(clock.shared().sends.is_empty());
     let status = round(&clock, t0 + P * 104, 7 * MS);
     assert_eq!(status.send_to_arrival_us_p1, 7_000);
@@ -216,7 +239,7 @@ fn choosing_waits_for_no_measurement() {
     let _fitting = clock.measured();
     assert!(clock.choose(None, t0 + P * 52).is_some());
     clock.sent(t0);
-    assert!(clock.set_offset_us(1));
+    assert!(clock.set_offset_us(Some(1)));
 }
 
 #[test]

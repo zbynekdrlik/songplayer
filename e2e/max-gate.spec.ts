@@ -16,6 +16,7 @@ import {
   SEND_PHASE_SLACK_US,
   fhdGateFailures,
   maxGateFailures,
+  mustFollowArena,
 } from "./max-gate";
 
 /** #239: the SP-program Spout sender running next to MAX, listed at 1080p. */
@@ -437,6 +438,55 @@ test.describe("the sends on Arena's own frames (#272)", () => {
     expect(maxGateFailures(onArena(100), onArena(130, none))).toEqual([]);
     const display = { grid: "display", send_to_arrival_us_p50: 4_000 };
     expect(maxGateFailures(onArena(100), onArena(130, display))).toEqual([]);
+  });
+
+  test("a node with wall-bridge must follow Arena; PP keeps its own rule", () => {
+    expect(mustFollowArena("snv")).toBe(true);
+    expect(mustFollowArena(null)).toBe(true); // a lost name lets nothing pass
+    expect(mustFollowArena("pp")).toBe(false);
+  });
+
+  test("where Arena must be followed, a gate without its frames is red and says why", () => {
+    const judged = (arena: Partial<ArenaStatus>, required = true) =>
+      maxGateFailures(onArena(100), onArena(130, arena), "output_on", required);
+    expect(judged({})).toEqual([]);
+    for (const engine of ["old", "unreachable", "bad_answer", "other_sender", "not_asked"]) {
+      const lost = { grid: "display", engine };
+      expect(judged(lost)).toEqual([
+        `the sends follow the grid "display", not Arena's frames: wall-bridge's engine answers "${engine}"`,
+      ]);
+      expect(judged(lost, false)).toEqual([]);
+    }
+    expect(judged({ grid: "none", engine: "ok" })).toContain(
+      `the sends follow the grid "none", not Arena's frames: wall-bridge's engine answers "ok", but its pictures make no grid (none for 8 s, or another rate)`,
+    );
+    const none = { send_to_arrival_us_p50: 0, send_to_arrival_us_p99: 0 };
+    expect(judged(none)).toEqual([
+      "no send was measured against Arena's pictures (send_to_arrival_us_p99 0)",
+    ]);
+    expect(judged({ period_ns: 0 })).toEqual([
+      "Arena's refresh is not measured (arena.period_ns 0)",
+    ]);
+  });
+
+  test("the setting off is named as such", () => {
+    const off = { grid: "display", offset_us: null };
+    const second = { ...onArena(130, off), vblank_state: "not_ticking" };
+    expect(maxGateFailures(onArena(100), second, "no_display_output", true)).toEqual([
+      'the setting program_max_arena_offset_ms is "off": the sends follow the grid "display", not Arena\'s frames',
+    ]);
+    expect(maxGateFailures(onArena(100), onArena(130, off))).toEqual([]);
+  });
+
+  test("the mock reads the setting like the server", async ({ request }) => {
+    const save = async (value: string) => {
+      const data = { program_max_arena_offset_ms: value };
+      expect((await request.patch("/api/v1/settings", { data })).ok()).toBe(true);
+      return (await (await request.get("/api/v1/program")).json()).max.arena.offset_us;
+    };
+    expect(await save(" Off ")).toBeNull();
+    expect(await save("14.75")).toBe(14_750);
+    expect(await save("x")).toBe(12_200);
   });
 
   test("the mock's block has the server's fields", async ({ request }) => {

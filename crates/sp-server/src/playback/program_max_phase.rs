@@ -17,11 +17,11 @@
 
 use std::time::Duration;
 
+use sp_core::arena_offset::{SETTING_PROGRAM_MAX_ARENA_OFFSET_MS, program_max_arena_offset_us};
 use sp_core::config::{
-    NdiSource, SETTING_PROGRAM_MAX_ARENA_OFFSET_MS, SETTING_PROGRAM_MAX_COMPOSE_PHASE_MS,
-    SETTING_PROGRAM_MAX_SPOUT_SEND, SETTING_PROGRAM_MAX_VBLANK_PHASE_MS,
-    SETTING_PROGRAM_NDI_SOURCE, SETTING_PROGRAM_VIDEO_QUIET_FROM_MS,
-    SETTING_PROGRAM_VIDEO_QUIET_TO_MS, SpoutSend, program_max_arena_offset_us,
+    NdiSource, SETTING_PROGRAM_MAX_COMPOSE_PHASE_MS, SETTING_PROGRAM_MAX_SPOUT_SEND,
+    SETTING_PROGRAM_MAX_VBLANK_PHASE_MS, SETTING_PROGRAM_NDI_SOURCE,
+    SETTING_PROGRAM_VIDEO_QUIET_FROM_MS, SETTING_PROGRAM_VIDEO_QUIET_TO_MS, SpoutSend,
     program_max_compose_phase_us, program_max_spout_send, program_max_vblank_phase_us,
     program_ndi_source, program_video_quiet_from_us, program_video_quiet_to_us,
 };
@@ -210,8 +210,9 @@ pub async fn load_max_compose_phase_us(pool: &SqlitePool) -> Result<u64, sqlx::E
     Ok(program_max_compose_phase_us(raw.as_deref()))
 }
 
-/// #272: read `program_max_arena_offset_ms`, µs (`sp_core::config`'s rule).
-pub async fn load_max_arena_offset_us(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+/// #272: read `program_max_arena_offset_ms`, µs, `None` for `off`
+/// (`sp_core::arena_offset`'s rule).
+pub async fn load_max_arena_offset_us(pool: &SqlitePool) -> Result<Option<u64>, sqlx::Error> {
     let raw = crate::db::models::get_setting(pool, SETTING_PROGRAM_MAX_ARENA_OFFSET_MS).await?;
     Ok(program_max_arena_offset_us(raw.as_deref()))
 }
@@ -249,7 +250,7 @@ pub(super) async fn apply_phase_settings(pool: &SqlitePool, max: &MaxOut) {
     match load_max_arena_offset_us(pool).await {
         Ok(us) => {
             if max.arena.set_offset_us(us) {
-                info!(offset_us = us, "program max: Arena's offset applied");
+                info!(offset_us = ?us, "program max: Arena's offset applied (None: off)");
             }
         }
         Err(e) => warn!(%e, "program max: reading Arena's offset failed"),
