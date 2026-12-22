@@ -254,10 +254,17 @@ mod tests {
     }
 
     #[test]
-    fn an_exit_code_comes_through() {
+    fn an_exit_code_comes_through_and_the_job_empties() {
         let c = start(&cmd(), "/c exit 7", &LIMITS).unwrap();
         assert_eq!(c.wait(Duration::from_secs(20)).unwrap(), Some(7));
-        assert_eq!(c.processes().unwrap(), Vec::<u32>::new());
+        // The console's own process (conhost) ends a moment after its program.
+        for _ in 0..100 {
+            if c.processes().unwrap().is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("still in the job: {:?}", c.processes());
     }
 
     #[test]
