@@ -1,0 +1,51 @@
+# sp-web-host: the web page host (songplayer#415, phase 0)
+
+Shows one web page off-screen with CEF, in its own contained process, and
+measures it. Nothing here is connected to SongPlayer yet, and nothing reaches the
+wall, NDI or a sound device.
+
+- `src/`: `sp_web_host.dll`, loaded by CEF's own `bootstrap.exe` (renamed to
+  `sp-web-host.exe`), which is how CEF gives a Windows program its sandbox.
+- `trial/`: `sp-web-trial.exe`: gets the CEF build, starts the host in a Job
+  object, watches it from outside, and checks it against local test pages.
+- `trial.ps1`: a trial on a real PC, with the packet counters of every network
+  adapter without the page, with it, and without it again.
+
+CEF is OBS's build, because it plays H.264 and AAC. `trial/src/bundle.rs` pins its
+address and sha256; each PC downloads it from OBS. Do not put its files into our
+artifacts: that would redistribute the codecs. The `cef` crate's bindings fit it
+because both have the same C interface hash, which the host checks at every
+start. When you change one of the two versions, compare that hash first.
+
+## Build
+
+Run cargo inside this folder: `.cargo/config.toml` stops the `cef-dll-sys` build
+script from downloading a second CEF, and it counts only from here.
+
+```powershell
+cargo build --release -p sp-web-trial
+$env:SP_CEF_DIR = target\release\sp-web-trial.exe bundle --tools C:\Temp\tools
+cargo build --release -p sp-web-host
+$exe = target\release\sp-web-trial.exe assemble --cef $env:SP_CEF_DIR --dll target\release\sp_web_host.dll
+target\release\sp-web-trial.exe selftest --host $exe --out C:\Temp\selftest
+```
+
+On Linux the Windows code can be checked with
+`cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu`.
+
+## A script of clicks and text
+
+`-Script` takes a JSON list. `at_ms` counts from the end of the first load; the
+places are pixels of the page.
+
+```json
+[
+  { "at_ms": 2000, "do": "click", "x": 640, "y": 400 },
+  { "at_ms": 3000, "do": "text", "text": "ľščťžýáíé" },
+  { "at_ms": 3500, "do": "key", "code": 13 },
+  { "at_ms": 5000, "do": "snapshot", "name": "after" }
+]
+```
+
+A click measures the time until its own pixel changes colour; `"watch": [x, y]`
+watches another one. The other steps are in `trial/src/config.rs`.
