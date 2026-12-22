@@ -17,12 +17,14 @@ use sp_core::config;
 use sp_core::gpu_clocks::{
     DEFAULT_GPU_CLOCKS_HOLD, SETTING_GPU_CLOCKS_HOLD, gpu_clocks_hold, gpu_clocks_hold_to_send,
 };
+use sp_core::program_transition_save::sends_transition;
 
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
 use crate::components::playlist_audio_profile::{FxProfileChoice, FxProfileSection};
 use crate::components::presentation_gain_field::{PresentationGainChoice, PresentationGainField};
 use crate::components::program_ndi_gain_field::{NdiGainChoice, NdiGainField};
+use crate::components::rig_machine_field::{RigMachineChoice, RigMachineField};
 use crate::components::settings_cat::SettingsCat;
 use crate::components::video_settings::VideoSettings;
 use crate::components::web_tls_fields::{WebTlsChoice, WebTlsFields};
@@ -105,6 +107,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let presentation_gain = PresentationGainChoice::new(store); // #389
     let ndi_gain = NdiGainChoice::new(store); // #403
     let web_tls = WebTlsChoice::new(store); // #404
+    let rig_machine = RigMachineChoice::new(store); // #405
     // #321: each text AI task's OpenRouter model, as shown.
     let ai_tasks = RwSignal::new(HashMap::<String, String>::new());
     let cache_dir = RwSignal::new(String::new());
@@ -237,7 +240,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         let refusal = ndi_gain
             .refusal()
             .or(presentation_gain.refusal())
-            .or(web_tls.refusal());
+            .or(web_tls.refusal())
+            .or(rig_machine.refusal());
         if let Some(why) = refusal {
             save_status.set(why.into());
             return;
@@ -262,6 +266,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         presentation_gain.add(&mut settings); // #389: only when changed here
         ndi_gain.add(&mut settings); // #403: only when changed here
         web_tls.add(&mut settings); // #404: only when changed here
+        rig_machine.add(&mut settings); // #405: only when changed here
         // #321: each text AI task setting only when it was changed here.
         let loaded_ai = store
             .settings
@@ -280,14 +285,22 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             config::SETTING_NDI_INPUT_SOURCE.to_string(),
             ndi_input_source.get().trim().to_string(),
         );
-        settings.insert(
-            config::SETTING_PROGRAM_TRANSITION.to_string(),
-            transition_mode.get(),
-        );
-        settings.insert(
-            config::SETTING_PROGRAM_TRANSITION_MS.to_string(),
-            transition_ms.get().trim().to_string(),
-        );
+        // #405: dcontroller sets the transition too, so the pair goes only
+        // when it was changed here.
+        let (loaded_kind, loaded_ms) = store.settings.with_untracked(|s| {
+            (
+                s.get(config::SETTING_PROGRAM_TRANSITION).cloned(),
+                s.get(config::SETTING_PROGRAM_TRANSITION_MS).cloned(),
+            )
+        });
+        let (kind, ms) = (transition_mode.get(), transition_ms.get());
+        if sends_transition(loaded_kind.as_deref(), loaded_ms.as_deref(), &kind, &ms) {
+            settings.insert(config::SETTING_PROGRAM_TRANSITION.to_string(), kind);
+            settings.insert(
+                config::SETTING_PROGRAM_TRANSITION_MS.to_string(),
+                ms.trim().to_string(),
+            );
+        }
         // #239: each Spout switch only when it was changed here (#229's
         // rule) — a tab opened before it changed elsewhere never sends the
         // old value back.
@@ -388,6 +401,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                     </label>
                 </fieldset>
                 <WebTlsFields state=web_tls />
+                <RigMachineField state=rig_machine />
             </SettingsCat>
 
             <SettingsCat key="ai">
