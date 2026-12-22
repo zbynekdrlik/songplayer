@@ -340,3 +340,150 @@ fn the_lan_adapters_name_leaves_the_other_lan_address_served() {
         .unwrap();
     assert_eq!(shown(&v.refused), ["10.77.9.21/32"]);
 }
+
+// --- Review of #382: accept, start and log -----------------------------------
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A named adapter's new address is refused from its first connection on: an
+/// address the last read does not hold is read again before it is judged,
+/// and no other connection reads anything.
+#[tokio::test]
+async fn a_connection_on_an_unlisted_address_is_judged_by_a_new_read() {
+    let lan = at("Ethernet 4", "10.77.9.21", 23);
+    let new = at("Dante70", "10.88.7.21", 24);
+    let peer: SocketAddr = "10.88.7.5:50000".parse().unwrap();
+    let on = |ip: &str| -> SocketAddr { format!("{ip}:8920").parse().unwrap() };
+    let g = Arc::new(DanteGuard::default());
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    g.observe(|| Ok(vec![lan.clone()])).unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let read = || {
+        let (reads, list) = (Arc::clone(&reads), vec![lan.clone(), new.clone()]);
+        move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            Ok(list)
+        }
+    };
+    for _ in 0..3 {
+        let local = Ok(on("10.77.9.21"));
+        assert!(!g.judge(Side::Http, local, peer, read()).await);
+    }
+    let mapped = Ok("[::ffff:10.77.9.21]:8920".parse().unwrap());
+    assert!(!g.judge(Side::Http, mapped, peer, read()).await);
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "a listed address");
+    let local = Ok(on("10.88.7.21"));
+    assert!(g.judge(Side::Http, local, peer, read()).await);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    // An address no read lists: one read per 100 ms, however many come.
+    let burst = std::time::Instant::now();
+    for _ in 0..50 {
+        let local = Ok(on("172.16.0.9"));
+        assert!(!g.judge(Side::Http, local, peer, read()).await);
+    }
+    let most = 2 + burst.elapsed().as_millis() as usize / 100;
+    assert!(reads.load(Ordering::SeqCst) <= most + 1, "{reads:?} {most}");
+}
+
+/// A read that hangs holds a connection up for a second at most.
+#[tokio::test]
+async fn a_hanging_read_does_not_hold_the_listener() {
+    let g = Arc::new(DanteGuard::default());
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    let peer: SocketAddr = "10.88.7.5:50000".parse().unwrap();
+    let local = Ok("10.88.7.21:8920".parse().unwrap());
+    let read = move || {
+        let _ = hang.recv_timeout(TIMEOUT);
+        Ok(vec![])
+    };
+    let judged = g.judge(Side::Http, local, peer, read);
+    let served = tokio::time::timeout(TIMEOUT / 2, judged).await;
+    drop(release);
+    assert!(!served.expect("bounded"));
+}
+
+/// From the start until the outputs were read, the Dante card is unknown:
+/// only this PC itself and the default route's address are served.
+#[test]
+fn before_the_first_judgement_only_the_lan_is_served() {
+    let peer: SocketAddr = "10.77.7.5:50000".parse().unwrap();
+    let route = Some("10.77.9.21".parse().unwrap());
+    let g = DanteGuard::default();
+    let refused = |local: &str, route| {
+        let local: SocketAddr = local.parse().unwrap();
+        g.refuse_with(Side::Http, Ok(local), peer, || route)
+    };
+    assert!(!refused("10.77.7.21:8920", route), "no guard task: serves");
+    g.expect_outputs();
+    assert!(refused("10.77.7.21:8920", route));
+    assert!(refused("10.77.9.21:8920", None));
+    assert!(!refused("10.77.9.21:8920", route));
+    assert!(!refused("[::ffff:10.77.9.21]:8920", route));
+    assert!(!refused("127.0.0.1:8920", None));
+    // The addresses alone, and the outputs alone, decide nothing yet.
+    let pc = vec![at("Dante70", "10.77.7.21", 24)];
+    g.observe(|| Ok(pc.clone())).unwrap();
+    assert!(refused("10.77.7.21:8920", route));
+    g.configure(vec![], vec![]);
+    assert!(refused("10.77.7.21:8920", route));
+    g.observe(|| Ok(pc)).unwrap();
+    assert!(!refused("10.77.7.21:8920", route), "no Dante output");
+}
+
+#[test]
+fn the_outputs_are_read_every_pass_until_they_were_read_once() {
+    let due: Vec<u32> = (1..=20).filter(|&p| super::outputs_due(p, true)).collect();
+    assert_eq!(due, [10, 20]);
+    assert!((1..=20).all(|p| super::outputs_due(p, false)));
+    let g = DanteGuard::default();
+    assert!(!g.configured());
+    g.configure(vec![], vec![]);
+    assert!(g.configured());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_start_waits_for_the_first_pass_for_5_s_at_most() {
+    let (done, first) = tokio::sync::oneshot::channel();
+    done.send(()).unwrap();
+    assert!(super::first_pass_done(first).await);
+    let (_never, first) = tokio::sync::oneshot::channel();
+    let since = tokio::time::Instant::now();
+    assert!(!super::first_pass_done(first).await);
+    assert_eq!(since.elapsed(), Duration::from_secs(5));
+    let (lost, first) = tokio::sync::oneshot::channel::<()>();
+    drop(lost);
+    assert!(!super::first_pass_done(first).await, "the task ended");
+}
+
+/// The Dante output's thread reads the guard at every poll: no line is
+/// written while the lock is held.
+#[test]
+fn the_guard_logs_after_it_gave_its_lock_back() {
+    #[derive(Clone)]
+    struct Probe(Arc<DanteGuard>, Arc<AtomicUsize>);
+    impl std::io::Write for Probe {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.0.set.try_read().is_ok() {
+                self.1.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let g = Arc::new(DanteGuard::default());
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    let probe = Probe(Arc::clone(&g), Arc::default());
+    let free = Arc::clone(&probe.1);
+    // A second dispatcher keeps the callsite asked (`test_log::capturing`).
+    let _other = crate::test_log::capturing(&crate::test_log::Captured::default());
+    let sub = tracing_subscriber::fmt()
+        .with_writer(move || probe.clone())
+        .finish();
+    tracing::subscriber::with_default(sub, || {
+        g.observe(|| Ok(vec![at("Dante70", "10.77.7.21", 24)]))
+            .unwrap();
+    });
+    assert_eq!(free.load(Ordering::SeqCst), 1, "one line, the lock free");
+}
