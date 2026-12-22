@@ -188,7 +188,7 @@ fn a_jump_back_is_faded_and_not_counted() {
     let (left, at) = sent(&out, &[4, 5, 3, 4]);
     assert_eq!(at.len(), 4 * 8);
     assert_eq!(out.status().gaps, 0);
-    assert!(left[600..].iter().any(|&x| x == 0.0), "faded out");
+    assert!(left[600..].contains(&0.0), "faded out");
     assert!(steepest(&left) < 0.004);
 }
 

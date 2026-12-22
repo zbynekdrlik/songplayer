@@ -70,7 +70,7 @@ fn a_delay_is_a_number_from_0_to_2500() {
         );
     }
     // Every delay stored before (0 to 2000) still fits with its seed.
-    assert!(2_000.0 + 83.4 <= MAX_DELAY_MS);
+    assert!(in_range(2_000.0 + 83.4));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn a_delay_under_the_least_one_is_named() {
     assert_eq!(plays_later_sk(33.4, Some(33.4), false), None);
     // What rounding to a thousandth leaves is no shorter delay.
     assert_eq!(plays_later_sk(17.708, Some(17.7084), false), None);
-    assert_eq!(plays_later_sk(17.69, Some(17.7084), false).is_some(), true);
+    assert!(plays_later_sk(17.69, Some(17.7084), false).is_some());
     assert_eq!(plays_later_sk(20.0, None, false), None, "not known yet");
     assert_eq!(plays_later_sk(0.0, Some(33.4), true), None, "the old basis");
 }
