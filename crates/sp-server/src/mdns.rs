@@ -765,3 +765,7 @@ mod tests {
         assert_eq!(*status.read().await, LanStatus::default());
     }
 }
+
+#[cfg(test)]
+#[path = "mdns_tests_dante.rs"]
+mod tests_dante;

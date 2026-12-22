@@ -151,3 +151,104 @@ async fn the_guarded_listener_reports_its_own_address() {
 fn the_global_guard_is_one_instance() {
     assert!(Arc::ptr_eq(super::global(), super::global()));
 }
+
+// --- #382: the guard over reads of the PC's addresses ----------------------
+
+use super::super::leg::Iface;
+use sp_core::audio_outputs::DanteDest;
+
+fn at(name: &str, addr: &str, prefix: u8) -> Iface {
+    Iface {
+        name: name.to_string(),
+        ip: addr.parse().unwrap(),
+        prefix,
+    }
+}
+
+fn dest(nic: Option<&str>, addr: &str) -> DanteDest {
+    DanteDest {
+        device: "songplayer-snv".into(),
+        ip: addr.into(),
+        nic: nic.map(str::to_string),
+    }
+}
+
+fn shown(set: &[Cidr]) -> Vec<String> {
+    set.iter().map(Cidr::to_string).collect()
+}
+
+/// The guard sees the named adapter's address of THIS read: a renumbering
+/// needs no new setting, and NDI and the LAN services judge the new Dante
+/// address at once.
+#[test]
+fn the_refused_set_follows_a_named_adapter_from_read_to_read() {
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    let lan = at("Ethernet 4", "10.77.9.201", 23);
+    let v = g
+        .observe(|| Ok(vec![lan.clone(), at("Dante70", "10.77.7.107", 24)]))
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    assert!(v.known);
+    // The leg drops its address: still refused.
+    let v = g.observe(|| Ok(vec![lan.clone()])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    let v = g
+        .observe(|| Ok(vec![lan.clone(), at("Dante70", "10.88.7.21", 24)]))
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["10.88.7.0/24"]);
+    assert_eq!(shown(&g.subnets()), ["10.88.7.0/24"]);
+    let peer: SocketAddr = "10.88.7.5:50000".parse().unwrap();
+    assert!(g.refuse(Side::Http, Ok("10.88.7.21:8920".parse().unwrap()), peer));
+}
+
+/// An entry with only an address reads as before #382: its subnet from the
+/// adapter that holds it, kept while nobody does.
+#[test]
+fn a_typed_address_keeps_its_subnet_as_before() {
+    let g = DanteGuard::default();
+    g.configure(
+        vec![Cidr::parse("192.168.70.0/24").unwrap()],
+        vec![dest(None, "10.77.7.107")],
+    );
+    let v = g
+        .observe(|| Ok(vec![at("Dante70", "10.77.7.107", 24)]))
+        .unwrap();
+    assert_eq!(shown(&v.refused), ["192.168.70.0/24", "10.77.7.0/24"]);
+    assert!(v.known);
+    let v = g.observe(|| Ok(vec![])).unwrap();
+    assert_eq!(shown(&v.refused), ["192.168.70.0/24", "10.77.7.0/24"]);
+    assert!(!v.known, "nobody holds it: which card is Dante's is unknown");
+}
+
+/// Before the outputs were read nothing is known, and a failed read of the
+/// addresses changes nothing.
+#[test]
+fn an_unread_guard_knows_nothing_and_a_failed_read_keeps_the_set() {
+    let g = DanteGuard::new(vec![Cidr::parse("10.77.7.0/24").unwrap()]);
+    let v = g.observe(|| Ok(vec![])).unwrap();
+    assert!(!v.known);
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    g.observe(|| Ok(vec![at("Dante70", "10.77.7.21", 24)]))
+        .unwrap();
+    let before = g.adapters().unwrap();
+    assert!(g.observe(|| Err(std::io::Error::other("no list"))).is_err());
+    assert_eq!(shown(&g.subnets()), ["10.77.7.0/24"]);
+    assert!(Arc::ptr_eq(&before, &g.adapters().unwrap()));
+}
+
+/// The Dante output's thread asks at every poll: an unchanged list is the
+/// same `Arc`, a changed one another.
+#[test]
+fn an_unchanged_list_of_addresses_is_the_same_one() {
+    let g = DanteGuard::default();
+    assert!(g.adapters().is_none());
+    let pc = vec![at("Dante70", "10.77.7.21", 24)];
+    g.observe(|| Ok(pc.clone())).unwrap();
+    let first = g.adapters().unwrap();
+    g.observe(|| Ok(pc.clone())).unwrap();
+    assert!(Arc::ptr_eq(&first, &g.adapters().unwrap()));
+    g.observe(|| Ok(vec![])).unwrap();
+    assert!(g.adapters().unwrap().is_empty());
+}
