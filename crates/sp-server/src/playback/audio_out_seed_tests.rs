@@ -73,6 +73,8 @@ fn what_cannot_be_read_stays_as_it_is() {
 /// The list older versions read, and today's.
 const OLD: &str = "audio_outputs";
 const NEW: &str = "audio_outputs_stamp";
+/// The old list as it was moved.
+const MOVED: &str = "audio_outputs_moved";
 
 async fn set(pool: &SqlitePool, pairs: &[(&str, &str)]) {
     for (key, value) in pairs {
@@ -109,8 +111,9 @@ async fn the_move_runs_exactly_once_and_touches_no_row_of_an_older_version() {
     assert_eq!(delays(&after), want(15.0, 17.708));
     let mut expected = before;
     expected.push((NEW.to_string(), after.clone()));
+    expected.push((MOVED.to_string(), old));
     expected.sort();
-    assert_eq!(all(&pool).await, expected, "one row more, no other change");
+    assert_eq!(all(&pool).await, expected, "two rows more, no other change");
     assert_eq!(seed_outputs(&pool).await.unwrap(), None);
     assert_eq!(all(&pool).await, expected);
     let added = format!(r#"[{{"id":"out-9","name":"new","delay_ms":85,{VBAN}}}]"#);
@@ -129,6 +132,69 @@ async fn a_list_an_older_version_saved_later_is_not_read() {
     set(&pool, &[(OLD, "[]"), (LEGACY_LOW_LATENCY_KEY, "true")]).await;
     assert_eq!(seed_outputs(&pool).await.unwrap(), None);
     assert_eq!(present(&pool).await.unwrap().0, Some(after));
+}
+
+/// What the next start says about the old list, one line per WARN.
+async fn warned(pool: &SqlitePool) -> Vec<String> {
+    use crate::test_log::{Captured, capturing};
+    let cap = Captured::default();
+    let _log = tracing::subscriber::set_default(capturing(&cap));
+    assert_eq!(seed_outputs(pool).await.unwrap(), None);
+    cap.lines_with(" WARN ")
+}
+
+/// Outputs changed under an older version since the move play here as they
+/// were: one WARN at the start names them.
+#[tokio::test]
+async fn outputs_an_older_version_changed_since_are_named_once_at_the_start() {
+    let pool = pool().await;
+    let old = list();
+    set(&pool, &[(OLD, &old)]).await;
+    seed_outputs(&pool).await.unwrap().expect("moved");
+    assert_eq!(warned(&pool).await, Vec::<String>::new(), "nothing changed");
+    // The same list saved again by that version: the default delay written
+    // out, another order of the fields.
+    let same = old.replace(
+        r#"{"id":"out-6","name":"net","#,
+        r#"{"name":"net","id":"out-6","delay_ms":0,"#,
+    );
+    assert_ne!(same, old);
+    set(&pool, &[(OLD, &same)]).await;
+    assert_eq!(
+        warned(&pool).await,
+        Vec::<String>::new(),
+        "the same outputs"
+    );
+    // One changed, one removed, one added; out-4 and out-6 stay.
+    let changed = old.replace("\"delay_ms\":25", "\"delay_ms\":30").replace(
+        "\"id\":\"out-2\",\"name\":\"lv1\"",
+        "\"id\":\"out-8\",\"name\":\"foh\"",
+    );
+    set(&pool, &[(OLD, &changed)]).await;
+    let lines = warned(&pool).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("differ=\"out-2 (lv1), out-5 (SG), out-8 (foh)\""),
+        "{lines:?}"
+    );
+}
+
+/// A box that had no list when it moved, and one whose copy is not there.
+#[tokio::test]
+async fn a_list_first_made_by_an_older_version_is_named_too() {
+    let pool = pool().await;
+    seed_outputs(&pool).await.unwrap();
+    let added = format!(r#"[{{"id":"out-1","name":"new",{DANTE}}}]"#);
+    set(&pool, &[(OLD, &added)]).await;
+    let lines = warned(&pool).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("differ=\"out-1 (new)\""), "{lines:?}");
+    sqlx::query("DELETE FROM settings WHERE key = ?")
+        .bind(MOVED)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(warned(&pool).await, Vec::<String>::new());
 }
 
 /// A box with no output yet: the first one added keeps its number.

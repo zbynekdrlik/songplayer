@@ -922,5 +922,8 @@ mod tests_silent;
 #[path = "asio_out_tests_stall.rs"]
 mod tests_stall;
 #[cfg(test)]
+#[path = "asio_out_tests_stop.rs"]
+mod tests_stop;
+#[cfg(test)]
 #[path = "asio_out_tests_timing.rs"]
 mod tests_timing;
