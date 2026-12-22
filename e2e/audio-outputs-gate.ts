@@ -27,6 +27,8 @@ export interface OutputStatus {
   channels: number;
   delay_ms: number;
   latency_ms: number;
+  /** #289 step 4: the least `delay_ms` the output can play; null until known. */
+  min_delay_ms?: number | null;
   /** #289 step 0: the output device's own latency, ms; null for VBAN and
    * before an ASIO / Dante device's first open. */
   device_latency_ms?: number | null;
@@ -212,6 +214,9 @@ export interface AsioTelemetry {
   /** The driver's resync requests since the output was built (#233). */
   resyncs: number;
   latency_ms: number;
+  /** #289 step 4: its delay counted from the stamp; null while an entry from
+   *  before has not found it (`hand_off_delay`). */
+  stamp_delay_ms?: number | null;
   /** While waiting: the reason's stable code (`no_clock`: the driver gives no clock;
    *  `clock_off_rate`: its card takes audio over 1 % off its rate, #229). */
   reason_code?: string | null;
@@ -233,10 +238,19 @@ export const WINDOW_BLOCKS = 1800;
 /** The drift servo's bound, ppm (`asrc_servo::MAX_PPM`). */
 export const MAX_PPM = 300;
 /**
- * An output's latency is two grid slots + its own delay + the driver's
- * output latency: it must stay under a second ABOVE the delay.
+ * #289 step 4: a running output's measured latency is its delay from the
+ * stamp (never under its least one). The ratio may still be draining a late
+ * start, slowly: 50 ms is under the two slots + the device a delay counted
+ * the old way would be off by.
  */
-export const LATENCY_OVER_DELAY_MS = 1000;
+export const LATENCY_OFF_DELAY_MS = 50;
+
+/** The latency an ASIO / Dante output plays at, ms: `null` while an entry
+ *  from before #289 step 4 has not found its delay from the stamp. */
+export function wantedLatencyMs(o: OutputStatus): number | null {
+  const delay = o.asio?.stamp_delay_ms;
+  return typeof delay === "number" ? Math.max(delay, o.min_delay_ms ?? 0) : null;
+}
 
 /**
  * The ASIO outputs the gate measures: the enabled ones, except one in a
@@ -332,8 +346,12 @@ export function asioGateFailures(first: OutputStatus, second: OutputStatus): str
     f.push(`${b.hard_recentres - a.hard_recentres} hard re-centres in the window`);
   }
   if (Math.abs(b.ppm) > MAX_PPM) f.push(`its correction is ${b.ppm} ppm (bound ${MAX_PPM})`);
-  const latencyBound = second.delay_ms + LATENCY_OVER_DELAY_MS;
-  if (!(second.latency_ms > 0 && second.latency_ms < latencyBound)) f.push(`its latency is ${second.latency_ms} ms`);
+  const wanted = wantedLatencyMs(second);
+  if (wanted === null) {
+    f.push("its delay does not count from the stamp yet (stamp_delay_ms is null)");
+  } else if (!(Math.abs(second.latency_ms - wanted) <= LATENCY_OFF_DELAY_MS)) {
+    f.push(`its latency is ${second.latency_ms} ms, its delay ${wanted} ms`);
+  }
   const blocks = second.blocks_sent - first.blocks_sent;
   if (blocks < WINDOW_BLOCKS) f.push(`only ${blocks} blocks in the window, want ${WINDOW_BLOCKS}`);
   return f;

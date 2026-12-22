@@ -1388,8 +1388,7 @@ function outputsRefusal(body) {
   // The cases the dashboard can send, in the server's order and words: first
   // every entry read field by field (`audio_out_config::entry`: id, type,
   // its type's block — vban: host, port; asio: driver, channels — then
-  // name; not vban.format, stream_name or the types of enabled / rate /
-  // delay_ms) …
+  // name; not vban.format, stream_name or the types of enabled / rate) …
   for (const [i, e] of list.entries()) {
     const first = `entry ${i + 1}`;
     if (e === null || typeof e !== "object" || Array.isArray(e)) return `${first} is not a JSON object`;
@@ -1407,11 +1406,18 @@ function outputsRefusal(body) {
     if (e.gain_db !== undefined && typeof e.gain_db !== "number") {
       return `${at}: gain_db has the wrong type`;
     }
+    // #289: so is `delay_ms`, with fractions; the flag a boolean.
+    if (e.delay_ms !== undefined && typeof e.delay_ms !== "number") {
+      return `${at}: delay_ms has the wrong type`;
+    }
+    if (e.hand_off_delay !== undefined && typeof e.hand_off_delay !== "boolean") {
+      return `${at}: hand_off_delay has the wrong type`;
+    }
   }
   // … then the shared validation (`validate_list`): the counts, then each
   // entry's host and port (an ASIO entry's driver and channels) before its
   // duplicate check, then a driver an earlier ASIO entry names (not the id,
-  // name, rate, delay or stream checks: the dashboard validates those).
+  // name, rate or stream checks: the dashboard validates those).
   if (list.length > 16) return `audio_outputs has ${list.length} entries (at most 16)`;
   for (const [kind, max] of [
     ["vban", 8],
@@ -1425,7 +1431,11 @@ function outputsRefusal(body) {
   const drivers = new Set();
   for (const [i, e] of list.entries()) {
     const at = `entry ${i + 1} (id ${shownId(e.id)})`;
-    // #403: `validate_entry` checks the gain before the type's block.
+    // #289 + #403: `validate_entry` checks the delay and the gain before the
+    // type's block.
+    if (e.delay_ms !== undefined && !(e.delay_ms >= 0 && e.delay_ms <= 2500)) {
+      return `${at}: delay_ms must be a number from 0 to 2500 ms`;
+    }
     if (e.gain_db !== undefined && !(e.gain_db >= -60 && e.gain_db <= 12)) {
       return `${at}: gain_db must be a number from -60 to +12 dB`;
     }
@@ -1435,6 +1445,11 @@ function outputsRefusal(body) {
     } else if (e.type === "dante") {
       if (!/^\d+\.\d+\.\d+\.\d+$/.test(e.dante.ip)) {
         return `${at}: dante.ip must be an IPv4 address of this PC`;
+      }
+      // #334: the entry's own Dante latency, optional.
+      const own = e.dante.latency_ms;
+      if (own !== undefined && !(own >= 6 && own <= 100)) {
+        return `${at}: dante.latency_ms must be a whole number from 6 to 100 ms`;
       }
     } else {
       if (!e.asio.driver.trim()) return `${at}: asio.driver is empty`;
@@ -1460,6 +1475,9 @@ function danteBlockRefusal(d, at) {
   if (d === null || typeof d !== "object" || Array.isArray(d)) return `${at}: dante is not a JSON object`;
   if (typeof d.device !== "string") return `${at}: dante.device is missing`;
   if (typeof d.ip !== "string") return `${at}: dante.ip is missing`;
+  if (d.latency_ms !== undefined && !Number.isInteger(d.latency_ms)) {
+    return `${at}: dante.latency_ms has the wrong type`;
+  }
   return null;
 }
 function vbanBlockRefusal(v, at) {
@@ -1872,18 +1890,6 @@ function retiredRemoteRefusal(body) {
     : `${key} is no longer a setting: the obs-websocket remote control is gone, Companion uses SongPlayer's HTTP API (docs/control-api.md)`;
 }
 
-// #289: as `sp_core::audio_latency::low_latency` — only "true" (trimmed,
-// any case) is on; unset, blank or anything else is off.
-function lowLatency(raw) {
-  return raw !== undefined && raw !== null && String(raw).trim().toLowerCase() === "true";
-}
-// As `sp_core::audio_latency::checked`: true / false / "" only, stored lowercase.
-function lowLatencyRefusal(body) {
-  if (body.audio_low_latency === undefined) return null;
-  const v = String(body.audio_low_latency).trim().toLowerCase();
-  return ["", "true", "false"].includes(v) ? null : "audio_low_latency must be true or false";
-}
-
 // #355: as `sp_core::audio_fx_profile::profile` — "pp" (trimmed, any case)
 // is PP's set; unset, blank or anything else SNV's own.
 function fxProfile(raw) {
@@ -2109,7 +2115,6 @@ app.patch("/api/v1/settings", (req, res) => {
     paidAiRefusal(req.body) ??
     retiredAiRefusal(req.body) ??
     retiredRemoteRefusal(req.body) ??
-    lowLatencyRefusal(req.body) ??
     fxProfileRefusal(req.body) ??
     presentationGainRefusal(req.body) ??
     ndiGainRefusal(req.body) ??
@@ -2132,7 +2137,7 @@ app.patch("/api/v1/settings", (req, res) => {
     if (value === SECRET_MASK && isSecretSetting(key)) {
       continue;
     }
-    if (key === "paid_ai_enabled" || key === "audio_low_latency" || key === "audio_fx_profile") {
+    if (key === "paid_ai_enabled" || key === "audio_fx_profile") {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
@@ -3057,7 +3062,6 @@ function programBody() {
     // stored list, like the server's outputs task; the mock "runs" every
     // enabled entry. #210's top-level `vban` block moved under each entry.
     audio_network_rate: Number(settings.audio_network_rate || 48000),
-    audio_low_latency: lowLatency(settings.audio_low_latency),
     outputs_problems: mockOutputsProblems(),
     outputs: mockOutputs(),
     // #223 S2: SP-program-MAX (mirrors `MaxStatus`). The setting is ON unless
@@ -3254,13 +3258,24 @@ app.post("/__mock/asio-resampling", (req, res) => {
   asioResampling.set(String(id), fields);
   res.json({ set: [...asioResampling.keys()] });
 });
+// #289: an entry's delay, ms (`audio_delay::DEFAULT_DELAY_MS` when absent),
+// and the least one an ASIO / Dante output here can play: the splice's hold,
+// a callback, the guard, the hand-off, the resampler, the device.
+const mockDelay = (e) => e.delay_ms ?? 85;
+const ASIO_MIN_DELAY_MS = 22.333;
 // An ASIO entry as the server lists it: the driver "runs" at the network
 // rate (Int32LSB, 128 frames); a disabled one carries no `asio`.
 function mockAsioOutput(e, network) {
   const enabled = e.enabled !== false;
   const held = asioHeld.get(e.id);
   const running = enabled && !held;
-  const latency = running && !asioMeasuring.has(e.id) ? 70.7 + (e.delay_ms || 0) : 0;
+  // #289: the delay counts from the stamp (never under the least one); an
+  // entry from before (`hand_off_delay`) adds two slots, the resampler and
+  // the device to its number.
+  const old = e.hand_off_delay === true;
+  const min = running ? ASIO_MIN_DELAY_MS : null;
+  const plays = old ? 70.667 + mockDelay(e) : Math.max(mockDelay(e), ASIO_MIN_DELAY_MS);
+  const latency = running && !asioMeasuring.has(e.id) ? plays : 0;
   return {
     id: e.id,
     type: "asio",
@@ -3271,10 +3286,11 @@ function mockAsioOutput(e, network) {
     rate: enabled ? network : 0,
     format: enabled ? "Int32LSB" : "",
     channels: 2,
-    delay_ms: e.delay_ms || 0,
+    delay_ms: mockDelay(e),
     gain_db: e.gain_db || 0,
     gain_limited_frames: 0,
     latency_ms: latency,
+    min_delay_ms: min,
     blocks_sent: 0,
     blocks_dropped: 0,
     ...(enabled
@@ -3290,6 +3306,8 @@ function mockAsioOutput(e, network) {
             rate_ppm: running ? 0.4 : 0,
             locked: running,
             latency_ms: latency,
+            stamp_delay_ms: running ? (old ? plays : mockDelay(e)) : null,
+            min_delay_ms: min,
             offset_ms: 0,
             slew_eta_s: null,
             underruns: 0,
@@ -3357,6 +3375,8 @@ function mockOutputs() {
     const rate = e.rate === "network" || e.rate === undefined ? network : Number(e.rate);
     const enabled = e.enabled !== false;
     const held = enabled ? vbanHeld.get(e.id) : undefined;
+    // #289: the hold, the hand-off and the rate converter.
+    const min = 15 + ({ 44100: 2.698, 88200: 2.71, 96000: 2.708, 192000: 2.708 }[rate] ?? 0);
     return {
       id: e.id,
       type: e.type,
@@ -3368,10 +3388,11 @@ function mockOutputs() {
       rate,
       format: (e.vban && e.vban.format) || "int24",
       channels: 2,
-      delay_ms: e.delay_ms || 0,
+      delay_ms: mockDelay(e),
       gain_db: e.gain_db || 0,
       gain_limited_frames: 0,
-      latency_ms: 66.6666 + (e.delay_ms || 0) + (rate === 48000 ? 0 : 1000 / 60),
+      latency_ms: Math.max(mockDelay(e), min),
+      min_delay_ms: min,
       blocks_sent: 0,
       blocks_dropped: 0,
       ...(enabled && e.vban
@@ -3385,6 +3406,7 @@ function mockOutputs() {
               send_errors: 0,
               blocks_dropped: 0,
               blocks_substituted: 0,
+              gaps: 0,
               late_sends: 0,
               late_max_us: 0,
               late_events: [],
