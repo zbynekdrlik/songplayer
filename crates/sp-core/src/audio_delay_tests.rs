@@ -187,5 +187,5 @@ fn the_dante_latency_hint_says_when_the_sound_moves() {
     assert!(hint.contains("zvuk posunie len vtedy, keď oneskorenie prestane stačiť"));
     assert!(!hint.contains("neposunie"));
     let old = dante_latency_hint_sk(true);
-    assert!(old.contains("dá sa zmeniť, až keď"), "{old}");
+    assert!(old.contains("sa dá zmeniť, až keď"), "{old}");
 }

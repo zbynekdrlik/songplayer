@@ -168,12 +168,23 @@ fn an_open_names_the_latency_the_delay_was_settled_with() {
     let opened = cap.lines_with("opened the driver");
     assert_eq!(opened.len(), 2, "{opened:?}");
     for (line, now, settled) in [
-        (&opened[0], "device_latency_ms=1.333", "settled_with_ms=None"),
-        (&opened[1], "device_latency_ms=10", "settled_with_ms=Some(1.333)"),
+        (
+            &opened[0],
+            "device_latency_ms=1.333",
+            "settled_with_ms=None",
+        ),
+        (
+            &opened[1],
+            "device_latency_ms=10",
+            "settled_with_ms=Some(1.333)",
+        ),
     ] {
         assert!(line.contains(now) && line.contains(settled), "{line}");
     }
     let settled = cap.lines_with("counts from the stamp now");
     assert_eq!(settled.len(), 1);
-    assert!(settled[0].contains("device_latency_ms=1.333"), "{settled:?}");
+    assert!(
+        settled[0].contains("device_latency_ms=1.333"),
+        "{settled:?}"
+    );
 }

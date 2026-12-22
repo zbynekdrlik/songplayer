@@ -165,7 +165,7 @@ test("an old card's number says so, survives a save untouched, and a typed one c
   await expect(row.locator(NOTE)).toHaveText(OLD_NUMBER);
   // Until then a new latency would move the sound: the number adds to it.
   await expect(row.locator(DANTE_LATENCY)).toBeDisabled();
-  await expect(page.locator(`label:has(${DANTE_LATENCY})`)).toHaveAttribute("title", /dá sa zmeniť, až keď/);
+  await expect(page.locator(`label:has(${DANTE_LATENCY})`)).toHaveAttribute("title", /sa dá zmeniť, až keď/);
   await row.locator('[data-testid="audio-output-name"]').fill("FOH");
   await saveOutputs(page);
   expect(sent(patches)[0]).toMatchObject({ name: "FOH", delay_ms: 0, hand_off_delay: true });

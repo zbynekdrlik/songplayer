@@ -203,6 +203,8 @@ export interface AsioTelemetry {
   driver: string;
   channels: number[];
   driver_rate: number;
+  /** The frames of one callback. */
+  buffer_frames?: number;
   sample_type: string;
   ppm: number;
   underruns: number;
@@ -217,6 +219,9 @@ export interface AsioTelemetry {
   /** #289 step 4: its delay counted from the stamp; null while an entry from
    *  before has not found it (`hand_off_delay`). */
   stamp_delay_ms?: number | null;
+  /** The seconds the ratio still needs to bring the latency to the delay;
+   *  null when it is there. */
+  slew_eta_s?: number | null;
   /** While waiting: the reason's stable code (`no_clock`: the driver gives no clock;
    *  `clock_off_rate`: its card takes audio over 1 % off its rate, #229). */
   reason_code?: string | null;
@@ -240,10 +245,20 @@ export const MAX_PPM = 300;
 /**
  * #289 step 4: a running output's measured latency is its delay from the
  * stamp (never under its least one). The ratio may still be draining a late
- * start, slowly: 50 ms is under the two slots + the device a delay counted
- * the old way would be off by.
+ * start, slowly (`slew_eta_s`): 50 ms is under the two slots + the device a
+ * delay counted the old way would be off by.
  */
 export const LATENCY_OFF_DELAY_MS = 50;
+/** The same with nothing left to drain (`slew_eta_s` null): the servo rests
+ *  within 1 ms, or half a callback of a card with a long one. */
+export const LATENCY_SETTLED_MS = 3;
+
+/** How far from its delay a running output may read now, ms. */
+export function latencyRoomMs(a: AsioTelemetry): number {
+  if (typeof a.slew_eta_s === "number") return LATENCY_OFF_DELAY_MS;
+  const callbackMs = a.driver_rate > 0 ? ((a.buffer_frames ?? 0) * 1000) / a.driver_rate : 0;
+  return Math.max(LATENCY_SETTLED_MS, callbackMs / 2 + 2);
+}
 
 /** The latency an ASIO / Dante output plays at, ms: `null` while an entry
  *  from before #289 step 4 has not found its delay from the stamp. */
@@ -349,7 +364,7 @@ export function asioGateFailures(first: OutputStatus, second: OutputStatus): str
   const wanted = wantedLatencyMs(second);
   if (wanted === null) {
     f.push("its delay does not count from the stamp yet (stamp_delay_ms is null)");
-  } else if (!(Math.abs(second.latency_ms - wanted) <= LATENCY_OFF_DELAY_MS)) {
+  } else if (!(Math.abs(second.latency_ms - wanted) <= latencyRoomMs(b))) {
     f.push(`its latency is ${second.latency_ms} ms, its delay ${wanted} ms`);
   }
   const blocks = second.blocks_sent - first.blocks_sent;

@@ -41,9 +41,13 @@ pub const HAND_OFF_SK: &str = "číslo platí ešte po starom (navyše k 66,7 ms
      prepočíta sa samo, keď sa výstup prvýkrát otvorí; čo zadáte vy, platí už po novom";
 /// The Dante latency field's label and hint.
 pub const DANTE_LATENCY_LABEL_SK: &str = "Latencia Dante (ms)";
-pub const DANTE_LATENCY_TOOLTIP_SK: &str = "Latencia, ktorú zariadenie ohlási prijímačom \
-     (6 až 100 ms). Prázdne = predvolená. Oneskorenie výstupu ju obsahuje, jej zmena zvuk \
-     neposunie.";
+const DANTE_LATENCY_TOOLTIP_SK: &str = "Latencia, ktorú zariadenie ohlási prijímačom \
+     (6 až 100 ms). Prázdne = predvolená. Oneskorenie výstupu ju už obsahuje, jej zmena preto \
+     zvuk posunie len vtedy, keď oneskorenie prestane stačiť — riadok potom ukáže, s koľkými ms \
+     výstup hrá.";
+const DANTE_LATENCY_LOCKED_SK: &str = "Táto latencia sa dá zmeniť, až keď sa oneskorenie \
+     výstupu prepočíta (keď sa prvýkrát otvorí) alebo ho zadáte nanovo — dovtedy by jej zmena \
+     posunula zvuk.";
 
 /// The problem texts of a value out of range.
 pub const RANGE_EN: &str = "must be a number from 0 to 2500 ms";
@@ -94,6 +98,16 @@ pub(crate) fn serialize_ms<S: Serializer>(ms: &f64, s: S) -> Result<S::Ok, S::Er
 /// no finite number.
 pub fn parse_typed(typed: &str) -> Option<f64> {
     crate::output_gain::parse_typed(typed)
+}
+
+/// The Dante latency field's hint; `hand_off`: the entry's delay still counts
+/// the old way, on top of the device, and the field is locked.
+pub fn dante_latency_hint_sk(hand_off: bool) -> &'static str {
+    if hand_off {
+        DANTE_LATENCY_LOCKED_SK
+    } else {
+        DANTE_LATENCY_TOOLTIP_SK
+    }
 }
 
 /// The operator typed `ms`: it has today's meaning.

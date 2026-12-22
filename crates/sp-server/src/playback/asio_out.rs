@@ -142,6 +142,8 @@ pub struct AsioOut {
     channels: [u32; 2],
     /// When it plays (`asio_out_delay.rs`); settled in place.
     delay: Mutex<OutputDelay>,
+    /// The device's latency an old entry's delay was settled with, ms.
+    settled_with_ms: Mutex<Option<f64>>,
     /// Compare what it sends with what returns (`asio_loop.rs`).
     loop_check: bool,
     /// The network's rate an open is held against (#229, `asio_out_rate.rs`).
@@ -196,6 +198,7 @@ impl AsioOut {
             driver: spec.driver.clone(),
             channels: spec.channels,
             delay: Mutex::new(spec.delay),
+            settled_with_ms: Mutex::new(None),
             loop_check: spec.loop_check,
             network_rate: spec.network_rate,
             live: Mutex::new(Live {
@@ -631,6 +634,8 @@ impl AsioWorker {
                         out_channels = o.out_channels,
                         sample_type = o.sample.name(),
                         latency_frames = run.driver_latency_frames,
+                        device_latency_ms = run.device_ms(),
+                        settled_with_ms = ?out.settled_with_ms(),
                         delay = ?out.delay(),
                         target_ms = run.servo.target_100ns() as f64 / 10_000.0,
                         "asio output: opened the driver (its rate, buffer and sample type are the driver's own)"

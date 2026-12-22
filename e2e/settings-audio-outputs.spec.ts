@@ -830,7 +830,7 @@ test("nothing is saved while the old VBAN keys wait for their migration (#233 re
   await page.locator('[data-testid="audio-output-vban-host"]').fill("dev1.lan");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText(
-    "Výstupy sa ešte prenášajú zo starých nastavení VBAN — skúste uložiť o pár sekúnd",
+    "Výstupy sa ešte prenášajú zo starých nastavení — skúste uložiť o pár sekúnd",
   );
   expect(patches).toHaveLength(0);
   const all = await (await request.get("/api/v1/settings")).json();

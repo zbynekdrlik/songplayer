@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use sp_core::asio_resampling::{AsioFigures, Chip, asio_resampling_chips};
-use sp_core::audio_delay::{DANTE_LATENCY_LABEL_SK, DANTE_LATENCY_TOOLTIP_SK};
+use sp_core::audio_delay::{DANTE_LATENCY_LABEL_SK, dante_latency_hint_sk};
 use sp_core::audio_outputs::{OutputEntry, effective_rate};
 use sp_core::audio_outputs_save::parse_whole;
 use sp_core::dante_status::dante_resampling_chips;
@@ -42,6 +42,8 @@ pub(super) fn DanteFields(
     entries: RwSignal<Vec<OutputEntry>>,
     bad: Unreadable,
 ) -> impl IntoView {
+    // The delay still counts the old way: another latency would move the sound.
+    let hand_off = move || read(entries, &id.get_value(), |e| e.hand_off_delay);
     view! {
         <span class="audio-output-asio-rate" data-testid="audio-output-dante-rate">
             "Frekvencia: podľa siete, 2 kanály"
@@ -88,7 +90,7 @@ pub(super) fn DanteFields(
                 }
             />
         </label>
-        <label title=DANTE_LATENCY_TOOLTIP_SK>
+        <label title=move || dante_latency_hint_sk(hand_off())>
             {DANTE_LATENCY_LABEL_SK}
             <input
                 type="number"
@@ -96,6 +98,7 @@ pub(super) fn DanteFields(
                 max="100"
                 autocomplete="off"
                 placeholder="predvolená"
+                prop:disabled=hand_off
                 data-testid="audio-output-dante-latency"
                 prop:value=move || {
                     read(entries, &id.get_value(), |e| {

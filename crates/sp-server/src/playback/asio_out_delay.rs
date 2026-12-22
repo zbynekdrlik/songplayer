@@ -122,6 +122,12 @@ impl AsioOut {
     pub(super) fn settle(&self, delay: OutputDelay) {
         *lock(&self.delay) = delay;
     }
+
+    /// The device's latency its delay was settled with in this process, ms
+    /// (#289 review M6: an open logs it beside the latency it finds).
+    pub(super) fn settled_with_ms(&self) -> Option<f64> {
+        *lock(&self.settled_with_ms)
+    }
 }
 
 impl Run {
@@ -132,6 +138,11 @@ impl Run {
             self.driver_latency_frames,
             self.opened.rate,
         )
+    }
+
+    /// The device's own latency, ms, to a thousandth.
+    pub(super) fn device_ms(&self) -> f64 {
+        round_ms(f64::from(self.driver_latency_frames) * 1_000.0 / self.opened.rate)
     }
 
     fn min_target_100ns(&self) -> i64 {
@@ -158,10 +169,12 @@ impl Run {
         }
         let settled = delay.settled(self.beyond_100ns());
         out.settle(settled);
+        *lock(&out.settled_with_ms) = Some(self.device_ms());
         tracing::info!(
             id = %out.id,
             before = ?delay,
             now = ?settled,
+            device_latency_ms = self.device_ms(),
             "asio output: the delay counts from the stamp now (the same instant)"
         );
     }
