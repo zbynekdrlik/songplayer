@@ -123,7 +123,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let max_enabled = RwSignal::new(config::DEFAULT_PROGRAM_MAX_ENABLED);
     let spout_fhd_enabled = RwSignal::new(config::DEFAULT_PROGRAM_SPOUT_FHD_ENABLED);
     // #223 S13: the downloads' cap ("" = automatic), GPU decoding, the 4K
-    // upgrade; #317: the GPU's clocks held while video plays (on by default).
+    // upgrade; #317: the GPU's clocks held while video plays (off by default).
     let max_resolution = RwSignal::new(String::new());
     let hw_decode = RwSignal::new(false);
     let gpu_clocks = RwSignal::new(DEFAULT_GPU_CLOCKS_HOLD);
