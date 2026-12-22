@@ -282,12 +282,13 @@ fn pair(take: &mut Take, n: i64, shift: i64) {
 
 #[test]
 fn a_clock_step_is_named_and_explains_its_own_faults() {
-    for (shift, ms) in [(4, 133.3), (-3, -100.0)] {
+    // A forward step brings the axis' end that much earlier.
+    for (shift, ms, until) in [(4, 133.3, 57), (-3, -100.0, 70)] {
         let mut take = Take::new(1);
         for n in 0..45 {
             pair(&mut take, n, 0);
         }
-        for n in 45..70 {
+        for n in 45..until {
             pair(&mut take, n, shift);
         }
         let p = take.place().unwrap();
