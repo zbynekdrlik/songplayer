@@ -177,8 +177,7 @@ impl Take {
             }
         }
         for (n, picture) in pictures.iter().enumerate() {
-            // RED: a hole is not counted.
-            if picture.is_none() && n == slots {
+            if picture.is_none() {
                 side.fault(n, FaultKind::Missing);
             }
         }
@@ -257,8 +256,7 @@ impl Counting {
                 self.fault(n, FaultKind::OutOfOrder);
             }
             newest = newest.max(n);
-            // RED: placed in the order of arrival.
-            out.push((out.len().min(slots - 1), frame.data));
+            out.push((n, frame.data));
         }
         out
     }

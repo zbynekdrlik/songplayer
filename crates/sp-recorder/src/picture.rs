@@ -42,7 +42,7 @@ pub fn downscale(
                     .sum::<u32>();
             }
         }
-        out.extend(sums.iter().map(|&sum| (sum / area) as u8));
+        out.extend(sums.iter().map(|&sum| ((sum + area / 2) / area) as u8));
     }
     Ok(out)
 }
