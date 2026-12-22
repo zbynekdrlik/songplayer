@@ -12,6 +12,9 @@ pub const COLOUR_CLICKED: crate::report::Rgb = [0xc0, 0x60, 0x20];
 /// The colour of `clip.mp4` outside its moving square.
 pub const CLIP_COLOUR: crate::report::Rgb = [0x20, 0xa0, 0x40];
 
+/// A page that is asked for and never answered, until the server ends.
+pub const SILENT: &str = "/silent";
+
 type Page = (&'static str, &'static [u8]);
 
 fn page(path: &str) -> Option<Page> {
@@ -22,6 +25,7 @@ fn page(path: &str) -> Option<Page> {
         "/video" => (HTML, include_bytes!("../pages/video.html")),
         "/numbered" => (HTML, include_bytes!("../pages/numbered.html")),
         "/asks" => (HTML, include_bytes!("../pages/asks.html")),
+        "/reach" => (HTML, include_bytes!("../pages/reach.html")),
         "/webrtc" => (HTML, include_bytes!("../pages/webrtc.html")),
         "/clip.mp4" => ("video/mp4", include_bytes!("../pages/clip.mp4")),
         "/favicon.ico" => ("image/x-icon", b""),
@@ -50,8 +54,13 @@ impl PageServer {
         let thread = std::thread::Builder::new()
             .name("test-pages".into())
             .spawn(move || {
+                let mut silent = Vec::new();
                 for request in serving.incoming_requests() {
                     let url = request.url().to_string();
+                    if url == SILENT {
+                        silent.push(request);
+                        continue;
+                    }
                     // The browser may drop a connection it no longer needs.
                     if let Err(e) = answer(request) {
                         eprintln!("test page {url}: the browser left: {e}");
@@ -112,6 +121,19 @@ mod tests {
         assert!(text.contains("#2060c0") && text.contains("#c06020"));
         assert_eq!(&get(&server, "/clip.mp4").1[4..8], b"ftyp");
         assert_eq!(get(&server, "/../Cargo.toml").0, 404);
+    }
+
+    #[test]
+    fn the_silent_page_never_answers() {
+        let server = PageServer::start().unwrap();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_millis(300))
+            .build()
+            .unwrap();
+        let asked = client.get(server.url(SILENT)).send();
+        assert!(asked.unwrap_err().is_timeout());
+        // The others are still served.
+        assert_eq!(get(&server, "/tone").0, 200);
     }
 
     #[test]

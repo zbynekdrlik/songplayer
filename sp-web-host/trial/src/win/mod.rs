@@ -2,6 +2,7 @@
 //! seen of it from outside.
 
 pub mod job;
+pub mod own;
 pub mod processes;
 pub mod sockets;
 pub mod sound;

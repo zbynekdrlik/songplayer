@@ -1,6 +1,7 @@
 //! Checks the real host against the local test pages: what a page shows,
 //! plays and accepts, what it may not do, and what survives a crash.
 
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,9 +11,11 @@ use serde_json::Value;
 use crate::bundle::{CEF_API_HASH, CEF_VERSION};
 use crate::config::{Action, Clock, Gpu, Picture, Step, TextVia, TrialConfig};
 use crate::events::{self, EVENTS_FILE, Event, Line};
-use crate::pages::{CLIP_COLOUR, COLOUR, COLOUR_CLICKED, PageServer};
+use crate::pages::{CLIP_COLOUR, COLOUR, COLOUR_CLICKED, PageServer, SILENT};
 use crate::report::{End, HostReport, Rgb, TrialReport, colour_distance, write_json};
 use crate::run::{self, Kill, Options};
+use crate::trap::Trap;
+use crate::win::own;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -56,6 +59,15 @@ impl Ran {
         let loaded = |l: &&Line| matches!(l.event, Event::Loaded { .. });
         self.lines.iter().filter(loaded).count()
     }
+}
+
+/// How a trial is to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    /// Code 0 and no problem.
+    Well,
+    /// By itself too, and with the problem in its report.
+    WithProblem,
 }
 
 struct Selftest {
@@ -123,8 +135,21 @@ impl Selftest {
         kill: Option<Kill>,
         edit: impl FnOnce(&mut TrialConfig),
     ) -> Option<Ran> {
+        let url = self.server.url(path);
+        self.address(name, &url, ms, kill, Ends::Well, edit)
+    }
+
+    fn address(
+        &mut self,
+        name: &str,
+        url: &str,
+        ms: u64,
+        kill: Option<Kill>,
+        ends: Ends,
+        edit: impl FnOnce(&mut TrialConfig),
+    ) -> Option<Ran> {
         let out = self.out.join(name);
-        let mut cfg = TrialConfig::new(&self.server.url(path), ms, &out, &self.out.join("profile"));
+        let mut cfg = TrialConfig::new(url, ms, &out, &self.out.join("profile"));
         cfg.width = WIDTH;
         cfg.height = HEIGHT;
         edit(&mut cfg);
@@ -141,7 +166,7 @@ impl Selftest {
         });
         match ran {
             Ok(ran) => {
-                self.every_page(name, &ran);
+                self.every_page(name, &ran, ends);
                 Some(ran)
             }
             Err(e) => {
@@ -151,19 +176,25 @@ impl Selftest {
         }
     }
 
-    fn every_page(&mut self, page: &str, ran: &Ran) {
+    fn every_page(&mut self, page: &str, ran: &Ran, ends: Ends) {
         let watch = &ran.report.watch;
         let killed = ran.report.end == End::Killed;
         if !killed {
             let end = &ran.report.end;
-            self.check(page, "the host ends by itself", *end == End::Exited(0), end);
+            let itself = match ends {
+                Ends::Well => *end == End::Exited(0),
+                Ends::WithProblem => matches!(end, End::Exited(_)),
+            };
+            self.check(page, "the host ends by itself", itself, end);
             let problems = ran.report.host.as_ref().map(|h| &h.problems);
-            self.check(
-                page,
-                "no problem reported",
-                problems.is_some_and(Vec::is_empty),
-                problems,
-            );
+            let (what, ok) = match ends {
+                Ends::Well => ("no problem reported", problems.is_some_and(Vec::is_empty)),
+                Ends::WithProblem => (
+                    "the problem is reported",
+                    problems.is_some_and(|p| !p.is_empty()),
+                ),
+            };
+            self.check(page, what, ok, problems);
         }
         self.check(
             page,
@@ -478,6 +509,82 @@ impl Selftest {
         );
     }
 
+    /// A page must not reach this PC's own ports: SongPlayer listens there.
+    fn reach(&mut self) -> Result<(), String> {
+        let page = "reach";
+        let trap = Trap::start()?;
+        let port = trap.port();
+        let mut hosts = vec![
+            format!("127.0.0.1:{port}"),
+            format!("127.1.2.3:{port}"),
+            format!("0.0.0.0:{port}"),
+            format!("localhost:{port}"),
+            format!("a.localhost:{port}"),
+            format!("[::1]:{port}"),
+            format!("[::ffff:127.0.0.1]:{port}"),
+        ];
+        let lan = own::addresses()?.into_iter().filter(|a| a.is_ipv4());
+        hosts.extend(lan.map(|a| format!("{a}:{port}")));
+        // The trap must work, or its silence proves nothing.
+        TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("the trap: {e}"))?;
+        std::thread::sleep(Duration::from_millis(200));
+        let before = trap.hits();
+        self.check(page, "the trap counts", before == 1, before);
+        let path = format!("/reach?hosts={}", hosts.join(","));
+        let Some(ran) = self.page(page, &path, 60_000, None, |_| ()) else {
+            return Ok(());
+        };
+        let tried = ran.said("reach").len();
+        let all = tried == hosts.len() * 4 && !ran.said("reach_done").is_empty();
+        self.check(page, "every way was tried", all, (tried, &hosts));
+        let hits = trap.hits() - before;
+        self.check(page, "nothing reached this PC", hits == 0, hits);
+        let open: Vec<_> = ran.said("reach");
+        let open: Vec<_> = open.iter().filter(|m| m["result"] == "open").collect();
+        // A frame that shows an error page counts as loaded for its parent.
+        let open: Vec<_> = open.iter().filter(|m| m["way"] != "frame").collect();
+        self.check(page, "no way was open", open.is_empty(), open);
+        Ok(())
+    }
+
+    /// The page does not come, or the internet goes away: the host still ends
+    /// by itself, in time, and says why.
+    fn without_an_answer(&mut self) {
+        let gone = "http://songplayer-415.invalid/";
+        let page = "no-such-host";
+        let ran = self.address(page, gone, 60_000, None, Ends::WithProblem, |_| ());
+        if let Some(ran) = ran {
+            let seconds = ran.host().seconds;
+            self.check(
+                page,
+                "it does not wait for the whole trial",
+                seconds < 45.0,
+                seconds,
+            );
+        }
+        let page = "never-answers";
+        let url = self.server.url(SILENT);
+        let ran = self.address(page, &url, 5000, None, Ends::WithProblem, |_| ());
+        if let Some(ran) = ran {
+            let seconds = ran.host().seconds;
+            self.check(page, "it gives up after a minute", seconds < 90.0, seconds);
+        }
+        let page = "internet-gone";
+        let url = self.server.url("/colour");
+        let ran = self.address(page, &url, 8000, None, Ends::WithProblem, |c| {
+            c.steps = vec![
+                at(500, probe("before", 640, 400)),
+                at(2000, Action::Navigate { url: gone.into() }),
+                at(5000, click(640, 400)),
+            ];
+        });
+        if let Some(ran) = ran {
+            let ok = ran.report.end == End::Exited(0);
+            self.check(page, "the trial goes on to its end", ok, &ran.report.end);
+            self.colour(page, &ran.host(), "before", COLOUR, DRAWN);
+        }
+    }
+
     fn texture(&mut self) {
         let page = "texture";
         let Some(ran) = self.page(page, "/colour", 5000, None, |c| {
@@ -542,6 +649,8 @@ pub fn run(host: &Path, out: &Path) -> Result<(), String> {
     t.what_a_page_may_not_do();
     t.webrtc();
     t.texture();
+    t.reach()?;
+    t.without_an_answer();
     write_json(&out.join("selftest.json"), &t.checks)?;
     let failed: Vec<String> = t
         .checks

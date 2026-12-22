@@ -109,13 +109,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the selftest failed' }
 
       - name: Run trial.ps1 as on the PC
+        if: ${{ !cancelled() }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $bundle = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/bundle"
           Copy-Item target/release/sp-web-trial.exe, target/release/sp_web_host.dll, trial.ps1, README.md $bundle
           & "$bundle/trial.ps1" -Url https://example.com/ -Seconds 5 -Picture memory -Gpu off -Tools "$env:RUNNER_TEMP/tools" -Out "$env:RUNNER_TEMP/selftest/trial-ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'trial.ps1 failed' }
           Get-Content "$env:RUNNER_TEMP/selftest/trial-ps1/adapters.json"
+
+      - name: trial.ps1 ends cleanly when the page never loads
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/selftest/trial-ps1-no-page"
+          & "$env:RUNNER_TEMP/bundle/trial.ps1" -Url http://songplayer-415.invalid/ -Seconds 5 -Picture memory -Gpu off -Tools "$env:RUNNER_TEMP/tools" -Out $out
+          if ($LASTEXITCODE -ne 1) { throw "exit code $LASTEXITCODE, not 1" }
+          $adapters = Get-Content "$out/adapters.json" -Raw | ConvertFrom-Json
+          foreach ($part in 'before', 'during', 'after') {
+            if (-not $adapters.$part.per_second) { throw "no counters: $part" }
+          }
+          $report = Get-Content "$out/report.json" -Raw | ConvertFrom-Json
+          if (-not $report.host.problems) { throw 'the report does not say why' }
+          if (Get-Process sp-web-host, sp-web-trial -ErrorAction SilentlyContinue) { throw 'a process is left' }
+          exit 0
 
       - name: Upload the report
         if: ${{ !cancelled() }}

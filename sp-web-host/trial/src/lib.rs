@@ -10,7 +10,8 @@
 //!   the host was killed; `report`: the reports;
 //! - `frames`, `tone`, `picture`, `png_out`, `wav`: the analysis of pictures and sound;
 //! - `bundle`: OBS's pinned CEF build, downloaded and checked;
-//! - `pages`: the local test pages and their server;
+//! - `pages`: the local test pages and their server; `trap`: a port of this PC
+//!   that no page may reach;
 //! - `win`: a contained process (Job object), its processes, windows, sound
 //!   sessions and sockets; `run` starts a host in it; `selftest` checks the
 //!   host against the test pages.
@@ -28,6 +29,7 @@ pub mod report;
 pub mod roles;
 pub mod switches;
 pub mod tone;
+pub mod trap;
 pub mod wav;
 
 #[cfg(windows)]
