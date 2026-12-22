@@ -62,6 +62,9 @@ pub mod kinds {
     /// Output: a block that did not come in time (#289 step 3): a silence
     /// under fades on an ASIO / Dante output, a gap at a VBAN receiver.
     pub const LATE_BLOCKS: &str = "late_blocks";
+    /// VBAN output: a hole in the program's boundaries, faded over (#289
+    /// step 4; an ASIO / Dante output counts it as a hard re-centre).
+    pub const GAP: &str = "gap";
     /// Output: a block that came with under 5 ms left (#289 step 3).
     pub const THIN_MARGIN: &str = "thin_margin";
     /// ASIO output: an underrun. Pipeline: a block cut short mid-song (the
