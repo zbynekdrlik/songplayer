@@ -305,10 +305,10 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
         );
       }
       // Take 1: Arena's output with no reader of ours, wall-bridge's verdict.
-      // It lies in the clip's first play (from 3 s, 40 s of 60 s): a loop
+      // It lies in the clip's first play (from 3-15 s, 40.5 s of 60 s): a loop
       // seam's open hold would read as a picture held 4+ refreshes, a stall.
       const from = Date.now();
-      await new Promise((resolve) => setTimeout(resolve, TAKE_S * 1000));
+      await new Promise((resolve) => setTimeout(resolve, ENGINE_TAKE_S * 1000));
       const to = Date.now();
       const windows = await takeWindows(from, to);
       if (typeof windows === "string") {
