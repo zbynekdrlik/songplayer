@@ -78,7 +78,7 @@ The upgrade runs as its own task, so a client that hangs up never stops it
 half-way. Allow minutes for a 4K download:
 
 ```bash
-curl -s -m 2000 -X POST http://10.77.9.201:8920/api/v1/video-upgrade \
+curl -s -m 2000 -X POST http://10.77.9.21:8920/api/v1/video-upgrade \
   -H 'content-type: application/json' -d '{"youtube_id":"PySFfTurafA"}'
 ```
 
