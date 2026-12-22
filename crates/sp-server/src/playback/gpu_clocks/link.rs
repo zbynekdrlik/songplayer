@@ -33,7 +33,7 @@ pub const RESTART_FIRST: Duration = Duration::from_secs(5);
 const GONE_WAIT: Duration = Duration::from_secs(1);
 
 /// The longest line a helper may say, bytes.
-const MAX_LINE: u64 = 64 * 1024;
+const MAX_LINE: u64 = 65_536;
 
 /// How a helper ended.
 pub struct Exit {
@@ -85,11 +85,7 @@ pub fn start(mut command: Command) -> Result<Started, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, NORMAL_PRIORITY_CLASS};
-        command.creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS);
-    }
+    no_window(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| format!("starting {} failed: {e}", command.get_program().display()))?;
@@ -101,6 +97,15 @@ pub fn start(mut command: Command) -> Result<Started, String> {
         output: Box::new(output),
         process: Box::new(child),
     })
+}
+
+/// No console window, normal priority.
+#[cfg(windows)]
+#[cfg_attr(test, mutants::skip)] // Windows glue
+fn no_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, NORMAL_PRIORITY_CLASS};
+    command.creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS);
 }
 
 /// When a lost helper is started again: `first` later, then each time twice
@@ -407,13 +412,14 @@ fn helper_error(why: &str) -> String {
 
 /// How `process` ended, waiting for it until `deadline`.
 fn wait_exit(process: &mut dyn Process, deadline: Instant) -> Option<Exit> {
-    loop {
+    while Instant::now() < deadline {
         let exit = process.exited();
-        if exit.is_some() || Instant::now() >= deadline {
+        if exit.is_some() {
             return exit;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    process.exited()
 }
 
 /// Reads the helper's lines until it ends, SongPlayer lets it go, or a line

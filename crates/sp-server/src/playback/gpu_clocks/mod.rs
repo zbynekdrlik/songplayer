@@ -351,5 +351,7 @@ mod fake;
 mod tests;
 
 /// The helper as a real process (Linux: signals, a card in a directory).
-#[cfg(all(test, target_os = "linux"))]
+// Two attributes: cargo-mutants knows a test module by a plain `cfg(test)`.
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod process_tests;

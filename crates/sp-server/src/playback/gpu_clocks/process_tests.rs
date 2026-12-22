@@ -399,6 +399,7 @@ fn the_shutdown_does_not_wait_for_a_stuck_helper() {
     rig.hang();
     let took = rig.shut_down();
     assert!(took < EXIT_WAIT + Duration::from_secs(5), "{took:?}");
+    assert!(rig.fixed(), "it was stuck to the end");
     assert!(rig.alive().is_empty());
 }
 
