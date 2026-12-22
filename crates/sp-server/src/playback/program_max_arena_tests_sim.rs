@@ -262,8 +262,8 @@ fn a_step_of_arenas_clock_is_followed_within_two_seconds() {
 #[test]
 fn a_still_picture_and_a_restarted_engine_keep_the_grid_for_its_bound() {
     let script = Script {
-        // 25 s runs on; 80 s runs out.
-        still: vec![(100.0, 125.0), (200.0, 280.0)],
+        // 6 s runs on; 80 s runs out.
+        still: vec![(100.0, 106.0), (200.0, 280.0)],
         gone: vec![(330.0, 335.0), (400.0, 480.0)],
         ..Script::default()
     };
@@ -278,7 +278,7 @@ fn a_still_picture_and_a_restarted_engine_keep_the_grid_for_its_bound() {
         seen.dedup();
         seen
     };
-    assert_eq!(sources(3.0, 200.0), ["arena"], "25 s still: runs on");
+    assert_eq!(sources(3.0, 200.0), ["arena"], "6 s still: runs on");
     assert_eq!(sources(200.0, 285.0), ["arena", "display", "arena"]);
     assert_eq!(sources(285.0, 400.0), ["arena"], "5 s without an engine");
     assert_eq!(sources(400.0, 540.0), ["arena", "display", "arena"]);

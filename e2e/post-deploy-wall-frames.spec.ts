@@ -78,7 +78,7 @@ interface OnAirItem {
 }
 
 interface ProgramRead {
-  max?: { vblank_period_ns?: number | null };
+  max?: { vblank_period_ns?: number | null; arena?: { grid: string; period_ns: number } };
   source: number | null;
   on_air_item: OnAirItem | null;
 }
@@ -288,7 +288,11 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
     const on = await program(request);
     startSource = on.source;
 
-    const failures: string[] = refreshRateFailures(Number(REFRESH_HZ), on.max?.vblank_period_ns);
+    const failures: string[] = refreshRateFailures(
+      Number(REFRESH_HZ),
+      on.max?.vblank_period_ns,
+      on.max?.arena,
+    );
     for (const clip of CLIPS) {
       const start = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
       // The route answers 204 No Content (`api/test_item.rs::post_start`).

@@ -35,6 +35,8 @@ pub const RETRY_ABSENT: Duration = Duration::from_secs(5);
 pub const ANSWER_WITHIN: Duration = Duration::from_millis(500);
 /// How far outside the request `qpc_now` may lie: 1 ms, in 100 ns.
 const SAME_COUNTER_100NS: i64 = 10_000;
+/// The most bytes an answer may hold; 128 pictures take ~10 KiB.
+const ANSWER_BYTES: usize = 256 * 1024;
 
 /// `GET /api/arrivals`.
 #[derive(Debug, Deserialize)]
@@ -71,22 +73,22 @@ impl Anchor {
         Self { at, mono }
     }
 
-    /// The `Instant` of the counter's `mono` (100 ns).
+    /// The `Instant` of the counter's `mono` (100 ns); `None` past what one
+    /// can hold.
     fn instant(&self, mono: i64) -> Option<Instant> {
-        let ticks = mono - self.mono;
-        match u64::try_from(ticks) {
-            Ok(later) => self.at.checked_add(Duration::from_nanos(later * 100)),
-            Err(_) => {
-                let before = Duration::from_nanos(ticks.unsigned_abs() * 100);
-                self.at.checked_sub(before)
-            }
+        let ns = (i128::from(mono) - i128::from(self.mono)) * 100;
+        let away = Duration::from_nanos(u64::try_from(ns.unsigned_abs()).ok()?);
+        if ns.is_negative() {
+            self.at.checked_sub(away)
+        } else {
+            self.at.checked_add(away)
         }
     }
 }
 
-/// A counter value of `hz` ticks a second, in 100 ns.
-fn ticks_100ns(ticks: i64, hz: i64) -> i64 {
-    i64::try_from(i128::from(ticks) * 10_000_000 / i128::from(hz)).unwrap_or(i64::MAX)
+/// A counter value of `hz` ticks a second, in 100 ns; `None` past `i64`.
+fn ticks_100ns(ticks: i64, hz: i64) -> Option<i64> {
+    i64::try_from(i128::from(ticks) * 10_000_000 / i128::from(hz)).ok()
 }
 
 /// Arena's arrivals in `body`, the answer to a request that ran over
@@ -99,14 +101,14 @@ fn arrivals(body: &[u8], asked: (i64, i64), anchor: Anchor) -> Result<Vec<Arriva
     if answer.qpc_hz <= 0 {
         return Err(Engine::BadAnswer);
     }
-    let now = ticks_100ns(answer.qpc_now, answer.qpc_hz);
-    if now + SAME_COUNTER_100NS < asked.0 || now > asked.1 + SAME_COUNTER_100NS {
+    let now = ticks_100ns(answer.qpc_now, answer.qpc_hz).ok_or(Engine::BadAnswer)?;
+    if now < asked.0 - SAME_COUNTER_100NS || now > asked.1 + SAME_COUNTER_100NS {
         return Err(Engine::BadAnswer);
     }
     let mut told = Vec::new();
     for entry in answer.arrivals.iter().filter(|a| a.qpc <= answer.qpc_now) {
         let late = Duration::from_micros(entry.late_max_us.ok_or(Engine::Old)?);
-        let at = anchor.instant(ticks_100ns(entry.qpc, answer.qpc_hz));
+        let at = ticks_100ns(entry.qpc, answer.qpc_hz).and_then(|qpc| anchor.instant(qpc));
         told.extend(at.map(|at| Arrival { at, late }));
     }
     Ok(told)
@@ -115,7 +117,7 @@ fn arrivals(body: &[u8], asked: (i64, i64), anchor: Anchor) -> Result<Vec<Arriva
 /// One request.
 async fn ask(http: &reqwest::Client, url: &str, anchor: Anchor) -> Result<Vec<Arrival>, Engine> {
     let from = mono_100ns();
-    let answer = http
+    let mut answer = http
         .get(url)
         .send()
         .await
@@ -126,7 +128,13 @@ async fn ask(http: &reqwest::Client, url: &str, anchor: Anchor) -> Result<Vec<Ar
     if !answer.status().is_success() {
         return Err(Engine::BadAnswer);
     }
-    let body = answer.bytes().await.map_err(|_| Engine::Unreachable)?;
+    let mut body = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(|_| Engine::Unreachable)? {
+        if body.len() + part.len() > ANSWER_BYTES {
+            return Err(Engine::BadAnswer);
+        }
+        body.extend_from_slice(&part);
+    }
     arrivals(&body, (from, mono_100ns()), anchor)
 }
 

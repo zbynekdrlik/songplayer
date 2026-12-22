@@ -29,9 +29,13 @@
 //!   last [`FIT_SPAN_NS`], steps included (they are part of Arena's rate), from
 //!   [`FIRST_FIT_NS`] on. It only matters while nothing arrives;
 //! - with no new picture (a still picture, no engine) the grid runs on for
-//!   [`HOLD_NOMINAL_NS`] by the nominal period, 117 ppm off: 1.2 ms; for
-//!   [`HOLD_NS`] by the measured one. By then Arena has stepped a time or
-//!   two, so longer would be a guess;
+//!   [`HOLD_NS`]. By the nominal period, 117 ppm off, that is 0.9 ms; by a
+//!   measured one with a step of 5 ms in the middle of its first
+//!   [`FIRST_FIT_NS`] (the slope is off by 1.5 · step / span at most) 2.0 ms:
+//!   less than the 2.2 ms the sends may come nearer to Arena's read (5.7 ms
+//!   before it, 3.5 at least). Longer would be a guess however long the fit:
+//!   on the recording of 22.12.2026 Arena's own steps leave a median error
+//!   of ~1.6 ms after 7.5 s and any phase at all after 30 s;
 //! - a grid that ran out starts anew, with its period: usable after
 //!   ~0.5 s of pictures.
 
@@ -84,10 +88,8 @@ const FIT_EVERY_NS: f64 = 0.5 * S;
 /// How far back the period is fitted, and the span the first one needs.
 pub const FIT_SPAN_NS: f64 = 120.0 * S;
 pub const FIRST_FIT_NS: f64 = 30.0 * S;
-/// How long the grid runs on without a picture, before and after its period
-/// was measured (the module doc).
-pub const HOLD_NOMINAL_NS: f64 = 10.0 * S;
-pub const HOLD_NS: f64 = 30.0 * S;
+/// How long the grid runs on without a picture (the module doc).
+pub const HOLD_NS: f64 = 8.0 * S;
 /// A window this long says nothing about the phase: half a refresh.
 pub const LATE_MAX: Duration = Duration::from_millis(8);
 /// None is taken as narrower.
@@ -223,7 +225,7 @@ impl ArrivalGrid {
         if self.last.is_some_and(|last| t <= last) {
             return;
         }
-        if self.seen.is_some_and(|seen| t - seen > self.holds()) {
+        if self.seen.is_some_and(|seen| t - seen > HOLD_NS) {
             self.seen = None;
             self.line = None;
             self.samples.clear();
@@ -241,15 +243,6 @@ impl ArrivalGrid {
         let (phase, gathered) = self.filter.phase();
         if gathered >= CERTAIN && self.fitting >= FITTING {
             self.place(t + fold(phase - t, FRAME_NS), t);
-        }
-    }
-
-    /// How long the grid runs on without a picture, ns.
-    fn holds(&self) -> f64 {
-        if self.measured {
-            HOLD_NS
-        } else {
-            HOLD_NOMINAL_NS
         }
     }
 
@@ -289,7 +282,7 @@ impl ArrivalGrid {
                 at: after(line),
                 period: self.period(),
             },
-            until: after(seen + self.holds()),
+            until: after(seen + HOLD_NS),
         })
     }
 

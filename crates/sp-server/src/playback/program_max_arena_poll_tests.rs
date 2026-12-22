@@ -104,6 +104,25 @@ fn an_answer_that_is_not_arenas_is_named() {
     assert_eq!(read(&no_rate), Err(Engine::BadAnswer));
 }
 
+/// Whatever integers an answer holds, it is read or refused, never a panic.
+#[test]
+fn integers_past_the_clock_are_refused() {
+    let asked = (5_000_000, 5_020_000);
+    let read = |hz, now, entries: &[(i64, u64)]| {
+        arrivals(&body(screen(), hz, now, entries), asked, anchor())
+    };
+    for now in [i64::MAX, i64::MIN] {
+        for hz in [1, HZ, i64::MAX] {
+            assert_eq!(read(hz, now, &[]), Err(Engine::BadAnswer), "{now} {hz}");
+        }
+    }
+    // Pictures no `Instant` can hold are left out; the good one stays.
+    let entries = [(i64::MIN, 800), (i64::MIN / 50, 800), (5_000_000, u64::MAX)];
+    let got = read(HZ, 5_010_000, &entries).expect("an answer");
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].late, Duration::from_micros(u64::MAX));
+}
+
 #[test]
 fn the_anchor_is_the_tightest_read() {
     let t0 = Instant::now();
@@ -145,6 +164,17 @@ impl Respond for Arrivals {
     }
 }
 
+/// An answer of this many bytes, spaces after the JSON.
+struct Padded(usize);
+
+impl Respond for Padded {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let mut body = body(screen(), HZ, mono_100ns(), &[]);
+        body.resize(self.0, b' ');
+        ResponseTemplate::new(200).set_body_bytes(body)
+    }
+}
+
 async fn serve(answer: impl Respond + 'static) -> (MockServer, String) {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -168,6 +198,11 @@ async fn a_request_gives_arrivals_or_the_reason() {
     for (status, why) in [(404, Engine::Old), (500, Engine::BadAnswer)] {
         let (_server, url) = serve(ResponseTemplate::new(status)).await;
         assert_eq!(ask(&http, &url, anchor).await, Err(why));
+    }
+    // 256 KiB is the most an answer may hold (128 pictures take ~10).
+    for (bytes, expected) in [(262_144, Ok(vec![])), (262_145, Err(Engine::BadAnswer))] {
+        let (_server, url) = serve(Padded(bytes)).await;
+        assert_eq!(ask(&http, &url, anchor).await, expected, "{bytes}");
     }
     let gone = "http://127.0.0.1:1/api/arrivals";
     assert_eq!(ask(&http, gone, anchor).await, Err(Engine::Unreachable));

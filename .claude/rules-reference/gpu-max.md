@@ -1145,19 +1145,29 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
     ticks become `Instant`s by one direct read of both clocks (`Anchor`).
     Only a sender named `Arena - …` counts.
   - `ArenaClock::choose` (in `pace`) picks the grid per boundary: Arena's
-    while usable, else the display's, one INFO per change. PP has no
-    wall-bridge: nothing changes there.
+    while usable, else the display's, one INFO per change to or from Arena
+    (only those count in `source_changes`), and one per change of what the
+    engine answers. PP has no wall-bridge: nothing changes or is logged there.
   - **`program_max_arena_offset_ms`** (default 12.2): the grid's "vblank" =
     an arrival less this, so both phases and the video side's quiet window
     keep the meaning they were calibrated in (Arena reading ~8 ms after the
     vblank). Sweep THIS one; it moves the sends and the composes together.
-    Derivation: at the constant in `sp_core::config`.
+    Derivation: at the constant in `sp_core::arena_offset`. If the wall is
+    bad at 12.2, try higher values first. **`off`** (live, within 5 s) gives
+    the pacing back to the display: the wall's on/off comparison; the poll
+    goes on and `send_to_arrival_us_*` is still measured.
   - Every entry is a SOFT window `[qpc - late_max_us, qpc]` (the GPU copy's
     delay can put the picture after `qpc`): the engine looks every ~2 ms and
     pauses before the WALL's vblank (59.979 Hz, so the pause wanders over
     Arena's frames, 15-28 s a time). Never trust one entry, fit `qpc` alone or
     drop the wide ones: what is left leans away from the pause.
-  - Fallback after 30 s without arrivals (10 s before the period is known).
+  - Fallback after 8 s without arrivals (a still picture): a 5 ms step inside
+    the first 30 s fit then costs 2.0 ms of the 2.2 the sends may come nearer
+    to Arena's read. Do not lengthen it: on the recording Arena's own steps
+    leave any phase at all after 30 s, however long the fit.
+  - The post-deploy gate (`max-gate.ts::arenaReadFailures`) is RED on every
+    node but PP while the grid is not `arena`, measured (it waits 75 s);
+    `off` left in the settings fails it too, by name.
 - **Restarts (owner's old Spout worry, verified 9.10.2026):** a SongPlayer
   restart, clean (4 deploys) or forced (`Stop-Process -Force`), brings
   `SP-program-MAX` back under its exact name in ~10 s (`sender_backoffs`
@@ -1190,7 +1200,7 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   (a flat body; `api/program_tests_max.rs` saves it through the router and
   reads it back); no restart.
 - **`max.arena`** (#272) = `{grid: arena|display|none, engine: ok|not_asked|
-  unreachable|old|other_sender|bad_answer, offset_us, arrival_age_ms,
+  unreachable|old|other_sender|bad_answer, offset_us (null: `off`), arrival_age_ms,
   period_ns (0 until measured), send_to_arrival_us_p1/p50/p99, steps,
   source_changes}`. `send_to_arrival_us_*` is MEASURED: from a send to
   Arena's next picture (told to 3.5 ms), last 900 on this grid and offset

@@ -593,7 +593,14 @@ async fn the_settings_task_applies_every_change_and_stops_max_at_shutdown() {
         .await
         .unwrap();
     eventually("Arena's offset applied", || {
-        max.arena.status(Instant::now()).offset_us == 11_500
+        max.arena.status(Instant::now()).offset_us == Some(11_500)
+    })
+    .await;
+    set_setting(&pool, "program_max_arena_offset_ms", "off")
+        .await
+        .unwrap();
+    eventually("Arena's grid switched off", || {
+        max.arena.status(Instant::now()).offset_us.is_none()
     })
     .await;
     set_setting(&pool, "program_video_quiet_to_ms", "8")
