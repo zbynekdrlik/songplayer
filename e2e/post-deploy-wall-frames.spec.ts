@@ -48,7 +48,7 @@ import {
   refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
-import { coversTake, engineFailures, parseWindows, takeCounts } from "./wall-bridge-gate";
+import { ENGINE_TAKE_S, coversTake, engineFailures, parseWindows, takeCounts } from "./wall-bridge-gate";
 
 /** The e2e venv's Python (numpy + SpoutGL, ci.yml "Prepare the A/V gate's own Python"). */
 const PYTHON =
