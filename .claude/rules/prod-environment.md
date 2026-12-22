@@ -511,6 +511,23 @@ leg. It replaced the DVS note.
   two booleans), and the binding rows' `Name` on SNV. The next SNV
   deploy's `[#255 two networks]` line shows them.
 
+## dstack's `dleg`: only listed programs use the Dante leg (dstack#629)
+
+Since 22.12.2026 02:26 CET dstack's `dleg` runs on resolume-snv (songs-snv
+next; resolume-pp only after it carries the `MediaPlayer` cut-over). Windows
+filters let only the programs in `C:\ProgramData\dstack\leg-allow\leg-allow.txt`
+bind or send on the Dante address; any other gets error 10013
+(`WSAEACCES`). They are no firewall rules, so this check does not count them.
+
+- Listed for SongPlayer: `MediaPlayer.exe` and `sp-audio-host.exe` in
+  `C:\Program Files\MediaPlayer`. Its children (yt-dlp, ffmpeg, Python,
+  WebView2, UxPlay) need nothing there and stay refused.
+- **A new or renamed SongPlayer exe that needs Dante is added to that list
+  first (ask dstack), before the deploy that brings it.** Without it the
+  native Dante output fails to bind.
+- It does not keep NDI off the leg: the NDI library runs inside the listed
+  `MediaPlayer.exe` (#357's own check stays).
+
 ## Where it shows
 
 - `run` (spawned by `lib.rs::start`): a check at once, then every
