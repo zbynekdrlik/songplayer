@@ -207,6 +207,17 @@ pub fn legs(outputs: &[DanteDest], ifaces: &[Iface]) -> (Vec<Ipv4Addr>, Vec<Stri
     (ips, bare)
 }
 
+/// Whether a socket can be bound to `ip` now. Windows lists a new address
+/// some seconds before it can be used: neither NDI nor a Dante device can
+/// bind it until then. Any other failure says nothing about the address, so
+/// it counts as usable.
+pub(crate) fn usable(ip: Ipv4Addr) -> bool {
+    !matches!(
+        std::net::UdpSocket::bind((ip, 0)),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable
+    )
+}
+
 /// Whether Windows knows an adapter named `nic`, with an address or not
 /// (`None`: not asked, off Windows).
 #[cfg_attr(test, mutants::skip)] // Windows glue: `None` off Windows by design

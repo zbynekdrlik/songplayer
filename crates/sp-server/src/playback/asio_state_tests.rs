@@ -583,7 +583,11 @@ fn a_changed_address_closes_the_output_and_has_its_code() {
     };
     assert_eq!(close_reason(&ev, 48_000.0), Some(Reason::AddressChanged));
     assert_eq!(Reason::AddressChanged.code(), "address_changed");
-    assert!(Reason::AddressChanged.text().contains("another IPv4 address"));
+    assert!(
+        Reason::AddressChanged
+            .text()
+            .contains("another IPv4 address")
+    );
     assert!(Reason::AddressChanged.looks_again());
     let place = Reason::Place(crate::dante_guard::leg::NoPlace::NoAddress {
         nic: "Dante70".into(),

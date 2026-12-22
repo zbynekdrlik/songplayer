@@ -218,7 +218,10 @@ fn a_typed_address_keeps_its_subnet_as_before() {
     assert!(v.known);
     let v = g.observe(|| Ok(vec![])).unwrap();
     assert_eq!(shown(&v.refused), ["192.168.70.0/24", "10.77.7.0/24"]);
-    assert!(!v.known, "nobody holds it: which card is Dante's is unknown");
+    assert!(
+        !v.known,
+        "nobody holds it: which card is Dante's is unknown"
+    );
 }
 
 /// Before the outputs were read nothing is known, and a failed read of the

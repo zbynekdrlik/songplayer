@@ -15,6 +15,13 @@
 //!
 //! `Link::start` sets up and starts in one call, so a device the stack refuses
 //! (a name, an address no adapter holds) fails the seam's `start`, not `open`.
+//!
+//! #382: an output that names its network adapter runs on the address that
+//! adapter holds ([`DantePlace::Nic`], `dante_guard::leg`). `open` looks it
+//! up, so a missing one is a calm wait (`Reason::Place`); `poll` follows it:
+//! gone, the device keeps running and is back with it; another one, the
+//! output starts again there. dlink's own `Place::Iface` neither follows nor
+//! waits.
 
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -25,10 +32,11 @@ use dlink::Clock as ClockSource;
 use dlink::{Block, Config, HostError, Link, Map, Media, Place, Ports, Process, Stopped};
 use dstack::ctl;
 use serde::Deserialize;
-use sp_core::audio_outputs::{DanteDest, OutputEntry, PROGRAM_RATE, effective_rate};
+use sp_core::audio_outputs::{OutputEntry, PROGRAM_RATE, effective_rate};
 use sp_core::dante_status::{DanteFigures, LateWake, MediaThread};
 use tracing::{info, warn};
 
+use crate::dante_guard::leg::{self, Follow, Iface, NoPlace};
 use crate::playback::asio_format::AsioSample;
 use crate::playback::asio_hold::{DriverHold, DriverHolds};
 use crate::playback::asio_out::{AsioDevice, Opened, Started};
@@ -46,11 +54,39 @@ pub fn set_data_dir(dir: PathBuf) {
     let _ = DATA_DIR.set(dir);
 }
 
+/// Where on this PC the device serves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DantePlace {
+    /// The entry's `dante.ip`, as it is.
+    Ip(Ipv4Addr),
+    /// The address the adapter `name` holds; `ip` picks one of several.
+    Nic { name: String, ip: Option<Ipv4Addr> },
+}
+
+/// How the device learns this PC's addresses (#382): the guard's last read,
+/// at most a second old, so the output's thread never lists the interfaces
+/// itself.
+pub struct Adapters {
+    /// The same `Arc` while nothing changed; `None` before the first read.
+    pub addresses: Box<dyn Fn() -> Option<Arc<Vec<Iface>>> + Send>,
+    /// Whether Windows knows the adapter (`leg::adapter_exists`).
+    pub exists: Box<dyn Fn(&str) -> Option<bool> + Send>,
+}
+
+impl Adapters {
+    fn of_this_pc() -> Self {
+        Self {
+            addresses: Box::new(|| crate::dante_guard::global().adapters()),
+            exists: Box::new(leg::adapter_exists),
+        }
+    }
+}
+
 /// What the device is built from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DanteParams {
     pub device: String,
-    pub ip: Ipv4Addr,
+    pub place: DantePlace,
     /// The rate the worker writes: the program's (#285 step 2).
     pub rate: u32,
     /// The rate the device runs at on the network; dlink converts between
@@ -69,15 +105,22 @@ pub struct DanteParams {
 impl DanteParams {
     /// The params of a validated entry on a network at `network_rate`.
     pub fn for_entry(entry: &OutputEntry, network_rate: u32) -> Result<Self, String> {
-        let DanteDest { device, ip, .. } = entry
+        let dest = entry
             .dante
-            .clone()
+            .as_ref()
             .ok_or_else(|| "not a Dante entry".to_string())?;
-        let ip = ip.parse().map_err(|_| "not an IPv4 address".to_string())?;
+        let ip = dest.ip.parse();
+        let place = match dest.nic() {
+            Some(name) => DantePlace::Nic {
+                name: name.to_string(),
+                ip: ip.ok(),
+            },
+            None => DantePlace::Ip(ip.map_err(|_| "not an IPv4 address".to_string())?),
+        };
         let base = DATA_DIR.get().map_or(Path::new("."), PathBuf::as_path);
         Ok(Self {
-            device,
-            ip,
+            device: dest.device.clone(),
+            place,
             rate: PROGRAM_RATE,
             network_rate: effective_rate(entry.rate, network_rate),
             dir: base.join("dante"),
@@ -238,29 +281,30 @@ pub fn figures_of(line: &str) -> Option<DanteFigures> {
 #[derive(Clone, Default)]
 pub struct DanteLink(Arc<Mutex<Option<Running>>>);
 
-/// A running device's media and its control ports + process id.
-type Running = (Arc<Media>, (Ports, u16));
+/// A running device's media, its control ports + process id and its address.
+type Running = (Arc<Media>, (Ports, u16), Ipv4Addr);
 
 impl DanteLink {
     fn set(&self, running: Option<Running>) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = running;
     }
 
-    /// The stack's figures now, with the device's ports; `None` while no
+    /// The stack's figures now, with the device's ports and address; `None` while no
     /// device runs.
     pub fn figures(&self) -> Option<DanteFigures> {
-        let (media, ports) = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-        figures_of(&ctl::status(&media)).map(|f| with_ports(f, ports))
+        let (media, ports, ip) = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        figures_of(&ctl::status(&media)).map(|f| with_ports(f, ports, ip))
     }
 }
 
-/// `f` with the device's control ports and process id (#324).
-fn with_ports(f: DanteFigures, (ports, id): (Ports, u16)) -> DanteFigures {
+/// `f` with the device's control ports, process id (#324) and address (#382).
+fn with_ports(f: DanteFigures, (ports, id): (Ports, u16), ip: Ipv4Addr) -> DanteFigures {
     DanteFigures {
         arc: ports.arc,
         cmc: ports.cmc,
         flows: ports.flows,
         process_id: id,
+        ip: ip.to_string(),
         ..f
     }
 }
@@ -370,6 +414,12 @@ pub struct DanteDevice {
     chosen: Option<(Ports, u16)>,
     /// Where they came from.
     source: dante_slots::Source,
+    adapters: Adapters,
+    /// The address `open` chose, until the close.
+    at: Option<Ipv4Addr>,
+    /// The PC's addresses the running device was last judged by, and how
+    /// (`None`: not judged yet).
+    seen: Option<(Arc<Vec<Iface>>, Follow)>,
 }
 
 impl DanteDevice {
@@ -388,7 +438,70 @@ impl DanteDevice {
             hold: None,
             chosen: None,
             source: dante_slots::Source::Defaults,
+            adapters: Adapters::of_this_pc(),
+            at: None,
+            seen: None,
         }
+    }
+
+    /// The same device over `adapters` (the tests' scripted PC).
+    #[cfg(test)]
+    fn with_adapters(self, adapters: Adapters) -> Self {
+        Self { adapters, ..self }
+    }
+
+    /// The address to serve on now.
+    fn look_up(&self) -> Result<Ipv4Addr, NoPlace> {
+        let (nic, preferred) = match &self.params.place {
+            DantePlace::Ip(ip) => return Ok(*ip),
+            DantePlace::Nic { name, ip } => (name, *ip),
+        };
+        let list = (self.adapters.addresses)().unwrap_or_default();
+        match leg::pick(nic, preferred, &list) {
+            Err(NoPlace::NoAddress { nic }) if (self.adapters.exists)(&nic) == Some(false) => {
+                Err(NoPlace::NoAdapter {
+                    nic,
+                    present: leg::names(&list),
+                })
+            }
+            // Windows lists a new address before a socket can bind it.
+            Ok(ip) if !leg::usable(ip) => Err(NoPlace::NoAddress { nic: nic.clone() }),
+            answer => answer,
+        }
+    }
+
+    /// Whether the named adapter holds another address than the running
+    /// device's (judged once per change of the PC's addresses).
+    fn moved(&mut self) -> bool {
+        let (DantePlace::Nic { name, .. }, Some(at)) = (&self.params.place, self.at) else {
+            return false;
+        };
+        let Some(list) = (self.adapters.addresses)() else {
+            return false;
+        };
+        let last = self.seen.as_ref().map(|(_, follow)| *follow);
+        if self
+            .seen
+            .as_ref()
+            .is_some_and(|(l, _)| Arc::ptr_eq(l, &list))
+        {
+            return last == Some(Follow::Moved);
+        }
+        let now = leg::follow(name, at, &list);
+        match (last, now) {
+            (_, Follow::Moved) => {
+                info!(nic = %name, %at, "dante output: the network adapter holds another address");
+            }
+            (Some(Follow::Gone), Follow::Held) => {
+                info!(nic = %name, %at, "dante output: the network adapter has its address back");
+            }
+            (None | Some(Follow::Held), Follow::Gone) => {
+                warn!(nic = %name, %at, "dante output: the network adapter lost its address; the device keeps running and waits for it");
+            }
+            _ => {}
+        }
+        self.seen = Some((list, now));
+        now == Follow::Moved
     }
 
     /// The control ports and process id the device opened on: the chosen
@@ -429,7 +542,10 @@ impl DanteDevice {
             rx: Vec::new(),
             tx: vec![0, 1],
         };
-        let place = Place::Ip(self.params.ip);
+        let at = self
+            .at
+            .ok_or_else(|| Reason::Failed("the Dante device has no address".into()))?;
+        let place = Place::Ip(at);
         let running = match Link::start_on(&config, &place, map, process, self.params.clock) {
             Ok(running) => running,
             Err(e) => {
@@ -440,6 +556,8 @@ impl DanteDevice {
         *lingering() = None;
         let (ports, id) = self.ports();
         info!(
+            ip = %at,
+            place = ?self.params.place,
             rate = self.params.rate,
             network_rate = self.params.network_rate,
             arc = ports.arc,
@@ -450,7 +568,7 @@ impl DanteDevice {
             "dante output: device announced"
         );
         self.link
-            .set(Some((Arc::clone(running.media()), self.ports())));
+            .set(Some((Arc::clone(running.media()), self.ports(), at)));
         self.running = Some(running);
         Ok(Started {
             output_latency_frames: self.output_latency_frames(),
@@ -467,16 +585,18 @@ impl AsioDevice for DanteDevice {
         let device = config
             .device()
             .map_err(|problems| Reason::Refused(problems.join("; ")))?;
+        let at = self.look_up().map_err(Reason::Place)?;
         self.hold = Some(HELD.claim(HOLD_NAME).ok_or(Reason::Held)?);
         // #324: the slot is probed only now, with the hold: a predecessor of
         // ours has stopped and given its ports back (or, still stopping,
         // left them to its successor: `LINGERING`).
         let left = *lingering();
-        (self.chosen, self.source) =
-            dante_slots::choose(self.params.ip, self.params.ports, left, |at| {
-                UdpSocket::bind(at).is_ok()
-            });
+        (self.chosen, self.source) = dante_slots::choose(at, self.params.ports, left, |at| {
+            UdpSocket::bind(at).is_ok()
+        });
         self.config = Some(self.params.config_on(self.chosen));
+        self.at = Some(at);
+        self.seen = None;
         Ok(Opened {
             rate: f64::from(self.params.rate),
             buffer_frames: self.params.app_block(device.block),
@@ -486,8 +606,8 @@ impl AsioDevice for DanteDevice {
     }
 
     fn start(&mut self, ring: rtrb::Consumer<f32>) -> Result<Started, Reason> {
-        let ip = self.params.ip;
-        self.start_with(ring, |port| dante_slots::port_holder(ip, port))
+        let at = self.at;
+        self.start_with(ring, |port| dante_slots::port_holder(at?, port))
     }
 
     fn poll(&mut self) -> DeviceEvents {
@@ -502,6 +622,7 @@ impl AsioDevice for DanteDevice {
                 warn!(%why, "dante output: the device ended");
                 events.reset = true;
             }
+            events.address_changed = self.moved();
         }
         events
     }
@@ -525,6 +646,8 @@ impl AsioDevice for DanteDevice {
     fn close(&mut self) {
         self.link.set(None);
         self.config = None;
+        self.at = None;
+        self.seen = None;
         if let Some(run) = self.running.take() {
             let stopped = run.stop();
             info!(?stopped, "dante output: device stopped");

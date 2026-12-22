@@ -57,9 +57,9 @@ use crate::playback::asio_format::AsioSample;
 use crate::playback::asio_loop::{LoopFeed, LoopLink, LoopTaps, StartLoop, spawn_loop_thread};
 use crate::playback::asio_state::device_latency_ms as device_ms;
 use crate::playback::asio_state::{
-    ClockStep, DeviceEvents, POLL_100NS, RateWatch, Reason, StallWatch, admit_rate,
-    asio_latency_ms, backoff_100ns, buffer_note, clock_step, close_reason, failures_after_close,
-    ring_capacity_frames,
+    ClockStep, DeviceEvents, LOOK_AGAIN_100NS, POLL_100NS, RateWatch, Reason, StallWatch,
+    admit_rate, asio_latency_ms, backoff_100ns, buffer_note, clock_step, close_reason,
+    failures_after_close, ring_capacity_frames,
 };
 use crate::playback::asrc::{Asrc, Splice};
 use crate::playback::asrc_servo::{BASE_LATENCY_100NS, SLOT_100NS, Servo};
@@ -387,6 +387,9 @@ const NEVER: i64 = i64::MAX;
 pub struct AsioWorker {
     state: State,
     failures: u32,
+    /// #382: the wait for a network adapter that has had its WARN, until
+    /// the output opens or waits for another reason.
+    looking: Option<Reason>,
     resets: u64,
     closed: Closed,
     /// The last hard re-centre (shown with its age), and its WARN's limit.
@@ -421,6 +424,7 @@ impl AsioWorker {
                 retry_at_100ns: now_100ns,
             },
             failures: 0,
+            looking: None,
             resets: 0,
             closed: Closed::default(),
             last_hard: None,
@@ -611,6 +615,7 @@ impl AsioWorker {
     fn open(&mut self, out: &AsioOut, device: &mut dyn AsioDevice, now_100ns: i64) {
         match build(out, device, now_100ns) {
             Ok((mut run, feed)) => {
+                self.looking = None;
                 let o = run.opened;
                 let rate = o.rate.round() as u32;
                 run.proving = self.proves_at_open(out, &o);
@@ -663,7 +668,9 @@ impl AsioWorker {
                 self.run_loop(out, feed);
             }
             Err(reason) => {
-                self.failures = self.failures.saturating_add(1);
+                if !reason.looks_again() {
+                    self.failures = self.failures.saturating_add(1);
+                }
                 self.wait(
                     out,
                     now_100ns,
@@ -686,6 +693,9 @@ impl AsioWorker {
     ) {
         self.resets += 1;
         self.failures = failures_after_close(self.failures, ran_100ns);
+        if reason.looks_again() {
+            self.failures -= 1; // the close is no failure (at least 1 above)
+        }
         let resets = self.resets;
         out.update(|l| l.status.resets = resets);
         // "waiting" and the reason are shown BEFORE the device is closed: a
@@ -699,16 +709,25 @@ impl AsioWorker {
         // Another close ends a wait for the clock (its own WARN says why).
         self.waiting_for_clock = false;
         // A parked driver never opens again in this process: no retry.
-        let wait = (reason != Reason::Parked).then(|| backoff_100ns(self.failures));
+        let looks_again = reason.looks_again();
+        let wait = (reason != Reason::Parked).then(|| match looks_again {
+            true => LOOK_AGAIN_100NS,
+            false => backoff_100ns(self.failures),
+        });
         let retry_in_s = wait.map(|w| w as f64 / 1e7);
-        warn!(
-            id = %out.id,
-            driver = %out.driver,
-            reason = %reason.text(),
-            failures = self.failures,
-            retry_in_s = ?retry_in_s,
-            "{what}"
-        );
+        if self.looking.as_ref() == Some(&reason) {
+            debug!(id = %out.id, reason = %reason.text(), "{what} - still");
+        } else {
+            warn!(
+                id = %out.id,
+                driver = %out.driver,
+                reason = %reason.text(),
+                failures = self.failures,
+                retry_in_s = ?retry_in_s,
+                "{what}"
+            );
+        }
+        self.looking = looks_again.then(|| reason.clone());
         self.state = State::Closed {
             retry_at_100ns: wait.map_or(NEVER, |w| now_100ns + w),
         };

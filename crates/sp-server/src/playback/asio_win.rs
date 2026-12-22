@@ -711,6 +711,7 @@ impl AsioDevice for WinAsioDevice {
             callback_gap_max_100ns: s.gap_max.swap(0, Ordering::Relaxed),
             late_callbacks: s.late_callbacks.load(Ordering::Relaxed),
             fast_callbacks: s.fast_callbacks.load(Ordering::Relaxed),
+            address_changed: false, // a Dante device's alone (#382)
         }
     }
 

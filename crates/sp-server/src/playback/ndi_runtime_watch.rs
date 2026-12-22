@@ -28,6 +28,7 @@ use tracing::{info, warn};
 use super::Watch;
 use super::run::RuntimeControl;
 use crate::dante_guard::Cidr;
+use crate::dante_guard::leg::usable;
 
 /// How often the PC's addresses are read.
 pub const WATCH_POLL: Duration = Duration::from_secs(1);
@@ -97,16 +98,6 @@ pub fn run_watch(
         }
     }
     state
-}
-
-/// Whether a socket can be bound to `ip` now. Windows lists a new address
-/// some seconds before it can be used; NDI cannot bind it until then. Any
-/// other failure says nothing about the address, so it counts as usable.
-pub(crate) fn usable(ip: Ipv4Addr) -> bool {
-    !matches!(
-        std::net::UdpSocket::bind((ip, 0)),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable
-    )
 }
 
 /// The PC's IPv4 addresses a socket can be bound to now (every interface;
