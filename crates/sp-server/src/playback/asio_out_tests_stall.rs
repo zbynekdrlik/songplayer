@@ -292,10 +292,11 @@ fn a_boundary_missing_while_the_output_lags_is_faded_and_counted() {
     for k in 60..70 {
         r.hand(ahead(60) + 330 * MS, k);
     }
-    r.steady(70, 100);
+    // Past the windows the stall spoils.
+    r.steady(70, 180);
     let before = r.out.snapshot().status.latency_ms;
-    r.flip = 101;
-    r.steady(101, 170);
+    r.flip = 181;
+    r.steady(181, 260);
     let s = r.out.snapshot().status;
     assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
     assert_eq!(hard(&r), (1, "missing".into()));
