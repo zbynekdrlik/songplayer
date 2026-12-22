@@ -1,6 +1,8 @@
 //! #382: the Dante adapter by its name, over scripted reads of the PC's
 //! addresses (resolume-snv: LAN `Ethernet 4`, Dante `Dante70`).
 
+use std::time::{Duration, Instant};
+
 use super::*;
 
 fn ip(s: &str) -> Ipv4Addr {
@@ -85,13 +87,24 @@ fn a_running_device_stays_waits_or_moves_with_its_adapter() {
     let lan = at("Ethernet 4", "10.77.9.21", 23);
     let old = at("Dante70", "10.77.7.107", 24);
     let new = at("Dante70", "10.77.7.21", 24);
-    let on = |pc: &[Iface]| follow("Dante70", was, pc);
+    let on = |pc: &[Iface]| follow("Dante70", None, was, pc);
     assert_eq!(on(&[lan.clone(), old.clone()]), Follow::Held);
     // Both for a moment: the device keeps the one it runs on.
     assert_eq!(on(&[new.clone(), old]), Follow::Held);
     assert_eq!(on(std::slice::from_ref(&lan)), Follow::Gone);
     assert_eq!(on(&[at("Dante70", "169.254.3.4", 16)]), Follow::Gone);
     assert_eq!(on(&[lan, new]), Follow::Moved);
+    // Off the entry's own address, it goes back once that is there again;
+    // on it, or with an entry that names neither, it stays.
+    let (a, b) = (ip("10.77.7.21"), ip("10.77.7.22"));
+    let both = [
+        at("Dante70", "10.77.7.21", 24),
+        at("Dante70", "10.77.7.22", 24),
+    ];
+    assert_eq!(follow("Dante70", Some(a), b, &both), Follow::Moved);
+    assert_eq!(follow("Dante70", Some(a), a, &both), Follow::Held);
+    assert_eq!(follow("Dante70", Some(was), b, &both), Follow::Held);
+    assert_eq!(follow("Dante70", None, was, &both), Follow::Moved);
     // Its address on ANOTHER adapter is not its own any more.
     assert_eq!(on(&[at("Ethernet 4", "10.77.7.107", 24)]), Follow::Gone);
 }
@@ -124,6 +137,15 @@ fn the_reasons_have_their_codes_and_name_the_adapter() {
         nic: "Dante70".into(),
         count: 2,
     };
+    let settling = NoPlace::Settling {
+        nic: "Dante70".into(),
+        ip: ip("10.77.7.22"),
+    };
+    assert_eq!(settling.code(), "address_settling");
+    assert_eq!(
+        settling.text(),
+        "the network adapter \"Dante70\" holds 10.77.7.22, not the entry's address: the output starts on it once it has held for 5 s"
+    );
     assert_eq!(many.code(), "many_addresses");
     assert!(many.text().contains("\"Dante70\" has 2 IPv4 addresses"));
 }
@@ -223,4 +245,44 @@ fn the_environment_checks_legs_are_the_current_addresses() {
         legs_of(dest(Some("Gone"), "10.77.7.21")),
         (vec![], vec!["Gone".to_string()])
     );
+}
+
+/// Naming the LAN's own adapter would refuse the dashboard that could undo
+/// it, so a save that newly names it is refused.
+#[test]
+fn the_adapter_of_the_default_route_is_no_dante_adapter() {
+    let pc = [
+        at("Ethernet 4", "10.77.9.21", 23),
+        at("Dante70", "10.77.7.21", 24),
+    ];
+    let lan = Some(ip("10.77.9.21"));
+    let named = |nic: Option<&str>| [dest(nic, "10.77.7.21")];
+    let new = named(Some(" ethernet 4 "));
+    assert_eq!(lan_nic(&new, &[], &pc, lan), Some("ethernet 4"));
+    assert_eq!(lan_nic(&named(Some("Dante70")), &[], &pc, lan), None);
+    assert_eq!(lan_nic(&named(None), &[], &pc, lan), None);
+    assert_eq!(lan_nic(&new, &[], &pc, None), None, "no default route");
+    // Stored already: another setting of the list can still be saved.
+    assert_eq!(lan_nic(&new, &named(Some("Ethernet 4")), &pc, lan), None);
+}
+
+#[test]
+fn an_adapters_addresses_settle_5_s_after_their_last_change() {
+    let t0 = Instant::now();
+    let s = |n: u64| t0 + Duration::from_secs(n);
+    let a = at("Dante70", "10.77.7.21", 24);
+    let b = at("Dante70", "10.77.7.22", 24);
+    let lan = at("Ethernet 4", "10.77.9.21", 23);
+    let mut settle = Settle::default();
+    assert!(!settle.settled(s(100)), "nothing read yet");
+    settle.read("Dante70", &[a.clone(), b.clone()], s(0));
+    // The same two in another order, another adapter's change: no change.
+    settle.read("Dante70", &[lan, b.clone(), a.clone()], s(3));
+    assert!(!settle.settled(s(5) - Duration::from_millis(1)));
+    assert!(settle.settled(s(5)));
+    settle.read("Dante70", std::slice::from_ref(&b), s(6));
+    assert!(!settle.settled(s(10)));
+    settle.read("Dante70", &[a, b], s(10));
+    assert!(!settle.settled(s(11)), "back to both starts again");
+    assert!(settle.settled(s(15)));
 }

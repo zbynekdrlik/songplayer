@@ -312,6 +312,10 @@ fn every_reason_code_has_its_slovak_on_the_dashboard() {
             present: vec![],
         }),
         Reason::Place(NoPlace::NoAddress { nic: String::new() }),
+        Reason::Place(NoPlace::Settling {
+            nic: String::new(),
+            ip: std::net::Ipv4Addr::LOCALHOST,
+        }),
         Reason::Place(NoPlace::ManyAddresses {
             nic: String::new(),
             count: 2,
