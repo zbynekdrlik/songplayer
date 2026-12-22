@@ -108,12 +108,19 @@ fn asio_dest(raw: &RawValue, at: &str) -> Result<AsioDest, String> {
     })
 }
 
-/// A Dante entry's `dante` block.
+/// A Dante entry's `dante` block. #382: a block that names its adapter
+/// (`nic`, trimmed; blank = none) needs no `ip`.
 fn dante_dest(raw: &RawValue, at: &str) -> Result<DanteDest, String> {
     let r = Reader::of(raw, at, "dante.", &format!("{at}: dante"))?;
+    let nic = r.opt::<String>("nic")?.map(|n| n.trim().to_string());
+    let nic = nic.filter(|n| !n.is_empty());
     Ok(DanteDest {
         device: r.req("device")?,
-        ip: r.req("ip")?,
+        ip: match &nic {
+            Some(_) => r.opt("ip")?.unwrap_or_default(),
+            None => r.req("ip")?,
+        },
+        nic,
     })
 }
 

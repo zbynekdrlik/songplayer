@@ -312,7 +312,10 @@ fn the_conversion_tips_name_the_product_mediaplayer() {
 #[test]
 fn a_wait_for_the_adapter_names_what_is_missing() {
     let texts = [
-        ("no_adapter", "sieťová karta s týmto názvom v počítači nie je"),
+        (
+            "no_adapter",
+            "sieťová karta s týmto názvom v počítači nie je",
+        ),
         (
             "no_address",
             "sieťová karta Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",

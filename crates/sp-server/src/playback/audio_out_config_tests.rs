@@ -443,9 +443,8 @@ fn a_dante_block_refuses_a_missing_field_and_a_bad_address() {
 /// is then optional, and a blank name is no name.
 #[test]
 fn a_dante_block_reads_the_adapters_name() {
-    let list = |dante: &str| {
-        format!(r#"[{{"id":"out-4","name":"D","type":"dante","dante":{dante}}}]"#)
-    };
+    let list =
+        |dante: &str| format!(r#"[{{"id":"out-4","name":"D","type":"dante","dante":{dante}}}]"#);
     let one = |dante: &str| {
         let dest = parse_list(&list(dante)).unwrap()[0].dante.clone().unwrap();
         (dest.nic, dest.ip)

@@ -40,6 +40,8 @@ pub const MAX_DANTE_OUTPUTS: usize = 1;
 /// A Dante device name: Dante's own limit, 1 to 31 letters, digits and
 /// hyphens, no hyphen at either end.
 pub const MAX_DANTE_NAME_LEN: usize = 31;
+/// A Windows network adapter's name (`IF_MAX_STRING_SIZE`), characters.
+pub const MAX_NIC_NAME_LEN: usize = 256;
 /// An ASIO driver's registry description, characters.
 pub const MAX_DRIVER_NAME_LEN: usize = 128;
 /// The highest ASIO output channel an entry names (0-based; shown 1-based).
@@ -196,13 +198,30 @@ pub struct AsioDest {
     pub loop_check: bool,
 }
 
-/// A native Dante device (#285): the name it announces and the IPv4 address
-/// of this PC it serves on. Beside DVS that is a second address of the NIC.
-/// Always two TX channels at the network rate.
+/// A native Dante device (#285): the name it announces and where on this PC
+/// it serves: the IPv4 address `ip`, or (#382) the network adapter `nic`, by
+/// its Windows name, whose address the output follows. Always two TX
+/// channels at the network rate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DanteDest {
     pub device: String,
+    /// With `nic` set it may be empty: it only picks one of several
+    /// addresses on that adapter.
+    #[serde(default)]
     pub ip: String,
+    /// #382: read through [`DanteDest::nic`]. Absent in a list stored
+    /// before it, and written only when set, so such a list reads and
+    /// writes back unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nic: Option<String>,
+}
+
+impl DanteDest {
+    /// The adapter the device follows, trimmed; `None` when it is blank or
+    /// not set (the device serves on `ip`).
+    pub fn nic(&self) -> Option<&str> {
+        self.nic.as_deref().map(str::trim).filter(|n| !n.is_empty())
+    }
 }
 
 /// `skip_serializing_if` for a flag written only when it is set.
@@ -377,6 +396,7 @@ pub(crate) fn field_sk(field: &'static str) -> &'static str {
         "asio" => "nastavenie ASIO",
         "asio.driver" => "ovládač",
         "asio.channels" => "kanály",
+        "dante.nic" => "sieťová karta",
         _ => field,
     }
 }
@@ -514,9 +534,17 @@ fn host_problem(host: &str) -> Option<Problem> {
 fn driver_problem(driver: &str) -> Option<Problem> {
     if driver.trim().is_empty() {
         Some(Problem::Empty)
-    } else if driver.chars().count() > MAX_DRIVER_NAME_LEN {
+    } else {
+        label_problem(driver, MAX_DRIVER_NAME_LEN)
+    }
+}
+
+/// A name Windows gave (a driver, a network adapter): at most `max`
+/// characters, no control character.
+fn label_problem(label: &str, max: usize) -> Option<Problem> {
+    if label.chars().count() > max {
         Some(Problem::TooLong)
-    } else if driver.chars().any(char::is_control) {
+    } else if label.chars().any(char::is_control) {
         Some(Problem::BadCharacters)
     } else {
         None
@@ -628,7 +656,14 @@ pub fn validate_entry(index: usize, e: &OutputEntry) -> Result<(), EntryError> {
             if let Some(p) = dante_name_problem(&d.device) {
                 return Err(err("dante.device", p));
             }
-            if let Some(p) = dante_ip_problem(&d.ip) {
+            let nic = d.nic();
+            if let Some(p) = nic.and_then(|n| label_problem(n, MAX_NIC_NAME_LEN)) {
+                return Err(err("dante.nic", p));
+            }
+            // #382: an adapter's name is enough; an address beside it must
+            // still be one.
+            let ip_optional = nic.is_some() && d.ip.is_empty();
+            if let Some(p) = dante_ip_problem(&d.ip).filter(|_| !ip_optional) {
                 return Err(err("dante.ip", p));
             }
         }
@@ -797,6 +832,7 @@ pub fn new_dante(entries: &[OutputEntry]) -> OutputEntry {
         DanteDest {
             device: "SongPlayer".to_string(),
             ip: String::new(),
+            nic: None,
         },
     );
     entry.enabled = false;

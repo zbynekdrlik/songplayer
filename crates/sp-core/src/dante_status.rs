@@ -57,6 +57,9 @@ pub struct DanteFigures {
     pub cmc: u16,
     pub flows: u16,
     pub process_id: u16,
+    /// #382: the address the device runs on (an output on a named adapter
+    /// follows that adapter's); empty from a server before it.
+    pub ip: String,
     /// #357 (dstack#612): how the device's Dante mDNS goes out: `service`
     /// (through the PC's `dmdns` hub, so no mDNS of SongPlayer's own on
     /// the Dante leg), `service_down` (a hub was linked and is gone) or
@@ -239,6 +242,12 @@ pub fn dante_reason_sk(code: &str) -> &'static str {
         "rate_changed" => "zariadenie Dante zmenilo frekvenciu",
         "clock_lost" => "zariadenie Dante stratilo hodiny",
         "stalled" => "zariadenie Dante neodpovedá",
+        "no_adapter" => "sieťová karta s týmto názvom v počítači nie je",
+        "no_address" => {
+            "sieťová karta Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane"
+        }
+        "many_addresses" => "sieťová karta má viac adries IP — doplň tú, na ktorej má Dante bežať",
+        "address_changed" => "sieťová karta Dante dostala inú adresu IP — výstup sa spúšťa na nej",
         "held" => "predchádzajúci výstup ešte neuvoľnil zariadenie Dante",
         "parked" => "zariadenie Dante zamrzlo — pomôže len reštart MediaPlayera",
         "no_clock" => "zariadenie Dante nemá hodiny — dsync nebeží alebo v sieti nie je PTP",

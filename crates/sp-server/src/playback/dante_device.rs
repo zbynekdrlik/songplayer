@@ -69,7 +69,7 @@ pub struct DanteParams {
 impl DanteParams {
     /// The params of a validated entry on a network at `network_rate`.
     pub fn for_entry(entry: &OutputEntry, network_rate: u32) -> Result<Self, String> {
-        let DanteDest { device, ip } = entry
+        let DanteDest { device, ip, .. } = entry
             .dante
             .clone()
             .ok_or_else(|| "not a Dante entry".to_string())?;
