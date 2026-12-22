@@ -1,4 +1,4 @@
-//! #233: the outputs' settings on the server. A PATCH of `audio_outputs` /
+//! #233: the outputs' settings on the server. A PATCH of `audio_outputs_stamp` /
 //! `audio_network_rate` is parsed strictly — every error names the entry, the
 //! (sanitized) id and the field, never the value: serde's own error text can
 //! quote the input — and stored normalized. The outputs task reads the stored
@@ -74,7 +74,7 @@ impl<'a> Reader<'a> {
 fn list_items(raw: &str) -> Result<Vec<Box<RawValue>>, String> {
     serde_json::from_str(raw).map_err(|e| {
         format!(
-            "audio_outputs is not a JSON list (line {}, column {})",
+            "{SETTING_AUDIO_OUTPUTS} is not a JSON list (line {}, column {})",
             e.line(),
             e.column()
         )
@@ -258,7 +258,7 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
                 parse_list(value)?
             };
             serde_json::to_string(&entries)
-                .map_err(|_| "audio_outputs could not be written".to_string())
+                .map_err(|_| format!("{SETTING_AUDIO_OUTPUTS} could not be written"))
         }
         SETTING_AUDIO_NETWORK_RATE => match value.trim().parse::<u32>() {
             Ok(rate) if SUPPORTED_RATES.contains(&rate) => Ok(rate.to_string()),

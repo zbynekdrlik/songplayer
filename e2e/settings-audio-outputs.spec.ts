@@ -2,7 +2,7 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 import { commitSettings, openCategory } from "./settings-save";
 
 // #233: Nastavenia "Zvukové výstupy" — the program's audio outputs as ONE
-// list (`audio_outputs`) and the network rate. A real user adds a VBAN
+// list (`audio_outputs_stamp`) and the network rate. A real user adds a VBAN
 // output, fills it, saves; the save is ONE PATCH carrying exactly the two
 // keys; the values survive a reload and the output shows its live state from
 // GET /api/v1/program. A bad entry is refused in Slovak before anything is
@@ -143,8 +143,8 @@ test("an empty list: add, fill and save one VBAN output; it survives a reload wi
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
 
   expect(patches).toHaveLength(1);
-  expect(Object.keys(patches[0]).sort()).toEqual(["audio_network_rate", "audio_outputs"]);
-  expect(JSON.parse(patches[0]["audio_outputs"] as string)).toEqual([
+  expect(Object.keys(patches[0]).sort()).toEqual(["audio_network_rate", "audio_outputs_stamp"]);
+  expect(JSON.parse(patches[0]["audio_outputs_stamp"] as string)).toEqual([
     {
       id: "out-1",
       name: "VBAN 1",
@@ -193,7 +193,7 @@ test("an output is removed and another switched off; the save carries exactly th
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   const patches = settingsPatches(page);
   await openSettings(page);
@@ -212,7 +212,7 @@ test("an output is removed and another switched off; the save carries exactly th
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
   expect(patches).toHaveLength(1);
-  const saved = JSON.parse(patches[0]["audio_outputs"] as string);
+  const saved = JSON.parse(patches[0]["audio_outputs_stamp"] as string);
   expect(saved.map((e: { id: string; enabled: boolean }) => [e.id, e.enabled])).toEqual([["out-2", false]]);
   const program = await (await request.get("/api/v1/program")).json();
   expect(program.outputs[0].state).toBe("disabled");
@@ -221,7 +221,7 @@ test("an output is removed and another switched off; the save carries exactly th
 });
 
 test("saving the other settings keeps the outputs list (#233)", async ({ page, request }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   const patches = settingsPatches(page);
   await openSettings(page);
@@ -233,17 +233,17 @@ test("saving the other settings keeps the outputs list (#233)", async ({ page, r
   await page.locator('[data-testid="settings-gemini-model"]').fill("gemini-x");
   await commitSettings(page);
   expect(patches).toHaveLength(1);
-  expect(patches[0]).not.toHaveProperty("audio_outputs");
+  expect(patches[0]).not.toHaveProperty("audio_outputs_stamp");
   expect(patches[0]).not.toHaveProperty("vban_targets");
   await openCategory(page, "outputs");
   await expect(page.locator('[data-testid="audio-output-row"]')).toHaveCount(2);
   const stored = await (await request.get("/api/v1/settings")).json();
-  expect(JSON.parse(stored.audio_outputs)).toHaveLength(2);
+  expect(JSON.parse(stored.audio_outputs_stamp)).toHaveLength(2);
   expect(realConsoleErrors()).toEqual([]);
 });
 
 test("neither section's save drops the other's unsaved edits (#233)", async ({ page, request }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   const patches = settingsPatches(page);
   await openSettings(page);
@@ -268,8 +268,8 @@ test("neither section's save drops the other's unsaved edits (#233)", async ({ p
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
   expect(patches).toHaveLength(2);
   // #233 release review: the rate was not touched, so it is not sent.
-  expect(Object.keys(patches[1])).toEqual(["audio_outputs"]);
-  expect(JSON.parse(patches[1]["audio_outputs"] as string)).toHaveLength(3);
+  expect(Object.keys(patches[1])).toEqual(["audio_outputs_stamp"]);
+  expect(JSON.parse(patches[1]["audio_outputs_stamp"] as string)).toHaveLength(3);
   await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue("gemini-x");
   await expect(rows).toHaveCount(3);
   expect(realConsoleErrors()).toEqual([]);
@@ -279,7 +279,7 @@ test("a saved entry the server does not run reads so, with the server's reason (
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   await request.post("/__mock/outputs-skip", { data: { ids: ["out-2"] } });
   await openSettings(page);
@@ -370,7 +370,7 @@ test("Nastavenia saves nothing while its settings are still loading (#233)", asy
 });
 
 test("an output added after one was removed takes a new id (#233)", async ({ page, request }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   await openSettings(page);
   const rows = page.locator('[data-testid="audio-output-row"]');
@@ -387,7 +387,7 @@ test("an output added after one was removed takes a new id (#233)", async ({ pag
 });
 
 test("a refused save keeps the edits and stores nothing (#233)", async ({ page, request }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   await openSettings(page);
   // The server refuses this PATCH (as it refuses a list it cannot take).
@@ -424,7 +424,7 @@ test("a stored list the dashboard cannot read is never saved over (#233)", async
     }
     const response = await route.fetch();
     const body = await response.json();
-    body.audio_outputs = JSON.stringify([{ id: "out-1", name: "AES67", type: "aes67" }]);
+    body.audio_outputs_stamp = JSON.stringify([{ id: "out-1", name: "AES67", type: "aes67" }]);
     await route.fulfill({ response, json: body });
   });
   try {
@@ -481,7 +481,7 @@ test("an ASIO output: pick the driver, channels 3 and 4, save; it runs and reloa
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
   expect(patches).toHaveLength(1);
-  expect(JSON.parse(patches[0]["audio_outputs"] as string)).toEqual([
+  expect(JSON.parse(patches[0]["audio_outputs_stamp"] as string)).toEqual([
     {
       id: "out-1",
       name: "ASIO 1",
@@ -542,7 +542,7 @@ test("a VBAN and an ASIO output side by side, each with its own fields (#233)", 
   await rows.nth(1).locator('[data-testid="audio-output-delay"]').fill("40");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  const saved = JSON.parse(patches[0]["audio_outputs"] as string);
+  const saved = JSON.parse(patches[0]["audio_outputs_stamp"] as string);
   expect(saved.map((e: { id: string; type: string }) => [e.id, e.type])).toEqual([
     ["out-1", "vban"],
     ["out-2", "asio"],
@@ -557,7 +557,7 @@ test("a stored ASIO driver this box does not list is shown as not found (#233)",
   const stored = JSON.stringify([
     { id: "out-4", name: "Old card", type: "asio", asio: { driver: "Old Card ASIO", channels: [0, 1] } },
   ]);
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: stored } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: stored } });
   expect(seeded.status()).toBe(204);
   await openSettings(page);
   const driver = page.locator('[data-testid="audio-output-asio-driver"]');
@@ -571,7 +571,7 @@ test("a waiting ASIO output says why in Slovak, with its next try (#233)", async
   const stored = JSON.stringify([
     { id: "out-1", name: "DVS", type: "asio", asio: { driver: "Dante Virtual Soundcard (x64)", channels: [0, 1] } },
   ]);
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: stored } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: stored } });
   expect(seeded.status()).toBe(204);
   const held = await request.post("/__mock/asio-state", {
     data: {
@@ -603,7 +603,7 @@ test("a stored ASIO driver is not called not found before the driver list is rea
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: OLD_CARD } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: OLD_CARD } });
   expect(seeded.status()).toBe(204);
   // Hold the page's driver list until the test releases it.
   let release = () => {};
@@ -636,7 +636,7 @@ test("a driver list that could not be read marks no driver and offers no ASIO ou
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: OLD_CARD } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: OLD_CARD } });
   expect(seeded.status()).toBe(204);
   await request.post("/__mock/fail-mode", { data: { kind: "asio-drivers", enabled: true } });
   try {
@@ -696,7 +696,7 @@ test("a running ASIO output whose latency is not measured yet says so (#233)", a
   const stored = JSON.stringify([
     { id: "out-1", name: "DVS", type: "asio", asio: { driver: "Dante Virtual Soundcard (x64)", channels: [0, 1] } },
   ]);
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: stored } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: stored } });
   expect(seeded.status()).toBe(204);
   const measuring = await request.post("/__mock/asio-measuring", { data: { ids: ["out-1"] } });
   expect(measuring.status()).toBe(200);
@@ -714,7 +714,7 @@ test("a parked ASIO driver says only a restart helps, with no next try (#233)", 
   const stored = JSON.stringify([
     { id: "out-1", name: "DVS", type: "asio", asio: { driver: "Dante Virtual Soundcard (x64)", channels: [0, 1] } },
   ]);
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: stored } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: stored } });
   expect(seeded.status()).toBe(204);
   const held = await request.post("/__mock/asio-state", {
     data: {
@@ -749,14 +749,14 @@ const CHANGED =
 
 async function storedOutputs(request: APIRequestContext) {
   const all = await (await request.get("/api/v1/settings")).json();
-  return JSON.parse(all.audio_outputs || "[]") as { id: string; name: string; delay_ms: number }[];
+  return JSON.parse(all.audio_outputs_stamp || "[]") as { id: string; name: string; delay_ms: number }[];
 }
 
 test("a list changed on the server since the page loaded is never overwritten (#233 release review)", async ({
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   const patches = settingsPatches(page);
   await openSettings(page);
@@ -775,7 +775,7 @@ test("a list changed on the server since the page loaded is never overwritten (#
       asio: { driver: "Dante Virtual Soundcard (x64)", channels: [0, 1] },
     },
   ]);
-  expect((await request.patch("/api/v1/settings", { data: { audio_outputs: three } })).status()).toBe(204);
+  expect((await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: three } })).status()).toBe(204);
   await rows.nth(1).locator('[data-testid="audio-output-name"]').fill("lv1 nový");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText(CHANGED);
@@ -795,13 +795,13 @@ test("an untouched network rate is not sent, a rate set elsewhere stays; a chang
   await row.locator('[data-testid="audio-output-vban-host"]').fill("dev1.lan");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  expect(Object.keys(patches[0])).toEqual(["audio_outputs"]);
+  expect(Object.keys(patches[0])).toEqual(["audio_outputs_stamp"]);
   // A rate set elsewhere meanwhile survives a save that did not touch it.
   expect((await request.patch("/api/v1/settings", { data: { audio_network_rate: "96000" } })).status()).toBe(204);
   await row.locator('[data-testid="audio-output-name"]').fill("dev1");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  expect(Object.keys(patches[1])).toEqual(["audio_outputs"]);
+  expect(Object.keys(patches[1])).toEqual(["audio_outputs_stamp"]);
   const all = await (await request.get("/api/v1/settings")).json();
   expect(all.audio_network_rate).toBe("96000");
   // A fresh page that changes the rate sends it.
@@ -811,7 +811,7 @@ test("an untouched network rate is not sent, a rate set elsewhere stays; a chang
   await page.locator('[data-testid="settings-audio-network-rate"]').selectOption("88200");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  expect(Object.keys(patches[2]).sort()).toEqual(["audio_network_rate", "audio_outputs"]);
+  expect(Object.keys(patches[2]).sort()).toEqual(["audio_network_rate", "audio_outputs_stamp"]);
   expect(patches[2]["audio_network_rate"]).toBe("88200");
   expect(realConsoleErrors()).toEqual([]);
 });
@@ -834,7 +834,7 @@ test("nothing is saved while the old VBAN keys wait for their migration (#233 re
   );
   expect(patches).toHaveLength(0);
   const all = await (await request.get("/api/v1/settings")).json();
-  expect(all.audio_outputs).toBeUndefined();
+  expect(all.audio_outputs_stamp).toBeUndefined();
   expect(realConsoleErrors()).toEqual([]);
 });
 
@@ -865,7 +865,7 @@ test("a delay that is no number and a channel that is no whole one are refused i
   await rows.nth(1).locator('[data-testid="audio-output-asio-left"]').fill("3");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  const saved = JSON.parse(patches[0]["audio_outputs"] as string);
+  const saved = JSON.parse(patches[0]["audio_outputs_stamp"] as string);
   expect(saved[0].delay_ms).toBe(25);
   expect(saved[1].asio.channels).toEqual([2, 1]);
   expect(realConsoleErrors()).toEqual([]);
@@ -887,7 +887,7 @@ test("a removed row's unreadable field does not refuse the new row that takes it
   await rows.nth(0).locator('[data-testid="audio-output-vban-host"]').fill("dev1.lan");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  expect(JSON.parse(patches[0]["audio_outputs"] as string)[0].delay_ms).toBe(85);
+  expect(JSON.parse(patches[0]["audio_outputs_stamp"] as string)[0].delay_ms).toBe(85);
   expect(realConsoleErrors()).toEqual([]);
 });
 
@@ -905,7 +905,7 @@ test("Uložené goes away at the next edit (#233 release review)", async ({ page
 });
 
 test("a waiting VBAN output reads its reason in Slovak (#233 release review)", async ({ page, request }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: TWO } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: TWO } });
   expect(seeded.status()).toBe(204);
   await request.post("/__mock/vban-state", {
     data: { id: "out-2", reason_code: "unresolved", reason: "failed to lookup address information" },
@@ -929,7 +929,7 @@ const DVS_ENTRY = JSON.stringify([
 
 async function seedAsio(request: APIRequestContext, networkRate: string) {
   const seeded = await request.patch("/api/v1/settings", {
-    data: { audio_outputs: DVS_ENTRY, audio_network_rate: networkRate },
+    data: { audio_outputs_stamp: DVS_ENTRY, audio_network_rate: networkRate },
   });
   expect(seeded.status()).toBe(204);
 }
@@ -1056,7 +1056,7 @@ test("a Dante output: starts off, needs its address, saves and reloads as saved 
   await row.locator('[data-testid="audio-output-dante-ip"]').fill("10.77.9.210");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  const saved = JSON.parse(patches[patches.length - 1].audio_outputs);
+  const saved = JSON.parse(patches[patches.length - 1].audio_outputs_stamp);
   expect(saved).toEqual([
     {
       id: "out-1",
@@ -1082,7 +1082,7 @@ test("a running Dante output reads as Dante, with the stack's figures (#285)", a
   request,
 }) => {
   const seeded = await request.patch("/api/v1/settings", {
-    data: { audio_outputs: DANTE_ENTRY, audio_network_rate: "96000" },
+    data: { audio_outputs_stamp: DANTE_ENTRY, audio_network_rate: "96000" },
   });
   expect(seeded.status()).toBe(204);
   await openSettings(page);
@@ -1108,7 +1108,7 @@ test("a running Dante output reads as Dante, with the stack's figures (#285)", a
 
 test("a Dante output on a 48 kHz network converts nothing (#285)", async ({ page, request }) => {
   const seeded = await request.patch("/api/v1/settings", {
-    data: { audio_outputs: DANTE_ENTRY, audio_network_rate: "48000" },
+    data: { audio_outputs_stamp: DANTE_ENTRY, audio_network_rate: "48000" },
   });
   expect(seeded.status()).toBe(204);
   await openSettings(page);
@@ -1119,7 +1119,7 @@ test("a Dante output on a 48 kHz network converts nothing (#285)", async ({ page
 
 test("a waiting Dante output says why, in Dante's words (#285)", async ({ page, request }) => {
   const seeded = await request.patch("/api/v1/settings", {
-    data: { audio_outputs: DANTE_ENTRY },
+    data: { audio_outputs_stamp: DANTE_ENTRY },
   });
   expect(seeded.status()).toBe(204);
   const held = await request.post("/__mock/asio-state", {

@@ -378,7 +378,7 @@ export function deviceLatencyFailures(o: OutputStatus): string[] {
 export const LV1_HOST = "lv1.lan";
 export const LV1_PORT = 6980;
 
-/** A stored `audio_outputs` entry, as far as this check reads it. */
+/** A stored `audio_outputs_stamp` entry, as far as this check reads it. */
 export interface StoredOutput {
   id: string;
   type: string;

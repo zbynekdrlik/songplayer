@@ -429,7 +429,7 @@ fn log_seeded(moved: Option<&(String, String)>) {
         info!(
             %before,
             %after,
-            "audio outputs: the delays count from the stamp now, each output at its old instant (the old list is kept in audio_outputs_before_stamp)"
+            "audio outputs: the delays count from the stamp now, each output at its old instant (stored in audio_outputs_stamp; audio_outputs stays as older versions read it)"
         );
     }
 }

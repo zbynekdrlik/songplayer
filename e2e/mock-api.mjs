@@ -418,7 +418,7 @@ const settings = {
   // `speaker` = the speaker's own voice. `dub_model` is deliberately absent so
   // the form shows its default.
   dub_voice: "speaker",
-  // #233: audio_outputs / audio_network_rate are absent (an empty list,
+  // #233: audio_outputs_stamp / audio_network_rate are absent (an empty list,
   // 48 kHz), as on a box that never had VBAN.
   // #212: the ndi_input_* keys are absent too (the input is off, no source).
   // #215: the program_* transition keys are absent too (the default 300 ms fade).
@@ -1369,22 +1369,28 @@ function shownId(id) {
     .join("");
 }
 function outputsRefusal(body) {
+  // #289 (`sp_core::audio_delay::checked`): an older version's keys.
+  for (const key of ["audio_low_latency", "audio_outputs"]) {
+    if (body[key] !== undefined) {
+      return `${key} is kept as it was for older versions of SongPlayer and is not written any more: reload the page (the outputs are in audio_outputs_stamp)`;
+    }
+  }
   if (
     body.audio_network_rate !== undefined &&
     !MOCK_RATES.includes(Number(String(body.audio_network_rate).trim()))
   ) {
     return `audio_network_rate must be one of ${MOCK_RATES.join(", ")}`;
   }
-  if (body.audio_outputs === undefined || String(body.audio_outputs).trim() === "") {
+  if (body.audio_outputs_stamp === undefined || String(body.audio_outputs_stamp).trim() === "") {
     return null;
   }
   let list;
   try {
-    list = JSON.parse(body.audio_outputs);
+    list = JSON.parse(body.audio_outputs_stamp);
   } catch {
-    return "audio_outputs is not a JSON list (line 1, column 0)";
+    return "audio_outputs_stamp is not a JSON list (line 1, column 0)";
   }
-  if (!Array.isArray(list)) return "audio_outputs is not a JSON list (line 1, column 0)";
+  if (!Array.isArray(list)) return "audio_outputs_stamp is not a JSON list (line 1, column 0)";
   // The cases the dashboard can send, in the server's order and words: first
   // every entry read field by field (`audio_out_config::entry`: id, type,
   // its type's block — vban: host, port; asio: driver, channels — then
@@ -1418,14 +1424,14 @@ function outputsRefusal(body) {
   // entry's host and port (an ASIO entry's driver and channels) before its
   // duplicate check, then a driver an earlier ASIO entry names (not the id,
   // name, rate or stream checks: the dashboard validates those).
-  if (list.length > 16) return `audio_outputs has ${list.length} entries (at most 16)`;
+  if (list.length > 16) return `audio_outputs_stamp has ${list.length} entries (at most 16)`;
   for (const [kind, max] of [
     ["vban", 8],
     ["asio", 4],
     ["dante", 1],
   ]) {
     const count = list.filter((e) => e.type === kind).length;
-    if (count > max) return `audio_outputs has ${count} ${kind} entries (at most ${max})`;
+    if (count > max) return `audio_outputs_stamp has ${count} ${kind} entries (at most ${max})`;
   }
   const seen = new Set();
   const drivers = new Set();
@@ -3201,7 +3207,7 @@ function mockPhaseUs(stored, fallback) {
 function mockStoredOutputs() {
   let list = [];
   try {
-    list = JSON.parse(settings.audio_outputs || "[]");
+    list = JSON.parse(settings.audio_outputs_stamp || "[]");
   } catch {
     list = [];
   }

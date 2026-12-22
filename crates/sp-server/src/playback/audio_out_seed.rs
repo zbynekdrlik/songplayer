@@ -11,31 +11,34 @@
 //! it knows the figure (`asio_out_delay.rs`) and [`settle`] writes it, for an
 //! enabled entry minutes and for a disabled one months later.
 //!
-//! **Once.** [`seed_outputs`] is one transaction: the list, the marker
-//! ([`SETTING_AUDIO_DELAY_MODEL`]), a copy of the old list and the end of
-//! `audio_low_latency`. A crash leaves all of it or none; with the marker
-//! there nothing is converted again, so an output added later keeps the
-//! number it was given. Until the marker is written (a database that refuses
-//! the write) [`present`] converts what is read, so no output plays at
+//! **Once, into a key of its own.** [`seed_outputs`] writes the moved list to
+//! [`SETTING_AUDIO_OUTPUTS`] (`[]` on a box with none): that key's presence
+//! says the move ran, nothing is converted again, and an output added later
+//! keeps the number it was given. Until it is written (a database that
+//! refuses the write) [`present`] converts what is read, so no output plays at
 //! another instant meanwhile.
 //!
-//! **Rollback.** An older version skips an entry whose delay has a fraction:
-//! put the value of [`SETTING_AUDIO_OUTPUTS_BEFORE_STAMP`] back into
-//! `audio_outputs` and delete the marker first.
+//! **An older version on the same database** (a build deployed over this one)
+//! reads its own rows, `audio_outputs` and `audio_low_latency`: they are never
+//! written here, so it plays every output it knows as it did, without a step
+//! by hand. Under one key it would skip each entry whose delay has a fraction:
+//! silence. What is changed here afterwards it does not see, nor this version
+//! what it changes there.
+//!
+//! Both writers hold the settings' write lock (`playlist_fx::WRITES`): a
+//! config `PUT` (`crate::rig`) reads the list and stores it whole.
 
 use std::collections::BTreeMap;
 
 use serde_json::value::RawValue;
-use sp_core::audio_delay::{
-    DELAY_MODEL_STAMP, LEGACY_LOW_LATENCY_KEY, SETTING_AUDIO_DELAY_MODEL,
-    SETTING_AUDIO_OUTPUTS_BEFORE_STAMP, in_range,
-};
+use sp_core::audio_delay::{LEGACY_AUDIO_OUTPUTS_KEY, LEGACY_LOW_LATENCY_KEY, in_range};
 use sp_core::audio_outputs::{OutputEntry, OutputType, PROGRAM_RATE, RateChoice, effective_rate};
 use sp_core::config::{SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS, audio_network_rate};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::SqlitePool;
 
 use crate::playback::asio_out::round_ms;
 use crate::playback::audio_out_config::parse_stored;
+use crate::playback::playlist_fx::WRITES;
 use crate::playback::vban_rate::conversion_delay_frames;
 
 /// What a VBAN output hid until step 4, ms: two grid slots.
@@ -121,13 +124,13 @@ pub fn seeded(raw: &str, network_rate: u32, low_latency: bool) -> String {
 struct Rows(Vec<(String, String)>);
 
 impl Rows {
-    async fn read<'e>(db: impl sqlx::Executor<'e, Database = Sqlite>) -> Result<Self, sqlx::Error> {
+    async fn read(pool: &SqlitePool) -> Result<Self, sqlx::Error> {
         sqlx::query_as("SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)")
-            .bind(SETTING_AUDIO_DELAY_MODEL)
             .bind(SETTING_AUDIO_OUTPUTS)
+            .bind(LEGACY_AUDIO_OUTPUTS_KEY)
             .bind(SETTING_AUDIO_NETWORK_RATE)
             .bind(LEGACY_LOW_LATENCY_KEY)
-            .fetch_all(db)
+            .fetch_all(pool)
             .await
             .map(Self)
     }
@@ -139,24 +142,19 @@ impl Rows {
             .map(|(_, v)| v.as_str())
     }
 
-    /// The move has run.
-    fn done(&self) -> bool {
-        self.get(SETTING_AUDIO_DELAY_MODEL).is_some()
-    }
-
     fn network_rate(&self) -> u32 {
         audio_network_rate(self.get(SETTING_AUDIO_NETWORK_RATE))
     }
 
     /// The list, counted from the stamp whether the move has run or not.
     fn list(&self) -> Option<String> {
-        let raw = self.get(SETTING_AUDIO_OUTPUTS)?;
-        if self.done() {
-            return Some(raw.to_string());
+        if let Some(moved) = self.get(SETTING_AUDIO_OUTPUTS) {
+            return Some(moved.to_string());
         }
         let low = self
             .get(LEGACY_LOW_LATENCY_KEY)
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        let raw = self.get(LEGACY_AUDIO_OUTPUTS_KEY)?;
         Some(seeded(raw, self.network_rate(), low))
     }
 }
@@ -167,40 +165,22 @@ pub async fn present(pool: &SqlitePool) -> Result<(Option<String>, u32), sqlx::E
     Ok((rows.list(), rows.network_rate()))
 }
 
-async fn store(
-    tx: &mut Transaction<'_, Sqlite>,
-    key: &str,
-    value: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
-        .bind(key)
-        .bind(value)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
 /// The move (see the module doc); the outputs task runs it at its start.
 /// `Some((before, after))` when it moved a list now.
 pub async fn seed_outputs(pool: &SqlitePool) -> Result<Option<(String, String)>, sqlx::Error> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let rows = Rows::read(&mut *tx).await?;
-    if rows.done() {
+    let _held = WRITES.lock().await;
+    let rows = Rows::read(pool).await?;
+    let list = rows.list();
+    let done = sqlx::query("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)")
+        .bind(SETTING_AUDIO_OUTPUTS)
+        .bind(list.as_deref().unwrap_or("[]"))
+        .execute(pool)
+        .await?;
+    if done.rows_affected() == 0 {
         return Ok(None);
     }
-    let before = rows.get(SETTING_AUDIO_OUTPUTS).map(str::to_string);
-    let moved = before.zip(rows.list());
-    if let Some((before, after)) = &moved {
-        store(&mut tx, SETTING_AUDIO_OUTPUTS_BEFORE_STAMP, before).await?;
-        store(&mut tx, SETTING_AUDIO_OUTPUTS, after).await?;
-    }
-    store(&mut tx, SETTING_AUDIO_DELAY_MODEL, DELAY_MODEL_STAMP).await?;
-    sqlx::query("DELETE FROM settings WHERE key = ?")
-        .bind(LEGACY_LOW_LATENCY_KEY)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(moved)
+    let before = rows.get(LEGACY_AUDIO_OUTPUTS_KEY).map(str::to_string);
+    Ok(before.zip(list))
 }
 
 /// The list `raw` with `entry`'s delay counted from the stamp (`stamp_ms`):
@@ -229,27 +209,22 @@ pub fn settled(raw: &str, entry: &OutputEntry, stamp_ms: f64) -> Option<String> 
     serde_json::to_string(&items).ok()
 }
 
-/// Write `entry`'s settled delay into the stored list; whether it was. A list
-/// saved in between wins: the next pass tries again.
+/// Write `entry`'s settled delay into the stored list; whether it was.
 pub async fn settle(
     pool: &SqlitePool,
     entry: &OutputEntry,
     stamp_ms: f64,
 ) -> Result<bool, sqlx::Error> {
+    let _held = WRITES.lock().await;
     let rows = Rows::read(pool).await?;
-    let Some(raw) = rows.get(SETTING_AUDIO_OUTPUTS).filter(|_| rows.done()) else {
+    let Some(raw) = rows.get(SETTING_AUDIO_OUTPUTS) else {
         return Ok(false);
     };
     let Some(text) = settled(raw, entry, stamp_ms) else {
         return Ok(false);
     };
-    let done = sqlx::query("UPDATE settings SET value = ? WHERE key = ? AND value = ?")
-        .bind(text)
-        .bind(SETTING_AUDIO_OUTPUTS)
-        .bind(raw)
-        .execute(pool)
-        .await?;
-    Ok(done.rows_affected() > 0)
+    crate::db::models::set_setting(pool, SETTING_AUDIO_OUTPUTS, &text).await?;
+    Ok(true)
 }
 
 #[cfg(test)]

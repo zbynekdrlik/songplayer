@@ -14,7 +14,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::audio_delay::{self, DEFAULT_DELAY_MS};
-use crate::config::DEFAULT_VBAN_STREAM_NAME;
+use crate::config::{DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_OUTPUTS};
 
 /// #233 ruling 4 (after release 0.74.0): the keys #210 kept its VBAN output
 /// in — `vban_enabled`, `vban_stream_name`, `vban_targets` — are no settings
@@ -446,12 +446,12 @@ impl fmt::Display for ListError {
             Self::TooMany { count } => {
                 write!(
                     f,
-                    "audio_outputs has {count} entries (at most {MAX_OUTPUTS})"
+                    "{SETTING_AUDIO_OUTPUTS} has {count} entries (at most {MAX_OUTPUTS})"
                 )
             }
             Self::TooManyOfType { kind, count, max } => write!(
                 f,
-                "audio_outputs has {count} {} entries (at most {max})",
+                "{SETTING_AUDIO_OUTPUTS} has {count} {} entries (at most {max})",
                 kind.as_str()
             ),
             Self::Entry(e) => fmt::Display::fmt(e, f),

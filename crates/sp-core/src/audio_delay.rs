@@ -14,6 +14,7 @@
 use serde::Serializer;
 
 use crate::audio_outputs::OutputEntry;
+use crate::config::SETTING_AUDIO_OUTPUTS;
 
 /// The longest delay, ms: the 2000 of before, with room for what was hidden.
 pub const MAX_DELAY_MS: f64 = 2_500.0;
@@ -25,13 +26,10 @@ pub const DEFAULT_DELAY_MS: f64 = 85.0;
 pub const MIN_DANTE_LATENCY_MS: u32 = 6;
 pub const MAX_DANTE_LATENCY_MS: u32 = 100;
 
-/// The settings key that says `audio_outputs` counts from the stamp.
-pub const SETTING_AUDIO_DELAY_MODEL: &str = "audio_delay_model";
-/// Its value.
-pub const DELAY_MODEL_STAMP: &str = "stamp";
-/// The list as it was before the move (for a rollback by hand).
-pub const SETTING_AUDIO_OUTPUTS_BEFORE_STAMP: &str = "audio_outputs_before_stamp";
-/// The deleted low-latency switch (#289): read once by the move.
+/// The outputs as older versions keep them, and their low-latency switch:
+/// read once by the move and never written, so an older version that runs on
+/// this database again plays every output as it did.
+pub const LEGACY_AUDIO_OUTPUTS_KEY: &str = "audio_outputs";
 pub const LEGACY_LOW_LATENCY_KEY: &str = "audio_low_latency";
 
 /// The delay field's hint.
@@ -52,6 +50,17 @@ pub const RANGE_EN: &str = "must be a number from 0 to 2500 ms";
 pub const RANGE_SK: &str = "musí byť číslo od 0 do 2500 ms";
 pub const DANTE_RANGE_EN: &str = "must be a whole number from 6 to 100 ms";
 pub const DANTE_RANGE_SK: &str = "musí byť celé číslo od 6 do 100 ms";
+
+/// The settings PATCH check: an older version's keys are refused (a dashboard
+/// tab loaded from it saves them), every other key passes.
+pub fn checked(key: &str, value: &str) -> Result<String, String> {
+    if matches!(key, LEGACY_AUDIO_OUTPUTS_KEY | LEGACY_LOW_LATENCY_KEY) {
+        return Err(format!(
+            "{key} is kept as it was for older versions of SongPlayer and is not written any more: reload the page (the outputs are in {SETTING_AUDIO_OUTPUTS})"
+        ));
+    }
+    Ok(value.to_string())
+}
 
 /// Shorter than the least delay by more than the rounding of a stored one.
 const ROUNDING_MS: f64 = 0.01;
