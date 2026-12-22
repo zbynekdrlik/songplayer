@@ -247,3 +247,14 @@ fn a_long_number_sent_back_is_no_change() {
     }
     assert!(off > 0, "serde_json's parse would have failed this");
 }
+
+/// serde says what it wanted: the parser's own words, for whoever reads the
+/// error while changing it.
+#[test]
+fn a_value_that_is_no_object_is_refused_as_one() {
+    let error = serde_json::from_str::<Members>("7").err().unwrap();
+    assert!(
+        error.to_string().contains("expected a JSON object"),
+        "{error}"
+    );
+}
