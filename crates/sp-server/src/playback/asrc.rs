@@ -34,9 +34,13 @@
 //! Allocation-free after `new` (dstack's `process` allocates nothing; the
 //! adapter's buffers are its own).
 //!
-//! `Splice`: the priming and a hard re-centre on the resampler's output (the
-//! card's rate): a 5 ms fade out, the inserted silence or the skipped frames,
-//! a 5 ms fade in — never a click. It holds back its last 5 ms so a fade-out
+//! `Splice`: the priming, a hard re-centre and a late block's silence (#289,
+//! `asio_out_feed.rs`) on the resampler's output (the card's rate): a 5 ms fade out, the inserted silence or the skipped frames,
+//! a 5 ms fade in — never a click. Where the program itself jumped (its first
+//! block, a missing boundary), the resampler still gives the old program's
+//! end, then the change, over its whole window (5.3 ms at any rate): that is
+//! muted and the fade in starts behind it ([`Splice::mute_change`]; before, the
+//! change stood half way up the fade in, a click). It holds back its last 5 ms so a fade-out
 //! can still reach audio not yet in the ring (a constant 5 ms of latency,
 //! counted in the servo's `buffered_frames`). dstack has no splice: it stays
 //! SongPlayer's.
@@ -147,6 +151,13 @@ impl Asrc {
         self.inner.delay_frames()
     }
 
+    /// The frames of a block's output that a change of the program at the
+    /// block's start can be heard in: the filter's whole window, both sides
+    /// of the delay.
+    pub fn change_frames(&self) -> usize {
+        2 * self.delay_frames()
+    }
+
     /// The most frames one block can give.
     pub fn max_out_frames(&self) -> usize {
         self.max_out
@@ -160,6 +171,8 @@ pub struct Splice {
     out: Vec<f32>,
     insert: usize,
     skip: usize,
+    /// Frames of the coming audio still to mute (a change of the program).
+    change: usize,
     fade_in_left: usize,
     muted: bool,
 }
@@ -178,6 +191,7 @@ impl Splice {
             out: Vec::with_capacity((fade + max_insert_frames + max_block_frames) * VBAN_CHANNELS),
             insert: 0,
             skip: 0,
+            change: 0,
             fade_in_left: 0,
             muted: false,
         }
@@ -198,6 +212,13 @@ impl Splice {
         self.skip += frames;
     }
 
+    /// The program changes within the first `frames` of the coming audio
+    /// ([`Asrc::change_frames`]): a fade out before them, muted in their own
+    /// place (no latency), the fade in after them.
+    pub fn mute_change(&mut self, frames: usize) {
+        self.change = frames;
+    }
+
     /// Frames still to skip: a skip longer than one block runs over several
     /// (the servo's observation counts them out of the buffered frames).
     pub fn pending_skip_frames(&self) -> usize {
@@ -208,7 +229,7 @@ impl Splice {
     pub fn process(&mut self, input: &[f32]) -> &[f32] {
         let fade = self.fade;
         self.out.clear();
-        if (self.insert > 0 || self.skip > 0) && !self.muted {
+        if (self.insert > 0 || self.skip > 0 || self.change > 0) && !self.muted {
             for (i, frame) in self
                 .hold
                 .as_chunks_mut::<VBAN_CHANNELS>()
@@ -228,6 +249,12 @@ impl Splice {
         let skipped = (self.skip * VBAN_CHANNELS).min(input.len());
         self.skip -= skipped / VBAN_CHANNELS;
         let rest = &input[skipped..];
+        // What is skipped of the change needs no muting.
+        self.change = self.change.saturating_sub(skipped / VBAN_CHANNELS);
+        let changed = (self.change * VBAN_CHANNELS).min(rest.len());
+        self.change -= changed / VBAN_CHANNELS;
+        self.out.resize(self.out.len() + changed, 0.0);
+        let rest = &rest[changed..];
         let start = self.out.len();
         self.out.extend_from_slice(rest);
         if self.muted && self.skip == 0 && !rest.is_empty() {

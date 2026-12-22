@@ -45,6 +45,10 @@ use crate::playback::vban_rate::{fft_delay_frames, low_latency_delay_frames};
 #[path = "output_gain.rs"]
 pub mod output_gain;
 use output_gain::GainStage;
+/// #289 step 3: how early an output's blocks come.
+#[path = "output_margin.rs"]
+pub mod output_margin;
+use output_margin::MarginStatus;
 
 pub const STATE_RUNNING: &str = "running";
 pub const STATE_OPENING: &str = "opening";
@@ -136,6 +140,9 @@ pub struct OutputStatus {
     /// VBAN, whose receiver's buffer SongPlayer cannot read, and before an
     /// ASIO / Dante device's first open.
     pub device_latency_ms: Option<f64>,
+    /// #289 step 3: how early the blocks reached the output over the last
+    /// minute, µs; `None` before any.
+    pub margin_us: Option<MarginStatus>,
     pub blocks_sent: u64,
     pub blocks_dropped: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -282,6 +289,7 @@ impl RunningOutput {
                 out.is_some_and(|out| out.low_latency()),
             ),
             device_latency_ms: None,
+            margin_us: telemetry.as_ref().and_then(|s| s.margin_us),
             blocks_sent: telemetry.as_ref().map_or(0, |s| s.blocks_sent),
             blocks_dropped: telemetry.as_ref().map_or(0, |s| s.blocks_dropped),
             vban: telemetry,
@@ -332,6 +340,7 @@ impl RunningOutput {
             gain_limited_frames: 0,
             latency_ms: status.as_ref().map_or(0.0, |s| s.latency_ms),
             device_latency_ms: status.as_ref().and_then(|s| s.device_latency_ms),
+            margin_us: status.as_ref().and_then(|s| s.margin_us),
             blocks_sent: snap.as_ref().map_or(0, |s| s.blocks_sent),
             blocks_dropped: snap.as_ref().map_or(0, |s| s.blocks_dropped),
             vban: None,
@@ -422,6 +431,17 @@ impl AudioOutputs {
             };
             stage.set_target_db(gain);
             sink.push(stage.apply(block));
+        }
+    }
+
+    /// #289 step 3: the block of `due_100ns` was handed over at `now_100ns`:
+    /// every VBAN output's margin (an ASIO / Dante worker reads its own off
+    /// its ring).
+    pub fn note_handed(&self, due_100ns: i64, now_100ns: i64) {
+        for o in self.running().iter() {
+            if let Some(OutputSink::Vban(out)) = &o.sink {
+                out.note_handed(due_100ns, now_100ns);
+            }
         }
     }
 

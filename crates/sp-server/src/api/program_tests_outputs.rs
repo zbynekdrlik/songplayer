@@ -287,7 +287,8 @@ async fn an_asio_entry_off_windows_waits_and_says_why() {
         "resets",
         "offset_ms",
         "slew_eta_s",
-        "cushion_ms",
+        "late_blocks",
+        "thin_margins",
         "hard_recentres",
         "last_hard_recentre",
         "overflows",
@@ -307,8 +308,8 @@ async fn an_asio_entry_off_windows_waits_and_says_why() {
     // #289 step 0: never opened (off Windows): no device latency yet, the
     // key present as null.
     assert!(
-        o.get("device_latency_ms").is_some(),
-        "outputs[i].device_latency_ms"
+        o.get("device_latency_ms").is_some() && o.get("margin_us").is_some(),
+        "outputs[i].device_latency_ms, margin_us (#289 step 3)"
     );
     assert_eq!(
         (&o["device_latency_ms"], &a["device_latency_ms"]),

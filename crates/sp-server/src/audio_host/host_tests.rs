@@ -561,16 +561,20 @@ fn the_host_refuses_a_frame_out_of_the_protocol() {
         on_frame(&mut s, &env, add(1)),
         Err("a frame before the hello".into())
     );
-    let other = Frame::Control(Control::Hello {
-        protocol: 1,
-        anchor: Anchor::default(),
-    });
-    assert_eq!(
-        on_frame(&mut s, &env, other),
-        Err(format!(
-            "SongPlayer speaks protocol 1, this host {PROTOCOL}"
-        ))
-    );
+    // 2: the status had other fields before #289 step 3; a mixed install
+    // must fail here, by name, not at the first status.
+    for old in [1, 2] {
+        let other = Frame::Control(Control::Hello {
+            protocol: old,
+            anchor: Anchor::default(),
+        });
+        assert_eq!(
+            on_frame(&mut s, &env, other),
+            Err(format!(
+                "SongPlayer speaks protocol {old}, this host {PROTOCOL}"
+            ))
+        );
+    }
     assert_eq!(on_frame(&mut s, &env, hello(Anchor::default())), Ok(()));
     assert_eq!(
         on_frame(&mut s, &env, block),

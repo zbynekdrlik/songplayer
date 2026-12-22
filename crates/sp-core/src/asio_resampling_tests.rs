@@ -58,6 +58,7 @@ fn the_time_left_is_seconds_under_two_minutes_then_minutes() {
 fn a_faults_cause_reads_in_slovak() {
     assert_eq!(fault_cause_sk("deficit"), "v zásobníku chýbal zvuk");
     assert_eq!(fault_cause_sk("excess"), "zásobník by pretiekol");
+    assert_eq!(fault_cause_sk("missing"), "chýbal kúsok programu");
     assert_eq!(fault_cause_sk("later"), "neznámy dôvod");
 }
 
@@ -69,6 +70,7 @@ fn running() -> AsioFigures {
     AsioFigures {
         latency_ms: 70.7,
         underruns: 0,
+        late_blocks: 0,
         hard_recentres: 0,
         driver_rate: 96_000,
         rate_ppm: 0.4,
@@ -76,7 +78,6 @@ fn running() -> AsioFigures {
         ppm: 0.4,
         offset_ms: 0.0,
         slew_eta_s: None,
-        cushion_ms: 0.0,
         last_fault: None,
         resyncs: 0,
     }
@@ -170,6 +171,7 @@ fn a_slewing_output_with_a_fault_reads_what_works_and_what_failed() {
     let f = AsioFigures {
         latency_ms: 0.0,
         underruns: 3,
+        late_blocks: 0,
         hard_recentres: 2,
         driver_rate: 44_100,
         rate_ppm: -0.83,
@@ -177,7 +179,6 @@ fn a_slewing_output_with_a_fault_reads_what_works_and_what_failed() {
         ppm: -0.66,
         offset_ms: 12.34,
         slew_eta_s: Some(44.6),
-        cushion_ms: 0.0,
         last_fault: Some(LastFault {
             cause: "deficit".into(),
             ms: 65.04,
@@ -221,32 +222,25 @@ fn a_slewing_output_with_a_fault_reads_what_works_and_what_failed() {
     );
 }
 
-/// #233 (comment 6056680979, Q1): the excess an underrun left is kept as
-/// a reserve, not drained — the slew chip says so (from a reserve that
-/// shows in tenths) instead of "v cieli"; an offset the ratio drains is
-/// named first.
+/// #289: blocks that did not come in time show on the first line, before
+/// the resyncs, with their own tooltip; none, no chip.
 #[test]
-fn a_kept_reserve_reads_as_one() {
-    let reserve = |cushion_ms| {
-        let f = AsioFigures {
-            cushion_ms,
-            ..running()
-        };
-        asio_resampling_chips(&f)[3].text.clone()
-    };
-    assert_eq!(reserve(13.33), "drží rezervu +13,3 ms po výpadku");
-    assert_eq!(reserve(0.06), "drží rezervu +0,1 ms po výpadku");
-    assert_eq!(reserve(0.04), "oneskorenie v cieli");
-    let draining = AsioFigures {
-        cushion_ms: 20.0,
-        offset_ms: 5.0,
-        slew_eta_s: Some(30.0),
+fn late_blocks_show_on_the_first_line_once_there_was_one() {
+    let f = AsioFigures {
+        late_blocks: 2,
+        resyncs: 1,
         ..running()
     };
+    let chips = asio_state_chips("beží", &f);
     assert_eq!(
-        asio_resampling_chips(&draining)[3].text,
-        "dorovnáva odchýlku +5,0 ms · ešte asi 30 s"
+        texts(&chips)[3..],
+        [
+            ("asio-faults", "núdzové skoky 0"),
+            ("asio-late-blocks", "oneskorené bloky 2"),
+            ("asio-resyncs", "resynchronizácie ovládača 1"),
+        ]
     );
+    assert_eq!(chips[4].title.as_deref(), Some(LATE_TIP));
 }
 
 /// The program's own rate needs no conversion; a correction that rounds to

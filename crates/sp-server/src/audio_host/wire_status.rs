@@ -25,6 +25,7 @@ use crate::playback::asio_loop::{LoopEvent, LoopStatus};
 use crate::playback::asio_out::{AsioSnapshot, AsioStatus, HardRecentre, LateCallback};
 use crate::playback::asio_state::Reason;
 use crate::playback::asrc_servo::Recentre;
+use crate::playback::audio_out::output_margin::MarginStatus;
 use crate::playback::audio_out::{STATE_DISABLED, STATE_OPENING, STATE_RUNNING, STATE_WAITING};
 
 /// `AsioSnapshot` on the pipe.
@@ -57,8 +58,11 @@ pub struct WireStatus {
     pub device_latency_ms: Option<f64>,
     pub offset_ms: f64,
     pub slew_eta_s: Option<f64>,
-    pub cushion_ms: f64,
     pub underruns: u64,
+    /// #289 step 3.
+    pub late_blocks: u64,
+    pub thin_margins: u64,
+    pub margin_us: Option<MarginStatus>,
     pub resets: u64,
     pub hard_recentres: u64,
     pub last_hard_recentre: Option<WireHard>,
@@ -93,6 +97,7 @@ pub enum WireCause {
     Prime,
     Deficit,
     Excess,
+    Missing,
 }
 
 /// Every sample type a driver can run (`AsioSample`), to read its name back.
@@ -153,6 +158,7 @@ impl WireCause {
         match word {
             "prime" => Self::Prime,
             "excess" => Self::Excess,
+            "missing" => Self::Missing,
             _ => Self::Deficit,
         }
     }
@@ -162,6 +168,7 @@ impl WireCause {
             Self::Prime => Recentre::Prime.as_str(),
             Self::Deficit => Recentre::Deficit.as_str(),
             Self::Excess => Recentre::Excess.as_str(),
+            Self::Missing => Recentre::Missing.as_str(),
         }
     }
 }
@@ -190,8 +197,10 @@ impl WireSnapshot {
                 device_latency_ms: t.device_latency_ms.map(finite),
                 offset_ms: finite(t.offset_ms),
                 slew_eta_s: t.slew_eta_s.map(finite),
-                cushion_ms: finite(t.cushion_ms),
                 underruns: t.underruns,
+                late_blocks: t.late_blocks,
+                thin_margins: t.thin_margins,
+                margin_us: t.margin_us,
                 resets: t.resets,
                 hard_recentres: t.hard_recentres,
                 last_hard_recentre: t.last_hard_recentre.map(|h| WireHard {
@@ -243,8 +252,10 @@ impl WireSnapshot {
                 device_latency_ms: t.device_latency_ms,
                 offset_ms: t.offset_ms,
                 slew_eta_s: t.slew_eta_s,
-                cushion_ms: t.cushion_ms,
                 underruns: t.underruns,
+                late_blocks: t.late_blocks,
+                thin_margins: t.thin_margins,
+                margin_us: t.margin_us,
                 resets: t.resets,
                 hard_recentres: t.hard_recentres,
                 last_hard_recentre: t.last_hard_recentre.map(|h| HardRecentre {

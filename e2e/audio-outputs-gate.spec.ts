@@ -137,6 +137,7 @@ const dvs = (blocks: number, over: Partial<OutputStatus> = {}, asio: Partial<Asi
     sample_type: "Int32LSB",
     ppm: 3.2,
     underruns: 0,
+    late_blocks: 0,
     resets: 0,
     hard_recentres: 0,
     resyncs: 0,
@@ -159,12 +160,13 @@ test.describe("ASIO gate (#233)", () => {
     const bad = dvs(
       1000,
       { state: "waiting", reason: "the driver asked for a reset", rate: 48000, latency_ms: 0 },
-      { underruns: 4, resets: 1, hard_recentres: 2, ppm: 301 },
+      { underruns: 4, late_blocks: 3, resets: 1, hard_recentres: 2, ppm: 301 },
     );
     expect(asioGateFailures(dvs(100), bad)).toEqual([
       "the ASIO output is waiting (the driver asked for a reset)",
       "it runs at 48000 Hz, the driver at 96000 Hz",
       "4 underruns in the window",
+      "3 late blocks in the window",
       "the driver was reopened 1 times in the window",
       "2 hard re-centres in the window",
       "its correction is 301 ppm (bound 300)",

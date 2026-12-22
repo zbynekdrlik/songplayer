@@ -59,6 +59,7 @@ use sp_core::audio_outputs::{OutputEntry, VbanDest, effective_rate};
 use sp_core::config::DEFAULT_VBAN_STREAM_NAME;
 use tracing::{info, warn};
 
+use crate::playback::audio_out::output_margin::{HandOffs, MarginStatus};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::audio_out_queue::{BlockQueue, RunGuard, lock};
 use crate::playback::loop_stats::percentile_ceil;
@@ -71,7 +72,7 @@ use crate::playback::vban_rate::VbanRateConverter;
 use crate::playback::vban_stall::{VbanLateEvent, VbanStallLog, VbanStallWarn};
 // #224 part 2: VBAN's (and the NDI input's) wall clock and VBAN's slew live
 // in `vban_clock.rs` (review round 1: this file neared the 1000-line cap).
-pub use crate::playback::vban_clock::{RemainderSlew, VBAN_SLEW_PPM, WallVbanClock};
+pub use crate::playback::vban_clock::{RemainderSlew, VBAN_SLEW_PPM, WallVbanClock, sleep_until};
 
 /// Queue bound: the program queue's own bound — a full program catch-up (8
 /// slots) plus the block behind it, with one to spare.
@@ -291,6 +292,14 @@ pub struct VbanStatus {
     pub blocks_dropped: u64,
     /// Pairs whose audio was not one program block, sent as silence.
     pub blocks_substituted: u64,
+    /// #289 step 3: blocks handed over after their first packet was due (a
+    /// gap at the receiver, a fault), and with under 5 ms left before it.
+    pub late_blocks: u64,
+    pub thin_margins: u64,
+    /// How early the blocks were handed over in the last minute, µs; shown
+    /// as `outputs[i].margin_us`.
+    #[serde(skip)]
+    pub margin_us: Option<MarginStatus>,
     /// Packets sent more than 2 ms after their due time.
     pub late_sends: u64,
     /// #210 part 2: the worst packet's lateness (µs, `vban_stall.rs`) over
@@ -358,6 +367,9 @@ pub struct VbanOut {
     /// #233 release review: what its running thread cannot do (a rate
     /// converter rubato refused: it sends silence); shown as the reason.
     fault: Mutex<Option<String>>,
+    /// #289 step 3: its own lock, so the program's audio thread never waits
+    /// for the sending thread's counters.
+    hand_offs: Mutex<HandOffs>,
 }
 
 impl Default for VbanOut {
@@ -385,6 +397,7 @@ impl VbanOut {
             low_latency: false,
             start_error: Mutex::new(None),
             fault: Mutex::new(None),
+            hand_offs: Mutex::new(HandOffs::default()),
         }
     }
 
@@ -520,6 +533,19 @@ impl VbanOut {
         lock(&self.config).clone()
     }
 
+    /// #289 step 3: the block of `due_100ns` was handed over at `now_100ns`
+    /// (the program's timeline): its margin to its first packet, a late block
+    /// once that was already due.
+    pub fn note_handed(&self, due_100ns: i64, now_100ns: i64) {
+        let first = due_100ns + send_latency_in(self.delay_100ns, self.low_latency);
+        let margin = first - now_100ns;
+        let mut h = lock(&self.hand_offs);
+        h.came(margin);
+        if margin < 0 {
+            h.note_late();
+        }
+    }
+
     /// #233: count one sent block.
     fn record_block(&self) {
         lock(&self.stats).blocks_sent += 1;
@@ -569,6 +595,10 @@ impl VbanOut {
     pub fn status(&self) -> VbanStatus {
         let cfg = self.config();
         let s = lock(&self.stats).clone();
+        let (late_blocks, thin_margins, margin_us) = {
+            let h = lock(&self.hand_offs);
+            (h.late(), h.thin(), h.margin_us())
+        };
         VbanStatus {
             enabled: cfg.enabled,
             running: self.is_running(),
@@ -578,6 +608,9 @@ impl VbanOut {
             send_errors: s.send_errors,
             blocks_dropped: self.queue.dropped(),
             blocks_substituted: s.blocks_substituted,
+            late_blocks,
+            thin_margins,
+            margin_us,
             late_sends: s.late_sends,
             late_max_us: s.stalls.late_max_us(),
             late_events: s.stalls.late_events(),
@@ -669,27 +702,6 @@ pub fn send_latency_in(delay_100ns: i64, low_latency: bool) -> i64 {
 /// packet's planned wait (L + the delay + under a slot of packet offset).
 pub fn max_wait_in(delay_100ns: i64, low_latency: bool) -> i64 {
     4 * base_send_latency_100ns(low_latency) + delay_100ns
-}
-
-/// #233: sleep from `now_100ns` until `end_100ns` in sleeps of at most
-/// [`VBAN_SLEEP_STEP_100NS`] (under the wall's tick cap per read), reading the clock
-/// between two of them (each read ticks the wall) and planning the next from
-/// that read, so an oversleep never adds up. The read after the last sleep is
-/// the caller's.
-pub fn sleep_until(clock: &mut dyn VbanClock, now_100ns: i64, end_100ns: i64) {
-    let mut now = now_100ns;
-    for _ in 0..VBAN_WAIT_STEPS {
-        let left = end_100ns - now;
-        if left <= 0 {
-            return;
-        }
-        let step = left.min(VBAN_SLEEP_STEP_100NS);
-        clock.sleep_100ns(step);
-        if step == left {
-            return;
-        }
-        now = clock.now_100ns();
-    }
 }
 
 /// Packet-to-packet interval in µs (0 on a backward clock read).

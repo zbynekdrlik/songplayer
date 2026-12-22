@@ -223,6 +223,30 @@ fn a_second_re_centre_while_muted_fades_once() {
     assert_eq!(out[out.len() - 2], 0.5, "back at full level");
 }
 
+/// The program changes within the coming audio (the resampler's window):
+/// that much is muted in its own place, and the fade in starts behind it.
+#[test]
+fn a_change_of_the_program_is_muted_and_the_fade_in_waits_for_its_end() {
+    for skip in [0, 100, 600] {
+        let mut s = Splice::new(96_000.0, 4_800, 3_200);
+        let mut out = s.process(&[0.5f32; 6_400]).to_vec();
+        s.insert(1_000);
+        s.skip(skip);
+        s.mute_change(512);
+        // The old program for 512 frames, then the new one.
+        let mut change = vec![0.5f32; 1_024];
+        change.resize(6_400, -0.5);
+        out.extend_from_slice(s.process(&change));
+        out.extend_from_slice(s.process(&[-0.5; 6_400]));
+        assert_eq!(out.len() / 2, 3 * 3_200 + 1_000 - skip, "in its own place");
+        assert!(max_step(&out[962..]) <= FADE_STEP);
+        let muted = 512usize.saturating_sub(skip);
+        assert_eq!(silent_frames(&out), 1_001 + muted, "skip {skip}");
+        assert!(out[962..].iter().all(|x| *x <= 0.5 && *x >= -0.5));
+        assert_eq!(out[out.len() - 2], -0.5, "back at full level");
+    }
+}
+
 /// The installer ships THIRD-PARTY-NOTICES.txt; it must carry the MIT notice
 /// of the rubato this crate pins (re-copy it when the pin moves).
 #[test]
@@ -322,11 +346,11 @@ fn a_20_khz_tone_leaves_nothing_over_minus_120_dbfs_from_24_to_48_khz() {
 #[test]
 fn the_dashboards_tooltips_name_the_outputs_own_figures() {
     use crate::playback::asrc_servo::{
-        BASE_LATENCY_100NS, CUSHION_MAX_100NS, HARD_EXCESS_100NS, MAX_PPM, MAX_SLEW_PPM_PER_S,
+        BASE_LATENCY_100NS, EARLY_EDGE_100NS, LATE_EDGE_100NS, MAX_PPM, MAX_SLEW_PPM_PER_S,
         REGRESSION_LOCK_SPAN_S, REGRESSION_MIN_POINTS,
     };
     use sp_core::asio_resampling::{
-        CARD_TIP, CONVERSION_TIP, CORRECTION_TIP, FAULTS_TIP, LATENCY_TIP, SLEW_TIP,
+        CARD_TIP, CONVERSION_TIP, CORRECTION_TIP, FAULTS_TIP, LATE_TIP, LATENCY_TIP, SLEW_TIP,
     };
     let target_ms = format!("{:.1}", BASE_LATENCY_100NS as f64 / 10_000.0).replace('.', ",");
     let has = |tip: &str, figure: String| assert!(tip.contains(&figure), "{figure:?} in {tip:?}");
@@ -336,13 +360,16 @@ fn the_dashboards_tooltips_name_the_outputs_own_figures() {
         format!("s {} ms prelínaním", SPLICE_FADE_S * 1_000.0),
     );
     // Review round 4: a deficit is also a delayed output 4 slots early.
-    let edge_ms = format!("{:.1}", HARD_EXCESS_100NS as f64 / 10_000.0).replace('.', ",");
+    let edge_ms = format!("{:.1}", EARLY_EDGE_100NS as f64 / 10_000.0).replace('.', ",");
     has(FAULTS_TIP, format!("o viac ako {edge_ms} ms skôr"));
     has(CORRECTION_TIP, format!("±{MAX_PPM} ppm"));
     has(SLEW_TIP, format!("o {MAX_SLEW_PPM_PER_S} ppm za sekundu"));
-    // #233 Q1: the reserve an underrun leaves is kept up to one slot.
-    let cushion_ms = format!("{:.1}", CUSHION_MAX_100NS as f64 / 10_000.0).replace('.', ",");
-    has(SLEW_TIP, format!("najviac {cushion_ms} ms"));
+    let late_ms = format!("{:.1}", LATE_EDGE_100NS as f64 / 10_000.0).replace('.', ",");
+    has(FAULTS_TIP, format!("o viac ako {late_ms} ms neskôr"));
+    has(
+        LATE_TIP,
+        format!("s {} ms prelínaním", SPLICE_FADE_S * 1_000.0),
+    );
     has(CARD_TIP, format!("({REGRESSION_MIN_POINTS} bodov)"));
     assert_eq!(REGRESSION_LOCK_SPAN_S, 60.0, "CARD_TIP: po minúte");
     has(CARD_TIP, "po minúte".to_string());

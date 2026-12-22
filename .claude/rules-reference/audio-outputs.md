@@ -276,6 +276,85 @@ margin.
   the pre-step-2 sender, and requires the line path to give the same
   fingerprint.
 
+## The timestamped-audio rebuild, step 3: the servo with blocks a slot ahead (#289, design 6814927800, ruling 6860359169)
+
+Nothing audible moves in normal running: the target stays 66.7 ms + the
+delay (`BASE_LATENCY_100NS`), so every output's latency is what it was
+(out-4 84.5 ms). What changes is what an output does AFTER a fault. VBAN has
+no servo: it only got the margins and the ledger kinds.
+
+- **A block that has not come is ONE silence under fades**
+  (`asio_out_feed.rs::conceal`, the decisions `asio_state::conceal_frames` /
+  `conceal_wait_100ns`). When the ring is down to one callback + 2 ms
+  (`CONCEAL_GUARD_100NS`) with no block, the worker puts silence behind it
+  through the splice (its 5 ms hold fades out), 5 ms further at a time,
+  until a block comes and fades in. `step` returns the wait to that mark
+  (0.5–10 ms), so the 10 ms poll never misses it. One callback, because the
+  worker does not know the callback's phase: with a long callback the
+  silence can start up to a period before it had to. Before, the card ran
+  dry in one unfaded run (177 short callbacks for a 330 ms stall).
+  LIMIT: a buffer of 42.7 ms (2048 / 48 kHz, 4096 / 96 kHz; `buffer_note`
+  already WARNs over 11.1 ms) with blocks handed at their boundary (the NDI
+  input) gave 2 false silences in 900 s of the closed loop. No PC runs one:
+  pick a smaller buffer in the driver, there is no logic for it.
+- **A jump of the program is always under fades** (`follows`: the block's
+  stamp is not a slot after the last one's; also the first block). The
+  resampler gives the old program's last 2.7 ms and then the change after
+  any inserted silence, so `Splice::mute_change` mutes its whole window
+  (5.3 ms, in its own place, no latency) and the fade in starts behind it.
+  Before (since #233) the change stood half way up the fade in: a step of
+  0.128 for a full swing of 0.5. A hole the floor cannot see (a lag after a
+  stall, a delay) used to be spliced on unfaded (0.254); now it is faded,
+  counted in `hard_recentres` with cause `missing` and 0 ms, and shortens
+  the lag. It counts only when the latency fell by over half a slot: a step
+  of the wall moves stamp and hand-off together and is no fault.
+- **The next block after it** (`Observation::silent`): one that would play
+  EARLY (boundaries that never came) is held to the target in the same
+  silence (dstack `Controller::restart` → `Recentre::Prime`, no fault, the
+  rate fit kept); one that is LATE keeps its lag and the ratio drains it
+  (300 ppm at most: ~2 min for a slot, ~13 min for a 330 ms stall).
+- **The cushion (#233 Q1) is deleted** with `cushion_ms`,
+  `underrun_frames` and the chip "drží rezervu…": its reason (the drain
+  re-exposed the next late block) is gone with the slot of lead.
+- **The late edge is 11 slots, 366.7 ms** (`LATE_EDGE_100NS` =
+  `PROGRAM_QUEUE_BOUND` + 1; the design had kept 4): at 4 slots a 330 ms
+  stall SKIPPED 235 ms of the late audio, which the owner's later ruling
+  forbids. Over 10 slots the program's own queues drop blocks anyway. The
+  early edge stays 4 slots (`EARLY_EDGE_100NS`).
+- **The floor** is `floor_100ns(target)`: under the target − a slot + the
+  5 ms hold (at 66.7 ms the 38.3 ms it was: a missing boundary is one
+  faded insert in its own place), never over 38.3 ms, never more than the
+  early edge under the target. It is still a latency, read when a block
+  comes; the design's "frames ahead of the playhead" floor is the silence
+  above, which acts between blocks, where no observation exists.
+- **The ring** holds the target + 11 slots + the slot of lead + one block.
+  Step 2 had not grown it: a lag of almost 4 slots overflowed it (25 ms
+  dropped without a fade).
+- **Margins** (`output_margin.rs`): `outputs[i].margin_us {p50, p99, min}`
+  over the last minute (p99 = what 99 % of the blocks had at least), refreshed
+  once a second. VBAN: the hand-off to its first packet's due instant
+  (`AudioOutputs::note_handed`); ASIO / Dante: the ring in front of the card
+  less one callback, at the block (~93 ms for a playlist, ~60 ms for the
+  NDI input or a fill). Counters `late_blocks` and `thin_margins` (< 5 ms)
+  in `asio` / `vban`, the ledger's `late_blocks` (loss) and `thin_margin`
+  (risk); the ASIO gate fails on a late block in its minute. The row's chip
+  "oneskorené bloky N" shows once there was one.
+- **The closed loop** (`asrc_servo_sim_tests_ahead.rs`): blocks a slot
+  ahead, the measured lateness, on 64 / 48 kHz (dlink's app block), 128 and
+  512 / 96 kHz, 256 and 1024 / 48 kHz: 0 underruns, 0 silences, 0 hard
+  re-centres over the jitter, the pipe's 1 ms, singles to 40 ms, a start
+  pair, a cut to a source that is not ahead and back, a 300 ms delay, a
+  +33 ms step; a missing boundary one insert; a 330 ms stall one silence.
+  `asio_out_tests_stall.rs` runs the real worker, resampler and splice and
+  measures the silences and the largest step between two samples.
+- **For step 4** (seen in the sim, not shipped): at a target of 0 the
+  measured hand-off is clean with callbacks up to 5.3 ms, singles of
+  28–40 ms cost a silence each; 1024 / 48 kHz needs a target over 20 ms; a
+  target of −15 ms (a native Dante output at delay 0) is clean at 64 / 48 kHz
+  but 512 / 96 kHz takes 2 silences in 15 min. The hold is INSIDE the
+  target (a sample leaves target ms after its boundary), so the seed of
+  today's delay adds no 5 ms for it.
+
 ## The timestamped-audio rebuild, step 0: measure (#289, design 6814927800)
 
 Six steps, one deploy each (ROZHODNUTÉ 6860359169); step 0 changes
@@ -367,6 +446,9 @@ worker stall the frames still to skip can outnumber the buffered ones, and
 a `saturating_sub` read that as more to skip (review round 3: a 300 ms stall
 re-centred 15 times, 13 while a skip ran; signed: twice, none).
 
+(#289 step 3: `underrun_frames` is gone; the observation carries `silent`
+instead, see that section.)
+
 **The latency target is two grid slots (66.7 ms, VBAN's send budget) + the
 entry's `delay_ms`, NOT the spec's "2–3 driver buffers".** The program hands
 one 33 ms block per boundary, 10–33 ms late in normal operation, so a ring
@@ -399,7 +481,7 @@ ruling 7).
 
 SongPlayer's own: `SLOT_100NS` = one grid slot (333 333; was
 `GROSS_STEP_100NS`), `BASE_LATENCY_100NS` = `VBAN_SEND_LATENCY_100NS`
-(666 666), `HARD_FLOOR_100NS` 383 333 (38.3 ms, the splice's hold
+(666 666); superseded by #289 step 3 (its section): `HARD_FLOOR_100NS` 383 333 (38.3 ms, the splice's hold
 `SPLICE_FADE_S` + one slot, Q2; 166 666 before, and `HARD_DEFICIT_100NS`,
 relative to the target, before that), `HARD_EXCESS_100NS` 1 333 333 (4
 slots + 1), `CUSHION_MAX_100NS` = `SLOT_100NS` (Q1), `CALM_ZONE_MS` 1.0,
@@ -453,39 +535,9 @@ or a window mean 10 ms off). SNV's DVS had 45 such re-centres in 3.5 h
   level loop (P on the 10 s EMA, ±50; I ±3) acts alone, as before; its I
   anti-windup counts the slew. The worker builds the servo
   `.with_callback_frames(opened.buffer_frames)`.
-- **The cushion** (the main session's ruling, #233 comment 6056680979, Q1:
-  KEEP an underrun's excess, bounded; the KEPT excess over the target, not
-  the ring's ~61.7 ms headroom that "within the ring's cushion" means
-  above). An underrun makes the card play
-  silence, and the latency then stands that much over the target. Draining
-  it re-exposed the next late block (the closing lane's models: 97 / 33
-  underrun callbacks, the correction > 50 ppm off the card ~75 % of the
-  time). Now:
-  - each block's new `underrun_frames` (cumulative; the first block's count
-    is the start, a count that went back folds nothing) are folded into
-    `cushion_100ns` (dstack `played_silence`: added, at most `CUSHION_MAX_100NS` =
-    one slot);
-  - the offset slew's error is the window mean's distance from the band
-    [target, target + cushion] (dstack `band_error_ms`, branch-free: `(t − L)⁺ −
-    (L − top)⁺`; a comparison form has an equivalent `>=` mutant at the
-    top): a kept excess is not braked, what lies beyond the cap is drained
-    as before, a deficit is measured from the target itself;
-  - the level loop (P on the EMA, I) keeps the CONFIGURED target, so the
-    kept excess decays slowly through it (P ≤ 50 ppm: tens of minutes; the
-    sim's 150 ms stall still holds ~20 of its 33.3 ms 400 s later);
-  - at each window the cushion follows the mean down (dstack's window close:
-    never more than the mean held over the target, 0 at or under it); a
-    window that FOLDED an underrun keeps it whole, since its mean still
-    holds the blocks before the underrun (`folded`, taken at the close).
-    The next window cuts the overcount;
-  - a priming or a hard re-centre drops it (the latency is at the target
-    again); the hard edges stay on the configured target (the ring's
-    capacity is the target + 4 slots + one block);
-  - the status: `ServoStatus::cushion_ms` → `outputs[i].asio.cushion_ms`
-    (0 while waiting); `offset_ms` is now the distance from the band, so
-    0 while only a cushion is held, and the dashboard's slew chip reads
-    "drží rezervu +13,3 ms po výpadku" then (`sp_core::asio_resampling`,
-    shown while its tenths are not zero; a drain is named first).
+- **The cushion** (#233 comment 6056680979, Q1: up to a slot of an
+  underrun's excess kept) is DELETED since #289 step 3: the ratio drains
+  every lag whole.
 - **The last resort** (dstack `Step::Recentre`): a block whose
   latency is under 38.3 ms (`HARD_FLOOR_100NS`, the splice's 5 ms hold + one
   slot, Q2: a missing program boundary at delay 0, −33.3 ms, which with
@@ -493,9 +545,9 @@ or a window mean 10 ms off). SNV's DVS had 45 such re-centres in 3.5 h
   is ONE faded insert, counted and logged as a fault, instead of a run of
   unfaded underruns while the slew restores the ring — the owner's "last
   resort when the buffer would run dry", comment 6053850076)
-  or more than four slots off the target either way (`HARD_EXCESS_100NS`,
-  133.3 ms: over it the next block would overflow the ring, target + 4
-  slots + one block; under it a delayed output would play that early for
+  or more than four slots off the target either way (since #289 step 3 more
+  than 11 slots LATE, 366.7 ms, `LATE_EDGE_100NS`, or 4 slots, 133.3 ms,
+  EARLY, `EARLY_EDGE_100NS`: under it a delayed output would play that early for
   many minutes, review round 3: an 8-slot resync at a 300 ms delay was
   slewed for ~15 min) re-centres AT ONCE by its error, through the splice.
   The floor is ABSOLUTE (review round 2): an entry's delay raises the
@@ -514,8 +566,8 @@ or a window mean 10 ms off). SNV's DVS had 45 such re-centres in 3.5 h
   so it never reaches the floor.
 - **The first block's priming** (`Recentre::Prime`) inserts to the target the
   same way and is NO re-centre (an open or a reopen used to count one).
-- The status also shows `offset_ms` (the last window's latency outside the
-  cushion's band, positive = later) and `slew_eta_s` (`slew_eta_s`: accelerate / cruise /
+- The status also shows `offset_ms` (the last window's latency less the
+  target, positive = later) and `slew_eta_s` (`slew_eta_s`: accelerate / cruise /
   brake within the room the card's rate leaves on the side the slew works:
   300 − rate for more output, 300 + rate for less; `None` inside the calm
   zone).
@@ -586,7 +638,10 @@ plus half a block of the first ramp — derive pins from a model of rubato's
 (the plan's 300-block "±4" failed at +100 ppm by 1).
 
 **The closed-loop simulation** (`asrc_servo_sim_tests.rs`, since the
-owner's ruling; since review round 2 the observation counts the splice's
+owner's ruling; #289 step 3: the worker's silence is modelled between
+blocks, the cushion and the excess re-centres below are gone, and the
+pessimistic profile costs 14–18 silences and no underrun; since review
+round 2 the observation counts the splice's
 5 ms hold as buffered while the card plays only the ring, as the worker
 does; since Q1 the card counts its underrun frames as the worker does, a
 whole buffer per short callback once the first block primed the ring):
@@ -1001,13 +1056,13 @@ context-less `unsafe extern "system"` fn pointers. azo-sys needs bitflags
 
 **The worker** (`asio_out.rs`, `AsioWorker::step`, one thread per entry,
 `run_asio_worker`, NOT an MMCSS thread: it must never pre-empt the driver's
-own callback thread and has two slots of cushion):
+own callback thread and the ring holds two slots or more):
 
 - closed: open when the backoff allows (2 / 10 / 30 / 60 / 60 … s, a run of
   60 s resets it, the count saturates); the driver's rate (admitted 8–384 kHz),
   preferred buffer, output channels and one sample type are READ (the
   `AsioDevice` trait has no setter); a new servo, `Asrc` and `Splice` for
-  that rate; a ring of target + 4 slots + one block; start. A failed open
+  that rate; a ring of target + 11 slots + the slot of lead + one block; start. A failed open
   releases the driver and shows its reason.
 - running: each block → `Servo::observe` (the ring + the splice's 5 ms hold,
   the splice's pending skip, the hand-off lateness, the card's consumed
@@ -1160,8 +1215,7 @@ own callback thread and has two slots of cushion):
   stop or release; review round 2), and the closed run's ppm, rate_ppm,
   lock and latency are cleared (the counters and the last open's driver
   rate / sample type stay; since the ruling `offset_ms` and `slew_eta_s`,
-  and since Q1 `cushion_ms`,
-  are cleared too). EVERY counter (underruns, overloads,
+    are cleared too). EVERY counter (underruns, overloads,
   overflows, hard re-centres, resets) counts since the output was built: a
   run's device, servo and ring count from 0 again, so the worker adds each
   closed run's into one `Closed` (review round 3). `kAsioLatenciesChanged`
@@ -1251,8 +1305,7 @@ fails on the names `set_sample_rate` / `set_clock_source` /
 the servo measured its first 1 s window), `asio`
 = `{driver, channels, driver_rate, buffer_frames, out_channels,
 sample_type, ppm, rate_ppm, locked, latency_ms, offset_ms, slew_eta_s,
-cushion_ms,
-underruns, resets, hard_recentres, last_hard_recentre {cause, ms,
+underruns, late_blocks, thin_margins, resets, hard_recentres, last_hard_recentre {cause, ms,
 lateness_ms, ago_s}, overflows, overloads, retry_in_s, reason_code,
 clock_waits, resyncs, callback_gap_max_ms, late_callbacks, fast_callbacks,
 last_late_callback {gap_ms, ago_s}}` (the last five: "Resync requests and
@@ -1336,7 +1389,7 @@ meria sa" while the server reads it 0), then the resampling — "48 → 96 kHz"
 ("48 kHz bez prevodu" at the program's rate), "karta +0,4 ppm voči
 SongPlayeru (odhad zamknutý)" ("… odhad sa ešte meria" before the lock),
 "korekcia −0,7 ppm (uberá vzorky)" / "(pridáva vzorky)", "oneskorenie v
-cieli", "drží rezervu +13,3 ms po výpadku" (the cushion, Q1) or "dorovnáva
+cieli" or "dorovnáva
 odchýlku +12,3 ms · ešte asi 45 s", and "posledný
 núdzový skok pred 3 min: +65,0 ms (v zásobníku chýbal zvuk)" after a fault
 ("zásobník by pretiekol" for an excess).
@@ -1353,9 +1406,9 @@ retry_in_s}` and `/__mock/asio-measuring {ids}` (latency 0), both reset by
 
 **Tests.** The worker over a scripted `FakeDevice` (`asio_out_fake.rs`);
 every exact pin (the 5 436-frame ring after the card's callbacks, 8 636 after
-the first block, the 82 223-frame overflow of a block stamped a second ahead,
+the first block, the 56 623-frame overflow of a block stamped a second ahead,
 133 underruns, the busy retries at 0 / 2 / 12 / 42 / 102 / 162 s, two
-overflowing runs reading 82 223 / 1 then 164 446 / 2, the 61-slot stall)
+overflowing runs reading 56 623 then 113 246, the 61-slot stall)
 comes from a scratch model of the worker over lane 2's servo and rubato
 models. The
 servo's own latency figure is 66.625 ms whether the held frames are added or
@@ -1505,7 +1558,7 @@ a little-endian `u32` body length, 1 ..= 65 536 (`check_len`, BEFORE the
 body is allocated), then the body, its first byte the kind:
 
 - 1 control (SongPlayer → host), typed JSON `Control`: `hello {protocol,
-  anchor}` (protocol 2), `add {handle, spec}`, `remove {handle}`;
+  anchor}` (protocol 3 since #289 step 3), `add {handle, spec}`, `remove {handle}`;
 - 2 a block (SongPlayer → host), binary, built in ONE buffer (12 838 bytes
   with its prefix, `BLOCK_FRAME_BYTES`): handle `u64`, the boundary `i64`
   (SongPlayer's timeline, untouched), SongPlayer's time anchor (`i64`

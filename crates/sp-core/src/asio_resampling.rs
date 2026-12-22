@@ -3,7 +3,8 @@
 //! them, in Slovak, each a labelled chip with its own tooltip.
 //!
 //! The first line: the state, the latency, the underruns and the hard
-//! re-centres (faults), and the driver's resyncs once there was one. The
+//! re-centres (faults), and the late blocks (#289) and the driver's resyncs
+//! once there was one. The
 //! second line, the resampling:
 //! - the conversion (the program's 48 kHz → the driver's rate);
 //! - the card's clock against SongPlayer's (`rate_ppm`), and whether the
@@ -30,7 +31,7 @@ pub struct Chip {
 /// The last hard re-centre (`outputs[i].asio.last_hard_recentre`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LastFault {
-    /// `deficit` or `excess`.
+    /// `deficit`, `excess` or `missing`.
     pub cause: String,
     /// Inserted (> 0) or skipped (< 0), ms.
     pub ms: f64,
@@ -45,6 +46,8 @@ pub struct LastFault {
 pub struct AsioFigures {
     pub latency_ms: f64,
     pub underruns: u64,
+    /// Program blocks that did not come in time, each one silence (#289).
+    pub late_blocks: u64,
     pub hard_recentres: u64,
     pub driver_rate: u32,
     pub rate_ppm: f64,
@@ -52,9 +55,6 @@ pub struct AsioFigures {
     pub ppm: f64,
     pub offset_ms: f64,
     pub slew_eta_s: Option<f64>,
-    /// The excess an underrun left, kept as a reserve over the target (#233
-    /// comment 6056680979, Q1), ms.
-    pub cushion_ms: f64,
     pub last_fault: Option<LastFault>,
     /// The driver's resync requests (`kAsioResyncRequest`) since the output
     /// was built: each started the output's drift servo afresh.
@@ -63,12 +63,13 @@ pub struct AsioFigures {
 
 pub const LATENCY_TIP: &str = "Čas od hranice programu MediaPlayera po výstup z karty: cieľ 66,7 ms (+ nastavené oneskorenie výstupu), k tomu resampler a vlastné oneskorenie ovládača.";
 pub const UNDERRUNS_TIP: &str = "Koľkokrát karta nedostala zvuk včas (podtečenie zásobníka), odkedy výstup beží — každé je krátka medzera v zvuku.";
-pub const FAULTS_TIP: &str = "Koľkokrát musel výstup skokom vložiť ticho alebo preskočiť zvuk (s 5 ms prelínaním), lebo v zásobníku karty bolo zvuku primálo (vyschol by, alebo by oneskorený výstup hral o viac ako 133,3 ms skôr) alebo priveľa (pretiekol by). Je to porucha a je počuť; bežne 0 — rozdiely dorovnáva resampler plynule.";
+pub const LATE_TIP: &str = "Koľkokrát zvuk z programu MediaPlayera neprišiel včas a výstup medzitým hral ticho (s 5 ms prelínaním). Oneskorený zvuk potom zahrá celý a oneskorenie dorovná resampler plynule, asi 2 minúty na 33 ms. Je to porucha a je počuť; bežne 0.";
+pub const FAULTS_TIP: &str = "Koľkokrát musel výstup skokom vložiť ticho alebo preskočiť zvuk (s 5 ms prelínaním), lebo v zásobníku karty bolo zvuku primálo (chýbal kúsok programu, alebo by oneskorený výstup hral o viac ako 133,3 ms skôr) alebo priveľa (hral by o viac ako 366,7 ms neskôr). Je to porucha a je počuť; bežne 0 — rozdiely dorovnáva resampler plynule.";
 pub const RESYNCS_TIP: &str = "Koľkokrát ovládač karty (ASIO) požiadal o resynchronizáciu — jeho pozícia vo zvuku skočila (napr. stratený alebo zopakovaný blok). Výstup vtedy začne merať hodiny karty odznova a zásobník nastaví na cieľ; ovládač sa nezatvára. Môže byť počuť; bežne 0.";
 pub const CONVERSION_TIP: &str = "Prevod frekvencie: program MediaPlayera má 48 kHz, karta (ovládač ASIO) beží na svojej frekvencii; prevádza ho pásmovo obmedzený sinc resampler (256 koeficientov, BlackmanHarris², tabuľka 256×).";
 pub const CARD_TIP: &str = "O koľko milióntin (ppm) tiknú hodiny karty rýchlejšie (+) alebo pomalšie (−) než hodiny MediaPlayera. Odhad sa zamkne po minúte meraní (30 bodov).";
 pub const CORRECTION_TIP: &str = "O koľko milióntin (ppm) resampler práve mení počet vzoriek, aby zvuk zo MediaPlayera držal krok s kartou: + pridáva vzorky, − uberá. Plynulo a nepočuteľne; rozpočet ±300 ppm (asi pol centu).";
-pub const SLEW_TIP: &str = "Trvalá odchýlka oneskorenia od cieľa (+ neskôr, − skôr), ktorú resampler plynule dorovnáva zmenou pomeru (najviac o 5 ppm za sekundu), a kedy bude v cieli. Bez skoku, nepočuteľne. Po výpadku si výstup ponechá zvuk, ktorý mu vtedy pribudol, ako rezervu (najviac 33,3 ms) a uvoľňuje ju len pomaly.";
+pub const SLEW_TIP: &str = "Trvalá odchýlka oneskorenia od cieľa (+ neskôr, − skôr), ktorú resampler plynule dorovnáva zmenou pomeru (najviac o 5 ppm za sekundu), a kedy bude v cieli. Bez skoku, nepočuteľne: asi 2 minúty na 33 ms.";
 
 /// `v` to tenths, signed: `+0,4`, `−0,7`, `0,0` (half away from zero).
 pub fn tenths_sk(v: f64) -> String {
@@ -121,17 +122,8 @@ pub fn fault_cause_sk(cause: &str) -> &'static str {
     match cause {
         "deficit" => "v zásobníku chýbal zvuk",
         "excess" => "zásobník by pretiekol",
+        "missing" => "chýbal kúsok programu",
         _ => "neznámy dôvod",
-    }
-}
-
-/// The slew chip with nothing to drain: the reserve an underrun left
-/// (shown while its tenths are not zero), else the target.
-fn kept_sk(cushion_ms: f64) -> String {
-    if (cushion_ms * 10.0).round() as i64 > 0 {
-        format!("drží rezervu {} ms po výpadku", tenths_sk(cushion_ms))
-    } else {
-        "oneskorenie v cieli".to_string()
     }
 }
 
@@ -145,7 +137,7 @@ fn chip(key: &'static str, text: String, title: &str) -> Chip {
 
 /// The first line: the state, the latency ("meria sa" while the server reads
 /// it 0, before the servo's first window), the underruns, the faults, and
-/// the driver's resyncs once there was one.
+/// the late blocks and the driver's resyncs once there was one.
 pub fn asio_state_chips(state: &str, f: &AsioFigures) -> Vec<Chip> {
     let latency = latency_sk(f.latency_ms);
     let mut chips = vec![
@@ -166,6 +158,13 @@ pub fn asio_state_chips(state: &str, f: &AsioFigures) -> Vec<Chip> {
             FAULTS_TIP,
         ),
     ];
+    if f.late_blocks > 0 {
+        chips.push(chip(
+            "asio-late-blocks",
+            format!("oneskorené bloky {}", f.late_blocks),
+            LATE_TIP,
+        ));
+    }
     if f.resyncs > 0 {
         chips.push(chip(
             "asio-resyncs",
@@ -205,7 +204,7 @@ pub fn asio_resampling_chips(f: &AsioFigures) -> Vec<Chip> {
             tenths_sk(f.offset_ms),
             eta_sk(s)
         ),
-        None => kept_sk(f.cushion_ms),
+        None => "oneskorenie v cieli".to_string(),
     };
     let mut chips = vec![
         chip("asio-conversion", conversion, CONVERSION_TIP),

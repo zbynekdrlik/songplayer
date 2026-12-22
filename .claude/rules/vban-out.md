@@ -208,7 +208,7 @@ format, pinned against a copy of the 0.72.0 encoder by
 - `GET /api/v1/program` and the cut answer carry each VBAN entry's
   telemetry under `outputs[i].vban` (#233; the top-level `vban` is gone):
   `{enabled, running (the thread is alive), stream_name, blocks_sent (#233),
-  packets_sent, send_errors, blocks_dropped, blocks_substituted, late_sends
+  packets_sent, send_errors, blocks_dropped, blocks_substituted, late_blocks, thin_margins (#289 step 3), late_sends
   (> 2 ms after due), late_max_us, late_events[{utc_ms, late_us}] (#210 part
   2, below), send_interval_p99_us (last 1200 intervals), frame_counter,
   slew_owed_us (#224 part 2), targets[{target, addr, error}]}`. The API

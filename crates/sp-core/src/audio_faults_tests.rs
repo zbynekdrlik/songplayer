@@ -376,6 +376,8 @@ fn every_kind_reads_in_slovak_an_unknown_one_as_sent() {
         ("mismatch", "nesedí zvuk"),
         ("slip", "posun"),
         ("underrun", "podtečenie"),
+        ("late_blocks", "oneskorený blok"),
+        ("thin_margin", "blok na poslednú chvíľu"),
         ("underrun_start", "podtečenie na začiatku"),
         ("underrun_end", "podtečenie na konci"),
         ("resync", "resync"),
