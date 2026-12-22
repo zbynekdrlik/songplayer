@@ -513,12 +513,17 @@ leg. It replaced the DVS note.
 
 ## dstack's `dleg`: only listed programs use the Dante leg (dstack#629)
 
-Since 22.12.2026 02:26 CET dstack's `dleg` runs on resolume-snv (songs-snv
-next; resolume-pp only after it carries the `MediaPlayer` cut-over). Windows
-filters let only the programs in `C:\ProgramData\dstack\leg-allow\leg-allow.txt`
-bind or send on the Dante address; any other gets error 10013
-(`WSAEACCES`). They are no firewall rules, so this check does not count them.
+dstack's `dleg` (Windows filters, no firewall rules, so this check does not
+count them) lets only the programs in
+`C:\ProgramData\dstack\leg-allow\leg-allow.txt` bind or send on the Dante
+address; any other gets error 10013 (`WSAEACCES`). dstack#629 says on which PC
+it is installed: it ran on resolume-snv on 22.12.2026 from 02:26 to 04:04 CET
+and was taken off, because it refused EVERY new outgoing TCP connection of an
+unlisted program, on the LAN too.
 
+- **yt-dlp failing on every playlist with 10013 while SongPlayer itself
+  reaches the internet = `dleg`:** SongPlayer is listed, its children are not.
+  They need the LAN, never the leg. Tell dstack.
 - Listed for SongPlayer: `MediaPlayer.exe` and `sp-audio-host.exe` in
   `C:\Program Files\MediaPlayer`. Its children (yt-dlp, ffmpeg, Python,
   WebView2, UxPlay) need nothing there and stay refused.
