@@ -102,7 +102,7 @@ pub fn dante_dests(entries: &[OutputEntry]) -> Vec<DanteDest> {
         .collect()
 }
 
-/// An `audio_outputs` text a settings write is about to store: refused when
+/// An `audio_outputs_stamp` text a settings write is about to store: refused when
 /// it newly names the LAN's own adapter (`leg::lan_nic`), whatever the entry's
 /// switch says. Interfaces that cannot be listed refuse nothing.
 #[cfg_attr(test, mutants::skip)] // glue: the stored list, the OS's interfaces and routes

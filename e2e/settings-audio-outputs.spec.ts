@@ -1081,7 +1081,7 @@ test("a Dante output names its network adapter instead of an address (#382)", as
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: DANTE_ENTRY } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: DANTE_ENTRY } });
   expect(seeded.status()).toBe(204);
   const patches = settingsPatches(page);
   await openSettings(page);
@@ -1090,7 +1090,7 @@ test("a Dante output names its network adapter instead of an address (#382)", as
   const save = async () => {
     await page.locator('[data-testid="audio-outputs-save"]').click();
     await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-    return JSON.parse(patches[patches.length - 1].audio_outputs)[0].dante;
+    return JSON.parse(patches[patches.length - 1].audio_outputs_stamp)[0].dante;
   };
   // An entry stored before #382 has no adapter, and the name needs no address.
   await expect(nic).toHaveValue("");
@@ -1116,7 +1116,7 @@ test("a Dante output without its adapter's address says it starts by itself (#38
 }) => {
   const entry = { id: "out-1", name: "Dante", type: "dante", dante: { device: "SongPlayer", nic: "Dante70" } };
   const seeded = await request.patch("/api/v1/settings", {
-    data: { audio_outputs: JSON.stringify([entry]) },
+    data: { audio_outputs_stamp: JSON.stringify([entry]) },
   });
   expect(seeded.status()).toBe(204);
   const held = await request.post("/__mock/asio-state", {
