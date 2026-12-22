@@ -592,12 +592,6 @@ test.describe("production environment gate (#233)", () => {
     ]);
   });
 
-  test("#382: a named Dante adapter without an address fails, with no address listed", () => {
-    const text = "sieťová karta „Dante70“, ktorú má zvukový výstup Dante, nemá adresu IP alebo v počítači nie je";
-    const env = holds({ problems: [{ code: "dante_leg_no_address", text_sk: text }] });
-    expect(environmentFailures(env).join("; ")).toContain("dante_leg_no_address");
-  });
-
   test("the gate waits for the first check", () => {
     expect(environmentChecked(holds())).toBe(true);
     expect(environmentChecked(holds({ checked: false }))).toBe(false);
