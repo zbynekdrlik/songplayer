@@ -15,6 +15,8 @@
 //! the live A/B only, `POST /api/v1/program/ndi-reinit`. Several requests
 //! before one is served are one re-init (the first reason is kept).
 
+use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -40,9 +42,9 @@ pub struct RuntimeStatus {
     pub last_gap_ms: Option<u64>,
     /// Failed span starts since the start.
     pub start_failures: u64,
-    /// The PC's IPv4 addresses read for the current span (the address
-    /// watch's init read): what the runtime could bind.
-    pub bound: Vec<std::net::Ipv4Addr>,
+    /// The PC's IPv4 addresses read right before the current span started:
+    /// what the runtime could bind.
+    pub bound: Vec<Ipv4Addr>,
 }
 
 struct Control {
@@ -142,11 +144,14 @@ impl RuntimeControl {
 
 /// The supervisor's loop over `link` (generic so the tests drive it with a
 /// fake span): the first step at once, then one per request, until the
-/// stop. `start` makes a span; `ports_free` waits for SP-program's port;
+/// stop. `read` gives the PC's addresses right before every start (the
+/// span's `bound`: a list read later could name one the span never bound);
+/// `start` makes a span; `ports_free` waits for SP-program's port;
 /// `sleep(d)` waits inside a step (production: `control.sleep`).
 pub fn supervise<R>(
     link: &NdiLink<R>,
     control: &RuntimeControl,
+    mut read: impl FnMut() -> Option<BTreeSet<Ipv4Addr>>,
     mut start: impl FnMut() -> Result<Arc<R>, String>,
     mut ports_free: impl FnMut(),
     mut sleep: impl FnMut(Duration) -> bool,
@@ -164,7 +169,14 @@ pub fn supervise<R>(
         };
         control.update(|s| s.state = if first { "starting" } else { "reinit" });
         let began = Instant::now();
-        let outcome = step::reinit(link, &mut start, &mut ports_free, &mut sleep);
+        let start_read = || {
+            // An unreadable list counts as nothing bound: one re-init too
+            // many, never one too few.
+            let bound = read().unwrap_or_default();
+            control.update(|s| s.bound = bound.into_iter().collect());
+            start()
+        };
+        let outcome = step::reinit(link, start_read, &mut ports_free, &mut sleep);
         let Step::Published {
             epoch,
             start_failures,
@@ -243,6 +255,7 @@ pub fn spawn_supervisor(shared: Arc<NdiShared>) {
             supervise(
                 &shared.link,
                 &shared.control,
+                super::addresses::read_addresses,
                 || NdiRuntime::start(lib.clone()).map_err(|e| e.to_string()),
                 crate::playback::startup_pipelines::wait_for_program_ports_blocking,
                 |d| shared.control.sleep(d),

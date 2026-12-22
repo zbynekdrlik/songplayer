@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use super::{AddressWatch, WATCH_POLL, run_watch};
+use super::{AddressWatch, WATCH_POLL, run_watch, usable};
 use crate::dante_guard::Cidr;
 use crate::playback::ndi_runtime::run::RuntimeControl;
 
@@ -205,4 +205,11 @@ fn a_lease_between_the_span_s_start_and_the_first_read_is_asked_for() {
         Some("a new address 10.77.9.201".to_string())
     );
     assert_eq!(w.requests, 2);
+}
+
+#[test]
+fn an_address_this_pc_cannot_bind_is_not_usable() {
+    assert!(usable(Ipv4Addr::LOCALHOST));
+    // TEST-NET-3: no interface holds it.
+    assert!(!usable(Ipv4Addr::new(203, 0, 113, 7)));
 }
