@@ -46,6 +46,8 @@ const LAN_HOSTNAME: &str = "sp.local";
 /// Interval between LAN-IP re-checks — catches a DHCP lease change and the
 /// boot-before-DHCP case (the same window issue #60 handles for NDI).
 const REANNOUNCE_INTERVAL: Duration = Duration::from_secs(30);
+/// How long one read of the LAN address may take.
+const LAN_READ_WAIT: Duration = Duration::from_secs(2);
 
 /// Settings key: value `"false"` (also `0`/`off`/`no`) disables the whole LAN
 /// mDNS advertisement. Absent or anything else = enabled. Read once at
@@ -156,21 +158,31 @@ pub(crate) fn interfaces() -> std::io::Result<Vec<Iface>> {
         .collect())
 }
 
-/// [`interfaces`]' addresses with their prefix lengths.
-#[cfg_attr(test, mutants::skip)] // the OS's interface table
-pub(crate) fn ipv4_interfaces() -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
-    let list = interfaces()?;
-    Ok(list.into_iter().map(|i| (i.ip, i.prefix)).collect())
-}
-
 /// Current best LAN IPv4 to advertise, or `None` if the host has no routable
 /// IPv4 yet (e.g. booted before DHCP completed — the periodic re-check picks
 /// it up once it appears).
 // mutants::skip — composes the OS probes with the pure `lan_ipv4`, which is
 // mutation-covered directly.
 #[cfg_attr(test, mutants::skip)]
-pub(crate) fn current_lan_ipv4() -> Option<Ipv4Addr> {
+fn current_lan_ipv4() -> Option<Ipv4Addr> {
     lan_ipv4(&crate::dante_guard::current()?, default_route_ipv4())
+}
+
+/// `read` (the PC's addresses: a system call that can hang) off the async
+/// threads; `last` when it gives no answer in [`LAN_READ_WAIT`].
+async fn lan_ipv4_now(
+    last: Option<Ipv4Addr>,
+    read: impl FnOnce() -> Option<Ipv4Addr> + Send + 'static,
+) -> Option<Ipv4Addr> {
+    let reading = tokio::task::spawn_blocking(read);
+    match tokio::time::timeout(LAN_READ_WAIT, reading).await {
+        Ok(Ok(ip)) => ip,
+        Ok(Err(e)) => {
+            warn!("mdns: reading the LAN address failed ({e}); the last one is kept");
+            last
+        }
+        Err(_) => last, // the guard says that listings hang
+    }
 }
 
 /// The IPv4 the OS would send from toward an outside address, i.e. the
@@ -309,7 +321,7 @@ async fn run_lan_mdns(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
-        let ip = current_lan_ipv4();
+        let ip = lan_ipv4_now(advertised_ip, current_lan_ipv4).await;
         if ip != advertised_ip {
             reconcile(
                 &daemon,

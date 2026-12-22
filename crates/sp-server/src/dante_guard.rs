@@ -121,8 +121,7 @@ pub async fn check_names(pool: &sqlx::SqlitePool, text: &str) -> Result<(), Stri
         .map_err(|e| format!("reading {key} failed: {e}"))?;
     let stored = dests(&stored.unwrap_or_default());
     let read = tokio::task::spawn_blocking(|| {
-        let ifaces = crate::mdns::interfaces().ok()?;
-        Some((ifaces, crate::mdns::default_route_ipv4()))
+        Some((current()?.adapters, crate::mdns::default_route_ipv4()))
     });
     let Ok(Some((ifaces, route))) = read.await else {
         return Ok(());

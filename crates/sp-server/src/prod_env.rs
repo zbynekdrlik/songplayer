@@ -514,12 +514,12 @@ async fn dante_legs(pool: &sqlx::SqlitePool) -> Result<(Vec<Ipv4Addr>, Vec<Strin
     if outputs.iter().all(|d| d.nic().is_none()) {
         return Ok((crate::dante_guard::leg::typed_ips(&outputs), Vec::new()));
     }
-    let now = tokio::task::spawn_blocking(crate::mdns::interfaces).await;
-    let ifaces = now
+    let now = tokio::task::spawn_blocking(crate::dante_guard::current).await;
+    let view = now
         .map_err(|e| e.to_string())
-        .and_then(|list| list.map_err(|e| e.to_string()))
+        .and_then(|view| view.ok_or_else(|| "the PC's addresses cannot be listed".to_string()))
         .map_err(|e| format!("the Dante output's network adapter could not be read: {e}"))?;
-    Ok(crate::dante_guard::leg::legs(&outputs, &ifaces))
+    Ok(crate::dante_guard::leg::legs(&outputs, &view.adapters))
 }
 
 /// The platform's reads: Windows reads the facts (`prod_env_win.rs`).

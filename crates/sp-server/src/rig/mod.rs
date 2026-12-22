@@ -101,11 +101,12 @@ pub async fn get_status(State(state): State<AppState>) -> Response {
     // The interface table and the default route are system calls of some ms
     // on Windows.
     let (ifaces, lan) = tokio::task::spawn_blocking(|| {
-        let ifaces = crate::mdns::ipv4_interfaces().unwrap_or_else(|e| {
-            warn!(%e, "rig: listing the PC's addresses failed");
-            Vec::new()
-        });
-        (ifaces, crate::mdns::current_lan_ipv4())
+        let Some(view) = crate::dante_guard::current() else {
+            return Default::default(); // the guard logged why
+        };
+        let ifaces: Vec<_> = view.adapters.iter().map(|i| (i.ip, i.prefix)).collect();
+        let route = crate::mdns::default_route_ipv4();
+        (ifaces, crate::mdns::lan_ipv4(&view, route))
     })
     .await
     .unwrap_or_default();

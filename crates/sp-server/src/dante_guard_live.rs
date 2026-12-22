@@ -8,14 +8,14 @@
 //! HTTPS `:443` ([`Side`]); #410 deleted the :4456 obs-websocket facade.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 use tracing::{info, warn};
 
 use sp_core::audio_outputs::DanteDest;
@@ -89,6 +89,29 @@ struct Known {
     expected: bool,
     /// The outputs were judged against a read of the addresses.
     judged: bool,
+    /// [`LanView::known`] of the last read.
+    known: bool,
+}
+
+impl Known {
+    /// The last read and what it said; `None` before the first.
+    fn view(&self) -> Option<LanView> {
+        Some(LanView {
+            adapters: Arc::clone(self.adapters.as_ref()?),
+            refused: self.set.clone(),
+            known: self.known,
+        })
+    }
+}
+
+/// The one listing in flight, over when dropped (after a panic too).
+struct Listing<'a>(&'a DanteGuard);
+
+impl Drop for Listing<'_> {
+    fn drop(&mut self) {
+        self.0.listing.store(false, Ordering::SeqCst);
+        self.0.listed.send_replace(());
+    }
 }
 
 /// One read of the PC's addresses and what it says of the Dante network.
@@ -106,9 +129,13 @@ pub struct LanView {
 #[derive(Default)]
 pub struct DanteGuard {
     set: RwLock<Known>,
-    /// Held over a read of the addresses and its evaluation, so an older
-    /// read never replaces a newer one.
-    reading: Mutex<()>,
+    /// A listing of the addresses runs. One at a time: an older one never
+    /// replaces a newer one, and one that hangs in Windows holds one thread.
+    listing: AtomicBool,
+    /// Told at the end of every listing.
+    listed: watch::Sender<()>,
+    /// The listings fail or hang; said once, and once when they work again.
+    failing: AtomicBool,
     /// When a connection last asked for a read.
     reread: Mutex<Option<Instant>>,
     http: Refusals,
@@ -151,7 +178,9 @@ impl DanteGuard {
     }
 
     /// Read the PC's addresses with `read` and judge them: the refused set
-    /// follows at once. A failed read changes nothing.
+    /// follows at once. A failed read changes nothing. While another listing
+    /// runs, `read` is not called and the last reading is the answer (an
+    /// error before the first one).
     fn observe_pc(
         &self,
         read: impl FnOnce() -> std::io::Result<Vec<Iface>>,
@@ -177,8 +206,16 @@ impl DanteGuard {
         exists: impl Fn(&str) -> Option<bool>,
         route: impl FnOnce() -> Option<Ipv4Addr>,
     ) -> std::io::Result<LanView> {
-        let _one_at_a_time = self.reading.lock().unwrap_or_else(|p| p.into_inner());
-        let ifaces = read()?;
+        if self.listing.swap(true, Ordering::SeqCst) {
+            let now = self.set.read().unwrap_or_else(|p| p.into_inner());
+            let last = now.view();
+            return last.ok_or_else(|| std::io::ErrorKind::WouldBlock.into());
+        }
+        let _listing = Listing(self);
+        let ifaces = read().inspect_err(|e| self.failed(e))?;
+        if self.failing.swap(false, Ordering::SeqCst) {
+            info!("dante guard: the PC's addresses can be listed again");
+        }
         // Asked before the lock: the Dante output's thread reads it.
         let (outputs, nics) = {
             let now = self.set.read().unwrap_or_else(|p| p.into_inner());
@@ -220,6 +257,7 @@ impl DanteGuard {
         let changed = now.set != set;
         now.set.clone_from(&set);
         now.judged = true;
+        now.known = known;
         // The Dante output's thread reads this lock at every poll: a log
         // line's write never holds it.
         drop(now);
@@ -232,6 +270,13 @@ impl DanteGuard {
             adapters,
             refused: set,
         })
+    }
+
+    /// The PC's addresses could not be listed: said once a failure spell.
+    fn failed(&self, why: impl std::fmt::Display) {
+        if !self.failing.swap(true, Ordering::SeqCst) {
+            warn!(%why, "dante guard: the PC's addresses cannot be listed; the last list and the refused subnets are kept until they can");
+        }
     }
 
     /// The PC's addresses as last read (`None`: never yet). Cheap: the Dante
@@ -274,18 +319,46 @@ impl DanteGuard {
         peer: SocketAddr,
         read: impl FnOnce() -> std::io::Result<Vec<Iface>> + Send + 'static,
     ) -> bool {
-        if local.as_ref().is_ok_and(|l| self.unlisted(l.ip())) && self.reread_due() {
-            let guard = Arc::clone(self);
-            let reading = tokio::task::spawn_blocking(move || guard.observe_pc(read).map(drop));
-            match tokio::time::timeout(REREAD_WAIT, reading).await {
-                Ok(Ok(Ok(()))) => {}
-                other => warn!(
-                    ?other,
-                    "dante guard: no new list of the addresses for a connection on an unlisted one"
-                ),
-            }
+        if let Ok(local) = &local
+            && self.unlisted(local.ip())
+        {
+            self.list_again(local.ip(), read).await;
         }
         self.refuse(side, local, peer)
+    }
+
+    /// Wait for a reading newer than the connection on `ip`: the listing in
+    /// flight, then, if that one lacks `ip` too, `read`. While listings hang
+    /// nobody waits again: the last reading stands.
+    async fn list_again(
+        self: &Arc<Self>,
+        ip: IpAddr,
+        read: impl FnOnce() -> std::io::Result<Vec<Iface>> + Send + 'static,
+    ) {
+        const HANGS: &str = "the listing did not answer in time";
+        let mut listed = self.listed.subscribe();
+        if self.listing.load(Ordering::SeqCst) {
+            if self.failing.load(Ordering::SeqCst) {
+                return;
+            }
+            if tokio::time::timeout(REREAD_WAIT, listed.changed())
+                .await
+                .is_err()
+            {
+                return self.failed(HANGS);
+            }
+            if !self.unlisted(ip) {
+                return;
+            }
+        }
+        if !self.reread_due() {
+            return;
+        }
+        let guard = Arc::clone(self);
+        let reading = tokio::task::spawn_blocking(move || guard.observe_pc(read).map(drop));
+        if tokio::time::timeout(REREAD_WAIT, reading).await.is_err() {
+            self.failed(HANGS); // any other failure `observe_pc` told
+        }
     }
 
     fn reread_due(&self) -> bool {
@@ -397,17 +470,11 @@ impl axum::serve::Listener for GuardedListener {
     }
 }
 
-/// The PC's addresses read now, judged by the process-wide guard; `None`
-/// when they cannot be listed.
+/// The PC's addresses read now (while another listing runs: as last read),
+/// judged by the process-wide guard; `None` when they cannot be listed.
 #[cfg_attr(test, mutants::skip)] // glue: the OS's interface table; `observe_with` is tested
 pub fn current() -> Option<LanView> {
-    match global().observe_pc(crate::mdns::interfaces) {
-        Ok(view) => Some(view),
-        Err(e) => {
-            warn!(%e, "dante guard: listing the interfaces failed; the set is kept");
-            None
-        }
-    }
+    global().observe_pc(crate::mdns::interfaces).ok()
 }
 
 /// Start the refresh task (`DANTE_SUBNET` read once, here). Its first pass
@@ -456,7 +523,7 @@ async fn run(
     done: oneshot::Sender<()>,
 ) {
     read_outputs(&pool, &env).await;
-    read_addresses().await;
+    read_addresses(FIRST_PASS_WAIT).await;
     let _ = done.send(()); // the start may have gone on without it
     for pass in 1u32.. {
         tokio::select! {
@@ -466,7 +533,7 @@ async fn run(
         if outputs_due(pass, global().configured()) {
             read_outputs(&pool, &env).await;
         }
-        read_addresses().await;
+        read_addresses(REREAD_WAIT).await;
     }
 }
 
@@ -479,11 +546,14 @@ async fn read_outputs(pool: &SqlitePool, env: &[Cidr]) {
 }
 
 /// [`current`] off the runtime's threads (the interface list is a system
-/// call of some ms on Windows).
+/// call of some ms on Windows). One that hangs is left behind after `wait`:
+/// the outputs are still read, and no second one starts beside it.
 #[cfg_attr(test, mutants::skip)] // glue
-async fn read_addresses() {
-    if let Err(e) = tokio::task::spawn_blocking(current).await {
-        warn!(%e, "dante guard: the read of the interfaces failed");
+async fn read_addresses(wait: Duration) {
+    match tokio::time::timeout(wait, tokio::task::spawn_blocking(current)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => global().failed(e),
+        Err(e) => global().failed(e),
     }
 }
 
