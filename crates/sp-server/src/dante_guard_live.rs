@@ -7,7 +7,7 @@
 //! reads them itself ([`current`]). It stands before HTTP `:8920` and, #404, the node's own
 //! HTTPS `:443` ([`Side`]); #410 deleted the :4456 obs-websocket facade.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tracing::{info, warn};
 
 use sp_core::audio_outputs::DanteDest;
@@ -27,6 +27,12 @@ use super::{Cidr, ENV_DANTE_SUBNET, dante_dests, env_subnets, refused_set, refus
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
 /// ... and, every this many of those, the Dante outputs from the settings.
 const OUTPUTS_EVERY: u32 = 10;
+/// How long the start waits for the first pass.
+const FIRST_PASS_WAIT: Duration = Duration::from_secs(5);
+/// A connection on an unlisted address reads the addresses again, at most
+/// once in this time and for at most [`REREAD_WAIT`].
+const REREAD_EVERY: Duration = Duration::from_millis(100);
+const REREAD_WAIT: Duration = Duration::from_secs(1);
 
 /// The listener a connection came in on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +81,11 @@ struct Known {
     /// The PC's addresses as of the last read; another `Arc` only when they
     /// changed.
     adapters: Option<Arc<Vec<Iface>>>,
+    /// The refresh task runs, so an unjudged guard is not "nothing refused"
+    /// ([`DanteGuard::expect_outputs`]).
+    expected: bool,
+    /// The outputs were judged against a read of the addresses.
+    judged: bool,
 }
 
 /// One read of the PC's addresses and what it says of the Dante network.
@@ -95,6 +106,8 @@ pub struct DanteGuard {
     /// Held over a read of the addresses and its evaluation, so an older
     /// read never replaces a newer one.
     reading: Mutex<()>,
+    /// When a connection last asked for a read.
+    reread: Mutex<Option<Instant>>,
     http: Refusals,
     https: Refusals,
 }
@@ -112,6 +125,18 @@ impl DanteGuard {
 
     fn known(&self) -> std::sync::RwLockWriteGuard<'_, Known> {
         self.set.write().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// From now on, until the outputs were read and judged, the Dante card is
+    /// unknown: only loopback and the default route's address are served.
+    pub fn expect_outputs(&self) {
+        self.known().expected = true;
+    }
+
+    /// Whether the outputs were read once.
+    pub fn configured(&self) -> bool {
+        let now = self.set.read().unwrap_or_else(|p| p.into_inner());
+        now.outputs.is_some()
     }
 
     /// The env's subnets and the enabled Dante outputs, as the settings say;
@@ -153,13 +178,19 @@ impl DanteGuard {
                 set.push(*net);
             }
         }
-        if now.set != set {
+        let known = all_known(&outputs, &adapters, &now.nics);
+        let changed = now.set != set;
+        now.set.clone_from(&set);
+        now.judged = true;
+        // The Dante output's thread reads this lock at every poll: a log
+        // line's write never holds it.
+        drop(now);
+        if changed {
             let shown: Vec<String> = set.iter().map(Cidr::to_string).collect();
             info!(subnets = ?shown, "dante guard: refusing connections that arrive on these subnets");
         }
-        now.set.clone_from(&set);
         Ok(LanView {
-            known: all_known(&outputs, &adapters, &now.nics),
+            known,
             adapters,
             refused: set,
         })
@@ -185,14 +216,76 @@ impl DanteGuard {
         now.set.clone()
     }
 
+    /// Whether `ip` is on none of the PC's adapters as last read.
+    fn unlisted(&self, ip: IpAddr) -> bool {
+        let IpAddr::V4(ip) = ip.to_canonical() else {
+            return false; // the guard judges IPv4 alone
+        };
+        self.adapters()
+            .is_none_or(|list| list.iter().all(|i| i.ip != ip))
+    }
+
+    /// [`refuse`](Self::refuse) a connection, `read` listing the addresses
+    /// again first when its own is not among the last ones: a named adapter's
+    /// new address is Dante's from its first connection on, not from the
+    /// refresh task's next pass. Bounded ([`REREAD_EVERY`], [`REREAD_WAIT`]).
+    pub async fn judge(
+        self: &Arc<Self>,
+        side: Side,
+        local: std::io::Result<SocketAddr>,
+        peer: SocketAddr,
+        read: impl FnOnce() -> std::io::Result<Vec<Iface>> + Send + 'static,
+    ) -> bool {
+        if local.as_ref().is_ok_and(|l| self.unlisted(l.ip())) && self.reread_due() {
+            let guard = Arc::clone(self);
+            let reading = tokio::task::spawn_blocking(move || guard.observe(read).map(drop));
+            match tokio::time::timeout(REREAD_WAIT, reading).await {
+                Ok(Ok(Ok(()))) => {}
+                other => warn!(
+                    ?other,
+                    "dante guard: no new list of the addresses for a connection on an unlisted one"
+                ),
+            }
+        }
+        self.refuse(side, local, peer)
+    }
+
+    fn reread_due(&self) -> bool {
+        let now = Instant::now();
+        let mut last = self.reread.lock().unwrap_or_else(|p| p.into_inner());
+        let due = last.is_none_or(|l| now.duration_since(l) >= REREAD_EVERY);
+        if due {
+            *last = Some(now);
+        }
+        due
+    }
+
     /// Whether to refuse a connection accepted on `side` (its own local
     /// address, its peer): counted, and logged at most once per minute and
     /// listener. An unreadable local address is served.
     pub fn refuse(&self, side: Side, local: std::io::Result<SocketAddr>, peer: SocketAddr) -> bool {
+        self.refuse_with(side, local, peer, crate::mdns::default_route_ipv4)
+    }
+
+    /// `route`: the default route's address, asked only before the first
+    /// judgement ([`expect_outputs`](Self::expect_outputs)).
+    fn refuse_with(
+        &self,
+        side: Side,
+        local: std::io::Result<SocketAddr>,
+        peer: SocketAddr,
+        route: impl FnOnce() -> Option<Ipv4Addr>,
+    ) -> bool {
         let Ok(local) = local else {
             return false;
         };
-        if !refuses(&self.subnets(), local.ip()) {
+        let unjudged = {
+            let now = self.set.read().unwrap_or_else(|p| p.into_inner());
+            now.expected && !now.judged
+        };
+        let ip = local.ip().to_canonical();
+        let unknown = unjudged && !ip.is_loopback() && route().map(IpAddr::V4) != Some(ip);
+        if !unknown && !refuses(&self.subnets(), ip) {
             return false;
         }
         let refusals = match side {
@@ -209,7 +302,8 @@ impl DanteGuard {
                 %peer,
                 %local,
                 refused = refusals.count.load(Ordering::Relaxed),
-                "dante guard: refused a connection that arrived on the Dante network"
+                unknown,
+                "dante guard: refused a connection that arrived on the Dante network (unknown=true: the Dante card is not known yet and this is not the default route's address)"
             );
         }
         true
@@ -252,7 +346,9 @@ impl axum::serve::Listener for GuardedListener {
     async fn accept(&mut self) -> (TcpStream, SocketAddr) {
         loop {
             let (stream, peer) = axum::serve::Listener::accept(&mut self.inner).await;
-            if !self.guard.refuse(self.side, stream.local_addr(), peer) {
+            let local = stream.local_addr();
+            let read = crate::mdns::interfaces;
+            if !self.guard.judge(self.side, local, peer, read).await {
                 return (stream, peer);
             }
         }
@@ -278,7 +374,9 @@ pub fn current() -> Option<LanView> {
 
 /// Start the refresh task (`DANTE_SUBNET` read once, here). Its first pass
 /// is done when this returns, so what starts after it knows the Dante
-/// network.
+/// network; after [`FIRST_PASS_WAIT`] the start goes on without it, the LAN
+/// services then answer on the default route's address alone until the task
+/// has judged.
 #[cfg_attr(test, mutants::skip)] // glue: env + DB + interfaces; the set is `observe`'s
 pub async fn start(pool: SqlitePool, shutdown: broadcast::Receiver<()>) {
     let env = match env_subnets(std::env::var(ENV_DANTE_SUBNET).ok().as_deref()) {
@@ -288,19 +386,46 @@ pub async fn start(pool: SqlitePool, shutdown: broadcast::Receiver<()>) {
             Vec::new()
         }
     };
-    read_outputs(&pool, &env).await;
-    read_addresses().await;
-    tokio::spawn(run(pool, env, shutdown));
+    global().expect_outputs();
+    let (done, first) = oneshot::channel();
+    tokio::spawn(run(pool, env, shutdown, done));
+    if !first_pass_done(first).await {
+        warn!(
+            "dante guard: the outputs and addresses were not read within {FIRST_PASS_WAIT:?}; the start goes on, the LAN services answer on the default route's address only until they are"
+        );
+    }
+}
+
+/// Whether the task said its first pass is done within [`FIRST_PASS_WAIT`].
+async fn first_pass_done(first: oneshot::Receiver<()>) -> bool {
+    matches!(
+        tokio::time::timeout(FIRST_PASS_WAIT, first).await,
+        Ok(Ok(()))
+    )
+}
+
+/// Whether refresh pass `pass` reads the outputs: every one until they were
+/// read once, then every [`OUTPUTS_EVERY`].
+fn outputs_due(pass: u32, configured: bool) -> bool {
+    !configured || pass.is_multiple_of(OUTPUTS_EVERY)
 }
 
 #[cfg_attr(test, mutants::skip)] // glue around the two reads
-async fn run(pool: SqlitePool, env: Vec<Cidr>, mut shutdown: broadcast::Receiver<()>) {
+async fn run(
+    pool: SqlitePool,
+    env: Vec<Cidr>,
+    mut shutdown: broadcast::Receiver<()>,
+    done: oneshot::Sender<()>,
+) {
+    read_outputs(&pool, &env).await;
+    read_addresses().await;
+    let _ = done.send(()); // the start may have gone on without it
     for pass in 1u32.. {
         tokio::select! {
             _ = shutdown.recv() => break,
             _ = tokio::time::sleep(REFRESH_EVERY) => {}
         }
-        if pass.is_multiple_of(OUTPUTS_EVERY) {
+        if outputs_due(pass, global().configured()) {
             read_outputs(&pool, &env).await;
         }
         read_addresses().await;

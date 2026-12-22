@@ -361,7 +361,7 @@ pub async fn start(
     );
     tokio::spawn(upgrade);
 
-    // #255: the Dante network, before anything binds or names an address.
+    // #255: the Dante network, before anything binds or names an address (5 s at most).
     dante_guard::start(pool.clone(), shutdown_tx.subscribe()).await;
 
     // #51: advertise `sp.local` over mDNS so the dashboard stays reachable on
