@@ -1433,7 +1433,9 @@ function outputsRefusal(body) {
       if (!e.vban.host) return `${at}: vban.host is empty`;
       if (e.vban.port === 0) return `${at}: vban.port must be 1-65535`;
     } else if (e.type === "dante") {
-      if (!/^\d+\.\d+\.\d+\.\d+$/.test(e.dante.ip)) {
+      // #382: with the adapter's name the address may be missing or empty.
+      const named = !!(e.dante.nic || "").trim() && !e.dante.ip;
+      if (!named && !/^\d+\.\d+\.\d+\.\d+$/.test(e.dante.ip)) {
         return `${at}: dante.ip must be an IPv4 address of this PC`;
       }
     } else {
@@ -1459,7 +1461,11 @@ function danteBlockRefusal(d, at) {
   if (d === undefined) return `${at}: dante is missing`;
   if (d === null || typeof d !== "object" || Array.isArray(d)) return `${at}: dante is not a JSON object`;
   if (typeof d.device !== "string") return `${at}: dante.device is missing`;
-  if (typeof d.ip !== "string") return `${at}: dante.ip is missing`;
+  if (![undefined, null].includes(d.nic) && typeof d.nic !== "string") {
+    return `${at}: dante.nic has the wrong type`;
+  }
+  const named = !!(d.nic || "").trim();
+  if (typeof d.ip !== "string" && !(named && d.ip === undefined)) return `${at}: dante.ip is missing`;
   return null;
 }
 function vbanBlockRefusal(v, at) {
@@ -3320,6 +3326,7 @@ function mockAsioOutput(e, network) {
 function mockDanteOutput(e) {
   const line = mockAsioOutput({ ...e, asio: { driver: e.dante.device, channels: [0, 1] } }, 48000);
   const dante = {
+    ip: e.dante.ip || "10.77.7.21",
     clock_ready: true,
     live_flows: 1,
     late_bins: [900, 12, 0, 0, 0, 0],

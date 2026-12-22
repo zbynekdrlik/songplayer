@@ -1077,6 +1077,60 @@ const DANTE_ENTRY = JSON.stringify([
   { id: "out-1", name: "Dante", type: "dante", dante: { device: "SongPlayer", ip: "10.77.9.210" } },
 ]);
 
+test("a Dante output names its network adapter instead of an address (#382)", async ({
+  page,
+  request,
+}) => {
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: DANTE_ENTRY } });
+  expect(seeded.status()).toBe(204);
+  const patches = settingsPatches(page);
+  await openSettings(page);
+  const nic = page.locator('[data-testid="audio-output-dante-nic"]');
+  const ip = page.locator('[data-testid="audio-output-dante-ip"]');
+  const save = async () => {
+    await page.locator('[data-testid="audio-outputs-save"]').click();
+    await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
+    return JSON.parse(patches[patches.length - 1].audio_outputs)[0].dante;
+  };
+  // An entry stored before #382 has no adapter, and the name needs no address.
+  await expect(nic).toHaveValue("");
+  await expect(ip).toHaveValue("10.77.9.210");
+  await nic.fill("Dante70");
+  await ip.fill("");
+  expect(await save()).toEqual({ device: "SongPlayer", ip: "", nic: "Dante70" });
+  await page.reload();
+  await expect(nic).toHaveValue("Dante70");
+  await expect(ip).toHaveValue("");
+  // Without the name the address is needed again, and no empty name is kept.
+  await nic.fill("");
+  await page.locator('[data-testid="audio-outputs-save"]').click();
+  await expect(page.locator('[data-testid="audio-outputs-message"]')).toContainText("IPv4");
+  await ip.fill("10.77.9.210");
+  expect(await save()).toEqual({ device: "SongPlayer", ip: "10.77.9.210" });
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("a Dante output without its adapter's address says it starts by itself (#382)", async ({
+  page,
+  request,
+}) => {
+  const entry = { id: "out-1", name: "Dante", type: "dante", dante: { device: "SongPlayer", nic: "Dante70" } };
+  const seeded = await request.patch("/api/v1/settings", {
+    data: { audio_outputs: JSON.stringify([entry]) },
+  });
+  expect(seeded.status()).toBe(204);
+  const held = await request.post("/__mock/asio-state", {
+    data: { id: "out-1", reason_code: "no_address", reason: "no IPv4 address yet", retry_in_s: 2 },
+  });
+  expect(held.ok()).toBe(true);
+  await openSettings(page);
+  await expect(page.locator('[data-testid="audio-output-state"]')).toContainText(
+    "sieťová karta Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",
+    { timeout: 10000 },
+  );
+  expect(realConsoleErrors()).toEqual([]);
+});
+
 test("a running Dante output reads as Dante, with the stack's figures (#285)", async ({
   page,
   request,
