@@ -339,7 +339,8 @@ mod tests {
         let (c, dir) = run("/c echo the reason 1>&2").unwrap();
         assert_eq!(c.wait(Duration::from_secs(20)).unwrap(), Some(0));
         let said = std::fs::read_to_string(dir.path().join("out.txt")).unwrap();
-        assert_eq!(said.trim(), "the reason");
+        // cmd also prints the quote that ends its one argument.
+        assert_eq!(said.trim_end_matches([' ', '"', '\r', '\n']), "the reason");
     }
 
     #[test]
