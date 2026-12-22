@@ -854,11 +854,12 @@ fn the_floor_catches_a_missing_boundary_at_every_target() {
 /// the rate fit is kept. One that is late, or right on time, keeps its place.
 #[test]
 fn a_block_after_silence_waits_for_its_instant_and_a_late_one_keeps_its_lag() {
-    for (buffered, wants) in [
-        (3_200, (333_333, Some(Recentre::Prime))),
-        (6_399, (103, Some(Recentre::Prime))),
-        (6_400, (0, None)),
-        (16_000, (0, None)),
+    // 6 400 frames handled 100 ns ahead are exactly the target.
+    for (late_100ns, buffered, wants) in [
+        (0, 3_200, (333_333, Some(Recentre::Prime))),
+        (0, 6_399, (103, Some(Recentre::Prime))),
+        (-1, 6_400, (0, None)),
+        (0, 16_000, (0, None)),
     ] {
         let mut s = Servo::new(RATE, BASE_LATENCY_100NS);
         s.observe(obs(0, 0, 6_400, 0));
@@ -866,7 +867,7 @@ fn a_block_after_silence_waits_for_its_instant_and_a_late_one_keeps_its_lag() {
         assert!(s.status().locked);
         let a = s.observe(Observation {
             silent: true,
-            ..obs(30 * 70 + 1, 0, buffered, (30 * 70 + 1) * 3_200)
+            ..obs(30 * 70 + 1, late_100ns, buffered, (30 * 70 + 1) * 3_200)
         });
         assert_eq!((a.recentre_100ns, a.recentre), wants, "{buffered}");
         let st = s.status();

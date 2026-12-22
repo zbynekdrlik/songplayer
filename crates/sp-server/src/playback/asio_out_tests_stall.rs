@@ -294,3 +294,22 @@ fn an_output_with_no_block_yet_makes_no_silence() {
     let s = r.out.snapshot().status;
     assert_eq!((r.card.ring_frames(), s.late_blocks), (0, 0), "{s:?}");
 }
+
+/// The worker asks to be woken no later than the ring's low mark: a poll
+/// while the ring is far over it, the time left near it, half a ms at least
+/// (never a spin).
+#[test]
+fn the_worker_waits_a_poll_or_until_the_rings_low_mark() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    let wait = |r: &mut Rig, at: i64| r.worker.step(&r.out, &mut r.card, at, None);
+    let at = ahead(60);
+    assert_eq!(wait(&mut r, at), POLL_100NS);
+    // Down to 400 frames: 80 over the mark of 128 + 192, 0.8333 ms.
+    let over = r.card.ring_frames() - 400;
+    r.card.drain((over / 128) as u32);
+    let left = r.card.ring_frames() as i64 - 320;
+    assert!((1..=208).contains(&left), "{left}");
+    let wants = (left * 10_000 / 96).max(5_000);
+    assert!((wait(&mut r, at) - wants).abs() <= 1);
+}
