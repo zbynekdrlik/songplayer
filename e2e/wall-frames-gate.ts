@@ -272,8 +272,8 @@ const REFRESH_TOLERANCE = 0.0015;
 /**
  * The reader cannot prove its `--refresh-hz` under Spout's jitter (`rate_noise`,
  * measured), so the gate compares it with the primary display's refresh SongPlayer
- * measures (`max.vblank_period_ns` on `GET /api/v1/program`), the clock Arena renders
- * in. A wrong rate would read as slips, inside the gate's allowance.
+ * measures (`max.vblank_period_ns` on `GET /api/v1/program`; #272: Arena's own period
+ * while the sends follow its frames, 59.993 Hz = 0.012 % off on resolume-snv). A wrong rate would read as slips, inside the gate's allowance.
  */
 export function refreshRateFailures(
   refreshHz: number,

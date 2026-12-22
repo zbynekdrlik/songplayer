@@ -47,9 +47,6 @@ const SENDS_KEPT: usize = 256;
 /// middle.
 const TOLD_WITHIN: Duration = Duration::from_micros(3_500);
 
-/// RED (#272): the sends stay on the display's refresh, as until now.
-const FOLLOW_ARENA: bool = false;
-
 /// The grid a boundary was paced on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridSource {
@@ -222,7 +219,7 @@ impl ArenaClock {
         let offset = shared.offset;
         let arena = shared
             .published
-            .filter(|grid| FOLLOW_ARENA && now <= grid.until)
+            .filter(|grid| now <= grid.until)
             .and_then(|grid| {
                 let at = grid.line.at.checked_sub(offset)?;
                 Some(VblankGrid { at, ..grid.line })

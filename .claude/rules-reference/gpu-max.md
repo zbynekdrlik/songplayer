@@ -1132,6 +1132,32 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   `no_display_output`) skips the grid checks and keeps every other one;
   resolume-snv has no monitor either but its LED-wall output ticks, so
   it keeps the whole gate. Never ask the owner to open the lid.
+- **Where Arena's own frames can be read, they are the grid (#272,
+  22.12.2026; `program_max_arena.rs`, `_grid.rs`, `_poll.rs`).** The display's
+  refresh is NOT Arena's clock (the bullet above was measured with Arena
+  locked to it): on resolume-snv Arena presents at 59.993 Hz against the
+  display's 60.0005, with steps of one to several ms, so its read of the
+  texture passes any fixed phase every ~133 s and the wall judders 10-50 s.
+  - Source: wall-bridge's engine on the same PC, `GET
+    http://127.0.0.1:8930/api/arrivals` (0.2.34 on; an older one reads
+    `old` and is not used), asked once a second by a tokio task (500 ms timeout, 5 s
+    apart while no engine is there), never by the `program-max` thread. QPC
+    ticks become `Instant`s by one direct read of both clocks (`Anchor`).
+    Only a sender named `Arena - …` counts.
+  - `ArenaClock::choose` (in `pace`) picks the grid per boundary: Arena's
+    while usable, else the display's, one INFO per change. PP has no
+    wall-bridge: nothing changes there.
+  - **`program_max_arena_offset_ms`** (default 12.2): the grid's "vblank" =
+    an arrival less this, so both phases and the video side's quiet window
+    keep the meaning they were calibrated in (Arena reading ~8 ms after the
+    vblank). Sweep THIS one; it moves the sends and the composes together.
+    Derivation: at the constant in `sp_core::config`.
+  - Every entry is a SOFT window `[qpc - late_max_us, qpc]` (the GPU copy's
+    delay can put the picture after `qpc`): the engine looks every ~2 ms and
+    pauses before the WALL's vblank (59.979 Hz, so the pause wanders over
+    Arena's frames, 15-28 s a time). Never trust one entry, fit `qpc` alone or
+    drop the wide ones: what is left leans away from the pause.
+  - Fallback after 30 s without arrivals (10 s before the period is known).
 - **Restarts (owner's old Spout worry, verified 9.10.2026):** a SongPlayer
   restart, clean (4 deploys) or forced (`Stop-Process -Force`), brings
   `SP-program-MAX` back under its exact name in ~10 s (`sender_backoffs`
@@ -1163,6 +1189,15 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   Toggle it with `PATCH /api/v1/settings {"program_max_enabled": "false"}`
   (a flat body; `api/program_tests_max.rs` saves it through the router and
   reads it back); no restart.
+- **`max.arena`** (#272) = `{grid: arena|display|none, engine: ok|not_asked|
+  unreachable|old|other_sender|bad_answer, offset_us, arrival_age_ms,
+  period_ns (0 until measured), send_to_arrival_us_p1/p50/p99, steps,
+  source_changes}`. `send_to_arrival_us_*` is MEASURED: from a send to
+  Arena's next picture (told to 3.5 ms), last 900 on this grid and offset
+  (a changed PHASE does not empty it: wait 30 s). Arena's read is ~4.2 ms
+  before the picture, so values near 4 200 are the bad ones. With `grid`
+  `arena` every `vblank`-named phase and `vblank_period_ns` count from
+  Arena's grid; `vblank_output` / `vblank_state` stay the display's.
 - `GET /api/v1/program` (and the cut answer) → `max {enabled, state, width,
   height (the applied `program_max_size`, 3840×2160 by default),
   submitted, coalesced, failed, upload_us_p99, draw_us_p99, send_us_p99,
@@ -1171,8 +1206,8 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   vblank_output, vblank_state, vblank_tracking, vblank_period_ns, vblank_phase_us,
   compose_phase_us, send_off_grid, send_phase_us_p50/p99,
   compose_phase_us_p50/p99, compose_late, late_events, slot_repicks,
-  device_resets, sender_backoffs, spout_name, adapter, list_holder, fhd}`
-  (`MaxStatus`;
+  device_resets, sender_backoffs, spout_name, adapter, list_holder, fhd,
+  arena}` (`MaxStatus`;
   #251: `compose_phase_us` = the setting, `compose_phase_us_*` = where
   after the vblank the aligned boundaries' composes started, over the same
   window as the send phase, `compose_late` = grid boundaries whose job came
@@ -1229,7 +1264,7 @@ suite by `max-gate.spec.ts`): the setting on, 3840×2160 under
 sends one per grid slot, standby pairs included), and `coalesced` (MAX
 kept up with the program), `failed` and `device_resets` +0 in between,
 a `vblank_output`, `vblank_tracking` and `send_off_grid` +0 (every
-boundary on the wall's grid; a `vblank_state` `not_ticking` is named as a
+boundary on the grid; a `vblank_state` `not_ticking` is named as a
 dark output, #243), the median start after the vblank
 (`send_phase_us_p50`) in [`vblank_phase_us`, + `SEND_PHASE_SLACK_US`
 1 500 µs], #251: while `vblank_state` is `ticking`, the median compose
@@ -1245,6 +1280,11 @@ spec logs `health.coalesced` and `health.timing.ready_late_us_max` from the
 same two reads: a MAX coalesce next to a program coalesce or a late
 `ready_late_us_max` is the program's stall, not a MAX fault. The p99s are logged, not gated; the budget
 and Arena's side stay in the box gate below.
+
+#272: with `max.arena.grid` `arena` the same checks hold (their premise is
+"on the grid", whichever it is), plus the median `send_to_arrival_us_p50`
+within `ARRIVAL_SLACK_US` of offset − phase; a display that does not tick is
+then no failure and no excuse (`noDisplayToPaceOn` is false).
 
 ### The WARP proof (`program_max_tests_warp.rs`, Windows only)
 
