@@ -24,9 +24,10 @@ triggers:
 
 - **IP:** 10.77.9.201 (resolume.lan)
 - **User:** Resolume
-- **Services:** OBS (port 4455 WebSocket), Resolume Arena, RemoteOS MCP (port 8090),
-  OBS MCP via supergateway (port 8091), GitHub Actions runner, SongPlayer (port 8920;
-  also its own HTTPS on :443 while `web_tls_name` is set, #404)
+- **Services:** Resolume Arena, RemoteOS MCP (port 8090), GitHub Actions runner,
+  SongPlayer (port 8920; also its own HTTPS on :443 while `web_tls_name` is set,
+  #404). No OBS: the owner retired cg OBS on this PC on 22.12.2026 (#415).
+  `obs_connected: false` is normal here; never start OBS "to repair" it.
 - **SongPlayer data:** `C:\ProgramData\SongPlayer\`
 - **SongPlayer install:** `C:\Program Files\MediaPlayer\` (#361: the exe
   `MediaPlayer.exe` and the task `MediaPlayer`; `C:\Program Files\SongPlayer\`
@@ -156,12 +157,12 @@ eval fixtures at `C:\ProgramData\SongPlayer\eval-cache\`, eval scaffolding at
 
 ## Subprocess priority — never saturate the machine
 
-The Windows machine running OBS + Resolume + SongPlayer is the LIVE event PC.
+The Windows machine running Resolume + SongPlayer is the LIVE event PC.
 Demucs, Gemini processing, and heavy subprocess work cause hardware overload and
 reboots (2026-04-21 incident). Always use `BELOW_NORMAL` priority for background
-subprocesses. Leave headroom for OBS + Resolume.
+subprocesses. Leave headroom for Resolume (on PP also for cg OBS).
 
-## OBS — never kill
+## OBS (PP only since 22.12.2026) — never kill
 
 NEVER `taskkill /F` OBS. Doing so causes a "restore dialog" on next start that
 gets stuck. Use OBS's graceful shutdown only. If OBS is unresponsive and needs
@@ -206,7 +207,7 @@ When user reports "no lyrics on Resolume" / "no title" in the morning:
    via MCP). A hotkey script normally relaunches it — wait ~30 s and check
    `Get-Process Arena` before starting it yourself (`Start-Process
    'C:\Program Files\Resolume Arena*\Arena.exe'`). Never a second instance.
-   OBS stays never-kill. Root cause of the hang: #157 (light polling).
+   PP's OBS stays never-kill. Root cause of the hang: #157 (light polling).
 5. After Arena restart, SongPlayer clip mapping refreshes automatically —
    confirm `/api/v1/product` answers and the `no Resolume subtitle clips found`
    warnings stop before re-running E2E.
@@ -265,7 +266,7 @@ Do NOT auto-cancel outside event windows. When there is no live wall running,
 let the full pipeline (E2E, 30-min snapshot) complete — the data is useful.
 
 **Event status is user-authoritative.** NEVER infer "event in progress" from
-OBS scene state (`sp-live`, `sp-fast`, etc.), playlist activity, or wall
+the program scene (`sp-live`, `sp-fast`, etc.), playlist activity, or wall
 traffic. The user's explicit statement is the only signal.
 
 ## CI polling — short intervals
@@ -470,8 +471,9 @@ Arena "bridge" takes `SP-program-MAX`, and cg OBS is only the "OBS manuál" inpu
   - cg OBS: the INSTALLED OBS 32.1.2 (`%APPDATA%\obs-studio`, collection
     `Untitled`), websocket 4455 with no auth, NDI output `cg-obs`. The portable
     `_APPS\cg_obs` is a leftover.
-- **The AHK safe loop (`NL_STARTUP.ahk`) relaunches Arena-Bridge, Arena and OBS
-  one second after any of them is gone.**
+- **PP's AHK safe loop (`NL_STARTUP.ahk`) relaunches Arena-Bridge, Arena and OBS
+  one second after any of them is gone.** resolume-snv has no OBS to relaunch
+  (#415).
   - Alt+Q pauses the loop and kills nothing; Alt+L resumes it and starts whatever
     is missing. Send them with the MCP `Shortcut` tool.
   - To edit OBS's scene collection: Alt+Q, `(Get-Process obs64).CloseMainWindow()`,

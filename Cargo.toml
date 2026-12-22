@@ -4,6 +4,7 @@ members = [
     "crates/sp-ndi",
     "crates/sp-decoder",
     "crates/sp-gpu",
+    "crates/sp-recorder",
     "crates/sp-server",
 ]
 exclude = [

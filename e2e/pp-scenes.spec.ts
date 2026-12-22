@@ -11,7 +11,7 @@ import {
   type GateCut,
 } from "./pp-scenes";
 import { OBS_MANUAL } from "./program-cut";
-import { AV_PROBE_SCENE } from "./av-sync-probe";
+import { AV_PROBE_SCENE } from "./obs-baseline-scene";
 import type { PlaylistRow } from "./program-state";
 
 function row(id: number, ndi: string, over: Partial<PlaylistRow> = {}): PlaylistRow {

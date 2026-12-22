@@ -34,8 +34,7 @@
  *   (`cgRestoreTarget`). An operator's switch meanwhile is kept.
  */
 
-import { AV_PROBE_SCENE } from "./av-sync-probe";
-import { pickBaselineScene } from "./obs-baseline-scene";
+import { AV_PROBE_SCENE, pickBaselineScene } from "./obs-baseline-scene";
 import { OBS_MANUAL, asciiLower, catalogScenes, isBlankScene } from "./program-cut";
 import { isDabing, type PlaylistRow } from "./program-state";
 

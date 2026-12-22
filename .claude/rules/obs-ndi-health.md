@@ -21,12 +21,11 @@ paths:
   - "e2e/post-deploy-dabing.spec.ts"
   - "e2e/post-deploy-av-sync.spec.ts"
   - "e2e/av-sync-gate.ts"
-  - "e2e/av-sync-probe*.ts"
-  - "e2e/av-sync-settle*.ts"
+  - "e2e/av-sync-recorder*.ts"
   - "e2e/av-sync-evidence.ts"
-  - "e2e/obs-audio-wait*.ts"
   - "e2e/obs-driver.ts"
-  - "e2e/obs-collection-save*.ts"
+  - "crates/sp-recorder/**"
+  - "crates/sp-ndi/src/capture.rs"
   - "scripts/av_sync_check.py"
   - "scripts/av_sync_drift.py"
   - "scripts/av_sync_warp.py"
@@ -60,28 +59,32 @@ The full text of this rule is in `.claude/rules-reference/obs-ndi-health.md`, wh
 - 193: `SP-program`'s port is pinned across a restart (#196)
 - 227: The cutover (0.71.0-dev.16) — what a deploy of lane 3 changes outside SongPlayer
 - 259: One restart per push (#196 round 2)
-- 269: obs-websocket 5.x write-path gotchas (the A/V gate's probe scene, and any scene item)
-- 305: #410 deleted the #213 remote control's path through the OBS client
-- 313: Mutation gate: `obs/**` is EXCLUDED
-- 321: E2E dark gate (post-deploy suite) — on `SP-program` (#127, #221 B4 step 6)
-- 326: cg OBS's program is NOT read any more (#221 L6)
-- 352: Reading the health snapshot's `state` — `Playing` already means "on program" (#154)
-- 363: Post-deploy A/V gate (#147) — lipsync + audio dropouts on the REAL output
-  - 365: Rule: no change to decode, pacing, the mixer, NDI or the audio path merges unless this gate is green.
-    - 372: **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's "Feature-level Playwright (post-deploy spec)" step…
-    - 733: **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
-    - 738: **Analysis:** `scripts/av_sync_check.py` runs under the gate's OWN venv (`SP_AVSYNC_PYTHON` =…
-    - 832: ffmpeg window decode: `-copyts` with `-ss`/`-t` as INPUT options (before `-i`).
-    - 842: Never hardcode the AAC priming subtraction.
-    - 847: **Verdict / exit:** - `pass` (0): |A/V| ≤ 40 ms and 0 dropouts. - `fail` (1): |A/V| > 40 ms or any dropout. - `cannot_measure` (2): low…
-    - 852: **Reading the output:** the CI log shows the full JSON and one line: `AV-SYNC status=… analysed_from_s=… av_ms=… audio_corr=… rate_ppm=……
-    - 894: Clock-rate drift is COMPENSATED before the audio verdict (#147, `av_sync_warp.py`).
-    - 926: Per-segment profile — drift vs jump (diagnostics only, #147).
-    - 1024: **Tested:** the pure functions are covered by pytest on synthetic click-train plus flash-frame fixtures in Eval Checks (numpy only). - The…
-    - 1067: **Blind spot:** the reference is the sidecar pair itself.
-    - 1069: Unverified until the first box run:
-    - 1074: **Do not "fix" a red gate** by raising 40 ms, lowering 0.9/0.95, or skipping on exit 2.
-- 1077: The A/V gate's playlist (#285, 1.11.2026)
+- 269: No OBS on resolume-snv (#415, the owner 22.12.2026)
+- 277: #410 deleted the #213 remote control's path through the OBS client
+- 285: Mutation gate: `obs/**` is EXCLUDED
+- 293: E2E dark gate (post-deploy suite) — on `SP-program` (#127, #221 B4 step 6)
+- 298: cg OBS's program is NOT read any more (#221 L6)
+- 324: Reading the health snapshot's `state` — `Playing` already means "on program" (#154)
+- 335: Post-deploy A/V gate (#147) — lipsync + audio dropouts on the REAL output
+  - 337: Rule: no change to decode, pacing, the mixer, NDI or the audio path merges unless this gate is green.
+    - 345: **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's "Feature-level Playwright (post-deploy spec)" step…
+    - 356: The recorder (#415): `sp_program_recorder`, crate `crates/sp-recorder` (placement by stamp, the counts, Dante, what it cannot see, why a true zero reads −17 to −24 ms)
+    - 415: Takes (max 3): what is repeated and what never
+    - 430: Evidence of a take that did not pass (a public artifact)
+    - 437: `afterAll`
+    - 442: **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
+    - 447: **Analysis:** `scripts/av_sync_check.py` runs under the gate's OWN venv (`SP_AVSYNC_PYTHON` =…
+    - 542: ffmpeg window decode: `-copyts` with `-ss`/`-t` as INPUT options (before `-i`).
+    - 552: Never hardcode the AAC priming subtraction.
+    - 557: **Verdict / exit:** - `pass` (0): |A/V| ≤ 40 ms and 0 dropouts. - `fail` (1): |A/V| > 40 ms or any dropout. - `cannot_measure` (2): low…
+    - 562: **Reading the output:** the CI log shows the full JSON and one line: `AV-SYNC status=… analysed_from_s=… av_ms=… audio_corr=… rate_ppm=……
+    - 603: Clock-rate drift is COMPENSATED before the audio verdict (#147, `av_sync_warp.py`).
+    - 636: Per-segment profile — drift vs jump (diagnostics only, #147).
+    - 734: **Tested:** the pure functions are covered by pytest on synthetic click-train plus flash-frame fixtures in Eval Checks (numpy only). - The…
+    - 777: **Blind spot:** the reference is the sidecar pair itself.
+    - 779: Unverified until the first box run:
+    - 784: **Do not "fix" a red gate** by raising 40 ms, lowering 0.9/0.95, or skipping on exit 2.
+- 787: The A/V gate's playlist (#285, 1.11.2026)
 
 <!-- rules-split 593c5245 17bfae39 5edf5b42 9ce6bc9e a2f2de0c 9b212fd3 82bfb0f7 ed83a008 c394a9a8 932870e4 8c236950 21f37679 -->
 
@@ -94,13 +97,15 @@ unless this gate is green.** The owner saw a major lipsync regression while
 every other gate was green. This gate is the one that measures a real output
 end to end. Until #221 B4 step 6 that was what the wall took (cg OBS's
 program); since #221 lane 3 it records SongPlayer's PROGRAM, `SP-program`,
-the output every consumer takes, through cg OBS's own probe scene (below).
+the output every consumer takes, and since #415 with its own recorder, so no
+OBS takes part.
 
 [… the earlier parts of this section are in the reference file]
 
 - **Clock-rate drift is COMPENSATED before the audio verdict (#147,
   `av_sync_warp.py`).** SongPlayer's genlocked output and the OBS audio clock
-  that records the program run at slightly different rates. Push run
+  that recorded the program until #415 ran at slightly different rates (the
+  recorder has no clock of its own: a rate read now is SongPlayer's). Push run
   36081072389 recorded the ORIGINAL with a perfectly smooth +16.8 ppm walk:
   −3.35 → +12.43 samples at 48 kHz over 19.6 s, local corr 0.985–0.999, no
   steps. Correlated at ONE lag, those 0.33 ms decorrelate everything above
@@ -239,8 +244,9 @@ the output every consumer takes, through cg OBS's own probe scene (below).
     - still and nearly static windows (not `video_ok`);
     - 60 fps (doubled and real) and 24 fps sources recorded at 30 fps
       (`video_ok`).
-  - The evidence copy (`av-sync-evidence.spec.ts`) runs on a temp dir in the
-    mock suite.
+  - The recorder: `cargo test -p sp-recorder` (placement, counts, downscale,
+    file, report). The gate's own decisions (`av-sync-recorder.spec.ts`,
+    `av-sync-gate.spec.ts`, `av-sync-evidence.spec.ts`) run in the mock suite.
   - The settle (`test_av_sync_settle.py`, #268) covers:
     - the analysed part and its frames;
     - a take whose first 30 s slew at −1000 ppm passes from 30 s and reads
@@ -252,8 +258,7 @@ the output every consumer takes, through cg OBS's own probe scene (below).
 
     Its analytic original is MUSIC-band (60–1000 Hz). At 1000 ppm a flat
     60–3400 Hz band puts 0.25 s windows at corr 0.58–0.70, on the warp's 0.6
-    floor, which no recorded take does (0.98–0.995). The lock and settle
-    decisions (`av-sync-settle.spec.ts`) run in the mock suite.
+    floor, which no recorded take does (0.98–0.995).
   - `scripts/tests/conftest.py` puts `scripts/` on `sys.path`, as on the
     box, so a script's sibling import (`av_sync_check` → `av_sync_drift`)
     resolves when a test loads the script by file path.

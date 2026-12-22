@@ -7,14 +7,18 @@
 import { test, expect } from "@playwright/test";
 import {
   classifyAvSyncRun,
-  evidenceName,
   isPlayingWithFrames,
   keepsEvidence,
   nowPlayingVideoId,
-  recordingFiles,
+  programCarriesBaseline,
   resolveSidecars,
 } from "./av-sync-gate";
-import { pickBaselineScene, pickFlatAudioScene, playlistAudioIsFlat } from "./obs-baseline-scene";
+import {
+  AV_PROBE_SCENE,
+  pickBaselineScene,
+  pickFlatAudioScene,
+  playlistAudioIsFlat,
+} from "./obs-baseline-scene";
 
 test.describe("A/V sync gate helpers (#147)", () => {
   test("isPlayingWithFrames needs Playing AND frames in the last 5 s", () => {
@@ -154,37 +158,27 @@ test.describe("A/V sync gate helpers (#147)", () => {
     expect(classifyAvSyncRun(0, JSON.stringify({ status: "toString" })).status).toBe("error");
   });
 
-  test("recordingFiles adds the auto-remux mp4 sibling only when it applies", () => {
-    const mkv = "C:\\Users\\op\\Videos\\2026-09-24 20-00-00.mkv";
-    expect(recordingFiles(mkv, false)).toEqual([mkv]);
-    expect(recordingFiles(mkv, true)).toEqual([mkv, "C:\\Users\\op\\Videos\\2026-09-24 20-00-00.mp4"]);
-    const mp4 = "C:\\Videos\\rec.mp4";
-    expect(recordingFiles(mp4, true)).toEqual([mp4]);
-  });
-
-  test("keepsEvidence: every analysed take that did not pass keeps its recording", () => {
+  test("keepsEvidence: every take with a verdict that is no pass keeps its files", () => {
     const run = (status: "pass" | "fail" | "cannot_measure" | "error") => ({
       status,
       detail: status,
       retakeable: false,
     });
-    expect(keepsEvidence(true, run("fail"))).toBe(true);
-    expect(keepsEvidence(true, run("cannot_measure"))).toBe(true);
-    expect(keepsEvidence(true, run("error"))).toBe(true);
-    // The analysis threw (timeout, spawn error): no verdict, so keep it.
-    expect(keepsEvidence(true, null)).toBe(true);
-    // Only a pass deletes the recording without a copy.
-    expect(keepsEvidence(true, run("pass"))).toBe(false);
-    // A take discarded before analysis (the song changed) is not evidence.
-    expect(keepsEvidence(false, null)).toBe(false);
+    expect(keepsEvidence(run("fail"))).toBe(true);
+    expect(keepsEvidence(run("cannot_measure"))).toBe(true);
+    expect(keepsEvidence(run("error"))).toBe(true);
+    // The recorder or the analysis threw (timeout, spawn error): no verdict.
+    expect(keepsEvidence(undefined)).toBe(true);
+    expect(keepsEvidence(run("pass"))).toBe(false);
+    // Discarded because the song changed.
+    expect(keepsEvidence(null)).toBe(false);
   });
 
-  test("evidenceName prefixes the take and keeps only the file name", () => {
-    expect(evidenceName(2, "C:\\Users\\op\\Videos\\2026-09-24 20-00-00.mkv")).toBe(
-      "take2-2026-09-24 20-00-00.mkv",
-    );
-    expect(evidenceName(1, "/home/op/rec.mp4")).toBe("take1-rec.mp4");
-    expect(evidenceName(3, "av_sync.json")).toBe("take3-av_sync.json");
+  test("the take records SP-program only while it carries the baseline playlist", () => {
+    expect(programCarriesBaseline(7, 7)).toBe(true);
+    expect(programCarriesBaseline(-1, 7), "the NDI input").toBe(false);
+    expect(programCarriesBaseline(9, 7)).toBe(false);
+    expect(programCarriesBaseline(null, 7)).toBe(false);
   });
 });
 
@@ -203,6 +197,11 @@ test.describe("baseline scene picker (CLAUDE.md OBS discipline)", () => {
     expect(pickBaselineScene(["sp-90s", "sp-warmup", "QR test"])).toBe("QR test");
     expect(pickBaselineScene(["sp-90s", "sp-fast", "sp-warmup"])).toBe("sp-fast");
     expect(pickBaselineScene(["sp-90s"])).toBe("sp-90s");
+  });
+
+  test("the retired A/V probe scene of a cg OBS is never the baseline", () => {
+    expect(pickBaselineScene([AV_PROBE_SCENE, "sp-slow"])).toBe("sp-slow");
+    expect(pickBaselineScene([AV_PROBE_SCENE, "fotky loop"])).toBe("fotky loop");
   });
 
   test("falls back to a non-sp scene only when no other sp-* exists", () => {

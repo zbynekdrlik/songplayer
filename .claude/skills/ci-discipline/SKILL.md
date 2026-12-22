@@ -37,7 +37,7 @@ Minimum CI gates that MUST be present (match reference projects):
 - Post-deploy E2E that exercises REAL user workflows — not just API smoke tests
 
 Post-deploy E2E must verify: `SP-program` (SongPlayer's one NDI output, #221)
-has a live receiver, OBS sources controllable, dashboard loads and is
+has a live receiver, the program cut works, dashboard loads and is
 interactive, playlist sync actually downloads videos.
 
 ## Canonical-source regression CI — required
@@ -101,9 +101,10 @@ MUST reference a stable copy under `C:\ProgramData\SongPlayer\eval-cache\`
 checkout gets wiped + reset mid-run by any passing CI job. Copy backends to
 `eval-cache/backends/` before starting the batch loop.
 
-## E2E must not switch disruptive OBS scenes
+## E2E must not switch disruptive program scenes
 
-The post-deploy Playwright suite shares win-resolume's OBS with the LED wall.
+The post-deploy Playwright suite shares SongPlayer's program with the LED wall
+(`POST /api/v1/program/cut`; resolume-snv has no OBS since 22.12.2026, #415).
 The baseline-scene picker must prefer `sp-slow` and fall back to non-disruptive
 sp-* scenes. The suite must restore the original program scene at test end.
 Never leave the wall on whatever scene the last test happened to switch to.
