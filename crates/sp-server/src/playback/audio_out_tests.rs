@@ -562,3 +562,29 @@ fn a_waiting_vban_output_names_its_reason_code() {
     let running = running_vban("out-3", Arc::new(VbanOut::new())).status(48_000);
     assert_eq!(running.reason_code, None, "opening: no reason");
 }
+
+/// #289 step 3: the hand-off's instant reaches every running VBAN output,
+/// whose line shows the margin (66.7 ms at the boundary); one with no sink
+/// shows none.
+#[test]
+fn every_vban_output_shows_the_margin_of_the_hand_off() {
+    let outputs = AudioOutputs::new();
+    let mut off = entry("out-2");
+    off.enabled = false;
+    outputs.replace(vec![
+        running_vban("out-1", Arc::new(VbanOut::new())),
+        RunningOutput {
+            entry: off,
+            built_rate: 48_000,
+            sink: None,
+            error: None,
+        },
+    ]);
+    outputs.note_handed(1_000_000, 1_000_000);
+    let margins: Vec<Option<i64>> = outputs
+        .status()
+        .iter()
+        .map(|o| o.margin_us.map(|m| m.p50))
+        .collect();
+    assert_eq!(margins, [Some(66_666), None]);
+}

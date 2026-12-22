@@ -29,7 +29,10 @@
 use serde::{Deserialize, Serialize};
 use sp_core::audio_outputs::OutputType;
 
-use crate::playback::asrc_servo::{SLOT_100NS, frames_from_100ns, frames_to_100ns};
+use crate::playback::asrc_servo::{
+    LATE_EDGE_100NS, SLOT_100NS, frames_from_100ns, frames_to_100ns,
+};
+use crate::playback::pacer::AUDIO_LEAD_SLOTS;
 
 pub const BACKOFF_S: [i64; 4] = [2, 10, 30, 60];
 /// A run this long resets the backoff (60 s).
@@ -518,11 +521,53 @@ pub fn buffer_note(buffer_frames: u32, rate: u32) -> Option<String> {
     })
 }
 
-/// The ring's capacity, frames: the target latency + four slots, + one
-/// block's output.
+/// The ring's capacity, frames: the target latency, the most a late output
+/// lags over it (`asrc_servo::LATE_EDGE_100NS`) and the slot a block is
+/// handed ahead (#289), + one block's output.
 pub fn ring_capacity_frames(rate: f64, target_100ns: i64, max_block_frames: usize) -> usize {
-    let span_100ns = target_100ns + 4 * SLOT_100NS;
+    let span_100ns = target_100ns + LATE_EDGE_100NS + AUDIO_LEAD_SLOTS * SLOT_100NS;
     frames_from_100ns(span_100ns, rate).max(0) as usize + max_block_frames
+}
+
+/// #289 step 3: how long before the ring could fail the card's next
+/// callback the worker makes silence for a block that has not come (2 ms: a
+/// timer wake's lateness and its own work). Under the 10 ms poll: the worker
+/// asks to be woken for it ([`conceal_wait_100ns`]).
+pub const CONCEAL_GUARD_100NS: i64 = 20_000;
+/// How far past that the silence reaches: 5 ms, so the first piece carries
+/// the splice's whole fade out. A block that comes then waits behind it.
+pub const CONCEAL_STEP_100NS: i64 = 50_000;
+/// The worker's shortest wait for that wake: the ring only moves at the
+/// card's callbacks, a shorter one would spin.
+pub const CONCEAL_MIN_WAIT_100NS: i64 = 5_000;
+
+/// The ring's low mark, frames: one callback, which may come at once, and
+/// the guard.
+fn conceal_mark_frames(buffer_frames: u32, rate: f64) -> usize {
+    buffer_frames as usize + frames_from_100ns(CONCEAL_GUARD_100NS, rate) as usize
+}
+
+/// The silence to put behind a ring of `ring_frames` whose next block has
+/// not come: 0 above the low mark.
+pub fn conceal_frames(ring_frames: usize, buffer_frames: u32, rate: f64) -> usize {
+    let mark = conceal_mark_frames(buffer_frames, rate);
+    if ring_frames > mark {
+        return 0;
+    }
+    mark - ring_frames + frames_from_100ns(CONCEAL_STEP_100NS, rate) as usize
+}
+
+/// How long a worker whose ring holds `ring_frames` may wait for a block:
+/// until the low mark, at most a poll.
+pub fn conceal_wait_100ns(ring_frames: usize, buffer_frames: u32, rate: f64) -> i64 {
+    let left = ring_frames.saturating_sub(conceal_mark_frames(buffer_frames, rate));
+    frames_to_100ns(left as i64, rate).clamp(CONCEAL_MIN_WAIT_100NS, POLL_100NS)
+}
+
+/// How long before it was too late a block came, 100 ns: the frames in
+/// front of the card less the one callback that may come at once.
+pub fn ring_margin_100ns(ring_frames: usize, buffer_frames: u32, rate: f64) -> i64 {
+    frames_to_100ns(ring_frames as i64 - i64::from(buffer_frames), rate)
 }
 
 /// #289 step 0: a device's own output latency, ms — what it adds after the

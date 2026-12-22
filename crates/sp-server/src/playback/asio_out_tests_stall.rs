@@ -107,10 +107,12 @@ impl Rig {
             .collect()
     }
 
-    /// The largest step between two samples the card played.
+    /// The largest step between two samples the card played after the start.
     fn worst_step(&self) -> f32 {
         let left: Vec<f32> = self.card.played.iter().step_by(2).copied().collect();
-        left.windows(2)
+        let first = left.iter().position(|&x| x > LEVEL * 0.9).expect("audio");
+        left[first..]
+            .windows(2)
             .map(|w| (w[1] - w[0]).abs())
             .fold(0.0, f32::max)
     }
@@ -138,11 +140,11 @@ fn a_330_ms_stall_is_one_faded_silence_and_nothing_is_skipped() {
     for k in 60..70 {
         r.hand(back, k);
     }
-    r.steady(70, 100);
+    r.steady(70, 140);
     let s = r.out.snapshot().status;
     assert_eq!(r.card.underruns, 0, "{s:?}");
     assert_eq!((s.hard_recentres, s.overflows), (0, 0), "{s:?}");
-    assert_eq!(r.out.snapshot().blocks_sent, 99);
+    assert_eq!(r.out.snapshot().blocks_sent, 139);
     let silences = r.silences();
     assert_eq!(silences.len(), 1, "one silence: {silences:?}");
     // The stall less what the ring held: 330 − 100 ms, and the few ms the
@@ -209,4 +211,74 @@ fn a_worker_stall_of_almost_four_slots_does_not_overflow_the_ring() {
         assert_eq!((s.overflows, s.hard_recentres), (0, 0), "{s:?}");
         assert!((120.0..133.0).contains(&s.offset_ms), "{s:?}");
     }
+}
+
+/// A boundary that never comes, the ring far from dry: its slot of silence
+/// stands in its own place, under fades, and the blocks after it are on
+/// time. No late block: the hand-off never stopped for long.
+#[test]
+fn a_boundary_that_never_comes_is_its_own_slot_of_silence() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    r.steady(61, 130);
+    let s = r.out.snapshot().status;
+    assert_eq!(
+        (r.card.underruns, s.hard_recentres, s.late_blocks),
+        (0, 1, 0)
+    );
+    assert_eq!(r.silences().len(), 1);
+    let ms = r.silences()[0] as f64 / 96.0;
+    assert!((32.0..34.0).contains(&ms), "{ms} ms of silence");
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+    assert!(s.offset_ms.abs() < 1.0, "{s:?}");
+}
+
+/// Three boundaries that never come: the ring runs down, one silence, and
+/// the next block waits in it for its own instant (no lag, no hard
+/// re-centre).
+#[test]
+fn a_block_after_missing_ones_waits_for_its_instant_in_the_silence() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    r.steady(63, 130);
+    let s = r.out.snapshot().status;
+    assert_eq!(
+        (r.card.underruns, s.hard_recentres, s.late_blocks),
+        (0, 0, 1)
+    );
+    assert_eq!(r.silences().len(), 1);
+    let ms = r.silences()[0] as f64 / 96.0;
+    assert!((98.0..102.0).contains(&ms), "{ms} ms of silence");
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+    assert!(s.offset_ms.abs() < 1.0, "{s:?}");
+}
+
+/// How early the blocks come: about a slot + the target in steady state; a
+/// block that comes 2–5 ms before the ring would fail is a thin margin, one
+/// after it a late block with a negative margin.
+#[test]
+fn the_margins_name_a_thin_and_a_late_block() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    let s = r.out.snapshot().status;
+    let m = s.margin_us.expect("measured");
+    // 100 ms − 5 ms of hold − one 1.3 ms callback, ± a callback.
+    assert!((91_000..95_500).contains(&m.p50), "{m:?}");
+    assert_eq!((s.thin_margins, s.late_blocks), (0, 0));
+    // About 4 ms before the ring would fail.
+    for k in 60..63 {
+        r.hand(ahead(60) + 89 * MS, k);
+    }
+    r.steady(63, 100);
+    let s = r.out.snapshot().status;
+    assert_eq!((s.thin_margins, s.late_blocks), (1, 0), "{s:?}");
+    assert_eq!(r.silences().len(), 0);
+    for k in 100..104 {
+        r.hand(ahead(100) + 120 * MS, k);
+    }
+    r.steady(104, 140);
+    let s = r.out.snapshot().status;
+    assert_eq!((s.thin_margins, s.late_blocks), (1, 1), "{s:?}");
+    let min = s.margin_us.unwrap().min;
+    assert!((-32_000..-20_000).contains(&min), "{min}");
 }

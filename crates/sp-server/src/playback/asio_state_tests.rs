@@ -216,15 +216,16 @@ fn a_driver_buffer_over_a_third_of_a_slot_is_noted() {
 }
 
 #[test]
-fn the_ring_holds_the_target_four_slots_and_a_block() {
-    // 66.67 ms + 4 × 33.33 ms = 200 ms at 96 kHz = 19_200 frames, + one block out (3_210)
+fn the_ring_holds_the_target_the_longest_lag_the_lead_and_a_block() {
+    // 66.67 ms + (11 + 1) × 33.33 ms = 466.67 ms at 96 kHz = 44_800 frames,
+    // + one block out (3_210)
     assert_eq!(
         ring_capacity_frames(96_000.0, 666_666, 3_210),
-        19_200 + 3_210
+        44_800 + 3_210
     );
     assert_eq!(
         ring_capacity_frames(48_000.0, 1_666_666, 1_610),
-        14_400 + 1_610
+        27_200 + 1_610
     );
 }
 
@@ -544,4 +545,29 @@ fn a_dante_output_has_no_rate_note_and_an_asio_driver_keeps_it() {
         output_rate_note(OutputType::Asio, 48_000, 96_000),
         rate_note(48_000, 96_000)
     );
+}
+
+/// #289: a ring above one callback + 2 ms needs no silence; at or under it,
+/// up to 5 ms past that mark. The worker's wait ends where the mark does.
+#[test]
+fn silence_starts_a_callback_and_2_ms_before_the_ring_is_dry() {
+    // 128 frames at 96 kHz: the mark is 128 + 192 = 320 frames.
+    assert_eq!(conceal_frames(321, 128, 96_000.0), 0);
+    assert_eq!(conceal_frames(320, 128, 96_000.0), 480);
+    assert_eq!(conceal_frames(0, 128, 96_000.0), 800);
+    // 64 frames at 48 kHz (dlink's app block): 64 + 96.
+    assert_eq!(conceal_frames(161, 64, 48_000.0), 0);
+    assert_eq!(conceal_frames(100, 64, 48_000.0), 60 + 240);
+    // 480 frames over the mark are 5 ms; far over it, a poll; at the mark
+    // and just over it, half a ms.
+    assert_eq!(conceal_wait_100ns(800, 128, 96_000.0), 50_000);
+    assert_eq!(conceal_wait_100ns(9_600, 128, 96_000.0), POLL_100NS);
+    assert_eq!(conceal_wait_100ns(330, 128, 96_000.0), 5_000);
+    assert_eq!(conceal_wait_100ns(0, 128, 96_000.0), 5_000);
+}
+
+#[test]
+fn a_blocks_margin_is_the_ring_less_one_callback() {
+    assert_eq!(ring_margin_100ns(1_088, 128, 96_000.0), 100_000);
+    assert_eq!(ring_margin_100ns(32, 128, 96_000.0), -10_000);
 }

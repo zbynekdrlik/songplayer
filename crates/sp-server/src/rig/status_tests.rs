@@ -34,6 +34,7 @@ fn output(id: &str, kind: &'static str, state: &'static str) -> OutputStatus {
         gain_limited_frames: 0,
         latency_ms: 66.7,
         device_latency_ms: None,
+        margin_us: None,
         blocks_sent: 0,
         blocks_dropped: 0,
         vban: None,

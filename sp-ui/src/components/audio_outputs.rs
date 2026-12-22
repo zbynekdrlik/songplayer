@@ -132,9 +132,9 @@ pub struct AsioLive {
     pub offset_ms: f64,
     #[serde(default)]
     pub slew_eta_s: Option<f64>,
-    /// #233 Q1: the reserve an underrun left, ms.
+    /// #289: program blocks that did not come in time.
     #[serde(default)]
-    pub cushion_ms: f64,
+    pub late_blocks: u64,
     #[serde(default)]
     pub hard_recentres: u64,
     #[serde(default)]
@@ -162,6 +162,7 @@ fn asio_figures(o: &OutputLive, a: &AsioLive) -> AsioFigures {
     AsioFigures {
         latency_ms: o.latency_ms,
         underruns: a.underruns,
+        late_blocks: a.late_blocks,
         hard_recentres: a.hard_recentres,
         driver_rate: a.driver_rate,
         rate_ppm: a.rate_ppm,
@@ -169,7 +170,6 @@ fn asio_figures(o: &OutputLive, a: &AsioLive) -> AsioFigures {
         ppm: a.ppm,
         offset_ms: a.offset_ms,
         slew_eta_s: a.slew_eta_s,
-        cushion_ms: a.cushion_ms,
         last_fault: a.last_hard_recentre.as_ref().map(|h| LastFault {
             cause: h.cause.clone(),
             ms: h.ms,

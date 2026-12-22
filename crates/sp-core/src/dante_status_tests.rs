@@ -7,6 +7,7 @@ fn figures() -> AsioFigures {
     AsioFigures {
         latency_ms: 76.5,
         underruns: 2,
+        late_blocks: 0,
         hard_recentres: 1,
         driver_rate: 48_000,
         rate_ppm: 1.5,
@@ -14,7 +15,6 @@ fn figures() -> AsioFigures {
         ppm: -0.5,
         offset_ms: 0.0,
         slew_eta_s: None,
-        cushion_ms: 0.0,
         last_fault: Some(LastFault {
             cause: "deficit".into(),
             ms: 2.0,

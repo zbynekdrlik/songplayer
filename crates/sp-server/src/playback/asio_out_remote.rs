@@ -122,7 +122,6 @@ fn clear_run_figures(s: &mut AsioStatus) {
     s.latency_ms = 0.0;
     s.offset_ms = 0.0;
     s.slew_eta_s = None;
-    s.cushion_ms = 0.0;
 }
 
 #[cfg(test)]

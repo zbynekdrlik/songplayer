@@ -58,8 +58,14 @@ fn full() -> AsioSnapshot {
             device_latency_ms: Some(1.3333),
             offset_ms: -2.5,
             slew_eta_s: Some(45.5),
-            cushion_ms: 13.25,
             underruns: 1,
+            late_blocks: 12,
+            thin_margins: 13,
+            margin_us: Some(crate::playback::audio_out::output_margin::MarginStatus {
+                p50: 94_000,
+                p99: 85_000,
+                min: -7,
+            }),
             resets: 2,
             hard_recentres: 3,
             last_hard_recentre: Some(HardRecentre {

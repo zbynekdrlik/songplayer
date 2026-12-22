@@ -224,3 +224,36 @@ fn the_status_latency_follows_the_switch() {
         15.0 + 5.0 + 260.0 / 96.0
     );
 }
+
+/// #289 step 3: a block's margin is the time from its hand-off to its first
+/// packet (66.7 ms after the boundary + the delay): a slot ahead leaves
+/// 100 ms, under 5 ms is thin, after it the block is late.
+#[test]
+fn a_blocks_margin_ends_at_its_first_packet() {
+    let mut entry = OutputEntry::vban(
+        "out-1",
+        "FOH",
+        VbanDest {
+            host: "127.0.0.1".into(),
+            port: 6980,
+            stream_name: "foh".into(),
+            format: VbanSampleFormat::Int24,
+        },
+    );
+    entry.delay_ms = 10;
+    let out = VbanOut::for_entry(&entry, 48_000).unwrap();
+    assert_eq!(out.status().margin_us, None);
+    let first = 766_666;
+    for (handed, thin, late) in [
+        (-333_333, 0, 0),
+        (first - 50_000, 0, 0),
+        (first - 49_999, 1, 0),
+        (first, 2, 0),
+        (first + 1, 2, 1),
+    ] {
+        out.note_handed(0, handed);
+        let s = out.status();
+        assert_eq!((s.thin_margins, s.late_blocks), (thin, late), "{handed}");
+    }
+    assert_eq!(out.status().margin_us.unwrap().min, 109_999);
+}

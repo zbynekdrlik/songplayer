@@ -6,16 +6,18 @@
 //!   driver's CURRENT rate, preferred buffer, channels and sample type are
 //!   read, never set (the [`AsioDevice`] trait has no setter); a new servo
 //!   (`asrc_servo.rs`), resampler and splice (`asrc.rs`) for that rate; a
-//!   ring sized for the target + 4 slots; start. A failed open releases the
+//!   ring sized for the target and the most an output can lag over it;
+//!   start. A failed open releases the
 //!   driver and shows its reason.
 //! - running: each program block → the servo's observation (the ring + the
 //!   splice's hold, the splice's pending skip, the hand-off lateness, the
 //!   card's consumed frames) → its correction to the resampler (an offset is
 //!   drained by the ratio, never spliced) → the ring. Only the first block's
-//!   priming and a hard re-centre (too little buffered — the ring would run
-//!   dry, or a delayed output played over 4 slots early — or too much, the
-//!   ring would overflow: a fault, WARNed at most once per 5 s with what it
-//!   held back, and shown as `last_hard_recentre`) go through the splice.
+//!   priming and a hard re-centre (too little buffered — a program boundary
+//!   missing, or a delayed output over 4 slots early — or over 11 slots
+//!   late: a fault, WARNed at most once per 5 s with what it
+//!   held back, and shown as `last_hard_recentre`) go through the splice,
+//!   and the silence of a block that has not come (`asio_out_feed.rs`, #289).
 //!   Then the driver's messages: a reset (or a size change), a rate change
 //!   or 2 s without a callback closes the output (`asio_state::close_reason`,
 //!   `StallWatch`); a resync request is only counted and WARNed
@@ -40,7 +42,7 @@
 //! A card that ticks over 1 % off its driver's rate is no usable clock
 //! either: waiting, reason `clock_off_rate` (#229, `asio_out_rate.rs`).
 //! The worker is not an MMCSS thread (iemmixer: a helper never pre-empts the
-//! driver's own callback thread; it has two slots of cushion). Status:
+//! driver's own callback thread; the ring holds two slots or more). Status:
 //! `AsioOut::snapshot` → `GET /api/v1/program` `outputs[i].asio`.
 
 use std::sync::Mutex;
@@ -59,9 +61,8 @@ use crate::playback::asio_state::{
     ring_capacity_frames,
 };
 use crate::playback::asrc::{Asrc, Splice};
-use crate::playback::asrc_servo::{
-    BASE_LATENCY_100NS, Observation, Recentre, SLOT_100NS, Servo, frames_from_100ns,
-};
+use crate::playback::asrc_servo::{BASE_LATENCY_100NS, SLOT_100NS, Servo};
+use crate::playback::audio_out::output_margin::{self, HandOffs};
 use crate::playback::audio_out::{STATE_OPENING, STATE_WAITING};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::audio_out_queue::{BlockQueue, RunGuard, Take, lock};
@@ -112,30 +113,6 @@ pub struct Started {
     /// The driver inputs the loop check taps (0 when none was asked).
     pub loop_inputs: u32,
 }
-
-/// A hard re-centre as the worker keeps it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Hard {
-    cause: Recentre,
-    recentre_100ns: i64,
-    lateness_100ns: i64,
-    at_100ns: i64,
-}
-
-impl Hard {
-    /// As the status shows it, at `now_100ns`.
-    fn status(&self, now_100ns: i64) -> HardRecentre {
-        HardRecentre {
-            cause: self.cause.as_str(),
-            ms: self.recentre_100ns as f64 / 10_000.0,
-            lateness_ms: self.lateness_100ns as f64 / 10_000.0,
-            ago_s: (now_100ns - self.at_100ns) as f64 / 1e7,
-        }
-    }
-}
-
-/// At most one hard re-centre WARN per this much of the wall (100 ns).
-const HARD_WARN_EVERY_100NS: i64 = 50_000_000;
 
 /// One read of an ASIO output's shared side.
 #[derive(Clone, Debug, PartialEq)]
@@ -337,6 +314,9 @@ struct Run {
     overloads: u64,
     late_callbacks: u64,
     fast_callbacks: u64,
+    /// The silence of a late block, frames so far (`None`: a block came
+    /// last; `asio_out_feed.rs`).
+    silence_frames: Option<usize>,
     primed: bool,
     /// When the first block primed the ring (#289: a block handled within a
     /// slot of it is the same hand-off).
@@ -406,6 +386,9 @@ pub struct AsioWorker {
     /// The last hard re-centre (shown with its age), and its WARN's limit.
     last_hard: Option<Hard>,
     hard_warns: WarnLimiter,
+    /// The blocks' margins and the late ones, and their WARN's limit.
+    hand_offs: HandOffs,
+    late_warns: WarnLimiter,
     /// The driver gives no clock and the output waits for it (the owner's
     /// ruling, #233, 8.10.2026; `asio_state::clock_step`), across the
     /// reopens every 60 s, until it ticks or the output closes otherwise.
@@ -436,6 +419,8 @@ impl AsioWorker {
             closed: Closed::default(),
             last_hard: None,
             hard_warns: WarnLimiter::default(),
+            hand_offs: HandOffs::default(),
+            late_warns: WarnLimiter::default(),
             waiting_for_clock: false,
             clock_waits: 0,
             off_rate: None,
@@ -555,8 +540,13 @@ impl AsioWorker {
         // same hand-off (a start's fill + first boundary, back to back).
         let handoff = now_100ns - run.primed_at_100ns < SLOT_100NS;
         let block = block.filter(|_| !run.proving && (!run.primed || ticking || handoff));
-        if let Some(hard) = block.and_then(|b| process(run, out, device, now_100ns, b)) {
-            if let Some(held_back) = self.hard_warns.admit(now_100ns, HARD_WARN_EVERY_100NS) {
+        let hand_offs = &mut self.hand_offs;
+        if block.is_none() {
+            feed::conceal(run, out, now_100ns, hand_offs, &mut self.late_warns);
+        }
+        let fed = block.and_then(|b| process(run, out, device, now_100ns, b, hand_offs));
+        if let Some(hard) = fed {
+            if let Some(held_back) = self.hard_warns.admit(now_100ns, WARN_EVERY_100NS) {
                 log_hard(&out.id, &hard, held_back);
             }
             self.last_hard = Some(hard);
@@ -580,7 +570,7 @@ impl AsioWorker {
         let reason = close_reason(&ev, run.opened.rate).or_else(|| {
             (ticking && run.stall.stalled(ev.callbacks, now_100ns)).then_some(Reason::Stalled)
         });
-        match reason {
+        let wait_100ns = match reason {
             Some(reason) => {
                 let ran = now_100ns - run.opened_at_100ns;
                 self.closed.add(run, &*device);
@@ -594,18 +584,22 @@ impl AsioWorker {
                     timing.write(&mut l.status, now_100ns);
                 });
                 self.close(out, device, now_100ns, reason, ran);
+                POLL_100NS
             }
-            None => publish(
-                run,
-                out,
-                &*device,
-                &self.closed,
-                self.last_hard.map(|h| h.status(now_100ns)),
-                (&self.timing, now_100ns),
-            ),
-        }
+            None => {
+                publish(
+                    run,
+                    out,
+                    &*device,
+                    &self.closed,
+                    self.last_hard.map(|h| h.status(now_100ns)),
+                    (&self.timing, now_100ns),
+                );
+                feed::next_wait_100ns(run)
+            }
+        };
         self.publish_loop(out);
-        POLL_100NS
+        wait_100ns
     }
 
     fn open(&mut self, out: &AsioOut, device: &mut dyn AsioDevice, now_100ns: i64) {
@@ -725,7 +719,6 @@ impl AsioWorker {
             l.status.latency_ms = 0.0;
             l.status.offset_ms = 0.0;
             l.status.slew_eta_s = None;
-            l.status.cushion_ms = 0.0;
         });
     }
 
@@ -762,6 +755,7 @@ fn build(
         splice: Splice::new(rate, capacity, asrc.max_out_frames()),
         asrc,
         zeros: vec![0.0; VBAN_BLOCK_SAMPLES],
+        silence_frames: None,
         stall: StallWatch::default(),
         driver_latency_frames: started.output_latency_frames,
         overflows: 0,
@@ -782,94 +776,6 @@ fn build(
 /// rate and callback period).
 fn new_servo(out: &AsioOut, opened: Opened) -> Servo {
     Servo::new(opened.rate, out.target_100ns).with_callback_frames(opened.buffer_frames)
-}
-
-/// Frames in the ring now (what the producer filled and the card did not
-/// take yet).
-fn ring_frames(producer: &rtrb::Producer<f32>) -> usize {
-    (producer.buffer().capacity() - producer.slots()) / VBAN_CHANNELS
-}
-
-/// One program block into the ring (see the module doc); a hard re-centre
-/// it made, if any.
-fn process(
-    run: &mut Run,
-    out: &AsioOut,
-    device: &mut dyn AsioDevice,
-    now_100ns: i64,
-    block: ProgramBlock,
-) -> Option<Hard> {
-    let action = run.servo.observe(Observation {
-        handled_100ns: now_100ns,
-        stamp_100ns: block.due_100ns,
-        buffered_frames: (ring_frames(&run.producer) + run.splice.held_frames()) as u64,
-        pending_skip_frames: run.splice.pending_skip_frames() as u64,
-        consumed_frames: device.consumed_frames(),
-        // A short callback counts as a whole buffer: an overcount of at
-        // most one buffer per event (#233 comment 6056680979, Q1).
-        underrun_frames: device
-            .underruns()
-            .saturating_mul(u64::from(run.opened.buffer_frames)),
-    });
-    if let Err(e) = run.asrc.set_correction_ppm(action.correction_ppm) {
-        warn!(id = %out.id, %e, "asio output: the resampler refused the servo's correction");
-    }
-    let hard = action
-        .recentre
-        .filter(|why| *why != Recentre::Prime)
-        .map(|cause| Hard {
-            cause,
-            recentre_100ns: action.recentre_100ns,
-            lateness_100ns: now_100ns - block.due_100ns,
-            at_100ns: now_100ns,
-        });
-    let frames = frames_from_100ns(action.recentre_100ns, run.opened.rate);
-    match frames.cmp(&0) {
-        std::cmp::Ordering::Greater => run.splice.insert(frames.unsigned_abs() as usize),
-        std::cmp::Ordering::Less => run.splice.skip(frames.unsigned_abs() as usize),
-        std::cmp::Ordering::Equal => {}
-    }
-    let input = block
-        .samples
-        .as_deref()
-        .filter(|s| s.len() == VBAN_BLOCK_SAMPLES)
-        .unwrap_or(&run.zeros);
-    let resampled = match run.asrc.process(input) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!(id = %out.id, %e, "asio output: the resampler refused a block");
-            return hard;
-        }
-    };
-    let spliced = run.splice.process(resampled);
-    let (_, rest) = run.producer.push_partial_slice(spliced);
-    run.overflows += (rest.len() / VBAN_CHANNELS) as u64;
-    if !run.primed {
-        device.mark_primed();
-        run.primed = true;
-        run.primed_at_100ns = now_100ns;
-        // A silent run's ticks count from its first step (#229).
-        if !run.clock_base {
-            run.clock_base = true;
-            run.consumed_at_prime = device.consumed_frames();
-        }
-    }
-    out.update(|l| l.blocks_sent += 1);
-    hard
-}
-
-/// A hard re-centre's WARN (`held_back`: those since the last WARN).
-#[cfg_attr(test, mutants::skip)] // logging only; the decision is WarnLimiter's (tested)
-fn log_hard(id: &str, h: &Hard, held_back: u64) {
-    let s = h.status(h.at_100ns);
-    warn!(
-        id,
-        cause = s.cause,
-        ms = s.ms,
-        lateness_ms = s.lateness_ms,
-        held_back,
-        "asio output: a hard re-centre (a fault) — too little buffered (deficit: the ring would run dry, or a delayed output played over 4 slots early) or too much (excess: the ring would overflow): silence inserted (+) or audio skipped (−) under fades"
-    );
 }
 
 /// The blocks an open dropped, logged when there were any: at DEBUG for a
@@ -920,7 +826,6 @@ fn publish(
         l.status.device_latency_ms = Some(device_ms(run.driver_latency_frames, run.opened.rate));
         l.status.offset_ms = servo.offset_ms;
         l.status.slew_eta_s = servo.slew_eta_s;
-        l.status.cushion_ms = servo.cushion_ms;
         l.status.last_hard_recentre = last_hard;
         counters.write(&mut l.status);
         timing.write(&mut l.status, now_100ns);
@@ -950,6 +855,9 @@ pub fn run_asio_worker(out: &AsioOut, device: &mut dyn AsioDevice, clock: &mut d
     info!(id = %out.id, driver = %out.driver, "asio output: stopped");
 }
 
+#[path = "asio_out_feed.rs"]
+mod feed;
+use feed::{Hard, WARN_EVERY_100NS, log_hard, process};
 #[path = "asio_out_events.rs"]
 mod events;
 pub use events::LateCallback;
@@ -973,9 +881,6 @@ mod tests;
 #[cfg(test)]
 #[path = "asio_out_tests_clock.rs"]
 mod tests_clock;
-#[cfg(test)]
-#[path = "asio_out_tests_cushion.rs"]
-mod tests_cushion;
 #[cfg(test)]
 #[path = "asio_out_tests_loop.rs"]
 mod tests_loop;

@@ -59,6 +59,11 @@ pub mod kinds {
     pub const SEND_ERROR: &str = "send_error";
     /// VBAN output: one packet sent over 10 ms late (an event).
     pub const LATE_PACKET: &str = "late_packet";
+    /// Output: a block that did not come in time (#289 step 3): a silence
+    /// under fades on an ASIO / Dante output, a gap at a VBAN receiver.
+    pub const LATE_BLOCKS: &str = "late_blocks";
+    /// Output: a block that came with under 5 ms left (#289 step 3).
+    pub const THIN_MARGIN: &str = "thin_margin";
     /// ASIO output: an underrun. Pipeline: a block cut short mid-song (the
     /// decode fell behind the cushion, #257 `underruns_mid`).
     pub const UNDERRUN: &str = "underrun";

@@ -12,28 +12,35 @@
 //!
 //! Per block, on the program wall: when the block was handled, its boundary,
 //! the frames buffered for the card (the ring + the splice's hold), the
-//! frames the card consumed so far and the frames it played silence for
-//! (its underruns). The adapter gives the controller:
+//! frames the card consumed so far and whether the output plays the silence
+//! of a late block. The adapter gives the controller:
 //!
 //! - the depth = latency = (buffered − the splice's pending skip, signed) /
 //!   rate + (handled − boundary): a boundary's time to its sound leaving
 //!   SongPlayer. Target: two grid slots (VBAN's send budget) + the entry's
-//!   delay — not "2–3 driver buffers": one 33 ms block arrives per boundary,
-//!   10–33 ms late in normal operation;
+//!   delay. Since #289 step 2 a playlist's block is handled a slot BEFORE
+//!   its boundary (handled − boundary ≈ −33 ms), so the ring holds the
+//!   target + a slot; the reading, and so the output's instant, is the same
+//!   as for a block handled at its boundary (a fill, the NDI input);
 //! - "our" clock = handled − the first block's handled, s; the other clock =
 //!   consumed / rate (the rate point per 1 s window, the card's ppm);
-//! - the underrun frames / rate as the consumer's silence (the cushion, at
-//!   most [`CUSHION_MAX_100NS`], Q1);
 //! - the calm zone [`calm_zone_ms`] of the driver's callback, the floor
-//!   [`HARD_FLOOR_100NS`] and the edge [`HARD_EXCESS_100NS`], and the
-//!   priming of the first block.
+//!   [`floor_100ns`] and the edge [`LATE_EDGE_100NS`], and the priming of
+//!   the first block.
+//!
+//! #289 step 3 (design 6814927800, the owner's ruling 6860359169): nothing
+//! of a late block's lag is kept (#233's cushion is gone) and nothing late
+//! is dropped: the ratio drains it all. The worker plays the silence of a
+//! block that has not come (`asio_out_feed.rs`); the first block after it
+//! that would play EARLY is held to the target in that same silence
+//! ([`Observation::silent`]), one that is late keeps its lag.
 //!
 //! dstack's laws (its `asrc.rs` module doc): the rate by least squares over
 //! ≤ 600 s of 1 s window means (30 points over 60 s to lock, a 10 ms
 //! residual re-bases); P 2 ppm/ms on a 10 s EMA (±50), I ±3 frozen while the
 //! sum saturates; beyond the calm zone [`braking_ppm`] (the owner's ruling
 //! of 8.10.2026: an offset is drained by the ratio, never by a skip or an
-//! insert) against the band [target, target + cushion]; ±300 ppm, 5 ppm/s;
+//! insert); ±300 ppm, 5 ppm/s;
 //! a window whose rate point moves > 100 000 ppm from the last is a stall
 //! (the fit flushed, the correction held); the last resort, a depth under
 //! the floor or more than the edge off the target, is a HARD re-centre at
@@ -48,6 +55,8 @@
 //! relative ratio is `1 + ppm·1e-6`.
 
 use dstack_resample::asrc::{Basis, Controller, RateFit, Step, WINDOW_S, calm_zone_ms_for};
+
+use crate::playback::program_bus::PROGRAM_QUEUE_BOUND;
 
 pub use dstack_resample::asrc::{
     CALM_ZONE_MS, LEVEL_EMA_TAU_S, LEVEL_INTEGRAL_MAX_PPM, LEVEL_KI_PPM_PER_MS_S, LEVEL_KP_MAX_PPM,
@@ -65,21 +74,34 @@ pub const SLOT_100NS: i64 = 333_333;
 /// SongPlayer's: the latency target before the entry's delay — two grid
 /// slots, VBAN's send budget (`VBAN_SEND_LATENCY_100NS`, pinned by a test).
 pub const BASE_LATENCY_100NS: i64 = 666_666;
-/// SongPlayer's last resort for a deficit (the main session's ruling, #233
-/// comment 6056680979, Q2): a block whose latency is under the splice's
-/// 5 ms hold + one slot (38.3 ms) is a hard re-centre. A missing program
-/// boundary at delay 0 reads under it: one faded insert, counted and logged
-/// as a fault, instead of a run of unfaded underruns. ABSOLUTE (review round
-/// 2): an entry's delay raises the target, never this floor.
-pub const HARD_FLOOR_100NS: i64 = 383_333;
-/// SongPlayer's last resort for an offset: a block more than four slots
-/// (133.3 ms) off the target either way is a hard re-centre — the ring
-/// holds the target + 4 slots + one block, so the next block would overflow
-/// it; under the target a delayed output would play that early for minutes.
-pub const HARD_EXCESS_100NS: i64 = 1_333_333;
-/// The most an underrun's excess is kept as cushion over the target (Q1):
-/// one slot. Beyond it the offset slew drains it.
-pub const CUSHION_MAX_100NS: i64 = SLOT_100NS;
+/// The splice's hold (`asrc::SPLICE_FADE_S`, 5 ms), counted as buffered.
+pub const HOLD_100NS: i64 = 50_000;
+/// A block more than four slots (133.3 ms) EARLY is a hard re-centre: a
+/// delayed output would play that early for many minutes ([`floor_100ns`]).
+pub const EARLY_EDGE_100NS: i64 = 1_333_333;
+/// A block this much LATER than the target is the last resort's: a hard
+/// re-centre (its excess skipped under fades). The owner's ruling
+/// 6860359169: a late output catches up by its ratio, the late part is
+/// never dropped. So the edge lies past every lag a stall can leave: the
+/// program's queues hold at most [`PROGRAM_QUEUE_BOUND`] blocks, an older
+/// one is dropped (and counted) there, + one slot. The ring has room for it
+/// (`asio_state::ring_capacity_frames`).
+pub const LATE_EDGE_100NS: i64 = (PROGRAM_QUEUE_BOUND as i64 + 1) * SLOT_100NS;
+
+/// The last resort for a deficit: a block whose latency is under this is a
+/// hard re-centre, one faded insert.
+///
+/// - A missing program boundary reads one slot under the target: that is
+///   under the target − a slot + the splice's hold (#233 comment
+///   6056680979, Q2: 38.3 ms at the 66.7 ms target). The insert stands in
+///   the missing boundary's own place.
+/// - That much is never more than 38.3 ms: an output with a longer target
+///   holds the difference in its ring and is slewed (review round 2).
+/// - But never more than [`EARLY_EDGE_100NS`] early.
+pub fn floor_100ns(target_100ns: i64) -> i64 {
+    let missing_boundary = target_100ns.min(BASE_LATENCY_100NS) - SLOT_100NS + HOLD_100NS;
+    missing_boundary.max(target_100ns - EARLY_EDGE_100NS)
+}
 
 /// The calm zone for a driver calling back every `callback_frames` at
 /// `rate_hz`: dstack's `calm_zone_ms_for` — [`CALM_ZONE_MS`], or half the
@@ -162,21 +184,22 @@ pub struct Observation {
     pub pending_skip_frames: u64,
     /// Frames the card consumed since the output opened.
     pub consumed_frames: u64,
-    /// Frames the card played silence for, since the output opened (its
-    /// underruns; the worker counts a short callback as a whole buffer, an
-    /// overcount of at most one buffer per event, accepted by the ruling).
-    pub underrun_frames: u64,
+    /// The output plays the silence of a late block since the block before
+    /// (`asio_out_feed.rs`): this block's place in time can be reached by
+    /// more of it.
+    pub silent: bool,
 }
 
 /// Why the worker inserts or skips before a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recentre {
-    /// The first block: the ring primed to the target (no re-centre).
+    /// The ring brought to the target with nothing playing: the first
+    /// block, or one that would play early after a late block's silence
+    /// (no re-centre).
     Prime,
-    /// A hard re-centre: the latency under [`HARD_FLOOR_100NS`], or more
-    /// than [`HARD_EXCESS_100NS`] under the target.
+    /// A hard re-centre: the latency under [`floor_100ns`].
     Deficit,
-    /// A hard re-centre: more than [`HARD_EXCESS_100NS`] over.
+    /// A hard re-centre: more than [`LATE_EDGE_100NS`] over the target.
     Excess,
 }
 
@@ -211,16 +234,12 @@ pub struct ServoStatus {
     pub locked: bool,
     /// The last window's mean latency (boundary → leaving SongPlayer), ms.
     pub latency_ms: f64,
-    /// The offset the slew drains, ms: the last window's latency outside the
-    /// band [target, target + cushion] (positive = later than the band, 0
-    /// inside it).
+    /// The offset the slew drains, ms: the last window's latency less the
+    /// target (positive = later).
     pub offset_ms: f64,
     /// The seconds the slew still needs to bring the offset into the calm
     /// zone ([`slew_eta_s`]); `None` inside it.
     pub slew_eta_s: Option<f64>,
-    /// The excess the card's underruns left, kept over the target (Q1), ms:
-    /// not an offset the slew drains, it decays through the level loop.
-    pub cushion_ms: f64,
     /// Hard re-centres (faults; the first block's priming is none).
     pub hard_recentres: u64,
     pub rebases: u64,
@@ -293,11 +312,10 @@ impl Servo {
     pub fn new(device_rate_hz: f64, target_latency_100ns: i64) -> Self {
         let controller = Controller::new(
             target_latency_100ns as f64 / 1e7,
-            HARD_FLOOR_100NS as f64 / 1e7,
-            HARD_EXCESS_100NS as f64 / 1e7,
+            floor_100ns(target_latency_100ns) as f64 / 1e7,
+            LATE_EDGE_100NS as f64 / 1e7,
             Basis::Arrival,
         )
-        .with_cushion_max_s(CUSHION_MAX_100NS as f64 / 1e7)
         .with_calm_zone_ms(CALM_ZONE_MS)
         .with_priming();
         Self {
@@ -340,7 +358,6 @@ impl Servo {
             latency_ms: self.latency_ms,
             offset_ms: to_100ns_grain(c.offset_ms()),
             slew_eta_s: self.slew_eta_s,
-            cushion_ms: to_100ns_grain(c.cushion_s() * 1000.0),
             hard_recentres: c.recentres(),
             rebases: c.rebases(),
         }
@@ -353,8 +370,11 @@ impl Servo {
         let err_100ns = self.target_100ns - latency_100ns;
         let origin = *self.origin_100ns.get_or_insert(o.handled_100ns);
         let now_s = (o.handled_100ns - origin) as f64 / 1e7;
-        self.controller
-            .played_silence(o.underrun_frames as f64 / self.rate_hz);
+        // Early after a late block's silence: the next observation primes to
+        // the target (the rate fit is kept). Late: its lag is the ratio's.
+        if o.silent && err_100ns > 0 {
+            self.controller.restart();
+        }
         let step = self.controller.observe(
             now_s,
             latency_100ns as f64 / 1e7,
@@ -417,5 +437,5 @@ mod tests_regression;
 mod sim_tests;
 
 #[cfg(test)]
-#[path = "asrc_servo_tests_cushion.rs"]
-mod tests_cushion;
+#[path = "asrc_servo_sim_tests_ahead.rs"]
+mod sim_tests_ahead;

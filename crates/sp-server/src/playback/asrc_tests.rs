@@ -322,11 +322,11 @@ fn a_20_khz_tone_leaves_nothing_over_minus_120_dbfs_from_24_to_48_khz() {
 #[test]
 fn the_dashboards_tooltips_name_the_outputs_own_figures() {
     use crate::playback::asrc_servo::{
-        BASE_LATENCY_100NS, CUSHION_MAX_100NS, HARD_EXCESS_100NS, MAX_PPM, MAX_SLEW_PPM_PER_S,
+        BASE_LATENCY_100NS, EARLY_EDGE_100NS, LATE_EDGE_100NS, MAX_PPM, MAX_SLEW_PPM_PER_S,
         REGRESSION_LOCK_SPAN_S, REGRESSION_MIN_POINTS,
     };
     use sp_core::asio_resampling::{
-        CARD_TIP, CONVERSION_TIP, CORRECTION_TIP, FAULTS_TIP, LATENCY_TIP, SLEW_TIP,
+        CARD_TIP, CONVERSION_TIP, CORRECTION_TIP, FAULTS_TIP, LATE_TIP, LATENCY_TIP, SLEW_TIP,
     };
     let target_ms = format!("{:.1}", BASE_LATENCY_100NS as f64 / 10_000.0).replace('.', ",");
     let has = |tip: &str, figure: String| assert!(tip.contains(&figure), "{figure:?} in {tip:?}");
@@ -336,13 +336,16 @@ fn the_dashboards_tooltips_name_the_outputs_own_figures() {
         format!("s {} ms prelínaním", SPLICE_FADE_S * 1_000.0),
     );
     // Review round 4: a deficit is also a delayed output 4 slots early.
-    let edge_ms = format!("{:.1}", HARD_EXCESS_100NS as f64 / 10_000.0).replace('.', ",");
+    let edge_ms = format!("{:.1}", EARLY_EDGE_100NS as f64 / 10_000.0).replace('.', ",");
     has(FAULTS_TIP, format!("o viac ako {edge_ms} ms skôr"));
     has(CORRECTION_TIP, format!("±{MAX_PPM} ppm"));
     has(SLEW_TIP, format!("o {MAX_SLEW_PPM_PER_S} ppm za sekundu"));
-    // #233 Q1: the reserve an underrun leaves is kept up to one slot.
-    let cushion_ms = format!("{:.1}", CUSHION_MAX_100NS as f64 / 10_000.0).replace('.', ",");
-    has(SLEW_TIP, format!("najviac {cushion_ms} ms"));
+    let late_ms = format!("{:.1}", LATE_EDGE_100NS as f64 / 10_000.0).replace('.', ",");
+    has(FAULTS_TIP, format!("o viac ako {late_ms} ms neskôr"));
+    has(
+        LATE_TIP,
+        format!("s {} ms prelínaním", SPLICE_FADE_S * 1_000.0),
+    );
     has(CARD_TIP, format!("({REGRESSION_MIN_POINTS} bodov)"));
     assert_eq!(REGRESSION_LOCK_SPAN_S, 60.0, "CARD_TIP: po minúte");
     has(CARD_TIP, "po minúte".to_string());
