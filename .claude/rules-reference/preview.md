@@ -111,27 +111,40 @@ input.
     the wall-clock stamps. Every replaced fill picture goes back to the
     pool (`released`, a stack popped until `None`: two writes in one wake
     replace two).
-  - A fill is bounded: at most `MAX_GAP_FILL_SLOTS` = 250 (10 s; a cap on
-    the catch-up burst, ~86 MB written and encoded at once). A longer gap
-    writes nothing: `must_restart` → the feeder sets the run's `restart`
-    flag and stops, `monitor_loop` returns `RunOutcome::Restart`, and
-    `supervise` ends the stopped stream and starts a child for the viewers
-    (they reconnect onto its init, ~1 s). It is not a crash: no restart
-    budget is spent. With nobody watching it settles like any exit. (The
-    encoder's output stalls during any pause: locally ffmpeg 6.1.1 even
-    stopped reading its audio input while the video starved, so nothing
-    is lost by restarting after a long one.) `supervise` gives `Restart`
-    its own arm and reads the viewers ONCE (review round 3: two reads let
-    a viewer that subscribed in between take the crash path).
-  - A known cost of the bound: a video that shows one picture for over
-    10 s WHILE it plays (a variable-rate still stretch, the decoder
-    delivers no new frame) restarts the encoder like a long pause.
+  - **A gap is counted for half a second only, on BOTH inputs (#387).** Every
+    time both feeders use is a media time: `preview_media_clock.rs::MediaClock`,
+    the monotonic clock that stands still once no canvas came for
+    `GAP_HOLD_US` (500 ms) and runs on with the next one. So a pause, a seek
+    or a time nobody watched costs at most 13 repeated pictures and ~0.7 s of
+    silence, whatever its length, and both inputs skip exactly the same time.
+    Media time then runs behind the wall by what was skipped; nothing reads
+    the difference (the beacon counts fragments, the shim its own buffer).
+    - Why: filling the whole gap sent a 4.8 s pause out as one burst (276-381
+      KB in a second). Under the spec's 1 Mb/s throttle that is a round trip
+      of 2.9-3.8 s in the real shim, past its 3 s rule: it reconnected and the
+      picture was held (CI 51164630546, `max_burst=119`). A viewer who stayed
+      through the pause got it as well as one who joined on the resume.
+    - **Never freeze the clock while the video feeder is inside a write**
+      (`writing` / `written`): ffmpeg reads no video while it opens and probes
+      its audio input, and a frozen clock holds back the audio it waits for.
+      A prototype that froze on "no canvas for 500 ms" alone deadlocked 10 of
+      36 encoder starts (no init, a dead preview).
+  - What still makes a long gap is a write that BLOCKED (the clock runs then).
+    Its fill is bounded: past `MAX_GAP_FILL_SLOTS` = 250 (10 s) nothing is
+    written: `must_restart` → the feeder sets the run's `restart` flag and
+    stops, `monitor_loop` returns `RunOutcome::Restart`, and `supervise` ends
+    the stopped stream and starts a child for the viewers (they reconnect
+    onto its init, ~1 s). It is not a crash: no restart budget is spent. With
+    nobody watching it settles like any exit. `supervise` gives `Restart` its
+    own arm and reads the viewers ONCE (review round 3: two reads let a viewer
+    that subscribed in between take the crash path).
 - **The feeder glue** (`spawn_video_feeder`, `mutants::skip`, in the same
   file): drains stale frames at connect, waits `clock.wait_us(now)` (0
   while a fill is due, until the oldest pending canvas's decision, else
   `IDLE_POLL_US`), offers every queued canvas with its arrival = when the
   feeder received it (a canvas wakes it at once; the newest for a slot
-  wins), checks `must_restart`, then writes every answer `take_due` gives
+  wins; the media clock hears of each one and of every write), checks
+  `must_restart`, then writes every answer `take_due` gives
   (the fill, then each due canvas in slot order) and recycles every
   `released` picture.
   `first_video_us` = frame 0's arrival: the video timeline's origin, which the
@@ -140,10 +153,11 @@ input.
 - **Log lines:** `preview-vfeed: start … fps=25`, every 10 s
   `preview-vfeed: written repeated skipped max_burst queued` (`max_burst` =
   the largest gap fill in that window: 1 in steady play; a child's start
-  shows one while ffmpeg opens its audio input; the gap after a pause),
-  `preview-vfeed: a gap over 10 s — a fresh child …` and
-  `preview-encoder: a fresh child after a long pause` (or `a long pause
-  with nobody watching — settling`).
+  shows one while ffmpeg opens its audio input; at most 13 after a pause),
+  `preview-vfeed: a gap — written into neither input` with `skipped_ms`
+  (#387), `preview-vfeed: the encoder stopped reading for over 10 s — a fresh
+  child …` and `preview-encoder: a fresh child after a stalled one` (or `a
+  stalled child with nobody watching — settling`).
 - **Tests:** `preview_video_clock_tests.rs` (a pause writes nothing and the
   next picture fills the gap, 30 fps and 24 fps sources, an arrival exactly
   at a decision and 1 µs after it, newest wins + recycle, a stall, the
@@ -155,6 +169,15 @@ input.
   one, with two pending) and
   `preview_encoder_tests.rs::no_input_is_wall_clock_stamped_and_the_video_counts_the_output_rate`
   (+ the exact vector).
+  `preview_media_clock_tests.rs`: the clock alone, and both feeders' state
+  machines through one pause of 0-600 s (the burst, the silence, every
+  picture's sound within 25 ms of its place).
+- **Local proof of a resume** (#387): `--pause-at 10 --pause-ms 4800` (and
+  `--gap fill` for the old behaviour) prints what the encoder sends then and
+  the round trips on a `--link-kbps` link; `--dump` keeps the timed fragments
+  to replay over a WebSocket to the shim in Chrome under CDP throttling, which
+  reads higher than the script's ideal link (3.8 s against 2.2 s). Run many
+  short starts too: the deadlock above showed only in some of them.
 - **Local proof** (`scripts/preview_latency_repro.py`, dev1 ffmpeg 6.1.1,
   `--feeder g3 --source testsrc2 --pause-at 14 [--step-ms 1543 --step-at 6]`;
   the step is an LD_PRELOAD shim that moves only the ffmpeg child's wall
@@ -178,9 +201,9 @@ input.
   grows 250 per 10 s and `repeated` stays near 0 after the child's start:
   a growing `repeated` while playing means slots pass with no new picture,
   decode jitter or a regression of the round-3 rule; `skipped` ≈ 50 per
-  10 s at 30 fps, ≈ 350 at 60 fps), and by hand a pause over 10 s then play: the
-  preview must reconnect onto a fresh child (`a fresh child after a long
-  pause`) and play in sync (the restart path is glue, no unit test).
+  10 s at 30 fps, ≈ 350 at 60 fps), and a pause of any length then play: the
+  same `preview.ws` plays on in sync, the log says `a gap — written into
+  neither input`, and `max_burst` stays ≤ 13 (#387).
 
 ## Iron rules (BOTH taps)
 
@@ -1097,6 +1120,9 @@ click and failed the gate (A/B/A/B on the box: max RTT 9.98 / 0.37 / 7.47 /
   Measure what a page downloads with CDP (`Network.loadingFinished`
   `encodedDataLength` + `webSocketFrameReceived`, per endpoint, 20 s) before
   and after, next to the preview's ~570 kbit/s.
+- **A burst backs the link up as well (22.12.2026):** a pause used to reach
+  the encoder whole on resume and reconnected the shim; the media clock cuts
+  it (#221 section above, "A gap is counted for half a second only").
 - **The throttled spec asserts ONE `preview.ws` for its run** (`page.on
   ("websocket")`): a reconnect there is the link backing up, never a pass.
 - Box probes used (kept on #387): an in-page RTT probe under CDP emulation
