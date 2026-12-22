@@ -63,14 +63,19 @@ pub enum DantePlace {
     Nic { name: String, ip: Option<Ipv4Addr> },
 }
 
+/// The PC's addresses, shared as the guard read them.
+type IfaceList = Arc<Vec<Iface>>;
+type ReadAddresses = dyn Fn() -> Option<IfaceList> + Send;
+type AdapterExists = dyn Fn(&str) -> Option<bool> + Send;
+
 /// How the device learns this PC's addresses (#382): the guard's last read,
 /// at most a second old, so the output's thread never lists the interfaces
 /// itself.
 pub struct Adapters {
     /// The same `Arc` while nothing changed; `None` before the first read.
-    pub addresses: Box<dyn Fn() -> Option<Arc<Vec<Iface>>> + Send>,
+    pub addresses: Box<ReadAddresses>,
     /// Whether Windows knows the adapter (`leg::adapter_exists`).
-    pub exists: Box<dyn Fn(&str) -> Option<bool> + Send>,
+    pub exists: Box<AdapterExists>,
 }
 
 impl Adapters {
@@ -289,8 +294,8 @@ impl DanteLink {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = running;
     }
 
-    /// The stack's figures now, with the device's ports and address; `None` while no
-    /// device runs.
+    /// The stack's figures now, with the device's ports and address; `None`
+    /// while no device runs.
     pub fn figures(&self) -> Option<DanteFigures> {
         let (media, ports, ip) = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
         figures_of(&ctl::status(&media)).map(|f| with_ports(f, ports, ip))
@@ -419,7 +424,7 @@ pub struct DanteDevice {
     at: Option<Ipv4Addr>,
     /// The PC's addresses the running device was last judged by, and how
     /// (`None`: not judged yet).
-    seen: Option<(Arc<Vec<Iface>>, Follow)>,
+    seen: Option<(IfaceList, Follow)>,
 }
 
 impl DanteDevice {
