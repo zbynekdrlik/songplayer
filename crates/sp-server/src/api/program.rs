@@ -27,9 +27,8 @@
 //! name, enabled, state + reason, rate, format, channels, delay, latency,
 //! blocks sent / dropped, and a VBAN entry's #210 telemetry under `vban` —
 //! the top-level `vban` block is gone), `audio_network_rate` and
-//! `outputs_problems` (stored entries this version could not run),
-//! `audio_low_latency` (#289: the switch the outputs were last applied
-//! with); `input`,
+//! `outputs_problems` (stored entries this version could not run);
+//! `input`,
 //! the #212 NDI input's (`playback::ndi_input::NdiInputStatus`; #410 deleted
 //! the #213 remote control's `remote` block), and `degraded_reason` (#221
 //! B4 step 6: "no NDI receiver on SP-program" while a source is on program
@@ -128,8 +127,6 @@ pub struct ProgramResponse {
     pub audio_network_rate: u32,
     /// #233: stored entries this version could not run (named, skipped).
     pub outputs_problems: Vec<String>,
-    /// #289: `audio_low_latency` as the outputs were last applied with.
-    pub audio_low_latency: bool,
     pub input: NdiInputStatus,
     /// #360: the notebook screen share (source `-3`).
     pub share: ShareStatus,
@@ -231,7 +228,6 @@ impl ProgramResponse {
             outputs: bus.outputs().status(),
             audio_network_rate: bus.outputs().network_rate(),
             outputs_problems: bus.outputs().problems(),
-            audio_low_latency: bus.outputs().low_latency(),
             input: bus.input().status(&stored.input),
             share: bus.share().status(),
             max: bus.max().status(),

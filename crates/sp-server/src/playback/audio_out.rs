@@ -21,10 +21,11 @@
 //! its own stage (`program_ndi_gain_db`, set by the outputs task's pass).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use sp_core::audio_delay::plays_later;
 use sp_core::audio_outputs::{DEFAULT_NETWORK_RATE, OutputEntry, OutputType};
 use sp_core::audio_outputs_save::{
     VBAN_CONVERTER, VBAN_NOT_BUILT, VBAN_NOT_STARTED, VBAN_RESOLVING, VBAN_UNRESOLVED,
@@ -32,14 +33,12 @@ use sp_core::audio_outputs_save::{
 use sp_core::dante_status::DanteFigures;
 use sp_ndi::AudioFrame;
 
-use crate::playback::asio_out::{AsioOut, AsioStatus};
+use crate::playback::asio_out::{AsioOut, AsioStatus, ms_of, round_ms};
 use crate::playback::asio_state::{Reason, buffer_note, output_rate_note};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::audio_out_queue::lock;
 use crate::playback::dante_device::{DanteLink, DanteParams};
-use crate::playback::vban_out::{VbanOut, VbanStatus};
-use crate::playback::vban_packet::base_send_latency_100ns;
-use crate::playback::vban_rate::{fft_delay_frames, low_latency_delay_frames};
+use crate::playback::vban_out::{Timing, VbanOut, VbanStatus};
 
 /// #403: one output's gain stage (a child: `playback/mod.rs` is at the cap).
 #[path = "output_gain.rs"]
@@ -128,13 +127,19 @@ pub struct OutputStatus {
     pub rate: u32,
     pub format: &'static str,
     pub channels: u32,
-    pub delay_ms: u32,
+    /// The entry's (#289 step 4: from the stamp to the sound leaving the
+    /// device, `sp_core::audio_delay`; `latency_ms` is what it plays at).
+    pub delay_ms: f64,
     /// #403: the output's own gain, dB (the entry's).
     pub gain_db: f64,
     /// #403 review: frames the output's own gain limiter scaled since its
     /// stage was built (0 at or below 0 dB): a gain set too hot shows here.
     pub gain_limited_frames: u64,
     pub latency_ms: f64,
+    /// #289 step 4: the least delay this output can play, ms; a shorter one
+    /// plays at it, and `note` says so. `None` before an ASIO / Dante device's
+    /// first open.
+    pub min_delay_ms: Option<f64>,
     /// #289 step 0: the output device's own latency, ms, after SongPlayer
     /// hands it a block (ASIO / Dante: `asio.device_latency_ms`); `None` for
     /// VBAN, whose receiver's buffer SongPlayer cannot read, and before an
@@ -202,21 +207,6 @@ pub fn vban_reason_code(
     }))
 }
 
-/// A VBAN output's latency from the boundary, ms, with
-/// `audio_low_latency` as built (#289): its L
-/// (15 ms when on), the delay, and the converter's delay — `rate / 60`
-/// padded when off, the converter's own when on.
-pub fn vban_latency_ms_at(delay_ms: u32, rate_hz: u32, low_latency: bool) -> f64 {
-    let converter = if low_latency {
-        low_latency_delay_frames(rate_hz)
-    } else {
-        fft_delay_frames(rate_hz)
-    };
-    base_send_latency_100ns(low_latency) as f64 / 10_000.0
-        + f64::from(delay_ms)
-        + converter as f64 * 1_000.0 / f64::from(rate_hz)
-}
-
 impl RunningOutput {
     /// #233: its thread could not start (a failed UDP bind or spawn): the
     /// outputs task rebuilds it on its next pass instead of keeping it.
@@ -269,6 +259,11 @@ impl RunningOutput {
             resolve_error.as_deref(),
         );
         let telemetry = st.map(|(s, _)| s);
+        let timing = out.map_or_else(
+            || Timing::of(e.delay_ms, self.built_rate),
+            |out| out.timing(),
+        );
+        let least_ms = round_ms(ms_of(timing.least_100ns));
         OutputStatus {
             id: e.id.clone(),
             kind: e.kind.as_str(),
@@ -283,17 +278,14 @@ impl RunningOutput {
             delay_ms: e.delay_ms,
             gain_db: e.gain_db,
             gain_limited_frames: 0,
-            latency_ms: vban_latency_ms_at(
-                e.delay_ms,
-                self.built_rate,
-                out.is_some_and(|out| out.low_latency()),
-            ),
+            latency_ms: ms_of(timing.delay_100ns),
+            min_delay_ms: Some(least_ms),
             device_latency_ms: None,
             margin_us: telemetry.as_ref().and_then(|s| s.margin_us),
             blocks_sent: telemetry.as_ref().map_or(0, |s| s.blocks_sent),
             blocks_dropped: telemetry.as_ref().map_or(0, |s| s.blocks_dropped),
             vban: telemetry,
-            note: None,
+            note: plays_later(e.delay_ms, Some(least_ms), false),
             asio: None,
             dante: None,
         }
@@ -314,11 +306,13 @@ impl RunningOutput {
         };
         let status = snap.as_ref().map(|s| s.status.clone());
         let rate = status.as_ref().map_or(0, |s| s.driver_rate);
+        let min_delay_ms = status.as_ref().and_then(|s| s.min_delay_ms);
         let notes: Vec<String> = [
             output_rate_note(e.kind, rate, network_rate),
             status
                 .as_ref()
                 .and_then(|s| buffer_note(s.buffer_frames, rate)),
+            plays_later(e.delay_ms, min_delay_ms, e.hand_off_delay),
         ]
         .into_iter()
         .flatten()
@@ -339,6 +333,7 @@ impl RunningOutput {
             gain_db: e.gain_db,
             gain_limited_frames: 0,
             latency_ms: status.as_ref().map_or(0.0, |s| s.latency_ms),
+            min_delay_ms,
             device_latency_ms: status.as_ref().and_then(|s| s.device_latency_ms),
             margin_us: status.as_ref().and_then(|s| s.margin_us),
             blocks_sent: snap.as_ref().map_or(0, |s| s.blocks_sent),
@@ -358,8 +353,6 @@ pub struct AudioOutputs {
     problems: Mutex<Vec<String>>,
     /// #257: frames the program's limiter engaged on outside a fade.
     limiter_overs: AtomicU64,
-    /// #289: `audio_low_latency` as the outputs task read it last.
-    low_latency: AtomicBool,
     /// #403: each output's gain stage, by its id (one for every running
     /// output; a removed id's stage goes with it).
     gains: Mutex<HashMap<String, GainStage>>,
@@ -384,20 +377,9 @@ impl AudioOutputs {
             network_rate: AtomicU32::new(DEFAULT_NETWORK_RATE),
             problems: Mutex::new(Vec::new()),
             limiter_overs: AtomicU64::new(0),
-            low_latency: AtomicBool::new(false),
             gains: Mutex::new(HashMap::new()),
             ndi_gain: Mutex::new(None),
         }
-    }
-
-    /// #289: `audio_low_latency` as the outputs task read it last (the list
-    /// is applied with it: a VBAN output built otherwise is rebuilt).
-    pub fn low_latency(&self) -> bool {
-        self.low_latency.load(Ordering::Relaxed)
-    }
-
-    pub fn set_low_latency(&self, on: bool) {
-        self.low_latency.store(on, Ordering::Relaxed);
     }
 
     /// #257: the program's limiter engaged on `n` more frames outside a

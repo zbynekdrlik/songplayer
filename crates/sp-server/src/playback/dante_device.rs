@@ -51,6 +51,9 @@ pub fn set_data_dir(dir: PathBuf) {
 pub struct DanteParams {
     pub device: String,
     pub ip: Ipv4Addr,
+    /// The Dante latency the entry asks for, ms (#334); `None` = the stack's
+    /// own, or what Dante Controller set.
+    pub latency_ms: Option<u32>,
     /// The rate the worker writes: the program's (#285 step 2).
     pub rate: u32,
     /// The rate the device runs at on the network; dlink converts between
@@ -69,7 +72,11 @@ pub struct DanteParams {
 impl DanteParams {
     /// The params of a validated entry on a network at `network_rate`.
     pub fn for_entry(entry: &OutputEntry, network_rate: u32) -> Result<Self, String> {
-        let DanteDest { device, ip } = entry
+        let DanteDest {
+            device,
+            ip,
+            latency_ms,
+        } = entry
             .dante
             .clone()
             .ok_or_else(|| "not a Dante entry".to_string())?;
@@ -78,6 +85,7 @@ impl DanteParams {
         Ok(Self {
             device,
             ip,
+            latency_ms,
             rate: PROGRAM_RATE,
             network_rate: effective_rate(entry.rate, network_rate),
             dir: base.join("dante"),
@@ -86,15 +94,15 @@ impl DanteParams {
         })
     }
 
-    /// dlink's TX path at the worker's rate: its work margin, the Dante
-    /// latency it derives from its 15 ms reference path (`REFERENCE_PATH_NS`, v0.6.106) and the rate converter's TX
-    /// delay (`Config::split`, dstack v0.6.22: the budget is the app's whole
-    /// path, the owner's ruling to dstack of 3.11.2026).
-    fn latency_frames(&self) -> u64 {
-        let path_ns = self
-            .config()
-            .split()
-            .map_or(dlink::REFERENCE_PATH_NS, |s| s.tx_path_ns);
+    /// dlink's TX path at the worker's rate, frames: the app hand-off (its
+    /// work margin and the rate converter's TX delay) and the Dante latency
+    /// the device advertises, which its receivers play at. `advertised_ns`:
+    /// the running device's, which Dante Controller can change (kept in the
+    /// state file); `None` before a start, the config's own.
+    fn latency_frames(&self, advertised_ns: Option<u64>) -> u64 {
+        let path_ns = self.config().split().map_or(dlink::REFERENCE_PATH_NS, |s| {
+            s.tx_handoff_ns + advertised_ns.unwrap_or(s.latency_ns)
+        });
         u64::from(self.rate) * path_ns / 1_000_000_000
     }
 
@@ -119,6 +127,14 @@ impl DanteParams {
             .sample_rate(self.rate)
             .network_rate(self.network_rate)
             .product("New Level", "SongPlayer");
+        // #334: the entry's Dante latency P is dlink's network latency (its
+        // 1 ms) + the receive buffer.
+        let config = match self.latency_ms {
+            Some(ms) => config.receive_buffer_ns(
+                (u64::from(ms) * 1_000_000).saturating_sub(dlink::NETWORK_LATENCY_NS),
+            ),
+            None => config,
+        };
         match ports {
             Some((ports, id)) => config.ports(ports).process_id(id),
             None => config,
@@ -364,6 +380,8 @@ pub struct DanteDevice {
     running: Option<Link>,
     counts: Arc<Counts>,
     link: DanteLink,
+    /// The Dante latency the running device advertised at the last poll, ns.
+    advertised_ns: Option<u64>,
     /// From `open` until after the stack stopped.
     hold: Option<DriverHold<'static>>,
     /// The ports `open` chose (#324): a slot's, `None` for Dante's defaults.
@@ -385,6 +403,7 @@ impl DanteDevice {
             running: None,
             counts: Arc::default(),
             link,
+            advertised_ns: None,
             hold: None,
             chosen: None,
             source: dante_slots::Source::Defaults,
@@ -451,6 +470,7 @@ impl DanteDevice {
         );
         self.link
             .set(Some((Arc::clone(running.media()), self.ports())));
+        self.advertised_ns = Some(running.media().tx.advertised_latency_ns());
         self.running = Some(running);
         Ok(Started {
             output_latency_frames: self.output_latency_frames(),
@@ -496,6 +516,10 @@ impl AsioDevice for DanteDevice {
             ..DeviceEvents::default()
         };
         if let Some(run) = &self.running {
+            // Dante Controller set another latency: the worker reads it.
+            let advertised = Some(run.media().tx.advertised_latency_ns());
+            events.latencies_changed = advertised != self.advertised_ns;
+            self.advertised_ns = advertised;
             let view = run.media().engine().unwrap_or_default();
             events.overloads = view.overruns;
             if let Some(why) = run.ended() {
@@ -519,12 +543,13 @@ impl AsioDevice for DanteDevice {
     }
 
     fn output_latency_frames(&self) -> u32 {
-        u32::try_from(self.params.latency_frames()).unwrap_or(u32::MAX)
+        u32::try_from(self.params.latency_frames(self.advertised_ns)).unwrap_or(u32::MAX)
     }
 
     fn close(&mut self) {
         self.link.set(None);
         self.config = None;
+        self.advertised_ns = None;
         if let Some(run) = self.running.take() {
             let stopped = run.stop();
             info!(?stopped, "dante output: device stopped");

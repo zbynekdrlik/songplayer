@@ -21,12 +21,10 @@
 //! driver off the network's rate or with a buffer over a third of a grid
 //! slot is WARNed once (`OutputStatus::note`).
 //!
-//! #289: the pass also reads `audio_low_latency` (`load_low_latency`) and
-//! applies the list with it (`AudioOutputs::low_latency`): a VBAN output
-//! built with the other value is a changed entry — rebuilt (its send
-//! latency and its converter's padding change), never a restart. An ASIO /
-//! Dante output is kept: its servo's target is still two slots (the switch
-//! does not reach it yet, see `audio-outputs.md`).
+//! #289 step 4: the pass also moves the stored list to delays from the stamp,
+//! once (`audio_out_seed.rs`). An ASIO / Dante output that found its old
+//! entry's delay from the stamp has it written into the list, and the entry
+//! that then reads so is the one it plays ([`plays_as`]): KEPT.
 //!
 //! #403: an entry whose only change is its name OR its gain is KEPT (a
 //! rebuild would be a gap: a VBAN counter jump, an ASIO / Dante reopen): the
@@ -45,10 +43,9 @@ use tracing::{info, warn};
 
 use crate::playback::asio_out::{AsioOut, run_asio_worker};
 use crate::playback::audio_out::{AudioOutputs, OutputSink, OutputStatus, RunningOutput};
-use crate::playback::audio_out_config::{
-    OutputsSettings, load, load_low_latency, load_ndi_gain_db,
-};
+use crate::playback::audio_out_config::{OutputsSettings, load, load_ndi_gain_db};
 use crate::playback::audio_out_migrate::{MigrationOutcome, migrate_vban_settings};
+use crate::playback::audio_out_seed::{seed_outputs, settle};
 use crate::playback::dante_device::{DanteDevice, DanteLink, DanteParams};
 use crate::playback::vban_out::{VbanConfig, VbanOut, needs_resolve, resolve_dest};
 
@@ -95,40 +92,36 @@ pub fn same_but_name_or_gain(running: &OutputEntry, wanted: &OutputEntry) -> boo
     relabelled == *wanted
 }
 
+/// The entry a running output plays now: its own, or, once its delay settled
+/// (`asio_out_delay.rs`), the same with that delay from the stamp.
+pub fn plays_as(output: &RunningOutput) -> OutputEntry {
+    let settled = match &output.sink {
+        Some(OutputSink::Asio(out) | OutputSink::Dante(out, ..)) => out.delay().stamp_ms(),
+        _ => None,
+    };
+    match settled {
+        Some(ms) if output.entry.hand_off_delay => OutputEntry {
+            delay_ms: ms,
+            hand_off_delay: false,
+            ..output.entry.clone()
+        },
+        _ => output.entry.clone(),
+    }
+}
+
 /// Keep, build, stop. Ids are unique (validated), so at most one running
 /// output matches a wanted entry. An output whose thread could not start is
 /// never kept: it is rebuilt (retried) on every pass until it starts.
 pub fn plan(running: &[RunningOutput], wanted: &[OutputEntry], network_rate: u32) -> Plan {
-    plan_at(running, wanted, network_rate, false)
-}
-
-/// #289: whether a running output was built with `audio_low_latency` =
-/// `low_latency`: a VBAN output compares its own; any other output (an
-/// ASIO / Dante one, a disabled or unbuilt one) is not built by the switch.
-pub fn built_at(output: &RunningOutput, low_latency: bool) -> bool {
-    match &output.sink {
-        Some(OutputSink::Vban(out)) => out.low_latency() == low_latency,
-        _ => true,
-    }
-}
-
-/// #289: [`plan`] with `audio_low_latency` = `low_latency`: a VBAN output
-/// built with the other value is not kept (it is rebuilt).
-pub fn plan_at(
-    running: &[RunningOutput],
-    wanted: &[OutputEntry],
-    network_rate: u32,
-    low_latency: bool,
-) -> Plan {
     let mut kept = vec![false; running.len()];
     let mut steps = Vec::with_capacity(wanted.len());
     for w in wanted {
         let rate = build_rate(w, network_rate);
         let same = (0..running.len()).find(|&i| {
-            same_but_name_or_gain(&running[i].entry, w)
+            (same_but_name_or_gain(&running[i].entry, w)
+                || same_but_name_or_gain(&plays_as(&running[i]), w))
                 && running[i].built_rate == rate
                 && !running[i].start_failed()
-                && built_at(&running[i], low_latency)
         });
         match same {
             Some(i) => {
@@ -154,13 +147,7 @@ pub async fn apply(
         return;
     }
     let running = outputs.running();
-    let low_latency = outputs.low_latency();
-    let plan = plan_at(
-        &running,
-        &settings.entries,
-        settings.network_rate,
-        low_latency,
-    );
+    let plan = plan(&running, &settings.entries, settings.network_rate);
     for &i in &plan.stop {
         resolved.remove(&running[i].entry.id);
     }
@@ -174,7 +161,7 @@ pub async fn apply(
                 refresh_vban(&kept, resolved).await;
                 kept
             }
-            Step::Build => build(entry, settings.network_rate, low_latency, resolved, start).await,
+            Step::Build => build(entry, settings.network_rate, resolved, start).await,
         };
         next.push(output);
     }
@@ -194,7 +181,6 @@ pub async fn apply(
 async fn build(
     entry: &OutputEntry,
     network_rate: u32,
-    low_latency: bool,
     resolved: &mut HashMap<String, Instant>,
     start: &StartThread,
 ) -> RunningOutput {
@@ -209,10 +195,7 @@ async fn build(
         return output;
     }
     match entry.kind {
-        OutputType::Vban => match (
-            VbanOut::for_entry_at(entry, network_rate, low_latency),
-            entry.vban.clone(),
-        ) {
+        OutputType::Vban => match (VbanOut::for_entry(entry, network_rate), entry.vban.clone()) {
             (Ok(out), Some(dest)) => {
                 let out = Arc::new(out);
                 out.set_config(resolve_dest(dest, true, Vec::new()).await);
@@ -277,6 +260,8 @@ pub struct TaskState {
     /// #233: the outputs' notes already WARNed (`id: note`).
     noted: Vec<String>,
     migrated: bool,
+    /// #289 step 4: the list counts from the stamp.
+    seeded: bool,
 }
 
 /// One pass of the task: the migration until it has run, then the list read
@@ -299,6 +284,19 @@ pub async fn tick(
             ),
         }
     }
+    // After #210's keys became a list: that one counts the old way too.
+    if state.migrated && !state.seeded {
+        match seed_outputs(pool).await {
+            Ok(moved) => {
+                log_seeded(moved.as_ref());
+                state.seeded = true;
+            }
+            Err(e) => warn!(
+                %e,
+                "audio outputs: moving the delays to the stamp failed — they are converted as read, tried again on the next pass"
+            ),
+        }
+    }
     match load_ndi_gain_db(pool).await {
         Ok(db) => {
             let was = outputs.ndi_gain_db();
@@ -308,16 +306,33 @@ pub async fn tick(
         }
         Err(e) => warn!(%e, "audio outputs: reading program_ndi_gain_db failed"),
     }
-    match (load(pool).await, load_low_latency(pool).await) {
-        (Ok(settings), Ok(low_latency)) => {
-            log_low_latency(outputs.low_latency(), low_latency);
-            outputs.set_low_latency(low_latency);
+    match load(pool).await {
+        Ok(settings) => {
             warn_new_problems(&settings.problems, &state.reported);
             state.reported = settings.problems.clone();
             apply(outputs, settings, &mut state.resolved, start).await;
+            settle_outputs(pool, outputs).await;
             warn_new_notes(&outputs.status(), &mut state.noted);
         }
-        (Err(e), _) | (_, Err(e)) => warn!(%e, "audio outputs: reading the settings failed"),
+        Err(e) => warn!(%e, "audio outputs: reading the settings failed"),
+    }
+}
+
+/// #289 step 4: write the delay each running output found for an old entry.
+async fn settle_outputs(pool: &SqlitePool, outputs: &AudioOutputs) {
+    for output in outputs.running().iter() {
+        let now = plays_as(output);
+        if !output.entry.hand_off_delay || now.hand_off_delay {
+            continue;
+        }
+        match settle(pool, &output.entry, now.delay_ms).await {
+            Ok(written) => log_settled(&output.entry, now.delay_ms, written),
+            Err(e) => warn!(
+                %e,
+                id = %output.entry.id,
+                "audio output: writing the delay from the stamp failed — tried again on the next pass"
+            ),
+        }
     }
 }
 
@@ -395,7 +410,7 @@ fn warn_new_notes(status: &[OutputStatus], noted: &mut Vec<String>) {
     for n in now.iter().filter(|n| !noted.contains(n)) {
         warn!(
             note = %n,
-            "audio output: an ASIO driver runs at another rate than the network, or with a long buffer"
+            "audio output: it runs, but not as set (another rate than the network's, a long buffer, a delay it cannot play)"
         );
     }
     *noted = now;
@@ -409,13 +424,26 @@ fn warn_new_problems(problems: &[String], reported: &[String]) {
 }
 
 #[cfg_attr(test, mutants::skip)] // logging only
-fn log_low_latency(was: bool, now: bool) {
-    if was != now {
+fn log_seeded(moved: Option<&(String, String)>) {
+    if let Some((before, after)) = moved {
         info!(
-            audio_low_latency = now,
-            "audio outputs: the low-latency switch changed — every VBAN output is rebuilt"
+            %before,
+            %after,
+            "audio outputs: the delays count from the stamp now, each output at its old instant (the old list is kept in audio_outputs_before_stamp)"
         );
     }
+}
+
+#[cfg_attr(test, mutants::skip)] // logging only
+fn log_settled(entry: &OutputEntry, delay_ms: f64, written: bool) {
+    info!(
+        id = %entry.id,
+        name = %entry.name,
+        before_ms = entry.delay_ms,
+        delay_ms,
+        written,
+        "audio output: the device is known, its delay counts from the stamp (the same instant)"
+    );
 }
 
 #[cfg_attr(test, mutants::skip)] // logging only

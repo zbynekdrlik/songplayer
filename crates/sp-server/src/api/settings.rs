@@ -25,7 +25,6 @@
 //!
 //! - #229 item C: `paid_ai_enabled` takes `true`, `false` or `""` only
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
-//! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
 //! - #403: `program_ndi_gain_db` takes `""` or a number of dB from −60 to
 //!   +12 (`sp_core::output_gain::checked`); anything else refuses the PATCH.
 //! - #364 round 5: a PATCH that sends the AirPlay switch or the PIN and
@@ -127,7 +126,6 @@ pub async fn prepare_with(
         let value = crate::paid_ai::checked(key, &value)?;
         let value = sp_core::ai_tasks::checked_setting(key, &value)?; // #321
         let value = sp_core::config::checked_retired_remote(key, &value)?; // #410
-        let value = sp_core::audio_latency::checked(key, &value)?;
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = sp_core::output_gain::checked(key, &value)?; // #403

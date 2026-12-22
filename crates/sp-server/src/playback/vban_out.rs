@@ -12,8 +12,9 @@
 //! dropped and counted. A dedicated thread per output ([`run_vban_loop`])
 //! encodes each block in its destination's format (`vban_packet.rs`; at
 //! 48 kHz INT24, 8 packets of 200 frames) and sends packet `k` of the
-//! boundary `B` at `due(B) + L + delay + offset(k)`, where L is two slots
-//! ([`VBAN_SEND_LATENCY_100NS`]). It paces on its own
+//! boundary `B` at `B + first + offset(k)`, so the block's first sample leaves
+//! the PC at `B` + the entry's `delay_ms` (`vban_timing.rs`, #289 step 4: the
+//! converter's delay and the splice's hold are inside it). It paces on its own
 //! [`WallClock`](crate::playback::wallclock::WallClock), ticked
 //! once per grid boundary like the program wall ([`WallVbanClock`]) — also
 //! while nothing is sent, so its anchor never goes stale — and the
@@ -41,8 +42,8 @@
 //! #233: one `VbanOut` per VBAN entry of the output list (`audio_out_task.rs`
 //! builds it from the entry, resolves its target and spawns its thread): its
 //! own format ([`VbanFormat`]: rate index, sample type, packet geometry), rate
-//! converter (`vban_rate.rs`, bypassed at 48 kHz), delay (added to the send
-//! latency; the queue bound grows with it, [`queue_bound`]) and ONE target.
+//! converter (`vban_rate.rs`, bypassed at 48 kHz), delay (the queue bound
+//! grows with it, [`queue_bound`]) and ONE target.
 //! The outputs task re-resolves its DNS every [`VBAN_RESOLVE_EVERY`]; a
 //! target whose re-resolve fails keeps its last good address. Telemetry is
 //! [`VbanStatus`], served under `outputs[i].vban` on `GET /api/v1/program`.
@@ -59,14 +60,15 @@ use sp_core::audio_outputs::{OutputEntry, VbanDest, effective_rate};
 use sp_core::config::DEFAULT_VBAN_STREAM_NAME;
 use tracing::{info, warn};
 
+use crate::playback::asrc_servo::BASE_LATENCY_100NS;
 use crate::playback::audio_out::output_margin::{HandOffs, MarginStatus};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::audio_out_queue::{BlockQueue, RunGuard, lock};
 use crate::playback::loop_stats::percentile_ceil;
 use crate::playback::program_output_timing::utc_label;
 use crate::playback::vban_packet::{
-    VBAN_SEND_LATENCY_100NS, VBAN_SEND_LATENCY_LOW_100NS, VBAN_STREAM_NAME_LEN, VbanEncoder,
-    VbanFormat, base_send_latency_100ns, empty_packets, packet_send_at_in, stream_name_bytes,
+    VBAN_STREAM_NAME_LEN, VbanEncoder, VbanFormat, empty_packets, packet_send_at_in,
+    stream_name_bytes,
 };
 use crate::playback::vban_rate::VbanRateConverter;
 use crate::playback::vban_stall::{VbanLateEvent, VbanStallLog, VbanStallWarn};
@@ -82,8 +84,9 @@ pub const VBAN_QUEUE_BOUND: usize = crate::playback::program_bus::PROGRAM_QUEUE_
 /// GENLOCK_GRID_FPS`, pinned by `the_queue_holds_the_delay`).
 pub const SLOT_100NS: u64 = 333_333;
 
-/// #233: the queue bound of an output delayed by `delay_100ns`: the program
-/// queue's bound plus the slots the delay holds back.
+/// #233: the queue bound of an output that holds `delay_100ns` over the two
+/// slots every output had (#289): the program queue's bound plus the slots
+/// that is.
 pub fn queue_bound(delay_100ns: i64) -> usize {
     VBAN_QUEUE_BOUND + (delay_100ns.max(0) as u64).div_ceil(SLOT_100NS) as usize
 }
@@ -102,22 +105,17 @@ pub fn target_spec(dest: &VbanDest) -> String {
 /// A packet sent more than this after its due time is a late send (2 ms).
 pub const VBAN_LATE_100NS: i64 = 20_000;
 
-/// Longest wait before a packet: 4 × L = 8 slots. #233: an output's wait
-/// may be this plus its delay (`plan_wait_up_to`). A due time further ahead
-/// is a clock mismatch; the thread never parks on it.
-pub const VBAN_MAX_WAIT_100NS: i64 = 4 * VBAN_SEND_LATENCY_100NS;
-
 /// The longest single sleep (#233): 7 slots, so one sleep plus an oversleep
 /// of under a slot passes at most 8 boundaries, the wall's tick cap per read
 /// (`BoundaryTicker`). A longer wait is slept in steps (`sleep_until`).
 pub const VBAN_SLEEP_STEP_100NS: i64 = 2_333_331;
 
-/// The sleeps one packet's wait may take (#233): the longest wait, 8 slots +
-/// the longest delay, in steps of at most [`VBAN_SLEEP_STEP_100NS`].
-pub const VBAN_WAIT_STEPS: usize = 10;
+/// The sleeps one packet's wait may take (#233): the longest wait
+/// ([`Timing::max_wait_100ns`] of the longest delay) in steps of at most [`VBAN_SLEEP_STEP_100NS`].
+pub const VBAN_WAIT_STEPS: usize = 12;
 const _: () = assert!(
     VBAN_WAIT_STEPS as i64 * VBAN_SLEEP_STEP_100NS
-        >= VBAN_MAX_WAIT_100NS + sp_core::audio_outputs::MAX_DELAY_MS as i64 * 10_000
+        >= 6 * SLOT_100NS as i64 + sp_core::audio_delay::MAX_DELAY_MS as i64 * 10_000
 );
 
 /// Send intervals kept for the p99 (the last 5 s at 240 packets/s).
@@ -129,13 +127,7 @@ pub const VBAN_INTERVAL_WINDOW: usize = 1200;
 pub const VBAN_IDLE_WAIT: Duration = Duration::from_millis(100);
 const _: () = assert!(
     VBAN_IDLE_WAIT.as_nanos() / 100
-        < (crate::playback::program_output::MAX_TICKS_PER_WAKE * VBAN_SEND_LATENCY_100NS) as u128
-);
-// #289: the same relation holds for the low-latency L.
-const _: () = assert!(
-    VBAN_IDLE_WAIT.as_nanos() / 100
-        < (crate::playback::program_output::MAX_TICKS_PER_WAKE * VBAN_SEND_LATENCY_LOW_100NS)
-            as u128
+        < crate::playback::program_output::MAX_TICKS_PER_WAKE as u128 * SLOT_100NS as u128
 );
 
 /// How often DNS is re-resolved when the settings did not change.
@@ -300,6 +292,9 @@ pub struct VbanStatus {
     /// as `outputs[i].margin_us`.
     #[serde(skip)]
     pub margin_us: Option<MarginStatus>,
+    /// #289 step 4: holes in the program's boundaries, each sent under a fade
+    /// out and in (`vban_timing.rs`): audio is missing, a fault.
+    pub gaps: u64,
     /// Packets sent more than 2 ms after their due time.
     pub late_sends: u64,
     /// #210 part 2: the worst packet's lateness (µs, `vban_stall.rs`) over
@@ -328,6 +323,7 @@ struct VbanCounters {
     packets_sent: u64,
     send_errors: u64,
     blocks_substituted: u64,
+    gaps: u64,
     late_sends: u64,
     frame_counter: u32,
     intervals_us: VecDeque<u64>,
@@ -356,11 +352,8 @@ pub struct VbanOut {
     running: AtomicBool,
     /// #233: this destination's wire format.
     format: VbanFormat,
-    /// #233: the entry's delay, added to the send latency (100 ns).
-    delay_100ns: i64,
-    /// #289: built with `audio_low_latency` on: L = 15 ms, a converting
-    /// destination unpadded (`VbanRateConverter::for_latency`).
-    low_latency: bool,
+    /// #289 step 4: when its packets go out.
+    timing: Timing,
     /// #233: why the output's thread could not start (Windows: the UDP bind
     /// or the spawn failed); shown as the output's reason.
     start_error: Mutex<Option<String>>,
@@ -379,41 +372,31 @@ impl Default for VbanOut {
 }
 
 impl VbanOut {
-    /// Disabled, no targets, nothing queued; #210's format, no delay.
+    /// Disabled, no targets, nothing queued; #210's format and two slots.
     pub fn new() -> Self {
-        Self::for_destination(VbanFormat::PROGRAM, 0)
+        Self::for_destination(VbanFormat::PROGRAM, 66.6666)
     }
 
-    /// #233: an output for one destination's format, delayed by `delay_100ns`.
-    pub fn for_destination(format: VbanFormat, delay_100ns: i64) -> Self {
+    /// #233: an output for one destination's format, its sound leaving
+    /// `delay_ms` after the stamp.
+    pub fn for_destination(format: VbanFormat, delay_ms: f64) -> Self {
+        let timing = Timing::of(delay_ms, format.rate_hz());
         Self {
             id: String::new(),
-            queue: BlockQueue::new(queue_bound(delay_100ns)),
+            queue: BlockQueue::new(queue_bound(timing.delay_100ns - BASE_LATENCY_100NS)),
             config: Mutex::new(Arc::new(VbanConfig::default())),
             stats: Mutex::new(VbanCounters::default()),
             running: AtomicBool::new(false),
             format,
-            delay_100ns,
-            low_latency: false,
+            timing,
             start_error: Mutex::new(None),
             fault: Mutex::new(None),
             hand_offs: Mutex::new(HandOffs::default()),
         }
     }
 
-    /// #233: the output of a VBAN entry at `network_rate` (#289: at the
-    /// default latency).
+    /// #233: the output of a VBAN entry at `network_rate`.
     pub fn for_entry(entry: &OutputEntry, network_rate: u32) -> Result<Self, String> {
-        Self::for_entry_at(entry, network_rate, false)
-    }
-
-    /// #289: the output of a VBAN entry at `network_rate`, with
-    /// `audio_low_latency` as read (`low_latency`).
-    pub fn for_entry_at(
-        entry: &OutputEntry,
-        network_rate: u32,
-        low_latency: bool,
-    ) -> Result<Self, String> {
         let dest = entry
             .vban
             .as_ref()
@@ -421,14 +404,8 @@ impl VbanOut {
         let format = VbanFormat::new(effective_rate(entry.rate, network_rate), dest.format)?;
         Ok(Self {
             id: entry.id.clone(),
-            low_latency,
-            ..Self::for_destination(format, i64::from(entry.delay_ms) * 10_000)
+            ..Self::for_destination(format, entry.delay_ms)
         })
-    }
-
-    /// #289: built with `audio_low_latency` on.
-    pub fn low_latency(&self) -> bool {
-        self.low_latency
     }
 
     /// #233 release review: the entry's id ("" for an output no entry made).
@@ -441,9 +418,9 @@ impl VbanOut {
         self.format
     }
 
-    /// #233: the entry's delay (100 ns).
-    pub fn delay_100ns(&self) -> i64 {
-        self.delay_100ns
+    /// #289 step 4: when its packets go out.
+    pub fn timing(&self) -> Timing {
+        self.timing
     }
 
     /// #233: the queue's bound.
@@ -537,7 +514,7 @@ impl VbanOut {
     /// (the program's timeline): its margin to its first packet, a late block
     /// once that was already due.
     pub fn note_handed(&self, due_100ns: i64, now_100ns: i64) {
-        let first = due_100ns + send_latency_in(self.delay_100ns, self.low_latency);
+        let first = due_100ns + self.timing.first_100ns;
         let margin = first - now_100ns;
         let mut h = lock(&self.hand_offs);
         h.came(margin);
@@ -549,6 +526,13 @@ impl VbanOut {
     /// #233: count one sent block.
     fn record_block(&self) {
         lock(&self.stats).blocks_sent += 1;
+    }
+
+    /// #289 step 4: count one hole; returns the total.
+    fn record_gap(&self) -> u64 {
+        let mut s = lock(&self.stats);
+        s.gaps += 1;
+        s.gaps
     }
 
     /// Count one substituted block; returns the total.
@@ -611,6 +595,7 @@ impl VbanOut {
             late_blocks,
             thin_margins,
             margin_us,
+            gaps: s.gaps,
             late_sends: s.late_sends,
             late_max_us: s.stalls.late_max_us(),
             late_events: s.stalls.late_events(),
@@ -651,6 +636,11 @@ pub trait VbanClock {
     /// What the clock still owes of a date step's remainder (100 ns, #224
     /// part 2; 0 for a clock that follows its wall).
     fn slew_owed_100ns(&self) -> i64;
+    /// The summed movements of its wall's timeline at the fleet's date steps
+    /// (100 ns, #224): a stamp that jumps by one is no hole (`vban_timing.rs`).
+    fn moved_100ns(&self) -> i64 {
+        0
+    }
     /// The fleet label of this clock's reading `t_100ns` (`t + D(K_F)`,
     /// i.e. UTC), for the instant of a late packet (#210 part 2). A clock
     /// with no fleet shift (the tests') is its own label. VBAN's slewing
@@ -673,35 +663,11 @@ impl VbanSink for UdpSocket {
     }
 }
 
-/// How long to wait from `now_100ns` for a packet due at `at_100ns`: never
-/// negative, never more than [`VBAN_MAX_WAIT_100NS`] (#210's tests; the sender
-/// plans with [`plan_wait_up_to`] and its own cap).
-#[cfg(test)]
-pub fn plan_wait_100ns(now_100ns: i64, at_100ns: i64) -> i64 {
-    plan_wait_up_to(now_100ns, at_100ns, VBAN_MAX_WAIT_100NS)
-}
-
 /// #233: the wait for a packet due at `at_100ns`, never negative, never more
-/// than `max_100ns` (an output's [`VBAN_MAX_WAIT_100NS`] + its delay: a due
-/// time further ahead is a clock mismatch).
+/// than `max_100ns` ([`Timing::max_wait_100ns`]: a due time further ahead is
+/// a clock mismatch; the thread never parks on it).
 pub fn plan_wait_up_to(now_100ns: i64, at_100ns: i64, max_100ns: i64) -> i64 {
     (at_100ns - now_100ns).clamp(0, max_100ns)
-}
-
-/// #233: an output's send latency, L + its delay (100 ns); #289: L with
-/// `audio_low_latency` as built (`base_send_latency_100ns`). Its own fn, not
-/// inside `VbanSender::new`: cargo-mutants never mutates a fn named `new`.
-pub fn send_latency_in(delay_100ns: i64, low_latency: bool) -> i64 {
-    base_send_latency_100ns(low_latency) + delay_100ns
-}
-
-/// #233 + #289: an output's longest wait for a packet, with
-/// `audio_low_latency` as built: 4 × its L (the relation of
-/// [`VBAN_MAX_WAIT_100NS`], which it is OFF) + its delay (100 ns); a due time
-/// further ahead is a clock mismatch. At 15 ms that is 60 ms, still past every
-/// packet's planned wait (L + the delay + under a slot of packet offset).
-pub fn max_wait_in(delay_100ns: i64, low_latency: bool) -> i64 {
-    4 * base_send_latency_100ns(low_latency) + delay_100ns
 }
 
 /// Packet-to-packet interval in µs (0 on a backward clock read).
@@ -709,43 +675,36 @@ pub fn interval_us(prev_100ns: i64, now_100ns: i64) -> u64 {
     (now_100ns - prev_100ns).max(0) as u64 / 10
 }
 
-/// The sending side of one VBAN stream: its format, its send latency (L +
-/// the delay) and wait cap, the rate converter (#233), the encoder (frame
-/// counter), the reusable packet buffer and the last send instant.
+/// The sending side of one VBAN stream: its format and schedule, the rate
+/// converter (#233), the fades and the stamps (#289 step 4), the encoder
+/// (frame counter), the reusable packet buffer and the last send instant.
 pub struct VbanSender {
     format: VbanFormat,
-    latency_100ns: i64,
-    max_wait_100ns: i64,
+    timing: Timing,
     converter: VbanRateConverter,
+    fades: Fades,
+    stamps: Stamps,
     encoder: VbanEncoder,
     packets: Vec<u8>,
     last_send_100ns: Option<i64>,
 }
 
-impl Default for VbanSender {
-    /// #210's sender: the `PROGRAM` format, no delay.
-    fn default() -> Self {
-        Self::new(VbanFormat::PROGRAM, 0)
-    }
-}
-
 impl VbanSender {
-    fn new(format: VbanFormat, delay_100ns: i64) -> Self {
-        Self::build(
-            format,
-            delay_100ns,
-            VbanRateConverter::new(format.rate_hz()),
-            false,
-        )
+    /// #233: the sender of `out`'s destination.
+    pub fn for_out(out: &VbanOut) -> Self {
+        Self::with_converter(out, VbanRateConverter::new(out.format().rate_hz()))
     }
 
-    fn build(
-        format: VbanFormat,
-        delay_100ns: i64,
-        converter: VbanRateConverter,
-        low_latency: bool,
-    ) -> Self {
+    /// #233 release review: the sender of `out`'s destination over
+    /// `converter`. A converter dstack refused is the output's fault: it
+    /// sends silence, and its status reads waiting with that reason.
+    pub fn with_converter(out: &VbanOut, converter: VbanRateConverter) -> Self {
+        let format = out.format();
         if let Some(why) = converter.failed() {
+            out.set_fault(format!(
+                "the {} Hz rate converter could not be built ({why}): the output sends silence",
+                format.rate_hz()
+            ));
             warn!(
                 rate = format.rate_hz(),
                 why,
@@ -754,39 +713,14 @@ impl VbanSender {
         }
         Self {
             format,
-            latency_100ns: send_latency_in(delay_100ns, low_latency),
-            max_wait_100ns: max_wait_in(delay_100ns, low_latency),
+            timing: out.timing(),
             converter,
+            fades: Fades::new(format.rate_hz()),
+            stamps: Stamps::default(),
             encoder: VbanEncoder::default(),
             packets: empty_packets(format),
             last_send_100ns: None,
         }
-    }
-
-    /// #233: the sender of `out`'s destination.
-    pub fn for_out(out: &VbanOut) -> Self {
-        Self::with_converter(
-            out,
-            VbanRateConverter::for_latency(out.format().rate_hz(), out.low_latency()),
-        )
-    }
-
-    /// #233 release review: the sender of `out`'s destination over
-    /// `converter`. A converter rubato refused is the output's fault: it
-    /// sends silence, and its status reads waiting with that reason.
-    pub fn with_converter(out: &VbanOut, converter: VbanRateConverter) -> Self {
-        if let Some(why) = converter.failed() {
-            out.set_fault(format!(
-                "the {} Hz rate converter could not be built ({why}): the output sends silence",
-                out.format().rate_hz()
-            ));
-        }
-        Self::build(
-            out.format(),
-            out.delay_100ns(),
-            converter,
-            out.low_latency(),
-        )
     }
 
     /// The `nuFrame` the next packet carries.
@@ -796,7 +730,9 @@ impl VbanSender {
 
     /// Send one block's packets (8 at 48 kHz INT24, #233: its destination's
     /// count) on their schedule to every resolved target, or nothing while
-    /// the output is disabled or has no resolved target. Returns the packets
+    /// the output is disabled or has no resolved target. #289 step 4: a block
+    /// that does not follow the last one goes out under fades, and a missing
+    /// boundary before it that is not due yet as silence. Returns the packets
     /// sent.
     pub fn send_block(
         &mut self,
@@ -818,17 +754,49 @@ impl VbanSender {
         let cfg = out.config();
         if !cfg.is_active() {
             self.last_send_100ns = None; // a disabled gap is not a send interval
+            if self.stamps.forget() {
+                self.fades.forget();
+            }
             return 0;
         }
-        let samples = self.converter.convert(block.samples.as_deref());
+        let due = block.due_100ns;
+        let now = clock.now_100ns();
+        let follow = self
+            .stamps
+            .see(due, now, clock.moved_100ns(), self.timing.delay_100ns);
+        let mut sent = 0;
+        if let Follow::Gap(missing) = follow {
+            warn_gap(out.record_gap(), missing, due);
+            for due in fills(self.timing, due, missing, now) {
+                self.fades.change(self.converter.change_frames());
+                sent += self.send_one(out, &cfg, due, None, sink, clock);
+            }
+        }
+        if follow != Follow::Next {
+            self.fades.change(self.converter.change_frames());
+        }
+        sent + self.send_one(out, &cfg, due, block.samples.as_deref(), sink, clock)
+    }
+
+    /// The packets of the boundary `due_100ns` (`None` = silence).
+    fn send_one(
+        &mut self,
+        out: &VbanOut,
+        cfg: &VbanConfig,
+        due_100ns: i64,
+        samples: Option<&[f32]>,
+        sink: &mut dyn VbanSink,
+        clock: &mut dyn VbanClock,
+    ) -> usize {
+        let samples = Some(self.fades.block(self.converter.convert(samples)));
         let first = self.encoder.next_counter();
         self.encoder
             .encode_into(self.format, &cfg.name_bytes, samples, &mut self.packets);
         let packet_len = self.format.packet_len();
         for (k, packet) in self.packets.chunks_exact(packet_len).enumerate() {
-            let at = packet_send_at_in(self.format, block.due_100ns, self.latency_100ns, k);
+            let at = packet_send_at_in(self.format, due_100ns, self.timing.first_100ns, k);
             let now = clock.now_100ns();
-            let wait = plan_wait_up_to(now, at, self.max_wait_100ns);
+            let wait = plan_wait_up_to(now, at, self.timing.max_wait_100ns);
             sleep_until(clock, now, now + wait);
             let sent_at = clock.now_100ns();
             let mut errors = 0;
@@ -859,6 +827,19 @@ impl VbanSender {
         }
         out.record_block();
         self.format.packets_per_block()
+    }
+}
+
+/// #289 step 4: a hole's WARN, on the first and every 1000th.
+#[cfg_attr(test, mutants::skip)] // logging only; the count is record_gap's (tested)
+fn warn_gap(gaps: u64, missing: i64, due_100ns: i64) {
+    if should_log(gaps) {
+        warn!(
+            gaps,
+            missing,
+            due_100ns = crate::playback::fleet_shift::wire_100ns(due_100ns),
+            "vban output: program boundaries are missing (a fault) — faded out and in, silence in the ones not due yet"
+        );
     }
 }
 
@@ -959,8 +940,8 @@ pub fn spawn_vban_thread(out: Arc<VbanOut>, id: String) {
                 id = %id,
                 rate = format.rate_hz(),
                 format = format.sample().as_str(),
-                delay_100ns = out.delay_100ns(),
-                low_latency = out.low_latency(),
+                delay_100ns = out.timing().delay_100ns,
+                first_100ns = out.timing().first_100ns,
                 local = ?socket.local_addr().ok(),
                 "vban output thread started"
             );
@@ -977,6 +958,11 @@ pub fn spawn_vban_thread(out: Arc<VbanOut>, id: String) {
     }
 }
 
+#[path = "vban_timing.rs"]
+mod timing;
+pub use timing::Timing;
+use timing::{Fades, Follow, Stamps, fills};
+
 #[cfg(test)]
 #[path = "vban_out_tests.rs"]
 pub(crate) mod tests;
@@ -986,6 +972,3 @@ mod tests_dest;
 #[cfg(test)]
 #[path = "vban_out_tests_instant.rs"]
 mod tests_instant;
-#[cfg(test)]
-#[path = "vban_out_tests_latency.rs"]
-mod tests_latency;

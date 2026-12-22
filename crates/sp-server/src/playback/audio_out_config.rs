@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
+use sp_core::audio_delay::DEFAULT_DELAY_MS;
 use sp_core::audio_outputs::{
     AsioDest, DanteDest, EntryError, MAX_ASIO_OUTPUTS, MAX_OUTPUTS, MAX_VBAN_OUTPUTS, OutputEntry,
     OutputType, Problem, RateChoice, SUPPORTED_RATES, VbanDest, VbanSampleFormat, driver_taken,
     max_of_type, shown_id, validate_entry, validate_list,
 };
 use sp_core::config::{
-    DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS, audio_network_rate,
+    DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS,
 };
 use sqlx::SqlitePool;
 
@@ -114,6 +115,7 @@ fn dante_dest(raw: &RawValue, at: &str) -> Result<DanteDest, String> {
     Ok(DanteDest {
         device: r.req("device")?,
         ip: r.req("ip")?,
+        latency_ms: r.opt("latency_ms")?,
     })
 }
 
@@ -145,7 +147,8 @@ fn entry(index: usize, raw: &RawValue) -> Result<OutputEntry, String> {
         kind,
         enabled: r.opt("enabled")?.unwrap_or(true),
         rate: r.opt::<RateChoice>("rate")?.unwrap_or_default(),
-        delay_ms: r.opt("delay_ms")?.unwrap_or(0),
+        delay_ms: r.opt("delay_ms")?.unwrap_or(DEFAULT_DELAY_MS),
+        hand_off_delay: r.opt("hand_off_delay")?.unwrap_or(false),
         gain_db: r.opt("gain_db")?.unwrap_or(0.0),
         vban,
         asio,
@@ -278,25 +281,17 @@ pub struct OutputsSettings {
     pub not_a_list: bool,
 }
 
-/// Read the two settings (the outputs task, every 5 s).
+/// Read the two settings (the outputs task, every 5 s), the delays counted
+/// from the stamp (`audio_out_seed::present`).
 pub async fn load(pool: &SqlitePool) -> Result<OutputsSettings, sqlx::Error> {
-    use crate::db::models::get_setting;
-    let stored = parse_stored(get_setting(pool, SETTING_AUDIO_OUTPUTS).await?.as_deref());
-    let rate = get_setting(pool, SETTING_AUDIO_NETWORK_RATE).await?;
+    let (list, network_rate) = crate::playback::audio_out_seed::present(pool).await?;
+    let stored = parse_stored(list.as_deref());
     Ok(OutputsSettings {
         entries: stored.entries,
-        network_rate: audio_network_rate(rate.as_deref()),
+        network_rate,
         problems: stored.problems,
         not_a_list: stored.not_a_list,
     })
-}
-
-/// #289: the stored `audio_low_latency` (the outputs task, every 5 s): ON
-/// only for `"true"` (`sp_core::audio_latency::low_latency`).
-pub async fn load_low_latency(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
-    use sp_core::audio_latency::{SETTING_AUDIO_LOW_LATENCY, low_latency};
-    let raw = crate::db::models::get_setting(pool, SETTING_AUDIO_LOW_LATENCY).await?;
-    Ok(low_latency(raw.as_deref()))
 }
 
 /// #403: the stored `program_ndi_gain_db` (the outputs task, every 5 s):
