@@ -124,3 +124,23 @@ fn an_unread_guard_trusts_the_default_route_alone() {
     let apipa = [at("Ethernet 4", "169.254.1.2", 16)];
     assert_eq!(advertised(&g, &apipa, Some("169.254.1.2")), None);
 }
+
+/// Second review of #382: the PC's addresses are listed off the runtime's
+/// threads, and a listing that hangs keeps the address advertised.
+#[tokio::test(flavor = "current_thread")]
+async fn the_lan_address_is_read_off_the_async_threads() {
+    let here = std::thread::current().id();
+    let last = Some(ip("10.77.9.201"));
+    let read = move || (std::thread::current().id() != here).then(|| ip("10.77.9.21"));
+    assert_eq!(lan_ipv4_now(last, read).await, Some(ip("10.77.9.21")));
+    assert_eq!(lan_ipv4_now(last, || None).await, None);
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    let hung = move || {
+        let _ = hang.recv_timeout(Duration::from_secs(30));
+        None
+    };
+    let since = std::time::Instant::now();
+    assert_eq!(lan_ipv4_now(last, hung).await, last);
+    assert!(since.elapsed() < Duration::from_secs(20));
+    drop(release);
+}

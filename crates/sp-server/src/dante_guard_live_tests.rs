@@ -637,3 +637,151 @@ fn the_guard_logs_after_it_gave_its_lock_back() {
     });
     assert_eq!(free.load(Ordering::SeqCst), 1, "one line, the lock free");
 }
+
+// --- Second review of #382: one listing at a time, one warning a spell -------
+
+/// A read the test holds: it says that it started, then waits to be let go.
+fn held_read(
+    list: Vec<Iface>,
+) -> (
+    impl FnOnce() -> std::io::Result<Vec<Iface>> + Send + 'static,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (started, starts) = std::sync::mpsc::channel();
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    let read = move || {
+        started.send(()).unwrap();
+        let _ = hang.recv_timeout(TIMEOUT);
+        Ok(list)
+    };
+    (read, starts, release)
+}
+
+/// While one listing of the addresses runs, another reader takes the last
+/// reading at once and starts none of its own.
+#[test]
+fn a_second_reader_takes_the_last_reading_while_one_lists() {
+    let g = Arc::new(DanteGuard::default());
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    let never = || -> std::io::Result<Vec<Iface>> { panic!("a second listing") };
+    let (read, starts, release) = held_read(vec![at("Dante70", "10.88.7.21", 24)]);
+    let run = |read| {
+        let g = Arc::clone(&g);
+        std::thread::spawn(move || drop(g.observe(read).unwrap()))
+    };
+    let first = run(read);
+    starts.recv_timeout(TIMEOUT).unwrap();
+    assert!(g.observe(never).is_err(), "no reading yet");
+    release.send(()).unwrap();
+    first.join().unwrap();
+
+    let (read, starts, release) = held_read(vec![at("Dante70", "10.89.7.21", 24)]);
+    let second = run(read);
+    starts.recv_timeout(TIMEOUT).unwrap();
+    let v = g.observe(never).unwrap();
+    assert_eq!(shown(&v.refused), ["10.88.7.0/24"]);
+    assert_eq!(v.adapters[0].ip.to_string(), "10.88.7.21");
+    assert!(v.known);
+    release.send(()).unwrap();
+    second.join().unwrap();
+    let v = g.observe(|| Ok(vec![])).unwrap();
+    assert_eq!(shown(&v.refused), ["10.89.7.0/24"], "listing again");
+}
+
+/// A listing that panicked blocks no later one.
+#[test]
+fn a_listing_that_panicked_is_over() {
+    let g = DanteGuard::default();
+    let read = || -> std::io::Result<Vec<Iface>> { panic!("the listing died") };
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(read)));
+    assert!(died.is_err());
+    assert!(g.observe(|| Ok(vec![])).is_ok());
+}
+
+/// A connection on a new address that comes while a listing runs waits for
+/// that one, then for its own when the address is still unlisted.
+#[tokio::test]
+async fn a_connection_waits_for_the_listing_in_flight() {
+    let peer: SocketAddr = "10.88.7.5:50000".parse().unwrap();
+    let on: SocketAddr = "10.88.7.21:8920".parse().unwrap();
+    let dante = vec![at("Dante70", "10.88.7.21", 24)];
+    for listed_by_the_first in [true, false] {
+        let g = Arc::new(DanteGuard::default());
+        g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+        g.observe(|| Ok(vec![])).unwrap();
+        let first = if listed_by_the_first {
+            dante.clone()
+        } else {
+            vec![]
+        };
+        let (read, starts, release) = held_read(first);
+        let other = Arc::clone(&g);
+        let busy = std::thread::spawn(move || drop(other.observe(read).unwrap()));
+        starts.recv_timeout(TIMEOUT).unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let own = {
+            let (reads, list) = (Arc::clone(&reads), dante.clone());
+            move || {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Ok(list)
+            }
+        };
+        let (refused, ()) = tokio::join!(g.judge(Side::Http, Ok(on), peer, own), async {
+            tokio::task::yield_now().await;
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
+            release.send(()).unwrap();
+        });
+        assert!(refused, "{listed_by_the_first}");
+        let own_reads = usize::from(!listed_by_the_first);
+        assert_eq!(reads.load(Ordering::SeqCst), own_reads);
+        busy.join().unwrap();
+    }
+}
+
+/// A hung listing: one connection waits a second for it, the next ones not at
+/// all, none starts another; one WARN for the spell, one INFO at its end.
+#[tokio::test]
+async fn a_hung_listing_costs_one_wait_one_thread_and_one_warning() {
+    let cap = crate::test_log::Captured::default();
+    let _on = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
+    let peer: SocketAddr = "10.88.7.5:50000".parse().unwrap();
+    let on: SocketAddr = "10.88.7.21:8920".parse().unwrap();
+    let g = Arc::new(DanteGuard::default());
+    let (read, _starts, release) = held_read(vec![]);
+    g.judge(Side::Http, Ok(on), peer, read).await;
+    let since = std::time::Instant::now();
+    let reads = Arc::new(AtomicUsize::new(0));
+    for _ in 0..5 {
+        // Over the 100 ms between two reads, so only the hung one is why.
+        tokio::time::sleep(Duration::from_millis(110)).await;
+        let reads = Arc::clone(&reads);
+        let read = move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![])
+        };
+        g.judge(Side::Http, Ok(on), peer, read).await;
+    }
+    assert!(since.elapsed() < Duration::from_secs(3), "no second wait");
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "one listing in flight");
+    let warned = || cap.lines_with(" WARN ").len();
+    assert_eq!(warned(), 1, "{}", cap.text());
+    release.send(()).unwrap();
+    let until = std::time::Instant::now() + TIMEOUT;
+    while g.adapters().is_none() {
+        assert!(std::time::Instant::now() < until);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Reads that fail: a spell of their own, told once, and its end once.
+    let failing = || Err(std::io::Error::other("no list"));
+    g.observe(|| Ok(vec![])).unwrap();
+    for _ in 0..3 {
+        assert!(g.observe(failing).is_err());
+    }
+    assert_eq!(warned(), 2, "{}", cap.text());
+    g.observe(|| Ok(vec![])).unwrap();
+    g.observe(|| Ok(vec![])).unwrap();
+    let ends = cap.lines_with("can be listed again").len();
+    // The hung read ended on another thread, whose lines are not captured.
+    assert_eq!(ends, 1, "{}", cap.text());
+}
