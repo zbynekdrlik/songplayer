@@ -108,7 +108,7 @@ fn claim_slot(ip: Ipv4Addr) -> Slot {
 fn params(dir: &Path, ip: Ipv4Addr) -> DanteParams {
     DanteParams {
         device: "SongPlayer-test".into(),
-        ip,
+        place: DantePlace::Ip(ip),
         rate: 48_000,
         network_rate: 96_000,
         dir: dir.to_path_buf(),
@@ -289,7 +289,7 @@ fn an_entry_builds_at_the_network_rate_or_its_own() {
     // #285 step 2: the worker writes the program's 48 kHz, dlink converts
     // to the network's 96 kHz on the device's clock.
     assert_eq!((p.rate, p.network_rate), (48_000, 96_000));
-    assert_eq!(p.ip, Ipv4Addr::new(10, 77, 9, 210));
+    assert_eq!(p.place, DantePlace::Ip(Ipv4Addr::new(10, 77, 9, 210)));
     assert_eq!(p.clock, ClockSource::Dsync);
     // dlink's whole TX path is its 15 ms budget: 720 frames at 48 kHz,
     // the converter's delay included.
@@ -912,3 +912,7 @@ fn the_channels_carry_dvs_s_names() {
         .unwrap();
     assert_eq!(cfg.tx, ["01", "02"]);
 }
+
+// #382: the device on a named network adapter.
+#[path = "dante_device_tests_adapter.rs"]
+mod adapter;

@@ -887,6 +887,9 @@ pub(crate) mod fake;
 #[path = "asio_out_tests.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "asio_out_tests_adapter.rs"]
+mod tests_adapter;
+#[cfg(test)]
 #[path = "asio_out_tests_clock.rs"]
 mod tests_clock;
 #[cfg(test)]

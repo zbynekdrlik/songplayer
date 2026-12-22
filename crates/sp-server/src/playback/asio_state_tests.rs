@@ -573,3 +573,27 @@ fn a_blocks_margin_is_the_ring_less_one_callback() {
     assert_eq!(ring_margin_100ns(1_088, 128, 96_000.0), 100_000);
     assert_eq!(ring_margin_100ns(32, 128, 96_000.0), -10_000);
 }
+
+/// #382: the named adapter holds another address: the device starts again.
+#[test]
+fn a_changed_address_closes_the_output_and_has_its_code() {
+    let ev = DeviceEvents {
+        address_changed: true,
+        ..Default::default()
+    };
+    assert_eq!(close_reason(&ev, 48_000.0), Some(Reason::AddressChanged));
+    assert_eq!(Reason::AddressChanged.code(), "address_changed");
+    assert!(Reason::AddressChanged.text().contains("another IPv4 address"));
+    assert!(Reason::AddressChanged.looks_again());
+    let place = Reason::Place(crate::dante_guard::leg::NoPlace::NoAddress {
+        nic: "Dante70".into(),
+    });
+    assert_eq!(place.code(), "no_address");
+    assert_eq!(
+        place.text(),
+        "the network adapter \"Dante70\" has no IPv4 address yet"
+    );
+    assert!(place.looks_again());
+    assert!(!Reason::Reset.looks_again());
+    assert_eq!(LOOK_AGAIN_100NS, 20_000_000);
+}
