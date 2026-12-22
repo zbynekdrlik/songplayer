@@ -162,7 +162,7 @@ async fn get_program_names_a_stored_entry_it_could_not_read() {
         serde_json::to_string(&foh("out-1")).unwrap(),
         r#"{"id":"out-2","name":"AES67","type":"aes67"}"#
     );
-    crate::db::models::set_setting(&state.pool, "audio_outputs", &raw)
+    crate::db::models::set_setting(&state.pool, "audio_outputs_stamp", &raw)
         .await
         .unwrap();
     let settings = crate::playback::audio_out_config::load(&state.pool)

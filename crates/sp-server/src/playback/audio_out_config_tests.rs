@@ -130,10 +130,13 @@ fn each_type_error_names_the_entry_and_the_field_never_the_value() {
 #[test]
 fn not_a_list_gives_line_and_column_only() {
     let err = parse_list("{\"a\":1}").unwrap_err();
-    assert_eq!(err, "audio_outputs is not a JSON list (line 1, column 0)");
+    assert_eq!(
+        err,
+        "audio_outputs_stamp is not a JSON list (line 1, column 0)"
+    );
     let err = parse_list("[\n{\"id\":\"out-1\"},\n secret-ish]").unwrap_err();
     assert!(
-        err.starts_with("audio_outputs is not a JSON list (line 3, column "),
+        err.starts_with("audio_outputs_stamp is not a JSON list (line 3, column "),
         "{err}"
     );
     assert!(!err.contains("secret-ish"));
@@ -176,7 +179,7 @@ fn a_stored_value_that_is_not_a_list_is_flagged_and_named() {
     assert!(stored.entries.is_empty());
     assert!(stored.not_a_list, "the task changes nothing on it");
     assert_eq!(stored.problems.len(), 1);
-    assert!(stored.problems[0].starts_with("audio_outputs is not a JSON list"));
+    assert!(stored.problems[0].starts_with("audio_outputs_stamp is not a JSON list"));
     assert!(parse_stored(Some(r#"{"a":1}"#)).not_a_list);
     assert!(!parse_stored(Some(&format!("[{FOH}]"))).not_a_list);
     assert_eq!(parse_stored(None), Stored::default());
@@ -206,12 +209,12 @@ fn the_stored_read_keeps_the_count_limits() {
 #[test]
 fn the_patch_check_normalizes_the_list_and_the_rate() {
     assert_eq!(
-        checked("audio_outputs", &format!("[ {FOH} ]")).unwrap(),
+        checked("audio_outputs_stamp", &format!("[ {FOH} ]")).unwrap(),
         format!("[{FOH}]")
     );
-    assert_eq!(checked("audio_outputs", "  ").unwrap(), "[]");
+    assert_eq!(checked("audio_outputs_stamp", "  ").unwrap(), "[]");
     assert_eq!(
-        checked("audio_outputs", r#"[{"id":"out-1"}]"#).unwrap_err(),
+        checked("audio_outputs_stamp", r#"[{"id":"out-1"}]"#).unwrap_err(),
         "entry 1 (id out-1): type is missing"
     );
     assert_eq!(checked("audio_network_rate", " 96000 ").unwrap(), "96000");
@@ -335,7 +338,7 @@ fn the_loop_check_parses_and_a_bad_one_names_its_field() {
     let on = r#"[{"id":"out-2","name":"SG","type":"asio","asio":{"driver":"Waves SoundGrid","channels":[0,1],"loop_check":true}}]"#;
     let e = &parse_list(on).unwrap()[0];
     assert!(e.asio.as_ref().unwrap().loop_check);
-    let stored = checked("audio_outputs", on).unwrap();
+    let stored = checked("audio_outputs_stamp", on).unwrap();
     assert!(stored.contains(r#""loop_check":true"#), "{stored}");
     let absent = format!("[{}]", dvs("out-2", "Waves SoundGrid"));
     assert!(
@@ -354,7 +357,7 @@ fn the_loop_check_parses_and_a_bad_one_names_its_field() {
             .loop_check
     );
     assert!(
-        !checked("audio_outputs", off)
+        !checked("audio_outputs_stamp", off)
             .unwrap()
             .contains("loop_check")
     );
@@ -389,7 +392,7 @@ fn each_type_reads_only_its_own_block() {
         (OutputType::Asio, true, true)
     );
     assert_eq!(
-        checked("audio_outputs", asio_with_vban).unwrap(),
+        checked("audio_outputs_stamp", asio_with_vban).unwrap(),
         r#"[{"id":"out-1","name":"a","type":"asio","enabled":true,"rate":"network","delay_ms":85,"asio":{"driver":"d","channels":[0,1]}}]"#,
         "stored normalized, the other type's block dropped"
     );
@@ -457,10 +460,10 @@ fn a_dante_block_refuses_a_missing_field_and_a_bad_address() {
 #[test]
 fn a_fractional_delay_and_the_old_delays_flag_are_stored_as_sent() {
     let list = r#"[{"id":"out-4","name":"D","type":"dante","enabled":true,"rate":"network","delay_ms":84.312,"dante":{"device":"songplayer-snv","ip":"10.77.7.107"}}]"#;
-    assert_eq!(checked("audio_outputs", list).unwrap(), list);
+    assert_eq!(checked("audio_outputs_stamp", list).unwrap(), list);
     let old = list.replace("84.312", "25,\"hand_off_delay\":true");
     assert!(parse_list(&old).unwrap()[0].hand_off_delay);
-    assert_eq!(checked("audio_outputs", &old).unwrap(), old);
+    assert_eq!(checked("audio_outputs_stamp", &old).unwrap(), old);
 }
 
 /// #334: a Dante entry's own network latency: optional, 6 to 100 ms.
@@ -475,7 +478,7 @@ fn a_dante_entrys_latency_is_optional_and_bounded() {
     assert_eq!(latency(&with("")), Ok(None));
     let list = with(r#","latency_ms":25"#);
     assert_eq!(latency(&list), Ok(Some(25)));
-    assert_eq!(checked("audio_outputs", &list).unwrap(), list);
+    assert_eq!(checked("audio_outputs_stamp", &list).unwrap(), list);
     for bad in ["5", "101"] {
         let err = latency(&with(&format!(r#","latency_ms":{bad}"#))).unwrap_err();
         assert!(err.contains("dante.latency_ms must be"), "{err}");

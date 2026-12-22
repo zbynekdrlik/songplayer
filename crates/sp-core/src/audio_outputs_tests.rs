@@ -22,7 +22,7 @@ fn foh() -> OutputEntry {
 
 #[test]
 fn the_setting_keys() {
-    assert_eq!(SETTING_AUDIO_OUTPUTS, "audio_outputs");
+    assert_eq!(SETTING_AUDIO_OUTPUTS, "audio_outputs_stamp");
     assert_eq!(SETTING_AUDIO_NETWORK_RATE, "audio_network_rate");
 }
 
@@ -285,7 +285,7 @@ fn an_error_names_the_entry_the_id_and_the_field() {
     );
     assert_eq!(
         ListError::TooMany { count: 17 }.to_string(),
-        "audio_outputs has 17 entries (at most 16)"
+        "audio_outputs_stamp has 17 entries (at most 16)"
     );
     assert_eq!(
         ListError::TooMany { count: 17 }.sk(),
@@ -298,7 +298,7 @@ fn an_error_names_the_entry_the_id_and_the_field() {
     };
     assert_eq!(
         vban.to_string(),
-        "audio_outputs has 9 vban entries (at most 8)"
+        "audio_outputs_stamp has 9 vban entries (at most 8)"
     );
     assert_eq!(vban.sk(), "Výstupov VBAN je 9, najviac môže byť 8");
 }
@@ -618,7 +618,7 @@ fn at_most_four_asio_entries() {
     assert_eq!(MAX_ASIO_OUTPUTS, 4);
     assert_eq!(
         five.to_string(),
-        "audio_outputs has 5 asio entries (at most 4)"
+        "audio_outputs_stamp has 5 asio entries (at most 4)"
     );
     assert_eq!(five.sk(), "Výstupov ASIO je 5, najviac môže byť 4");
     // 8 VBAN and 4 ASIO entries are a whole list.

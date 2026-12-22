@@ -353,7 +353,7 @@ async fn the_task_migrates_at_its_start_and_stops_every_output_at_shutdown() {
     );
     assert_eq!(vban(&list[0]).format().rate_hz(), 48_000);
     assert!(
-        crate::db::models::get_setting(&pool, "audio_outputs")
+        crate::db::models::get_setting(&pool, "audio_outputs_stamp")
             .await
             .unwrap()
             .is_some(),
@@ -463,14 +463,14 @@ async fn a_stored_value_that_is_no_list_keeps_what_runs() {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
     let list = serde_json::to_string(&vec![entry("out-1", FIXED)]).unwrap();
-    crate::db::models::set_setting(&pool, "audio_outputs", &list)
+    crate::db::models::set_setting(&pool, "audio_outputs_stamp", &list)
         .await
         .unwrap();
     let outputs = AudioOutputs::new();
     let mut state = TaskState::default();
     tick(&pool, &outputs, &mut state, &no_thread).await;
     let foh = vban(&outputs.running()[0]);
-    crate::db::models::set_setting(&pool, "audio_outputs", "not json")
+    crate::db::models::set_setting(&pool, "audio_outputs_stamp", "not json")
         .await
         .unwrap();
     crate::db::models::set_setting(&pool, "audio_network_rate", "96000")
@@ -488,7 +488,7 @@ async fn a_stored_value_that_is_no_list_keeps_what_runs() {
     let problems = outputs.problems();
     assert_eq!(problems.len(), 1);
     assert!(
-        problems[0].starts_with("audio_outputs is not a JSON list"),
+        problems[0].starts_with("audio_outputs_stamp is not a JSON list"),
         "{problems:?}"
     );
     assert_eq!(outputs.network_rate(), 48_000, "nothing else applied");

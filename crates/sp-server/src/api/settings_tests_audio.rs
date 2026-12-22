@@ -22,6 +22,67 @@ async fn a_valid_list_is_stored_normalized_with_its_defaults() {
     );
 }
 
+/// #289 step 4 (M1): a dashboard tab of the version before saves the key it
+/// loaded. Its list lost the flag of an unsettled output, so nothing of it may
+/// be taken: the PATCH is refused whole, with what to do.
+#[tokio::test]
+async fn a_tab_of_the_version_before_is_refused_and_moves_no_output() {
+    let state = test_state().await;
+    let moved = ONE.replace(
+        "\"type\"",
+        "\"hand_off_delay\":true,\"delay_ms\":0,\"type\"",
+    );
+    for (key, value) in [
+        ("audio_outputs", ONE),
+        ("audio_outputs_stamp", &moved),
+        ("audio_low_latency", "true"),
+    ] {
+        crate::db::models::set_setting(&state.pool, key, value)
+            .await
+            .unwrap();
+    }
+    for (key, value) in [("audio_outputs", ONE), ("audio_low_latency", "false")] {
+        let (status, text) =
+            patch(&state, &body(&[(key, value), (SETTING_GEMINI_MODEL, "m")])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}");
+        assert_eq!(
+            text,
+            format!(
+                "{key} is kept as it was for older versions of SongPlayer and is not written any more: reload the page (the outputs are in audio_outputs_stamp)"
+            )
+        );
+    }
+    let now = async |key| stored(&state.pool, key).await;
+    assert_eq!(now("audio_outputs").await.unwrap(), ONE);
+    assert_eq!(now("audio_outputs_stamp").await.unwrap(), moved);
+    assert_eq!(now("audio_low_latency").await.unwrap(), "true");
+    assert_eq!(now(SETTING_GEMINI_MODEL).await, None);
+}
+
+/// The new key's presence says the move ran, so a list written before it would
+/// lose the outputs of the box for good.
+#[tokio::test]
+async fn a_list_is_refused_while_the_old_one_is_not_moved_yet() {
+    let state = test_state().await;
+    for (key, value) in [("audio_outputs", ONE), ("vban_targets", "h:6980")] {
+        crate::db::models::set_setting(&state.pool, key, value)
+            .await
+            .unwrap();
+        let (status, text) = patch(&state, &body(&[("audio_outputs_stamp", "[]")])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}");
+        assert_eq!(
+            text,
+            "the stored outputs are still being moved to audio_outputs_stamp: try again in a few seconds"
+        );
+        assert_eq!(stored(&state.pool, "audio_outputs_stamp").await, None);
+        sqlx::query("DELETE FROM settings WHERE key = ?")
+            .bind(key)
+            .execute(&state.pool)
+            .await
+            .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_bad_list_refuses_the_whole_patch_and_writes_nothing() {
     let state = test_state().await;

@@ -70,45 +70,65 @@ fn what_cannot_be_read_stays_as_it_is() {
     }
 }
 
-/// Once: a second start converts nothing, an output added later keeps its
-/// number, the old switch is gone and the old list is kept.
+/// The list older versions read, and today's.
+const OLD: &str = "audio_outputs";
+const NEW: &str = "audio_outputs_stamp";
+
+async fn set(pool: &SqlitePool, pairs: &[(&str, &str)]) {
+    for (key, value) in pairs {
+        set_setting(pool, key, value).await.unwrap();
+    }
+}
+
+async fn all(pool: &SqlitePool) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT key, value FROM settings ORDER BY key")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// Once, into a key of its own: every row an older version reads stays as it
+/// was, so that version plays at its own instant again (#289 review I1). A
+/// second start converts nothing and an output added later keeps its number.
 #[tokio::test]
-async fn the_move_runs_exactly_once() {
+async fn the_move_runs_exactly_once_and_touches_no_row_of_an_older_version() {
     let pool = pool().await;
-    set_setting(&pool, SETTING_AUDIO_NETWORK_RATE, "96000")
-        .await
-        .unwrap();
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &list())
-        .await
-        .unwrap();
-    set_setting(&pool, LEGACY_LOW_LATENCY_KEY, "true")
-        .await
-        .unwrap();
-    let (before, after) = seed_outputs(&pool).await.unwrap().expect("moved");
-    assert_eq!(before, list());
+    let old = list();
+    set(
+        &pool,
+        &[
+            (SETTING_AUDIO_NETWORK_RATE, "96000"),
+            (OLD, &old),
+            (LEGACY_LOW_LATENCY_KEY, "true"),
+        ],
+    )
+    .await;
+    let before = all(&pool).await;
+    let (from, after) = seed_outputs(&pool).await.unwrap().expect("moved");
+    assert_eq!(from, old);
     assert_eq!(delays(&after), want(15.0, 17.708));
-    let get = |key: &'static str| get_setting(&pool, key);
-    assert_eq!(
-        get(SETTING_AUDIO_OUTPUTS).await.unwrap(),
-        Some(after.clone())
-    );
-    assert_eq!(
-        get(SETTING_AUDIO_OUTPUTS_BEFORE_STAMP).await.unwrap(),
-        Some(list())
-    );
-    assert_eq!(get(LEGACY_LOW_LATENCY_KEY).await.unwrap(), None);
-    assert_eq!(
-        get(SETTING_AUDIO_DELAY_MODEL).await.unwrap().as_deref(),
-        Some("stamp")
-    );
+    let mut expected = before;
+    expected.push((NEW.to_string(), after.clone()));
+    expected.sort();
+    assert_eq!(all(&pool).await, expected, "one row more, no other change");
     assert_eq!(seed_outputs(&pool).await.unwrap(), None);
-    assert_eq!(get(SETTING_AUDIO_OUTPUTS).await.unwrap(), Some(after));
+    assert_eq!(all(&pool).await, expected);
     let added = format!(r#"[{{"id":"out-9","name":"new","delay_ms":85,{VBAN}}}]"#);
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &added)
-        .await
-        .unwrap();
+    set(&pool, &[(NEW, &added)]).await;
     assert_eq!(seed_outputs(&pool).await.unwrap(), None);
     assert_eq!(load(&pool).await.unwrap().entries[0].delay_ms, 85.0);
+}
+
+/// An older version that ran in between and saved its own list changes
+/// nothing here.
+#[tokio::test]
+async fn a_list_an_older_version_saved_later_is_not_read() {
+    let pool = pool().await;
+    set(&pool, &[(OLD, &list())]).await;
+    let (_, after) = seed_outputs(&pool).await.unwrap().expect("moved");
+    set(&pool, &[(OLD, "[]"), (LEGACY_LOW_LATENCY_KEY, "true")]).await;
+    assert_eq!(seed_outputs(&pool).await.unwrap(), None);
+    assert_eq!(present(&pool).await.unwrap().0, Some(after));
 }
 
 /// A box with no output yet: the first one added keeps its number.
@@ -116,45 +136,40 @@ async fn the_move_runs_exactly_once() {
 async fn an_empty_box_is_marked_and_nothing_added_later_is_moved() {
     let pool = pool().await;
     assert_eq!(seed_outputs(&pool).await.unwrap(), None);
+    assert_eq!(get_setting(&pool, NEW).await.unwrap().unwrap(), "[]");
+    assert_eq!(get_setting(&pool, OLD).await.unwrap(), None);
     let added = format!(r#"[{{"id":"out-1","name":"new","delay_ms":85,{DANTE}}}]"#);
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &added)
-        .await
-        .unwrap();
+    set(&pool, &[(NEW, &added)]).await;
     assert_eq!(seed_outputs(&pool).await.unwrap(), None);
     let e = load(&pool).await.unwrap().entries.remove(0);
     assert_eq!((e.delay_ms, e.hand_off_delay), (85.0, false));
 }
 
-/// A move that breaks in its middle leaves nothing behind, and meanwhile the
+/// A move the database refuses leaves nothing behind, and meanwhile the
 /// outputs run the converted list: no output plays at another instant.
 #[tokio::test]
-async fn a_broken_move_leaves_all_as_it_was_and_the_outputs_converted() {
+async fn a_refused_move_leaves_all_as_it_was_and_the_outputs_converted() {
     let pool = pool().await;
-    set_setting(&pool, SETTING_AUDIO_NETWORK_RATE, "96000")
-        .await
-        .unwrap();
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &list())
-        .await
-        .unwrap();
-    set_setting(&pool, LEGACY_LOW_LATENCY_KEY, "TRUE")
-        .await
-        .unwrap();
-    // The marker, its last write but one, is refused.
+    let old = list();
+    set(
+        &pool,
+        &[
+            (SETTING_AUDIO_NETWORK_RATE, "96000"),
+            (OLD, &old),
+            (LEGACY_LOW_LATENCY_KEY, "TRUE"),
+        ],
+    )
+    .await;
     sqlx::query(
-        "CREATE TRIGGER broken BEFORE INSERT ON settings WHEN NEW.key = 'audio_delay_model'
+        "CREATE TRIGGER broken BEFORE INSERT ON settings WHEN NEW.key = 'audio_outputs_stamp'
          BEGIN SELECT RAISE(ABORT, 'broken'); END",
     )
     .execute(&pool)
     .await
     .unwrap();
+    let before = all(&pool).await;
     assert!(seed_outputs(&pool).await.is_err());
-    let get = |key: &'static str| get_setting(&pool, key);
-    assert_eq!(get(SETTING_AUDIO_OUTPUTS).await.unwrap(), Some(list()));
-    assert_eq!(get(SETTING_AUDIO_OUTPUTS_BEFORE_STAMP).await.unwrap(), None);
-    assert_eq!(
-        get(LEGACY_LOW_LATENCY_KEY).await.unwrap().as_deref(),
-        Some("TRUE")
-    );
+    assert_eq!(all(&pool).await, before);
     let raw = present(&pool).await.unwrap();
     assert_eq!(
         (delays(&raw.0.unwrap()), raw.1),
@@ -170,22 +185,40 @@ async fn a_broken_move_leaves_all_as_it_was_and_the_outputs_converted() {
     assert_eq!(present(&pool).await.unwrap().0, Some(after));
 }
 
+/// #289 review M2: both writers wait for the settings' write lock, so a
+/// config PUT that read the list before never stores it on top of theirs.
+#[tokio::test]
+async fn the_move_and_a_settled_delay_wait_for_a_running_config_save() {
+    use std::time::Duration;
+    let pool = pool().await;
+    set(&pool, &[(OLD, &list())]).await;
+    let wait = Duration::from_millis(100);
+    let held = crate::playback::playlist_fx::WRITES.lock().await;
+    let blocked = tokio::time::timeout(wait, seed_outputs(&pool)).await;
+    assert!(blocked.is_err(), "the move ran during a save");
+    drop(held);
+    seed_outputs(&pool).await.unwrap().expect("moved");
+    let flagged = parse_stored(Some(&seeded(&list(), 48_000, false)))
+        .entries
+        .remove(1);
+    let held = crate::playback::playlist_fx::WRITES.lock().await;
+    let blocked = tokio::time::timeout(wait, settle(&pool, &flagged, 84.312)).await;
+    assert!(blocked.is_err(), "a delay was written during a save");
+    drop(held);
+    assert!(settle(&pool, &flagged, 84.312).await.unwrap());
+}
+
 #[tokio::test]
 async fn a_settled_delay_is_written_to_its_entry_alone() {
     let pool = pool().await;
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &list())
-        .await
-        .unwrap();
+    set(&pool, &[(OLD, &list())]).await;
     let entry = |raw: &str, i: usize| parse_stored(Some(raw)).entries.remove(i);
     let flagged = entry(&seeded(&list(), 48_000, false), 1);
     // Not before the move itself is stored.
     assert!(!settle(&pool, &flagged, 84.312).await.unwrap());
     seed_outputs(&pool).await.unwrap();
     assert!(settle(&pool, &flagged, 84.312).await.unwrap());
-    let raw = get_setting(&pool, SETTING_AUDIO_OUTPUTS)
-        .await
-        .unwrap()
-        .unwrap();
+    let raw = get_setting(&pool, NEW).await.unwrap().unwrap();
     let mut expected = want(66.667, 66.667);
     expected[1] = ("out-4".into(), 84.312, false);
     assert_eq!(delays(&raw), expected);

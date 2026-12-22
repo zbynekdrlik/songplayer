@@ -6,7 +6,10 @@ use crate::db::models::{get_setting, set_setting};
 use crate::playback::asio_out::{AsioSnapshot, AsioStatus, OutputDelay};
 use crate::playback::audio_out_config::parse_stored;
 use sp_core::audio_outputs::AsioDest;
-use sp_core::config::SETTING_AUDIO_OUTPUTS;
+
+/// The list older versions read, and today's.
+const OLD: &str = "audio_outputs";
+const NEW: &str = "audio_outputs_stamp";
 
 async fn pool() -> SqlitePool {
     let pool = crate::db::create_memory_pool().await.unwrap();
@@ -49,13 +52,11 @@ async fn an_old_card_settles_in_the_list_and_never_stops() {
     );
     card.delay_ms = 25.0;
     let text = serde_json::to_string(&[card]).unwrap();
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &text)
-        .await
-        .unwrap();
+    set_setting(&pool, OLD, &text).await.unwrap();
     let outputs = AudioOutputs::new();
     let mut state = TaskState::default();
     let stored = async || {
-        let raw = get_setting(&pool, SETTING_AUDIO_OUTPUTS).await.unwrap();
+        let raw = get_setting(&pool, NEW).await.unwrap();
         let e = parse_stored(raw.as_deref()).entries.remove(0);
         (e.delay_ms, e.hand_off_delay)
     };
@@ -78,14 +79,9 @@ async fn an_old_card_settles_in_the_list_and_never_stops() {
         assert!(!now[0].entry.hand_off_delay);
     }
     // A delay typed now is another output.
-    let raw = get_setting(&pool, SETTING_AUDIO_OUTPUTS)
-        .await
-        .unwrap()
-        .unwrap();
+    let raw = get_setting(&pool, NEW).await.unwrap().unwrap();
     let typed = raw.replace("110.312", "120");
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, &typed)
-        .await
-        .unwrap();
+    set_setting(&pool, NEW, &typed).await.unwrap();
     tick(&pool, &outputs, &mut state, &|_, _| {}).await;
     let new = asio(&outputs.running()[0]);
     assert!(!Arc::ptr_eq(&new, &out));
@@ -96,9 +92,7 @@ async fn an_old_card_settles_in_the_list_and_never_stops() {
 async fn the_first_pass_moves_the_list_and_runs_it_so() {
     let pool = pool().await;
     let text = r#"[{"id":"out-2","name":"lv1","type":"vban","rate":48000,"delay_ms":7,"vban":{"host":"127.0.0.1","port":6980}}]"#;
-    set_setting(&pool, SETTING_AUDIO_OUTPUTS, text)
-        .await
-        .unwrap();
+    set_setting(&pool, OLD, text).await.unwrap();
     set_setting(&pool, "audio_low_latency", "true")
         .await
         .unwrap();
@@ -107,7 +101,10 @@ async fn the_first_pass_moves_the_list_and_runs_it_so() {
     tick(&pool, &outputs, &mut state, &|_, _| {}).await;
     let s = outputs.status();
     assert_eq!((s[0].delay_ms, s[0].latency_ms), (22.0, 22.0));
-    assert_eq!(get_setting(&pool, "audio_low_latency").await.unwrap(), None);
+    // What an older version reads stays as it was.
+    assert_eq!(get_setting(&pool, OLD).await.unwrap().unwrap(), text);
+    let low = get_setting(&pool, "audio_low_latency").await.unwrap();
+    assert_eq!(low.as_deref(), Some("true"));
     let first = outputs.running();
     tick(&pool, &outputs, &mut state, &|_, _| {}).await;
     let (Some(OutputSink::Vban(a)), Some(OutputSink::Vban(b))) =
