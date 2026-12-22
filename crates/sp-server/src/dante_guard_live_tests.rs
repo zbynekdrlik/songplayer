@@ -154,6 +154,8 @@ fn the_global_guard_is_one_instance() {
 
 // --- #382: the guard over reads of the PC's addresses ----------------------
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::super::leg::Iface;
 use sp_core::audio_outputs::DanteDest;
 
@@ -162,6 +164,7 @@ fn at(name: &str, addr: &str, prefix: u8) -> Iface {
         name: name.to_string(),
         ip: addr.parse().unwrap(),
         prefix,
+        index: None,
     }
 }
 
@@ -389,9 +392,108 @@ fn a_dante_address_moved_to_the_lan_adapter_refuses_its_own_subnet_alone() {
     assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
 }
 
-// --- Review of #382: accept, start and log -----------------------------------
+/// Windows keeps an adapter's index through a rename: the renamed adapter
+/// is followed like the named one, into another network and onto the LAN.
+#[test]
+fn a_renamed_adapter_is_followed_by_its_index() {
+    let with = |index: u32, i: Iface| Iface {
+        index: Some(index),
+        ..i
+    };
+    let lan = with(4, at("Ethernet 4", "10.77.9.21", 23));
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    let see = |card: Option<Iface>| {
+        let mut pc = vec![lan.clone()];
+        pc.extend(card);
+        let v = g.observe(|| Ok(pc)).unwrap();
+        (shown(&v.refused), v.known)
+    };
+    let set = |nets: &[&str]| (nets.iter().map(|n| n.to_string()).collect::<Vec<_>>(), true);
+    see(Some(with(7, at("Dante70", "10.77.7.21", 24))));
+    // Renamed and renumbered between two reads.
+    let new = |ip: &str, prefix| Some(with(7, at("Dante 70", ip, prefix)));
+    assert_eq!(see(new("10.88.7.21", 24)), set(&["10.88.7.0/24"]));
+    assert_eq!(see(None), set(&["10.88.7.0/24"]));
+    assert_eq!(see(new("10.89.7.21", 24)), set(&["10.89.7.0/24"]));
+    // A lease of the LAN on it: that address alone.
+    assert_eq!(
+        see(new("10.77.9.50", 23)),
+        set(&["10.89.7.0/24", "10.77.9.50/32"])
+    );
+    // Another adapter is not it, and the name counts again once it is back.
+    let other = with(9, at("Wi-Fi", "10.90.0.5", 24));
+    assert_eq!(see(Some(other)), set(&["10.89.7.0/24"]));
+    let back = with(12, at("Dante70", "10.77.7.21", 24));
+    assert_eq!(see(Some(back)), set(&["10.77.7.0/24"]));
+}
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+/// Renamed while SongPlayer did not run: nothing says which adapter is
+/// Dante's, and Windows knows none of that name. Only the default route's
+/// address is the LAN's for sure; every other one is refused by itself.
+#[test]
+fn at_a_start_an_unknown_name_leaves_only_the_default_routes_address() {
+    let pc = vec![
+        at("Ethernet 4", "10.77.9.21", 23),
+        at("Dante 70", "10.77.7.21", 24),
+        at("Loopback", "127.0.0.1", 8),
+    ];
+    let route = Some("10.77.9.21".parse().unwrap());
+    let see = |typed: &str, exists: Option<bool>, route| {
+        let g = DanteGuard::default();
+        g.configure(vec![], vec![dest(Some("Dante70"), typed)]);
+        let v = g
+            .observe_with(|| Ok(pc.clone()), |_| exists, || route)
+            .unwrap();
+        assert!(!v.known);
+        shown(&v.refused)
+    };
+    assert_eq!(see("", Some(false), route), ["10.77.7.21/32"]);
+    assert_eq!(
+        see("10.77.7.107", Some(false), route),
+        ["10.77.7.107/32", "10.77.7.21/32"]
+    );
+    assert_eq!(
+        see("10.77.7.21", Some(false), route),
+        ["10.77.7.0/24", "10.77.7.21/32"]
+    );
+    assert_eq!(
+        see("", Some(false), None),
+        ["10.77.9.21/32", "10.77.7.21/32"],
+        "no default route: no address is the LAN's for sure"
+    );
+    // The adapter is there with no address yet, or Windows was not asked.
+    assert!(see("", Some(true), route).is_empty());
+    assert!(see("", None, route).is_empty());
+}
+
+/// Windows is asked only while a named adapter is unknown, never at every
+/// read, and a name it lost later keeps its subnet without asking.
+#[test]
+fn a_known_adapter_asks_windows_nothing() {
+    let g = DanteGuard::default();
+    g.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    let asked = AtomicUsize::new(0);
+    let see = |pc: Vec<Iface>| {
+        let exists = |_: &str| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            Some(false)
+        };
+        g.observe_with(|| Ok(pc), exists, || None).unwrap()
+    };
+    see(vec![at("Dante70", "10.77.7.21", 24)]);
+    let v = see(vec![at("Ethernet 4", "10.77.9.21", 23)]);
+    assert_eq!(shown(&v.refused), ["10.77.7.0/24"]);
+    // Listed with no address of its own yet: it exists.
+    let g2 = DanteGuard::default();
+    g2.configure(vec![], vec![dest(Some("Dante70"), "")]);
+    let apipa = vec![at("Dante70", "169.254.3.4", 16)];
+    let never = |_: &str| -> Option<bool> { panic!("asked") };
+    g2.observe_with(|| Ok(apipa), never, || None).unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+// --- Review of #382: accept, start and log -----------------------------------
 
 /// A named adapter's new address is refused from its first connection on: an
 /// address the last read does not hold is read again before it is judged,

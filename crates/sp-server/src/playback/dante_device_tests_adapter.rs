@@ -24,6 +24,7 @@ impl FakePc {
                 name: name.to_string(),
                 ip: ip.parse().unwrap(),
                 prefix: 24,
+                index: None,
             })
             .collect();
         *self.list.lock().unwrap() = Some(Arc::new(list));

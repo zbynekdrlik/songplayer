@@ -14,6 +14,7 @@ fn at(name: &str, addr: &str, prefix: u8) -> Iface {
         name: name.to_string(),
         ip: ip(addr),
         prefix,
+        index: None,
     }
 }
 
