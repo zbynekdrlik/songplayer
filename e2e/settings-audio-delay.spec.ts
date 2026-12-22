@@ -163,11 +163,15 @@ test("an old card's number says so, survives a save untouched, and a typed one c
   await openSettings(page);
   const row = page.locator(ROW);
   await expect(row.locator(NOTE)).toHaveText(OLD_NUMBER);
+  // Until then a new latency would move the sound: the number adds to it.
+  await expect(row.locator(DANTE_LATENCY)).toBeDisabled();
+  await expect(page.locator(`label:has(${DANTE_LATENCY})`)).toHaveAttribute("title", /dá sa zmeniť, až keď/);
   await row.locator('[data-testid="audio-output-name"]').fill("FOH");
   await saveOutputs(page);
   expect(sent(patches)[0]).toMatchObject({ name: "FOH", delay_ms: 0, hand_off_delay: true });
   await row.locator(DELAY).fill("90");
   await expect(row.locator(NOTE)).toBeHidden();
+  await expect(row.locator(DANTE_LATENCY)).toBeEnabled();
   await saveOutputs(page);
   expect(sent(patches)[0].delay_ms).toBe(90);
   expect(sent(patches)[0]).not.toHaveProperty("hand_off_delay");
@@ -180,6 +184,10 @@ test("a Dante output's own latency is optional, 6 to 100 ms (#334)", async ({ pa
   await openSettings(page);
   const row = page.locator(ROW);
   await expect(row.locator(DANTE_LATENCY)).toHaveValue("");
+  await expect(page.locator(`label:has(${DANTE_LATENCY})`)).toHaveAttribute(
+    "title",
+    /zvuk posunie len vtedy, keď oneskorenie prestane stačiť/,
+  );
   await row.locator(DANTE_LATENCY).fill("3");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator(MESSAGE)).toHaveText(

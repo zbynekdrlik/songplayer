@@ -177,3 +177,15 @@ fn vban_and_asio_take_the_same_fields() {
         assert_eq!((e.delay_ms, e.hand_off_delay), (0.0, false));
     }
 }
+
+/// #289 review M5: a longer Dante latency moves the sound once the delay is
+/// under the least one it allows, and always while the number still counts
+/// the old way: the hint says the first, and names the second.
+#[test]
+fn the_dante_latency_hint_says_when_the_sound_moves() {
+    let hint = dante_latency_hint_sk(false);
+    assert!(hint.contains("zvuk posunie len vtedy, keď oneskorenie prestane stačiť"));
+    assert!(!hint.contains("neposunie"));
+    let old = dante_latency_hint_sk(true);
+    assert!(old.contains("dá sa zmeniť, až keď"), "{old}");
+}

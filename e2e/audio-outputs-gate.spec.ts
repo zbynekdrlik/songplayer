@@ -135,6 +135,7 @@ const dvs = (blocks: number, over: Partial<OutputStatus> = {}, asio: Partial<Asi
     driver: "Dante Virtual Soundcard (x64)",
     channels: [0, 1],
     driver_rate: 96000,
+    buffer_frames: 128,
     sample_type: "Int32LSB",
     ppm: 3.2,
     underruns: 0,
@@ -144,6 +145,7 @@ const dvs = (blocks: number, over: Partial<OutputStatus> = {}, asio: Partial<Asi
     resyncs: 0,
     latency_ms: 70.7,
     stamp_delay_ms: 70.667,
+    slew_eta_s: null,
     ...asio,
   },
   ...over,
@@ -155,7 +157,7 @@ test.describe("ASIO gate (#233)", () => {
     expect(asioGateFailures(dvs(100), dvs(1900))).toEqual([]);
     expect(asioGateFailures(dvs(100), dvs(100 + WINDOW_BLOCKS)), "exactly a minute").toEqual([]);
     expect(asioGateFailures(dvs(100), dvs(1900, {}, { ppm: -300 })), "the bound itself").toEqual([]);
-    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 120.6 }))).toEqual([]);
+    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 120.6 }, { slew_eta_s: 90 }))).toEqual([]);
   });
 
   test("each failure is named", () => {
@@ -299,9 +301,32 @@ test.describe("ASIO gate (#233)", () => {
   });
 
   // #289 step 4: the measured latency is the delay from the stamp.
-  test("the latency is the entry's delay, within 50 ms", () => {
+  // While the ratio drains a late start (`slew_eta_s`) it may be 50 ms off;
+  // with nothing left to drain it is at its delay.
+  test("the latency is the entry's delay, within 3 ms once nothing drains", () => {
+    const at = (latency_ms: number, stamp_delay_ms: number | null = 120) =>
+      dvs(1900, { latency_ms, min_delay_ms: 22.333 }, { stamp_delay_ms, slew_eta_s: null });
+    expect(asioGateFailures(dvs(100), at(119.8))).toEqual([]);
+    expect(asioGateFailures(dvs(100), at(123))).toEqual([]);
+    expect(asioGateFailures(dvs(100), at(117))).toEqual([]);
+    expect(asioGateFailures(dvs(100), at(123.1))).toEqual(["its latency is 123.1 ms, its delay 120 ms"]);
+    expect(asioGateFailures(dvs(100), at(116.9))).toEqual(["its latency is 116.9 ms, its delay 120 ms"]);
+    // The device's own 15 ms not counted.
+    expect(asioGateFailures(dvs(100), at(135))).toEqual(["its latency is 135 ms, its delay 120 ms"]);
+    // The servo rests within half a callback: a card of 512 at 48 kHz gets 7.3.
+    const big = (latency_ms: number) =>
+      dvs(1900, { latency_ms, rate: 48000 }, { stamp_delay_ms: 120, driver_rate: 48000, buffer_frames: 512 });
+    expect(asioGateFailures(dvs(100), big(127.3))).toEqual([]);
+    expect(asioGateFailures(dvs(100), big(127.4))).toEqual(["its latency is 127.4 ms, its delay 120 ms"]);
+    // A server that reports no `slew_eta_s` at all drains nothing.
+    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 74 }, { slew_eta_s: undefined }))).toEqual([
+      "its latency is 74 ms, its delay 70.667 ms",
+    ]);
+  });
+
+  test("the latency is the entry's delay, within 50 ms while a lag drains", () => {
     const at = (latency_ms: number, stamp_delay_ms: number | null = 120, min_delay_ms: number | null = 22.333) =>
-      dvs(1900, { latency_ms, min_delay_ms }, { stamp_delay_ms });
+      dvs(1900, { latency_ms, min_delay_ms }, { stamp_delay_ms, slew_eta_s: 120 });
     expect(asioGateFailures(dvs(100), at(119.8))).toEqual([]);
     expect(asioGateFailures(dvs(100), at(170))).toEqual([]);
     expect(asioGateFailures(dvs(100), at(70))).toEqual([]);

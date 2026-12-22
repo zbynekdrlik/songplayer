@@ -147,3 +147,33 @@ fn a_delay_too_short_is_played_at_the_least_one() {
     assert!((s.latency_ms - 22.333).abs() < 0.05, "{}", s.latency_ms);
     assert_eq!((s.hard_recentres, s.late_blocks, s.underruns), (0, 0, 0));
 }
+
+/// #289 review M6: every open names the device's latency beside the one the
+/// entry was settled with, so a device that came back with another is seen.
+#[test]
+fn an_open_names_the_latency_the_delay_was_settled_with() {
+    let cap = crate::test_log::Captured::default();
+    let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
+    let o = AsioOut::for_entry(&fake::from_before(entry(0.0))).unwrap();
+    let mut d = FakeDevice::answering(vec![]);
+    let mut w = AsioWorker::new(T0);
+    w.step(&o, &mut d, T0, None);
+    run(&mut w, &o, &mut d, 0, 60);
+    d.events.push_back(DeviceEvents {
+        reset: true,
+        ..DeviceEvents::default()
+    });
+    d.latency = 960;
+    run(&mut w, &o, &mut d, 60, 90);
+    let opened = cap.lines_with("opened the driver");
+    assert_eq!(opened.len(), 2, "{opened:?}");
+    for (line, now, settled) in [
+        (&opened[0], "device_latency_ms=1.333", "settled_with_ms=None"),
+        (&opened[1], "device_latency_ms=10", "settled_with_ms=Some(1.333)"),
+    ] {
+        assert!(line.contains(now) && line.contains(settled), "{line}");
+    }
+    let settled = cap.lines_with("counts from the stamp now");
+    assert_eq!(settled.len(), 1);
+    assert!(settled[0].contains("device_latency_ms=1.333"), "{settled:?}");
+}
