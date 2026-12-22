@@ -43,6 +43,7 @@ fn a_new_entry_is_at_0_db_and_writes_no_gain() {
             DanteDest {
                 device: "SongPlayer".into(),
                 ip: "10.0.0.2".into(),
+                nic: None,
             },
         ),
     ] {

@@ -641,6 +641,7 @@ fn dante_output(id: &str) -> OutputEntry {
         sp_core::audio_outputs::DanteDest {
             device: "SongPlayer".into(),
             ip: "10.0.0.1".into(),
+            nic: None,
         },
     )
 }

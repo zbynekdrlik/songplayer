@@ -89,6 +89,7 @@ fn dante(id: &str, addr: &str, enabled: bool) -> OutputEntry {
         DanteDest {
             device: "songplayer".to_string(),
             ip: addr.to_string(),
+            nic: None,
         },
     );
     e.enabled = enabled;

@@ -357,6 +357,7 @@ fn only_an_asio_output_is_held_against_the_network_rate() {
         DanteDest {
             device: "songplayer".into(),
             ip: "10.0.0.5".into(),
+            nic: None,
         },
     );
     assert_eq!(

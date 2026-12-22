@@ -9,6 +9,7 @@ fn dante_entry(id: &str, device: &str, ip: &str) -> OutputEntry {
         DanteDest {
             device: device.to_string(),
             ip: ip.to_string(),
+            nic: None,
         },
     )
 }
@@ -97,4 +98,82 @@ fn a_new_dante_entry_starts_switched_off_with_no_address() {
     assert!(!e.enabled, "the production gate (#285)");
     assert_eq!(e.dante.as_ref().unwrap().device, "SongPlayer");
     assert_eq!(field_problem(&e), ("dante.ip", Problem::BadAddress));
+}
+
+/// #382: `dante_entry` on the adapter `nic`.
+fn on_nic(nic: &str, ip: &str) -> OutputEntry {
+    let mut e = dante_entry("out-4", "SongPlayer", ip);
+    e.dante.as_mut().unwrap().nic = Some(nic.to_string());
+    e
+}
+
+/// #382: a list stored before the adapter's name existed (resolume-snv's
+/// out-4) reads as it did and is written back byte for byte.
+#[test]
+fn an_entry_stored_with_only_an_address_reads_and_writes_back_unchanged() {
+    let stored = concat!(
+        r#"{"id":"out-4","name":"Dante","type":"dante","enabled":true,"rate":"network","#,
+        r#""delay_ms":0,"dante":{"device":"songplayer-snv","ip":"10.77.7.21"}}"#
+    );
+    let e: OutputEntry = serde_json::from_str(stored).unwrap();
+    let d = e.dante.clone().unwrap();
+    assert_eq!((d.ip.as_str(), d.nic()), ("10.77.7.21", None));
+    assert_eq!(validate_entry(0, &e), Ok(()));
+    assert_eq!(serde_json::to_string(&e).unwrap(), stored);
+}
+
+/// #382: the adapter's name is enough; an address beside it is optional but
+/// still has to be one.
+#[test]
+fn an_entry_may_name_its_adapter_instead_of_an_address() {
+    let e = on_nic("Dante70", "");
+    assert_eq!(validate_entry(0, &e), Ok(()));
+    let json = serde_json::to_value(&e).unwrap();
+    assert_eq!(
+        json["dante"],
+        serde_json::json!({"device": "SongPlayer", "ip": "", "nic": "Dante70"})
+    );
+    let short = r#"{"device":"SongPlayer","nic":" Dante70 "}"#;
+    let d: DanteDest = serde_json::from_str(short).unwrap();
+    assert_eq!((d.ip.as_str(), d.nic()), ("", Some("Dante70")));
+    assert_eq!(
+        validate_entry(0, &on_nic("Dante70", "10.77.7.21")),
+        Ok(()),
+        "an address beside the name picks one of several"
+    );
+    assert_eq!(
+        field_problem(&on_nic("Dante70", "10.77.7")),
+        ("dante.ip", Problem::BadAddress)
+    );
+}
+
+#[test]
+fn a_blank_adapter_name_is_none_so_the_address_is_needed() {
+    for blank in ["", "  "] {
+        assert_eq!(on_nic(blank, "").dante.unwrap().nic(), None);
+        assert_eq!(
+            field_problem(&on_nic(blank, "")),
+            ("dante.ip", Problem::BadAddress)
+        );
+        assert_eq!(validate_entry(0, &on_nic(blank, "10.77.7.21")), Ok(()));
+    }
+}
+
+#[test]
+fn an_adapter_name_is_bounded_and_has_no_control_character() {
+    let full = "a".repeat(MAX_NIC_NAME_LEN);
+    assert_eq!(validate_entry(0, &on_nic(&full, "")), Ok(()));
+    assert_eq!(
+        field_problem(&on_nic(&format!("{full}a"), "")),
+        ("dante.nic", Problem::TooLong)
+    );
+    assert_eq!(
+        field_problem(&on_nic("Dante\n70", "")),
+        ("dante.nic", Problem::BadCharacters)
+    );
+    let refused = validate_list(&[on_nic("Dante\n70", "")]).unwrap_err();
+    assert_eq!(
+        refused.sk(),
+        "Výstup 1 (out-4): pole „sieťová karta“ obsahuje nepovolený znak"
+    );
 }

@@ -438,3 +438,48 @@ fn a_dante_block_refuses_a_missing_field_and_a_bad_address() {
         "dante":{"device":"SongPlayer","ip":"nowhere"}}]"#;
     assert!(parse_list(bad).unwrap_err().contains("dante.ip"));
 }
+
+/// #382: a Dante block may name the network adapter; the address beside it
+/// is then optional, and a blank name is no name.
+#[test]
+fn a_dante_block_reads_the_adapters_name() {
+    let list = |dante: &str| {
+        format!(r#"[{{"id":"out-4","name":"D","type":"dante","dante":{dante}}}]"#)
+    };
+    let one = |dante: &str| {
+        let dest = parse_list(&list(dante)).unwrap()[0].dante.clone().unwrap();
+        (dest.nic, dest.ip)
+    };
+    assert_eq!(
+        one(r#"{"device":"sp","nic":" Dante70 "}"#),
+        (Some("Dante70".to_string()), String::new())
+    );
+    assert_eq!(
+        one(r#"{"device":"sp","nic":"Dante70","ip":"10.77.7.21"}"#),
+        (Some("Dante70".to_string()), "10.77.7.21".to_string())
+    );
+    assert_eq!(
+        one(r#"{"device":"sp","nic":"  ","ip":"10.77.7.21"}"#),
+        (None, "10.77.7.21".to_string())
+    );
+    let wrong = parse_list(&list(r#"{"device":"sp","nic":7,"ip":"10.77.7.21"}"#)).unwrap_err();
+    assert!(wrong.contains("dante.nic has the wrong type"), "{wrong}");
+    let neither = parse_list(&list(r#"{"device":"sp","nic":" "}"#)).unwrap_err();
+    assert!(neither.contains("dante.ip is missing"), "{neither}");
+}
+
+/// #382: resolume-snv's stored list from before the adapter's name goes
+/// through a settings PATCH and the outputs task's read as it is, no key
+/// added.
+#[test]
+fn a_list_stored_with_only_an_address_is_normalized_to_itself() {
+    let stored = concat!(
+        r#"[{"id":"out-4","name":"Dante","type":"dante","enabled":true,"rate":"network","#,
+        r#""delay_ms":0,"dante":{"device":"songplayer-snv","ip":"10.77.7.21"}}]"#
+    );
+    assert_eq!(checked(SETTING_AUDIO_OUTPUTS, stored).unwrap(), stored);
+    let read = parse_stored(Some(stored));
+    assert_eq!(read.problems, Vec::<String>::new());
+    let dest = read.entries[0].dante.clone().unwrap();
+    assert_eq!((dest.ip.as_str(), dest.nic), ("10.77.7.21", None));
+}

@@ -282,6 +282,7 @@ fn an_entry_builds_at_the_network_rate_or_its_own() {
     let dest = DanteDest {
         device: "SongPlayer".into(),
         ip: "10.77.9.210".into(),
+        nic: None,
     };
     let mut entry = OutputEntry::dante("out-1", "Dante", dest);
     let p = DanteParams::for_entry(&entry, 96_000).unwrap();
@@ -311,6 +312,7 @@ fn a_vban_entry_is_no_dante_device() {
             DanteDest {
                 device: "a".into(),
                 ip: "10.0.0.1".into(),
+                nic: None,
             },
         )
     };
@@ -475,6 +477,7 @@ fn an_output_with_no_device_running_shows_no_dante_figures() {
         DanteDest {
             device: "SongPlayer".into(),
             ip: "10.0.0.5".into(),
+            nic: None,
         },
     );
     let out = RunningOutput {
@@ -832,6 +835,7 @@ fn a_program_block_reaches_the_wire_through_the_asio_worker() {
         DanteDest {
             device: "SongPlayer-test".into(),
             ip: ip.to_string(),
+            nic: None,
         },
     );
     let out = Arc::new(AsioOut::for_dante(&entry).unwrap());
