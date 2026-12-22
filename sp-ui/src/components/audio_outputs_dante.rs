@@ -91,7 +91,7 @@ pub(super) fn DanteFields(
                 }
             />
         </label>
-        <label title="Adresu nechaj vyplnenú aj pri názve sieťového adaptéra: vyberá jednu z viacerých adries, chráni sieť Dante, kým sa adaptér nenájde, a staršia verzia MediaPlayera bez nej nehrá.">
+        <label title="Adresu nechaj vyplnenú aj pri názve sieťového adaptéra: vyberá jednu z viacerých adries a chráni sieť Dante, kým sa adaptér nenájde.">
             "IP adresa tohto PC"
             <input
                 type="text"

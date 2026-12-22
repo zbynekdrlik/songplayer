@@ -133,9 +133,14 @@ only the second line.
   adapter must name the address, or its dashboard is refused. In a subnet an
   un-named adapter is on too (a LAN lease on the Dante card) only the named
   adapter's own address is refused (`/32`) and the subnet is never kept.
-  While the named adapter has no subnet of its own, now or kept (a typo, a
-  renamed adapter), the `ip` beside it counts as a typed one and the card is
-  not `known`. A settings PATCH that newly names the default route's adapter
+  An adapter renamed in Windows stays the Dante card: followed by its
+  interface index (`NicNets::listed`), or, made again under another name, by
+  the address it took over (`heirs`, its old subnet only). While the named
+  adapter has no subnet of its own, now or kept (a typo, a rename while
+  SongPlayer did not run), the `ip` beside it counts as a typed one, the card
+  is not `known`, and once Windows says that no adapter has the name every
+  address but the default route's is refused by itself (`all_but_lan`; the
+  INFO says `unknown_adapter=true`), so NDI stays off it too. A settings PATCH that newly names the default route's adapter
   is refused (`dante_guard::check_names`). Neither = nothing refused. An IPv4-mapped IPv6 local
   address counts as its IPv4 one.
 - **Live** (`dante_guard_live.rs`): one process-wide `DanteGuard`
@@ -143,9 +148,13 @@ only the second line.
   first pass is done; the interfaces through `if_addrs` every second, the
   audio outputs through `audio_out_config::load` every 10 s; a failed read
   keeps the set, an INFO when it changes). `current()` reads the interfaces
-  now: mDNS and NDI's address watch use it, never an older set. A connection
+  now: mDNS and NDI's address watch use it. One listing runs at a time (one
+  that hangs in Windows holds one thread); a reader beside it gets the last
+  reading. Listings that fail or hang log one WARN, and one INFO once they
+  work again. A connection
   on an address the last read does not list triggers one more read before it
-  is judged (`judge`, at most one per 100 ms). The start waits 5 s for the
+  is judged (`judge`, at most one per 100 ms, a wait of 1 s at most and none
+  while listings hang). The start waits 5 s for the
   first pass at most; until the outputs were read (then retried every second)
   and judged, only loopback and the default route's address are served.
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`

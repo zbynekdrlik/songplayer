@@ -120,7 +120,7 @@ the resampler and the device (ASIO / Dante).
   (`plays_as`). A disabled entry, or one whose device is absent (PP), waits
   with the flag as long as it takes. If the move cannot be written, the
   outputs run the moved list from memory (`present`).
-- **An older build on the moved database needs no step.** It skips an entry
+- **An older build on the moved database needs no step for the delays.** It skips an entry
   whose `delay_ms` has a fraction, so it must never see the moved list: its own
   rows, `audio_outputs` and `audio_low_latency`, are read once by the move and
   never written, and it plays every output at its old instant. Never write or
@@ -132,6 +132,14 @@ the resampler and the device (ASIO / Dante).
   (`audio_delay::checked`; a dashboard tab loaded from the older version sends
   them, and its list would lose `hand_off_delay`), and one of the new key while
   the old list still waits for its move (`settings::moved_first`).
+- **Rollback to a build from before step 4, on a box with a Dante output:** its
+  `audio_outputs` still names the address out-4 had at the move, and it knows no
+  adapter names. (1) Install the older build. (2) On it, set out-4's `ip` under
+  the old key to the address the Dante adapter holds now: its dashboard, or a
+  `PATCH /api/v1/settings` of the whole `audio_outputs` list (this version
+  refuses that key, so not before the rollback). (3) `GET /api/v1/program`: the
+  output runs. Back on this version its start then WARNs that out-4 differs;
+  `audio_outputs_stamp` is the list that counts.
 - The move and `settle` hold the settings' write lock
   (`playlist_fx::WRITES`), because `PUT /api/config` stores the whole list it
   read. The dashboard's save re-reads the list right before its PATCH
@@ -1831,9 +1839,10 @@ difference with its UTC time.
   address beside DVS, `Place::Ip`).
 - **`dante.nic` (#382): the network adapter by its Windows name** (`Dante70`),
   instead of the address. An optional serde field, no migration: a list stored
-  before it reads and writes back byte for byte, and an older build ignores it,
-  so keep `ip` filled: for a rollback, and because it guards the Dante network
-  while the adapter is not found. With `nic`, `ip` may be empty and only
+  before it reads and writes back byte for byte. Keep `ip` filled all the same:
+  it guards the Dante network while the adapter is not found. It does nothing
+  for a rollback: a build from before #289 step 4 reads its own `audio_outputs`
+  ("Rollback" in step 4's section). With `nic`, `ip` may be empty and only
   picks one of several addresses on that adapter; a stale one does no harm.
   `DanteDevice::open` looks the address up in the guard's last read (at most a
   second old, never an interface listing on the output's thread). None, an
