@@ -109,9 +109,9 @@ mod tests {
     fn a_picture_that_does_not_fit_is_named() {
         let data = vec![0; 3840 * 1080];
         let err = |stride, w, h| downscale(&data, stride, w, h).unwrap_err();
-        assert!(err(3840, 1920, 1088).contains("1920x1088"));
-        assert!(err(3840, 1900, 1080).contains("1900x1080"));
-        assert!(err(3840, 0, 0).contains("0x0"));
+        assert!(err(3840, 1920, 1088).contains("1920x1088 picture is no whole"));
+        assert!(err(3840, 1900, 1080).contains("1900x1080 picture is no whole"));
+        assert!(err(3840, 0, 0).contains("0x0 picture is no whole"));
         assert!(err(3838, 1920, 1080).contains("stride of 3838"));
         let short = downscale(&data[1..], 3840, 1920, 1080).unwrap_err();
         assert!(short.contains("4147199 bytes"), "{short}");
