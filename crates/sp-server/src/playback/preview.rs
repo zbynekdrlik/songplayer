@@ -47,6 +47,8 @@ pub mod preview_audio_hold;
 pub mod preview_audio_probe;
 #[path = "preview_encoder.rs"]
 pub mod preview_encoder;
+#[path = "preview_media_clock.rs"]
+pub mod preview_media_clock;
 #[path = "preview_stream.rs"]
 pub mod preview_stream;
 #[path = "preview_video_clock.rs"]

@@ -286,6 +286,15 @@ pub fn align_block(wall_frames: u64, written_frames: u64, block_frames: usize) -
     }
 }
 
+/// One letterboxed picture on its way to the encoder's video feeder, with WHEN
+/// the decode seam offered it: the same stamp its sound gets ([`AudioBlock`]),
+/// so a feeder that wakes late moves neither against the other (#387).
+#[derive(Debug)]
+pub struct VideoCanvas {
+    pub arrival: Instant,
+    pub nv12: Vec<u8>,
+}
+
 /// One post-mix audio block on its way to the encoder's audio feeder (#184
 /// round G3): the interleaved-stereo samples plus WHEN the decode seam offered
 /// them. The feeder places a block by this ARRIVAL time, so however long it
@@ -352,8 +361,8 @@ pub struct StreamShared {
     /// re-check and the claim release are ONE step no subscribe can slip into.
     /// Never taken on the offer hot path (iron rule 1).
     lifecycle: Mutex<()>,
-    video_tx: Sender<Vec<u8>>,
-    video_rx: Receiver<Vec<u8>>,
+    video_tx: Sender<VideoCanvas>,
+    video_rx: Receiver<VideoCanvas>,
     audio_tx: Sender<AudioBlock>,
     audio_rx: Receiver<AudioBlock>,
     /// Recycled 640×360 NV12 buffers (avoids a per-frame alloc while watched).
@@ -398,11 +407,12 @@ impl StreamShared {
         if !self.has_viewer() {
             return;
         }
+        let arrival = Instant::now();
         let mut buf = self.take_buffer();
         letterbox_nv12_into(sw, sh, stride, nv12, &mut buf);
-        match self.video_tx.try_send(buf) {
+        match self.video_tx.try_send(VideoCanvas { arrival, nv12: buf }) {
             Ok(()) => {}
-            Err(TrySendError::Full(b)) => self.recycle_frame(b),
+            Err(TrySendError::Full(c)) => self.recycle_frame(c.nv12),
             Err(TrySendError::Disconnected(_)) => {}
         }
     }
@@ -484,7 +494,7 @@ impl StreamShared {
     }
 
     /// Feeder side (encoder child): drain the video/audio backlog.
-    pub fn video_receiver(&self) -> Receiver<Vec<u8>> {
+    pub fn video_receiver(&self) -> Receiver<VideoCanvas> {
         self.video_rx.clone()
     }
     pub fn audio_receiver(&self) -> Receiver<AudioBlock> {

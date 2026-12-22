@@ -29,6 +29,7 @@ use tracing::{debug, info, warn};
 use super::fmp4_relay::BoxSplitter;
 use super::preview_audio_hold::{AudioHold, AudioWrite};
 use super::preview_audio_probe::log_feed_level;
+use super::preview_media_clock::SharedMediaClock;
 use super::preview_stream::{
     OUT_H, OUT_W, PREVIEW_AUDIO_FRAMES_PER_MS, StreamShared, audio_preroll_samples,
 };
@@ -177,9 +178,9 @@ pub fn parse_available_encoders(encoders_stdout: &str) -> Vec<String> {
 ///
 /// #221 — NO input is wall-clock stamped: both COUNT on SongPlayer's monotonic
 /// clock. The rawvideo input is read at `-framerate` [`PREVIEW_FPS`] (the video
-/// feeder writes one frame per 40 ms slot of the monotonic clock from frame 0;
-/// nothing during a pause, the gap is filled on the next picture,
-/// `preview_video_clock.rs`), the f32le PCM input by its sample count (the
+/// feeder writes one frame per 40 ms slot from frame 0 and nothing during a
+/// pause, `preview_video_clock.rs`; past half a second a pause is counted on
+/// neither input, `preview_media_clock.rs`), the f32le PCM input by its sample count (the
 /// audio feeder, `preview_audio_hold.rs`). ffmpeg's `-use_wallclock_as_timestamps` read the
 /// SYSTEM clock, so the box's nightly UTC step moved the video timeline alone
 /// and a running preview showed the picture seconds behind the sound. #178
@@ -348,7 +349,7 @@ pub fn ensure_running(shared: Arc<StreamShared>, ffmpeg: std::path::PathBuf) {
 
 /// Own the child + feeders + reader for one run, until the viewers are gone
 /// past the TTL, the child exits, or the video feeder asks for a fresh child
-/// after a gap too long to fill (#221, `RunOutcome::Restart`: no restart
+/// after a blocked write left a gap too long to fill (#221, `RunOutcome::Restart`: no restart
 /// budget spent). Falls back to `libx264` once if a hardware
 /// encoder child dies before producing the init segment. Every return has
 /// released the encoder claim (#184): a run that ended with nobody watching is
@@ -397,14 +398,14 @@ fn supervise(shared: Arc<StreamShared>, ffmpeg: &Path, encoder: &str) {
                     *g = Some("libx264".to_string());
                 }
             }
-            // #221 A1: a fresh child after a long pause; not a crash, so no
+            // #221 A1: a fresh child after a write blocked for long; no crash, so no
             // restart budget is spent. The viewers are read once, before any
             // stream close (closed viewers leave).
             RunOutcome::Restart => {
                 if !shared.has_viewer() {
                     info!(
                         label = shared.label(),
-                        "preview-encoder: a long pause with nobody watching — settling"
+                        "preview-encoder: a stalled child with nobody watching — settling"
                     );
                     if shared.settle_unwatched_run().supervisor_exits() {
                         return;
@@ -415,7 +416,7 @@ fn supervise(shared: Arc<StreamShared>, ffmpeg: &Path, encoder: &str) {
                 // new child's init.
                 info!(
                     label = shared.label(),
-                    "preview-encoder: a fresh child after a long pause"
+                    "preview-encoder: a fresh child after a stalled one"
                 );
                 shared.end_stopped_stream();
             }
@@ -537,11 +538,12 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
     );
 
     // #178 round 3: deterministic A/V alignment on our side (the box ffmpeg keeps
-    // the PCM audio start_time at 0.000, so `-itsoffset` is not a lever). A shared
-    // monotonic clock base + the slot of video frame 0 let the audio feeder
-    // prepend exactly the silence the video timeline is already ahead by.
-    let clock_base = Instant::now();
-    // Microseconds since `clock_base` of video frame 0's slot; 0 = none yet.
+    // the PCM audio start_time at 0.000, so `-itsoffset` is not a lever). One
+    // media clock (monotonic, a pause cut to half a second: #387) + the slot of
+    // video frame 0 let the audio feeder prepend exactly the silence the video
+    // timeline is already ahead by.
+    let media = Arc::new(SharedMediaClock::new(Instant::now()));
+    // Media time (µs) of video frame 0's slot; 0 = none yet.
     let first_video_us = Arc::new(AtomicU64::new(0));
 
     // ffmpeg (as TCP client) opens its inputs SEQUENTIALLY: it connects input 0
@@ -574,7 +576,7 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
         v_sock,
         shutdown.clone(),
         restart.clone(),
-        clock_base,
+        media.clone(),
         first_video_us.clone(),
     ) {
         Ok(h) => h,
@@ -606,7 +608,7 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
         shared.clone(),
         a_sock,
         shutdown.clone(),
-        clock_base,
+        media.clone(),
         first_video_us.clone(),
     ) {
         Ok(h) => h,
@@ -626,23 +628,23 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
     // that never opens its encoder, ZERO bytes) still saw a prior working
     // child's init, and the old `relay().init().is_some()` check misread it as
     // a clean exit and skipped the libx264 fallback (#178 box).
-    let produced = Arc::new(AtomicBool::new(false));
-    let reader =
-        match spawn_stdout_reader(shared.clone(), child.get().stdout.take(), produced.clone()) {
-            Ok(h) => h,
-            Err(e) => {
-                warn!(error = %e, "preview-encoder: failed to spawn stdout reader");
-                shutdown.store(true, Ordering::Relaxed);
-                let _ = child.get().kill();
-                let _ = child.get().wait();
-                let _ = v_feeder.join();
-                let _ = a_feeder.join();
-                let _ = stderr_reader.join();
-                return RunOutcome::ChildExited;
-            }
-        };
+    // It is the media clock's `has_output` (#387).
+    let reader = match spawn_stdout_reader(shared.clone(), child.get().stdout.take(), media.clone())
+    {
+        Ok(h) => h,
+        Err(e) => {
+            warn!(error = %e, "preview-encoder: failed to spawn stdout reader");
+            shutdown.store(true, Ordering::Relaxed);
+            let _ = child.get().kill();
+            let _ = child.get().wait();
+            let _ = v_feeder.join();
+            let _ = a_feeder.join();
+            let _ = stderr_reader.join();
+            return RunOutcome::ChildExited;
+        }
+    };
 
-    let outcome = monitor_loop(shared, child.get(), &produced, &restart);
+    let outcome = monitor_loop(shared, child.get(), &media, &restart);
 
     // Tear down: stop feeders, kill child, join everything (incl. the stderr
     // reader, which ends at the child's stderr EOF once the child is gone).
@@ -668,7 +670,7 @@ fn run_child(shared: &Arc<StreamShared>, ffmpeg: &Path, encoder: &str) -> RunOut
 fn monitor_loop(
     shared: &Arc<StreamShared>,
     child: &mut Child,
-    produced: &Arc<AtomicBool>,
+    media: &SharedMediaClock,
     restart: &AtomicBool,
 ) -> RunOutcome {
     let mut empty_since: Option<Instant> = None;
@@ -681,7 +683,7 @@ fn monitor_loop(
             // A child that emitted ANY stdout this run exited normally; one that
             // produced nothing (a broken encoder) is a failure eligible for the
             // libx264 fallback — regardless of the relay's cached init (#178).
-            return if produced.load(Ordering::Relaxed) {
+            return if media.has_output() {
                 RunOutcome::ChildExited
             } else {
                 RunOutcome::ChildExitedNoInit
@@ -745,7 +747,8 @@ const AFEED_POLL_US: u64 = 30_000;
 /// after it arrived, placed by that arrival (a block that waited is trimmed,
 /// never delayed); the socket carries only the write-ahead, whatever its buffer
 /// size. The round-G2 alignment rules (silence when nothing arrives, bursts
-/// trimmed) live in [`AudioHold::take_writes`]. Logs the effective timing at
+/// trimmed) live in [`AudioHold::take_writes`]. Every time is `media` time, so
+/// a pause gets no more silence than the video gets repeats (#387). Logs the effective timing at
 /// start and `preview-afeed: ahead_ms padded_ms skipped_ms held_ms queued
 /// dropped` at INFO every 10 s, plus the #184 G4 `preview-afeed level` line
 /// (RMS of the real audio written, pad silence as `pad_ms`) every second.
@@ -754,7 +757,7 @@ fn spawn_audio_feeder(
     shared: Arc<StreamShared>,
     mut sock: TcpStream,
     shutdown: Arc<AtomicBool>,
-    clock_base: Instant,
+    media: Arc<SharedMediaClock>,
     first_video_us: Arc<AtomicU64>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
@@ -767,14 +770,14 @@ fn spawn_audio_feeder(
             // this audio input connected. 0 if no video frame has been written
             // yet (nothing to align against). The seam lead is NOT in it (G3).
             let v_us = first_video_us.load(Ordering::Relaxed);
+            let start_us = media.media_us(Instant::now());
             let gap_ms = if v_us == 0 {
                 0
             } else {
-                (clock_base.elapsed().as_micros() as u64).saturating_sub(v_us) / 1000
+                start_us.saturating_sub(v_us) / 1000
             };
             let preroll = audio_preroll_samples(gap_ms, 0);
-            let start = Instant::now();
-            let us = |t: Instant| t.saturating_duration_since(start).as_micros() as u64;
+            let us = |t: Instant| media.media_us(t).saturating_sub(start_us);
             let mut hold = AudioHold::new((preroll / 2) as u64, shared.lead_ms());
             info!(
                 stream = %shared.label(),
@@ -931,7 +934,7 @@ fn spawn_stderr_reader(
 fn spawn_stdout_reader(
     shared: Arc<StreamShared>,
     stdout: Option<std::process::ChildStdout>,
-    produced: Arc<AtomicBool>,
+    media: Arc<SharedMediaClock>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name("preview-read".into())
@@ -948,8 +951,9 @@ fn spawn_stdout_reader(
                     Ok(0) => break, // EOF: child gone
                     Ok(n) => {
                         // Mark this child as having produced output — the
-                        // failed-child signal (see monitor_loop / #178).
-                        produced.store(true, Ordering::Relaxed);
+                        // failed-child signal (see monitor_loop / #178), and
+                        // from now on a gap is cut (#387).
+                        media.output(Instant::now());
                         for chunk in splitter.push(&buf[..n]) {
                             relay.ingest(chunk);
                         }
