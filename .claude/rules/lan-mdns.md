@@ -62,7 +62,15 @@ uncertain bit — verify live, don't assume.
   the Dante VLAN leg none) that is the LAN leg. The old rule — the lowest
   RFC1918 address — picked resolume-snv's Dante leg 10.77.7.107 over the LAN
   10.77.9.201 on 10.11.2026, so `sp.local` resolved to the Dante network.
-- No default route: the old rule (lowest private, else lowest routable).
+- **Never the Dante card (#382).** `lan_ipv4(view, route)` takes only
+  addresses outside the Dante guard's refused set, from the SAME read of the
+  interfaces the guard judged (`dante_guard::current()`). No default route:
+  the old rule (lowest private, else lowest routable), but only while
+  `view.known`: the outputs were read and each typed `dante.ip` is held by
+  some adapter. Otherwise any address may be the Dante card's new one, and
+  only the default route's is trusted. Why: on 22.12.2026 at 11:48:32 CET the
+  LAN lease was gone, `Dante70` had just got 10.77.7.21 and the output still
+  named 10.77.7.107; `sp.local` named the Dante card for 30 s.
 - **The daemon is pinned to that interface** before every register
   (`MdnsRegistrar::pin_interface`: `disable_interface(All)` then
   `enable_interface(Addr(ip))`; mdns-sd applies its selections in order, the
@@ -118,12 +126,18 @@ only the second line.
   Dante leg that drops its address (resolume-snv, 19.12.2026, 9 s) left the
   set empty, the guard refused nothing and the NDI address watch, which
   reads the same set, re-initialised for the Dante address. A disabled
-  output or a moved `ip` drops the kept subnet. Neither = nothing refused. An IPv4-mapped IPv6 local
+  output or a moved `ip` drops the kept subnet. #382: an output that names
+  its adapter (`dante.nic`) has EVERY subnet on that adapter refused, from
+  its current addresses, the last ones kept while it has none
+  (`dante_guard_leg.rs`), so a PC whose LAN and Dante addresses share one
+  adapter must name the address, or its dashboard is refused. Neither = nothing refused. An IPv4-mapped IPv6 local
   address counts as its IPv4 one.
 - **Live** (`dante_guard_live.rs`): one process-wide `DanteGuard`
-  (`global()`), refreshed every 10 s by `start` (spawned in `lib.rs`; the
-  audio outputs through `audio_out_config::load`, the interfaces through
-  `if_addrs`; a failed read keeps the set, an INFO when it changes).
+  (`global()`), kept by `start` (awaited in `lib.rs` before mDNS, so its
+  first pass is done; the interfaces through `if_addrs` every second, the
+  audio outputs through `audio_out_config::load` every 10 s; a failed read
+  keeps the set, an INFO when it changes). `current()` reads the interfaces
+  now: mDNS and NDI's address watch use it, never an older set.
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`
   over `TcpListener` whose `accept` loops past refused streams). #404: the
   https listener on :443 wraps a second `GuardedListener` on the same guard,

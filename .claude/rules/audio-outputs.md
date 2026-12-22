@@ -148,6 +148,7 @@ The full text of this rule is in `.claude/rules-reference/audio-outputs.md`, whi
     - 1809: Follow-up (owner, once measured):
 - 1812: The native Dante output (#285)
   - 1814: Live on resolume-snv since 1.11.2026, never on PP
+  - 1838: `dante.nic` (#382): the output names its network adapter and follows its address; no address = a calm wait
   - 1820: `type: dante` in `audio_outputs`, at most one, `DanteDest {device, ip}`: the device name by Dante's own rule, the `ip` one IPv4 of this PC…
   - 1823: `DanteDevice` (`dante_device.rs`) implements the `AsioDevice` seam **in this process**, on every platform, with no `sp-dante-host` (the…
   - 1863: The control ports come from the first free dstack slot

@@ -1835,6 +1835,20 @@ difference with its UTC time.
 - `type: dante` in `audio_outputs`, at most one, `DanteDest {device, ip}`: the
   device name by Dante's own rule, the `ip` one IPv4 of this PC (a second
   address beside DVS, `Place::Ip`).
+- **`dante.nic` (#382): the network adapter by its Windows name** (`Dante70`),
+  instead of the address. An optional serde field, no migration: a list stored
+  before it reads and writes back byte for byte, and an older build ignores it,
+  so keep `ip` filled for a rollback. With `nic`, `ip` may be empty and only
+  picks one of several addresses on that adapter; a stale one does no harm.
+  `DanteDevice::open` looks the address up in the guard's last read (at most a
+  second old, never an interface listing on the output's thread). None, an
+  unknown name or several: `Reason::Place` (`no_address`, `no_adapter`,
+  `many_addresses`), a look every 2 s, no backoff, one WARN per reason.
+  `poll` follows it: address gone = the device keeps running; another one =
+  `address_changed`, closed and opened there after 2 s. dlink's own
+  `Place::Iface` neither waits nor follows. `outputs[i].dante.ip` in
+  `GET /api/v1/program` is the address it runs on. Naming an adapter gives the
+  whole adapter to Dante (`lan-mdns.md`, the guard).
 - `DanteDevice` (`dante_device.rs`) implements the `AsioDevice` seam **in this
   process**, on every platform, with no `sp-dante-host` (the owner's ruling):
   `asio_out`'s worker, ring, `asrc_servo` and status serve it, so a second servo
