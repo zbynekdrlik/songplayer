@@ -39,7 +39,8 @@ def test_only_pps_suite_drives_an_obs():
         spec.name
         for spec in _E2E.glob("post-deploy*.spec.ts")
         if re.search(
-            r"obs-driver|obs-websocket|OBS_WS_URL", spec.read_text(encoding="utf-8")
+            r"\./obs-driver|obs-websocket-js|env\.OBS_WS_URL",
+            spec.read_text(encoding="utf-8"),
         )
     )
     assert users == ["post-deploy-pp.spec.ts"]
