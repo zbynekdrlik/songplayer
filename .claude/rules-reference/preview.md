@@ -129,6 +129,16 @@ input.
       its audio input, and a frozen clock holds back the audio it waits for.
       A prototype that froze on "no canvas for 500 ms" alone deadlocked 10 of
       36 encoder starts (no init, a dead preview).
+    - **Never freeze it before the child's first output** (`output`, called by
+      the stdout reader; `has_output` is also the failed-child signal): ffmpeg
+      writes its init only with ~1.3 s of audio, so a pause in the first ~0.4 s
+      gave none until play resumed. The init now comes ~1 s after the first
+      picture, and the resume then brings 26-37 pictures (140-172 KB, RTT ≤
+      1.24 s at 1 Mb/s in Chrome).
+    - A canvas carries the time the seam offered it (`VideoCanvas::arrival`),
+      like its sound, not the time the feeder woke.
+    - `preview_feeders_tests.rs`: both rules against a fake encoder that reads
+      no video until it has its audio.
   - What still makes a long gap is a write that BLOCKED (the clock runs then).
     Its fill is bounded: past `MAX_GAP_FILL_SLOTS` = 250 (10 s) nothing is
     written: `must_restart` → the feeder sets the run's `restart` flag and
@@ -142,7 +152,7 @@ input.
   file): drains stale frames at connect, waits `clock.wait_us(now)` (0
   while a fill is due, until the oldest pending canvas's decision, else
   `IDLE_POLL_US`), offers every queued canvas with its arrival = when the
-  feeder received it (a canvas wakes it at once; the newest for a slot
+  decode seam offered it (a canvas wakes the feeder at once; the newest for a slot
   wins; the media clock hears of each one and of every write), checks
   `must_restart`, then writes every answer `take_due` gives
   (the fill, then each due canvas in slot order) and recycles every

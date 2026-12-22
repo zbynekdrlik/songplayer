@@ -168,6 +168,7 @@ class Shared:
     switch_wall: float = 0.0
     pause_wall: float = 0.0
     resume_wall: float = 0.0
+    init_wall: float = 0.0
     step_wall: float = 0.0
     media: "MediaClock | None" = None
     video_stats: list = field(default_factory=lambda: [0, 0, 0, 0])  # written, repeated, skipped, max_burst
@@ -224,7 +225,7 @@ def seam(sh: Shared, vq: queue.Queue, aq: queue.Queue, fps: float, switch_at: fl
         for row in range(MARK_H):
             f[row * OUT_W:row * OUT_W + MARK_W] = bytes([luma]) * MARK_W
         try:
-            vq.put_nowait(bytes(f))
+            vq.put_nowait((time.monotonic(), bytes(f)))  # stamped at the tap
         except queue.Full:
             sh.video_drops += 1  # drop-on-full, like StreamShared::offer_video
         carry += block_frames_f
@@ -251,20 +252,31 @@ class MediaClock:
     count their input on it, so a pause is written into neither. A write that
     BLOCKS is no gap (``writing``): ffmpeg reads no video while it opens and
     probes its audio input, and a clock frozen then would hold back the very
-    audio it waits for (a deadlock, 10 of 36 starts here). ``hold_us``
+    audio it waits for (a deadlock, 10 of 36 starts here). It does not freeze
+    before the child's first ``output`` either: a pause in the first ~0.4 s
+    would leave ffmpeg without the ~1.3 s of audio its init needs. ``hold_us``
     None never cuts a gap: the feeders before #387 (``--gap fill``)."""
 
     def __init__(self, hold_us):
         self.hold_us = float("inf") if hold_us is None else hold_us
         self.seg = None  # (froze_us, media_us, resumed_us, last_us)
         self.is_writing = False
+        self.has_output = False
         self.skipped_us = 0
         self.base = time.monotonic()
         self.lock = threading.Lock()
 
     def edge_us(self):
         """When the clock freezes unless a canvas comes."""
-        return float("inf") if self.is_writing else self.seg[3] + self.hold_us
+        if self.is_writing or not self.has_output:
+            return float("inf")
+        return self.seg[3] + self.hold_us
+
+    def output(self, at_us: int):
+        with self.lock:
+            self.has_output = True
+            if self.seg is not None:
+                self.seg = (*self.seg[:3], max(self.seg[3], at_us))
 
     def writing(self):
         with self.lock:
@@ -394,9 +406,9 @@ def video_feeder(sh: Shared, sock: socket.socket, vq: queue.Queue) -> None:
     while not sh.stop.is_set():
         fr = next_frame(vq, clock.wait_us(us()) / 1e6)
         while fr is not None:  # every canvas that came (the newest for a slot wins)
-            now = time.monotonic()
-            media.canvas(media.us(now))
-            clock.offer(fr, media.at(now))
+            arrival, canvas = fr
+            media.canvas(media.us(arrival))
+            clock.offer(canvas, media.at(arrival))
             fr = next_frame(vq, 0)
         now = us()
         while True:  # the gap's fill, then each canvas whose slot is decided
@@ -624,6 +636,9 @@ def read_boxes(sh: Shared, out) -> None:
         chunk = out.read1(65536)
         if not chunk:
             return
+        if not sh.media.has_output:
+            sh.media.output(sh.media.us(time.monotonic()))
+            sh.init_wall = time.monotonic()
         buf += chunk
         while len(buf) >= 8:
             size, typ = struct.unpack(">I4s", buf[:8])
@@ -759,13 +774,13 @@ def run(args) -> dict:
     env, step_file = step_env(args.workdir) if args.step_ms else (None, "")
     child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=env)
+    sh.media = MediaClock(GAP_HOLD_US if args.gap == "skip" and args.feeder == "g3" else None)
     vq: queue.Queue = queue.Queue(VIDEO_CHANNEL_CAP)
     aq: queue.Queue = queue.Queue(AUDIO_CHANNEL_CAP)
     for target, targs in ((seam, (sh, vq, aq, args.fps, args.switch_at, args.stall_every,
                                   args.stall_ms, args.pause_at, args.pause_ms, source_pictures(args))),
                           (read_boxes, (sh, child.stdout))):
         threading.Thread(target=target, args=targs, daemon=True).start()
-    sh.media = MediaClock(GAP_HOLD_US if args.gap == "skip" and args.feeder == "g3" else None)
     vl.settimeout(5)
     vs, _ = vl.accept()
     threading.Thread(target=video_feeder, args=(sh, vs, vq), daemon=True).start()
@@ -888,7 +903,10 @@ def resume_metrics(sh: Shared, args) -> dict:
     before = [n for w, n in sizes if w < sh.pause_wall]
     return {
         "resume_pause_s": round(t0 - sh.pause_wall, 2),
-        "steady_kbit_s": round(sum(before[2:]) * 8 / 1000 / (len(before[2:]) * 0.5)),
+        "init_after_first_frame_s": round(sh.init_wall - sh.first_video_wall, 2),
+        "init_minus_resume_s": round(sh.init_wall - t0, 2),
+        "steady_kbit_s": (round(sum(before[2:]) * 8 / 1000 / (len(before[2:]) * 0.5))
+                          if before[2:] else None),
         "burst_first_1s_fragments_kbytes": [
             sum(1 for w, _ in sizes if t0 <= w < t0 + 1),
             round(sum(n for w, n in sizes if t0 <= w < t0 + 1) / 1000)],
