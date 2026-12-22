@@ -13,6 +13,7 @@ use sp_gpu::{VblankGrid, VblankState};
 
 use super::tests::{FakeGpu, picture, spawn_loop, wait_until};
 use super::{MaxWorker, run_max_loop};
+use crate::playback::program_max::arena::Arrival;
 use crate::playback::program_max::{LateKind, MaxJob, MaxLateEvent, MaxOut};
 use crate::playback::program_max_send::tests::{FakeClock, waits};
 use crate::playback::program_max_vblank::VblankSource;
@@ -548,4 +549,46 @@ fn a_late_send_is_kept_and_an_on_time_boundary_adds_nothing() {
             after_offer_us: 20_000,
         }]
     );
+}
+
+/// #272: with Arena's frames known the worker paces on them, not on the
+/// display: the send leaves the phase after an arrival less the offset, and
+/// the video side waits on the same grid.
+#[test]
+fn arenas_own_frames_pace_the_worker_before_the_display() {
+    let max = MaxOut::new();
+    max.set_enabled(true);
+    max.set_vblank_phase_us(5_000);
+    let offered = Instant::now() + 1_000 * MS;
+    // Arena's pictures 16.67 ms apart, one 13.2 ms after the offer: with
+    // the 12.2 ms offset its grid passes 1 ms after the offer.
+    let refresh = Duration::from_nanos(16_666_667);
+    let newest = offered + 13 * MS + MS / 5;
+    let arrival = |i| Arrival {
+        at: newest + MS - refresh * i,
+        late: 2 * MS,
+    };
+    let arrivals: Vec<Arrival> = (0..26).rev().map(arrival).collect();
+    max.arena.heard(&arrivals);
+    let gpu = FakeGpu::default();
+    let (clock, list) = FakeClock::at(offered + 4 * MS);
+    let mut worker = MaxWorker::new(&max, gpu.clone())
+        .with_clock(Box::new(clock))
+        .with_vblank(Box::new(FakeVblank(Some(VblankGrid {
+            at: offered - MS,
+            period: 16 * MS,
+        }))));
+    worker.serve_offered(&job(1), offered, offered + 4 * MS);
+
+    let status = max.status();
+    assert_eq!(
+        (status.arena.grid, status.vblank_period_ns),
+        ("arena", 16_666_667)
+    );
+    let send = *waits(&list).last().expect("a send");
+    let past = (send - offered - 6 * MS).as_nanos() % refresh.as_nanos();
+    let near = past.min(refresh.as_nanos() - past);
+    assert!(near < 100_000, "{near} ns off 5 ms after the grid's line");
+    assert!(max.video.status(offered + 4 * MS).grid);
+    assert_eq!(max.arena.shared_sends(), [send]);
 }

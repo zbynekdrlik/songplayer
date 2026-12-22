@@ -253,6 +253,26 @@ pub fn program_max_compose_phase_us(raw: Option<&str>) -> u64 {
     phase_ms_as_us(raw, DEFAULT_PROGRAM_MAX_COMPOSE_PHASE_US)
 }
 
+/// #272: from the grid the phases count from to Arena's picture, in ms
+/// (decimals allowed), while the sends follow Arena's own frames: the grid's
+/// "vblank" is Arena's arrival at wall-bridge minus this
+/// ([`program_max_arena_offset_us`]). Read with MAX's settings every 5 s.
+pub const SETTING_PROGRAM_MAX_ARENA_OFFSET_MS: &str = "program_max_arena_offset_ms";
+/// #272: the default, µs, so that Arena's read of the texture lies where the
+/// phases were calibrated: 8 ms after the vblank (9.10.2026). Measured
+/// 22.12.2026: the wall judders with the send 2.33 ms after the vblank and
+/// Arena's present 6.0–6.5 ms after it, so the read is 3.7–4.2 ms before
+/// the present; the picture arrives 0 … 0.5 ms after it (the middle of the
+/// engine's window). 8 + (3.7 … 4.2) + (0 … 0.5) = 11.7 … 12.7.
+pub const DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US: u64 = 12_200;
+
+/// #272: a stored `program_max_arena_offset_ms` in µs, by the rule of
+/// [`program_max_vblank_phase_us`]; else
+/// [`DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US`].
+pub fn program_max_arena_offset_us(raw: Option<&str>) -> u64 {
+    phase_ms_as_us(raw, DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US)
+}
+
 /// #251 step 4: the quiet window of the `SP-program` video side, in ms after
 /// each vblank of the primary display (decimals allowed): a boundary whose
 /// video side (the canvas fit, the NDI submit) would start inside
@@ -758,6 +778,19 @@ mod tests {
         assert_eq!(program_max_compose_phase_us(Some("1000")), 13_000);
         assert_eq!(program_max_compose_phase_us(Some("-1")), 13_000);
         assert_eq!(program_max_compose_phase_us(Some("13ms")), 13_000);
+    }
+
+    /// #272: Arena's offset takes the same rule, its own 12.2 ms default.
+    #[test]
+    fn arenas_offset_is_ms_from_zero_to_under_a_second() {
+        assert_eq!(
+            SETTING_PROGRAM_MAX_ARENA_OFFSET_MS,
+            "program_max_arena_offset_ms"
+        );
+        assert_eq!(program_max_arena_offset_us(None), 12_200);
+        assert_eq!(program_max_arena_offset_us(Some(" 14.75\n")), 14_750);
+        assert_eq!(program_max_arena_offset_us(Some("0")), 0, "0 is an offset");
+        assert_eq!(program_max_arena_offset_us(Some("1000")), 12_200);
     }
 
     /// #251 step 4: the video side's quiet window is two phases by the same

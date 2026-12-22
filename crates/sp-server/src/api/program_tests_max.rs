@@ -24,6 +24,10 @@ async fn get_program_reports_the_max_block() {
         .as_object_mut()
         .expect("an object")
         .remove("video_quiet");
+    let arena = max_block
+        .as_object_mut()
+        .expect("an object")
+        .remove("arena");
     assert_eq!(
         max_block,
         serde_json::json!({
@@ -94,6 +98,22 @@ async fn get_program_reports_the_max_block() {
             "wait_us_max": 0,
         })),
         "#251 step 4: the video side's quiet window, no grid while MAX is off"
+    );
+    assert_eq!(
+        arena,
+        Some(serde_json::json!({
+            "grid": "none",
+            "engine": "not_asked",
+            "offset_us": 12200,
+            "arrival_age_ms": null,
+            "period_ns": 0,
+            "send_to_arrival_us_p1": 0,
+            "send_to_arrival_us_p50": 0,
+            "send_to_arrival_us_p99": 0,
+            "steps": 0,
+            "source_changes": 0,
+        })),
+        "#272: no boundary was paced and no engine asked"
     );
     assert_eq!(json["ndi_name"], PROGRAM_NDI_NAME, "the program stays flat");
     assert!(json["outputs"].is_array(), "the other blocks stay");

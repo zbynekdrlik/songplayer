@@ -329,6 +329,7 @@ fn the_max_block_has_its_api_names() {
         keys,
         [
             "adapter",
+            "arena",
             "coalesced",
             "compose_late",
             "compose_phase_us",
@@ -586,6 +587,13 @@ async fn the_settings_task_applies_every_change_and_stops_max_at_shutdown() {
         .unwrap();
     eventually("the compose phase applied", || {
         max.compose_phase() == Duration::from_millis(12)
+    })
+    .await;
+    set_setting(&pool, "program_max_arena_offset_ms", "11.5")
+        .await
+        .unwrap();
+    eventually("Arena's offset applied", || {
+        max.arena.status(Instant::now()).offset_us == 11_500
     })
     .await;
     set_setting(&pool, "program_video_quiet_to_ms", "8")
