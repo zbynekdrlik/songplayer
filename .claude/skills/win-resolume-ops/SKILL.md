@@ -423,8 +423,12 @@ graphics, 9501 MHz memory) are right.
   ~6 s). A reboot frees them too.
 - **Fix them by hand** (an A/B with the switch off): `nvidia-smi -lgc
   1800,1800` and `nvidia-smi -lmc 9501,9501`.
-- After a killed SongPlayer (every deploy) they stay fixed until the next one
-  plays, or ten minutes after its start: harmless, +12 W.
+- They are set by a helper process, `sp-audio-host.exe --gpu-clocks` (a second
+  one beside the ASIO host's), only while the switch is on. SongPlayer killed =
+  the helper frees them and ends. A deploy ends both by name, so they can stay
+  fixed until the next start plays, or ten minutes after it: harmless, +12 W.
+- **No NVML in SongPlayer** (a driver reset crashed it): `tasklist /m nvml.dll`
+  must not list `MediaPlayer.exe`.
 
 ## Arena outputs, the wall's displays and Arena's own frames (#243/#259, 13.10.2026)
 

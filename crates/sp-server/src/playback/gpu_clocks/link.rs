@@ -198,12 +198,37 @@ impl<L: FnMut(bool) -> Result<Started, String>> Supervisor<L> {
 
     /// One step: hears the helper, starts or ends it, tells it `inputs`.
     pub fn step(&mut self, inputs: Inputs) {
-        self.enabled = inputs.enabled;
+        if inputs.enabled != self.enabled {
+            self.enabled = inputs.enabled;
+            self.backoff.reset();
+        }
+        self.hear();
+        if !self.enabled && !self.owed {
+            self.end();
+            self.store.set_hung(None);
+            self.say(GpuClocksState::Off, None);
+            return;
+        }
+        if self.link.is_none() && self.backoff.due(Instant::now()) && self.last_is_gone() {
+            self.start();
+        }
+        if let Some(link) = self.link.as_mut() {
+            // It cannot fill the pipe: a helper that does not read is lost
+            // after `hung_after`. A failed write = it ended: heard next.
+            let mut line = serde_json::to_vec(&inputs).unwrap_or_default();
+            line.push(b'\n');
+            let _ = link.input.write_all(&line);
+        }
     }
 
     /// SongPlayer ends: the helper frees the clocks and ends, and one is
     /// started for that when a lost one may have left them fixed.
     pub fn finish(&mut self) {
+        self.hear();
+        if self.link.is_none() && self.owed && self.last_is_gone() {
+            self.start();
+        }
+        self.end();
     }
 
     /// Takes in what the helper said since the last step.

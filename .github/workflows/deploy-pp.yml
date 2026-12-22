@@ -255,6 +255,8 @@ jobs:
           taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
           # #233: the ASIO host dies with SongPlayer (its kill-on-close Job
           # object); killed by name too, so the installer never meets it.
+          # #317: the GPU clock helper is the same exe (--gpu-clocks), in no
+          # job: it frees the clocks and ends once SongPlayer is gone.
           taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null
           $deadline = (Get-Date).AddSeconds(20)
           while ((Get-Date) -lt $deadline) {

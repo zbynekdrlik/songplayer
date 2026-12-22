@@ -75,7 +75,7 @@ pub fn serve(
             break; // SongPlayer is gone.
         }
     }
-    let events = Vec::new();
+    let events = worker.stop(Instant::now(), now_ms());
     // Nobody may be left to read it.
     let _ = answer(&mut output, &worker, events);
     drop(worker);
