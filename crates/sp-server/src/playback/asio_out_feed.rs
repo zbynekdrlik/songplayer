@@ -42,7 +42,8 @@ impl Hard {
     }
 }
 
-/// At most one hard re-centre WARN, and one late block WARN, per this much of the wall (100 ns).
+/// At most one hard re-centre WARN, and one late block WARN, per this much
+/// of the wall (100 ns).
 pub(super) const WARN_EVERY_100NS: i64 = 50_000_000;
 
 /// Frames in the ring now (what the producer filled and the card did not

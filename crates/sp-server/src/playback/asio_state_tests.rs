@@ -227,6 +227,8 @@ fn the_ring_holds_the_target_the_longest_lag_the_lead_and_a_block() {
         ring_capacity_frames(48_000.0, 1_666_666, 1_610),
         27_200 + 1_610
     );
+    // Exactly one slot of lead: 100 ns more would round to 44 800.
+    assert_eq!(ring_capacity_frames(96_000.0, 666_618, 0), 44_799);
 }
 
 #[test]

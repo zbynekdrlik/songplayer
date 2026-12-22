@@ -34,8 +34,8 @@
 //! Allocation-free after `new` (dstack's `process` allocates nothing; the
 //! adapter's buffers are its own).
 //!
-//! `Splice`: the priming and a hard re-centre on the resampler's output (the
-//! card's rate): a 5 ms fade out, the inserted silence or the skipped frames,
+//! `Splice`: the priming, a hard re-centre and a late block's silence (#289,
+//! `asio_out_feed.rs`) on the resampler's output (the card's rate): a 5 ms fade out, the inserted silence or the skipped frames,
 //! a 5 ms fade in — never a click. It holds back its last 5 ms so a fade-out
 //! can still reach audio not yet in the ring (a constant 5 ms of latency,
 //! counted in the servo's `buffered_frames`). dstack has no splice: it stays

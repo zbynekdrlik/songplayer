@@ -52,10 +52,10 @@ pub struct AsioStatus {
     pub margin_us: Option<MarginStatus>,
     /// Closes (a reset, a rate change, a stall) since the output was built.
     pub resets: u64,
-    /// Hard re-centres (a fade, then silence inserted or audio skipped,
-    /// because a program boundary was missing or a delayed output played more
-    /// than 4 slots early, or more than 11 slots late), since the output was built: faults. An open's
-    /// priming is none.
+    /// Hard re-centres (a fade, then silence inserted or audio skipped: a
+    /// program boundary was missing, a delayed output played more than 4
+    /// slots early, or one more than 11 slots late), since the output was
+    /// built: faults. An open's priming is none.
     pub hard_recentres: u64,
     /// The last hard re-centre, since the output was built.
     pub last_hard_recentre: Option<HardRecentre>,
