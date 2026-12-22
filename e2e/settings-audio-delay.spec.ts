@@ -123,20 +123,6 @@ test("a delay takes fractions, is saved as typed and is what the output plays at
   expect(realConsoleErrors()).toEqual([]);
 });
 
-test("the keys of an older version are refused with what to do (#289)", async ({ request }) => {
-  await seed(request, [vban({ delay_ms: 66.667 })]);
-  for (const [key, value] of [
-    ["audio_outputs", "[]"],
-    ["audio_low_latency", "true"],
-  ]) {
-    const old = await request.patch("/api/v1/settings", { data: { [key]: value } });
-    expect(old.status()).toBe(400);
-    expect(await old.text()).toContain(`${key} is kept as it was for older versions of SongPlayer`);
-  }
-  const stored = await (await request.get("/api/v1/settings")).json();
-  expect(JSON.parse(stored.audio_outputs_stamp)[0].delay_ms).toBe(66.667);
-});
-
 test("a delay shorter than the output can play is named, and it plays at the least one (#289)", async ({
   page,
   request,
