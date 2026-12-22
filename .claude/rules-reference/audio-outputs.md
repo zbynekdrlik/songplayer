@@ -126,7 +126,9 @@ the resampler and the device (ASIO / Dante).
   never written, and it plays every output at its old instant. Never write or
   delete those two. The lists part from there: what is changed under one
   version the other does not see (an output switched off since plays again
-  under the older build). A PATCH of either old key is refused
+  under the older build). The move keeps the list it read in
+  `audio_outputs_moved`; when `audio_outputs` no longer says the same, each
+  start logs one WARN naming the outputs (`audio_out_seed::differing`). A PATCH of either old key is refused
   (`audio_delay::checked`; a dashboard tab loaded from the older version sends
   them, and its list would lose `hand_off_delay`), and one of the new key while
   the old list still waits for its move (`settings::moved_first`).
@@ -146,8 +148,17 @@ the resampler and the device (ASIO / Dante).
   both ways, on VBAN (`Fades::coming`) and on ASIO / Dante (`Fed::silent`).
 - **A stopped VBAN output** (its entry changed, went off, was removed) sends
   the 5 ms it still held, faded, in the first packets of the next boundary
-  (`VbanSender::finish`), under 10 ms: over before the output built in its
-  place sends its first packet to the same receiver.
+  (`VbanSender::finish`), under 10 ms. The output built in its place normally
+  sends its first packet later; the two overlap when the new delay is much
+  shorter and the source hands over at the boundary, not a slot ahead (an NDI
+  input, 66.667 → 20 ms). Left so: neither thread knows the other's schedule.
+- **A stopped or rebuilt ASIO / Dante output** (`asio_out_stop.rs::fade_out`)
+  plays its ring out, fades the splice's 5 ms and waits until the device has
+  put the fade out, then closes: about its delay, at most 1 s (a longer rest is
+  cut, WARN `unplayed_frames`), because the successor tries the held driver
+  again after 2 s and the ASIO host waits 2 s at its exit. All on the worker
+  thread; the callback is unchanged. Not faded: a close the driver forces
+  (reset, stall) and the process's end, which does not wait for the workers.
 - **A Dante entry's `latency_ms`** (#334, optional, 6–100): dstack's config
   latency. Unset = dstack's own. It is inside the delay, so a change moves the
   sound only when the least delay rises over `delay_ms`; with `hand_off_delay`
