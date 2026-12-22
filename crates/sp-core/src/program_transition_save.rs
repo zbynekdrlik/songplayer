@@ -1,27 +1,28 @@
 //! #405: what a Nastavenia save sends for the program transition. The form
 //! saves itself whole on every change, and dcontroller sets the transition
-//! too (`docs/rig-service.md`), so an open page sends the pair only when it
-//! was changed there (#229's rule) and never puts the old one back.
+//! too (`docs/rig-service.md`), so an open page sends the kind only when the
+//! kind was changed there and the length only when the length was (#229's
+//! rule): neither ever puts back what was set elsewhere.
 
 use crate::config::{MAX_PROGRAM_TRANSITION_MS, program_transition_ms};
 
-/// Whether a save sends `program_transition` and `program_transition_ms`
-/// (both or neither): the chosen kind or the typed length differs from what
-/// the page loaded. An unset kind is the default `fade`; any other stored
-/// text that is not the chosen kind (the retired `obs`) is a change, so a
-/// save writes it anew. The length is compared as the form shows it.
-pub fn sends_transition(
-    loaded_kind: Option<&str>,
-    loaded_ms: Option<&str>,
-    kind: &str,
-    typed_ms: &str,
-) -> bool {
-    let loaded_kind = match loaded_kind.map(str::trim) {
+/// The `program_transition` a save sends: the chosen kind when it is not the
+/// one the page loaded. An unset kind is the default `fade`; any other
+/// stored text (the retired `obs`) is no choice, so a save writes it anew.
+pub fn kind_to_send(loaded: Option<&str>, chosen: &str) -> Option<String> {
+    let loaded = match loaded.map(str::trim) {
         None | Some("") => "fade",
         Some(stored) => stored,
     };
-    let loaded_ms = program_transition_ms(loaded_ms).min(MAX_PROGRAM_TRANSITION_MS);
-    loaded_kind != kind || typed_ms.trim() != loaded_ms.to_string()
+    (loaded != chosen).then(|| chosen.to_string())
+}
+
+/// The `program_transition_ms` a save sends: the typed length (trimmed) when
+/// it is not the one the page showed for what it loaded.
+pub fn ms_to_send(loaded: Option<&str>, typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let shown = program_transition_ms(loaded).min(MAX_PROGRAM_TRANSITION_MS);
+    (typed != shown.to_string()).then(|| typed.to_string())
 }
 
 #[cfg(test)]
@@ -29,30 +30,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_untouched_transition_is_never_sent() {
-        assert!(!sends_transition(None, None, "fade", "300"));
-        assert!(!sends_transition(Some(""), Some(""), "fade", "300"));
-        assert!(!sends_transition(
-            Some(" cut "),
-            Some("700"),
-            "cut",
-            " 700 "
-        ));
+    fn an_untouched_kind_or_length_is_never_sent() {
+        for unset in [None, Some(""), Some(" fade ")] {
+            assert_eq!(kind_to_send(unset, "fade"), None);
+        }
+        assert_eq!(kind_to_send(Some("cut"), "cut"), None);
+        assert_eq!(ms_to_send(None, "300"), None);
+        assert_eq!(ms_to_send(Some("700"), " 700 "), None);
         // Shown clamped, as the server plays it.
-        assert!(!sends_transition(
-            Some("fade"),
-            Some("20000"),
-            "fade",
-            "10000"
-        ));
+        assert_eq!(ms_to_send(Some("20000"), "10000"), None);
     }
 
     #[test]
-    fn a_changed_kind_or_length_is_sent_and_so_is_a_retired_kind() {
-        assert!(sends_transition(Some("fade"), Some("300"), "cut", "300"));
-        assert!(sends_transition(Some("fade"), Some("300"), "fade", "500"));
-        assert!(sends_transition(Some("fade"), Some("300"), "fade", ""));
-        assert!(sends_transition(None, None, "cut", "300"));
-        assert!(sends_transition(Some("obs"), Some("300"), "fade", "300"));
+    fn a_change_is_sent_and_so_is_a_retired_kind() {
+        assert_eq!(kind_to_send(None, "cut").as_deref(), Some("cut"));
+        assert_eq!(kind_to_send(Some("cut"), "fade").as_deref(), Some("fade"));
+        assert_eq!(kind_to_send(Some("obs"), "fade").as_deref(), Some("fade"));
+        assert_eq!(ms_to_send(Some("300"), " 500 ").as_deref(), Some("500"));
+        assert_eq!(ms_to_send(Some("300"), "").as_deref(), Some(""));
     }
 }

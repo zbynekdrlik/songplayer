@@ -17,7 +17,7 @@ use sp_core::config;
 use sp_core::gpu_clocks::{
     DEFAULT_GPU_CLOCKS_HOLD, SETTING_GPU_CLOCKS_HOLD, gpu_clocks_hold, gpu_clocks_hold_to_send,
 };
-use sp_core::program_transition_save::sends_transition;
+use sp_core::program_transition_save::{kind_to_send, ms_to_send};
 
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
@@ -285,21 +285,19 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             config::SETTING_NDI_INPUT_SOURCE.to_string(),
             ndi_input_source.get().trim().to_string(),
         );
-        // #405: dcontroller sets the transition too, so the pair goes only
-        // when it was changed here.
+        // #405: dcontroller sets the transition too, so the kind and the
+        // length each go only when changed here.
         let (loaded_kind, loaded_ms) = store.settings.with_untracked(|s| {
             (
                 s.get(config::SETTING_PROGRAM_TRANSITION).cloned(),
                 s.get(config::SETTING_PROGRAM_TRANSITION_MS).cloned(),
             )
         });
-        let (kind, ms) = (transition_mode.get(), transition_ms.get());
-        if sends_transition(loaded_kind.as_deref(), loaded_ms.as_deref(), &kind, &ms) {
-            settings.insert(config::SETTING_PROGRAM_TRANSITION.to_string(), kind);
-            settings.insert(
-                config::SETTING_PROGRAM_TRANSITION_MS.to_string(),
-                ms.trim().to_string(),
-            );
+        if let Some(value) = kind_to_send(loaded_kind.as_deref(), &transition_mode.get()) {
+            settings.insert(config::SETTING_PROGRAM_TRANSITION.to_string(), value);
+        }
+        if let Some(value) = ms_to_send(loaded_ms.as_deref(), &transition_ms.get()) {
+            settings.insert(config::SETTING_PROGRAM_TRANSITION_MS.to_string(), value);
         }
         // #239: each Spout switch only when it was changed here (#229's
         // rule) — a tab opened before it changed elsewhere never sends the

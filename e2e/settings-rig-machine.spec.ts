@@ -118,3 +118,24 @@ test("a save that changed neither never puts back a name or a transition set els
   expect([now.rig_machine_name, now.program_transition, now.program_transition_ms]).toEqual(["new-name", "cut", "900"]);
   expect(realConsoleErrors()).toEqual([]);
 });
+
+test("a changed fade length never puts back a transition kind set elsewhere (#405)", async ({ page, request }) => {
+  await request.patch("/api/v1/settings", {
+    data: { program_transition: "fade", program_transition_ms: "700" },
+  });
+  const patches = settingsPatches(page);
+  await openConnections(page);
+  await openCategory(page, "program");
+  const ms = page.getByTestId("settings-program-transition-ms");
+  await expect(ms).toHaveValue("700");
+  // dcontroller makes it a cut while the page is open.
+  await request.patch("/api/v1/settings", { data: { program_transition: "cut" } });
+  await ms.click();
+  await ms.fill("500");
+  await commitSettings(page);
+  expect(patches).toHaveLength(1);
+  expect(patches[0]).not.toHaveProperty("program_transition");
+  const now = await stored(page);
+  expect([now.program_transition, now.program_transition_ms]).toEqual(["cut", "500"]);
+  expect(realConsoleErrors()).toEqual([]);
+});
