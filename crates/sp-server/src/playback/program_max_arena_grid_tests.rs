@@ -123,9 +123,9 @@ fn sixteen_pictures_make_the_grid() {
     close(phase(&grid, t0, P), -0.25 * MS, 0.05 * MS);
     assert_eq!(made.line.period, Duration::from_nanos(16_666_667));
     assert!(!grid.measured());
-    // Its last picture + 10 s.
+    // Its last picture + 8 s.
     let until = (made.until - t0).as_nanos() as f64;
-    close(until, 30.0 * P + 10.0 * S, 2.0);
+    close(until, 30.0 * P + 8.0 * S, 2.0);
     assert_eq!(grid.steps(), 0);
 }
 
