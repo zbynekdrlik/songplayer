@@ -113,7 +113,8 @@ impl Write for VideoSocket<'_> {
 }
 
 /// Feed a 25 fps source until `end_ms`; it pauses in `pause` (from, to; ms).
-/// Returns the most pictures one wake wrote.
+/// Returns the most pictures one wake wrote from the resume on (the encoder's
+/// own start blocks a write for over a second, whatever is paused later).
 fn feed(encoder: &Encoder, pause: (u64, u64), end_ms: u64) -> std::io::Result<u64> {
     let tap = StreamTap::new("fake".into(), 210);
     let mut clock = VideoClock::new();
@@ -138,7 +139,9 @@ fn feed(encoder: &Encoder, pause: (u64, u64), end_ms: u64) -> std::io::Result<u6
             &mut VideoSocket(encoder),
             || encoder.now(),
         )?;
-        burst = burst.max(encoder.pictures.get() - before);
+        if ms >= pause.1 {
+            burst = burst.max(encoder.pictures.get() - before);
+        }
         encoder.step();
     }
     Ok(burst)
