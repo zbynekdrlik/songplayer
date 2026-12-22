@@ -293,7 +293,7 @@ fn a_boundary_missing_while_the_output_lags_is_faded_and_counted() {
         r.hand(ahead(60) + 330 * MS, k);
     }
     r.steady(70, 100);
-    let lag = r.out.snapshot().status.offset_ms;
+    let before = r.out.snapshot().status.latency_ms;
     r.flip = 101;
     r.steady(101, 170);
     let s = r.out.snapshot().status;
@@ -303,7 +303,8 @@ fn a_boundary_missing_while_the_output_lags_is_faded_and_counted() {
     let silences = r.silences();
     assert_eq!(silences.len(), 2, "{silences:?}");
     assert!(silences[1] < 600, "the change's window only: {silences:?}");
-    assert!((30.0..36.0).contains(&(lag - s.offset_ms)), "{lag} {s:?}");
+    let shorter = before - s.latency_ms;
+    assert!((30.0..36.0).contains(&shorter), "{shorter} {s:?}");
 }
 
 /// The same hole made by a queue that drops a block of the burst, and on an
