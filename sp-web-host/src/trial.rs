@@ -13,6 +13,7 @@ use sp_web_trial::frames::{analyse, spread};
 use sp_web_trial::png_out::write_bgra;
 use sp_web_trial::report::{Click, HOST_REPORT, HostReport, Rgb, write_json};
 use sp_web_trial::tone::SoundMeter;
+use sp_web_trial::wav::write_mono;
 
 use crate::client;
 use crate::state::{Got, Script, Shared, State, Want};
@@ -84,6 +85,7 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), String> {
     let played = play(shared, &mut script);
     // The browser is closed in any case: CEF cannot end with one open.
     let stopped = ticker.map_or(Ok(()), Ticker::end);
+    shared.change(|s| s.closing = true);
     host.close_browser(1);
     drop(host);
     let closed = shared
@@ -325,15 +327,36 @@ fn flush_cookies(shared: &Arc<Shared>) -> Result<(), String> {
         .ok_or_else(|| "the cookies were not written within 30 s".to_string())
 }
 
+unsafe extern "C" {
+    /// `include/cef_version_info.h`; not part of the crate's bindings.
+    fn cef_version_info(entry: std::os::raw::c_int) -> std::os::raw::c_int;
+}
+
+/// The version of the libcef.dll that runs, in the form of
+/// `bundle::CEF_VERSION` (`sys::CEF_VERSION` is only what the bindings saw).
 fn cef_version() -> String {
-    sys::CEF_VERSION
-        .strip_suffix(&[0])
-        .map(|v| String::from_utf8_lossy(v).into_owned())
-        .unwrap_or_default()
+    // SAFETY: a plain lookup; 0-2 are CEF's own version, 3 its commit
+    // number, 4-7 Chromium's version.
+    let n = |entry| unsafe { cef_version_info(entry) };
+    format!(
+        "{}.{}.{}+chromium-{}.{}.{}.{}",
+        n(0),
+        n(1),
+        n(2),
+        n(4),
+        n(5),
+        n(6),
+        n(7)
+    )
 }
 
 pub fn write_report(shared: &Shared) -> Result<(), String> {
-    let sound = std::mem::replace(&mut *shared.sound(), SoundMeter::new(None)).finish();
+    let meter = std::mem::replace(&mut *shared.sound(), SoundMeter::new(None));
+    if !meter.kept().is_empty() {
+        let file = shared.cfg.out_dir.join("sound.wav");
+        write_mono(&file, meter.sample_rate(), meter.kept())?;
+    }
+    let sound = meter.finish();
     let seconds = shared.started.elapsed().as_secs_f64();
     let report = shared.change(|s| {
         let Script {

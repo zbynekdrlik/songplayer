@@ -394,10 +394,14 @@ impl Selftest {
         );
     }
 
-    fn numbered(&mut self, page: &str, clock: Clock) {
+    fn numbered(&mut self, page: &str, clock: Clock, picture: Picture) {
         let Some(ran) = self.page(page, "/numbered", 10_000, None, |c| {
             c.clock = clock;
             c.numbered = true;
+            c.picture = picture;
+            if picture == Picture::Texture {
+                c.gpu = Gpu::Warp;
+            }
         }) else {
             return;
         };
@@ -412,11 +416,11 @@ impl Selftest {
             numbers.read > 0 && read,
             &numbers,
         );
-        let rate = pictures.per_second;
+        let new = numbers.read.saturating_sub(numbers.repeated);
         self.check(
             page,
-            "at least 20 pictures a second",
-            rate >= 20.0,
+            "at least 20 new pictures a second",
+            new >= 200,
             &pictures,
         );
     }
@@ -424,6 +428,7 @@ impl Selftest {
     fn what_a_page_may_not_do(&mut self) {
         let page = "asks";
         let Some(ran) = self.page(page, "/asks", 7000, None, |c| {
+            c.fake_camera = true;
             c.steps = vec![
                 at(2000, click(640, 400)),
                 at(3000, click(640, 400)),
@@ -526,8 +531,14 @@ pub fn run(host: &Path, out: &Path) -> Result<(), String> {
     t.killed_renderer();
     t.tone();
     t.video();
-    t.numbered("numbered-timer", Clock::Timer);
-    t.numbered("numbered-external", Clock::External);
+    for (name, picture) in [("memory", Picture::Memory), ("texture", Picture::Texture)] {
+        t.numbered(&format!("numbered-timer-{name}"), Clock::Timer, picture);
+        t.numbered(
+            &format!("numbered-external-{name}"),
+            Clock::External,
+            picture,
+        );
+    }
     t.what_a_page_may_not_do();
     t.webrtc();
     t.texture();

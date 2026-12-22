@@ -127,6 +127,7 @@ jobs:
             ${{ runner.temp }}/selftest/**/*.json
             ${{ runner.temp }}/selftest/**/*.jsonl
             ${{ runner.temp }}/selftest/**/*.png
+            ${{ runner.temp }}/selftest/**/sound.wav
             ${{ runner.temp }}/selftest/**/cef.log
             !${{ runner.temp }}/selftest/**/profile/**
           retention-days: 30

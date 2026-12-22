@@ -84,6 +84,10 @@ pub struct Numbers {
     pub lost: u64,
     /// Pictures that arrived with the number of the one before.
     pub repeated: u64,
+    /// Between two pictures with a new number: how even the page really is.
+    pub new_ms: Spread,
+    /// Of these, the ones longer than one and a half periods.
+    pub new_late: u64,
     /// SongPlayer takes the newest picture 30 times a second. How far the
     /// page's clock moved between two takes, in 1/60 s, and how often: an
     /// even playback is all "2".
@@ -116,11 +120,11 @@ pub fn analyse(paints: &[Paint], fps: u32) -> PaintStats {
         },
         late: intervals.iter().filter(|&&i| i > late_over).count() as u64,
         interval_ms: spread(intervals),
-        numbers: numbers(paints),
+        numbers: numbers(paints, late_over),
     }
 }
 
-fn numbers(paints: &[Paint]) -> Option<Numbers> {
+fn numbers(paints: &[Paint], late_over: f64) -> Option<Numbers> {
     let coded: Vec<(u64, Code)> = paints
         .iter()
         .filter_map(|p| Some((p.at_us, p.code?)))
@@ -131,12 +135,20 @@ fn numbers(paints: &[Paint]) -> Option<Numbers> {
         read: coded.len() as u64,
         ..Numbers::default()
     };
-    for w in coded.windows(2) {
-        match w[1].1.counter.wrapping_sub(w[0].1.counter) {
+    let mut new_ms = Vec::new();
+    let mut new = coded[0];
+    for &picture in &coded[1..] {
+        match picture.1.counter.wrapping_sub(new.1.counter) {
             0 => out.repeated += 1,
-            n => out.lost += u64::from(n) - 1,
+            n => {
+                out.lost += u64::from(n) - 1;
+                new_ms.push((picture.0 - new.0) as f64 / 1000.0);
+                new = picture;
+            }
         }
     }
+    out.new_late = new_ms.iter().filter(|&&ms| ms > late_over).count() as u64;
+    out.new_ms = spread(new_ms);
     let mut next = 0;
     let mut before: Option<Code> = None;
     for k in 0.. {
@@ -233,6 +245,8 @@ mod tests {
         assert_eq!(s.late, 1);
         let n = s.numbers.unwrap();
         assert_eq!((n.lost, n.repeated), (2, 1), "the counter wraps at 65536");
+        // 16.7, 50 and (over the repeated one) 33.3 ms.
+        assert_eq!((n.new_late, n.new_ms.max), (2, 50.0));
         assert_eq!(n.step_at_30.values().sum::<u64>(), 3);
         assert!(n.step_at_30.contains_key(&1));
     }

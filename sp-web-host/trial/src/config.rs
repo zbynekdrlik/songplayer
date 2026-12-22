@@ -118,6 +118,9 @@ pub struct TrialConfig {
     /// Let Chromium open the PC's sound device. Off: it gets no device at
     /// all, and the page's sound exists only in the host's callback.
     pub sound_device: bool,
+    /// Give the PC an invented camera and microphone: a page is asked about
+    /// (and refused) them only where some exist.
+    pub fake_camera: bool,
     /// The page draws picture numbers (`frames::decode_code`).
     pub numbered: bool,
     /// The page plays a steady sine of this frequency.
@@ -140,6 +143,7 @@ impl TrialConfig {
             picture: Picture::Memory,
             gpu: Gpu::Auto,
             sound_device: false,
+            fake_camera: false,
             numbered: false,
             tone_hz: None,
             steps: Vec::new(),

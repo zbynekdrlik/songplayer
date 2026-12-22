@@ -12,6 +12,10 @@ const SILENCE_RMS: f64 = 1e-4;
 const BREAK_SHARE: f64 = 0.05;
 /// Samples after a break that belong to the same one.
 const BREAK_HOLD: u32 = 32;
+/// Breaks whose place is reported.
+const MAX_PLACES: usize = 20;
+/// The sound that is kept for `sound.wav`, in seconds.
+const KEEP_SECONDS: usize = 60;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToneStats {
@@ -19,6 +23,8 @@ pub struct ToneStats {
     pub measured_hz: f64,
     /// Jumps inside the sine: lost, doubled or damaged samples.
     pub breaks: u64,
+    /// Where the first ones are, in seconds of sound.
+    pub break_at_s: Vec<f64>,
     /// Times the sine stopped and came back.
     pub dropouts: u64,
 }
@@ -45,6 +51,7 @@ struct Sine {
     stats: ToneStats,
     /// `2cos(w)`.
     factor: f64,
+    rate: f64,
     history: Option<(f64, f64)>,
     hold: u32,
     heard: bool,
@@ -62,6 +69,7 @@ impl Sine {
                 ..ToneStats::default()
             },
             factor: 2.0 * (std::f64::consts::TAU * hz / f64::from(rate)).cos(),
+            rate: f64::from(rate),
             ..Self::default()
         }
     }
@@ -89,6 +97,10 @@ impl Sine {
                 self.hold = self.hold.saturating_sub(1);
                 if !starts && off > BREAK_SHARE * peak && self.hold == 0 {
                     self.stats.breaks += 1;
+                    if self.stats.break_at_s.len() < MAX_PLACES {
+                        let at = (first + i as u64) as f64 / self.rate;
+                        self.stats.break_at_s.push(at);
+                    }
                     self.hold = BREAK_HOLD;
                 }
                 if b < 0.0 && x >= 0.0 {
@@ -117,6 +129,8 @@ pub struct SoundMeter {
     /// The block before: arrival, time stamp and length in ms.
     before: Option<(u64, i64, f64)>,
     arrivals: Vec<f64>,
+    /// The first channel from the start on.
+    kept: Vec<f32>,
 }
 
 impl SoundMeter {
@@ -171,6 +185,17 @@ impl SoundMeter {
             }
         }
         self.frames += samples.len() as u64;
+        let room = KEEP_SECONDS * self.stats.sample_rate as usize;
+        let take = samples.len().min(room.saturating_sub(self.kept.len()));
+        self.kept.extend_from_slice(&samples[..take]);
+    }
+
+    pub fn kept(&self) -> &[f32] {
+        &self.kept
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.stats.sample_rate
     }
 
     pub fn finish(mut self) -> SoundStats {
@@ -230,7 +255,9 @@ mod tests {
         let mut x = sine(1000.0, 0, 9_600);
         x.extend(sine(1000.0, 9_612, 9_600)); // 12 lost, a quarter period
         x.extend(sine(1000.0, 19_236, 9_600)); // 24 lost
-        assert_eq!(run(&x).tone.unwrap().breaks, 2);
+        let t = run(&x).tone.unwrap();
+        assert_eq!(t.breaks, 2);
+        assert_eq!(t.break_at_s, [0.2, 0.4]);
     }
 
     #[test]

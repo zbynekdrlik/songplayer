@@ -14,7 +14,7 @@ pub const CEF_URL: &str =
     "https://cdn-fastly.obsproject.com/downloads/cef_binary_7871_windows_x64_v2.zip";
 pub const CEF_SHA256: &str = "3f120367db3f2314041fef20e67904e5c2c2adf550addbd0e1d2cbbac20a8b9a";
 /// The version the build names itself by.
-pub const CEF_VERSION: &str = "150.0.30-7871_obsproject.3563+gabc1ece+chromium-150.0.7871.287";
+pub const CEF_VERSION: &str = "150.0.30+chromium-150.0.7871.287";
 /// CEF's hash over its whole C interface (`CEF_API_HASH_999999` in
 /// `include/cef_api_versions.h`): the same in OBS's 150.0.30 and in the
 /// 150.0.14 the `cef` crate's bindings were made from (both read 22.12.2026).

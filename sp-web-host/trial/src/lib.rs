@@ -8,7 +8,7 @@
 //! - `switches`: the browser's command line (network, sound, GPU);
 //! - `events`: the host's event log, one JSON line each, readable even when
 //!   the host was killed; `report`: the reports;
-//! - `frames`, `tone`, `png_out`: the analysis of pictures and sound;
+//! - `frames`, `tone`, `picture`, `png_out`, `wav`: the analysis of pictures and sound;
 //! - `bundle`: OBS's pinned CEF build, downloaded and checked;
 //! - `pages`: the local test pages and their server;
 //! - `win`: a contained process (Job object), its processes, windows, sound
@@ -28,6 +28,7 @@ pub mod report;
 pub mod roles;
 pub mod switches;
 pub mod tone;
+pub mod wav;
 
 #[cfg(windows)]
 pub mod run;

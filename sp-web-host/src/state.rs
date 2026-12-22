@@ -61,6 +61,8 @@ pub struct Script {
 pub struct State {
     pub ready: bool,
     pub browser: Option<Browser>,
+    /// The trial is over: what stops now was meant to.
+    pub closing: bool,
     pub closed: bool,
     /// Loads of the main page that ended, well or not.
     pub loads: u64,

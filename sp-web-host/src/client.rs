@@ -215,7 +215,10 @@ wrap_audio_handler! {
             message: Option<&CefString>,
         ) {
             let text = string(message);
-            self.shared.problem(format!("the page's sound: {text}"));
+            // Closing the page cuts its running sound: CEF calls that an error.
+            if !self.shared.change(|s| s.closing) {
+                self.shared.problem(format!("the page's sound: {text}"));
+            }
             self.shared.event(Event::SoundFailed { text });
         }
     }
