@@ -46,9 +46,24 @@ does not cover goes to dcontroller as a ticket, never a shape of our own.
   switch into `pp`, PP's push at a presentation gain) happens here too.
 - An outputs change rewrites the whole list: refused while a stored entry is
   unreadable (`whole_list`), it would be lost.
+- After `store` the answer is built from the read + the writes: a second read
+  could fail and call a stored change refused.
 - `caller` in the log line is the connection's address: both listeners serve
   `into_make_service_with_connect_info::<rig::caller::Caller>()`. Through the
   cloudflared tunnel it is 127.0.0.1.
+
+## Status facts that look right and are not
+
+- `health.last_stamp_100ns` moves with NO NDI sender attached (#357: the loop
+  serves every boundary); `last_wire_stamp_100ns` moves only with one, and
+  `bad` is judged from it.
+- A program that goes out can still be black: `source_problem` reads the
+  on-air playlist's own health row (`open_failures.count` from
+  `failure_backoff::FIRST_PAUSED`, so a try under way does not hide it) and
+  the NDI input.
+- `machine.addresses` come from the LAN leg's and the Dante guard's subnets,
+  never "all but loopback": dcontroller joins to the machine whatever it
+  reads at one of them.
 
 ## What dcontroller's form and Map need (read in its code, 22.12.2026)
 
@@ -68,7 +83,7 @@ does not cover goes to dcontroller as a ticket, never a shape of our own.
 
 - `rig_machine_name` (`sp_core::rig`): blank = `COMPUTERNAME` in lower case;
   sent only when changed.
-- The form sends `program_transition` + `_ms` only when changed
-  (`sends_transition`): every change saves the whole form, and an open tab
-  would put back what dcontroller set. A setting added to the contract's list
+- The form sends `program_transition` and `_ms` each only when changed
+  (`kind_to_send`, `ms_to_send`): every change saves the whole form, and an
+  open tab would put back what dcontroller set. A setting added to the contract's list
   needs the same in the form.
