@@ -1,7 +1,7 @@
 # obs-mcp gateway watchdog (win-resolume)
 
 Version-controlled copy of the OBS-MCP gateway watchdog that runs on the
-**win-resolume** live event PC (10.77.9.201). This bridges the local npm
+**win-resolume** live event PC (10.77.9.21). This bridges the local npm
 package `obs-mcp` (an MCP server that drives OBS WebSocket 4455) onto
 Streamable-HTTP port **8091** via `supergateway`, so the repo's
 `obs-resolume` MCP tools can reach OBS from dev boxes.

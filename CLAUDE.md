@@ -17,7 +17,7 @@ It runs on two PCs, each with its own database and settings:
 
 | Node | Box | Gets |
 |---|---|---|
-| SNV | `win-resolume` = `resolume-snv`, 10.77.9.201 | every green push to `dev` and `main` |
+| SNV | `win-resolume` = `resolume-snv`, 10.77.9.21 | every green push to `dev` and `main` |
 | PP (Poprad) | `resolume-pp` | `main` releases only |
 
 Both PCs also run Resolume Arena; PP also runs OBS (retired on `win-resolume`, 22.12.2026). The app is installed as `MediaPlayer`: exe, installer,
@@ -59,7 +59,7 @@ Linux run says nothing about it.
   workflow with the CI run id.
 - The deploy job first waits for the rig lease shared with camera-box, so a long wait there is not a
   hang. A job that stays `queued` over 2 minutes means the runner or the PC is off: tell the owner.
-- Proof: `GET http://10.77.9.201:8920/api/v1/status` reports the new version, the job
+- Proof: `GET http://10.77.9.21:8920/api/v1/status` reports the new version, the job
   `E2E Tests (win-resolume)` is green, and the changed feature works on the box.
 - `https://sp.newlevel.media` answers 302 to a Cloudflare login. That is the healthy answer.
 

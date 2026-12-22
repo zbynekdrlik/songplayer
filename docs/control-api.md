@@ -5,8 +5,8 @@ control path (the obs-websocket emulation on port 4456 is deleted).
 
 - Base: `http://<host>:8920`, JSON, no auth, LAN only. A connection arriving
   on a Dante-network address is dropped unread.
-- Hosts: resolume-snv (today 10.77.9.201; a renumbering to 10.77.9.21 is
-  planned) and resolume-pp (10.77.8.201). Keep the host configurable.
+- Hosts: resolume-snv (10.77.9.21) and resolume-pp (10.77.8.201). Keep the
+  host configurable.
 - The route list in "Routes" is pinned against the server's router by a test
   (`api/control_api_doc_tests.rs`): a route renamed there fails it.
 

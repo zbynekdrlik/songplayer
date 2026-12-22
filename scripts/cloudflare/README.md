@@ -4,7 +4,7 @@ The public dashboard is published through a Cloudflare Tunnel from `win-resolume
 (see the `win-resolume-ops` skill's tunnel section). The tunnel does **no
 authentication** on its own, so a **Cloudflare Access** (Zero Trust) application
 sits in front of the public hostname and requires an e-mail one-time PIN before
-any request reaches the origin. The LAN path (`http://10.77.9.201:8920`,
+any request reaches the origin. The LAN path (`http://10.77.9.21:8920`,
 `sp.local`) is untouched — Access is bound to the public hostname only.
 
 Issue: zbynekdrlik/songplayer#155.
@@ -139,7 +139,7 @@ Cloudflare Access **service token** (a client-id/secret pair sent as
 `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers), plus a second policy
 with `decision: non_identity` (or `service_auth`) that includes that service
 token. This is intentionally **not created yet** — current CI/monitoring hits the
-box over the LAN (`http://127.0.0.1:8920` / `10.77.9.201:8920`), which bypasses
+box over the LAN (`http://127.0.0.1:8920` / `10.77.9.21:8920`), which bypasses
 Access entirely, so no public-hostname machine credential is needed. Create one
 only if a future check must go through the public URL:
 
