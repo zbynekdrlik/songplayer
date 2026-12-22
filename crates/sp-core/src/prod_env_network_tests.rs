@@ -207,7 +207,7 @@ fn a_list_names_each_or_says_none() {
 fn the_view_serializes_every_field_by_name() {
     let view = TwoNetworksView {
         dante_ips: Some(vec![s("10.77.7.107")]),
-        bare_nics: vec![],
+        bare_nics: vec![s("Dante71")],
         physical_enabled: Some(vec![s("Ethernet 4")]),
         physical_up: Some(vec![s("Ethernet 4")]),
         default_routes: Some(vec![s("Ethernet 4")]),
@@ -233,6 +233,7 @@ fn the_view_serializes_every_field_by_name() {
         json,
         serde_json::json!({
             "dante_ips": ["10.77.7.107"],
+            "bare_nics": ["Dante71"],
             "physical_enabled": ["Ethernet 4"],
             "physical_up": ["Ethernet 4"],
             "default_routes": ["Ethernet 4"],
