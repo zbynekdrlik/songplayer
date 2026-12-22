@@ -270,3 +270,64 @@ fn a_slot_time_counts_from_the_axis_start() {
     assert_eq!(slot_time_100ns(first, 2), 666_667);
     assert_eq!(slot_time_100ns(first, 30), 10_000_000);
 }
+
+/// Slot `n`'s pair stamped `n + shift`, 10 ms after its true time.
+fn pair(take: &mut Take, n: i64, shift: i64) {
+    let arrived = at(n) + 100_000;
+    take.picture(at(n + shift), arrived, vec![n as u8]).unwrap();
+    let plane = vec![n as f32; 1600];
+    take.sound(at(n + shift), arrived, 48_000, &[&plane, &plane])
+        .unwrap();
+}
+
+#[test]
+fn a_clock_step_is_named_and_explains_its_own_faults() {
+    for (shift, ms) in [(4, 133.3), (-3, -100.0)] {
+        let mut take = Take::new(1);
+        for n in 0..45 {
+            pair(&mut take, n, 0);
+        }
+        for n in 45..70 {
+            pair(&mut take, n, shift);
+        }
+        let p = take.place().unwrap();
+        assert!(!p.faults.is_empty(), "never silent");
+        assert_eq!(p.clock_steps, [ClockStep { t_s: 0.5, ms }]);
+        assert_eq!(p.left, Left::default());
+    }
+}
+
+#[test]
+fn a_fault_beside_a_clock_step_is_left() {
+    let mut take = Take::new(1);
+    for n in (0..60).filter(|n| *n != 38) {
+        pair(&mut take, n, if n < 45 { 0 } else { 4 });
+    }
+    sound(&mut take, 54, 1.0, 1600);
+    let p = take.place().unwrap();
+    assert_eq!(p.clock_steps.len(), 1);
+    let left = Left {
+        picture_missing: 1,
+        sound_missing: 1,
+        // Slot 54 came again: doubled, and older than the newest.
+        other: 2,
+    };
+    assert_eq!(p.left, left);
+}
+
+#[test]
+fn without_a_clock_step_every_fault_is_left() {
+    // The same three boundaries missing in both sides.
+    let mut take = Take::new(1);
+    for n in (0..61).filter(|n| !(40..43).contains(n)) {
+        pair(&mut take, n, 0);
+    }
+    let p = take.place().unwrap();
+    assert_eq!(p.clock_steps, []);
+    let left = Left {
+        picture_missing: 3,
+        sound_missing: 3,
+        other: 0,
+    };
+    assert_eq!(p.left, left);
+}

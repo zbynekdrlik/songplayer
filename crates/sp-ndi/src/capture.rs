@@ -281,6 +281,40 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_block_whose_planes_overlap_is_refused() {
+        assert_eq!(sound_layout(1600, 6400, 2), Ok((1600, 6400, 2)));
+        assert_eq!(sound_layout(1600, 6464, 2), Ok((1600, 6464, 2)), "padded");
+        assert_eq!(
+            sound_layout(1600, 6396, 2).unwrap_err(),
+            "a sound block of 2 channels, 1600 samples and 6396 bytes from one channel to the next"
+        );
+        assert!(sound_layout(1600, 6402, 2).is_err(), "no whole float");
+        assert!(sound_layout(1600, 0, 2).is_err());
+        assert!(sound_layout(-1, 6400, 2).is_err());
+        assert!(sound_layout(1600, -6400, 2).is_err());
+        assert!(sound_layout(1600, 6400, -1).is_err());
+    }
+
+    #[test]
+    fn a_picture_s_head_is_all_but_its_plane() {
+        let raw = RawVideo {
+            width: 1,
+            height: 2,
+            four_cc: 3,
+            format_type: 4,
+            stride: 5,
+            timecode: 6,
+            uyvy: &[7; 10],
+        };
+        let head = raw.head();
+        assert_eq!(
+            (head.width, head.height, head.four_cc, head.format_type),
+            (1, 2, 3, 4)
+        );
+        assert_eq!((head.stride, head.timecode, head.uyvy.len()), (5, 6, 0));
+    }
+
+    #[test]
     fn the_performance_struct_is_three_64_bit_counts() {
         assert_eq!(std::mem::size_of::<NDIlib_recv_performance_t>(), 24);
         assert_eq!(

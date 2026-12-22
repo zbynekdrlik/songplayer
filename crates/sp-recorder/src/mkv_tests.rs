@@ -43,6 +43,8 @@ fn written() -> Vec<u8> {
         picture_report: SideReport::default(),
         sound_report: SideReport::default(),
         faults: Vec::new(),
+        clock_steps: Vec::new(),
+        left: Default::default(),
     };
     let mut out = Vec::new();
     write(&mut out, &take).unwrap();

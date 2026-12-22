@@ -243,6 +243,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_ipv6_socket_counts_by_the_ipv4_address_it_is_mapped_to() {
+        let dante = subnet("10.77.7.0/24");
+        let any = endpoint("[::]:5353", None);
+        let native = endpoint("[fe80::1]:5353", Some("[fe80::2]:80"));
+        assert_eq!(in_subnet(&[any, native], dante), None);
+        let mapped = endpoint(
+            "[::ffff:10.77.9.201]:50000",
+            Some("[::ffff:10.77.7.107]:5961"),
+        );
+        assert_eq!(
+            in_subnet(&[any, mapped], dante).unwrap(),
+            "NDI on the forbidden network 10.77.7.0/24: \
+             TCP [::ffff:10.77.9.201]:50000 to [::ffff:10.77.7.107]:5961"
+        );
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn without_a_reader_the_proof_fails() {
@@ -253,14 +270,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_lists_a_socket_this_process_opened() {
-        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let own = own_endpoints().unwrap();
-        let has = |protocol, address: std::net::SocketAddr| {
-            own.iter()
-                .any(|e| e.protocol == protocol && std::net::SocketAddr::V4(e.local) == address)
-        };
-        assert!(has("UDP", udp.local_addr().unwrap()));
-        assert!(has("TCP", tcp.local_addr().unwrap()));
+        for ip in ["127.0.0.1", "[::1]"] {
+            let udp = std::net::UdpSocket::bind(format!("{ip}:0")).unwrap();
+            let tcp = std::net::TcpListener::bind(format!("{ip}:0")).unwrap();
+            let own = own_endpoints().unwrap();
+            let has = |protocol, address| {
+                own.iter()
+                    .any(|e| e.protocol == protocol && e.local == address)
+            };
+            assert!(has("UDP", udp.local_addr().unwrap()), "{ip}");
+            assert!(has("TCP", tcp.local_addr().unwrap()), "{ip}");
+        }
     }
 }

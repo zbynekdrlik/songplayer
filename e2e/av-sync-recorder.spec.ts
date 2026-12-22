@@ -104,12 +104,12 @@ test.describe("A/V gate recorder (#415)", () => {
     expect(run.status).toBe("faults");
     expect(run.detail).toBe(
       "SP-program's stamps: picture: 2 missing; sound: 1 doubled; first picture missing at 5.667 s; " +
-        "the recorder's own receiver dropped 2 pictures, 0 sound blocks",
+        "the recorder's own receiver dropped 2 pictures, 0 sound blocks, its downscale lost 0 pictures",
     );
   });
 
   test("a stamp fault fails the take whatever the analysis says, and is never retaken", () => {
-    const faults = { status: "faults" as const, detail: "picture: 1 missing" };
+    const faults = { status: "faults" as const, excuse: null, detail: "picture: 1 missing" };
     const pass = { status: "pass" as const, detail: "pass (A/V 3 ms)", retakeable: false };
     const still = { status: "cannot_measure" as const, detail: "a still picture", retakeable: true };
     expect(takeVerdict(faults, pass)).toEqual({
@@ -121,9 +121,69 @@ test.describe("A/V gate recorder (#415)", () => {
     // The song changed: nothing to compare, the fault still counts.
     expect(takeVerdict(faults, null)!.status).toBe("fail");
 
-    const clean = { status: "clean" as const, detail: "" };
+    const clean = { status: "clean" as const, excuse: null, detail: "" };
     expect(takeVerdict(clean, pass)).toEqual(pass);
     expect(takeVerdict(clean, still)).toEqual(still);
     expect(takeVerdict(clean, null)).toBeNull();
+  });
+
+  const LEFT = { picture_missing: 0, sound_missing: 0, other: 0 };
+  const faulty = (more: object) =>
+    classifyRecorderRun(1, report({ status: "faults", picture: { ...NO_FAULT, missing: 2 }, ...more }));
+
+  test("frames the recorder lost itself make the take unmeasurable, and it is retaken", () => {
+    const left = { ...LEFT, picture_missing: 2 };
+    for (const receiver of [
+      { video_dropped: 2 },
+      { queue_dropped: 2 },
+      { video_dropped: 1, queue_dropped: 1 },
+    ]) {
+      const verdict = takeVerdict(faulty({ left, receiver }), null)!;
+      expect(verdict.status).toBe("cannot_measure");
+      expect(verdict.retakeable).toBe(true);
+      expect(verdict.detail).toContain("the recorder lost frames itself; SP-program's stamps:");
+    }
+    const sound = faulty({ left: { ...LEFT, sound_missing: 1 }, receiver: { audio_dropped: 1 } });
+    expect(takeVerdict(sound, null)!.retakeable).toBe(true);
+  });
+
+  test("a loss of the recorder's excuses no fault it cannot have made", () => {
+    for (const more of [
+      // No loss at all.
+      { left: { ...LEFT, picture_missing: 2 } },
+      // More missing than lost, or lost on the other side.
+      { left: { ...LEFT, picture_missing: 2 }, receiver: { video_dropped: 1 } },
+      { left: { ...LEFT, picture_missing: 2 }, receiver: { audio_dropped: 2 } },
+      { left: { ...LEFT, sound_missing: 1 }, receiver: { video_dropped: 9, queue_dropped: 9 } },
+      // A lost frame is missing; it is never doubled or short.
+      { left: { ...LEFT, picture_missing: 1, other: 1 }, receiver: { video_dropped: 9 } },
+      // A report that does not say what is left.
+      { receiver: { video_dropped: 9 } },
+    ]) {
+      const verdict = takeVerdict(faulty(more), null)!;
+      expect(verdict.status, JSON.stringify(more)).toBe("fail");
+      expect(verdict.retakeable).toBe(false);
+    }
+  });
+
+  test("a clock step of the fleet is named and the take is retaken", () => {
+    const clock_steps = [{ t_s: 5.6666667, ms: 260.3 }];
+    const verdict = takeVerdict(faulty({ clock_steps, left: LEFT }), null)!;
+    expect(verdict.status).toBe("cannot_measure");
+    expect(verdict.retakeable).toBe(true);
+    expect(verdict.detail).toContain(
+      "the fleet's clock stepped by +260.3 ms at 5.667 s (picture and sound jumped alike); SP-program's",
+    );
+    const back = faulty({ clock_steps: [{ t_s: 1, ms: -51 }], left: LEFT });
+    expect(back.excuse).toContain("stepped by -51.0 ms at 1.000 s");
+  });
+
+  test("a fault beside the clock step still fails the take", () => {
+    const clock_steps = [{ t_s: 5, ms: 260.3 }];
+    const left = { ...LEFT, sound_missing: 1 };
+    expect(takeVerdict(faulty({ clock_steps, left }), null)!.status).toBe("fail");
+    const lost = faulty({ clock_steps, left, receiver: { audio_dropped: 1 } });
+    expect(lost.excuse).toContain("clock stepped");
+    expect(lost.excuse).toContain("the recorder lost frames itself");
   });
 });

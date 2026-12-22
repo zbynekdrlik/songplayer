@@ -270,6 +270,22 @@ mod tests {
     }
 
     #[test]
+    fn the_worker_s_downscale_keeps_stamp_arrival_and_buffer() {
+        let head = RawVideo {
+            timecode: 77,
+            ..raw(&[])
+        };
+        let done = downscale(Job {
+            head: head.head(),
+            arrived: 99,
+            plane: vec![90; WIDTH * HEIGHT * 2],
+        });
+        assert_eq!((done.stamp, done.arrived), (77, 99));
+        assert_eq!(done.small.unwrap(), vec![90; WIDTH * HEIGHT]);
+        assert_eq!(done.plane.len(), WIDTH * HEIGHT * 2);
+    }
+
+    #[test]
     fn only_a_whole_uyvy_frame_is_kept() {
         let data = vec![90; WIDTH * HEIGHT * 2];
         assert_eq!(small(&raw(&data)).unwrap(), vec![90; WIDTH * HEIGHT]);

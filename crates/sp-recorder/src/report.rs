@@ -195,6 +195,14 @@ mod tests {
                 };
                 faults
             ],
+            clock_steps: vec![ClockStep {
+                t_s: 1.5,
+                ms: 260.3,
+            }],
+            left: Left {
+                sound_missing: 3,
+                ..Left::default()
+            },
         }
     }
 
@@ -218,6 +226,30 @@ mod tests {
             json["faults"][0],
             serde_json::json!({"t_s": 1.5, "side": "sound", "kind": "out_of_order"})
         );
+        assert_eq!(
+            json["clock_steps"],
+            serde_json::json!([{"t_s": 1.5, "ms": 260.3}])
+        );
+        assert_eq!(
+            json["left"],
+            serde_json::json!({"picture_missing": 0, "sound_missing": 3, "other": 0})
+        );
+        assert_eq!(json["receiver"]["queue_dropped"], 0);
+    }
+
+    #[test]
+    fn what_no_clock_step_explains_is_counted_by_kind() {
+        use FaultKind::{Doubled, Missing, OffGrid, Short};
+        let left = Left::of(
+            &[(0, Missing), (1, Doubled), (2, Missing)],
+            &[(0, Missing), (3, Short), (4, OffGrid)],
+        );
+        let expected = Left {
+            picture_missing: 2,
+            sound_missing: 1,
+            other: 3,
+        };
+        assert_eq!(left, expected);
     }
 
     #[test]

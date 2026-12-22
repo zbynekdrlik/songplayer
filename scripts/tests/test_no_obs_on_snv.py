@@ -20,6 +20,42 @@ _REACHES_OBS = re.compile(
 )
 
 
+# `from "./x"`, `import "./x"`, `import("./x")`, `require("./x")`.
+_RELATIVE_IMPORT = re.compile(
+    r"""(?:\bfrom|\bimport|\brequire)\s*\(?\s*["'](\.{1,2}/[^"']+)["']"""
+)
+_DRIVES_OBS = re.compile(r"obs-websocket-js|env\.OBS_WS_URL")
+
+
+def _with_imports(spec: Path) -> set[Path]:
+    """`spec` and every file of the repo it imports, directly or not."""
+    found: set[Path] = set()
+    todo = [spec.resolve()]
+    while todo:
+        file = todo.pop()
+        if file in found:
+            continue
+        found.add(file)
+        for name in _RELATIVE_IMPORT.findall(file.read_text(encoding="utf-8")):
+            base = (file.parent / name).resolve()
+            hits = [
+                path
+                for path in (base, Path(f"{base}.ts"), Path(f"{base}.mjs"))
+                if path.is_file()
+            ]
+            assert hits, f"{file.name} imports {name}, which is not found"
+            todo.append(hits[0])
+    return found
+
+
+def _drives_obs(spec: Path) -> bool:
+    return any(
+        file.name == "obs-driver.ts"
+        or _DRIVES_OBS.search(file.read_text(encoding="utf-8"))
+        for file in _with_imports(spec)
+    )
+
+
 def _job(name: str) -> str:
     """The text of one job of ci.yml."""
     found = re.search(
@@ -35,15 +71,22 @@ def test_ci_never_starts_or_needs_obs():
 
 
 def test_only_pps_suite_drives_an_obs():
-    users = sorted(
-        spec.name
-        for spec in _E2E.glob("post-deploy*.spec.ts")
-        if re.search(
-            r"\./obs-driver|obs-websocket-js|env\.OBS_WS_URL",
-            spec.read_text(encoding="utf-8"),
-        )
-    )
+    specs = sorted(_E2E.glob("post-deploy*.spec.ts"))
+    users = [spec.name for spec in specs if _drives_obs(spec)]
     assert users == ["post-deploy-pp.spec.ts"]
+
+
+def test_an_obs_behind_another_file_is_found(tmp_path):
+    (tmp_path / "obs-driver.ts").write_text("export const a = 1;\n")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "mid.ts").write_text(
+        'import {\n  a,\n} from "../obs-driver";\nimport "../spec";\n'
+    )
+    spec = tmp_path / "spec.ts"
+    spec.write_text('const m = await import("./lib/mid");\n')
+    assert _drives_obs(spec)
+    spec.write_text("// obs-driver is PP's\nimport fs from 'fs';\n")
+    assert not _drives_obs(spec)
 
 
 def test_the_recorder_is_built_uploaded_and_handed_to_the_gate():
