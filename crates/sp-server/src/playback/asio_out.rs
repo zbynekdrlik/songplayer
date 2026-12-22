@@ -989,5 +989,8 @@ mod tests_resync;
 #[path = "asio_out_tests_silent.rs"]
 mod tests_silent;
 #[cfg(test)]
+#[path = "asio_out_tests_stall.rs"]
+mod tests_stall;
+#[cfg(test)]
 #[path = "asio_out_tests_timing.rs"]
 mod tests_timing;

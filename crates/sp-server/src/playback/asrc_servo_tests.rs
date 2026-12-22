@@ -812,3 +812,26 @@ fn a_jump_of_the_cards_position_rebases_once() {
     assert_eq!((st.rebases, st.hard_recentres), (1, 0), "{st:?}");
     assert!((st.rate_ppm - 10.0).abs() < 0.5, "{st:?}");
 }
+
+/// #289 step 3 (the owner's ruling 6860359169, which supersedes #233's Q1):
+/// the lag an underrun leaves is an offset like any other, whole: nothing
+/// of it is kept. 20 ms over the target after 20 ms of silence drains.
+#[test]
+fn the_lag_an_underrun_leaves_is_drained_whole() {
+    let mut s = Servo::new(96_000.0, BASE_LATENCY_100NS);
+    let mut last = None;
+    for k in 0..90i64 {
+        let late = k >= 30;
+        last = Some(s.observe(Observation {
+            handled_100ns: k * SLOT_100NS,
+            stamp_100ns: k * SLOT_100NS,
+            buffered_frames: if late { 8_320 } else { 6_400 },
+            pending_skip_frames: 0,
+            consumed_frames: k as u64 * 3_200,
+            underrun_frames: if late { 1_920 } else { 0 },
+        }));
+    }
+    let st = s.status();
+    assert!((19.9..20.1).contains(&st.offset_ms), "{st:?}");
+    assert!(last.unwrap().correction_ppm < -5.0, "it drains: {last:?}");
+}
