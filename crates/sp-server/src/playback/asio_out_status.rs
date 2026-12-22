@@ -54,8 +54,9 @@ pub struct AsioStatus {
     pub resets: u64,
     /// Hard re-centres (a fade, then silence inserted or audio skipped: a
     /// program boundary was missing, a delayed output played more than 4
-    /// slots early, or one more than 11 slots late), since the output was
-    /// built: faults. An open's priming is none.
+    /// slots early, or one more than 11 slots late) and the boundaries missing
+    /// on a late or delayed output (faded over, nothing inserted), since the
+    /// output was built: faults. An open's priming is none.
     pub hard_recentres: u64,
     /// The last hard re-centre, since the output was built.
     pub last_hard_recentre: Option<HardRecentre>,
@@ -99,7 +100,8 @@ pub struct AsioStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct HardRecentre {
     /// `deficit` (a boundary missing, or a delayed output more than 4 slots
-    /// early) or `excess` (more than 11 slots late).
+    /// early), `excess` (more than 11 slots late) or `missing` (a boundary
+    /// missing with enough buffered: 0 ms, only faded over).
     pub cause: &'static str,
     /// Inserted (> 0) or skipped (< 0), ms.
     pub ms: f64,

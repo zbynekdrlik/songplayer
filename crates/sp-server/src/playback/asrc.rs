@@ -213,8 +213,8 @@ impl Splice {
     }
 
     /// The program changes within the first `frames` of the coming audio
-    /// ([`Asrc::change_frames`]): muted in their own place (no latency), the
-    /// fade in after them.
+    /// ([`Asrc::change_frames`]): a fade out before them, muted in their own
+    /// place (no latency), the fade in after them.
     pub fn mute_change(&mut self, frames: usize) {
         self.change = frames;
     }
@@ -229,7 +229,7 @@ impl Splice {
     pub fn process(&mut self, input: &[f32]) -> &[f32] {
         let fade = self.fade;
         self.out.clear();
-        if (self.insert > 0 || self.skip > 0) && !self.muted {
+        if (self.insert > 0 || self.skip > 0 || self.change > 0) && !self.muted {
             for (i, frame) in self
                 .hold
                 .as_chunks_mut::<VBAN_CHANNELS>()

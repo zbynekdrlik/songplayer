@@ -293,6 +293,21 @@ no servo: it only got the margins and the ledger kinds.
   worker does not know the callback's phase: with a long callback the
   silence can start up to a period before it had to. Before, the card ran
   dry in one unfaded run (177 short callbacks for a 330 ms stall).
+  LIMIT: a buffer of 42.7 ms (2048 / 48 kHz, 4096 / 96 kHz; `buffer_note`
+  already WARNs over 11.1 ms) with blocks handed at their boundary (the NDI
+  input) gave 2 false silences in 900 s of the closed loop. No PC runs one:
+  pick a smaller buffer in the driver, there is no logic for it.
+- **A jump of the program is always under fades** (`follows`: the block's
+  stamp is not a slot after the last one's; also the first block). The
+  resampler gives the old program's last 2.7 ms and then the change after
+  any inserted silence, so `Splice::mute_change` mutes its whole window
+  (5.3 ms, in its own place, no latency) and the fade in starts behind it.
+  Before (since #233) the change stood half way up the fade in: a step of
+  0.128 for a full swing of 0.5. A hole the floor cannot see (a lag after a
+  stall, a delay) used to be spliced on unfaded (0.254); now it is faded,
+  counted in `hard_recentres` with cause `missing` and 0 ms, and shortens
+  the lag. It counts only when the latency fell by over half a slot: a step
+  of the wall moves stamp and hand-off together and is no fault.
 - **The next block after it** (`Observation::silent`): one that would play
   EARLY (boundaries that never came) is held to the target in the same
   silence (dstack `Controller::restart` → `Recentre::Prime`, no fault, the

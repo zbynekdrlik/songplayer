@@ -17,7 +17,8 @@
 //!   missing, or a delayed output over 4 slots early — or over 11 slots
 //!   late: a fault, WARNed at most once per 5 s with what it
 //!   held back, and shown as `last_hard_recentre`) go through the splice,
-//!   and the silence of a block that has not come (`asio_out_feed.rs`, #289).
+//!   and the silence of a block that has not come and a jump of the program
+//!   (`asio_out_feed.rs`, #289).
 //!   Then the driver's messages: a reset (or a size change), a rate change
 //!   or 2 s without a callback closes the output (`asio_state::close_reason`,
 //!   `StallWatch`); a resync request is only counted and WARNed
@@ -317,8 +318,11 @@ struct Run {
     /// The silence of a late block, frames so far (`None`: a block came
     /// last; `asio_out_feed.rs`).
     silence_frames: Option<usize>,
-    /// The boundary of the block fed last (`None` before the first).
-    fed_100ns: Option<i64>,
+    /// The block fed last (`None` before the first).
+    fed: Option<feed::Fed>,
+    /// The missing boundaries the servo's floor did not see
+    /// (`Recentre::Missing`), counted with the hard re-centres.
+    missing: u64,
     primed: bool,
     /// When the first block primed the ring (#289: a block handled within a
     /// slot of it is the same hand-off).
@@ -359,7 +363,7 @@ impl Closed {
         self.underruns += device.underruns();
         self.overloads += run.overloads;
         self.overflows += run.overflows;
-        self.hard_recentres += run.servo.status().hard_recentres;
+        self.hard_recentres += run.servo.status().hard_recentres + run.missing;
         self.late_callbacks += run.late_callbacks;
         self.fast_callbacks += run.fast_callbacks;
     }
@@ -758,7 +762,8 @@ fn build(
         asrc,
         zeros: vec![0.0; VBAN_BLOCK_SAMPLES],
         silence_frames: None,
-        fed_100ns: None,
+        fed: None,
+        missing: 0,
         stall: StallWatch::default(),
         driver_latency_frames: started.output_latency_frames,
         overflows: 0,

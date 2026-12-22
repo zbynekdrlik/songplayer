@@ -295,8 +295,14 @@ fn the_first_block_primes_the_ring_and_is_no_re_centre() {
 #[test]
 fn a_recentres_cause_reads_as_its_wire_name() {
     assert_eq!(
-        [Recentre::Prime, Recentre::Deficit, Recentre::Excess].map(Recentre::as_str),
-        ["prime", "deficit", "excess"]
+        [
+            Recentre::Prime,
+            Recentre::Deficit,
+            Recentre::Excess,
+            Recentre::Missing
+        ]
+        .map(Recentre::as_str),
+        ["prime", "deficit", "excess", "missing"]
     );
 }
 

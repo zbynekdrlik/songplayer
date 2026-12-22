@@ -8,6 +8,13 @@
 //! its lag (the servo's ratio drains it, the owner's ruling 6860359169); one
 //! that would play early (a boundary that never came) waits for its instant
 //! in the same silence (`Observation::silent`).
+//!
+//! A block that is not the one right after the last ([`follows`]) is a jump
+//! of the program: always under fades, the resampler's window over it muted.
+//! When audio is missing there and the servo saw no deficit (a late or
+//! delayed output holds more than its floor), it is a fault counted with the
+//! hard re-centres (`Recentre::Missing`); nothing is inserted, the hole
+//! shortens the lag.
 
 use tracing::warn;
 
@@ -87,11 +94,24 @@ pub(super) fn conceal(
     let _ = run.producer.push_partial_slice(silence);
 }
 
-/// The block of `due_100ns` is the program right after the one of
-/// `last_100ns`: a slot later, give or take half of one. Anything else (the
-/// first block, missing boundaries) is a change of the program.
-fn follows(last_100ns: Option<i64>, due_100ns: i64) -> bool {
-    last_100ns.is_some_and(|last| (due_100ns - last - SLOT_100NS).abs() < SLOT_100NS / 2)
+/// The block fed last: its boundary and its latency, as it was placed.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fed {
+    due_100ns: i64,
+    latency_100ns: i64,
+}
+
+/// `next` is the program right after `last`: a slot later, give or take half
+/// of one. Anything else is a jump of the program.
+fn follows(last: Fed, next: Fed) -> bool {
+    (next.due_100ns - last.due_100ns - SLOT_100NS).abs() < SLOT_100NS / 2
+}
+
+/// Audio is missing between the two: `next` plays over half a slot earlier
+/// against its boundary. A step of the wall moves the stamp and the hand-off
+/// together, so it leaves the latency as it was.
+fn shorter(last: Fed, next: Fed) -> bool {
+    last.latency_100ns - next.latency_100ns > SLOT_100NS / 2
 }
 
 /// How long the worker's loop may wait for the next block: a poll, less
@@ -136,19 +156,39 @@ pub(super) fn process(
         let silence = frames_to_100ns(silence_frames.unwrap_or(0) as i64, run.opened.rate);
         hand_offs.came(margin - silence);
     }
-    let action = run.servo.observe(Observation {
+    let seen = Observation {
         handled_100ns: now_100ns,
         stamp_100ns: block.due_100ns,
         buffered_frames: (ring + run.splice.held_frames()) as u64,
         pending_skip_frames: run.splice.pending_skip_frames() as u64,
         consumed_frames: device.consumed_frames(),
         silent: silence_frames.is_some(),
-    });
+    };
+    let latency_100ns = run.servo.latency_100ns(&seen);
+    let action = run.servo.observe(seen);
     if let Err(e) = run.asrc.set_correction_ppm(action.correction_ppm) {
         warn!(id = %out.id, %e, "asio output: the resampler refused the servo's correction");
     }
+    let next = Fed {
+        due_100ns: block.due_100ns,
+        latency_100ns,
+    };
+    let last = run.fed.replace(Fed {
+        latency_100ns: latency_100ns + action.recentre_100ns,
+        ..next
+    });
+    let jump = !last.is_some_and(|last| follows(last, next));
+    if jump {
+        run.splice.mute_change(run.asrc.change_frames());
+    }
+    let missing = jump
+        && action.recentre.is_none()
+        && silence_frames.is_none()
+        && last.is_some_and(|last| shorter(last, next));
+    run.missing += u64::from(missing);
     let hard = action
         .recentre
+        .or(missing.then_some(Recentre::Missing))
         .filter(|why| *why != Recentre::Prime)
         .map(|cause| Hard {
             cause,
@@ -161,10 +201,6 @@ pub(super) fn process(
         std::cmp::Ordering::Greater => run.splice.insert(frames.unsigned_abs() as usize),
         std::cmp::Ordering::Less => run.splice.skip(frames.unsigned_abs() as usize),
         std::cmp::Ordering::Equal => {}
-    }
-    let change = !follows(run.fed_100ns.replace(block.due_100ns), block.due_100ns);
-    if change && (frames != 0 || silence_frames.is_some()) {
-        run.splice.mute_change(run.asrc.change_frames());
     }
     let input = block
         .samples
@@ -209,6 +245,6 @@ pub(super) fn log_hard(id: &str, h: &Hard, held_back: u64) {
         ms = s.ms,
         lateness_ms = s.lateness_ms,
         held_back,
-        "asio output: a hard re-centre (a fault) — too little buffered (deficit: a program boundary is missing, or a delayed output played over 4 slots early) or too much (excess: over 11 slots late): silence inserted (+) or audio skipped (−) under fades"
+        "asio output: a hard re-centre (a fault) — too little buffered (deficit: a program boundary is missing, or a delayed output played over 4 slots early) or too much (excess: over 11 slots late): silence inserted (+) or audio skipped (−) under fades; missing: a program boundary is missing on a late or delayed output, faded over (0 ms)"
     );
 }

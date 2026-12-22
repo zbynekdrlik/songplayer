@@ -97,6 +97,7 @@ pub enum WireCause {
     Prime,
     Deficit,
     Excess,
+    Missing,
 }
 
 /// Every sample type a driver can run (`AsioSample`), to read its name back.
@@ -157,6 +158,7 @@ impl WireCause {
         match word {
             "prime" => Self::Prime,
             "excess" => Self::Excess,
+            "missing" => Self::Missing,
             _ => Self::Deficit,
         }
     }
@@ -166,6 +168,7 @@ impl WireCause {
             Self::Prime => Recentre::Prime.as_str(),
             Self::Deficit => Recentre::Deficit.as_str(),
             Self::Excess => Recentre::Excess.as_str(),
+            Self::Missing => Recentre::Missing.as_str(),
         }
     }
 }

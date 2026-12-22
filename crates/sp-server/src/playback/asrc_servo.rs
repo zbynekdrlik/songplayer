@@ -201,6 +201,11 @@ pub enum Recentre {
     Deficit,
     /// A hard re-centre: more than [`LATE_EDGE_100NS`] over the target.
     Excess,
+    /// The worker's own (`asio_out_feed.rs`), never the servo's: a program
+    /// boundary is missing while the latency stays over the floor (a late or
+    /// delayed output). Nothing inserted, the jump under fades; a fault like
+    /// a hard re-centre.
+    Missing,
 }
 
 impl Recentre {
@@ -210,6 +215,7 @@ impl Recentre {
             Recentre::Prime => "prime",
             Recentre::Deficit => "deficit",
             Recentre::Excess => "excess",
+            Recentre::Missing => "missing",
         }
     }
 }
@@ -363,10 +369,14 @@ impl Servo {
         }
     }
 
-    pub fn observe(&mut self, o: Observation) -> ServoAction {
+    /// The latency `o` reads: its boundary to its sound leaving SongPlayer.
+    pub fn latency_100ns(&self, o: &Observation) -> i64 {
         let to_play = o.buffered_frames as i64 - o.pending_skip_frames as i64;
-        let latency_100ns =
-            frames_to_100ns(to_play, self.rate_hz) + (o.handled_100ns - o.stamp_100ns);
+        frames_to_100ns(to_play, self.rate_hz) + (o.handled_100ns - o.stamp_100ns)
+    }
+
+    pub fn observe(&mut self, o: Observation) -> ServoAction {
+        let latency_100ns = self.latency_100ns(&o);
         let err_100ns = self.target_100ns - latency_100ns;
         let origin = *self.origin_100ns.get_or_insert(o.handled_100ns);
         let now_s = (o.handled_100ns - origin) as f64 / 1e7;

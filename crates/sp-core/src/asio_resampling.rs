@@ -31,7 +31,7 @@ pub struct Chip {
 /// The last hard re-centre (`outputs[i].asio.last_hard_recentre`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LastFault {
-    /// `deficit` or `excess`.
+    /// `deficit`, `excess` or `missing`.
     pub cause: String,
     /// Inserted (> 0) or skipped (< 0), ms.
     pub ms: f64,
@@ -122,6 +122,7 @@ pub fn fault_cause_sk(cause: &str) -> &'static str {
     match cause {
         "deficit" => "v zásobníku chýbal zvuk",
         "excess" => "zásobník by pretiekol",
+        "missing" => "chýbal kúsok programu",
         _ => "neznámy dôvod",
     }
 }

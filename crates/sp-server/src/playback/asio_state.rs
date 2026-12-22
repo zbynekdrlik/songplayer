@@ -510,7 +510,10 @@ pub fn output_rate_note(kind: OutputType, driver_rate: u32, network: u32) -> Opt
 
 /// The status note of a driver buffer over a third of a grid slot: the
 /// servo's per-block latency saws by one callback period (lane 2's
-/// envelope: ≤ 512 frames at 48 kHz, ≤ 1024 at 96 kHz).
+/// envelope: ≤ 512 frames at 48 kHz, ≤ 1024 at 96 kHz). Such a buffer
+/// (42.7 ms: 2048 at 48 kHz, 4096 at 96 kHz) also leaves the late block's
+/// silence no room when a block comes at its boundary, without the slot of
+/// lead (the NDI input): in the closed loop 2 false silences in 900 s.
 pub fn buffer_note(buffer_frames: u32, rate: u32) -> Option<String> {
     (u64::from(buffer_frames) * BUFFER_NOTE_PER_S > u64::from(rate)).then(|| {
         format!(
