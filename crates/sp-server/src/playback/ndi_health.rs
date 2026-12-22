@@ -574,7 +574,7 @@ fn compute_degraded_reason(
 
 #[cfg(test)]
 #[path = "lock_state_tests.rs"]
-mod lock_state_tests;
+pub(crate) mod lock_state_tests;
 
 #[cfg(test)]
 #[path = "ndi_health_tests.rs"]

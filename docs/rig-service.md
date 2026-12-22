@@ -20,7 +20,7 @@ keep everything else.
 |---|---|
 | `GET /api/status` | The service, its PC, its health and its connections (below). |
 | `GET /api/config` | The settings below, with an `ETag`. |
-| `PUT /api/config` | The WHOLE config with `If-Match: <the ETag it was read with>`. 200 + the config as it is after the write and its new `ETag`; 412 `{"error"}` when `If-Match` is missing or stale (`*` is no version); 400 `{"error": "<field> …"}` for anything the schema refuses, and then nothing is written; 413 over 64 KiB. |
+| `PUT /api/config` | The WHOLE config with `If-Match: <the ETag it was read with>`. 200 + the config as it is after the write and its new `ETag`; 412 `{"error"}` when `If-Match` is missing or stale (`*` is no version); 400 `{"error": "<field> …"}` for anything the schema refuses and for a repeated key, and then nothing is written; 413 over 64 KiB. |
 | `GET /api/schema` | The config's JSON Schema: Slovak titles, `unit`, `minimum` / `maximum`, `enum`, `readOnly`. |
 | `GET /api/sources` | The picker lists: none (no field needs one), and `errors`, empty. |
 | `PUT /api/state` | Always 400 `{"error"}`: the status says `switchable: false`. |
@@ -33,9 +33,9 @@ keep everything else.
 | `version` | SongPlayer's version |
 | `run_id` | A new one at every start of the process |
 | `contract` | `2` |
-| `health` | `bad`: `SP-program` is not going out (no frame on the wire for 5 s). `warn`: any other problem. `ok`: none. |
-| `problems` | Slovak texts: nobody receives NDI `SP-program` or it is not listed right, an enabled audio output waits, a stored output is unreadable, the PC's production environment, the GPU's clocks (refused, throttled, a driver call that hangs), an unnamed PC |
-| `machine` | `name`: the setting `rig_machine_name` (Nastavenia, "Počítač v rigu"), blank = the computer's name in lower case. `addresses`: every IPv4 address of the PC but loopback and link-local ones. `null` when nothing names the PC. |
+| `health` | `bad`: `SP-program` is not going out (no boundary served with an NDI sender attached for 5 s). `warn`: any other problem. `ok`: none. |
+| `problems` | Slovak texts: the source on program cannot play (its videos do not open, its pipeline is degraded, or "OBS manuál" with its NDI input not connected), nobody receives NDI `SP-program` or it is not listed right, an enabled audio output waits, a stored output is unreadable, the PC's production environment, the GPU's clocks (refused, throttled, a driver call that hangs), an unnamed PC |
+| `machine` | `name`: the setting `rig_machine_name` (Nastavenia, "Počítač v rigu"), blank = the computer's name in lower case. `addresses`: the PC's IPv4 addresses on the rig's networks: in the subnet of its LAN address (`lan_ip` of `/api/v1/status`) or in a Dante subnet (the Dante guard's). Never a VPN's or a virtual switch's. `null` when nothing names the PC. |
 | `state` | `on`: SongPlayer is the hall's program source; its only "off" is stopping the app, and its API with it |
 | `switchable` | `false` |
 | `links` | NDI `SP-program` and every enabled audio output, `direction` `down` (they leave the service). `kind`: `ndi`, `vban`, `asio`, `dante`. `to`: `SP-program`, the VBAN host, the ASIO driver, the Dante device's own name. `latency_ms` for a running ASIO / Dante output once measured; a VBAN output has none (its receiver's part is unknown). |

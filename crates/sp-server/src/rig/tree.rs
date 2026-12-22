@@ -3,14 +3,15 @@
 //! a `PUT` ([`Node::read`]) all walk this tree, so what the schema says is
 //! what the service takes. Pure.
 //!
-//! Untrusted JSON is read through `Box<RawValue>` maps into typed values,
+//! Untrusted JSON is read through `Box<RawValue>` members into typed values,
 //! never into `serde_json::Value` (`rust-workspace.md`). An error names the
 //! field (`audio_outputs.out-1.gain_db must be …`), never the value sent.
 
-use std::collections::BTreeMap;
+use std::fmt;
 
+use serde::de::{MapAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeSeq};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 /// JSON whose objects keep their order (the order dcontroller's form shows).
@@ -255,14 +256,13 @@ impl Node {
             }
             Self::Group { members, .. } => members,
         };
-        let sent: BTreeMap<String, Box<RawValue>> =
-            serde_json::from_str(raw.get()).map_err(|_| {
-                let at = if path.is_empty() { "config" } else { path };
-                format!("{at} must be a JSON object")
-            })?;
-        if let Some(key) = sent
-            .keys()
-            .find(|key| !members.iter().any(|(known, _)| known == *key))
+        let Members(sent) = serde_json::from_str(raw.get()).map_err(|_| {
+            let at = if path.is_empty() { "config" } else { path };
+            format!("{at} must be a JSON object")
+        })?;
+        if let Some((key, _)) = sent
+            .iter()
+            .find(|(key, _)| !members.iter().any(|(known, _)| known == key))
         {
             return Err(format!(
                 "{} is no field of this config",
@@ -271,7 +271,11 @@ impl Node {
         }
         for (key, node) in members {
             let at = joined(path, key);
-            let value = sent.get(key).ok_or_else(|| format!("{at} is missing"))?;
+            let mut values = sent.iter().filter(|(k, _)| k == key).map(|(_, v)| v);
+            let value = values.next().ok_or_else(|| format!("{at} is missing"))?;
+            if values.next().is_some() {
+                return Err(format!("{at} is given twice"));
+            }
             node.walk(value, &at, out)?;
         }
         Ok(())
@@ -289,7 +293,11 @@ impl Field {
                 max,
                 whole,
                 unit,
-            } => serde_json::from_str::<f64>(raw.get())
+                // Rust's own parse: serde_json's is off by a last digit on a long
+                // number, and an untouched field would read as a change.
+            } => raw
+                .get()
+                .parse::<f64>()
                 .ok()
                 .filter(|n| (*min..=*max).contains(n) && !(*whole && n.fract() != 0.0))
                 // `-0` is 0.
@@ -311,6 +319,32 @@ impl Field {
                     format!("{path} is read only: it is changed in MediaPlayer's Nastavenia")
                 }),
         }
+    }
+}
+
+/// A JSON object's members as sent, a repeated key included (a map would
+/// keep the last one without a word).
+struct Members(Vec<(String, Box<RawValue>)>);
+
+impl<'de> Deserialize<'de> for Members {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> Visitor<'de> for Object {
+            type Value = Members;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Members, A::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry()? {
+                    members.push(member);
+                }
+                Ok(Members(members))
+            }
+        }
+        d.deserialize_map(Object)
     }
 }
 

@@ -1,10 +1,11 @@
 //! #405: the contract's status, judged from what SongPlayer already knows of
 //! itself ([`Facts`]). Pure.
 //!
-//! - `bad`: `SP-program` is not going out: the sender put no frame on the
-//!   wire for [`OUTPUT_STALE_100NS`] (or none yet);
-//! - `warn`: everything else that needs somebody: nobody receives NDI
-//!   `SP-program` or it is not listed right, an audio output waits, a stored
+//! - `bad`: `SP-program` is not going out: no boundary was served with an
+//!   NDI sender attached for [`OUTPUT_STALE_100NS`] (or none yet; an NDI
+//!   re-init's gap is shorter);
+//! - `warn`: everything else that needs somebody: the source on program
+//!   cannot play ([`source_problem`]), nobody receives NDI `SP-program` or it is not listed right, an audio output waits, a stored
 //!   output is unreadable, the PC's environment, the GPU's clocks;
 //! - `ok`: no problem. An output that only opens is none.
 
@@ -13,12 +14,16 @@ use std::net::Ipv4Addr;
 use serde::Serialize;
 use sp_core::audio_outputs::asio_reason_sk;
 use sp_core::audio_outputs_save::vban_reason_sk;
+use sp_core::config::PROGRAM_INPUT_ID;
 use sp_core::dante_status::dante_reason_sk;
 use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
 
+use crate::dante_guard::Cidr;
 use crate::mdns::is_real_lan_ipv4;
 use crate::playback::audio_out::{OutputStatus, STATE_RUNNING, STATE_WAITING};
+use crate::playback::failure_backoff::FIRST_PAUSED;
 use crate::playback::ndi_discover::{NOT_DISCOVERABLE_REASON, ON_DANTE_REASON};
+use crate::playback::ndi_health::PipelineHealthSnapshot;
 use crate::playback::ndi_health_expect::PROGRAM_NO_RECEIVER_REASON;
 use crate::playback::program_bus::PROGRAM_NDI_NAME;
 
@@ -86,9 +91,12 @@ pub struct Status {
 pub struct Facts {
     pub run_id: String,
     pub now_100ns: i64,
-    /// `SP-program`'s last stamp on the wire; 0 = none yet.
-    pub last_stamp_100ns: i64,
+    /// `SP-program`'s last boundary served with a sender attached; 0 = none
+    /// yet (`ProgramHealth::last_wire_stamp_100ns`).
+    pub last_wire_stamp_100ns: i64,
     pub receivers: i32,
+    /// Why the source on program cannot play ([`source_problem`]).
+    pub source_problem: Option<String>,
     /// `degraded_reason` of `GET /api/v1/program`.
     pub degraded_reason: Option<&'static str>,
     pub outputs: Vec<OutputStatus>,
@@ -100,20 +108,66 @@ pub struct Facts {
     /// Why the thread holding the GPU's clocks is stuck in a driver call.
     pub gpu_hung: Option<String>,
     pub machine_name: Option<String>,
+    /// The PC's addresses on the rig's networks ([`rig_addresses`]).
     pub addresses: Vec<Ipv4Addr>,
 }
 
-/// The rig's addresses of this PC: every one but loopback, link-local and
-/// unspecified, each once, in order.
-pub fn rig_addresses(all: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
-    let mut real: Vec<Ipv4Addr> = all
+/// This PC's addresses on the rig's networks: those of its interfaces
+/// (`(ip, prefix)`) in the subnet of the LAN leg (the interface holding
+/// `lan`, the address `/api/v1/status` names `lan_ip`) or in one of the
+/// `dante` subnets. A VPN's or a virtual switch's address is on none: two PCs
+/// can hold the same one, and dcontroller joins what it reads at an address
+/// to the machine. Each once, in order.
+pub fn rig_addresses(
+    ifaces: &[(Ipv4Addr, u8)],
+    lan: Option<Ipv4Addr>,
+    dante: &[Cidr],
+) -> Vec<Ipv4Addr> {
+    let leg = ifaces
         .iter()
-        .copied()
-        .filter(|a| is_real_lan_ipv4(*a))
+        .filter(|(ip, _)| Some(*ip) == lan)
+        .filter_map(|&(ip, prefix)| Cidr::new(ip, prefix));
+    let nets: Vec<Cidr> = leg.chain(dante.iter().copied()).collect();
+    let mut held: Vec<Ipv4Addr> = ifaces
+        .iter()
+        .map(|&(ip, _)| ip)
+        .filter(|ip| is_real_lan_ipv4(*ip) && nets.iter().any(|net| net.contains(*ip)))
         .collect();
-    real.sort_unstable();
-    real.dedup();
-    real
+    held.sort_unstable();
+    held.dedup();
+    held
+}
+
+/// Why the source on program cannot play: a playlist by its pipeline's
+/// health `row` (from the third video in a row that does not open the
+/// playlist waits between tries, `failure_backoff.rs`; else its
+/// `degraded_reason`), "OBS manuál" while its NDI input is not connected.
+pub fn source_problem(
+    source: Option<i64>,
+    row: Option<&PipelineHealthSnapshot>,
+    input_connected: bool,
+) -> Option<String> {
+    let source = source?;
+    if source == PROGRAM_INPUT_ID {
+        return (!input_connected)
+            .then(|| "Na programe je OBS manuál a jeho NDI vstup nie je pripojený".to_string());
+    }
+    let row = row.filter(|row| row.playlist_id == source)?;
+    if let Some(failed) = row
+        .open_failures
+        .as_ref()
+        .filter(|f| f.count >= FIRST_PAUSED)
+    {
+        return Some(format!(
+            "Playlist na programe ({}) nehrá: neotvorených videí po sebe: {}",
+            row.ndi_name, failed.count
+        ));
+    }
+    let reason = row.degraded_reason.as_ref()?;
+    Some(format!(
+        "Playlist na programe ({}) nedodáva obraz: {reason}",
+        row.ndi_name
+    ))
 }
 
 fn degraded_sk(reason: &'static str) -> &'static str {
@@ -203,7 +257,8 @@ fn output_link(o: &OutputStatus) -> Link {
 
 /// Whether `SP-program` goes out now.
 fn goes_out(facts: &Facts) -> bool {
-    facts.last_stamp_100ns != 0 && facts.now_100ns - facts.last_stamp_100ns <= OUTPUT_STALE_100NS
+    facts.last_wire_stamp_100ns != 0
+        && facts.now_100ns - facts.last_wire_stamp_100ns <= OUTPUT_STALE_100NS
 }
 
 /// The status of `facts`.
@@ -217,6 +272,7 @@ pub fn status(facts: Facts) -> Status {
         Some(NO_OUTPUT)
     };
     problems.extend(ndi_problem.map(str::to_string));
+    problems.extend(facts.source_problem);
     problems.extend(facts.outputs.iter().filter_map(output_problem));
     problems.extend(
         facts
@@ -252,7 +308,7 @@ pub fn status(facts: Facts) -> Status {
         (true, false) => Health::Warn,
         (true, true) => Health::Ok,
     };
-    let addresses = rig_addresses(&facts.addresses);
+    let addresses = facts.addresses;
     Status {
         app: APP,
         version: sp_core::config::VERSION,
@@ -269,4 +325,4 @@ pub fn status(facts: Facts) -> Status {
 
 #[cfg(test)]
 #[path = "status_tests.rs"]
-mod tests;
+pub(crate) mod tests;

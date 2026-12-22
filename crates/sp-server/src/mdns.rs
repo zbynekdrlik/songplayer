@@ -115,22 +115,28 @@ pub(crate) fn select_lan_ipv4(
     reals.first().copied()
 }
 
-/// Enumerate every IPv4 address on the host's interfaces via `if-addrs` (the
-/// same crate `mdns-sd` uses internally). Loopback / APIPA are NOT filtered
-/// here — [`select_lan_ipv4`] does that.
+/// Every IPv4 address on the host's interfaces with its prefix length, via
+/// `if-addrs` (the same crate `mdns-sd` uses internally). Nothing is filtered.
+#[cfg_attr(test, mutants::skip)] // the OS's interface table; what reads it is tested pure
+pub(crate) fn ipv4_interfaces() -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
+    Ok(if_addrs::get_if_addrs()?
+        .into_iter()
+        .filter_map(|iface| match iface.addr {
+            if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.prefixlen)),
+            if_addrs::IfAddr::V6(_) => None,
+        })
+        .collect())
+}
+
+/// [`ipv4_interfaces`]' addresses; loopback / APIPA are NOT filtered here —
+/// [`select_lan_ipv4`] does that.
 // mutants::skip — thin wrapper over the OS interface table; only meaningfully
 // exercisable on a real host, and the pure `select_lan_ipv4` it feeds is
 // mutation-covered.
 #[cfg_attr(test, mutants::skip)]
-pub(crate) fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
-    match if_addrs::get_if_addrs() {
-        Ok(ifaces) => ifaces
-            .into_iter()
-            .filter_map(|iface| match iface.addr {
-                if_addrs::IfAddr::V4(v4) => Some(v4.ip),
-                if_addrs::IfAddr::V6(_) => None,
-            })
-            .collect(),
+fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
+    match ipv4_interfaces() {
+        Ok(ifaces) => ifaces.into_iter().map(|(ip, _)| ip).collect(),
         Err(e) => {
             warn!("mdns: failed to enumerate host interfaces: {e}");
             Vec::new()
@@ -144,7 +150,7 @@ pub(crate) fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
 // mutants::skip — composes the OS probe with the pure selector; the selector
 // is mutation-covered directly.
 #[cfg_attr(test, mutants::skip)]
-fn current_lan_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn current_lan_ipv4() -> Option<Ipv4Addr> {
     select_lan_ipv4(&list_ipv4_addresses(), default_route_ipv4())
 }
 

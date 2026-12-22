@@ -323,3 +323,53 @@ async fn an_unreadable_store_is_a_500_on_every_route_that_reads_it() {
     assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(failed.body.starts_with(r#"{"error":"#));
 }
+
+/// The write is in: the answer is a success even when the store cannot be
+/// read any more (a trigger here leaves a value that reads as an error).
+#[tokio::test]
+async fn a_stored_change_is_never_answered_as_a_failure() {
+    let state = seeded().await;
+    set_setting(&state.pool, "program_ndi_gain_db", "-3")
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER spoil AFTER UPDATE ON settings WHEN NEW.key = 'program_transition' \
+         BEGIN UPDATE settings SET value = x'ff' WHERE key = 'program_ndi_gain_db'; END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let read = get(&state, "/api/config").await;
+    let asked = read.body.replace("\"fade\"", "\"cut\"");
+    let saved = put(&state, read.etag.as_deref(), &asked).await;
+    let unread = get(&state, "/api/config").await;
+    assert_eq!(unread.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!((saved.status, saved.body), (StatusCode::OK, asked));
+}
+
+/// The status reads the on-air playlist's own row.
+#[tokio::test]
+async fn the_status_names_a_source_on_program_that_cannot_play() {
+    let state = seeded().await;
+    let problems = |body: String| {
+        let status: serde_json::Value = serde_json::from_str(&body).unwrap();
+        status["problems"].to_string()
+    };
+    for id in [7, 8] {
+        let mut row = super::status::tests::row(id);
+        row.degraded_reason = Some(format!("reason {id}"));
+        state.ndi_health_registry.update(row);
+    }
+    let none = problems(get(&state, "/api/status").await.body);
+    assert!(!none.contains("reason"), "nothing on program: {none}");
+    state.program_bus.select_initial(7, None);
+    let on_air = problems(get(&state, "/api/status").await.body);
+    assert!(
+        on_air.contains("reason 7") && !on_air.contains("reason 8"),
+        "{on_air}"
+    );
+    let input = seeded().await;
+    input.program_bus.select_initial(-1, None);
+    let lost = problems(get(&input, "/api/status").await.body);
+    assert!(lost.contains("OBS manuál"), "{lost}");
+}

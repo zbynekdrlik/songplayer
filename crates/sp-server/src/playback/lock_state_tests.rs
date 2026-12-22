@@ -348,7 +348,7 @@ fn lock_for_heartbeat_playing_repeats_on_every_slot_degrade() {
 
 // ---- format_genlock_line + structural guard ----
 
-fn sample_snapshot() -> crate::playback::ndi_health::PipelineHealthSnapshot {
+pub(crate) fn sample_snapshot() -> crate::playback::ndi_health::PipelineHealthSnapshot {
     use crate::playback::clock_health::{DantesyncStatus, evaluate};
     use crate::playback::ndi_health::{AudioStats, PacingStats, PlaybackStateLabel};
     use sp_core::genlock::lock_state::LockState;

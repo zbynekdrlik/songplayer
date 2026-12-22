@@ -175,6 +175,11 @@ fn every_refusal_starts_with_its_field_and_never_echoes_a_value() {
             "{\"z\":true,\"a\":[]}".to_string(),
             "a must be a JSON object",
         ),
+        (sent(":3", ":3,\"ms\":3"), "a.ms is given twice"),
+        (
+            sent("\"z\":true", "\"z\":true,\"z\":false"),
+            "z is given twice",
+        ),
         ("[]".to_string(), "config must be a JSON object"),
         ("{".to_string(), "config is not JSON"),
         (String::new(), "config is not JSON"),
@@ -217,4 +222,28 @@ fn a_minus_zero_is_zero() {
     );
     let changes = zero.read(b"-0.0").unwrap();
     assert_eq!(changes[0].after.stored(), "0");
+}
+
+/// A stored number sent back as it was read is no change, however long it
+/// is (serde_json's own number parse is off by a last digit on some).
+#[test]
+fn a_long_number_sent_back_is_no_change() {
+    let mut off = 0;
+    for i in 1..2_000 {
+        let x = -f64::from(i).sqrt();
+        let node = field(
+            Kind::Number {
+                min: -60.0,
+                max: 12.0,
+                whole: false,
+                unit: "dB",
+            },
+            Value::Number(x),
+            "x",
+        );
+        let text = json(&node.config());
+        assert_eq!(node.read(text.as_bytes()), Ok(vec![]), "{text}");
+        off += u32::from(serde_json::from_str::<f64>(&text).unwrap() != x);
+    }
+    assert!(off > 0, "serde_json's parse would have failed this");
 }

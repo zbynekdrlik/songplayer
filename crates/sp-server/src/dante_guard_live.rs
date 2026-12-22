@@ -4,7 +4,7 @@
 //! the set current. It stands before HTTP `:8920` and, #404, the node's own
 //! HTTPS `:443` ([`Side`]); #410 deleted the :4456 obs-websocket facade.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -194,14 +194,8 @@ async fn refresh(pool: &SqlitePool, env: &[Cidr]) {
             return;
         }
     };
-    let ifaces: Vec<(Ipv4Addr, u8)> = match if_addrs::get_if_addrs() {
-        Ok(list) => list
-            .into_iter()
-            .filter_map(|i| match i.addr {
-                if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.prefixlen)),
-                if_addrs::IfAddr::V6(_) => None,
-            })
-            .collect(),
+    let ifaces = match crate::mdns::ipv4_interfaces() {
+        Ok(ifaces) => ifaces,
         Err(e) => {
             warn!(%e, "dante guard: listing the interfaces failed; the set is kept");
             return;

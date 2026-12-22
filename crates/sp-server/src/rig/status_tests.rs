@@ -9,7 +9,7 @@ fn facts() -> Facts {
     Facts {
         run_id: "r".to_string(),
         now_100ns: NOW,
-        last_stamp_100ns: NOW,
+        last_wire_stamp_100ns: NOW,
         receivers: 3,
         machine_name: Some("resolume-snv".to_string()),
         addresses: vec![Ipv4Addr::new(10, 77, 9, 201)],
@@ -78,7 +78,7 @@ fn a_node_with_nothing_wrong_is_ok_on_and_never_switchable() {
 fn no_frame_on_the_wire_for_five_seconds_is_bad() {
     let at = |last| {
         status(Facts {
-            last_stamp_100ns: last,
+            last_wire_stamp_100ns: last,
             degraded_reason: Some(PROGRAM_NO_RECEIVER_REASON),
             ..facts()
         })
@@ -94,7 +94,7 @@ fn no_frame_on_the_wire_for_five_seconds_is_bad() {
     // Nothing yet is not a stamp near the epoch.
     let early = status(Facts {
         now_100ns: 1,
-        last_stamp_100ns: 0,
+        last_wire_stamp_100ns: 0,
         ..facts()
     });
     assert_eq!(early.health, Health::Bad);
@@ -289,18 +289,91 @@ fn a_leg_names_where_it_leads_and_a_latency_only_when_measured() {
 }
 
 #[test]
-fn the_addresses_leave_out_loopback_and_link_local_ones() {
+fn the_addresses_are_the_lan_legs_and_the_dante_subnets_only() {
     let a = |o: [u8; 4]| Ipv4Addr::from(o);
-    let all = [
-        a([127, 0, 0, 1]),
-        a([169, 254, 1, 2]),
-        a([10, 77, 9, 201]),
-        a([10, 77, 7, 107]),
-        a([10, 77, 9, 201]),
+    let lan = a([10, 77, 9, 201]);
+    let ifaces = [
+        (a([127, 0, 0, 1]), 8),
+        (a([169, 254, 1, 2]), 16),
+        (lan, 23),
+        (a([10, 77, 8, 40]), 24), // a second address in the LAN's /23
+        (a([10, 77, 7, 107]), 24),
+        (a([100, 100, 1, 1]), 32), // Tailscale
+        (a([172, 20, 0, 1]), 20),  // a virtual switch
+        (lan, 23),
     ];
+    let dante = [Cidr::parse("10.77.7.0/24").unwrap()];
     assert_eq!(
-        rig_addresses(&all),
-        [a([10, 77, 7, 107]), a([10, 77, 9, 201])]
+        rig_addresses(&ifaces, Some(lan), &dante),
+        [a([10, 77, 7, 107]), a([10, 77, 8, 40]), lan]
+    );
+    assert_eq!(
+        rig_addresses(&ifaces, Some(lan), &[]),
+        [a([10, 77, 8, 40]), lan]
+    );
+    assert_eq!(rig_addresses(&ifaces, None, &dante), [a([10, 77, 7, 107])]);
+    // A wide Dante range never brings a loopback or link-local one in.
+    let all = [Cidr::parse("0.0.0.0/0").unwrap()];
+    assert_eq!(
+        rig_addresses(&ifaces[..2], None, &all),
+        Vec::<Ipv4Addr>::new()
+    );
+}
+
+/// A healthy row of playlist `id`.
+pub(crate) fn row(id: i64) -> PipelineHealthSnapshot {
+    PipelineHealthSnapshot {
+        playlist_id: id,
+        ndi_name: format!("SP-{id}"),
+        ..crate::playback::ndi_health::lock_state_tests::sample_snapshot()
+    }
+}
+
+#[test]
+fn a_source_on_program_that_cannot_play_is_a_problem() {
+    let failed = |count| {
+        let mut r = row(7);
+        r.open_failures = Some(sp_core::playback::OpenFailures {
+            count,
+            last_error: "x".to_string(),
+            retry_at_ms: None,
+            retry_in_ms: None,
+            on_program: true,
+        });
+        r
+    };
+    let mut slow = row(7);
+    slow.degraded_reason = Some("no frames in 10s".to_string());
+    let of = |source, row: &PipelineHealthSnapshot| source_problem(source, Some(row), false);
+    assert_eq!(of(Some(7), &row(7)), None);
+    assert_eq!(
+        of(Some(7), &failed(2)),
+        None,
+        "the next one is tried at once"
+    );
+    assert_eq!(
+        of(Some(7), &failed(3)).as_deref(),
+        Some("Playlist na programe (SP-7) nehrá: neotvorených videí po sebe: 3")
+    );
+    assert_eq!(
+        of(Some(7), &slow).as_deref(),
+        Some("Playlist na programe (SP-7) nedodáva obraz: no frames in 10s")
+    );
+    assert_eq!(of(Some(8), &slow), None, "another playlist's row");
+    assert_eq!(of(None, &slow), None, "nothing on program");
+    assert_eq!(source_problem(Some(7), None, false), None);
+
+    let obs = "Na programe je OBS manuál a jeho NDI vstup nie je pripojený";
+    assert_eq!(source_problem(Some(-1), None, false).as_deref(), Some(obs));
+    assert_eq!(source_problem(Some(-1), None, true), None);
+
+    let s = status(Facts {
+        source_problem: Some(obs.to_string()),
+        ..facts()
+    });
+    assert_eq!(
+        (s.health, s.problems),
+        (Health::Warn, vec![obs.to_string()])
     );
 }
 

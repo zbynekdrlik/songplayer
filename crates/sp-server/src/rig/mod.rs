@@ -98,10 +98,18 @@ pub async fn get_status(State(state): State<AppState>) -> Response {
         Ok(stored) => stored,
         Err(e) => return unread(&e),
     };
-    // The interface table is a system call of some ms on Windows.
-    let addresses = tokio::task::spawn_blocking(crate::mdns::list_ipv4_addresses)
-        .await
-        .unwrap_or_default();
+    // The interface table and the default route are system calls of some ms
+    // on Windows.
+    let (ifaces, lan) = tokio::task::spawn_blocking(|| {
+        let ifaces = crate::mdns::ipv4_interfaces().unwrap_or_else(|e| {
+            warn!(%e, "rig: listing the PC's addresses failed");
+            Vec::new()
+        });
+        (ifaces, crate::mdns::current_lan_ipv4())
+    })
+    .await
+    .unwrap_or_default();
+    let dante = crate::dante_guard::global().subnets();
     let bus = &state.program_bus;
     let program = bus.status();
     let clocks = crate::playback::gpu_clocks::global();
@@ -109,10 +117,17 @@ pub async fn get_status(State(state): State<AppState>) -> Response {
     let name = stored
         .get(sp_core::rig::SETTING_RIG_MACHINE_NAME)
         .map(String::as_str);
+    let row = state
+        .ndi_health_registry
+        .snapshots()
+        .into_iter()
+        .find(|row| Some(row.playlist_id) == program.source);
+    let input = bus.input().is_connected();
     let facts = status::Facts {
         run_id: run_id().to_string(),
         now_100ns: crate::playback::wallclock::utc_now_100ns(),
-        last_stamp_100ns: program.health.last_stamp_100ns,
+        last_wire_stamp_100ns: program.health.last_wire_stamp_100ns,
+        source_problem: status::source_problem(program.source, row.as_ref(), input),
         receivers: program.health.connections,
         degraded_reason: crate::api::program::degraded_reason(bus, &program),
         outputs: bus.outputs().status(),
@@ -126,7 +141,7 @@ pub async fn get_status(State(state): State<AppState>) -> Response {
         gpu_clocks: clocks.current(),
         gpu_hung: clocks.hung(),
         machine_name: sp_core::rig::machine_name(name, computer.as_deref()),
-        addresses,
+        addresses: status::rig_addresses(&ifaces, lan, &dante),
     };
     Json(status::status(facts)).into_response()
 }
@@ -196,7 +211,7 @@ async fn put(
     let bad = |why: String| (StatusCode::BAD_REQUEST, why);
     let failed = |why: String| (StatusCode::INTERNAL_SERVER_ERROR, why);
     let held = crate::playback::playlist_fx::WRITES.lock().await;
-    let stored = config::load(pool)
+    let mut stored = config::load(pool)
         .await
         .map_err(|e| failed(e.to_string()))?;
     let now = config::tree(&stored);
@@ -226,9 +241,9 @@ async fn put(
             "rig: a setting changed through the rig-service contract"
         );
     }
-    let stored = config::load(pool)
-        .await
-        .map_err(|e| failed(e.to_string()))?;
+    // Stored: from here on it is a success. The answer is what was stored,
+    // never a second read that could fail and call it refused.
+    stored.extend(writes);
     Ok(config::tree(&stored))
 }
 
