@@ -172,7 +172,11 @@ fn the_exit_code_of_a_dying_helper_is_waited_for() {
     };
     let (mut supervisor, _) = scripted(process, false, NEVER);
     supervisor.step(ON);
-    while supervisor.store.current().error.is_none() {
+    // Bounded: its closed stdout is heard within a few of these.
+    for _ in 0..5_000 {
+        if supervisor.store.current().error.is_some() {
+            break;
+        }
         supervisor.hear();
         std::thread::sleep(Duration::from_millis(1));
     }

@@ -412,13 +412,14 @@ fn helper_error(why: &str) -> String {
 
 /// How `process` ended, waiting for it until `deadline`.
 fn wait_exit(process: &mut dyn Process, deadline: Instant) -> Option<Exit> {
-    loop {
+    while Instant::now() < deadline {
         let exit = process.exited();
-        if exit.is_some() || Instant::now() >= deadline {
+        if exit.is_some() {
             return exit;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    process.exited()
 }
 
 /// Reads the helper's lines until it ends, SongPlayer lets it go, or a line
