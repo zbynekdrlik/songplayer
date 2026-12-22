@@ -182,8 +182,8 @@ impl Selftest {
 
     fn every_page(&mut self, page: &str, ran: &Ran, ends: Ends) {
         let watch = &ran.report.watch;
-        // A page that fails at once is over after a few looks.
-        let short = ends == Ends::WithProblem;
+        // A trial that fails at once is over after a few looks.
+        let short = ends != Ends::Well;
         let looks = if short { 1 } else { 10 };
         let killed = ran.report.end == End::Killed;
         if !killed {
