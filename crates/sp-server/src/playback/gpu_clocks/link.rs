@@ -412,7 +412,7 @@ fn helper_error(why: &str) -> String {
 
 /// How `process` ended, waiting for it until `deadline`.
 fn wait_exit(process: &mut dyn Process, deadline: Instant) -> Option<Exit> {
-    while Instant::now() < deadline {
+    while !deadline.saturating_duration_since(Instant::now()).is_zero() {
         let exit = process.exited();
         if exit.is_some() {
             return exit;
