@@ -12,6 +12,8 @@ const SILENCE_RMS: f64 = 1e-4;
 const BREAK_SHARE: f64 = 0.05;
 /// Samples after a break that belong to the same one.
 const BREAK_HOLD: u32 = 32;
+/// Blocks at the start of a run in which breaks are not counted.
+const START_BLOCKS: u64 = 2;
 /// A cycle counts only when the wave went below zero by this share of the peak:
 /// a block that is partly silent holds a resampler's noise around zero.
 const ARM_SHARE: f64 = 0.25;
@@ -58,6 +60,8 @@ struct Sine {
     history: Option<(f64, f64)>,
     hold: u32,
     heard: bool,
+    /// Blocks of this run so far.
+    blocks: u64,
     /// The wave has been well below zero since the last counted cycle.
     armed: bool,
     cycles: u64,
@@ -86,6 +90,7 @@ impl Sine {
         }
         self.cycles = 0;
         self.armed = false;
+        self.blocks = 0;
         self.history = None;
     }
 
@@ -94,8 +99,10 @@ impl Sine {
             self.stats.dropouts += 1;
         }
         self.heard = true;
-        // A run's first block may begin in silence: it only sets the start.
-        let starts = self.history.is_none();
+        // A tone that begins is a step, and the resampler rings around it,
+        // which can start in the block before: neither is a break.
+        let starts = self.blocks < START_BLOCKS;
+        self.blocks += 1;
         for (i, &x) in samples.iter().enumerate() {
             let x = f64::from(x);
             if let Some((a, b)) = self.history {
@@ -266,6 +273,15 @@ mod tests {
         x.extend(sine(1000.0, 0, 48_000));
         let t = run(&x).tone.unwrap();
         assert!((t.measured_hz - 1000.0).abs() < 0.01, "{}", t.measured_hz);
+    }
+
+    #[test]
+    fn a_start_that_rings_across_two_blocks_is_no_break() {
+        let mut x = vec![0.0; 470];
+        x.extend((0..14).map(|i| if i % 2 == 0 { 0.01 } else { -0.01 }));
+        x.extend(sine(1000.0, 12, 48_000)); // begins at its peak
+        let t = run(&x).tone.unwrap();
+        assert_eq!(t.breaks, 0, "{:?}", t.break_at_s);
     }
 
     #[test]

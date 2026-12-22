@@ -180,6 +180,9 @@ impl Selftest {
 
     fn every_page(&mut self, page: &str, ran: &Ran, ends: Ends) {
         let watch = &ran.report.watch;
+        // A page that fails at once is over after a few looks.
+        let short = ends == Ends::WithProblem;
+        let looks = if short { 1 } else { 10 };
         let killed = ran.report.end == End::Killed;
         if !killed {
             let end = &ran.report.end;
@@ -207,7 +210,7 @@ impl Selftest {
         self.check(
             page,
             "no visible window",
-            watch.visible_windows.is_empty() && watch.looks > 10,
+            watch.visible_windows.is_empty() && watch.looks >= looks,
             (watch.looks, watch.hidden_windows, &watch.visible_windows),
         );
         self.check(
@@ -224,7 +227,7 @@ impl Selftest {
         self.check(
             page,
             "no device discovery",
-            discovery.is_empty() && !watch.sockets.is_empty(),
+            discovery.is_empty() && (short || !watch.sockets.is_empty()),
             (watch.sockets.len(), discovery),
         );
         let loud: Vec<_> = watch
@@ -235,7 +238,7 @@ impl Selftest {
         self.check(
             page,
             "every process is below normal priority",
-            loud.is_empty() && watch.processes.len() >= 3,
+            loud.is_empty() && watch.processes.len() >= if short { 1 } else { 3 },
             (watch.processes.len(), loud),
         );
         self.check(
