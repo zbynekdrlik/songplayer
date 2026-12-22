@@ -187,6 +187,12 @@ pub struct NicNets {
     /// Its addresses in a subnet another adapter is on too (a LAN lease on
     /// the Dante card), each alone (`/32`): the other adapter keeps serving.
     pub shared: Vec<Cidr>,
+    /// The addresses it held last in `nets`.
+    pub held: Vec<Ipv4Addr>,
+    /// The other adapters that hold, or held, one of `held` since this one
+    /// lost it: it was renamed, or made again under another name. They are
+    /// no "other" adapter in the kept `nets`.
+    pub heirs: Vec<String>,
 }
 
 /// Whether an adapter none of `named` is holds an address in `net`.
@@ -197,31 +203,45 @@ fn others_in(net: &Cidr, named: &[&str], ifaces: &[Iface]) -> bool {
 }
 
 /// The refused networks of every adapter `outputs` name; `kept`: the last
-/// answer. A subnet another adapter is on is never kept. A loopback address
-/// is never a network to refuse.
+/// answer. A subnet another adapter is on is never kept, unless that one took
+/// over the address the named one held there. A loopback address is never a
+/// network to refuse.
 pub fn nic_nets(outputs: &[DanteDest], ifaces: &[Iface], kept: &[NicNets]) -> Vec<NicNets> {
     let named: Vec<&str> = outputs.iter().filter_map(DanteDest::nic).collect();
-    let own = |net: &Cidr| !others_in(net, &named, ifaces);
     named
         .iter()
         .map(|nic| {
-            let (mut nets, mut shared) = (Vec::new(), Vec::new());
+            let mut now = NicNets {
+                nic: nic.to_string(),
+                nets: Vec::new(),
+                shared: Vec::new(),
+                held: Vec::new(),
+                heirs: Vec::new(),
+            };
             for i in on_nic(nic, ifaces).filter(|i| !i.ip.is_loopback()) {
                 match Cidr::new(i.ip, i.prefix) {
-                    Some(net) if own(&net) => nets.push(net),
-                    _ => shared.extend(Cidr::new(i.ip, 32)),
+                    Some(net) if !others_in(&net, &named, ifaces) => {
+                        now.nets.push(net);
+                        now.held.push(i.ip);
+                    }
+                    _ => now.shared.extend(Cidr::new(i.ip, 32)),
                 }
             }
-            if nets.is_empty() {
-                let last = kept.iter().find(|k| same_nic(&k.nic, nic));
-                nets = last.map_or_else(Vec::new, |l| l.nets.clone());
-                nets.retain(own);
+            if now.nets.is_empty()
+                && let Some(last) = kept.iter().find(|k| same_nic(&k.nic, nic))
+            {
+                now.held.clone_from(&last.held);
+                now.heirs.clone_from(&last.heirs);
+                let took = ifaces.iter().filter(|i| last.held.contains(&i.ip));
+                now.heirs.extend(took.map(|i| i.name.clone()));
+                now.heirs.sort_unstable();
+                now.heirs.dedup();
+                let mut its = named.clone();
+                its.extend(now.heirs.iter().map(String::as_str));
+                now.nets.clone_from(&last.nets);
+                now.nets.retain(|net| !others_in(net, &its, ifaces));
             }
-            NicNets {
-                nic: nic.to_string(),
-                nets,
-                shared,
-            }
+            now
         })
         .collect()
 }
