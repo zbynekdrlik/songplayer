@@ -339,22 +339,24 @@ fn a_20_khz_tone_leaves_nothing_over_minus_120_dbfs_from_24_to_48_khz() {
 }
 
 /// The dashboard's tooltips (`sp_core::asio_resampling`, Slovak) name the
-/// output's own figures: the 66,7 ms target, the 5 ms splice, the ±300 ppm
+/// output's own figures: the 5 ms splice, the ±300 ppm
 /// budget, the 5 ppm/s slew, the lock's 30 points in a minute, the
 /// resampler's 256 taps and 256× table. Any change here must change the
 /// text too (review round 2: they were written as literals).
 #[test]
 fn the_dashboards_tooltips_name_the_outputs_own_figures() {
     use crate::playback::asrc_servo::{
-        BASE_LATENCY_100NS, EARLY_EDGE_100NS, LATE_EDGE_100NS, MAX_PPM, MAX_SLEW_PPM_PER_S,
-        REGRESSION_LOCK_SPAN_S, REGRESSION_MIN_POINTS,
+        EARLY_EDGE_100NS, LATE_EDGE_100NS, MAX_PPM, MAX_SLEW_PPM_PER_S, REGRESSION_LOCK_SPAN_S,
+        REGRESSION_MIN_POINTS,
     };
     use sp_core::asio_resampling::{
         CARD_TIP, CONVERSION_TIP, CORRECTION_TIP, FAULTS_TIP, LATE_TIP, LATENCY_TIP, SLEW_TIP,
     };
-    let target_ms = format!("{:.1}", BASE_LATENCY_100NS as f64 / 10_000.0).replace('.', ",");
     let has = |tip: &str, figure: String| assert!(tip.contains(&figure), "{figure:?} in {tip:?}");
-    has(LATENCY_TIP, format!("cieľ {target_ms} ms"));
+    has(
+        LATENCY_TIP,
+        "rovná sa nastavenému oneskoreniu výstupu".to_string(),
+    );
     has(
         FAULTS_TIP,
         format!("s {} ms prelínaním", SPLICE_FADE_S * 1_000.0),

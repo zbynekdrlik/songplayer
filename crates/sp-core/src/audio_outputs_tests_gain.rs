@@ -43,6 +43,7 @@ fn a_new_entry_is_at_0_db_and_writes_no_gain() {
             DanteDest {
                 device: "SongPlayer".into(),
                 ip: "10.0.0.2".into(),
+                latency_ms: None,
             },
         ),
     ] {
@@ -89,7 +90,7 @@ fn a_gain_within_the_range_is_valid_and_one_outside_is_refused() {
 #[test]
 fn the_gain_is_checked_after_the_delay() {
     let mut e = foh();
-    e.delay_ms = MAX_DELAY_MS + 1;
+    e.delay_ms = crate::audio_delay::MAX_DELAY_MS + 1.0;
     e.gain_db = 99.0;
     assert_eq!(validate_entry(0, &e).unwrap_err().field, "delay_ms");
 }
