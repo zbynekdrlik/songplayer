@@ -1,0 +1,11 @@
+# #415: `cef-dll-sys` has a build script that downloads the standard CEF
+# (without H.264 and AAC) and compiles CEF's C++ wrapper. The host needs
+# neither: it calls only the C interface of OBS's libcef.dll. This is cargo's
+# own override for a crate with a `links` key: the build script does not run.
+# `build.rs` of sp-web-host links libcef.lib from the pinned bundle.
+[target.x86_64-pc-windows-msvc.cef_dll_wrapper]
+rustc-link-lib = []
+
+# Only for `cargo check` of the Windows code on Linux.
+[target.x86_64-pc-windows-gnu.cef_dll_wrapper]
+rustc-link-lib = []

@@ -8,6 +8,7 @@ members = [
 ]
 exclude = [
     "sp-ui",
+    "sp-web-host",
     "src-tauri",
 ]
 resolver = "2"

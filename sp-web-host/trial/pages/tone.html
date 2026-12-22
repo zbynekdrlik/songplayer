@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>tone</title>
+<style>html,body{margin:0;height:100%;background:#208040}</style></head><body><script>
+const ctx = new AudioContext({sampleRate: 48000});
+const sine = new OscillatorNode(ctx, {frequency: 1000});
+const gain = new GainNode(ctx, {gain: 0.5});
+sine.connect(gain).connect(ctx.destination);
+sine.start();
+const say = () => console.log('SPTRIAL:' + JSON.stringify({kind: 'tone', state: ctx.state}));
+ctx.onstatechange = say;
+say();
+</script></body></html>

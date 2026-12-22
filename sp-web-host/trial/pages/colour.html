@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="sk"><head><meta charset="utf-8"><title>colour</title>
+<style>
+html,body{margin:0;height:100%;background:#2060c0}
+input{position:absolute;left:40px;top:40px;width:400px;height:60px;font-size:30px;box-sizing:border-box}
+</style></head><body><input id="t" autocomplete="off"><script>
+const say = (m) => console.log('SPTRIAL:' + JSON.stringify(m));
+const field = document.getElementById('t');
+let other = false;
+document.addEventListener('mousedown', (e) => {
+  if (e.target === field) return;
+  other = !other;
+  document.body.style.background = document.documentElement.style.background = other ? '#c06020' : '#2060c0';
+});
+field.addEventListener('input', () => say({kind: 'typed', value: field.value}));
+say({kind: 'cookies', value: document.cookie});
+const set = new URLSearchParams(location.search).get('set');
+if (set) {
+  document.cookie = set + '=kept; max-age=86400; path=/; samesite=lax';
+  say({kind: 'cookie_set', value: document.cookie});
+}
+</script></body></html>
