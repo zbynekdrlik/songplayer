@@ -44,7 +44,8 @@ done
 # 0001 (#364 round 8): RTP mode stamps both forwarded streams on the phone clock
 grep -q "songplayer-0001" "$WORK/UxPlay/renderers/video_renderer.c"
 grep -q "songplayer-0001" "$WORK/UxPlay/renderers/audio_renderer.c"
-cmake -S "$WORK/UxPlay" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S "$WORK/UxPlay" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DNO_MARCH_NATIVE=ON
 cmake --build "$WORK/build"
 test -f "$WORK/build/uxplay.exe"
 bash "$here/check_baseline.sh" "$WORK/build/uxplay.exe"
