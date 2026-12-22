@@ -11,7 +11,8 @@ use serde_json::Value;
 use crate::bundle::{CEF_API_HASH, CEF_VERSION};
 use crate::config::{Action, Clock, Gpu, Picture, Step, TextVia, TrialConfig};
 use crate::events::{self, EVENTS_FILE, Event, Line};
-use crate::pages::{CLIP_COLOUR, COLOUR, COLOUR_CLICKED, PageServer, SILENT};
+use crate::judge::{BuiltIn, Need};
+use crate::pages::{COLOUR, COLOUR_CLICKED, PageServer, SILENT};
 use crate::report::{End, HostReport, Rgb, TrialReport, colour_distance, write_json};
 use crate::run::{self, Kill, Options};
 use crate::trap::Trap;
@@ -19,9 +20,8 @@ use crate::win::own;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
-/// A drawn colour may differ by rounding; a decoded one by more.
+/// A drawn colour may differ by rounding.
 const DRAWN: u8 = 2;
-const DECODED: u8 = 12;
 const TYPED: &str = "ľščťžýáíé";
 const MEMORY_MB: usize = 4096;
 
@@ -152,12 +152,14 @@ impl Selftest {
         let mut cfg = TrialConfig::new(url, ms, &out, &self.out.join("profile"));
         cfg.width = WIDTH;
         cfg.height = HEIGHT;
+        cfg.reach.pages_port = Some(self.server.port());
         edit(&mut cfg);
         let options = Options {
             host: self.host.clone(),
             below_normal: true,
             memory_mb: MEMORY_MB,
             kill,
+            need: Need::Works,
         };
         println!("---- {name}");
         let ran = run::run(&cfg, &options).and_then(|report| {
@@ -368,92 +370,33 @@ impl Selftest {
         self.colour(page, &host, "after", COLOUR_CLICKED, DRAWN);
     }
 
-    fn tone(&mut self) {
-        let page = "tone";
-        let Some(ran) = self.page(page, "/tone", 12_000, None, |c| c.tone_hz = Some(1000.0)) else {
-            return;
-        };
-        let sound = ran.host().sound;
-        let tone = sound.tone.clone().unwrap_or_default();
-        let near = (tone.measured_hz - 1000.0).abs() < 1.0;
-        self.check(page, "the sine is 1 kHz", near, &tone);
-        let whole = tone.breaks == 0 && tone.dropouts == 0 && sound.time_gaps == 0;
-        self.check(page, "the sine is whole", whole, &sound);
+    /// A built-in page, judged as on a real PC, but without a graphics card.
+    fn built_in(&mut self, name: &str, page: BuiltIn, edit: impl FnOnce(&mut TrialConfig)) {
+        let ran = self.page(name, page.path(), 12_000, None, |c| {
+            edit(c);
+            page.prepare(c);
+        });
+        let Some(ran) = ran else { return };
         self.check(
-            page,
-            "10 s of sound came",
-            sound.seconds > 10.0,
-            sound.seconds,
+            name,
+            "it is judged",
+            !ran.report.findings.is_empty(),
+            ran.report.findings.len(),
         );
+        for f in ran.report.findings {
+            self.check(name, &f.what, f.ok, f.seen);
+        }
+        println!("     {name}: {:?}", ran.report.host.map(|h| h.pictures));
     }
 
-    fn video(&mut self) {
-        let page = "video";
-        let Some(ran) = self.page(page, "/video", 12_000, None, |c| {
-            c.tone_hz = Some(1000.0);
-            c.steps = vec![
-                at(3000, probe("clip", 640, 600)),
-                at(3100, snapshot("clip")),
-            ];
-        }) else {
-            return;
-        };
-        let host = ran.host();
-        self.colour(page, &host, "clip", CLIP_COLOUR, DECODED);
-        let errors = ran.said("media_error");
-        self.check(
-            page,
-            "H.264 with AAC plays",
-            !ran.said("playing").is_empty(),
-            errors,
-        );
-        let element = host
-            .media
-            .values()
-            .next()
-            .map(|m| m["elements"][0].clone())
-            .unwrap_or_default();
-        let count = |name: &str| element[name].as_u64().unwrap_or(0);
-        let decoded = count("frames") > 100 && count("audioBytes") > 0;
-        self.check(page, "both streams are decoded", decoded, element);
-        let hz = host.sound.tone.clone().unwrap_or_default().measured_hz;
-        self.check(
-            page,
-            "the AAC sound is the 1 kHz tone",
-            (hz - 1000.0).abs() < 5.0,
-            hz,
-        );
-    }
-
-    fn numbered(&mut self, page: &str, clock: Clock, picture: Picture) {
-        let Some(ran) = self.page(page, "/numbered", 10_000, None, |c| {
+    fn numbered(&mut self, name: &str, clock: Clock, picture: Picture) {
+        self.built_in(name, BuiltIn::Numbered, |c| {
             c.clock = clock;
-            c.numbered = true;
             c.picture = picture;
             if picture == Picture::Texture {
                 c.gpu = Gpu::Warp;
             }
-        }) else {
-            return;
-        };
-        let pictures = ran.host().pictures;
-        let numbers = pictures.numbers.clone().unwrap_or_default();
-        // A hosted runner has no GPU: how even the pictures are is measured on
-        // the real PC. Here they must come, and carry readable numbers.
-        let read = numbers.read * 100 >= pictures.pictures * 95;
-        self.check(
-            page,
-            "the numbers are read",
-            numbers.read > 0 && read,
-            &numbers,
-        );
-        let new = numbers.read.saturating_sub(numbers.repeated);
-        self.check(
-            page,
-            "at least 20 new pictures a second",
-            new >= 200,
-            &pictures,
-        );
+        });
     }
 
     fn what_a_page_may_not_do(&mut self) {
@@ -636,8 +579,8 @@ pub fn run(host: &Path, out: &Path) -> Result<(), String> {
     t.clicking_and_typing();
     t.cookies_and_a_killed_host();
     t.killed_renderer();
-    t.tone();
-    t.video();
+    t.built_in("tone", BuiltIn::Tone, |_| ());
+    t.built_in("video", BuiltIn::Clip, |_| ());
     for (name, picture) in [("memory", Picture::Memory), ("texture", Picture::Texture)] {
         t.numbered(&format!("numbered-timer-{name}"), Clock::Timer, picture);
         t.numbered(

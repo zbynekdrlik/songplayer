@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use cef::Browser;
+use cef::{Browser, Registration};
 use serde_json::Value;
 use sp_web_trial::config::TrialConfig;
 use sp_web_trial::events::{EVENTS_FILE, Event, EventLog, Line};
 use sp_web_trial::frames::Paint;
+use sp_web_trial::media::Players;
 use sp_web_trial::report::{Click, Rgb};
 use sp_web_trial::tone::SoundMeter;
 
@@ -64,6 +65,8 @@ pub struct State {
     /// The trial is over: what stops now was meant to.
     pub closing: bool,
     pub closed: bool,
+    /// The main page, or a later address, could not be loaded.
+    pub load_failed: bool,
     /// Loads of the main page that ended, well or not.
     pub loads: u64,
     pub renderer_crashes: u64,
@@ -79,6 +82,9 @@ pub struct State {
     pub wants: HashMap<u64, Want>,
     pub got: HashMap<u64, Got>,
     pub media: BTreeMap<String, Value>,
+    pub players: Players,
+    /// Dropped with the browser: it ends the DevTools messages.
+    pub players_watch: Option<Registration>,
     pub refused: BTreeMap<String, u64>,
     pub problems: Vec<String>,
     pub script: Script,

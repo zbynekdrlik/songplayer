@@ -33,6 +33,20 @@ target\release\sp-web-trial.exe selftest --host $exe --out C:\Temp\selftest
 On Linux the Windows code can be checked with
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu`.
 
+## The built-in pages
+
+`trial.ps1 -Page <name>` (or `sp-web-trial run --page <name>`) shows a page of our
+own instead of a web address: `numbered` (an animation with a readable picture
+number), `tone` (1 kHz), `clip`, `clip-1080` and `clip-2160` (H.264 with AAC).
+`-Size` sets the page, for example `3840x2160`. `findings` in `report.json` says
+what had to be true and what was measured; `host.players` names the decoder.
+Chromium decodes the small `clip` on the processor by choice.
+
+These pages come from a server on 127.0.0.1, whose one port is opened for them.
+No page reaches anything else on this PC, because SongPlayer's API listens there
+(`trial/src/reach.rs`). Open point for the real feature: a foreign name that
+resolves to this PC still gets through.
+
 ## A script of clicks and text
 
 `-Script` takes a JSON list. `at_ms` counts from the end of the first load; the

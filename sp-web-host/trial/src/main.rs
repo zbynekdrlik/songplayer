@@ -76,6 +76,8 @@ mod windows_only {
 
     use clap::Args;
     use sp_web_trial::config::{Clock, Gpu, Picture, TrialConfig, parse_size};
+    use sp_web_trial::judge::{BuiltIn, Need};
+    use sp_web_trial::pages::PageServer;
     use sp_web_trial::report::{End, REPORT, read_json};
     use sp_web_trial::run::Options;
 
@@ -84,9 +86,13 @@ mod windows_only {
         /// `sp-web-host.exe` in the CEF folder.
         #[arg(long)]
         host: PathBuf,
-        /// The page: http or https.
-        #[arg(long)]
-        url: String,
+        /// The page: http or https, and not on this PC.
+        #[arg(long, required_unless_present = "page", conflicts_with = "page")]
+        url: Option<String>,
+        /// A built-in page instead, with its judgement in the report:
+        /// `numbered`, `tone`, `clip` (H.264 and AAC), `clip-1080`, `clip-2160`.
+        #[arg(long, value_parser = built_in)]
+        page: Option<BuiltIn>,
         #[arg(long, default_value = "1920x1080", value_parser = parse_size)]
         size: (u32, u32),
         #[arg(long, default_value_t = 60)]
@@ -125,6 +131,10 @@ mod windows_only {
             .map_err(|e| e.to_string())
     }
 
+    fn built_in(text: &str) -> Result<BuiltIn, String> {
+        named(text)
+    }
+
     fn clock(text: &str) -> Result<Clock, String> {
         named(text)
     }
@@ -147,7 +157,17 @@ mod windows_only {
             Some(p) => absolute(p)?,
             None => out.join("profile"),
         };
-        let mut cfg = TrialConfig::new(&args.url, u64::from(args.seconds) * 1000, &out, &profile);
+        // Serves until the trial is over.
+        let server = match args.page {
+            Some(_) => Some(PageServer::start()?),
+            None => None,
+        };
+        let url = match (&args.url, &server, args.page) {
+            (Some(url), ..) => url.clone(),
+            (None, Some(server), Some(page)) => server.url(page.path()),
+            (None, ..) => return Err("no page was given".to_string()),
+        };
+        let mut cfg = TrialConfig::new(&url, u64::from(args.seconds) * 1000, &out, &profile);
         (cfg.width, cfg.height) = args.size;
         cfg.fps = args.fps;
         cfg.clock = args.clock;
@@ -156,6 +176,10 @@ mod windows_only {
         if let Some(script) = &args.script {
             cfg.steps = read_json(script)?;
         }
+        if let Some(page) = args.page {
+            page.prepare(&mut cfg);
+        }
+        cfg.reach.pages_port = server.as_ref().map(PageServer::port);
         let report = sp_web_trial::run::run(
             &cfg,
             &Options {
@@ -163,8 +187,18 @@ mod windows_only {
                 below_normal: !args.normal_priority,
                 memory_mb: args.memory_mb,
                 kill: None,
+                need: Need::Smooth,
             },
         )?;
+        // A page that is not smooth is a result of the trial, not its failure.
+        for f in &report.findings {
+            println!(
+                "{} {}: {}",
+                if f.ok { "ok  " } else { "FAIL" },
+                f.what,
+                f.seen
+            );
+        }
         println!("{}", out.join(REPORT).display());
         match (&report.end, &report.host) {
             (End::Exited(0), Some(host)) if host.problems.is_empty() => Ok(()),

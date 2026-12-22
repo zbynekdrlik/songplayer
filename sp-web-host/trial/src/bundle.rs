@@ -21,8 +21,9 @@ pub const CEF_VERSION: &str = "150.0.30+chromium-150.0.7871.287";
 pub const CEF_API_HASH: &str = "c63591fb321ac707f8710f296a8ae1ec05a575db";
 
 const MAX_ZIP_BYTES: u64 = 512 * 1024 * 1024;
-const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1800);
+/// For each step of the download (connecting, one read), not for the whole:
+/// without the internet it ends after this.
+const STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// Marks a whole unpack (written last).
 const COMPLETE: &str = ".complete";
 
@@ -127,8 +128,7 @@ pub fn unpack(zip: &Path, want_sha256: &str, dir: &Path) -> Result<(), String> {
 
 fn download(url: &str, to: &Path) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(DOWNLOAD_TIMEOUT)
+        .timeout(STALL)
         .build()
         .map_err(|e| format!("the download client: {e}"))?;
     let answer = client

@@ -1,9 +1,10 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>video</title>
 <style>html,body{margin:0;height:100%;background:#000}video{width:100%;height:100%}</style></head><body>
-<video id="v" src="/clip.mp4" autoplay loop></video><script>
+<video id="v" autoplay loop></video><script>
 const say = (m) => console.log('SPTRIAL:' + JSON.stringify(m));
 const v = document.getElementById('v');
+v.src = '/' + location.search.slice(1);
 v.addEventListener('playing', () => say({kind: 'playing'}), {once: true});
 v.addEventListener('error', () => say({kind: 'media_error', code: v.error.code, text: v.error.message}));
 </script></body></html>

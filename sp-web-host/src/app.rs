@@ -29,7 +29,7 @@ wrap_app! {
             };
             for (name, value) in switches(&shared.cfg) {
                 match value {
-                    Some(v) => line.append_switch_with_value(Some(&name.into()), Some(&v.into())),
+                    Some(v) => line.append_switch_with_value(Some(&name.into()), Some(&v.as_str().into())),
                     None => line.append_switch(Some(&name.into())),
                 }
             }

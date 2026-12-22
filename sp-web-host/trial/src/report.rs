@@ -9,6 +9,8 @@ use serde_json::Value;
 
 use crate::config::TrialConfig;
 use crate::frames::{PaintStats, Spread};
+use crate::judge::Finding;
+use crate::media::Player;
 use crate::tone::SoundStats;
 
 pub const HOST_REPORT: &str = "host.json";
@@ -52,6 +54,8 @@ pub struct HostReport {
     pub renderer_crashes: u64,
     /// Last state of the media in each frame of the page (`pages/probe.js`).
     pub media: BTreeMap<String, Value>,
+    /// The media players of the main page and the decoders they used.
+    pub players: Vec<Player>,
     pub refused: BTreeMap<String, u64>,
     pub problems: Vec<String>,
 }
@@ -131,6 +135,8 @@ pub struct TrialReport {
     pub watch: Watch,
     /// Processes left 5 s after the host ended (then ended with the job).
     pub left_behind: usize,
+    /// For a built-in page: what must be true of it, and whether it was.
+    pub findings: Vec<Finding>,
 }
 
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {

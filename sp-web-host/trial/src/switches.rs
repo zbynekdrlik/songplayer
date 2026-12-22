@@ -18,21 +18,23 @@ pub const DISABLED_FEATURES: [&str; 4] = [
 pub const DISABLE_FEATURES: &str = "disable-features";
 
 /// A switch and its value.
-pub type Switch = (&'static str, Option<&'static str>);
+pub type Switch = (&'static str, Option<String>);
 
 /// The switches of the browser process (its children get theirs from it).
 /// `disable-features` is separate: CEF may have set some ([`features`]).
 pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
     let mut all: Vec<Switch> = vec![
         // A page may start its sound without a click.
-        ("autoplay-policy", Some("no-user-gesture-required")),
+        ("autoplay-policy", Some("no-user-gesture-required".into())),
         // WebRTC on the default route only, never on the Dante adapter. CEF
         // ignores a switch it does not know, and Chromium has renamed this
         // one before: the selftest's `webrtc` page proves that it works.
         (
             "webrtc-ip-handling-policy",
-            Some("default_public_interface_only"),
+            Some("default_public_interface_only".into()),
         ),
+        // No page reaches a port of this PC.
+        ("host-resolver-rules", Some(cfg.reach.resolver_rules())),
         ("disable-background-networking", None),
         ("disable-component-update", None),
         ("noerrdialogs", None),
@@ -46,7 +48,7 @@ pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
     match cfg.gpu {
         Gpu::Auto => {}
         Gpu::Warp => {
-            all.push(("use-angle", Some("d3d11-warp")));
+            all.push(("use-angle", Some("d3d11-warp".into())));
             all.push(("ignore-gpu-blocklist", None));
         }
         Gpu::Off => {
@@ -84,7 +86,7 @@ mod tests {
         let c = TrialConfig::new("http://a", 1, Path::new("/o"), Path::new("/p"));
         assert!(switches(&c).contains(&(
             "webrtc-ip-handling-policy",
-            Some("default_public_interface_only")
+            Some("default_public_interface_only".into())
         )));
     }
 

@@ -28,6 +28,8 @@ fn page(path: &str) -> Option<Page> {
         "/reach" => (HTML, include_bytes!("../pages/reach.html")),
         "/webrtc" => (HTML, include_bytes!("../pages/webrtc.html")),
         "/clip.mp4" => ("video/mp4", include_bytes!("../pages/clip.mp4")),
+        "/clip-1080.mp4" => ("video/mp4", include_bytes!("../pages/clip-1080.mp4")),
+        "/clip-2160.mp4" => ("video/mp4", include_bytes!("../pages/clip-2160.mp4")),
         "/favicon.ico" => ("image/x-icon", b""),
         _ => return None,
     })
@@ -36,7 +38,7 @@ fn page(path: &str) -> Option<Page> {
 /// Serves the pages until it is dropped.
 pub struct PageServer {
     server: Arc<tiny_http::Server>,
-    base: String,
+    port: u16,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -70,13 +72,17 @@ impl PageServer {
             .map_err(|e| format!("the test pages' thread: {e}"))?;
         Ok(Self {
             server,
-            base: format!("http://127.0.0.1:{port}"),
+            port,
             thread: Some(thread),
         })
     }
 
     pub fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base)
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 }
 
@@ -106,6 +112,7 @@ fn answer(request: tiny_http::Request) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::judge::BuiltIn;
 
     fn get(server: &PageServer, path: &str) -> (u16, Vec<u8>) {
         let r = reqwest::blocking::get(server.url(path)).unwrap();
@@ -119,7 +126,10 @@ mod tests {
         assert_eq!(status, 200);
         let text = String::from_utf8(body).unwrap();
         assert!(text.contains("#2060c0") && text.contains("#c06020"));
-        assert_eq!(&get(&server, "/clip.mp4").1[4..8], b"ftyp");
+        for page in [BuiltIn::Clip, BuiltIn::Clip1080, BuiltIn::Clip2160] {
+            let (_, clip) = page.path().split_once('?').unwrap();
+            assert_eq!(&get(&server, &format!("/{clip}")).1[4..8], b"ftyp");
+        }
         assert_eq!(get(&server, "/../Cargo.toml").0, 404);
     }
 

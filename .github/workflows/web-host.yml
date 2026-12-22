@@ -119,6 +119,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'trial.ps1 failed' }
           Get-Content "$env:RUNNER_TEMP/selftest/trial-ps1/adapters.json"
 
+      - name: The built-in pages through trial.ps1
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($t in @(@('numbered', '3840x2160'), @('clip-1080', '1920x1080'), @('clip-2160', '3840x2160'), @('tone', '1920x1080'))) {
+            $out = "$env:RUNNER_TEMP/selftest/trial-ps1-$($t[0])"
+            # No graphics card here: the pages must work and be judged, not be smooth.
+            & "$env:RUNNER_TEMP/bundle/trial.ps1" -Page $t[0] -Size $t[1] -Seconds 10 -Picture memory -Gpu off -Tools "$env:RUNNER_TEMP/tools" -Out $out
+            if ($LASTEXITCODE -ne 0) { throw "$($t[0]): trial.ps1 failed" }
+            $report = Get-Content "$out/report.json" -Raw | ConvertFrom-Json
+            if (@($report.findings).Count -lt 4) { throw "$($t[0]): it was not judged" }
+            if ("$($report.config.width)x$($report.config.height)" -ne $t[1]) { throw "$($t[0]): the wrong size" }
+            if ($t[0] -like 'clip*') {
+              $player = @($report.host.players)[0]
+              if ($player.hardware -ne $false -or -not $player.video) { throw "$($t[0]): the decoder is not known" }
+            }
+          }
+
       - name: trial.ps1 ends cleanly when the page never loads
         if: ${{ !cancelled() }}
         shell: powershell

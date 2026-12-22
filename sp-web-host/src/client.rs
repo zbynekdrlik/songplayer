@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cef::*;
-use sp_web_trial::config::web_address;
 use sp_web_trial::events::{Event, page_message};
 use sp_web_trial::pages::PROBE_JS;
 use sp_web_trial::picture::Buffer;
@@ -248,7 +247,7 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
             self.shared.refuse("new window");
-            if web_address(&string(target_url)).is_ok()
+            if self.shared.cfg.reach.check(&string(target_url)).is_ok()
                 && let Some(main) = browser.and_then(|b| b.main_frame())
             {
                 main.load_url(target_url);
@@ -258,16 +257,58 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let browser = browser.cloned();
+            if let Some(host) = browser.as_ref().and_then(|b| b.host()) {
+                self.watch_players(&host);
+            }
             self.shared.change(|s| s.browser = browser);
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             texture::close();
-            let browser = self.shared.change(|s| {
+            let gone = self.shared.change(|s| {
                 s.closed = true;
-                s.browser.take()
+                (s.players_watch.take(), s.browser.take())
             });
-            drop(browser);
+            drop(gone);
+        }
+    }
+}
+
+impl LifeSpan {
+    /// Have Chromium tell which decoders its media players use. This opens no
+    /// port: the messages stay in this process. On CEF's UI thread only.
+    fn watch_players(&self, host: &BrowserHost) {
+        let mut watch = PlayersWatch::new(self.shared.clone());
+        let registration = host.add_dev_tools_message_observer(Some(&mut watch));
+        let asked = host.execute_dev_tools_method(0, Some(&"Media.enable".into()), None);
+        if registration.is_none() || asked == 0 {
+            self.shared
+                .problem("the media players cannot be watched".to_string());
+        }
+        self.shared.change(|s| s.players_watch = registration);
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct PlayersWatch {
+        shared: Arc<Shared>,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            method: Option<&CefString>,
+            params: Option<&[u8]>,
+        ) {
+            let method = string(method);
+            if !method.starts_with("Media.") {
+                return;
+            }
+            match serde_json::from_slice(params.unwrap_or(b"{}")) {
+                Ok(params) => self.shared.change(|s| s.players.event(&method, &params)),
+                Err(e) => self.shared.problem(format!("a {method} message: {e}")),
+            }
         }
     }
 }
@@ -319,6 +360,7 @@ wrap_load_handler! {
             }
             let (url, text) = (string(failed_url), string(error_text));
             self.shared.problem(format!("the page {url} did not load: {text} ({code})"));
+            self.shared.change(|s| s.load_failed = true);
             self.shared.event(Event::LoadFailed { url, code, text });
         }
     }

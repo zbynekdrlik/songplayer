@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 
 use crate::config::{CONFIG_SWITCH, TrialConfig};
 use crate::events::{self, EVENTS_FILE, Event};
+use crate::judge::{Finding, Need};
 use crate::report::{
     End, HOST_REPORT, HostReport, ProcessInfo, REPORT, Socket, SoundSession, TrialReport, Watch,
     WindowInfo, read_json, write_json,
 };
 use crate::win::job::{self, Contained, Limits};
 use crate::win::sound::SoundWatch;
-use crate::win::{processes, sockets, windows_of};
+use crate::win::{own, processes, sockets, windows_of};
 
 /// Between two looks at the windows and processes.
 const LOOK: Duration = Duration::from_millis(100);
@@ -38,6 +39,8 @@ pub struct Options {
     pub below_normal: bool,
     pub memory_mb: usize,
     pub kill: Option<Kill>,
+    /// How strictly a built-in page is judged.
+    pub need: Need,
 }
 
 /// Everything seen so far, without repeats.
@@ -137,6 +140,18 @@ fn kill_renderers(host: &Contained) -> Result<(), String> {
     Ok(())
 }
 
+fn judged(cfg: &TrialConfig, host: Option<&HostReport>, need: Need) -> Vec<Finding> {
+    match (cfg.page, host) {
+        (None, _) => Vec::new(),
+        (Some(page), Some(host)) => page.judge(cfg, host, need),
+        (Some(_), None) => vec![Finding {
+            what: "the host reports".to_string(),
+            ok: false,
+            seen: "no report".to_string(),
+        }],
+    }
+}
+
 /// Files of an earlier trial must not pass for this one's.
 fn clear(out_dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("making {}: {e}", out_dir.display()))?;
@@ -151,6 +166,9 @@ fn clear(out_dir: &Path) -> Result<(), String> {
 
 /// Run one trial to its end. The report is written to `<out>/report.json`.
 pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> {
+    let mut cfg = cfg.clone();
+    cfg.reach.own = own::addresses()?;
+    let cfg = &cfg;
     clear(&cfg.out_dir)?;
     let config_file = cfg.out_dir.join("config.json");
     cfg.save(&config_file)?;
@@ -204,13 +222,15 @@ pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> 
     }
     drop(host);
     let host_report = cfg.out_dir.join(HOST_REPORT);
+    let measured = host_report
+        .is_file()
+        .then(|| read_json::<HostReport>(&host_report))
+        .transpose()?;
     let report = TrialReport {
         config: cfg.clone(),
         end,
-        host: host_report
-            .is_file()
-            .then(|| read_json::<HostReport>(&host_report))
-            .transpose()?,
+        findings: judged(cfg, measured.as_ref(), options.need),
+        host: measured,
         watch: seen.finish(),
         left_behind,
     };

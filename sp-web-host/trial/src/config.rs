@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::judge::BuiltIn;
+use crate::reach::Reach;
+
 /// The host's command line switch that names the config file.
 pub const CONFIG_SWITCH: &str = "sp-trial-config";
 /// The longest trial: 6 hours.
@@ -126,6 +129,9 @@ pub struct TrialConfig {
     /// The page plays a steady sine of this frequency.
     pub tone_hz: Option<f64>,
     pub steps: Vec<Step>,
+    pub reach: Reach,
+    /// The built-in page at `url`, judged by `judge`.
+    pub page: Option<BuiltIn>,
     pub out_dir: PathBuf,
     pub profile_dir: PathBuf,
 }
@@ -147,6 +153,8 @@ impl TrialConfig {
             numbered: false,
             tone_hz: None,
             steps: Vec::new(),
+            reach: Reach::default(),
+            page: None,
             out_dir: out_dir.to_path_buf(),
             profile_dir: profile_dir.to_path_buf(),
         }
@@ -167,7 +175,7 @@ impl TrialConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        web_address(&self.url)?;
+        self.reach.check(&self.url)?;
         in_range("width", self.width, 16, 3840)?;
         in_range("height", self.height, 16, 2160)?;
         in_range("fps", self.fps, 1, 60)?;
@@ -206,7 +214,7 @@ impl TrialConfig {
                 self.inside(*x, *y)
             }
             Action::Snapshot { name } => file_name(name),
-            Action::Navigate { url } => web_address(url),
+            Action::Navigate { url } => self.reach.check(url),
             Action::Text { .. } | Action::Key { .. } | Action::Reload | Action::FlushCookies => {
                 Ok(())
             }
@@ -230,18 +238,6 @@ impl TrialConfig {
         let mut steps = self.steps.clone();
         steps.sort_by_key(|s| s.at_ms);
         steps
-    }
-}
-
-/// Only `http` and `https`: no `file:`, `chrome:` or `javascript:`.
-pub fn web_address(url: &str) -> Result<(), String> {
-    let lower = url.to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"));
-    match rest {
-        Some(rest) if !rest.is_empty() && !rest.starts_with('/') => Ok(()),
-        _ => Err(format!("not an http or https address: {url}")),
     }
 }
 
@@ -278,7 +274,7 @@ mod tests {
 
     fn cfg() -> TrialConfig {
         let dir = std::env::temp_dir();
-        TrialConfig::new("http://127.0.0.1:1/a", 1000, &dir, &dir.join("p"))
+        TrialConfig::new("http://a.sk/a", 1000, &dir, &dir.join("p"))
     }
 
     fn with(action: Action) -> Result<(), String> {
@@ -329,26 +325,14 @@ mod tests {
     }
 
     #[test]
-    fn only_web_addresses_are_opened() {
-        for ok in ["http://a", "https://a/b", "HTTPS://A"] {
-            assert!(web_address(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "",
-            "http://",
-            "https:///x",
-            "file:///c:/x",
-            "chrome://crash",
-            "a.sk",
-        ] {
-            assert!(web_address(bad).is_err(), "{bad}");
-        }
-        assert!(
-            with(Action::Navigate {
-                url: "file:///c:/x".into()
-            })
-            .is_err()
-        );
+    fn neither_the_page_nor_a_step_opens_this_pc() {
+        let local = "http://127.0.0.1:8920/";
+        assert!(with(Action::Navigate { url: local.into() }).is_err());
+        let mut c = cfg();
+        c.url = local.into();
+        assert!(c.validate().is_err());
+        c.reach.pages_port = Some(8920);
+        assert_eq!(c.validate(), Ok(()));
     }
 
     #[test]

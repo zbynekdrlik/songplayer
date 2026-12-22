@@ -132,10 +132,11 @@ fn page(shared: &Shared) -> Result<BrowserHost, String> {
 }
 
 fn play(shared: &Arc<Shared>, script: &mut Script) -> Result<(), String> {
-    let loads = |s: &mut State| (s.loads > 0 || !s.problems.is_empty()).then_some(s.loads);
-    match shared.wait(LOAD_WAIT, loads) {
-        Some(0) => return Err("the page did not load".to_string()),
-        Some(_) => {}
+    // Chromium's own error page ends a load too: the failure counts first.
+    let ended = |s: &mut State| (s.load_failed || s.loads > 0).then_some(s.load_failed);
+    match shared.wait(LOAD_WAIT, ended) {
+        Some(true) => return Err("the page did not load".to_string()),
+        Some(false) => {}
         None => return Err("the page did not load within 60 s".to_string()),
     }
     let start = Instant::now();
@@ -382,6 +383,7 @@ pub fn write_report(shared: &Shared) -> Result<(), String> {
             snapshots,
             renderer_crashes: s.renderer_crashes,
             media: std::mem::take(&mut s.media),
+            players: s.players.list(),
             refused: std::mem::take(&mut s.refused),
             problems: std::mem::take(&mut s.problems),
         }

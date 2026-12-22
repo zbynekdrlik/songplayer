@@ -10,6 +10,8 @@
 //!   the host was killed; `report`: the reports;
 //! - `frames`, `tone`, `picture`, `png_out`, `wav`: the analysis of pictures and sound;
 //! - `bundle`: OBS's pinned CEF build, downloaded and checked;
+//! - `reach`: the addresses a page may open; `media`: which decoder plays;
+//! - `judge`: the built-in pages and what must be true of each;
 //! - `pages`: the local test pages and their server; `trap`: a port of this PC
 //!   that no page may reach;
 //! - `win`: a contained process (Job object), its processes, windows, sound
@@ -22,9 +24,12 @@ pub mod bundle;
 pub mod config;
 pub mod events;
 pub mod frames;
+pub mod judge;
+pub mod media;
 pub mod pages;
 pub mod picture;
 pub mod png_out;
+pub mod reach;
 pub mod report;
 pub mod roles;
 pub mod switches;
