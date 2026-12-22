@@ -317,18 +317,19 @@ test.describe("#178 live preview <video> post-deploy", () => {
     await page.goto("/dabing");
     await expect(page.getByTestId("player")).toBeVisible({ timeout: 30_000 });
 
-    // Start the dub on the Dabing output; prove playback by frames.
+    // Start the dub on the Dabing output; its own transport proves it decodes
+    // (#387: frames submitted in the last 5 s can be the previous test's).
     const row = page.locator(
       `[data-testid="song-row"][data-video-id="${sampleVideoId}"]`,
     );
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.getByTestId("song-row-play").click();
     await expect
-      .poll(
-        async () => (await healthRow(request, dabingPid))?.frames_submitted_last_5s ?? 0,
-        { timeout: 30_000, message: "the Dabing output must start decoding" },
-      )
-      .toBeGreaterThan(0);
+      .poll(async () => (await healthRow(request, dabingPid))?.transport ?? "", {
+        timeout: 30_000,
+        message: "the Dabing output must start decoding (health transport Playing)",
+      })
+      .toBe("Playing");
 
     // #387: every preview socket the page opens. One socket must carry the
     // whole throttled run: a reconnect (the shim's backlog rule, RTT > 3 s)
@@ -451,11 +452,11 @@ test.describe("#178 live preview <video> post-deploy", () => {
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.getByTestId("song-row-play").click();
     await expect
-      .poll(
-        async () => (await healthRow(request, dabingPid))?.frames_submitted_last_5s ?? 0,
-        { timeout: 30_000, message: "the Dabing output must start decoding" },
-      )
-      .toBeGreaterThan(0);
+      .poll(async () => (await healthRow(request, dabingPid))?.transport ?? "", {
+        timeout: 30_000,
+        message: "the Dabing output must start decoding (health transport Playing)",
+      })
+      .toBe("Playing");
 
     // Mount the live preview and let it decode.
     await page.getByTestId("preview-start").click({ timeout: 20_000 });
