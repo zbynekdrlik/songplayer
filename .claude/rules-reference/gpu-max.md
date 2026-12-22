@@ -1145,8 +1145,9 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
     ticks become `Instant`s by one direct read of both clocks (`Anchor`).
     Only a sender named `Arena - …` counts.
   - `ArenaClock::choose` (in `pace`) picks the grid per boundary: Arena's
-    while usable, else the display's, one INFO per change. PP has no
-    wall-bridge: nothing changes there.
+    while usable, else the display's, one INFO per change to or from Arena
+    (only those count in `source_changes`), and one per change of what the
+    engine answers. PP has no wall-bridge: nothing changes or is logged there.
   - **`program_max_arena_offset_ms`** (default 12.2): the grid's "vblank" =
     an arrival less this, so both phases and the video side's quiet window
     keep the meaning they were calibrated in (Arena reading ~8 ms after the

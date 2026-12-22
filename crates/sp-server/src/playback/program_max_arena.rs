@@ -131,7 +131,7 @@ pub struct ArenaStatus {
     pub send_to_arrival_us_p99: u64,
     /// Steps of Arena's clock followed at once.
     pub steps: u64,
-    /// Times the grid's source changed.
+    /// Times the sends went over to Arena's grid or left it.
     pub source_changes: u64,
 }
 
@@ -234,7 +234,9 @@ impl ArenaClock {
         if before != Some(source) {
             shared.sends.clear();
         }
-        let changed = before.filter(|before| *before != source);
+        // The display's own comings and goings are no news (#272).
+        let arenas = |before: &GridSource| [*before, source].contains(&GridSource::Arena);
+        let changed = before.filter(|before| *before != source && arenas(before));
         shared.changes += u64::from(changed.is_some());
         let engine = shared.engine;
         drop(shared);
@@ -280,12 +282,23 @@ impl ArenaClock {
         let published = measured.tracker.grid();
         let mut shared = self.shared();
         shared.published = published;
-        shared.engine = Engine::Ok;
+        drop(shared);
+        self.answered(Engine::Ok);
     }
 
     /// The poll: no arrivals of Arena, and why. The grid runs out by itself.
     pub fn silent(&self, engine: Engine) {
-        self.shared().engine = engine;
+        self.answered(engine);
+    }
+
+    /// Keep what the engine answered; one line when it is news. A PC without
+    /// an engine (no answer from the first request on) has none.
+    fn answered(&self, engine: Engine) {
+        let before = std::mem::replace(&mut self.shared().engine, engine);
+        let absent = (before, engine) == (Engine::NotAsked, Engine::Unreachable);
+        if before != engine && !absent {
+            log_answer(before, engine);
+        }
     }
 
     /// Tests: the sends kept.
@@ -335,6 +348,17 @@ fn log_change(before: GridSource, now: GridSource, engine: Engine) {
         to = now.as_str(),
         engine = engine.as_str(),
         "program max: the sends follow another grid"
+    );
+}
+
+/// The one line per change of the engine's answer. `mutants::skip`: it only
+/// logs, and the tests read the line itself.
+#[cfg_attr(test, mutants::skip)]
+fn log_answer(before: Engine, now: Engine) {
+    info!(
+        from = before.as_str(),
+        to = now.as_str(),
+        "program max: wall-bridge's engine answers otherwise"
     );
 }
 
