@@ -108,7 +108,7 @@ pub fn parse_whole(text: &str) -> Option<u32> {
 /// number (#403: the gain, a number with a fraction, "no number"), in
 /// `ListError::sk`'s words.
 pub fn not_a_number_sk(index: usize, id: &str, field: &'static str) -> String {
-    let what = if field == "gain_db" {
+    let what = if matches!(field, "gain_db" | "delay_ms") {
         "nie je číslo"
     } else {
         "nie je celé číslo"

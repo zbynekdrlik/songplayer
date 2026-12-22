@@ -99,12 +99,8 @@ const PUMP_TIP: &str = "Bloky zvuku, ktoré vlákno zariadenia spracovalo neskor
 
 /// The ASIO chips' phrases for a card or a driver, as a Dante output's, whole
 /// so the grammar holds (`karta` is feminine, `zariadenie` neuter).
-const WORDS: [(&str, &str); 11] = [
+const WORDS: [(&str, &str); 10] = [
     ("výstup z karty", "výstup do siete Dante"),
-    (
-        "vlastné oneskorenie ovládača",
-        "oneskorenie zariadenia Dante",
-    ),
     (
         "Koľkokrát karta nedostala",
         "Koľkokrát zariadenie Dante nedostalo",
