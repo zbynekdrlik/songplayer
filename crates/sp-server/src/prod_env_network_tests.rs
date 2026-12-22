@@ -247,6 +247,7 @@ fn snv_s_view_names_every_fact() {
         view(&snv()),
         TwoNetworksView {
             dante_ips: Some(vec![s("10.77.7.107")]),
+            bare_nics: vec![],
             physical_enabled: Some(vec![s("Ethernet 4")]),
             physical_up: Some(vec![s("Ethernet 4")]),
             default_routes: Some(vec![s("Ethernet 4")]),
@@ -305,6 +306,29 @@ fn the_audio_outputs_unread_is_one_problem() {
     };
     assert_eq!(codes(&facts), ["unreadable:dante_outputs"]);
     assert_eq!(view(&facts).dante_ips, None);
+}
+
+/// #382: an output whose named adapter holds no address: the PC has a leg
+/// (its rules stand), and the one missing address is named, not passed.
+#[test]
+fn a_named_adapter_with_no_address_is_a_problem_of_its_own() {
+    let facts = NetworkFacts {
+        dante_ips: Some(Vec::new()),
+        bare_nics: vec![s("Dante70")],
+        legs: Vec::new(),
+        ..snv()
+    };
+    assert!(has_leg(&facts));
+    assert_eq!(codes(&facts), ["dante_leg_no_address"]);
+    assert_eq!(view(&facts).bare_nics, [s("Dante70")]);
+    // Beside a leg that is right, still the one problem.
+    let beside = NetworkFacts {
+        bare_nics: vec![s("Dante71")],
+        ..snv()
+    };
+    assert_eq!(codes(&beside), ["dante_leg_no_address"]);
+    assert_eq!(codes(&snv()), Vec::<String>::new());
+    assert!(!has_leg(&NetworkFacts::default()));
 }
 
 #[test]

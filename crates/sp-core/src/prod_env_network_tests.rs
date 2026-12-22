@@ -43,6 +43,12 @@ fn every_problem() -> Vec<(NetProblem, &'static str, &'static str)> {
             "adresu výstupu Dante 10.77.7.107 nemá žiadne sieťové rozhranie tohto počítača",
         ),
         (
+            NetProblem::LegNoAddress { nic: s("Dante70") },
+            "dante_leg_no_address",
+            "sieťová karta „Dante70“, ktorú má zvukový výstup Dante, nemá adresu IP alebo v \
+             počítači nie je",
+        ),
+        (
             NetProblem::LegGateway {
                 nic: s("Dante70"),
                 gateways: vec![s("10.77.7.1")],
@@ -201,6 +207,7 @@ fn a_list_names_each_or_says_none() {
 fn the_view_serializes_every_field_by_name() {
     let view = TwoNetworksView {
         dante_ips: Some(vec![s("10.77.7.107")]),
+        bare_nics: vec![],
         physical_enabled: Some(vec![s("Ethernet 4")]),
         physical_up: Some(vec![s("Ethernet 4")]),
         default_routes: Some(vec![s("Ethernet 4")]),
