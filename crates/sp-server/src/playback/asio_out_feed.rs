@@ -97,20 +97,20 @@ pub(super) fn conceal(
 /// The block fed last: its boundary and its latency, as it was placed.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fed {
-    due_100ns: i64,
-    latency_100ns: i64,
+    pub(super) due_100ns: i64,
+    pub(super) latency_100ns: i64,
 }
 
 /// `next` is the program right after `last`: a slot later, give or take half
 /// of one. Anything else is a jump of the program.
-fn follows(last: Fed, next: Fed) -> bool {
+pub(super) fn follows(last: Fed, next: Fed) -> bool {
     (next.due_100ns - last.due_100ns - SLOT_100NS).abs() < SLOT_100NS / 2
 }
 
 /// Audio is missing between the two: `next` plays over half a slot earlier
 /// against its boundary. A step of the wall moves the stamp and the hand-off
 /// together, so it leaves the latency as it was.
-fn shorter(last: Fed, next: Fed) -> bool {
+pub(super) fn shorter(last: Fed, next: Fed) -> bool {
     last.latency_100ns - next.latency_100ns > SLOT_100NS / 2
 }
 

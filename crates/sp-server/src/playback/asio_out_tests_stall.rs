@@ -330,6 +330,44 @@ fn a_block_dropped_in_a_burst_or_on_a_delayed_output_is_faded_and_counted() {
     assert_eq!(hard(&r), (1, "missing".into()));
 }
 
+/// A hole right behind the first block: the latency the priming set is the
+/// one the next block is held against.
+#[test]
+fn a_boundary_missing_right_after_the_priming_is_counted() {
+    let mut r = Rig::new(300);
+    r.steady(1, 2);
+    r.steady(3, 40);
+    assert_eq!(hard(&r), (1, "missing".into()));
+}
+
+/// The two decisions at their edges: half a slot either way (the grid's
+/// slots are 333 333 or 333 334).
+#[test]
+fn a_jump_and_a_hole_begin_past_half_a_slot() {
+    let fed = |due_100ns, latency_100ns| feed::Fed {
+        due_100ns,
+        latency_100ns,
+    };
+    let half = SLOT / 2;
+    let follows = |gap| feed::follows(fed(T0, 0), fed(T0 + gap, 0));
+    for (gap, yes) in [
+        (SLOT, true),
+        (SLOT + 1, true),
+        (SLOT + half - 1, true),
+        (SLOT + half, false),
+        (SLOT - half + 1, true),
+        (SLOT - half, false),
+        (2 * SLOT, false),
+        (0, false),
+        (-SLOT, false),
+    ] {
+        assert_eq!(follows(gap), yes, "{gap}");
+    }
+    let shorter = |by| feed::shorter(fed(T0, 700_000), fed(T0, 700_000 - by));
+    assert!(shorter(half + 1) && shorter(SLOT));
+    assert!(!shorter(half) && !shorter(0) && !shorter(-SLOT));
+}
+
 /// The program's wall steps: the stamps and the hand-offs jump together,
 /// the ring keeps what it held. No audio is missing: no fault, and the
 /// jump of the program is still under fades.
