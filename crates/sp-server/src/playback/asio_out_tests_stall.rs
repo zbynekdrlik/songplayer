@@ -474,3 +474,41 @@ fn the_worker_waits_a_poll_or_until_the_rings_low_mark() {
     let wants = (left * 10_000 / 96).max(5_000);
     assert!((wait(&mut r, at) - wants).abs() <= 1);
 }
+
+/// #289 review M3: the program's standby silence, and a block that was none,
+/// come with the next stamp: nothing is late and nothing jumps, and the step
+/// between sound and silence still goes out under fades, both ways.
+#[test]
+fn sound_and_silence_on_consecutive_stamps_meet_under_fades() {
+    for substituted in [false, true] {
+        let mut rig = Rig::new(0);
+        for k in 1..40 {
+            while rig.wake + MS < ahead(k) {
+                rig.step(rig.wake + MS, None);
+            }
+            let samples = (!(16..25).contains(&k)).then(|| {
+                (0..1_600)
+                    .flat_map(|i| {
+                        let t = (k * 1_600 + i) as f64 / 48_000.0;
+                        [((t * 100.0 * std::f64::consts::TAU).sin() * 0.5) as f32; 2]
+                    })
+                    .collect()
+            });
+            let block = ProgramBlock {
+                due_100ns: T0 + k * SLOT,
+                substituted: substituted && samples.is_none(),
+                samples,
+            };
+            rig.step(ahead(k), Some(block));
+        }
+        let worst = rig.worst_step();
+        println!("MEASURE asio 96000 substituted {substituted}: {worst}");
+        // The sine's own slope at 96 kHz and a 5 ms fade of it.
+        assert!(worst < 0.5 * (0.0066 + 0.0021), "{worst}");
+        let s = rig.out.snapshot().status;
+        assert_eq!((s.late_blocks, s.hard_recentres, s.underruns), (0, 0, 0));
+        let quiet = rig.silences().into_iter().max().unwrap();
+        // Nine slots, less the change's fades and the resampler's window.
+        assert!((27_000..29_800).contains(&quiet), "{quiet}");
+    }
+}

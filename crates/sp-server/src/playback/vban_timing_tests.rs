@@ -146,13 +146,7 @@ fn sent(out: &VbanOut, ks: &[i64]) -> (Vec<f32>, Vec<i64>) {
         let n = sender.send_block(out, &block(D + k * SLOT, 0.5), &mut sink, &mut clock);
         assert_eq!(n, sink.sent.len() - before, "the silence is counted too");
     }
-    let left = sink
-        .sent
-        .iter()
-        .flat_map(|(_, _, p)| parse_packet(p).samples.into_iter().step_by(2))
-        .map(|x| x as f32 / 8_388_607.0)
-        .collect();
-    (left, sink.sent.iter().map(|s| s.0).collect())
+    (left_of(&sink), sink.sent.iter().map(|s| s.0).collect())
 }
 
 fn steepest(x: &[f32]) -> f32 {
@@ -233,4 +227,117 @@ fn an_output_off_and_on_again_starts_from_silence() {
     assert_eq!(out.status().gaps, 0);
     let first = parse_packet(&sink.sent[0].2).samples;
     assert!(first.iter().all(|&x| x == 0), "nothing of the old block");
+}
+
+/// Block `k` of a 100 Hz sine at half scale (60 degrees a block's end: every
+/// boundary not a multiple of three lies far from zero).
+fn sine(k: i64) -> std::sync::Arc<[f32]> {
+    (0..1_600)
+        .flat_map(|i| {
+            let t = (k * 1_600 + i) as f64 / 48_000.0;
+            [((t * 100.0 * std::f64::consts::TAU).sin() * 0.5) as f32; 2]
+        })
+        .collect()
+}
+
+/// #289 review M3: the program's standby silence, and a block that was none,
+/// come with the next stamp: no hole, and still a step of the sound.
+#[test]
+fn sound_and_silence_on_consecutive_stamps_meet_under_fades() {
+    for rate in [48_000u32, 96_000] {
+        let format = VbanFormat::new(rate, VbanSampleFormat::Int24).unwrap();
+        for (what, silent) in [
+            ("standby", ProgramBlock::silence(0)),
+            ("substituted", ProgramBlock::copied(0, &[])),
+        ] {
+            let out = VbanOut::for_destination(format, 83.333);
+            out.set_config(active_config(&["10.0.0.1:6980"]));
+            let mut clock = FakeClock::at(D - SLOT);
+            let mut sink = RecordingSink::on(&clock);
+            let mut sender = VbanSender::for_out(&out);
+            for k in 0..12 {
+                let samples = (!(4..7).contains(&k)).then(|| sine(k));
+                let block = ProgramBlock {
+                    due_100ns: D + k * SLOT,
+                    substituted: samples.is_none() && silent.substituted,
+                    samples,
+                };
+                sender.send_block(&out, &block, &mut sink, &mut clock);
+            }
+            let left = left_of(&sink);
+            let frames = rate as usize / 30;
+            // The hold is 5 ms: each change shows up to a block later.
+            let into = steepest(&left[4 * frames - 100..6 * frames]);
+            let back = steepest(&left[7 * frames - 100..9 * frames]);
+            println!("MEASURE vban {rate} {what}: into silence {into}, back {back}");
+            // The sine's own slope and a 5 ms fade of it.
+            let most = 0.5 * (0.0132 + 0.0042) * 48_000.0 / rate as f32;
+            assert!(into < most, "{rate} {what}: into silence {into}");
+            assert!(back < most, "{rate} {what}: back {back}");
+            let quiet = &left[5 * frames + frames / 2..7 * frames];
+            assert!(quiet.iter().all(|x| x.abs() < 1e-4), "{rate} {what}");
+            assert_eq!(out.status().gaps, 0, "no hole");
+        }
+    }
+}
+
+/// Silence that goes on is no change: nothing is faded twice, and sound that
+/// goes on is never touched.
+#[test]
+fn only_the_change_itself_is_faded() {
+    let out = VbanOut::for_destination(VbanFormat::PROGRAM, 66.6666);
+    let (left, _) = sent(&out, &[0, 1, 2, 3, 4, 5]);
+    assert!(left[600..].iter().all(|&x| (x - 0.5).abs() < 1e-6));
+}
+
+fn left_of(sink: &RecordingSink) -> Vec<f32> {
+    sink.sent
+        .iter()
+        .flat_map(|(_, _, p)| parse_packet(p).samples.into_iter().step_by(2))
+        .map(|x| x as f32 / 8_388_607.0)
+        .collect()
+}
+
+/// #289 review M4: an output that stops (its entry changed, went off or was
+/// removed) ends in silence: one tail, only as long as the fade, on schedule,
+/// so it is over before the output built in its place sends its first packet.
+#[test]
+fn a_stopped_output_ends_with_one_faded_tail() {
+    use crate::playback::vban_out::run_vban_loop;
+    for (rate, packets) in [(44_100u32, 2), (48_000, 2), (96_000, 2), (192_000, 4)] {
+        let format = VbanFormat::new(rate, VbanSampleFormat::Int24).unwrap();
+        let out = VbanOut::for_destination(format, 83.333);
+        out.set_config(active_config(&["10.0.0.1:6980"]));
+        for k in 0..3 {
+            out.push(block(D + k * SLOT, 0.5));
+        }
+        out.stop();
+        let mut clock = FakeClock::at(D - SLOT);
+        let mut sink = RecordingSink::on(&clock);
+        run_vban_loop(&out, &mut sink, &mut clock);
+        let left = left_of(&sink);
+        let last = left[left.len() - 1].abs();
+        println!("MEASURE vban {rate} stop: the last sample {last}");
+        assert!(last < 1e-6, "{rate}: it ends at {last}");
+        assert!(steepest(&left) < 0.0045, "{rate}: {}", steepest(&left));
+        let per_block = format.packets_per_block();
+        assert_eq!(sink.sent.len(), 3 * per_block + packets, "{rate}");
+        let hold = rate as usize / 200;
+        assert!(packets * format.packet_frames() >= hold, "{rate}: the fade");
+        let first = D + out.timing().first_100ns;
+        assert_eq!(sink.sent[3 * per_block].0, first + 3 * SLOT, "{rate}");
+        assert_eq!(out.status().late_sends, 0, "{rate}");
+    }
+}
+
+#[test]
+fn an_output_that_sent_nothing_has_no_tail() {
+    use crate::playback::vban_out::run_vban_loop;
+    let out = VbanOut::for_destination(VbanFormat::PROGRAM, 66.6666);
+    out.set_config(active_config(&["10.0.0.1:6980"]));
+    out.stop();
+    let mut clock = FakeClock::at(D);
+    let mut sink = RecordingSink::on(&clock);
+    run_vban_loop(&out, &mut sink, &mut clock);
+    assert!(sink.sent.is_empty());
 }
