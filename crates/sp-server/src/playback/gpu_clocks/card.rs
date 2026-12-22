@@ -31,8 +31,9 @@ pub struct Clocks {
     pub reasons: Option<u64>,
 }
 
-/// One NVIDIA card. Every call blocks (a driver call): only the
-/// `gpu-clocks` thread makes them.
+/// One NVIDIA card. Every call blocks (a driver call) and can crash the
+/// process during a driver reset: only the helper process makes them
+/// (`helper.rs`).
 pub trait Card {
     /// Its name, for the log.
     fn name(&self) -> &str;

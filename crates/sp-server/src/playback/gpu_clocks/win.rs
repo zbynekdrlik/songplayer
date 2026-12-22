@@ -280,6 +280,26 @@ impl Card for NvmlCard {
     }
 }
 
+/// A crash of the helper (a driver reset faults `nvml.dll`) shows no dialog:
+/// it could stand on the wall. SongPlayer logs the exit code.
+#[cfg_attr(test, mutants::skip)] // Windows glue
+pub fn no_crash_dialog() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+    };
+    // SAFETY: sets a mode of this process only.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+}
+
+/// Ends this process without running any DLL's exit code (`ExitProcess`
+/// would, and can wait for a lock the stuck driver call holds).
+#[cfg_attr(test, mutants::skip)] // Windows glue
+pub fn terminate(code: u32) {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // SAFETY: the current-process pseudo-handle.
+    unsafe { TerminateProcess(GetCurrentProcess(), code) };
+}
+
 /// `nvml.dll` by its full path in System32, where the driver installs it.
 #[cfg_attr(test, mutants::skip)] // Windows glue
 fn nvml_path() -> Option<PathBuf> {

@@ -39,8 +39,8 @@ pub const REAPPLY_MAX: Duration = Duration::from_secs(3600);
 /// a card that hovers around the set clocks is told once.
 pub const SETTLED: Duration = Duration::from_secs(600);
 
-/// How long one step of the hold's thread may take before its driver call
-/// counts as hung (`status.error` says so, one WARN).
+/// How long the helper may take for an answer before its driver call counts
+/// as hung (`link.rs`: it is killed, one WARN, `status.error`).
 pub const HUNG_AFTER: Duration = Duration::from_secs(10);
 
 /// How far a read may lie from the set clock and still be it, MHz: NVIDIA's
@@ -264,26 +264,26 @@ impl Watch {
     }
 }
 
-/// What the hold's thread looks like to the settings task.
+/// What the helper looks like to SongPlayer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stall {
-    /// Its last step is recent.
+    /// Its last answer is recent.
     Fine,
     /// Its step has taken longer than the bound: a driver call that does not
     /// return; `tell` = the first check that saw it.
     Hung { tell: bool },
-    /// It stepped again after a hung call.
+    /// It answered again after a hung call.
     Back,
 }
 
-/// Follows the age of the hold's last step.
+/// Follows the age of the helper's last answer.
 #[derive(Debug, Default)]
 pub struct StallWatch {
     hung: bool,
 }
 
 impl StallWatch {
-    /// The last step is `age` old; a step may take `bound`.
+    /// The last answer is `age` old; one may take `bound`.
     pub fn check(&mut self, age: Duration, bound: Duration) -> Stall {
         let hung = age > bound;
         match (std::mem::replace(&mut self.hung, hung), hung) {

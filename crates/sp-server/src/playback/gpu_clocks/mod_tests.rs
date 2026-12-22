@@ -1,4 +1,5 @@
-//! #317: the hold's thread and its settings task over a fake card.
+//! #317: the hold's thread and its settings task over a fake card; the
+//! helper is a thread here (`process_tests.rs` runs it as a process).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,6 +9,8 @@ use sp_core::gpu_clocks::{GpuClocksState, SETTING_GPU_CLOCKS_HOLD};
 use tokio::sync::broadcast;
 
 use super::fake::Fake;
+use super::helper::serve;
+use super::link::{Exit, Process, Started};
 use super::{EXIT_WAIT, GpuClocksStore, Parts, SETTINGS_POLL, STEP_EVERY, read_switch, run};
 use crate::db::models::set_setting;
 use crate::exit_wait::wait_ended;
@@ -49,6 +52,38 @@ fn rig(pool: &sqlx::SqlitePool, playing: bool) -> Rig {
     rig_with(pool, playing, Fake::rtx(), Duration::from_secs(60))
 }
 
+/// A helper that is a thread: nothing can kill it.
+struct ThreadHelper(std::thread::JoinHandle<i32>);
+
+impl Process for ThreadHelper {
+    fn exited(&mut self) -> Option<Exit> {
+        self.0.is_finished().then(|| Exit {
+            clean: true,
+            code: "a thread's end".to_string(),
+        })
+    }
+
+    fn kill(&mut self) {}
+}
+
+/// Starts the helper's own code on a thread over `fake`.
+fn thread_helper(fake: &Fake) -> impl FnMut(bool) -> Result<Started, String> + Send + 'static {
+    let fake = fake.clone();
+    move |owed| {
+        // A thread that is stuck cannot be ended: it is left.
+        let stuck = || {};
+        let (asked, input) = std::io::pipe().unwrap();
+        let (output, answers) = std::io::pipe().unwrap();
+        let open = fake.opener();
+        let thread = std::thread::spawn(move || serve(asked, answers, owed, open, stuck));
+        Ok(Started {
+            input: Box::new(input),
+            output: Box::new(output),
+            process: Box::new(ThreadHelper(thread)),
+        })
+    }
+}
+
 /// The rig over `fake`, a step counting as hung after `hung_after`.
 fn rig_with(pool: &sqlx::SqlitePool, playing: bool, fake: Fake, hung_after: Duration) -> Rig {
     let playing = Arc::new(AtomicBool::new(playing));
@@ -56,12 +91,13 @@ fn rig_with(pool: &sqlx::SqlitePool, playing: bool, fake: Fake, hung_after: Dura
     let (shutdown, receiver) = broadcast::channel(1);
     let plays = playing.clone();
     let parts = Parts {
-        open: fake.opener(),
+        launch: thread_helper(&fake),
         playing: move || plays.load(Ordering::Relaxed),
         store,
         step_every: Duration::from_millis(1),
         settings_every: Duration::from_millis(1),
         hung_after,
+        restart_first: Duration::from_millis(1),
     };
     let task = tokio::spawn(run(pool.clone(), parts, receiver));
     Rig {
