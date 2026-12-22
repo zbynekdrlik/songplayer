@@ -74,12 +74,13 @@ export interface AvSyncRun {
   status: AvSyncStatus;
   /** One human line for the assertion message. */
   detail: string;
-  /** True only for a cannot-measure caused by the PICTURE alone
+  /** True for a cannot-measure caused by the PICTURE alone
    * (`unmeasurable_sides == ["video"]`): a still or overlaid video. Another
-   * song may be measurable. An audio-side cannot-measure is never retaken,
-   * because it can be a real audio fault. Neither is anything with dropouts,
-   * which the analysis reports as `fail` even when the picture is
-   * unmeasurable. */
+   * song may be measurable. Also true for a take whose stamp faults the
+   * output did not make (`takeVerdict`, `av-sync-recorder.ts`). An audio-side
+   * cannot-measure is never retaken, because it can be a real audio fault.
+   * Neither is anything with dropouts, which the analysis reports as `fail`
+   * even when the picture is unmeasurable. */
   retakeable: boolean;
 }
 

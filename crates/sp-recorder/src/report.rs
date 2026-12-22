@@ -72,15 +72,50 @@ pub struct SideReport {
     pub arrival: Option<Arrival>,
 }
 
-/// Frames the NDI receiver counted from connect to end, and those it dropped
-/// because the recorder did not take them in time: a gap with drops is the
-/// recorder's, one without came from the sender or the network.
+/// A step of the fleet clock inside the take: both sides' stamps jumped by it
+/// and the frames went on arriving evenly.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ClockStep {
+    pub t_s: f64,
+    pub ms: f64,
+}
+
+/// The faults no clock step explains.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Left {
+    pub picture_missing: u64,
+    pub sound_missing: u64,
+    /// Of every other kind, both sides.
+    pub other: u64,
+}
+
+impl Left {
+    pub fn of(picture: &[(usize, FaultKind)], sound: &[(usize, FaultKind)]) -> Self {
+        let missing = |side: &[(usize, FaultKind)]| {
+            side.iter().filter(|f| f.1 == FaultKind::Missing).count() as u64
+        };
+        let (picture_missing, sound_missing) = (missing(picture), missing(sound));
+        Self {
+            picture_missing,
+            sound_missing,
+            other: (picture.len() + sound.len()) as u64 - picture_missing - sound_missing,
+        }
+    }
+}
+
+/// What the recorder's own side counted. The frames are from the connect on.
+/// The losses are from the first picture and sound on, so the warm-up of the
+/// connection explains no gap: `*_dropped` = the NDI receiver, because the
+/// recorder did not take them in time; `queue_dropped` = pictures lost
+/// because the downscale's queue was full. A gap without a loss here came
+/// from the sender or the network.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Receiver {
     pub video_frames: i64,
     pub audio_frames: i64,
     pub video_dropped: i64,
     pub audio_dropped: i64,
+    pub queue_dropped: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -109,6 +144,8 @@ pub struct Report {
     pub picture: SideReport,
     pub sound: SideReport,
     pub receiver: Receiver,
+    pub clock_steps: Vec<ClockStep>,
+    pub left: Left,
     /// The first [`LISTED_FAULTS`].
     pub faults: Vec<Fault>,
 }
@@ -128,6 +165,8 @@ impl Report {
             picture: SideReport::default(),
             sound: SideReport::default(),
             receiver: Receiver::default(),
+            clock_steps: Vec::new(),
+            left: Left::default(),
             faults: Vec::new(),
         }
     }
@@ -144,6 +183,8 @@ impl Report {
         self.start_100ns = Some(placed.start_100ns);
         self.picture = placed.picture_report;
         self.sound = placed.sound_report;
+        self.clock_steps = placed.clock_steps.clone();
+        self.left = placed.left;
         self.faults = placed.faults.iter().take(LISTED_FAULTS).copied().collect();
         if placed.faults.is_empty() {
             self.status = Status::Clean;

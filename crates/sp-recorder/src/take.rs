@@ -10,7 +10,9 @@
 //! **Counting.** Every slot must hold one picture and exactly 1600 samples.
 //! A hole stays a hole (no picture; silence) and is counted; so is a doubled
 //! slot (its first content stays), a stamp off the grid, and a stamp that
-//! goes back. One sound slot may come in several blocks of one stamp: they
+//! goes back. A step of the fleet clock makes such faults in both sides at
+//! once (`clock`): it is named, and [`Left`] says what it does not explain.
+//! One sound slot may come in several blocks of one stamp: they
 //! follow each other.
 
 use sp_core::genlock::audio::samples_per_boundary;
@@ -18,7 +20,8 @@ use sp_core::genlock::{
     GENLOCK_GRID_FPS, floor_boundary_100ns, grid_boundary_100ns, grid_index_100ns,
 };
 
-use crate::report::{Arrival, Fault, FaultKind, Side, SideReport};
+use crate::clock::{self, Arrived, Found};
+use crate::report::{Arrival, ClockStep, Fault, FaultKind, Left, Side, SideReport};
 
 /// The one sample rate `SP-program` sends.
 pub const SAMPLE_RATE: i32 = 48_000;
@@ -41,6 +44,15 @@ struct Frame<T> {
     data: T,
 }
 
+/// A frame as the counting sees it.
+#[derive(Clone, Copy)]
+struct Seen {
+    slot: i64,
+    on_grid: bool,
+    /// Of what a slot holds: a picture, or samples.
+    amount: usize,
+}
+
 impl<T> Frame<T> {
     fn new(stamp: i64, arrived: i64, data: T) -> Result<Self, String> {
         if !FLEET_STAMPS.contains(&stamp) {
@@ -53,6 +65,21 @@ impl<T> Frame<T> {
             late_100ns: arrived - stamp,
             data,
         })
+    }
+
+    fn arrived(&self) -> Arrived {
+        Arrived {
+            slot: self.slot,
+            late_100ns: self.late_100ns,
+        }
+    }
+
+    fn seen(&self, amount: usize) -> Seen {
+        Seen {
+            slot: self.slot,
+            on_grid: self.on_grid,
+            amount,
+        }
     }
 }
 
@@ -79,6 +106,9 @@ pub struct Placed {
     pub sound_report: SideReport,
     /// Every fault, in time order per side, the pictures first.
     pub faults: Vec<Fault>,
+    pub clock_steps: Vec<ClockStep>,
+    /// The faults no clock step explains.
+    pub left: Left,
 }
 
 /// Samples of one slot.
@@ -103,7 +133,8 @@ impl Take {
         }
     }
 
-    /// A downscaled picture stamped `stamp` that came at `arrived` (UTC, 100 ns).
+    /// A downscaled picture stamped `stamp` that came at `arrived` (100 ns,
+    /// UTC on a clock that does not step during the take).
     pub fn picture(&mut self, stamp: i64, arrived: i64, small: Vec<u8>) -> Result<(), String> {
         let frame = Frame::new(stamp, arrived, small).map_err(|e| format!("picture: {e}"))?;
         self.pictures.push(frame);
@@ -165,43 +196,58 @@ impl Take {
         })?;
         let channels = self.channels.unwrap_or(0);
         let slots = self.slots as usize;
-        let mut faults = Vec::new();
+        let whole = samples_per_slot() * channels;
+        let on_axis = |slot: i64| usize::try_from(slot - first).ok().filter(|&n| n < slots);
+
+        let seen_pictures: Vec<Seen> = self.pictures.iter().map(|f| f.seen(1)).collect();
+        let seen_sound: Vec<Seen> = self.sound.iter().map(|f| f.seen(f.data.len())).collect();
+        let picture_faults = faults(&seen_pictures, first, slots, 1);
+        let sound_faults = faults(&seen_sound, first, slots, whole);
+        let picture_report = report(&self.pictures, on_axis, &picture_faults);
+        let sound_report = report(&self.sound, on_axis, &sound_faults);
+        let at = |side| {
+            move |&(n, kind): &(usize, FaultKind)| Fault {
+                t_s: slot_time_100ns(first, n) as f64 / 1e7,
+                side,
+                kind,
+            }
+        };
+        let all = (picture_faults.iter().map(at(Side::Picture)))
+            .chain(sound_faults.iter().map(at(Side::Sound)))
+            .collect();
+
+        let arrived_pictures: Vec<Arrived> = self.pictures.iter().map(Frame::arrived).collect();
+        let arrived_sound: Vec<Arrived> = self.sound.iter().map(Frame::arrived).collect();
+        let steps = clock::steps(&arrived_pictures, &arrived_sound);
+        let left = if steps.is_empty() {
+            Left::of(&picture_faults, &sound_faults)
+        } else {
+            let pictures = relabelled(&seen_pictures, &steps, |step| step.picture_at);
+            let sound = relabelled(&seen_sound, &steps, |step| step.sound_at);
+            let slots = common_slots(&pictures, &sound, first, slots);
+            Left::of(
+                &faults(&pictures, first, slots, 1),
+                &faults(&sound, first, slots, whole),
+            )
+        };
 
         let mut pictures: Vec<Option<Vec<u8>>> = vec![None; slots];
-        let mut side = Counting::new(Side::Picture, first);
-        for (n, small) in side.inside(self.pictures, slots) {
-            if pictures[n].is_some() {
-                side.fault(n, FaultKind::Doubled);
-            } else {
-                pictures[n] = Some(small);
+        for frame in self.pictures {
+            if let Some(n) = on_axis(frame.slot) {
+                pictures[n].get_or_insert(frame.data);
             }
         }
-        for (n, picture) in pictures.iter().enumerate() {
-            if picture.is_none() {
-                side.fault(n, FaultKind::Missing);
-            }
-        }
-        let picture_report = side.finish(&mut faults);
-
         let mut blocks: Vec<Vec<f32>> = vec![Vec::new(); slots];
-        let mut side = Counting::new(Side::Sound, first);
-        for (n, samples) in side.inside(self.sound, slots) {
-            blocks[n].extend(samples);
-        }
-        let whole = samples_per_slot() * channels;
-        let mut sound = Vec::with_capacity(slots * whole);
-        for (n, block) in blocks.iter_mut().enumerate() {
-            if block.is_empty() {
-                side.fault(n, FaultKind::Missing);
-            } else if block.len() < whole {
-                side.fault(n, FaultKind::Short);
-            } else if block.len() > whole {
-                side.fault(n, FaultKind::Doubled);
+        for frame in self.sound {
+            if let Some(n) = on_axis(frame.slot) {
+                blocks[n].extend(frame.data);
             }
+        }
+        let mut sound = Vec::with_capacity(slots * whole);
+        for block in &mut blocks {
             block.resize(whole, 0.0);
             sound.append(block);
         }
-        let sound_report = side.finish(&mut faults);
 
         Ok(Placed {
             start_100ns: grid_boundary_100ns(first, GENLOCK_GRID_FPS),
@@ -210,80 +256,88 @@ impl Take {
             channels,
             picture_report,
             sound_report,
-            faults,
+            faults: all,
+            clock_steps: steps.iter().map(|step| step.on_axis(first)).collect(),
+            left,
         })
     }
 }
 
-/// One side's counts while it is placed.
-struct Counting {
-    side: Side,
-    first: i64,
-    frames: u64,
-    arrival: Option<Arrival>,
-    faults: Vec<(usize, FaultKind)>,
+/// One side's faults on an axis of `slots` from slot `first`, in time order.
+/// A slot is whole with `whole` of what its frames carry.
+fn faults(side: &[Seen], first: i64, slots: usize, whole: usize) -> Vec<(usize, FaultKind)> {
+    let mut held = vec![0; slots];
+    let mut newest = 0;
+    let mut out = Vec::new();
+    for frame in side {
+        let Some(n) = usize::try_from(frame.slot - first)
+            .ok()
+            .filter(|&n| n < slots)
+        else {
+            continue;
+        };
+        if !frame.on_grid {
+            out.push((n, FaultKind::OffGrid));
+        }
+        if n < newest {
+            out.push((n, FaultKind::OutOfOrder));
+        }
+        newest = newest.max(n);
+        held[n] += frame.amount;
+    }
+    for (n, held) in held.into_iter().enumerate() {
+        if held == 0 {
+            out.push((n, FaultKind::Missing));
+        } else if held < whole {
+            out.push((n, FaultKind::Short));
+        } else if held > whole {
+            out.push((n, FaultKind::Doubled));
+        }
+    }
+    out.sort_by_key(|&(n, _)| n);
+    out
 }
 
-impl Counting {
-    fn new(side: Side, first: i64) -> Self {
-        Self {
-            side,
-            first,
-            frames: 0,
-            arrival: None,
-            faults: Vec::new(),
-        }
-    }
-
-    /// The frames on the axis with their slot on it, in arrival order; the
-    /// faults of a stamp itself are counted here.
-    fn inside<T>(&mut self, frames: Vec<Frame<T>>, slots: usize) -> Vec<(usize, T)> {
-        let mut newest = 0;
-        let mut out = Vec::new();
-        for frame in frames {
-            let Some(n) = usize::try_from(frame.slot - self.first)
-                .ok()
-                .filter(|&n| n < slots)
-            else {
-                continue;
-            };
-            self.frames += 1;
-            self.arrival = Some(Arrival::with(self.arrival, frame.late_100ns));
-            if !frame.on_grid {
-                self.fault(n, FaultKind::OffGrid);
+/// `side` with every clock step taken back: the slots its frames would carry
+/// on a clock that never stepped.
+fn relabelled(side: &[Seen], steps: &[Found], at: impl Fn(&Found) -> usize) -> Vec<Seen> {
+    side.iter()
+        .enumerate()
+        .map(|(i, &frame)| {
+            let off: i64 = (steps.iter().filter(|step| i >= at(step)))
+                .map(|step| step.slots)
+                .sum();
+            Seen {
+                slot: frame.slot - off,
+                ..frame
             }
-            if n < newest {
-                self.fault(n, FaultKind::OutOfOrder);
-            }
-            newest = newest.max(n);
-            out.push((n, frame.data));
-        }
-        out
-    }
+        })
+        .collect()
+}
 
-    fn fault(&mut self, n: usize, kind: FaultKind) {
-        self.faults.push((n, kind));
-    }
+/// The axis up to the last slot both sides reached, at most `slots`: a
+/// forward step ends the take that much earlier.
+fn common_slots(picture: &[Seen], sound: &[Seen], first: i64, slots: usize) -> usize {
+    let last = |side: &[Seen]| side.iter().map(|f| f.slot).max().unwrap_or(first);
+    let reached = last(picture).min(last(sound)) - first;
+    usize::try_from(reached).unwrap_or(0).min(slots)
+}
 
-    /// The side's report; its faults go to `all` in time order.
-    fn finish(mut self, all: &mut Vec<Fault>) -> SideReport {
-        self.faults.sort_by_key(|&(n, _)| n);
-        let count = |kind| self.faults.iter().filter(|f| f.1 == kind).count() as u64;
-        let report = SideReport {
-            frames: self.frames,
-            missing: count(FaultKind::Missing),
-            short: count(FaultKind::Short),
-            doubled: count(FaultKind::Doubled),
-            out_of_order: count(FaultKind::OutOfOrder),
-            off_grid: count(FaultKind::OffGrid),
-            arrival: self.arrival,
-        };
-        all.extend(self.faults.iter().map(|&(n, kind)| Fault {
-            t_s: slot_time_100ns(self.first, n) as f64 / 1e7,
-            side: self.side,
-            kind,
-        }));
-        report
+fn report<T>(
+    side: &[Frame<T>],
+    on_axis: impl Fn(i64) -> Option<usize>,
+    faults: &[(usize, FaultKind)],
+) -> SideReport {
+    let count = |kind| faults.iter().filter(|f| f.1 == kind).count() as u64;
+    let kept = || side.iter().filter(|f| on_axis(f.slot).is_some());
+    SideReport {
+        frames: kept().count() as u64,
+        missing: count(FaultKind::Missing),
+        short: count(FaultKind::Short),
+        doubled: count(FaultKind::Doubled),
+        out_of_order: count(FaultKind::OutOfOrder),
+        off_grid: count(FaultKind::OffGrid),
+        arrival: kept().fold(None, |all, f| Some(Arrival::with(all, f.late_100ns))),
     }
 }
 

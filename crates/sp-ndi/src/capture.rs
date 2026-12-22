@@ -66,7 +66,7 @@ pub(crate) struct CaptureFns {
 }
 
 /// One received picture, valid inside [`NdiCapture::next`]'s closure.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct RawVideo<'a> {
     pub width: i32,
     pub height: i32,
@@ -79,6 +79,22 @@ pub struct RawVideo<'a> {
     /// The UYVY plane (`stride · height` bytes; a UYVA frame's alpha is left
     /// out). Empty for any other FourCC.
     pub uyvy: &'a [u8],
+}
+
+impl RawVideo<'_> {
+    /// Everything but the plane: with a copy of the plane, the picture
+    /// outlives the closure.
+    pub fn head(&self) -> RawVideo<'static> {
+        RawVideo {
+            width: self.width,
+            height: self.height,
+            four_cc: self.four_cc,
+            format_type: self.format_type,
+            stride: self.stride,
+            timecode: self.timecode,
+            uyvy: &[],
+        }
+    }
 }
 
 /// One received sound block, valid inside [`NdiCapture::next`]'s closure.
@@ -96,6 +112,8 @@ pub struct RawAudio<'a> {
 pub enum Captured<'a> {
     Video(RawVideo<'a>),
     Audio(RawAudio<'a>),
+    /// A frame whose own description does not hold: it was not read.
+    Refused(String),
     /// Nothing to record within the wait.
     Nothing,
     /// The SDK lost the connection.
@@ -112,6 +130,31 @@ fn uyvy_len(four_cc: u32, stride: i32, height: i32) -> usize {
         (Ok(stride), Ok(height)) => stride * height,
         _ => 0,
     }
+}
+
+/// `(samples, stride in bytes, channels)` of a planar float block. `Err`: its
+/// planes overlap or are not whole floats, or a number is negative.
+fn sound_layout(
+    no_samples: i32,
+    channel_stride_in_bytes: i32,
+    no_channels: i32,
+) -> Result<(usize, usize, usize), String> {
+    let refused = || {
+        format!(
+            "a sound block of {no_channels} channels, {no_samples} samples and \
+             {channel_stride_in_bytes} bytes from one channel to the next"
+        )
+    };
+    let number = |n: i32| usize::try_from(n).map_err(|_| refused());
+    let layout @ (samples, stride, _) = (
+        number(no_samples)?,
+        number(channel_stride_in_bytes)?,
+        number(no_channels)?,
+    );
+    if stride < samples * size_of::<f32>() || stride % align_of::<f32>() != 0 {
+        return Err(refused());
+    }
+    Ok(layout)
 }
 
 /// A full-bandwidth receiver of one source, read frame by frame.
@@ -223,27 +266,31 @@ impl NdiCapture {
                 out
             }
             FRAME_TYPE_AUDIO => {
-                let samples = usize::try_from(audio.no_samples).unwrap_or(0);
-                let stride = usize::try_from(audio.channel_stride_in_bytes).unwrap_or(0);
-                let channels = usize::try_from(audio.no_channels).unwrap_or(0);
-                let planes = if audio.p_data.is_null() {
-                    Vec::new()
-                } else {
-                    (0..channels)
-                        // SAFETY: planar float, one plane of `no_samples` per
-                        // channel, `channel_stride_in_bytes` apart, valid
-                        // until the frame is freed below.
-                        .map(|c| unsafe {
-                            let plane = audio.p_data.cast::<u8>().add(c * stride).cast::<f32>();
-                            std::slice::from_raw_parts(plane, samples)
-                        })
-                        .collect()
-                };
-                let out = take(Captured::Audio(RawAudio {
-                    sample_rate: audio.sample_rate,
-                    timecode: audio.timecode,
-                    planes,
-                }));
+                let layout = sound_layout(
+                    audio.no_samples,
+                    audio.channel_stride_in_bytes,
+                    audio.no_channels,
+                );
+                let out = take(match layout {
+                    Err(refused) => Captured::Refused(refused),
+                    Ok(_) if audio.p_data.is_null() => {
+                        Captured::Refused("a sound block without data".into())
+                    }
+                    Ok((samples, stride, channels)) => Captured::Audio(RawAudio {
+                        sample_rate: audio.sample_rate,
+                        timecode: audio.timecode,
+                        planes: (0..channels)
+                            // SAFETY: planar float, one plane of `samples`
+                            // per channel, `stride` bytes apart and at least
+                            // that long (`sound_layout`), valid until the
+                            // frame is freed below.
+                            .map(|c| unsafe {
+                                let plane = audio.p_data.cast::<u8>().add(c * stride).cast::<f32>();
+                                std::slice::from_raw_parts(plane, samples)
+                            })
+                            .collect(),
+                    }),
+                });
                 // SAFETY: the frame this capture returned, freed once.
                 unsafe { (self.fns.free_audio)(self.recv, &audio) };
                 out

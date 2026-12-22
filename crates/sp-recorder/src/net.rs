@@ -1,8 +1,13 @@
 //! NDI must never appear on the Dante network. The recorder connects to one
 //! address, refused beforehand when it lies there, and reads its own
 //! process's endpoints while it runs: one in that subnet ends the take.
+//!
+//! An IPv6 socket counts by the IPv4 address it is mapped to
+//! (`::ffff:a.b.c.d`). A native IPv6 address lies in no IPv4 subnet, so it is
+//! not judged: the source is given by its IPv4 address, and SongPlayer's own
+//! Dante guard judges by IPv4 subnets too.
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::str::FromStr;
 
 /// An IPv4 subnet, `a.b.c.d/bits`.
@@ -59,16 +64,25 @@ pub fn check_url(url: &str, forbidden: Option<Subnet>) -> Result<(), String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Endpoint {
     pub protocol: &'static str,
-    pub local: SocketAddrV4,
+    pub local: SocketAddr,
     /// A TCP connection's other end.
-    pub remote: Option<SocketAddrV4>,
+    pub remote: Option<SocketAddr>,
+}
+
+/// The IPv4 address `ip` is or is mapped to.
+fn as_v4(ip: IpAddr) -> Option<Ipv4Addr> {
+    match ip {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(ip) => ip.to_ipv4_mapped(),
+    }
 }
 
 /// The first endpoint with an end in `subnet`, named.
 pub fn in_subnet(endpoints: &[Endpoint], subnet: Subnet) -> Option<String> {
-    let hit = endpoints.iter().find(|e| {
-        subnet.contains(*e.local.ip()) || e.remote.is_some_and(|r| subnet.contains(*r.ip()))
-    })?;
+    let inside = |end: SocketAddr| as_v4(end.ip()).is_some_and(|ip| subnet.contains(ip));
+    let hit = endpoints
+        .iter()
+        .find(|e| inside(e.local) || e.remote.is_some_and(inside))?;
     let remote = hit.remote.map_or(String::new(), |r| format!(" to {r}"));
     Some(format!(
         "NDI on the forbidden network {subnet}: {} {}{remote}",
@@ -76,58 +90,74 @@ pub fn in_subnet(endpoints: &[Endpoint], subnet: Subnet) -> Option<String> {
     ))
 }
 
-/// This process's IPv4 endpoints, from Windows' own tables.
+/// This process's IPv4 and IPv6 endpoints, from Windows' own tables.
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)] // Windows only; its own test runs in Build (Windows)
 pub fn own_endpoints() -> Result<Vec<Endpoint>, String> {
+    use std::net::{Ipv6Addr, SocketAddrV6};
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCPROW_OWNER_PID, MIB_UDPROW_OWNER_PID,
-        TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+        GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+        MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
     };
-    use windows::Win32::Networking::WinSock::AF_INET;
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
     let pid = std::process::id();
-    let family = u32::from(AF_INET.0);
+    let (v4, v6) = (u32::from(AF_INET.0), u32::from(AF_INET6.0));
     // Both in network byte order; the port in the low 16 bits.
-    let address = |ip: u32, port: u32| {
-        SocketAddrV4::new(Ipv4Addr::from(u32::from_be(ip)), u16::from_be(port as u16))
+    let port = |port: u32| u16::from_be(port as u16);
+    let address = |ip: u32, p: u32| {
+        SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(u32::from_be(ip)), port(p)))
     };
-    // SAFETY: `table` hands a buffer of `size` bytes; both calls write at
-    // most that and return the rows of the type named here.
+    let address6 = |ip: [u8; 16], scope: u32, p: u32| {
+        SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::from(ip), port(p), 0, scope))
+    };
+    // SAFETY (all four): `table` hands a buffer of `size` bytes; the calls
+    // write at most that and return the rows of the type named here.
     let udp: Vec<MIB_UDPROW_OWNER_PID> = table("GetExtendedUdpTable", |buffer, size| unsafe {
-        GetExtendedUdpTable(Some(buffer), size, false, family, UDP_TABLE_OWNER_PID, 0)
+        GetExtendedUdpTable(Some(buffer), size, false, v4, UDP_TABLE_OWNER_PID, 0)
+    })?;
+    let udp6: Vec<MIB_UDP6ROW_OWNER_PID> = table("GetExtendedUdpTable6", |buffer, size| unsafe {
+        GetExtendedUdpTable(Some(buffer), size, false, v6, UDP_TABLE_OWNER_PID, 0)
     })?;
     let tcp: Vec<MIB_TCPROW_OWNER_PID> = table("GetExtendedTcpTable", |buffer, size| unsafe {
-        GetExtendedTcpTable(
-            Some(buffer),
-            size,
-            false,
-            family,
-            TCP_TABLE_OWNER_PID_ALL,
-            0,
-        )
+        GetExtendedTcpTable(Some(buffer), size, false, v4, TCP_TABLE_OWNER_PID_ALL, 0)
     })?;
-    let udp = udp
-        .iter()
-        .filter(|r| r.dwOwningPid == pid)
-        .map(|r| Endpoint {
-            protocol: "UDP",
-            local: address(r.dwLocalAddr, r.dwLocalPort),
-            remote: None,
-        });
-    let tcp = tcp
-        .iter()
-        .filter(|r| r.dwOwningPid == pid)
-        .map(|r| Endpoint {
-            protocol: "TCP",
-            local: address(r.dwLocalAddr, r.dwLocalPort),
-            remote: Some(address(r.dwRemoteAddr, r.dwRemotePort)),
-        });
-    Ok(udp.chain(tcp).collect())
+    let tcp6: Vec<MIB_TCP6ROW_OWNER_PID> = table("GetExtendedTcpTable6", |buffer, size| unsafe {
+        GetExtendedTcpTable(Some(buffer), size, false, v6, TCP_TABLE_OWNER_PID_ALL, 0)
+    })?;
+    let mut own = Vec::new();
+    let mut add = |owner: u32, protocol, local, remote| {
+        if owner == pid {
+            own.push(Endpoint {
+                protocol,
+                local,
+                remote,
+            });
+        }
+    };
+    for r in &udp {
+        let local = address(r.dwLocalAddr, r.dwLocalPort);
+        add(r.dwOwningPid, "UDP", local, None);
+    }
+    for r in &udp6 {
+        let local = address6(r.ucLocalAddr, r.dwLocalScopeId, r.dwLocalPort);
+        add(r.dwOwningPid, "UDP", local, None);
+    }
+    for r in &tcp {
+        let local = address(r.dwLocalAddr, r.dwLocalPort);
+        let remote = address(r.dwRemoteAddr, r.dwRemotePort);
+        add(r.dwOwningPid, "TCP", local, Some(remote));
+    }
+    for r in &tcp6 {
+        let local = address6(r.ucLocalAddr, r.dwLocalScopeId, r.dwLocalPort);
+        let remote = address6(r.ucRemoteAddr, r.dwRemoteScopeId, r.dwRemotePort);
+        add(r.dwOwningPid, "TCP", local, Some(remote));
+    }
+    Ok(own)
 }
 
 /// Read one of the IP helper's tables: a `u32` row count, then the rows, all
-/// of `u32` fields.
+/// of `u32` and byte fields.
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)] // Windows only, as own_endpoints
 fn table<Row: Copy>(
@@ -155,7 +185,7 @@ fn table<Row: Copy>(
         if count * size_of::<Row>() > std::mem::size_of_val(rows) {
             return Err(format!("{name}: {count} rows do not fit its buffer"));
         }
-        // SAFETY: `count` rows of plain `u32` fields lie in `rows` (checked
+        // SAFETY: `count` rows of plain `u32` and byte fields lie in `rows` (checked
         // above), aligned as `u32` (asserted above).
         return Ok(
             unsafe { std::slice::from_raw_parts(rows.as_ptr().cast::<Row>(), count) }.to_vec(),

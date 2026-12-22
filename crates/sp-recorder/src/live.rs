@@ -12,6 +12,7 @@ use sp_ndi::{Captured, NdiCapture, NdiLib, NdiRuntime, RawVideo};
 use crate::args::Args;
 use crate::report::{Receiver, Report};
 use crate::take::Take;
+use crate::worker::{QUEUED_PICTURES, Worker};
 use crate::{mkv, net, picture};
 
 /// Both sides must flow this soon after the connect.
@@ -87,6 +88,34 @@ fn utc_100ns() -> i64 {
     now.map_or(0, |d| (d.as_nanos() / 100) as i64)
 }
 
+/// A picture on its way to the downscale: a copy of its plane.
+struct Job {
+    head: RawVideo<'static>,
+    arrived: i64,
+    plane: Vec<u8>,
+}
+
+/// A picture back from it, and its plane's buffer for the next one.
+struct Done {
+    stamp: i64,
+    arrived: i64,
+    small: Result<Vec<u8>, String>,
+    plane: Vec<u8>,
+}
+
+fn downscale(job: Job) -> Done {
+    let raw = RawVideo {
+        uyvy: &job.plane,
+        ..job.head
+    };
+    Done {
+        stamp: raw.timecode,
+        arrived: job.arrived,
+        small: small(&raw),
+        plane: job.plane,
+    }
+}
+
 /// This process never competes with the app it measures.
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)] // Windows only
@@ -144,6 +173,18 @@ pub fn run(args: &Args) -> Report {
 }
 
 #[cfg_attr(test, mutants::skip)] // needs an NDI runtime and a source
+fn endpoints_clear(args: &Args, report: &mut Report) -> Result<(), String> {
+    let Some(subnet) = args.off_subnet else {
+        return Ok(());
+    };
+    report.endpoint_reads += 1;
+    match net::in_subnet(&net::own_endpoints()?, subnet) {
+        Some(hit) => Err(hit),
+        None => Ok(()),
+    }
+}
+
+#[cfg_attr(test, mutants::skip)] // needs an NDI runtime and a source
 fn record(args: &Args, report: &mut Report) -> Result<Take, String> {
     below_normal()?;
     net::check_url(&args.url, args.off_subnet)?;
@@ -156,38 +197,63 @@ fn record(args: &Args, report: &mut Report) -> Result<Take, String> {
     let mut receiver = NdiCapture::connect(runtime, &args.source, &args.url, "SongPlayer A/V gate")
         .map_err(|e| format!("connecting to {} at {}: {e}", args.source, args.url))?;
 
+    let worker = Worker::start(QUEUED_PICTURES, downscale)
+        .map_err(|e| format!("starting the downscale thread: {e}"))?;
+    let mut spare: Vec<Vec<u8>> = Vec::new();
+
     let started = Instant::now();
+    // The arrivals run on the monotonic clock: a step of the PC's clock must
+    // show in the stamps against them (`clock`).
+    let started_utc = utc_100ns();
+    let now = || started_utc + (started.elapsed().as_nanos() / 100) as i64;
     let mut flowing: Option<Instant> = None;
     let mut read_at: Option<Instant> = None;
     let mut take = Take::new(args.seconds);
+    // What the receiver had dropped when both sides began to flow.
+    let mut before = (0, 0);
     loop {
-        if let Some(subnet) = args.off_subnet
-            && read_at.is_none_or(|at| at.elapsed() >= ENDPOINTS_EVERY)
-        {
+        if read_at.is_none_or(|at| at.elapsed() >= ENDPOINTS_EVERY) {
             read_at = Some(Instant::now());
-            report.endpoint_reads += 1;
-            if let Some(hit) = net::in_subnet(&net::own_endpoints()?, subnet) {
-                return Err(hit);
-            }
+            endpoints_clear(args, report)?;
         }
-        receiver.next(CAPTURE_WAIT_MS, |frame| match frame {
-            Captured::Video(raw) => take.picture(raw.timecode, utc_100ns(), small(&raw)?),
-            Captured::Audio(raw) => {
-                take.sound(raw.timecode, utc_100ns(), raw.sample_rate, &raw.planes)
+        let queued = receiver.next(CAPTURE_WAIT_MS, |frame| match frame {
+            Captured::Video(raw) => {
+                let mut plane = spare.pop().unwrap_or_default();
+                plane.clear();
+                plane.extend_from_slice(raw.uyvy);
+                worker.push(Job {
+                    head: raw.head(),
+                    arrived: now(),
+                    plane,
+                })
             }
-            Captured::Nothing => Ok(()),
+            Captured::Audio(raw) => take
+                .sound(raw.timecode, now(), raw.sample_rate, &raw.planes)
+                .map(|()| true),
+            Captured::Refused(why) => Err(why),
+            Captured::Nothing => Ok(true),
             Captured::Lost => Err("the NDI connection was lost".to_string()),
         })?;
+        for done in worker.done() {
+            take.picture(done.stamp, done.arrived, done.small?)?;
+            spare.push(done.plane);
+        }
         let (total, dropped) = receiver.performance();
+        if flowing.is_none() {
+            before = (dropped.video_frames, dropped.audio_frames);
+            if take.seen() == (true, true) {
+                flowing = Some(Instant::now());
+            }
+        } else if !queued {
+            report.receiver.queue_dropped += 1;
+        }
         report.receiver = Receiver {
             video_frames: total.video_frames,
             audio_frames: total.audio_frames,
-            video_dropped: dropped.video_frames,
-            audio_dropped: dropped.audio_frames,
+            video_dropped: dropped.video_frames - before.0,
+            audio_dropped: dropped.audio_frames - before.1,
+            ..report.receiver
         };
-        if flowing.is_none() && take.seen() == (true, true) {
-            flowing = Some(Instant::now());
-        }
         match step(
             started.elapsed(),
             flowing.map(|at| at.elapsed()),
@@ -197,10 +263,16 @@ fn record(args: &Args, report: &mut Report) -> Result<Take, String> {
             args.seconds,
         ) {
             Step::Go => {}
-            Step::Finish => return Ok(take),
+            Step::Finish => break,
             Step::Fail(reason) => return Err(reason),
         }
     }
+    // Once more after the last frame, with the receiver still open.
+    endpoints_clear(args, report)?;
+    for done in worker.finish()? {
+        take.picture(done.stamp, done.arrived, done.small?)?;
+    }
+    Ok(take)
 }
 
 #[cfg(test)]

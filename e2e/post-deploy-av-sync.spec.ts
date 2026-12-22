@@ -15,20 +15,23 @@
  * built by CI's Build (Windows) job, `SP_PROGRAM_RECORDER`); no OBS takes
  * part. It places sound and picture by SongPlayer's own NDI stamps alone, so
  * no receiver buffer can move one against the other, and it counts every
- * stamp that is missing, short, doubled, out of order or off the grid. Any
- * one of them fails the gate, as a dropout does. A recorder that cannot
+ * stamp that is missing, short, doubled, out of order or off the grid. One
+ * that the output made fails the gate, as a dropout does. A recorder that cannot
  * connect, or gets no picture or no sound, is a failure that names it. It
  * connects to the address SongPlayer's own status lists, and it fails when
  * NDI appears on the Dante network (`av-sync-recorder.ts`).
  *
  * Takes: a take is repeated (up to MAX_TAKES in total, and only while the
- * time budget allows a full take) in two cases only:
+ * time budget allows a full take) in these cases only:
  * - the song changed during it;
  * - it was unmeasurable because of the PICTURE alone (a still or overlaid
  *   video). The playlist is skipped to the next song first; the skip moves
- *   the playlist position and is not undone.
- * A take that FAILS is never repeated, and neither is an unmeasurable AUDIO
- * side or a stamp fault. Dropouts are reported as a FAIL even when the
+ *   the playlist position and is not undone;
+ * - every stamp fault in it has a cause outside the output: the recorder lost
+ *   those frames itself, or the fleet's clock stepped (`takeVerdict`). The
+ *   song stays.
+ * The last take must pass whatever the cause was. A take that FAILS is never repeated, and neither is an unmeasurable AUDIO
+ * side or any other stamp fault. Dropouts are reported as a FAIL even when the
  * picture is unmeasurable.
  *
  * Program discipline (CLAUDE.md): the program goes to a baseline scene whose
@@ -380,6 +383,7 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
         // `undefined` until the take has a verdict; an error on the way keeps
         // its files.
         let taken: AvSyncRun | null | undefined;
+        let stampsClean = false;
         const evidence = new Evidence(path.join(testInfo.outputDir, "av-sync-evidence"), take);
         try {
           // 4. Record SP-program.
@@ -398,6 +402,8 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
           );
           const stamps = classifyRecorderRun(recorded.code, recorded.stdout);
           if (stamps.status === "failed") throw new Error(`A/V gate: ${stamps.detail}`);
+
+          stampsClean = stamps.status === "clean";
 
           // 5. Analyse against the originals. Every number goes to the CI log.
           let analysis: AvSyncRun | null = null;
@@ -442,7 +448,7 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
           console.log(`A/V gate: no time budget left for another take after take ${take}`);
           break;
         }
-        if (verdict !== null) {
+        if (verdict !== null && stampsClean) {
           // The picture was unmeasurable but the audio matched: try another song.
           assertNotTornDown("a song skip");
           const skip = await request.post(`/api/v1/playback/${playlistId}/skip`);
