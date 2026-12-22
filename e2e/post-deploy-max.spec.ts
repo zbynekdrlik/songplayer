@@ -125,6 +125,7 @@ test.describe("SP-program-MAX (#223 S2)", () => {
         `p99 own draw ${second.fhd.draw_us_p99} us + send ${second.fhd.send_us_p99} us ` +
         `(#251 step 2: drawn from MAX's upload, in MAX's compose)`,
     );
+    console.log(`[#272 max] the sends' grid ${JSON.stringify(second.arena)}`);
     // #365: a PC with no display refresh to pace on (its primary dark, Arena
     // on no display) is not judged on the grid.
     const wallResp = await request.get("/api/v1/wall");

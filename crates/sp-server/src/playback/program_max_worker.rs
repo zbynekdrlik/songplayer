@@ -799,6 +799,8 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
             log_vblank(self.out.record_vblank_state(v.state(now)), &**v);
             v.grid(now)
         });
+        // #272: Arena's own frames, where they can be read.
+        let grid = self.out.arena.choose(grid, now);
         // #251 step 4: the SP-program video side waits on the same grid.
         self.out.video.publish_grid(grid, now);
         let send_phase = self.out.vblank_phase();

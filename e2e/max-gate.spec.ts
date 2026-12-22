@@ -6,6 +6,8 @@
 
 import { test, expect } from "@playwright/test";
 import {
+  ARRIVAL_SLACK_US,
+  ArenaStatus,
   COMPOSE_PHASE_SLACK_US,
   FhdStatus,
   MAX_SLOT_REPICKS,
@@ -32,6 +34,20 @@ function fhd(submitted: number): FhdStatus {
     send_us_p99: 500,
   };
 }
+
+/** #272: no wall-bridge, the display's grid. */
+const ON_DISPLAY: ArenaStatus = {
+  grid: "display",
+  engine: "unreachable",
+  offset_us: 12_200,
+  arrival_age_ms: null,
+  period_ns: 0,
+  send_to_arrival_us_p1: 0,
+  send_to_arrival_us_p50: 0,
+  send_to_arrival_us_p99: 0,
+  steps: 0,
+  source_changes: 0,
+};
 
 /** A box where MAX runs: the RTX, 3840×2160, `running`. */
 function running(submitted: number): MaxStatus {
@@ -68,6 +84,7 @@ function running(submitted: number): MaxStatus {
     spout_name: "SP-program-MAX",
     adapter: "NVIDIA GeForce RTX 3070 Ti",
     fhd: fhd(submitted),
+    arena: ON_DISPLAY,
   };
 }
 
@@ -350,5 +367,80 @@ test.describe("SP-program (1920x1080) Spout gate (#239)", () => {
       "state",
       "submitted",
     ]);
+  });
+});
+
+/** resolume-snv on Arena's own frames: 59.993 Hz, the box's settings (send
+ *  19 ms, compose 13 ms): 12.2 − 19 ms = 9 869 us before the picture. */
+function onArena(submitted: number, arena: Partial<ArenaStatus> = {}): MaxStatus {
+  return {
+    ...running(submitted),
+    vblank_period_ns: 16_668_611,
+    vblank_phase_us: 19_000,
+    send_phase_us_p50: 2_340,
+    arena: {
+      ...ON_DISPLAY,
+      grid: "arena",
+      engine: "ok",
+      arrival_age_ms: 40,
+      period_ns: 16_668_611,
+      send_to_arrival_us_p1: 8_000,
+      send_to_arrival_us_p50: 9_850,
+      send_to_arrival_us_p99: 12_400,
+      ...arena,
+    },
+  };
+}
+
+test.describe("the sends on Arena's own frames (#272)", () => {
+  test("they pass with every grid check judged", () => {
+    expect(maxGateFailures(onArena(100), onArena(130))).toEqual([]);
+    const off = {
+      ...onArena(130),
+      send_off_grid: 42,
+      send_phase_us_p50: 9_000,
+      compose_phase_us_p50: 5_000,
+      slot_repicks: 4,
+    };
+    expect(maxGateFailures(onArena(100), off)).toEqual([
+      "2 boundaries were sent off the grid of Arena's frames",
+      "the Spout sends start 9000 us after the vblank (median), not at the 19000 us phase (2331 us into the refresh)",
+      "the MAX composes start 5000 us after the vblank (median), not at the 13000 us compose phase",
+      "the send slot was picked anew 2 times between the reads",
+    ]);
+  });
+
+  test("a display that does not tick is no fault, and excuses nothing", () => {
+    const dark = { ...onArena(130), vblank_state: "not_ticking" };
+    expect(maxGateFailures(onArena(100), dark)).toEqual([]);
+    const failing = { ...dark, compose_phase_us_p50: 5_000 };
+    expect(maxGateFailures(onArena(100), failing, "no_display_output")).toHaveLength(1);
+  });
+
+  test("sends away from where Arena's pictures ask for them fail", () => {
+    expect(ARRIVAL_SLACK_US).toBe(1_500);
+    const at = (us: number) =>
+      maxGateFailures(onArena(100), onArena(130, { send_to_arrival_us_p50: us }));
+    expect(at(8_370)).toEqual([]);
+    expect(at(11_360)).toEqual([]);
+    expect(at(4_500)).toEqual([
+      "the Spout sends start 4500 us before Arena's next picture (median), not 9869 us",
+    ]);
+    expect(at(11_400)).toHaveLength(1);
+    // Around the refresh: asked 200 us, measured 16 500.
+    const near = { ...onArena(130, { offset_us: 2_531, send_to_arrival_us_p50: 16_500 }) };
+    expect(maxGateFailures(onArena(100), near)).toEqual([]);
+  });
+
+  test("nothing measured yet, or the display's grid, is not judged by the pictures", () => {
+    const none = { send_to_arrival_us_p50: 0, send_to_arrival_us_p99: 0 };
+    expect(maxGateFailures(onArena(100), onArena(130, none))).toEqual([]);
+    const display = { grid: "display", send_to_arrival_us_p50: 4_000 };
+    expect(maxGateFailures(onArena(100), onArena(130, display))).toEqual([]);
+  });
+
+  test("the mock's block has the server's fields", async ({ request }) => {
+    const program = await (await request.get("/api/v1/program")).json();
+    expect(Object.keys(program.max.arena).sort()).toEqual(Object.keys(ON_DISPLAY).sort());
   });
 });
