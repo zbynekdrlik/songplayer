@@ -34,7 +34,7 @@ One setting, `audio_outputs`: a JSON list. Each entry has these fields:
 | `type` | `vban` \| `asio` (later types extend the enum) |
 | `enabled` | bool |
 | `rate` | `"network"` (default) or a fixed rate in Hz (44100, 48000, 88200, 96000, 192000) |
-| `delay_ms` | extra delay, 0..=2000, default 0, for lip-sync alignment of this destination |
+| `delay_ms` | time from the picture's stamp to the sound leaving the device, 0..=2500 with fractions, default 85 (since #289 step 4; before, an extra delay on top of a hidden one) |
 | `vban` | `{host, port, stream_name, format: int16 \| int24 \| float32}` (type `vban`) |
 | `asio` | `{driver: "<registered ASIO driver name>", channels: [left_index, right_index]}` (type `asio`) |
 

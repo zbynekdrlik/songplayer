@@ -8,7 +8,7 @@
 //! - `program` (`SP-program`): `filled` (a real source's boundary filled,
 //!   `health.filled_owned`), `resync` (`health.resyncs_owned`: one over a
 //!   real source's boundaries) and `coalesced` (a boundary the sender's full
-//!   queue dropped: never served, VBAN has no gap detection) are losses;
+//!   queue dropped: never served; a VBAN output counts it as a `gap`) are losses;
 //!   `late_dropped`, `vban_feed_late`
 //!   (`health.timing.vban_feed_late_over_budget`), `limited` (the limiter
 //!   outside a fade) and `ndi_late` (boundaries taken over a slot late, from

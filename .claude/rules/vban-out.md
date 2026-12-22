@@ -107,8 +107,7 @@ sender, and its 48 kHz INT24 bytes are #210's.
   (48 kHz INT24 with no delay, FOH's; #233: each destination's format,
   packet count and delay, `audio-outputs.md`).
   It sends packet k of boundary B at `due(B) + L + k·1e7/240` (100 ns, floored:
-  0, 41 666, 83 333, …, 291 666). L is TWO slots (`VBAN_SEND_LATENCY_100NS` =
-  666 666). It was one slot at first; the 26.9.2026 FOH capture (VB-Matrix stream 6,
+  0, 41 666, 83 333, …, 291 666). L was TWO slots, 666 666 (now `Timing::first_100ns`, below). It was one slot at first; the 26.9.2026 FOH capture (VB-Matrix stream 6,
   5 min) showed 0.5 % late sends and Overload +11 / Underrun +14 against cg's +3 / +7,
   because a program block arrived only after the source submit AND the `SP-program`
   NDI submit (each up to ~20 ms p99; since the #210 fix the program's NDI submit
@@ -118,9 +117,9 @@ sender, and its 48 kHz INT24 bytes are #210's.
   past the 3-slot grace or a real stall — never at a fleet date step since
   #224 part 2 (below). If the box capture shows
   `late_sends` climbing there, re-measure the block arrival lead before raising L again.
-- Residual: a program RESYNC (> 8 missed slots) skips stamps. VBAN then has a
-  time gap while its counter stays contiguous, and the receiver sees an
-  underrun, not a counter loss.
+- A program RESYNC (> 8 missed slots) skips stamps. The counter stays
+  contiguous, so the receiver sees an underrun, not a loss; the hole is faded
+  and counted in `gaps` (#289 step 4, below).
 - The thread is an MMCSS "Pro Audio" thread at `AVRT_PRIORITY_HIGH` for its
   whole life (#210 part 2, `mmcss::join_pro_audio`; below), with the 1 ms
   multimedia timer. When MMCSS refuses it, it falls back to
@@ -135,8 +134,8 @@ sender, and its 48 kHz INT24 bytes are #210's.
   not, the wall would go stale while the output is off, and the first packets
   after enabling would burst or stall. That is the same cadence as the
   program and the pacer walls, so a UTC step slews in at the same rate — one
-  clock domain. A packet's wait is capped at 4 × L = 8 slots
-  (`VBAN_MAX_WAIT_100NS`; #233: plus the output's delay, slept in steps of
+  clock domain. A packet's wait is capped at the delay + 6 slots
+  (`Timing::max_wait_100ns`; slept in steps of
   at most 7 slots, `VBAN_SLEEP_STEP_100NS` / `sleep_until`, so a step plus
   an oversleep of under a slot passes at most 8 boundaries, the wall's tick
   cap per read), so a clock mismatch never parks the thread. A FOH wait
@@ -145,28 +144,17 @@ sender, and its 48 kHz INT24 bytes are #210's.
   cuts and standby. While the output is disabled or has no resolved target,
   nothing is encoded or sent and the counter does not move.
 
-## The low-latency switch (#289 step 1, `audio_low_latency`)
+## When a packet leaves (#289 step 4)
 
-Default OFF (everything above). ON (`audio-outputs.md`, "The low-latency
-switch"), each VBAN output is rebuilt with `VbanOut::for_entry_at(entry,
-rate, true)`:
-
-- L = 15 ms (`VBAN_SEND_LATENCY_LOW_100NS` = 150 000,
-  `base_send_latency_100ns(low)`), so packet k goes at `due + 15 ms + delay
-  + offset(k)` (`send_latency_in`). Today's box hand-off (≤ 10 ms in steady
-  state) is inside it; a block handed over later than 15 ms sends its
-  past-due packets back to back, counted in that output's `late_sends`.
-- The wait cap keeps its relation to L: 4 × L = 60 ms + the delay
-  (`max_wait_in`); a block taken at its boundary still waits at most
-  L + 29.2 ms for its last 48 kHz packet. The queue bound (the program
-  queue's 10 + the delay's slots), the 7-slot sleep step and the 100 ms
-  idle wait do not depend on L (a const assert pins the idle wait under 8 ×
-  the low L too).
-- A converting destination (≠ 48 kHz) starts its FIFO empty and tops the
-  converter's short first call up once (`vban_rate.rs`): FOH at 96 kHz
-  leaves 15 + 2.708 ms after its boundary instead of 66.7 + 16.7 ms.
-- `health.timing.vban_feed_late_over_budget` stays on the OFF L (66.7 ms).
-- Tests: `vban_out_tests_latency.rs`.
+`delay_ms` counts from the block's stamp to its first sample leaving the PC
+(`audio-outputs.md`, step 4). Packet k goes at `stamp + delay − the converter
+− the splice's 5 ms hold + offset(k)` (`vban_timing.rs::Timing`), so the L in
+this file is that first offset: 61.7 ms for the 66.667 ms the old outputs were
+moved to. The wait cap is the delay + 6 slots in at most 12 sleeps
+(`VBAN_WAIT_STEPS`). The samples go through the splice, so a stream starts
+faded in and a stamp that does not follow is faded out and in; a hole forward
+is counted in `vban.gaps` and filled with silence while its packets are still
+due. The low-latency switch is deleted.
 
 ## Wire format (verified against VB-Audio "VBAN Protocol Specifications" rev. 13)
 
@@ -208,7 +196,7 @@ format, pinned against a copy of the 0.72.0 encoder by
 - `GET /api/v1/program` and the cut answer carry each VBAN entry's
   telemetry under `outputs[i].vban` (#233; the top-level `vban` is gone):
   `{enabled, running (the thread is alive), stream_name, blocks_sent (#233),
-  packets_sent, send_errors, blocks_dropped, blocks_substituted, late_blocks, thin_margins (#289 step 3), late_sends
+  packets_sent, send_errors, blocks_dropped, blocks_substituted, late_blocks, thin_margins (#289 step 3), gaps (step 4), late_sends
   (> 2 ms after due), late_max_us, late_events[{utc_ms, late_us}] (#210 part
   2, below), send_interval_p99_us (last 1200 intervals), frame_counter,
   slew_owed_us (#224 part 2), targets[{target, addr, error}]}`. The API
@@ -245,8 +233,8 @@ What makes a FOH block late is named on the box, per boundary, by the
   `vban_feed_late_over_10ms` (`VBAN_FEED_SLOW_US`, a trend figure) and
   `vban_feed_late_over_budget` (below).
 - VBAN's budget for a hand-off is its send latency L:
-  `VBAN_FEED_BUDGET_US` = 66 666 µs, whole µs of `VBAN_SEND_LATENCY_100NS`
-  (pinned). A block handed over later than that reaches the VBAN thread
+  `VBAN_FEED_BUDGET_US` = 66 666 µs, two slots in whole µs (pinned; the
+  delay of most outputs, not each one's own). A block handed over later than that reaches the VBAN thread
   after its first packet was due, so its packets go out late, back to
   back. That is `vban_feed_late_over_budget`, and it is the ONLY thing
   WARNed (#210 part 2, design record 5916097259). Part 1 WARNed over 10 ms
