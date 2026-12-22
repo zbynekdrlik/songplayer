@@ -1,0 +1,140 @@
+# #415 phase 0: the web page host, CEF off-screen in its own contained process
+# (`sp-web-host/`). Builds it on a hosted runner and runs it there against local
+# test pages. OBS's CEF build is downloaded from OBS and checked by sha256; it is
+# never part of the artifact, because we do not redistribute its codecs.
+name: Web page host
+
+on:
+  push:
+    branches: [dev, main, web-host-415]
+    paths:
+      - ".github/workflows/web-host.yml"
+      - "sp-web-host/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-host-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    name: Checks (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        # The crate's .cargo/config.toml counts only from inside its folder.
+        working-directory: sp-web-host
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --locked -p sp-web-trial --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked -p sp-web-trial
+
+      - name: Check no .rs file exceeds 1000 lines
+        run: |
+          OVERSIZED=$(find . -name '*.rs' -not -path './target/*' -exec awk 'END { if (NR > 1000) print FILENAME ": " NR " lines" }' {} \;)
+          if [ -n "$OVERSIZED" ]; then
+            echo "$OVERSIZED"
+            exit 1
+          fi
+
+  host:
+    name: Host against the test pages (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: sp-web-host
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Check trial.ps1 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $path = (Resolve-Path trial.ps1).Path
+          if ([IO.File]::ReadAllText($path) -cmatch '[^\x00-\x7F]') { throw 'trial.ps1 must be ASCII' }
+          $errors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
+          if ($errors) { throw ($errors | Out-String) }
+
+      - name: Build the launcher
+        run: cargo build --locked --release -p sp-web-trial
+
+      - name: Get OBS's CEF build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cef = & target/release/sp-web-trial.exe bundle --tools "$env:RUNNER_TEMP/tools" | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0) { throw 'the CEF build is not there' }
+          "SP_CEF_DIR=$cef" >> $env:GITHUB_ENV
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Build the host
+        run: cargo build --locked --release -p sp-web-host
+
+      - name: Tests
+        run: cargo test --locked -p sp-web-trial
+
+      - name: Run the host against the test pages
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $trial = 'target/release/sp-web-trial.exe'
+          $exe = & $trial assemble --cef $env:SP_CEF_DIR --dll target/release/sp_web_host.dll | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0) { throw 'the host is not assembled' }
+          & $trial selftest --host $exe --out "$env:RUNNER_TEMP/selftest"
+          if ($LASTEXITCODE -ne 0) { throw 'the selftest failed' }
+
+      - name: Run trial.ps1 as on the PC
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/bundle"
+          Copy-Item target/release/sp-web-trial.exe, target/release/sp_web_host.dll, trial.ps1, README.md $bundle
+          & "$bundle/trial.ps1" -Url https://example.com/ -Seconds 5 -Picture memory -Gpu off -Tools "$env:RUNNER_TEMP/tools" -Out "$env:RUNNER_TEMP/selftest/trial-ps1"
+          Get-Content "$env:RUNNER_TEMP/selftest/trial-ps1/adapters.json"
+
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-host-report
+          # Not the browser's profiles.
+          path: |
+            ${{ runner.temp }}/selftest/**/*.json
+            ${{ runner.temp }}/selftest/**/*.jsonl
+            ${{ runner.temp }}/selftest/**/*.png
+            ${{ runner.temp }}/selftest/**/cef.log
+            !${{ runner.temp }}/selftest/**/profile/**
+          retention-days: 30
+
+      - name: Upload the trial bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-host-trial
+          path: ${{ runner.temp }}/bundle/
+          if-no-files-found: error
+          retention-days: 90
