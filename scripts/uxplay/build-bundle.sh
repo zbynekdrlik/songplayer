@@ -47,6 +47,7 @@ grep -q "songplayer-0001" "$WORK/UxPlay/renderers/audio_renderer.c"
 cmake -S "$WORK/UxPlay" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WORK/build"
 test -f "$WORK/build/uxplay.exe"
+bash "$here/check_baseline.sh" "$WORK/build/uxplay.exe"
 
 # #364 round 8: with no phone, prove UxPlay's own renderers (the source just
 # built) forward BOTH streams with RTP times that run on the phone clock:
