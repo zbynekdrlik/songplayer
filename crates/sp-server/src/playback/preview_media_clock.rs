@@ -26,13 +26,20 @@
 //! video feeder is idle, never between [`MediaClock::writing`] and
 //! [`MediaClock::written`].
 //!
+//! **Nor does it freeze before the child's first output**
+//! ([`MediaClock::output`]). ffmpeg writes its init only with over a second of
+//! audio, so a pause that began in the first ~0.4 s left it without one until
+//! play resumed. The clock runs until the init (~1 s) and holds from there; the
+//! resume then brings up to ~40 pictures, a round trip of 1.2 s at 1 Mb/s.
+//!
 //! Units: µs since the child run started (`preview_encoder::run_child`).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 /// How much of a gap with no new picture both inputs still count (µs). It
-/// bounds what the next picture fills at once to 13 slots, and is far above
+/// bounds what the next picture fills at once to 13 slots (once the child has
+/// produced output), and is far above
 /// any source's frame period and the usual decode jitter, which are filled as
 /// before (#221).
 pub const GAP_HOLD_US: u64 = 500_000;
@@ -64,7 +71,7 @@ pub struct MediaClock {
 impl MediaClock {
     /// When the clock freezes unless a canvas comes first.
     fn edge_us(&self, stretch: &Stretch) -> u64 {
-        if self.writing {
+        if self.writing || !self.output {
             u64::MAX
         } else {
             stretch.last_us + GAP_HOLD_US
@@ -87,7 +94,7 @@ impl MediaClock {
         let cut = at_us.saturating_sub(edge);
         self.stretch = Some(if cut == 0 {
             Stretch {
-                last_us: at_us,
+                last_us: at_us.max(old.last_us),
                 ..old
             }
         } else {
@@ -122,7 +129,7 @@ impl MediaClock {
         }
         self.output = true;
         if let Some(stretch) = &mut self.stretch {
-            stretch.last_us = at_us;
+            stretch.last_us = stretch.last_us.max(at_us);
         }
     }
 

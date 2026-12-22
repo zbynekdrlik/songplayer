@@ -398,9 +398,9 @@ fn offer_canvas(
     clock: &mut VideoClock<Vec<u8>>,
     canvas: VideoCanvas,
 ) {
-    let arrival = Instant::now();
-    log_gap(shared, media.canvas(arrival));
-    if let Some(old) = clock.offer(canvas.nv12, media.media_us(arrival)) {
+    log_gap(shared, media.canvas(canvas.arrival));
+    let arrival_us = media.media_us(canvas.arrival);
+    if let Some(old) = clock.offer(canvas.nv12, arrival_us) {
         shared.recycle_frame(old);
     }
 }
