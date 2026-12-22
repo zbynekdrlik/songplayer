@@ -35,10 +35,10 @@ fn out(delay_ms: u32) -> AsioOut {
     AsioOut::for_entry(&entry).unwrap()
 }
 
-fn block(k: i64) -> ProgramBlock {
+fn block(k: i64, level: f32) -> ProgramBlock {
     ProgramBlock {
         due_100ns: T0 + k * SLOT,
-        samples: Some(vec![LEVEL; 3200].into()),
+        samples: Some(vec![level; 3200].into()),
         substituted: false,
     }
 }
@@ -51,6 +51,9 @@ struct Rig {
     callbacks: i64,
     /// When the loop wakes with no block.
     wake: i64,
+    /// From this block on the program holds −[`LEVEL`]: what a hole hides
+    /// must show, a constant would sound the same across it.
+    flip: i64,
 }
 
 impl Rig {
@@ -65,6 +68,7 @@ impl Rig {
             worker,
             callbacks: 0,
             wake: T0 + wait,
+            flip: i64::MAX,
         }
     }
 
@@ -86,7 +90,8 @@ impl Rig {
         while self.wake + MS < at {
             self.step(self.wake + MS, None);
         }
-        self.step(at, Some(block(k)));
+        let level = if k < self.flip { LEVEL } else { -LEVEL };
+        self.step(at, Some(block(k, level)));
     }
 
     /// Blocks `from..to`, each a slot ahead of its stamp and 0.5 ms late.
@@ -107,12 +112,10 @@ impl Rig {
             .collect()
     }
 
-    /// The largest step between two samples the card played after the start.
+    /// The largest step between two samples the card played, the start too.
     fn worst_step(&self) -> f32 {
         let left: Vec<f32> = self.card.played.iter().step_by(2).copied().collect();
-        let first = left.iter().position(|&x| x > LEVEL * 0.9).expect("audio");
-        left[first..]
-            .windows(2)
+        left.windows(2)
             .map(|w| (w[1] - w[0]).abs())
             .fold(0.0, f32::max)
     }
@@ -228,9 +231,45 @@ fn a_boundary_that_never_comes_is_its_own_slot_of_silence() {
     );
     assert_eq!(r.silences().len(), 1);
     let ms = r.silences()[0] as f64 / 96.0;
-    assert!((32.0..34.0).contains(&ms), "{ms} ms of silence");
+    // The slot, + the resampler's window (5.3 ms) over the change: its
+    // output there is the old program's end, muted.
+    assert!((37.5..40.0).contains(&ms), "{ms} ms of silence");
     assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
     assert!(s.offset_ms.abs() < 1.0, "{s:?}");
+}
+
+/// The program moved on across the hole (the content after it is not the
+/// content before): the change lies in the silence, never in the fade in.
+#[test]
+fn a_boundary_that_never_comes_hides_the_change_of_the_program() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    r.flip = 61;
+    r.steady(61, 130);
+    let s = r.out.snapshot().status;
+    assert_eq!((r.card.underruns, s.hard_recentres), (0, 1));
+    assert_eq!(r.silences().len(), 1);
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+}
+
+/// The same after a late block's silence.
+#[test]
+fn blocks_missing_in_a_silence_hide_the_change_of_the_program() {
+    let mut r = Rig::new(0);
+    r.steady(1, 60);
+    r.flip = 63;
+    r.steady(63, 130);
+    let s = r.out.snapshot().status;
+    assert_eq!((r.card.underruns, s.late_blocks), (0, 1));
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
+}
+
+/// An output that opens in the middle of a song starts on a fade.
+#[test]
+fn the_first_block_starts_on_a_fade() {
+    let mut r = Rig::new(0);
+    r.steady(1, 20);
+    assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
 }
 
 /// Three boundaries that never come: the ring runs down, one silence, and
@@ -248,7 +287,8 @@ fn a_block_after_missing_ones_waits_for_its_instant_in_the_silence() {
     );
     assert_eq!(r.silences().len(), 1);
     let ms = r.silences()[0] as f64 / 96.0;
-    assert!((98.0..102.0).contains(&ms), "{ms} ms of silence");
+    // Three slots and the resampler's window (5.3 ms) over the change.
+    assert!((103.5..107.5).contains(&ms), "{ms} ms of silence");
     assert!(r.worst_step() < 2.0 * FADE_STEP, "{}", r.worst_step());
     assert!(s.offset_ms.abs() < 1.0, "{s:?}");
 }
