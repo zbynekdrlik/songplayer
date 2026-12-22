@@ -3,8 +3,7 @@
  * HTTP API — `POST /api/v1/program/cut {"source"}`, the path Companion's
  * `songplayer-simple` module takes (companion-updater#99) — never through an
  * emulated OBS. The obs-websocket facade on :4456 the suites drove until #410
- * is deleted; cg OBS is driven (on its own websocket) only where a test
- * itself needs cg OBS (`obs-driver.ts`).
+ * is deleted; only PP's suite drives a cg OBS (`obs-driver.ts`).
  *
  * - A SCENE is SongPlayer's name of a program source, the one resolver
  *   (`/api/v1/status.active_scene`): a playlist's catalog scene (the

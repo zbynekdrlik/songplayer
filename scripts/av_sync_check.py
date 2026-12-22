@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Post-deploy A/V sync + audio-dropout gate (#147).
 
-Compares an OBS recording of SongPlayer's PROGRAM (``SP-program``, received
-by cg OBS's A/V probe scene since #221 lane 3) while a playlist plays against
+Compares a recording of SongPlayer's PROGRAM (NDI ``SP-program``, taken by
+``sp_program_recorder`` since #415) while a playlist plays against
 the ORIGINAL cached sidecars (``<base>_audio.flac`` + ``<base>_video.mp4``) and
 answers two questions about the real output the operator sees:
 
@@ -62,11 +62,11 @@ Method (automates the manual 24.9.2026 measurement, A/V +13 ms, 0 dropouts):
   picture: the drift slope in ms per 10 s, and the largest step between
   neighbouring windows. A steady clock drift reads as a slope, a jump/resync
   as one step with a flat slope.
-* **Analysed part** (``--analysis-start-s``, #268): cg OBS's probe input is
-  pointed at SP-program right before a take, and its audio hold then slews
-  at 1000 ppm until the genlock shallow lock has settled (camera-box 1367:
-  one frame of depth = 33 ms = 33 s). The gate records past that settle and
-  passes the time the settled part starts. Everything before it (the "head")
+* **Analysed part** (``--analysis-start-s``, #268): for a recording taken by
+  a receiver that settles first. cg OBS's DistroAV input slewed its audio at
+  1000 ppm until its genlock lock had settled (camera-box 1367: one frame of
+  depth = 33 ms = 33 s). The gate's own recorder (#415) has nothing to
+  settle, so the gate does not pass it. Everything before it (the "head")
   is cut from EVERY verdict input: the audio alignment, the warp, the
   dropout scan, the picture and the segment profile. 0 (the default)
   analyses the whole recording, as before. A ``settle`` diagnostic profiles
@@ -778,8 +778,8 @@ def audio_slew_note(
 ) -> str | None:
     """Name a smooth audio slew the warp cannot take (#268), else None.
 
-    cg OBS's probe audio hold slews at 1000 ppm while camera-box's genlock
-    shallow lock settles: a perfectly straight line (median fit residual
+    A DistroAV receiver's audio hold slews at 1000 ppm while camera-box's
+    genlock shallow lock settles: a perfectly straight line (median fit residual
     < 0.1 ms) far past the warp's ``MAX_WARP_PPM``. The one-lag correlation
     then reads ~0.1-0.3, which alone does not say why. A step leaves half its
     windows off any line (median residual ~ step / 4), so it is not named; a
@@ -1177,7 +1177,7 @@ def _analysis_start(text: str) -> float:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
-        "--recording", required=True, help="OBS program recording (mkv/mp4)"
+        "--recording", required=True, help="recording of SP-program (mkv/mp4)"
     )
     ap.add_argument("--orig-audio", required=True, help="original <base>_audio.flac")
     ap.add_argument("--orig-video", required=True, help="original <base>_video.mp4")

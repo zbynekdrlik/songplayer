@@ -119,7 +119,7 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   default User-Agent.
 - **A share is a tunnel share until the node serves its own https** (#360
   release review, #404): a browser offers `getDisplayMedia` only in a secure
-  context, and the hall's plain addresses (`http://10.77.9.201:8920`,
+  context, and the hall's plain addresses (`http://10.77.9.21:8920`,
   `sp.local`) are none. With `web_tls_name` empty a notebook shares through the
   tunnel (`https://spsnv…` / `sp.newlevel.media`) at the 1.5 s target, and the
   400 ms LAN target is only the post-deploy gate's own localhost. With the name

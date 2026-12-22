@@ -667,6 +667,16 @@ jobs:
       - name: Run sp-decoder tests (release mode)
         if: ${{ !cancelled() && (success() || steps.tests.outcome == 'failure') }}
         run: cargo test -p sp-decoder --release --verbose --no-fail-fast
+      # #415: the A/V gate's recorder of SP-program. The E2E job on
+      # resolume-snv downloads it; it is never part of the installer.
+      - name: Build the SP-program recorder (#415)
+        run: cargo build --release --locked -p sp-recorder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sp-program-recorder
+          path: target/release/sp_program_recorder.exe
+          if-no-files-found: error
+          retention-days: 5
 
   test-integrity:
     name: Test Integrity Check
@@ -1597,7 +1607,7 @@ jobs:
             Write-Error "FAIL: API did not respond after $maxRetries attempts"
             exit 1
           }
-          Write-Host "OK: API version=$($resp.version), obs_connected=$($resp.obs_connected)"
+          Write-Host "OK: API version=$($resp.version)"
 
           Write-Host "=== CHECK 3: Version matches ==="
           if ($resp.version -ne $VERSION) {
@@ -1657,13 +1667,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # #415: built by Build (Windows) in this run, before the deploy.
+      - name: Download the SP-program recorder (#415)
+        uses: actions/download-artifact@v4
+        with:
+          name: sp-program-recorder
+          path: sp-recorder
+
       # #314 + #370: this step TAKES the rig lease through camera-box's write
       # routes (scripts/rig_lease_hold.py) before anything acts on the box, so
       # a camera-box run that starts now waits for this job. It declares the
       # whole hold and why (camera-box issue 1580): 1800 s, SongPlayer's
       # ceiling (more is a final 403), for a job that holds 918-931 s (5
       # green runs): ~1.9x headroom for its restart fallback and the A/V
-      # gate's settle waits. The release is acquire + 1800 s; a heartbeat
+      # gate's retakes. The release is acquire + 1800 s; a heartbeat
       # never moves it. The
       # acquire IS the wait: its 409 retries every 30 s keep our place in
       # camera-box's FIFO line (the gate below only reads). A detached
@@ -1686,7 +1703,7 @@ jobs:
           }
           $state = "$env:RUNNER_TEMP\rig-lease-hold.json"
           $hblog = "$env:RUNNER_TEMP\rig-lease-heartbeat.log"
-          & $py scripts\rig_lease_hold.py acquire --url "http://10.77.9.195:8890" --url "http://dev1:8890" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --job "${{ github.job }}" --resources resolume-snv --max-hold-s 1800 --reason "SongPlayer post-deploy E2E on resolume-snv: OBS, title, A/V gate, wall frames (run ${{ github.run_id }})" --state-file $state --poll-seconds 30 --max-wait-seconds 3600
+          & $py scripts\rig_lease_hold.py acquire --url "http://10.77.9.195:8890" --url "http://dev1:8890" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --job "${{ github.job }}" --resources resolume-snv --max-hold-s 1800 --reason "SongPlayer post-deploy E2E on resolume-snv: title, A/V gate, wall frames (run ${{ github.run_id }})" --state-file $state --poll-seconds 30 --max-wait-seconds 3600
           $code = $LASTEXITCODE
           if ($code -ne 0) {
             Write-Error "FAIL: the rig lease was not taken (exit $code; 3 = still held after 60 min, 5 = camera-box refused the declared hold (403), 2 = our token or request was refused)"
@@ -1700,7 +1717,7 @@ jobs:
           }
 
       # Release 0.71.0 review: the steps below act on the box before the
-      # post-deploy suite (they may start OBS or restart SongPlayer, they cut
+      # post-deploy suite (they may restart SongPlayer, they cut
       # SP-program for the title check, they write "[CI PROBE]" to the
       # Presenter), and minutes pass after the deploy's own lease wait. So
       # the job waits out another repo's rig lease first, with the deploy's
@@ -1728,37 +1745,7 @@ jobs:
           }
 
 
-      - name: Ensure OBS is running
-        shell: powershell
-        run: |
-          $obs = Get-Process -Name "obs64" -ErrorAction SilentlyContinue
-          if ($obs) {
-            Write-Host "OK: OBS already running (PID $($obs.Id))"
-          } else {
-            Write-Host "OBS not running - starting via scheduled task..."
-            schtasks.exe /run /tn StartOBS 2>$null
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "No StartOBS task - trying direct launch..."
-              Start-Process -FilePath "C:\Program Files\obs-studio\bin\64bit\obs64.exe" -ArgumentList "--minimize-to-tray" -WindowStyle Hidden
-            }
-            # Wait for OBS WebSocket to be ready
-            $maxWait = 30
-            $elapsed = 0
-            while ($elapsed -lt $maxWait) {
-              $listening = netstat -an | Select-String ":4455.*LISTENING"
-              if ($listening) { break }
-              Start-Sleep -Seconds 2
-              $elapsed += 2
-              Write-Host "Waiting for OBS WebSocket port 4455... ($elapsed s)"
-            }
-            if ($elapsed -ge $maxWait) {
-              Write-Error "FAIL: OBS WebSocket port 4455 not listening after ${maxWait}s"
-              exit 1
-            }
-            Write-Host "OK: OBS started and WebSocket listening on port 4455"
-          }
-
-      - name: Restart SongPlayer (pick up OBS connection after OBS start)
+      - name: Restart SongPlayer unless the deploy just started it (#196)
         shell: powershell
         run: |
           # Continue (NOT Stop) — matches the "Deploy SongPlayer" twin. Under
@@ -1776,11 +1763,10 @@ jobs:
           # version). Restarting it again here is a needless SECOND
           # receiver-lottery roll on the live wall. So SKIP the restart when the
           # running process is the version we just deployed AND it has been up
-          # < 10 min (uptime_s < 600) AND it is already connected to OBS — i.e.
-          # it IS the fresh Deploy-started process AND does not need the restart
-          # this step exists for (to pick up OBS). Otherwise fall through and
-          # restart (a process still in OBS backoff DOES get restarted). Log the
-          # branch taken.
+          # < 10 min (uptime_s < 600) — i.e. it IS the fresh Deploy-started
+          # process. Otherwise (this job re-run later, another version running,
+          # no answer) fall through and restart, so the suite always tests a
+          # fresh start of the deployed version. Log the branch taken.
           #
           # #198 item 2: the deployed version is the one the Deploy job OBSERVED
           # the running process report (verified == that run's VERSION), passed
@@ -1791,17 +1777,15 @@ jobs:
           try {
             $status = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status" -TimeoutSec 5
             $uptime = [int]$status.uptime_s
-            if (($status.version -eq $DeployedVersion) -and ($uptime -lt 600) -and ($status.obs_connected)) {
-              Write-Host "SKIP restart (#196 item 6): SongPlayer is the deployed version $DeployedVersion, up $uptime s (< 600), OBS connected - the Deploy job just started it; not restarting again."
+            if (($status.version -eq $DeployedVersion) -and ($uptime -lt 600)) {
+              Write-Host "SKIP restart (#196 item 6): SongPlayer is the deployed version $DeployedVersion, up $uptime s (< 600) - the Deploy job just started it; not restarting again."
               exit 0
             }
-            Write-Host "RESTART: version '$($status.version)' (deployed '$DeployedVersion'), uptime ${uptime}s, obs_connected=$($status.obs_connected) - restarting."
+            Write-Host "RESTART: version '$($status.version)' (deployed '$DeployedVersion'), uptime ${uptime}s - restarting."
           } catch {
             Write-Host "RESTART: /api/v1/status not reachable yet ($($_.Exception.Message)) - restarting."
           }
 
-          # SongPlayer may have been started before OBS and be in backoff.
-          # Restart it now that OBS is confirmed running so it connects immediately.
           # End the scheduled-task INSTANCE first: the task is MultipleInstances=
           # IgnoreNew, and after a bare taskkill Task Scheduler can still report the
           # instance Running, so `schtasks /run` below is ignored ("currently
@@ -1937,7 +1921,6 @@ jobs:
           $current = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/settings"
 
           $seed = @{
-            obs_websocket_url = "ws://localhost:4455"
             cache_dir = "C:\ProgramData\SongPlayer\cache"
           }
           if ([string]::IsNullOrEmpty($current.gemini_api_key)) {
@@ -1969,10 +1952,9 @@ jobs:
           Write-Host "Settings seeded"
 
           $current = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/settings"
-          Write-Host "obs_websocket_url = $($current.obs_websocket_url)"
           Write-Host "cache_dir = $($current.cache_dir)"
-          if ($current.obs_websocket_url -ne "ws://localhost:4455") {
-            Write-Error "FAIL: obs_websocket_url not set"
+          if ($current.cache_dir -ne "C:\ProgramData\SongPlayer\cache") {
+            Write-Error "FAIL: cache_dir not set"
             exit 1
           }
 
@@ -2073,67 +2055,6 @@ jobs:
             exit 1
           }
           Write-Host "OK: $syncedPlaylists playlists synced, $totalVideos total videos"
-
-      - name: Verify OBS WebSocket connected
-        shell: powershell
-        run: |
-          # OBS must be running on win-resolume for SongPlayer to connect
-          # SongPlayer uses exponential backoff (1s, 2s, 4s, ..., 30s max) so may take up to 60s
-          $maxRetries = 12
-          $connected = $false
-          for ($i = 1; $i -le $maxRetries; $i++) {
-            $status = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status"
-            if ($status.obs_connected) {
-              Write-Host "OK: OBS WebSocket connected, scene=$($status.active_scene)"
-              $connected = $true
-              break
-            }
-            Write-Host "Attempt $i/$maxRetries - OBS not connected, waiting 5s..."
-            Start-Sleep -Seconds 5
-          }
-          if (-not $connected) {
-            Write-Error "FAIL: OBS WebSocket not connected after $maxRetries attempts. Is OBS running?"
-            exit 1
-          }
-
-      - name: Verify playback updates OBS text source
-        shell: powershell
-        run: |
-          # Find a playlist with videos that is NOT SP-program's source: this
-          # step plays and then pauses its pick, and pausing the program's own
-          # playlist would freeze the live wall and silence FOH (release 0.71.0
-          # review round 4).
-          $programSource = (Invoke-RestMethod -Uri "http://localhost:8920/api/v1/program").source
-          $playlists = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/playlists"
-          $testPl = $null
-          foreach ($pl in $playlists) {
-            if ($pl.id -eq $programSource) { continue }
-            $videos = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/playlists/$($pl.id)/videos"
-            if ($videos.Count -gt 0) {
-              $testPl = $pl
-              break
-            }
-          }
-          if (-not $testPl) {
-            Write-Error "FAIL: No playlist with videos found (other than SP-program's source $programSource)"
-            exit 1
-          }
-          Write-Host "Testing playback on '$($testPl.name)' (id=$($testPl.id))"
-
-          # Trigger play
-          Invoke-WebRequest -Uri "http://localhost:8920/api/v1/playback/$($testPl.id)/play" -Method Post -UseBasicParsing | Out-Null
-
-          # Wait for title to be updated in OBS (1.5s delay + processing)
-          Start-Sleep -Seconds 10
-
-          # Read the OBS text source via OBS WebSocket to verify it was updated
-          # Use the SongPlayer status to confirm playback is active
-          $status = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status"
-          Write-Host "OBS connected: $($status.obs_connected), scene: $($status.active_scene)"
-
-          # Pause playback to clean up
-          Invoke-WebRequest -Uri "http://localhost:8920/api/v1/playback/$($testPl.id)/pause" -Method Post -UseBasicParsing | Out-Null
-          Write-Host "OK: Playback triggered and paused on '$($testPl.name)'"
 
       - name: Verify Resolume title delivery
         shell: powershell
@@ -2576,7 +2497,7 @@ jobs:
         run: |
           $testFile = @'
           const { test, expect } = require('@playwright/test');
-          test('dashboard shows playlists and OBS status', async ({ page }) => {
+          test('dashboard shows playlists and its live connection', async ({ page }) => {
             const errors = [];
             page.on('console', msg => {
               if (msg.type() === 'error') errors.push(msg.text());
@@ -2586,13 +2507,6 @@ jobs:
             await expect(page.getByTestId('page-title')).toHaveText('Program', { timeout: 15000 });
             // At least one playlist card should be visible
             await expect(page.locator('.playlist-card').first()).toBeVisible({ timeout: 10000 });
-            // OBS status should connect within 30s (WebSocket handshake takes time after
-            // deploy). #194 r3b: OBS status now lives in the shared HealthBar
-            // (health-obs), Slovak 'OBS: pripojene - <scene>' / 'OBS: odpojene' (with accents).
-            // ASCII only here: PowerShell 5.1 reads this script as cp1252, so an
-            // accented literal would reach the spec as mojibake and never match.
-            // 'odpojen' is the ASCII prefix of the disconnected label.
-            await expect(page.getByTestId('health-obs')).not.toContainText('odpojen', { timeout: 30000 });
             // WebSocket indicator should be visible (HealthBar health-ws since #194 r3b)
             await expect(page.getByTestId('health-ws')).toBeVisible({ timeout: 10000 });
             // Zero console errors
@@ -2706,8 +2620,7 @@ jobs:
           Write-Host "OK: the e2e venv also has SpoutGL $spoutgl for the wall frame gate"
 
       # #221 lane 3 (camera-box request, 6.10.2026): the post-deploy suite
-      # switches cg OBS's program for the A/V gate's take (the probe scene)
-      # and cuts scenes through SongPlayer's API, so it waits out another
+      # cuts scenes on the live program, so it waits out another
       # repo's rig lease as the deploy does: minutes pass between the
       # deploy's wait and the take. Same gate, same bounds.
       - name: Wait for the rig lease (never run the post-deploy suite over another repo's lease)
@@ -2735,15 +2648,15 @@ jobs:
         env:
           SONGPLAYER_URL: http://localhost:8920
           # #410: the suites cut SongPlayer's program through its own API
-          # (SONGPLAYER_URL); cg OBS only records and holds the A/V gate's
-          # probe scene.
-          OBS_WS_URL: ws://localhost:4455
+          # (SONGPLAYER_URL). #415: no OBS takes part on this PC.
           # #147 A/V sync + dropout gate (e2e/post-deploy-av-sync.spec.ts):
           # the Python that runs scripts/av_sync_check.py (#221: its OWN venv,
           # prepared by the step above, never the lyrics venv) and the app's
           # bundled ffmpeg (the box has no ffprobe; none is needed).
           SP_AVSYNC_PYTHON: C:\ProgramData\SongPlayer\e2e\avsync_venv\Scripts\python.exe
           SP_FFMPEG: C:\ProgramData\SongPlayer\cache\tools\ffmpeg.exe
+          # #415: what records SP-program for that gate (crates/sp-recorder).
+          SP_PROGRAM_RECORDER: ${{ github.workspace }}\sp-recorder\sp_program_recorder.exe
           # #272 (e2e/post-deploy-wall-frames.spec.ts): Arena's output of the
           # wall is judged from wall-bridge's engine windows on the box
           # (wall-bridge#36), never read by SongPlayer: its own Spout reader
@@ -2756,11 +2669,11 @@ jobs:
           SP_ASIO_OUTPUTS_EXPECTED: "1"
         run: |
           # Runs the committed e2e/post-deploy*.spec.ts against the
-          # deployed SongPlayer + OBS. This suite exercises the click
+          # deployed SongPlayer. This suite exercises the click
           # through the dashboard Play button, the NowPlaying
           # broadcast, and scene-driven playback — the workflows that
           # would have caught issues #8, #9, and #11 before shipping.
-          # It includes the #147 gate: an OBS program recording compared
+          # It includes the #147 gate: a recording of SP-program compared
           # with the original sidecars (|A/V| <= 40 ms, zero dropouts).
           Set-Location $env:GITHUB_WORKSPACE\e2e
           npm ci 2>&1 | Select-Object -Last 5

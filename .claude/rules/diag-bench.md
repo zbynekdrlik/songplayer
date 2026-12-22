@@ -29,7 +29,7 @@ Port 8920 (`sp_core::config::DEFAULT_API_PORT`). From a Linux box on the
 LAN:
 
 ```bash
-curl -s -X POST http://10.77.9.201:8920/api/v1/diag/decode-bench \
+curl -s -X POST http://10.77.9.21:8920/api/v1/diag/decode-bench \
   -H 'content-type: application/json' -d '{"file":"av1_2160p.mp4","seconds":15}'
 ```
 
@@ -59,7 +59,7 @@ below):
   it to measure hardware against software:
 
   ```bash
-  curl -s -X POST http://10.77.9.201:8920/api/v1/diag/decode-bench \
+  curl -s -X POST http://10.77.9.21:8920/api/v1/diag/decode-bench \
     -H 'content-type: application/json' \
     -d '{"file":"av1_2160p.mp4","seconds":15,"hw":true}'
   ```
@@ -252,7 +252,7 @@ failed`).
 - Record the SNV and PP answers on #279 (P0's gate).
 
 ```bash
-curl -s -X POST http://10.77.9.201:8920/api/v1/diag/decode-bench \
+curl -s -X POST http://10.77.9.21:8920/api/v1/diag/decode-bench \
   -H 'content-type: application/json' -d '{"probe":true}'
 ```
 
@@ -279,7 +279,7 @@ curl -s -X POST http://10.77.9.201:8920/api/v1/diag/decode-bench \
   does. PP (a laptop CPU) is measured once a release brings it the bench.
 
 ```bash
-curl -s -X POST http://10.77.9.201:8920/api/v1/diag/fit-bench \
+curl -s -X POST http://10.77.9.21:8920/api/v1/diag/fit-bench \
   -H 'content-type: application/json' -d '{"width":3840,"height":2160,"frames":300}'
 ```
 

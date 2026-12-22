@@ -1,9 +1,11 @@
 """Offset + rate fit and band-limited warp for the post-deploy A/V gate (#147).
 
 SongPlayer's genlocked output and the OBS audio clock that records the program
-run at slightly different rates. Push run 36081072389 recorded the ORIGINAL with
-a perfectly smooth +16.8 ppm difference: the local lag walked -3.35 -> +12.43
-samples at 48 kHz over 19.6 s, with no slips or steps, so nothing was audible.
+run at slightly different rates (#415: the gate's own recorder places the sound
+by SongPlayer's stamps and has no clock of its own). Push run 36081072389
+recorded the ORIGINAL with a perfectly smooth +16.8 ppm difference: the local
+lag walked -3.35 -> +12.43 samples at 48 kHz over 19.6 s, with no slips or
+steps, so nothing was audible.
 ``av_sync_check`` correlates the whole take at ONE lag. A 0.33 ms walk
 decorrelates everything above ~1 kHz (corr 0.84 < 0.9), and the fixed-lag
 dropout scan reads 89 "glitches". So the gate could not measure a legitimate,
