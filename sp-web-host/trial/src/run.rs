@@ -233,6 +233,7 @@ pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> 
         host: measured,
         watch: seen.finish(),
         left_behind,
+        said: String::new(),
     };
     write_json(&cfg.out_dir.join(REPORT), &report)?;
     if let (Some(what), End::Exited(code)) = (kill, &report.end) {

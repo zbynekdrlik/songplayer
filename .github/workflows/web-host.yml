@@ -70,15 +70,16 @@ jobs:
         with:
           components: clippy
 
-      - name: Check trial.ps1 (Windows PowerShell 5.1)
+      - name: Check the scripts (Windows PowerShell 5.1)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $path = (Resolve-Path trial.ps1).Path
-          if ([IO.File]::ReadAllText($path) -cmatch '[^\x00-\x7F]') { throw 'trial.ps1 must be ASCII' }
-          $errors = $null
-          [void][Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
-          if ($errors) { throw ($errors | Out-String) }
+          foreach ($path in (Resolve-Path trial.ps1, ci/uac.ps1).Path) {
+            if ([IO.File]::ReadAllText($path) -cmatch '[^\x00-\x7F]') { throw "$path must be ASCII" }
+            $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors | Out-String) }
+          }
 
       - name: Build the launcher
         run: cargo build --locked --release -p sp-web-trial
@@ -97,9 +98,10 @@ jobs:
         run: cargo build --locked --release -p sp-web-host
 
       - name: Tests
-        run: cargo test --locked -p sp-web-trial
+        run: cargo test --locked --no-fail-fast -p sp-web-trial
 
       - name: Run the host against the test pages
+        if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = 'Stop'
           $trial = 'target/release/sp-web-trial.exe'
@@ -155,6 +157,23 @@ jobs:
           if (Get-Process sp-web-host, sp-web-trial -ErrorAction SilentlyContinue) { throw 'a process is left' }
           exit 0
 
+      - name: trial.ps1 from an elevated admin with UAC, as on resume-snv
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Under C:\, where every account may read.
+          $folder = 'C:\web-host-uac'
+          New-Item -ItemType Directory $folder | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/bundle", "$env:RUNNER_TEMP/tools" $folder -Recurse
+          Copy-Item ci/uac.ps1 $folder
+          try { & "$folder\uac.ps1" -Folder $folder } finally {
+            New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/selftest/uac" | Out-Null
+            foreach ($d in 'admins-only\trial', 'said') {
+              if (Test-Path "$folder\$d") { Copy-Item "$folder\$d" "$env:RUNNER_TEMP/selftest/uac" -Recurse }
+            }
+          }
+
       - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -167,6 +186,8 @@ jobs:
             ${{ runner.temp }}/selftest/**/*.png
             ${{ runner.temp }}/selftest/**/sound.wav
             ${{ runner.temp }}/selftest/**/cef.log
+            ${{ runner.temp }}/selftest/**/host.log
+            ${{ runner.temp }}/selftest/uac/said/*.txt
             !${{ runner.temp }}/selftest/**/profile/**
           retention-days: 30
 

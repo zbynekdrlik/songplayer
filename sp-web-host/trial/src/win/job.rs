@@ -268,6 +268,14 @@ mod tests {
     }
 
     #[test]
+    fn a_contained_process_is_no_admin() {
+        // Also where this test itself is one, as on a hosted runner.
+        let c = start(&cmd(), "/c ping -n 60 127.0.0.1 >nul", &LIMITS).unwrap();
+        let p = processes::describe(c.pid).unwrap();
+        assert!(!p.elevated && p.integrity == "medium", "{p:?}");
+    }
+
+    #[test]
     fn a_quote_cannot_end_the_argument() {
         assert!(start(&cmd(), "a\" b", &LIMITS).is_err());
     }

@@ -7,7 +7,7 @@ use windows::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLAS
 use windows::Win32::Foundation::{HANDLE, UNICODE_STRING};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsTokenRestricted,
-    TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
+    TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenElevation, TokenIntegrityLevel,
 };
 use windows::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetPriorityClass,
@@ -45,6 +45,7 @@ pub fn describe(pid: u32) -> Result<ProcessInfo, String> {
         // SAFETY: the process handle is open.
         priority: priority_name(unsafe { GetPriorityClass(process.0) }),
         integrity: integrity(token.0).map_err(|e| fail("its integrity", &e))?,
+        elevated: elevated(token.0).map_err(|e| fail("its elevation", &e))?,
         // SAFETY: the token handle is open.
         restricted: unsafe { IsTokenRestricted(token.0) }.is_ok(),
     })
@@ -99,6 +100,23 @@ fn priority_name(class: u32) -> String {
         .iter()
         .find(|(c, _)| c.0 == class)
         .map_or_else(|| format!("class {class}"), |(_, n)| (*n).to_string())
+}
+
+fn elevated(token: HANDLE) -> Result<bool, String> {
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut used = 0;
+    // SAFETY: the token is open and the struct is passed with its own size.
+    unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&raw mut elevation).cast::<c_void>()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut used,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(elevation.TokenIsElevated != 0)
 }
 
 fn integrity(token: HANDLE) -> Result<String, String> {

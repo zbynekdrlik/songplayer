@@ -97,6 +97,8 @@ pub enum Action {
     Reload,
     /// Write the cookies to disk now.
     FlushCookies,
+    /// Panic in the host: what a crash of our own code leaves behind.
+    Panic,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,9 +217,11 @@ impl TrialConfig {
             }
             Action::Snapshot { name } => file_name(name),
             Action::Navigate { url } => self.reach.check(url),
-            Action::Text { .. } | Action::Key { .. } | Action::Reload | Action::FlushCookies => {
-                Ok(())
-            }
+            Action::Text { .. }
+            | Action::Key { .. }
+            | Action::Reload
+            | Action::FlushCookies
+            | Action::Panic => Ok(()),
         }
     }
 

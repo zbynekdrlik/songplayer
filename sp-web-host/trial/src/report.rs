@@ -71,6 +71,8 @@ pub struct ProcessInfo {
     pub integrity: String,
     /// The token has restricting SIDs (Chromium's sandbox sets them).
     pub restricted: bool,
+    /// The token has admin rights.
+    pub elevated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -135,6 +137,8 @@ pub struct TrialReport {
     pub watch: Watch,
     /// Processes left 5 s after the host ended (then ended with the job).
     pub left_behind: usize,
+    /// The end of what the host wrote to stdout and stderr.
+    pub said: String,
     /// For a built-in page: what must be true of it, and whether it was.
     pub findings: Vec<Finding>,
 }

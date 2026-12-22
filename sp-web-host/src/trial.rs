@@ -234,6 +234,7 @@ fn act(shared: &Arc<Shared>, action: &Action, script: &mut Script) -> Result<(),
             .load_url(Some(&url.as_str().into())),
         Action::Reload => shared.browser().ok_or("the browser is gone")?.reload(),
         Action::FlushCookies => flush_cookies(shared)?,
+        Action::Panic => panic!("the script asked for a panic"),
     }
     Ok(())
 }

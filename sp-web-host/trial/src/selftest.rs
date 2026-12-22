@@ -68,6 +68,8 @@ enum Ends {
     Well,
     /// By itself too, and with the problem in its report.
     WithProblem,
+    /// By a panic, whose text must be in the report.
+    Panics,
 }
 
 struct Selftest {
@@ -189,6 +191,7 @@ impl Selftest {
             let itself = match ends {
                 Ends::Well => *end == End::Exited(0),
                 Ends::WithProblem => matches!(end, End::Exited(_)),
+                Ends::Panics => *end == End::Exited(102),
             };
             self.check(page, "the host ends by itself", itself, end);
             let problems = ran.report.host.as_ref().map(|h| &h.problems);
@@ -198,8 +201,16 @@ impl Selftest {
                     "the problem is reported",
                     problems.is_some_and(|p| !p.is_empty()),
                 ),
+                Ends::Panics => (
+                    "there is no report of a host that panicked",
+                    problems.is_none(),
+                ),
             };
             self.check(page, what, ok, problems);
+            if *end != End::Exited(0) {
+                let said = &ran.report.said;
+                self.check(page, "the host said why", !said.trim().is_empty(), said);
+            }
         }
         self.check(
             page,
@@ -241,6 +252,15 @@ impl Selftest {
             loud.is_empty() && watch.processes.len() >= if short { 1 } else { 3 },
             (watch.processes.len(), loud),
         );
+        let browsers = watch.processes.iter().filter(|p| p.role == "browser");
+        let browsers = browsers.count();
+        self.check(page, "the browser starts once", browsers == 1, browsers);
+        let admins: Vec<_> = watch
+            .processes
+            .iter()
+            .filter(|p| p.elevated || p.integrity == "high")
+            .collect();
+        self.check(page, "no process is elevated", admins.is_empty(), admins);
         self.check(
             page,
             "the watch had no error",
@@ -531,6 +551,19 @@ impl Selftest {
         }
     }
 
+    fn panics(&mut self) {
+        let page = "panics";
+        let url = self.server.url("/colour");
+        let ran = self.address(page, &url, 5000, None, Ends::Panics, |c| {
+            c.steps = vec![at(500, Action::Panic)];
+        });
+        if let Some(ran) = ran {
+            let said = &ran.report.said;
+            let ok = said.contains("the script asked for a panic");
+            self.check(page, "the panic can be read", ok, said);
+        }
+    }
+
     fn texture(&mut self) {
         let page = "texture";
         let Some(ran) = self.page(page, "/colour", 5000, None, |c| {
@@ -597,6 +630,7 @@ pub fn run(host: &Path, out: &Path) -> Result<(), String> {
     t.texture();
     t.reach()?;
     t.without_an_answer();
+    t.panics();
     write_json(&out.join("selftest.json"), &t.checks)?;
     let failed: Vec<String> = t
         .checks
