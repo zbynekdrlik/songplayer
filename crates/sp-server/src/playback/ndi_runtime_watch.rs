@@ -7,9 +7,11 @@
 //! read `dante_guard` uses):
 //!
 //! - once the supervisor published a span it has not seen (its status
-//!   `epoch`), that read is the init's: the first starts the [`Watch`], a
-//!   later one is [`Watch::reinitialized`];
-//! - else the read is [`Watch::observe`]d, and when [`Watch::due`] (with the
+//!   `epoch`), the [`Watch`] starts on the addresses the supervisor read
+//!   right BEFORE that span (its status `bound`), never on this later read:
+//!   on 22.12.2026 a lease came between the two, counted as bound, and
+//!   `SP-program` stayed announced at an APIPA address;
+//! - the read is [`Watch::observe`]d, and when [`Watch::due`] (with the
 //!   Dante subnets of that moment) one request goes to the supervisor,
 //!   naming why. No second request until the supervisor published again.
 //!
@@ -34,7 +36,7 @@ pub const WATCH_POLL: Duration = Duration::from_secs(1);
 #[derive(Debug, Default)]
 pub struct AddressWatch {
     watch: Option<Watch>,
-    /// The supervisor's epoch the watch last took an init's read for.
+    /// The supervisor's epoch the watch last started on.
     seen_epoch: u64,
     /// A request was sent and the supervisor has not published since.
     asked: bool,
@@ -56,12 +58,11 @@ impl AddressWatch {
         if status.state == "running" && status.epoch != self.seen_epoch {
             self.seen_epoch = status.epoch;
             self.asked = false;
-            control.update(|s| s.bound = addrs.iter().copied().collect());
+            let bound: BTreeSet<Ipv4Addr> = status.bound.into_iter().collect();
             match self.watch.as_mut() {
-                Some(watch) => watch.reinitialized(addrs, now_ms),
-                None => self.watch = Some(Watch::new(addrs, now_ms)),
+                Some(watch) => watch.reinitialized(bound, now_ms),
+                None => self.watch = Some(Watch::new(bound, now_ms)),
             }
-            return None;
         }
         let watch = self.watch.as_mut()?;
         watch.observe(addrs, now_ms);
@@ -98,8 +99,18 @@ pub fn run_watch(
     state
 }
 
-/// The PC's IPv4 addresses now (every interface; [`Watch`] judges which
-/// NDI may bind). `None` when the list cannot be read.
+/// Whether a socket can be bound to `ip` now. Windows lists a new address
+/// some seconds before it can be used; NDI cannot bind it until then. Any
+/// other failure says nothing about the address, so it counts as usable.
+fn usable(ip: Ipv4Addr) -> bool {
+    !matches!(
+        std::net::UdpSocket::bind((ip, 0)),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable
+    )
+}
+
+/// The PC's IPv4 addresses a socket can be bound to now (every interface;
+/// [`Watch`] judges which NDI may bind). `None` when the list cannot be read.
 #[cfg_attr(test, mutants::skip)] // the OS's interface list
 pub fn read_addresses() -> Option<BTreeSet<Ipv4Addr>> {
     match if_addrs::get_if_addrs() {
@@ -109,6 +120,7 @@ pub fn read_addresses() -> Option<BTreeSet<Ipv4Addr>> {
                     if_addrs::IfAddr::V4(v4) => Some(v4.ip),
                     if_addrs::IfAddr::V6(_) => None,
                 })
+                .filter(|ip| usable(*ip))
                 .collect(),
         ),
         Err(e) => {

@@ -2,6 +2,7 @@
 //! loop over a fake span: the first span at once, one re-init per request
 //! (several waiting requests are one), the status after each, the stop.
 
+use std::net::Ipv4Addr;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -112,6 +113,7 @@ fn run() -> Running {
             supervise(
                 &link,
                 &control,
+                || None,
                 || {
                     let mut s = starts.lock().unwrap();
                     *s += 1;
@@ -187,6 +189,7 @@ fn the_supervisor_counts_failed_starts_and_ends_on_a_stop_while_it_waits() {
             supervise(
                 &link,
                 &control,
+                || None,
                 || {
                     tries += 1;
                     if tries < 2 {
@@ -222,6 +225,7 @@ fn failed_starts_are_counted_into_the_status() {
     supervise(
         &link,
         &control,
+        || None,
         || {
             tries += 1;
             if tries < 3 {
@@ -242,4 +246,38 @@ fn failed_starts_are_counted_into_the_status() {
     assert_eq!(status.start_failures, 2);
     assert_eq!(status.epoch, 2);
     assert_eq!(status.state, "stopped", "then the stop ends the loop");
+}
+
+#[test]
+fn the_addresses_are_read_before_every_start_and_the_last_read_is_the_span_s() {
+    let link: Arc<NdiLink<u32>> = Arc::new(NdiLink::new());
+    let control = RuntimeControl::new();
+    control.stop(); // the loop ends after the first step
+    let order = std::cell::RefCell::new(Vec::new());
+    let ip = |last| Ipv4Addr::new(10, 77, 9, last);
+    supervise(
+        &link,
+        &control,
+        || {
+            order.borrow_mut().push("read");
+            let reads = order.borrow().iter().filter(|o| **o == "read").count();
+            Some([ip(u8::try_from(reads).unwrap())].into())
+        },
+        || {
+            order.borrow_mut().push("start");
+            if order.borrow().len() < 4 {
+                Err("the first start fails".into())
+            } else {
+                Ok(Arc::new(9))
+            }
+        },
+        || order.borrow_mut().push("ports"),
+        |_| true,
+    );
+    assert_eq!(
+        *order.borrow(),
+        ["read", "start", "read", "start", "ports"],
+        "a read right before each start"
+    );
+    assert_eq!(control.status().bound, vec![ip(2)], "the second read");
 }

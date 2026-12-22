@@ -26,7 +26,8 @@
 //!   first init does not count, so a slow DHCP lease at boot gives one
 //!   re-init [`SETTLE_MS`] after the lease.
 //!
-//! An address that arrives between the init's read and the runtime's own
+//! The init's read runs right before the init. An address that arrives
+//! between that read and the runtime's own
 //! bind gives at most one re-init too many: the next read holds it.
 
 use std::collections::BTreeSet;

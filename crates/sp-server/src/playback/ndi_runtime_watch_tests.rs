@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use super::{AddressWatch, WATCH_POLL, run_watch};
+use super::{AddressWatch, WATCH_POLL, run_watch, usable};
 use crate::dante_guard::Cidr;
 use crate::playback::ndi_runtime::run::RuntimeControl;
 
@@ -24,11 +24,12 @@ fn dante() -> Vec<Cidr> {
     vec![Cidr::parse("10.77.7.0/24").expect("a cidr")]
 }
 
-/// The supervisor published `epoch`.
-fn published(control: &RuntimeControl, epoch: u64) {
+/// The supervisor published `epoch`, a span started on `bound`.
+fn published(control: &RuntimeControl, epoch: u64, bound: &[Ipv4Addr]) {
     control.update(|s| {
         s.state = "running";
         s.epoch = epoch;
+        s.bound = bound.to_vec();
     });
 }
 
@@ -46,7 +47,7 @@ fn nothing_is_judged_before_the_first_span() {
 fn the_17_december_boot_asks_once_five_seconds_after_the_lease() {
     let control = RuntimeControl::new();
     let mut w = AddressWatch::default();
-    published(&control, 2);
+    published(&control, 2, &[DANTE, APIPA]);
     assert_eq!(
         w.step(set(&[DANTE, APIPA]), 0, &control, &dante()),
         None,
@@ -87,7 +88,7 @@ fn the_17_december_boot_asks_once_five_seconds_after_the_lease() {
             "no second request before the supervisor published"
         );
     }
-    published(&control, 4);
+    published(&control, 4, &[DANTE, LAN]);
     assert_eq!(
         w.step(set(&[DANTE, LAN]), 41_000, &control, &dante()),
         None,
@@ -116,7 +117,7 @@ fn the_17_december_boot_asks_once_five_seconds_after_the_lease() {
 fn a_dante_address_never_asks() {
     let control = RuntimeControl::new();
     let mut w = AddressWatch::default();
-    published(&control, 2);
+    published(&control, 2, &[LAN]);
     w.step(set(&[LAN]), 0, &control, &dante());
     w.step(set(&[LAN, DANTE]), 1_000, &control, &dante());
     assert_eq!(w.step(set(&[LAN, DANTE]), 60_000, &control, &dante()), None);
@@ -127,7 +128,7 @@ fn a_dante_address_never_asks() {
 fn a_stopped_supervisor_takes_no_request_and_the_watch_asks_again_later() {
     let control = RuntimeControl::new();
     let mut w = AddressWatch::default();
-    published(&control, 2);
+    published(&control, 2, &[DANTE]);
     w.step(set(&[DANTE]), 0, &control, &dante());
     w.step(set(&[DANTE, LAN]), 1_000, &control, &dante());
     control.stop();
@@ -139,7 +140,7 @@ fn a_stopped_supervisor_takes_no_request_and_the_watch_asks_again_later() {
 #[test]
 fn the_loop_reads_every_poll_until_the_stop_and_skips_an_unreadable_list() {
     let control = RuntimeControl::new();
-    published(&control, 2);
+    published(&control, 2, &[DANTE]);
     let reads = [
         Some(set(&[DANTE])),
         None,
@@ -174,4 +175,41 @@ fn the_loop_reads_every_poll_until_the_stop_and_skips_an_unreadable_list() {
         Some("a new address 10.77.9.201")
     );
     assert_eq!(WATCH_POLL, Duration::from_secs(1));
+}
+
+/// 22.12.2026, resolume-snv after a reboot: the span started on the Dante
+/// address and an APIPA one, the LAN lease came before the watch's first
+/// read of that span. It counted as bound, and `SP-program` stayed
+/// announced at 169.254.102.166.
+#[test]
+fn a_lease_between_the_span_s_start_and_the_first_read_is_asked_for() {
+    let control = RuntimeControl::new();
+    let mut w = AddressWatch::default();
+    published(&control, 2, &[DANTE, APIPA]);
+    assert_eq!(w.step(set(&[DANTE, LAN]), 1_000, &control, &dante()), None);
+    assert_eq!(
+        control.status().bound,
+        vec![DANTE, APIPA],
+        "what the span was started on, not what the PC holds now"
+    );
+    assert_eq!(w.step(set(&[DANTE, LAN]), 5_999, &control, &dante()), None);
+    assert_eq!(
+        w.step(set(&[DANTE, LAN]), 6_000, &control, &dante()),
+        Some("a new address 10.77.9.201".to_string())
+    );
+    // The same after a re-init.
+    published(&control, 4, &[DANTE]);
+    assert_eq!(w.step(set(&[DANTE, LAN]), 40_000, &control, &dante()), None);
+    assert_eq!(
+        w.step(set(&[DANTE, LAN]), 70_000, &control, &dante()),
+        Some("a new address 10.77.9.201".to_string())
+    );
+    assert_eq!(w.requests, 2);
+}
+
+#[test]
+fn an_address_this_pc_cannot_bind_is_not_usable() {
+    assert!(usable(Ipv4Addr::LOCALHOST));
+    // TEST-NET-3: no interface holds it.
+    assert!(!usable(Ipv4Addr::new(203, 0, 113, 7)));
 }
