@@ -116,9 +116,8 @@ SNV did not answer on 4455), so a manual scene is only a cut to -1.
   resolver, `null` while nothing is on program); `listScenes()` = the
   catalog's scenes (`/api/v1/playlists` never lists the hidden test
   playlist), so a baseline always carries a playlist.
-- cg OBS (`obs-driver.ts`, `OBS_WS_URL` :4455) is driven only where a test
-  itself needs it: the A/V gate's recording and probe scene, PP's manual
-  scene. PP's restore (`pp-scenes.ts::programRestoreTarget`) compares the
+- cg OBS (`obs-driver.ts`, `OBS_WS_URL` :4455) is driven only by PP's
+  manual-scene check (#415: resolume-snv has none). PP's restore (`pp-scenes.ts::programRestoreTarget`) compares the
   program's `source` + `cut_boundary_100ns` with the gate's newest landed
   cut's answer (only a cut to ANOTHER source moves the boundary; a fleet
   date step in between relabels it, and the program then stays: the safe

@@ -262,45 +262,17 @@ The Deploy job starts SongPlayer; the post-deploy E2E job used to restart it
 AGAIN. `/api/v1/status` carries `uptime_s` (`crate::process_start`, marked at
 the top of `lib::start`), and the E2E "Restart SongPlayer" step SKIPS the
 restart (`exit 0`) when the running process reports the deployed `VERSION`
-(from the checkout) AND `uptime_s < 600` — i.e. it IS the fresh
-Deploy-started process — logging which branch it takes. The OBS client's
-reconnect backoff covers the "pick up OBS after OBS start" case.
+(the Deploy job's output, not the checkout) AND `uptime_s < 600` — i.e. it IS
+the fresh Deploy-started process — logging which branch it takes. Nothing
+else is asked (#415: the `obs_connected` condition went with cg OBS).
 
-## obs-websocket 5.x write-path gotchas (the A/V gate's probe scene, and any scene item)
+## No OBS on resolume-snv (#415, the owner 22.12.2026)
 
-Learned on the #173 ladder (deleted), still true for any input / scene-item
-write — the A/V gate provisions its probe scene this way (`e2e/obs-driver.ts`):
-
-- **There is no "which scenes contain source X" request.** Resolve a scene
-  item by `GetSceneItemId {sceneName, sourceName}` (600 = not in that scene),
-  or scan `GetSceneList` → `GetSceneItemList` per scene.
-- **`GetInputSettings` returns both `inputSettings` AND `inputKind`** (600 =
-  no such input). DistroAV's `ndi_behavior` 0 is KEEP_ACTIVE (the receiver
-  runs whether the input is shown or not), `ndi_behavior_timeout` 1 is "keep
-  content" (not 1 second), and cg OBS's genlock build forces KEEP_ACTIVE on
-  every `genlock_fifo` input. Only an EMPTY `ndi_source_name` stops a
-  receiver.
-- **`CreateInput` adds the scene item at the TOP of the scene** and returns
-  its `sceneItemId`. Fit it with `SetSceneItemTransform` (bounds = the
-  `GetVideoSettings` base size, `OBS_BOUNDS_SCALE_INNER`). A round-tripped
-  `sceneItemTransform` carries read-only fields (`width`, `height`,
-  `sourceWidth`, `sourceHeight`) that OBS REJECTS as out-of-range — strip
-  them before writing one back.
-- **`RemoveInput` of a RECEIVING DistroAV `ndi_source` reports success but
-  does nothing** (the libobs destroy blocks on the receiver thread): clear
-  `ndi_source_name` to `""` first, then remove, then READ BACK. And
-  **`RemoveInput` frees the name ASYNCHRONOUSLY**: reusing it at once races
-  the teardown (`601 "a source already exists by that new input name"`).
-  The A/V gate therefore never removes its probe input; it idles it
-  (`""`) outside the take and points it at `SP-program` only for it.
-- Always log the full obs-websocket error on a failed write
-  (`d.requestStatus.code` + `comment` + the step).
-- **obs-websocket-js 5.0.8 never settles a `call` / `reidentify` whose
-  socket closes** (`onClose` emits `ConnectionClosed`, then `cleanup()`
-  drops the internal listeners the pending promise waits on; a LATER call
-  throws "Not connected"). A wait that must end listens to
-  `ConnectionClosed` itself, as `ObsDriver.waitForInputAudio` does
-  (#221 dev.18).
+cg OBS on that PC is off for good. Nothing in `ci.yml` or in a post-deploy
+suite that runs there may start OBS, wait for it or talk to it, and
+`scripts/tests/test_no_obs_on_snv.py` pins it. `obs_connected: false` is the
+normal state there. PP still has a cg OBS: `e2e/obs-driver.ts` serves only
+`post-deploy-pp.spec.ts`.
 
 ## #410 deleted the #213 remote control's path through the OBS client
 
@@ -367,369 +339,90 @@ unless this gate is green.** The owner saw a major lipsync regression while
 every other gate was green. This gate is the one that measures a real output
 end to end. Until #221 B4 step 6 that was what the wall took (cg OBS's
 program); since #221 lane 3 it records SongPlayer's PROGRAM, `SP-program`,
-the output every consumer takes, through cg OBS's own probe scene (below).
+the output every consumer takes, and since #415 with its own recorder, so no
+OBS takes part.
 
 - **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's
   "Feature-level Playwright (post-deploy spec)" step (`post-deploy.config.ts`
-  matches `post-deploy*.spec.ts`). It cuts SongPlayer's program through its
-  own API (#410: `e2e/program-cut.ts` `ProgramDriver`, Companion's path; the
-  facade it drove since #221 L3 is deleted), and uses the shared
-  `ObsDriver` (obs-websocket) on cg OBS (`OBS_WS_URL`, :4455) for
-  `GetProfileParameter` / `StartRecord` / `StopRecord` /
-  `GetRecordStatus` (the recording is cg OBS's program) and — #221 lane 3 —
-  the gate's own PROBE SCENE (`e2e/av-sync-probe.ts`, design question
-  6004634711 option 1):
-  - `AV_PROBE_SCENE` "A/V gate (SP-program)" holds ONE DistroAV input,
-    `AV_PROBE_INPUT` "A/V gate SP-program". The gate provisions it itself
-    (`ensureProbeScene` + `probeSteps`): the scene and the input are
-    created when missing (the settings copied from `sp-slow_video`, else an
-    `sp-*_video`, else any cg OBS NDI input, `pickTemplateInput`, with
-    `genlock_fifo` on (the certified receive path: DistroAV then forces
-    source-timecode sync, KEEP_ACTIVE, the highest bandwidth, normal
-    latency), `ndi_audio` on, `genlock_monitor` and `genlock_burn` off and
-    `ndi_bw_mode` 0 forced, `PROBE_FIXED_SETTINGS`), put into the scene when
-    it is not there, and an existing probe RESET on every run (its fixed
-    settings again and idle, `probeIdleSettings`: a hand edit of its
-    settings never survives a run; a hidden scene item or a muted input is
-    not undone, the take then fails as unmeasurable), NEVER removed (a
-    receiving DistroAV input does not delete reliably, above).
-    It is not an sp-* name, so it is never a playlist scene in SongPlayer's
-    catalog, and `pickBaselineScene` never picks it. Cost: one permanent
-    technical scene in the owner's cg OBS scene list (a press of it by hand
-    during a take while "OBS manuál" is on program would loop the picture).
-  - **The probe is IDLE outside the take** (`ndi_source_name` `""`, set at
-    provisioning — also after a run that died mid-take — and in
-    `afterAll`): DistroAV keeps a receiver whether the input is shown or not
-    (KEEP_ACTIVE, above), so a probe left pointed at SP-program would hold
-    a receiver on it forever and the dark gate above could no longer see the
-    real consumers go.
-  - The take runs only while `/api/v1/program.source` is the baseline
-    playlist (`programCarriesBaseline`): with "OBS manuál" (-1) on program
-    cg OBS would record itself through SP-program.
-  - The gate reads SP-program's receivers with the probe idle, once two
-    reads ~1.5 s apart agree (`receiversSettled`, ≤ ~15 s), then points the
-    probe at `"<COMPUTERNAME> (SP-program)"` (else the host the template
-    input names, `programSourceName`), switches cg OBS to the probe scene
-    when it is not on it already, and waits (≤ 30 s) until SP-program's
-    `health.connections` rose above that count (`probeReceiverAttached`);
-    it fails naming it, never as an unmeasurable take.
-  - **A freshly attached probe's VIDEO reaches the recording before its
-    AUDIO: wait for its audio meter before recording (#221 dev.18) — and
-    know what that meter can see (below).** The receiver count rises
-    as soon as DistroAV connects, and the picture flows at once. The audio
-    reaches cg OBS's MIX (what StartRecord records) only with gaps until
-    camera-box's genlock audio pairing (camera-box 1367) has fixed the
-    delay: by their design the pairing withholds the packets from the mix
-    until its latch locks. The dev.17 cg OBS log (local time):
-    - the probe's scene reset 08:49:31.566;
-    - DistroAV bound the source 33.114;
-    - `genlock-shallow-lock` 36.133;
-    - DEGRADED `audio_pairing` 36.217;
-    - LOCKED 37.214 (4.1 s after the bind).
+  matches `post-deploy*.spec.ts`).
+  - It parks the program on the shared baseline scene
+    (`e2e/obs-baseline-scene.ts`, "The A/V gate's playlist" below) with a cut
+    through SongPlayer's API (`e2e/program-cut.ts`), proves the playlist is
+    PLAYING with `/api/v1/ndi/health` (`state=Playing` AND
+    `frames_submitted_last_5s > 0`) and that `/api/v1/program.source` is that
+    playlist (`programCarriesBaseline`), and sets the SONG faders to unity.
+  - Per take: the playing video → the recorder, 20 s → the playing video
+    again → the analysis.
+- **The recorder (#415): `sp_program_recorder`, crate `crates/sp-recorder`**,
+  built by Build (Windows) and handed to the E2E job as the artifact
+  `sp-program-recorder` (`SP_PROGRAM_RECORDER`). It is not in the installer.
+  - **Placement.** It takes the raw frames (`sp-ndi/src/capture.rs`,
+    `NDIlib_recv_capture_v2`) and never FrameSync, which resamples and
+    repeats. A picture stands at the slot its NDI timecode names, a sound
+    block at that slot's sample. Both stamps come from the one wire edge
+    (`submit_frame_at_boundary_owned`, `genlock.md`), so the axis shows the
+    relation SongPlayer sends. The arrival time and order are not used: cg
+    OBS once moved the sound by one picture, this cannot.
+  - **Counting.** Every slot must hold one picture and exactly 1600 samples.
+    `missing`, `short`, `doubled`, `out_of_order` and `off_grid` are counted
+    and listed with their time. Any one fails the take, is never repaired (a
+    hole stays a hole, silence in the sound) and is never retaken.
+    `receiver.*_dropped` are the SDK's own drops: a gap WITH drops is the
+    recorder's (a starved PC), one without came from the sender or the
+    network. It fails either way.
+  - **`arrival` min / max ms** (arrival minus stamp) is for reading only.
+  - **File:** Matroska, raw I420 320×180 (luma in video range) + 32-bit float
+    PCM, times in 100 ns; about 60 MB for 20 s. `A_PCM/FLOAT/IEEE` is the
+    codec id ffmpeg knows.
+  - **Exit:** 0 `clean`, 1 `faults`, 2 `failed` with its `reason` (no NDI
+    runtime, no connection, no picture, no sound, an unknown format, NDI on
+    the Dante network), 64 a wrong command line. One JSON object on stdout.
+    `classifyRecorderRun` requires both to agree.
+  - **Dante.** It starts NDI as SongPlayer's `ndi-runtime` does
+    (`NdiLib::open` + `NdiRuntime::start`), so it inherits the PC's NDI config
+    and firewall. It makes no sender and no finder: it connects to
+    `ndi.discoverable.address`, refuses one in `--off-subnet`
+    (10.77.7.0/24, `DANTE_SUBNET` in `e2e/av-sync-recorder.ts`) and reads its
+    OWN UDP / TCP endpoints every second; one in that subnet ends the take by
+    name. A report without that proof is refused. Not shown by it: a multicast
+    packet from a wildcard socket (dstack's firewall group on the Dante leg
+    blocks those).
+  - **Process.** `windowsHide`, BELOW_NORMAL (set by itself and by the gate),
+    `--max-seconds` ends it from its own thread even when an SDK call hangs,
+    and `afterAll` kills it.
+  - **What it cannot see, unlike OBS:** a fault inside a consumer's receiver
+    (buffering, pairing, resampling), and frames that arrive late with right
+    stamps (read `arrival`).
+  - **A true zero offset does not read 0.** A picture is held for its whole
+    source frame, so the measurement sits half a source frame low: −17 ms at
+    30 fps, −21 ms at 23.976 / 24 fps, −24 ms at 25 fps blended (#251)
+    (measured with synthetic takes through the real SDK and analysis,
+    22.12.2026). All inside 40 ms.
+- **Takes (max 3).** A take is repeated only in two cases:
+  - `/api/v1/mix` shows a different `video_id` after the take (then there is
+    nothing to compare, but a stamp fault still fails it, `takeVerdict`);
+  - the result was `cannot_measure` with `unmeasurable_sides == ["video"]`
+    (the picture alone: a still or overlaid video). Then the playlist is
+    `/skip`ped to the next song first. The skip moves the playlist position
+    and is not undone.
 
-    The gate logged its take start at 35.705: 4.1 s after the reset and
-    2.6 s after the bind. The take opened with two dropouts (0.100 s / 22 ms,
-    0.227 s / 234 ms, run 37423917199). Its audio came at 0.122–0.227 s,
-    stopped until 0.461 s, and was clean from there. Before lane 3 the gate
-    recorded a long-attached input and never met this. So before EVERY take
-    the gate waits for the probe's audio (`ObsDriver.waitForInputAudio`, the
-    pure decision in `e2e/obs-audio-wait.ts`), and only then reads the
-    playing video and records:
-    - **Signal:** obs-websocket's `InputVolumeMeters`. Each input's
-      `inputLevelsMul` is one `[magnitude × volume, peak × volume, peak]`
-      triple per channel, linear. The gate reads the THIRD value, the input
-      peak BEFORE the fader and mute (does the receiver deliver audio?),
-      from the loudest channel. A muted probe still fails as unmeasurable.
-    - **Condition:** above −60 dBFS for 1 s in a row. Three things restart
-      the run:
-      - a silent reading;
-      - an event without the probe (obs-websocket meters only ACTIVE
-        inputs, those on the PROGRAM feed — `obs_source_active`; an input
-        only on a preview is not metered. The probe is on cg OBS's program
-        from the scene switch);
-      - more than 500 ms between meter events (only observed continuity
-        counts).
-    - **Bound:** 20 s. It rejects with the meter state it saw: the events,
-      the ones with the probe, its last peaks, the loudest, and the longest
-      run. It also says what that state means (`explainAudioWait`):
-      - no event at all: the subscription did not apply;
-      - events, but never the probe: the probe is not active (cg OBS is not
-        on the probe scene, or its item is hidden);
-      - the probe's ONLY run above the floor came after a METERED silence (a
-        reading of the probe at or below the floor) and was still open when
-        the bound hit (`runsAboveFloor` 1 + `readingsAtOrBelowFloor` > 0 +
-        `openRun`, rounds 4-6): its audio started late.
-        - The text names only what was observed: when the run began and
-          its last reading, both before the bound.
-        - An open run is one whose last reading is within the gap bound of
-          the end, the same `<=` as the streak.
-        - A probe that became active late (absent from the events, never
-          read silent) is not a late start; it falls to the next case;
-      - the probe above the floor at times, but never for the hold, in any
-        other way (several runs, or one that ended; rounds 3-5): DistroAV
-        delivers it with gaps, or the meter events stopped (more than
-        500 ms apart, or the probe left the program feed). It names the
-        number of runs. Gappy audio whose bound lands mid-burst stays here,
-        never a "late start". Never "no audio" next to readings that show
-        audio;
-      - the probe metered, never above the floor: DistroAV delivers it no
-        audio (SP-program carries no sound, or the probe's `ndi_audio` is
-        off).
-
-      The explanation uses the wait's OWN floor, hold and gap. None of
-      these cases is ever the pairing's (see "Blind to the withhold"
-      below).
-
-      A connection that closes mid-wait ends it at once, naming the close
-      (the driver listens to `ConnectionClosed`). It never sits out the
-      bound and then reports "no event".
-    - **High-volume event:** obs-websocket sends it every 50 ms only to a
-      session that asks for it. The cg OBS recorder asks with a `Reidentify`
-      (All | `InputVolumeMeters` = 1 << 16) for the wait alone, and drops it
-      after with an EXPLICIT `eventSubscriptions: All`, also when the wait
-      fails: a `Reidentify` without the field KEEPS the current ones. A
-      connect never asks for it. `e2e/obs-driver-protocol.spec.ts` pins
-      both on a msgpack stub.
-    - **Blind to the withhold (review round 2) — the meter sits BEFORE
-      it.** obs-websocket's meter is an audio CAPTURE CALLBACK
-      (`Obs_VolumeMeter.cpp`), and camera-box's libobs calls the callbacks
-      for EVERY packet the source outputs: `source_signal_audio_data`, at
-      the end of `source_output_audio_data` (camera-box
-      `vendor/obs-studio/libobs/obs-source.c`). That includes the packets
-      the pairing withholds from the mix (the `GENLOCK_AUDIO_ACT_WITHHOLD`
-      branch just before it). camera-box's `genlock-audio-pairing.md`:
-      "its packets never enter the mix (they still reach the audio
-      callbacks/monitoring)". So the wait proves DistroAV delivers audio
-      and adds its 1 s. It does NOT observe the pairing's lock. Its cover
-      for the warm-up is the time it takes: the dev.17 take would have
-      started ~1 s later, after its audio turned clean (0.461 s into it)
-      but before LOCKED (37.214). A slower first lock (camera-box's
-      withhold runs up to 10 s after the first packet) would reach the
-      take again. camera-box's documented channels for the lock:
-      - the probe's `genlock-fifo audit` line in the OBS log
-        (`audio_hold=pending`);
-      - the `genlock-lock-json:` facet on `:8899/bundle-state.json`
-        (per-input `locked`; a line every 30 s).
-
-      Since #268 the gate waits on the second, then records past the
-      settle (the cold-start bullet below).
-
-      A vendor request `GetGenlockStats` was mentioned, but it is not in
-      camera-box's tree (checked 6.10.2026).
-    - **Limit:** obs-websocket also HOLDS a level until no audio has
-      arrived for 0.3 s (`Obs_VolumeMeter.cpp` `GetMeterData`), so a gap
-      in DistroAV's own delivery shorter than ~300 ms is invisible too.
-      Never "fix" a take that still opens with dropouts by loosening the
-      dropout check.
-  - **The probe COLD-STARTS every run: the gate waits for its lock and
-    analyses only its settled part (#268).** The audio meter wait above
-    proves that audio flows, nothing more. After the re-point, camera-box's
-    shallow lock latches the receive depth (~3 s, `genlock-shallow-lock`).
-    The probe's audio hold then follows the realized video delay, SLEWED
-    through a resampler at 1000 ppm (camera-box 1367, never a step): one
-    frame of depth (33 ms) is 33 s of slewing. The evidence (finding
-    6148747323) re-analysed both kept takes offline against originals
-    rebuilt from YouTube (the same Opus stream; the rebuild reproduced the
-    box's numbers):
-    - **run 38402810942 attempt 2:**
-      - −999.67 ppm, max fit residual 0.084 ms over 79 of 79 0.25 s windows,
-        from the take's first second to its last.
-      - The receiver started 15:50:01.0, the depth went 4 → 3 at
-        15:50:04–06, and the take ran 15:50:04.8–24.8.
-      - Warped at that rate (an experiment, not the gate) the take reads
-        corr 0.991 and 0 dropouts. Its 2 "dropouts" were fixed-lag
-        artifacts of the slew.
-    - **run 38412602549:**
-      - +999.59 ppm, residual 0.091 ms.
-      - Its "av −998 ms" was no offset. The slew collapses the one-lag
-        correlation to ~0.09 at every lag, the global argmax landed on a
-        noise peak (3.07 s for the true 5.74 s), and the picture's ±1 s
-        search clamped at its edge.
-      - The recorded audio was the probe's: the same song as the picture,
-        0.87–0.96 per 0.25 s window.
-    - **attempt 1:** taken ~5 s after the probe reset like the other two,
-      it read −0.01 ppm and passed. Whether a take meets the slew depends on
-      whether the depth moves after its first latch.
-
-    So (ROZHODNUTÉ 6148359080; `e2e/av-sync-settle.ts`):
-    - **Lock precondition**, before the first take:
-      - **Where:** camera-box's `http://127.0.0.1:8899/bundle-state.json`
-        (the gate runs on that box; `CAMERA_BOX_STATE_URL` overrides it) →
-        `genlock_lock.inputs["A/V gate SP-program"]`. Its fields (camera-box
-        6148382512): `locked`, `connected`, `idle`, `latency_ms`,
-        `underruns`, `relocks`, `late_holds`, and `depth`, which is the
-        facet's own FIFO depth, not the shallow lock's.
-      - **Freshness:** the facet is parsed from the newest
-        `genlock-lock-json:` OBS log line. That line is written every 30 s
-        and carries no "since"; `idle: true` = off program. The probe is off
-        program until the gate's switch, so only a line with `idle: false`
-        was written after it.
-      - **Ready** = `idle === false` + `connected === true` +
-        `locked === true`, real booleans only (`probeLock`).
-      - **Polling:** every 2 s through Node's fetch, 5 s per read. The
-        document stays out of the PUBLIC trace, and each change of what the
-        poll reads is logged. Bounded at two lines (`PROBE_LOCK_TIMEOUT_MS`,
-        60 s).
-      - **On the bound** the gate fails naming the last read ("did not read
-        locked … Last read: …"), never as an unmeasurable recording. An
-        unreachable :8899 is such a read, never a skip.
-    - **Settle.** The analysed part starts `PROBE_SETTLE_MS` = 45 s after the
-      probe receiver attached (camera-box: the latch ~3 s plus one frame
-      slewed, 33 s; more if the depth moves twice). Each take:
-      1. reads the time BEFORE its `StartRecord` (the file's time 0 is no
-         earlier, so the analysed part never starts early);
-      2. records the settle head that is left (`analysisStartMs`; 0 for a
-         retake, which comes after the settle);
-      3. reads the playing video when the analysed part starts: a song
-         change inside the head costs no take, while one inside the analysed
-         20 s still discards it;
-      4. records `RECORD_MS` more and analyses with `--analysis-start-s`
-         (below).
-    - **Never a permanently pointed probe** (camera-box's option (a)): a
-      24/7 receiver on SP-program would hide every real consumer from the
-      dark gate.
-    - **Never a shorter settle to save time:** a settle too short shows as a
-      named slew in the reasons (below), never as a pass.
-  - `afterAll` idles the probe FIRST (an idle probe shows nothing, so
-    restoring the program to "OBS manuál" can never loop the picture through
-    cg OBS), then restores the program scene with a cut (it never touches
-    cg OBS), then cg OBS's own scene, guarded
-    against a same-scene switch (cg OBS's 2 s self-fade, the #170
-    dropped-event state).
-  - cg OBS found ON the probe scene before the gate (a run that died
-    mid-take, `cgStuckOnProbe`) fails the body at its start, naming it:
-    there is no scene of the owner's to restore cg OBS to. `afterAll` still
-    idles the probe in that case.
-  - **Then cg OBS is made to SAVE the restore (#271).** OBS writes its scene
-    collection only from its own frontend paths. On SNV it saved IN the
-    take (13.10. 15:58:29Z and 14.10. 06:28:40Z: program = the probe scene,
-    the probe pointed), and neither `SetCurrentProgramScene` nor
-    `SetInputSettings` reaches `SaveProject()`. So after a take the saved
-    state was the take, and the owner's hard reset of 14.10. brought cg OBS
-    up on the probe scene, which the next run's preflight refused.
-    - Only `CreateScene` / `RemoveScene` reach `SaveProject()` (camera-box
-      read its vendored frontend: `OBSBasic::AddScene` / `RemoveScene`,
-      `OBSBasic_Scenes.cpp`), and Qt runs it deferred.
-    - So the teardown step "persist cg OBS's restored state (#271)" creates
-      and removes "A/V gate save" (a leftover from a dead run is removed
-      first). It then polls ≤ 5 s (`PERSIST_TIMEOUT_MS`) until the collection
-      file (`%APPDATA%\obs-studio\basic\scenes\*.json` whose `name` =
-      `GetSceneCollectionList.currentSceneCollectionName`; the runner and
-      cg OBS both run as `RESOLUME-SNV\Resolume`) is rewritten AND reads
-      cg's own scene on program with an empty probe source. Otherwise the
-      step fails, naming what is saved.
-    - The step is skipped when the gate never touched cg OBS (`cgTouched`)
-      or when it found cg OBS stuck on the probe.
-    - The decisions and the loop are `e2e/obs-collection-save.ts`
-      (mock-suite spec `obs-collection-save.spec.ts`, a fake cg OBS that
-      writes the file after the RemoveScene).
-  - Before lane 3 the gate recorded cg OBS's sp-* input of the baseline
-    playlist's own NDI output (lane 1's stopgap, deleted with those
-    outputs).
-  **`obs-driver.ts` keeps the BARE `obs-websocket-js` import (#221 L2b).**
-  In Node it resolves (package `exports` → `import` / `require`) to the
-  MSGPACK build, which offers only `obswebsocket.msgpack`; cg OBS speaks it.
-  (#410 deleted the facade whose msgpack echo `obs-driver-protocol.spec.ts`
-  pinned; the spec keeps the audio wait's subscription tests.)
-  It parks the program on the shared baseline scene (`e2e/obs-baseline-scene.ts`:
-  sp-slow, never sp-warmup/sp-fast) with a cut through SongPlayer's API. It proves the
-  baseline playlist is PLAYING with `/api/v1/ndi/health`: `state=Playing`
-  (= on program) AND `frames_submitted_last_5s > 0`.
-  It sets the SONG faders to unity. Then, for every take, it waits for the
-  probe's audio (above) and runs `StartRecord` → the settle head that is
-  left (#268, the first take only) → reads the playing video → 20 s →
-  `StopRecord`, which returns `outputPath`.
-  - `startRecord` refuses to touch a recording the operator already started.
-  - **Takes (max 3).** A take is repeated only in two cases:
-    - `/api/v1/mix` shows a different `video_id` after the take, so the song
-      changed mid-recording;
-    - the result was `cannot_measure` with `unmeasurable_sides == ["video"]`
-      (the picture alone: a still or overlaid video). Then the playlist is
-      `/skip`ped to the next song first. The skip moves the playlist position
-      and is not undone.
-
-    A `fail` is never retaken. Neither is an audio-side `cannot_measure`,
-    which can be a real audio fault. A retake starts only while less than
-    170 s of the 380 s budget is used. The spec derives it:
-    `RETAKE_BEFORE_MS` = `TEST_TIMEOUT_MS` − `WORST_TAKE_MS` − 10 s.
-    - `WORST_TAKE_MS` is 200 s, a WARM take's (every retake: the probe has
-      settled, so its head is 0). It is summed from the take's own bounds,
-      including the 20 s audio wait and copying the evidence.
-    - The 10 s covers the calls the sum does not count: the audio wait's
-      two `Reidentify` round trips, the StartRecord pre-check, the `/mix`
-      and `/videos` reads, and spawning the analysis.
-    - #221 dev.18 raised `TEST_TIMEOUT_MS` from 300 s to 320 s, by the
-      audio wait's bound, so a run keeps the retake room it had before.
-    - #268 added `COLD_PROBE_MS` = max(`PROBE_LOCK_TIMEOUT_MS`,
-      `PROBE_SETTLE_MS`) = 60 s. The lock wait plus the recorded settle head
-      end within that of the attach, so the first take's analysed part
-      starts up to 60 s later than before. `TEST_TIMEOUT_MS` = 320 + 60 =
-      380 s keeps the retake room (`RETAKE_BEFORE_MS` 110 → 170 s). The E2E
-      job grows by ~45 s typically (the analysed part starts 45 s after the
-      attach instead of ~2 s), 60 s at worst.
-    The run is classified by `classifyAvSyncRun`: the stdout JSON and the exit
-    code must agree. Missing JSON (a numpy import failure, an argparse error)
-    is `error`, not a verdict.
-  - It deletes every recording plus its auto-remux sibling from the OBS
-    folder. When the profile's `Video/AutoRemux` is on, an mkv also leaves
-    `<base>.mp4`.
-  - **A take that did not pass keeps its evidence first.** That is every
-    analysed take whose result is `fail`, `cannot_measure`, `error`, or an
-    analysis that threw (`keepsEvidence`). A take discarded because the song
-    changed keeps nothing. The recording, its remux sibling (copied only
-    once its size stops growing), the analysis JSON (`av_sync.json`) and its
-    stderr (or `analysis-error.txt`) are copied into the Playwright output
-    dir as `take<N>-<name>` (`e2e/av-sync-evidence.ts`). It never throws: a
-    failed copy is a `console.error`. A pass keeps no copy.
-    - **Where it lands in CI:** the E2E job's "Upload post-deploy Playwright
-      report on failure" step uploads `e2e/test-results/` as the
-      `post-deploy-playwright-report` artifact (7 days). Open the run →
-      Artifacts → `post-deploy-playwright-report` →
-      `test-results/post-deploy-av-sync-…-chromium/av-sync-evidence/`
-      (`take1-<date>.mkv`, `take1-<date>.mp4`, `take1-av_sync.json`,
-      `take1-av_sync.stderr.txt`). Measured on #268: a 20 s take is
-      ~15.4 MB (~6.1 Mbit/s); a first take also records the settle head,
-      up to ~65 s ≈ 50 MB. Playwright wipes
-      `test-results/` at the start of the next run, so nothing piles up on
-      the box.
-    - It is uploaded only when the JOB fails. A take that failed to measure
-      and was then followed by a passing retake leaves the job green, and
-      its copy is not uploaded.
-    - The repo is PUBLIC, so any GitHub user can download the artifact for
-      7 days. It holds 20–65 s of the OBS program picture + program audio,
-      which includes any other source live in the program mix at that
-      moment.
-    `removeRecording` waits for the remux and retries while OBS still holds
-    the file. An undeletable file fails the test after the verdict, never
-    masking it.
-  - `afterAll` first sets `tornDown`. Playwright does not cancel a
-    timed-out body, so after that point the body refuses to start the
-    probe audio wait, a recording, the recording wait, the analysis, or a
-    skip.
-  - It awaits an in-flight `StartRecord`, which is tracked as
-    `startInFlight`. A start that resolved is ours, even if the body never
-    got to set `recordingOurs`. A REJECTED start (an operator recording was
-    running) is never stopped.
-  - `ObsDriver.lastRecordingPath` keeps the file of a StopRecord whose
-    inactive-poll timed out, so that file is deleted too.
-  - `afterAll` is the safety net for a timed-out body. It has its own 180 s
-    hook budget and works in this order:
-    1. It kills a still-running analysis (a Windows `taskkill /T`, because
-       python AND its ffmpeg children hold the file open).
-    2. It settles an in-flight start, waiting at most 10 s.
-    3. It stops our recording, only while `isRecording()`.
-    4. It restores the faders, idles the probe, restores the program
-       scene, then cg OBS's own scene (#221 B4 step 6, lane 3; the probe
-       bullets above). This comes BEFORE the slow file deletion, so a hook
-       that runs out of time never leaves the program on the baseline scene.
-    5. It deletes recordings:
-       - recordings the body never removed get a 15 s wait for their remux
-         sibling;
-       - recordings the body already removed get a 0 ms re-sweep, which
-         catches a sibling that appeared late.
-
-    Each step runs in its own try/catch, and the errors are asserted together
-    at the end.
+  A `fail` is never retaken. Neither is an audio-side `cannot_measure`, which
+  can be a real audio fault. A retake starts only while a worst-case take
+  still fits the test's time (`RETAKE_BEFORE_MS` = `TEST_TIMEOUT_MS` −
+  `WORST_TAKE_MS` − 10 s). `classifyAvSyncRun` requires the analysis' JSON and
+  exit code to agree; missing JSON is `error`, not a verdict.
+- **Evidence:** a take is recorded into the Playwright output dir
+  (`av-sync-evidence/take<N>.mkv`, with `.recorder.json`, `.av_sync.json` and
+  `.av_sync.stderr.txt`; `e2e/av-sync-evidence.ts`). A pass, or a take
+  discarded because the song changed, is deleted, and a file that stays fails
+  the test. Anything else stays: the step "Upload post-deploy Playwright
+  report on failure" uploads it for 7 days, only when the JOB fails. The repo
+  is PUBLIC, so anyone can download those 20 s of program picture and sound.
+- **`afterAll`** first sets `tornDown` (Playwright does not cancel a
+  timed-out body, so the body then starts nothing more), kills a running
+  recorder or analysis (`taskkill /T`: python's ffmpeg children hold the file
+  open), restores the faders, then the program scene. Each step runs in its
+  own try/catch, and the errors are asserted together at the end.
 - **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
   The pair is resolved from the cache listing by
   `*_{youtube_id}_normalized[_gf]_{video.mp4|audio.flac}`
@@ -750,7 +443,8 @@ the output every consumer takes, through cg OBS's own probe scene (below).
   must be added to that step AND to the Eval Checks pip line. The box has
   no ffprobe, so stream start times and frame sizes come from ffmpeg's own
   `showinfo`/`ashowinfo` pts.
-  - **analysed part (#268):** `--analysis-start-s S` (≥ 0; 0 = the whole
+  - **analysed part (#268; the gate does not use it since #415, its recorder
+    has nothing to settle):** `--analysis-start-s S` (≥ 0; 0 = the whole
     recording, as before) cuts everything before S from every verdict
     input:
     - the audio alignment, the warp and the dropout scan;
@@ -762,8 +456,8 @@ the output every consumer takes, through cg OBS's own probe scene (below).
     `analysis_start_s`, `recording_s` (the whole recording), `analysed_s`;
     the summary line carries `analysed_from_s=`. Measured locally: a 65 s
     take analysed from 45 s took 8.2 s against 6.8 s for a 20 s take (the
-    head's video is never decoded). The box took ~10.5 s for a 20 s take,
-    so `ANALYSIS_TIMEOUT_MS` (60 s) is unchanged.
+    head's video is never decoded). The box took ~10.5 s for a 20 s take
+    (`ANALYSIS_TIMEOUT_MS` 60 s).
   - **audio:** 8 kHz mono FFT cross-correlation, normalized by local energy,
     searched over the whole song. corr must be ≥ 0.9.
   - **video:** 64-wide gray frames, cropped to the content box computed from
@@ -875,9 +569,8 @@ the output every consumer takes, through cg OBS's own probe scene (below).
       alignment;
     - `rate_ppm`: their slope (needs ≥ 3 windows).
 
-    A slewing head reads ~±1000 ppm, a settled part ~0. When a first take
-    fails, read it: rows inside the analysed part that still slew mean the
-    settle was too short.
+    A receiver that still slews reads ~±1000 ppm, a settled one ~0. The
+    gate's own recorder (#415) must always read ~0.
   - **A smooth slew is NAMED (#268).** It goes right after the audio reason:
     `the audio slews smoothly at ±N ppm through the analysed part (median fit
     residual …; the warp takes <= 200 ppm): the recorded audio had not
@@ -893,7 +586,8 @@ the output every consumer takes, through cg OBS's own probe scene (below).
       named: −1000 ppm (median residual 0.019 ms) and +1000 ppm (0.015 ms).
 - **Clock-rate drift is COMPENSATED before the audio verdict (#147,
   `av_sync_warp.py`).** SongPlayer's genlocked output and the OBS audio clock
-  that records the program run at slightly different rates. Push run
+  that recorded the program until #415 ran at slightly different rates (the
+  recorder has no clock of its own: a rate read now is SongPlayer's). Push run
   36081072389 recorded the ORIGINAL with a perfectly smooth +16.8 ppm walk:
   −3.35 → +12.43 samples at 48 kHz over 19.6 s, local corr 0.985–0.999, no
   steps. Correlated at ONE lag, those 0.33 ms decorrelate everything above
@@ -1032,8 +726,9 @@ the output every consumer takes, through cg OBS's own probe scene (below).
     - still and nearly static windows (not `video_ok`);
     - 60 fps (doubled and real) and 24 fps sources recorded at 30 fps
       (`video_ok`).
-  - The evidence copy (`av-sync-evidence.spec.ts`) runs on a temp dir in the
-    mock suite.
+  - The recorder: `cargo test -p sp-recorder` (placement, counts, downscale,
+    file, report). The gate's own decisions (`av-sync-recorder.spec.ts`,
+    `av-sync-gate.spec.ts`, `av-sync-evidence.spec.ts`) run in the mock suite.
   - The settle (`test_av_sync_settle.py`, #268) covers:
     - the analysed part and its frames;
     - a take whose first 30 s slew at −1000 ppm passes from 30 s and reads
@@ -1045,8 +740,7 @@ the output every consumer takes, through cg OBS's own probe scene (below).
 
     Its analytic original is MUSIC-band (60–1000 Hz). At 1000 ppm a flat
     60–3400 Hz band puts 0.25 s windows at corr 0.58–0.70, on the warp's 0.6
-    floor, which no recorded take does (0.98–0.995). The lock and settle
-    decisions (`av-sync-settle.spec.ts`) run in the mock suite.
+    floor, which no recorded take does (0.98–0.995).
   - `scripts/tests/conftest.py` puts `scripts/` on `sys.path`, as on the
     box, so a script's sibling import (`av_sync_check` → `av_sync_drift`)
     resolves when a test loads the script by file path.
