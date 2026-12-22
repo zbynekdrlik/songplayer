@@ -177,6 +177,7 @@ async fn a_refusal_is_400_naming_the_field_and_writes_nothing() {
 
 #[tokio::test]
 async fn a_body_over_the_limit_is_413() {
+    assert_eq!(super::BODY_LIMIT, 65_536);
     let state = seeded().await;
     let big = " ".repeat(super::BODY_LIMIT + 1);
     let refused = put(&state, Some("x"), &big).await;
@@ -303,4 +304,22 @@ async fn the_settings_patch_takes_a_host_like_machine_name_only() {
     assert!(refused.body.starts_with("rig_machine_name must be"));
     let kept = get_setting(&state.pool, "rig_machine_name").await.unwrap();
     assert_eq!(kept.as_deref(), Some("foh-snv"));
+}
+
+/// A store that cannot be read is a 500 that says so, never defaults.
+#[tokio::test]
+async fn an_unreadable_store_is_a_500_on_every_route_that_reads_it() {
+    let state = seeded().await;
+    sqlx::query("ALTER TABLE settings RENAME TO gone")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    for path in ["/api/status", "/api/config", "/api/schema"] {
+        let failed = get(&state, path).await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        assert_eq!(failed.body, r#"{"error":"the settings cannot be read"}"#);
+    }
+    let failed = put(&state, Some("x"), "{}").await;
+    assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(failed.body.starts_with(r#"{"error":"#));
 }
