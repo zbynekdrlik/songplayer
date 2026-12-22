@@ -91,7 +91,7 @@ catalog).
 - To store a NEW key without it ever touching the transcript: `airuleset.py
   secret request <NAME>` for a one-shot encrypted URL, then `secret exec <NAME>
   -- python3 store.py` where the script PATCHes
-  `http://10.77.9.201:8920/api/v1/settings` (a dict of `{name: value}`, returns
+  `http://10.77.9.21:8920/api/v1/settings` (a dict of `{name: value}`, returns
   204), then `secret forget <NAME>`. `airuleset.py upload` is a FILE uploader —
   wrong tool for a credential.
 

@@ -1,8 +1,8 @@
 /**
- * The off-program BASELINE scene the post-deploy suites park OBS on.
+ * The BASELINE scene the post-deploy suites park SongPlayer's program on.
  *
  * Shared by `post-deploy.spec.ts` and `post-deploy-av-sync.spec.ts` (#147) so
- * every suite that drives the live win-resolume OBS obeys ONE discipline
+ * every suite that cuts the live program obeys ONE discipline
  * (CLAUDE.md "E2E must not switch to disruptive OBS scenes").
  *
  * Picking it was historically `find((s) => !s.startsWith("sp-"))`, which on
@@ -23,7 +23,11 @@
  * settings stay his: the gate moves to another scene, never changes them.
  */
 
-import { AV_PROBE_SCENE } from "./av-sync-probe";
+/**
+ * The scene the A/V gate made in cg OBS until #415. A cg OBS may still hold
+ * it: it shows SP-program itself, so it is never a scene to park on.
+ */
+export const AV_PROBE_SCENE = "A/V gate (SP-program)";
 
 export const DISALLOWED_BASELINE_SCENES = new Set(["sp-fast", "sp-warmup", "sp-90s"]);
 
@@ -39,7 +43,7 @@ export function pickBaselineScene(scenes: string[]): string {
   // Last resort — non-sp scene. This may be the disruptive QR-code
   // test scene, but it's better than running a test where the baseline
   // and the sp-fast probe scene collide. Never the A/V gate's own probe
-  // scene (#221 lane 3): it shows SP-program, i.e. the program itself.
+  // scene of the past: it shows the program itself.
   const nonSp = scenes.find((s) => !s.startsWith("sp-") && s !== AV_PROBE_SCENE);
   if (nonSp) return nonSp;
   // #230: even then, sp-90s only when it is the one scene there is.

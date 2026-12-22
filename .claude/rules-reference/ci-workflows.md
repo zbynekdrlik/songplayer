@@ -564,11 +564,10 @@ stops SongPlayer:
   `OWN` with one GET; it waits only when the job runs unheld (no token, no
   write routes, a lease outage). The E2E job runs the same gate again
   twice: right after its hold step, before its first step that acts on the
-  box (release 0.71.0 review: starting OBS, the restart, the title check's
+  box (release 0.71.0 review: the restart, the title check's
   program cut, the Presenter "[CI PROBE]"), and right before
   "Feature-level Playwright (post-deploy spec)" (camera-box's request,
-  6.10.2026). The suite switches cg OBS's program for the A/V
-  gate's probe scene and cuts scenes through SongPlayer's API, and minutes
+  6.10.2026). The suite cuts scenes through SongPlayer's API, and minutes
   pass between the deploy's wait and the take.
 - Hardening (review rounds 3-4): a body over 64 KiB (`MAX_BODY_BYTES`; a
   lease is ~400 B; the bound is pinned exactly), JSON nested past the
@@ -762,10 +761,9 @@ the E2E restore records `Playing` and puts nothing back.
 API: `e2e/program-cut.ts` `ProgramDriver` (`POST /api/v1/program/cut` to
 the scene's source, the path Companion's module takes; `control-api.md`).
 The obs-websocket facade (`FACADE_WS_URL`, :4456) it drove since #221 L3 is
-deleted. cg OBS :4455 (`ObsDriver`) serves only the A/V gate: its recording
-and profile read, its probe scene (#221 lane 3) and the wait for the
-probe's audio meter (#221 dev.18; see `obs-ndi-health.md`); and PP's
-manual-scene check. The driver's own doc:
+deleted. cg OBS :4455 (`ObsDriver`) serves only PP's manual-scene check
+(#415: resolume-snv has no OBS, and the A/V gate has its own recorder, see
+`obs-ndi-health.md`). The driver's own doc:
 - the transition is SP-program's (the Settings fade, e.g. 300 ms, or a Cut
   that ends at once): the driver polls `GET /api/v1/program` until the
   source is on program and `transition.active` is null (`cutSettled`, 8 s),
@@ -874,7 +872,8 @@ re-run of an older run / a moved ref the checkout VERSION drifts and flips the
 skip silently. The `deploy-resolume` Health-checks step (id `healthcheck`, which
 already verified `$resp.version -eq VERSION`) publishes it as a job output
 `deployed_version`; the E2E step reads
-`${{ needs.deploy-resolume.outputs.deployed_version }}`.
+`${{ needs.deploy-resolume.outputs.deployed_version }}`. The skip asks only
+for that version and `uptime_s < 600` (#415: no `obs_connected`).
 
 **A main push (release merge) reaches its resolume-snv deploy in ~26 min**
 (release 0.88.0, 11.11.2026: merge 03:30:12Z → deploy 03:56:19Z). A dev

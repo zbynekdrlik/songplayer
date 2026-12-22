@@ -9,9 +9,7 @@ paths:
 
 A program-state spec runs on the live box and never switches the program to set
 itself up (other post-deploy specs cut to `sp-*` scenes through SongPlayer's
-API, `e2e/program-cut.ts`, and restore its program in `afterAll`; the A/V
-gate parks cg OBS on its
-probe scene). After an event the operator leaves the program on whatever scene
+API, `e2e/program-cut.ts`, and restore its program in `afterAll`). After an event the operator leaves the program on whatever scene
 the event ended with. On 26.9.2026 that was `sp-dabing`, so the Dabing output was ON
 program. Two specs had hard-coded "Dabing is always off program" and "the
 auto-selected dashboard card is playing", and both went red for a non-product
@@ -80,7 +78,7 @@ Rules for every post-deploy spec:
   --esModuleInterop --skipLibCheck --target es2022 --module esnext
   --moduleResolution bundler --typeRoots <scratch>/node_modules/@types
   --types node <files>` from `e2e/` (#221 dev.18). The known noise is the
-  untyped `ws` in `obs-driver-protocol.spec.ts`.
+  untyped `ws` and `.mjs` helpers in specs you did not touch.
 - **A post-deploy check's decision logic is a pure helper with a mock-suite
   unit spec** (`e2e/cache-layout.ts` for the FLAC layout, #136;
   `av-sync-gate.ts`, `obs-scene-wait.ts`). The post-deploy spec only reads

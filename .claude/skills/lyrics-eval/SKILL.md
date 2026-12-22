@@ -83,7 +83,7 @@ Never propose "offset constants" to patch broken timing.
    `feedback_winresolume_is_shared_event_machine.md`.
 2. **win-resolume reachable.** `mcp__win-resolume__Ping` returns success. If
    not → STOP and report.
-3. **SongPlayer HTTP API reachable.** `curl -m 5 http://10.77.9.201:8920/api/v1/status` returns 200.
+3. **SongPlayer HTTP API reachable.** `curl -m 5 http://10.77.9.21:8920/api/v1/status` returns 200.
 4. **Backend API key set** in the environment where the backend wrapper will
    run (typically win-resolume; the dev host for cross-checks):
 

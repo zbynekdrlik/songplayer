@@ -195,6 +195,22 @@ impl NdiLib {
         }
     }
 
+    /// #415: the raw capture entry points, resolved when a recorder asks for
+    /// them (`capture.rs`): SongPlayer never does.
+    #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime
+    pub(crate) fn capture_fns(&self) -> Result<crate::capture::CaptureFns, NdiError> {
+        let library = &self._library;
+        // SAFETY: the aliases in `capture.rs` match the SDK headers.
+        unsafe {
+            Ok(crate::capture::CaptureFns {
+                capture: Self::resolve(library, b"NDIlib_recv_capture_v2\0")?,
+                free_video: Self::resolve(library, b"NDIlib_recv_free_video_v2\0")?,
+                free_audio: Self::resolve(library, b"NDIlib_recv_free_audio_v2\0")?,
+                performance: Self::resolve(library, b"NDIlib_recv_get_performance\0")?,
+            })
+        }
+    }
+
     /// Try to open the NDI shared library from known locations.
     fn open_library() -> Result<Library, NdiError> {
         let candidates = Self::library_candidates();

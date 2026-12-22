@@ -480,8 +480,8 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   measurement tool, never left off. Tests: `program_item_tests.rs`,
   `program_output_tests_burn.rs` (canvas), `program_output_tests_ndi.rs`
   (the readback, no copy), `api/program_tests_ndi.rs`.
-- **Consumers**: cg OBS (camera-box: genlock, the A/V gate's probe, the
-  burn decoder), the Presenter and PP read `SP-program` over NDI: the
+- **Consumers**: the A/V gate's own recorder (#415; it takes the luma of
+  UYVY and UYVA alike), a cg OBS where there is one, the Presenter and PP read `SP-program` over NDI: the
   format change is camera-box's contract (heads-up on #388). The size,
   rate and timecodes are unchanged.
 - **Tests**: `program_uyva_tests.rs` (exact pins worked by hand: the

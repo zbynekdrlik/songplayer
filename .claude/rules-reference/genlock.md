@@ -1799,8 +1799,8 @@ Software decode did not stall, and is banned on SNV anyway
 
 ## Merge gate for pacing/decode/NDI/audio changes: the post-deploy A/V gate (#147)
 A change to pacing, the submitter, decode, the mixer, NDI or the audio path
-merges only with `e2e/post-deploy-av-sync.spec.ts` green. That spec records the
-OBS program and requires |A/V| ≤ 40 ms and zero 50 ms dropout blocks against
+merges only with `e2e/post-deploy-av-sync.spec.ts` green. That spec records
+`SP-program` and requires |A/V| ≤ 40 ms, zero dropouts and no stamp fault against
 the original sidecars. Method, thresholds and how to read the `AV-SYNC …`
 output: `.claude/rules/obs-ndi-health.md` "Post-deploy A/V gate (#147)".
 

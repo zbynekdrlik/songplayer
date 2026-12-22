@@ -2,7 +2,7 @@
  * Post-deploy feature-level E2E tests.
  *
  * Runs on the self-hosted Windows runner against the real deployed
- * SongPlayer + OBS Studio. This is the test suite that would have
+ * SongPlayer. This is the test suite that would have
  * caught all four shipped bugs (#8, #9, #11, #12).
  *
  * What it exercises:
