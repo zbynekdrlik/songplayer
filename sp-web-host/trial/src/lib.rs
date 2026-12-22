@@ -22,8 +22,10 @@ pub mod config;
 pub mod events;
 pub mod frames;
 pub mod pages;
+pub mod picture;
 pub mod png_out;
 pub mod report;
+pub mod roles;
 pub mod switches;
 pub mod tone;
 

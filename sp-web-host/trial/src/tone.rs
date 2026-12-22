@@ -155,7 +155,9 @@ impl SoundMeter {
         }
         self.before = Some((at_us, pts_ms, length_ms));
 
-        let peak = samples.iter().fold(0.0f64, |p, &x| p.max(f64::from(x).abs()));
+        let peak = samples
+            .iter()
+            .fold(0.0f64, |p, &x| p.max(f64::from(x).abs()));
         let power: f64 = samples.iter().map(|&x| f64::from(x).powi(2)).sum();
         let rms = (power / samples.len().max(1) as f64).sqrt();
         self.stats.peak = self.stats.peak.max(peak);

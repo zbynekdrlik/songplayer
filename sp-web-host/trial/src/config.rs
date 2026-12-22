@@ -70,13 +70,27 @@ pub enum Action {
         via: TextVia,
     },
     /// A key pressed and released, by its Windows virtual key code.
-    Key { code: i32 },
-    Wheel { x: i32, y: i32, dy: i32 },
+    Key {
+        code: i32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
     /// Read one pixel's colour into the report.
-    Probe { name: String, x: i32, y: i32 },
+    Probe {
+        name: String,
+        x: i32,
+        y: i32,
+    },
     /// Save the picture as `<name>.png`.
-    Snapshot { name: String },
-    Navigate { url: String },
+    Snapshot {
+        name: String,
+    },
+    Navigate {
+        url: String,
+    },
     Reload,
     /// Write the cookies to disk now.
     FlushCookies,
@@ -359,7 +373,10 @@ mod tests {
     #[test]
     fn a_picture_name_cannot_leave_the_folder() {
         for bad in ["", "../x", "a.b", "c:x", &"a".repeat(41)] {
-            assert!(with(Action::Snapshot { name: bad.into() }).is_err(), "{bad}");
+            assert!(
+                with(Action::Snapshot { name: bad.into() }).is_err(),
+                "{bad}"
+            );
         }
         assert!(
             with(Action::Snapshot {
