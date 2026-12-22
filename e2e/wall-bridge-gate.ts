@@ -35,6 +35,9 @@ export interface EngineWindow {
 /** Fewer whole windows than this in a take = no verdict. */
 export const MIN_WINDOWS = 3;
 
+/** How long a take of the engine's windows lasts (s). */
+export const ENGINE_TAKE_S = 40;
+
 /** What a take's windows add up to. */
 export interface TakeCounts {
   windows: number;
