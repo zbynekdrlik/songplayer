@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use sp_core::audio_outputs::{DanteDest, OutputEntry, VbanDest};
 
-use super::{Cidr, WARN_EVERY, dante_ips, env_subnets, parse_list, refused_set, refuses, warn_due};
+use super::{
+    Cidr, WARN_EVERY, dante_dests, env_subnets, parse_list, refused_set, refuses, warn_due,
+};
 
 fn ip(s: &str) -> Ipv4Addr {
     s.parse().unwrap()
@@ -115,7 +117,10 @@ fn only_enabled_dante_outputs_with_a_readable_address_count() {
         dante("out-4", "not an ip", true),
         dante("out-5", " 192.168.70.2 ", true),
     ];
-    assert_eq!(dante_ips(&entries), [ip("10.77.7.107"), ip("192.168.70.2")]);
+    assert_eq!(
+        super::leg::typed_ips(&dante_dests(&entries)),
+        [ip("10.77.7.107"), ip("192.168.70.2")]
+    );
 }
 
 #[test]

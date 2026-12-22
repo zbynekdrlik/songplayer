@@ -307,6 +307,16 @@ fn every_reason_code_has_its_slovak_on_the_dashboard() {
         Reason::NoClock,
         Reason::ClockOffRate,
         Reason::HostDown(String::new()),
+        Reason::Place(NoPlace::NoAdapter {
+            nic: String::new(),
+            present: vec![],
+        }),
+        Reason::Place(NoPlace::NoAddress { nic: String::new() }),
+        Reason::Place(NoPlace::ManyAddresses {
+            nic: String::new(),
+            count: 2,
+        }),
+        Reason::AddressChanged,
     ];
     // One reason of every variant: a new variant fails to compile here (no
     // wildcard) until it is listed above (review round 5).
@@ -324,15 +334,19 @@ fn every_reason_code_has_its_slovak_on_the_dashboard() {
         Reason::NoClock => 10,
         Reason::HostDown(_) => 11,
         Reason::ClockOffRate => 12,
+        Reason::Place(_) => 13,
+        Reason::AddressChanged => 14,
     };
     let listed: std::collections::BTreeSet<usize> = reasons.iter().map(variant).collect();
-    assert_eq!(listed.len(), 13, "every variant is listed");
+    assert_eq!(listed.len(), 15, "every variant is listed");
     for r in reasons {
-        assert_ne!(
-            sp_core::audio_outputs::asio_reason_sk(r.code()),
-            "neznámy dôvod",
-            "{r:?}"
-        );
+        // #382: the adapter's reasons come from a Dante output alone.
+        let sk = if r.looks_again() {
+            sp_core::dante_status::dante_reason_sk(r.code())
+        } else {
+            sp_core::audio_outputs::asio_reason_sk(r.code())
+        };
+        assert_ne!(sk, "neznámy dôvod", "{r:?}");
     }
 }
 

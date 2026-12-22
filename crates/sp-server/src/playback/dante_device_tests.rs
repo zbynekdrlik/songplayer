@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use dstack::flows::client::Client;
 use dstack::flows::control::FlowRequest;
 use dstack::media::packet;
-use sp_core::audio_outputs::RateChoice;
+use sp_core::audio_outputs::{DanteDest, RateChoice};
 
 use super::*;
 use crate::playback::asio_out::{AsioOut, run_asio_worker};

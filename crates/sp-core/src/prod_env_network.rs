@@ -68,6 +68,9 @@ pub enum NetProblem {
     LegDefaultRoute { nic: String },
     /// §6.3: no interface holds the Dante output's address.
     LegMissing { ip: String },
+    /// §6.3, #382: the adapter an enabled Dante output names holds no IPv4
+    /// address, or the PC has no adapter of that name.
+    LegNoAddress { nic: String },
     /// §6.3: the leg has a gateway configured.
     LegGateway { nic: String, gateways: Vec<String> },
     /// §6.3: the leg's metric is automatic, or not 900.
@@ -117,6 +120,7 @@ impl NetProblem {
             Self::DefaultRoutes(_) => "two_networks_default_routes".to_string(),
             Self::LegDefaultRoute { .. } => "dante_leg_default_route".to_string(),
             Self::LegMissing { .. } => "dante_leg_missing".to_string(),
+            Self::LegNoAddress { .. } => "dante_leg_no_address".to_string(),
             Self::LegGateway { .. } => "dante_leg_gateway".to_string(),
             Self::LegMetric { .. } => "dante_leg_metric".to_string(),
             Self::LegDnsRegistration { .. } => "dante_leg_dns_registration".to_string(),
@@ -156,6 +160,10 @@ impl NetProblem {
             Self::LegMissing { ip } => {
                 format!("adresu výstupu Dante {ip} nemá žiadne sieťové rozhranie tohto počítača")
             }
+            Self::LegNoAddress { nic } => format!(
+                "sieťová karta „{nic}“, ktorú má zvukový výstup Dante, nemá adresu IP alebo v \
+                 počítači nie je"
+            ),
             Self::LegGateway { nic, gateways } => format!(
                 "sieť Dante „{nic}“ má nastavenú bránu {} (nemá mať žiadnu)",
                 list_sk(gateways)
@@ -263,10 +271,14 @@ pub struct DanteLegView {
 /// The two-network facts on the status (#255 item D).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwoNetworksView {
-    /// The enabled Dante outputs' addresses (`[]`: no Dante leg, nothing
-    /// judged; `None`: the outputs could not be read).
+    /// The enabled Dante outputs' addresses, a named adapter's as it holds
+    /// it now (`[]` and no `bare_nics`: no Dante leg, nothing judged; `None`: the outputs could not be read).
     #[serde(default)]
     pub dante_ips: Option<Vec<String>>,
+    /// #382: the adapters enabled Dante outputs name that hold no address
+    /// now (each a problem).
+    #[serde(default)]
+    pub bare_nics: Vec<String>,
     /// The physical adapters turned on (`None`: not listed).
     #[serde(default)]
     pub physical_enabled: Option<Vec<String>>,

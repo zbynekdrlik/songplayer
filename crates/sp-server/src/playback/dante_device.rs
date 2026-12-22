@@ -446,8 +446,9 @@ impl DanteDevice {
 
     /// The same device over `adapters` (the tests' scripted PC).
     #[cfg(test)]
-    fn with_adapters(self, adapters: Adapters) -> Self {
-        Self { adapters, ..self }
+    fn with_adapters(mut self, adapters: Adapters) -> Self {
+        self.adapters = adapters;
+        self
     }
 
     /// The address to serve on now.

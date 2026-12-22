@@ -102,12 +102,6 @@ pub fn dante_dests(entries: &[OutputEntry]) -> Vec<DanteDest> {
         .collect()
 }
 
-/// The configured addresses of the enabled Dante outputs that name no
-/// adapter (#382: beside a name the address decides nothing).
-pub fn dante_ips(entries: &[OutputEntry]) -> Vec<Ipv4Addr> {
-    leg::typed_ips(&dante_dests(entries))
-}
-
 /// The refused set: the env's subnets, then for every Dante output's
 /// address the subnet of each interface address `(ip, prefix)` that is it,
 /// each once. An address no interface holds takes the subnet of `kept` (the

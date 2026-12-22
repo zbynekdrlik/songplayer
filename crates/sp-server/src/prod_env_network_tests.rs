@@ -15,7 +15,7 @@ use super::super::audio::read::RegValue;
 use super::super::audio::read::fake::Fake;
 use super::{
     ADAPTER_DISABLED, ADAPTER_OPER_UP, AdapterRow, BindingRow, Holder, IpIf, LegFacts,
-    NETBT_INTERFACES, NetIf, NetRead, NetworkFacts, PhysicalNic, TCPIP_INTERFACES, bound,
+    NETBT_INTERFACES, NetIf, NetRead, NetworkFacts, PhysicalNic, TCPIP_INTERFACES, bound, has_leg,
     physical_nics, problems, read, snv_adapter_rows, view, with_adapters, with_bindings,
 };
 

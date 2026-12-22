@@ -83,7 +83,7 @@ fn an_adapter_that_gives_no_address_is_a_named_wait() {
     let dir = tempfile::tempdir().unwrap();
     let pc = FakePc::default();
     let link = DanteLink::default();
-    let mut open = |name: &str, ip: Option<&str>| {
+    let open = |name: &str, ip: Option<&str>| {
         let params = DanteParams {
             place: nic(name, ip),
             ..params(dir.path(), test_ipv4())
