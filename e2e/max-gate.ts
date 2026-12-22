@@ -149,8 +149,34 @@ export function noDisplayToPaceOn(second: MaxStatus, wallState: string | null): 
 
 /** #272: whether this node's sends must follow Arena's own frames: every
  *  node but PP, whose Arena no wall-bridge engine reads. */
-export function mustFollowArena(_nodeName: string | null): boolean {
-  return false;
+export function mustFollowArena(nodeName: string | null): boolean {
+  return nodeName !== "pp";
+}
+
+/** #272: why the sends do not follow Arena's own frames, measured; empty
+ *  when they do. The display's grid under a dead or old engine, or nothing
+ *  measured, is the feature not working. */
+export function arenaReadFailures(arena: ArenaStatus): string[] {
+  if (arena.offset_us === null) {
+    return [
+      `the setting program_max_arena_offset_ms is "off": the sends follow the grid "${arena.grid}", not Arena's frames`,
+    ];
+  }
+  if (arena.grid !== "arena") {
+    const still =
+      arena.engine === "ok" ? ", but its pictures make no grid (none for 8 s, or another rate)" : "";
+    return [
+      `the sends follow the grid "${arena.grid}", not Arena's frames: wall-bridge's engine answers "${arena.engine}"${still}`,
+    ];
+  }
+  const failures: string[] = [];
+  if (!(arena.send_to_arrival_us_p99 > 0)) {
+    failures.push("no send was measured against Arena's pictures (send_to_arrival_us_p99 0)");
+  }
+  if (!(arena.period_ns > 0)) {
+    failures.push("Arena's refresh is not measured (arena.period_ns 0)");
+  }
+  return failures;
 }
 
 /** #272: the sends on Arena's grid, measured against its own pictures. */
@@ -178,12 +204,15 @@ function arrivalFailures(max: MaxStatus): string[] {
  * the slot picked anew at most `MAX_SLOT_REPICKS` times; and (#251) while
  * the grid ticks, the median compose start at the compose phase setting; and
  * (#272) on Arena's own frames, the sends where its pictures ask for them.
- * `wallState` is `GET /api/v1/wall`'s `state` (#365: `noDisplayToPaceOn`).
+ * `wallState` is `GET /api/v1/wall`'s `state` (#365: `noDisplayToPaceOn`);
+ * with `arenaRequired` (`mustFollowArena`) a grid not made of Arena's
+ * measured frames fails (`arenaReadFailures`).
  */
 export function maxGateFailures(
   first: MaxStatus,
   second: MaxStatus,
   wallState: string | null = null,
+  arenaRequired = false,
 ): string[] {
   const failures: string[] = [];
   if (!second.enabled) failures.push("program_max_enabled is off");
@@ -214,6 +243,7 @@ export function maxGateFailures(
   if (second.vblank_output === null) {
     failures.push("no display output paces the sends (no vblank tracker)");
   }
+  if (arenaRequired) failures.push(...arenaReadFailures(second.arena));
   if (noDisplayToPaceOn(second, wallState)) return failures;
   const onArena = second.arena.grid === "arena";
   const offGrid = second.send_off_grid - first.send_off_grid;

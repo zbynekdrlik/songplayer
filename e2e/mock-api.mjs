@@ -3109,7 +3109,10 @@ function programBody() {
       arena: {
         grid: "none",
         engine: "not_asked",
-        offset_us: mockPhaseUs(settings.program_max_arena_offset_ms, 12200),
+        offset_us:
+          String(settings.program_max_arena_offset_ms ?? "").trim().toLowerCase() === "off"
+            ? null
+            : mockPhaseUs(settings.program_max_arena_offset_ms, 12200),
         arrival_age_ms: null,
         period_ns: 0,
         send_to_arrival_us_p1: 0,

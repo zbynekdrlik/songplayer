@@ -277,8 +277,18 @@ const REFRESH_TOLERANCE = 0.0015;
  */
 export function refreshRateFailures(
   refreshHz: number,
-  periodNs: number | null | undefined,
+  vblankPeriodNs: number | null | undefined,
+  arena?: { grid: string; period_ns: number },
 ): string[] {
+  // #272: on Arena's grid `vblank_period_ns` is the grid's period, nominal
+  // until it is measured: only the measured one says anything.
+  const onArena = arena?.grid === "arena";
+  const periodNs = onArena ? arena.period_ns : vblankPeriodNs;
+  if (onArena && !periodNs) {
+    return [
+      `Arena's refresh is not measured (max.arena.period_ns ${periodNs}): the reader's ${refreshHz} Hz cannot be checked`,
+    ];
+  }
   if (!periodNs) {
     return [
       `the primary display's refresh is not measured (max.vblank_period_ns ${periodNs}): the reader's ${refreshHz} Hz cannot be checked`,
@@ -286,6 +296,6 @@ export function refreshRateFailures(
   }
   const measured = 1e9 / periodNs;
   return Math.abs(measured / refreshHz - 1) > REFRESH_TOLERANCE
-    ? [`the primary display refreshes at ${measured.toFixed(3)} Hz, the reader is told ${refreshHz} Hz`]
+    ? [`${onArena ? "Arena" : "the primary display"} refreshes at ${measured.toFixed(3)} Hz, the reader is told ${refreshHz} Hz`]
     : [];
 }

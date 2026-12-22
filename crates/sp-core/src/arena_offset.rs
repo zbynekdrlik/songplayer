@@ -16,9 +16,11 @@ pub const SETTING_PROGRAM_MAX_ARENA_OFFSET_MS: &str = "program_max_arena_offset_
 /// engine's window). 8 + (3.7 … 4.2) + (0 … 0.5) = 11.7 … 12.7.
 pub const DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US: u64 = 12_200;
 
-/// The stored setting in µs, by `program_max_vblank_phase_us`'s rule.
+/// The stored setting in µs, by `program_max_vblank_phase_us`'s rule; `off`
+/// (trimmed, any case) is `None`.
 pub fn program_max_arena_offset_us(raw: Option<&str>) -> Option<u64> {
-    Some(phase_ms_as_us(raw, DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US))
+    let off = raw.is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    (!off).then(|| phase_ms_as_us(raw, DEFAULT_PROGRAM_MAX_ARENA_OFFSET_US))
 }
 
 #[cfg(test)]
