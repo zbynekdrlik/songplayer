@@ -1,0 +1,60 @@
+# Temporary (#415): which tokens a hosted Windows runner can give. Deleted again
+# when the elevated test in web-host.yml stands.
+name: Web page host probe
+
+on:
+  push:
+    branches: [web-host-415]
+    paths: [".github/workflows/web-host-probe.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Tokens
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'C:\probe'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          icacls $dir /grant 'Everyone:(OI)(CI)F' | Out-Null
+          @'
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          public static class T {
+            [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr t, int c, out int v, int n, out int used);
+            public static int Info(int c) { int v, u; GetTokenInformation(System.Security.Principal.WindowsIdentity.GetCurrent().Token, c, out v, 4, out u); return v; }
+          }
+          "@
+          $p = [uint32]0; $w = [T]::GetShellWindow(); [void][T]::GetWindowThreadProcessId($w, [ref]$p)
+          $lines = @("user $(whoami) session $((Get-Process -Id $PID).SessionId) elevationtype(1 default,2 full,3 limited) $([T]::Info(18)) elevated $([T]::Info(20)) shellwindow $w shellpid $p")
+          $lines += (whoami /groups | Select-String 'Mandatory|S-1-5-32-544').Line
+          [IO.File]::WriteAllLines($args[0], [string[]]$lines)
+          '@.Replace("`n          ", "`n") | Set-Content -Encoding ASCII "$dir\say.ps1"
+          Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System | Format-List EnableLUA, ConsentPromptBehaviorAdmin, PromptOnSecureDesktop, FilterAdministratorToken
+          Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Format-Table Id, SessionId, UserName
+          & "$dir\say.ps1" "$dir\me.txt"; Get-Content "$dir\me.txt"
+          $password = [Guid]::NewGuid().ToString() + 'aA1!'
+          $secret = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser trialadmin -Password $secret | Out-Null
+          Add-LocalGroupMember Administrators trialadmin
+          $cred = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\trialadmin", $secret
+          $ps = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+          Start-Process $ps -Credential $cred -WorkingDirectory $dir -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File $dir\say.ps1 $dir\limited.txt"
+          $inner = "Start-Process $ps -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File $dir\say.ps1 $dir\runas.txt'"
+          Start-Process $ps -Credential $cred -WorkingDirectory $dir -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$inner`""
+          $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -File $dir\say.ps1 $dir\task.txt"
+          Register-ScheduledTask probe -Action $action -User "$env:COMPUTERNAME\trialadmin" -Password $password -RunLevel Highest | Out-Null
+          Start-ScheduledTask probe
+          for ($i = 0; $i -lt 40; $i++) {
+            if ((Test-Path "$dir\limited.txt") -and (Test-Path "$dir\runas.txt") -and (Test-Path "$dir\task.txt")) { break }
+            Start-Sleep 1
+          }
+          Start-Sleep 1
+          foreach ($f in 'limited', 'runas', 'task') { "== $f"; if (Test-Path "$dir\$f.txt") { Get-Content "$dir\$f.txt" } else { 'nothing' } }
