@@ -12,6 +12,9 @@ const SILENCE_RMS: f64 = 1e-4;
 const BREAK_SHARE: f64 = 0.05;
 /// Samples after a break that belong to the same one.
 const BREAK_HOLD: u32 = 32;
+/// A cycle counts only when the wave went below zero by this share of the peak:
+/// a block that is partly silent holds a resampler's noise around zero.
+const ARM_SHARE: f64 = 0.25;
 /// Breaks whose place is reported.
 const MAX_PLACES: usize = 20;
 /// The sound that is kept for `sound.wav`, in seconds.
@@ -55,6 +58,8 @@ struct Sine {
     history: Option<(f64, f64)>,
     hold: u32,
     heard: bool,
+    /// The wave has been well below zero since the last counted cycle.
+    armed: bool,
     cycles: u64,
     cycles_at: Option<(f64, f64)>,
     /// Cycles and samples of the runs that ended.
@@ -80,6 +85,7 @@ impl Sine {
             self.done.1 += to - from;
         }
         self.cycles = 0;
+        self.armed = false;
         self.history = None;
     }
 
@@ -103,7 +109,9 @@ impl Sine {
                     }
                     self.hold = BREAK_HOLD;
                 }
-                if b < 0.0 && x >= 0.0 {
+                self.armed |= b < -ARM_SHARE * peak;
+                if self.armed && b < 0.0 && x >= 0.0 {
+                    self.armed = false;
                     let at = first as f64 + i as f64 - x / (x - b);
                     match &mut self.cycles_at {
                         Some((_, to)) => {
@@ -248,6 +256,16 @@ mod tests {
     fn another_frequency_is_measured_as_it_is() {
         let t = run(&sine(990.0, 0, 48_000)).tone.unwrap();
         assert!((t.measured_hz - 990.0).abs() < 0.1, "{}", t.measured_hz);
+    }
+
+    #[test]
+    fn noise_around_zero_before_the_sine_is_no_cycle() {
+        let mut x: Vec<f32> = (0..450)
+            .map(|i| if i % 2 == 0 { 1e-6 } else { -1e-6 })
+            .collect();
+        x.extend(sine(1000.0, 0, 48_000));
+        let t = run(&x).tone.unwrap();
+        assert!((t.measured_hz - 1000.0).abs() < 0.01, "{}", t.measured_hz);
     }
 
     #[test]
