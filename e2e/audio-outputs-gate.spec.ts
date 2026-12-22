@@ -35,8 +35,8 @@ const lv1 = (blocks: number, over: Partial<OutputStatus> = {}): OutputStatus => 
   rate: 48000,
   format: "int24",
   channels: 2,
-  delay_ms: 0,
-  latency_ms: 66.67,
+  delay_ms: 66.667,
+  latency_ms: 66.667,
   blocks_sent: blocks,
   blocks_dropped: 0,
   vban: {
@@ -126,8 +126,9 @@ const dvs = (blocks: number, over: Partial<OutputStatus> = {}, asio: Partial<Asi
   rate: 96000,
   format: "Int32LSB",
   channels: 2,
-  delay_ms: 0,
+  delay_ms: 70.667,
   latency_ms: 70.7,
+  min_delay_ms: 22.333,
   blocks_sent: blocks,
   blocks_dropped: 0,
   asio: {
@@ -142,6 +143,7 @@ const dvs = (blocks: number, over: Partial<OutputStatus> = {}, asio: Partial<Asi
     hard_recentres: 0,
     resyncs: 0,
     latency_ms: 70.7,
+    stamp_delay_ms: 70.667,
     ...asio,
   },
   ...over,
@@ -153,7 +155,7 @@ test.describe("ASIO gate (#233)", () => {
     expect(asioGateFailures(dvs(100), dvs(1900))).toEqual([]);
     expect(asioGateFailures(dvs(100), dvs(100 + WINDOW_BLOCKS)), "exactly a minute").toEqual([]);
     expect(asioGateFailures(dvs(100), dvs(1900, {}, { ppm: -300 })), "the bound itself").toEqual([]);
-    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 999.9 }))).toEqual([]);
+    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 120.6 }))).toEqual([]);
   });
 
   test("each failure is named", () => {
@@ -170,11 +172,13 @@ test.describe("ASIO gate (#233)", () => {
       "the driver was reopened 1 times in the window",
       "2 hard re-centres in the window",
       "its correction is 301 ppm (bound 300)",
-      "its latency is 0 ms",
+      "its latency is 0 ms, its delay 70.667 ms",
       "only 900 blocks in the window, want 1800",
     ]);
     expect(asioGateFailures(dvs(100), dvs(1899))).toEqual(["only 1799 blocks in the window, want 1800"]);
-    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 1000 }))).toEqual(["its latency is 1000 ms"]);
+    expect(asioGateFailures(dvs(100), dvs(1900, { latency_ms: 1000 }))).toEqual([
+      "its latency is 1000 ms, its delay 70.667 ms",
+    ]);
     expect(asioGateFailures(dvs(100), dvs(1900, { state: "opening" }))).toEqual(["the ASIO output is opening"]);
   });
 
@@ -294,14 +298,23 @@ test.describe("ASIO gate (#233)", () => {
     expect(asioCountReading([dvs(10)], 1, false)).toBe(1);
   });
 
-  // #233 review round 1: an entry's delay (up to 2 s) is part of its
-  // latency, so the bound is a second ABOVE the delay, not a second flat.
-  test("the latency bound is a second above the entry's delay", () => {
-    const delayed = (latency_ms: number) => dvs(1900, { delay_ms: 1500, latency_ms }, { latency_ms });
-    expect(asioGateFailures(dvs(100), delayed(1566.7)), "1.5 s of delay").toEqual([]);
-    expect(asioGateFailures(dvs(100), delayed(2499.9))).toEqual([]);
-    expect(asioGateFailures(dvs(100), delayed(2500))).toEqual(["its latency is 2500 ms"]);
-    expect(asioGateFailures(dvs(100), delayed(0))).toEqual(["its latency is 0 ms"]);
+  // #289 step 4: the measured latency is the delay from the stamp.
+  test("the latency is the entry's delay, within 50 ms", () => {
+    const at = (latency_ms: number, stamp_delay_ms: number | null = 120, min_delay_ms: number | null = 22.333) =>
+      dvs(1900, { latency_ms, min_delay_ms }, { stamp_delay_ms });
+    expect(asioGateFailures(dvs(100), at(119.8))).toEqual([]);
+    expect(asioGateFailures(dvs(100), at(170))).toEqual([]);
+    expect(asioGateFailures(dvs(100), at(70))).toEqual([]);
+    // The hidden two slots + the device back on top of it.
+    expect(asioGateFailures(dvs(100), at(204.3))).toEqual(["its latency is 204.3 ms, its delay 120 ms"]);
+    expect(asioGateFailures(dvs(100), at(69.9))).toEqual(["its latency is 69.9 ms, its delay 120 ms"]);
+    // Too short a delay plays at the least one.
+    expect(asioGateFailures(dvs(100), at(100, 0, 100))).toEqual([]);
+    expect(asioGateFailures(dvs(100), at(40, 0, null))).toEqual([]);
+    // An entry from before that never found its delay.
+    expect(asioGateFailures(dvs(100), at(84.3, null))).toEqual([
+      "its delay does not count from the stamp yet (stamp_delay_ms is null)",
+    ]);
   });
 });
 

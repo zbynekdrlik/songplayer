@@ -118,7 +118,7 @@ test.describe("program transition post-deploy verification (#347)", () => {
       type: "vban",
       enabled: true,
       rate: 48000,
-      delay_ms: 0,
+      delay_ms: 66.667,
       vban: { host: "127.0.0.1", port: socket.address().port, stream_name: STREAM, format: "int16" },
     };
     try {

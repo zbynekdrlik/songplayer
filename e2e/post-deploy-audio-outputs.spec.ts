@@ -109,7 +109,7 @@ test.describe("audio outputs (#233)", () => {
         type: "vban",
         enabled: true,
         rate: 96000,
-        delay_ms: 0,
+        delay_ms: 66.667,
         vban: { host: "127.0.0.1", port, stream_name: "sp-e2e-96k", format: "int24" },
       },
     ];

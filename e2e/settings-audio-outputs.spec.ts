@@ -151,7 +151,7 @@ test("an empty list: add, fill and save one VBAN output; it survives a reload wi
       type: "vban",
       enabled: true,
       rate: 96000,
-      delay_ms: 0,
+      delay_ms: 85,
       vban: { host: "dev1.lan", port: 6980, stream_name: "sp-program", format: "int24" },
     },
   ]);
@@ -170,8 +170,8 @@ test("an empty list: add, fill and save one VBAN output; it survives a reload wi
   await expect(page.locator('[data-testid="audio-output-vban-format"]')).toHaveValue("int24");
   await expect(page.locator('[data-testid="settings-audio-network-rate"]')).toHaveValue("96000");
   // #233 review round 2: a VBAN row's latency reads like an ASIO row's
-  // (66.7 ms + the 96 kHz converter's 16.7 ms).
-  await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText("beží · oneskorenie 83 ms", {
+  // (#289: the delay itself, the converter inside it).
+  await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText("beží · oneskorenie 85 ms", {
     timeout: 10000,
   });
   expect(realConsoleErrors()).toEqual([]);
@@ -488,7 +488,7 @@ test("an ASIO output: pick the driver, channels 3 and 4, save; it runs and reloa
       type: "asio",
       enabled: true,
       rate: "network",
-      delay_ms: 0,
+      delay_ms: 85,
       asio: { driver: "Blackmagic ASIO", channels: [2, 3] },
     },
   ]);
@@ -838,7 +838,7 @@ test("nothing is saved while the old VBAN keys wait for their migration (#233 re
   expect(realConsoleErrors()).toEqual([]);
 });
 
-test("a delay or a channel that is no whole number is refused in Slovak, never stored as 0 (#233 release review)", async ({
+test("a delay that is no number and a channel that is no whole one are refused in Slovak, never stored as 0 (#233 release review)", async ({
   page,
 }) => {
   const patches = settingsPatches(page);
@@ -850,7 +850,7 @@ test("a delay or a channel that is no whole number is refused in Slovak, never s
   await rows.nth(0).locator('[data-testid="audio-output-delay"]').fill("");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText(
-    "Výstup 1 (out-1): pole „oneskorenie“ nie je celé číslo",
+    "Výstup 1 (out-1): pole „oneskorenie“ nie je číslo",
   );
   expect(patches).toHaveLength(0);
   await rows.nth(0).locator('[data-testid="audio-output-delay"]').fill("25");
@@ -887,7 +887,7 @@ test("a removed row's unreadable field does not refuse the new row that takes it
   await rows.nth(0).locator('[data-testid="audio-output-vban-host"]').fill("dev1.lan");
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
-  expect(JSON.parse(patches[0]["audio_outputs"] as string)[0].delay_ms).toBe(0);
+  expect(JSON.parse(patches[0]["audio_outputs"] as string)[0].delay_ms).toBe(85);
   expect(realConsoleErrors()).toEqual([]);
 });
 
@@ -945,7 +945,7 @@ test("a running ASIO output shows its resampling in Slovak, each figure with a t
   await seedAsio(request, "96000");
   await openSettings(page);
   await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText(
-    "beží · oneskorenie 71 ms · výpadky 0 · núdzové skoky 0",
+    "beží · oneskorenie 85 ms · výpadky 0 · núdzové skoky 0",
     { timeout: 10000 },
   );
   for (const [key, text] of [
@@ -982,7 +982,7 @@ test("a block that did not come in time shows on the row, the lag it left on the
   expect(set.status()).toBe(200);
   await openSettings(page);
   await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText(
-    "beží · oneskorenie 71 ms · výpadky 0 · núdzové skoky 0 · oneskorené bloky 1",
+    "beží · oneskorenie 85 ms · výpadky 0 · núdzové skoky 0 · oneskorené bloky 1",
     { timeout: 10000 },
   );
   await expect(chip(page, "asio-late-blocks")).toHaveAttribute("title", /neprišiel včas/);
@@ -1012,7 +1012,7 @@ test("while the ratio drains an offset and after a hard re-centre, the row says 
   expect(set.status()).toBe(200);
   await openSettings(page);
   await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText(
-    "beží · oneskorenie 71 ms · výpadky 3 · núdzové skoky 2 · resynchronizácie ovládača 5",
+    "beží · oneskorenie 85 ms · výpadky 3 · núdzové skoky 2 · resynchronizácie ovládača 5",
     { timeout: 10000 },
   );
   await expect(chip(page, "asio-resyncs")).toHaveAttribute("title", /požiadal o resynchronizáciu/);
@@ -1064,7 +1064,7 @@ test("a Dante output: starts off, needs its address, saves and reloads as saved 
       type: "dante",
       enabled: false,
       rate: "network",
-      delay_ms: 0,
+      delay_ms: 85,
       dante: { device: "SongPlayer", ip: "10.77.9.210" },
     },
   ]);
