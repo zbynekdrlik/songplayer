@@ -21,6 +21,7 @@ $ps = Join-Path $PSHOME 'powershell.exe'
 $user = 'trialadmin'
 # Only admins may enter: the host, which is no admin, must still get its folder.
 $out = Join-Path $Folder 'admins-only\trial'
+$plain = Join-Path $Folder 'said\plain'
 $done = Join-Path $Folder 'said\exit.txt'
 $screen = Join-Path $Folder 'said\screen.txt'
 
@@ -29,6 +30,8 @@ function Get-Arguments([string]$Next) {
 }
 
 if ($Part -eq 'raise') {
+    # The plain half first: there is nothing to take away from its token.
+    & (Join-Path $Folder 'bundle\trial.ps1') -Page tone -Seconds 5 -Picture memory -Gpu off -Tools (Join-Path $Folder 'tools') -Out $plain
     Start-Process $ps -Verb RunAs -ArgumentList (Get-Arguments 'trial')
     exit 0
 }
@@ -70,12 +73,17 @@ $until = (Get-Date).AddMinutes(4)
 while (-not (Test-Path -LiteralPath $done) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
 if (Test-Path -LiteralPath $screen) { Get-Content -LiteralPath $screen | Write-Host }
 if (-not (Test-Path -LiteralPath $done)) { throw 'the elevated trial did not end within 4 minutes' }
-$report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
-$processes = @($report.watch.processes)
-$processes | Format-Table pid, role, integrity, elevated | Out-String | Write-Host
 $code = Get-Content -LiteralPath $done
-if ($code -ne '0') { throw "trial.ps1 ended with: $code" }
-if (@($processes | Where-Object { $_.role -eq 'browser' }).Count -ne 1) { throw 'not exactly one browser process' }
-if (@($processes | Where-Object { $_.elevated -or $_.integrity -eq 'high' }).Count) { throw 'a process is elevated' }
-if (@($report.findings | Where-Object { -not $_.ok }).Count) { throw 'the tone was not whole' }
+$wrong = @()
+if ($code -ne '0') { $wrong += "trial.ps1 ended with: $code" }
+foreach ($result in $plain, $out) {
+    $report = Get-Content (Join-Path $result 'report.json') -Raw | ConvertFrom-Json
+    $processes = @($report.watch.processes)
+    Write-Host "$result, end: $($report.end | ConvertTo-Json -Compress)"
+    $processes | Format-Table pid, role, integrity, elevated | Out-String | Write-Host
+    if (@($processes | Where-Object { $_.role -eq 'browser' }).Count -ne 1) { $wrong += "${result}: not exactly one browser process" }
+    if (@($processes | Where-Object { $_.elevated -or $_.integrity -eq 'high' }).Count) { $wrong += "${result}: a process is elevated" }
+    if (-not $report.findings -or @($report.findings | Where-Object { -not $_.ok }).Count) { $wrong += "${result}: the tone was not whole" }
+}
+if ($wrong) { throw ($wrong -join '; ') }
 exit 0

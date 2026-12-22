@@ -203,7 +203,18 @@ mod windows_only {
         match (&report.end, &report.host) {
             (End::Exited(0), Some(host)) if host.problems.is_empty() => Ok(()),
             (End::Exited(0), Some(host)) => Err(format!("problems: {}", host.problems.join("; "))),
-            (end, _) => Err(format!("the host ended badly: {end:?}")),
+            (end, host) => {
+                let problems = host.as_ref().map(|h| h.problems.join("; "));
+                Err(format!(
+                    "the host ended badly: {end:?}\nproblems: {}\nit said: {}",
+                    problems.as_deref().unwrap_or("it left no report"),
+                    if report.said.is_empty() {
+                        "nothing"
+                    } else {
+                        &report.said
+                    }
+                ))
+            }
         }
     }
 }

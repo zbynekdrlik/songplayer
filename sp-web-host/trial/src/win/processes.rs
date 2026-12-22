@@ -16,17 +16,12 @@ use windows::Win32::System::Threading::{
     TerminateProcess,
 };
 
-use super::Owned;
+use super::{Owned, room};
 use crate::report::ProcessInfo;
 use crate::roles::role_of;
 
 /// `ProcessCommandLineInformation`, not named by the `windows` crate.
 const COMMAND_LINE: PROCESSINFOCLASS = PROCESSINFOCLASS(60);
-
-/// 8-byte aligned room for a struct of the kernel's with data behind it.
-fn room(bytes: usize) -> Vec<u64> {
-    vec![0; bytes.div_ceil(8)]
-}
 
 pub fn describe(pid: u32) -> Result<ProcessInfo, String> {
     let fail = |what: &str, e: &dyn std::fmt::Display| format!("process {pid}: {what}: {e}");

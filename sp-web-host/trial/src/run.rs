@@ -13,7 +13,7 @@ use crate::report::{
 };
 use crate::win::job::{self, Contained, Limits};
 use crate::win::sound::SoundWatch;
-use crate::win::{own, processes, sockets, windows_of};
+use crate::win::{own, processes, sockets, token, windows_of};
 
 /// Between two looks at the windows and processes.
 const LOOK: Duration = Duration::from_millis(100);
@@ -25,6 +25,10 @@ const EXTRA: Duration = Duration::from_secs(150);
 /// How long the children get to end after the host.
 const LEFT_BEHIND: Duration = Duration::from_secs(5);
 const MAX_ERRORS: usize = 50;
+/// What the host and its children print, for example the text of a panic.
+pub const HOST_LOG: &str = "host.log";
+/// How much of its end goes into the report.
+const TAIL: usize = 8 * 1024;
 
 /// Kill something, this long after the page loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +144,12 @@ fn kill_renderers(host: &Contained) -> Result<(), String> {
     Ok(())
 }
 
+fn tail(log: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(log).map_err(|e| format!("reading {}: {e}", log.display()))?;
+    let end = &bytes[bytes.len().saturating_sub(TAIL)..];
+    Ok(String::from_utf8_lossy(end).trim().to_string())
+}
+
 fn judged(cfg: &TrialConfig, host: Option<&HostReport>, need: Need) -> Vec<Finding> {
     match (cfg.page, host) {
         (None, _) => Vec::new(),
@@ -170,9 +180,17 @@ pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> 
     cfg.reach.own = own::addresses()?;
     let cfg = &cfg;
     clear(&cfg.out_dir)?;
+    std::fs::create_dir_all(&cfg.profile_dir)
+        .map_err(|e| format!("making {}: {e}", cfg.profile_dir.display()))?;
+    let plain = token::plain()?;
+    if let Some(plain) = &plain {
+        plain.allow(&cfg.out_dir)?;
+        plain.allow(&cfg.profile_dir)?;
+    }
     let config_file = cfg.out_dir.join("config.json");
     cfg.save(&config_file)?;
     let sound = SoundWatch::new()?;
+    let output = cfg.out_dir.join(HOST_LOG);
     let host = job::start(
         &options.host,
         &format!("--{CONFIG_SWITCH}={}", config_file.display()),
@@ -180,6 +198,8 @@ pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> 
             below_normal: options.below_normal,
             memory_mb: options.memory_mb,
         },
+        plain.as_ref(),
+        &output,
     )?;
     let events_file = cfg.out_dir.join(EVENTS_FILE);
     let deadline = Instant::now() + Duration::from_millis(cfg.duration_ms) + EXTRA;
@@ -233,7 +253,7 @@ pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> 
         host: measured,
         watch: seen.finish(),
         left_behind,
-        said: String::new(),
+        said: tail(&output)?,
     };
     write_json(&cfg.out_dir.join(REPORT), &report)?;
     if let (Some(what), End::Exited(code)) = (kill, &report.end) {

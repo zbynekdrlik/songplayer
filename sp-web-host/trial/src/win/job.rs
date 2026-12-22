@@ -1,14 +1,18 @@
 //! A process that runs inside a Job object from its first instruction: it and
 //! everything it starts keep below-normal priority, share one memory limit,
-//! and end when the job is closed, however the starter ended.
+//! and end when the job is closed, however the starter ended. It never has admin
+//! rights ([`super::token`]), and what it prints goes to a file.
 
 use std::ffi::{OsStr, c_void};
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{
+    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
@@ -18,13 +22,16 @@ use windows::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows::Win32::System::Threading::{
-    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
-    GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess,
-    WaitForSingleObject,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessAsUserW,
+    CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
-use super::Owned;
+use super::token::Plain;
+use super::{Owned, room};
 
 /// The most processes one look lists.
 const MAX_PROCESSES: usize = 512;
@@ -44,8 +51,66 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
 
-/// Start `exe` with one argument (which holds no quote) in a new job.
-pub fn start(exe: &Path, argument: &str, limits: &Limits) -> Result<Contained, String> {
+/// The list of the handles a new process inherits: only its output file, not
+/// whatever else the starter has open.
+struct Inherited {
+    list: Vec<u64>,
+    /// The list points here.
+    _handle: Box<HANDLE>,
+}
+
+impl Inherited {
+    fn new(handle: HANDLE) -> windows::core::Result<Self> {
+        let handle = Box::new(handle);
+        let none = LPPROC_THREAD_ATTRIBUTE_LIST::default();
+        let mut size = 0;
+        // SAFETY: the first call only asks for the size and always "fails"; the
+        // second one gets that much room, and the handle's box outlives the list.
+        unsafe {
+            if let Err(e) = InitializeProcThreadAttributeList(none, 1, 0, &mut size)
+                && size == 0
+            {
+                return Err(e);
+            }
+            let mut made = Self {
+                list: room(size),
+                _handle: handle,
+            };
+            InitializeProcThreadAttributeList(made.pointer(), 1, 0, &mut size)?;
+            UpdateProcThreadAttribute(
+                made.pointer(),
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                Some((&raw const *made._handle).cast()),
+                size_of::<HANDLE>(),
+                None,
+                None,
+            )?;
+            Ok(made)
+        }
+    }
+
+    fn pointer(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        LPPROC_THREAD_ATTRIBUTE_LIST(self.list.as_mut_ptr().cast())
+    }
+}
+
+impl Drop for Inherited {
+    fn drop(&mut self) {
+        // SAFETY: `new` gives out only initialised lists.
+        unsafe { DeleteProcThreadAttributeList(self.pointer()) };
+    }
+}
+
+/// Start `exe` with one argument (which holds no quote) in a new job, with
+/// `plain` as its token, and its stdout and stderr in the new file `output`.
+pub fn start(
+    exe: &Path,
+    argument: &str,
+    limits: &Limits,
+    plain: Option<&Plain>,
+    output: &Path,
+) -> Result<Contained, String> {
     if argument.contains('"') {
         return Err(format!("an argument with a quote: {argument}"));
     }
@@ -53,26 +118,60 @@ pub fn start(exe: &Path, argument: &str, limits: &Limits) -> Result<Contained, S
     let application = wide(exe.as_os_str());
     let mut line = wide(OsStr::new(&format!("\"{}\" \"{argument}\"", exe.display())));
     let folder = wide(exe.parent().unwrap_or(Path::new(".")).as_os_str());
-    let startup = STARTUPINFOW {
-        cb: size_of::<STARTUPINFOW>() as u32,
-        ..Default::default()
+    let file =
+        std::fs::File::create(output).map_err(|e| format!("making {}: {e}", output.display()))?;
+    let out = HANDLE(file.as_raw_handle());
+    // SAFETY: the file is open until the end of this function.
+    unsafe { SetHandleInformation(out, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }
+        .map_err(|e| format!("the host's output: {e}"))?;
+    let mut inherited = Inherited::new(out).map_err(|e| format!("the host's output: {e}"))?;
+    let startup = STARTUPINFOEXW {
+        StartupInfo: STARTUPINFOW {
+            cb: size_of::<STARTUPINFOEXW>() as u32,
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdOutput: out,
+            hStdError: out,
+            ..Default::default()
+        },
+        lpAttributeList: inherited.pointer(),
     };
     let mut started = PROCESS_INFORMATION::default();
-    // SAFETY: every string ends with a zero and outlives the call; no handle
-    // is inherited. The process is suspended until it is in the job.
+    let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
+    // SAFETY: every string ends with a zero and outlives the call, and so do the
+    // handle list and the token. No token means the starter's own. The process
+    // is suspended until it is in the job.
     unsafe {
-        CreateProcessW(
-            PCWSTR(application.as_ptr()),
-            PWSTR(line.as_mut_ptr()),
-            None,
-            None,
-            false,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW,
-            None,
-            PCWSTR(folder.as_ptr()),
-            &startup,
-            &mut started,
-        )
+        let application = PCWSTR(application.as_ptr());
+        let line = PWSTR(line.as_mut_ptr());
+        let folder = PCWSTR(folder.as_ptr());
+        let startup = &startup.StartupInfo;
+        match plain {
+            Some(plain) => CreateProcessAsUserW(
+                plain.token.0,
+                application,
+                line,
+                None,
+                None,
+                true,
+                flags,
+                None,
+                folder,
+                startup,
+                &mut started,
+            ),
+            None => CreateProcessW(
+                application,
+                line,
+                None,
+                None,
+                true,
+                flags,
+                None,
+                folder,
+                startup,
+                &mut started,
+            ),
+        }
     }
     .map_err(|e| format!("starting {}: {e}", exe.display()))?;
     let contained = Contained {
@@ -215,7 +314,7 @@ impl Contained {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::win::processes;
+    use crate::win::{processes, token};
 
     const LIMITS: Limits = Limits {
         below_normal: true,
@@ -226,10 +325,27 @@ mod tests {
         std::path::PathBuf::from(std::env::var_os("ComSpec").unwrap())
     }
 
+    /// A started `cmd` and the folder with its output.
+    fn run(argument: &str) -> Result<(Contained, tempfile::TempDir), String> {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = token::plain()?;
+        let out = dir.path().join("out.txt");
+        let c = start(&cmd(), argument, &LIMITS, plain.as_ref(), &out)?;
+        Ok((c, dir))
+    }
+
+    #[test]
+    fn what_it_prints_is_kept() {
+        let (c, dir) = run("/c echo the reason 1>&2").unwrap();
+        assert_eq!(c.wait(Duration::from_secs(20)).unwrap(), Some(0));
+        let said = std::fs::read_to_string(dir.path().join("out.txt")).unwrap();
+        assert_eq!(said.trim(), "the reason");
+    }
+
     #[test]
     fn a_job_holds_the_children_too_and_ends_them() {
         // cmd starts ping: two processes, both below normal.
-        let c = start(&cmd(), "/c ping -n 60 127.0.0.1 >nul", &LIMITS).unwrap();
+        let (c, _dir) = run("/c ping -n 60 127.0.0.1 >nul").unwrap();
         let mut pids = Vec::new();
         for _ in 0..100 {
             pids = c.processes().unwrap();
@@ -255,7 +371,7 @@ mod tests {
 
     #[test]
     fn an_exit_code_comes_through_and_the_job_empties() {
-        let c = start(&cmd(), "/c exit 7", &LIMITS).unwrap();
+        let (c, _dir) = run("/c exit 7").unwrap();
         assert_eq!(c.wait(Duration::from_secs(20)).unwrap(), Some(7));
         // The console's own process (conhost) ends a moment after its program.
         for _ in 0..100 {
@@ -270,13 +386,13 @@ mod tests {
     #[test]
     fn a_contained_process_is_no_admin() {
         // Also where this test itself is one, as on a hosted runner.
-        let c = start(&cmd(), "/c ping -n 60 127.0.0.1 >nul", &LIMITS).unwrap();
+        let (c, _dir) = run("/c ping -n 60 127.0.0.1 >nul").unwrap();
         let p = processes::describe(c.pid).unwrap();
         assert!(!p.elevated && p.integrity == "medium", "{p:?}");
     }
 
     #[test]
     fn a_quote_cannot_end_the_argument() {
-        assert!(start(&cmd(), "a\" b", &LIMITS).is_err());
+        assert!(run("a\" b").is_err());
     }
 }

@@ -33,6 +33,9 @@ pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
             "webrtc-ip-handling-policy",
             Some("default_public_interface_only".into()),
         ),
+        // The host never has admin rights (`win::token`), so Chromium need not
+        // start itself a second time to lose them.
+        ("do-not-de-elevate", None),
         // No page reaches a port of this PC.
         ("host-resolver-rules", Some(cfg.reach.resolver_rules())),
         ("disable-background-networking", None),

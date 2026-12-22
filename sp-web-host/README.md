@@ -33,6 +33,18 @@ target\release\sp-web-trial.exe selftest --host $exe --out C:\Temp\selftest
 On Linux the Windows code can be checked with
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu`.
 
+## No admin rights
+
+The host never runs elevated. An elevated starter gives it a filtered copy of its
+own token (`trial/src/win/token.rs`) and adds the user to the rights of the output
+and profile folders, which the host could otherwise not write. The host refuses to
+start as an admin. This matters for SongPlayer too: Chromium, started elevated by a
+UAC admin, starts itself a second time and ends the first process, so its parent
+believes that the browser has ended. `ci/uac.ps1` reproduces that on a hosted runner.
+
+When the host ends badly, its reason (also the text of a panic) is in `host.log`,
+at the end of `report.json` as `said`, and on the screen.
+
 ## The built-in pages
 
 `trial.ps1 -Page <name>` (or `sp-web-trial run --page <name>`) shows a page of our

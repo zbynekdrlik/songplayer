@@ -7,6 +7,8 @@ use std::sync::Arc;
 use cef::{CefString, MainArgs, Settings, sys};
 use sp_web_trial::bundle::CEF_API_HASH;
 use sp_web_trial::config::{CONFIG_SWITCH, TrialConfig};
+use sp_web_trial::win::token;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 use crate::state::Shared;
 use crate::{app, trial};
@@ -29,7 +31,15 @@ pub unsafe extern "C" fn RunWinMain(
     _version: *mut c_void,
 ) -> i32 {
     // A panic must not run into the bootstrap's frames.
-    std::panic::catch_unwind(|| start(instance, sandbox_info.cast())).unwrap_or(PANICKED)
+    std::panic::catch_unwind(|| start(instance, sandbox_info.cast())).unwrap_or_else(|_| {
+        // The panic's text is already in host.log. CEF's threads still run and
+        // cannot be shut down from here: end at once, without their clean-up.
+        // SAFETY: ends this process only.
+        if let Err(e) = unsafe { TerminateProcess(GetCurrentProcess(), PANICKED as u32) } {
+            eprintln!("ending the host: {e}");
+        }
+        PANICKED
+    })
 }
 
 /// CEF's hash over the interface our bindings use. The first call also fixes
@@ -61,8 +71,7 @@ fn start(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> i32 {
     match browser(&args, sandbox_info, hash) {
         Ok(code) => code,
         Err(e) => {
-            // The bootstrap is a window program: this reaches a log only when
-            // the starter gave it one. The exit code always tells.
+            // The starter gives the host a file for this (`run::HOST_LOG`).
             eprintln!("error: {e}");
             FAILED
         }
@@ -78,6 +87,7 @@ fn config() -> Result<TrialConfig, String> {
 }
 
 fn browser(args: &MainArgs, sandbox_info: *mut u8, api_hash: String) -> Result<i32, String> {
+    token::refuse_admin()?;
     let cfg = config()?;
     std::fs::create_dir_all(&cfg.profile_dir)
         .map_err(|e| format!("making the profile {}: {e}", cfg.profile_dir.display()))?;
@@ -99,7 +109,11 @@ fn browser(args: &MainArgs, sandbox_info: *mut u8, api_hash: String) -> Result<i
     let shared = Arc::new(Shared::new(cfg, !sandbox_info.is_null(), api_hash)?);
     let mut app = app::app(Some(shared.clone()));
     if cef::initialize(Some(args), Some(&settings), Some(&mut app), sandbox_info) == 0 {
-        return Err(format!("CEF did not start (code {})", cef::get_exit_code()));
+        let code = cef::get_exit_code();
+        let why = format!("CEF did not start: cef_resultcode_t {code} (cef_types.h)");
+        shared.problem(why.clone());
+        trial::write_report(&shared)?;
+        return Err(why);
     }
     let result = trial::run(&shared);
     if let Err(e) = &result {

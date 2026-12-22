@@ -6,9 +6,15 @@ pub mod own;
 pub mod processes;
 pub mod sockets;
 pub mod sound;
+pub mod token;
 pub mod windows_of;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+
+/// 8-byte aligned room for a struct of the kernel's with data behind it.
+fn room(bytes: usize) -> Vec<u64> {
+    vec![0; bytes.div_ceil(8)]
+}
 
 /// A handle that is closed when dropped.
 pub struct Owned(pub HANDLE);
