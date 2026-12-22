@@ -64,7 +64,29 @@ pub(super) fn DanteFields(
                 }
             />
         </label>
-        <label>
+        // #382: named, the output follows the adapter's address.
+        <label title="Názov karty vo Windows. Výstup potom ide z jej adresy IP, aj keď sa zmení. Celá karta tým patrí sieti Dante: MediaPlayer na nej nepovolí ovládanie ani NDI.">
+            "Sieťová karta (napr. Dante70)"
+            <input
+                type="text"
+                autocomplete="off"
+                data-testid="audio-output-dante-nic"
+                prop:value=move || {
+                    read(entries, &id.get_value(), |e| {
+                        e.dante.as_ref().and_then(|d| d.nic.clone()).unwrap_or_default()
+                    })
+                }
+                on:input=move |ev| {
+                    let v = event_target_value(&ev);
+                    edit(entries, &id.get_value(), |e| {
+                        if let Some(d) = e.dante.as_mut() {
+                            d.nic = Some(v).filter(|v| !v.trim().is_empty());
+                        }
+                    });
+                }
+            />
+        </label>
+        <label title="S názvom sieťovej karty netreba; vyberá jednu z viacerých adries karty.">
             "IP adresa tohto PC"
             <input
                 type="text"
