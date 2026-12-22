@@ -8,7 +8,7 @@
 //! - `program` (`SP-program`): `filled` (a real source's boundary filled,
 //!   `health.filled_owned`), `resync` (`health.resyncs_owned`: one over a
 //!   real source's boundaries) and `coalesced` (a boundary the sender's full
-//!   queue dropped: never served, VBAN has no gap detection) are losses;
+//!   queue dropped: never served; a VBAN output counts it as a `gap`) are losses;
 //!   `late_dropped`, `vban_feed_late`
 //!   (`health.timing.vban_feed_late_over_budget`), `limited` (the limiter
 //!   outside a fade) and `ndi_late` (boundaries taken over a slot late, from
@@ -16,7 +16,7 @@
 //! - `out:<id>`, every enabled output but the post-deploy probe's own
 //!   (`e2e-…`): `blocks_dropped` and `late_blocks` (losses: a block that
 //!   did not come in time), `thin_margin` (a risk: under 5 ms left). VBAN: `blocks_substituted`,
-//!   `send_error` (losses), each packet over 10 ms late (`late_packet`, a
+//!   `send_error`, `gap` (losses), each packet over 10 ms late (`late_packet`, a
 //!   risk event). ASIO: `underrun`, `hard_recentre`, `reset`, `resync`,
 //!   `overflow` (frames) and the host going down (`host_down`, a state) are
 //!   losses; `late_callback`, `fast_callback` and `overload` are risks.
@@ -131,6 +131,7 @@ fn vban_into(probe: &mut Probe, vban: &VbanStatus) {
         Counter::loss(kinds::BLOCKS_SUBSTITUTED, vban.blocks_substituted),
         Counter::loss(kinds::SEND_ERROR, vban.send_errors),
         Counter::loss(kinds::LATE_BLOCKS, vban.late_blocks),
+        Counter::loss(kinds::GAP, vban.gaps),
         Counter::risk(kinds::THIN_MARGIN, vban.thin_margins),
     ]);
     let late = vban

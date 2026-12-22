@@ -54,13 +54,20 @@ fn the_same_list_is_compared_as_a_list_else_as_text() {
 
 #[test]
 fn the_migration_is_pending_while_no_list_and_an_old_key_exist() {
-    for key in ["vban_enabled", "vban_stream_name", "vban_targets"] {
+    // #289 step 4: the list older versions read, not moved yet, is one too.
+    for key in [
+        "vban_enabled",
+        "vban_stream_name",
+        "vban_targets",
+        "audio_outputs",
+    ] {
         assert!(migration_pending(&settings(&[(key, "x")])), "{key}");
     }
     assert!(
         !migration_pending(&settings(&[
             ("vban_targets", "fohabl.lan:6980"),
-            ("audio_outputs", "")
+            ("audio_outputs", "[]"),
+            ("audio_outputs_stamp", "")
         ])),
         "a stored list, even blank, ends it (the server's migration reads the key)"
     );
@@ -69,7 +76,10 @@ fn the_migration_is_pending_while_no_list_and_an_old_key_exist() {
 
 #[test]
 fn a_save_is_refused_when_the_server_moved_since_the_load() {
-    let now = settings(&[("audio_outputs", FOH), ("audio_network_rate", "96000")]);
+    let now = settings(&[
+        ("audio_outputs_stamp", FOH),
+        ("audio_network_rate", "96000"),
+    ]);
     assert_eq!(
         save_refusal(Some(FOH_RESPACED), Some("96000"), &now, true),
         None
@@ -95,7 +105,12 @@ fn a_save_is_refused_when_the_server_moved_since_the_load() {
         "a rate this save does not send is not its concern"
     );
     assert_eq!(
-        save_refusal(Some(FOH), None, &settings(&[("audio_outputs", FOH)]), true),
+        save_refusal(
+            Some(FOH),
+            None,
+            &settings(&[("audio_outputs_stamp", FOH)]),
+            true
+        ),
         None,
         "absent both times: the default"
     );
@@ -127,13 +142,13 @@ fn a_number_field_holds_a_whole_number_or_is_refused_in_slovak() {
     }
     assert_eq!(
         not_a_number_sk(0, "out-1", "delay_ms"),
-        "Výstup 1 (out-1): pole „oneskorenie“ nie je celé číslo"
+        "Výstup 1 (out-1): pole „oneskorenie“ nie je číslo"
     );
     assert_eq!(
         not_a_number_sk(2, "Out_3", "asio.channels"),
         "Výstup 3 (?ut?3): pole „kanály“ nie je celé číslo"
     );
-    // #403: the gain takes a fraction, so it is "no number".
+    // The gain (#403) and the delay (#289) take a fraction: "no number".
     assert_eq!(
         not_a_number_sk(1, "out-2", "gain_db"),
         "Výstup 2 (out-2): pole „zisk“ nie je číslo"
@@ -150,7 +165,7 @@ fn the_first_unreadable_field_follows_the_rows_and_forgets_a_removed_one() {
     ];
     assert_eq!(
         first_unreadable(&list, &bad).as_deref(),
-        Some("Výstup 1 (out-1): pole „oneskorenie“ nie je celé číslo"),
+        Some("Výstup 1 (out-1): pole „oneskorenie“ nie je číslo"),
         "the first row's, whatever the order typed"
     );
     assert_eq!(

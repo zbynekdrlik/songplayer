@@ -22,7 +22,7 @@
 //! `GET /api/v1/settings` and refuses, in Slovak, a list changed on the
 //! server since the load (or a rate, when it would send one) and a save while
 //! the old `vban_*` keys still wait for their migration; it sends the rate
-//! only when it changed. A delay or channel field that holds no whole number
+//! only when it changed. A delay that is no number, or a channel no whole one,
 //! is refused at save (never stored as 0 or ignored), "Uložené" goes away at
 //! the next edit, "Odobrať" removes one row, and a waiting VBAN row reads its
 //! reason in Slovak (the server's `reason_code`).
@@ -50,6 +50,8 @@
 //! `audio-output-asio-driver`, `audio-output-asio-left`,
 //! `audio-output-asio-right` (1-based), `audio-output-asio-rate`,
 //! `audio-output-gain` (#403, `audio_outputs_gain.rs`),
+//! `audio-output-delay-note` (#289, `audio_outputs_delay.rs`),
+//! `audio-output-dante-latency` (#334),
 //! `audio-output-state`, `audio-output-remove`.
 
 use std::collections::HashMap;
@@ -73,9 +75,8 @@ use sp_core::dante_status::{DanteFigures, dante_state_chips, dante_waiting_text}
 mod dante_fields;
 
 use dante_fields::{DanteFields, resampling_line, running_asio};
-#[path = "audio_outputs_latency.rs"]
-mod latency;
-use latency::LowLatencySwitch;
+#[path = "audio_outputs_delay.rs"]
+mod delay;
 #[path = "audio_outputs_gain.rs"]
 mod gain;
 
@@ -97,6 +98,9 @@ pub struct OutputLive {
     pub reason_code: Option<String>,
     #[serde(default)]
     pub latency_ms: f64,
+    /// #289: the least `delay_ms` the output can play, once known.
+    #[serde(default)]
+    pub min_delay_ms: Option<f64>,
     /// #233: a running ASIO driver off the network's rate or with a long
     /// buffer (the server's English, shown as the tooltip).
     #[serde(default)]
@@ -367,7 +371,6 @@ pub fn AudioOutputs(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let bad: Unreadable = RwSignal::new(Vec::new());
     // #379: from the app's one poll of the program.
     let live = expect_context::<super::program::Program>().outputs;
-    let low_latency = latency::LowLatency::new(store);
     // The box's ASIO drivers, once: `None` until they are read, and for
     // good when the read failed (`drivers_failed`) — never an empty list
     // standing in for one the dashboard was not told (#233 review round 1).
@@ -514,7 +517,6 @@ pub fn AudioOutputs(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             if let Some(rate) = rate {
                 body.insert(SETTING_AUDIO_NETWORK_RATE.to_string(), rate);
             }
-            latency::add(&mut body, low_latency.to_send());
             match api::patch_json_empty("/api/v1/settings", &body).await {
                 Ok(()) => {
                     saved.set(Some((list, chosen)));
@@ -526,12 +528,11 @@ pub fn AudioOutputs(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         });
     };
     let message_shown = move || {
-        let unchanged = low_latency.unchanged()
-            && saved.with(|s| {
-                s.as_ref().is_some_and(|(list, rate)| {
-                    entries.with(|e| e == list) && network_rate.with(|r| r == rate)
-                })
-            });
+        let unchanged = saved.with(|s| {
+            s.as_ref().is_some_and(|(list, rate)| {
+                entries.with(|e| e == list) && network_rate.with(|r| r == rate)
+            })
+        });
         message.with(|m| shown_message(m, unchanged).to_string())
     };
 
@@ -560,7 +561,6 @@ pub fn AudioOutputs(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                         .collect_view()}
                 </select>
             </label>
-            <LowLatencySwitch state=low_latency />
             {move || {
                 blocker()
                     .map(|e| {
@@ -673,27 +673,7 @@ fn OutputRow(
                 />
                 "Zapnutý"
             </label>
-            <label>
-                "Oneskorenie (ms)"
-                <input
-                    type="number"
-                    autocomplete="off"
-                    min="0"
-                    max="2000"
-                    data-testid="audio-output-delay"
-                    prop:value=move || read(entries, &id.get_value(), |e| e.delay_ms.to_string())
-                    on:input=move |ev| {
-                        // A delay that is no whole number is noted, and
-                        // refused at save (never stored as 0).
-                        let row = id.get_value();
-                        let parsed = parse_whole(&event_target_value(&ev));
-                        mark(bad, &row, "delay_ms", 0, parsed.is_none());
-                        if let Some(v) = parsed {
-                            edit(entries, &row, |e| e.delay_ms = v);
-                        }
-                    }
-                />
-            </label>
+            <delay::DelayField id=id entries=entries live=live bad=bad />
             <gain::GainField id=id entries=entries bad=bad />
             <Show when=move || kind.get() == Some(OutputType::Asio)>
                 <AsioFields id=id entries=entries drivers=drivers bad=bad />
@@ -702,7 +682,7 @@ fn OutputRow(
                 <VbanFields id=id entries=entries />
             </Show>
             <Show when=move || kind.get() == Some(OutputType::Dante)>
-                <DanteFields id=id entries=entries />
+                <DanteFields id=id entries=entries bad=bad />
             </Show>
             <LiveState id=id live=live saved_ids=saved_ids entries=entries />
             <button

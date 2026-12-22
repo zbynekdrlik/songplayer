@@ -66,6 +66,7 @@ fn an_entry_that_names_its_adapter_is_built_on_it() {
                 device: "songplayer-snv".into(),
                 ip: ip.into(),
                 nic: nic.map(str::to_string),
+                latency_ms: None,
             },
         )
     };

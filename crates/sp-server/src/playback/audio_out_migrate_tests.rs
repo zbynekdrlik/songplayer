@@ -21,7 +21,7 @@ fn snv_keeps_both_targets_at_48k_int24_sp_program() {
     );
     assert!(foh.enabled);
     assert_eq!(foh.rate, RateChoice::Fixed(48_000), "never \"network\"");
-    assert_eq!(foh.delay_ms, 0);
+    assert_eq!(foh.delay_ms, 0.0);
     let v = foh.vban.as_ref().unwrap();
     assert_eq!((v.host.as_str(), v.port), ("fohabl.lan", 6980));
     assert_eq!(v.stream_name, "sp-program");

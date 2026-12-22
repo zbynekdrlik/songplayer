@@ -13,7 +13,8 @@ use std::fmt;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::config::DEFAULT_VBAN_STREAM_NAME;
+use crate::audio_delay::{self, DEFAULT_DELAY_MS};
+use crate::config::{DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_OUTPUTS};
 
 /// #233 ruling 4 (after release 0.74.0): the keys #210 kept its VBAN output
 /// in — `vban_enabled`, `vban_stream_name`, `vban_targets` — are no settings
@@ -46,7 +47,6 @@ pub const MAX_NIC_NAME_LEN: usize = 256;
 pub const MAX_DRIVER_NAME_LEN: usize = 128;
 /// The highest ASIO output channel an entry names (0-based; shown 1-based).
 pub const MAX_ASIO_CHANNEL: u32 = 511;
-pub const MAX_DELAY_MS: u32 = 2_000;
 pub const MAX_ID_LEN: usize = 32;
 pub const MAX_NAME_LEN: usize = 64;
 pub const MAX_HOST_LEN: usize = 253;
@@ -214,6 +214,10 @@ pub struct DanteDest {
     /// writes back unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nic: Option<String>,
+    /// #334: the device's own Dante latency, whole ms; `None` = the stack's
+    /// default, or what Dante Controller set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
 }
 
 impl DanteDest {
@@ -245,8 +249,17 @@ pub struct OutputEntry {
     pub enabled: bool,
     #[serde(default)]
     pub rate: RateChoice,
-    #[serde(default)]
-    pub delay_ms: u32,
+    /// #289 step 4: from the stamp to the sound leaving the output device, ms
+    /// ([`crate::audio_delay`]).
+    #[serde(
+        default = "audio_delay::default_delay_ms",
+        serialize_with = "audio_delay::serialize_ms"
+    )]
+    pub delay_ms: f64,
+    /// `delay_ms` still counts the way it did before step 4 (an ASIO / Dante
+    /// entry not opened since: `playback/audio_out_seed.rs`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hand_off_delay: bool,
     /// #403: this output's own gain, dB (−60 … +12), after the program's
     /// limiter; 0 dB when absent, and written only when not 0, so a list
     /// stored before it reads and writes back unchanged.
@@ -261,7 +274,7 @@ pub struct OutputEntry {
 }
 
 impl OutputEntry {
-    /// An enabled VBAN entry at the network rate, no delay.
+    /// An enabled VBAN entry at the network rate, delay 0.
     pub fn vban(id: &str, name: &str, dest: VbanDest) -> Self {
         Self {
             id: id.to_string(),
@@ -269,7 +282,8 @@ impl OutputEntry {
             kind: OutputType::Vban,
             enabled: true,
             rate: RateChoice::Network,
-            delay_ms: 0,
+            delay_ms: 0.0,
+            hand_off_delay: false,
             gain_db: 0.0,
             vban: Some(dest),
             asio: None,
@@ -277,7 +291,7 @@ impl OutputEntry {
         }
     }
 
-    /// An enabled ASIO entry, no delay (its rate is the driver's).
+    /// An enabled ASIO entry, delay 0 (its rate is the driver's).
     pub fn asio(id: &str, name: &str, dest: AsioDest) -> Self {
         Self {
             id: id.to_string(),
@@ -285,7 +299,8 @@ impl OutputEntry {
             kind: OutputType::Asio,
             enabled: true,
             rate: RateChoice::Network,
-            delay_ms: 0,
+            delay_ms: 0.0,
+            hand_off_delay: false,
             gain_db: 0.0,
             vban: None,
             asio: Some(dest),
@@ -293,7 +308,7 @@ impl OutputEntry {
         }
     }
 
-    /// A Dante entry at the network rate, no delay.
+    /// A Dante entry at the network rate, delay 0.
     pub fn dante(id: &str, name: &str, dest: DanteDest) -> Self {
         Self {
             id: id.to_string(),
@@ -301,7 +316,8 @@ impl OutputEntry {
             kind: OutputType::Dante,
             enabled: true,
             rate: RateChoice::Network,
-            delay_ms: 0,
+            delay_ms: 0.0,
+            hand_off_delay: false,
             gain_db: 0.0,
             vban: None,
             asio: None,
@@ -318,7 +334,10 @@ pub enum Problem {
     BadCharacters,
     Duplicate,
     UnsupportedRate,
-    TooLarge,
+    /// #289 step 4: a delay outside 0 … 2500 ms.
+    DelayOutOfRange,
+    /// #334: a Dante latency outside 6 … 100 ms.
+    DanteLatencyOutOfRange,
     Missing,
     BadPort,
     OutOfRange,
@@ -339,7 +358,8 @@ impl Problem {
             Self::BadCharacters => "has a character that is not allowed",
             Self::Duplicate => "is used by an earlier entry",
             Self::UnsupportedRate => "must be \"network\" or 44100, 48000, 88200, 96000 or 192000",
-            Self::TooLarge => "is over 2000 ms",
+            Self::DelayOutOfRange => audio_delay::RANGE_EN,
+            Self::DanteLatencyOutOfRange => audio_delay::DANTE_RANGE_EN,
             Self::Missing => "is missing",
             Self::BadAddress => "must be an IPv4 address of this PC",
             Self::GainOutOfRange => "must be a number from -60 to +12 dB",
@@ -364,7 +384,8 @@ impl Problem {
             Self::UnsupportedRate => {
                 "musí byť podľa siete alebo 44100, 48000, 88200, 96000 či 192000 Hz"
             }
-            Self::TooLarge => "má viac ako 2000 ms",
+            Self::DelayOutOfRange => audio_delay::RANGE_SK,
+            Self::DanteLatencyOutOfRange => audio_delay::DANTE_RANGE_SK,
             Self::Missing => "chýba",
             Self::BadAddress => "musí byť IPv4 adresa tohto počítača",
             Self::GainOutOfRange => crate::output_gain::RANGE_SK,
@@ -397,6 +418,7 @@ pub(crate) fn field_sk(field: &'static str) -> &'static str {
         "asio.driver" => "ovládač",
         "asio.channels" => "kanály",
         "dante.nic" => "sieťový adaptér",
+        "dante.latency_ms" => "latencia Dante",
         _ => field,
     }
 }
@@ -444,12 +466,12 @@ impl fmt::Display for ListError {
             Self::TooMany { count } => {
                 write!(
                     f,
-                    "audio_outputs has {count} entries (at most {MAX_OUTPUTS})"
+                    "{SETTING_AUDIO_OUTPUTS} has {count} entries (at most {MAX_OUTPUTS})"
                 )
             }
             Self::TooManyOfType { kind, count, max } => write!(
                 f,
-                "audio_outputs has {count} {} entries (at most {max})",
+                "{SETTING_AUDIO_OUTPUTS} has {count} {} entries (at most {max})",
                 kind.as_str()
             ),
             Self::Entry(e) => fmt::Display::fmt(e, f),
@@ -617,8 +639,8 @@ pub fn validate_entry(index: usize, e: &OutputEntry) -> Result<(), EntryError> {
     {
         return Err(err("rate", Problem::UnsupportedRate));
     }
-    if e.delay_ms > MAX_DELAY_MS {
-        return Err(err("delay_ms", Problem::TooLarge));
+    if !audio_delay::in_range(e.delay_ms) {
+        return Err(err("delay_ms", Problem::DelayOutOfRange));
     }
     if !crate::output_gain::in_range(e.gain_db) {
         return Err(err("gain_db", Problem::GainOutOfRange));
@@ -665,6 +687,11 @@ pub fn validate_entry(index: usize, e: &OutputEntry) -> Result<(), EntryError> {
             let ip_optional = nic.is_some() && d.ip.is_empty();
             if let Some(p) = dante_ip_problem(&d.ip).filter(|_| !ip_optional) {
                 return Err(err("dante.ip", p));
+            }
+            if d.latency_ms
+                .is_some_and(|ms| !audio_delay::dante_latency_in_range(ms))
+            {
+                return Err(err("dante.latency_ms", Problem::DanteLatencyOutOfRange));
             }
         }
     }
@@ -792,7 +819,7 @@ pub fn next_id(entries: &[OutputEntry]) -> String {
 pub fn new_vban(entries: &[OutputEntry]) -> OutputEntry {
     let id = next_id(entries);
     let n = id_number(&id).unwrap_or(1);
-    OutputEntry::vban(
+    let entry = OutputEntry::vban(
         &id,
         &format!("VBAN {n}"),
         VbanDest {
@@ -801,7 +828,16 @@ pub fn new_vban(entries: &[OutputEntry]) -> OutputEntry {
             stream_name: default_stream_name(),
             format: VbanSampleFormat::Int24,
         },
-    )
+    );
+    at_default_delay(entry)
+}
+
+/// A new entry as the dashboard adds it.
+fn at_default_delay(entry: OutputEntry) -> OutputEntry {
+    OutputEntry {
+        delay_ms: DEFAULT_DELAY_MS,
+        ..entry
+    }
 }
 
 /// The entry the dashboard's "add ASIO" creates: the driver it is given
@@ -810,7 +846,7 @@ pub fn new_vban(entries: &[OutputEntry]) -> OutputEntry {
 pub fn new_asio(entries: &[OutputEntry], driver: &str) -> OutputEntry {
     let id = next_id(entries);
     let n = id_number(&id).unwrap_or(1);
-    OutputEntry::asio(
+    let entry = OutputEntry::asio(
         &id,
         &format!("ASIO {n}"),
         AsioDest {
@@ -818,7 +854,8 @@ pub fn new_asio(entries: &[OutputEntry], driver: &str) -> OutputEntry {
             channels: [0, 1],
             loop_check: false,
         },
-    )
+    );
+    at_default_delay(entry)
 }
 
 /// The entry the dashboard's "add Dante" creates: switched off (#285: the
@@ -833,10 +870,11 @@ pub fn new_dante(entries: &[OutputEntry]) -> OutputEntry {
             device: "SongPlayer".to_string(),
             ip: String::new(),
             nic: None,
+            latency_ms: None,
         },
     );
     entry.enabled = false;
-    entry
+    at_default_delay(entry)
 }
 
 /// The stored (0-based) ASIO channel of the dashboard's 1-based `shown`

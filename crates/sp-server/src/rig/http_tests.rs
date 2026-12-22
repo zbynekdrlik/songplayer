@@ -58,7 +58,7 @@ async fn put(state: &AppState, etag: Option<&str>, body: &str) -> Answer {
 async fn seeded() -> AppState {
     let state = test_state().await;
     for (key, value) in [
-        ("audio_outputs", TWO_OUTPUTS),
+        ("audio_outputs_stamp", TWO_OUTPUTS),
         ("gemini_api_key", "example-secret"),
         ("program_transition", "fade"),
     ] {
@@ -96,7 +96,9 @@ async fn a_change_is_stored_answered_with_a_new_etag_and_logged_with_its_caller(
     let again = get(&state, "/api/config").await;
     assert_eq!((again.body, again.etag.unwrap()), (asked, new_tag));
 
-    let list = get_setting(&state.pool, "audio_outputs").await.unwrap();
+    let list = get_setting(&state.pool, "audio_outputs_stamp")
+        .await
+        .unwrap();
     assert_eq!(list.unwrap(), TWO_OUTPUTS.replace("-20.5", "-6.0"));
     let lines = cap.lines_with("a setting changed through");
     assert_eq!(lines.len(), 2, "{lines:?}");

@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::playback::stat_window::Worst;
-use crate::playback::vban_packet::VBAN_SEND_LATENCY_100NS;
 use sp_core::genlock::{GENLOCK_GRID_FPS, UNITS_PER_SECOND};
 
 /// A grid boundary (100 ns).
@@ -38,12 +37,12 @@ fn the_limits_are_the_designed_ones() {
     assert_eq!(VBAN_FEED_SLOW_US, 10_000, "10 ms");
     assert_eq!(
         VBAN_FEED_BUDGET_US, 66_666,
-        "#210 part 2: VBAN's send latency L — a block's first packet is due 66.7 ms after its boundary"
+        "#210 part 2: 66.7 ms after the boundary"
     );
     assert_eq!(
         VBAN_FEED_BUDGET_US as i64,
-        VBAN_SEND_LATENCY_100NS / 10,
-        "the budget is L in whole µs"
+        2 * UNITS_PER_SECOND / GENLOCK_GRID_FPS / 10,
+        "two slots in whole µs"
     );
     assert_eq!(TIMING_WARN_EVERY_100NS, 5 * UNITS_PER_SECOND, "5 s");
     assert_eq!(

@@ -170,6 +170,7 @@ fn dest(nic: Option<&str>, addr: &str) -> DanteDest {
         device: "songplayer-snv".into(),
         ip: addr.into(),
         nic: nic.map(str::to_string),
+        latency_ms: None,
     }
 }
 

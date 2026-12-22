@@ -92,6 +92,7 @@ fn dante(id: &str, addr: &str, enabled: bool) -> OutputEntry {
             device: "songplayer".to_string(),
             ip: addr.to_string(),
             nic: None,
+            latency_ms: None,
         },
     );
     e.enabled = enabled;

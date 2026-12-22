@@ -71,8 +71,8 @@ const _: () = assert!(WINDOW_S == 1.0);
 /// SongPlayer's: one grid slot, one program block (a literal, pinned against
 /// the genlock grid by a test).
 pub const SLOT_100NS: i64 = 333_333;
-/// SongPlayer's: the latency target before the entry's delay — two grid
-/// slots, VBAN's send budget (`VBAN_SEND_LATENCY_100NS`, pinned by a test).
+/// SongPlayer's: the latency target of an output whose delay still counts the
+/// old way, before that delay (`asio_out_delay.rs`): two grid slots.
 pub const BASE_LATENCY_100NS: i64 = 666_666;
 /// The splice's hold (`asrc::SPLICE_FADE_S`, 5 ms), counted as buffered.
 pub const HOLD_100NS: i64 = 50_000;
@@ -300,6 +300,9 @@ impl Shadow {
 pub struct Servo {
     rate_hz: f64,
     target_100ns: i64,
+    /// The target the controller was built for, less the present one
+    /// ([`Servo::retarget`]): added to every latency it is told.
+    bias_100ns: i64,
     origin_100ns: Option<i64>,
     controller: Controller,
     /// [`calm_zone_ms`] of the driver (1 ms until told its callback size).
@@ -313,8 +316,7 @@ pub struct Servo {
 }
 
 impl Servo {
-    /// For a card at `device_rate_hz`, holding `target_latency_100ns`
-    /// ([`BASE_LATENCY_100NS`] + the entry's delay).
+    /// For a card at `device_rate_hz`, holding `target_latency_100ns`.
     pub fn new(device_rate_hz: f64, target_latency_100ns: i64) -> Self {
         let controller = Controller::new(
             target_latency_100ns as f64 / 1e7,
@@ -327,6 +329,7 @@ impl Servo {
         Self {
             rate_hz: device_rate_hz,
             target_100ns: target_latency_100ns,
+            bias_100ns: 0,
             origin_100ns: None,
             controller,
             calm_ms: CALM_ZONE_MS,
@@ -343,6 +346,14 @@ impl Servo {
         self.calm_ms = calm_zone_ms(callback_frames, self.rate_hz);
         self.controller = self.controller.with_calm_zone_ms(self.calm_ms);
         self
+    }
+
+    /// Hold `target_100ns` from now on: the ratio takes the latency there, the
+    /// card's rate stays known (dstack's controller has a fixed target, so it
+    /// is told the latency shifted by the difference).
+    pub fn retarget(&mut self, target_100ns: i64) {
+        self.bias_100ns += self.target_100ns - target_100ns;
+        self.target_100ns = target_100ns;
     }
 
     pub fn target_100ns(&self) -> i64 {
@@ -387,7 +398,7 @@ impl Servo {
         }
         let step = self.controller.observe(
             now_s,
-            latency_100ns as f64 / 1e7,
+            (latency_100ns + self.bias_100ns) as f64 / 1e7,
             o.consumed_frames as f64 / self.rate_hz,
         );
         let (correction_ppm, recentre) = match step {

@@ -25,6 +25,7 @@ fn guard(nic: Option<&str>, addr: &str) -> DanteGuard {
             device: "songplayer-snv".into(),
             ip: addr.into(),
             nic: nic.map(str::to_string),
+            latency_ms: None,
         }],
     );
     g

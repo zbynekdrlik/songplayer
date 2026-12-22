@@ -10,6 +10,7 @@ fn dante_entry(id: &str, device: &str, ip: &str) -> OutputEntry {
             device: device.to_string(),
             ip: ip.to_string(),
             nic: None,
+            latency_ms: None,
         },
     )
 }

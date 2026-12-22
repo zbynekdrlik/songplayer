@@ -16,7 +16,7 @@ use crate::playback::program_output::ProgramOutput;
 use crate::playback::submit_handoff::SubmitJob;
 use crate::playback::vban_packet::VBAN_BLOCK_SAMPLES;
 use crate::playback::vban_packet::tests::{parse_packet, ramp_block};
-use crate::playback::vban_packet::{VBAN_SEND_LATENCY_100NS, f32_to_int24, packet_offset_100ns};
+use crate::playback::vban_packet::{f32_to_int24, packet_offset_100ns};
 use crate::playback::wallclock::WallClock;
 use sp_ndi::test_util::MockNdiBackend;
 use sp_ndi::{AudioFrame, NdiSender};
@@ -27,7 +27,13 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const D: i64 = 17_900_000_000_000_000;
-const L: i64 = VBAN_SEND_LATENCY_100NS;
+/// A block's first packet after its stamp, two slots of delay: the splice's
+/// 5 ms hold earlier than its first sample.
+pub(crate) const L: i64 = 616_666;
+/// The hold, frames at 48 kHz, and the frames a stream's start fades in over
+/// (one muted, the fade).
+pub(crate) const HOLD: usize = 240;
+const FADED: usize = 241;
 
 /// A settable wall: `sleep_100ns` advances it and is recorded.
 pub(crate) struct FakeClock {
@@ -255,7 +261,7 @@ fn packet_k_goes_out_at_due_plus_l_plus_k_240ths_exactly() {
     let out = out_with(active_config(&["10.0.0.1:6980"]));
     let mut clock = FakeClock::at(D);
     let mut sink = RecordingSink::on(&clock);
-    let mut sender = VbanSender::default();
+    let mut sender = VbanSender::for_out(&out);
     assert_eq!(
         sender.send_block(&out, &block(D, 0.5), &mut sink, &mut clock),
         8
@@ -266,7 +272,7 @@ fn packet_k_goes_out_at_due_plus_l_plus_k_240ths_exactly() {
     assert_eq!(
         clock.sleeps,
         vec![
-            666_666, 41_666, 41_667, 41_667, 41_666, 41_667, 41_667, 41_666
+            616_666, 41_666, 41_667, 41_667, 41_666, 41_667, 41_667, 41_666
         ],
         "one wait per packet, never a burst"
     );
@@ -302,7 +308,7 @@ fn a_packet_more_than_2_ms_after_its_due_time_is_a_late_send() {
     let out = out_with(active_config(&["10.0.0.1:6980"]));
     let mut clock = FakeClock::at(D + L + 20_001);
     let mut sink = RecordingSink::on(&clock);
-    let mut sender = VbanSender::default();
+    let mut sender = VbanSender::for_out(&out);
     sender.send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
     assert_eq!(out.status().late_sends, 1, "only packet 0 was late");
     assert_eq!(clock.sleeps[0], 41_666 - 20_001, "packet 1 is on time");
@@ -311,7 +317,7 @@ fn a_packet_more_than_2_ms_after_its_due_time_is_a_late_send() {
     let out = out_with(active_config(&["10.0.0.1:6980"]));
     let mut clock = FakeClock::at(D + L + 20_000);
     let mut sink = RecordingSink::on(&clock);
-    VbanSender::default().send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
+    VbanSender::for_out(&out).send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
     assert_eq!(out.status().late_sends, 0, "exactly 2 ms is not late");
 }
 
@@ -320,28 +326,27 @@ fn a_block_handed_over_40_ms_after_its_boundary_still_goes_out_on_time() {
     // Box, 26.9.2026 (FOH capture): with L = one slot, 0.5 % of the packets
     // left late — a program block reaches VBAN only after the source submit
     // AND the SP-program NDI submit (each up to ~20 ms p99), so a 33 ms lead
-    // was too thin and VB-Matrix counted overload/underrun bursts. L = two
-    // slots absorbs a block that arrives 40 ms after its boundary.
+    // was too thin and VB-Matrix counted overload/underrun bursts. Two
+    // slots of delay absorb a block that arrives 40 ms after its boundary.
     let out = out_with(active_config(&["10.0.0.1:6980"]));
     let mut clock = FakeClock::at(D + 400_000);
     let mut sink = RecordingSink::on(&clock);
-    let sent = VbanSender::default().send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
+    let sent = VbanSender::for_out(&out).send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
     assert_eq!(sent, 8);
     assert_eq!(out.status().late_sends, 0, "no packet of the block is late");
     assert_eq!(
         clock.sleeps[0],
-        666_666 - 400_000,
+        616_666 - 400_000,
         "packet 0 waits for D + L"
     );
-    assert_eq!(sink.sent[0].0, D + 666_666);
+    assert_eq!(sink.sent[0].0, D + 616_666);
 }
 
 #[test]
 fn the_wait_is_clamped_to_zero_and_to_the_max() {
-    assert_eq!(plan_wait_100ns(100, 105), 5);
-    assert_eq!(plan_wait_100ns(110, 105), 0);
-    assert_eq!(plan_wait_100ns(0, 1_000_000_000), VBAN_MAX_WAIT_100NS);
-    assert_eq!(VBAN_MAX_WAIT_100NS, 2_666_664);
+    assert_eq!(plan_wait_up_to(100, 105, 50), 5);
+    assert_eq!(plan_wait_up_to(110, 105, 50), 0);
+    assert_eq!(plan_wait_up_to(0, 1_000_000_000, 50), 50);
     assert_eq!(interval_us(1_000, 42_666), 4_166);
     assert_eq!(interval_us(42_666, 1_000), 0, "a backward read is 0");
 }
@@ -369,7 +374,7 @@ fn disabled_or_no_resolved_target_sends_nothing() {
         let out = out_with(cfg);
         let mut clock = FakeClock::at(D);
         let mut sink = RecordingSink::on(&clock);
-        let mut sender = VbanSender::default();
+        let mut sender = VbanSender::for_out(&out);
         assert_eq!(
             sender.send_block(&out, &block(D, 0.5), &mut sink, &mut clock),
             0
@@ -419,7 +424,7 @@ fn every_packet_goes_to_every_target_and_a_failing_one_is_counted() {
     let mut clock = FakeClock::at(D);
     let mut sink = RecordingSink::on(&clock);
     sink.fail_to = Some(b);
-    VbanSender::default().send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
+    VbanSender::for_out(&out).send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
     assert_eq!(sink.sent.len(), 8, "every packet still reached a");
     assert!(sink.sent.iter().all(|s| s.1 == a));
     let st = out.status();
@@ -431,7 +436,7 @@ fn every_packet_goes_to_every_target_and_a_failing_one_is_counted() {
 
     let out = out_with(active_config(&["10.0.0.1:6980", "10.0.0.2:6980"]));
     let mut sink = RecordingSink::on(&clock);
-    VbanSender::default().send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
+    VbanSender::for_out(&out).send_block(&out, &block(D, 0.5), &mut sink, &mut clock);
     let order: Vec<SocketAddr> = sink.sent.iter().take(4).map(|s| s.1).collect();
     assert_eq!(order, vec![a, b, a, b]);
 }
@@ -442,8 +447,8 @@ fn a_substituted_block_is_counted_even_while_disabled() {
     let mut clock = FakeClock::at(D);
     let mut sink = RecordingSink::on(&clock);
     let b = ProgramBlock::copied(D, &[]);
-    VbanSender::default().send_block(&out, &b, &mut sink, &mut clock);
-    VbanSender::default().send_block(&out, &ProgramBlock::silence(D), &mut sink, &mut clock);
+    VbanSender::for_out(&out).send_block(&out, &b, &mut sink, &mut clock);
+    VbanSender::for_out(&out).send_block(&out, &ProgramBlock::silence(D), &mut sink, &mut clock);
     assert_eq!(out.status().blocks_substituted, 1);
 }
 
@@ -524,21 +529,32 @@ fn the_counter_is_contiguous_across_blocks_a_cut_and_standby() {
     let (sent, next) = rx
         .recv_timeout(Duration::from_secs(20))
         .expect("the loop drains and stops");
-    assert_eq!(sent.len(), 40);
-    assert_eq!(next, 40);
+    // Five blocks, and the 5 ms the stopped stream still held, faded out.
+    assert_eq!(sent.len(), 42);
+    assert_eq!(next, 42);
+    let mut pcm = Vec::new();
     let per_block = [4_194_304, 4_194_304, -2_097_152, 0, -2_097_152];
     for (i, (at, _, bytes)) in sent.iter().enumerate() {
         let (j, k) = (i / 8, i % 8);
         let p = parse_packet(bytes);
         assert_eq!(p.counter, i as u32, "contiguous");
         assert_eq!(*at, s(j as i64) + L + packet_offset_100ns(k), "on schedule");
-        assert!(
-            p.samples.iter().all(|&x| x == per_block[j]),
-            "block {j}: the program's audio"
-        );
+        pcm.extend(p.samples);
     }
-    assert_eq!(out.status().packets_sent, 40);
-    assert_eq!(out.status().frame_counter, 39);
+    // The program's audio, the hold later; the stream's start and end, the
+    // standby and what follows it are faded (blocks 0, 3, 4 and the tail).
+    let of = |i: usize| i.checked_sub(HOLD).map(|i| (i / 1600, i % 1600));
+    for (i, pair) in pcm.as_chunks::<2>().0.iter().enumerate() {
+        let Some((j, at)) = of(i) else { continue };
+        let into = matches!(j, 0 | 3 | 4) && at < FADED;
+        let out_of = matches!(j, 2..=4) && at >= 1600 - HOLD;
+        if j < 5 && !into && !out_of {
+            assert_eq!(*pair, [per_block[j]; 2], "frame {i}, block {j}");
+        }
+    }
+    assert_eq!(*pcm.last().unwrap(), 0, "it ends in silence");
+    assert_eq!(out.status().packets_sent, 42);
+    assert_eq!(out.status().frame_counter, 41);
     drop(program); // the output stays alive until here
 }
 
@@ -558,7 +574,7 @@ fn one_block_over_loopback_udp_decodes_to_8_packets_of_the_block() {
         substituted: false,
     };
     let mut clock = FakeClock::at(D);
-    let mut sender = VbanSender::default();
+    let mut sender = VbanSender::for_out(&out);
     assert_eq!(sender.send_block(&out, &b, &mut socket, &mut clock), 8);
     let mut pcm = Vec::new();
     let mut buf = [0u8; 2048];
@@ -571,7 +587,12 @@ fn one_block_over_loopback_udp_decodes_to_8_packets_of_the_block() {
         pcm.extend(p.samples);
     }
     let expected: Vec<i32> = samples.iter().map(|&x| f32_to_int24(x)).collect();
-    assert_eq!(pcm, expected);
+    // The hold later, the stream's start faded in.
+    assert!(pcm[..2 * HOLD].iter().all(|&x| x == 0));
+    assert_eq!(
+        pcm[2 * (HOLD + FADED)..],
+        expected[2 * FADED..expected.len() - 2 * HOLD]
+    );
     assert_eq!(out.status().packets_sent, 8);
     assert_eq!(out.status().send_errors, 0);
 }

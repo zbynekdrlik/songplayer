@@ -359,7 +359,10 @@ pub fn video_upgrade_to_send(loaded: Option<&str>, checked: bool) -> Option<Stri
 }
 
 /// #233: the program's audio outputs, one JSON list (`crate::audio_outputs`).
-pub const SETTING_AUDIO_OUTPUTS: &str = "audio_outputs";
+/// #289 step 4: a key of its own, whose presence says that its delays count
+/// from the stamp; `audio_outputs` is the older versions' list
+/// (`crate::audio_delay::LEGACY_AUDIO_OUTPUTS_KEY`).
+pub const SETTING_AUDIO_OUTPUTS: &str = "audio_outputs_stamp";
 /// #233: the audio network's sample rate, Hz; an output whose rate is
 /// "network" runs at it.
 pub const SETTING_AUDIO_NETWORK_RATE: &str = "audio_network_rate";

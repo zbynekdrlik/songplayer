@@ -100,7 +100,7 @@ test.describe("program transition post-deploy verification (#347)", () => {
     console.log(`[#347 transition] ${a.ndi_output_name} (${a.id}) → ${b.ndi_output_name} (${b.id}), program was ${original}`);
 
     // The probe output.
-    const stored = (await (await request.get("/api/v1/settings")).json()).audio_outputs as string | undefined;
+    const stored = (await (await request.get("/api/v1/settings")).json()).audio_outputs_stamp as string | undefined;
     expect(stored?.trim(), "a stored output list").toBeTruthy();
     const kept = (JSON.parse(stored as string) as { id: string }[]).filter((e) => !e.id.startsWith("e2e-"));
     const socket = dgram.createSocket({ type: "udp4", recvBufferSize: 4 << 20 });
@@ -118,12 +118,12 @@ test.describe("program transition post-deploy verification (#347)", () => {
       type: "vban",
       enabled: true,
       rate: 48000,
-      delay_ms: 0,
+      delay_ms: 66.667,
       vban: { host: "127.0.0.1", port: socket.address().port, stream_name: STREAM, format: "int16" },
     };
     try {
       const add = await request.patch("/api/v1/settings", {
-        data: { audio_outputs: JSON.stringify([...kept, probe]) },
+        data: { audio_outputs_stamp: JSON.stringify([...kept, probe]) },
       });
       expect(add.status(), "the probe entry is accepted").toBe(204);
       await expect
@@ -189,13 +189,13 @@ test.describe("program transition post-deploy verification (#347)", () => {
       }
       let current = kept;
       try {
-        const now = (await (await request.get("/api/v1/settings")).json()).audio_outputs as string | undefined;
+        const now = (await (await request.get("/api/v1/settings")).json()).audio_outputs_stamp as string | undefined;
         if (now && now.trim()) current = JSON.parse(now) as { id: string }[];
       } catch {
         current = kept;
       }
       const back = await request.patch("/api/v1/settings", {
-        data: { audio_outputs: JSON.stringify(current.filter((e) => !e.id.startsWith("e2e-"))) },
+        data: { audio_outputs_stamp: JSON.stringify(current.filter((e) => !e.id.startsWith("e2e-"))) },
       });
       let stillSending = -1;
       try {

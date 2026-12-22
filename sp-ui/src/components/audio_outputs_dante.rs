@@ -2,10 +2,12 @@
 
 use leptos::prelude::*;
 use sp_core::asio_resampling::{AsioFigures, Chip, asio_resampling_chips};
+use sp_core::audio_delay::{DANTE_LATENCY_LABEL_SK, dante_latency_hint_sk};
 use sp_core::audio_outputs::{OutputEntry, effective_rate};
+use sp_core::audio_outputs_save::parse_whole;
 use sp_core::dante_status::dante_resampling_chips;
 
-use super::{ProgramOutputs, asio_figures, edit, read};
+use super::{ProgramOutputs, Unreadable, asio_figures, edit, mark, read};
 
 /// The output `id` when it is an ASIO (or Dante) output that runs: its
 /// figures.
@@ -38,7 +40,10 @@ pub(super) fn resampling_line(
 pub(super) fn DanteFields(
     id: StoredValue<String>,
     entries: RwSignal<Vec<OutputEntry>>,
+    bad: Unreadable,
 ) -> impl IntoView {
+    // The delay still counts the old way: another latency would move the sound.
+    let hand_off = move || read(entries, &id.get_value(), |e| e.hand_off_delay);
     view! {
         <span class="audio-output-asio-rate" data-testid="audio-output-dante-rate">
             "Frekvencia: podľa siete, 2 kanály"
@@ -107,5 +112,48 @@ pub(super) fn DanteFields(
                 }
             />
         </label>
+        <label title=move || dante_latency_hint_sk(hand_off())>
+            {DANTE_LATENCY_LABEL_SK}
+            <input
+                type="number"
+                min="6"
+                max="100"
+                autocomplete="off"
+                placeholder="predvolená"
+                prop:disabled=hand_off
+                data-testid="audio-output-dante-latency"
+                prop:value=move || {
+                    read(entries, &id.get_value(), |e| {
+                        let own = e.dante.as_ref().and_then(|d| d.latency_ms);
+                        own.map(|ms| ms.to_string()).unwrap_or_default()
+                    })
+                }
+                on:input=move |ev| {
+                    // Empty is the default; anything but a whole number is
+                    // noted, and refused at save.
+                    let row = id.get_value();
+                    let text = event_target_value(&ev);
+                    let own = parse_whole(&text);
+                    // A number field reads "" for text it cannot read too.
+                    let unreadable = own.is_none()
+                        && (!text.trim().is_empty() || bad_input(&ev));
+                    mark(bad, &row, "dante.latency_ms", 0, unreadable);
+                    if !unreadable {
+                        edit(entries, &row, |e| {
+                            if let Some(d) = e.dante.as_mut() {
+                                d.latency_ms = own;
+                            }
+                        });
+                    }
+                }
+            />
+        </label>
     }
+}
+
+/// The field holds text the browser cannot read as a number.
+fn bad_input(ev: &leptos::ev::Event) -> bool {
+    event_target::<web_sys::HtmlInputElement>(ev)
+        .validity()
+        .bad_input()
 }

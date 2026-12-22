@@ -19,7 +19,7 @@ async fn an_outputs_gain_is_stored_and_read_back() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
-        r#"[{"id":"out-1","name":"a","type":"vban","enabled":true,"rate":"network","delay_ms":0,"gain_db":-20.5,"vban":{"host":"h","port":6980,"stream_name":"sp-program","format":"int24"}}]"#
+        r#"[{"id":"out-1","name":"a","type":"vban","enabled":true,"rate":"network","delay_ms":85,"gain_db":-20.5,"vban":{"host":"h","port":6980,"stream_name":"sp-program","format":"int24"}}]"#
     );
     let read = crate::playback::audio_out_config::load(&state.pool)
         .await

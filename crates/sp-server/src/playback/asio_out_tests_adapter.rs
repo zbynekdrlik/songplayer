@@ -16,6 +16,7 @@ fn out() -> AsioOut {
         device: "songplayer-snv".into(),
         ip: String::new(),
         nic: Some("Dante70".into()),
+        latency_ms: None,
     };
     AsioOut::for_dante(&OutputEntry::dante("out-4", "Dante", dest)).unwrap()
 }
