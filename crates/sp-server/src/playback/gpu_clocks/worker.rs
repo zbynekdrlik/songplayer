@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
 use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
 
 use super::card::{Card, CardError, Clocks, Opened};
@@ -13,7 +14,7 @@ use super::hold::{Hold, Reading, Retry, Verdict, Want, Watch, judge};
 use super::nvml::reason_names;
 
 /// What the worker is told at each step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inputs {
     /// The setting `gpu_clocks_hold`.
     pub enabled: bool,
@@ -22,14 +23,14 @@ pub struct Inputs {
 }
 
 /// The clocks this worker fixed, MHz.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Locked {
     pub graphics: Option<u32>,
     pub memory: Option<u32>,
 }
 
 /// Why the clocks were freed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FreeWhy {
     /// Nothing has played for ten minutes.
     Idle,
@@ -40,7 +41,7 @@ pub enum FreeWhy {
 }
 
 /// What a step did, for the log (`mod.rs`): each one INFO or one WARN.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     /// Both clocks are fixed.
     Held {
@@ -133,6 +134,16 @@ impl<O: FnMut() -> Opened> Worker<O> {
     /// The status after the last step.
     pub fn status(&self) -> &GpuClocksStatus {
         &self.status
+    }
+
+    /// Whether the clocks may be fixed and are this worker's to free.
+    pub fn owed(&self) -> bool {
+        self.owed
+    }
+
+    /// The clocks may be fixed by a worker that is gone: this one frees them.
+    pub fn owe(&mut self) {
+        self.owed = true;
     }
 
     /// One step at `now` (`now_ms` UTC, for the status).

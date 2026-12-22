@@ -104,17 +104,17 @@ The full text of this rule is in `.claude/rules-reference/video-decode.md`, whic
   - 1884: **What is held, when** (`playback/gpu_clocks/`):
     - 1886: **The clocks** (`choice.rs`, pure): the highest supported memory clock; at it, the supported graphics clock nearest to 85 % of the card's…
     - 1890: **Held** from the first pipeline whose own `transport` is `Playing`, on program or off (`NdiHealthRegistry::any_decoding`: a heartbeat, so…
-    - 1896: While the switch is on the clocks are SongPlayer's.
-    - 1901: The graphics clock first.
-    - 1904: **A refusal** is one WARN and the reason in the status, asked again after 1 min doubling to 1 h; the same answer again is quiet.
-    - 1907: Another program frees them
-    - 1915: A card that throttles is left alone:
-    - 1924: What the status cannot see:
-    - 1927: A driver call that does not return
-  - 1932: **How:** `nvml.dll` from its full System32 path (`win.rs`, thin; what `nvidia-smi -lgc` / `-lmc` call), on one thread of its own…
-  - 1941: **Read it:** `GET /api/v1/status` `gpu_clocks {enabled, state, graphics_mhz, memory_mhz, running_graphics_mhz, running_memory_mhz…
-  - 1948: **The switch** `gpu_clocks_hold`: OFF unless exactly `"true"`, read every 5 s; Nastavenia "Držať takty grafiky, kým hrá video" (unchecked…
-  - 1952: **The gate** `e2e/post-deploy-gpu-clocks.spec.ts` (SNV; the verdict `gpu-clocks-gate.ts`): three times a cached 3840×2160 song plays ~9 s…
+    - 1897: While the switch is on the clocks are SongPlayer's.
+    - 1903: The graphics clock first.
+    - 1906: **A refusal** is one WARN and the reason in the status, asked again after 1 min doubling to 1 h; the same answer again is quiet.
+    - 1909: Another program frees them
+    - 1917: A card that throttles is left alone:
+    - 1926: What the status cannot see:
+    - 1929: A driver call that does not return
+  - 1933: **How:** `nvml.dll` from its full System32 path (`win.rs`, thin; what `nvidia-smi -lgc` / `-lmc` call), only in the helper process, never in SongPlayer's…
+  - 1964: **Read it:** `GET /api/v1/status` `gpu_clocks {enabled, state, graphics_mhz, memory_mhz, running_graphics_mhz, running_memory_mhz…
+  - 1971: **The switch** `gpu_clocks_hold`: OFF unless exactly `"true"`, read every 5 s; Nastavenia "Držať takty grafiky, kým hrá video" (unchecked…
+  - 1975: **The gate** `e2e/post-deploy-gpu-clocks.spec.ts` (SNV; the verdict `gpu-clocks-gate.ts`): three times a cached 3840×2160 song plays ~9 s…
 
 <!-- rules-split fb44bf4a 5e06a0e9 3fe4c60c 68a39264 77845493 0f98cbf6 d25c4af0 85db914b 7bfbd9a2 fc40cb09 fd6867dd 0577685b 1aefa1a0 166554f2 76c574bc 4c29e94b c4f2782a 6da83b65 05b4cfac 42f1305d ad208c7a ae3ecee5 1e65d51c 89118b0d 5b18995d 75bf866d ec6b94b6 287402dd e004cbb5 -->
 
@@ -188,11 +188,13 @@ power-on's measurement; its post-deploy subset only logs `gpu_clocks`.
   program or off (`NdiHealthRegistry::any_decoding`: a heartbeat, so up to
   5 s + 1 s after the ▶). **Freed** 10 min after the last one stopped, at once
   when `gpu_clocks_hold` goes off, and at a clean exit (the exit waits ≤ 3 s,
-  `exit_wait::wait_ended`). `hold.rs`, pure. A presentation that plays counts
+  `exit_wait::wait_ended`) or a kill of SongPlayer (the helper's stdin
+  ends). `hold.rs`, pure. A presentation that plays counts
   too, a standing photo included.
-- **While the switch is on the clocks are SongPlayer's.** A killed process
-  (every deploy) leaves them fixed; the next start takes them over, or frees
-  them 10 min after its start when nothing played. A lock made by hand goes
+- **While the switch is on the clocks are SongPlayer's.** A helper that was
+  killed itself (a deploy ends it by name right after SongPlayer) can leave
+  them fixed; the next start takes them over, or frees them 10 min after its
+  start when nothing played. A lock made by hand goes
   the same way. With the switch OFF from the start nothing is touched, so
   that is the state for an A/B by hand.
 - **The graphics clock first.** A card that refuses it is left as it is (the
@@ -221,14 +223,35 @@ power-on's measurement; its post-deploy subset only logs `gpu_clocks`.
 - **What the status cannot see:** freed clocks that happen to run within
   45 MHz of the set ones, and a throttle on a driver that names no reason
   (read as freed: set again, ever less often).
-- **A driver call that does not return** (the thread waits in NVML): the
-  settings task sees the hold's last step older than 10 s
-  (`hold::HUNG_AFTER`): one WARN, the status' `error` "an NVML call has not
-  returned …" until the thread steps again (one INFO).
+- **A driver call that does not return**: a helper that has not answered for
+  10 s (`hold::HUNG_AFTER`) is a lost one (below): killed, one WARN, the
+  status' `error` "… an NVML call has not returned for N s".
 
 **How:** `nvml.dll` from its full System32 path (`win.rs`, thin; what
-`nvidia-smi -lgc` / `-lmc` call), on one thread of its own, `gpu-clocks`, a
-step a second. No process is started and nothing in playback waits for it.
+`nvidia-smi -lgc` / `-lmc` call), a step a second, **only in the helper
+process, never in SongPlayer's**: on 22.12.2026 the display driver of
+resolume-snv reset, `nvml.dll` faulted (0xc0000005) and took MediaPlayer.exe
+0.119.0 down mid-playback; `nvidia-smi.exe` crashed at the same offset. Never
+load NVML into SongPlayer again, not even to read a value.
+
+- **The helper** (`helper.rs`) is `sp-audio-host.exe --gpu-clocks`: the exe
+  the installer ships and both deploys end by name, in a process apart from
+  the ASIO host's (two `sp-audio-host.exe` on SNV are right). It runs while
+  the switch is on, or until it freed what is fixed; switched off = no process.
+- **The pipes** (`wire.rs`): once a second one JSON line of inputs on its
+  stdin, one line of status and events on its stdout. SongPlayer's
+  `gpu-clocks` thread (`link.rs`) logs and publishes them; nothing in playback
+  waits for it.
+- **The end of its stdin** makes it free the clocks and end, within 3 s even
+  when a driver call hangs. So it must be in NO kill-on-close job (the ASIO
+  host is in one): that would kill it before it frees them.
+- **A lost helper** (it died, hung, said rubbish, could not be started): one
+  WARN with the exit code, state `refused` and the `error`, the next one after
+  5, 10, 20 s … 1 h (5 s again after a run of 10 min or a change of the
+  switch); it takes the clocks over (`--owed`). A crash in a driver reset is
+  expected: it shows no dialog and leaves no dump (`SetErrorMode`).
+- `process_tests.rs` runs all of this with real processes on Linux.
+
 `nvml.rs` cites NVIDIA's `nvml.h` and picks the card by the compositor's rule
 (`pick_adapter`). `worker.rs` is the state machine over the `Card` trait,
 tested over `fake.rs` on an injected clock; `win.rs` is out of CI's reach (no

@@ -17,18 +17,28 @@
 //! graphics clock nearest to 85 % of the maximum), and given back to the
 //! driver ten minutes after the last one stopped, when the switch
 //! `gpu_clocks_hold` goes off and at a clean exit (`hold.rs`). It costs some
-//! 12 W while it holds. A killed process leaves them fixed until the next
-//! start, whose own hold takes them over, or a reboot.
+//! 12 W while it holds.
 //!
 //! **How**: NVIDIA's NVML, what `nvidia-smi -lgc` / `-lmc` call
 //! (`nvml.rs`: the interface and its source; `win.rs`: the calls, Windows
-//! only). NVML calls block, so they run on one thread of their own
-//! (`gpu-clocks`), one step a second ([`STEP_EVERY`]) over what plays
-//! (`NdiHealthRegistry::any_decoding`, a heartbeat ≤ 5 s old) and over the
-//! switch, which a task reads every [`SETTINGS_POLL`]. Nothing in playback
-//! waits for it: a driver call that hangs stops only this thread, and the
-//! settings task sees it: a step older than `hold::HUNG_AFTER` (10 s) is one
-//! WARN and the status' `error` until the thread steps again.
+//! only), **in a process of its own, never in SongPlayer's**: on 22.12.2026
+//! the display driver reset, `nvml.dll` faulted (0xc0000005) and took
+//! SongPlayer down in the middle of playback; `nvidia-smi.exe` crashed at
+//! the same offset. So the hold (`worker.rs`) runs in the helper
+//! (`helper.rs`: `sp-audio-host.exe --gpu-clocks`, the exe the installer and
+//! both deploys already know). SongPlayer's thread `gpu-clocks` (`link.rs`)
+//! tells it once a second ([`STEP_EVERY`]) what plays
+//! (`NdiHealthRegistry::any_decoding`, a heartbeat ≤ 5 s old) and the switch,
+//! which a task reads every [`SETTINGS_POLL`], and publishes and logs what it
+//! answers (`wire.rs`: JSON lines over its stdin and stdout). Nothing in
+//! playback waits for it.
+//!
+//! The helper runs only while the switch is on, or until it freed what is
+//! fixed. It frees the clocks and ends when its stdin closes, so also when
+//! SongPlayer is killed. A helper that dies, does not answer for
+//! `hold::HUNG_AFTER` (10 s), says rubbish or cannot be started is one WARN
+//! and the status' `error`; the next one starts 5 s later, then 10, 20 … up
+//! to 1 h, and takes the clocks over.
 //!
 //! **A card that refuses** (no NVIDIA, no driver, no right, a laptop with
 //! no memory lock) runs as without this: one WARN, the state says why
@@ -52,8 +62,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use std::time::Duration;
 
 use sp_core::gpu_clocks::{
     DEFAULT_GPU_CLOCKS_HOLD, GpuClocksStatus, SETTING_GPU_CLOCKS_HOLD, gpu_clocks_hold,
@@ -63,17 +73,21 @@ use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use crate::audio_host::launch::{host_exe_beside, missing_exe};
 use crate::playback::ndi_health::NdiHealthRegistry;
 
 pub mod card;
 pub mod choice;
+pub mod helper;
 pub mod hold;
+pub mod link;
 pub mod nvml;
+pub mod wire;
 pub mod worker;
 
-use card::Opened;
-use hold::{HUNG_AFTER, Stall, StallWatch};
-use worker::{Event, FreeWhy, Inputs, Worker};
+use hold::HUNG_AFTER;
+use link::{RESTART_FIRST, Started, Supervisor};
+use worker::{Event, FreeWhy, Inputs};
 
 /// How often the hold takes a step.
 pub const STEP_EVERY: Duration = Duration::from_secs(1);
@@ -86,8 +100,8 @@ pub const SETTINGS_POLL: Duration = Duration::from_secs(5);
 pub const EXIT_WAIT: Duration = Duration::from_secs(3);
 
 /// The published status (one per process: [`global`]; a test makes its own):
-/// the hold's thread writes the status, the settings task whether that
-/// thread is stuck in a driver call.
+/// the `gpu-clocks` thread writes what the helper says, and whether the last
+/// helper was stuck in a driver call.
 #[derive(Debug, Default)]
 pub struct GpuClocksStore {
     status: RwLock<GpuClocksStatus>,
@@ -110,7 +124,7 @@ impl GpuClocksStore {
         status
     }
 
-    /// Why the hold's thread is stuck in a driver call, if it is.
+    /// Why the helper was stuck in a driver call, until one answers again.
     pub fn hung(&self) -> Option<String> {
         self.hung
             .read()
@@ -123,7 +137,7 @@ impl GpuClocksStore {
         *self.status.write().unwrap_or_else(PoisonError::into_inner) = status;
     }
 
-    /// Why the hold's thread is stuck, or `None` once it steps again.
+    /// Why the helper was stuck, or `None` once one answers again.
     pub(crate) fn set_hung(&self, why: Option<String>) {
         *self.hung.write().unwrap_or_else(PoisonError::into_inner) = why;
     }
@@ -136,16 +150,18 @@ pub fn global() -> &'static GpuClocksStore {
 }
 
 /// What the hold runs on: the box's ([`start`]) or a test's own.
-struct Parts<O, P> {
-    /// Looks for the card (on the hold's thread).
-    open: O,
+struct Parts<L, P> {
+    /// Starts a helper; told whether the clocks may be fixed already.
+    launch: L,
     /// Whether any pipeline plays.
     playing: P,
     store: &'static GpuClocksStore,
     step_every: Duration,
     settings_every: Duration,
-    /// How long one step may take before it counts as hung.
+    /// How long the helper may take for an answer before it counts as hung.
     hung_after: Duration,
+    /// How long after the first loss of a helper the next one starts.
+    restart_first: Duration,
 }
 
 /// Holds the clocks from now until the shutdown, over the box's card and
@@ -159,28 +175,28 @@ pub fn start(
 ) -> JoinHandle<()> {
     let registry = registry.clone();
     let parts = Parts {
-        open: open_card,
+        launch: launch_helper,
         playing: move || registry.any_decoding(),
         store: global(),
         step_every: STEP_EVERY,
         settings_every: SETTINGS_POLL,
         hung_after: HUNG_AFTER,
+        restart_first: RESTART_FIRST,
     };
     tokio::spawn(run(pool.clone(), parts, shutdown.subscribe()))
 }
 
-/// The card the compositor runs on (Windows: `win.rs`).
-#[cfg(windows)]
-#[cfg_attr(test, mutants::skip)] // platform wiring
-fn open_card() -> Opened {
-    win::open()
-}
-
-/// Off Windows there is no card to hold.
-#[cfg(not(windows))]
-#[cfg_attr(test, mutants::skip)] // platform wiring
-fn open_card() -> Opened {
-    Opened::NoNvidia("not Windows: the clocks are held on Windows only".to_string())
+/// Starts the helper next to SongPlayer's exe.
+#[cfg_attr(test, mutants::skip)] // platform wiring; `link::start` is tested
+fn launch_helper(owed: bool) -> Result<Started, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("SongPlayer's own exe path: {e}"))?;
+    let host = host_exe_beside(&exe);
+    if !host.is_file() {
+        return Err(missing_exe(&host));
+    }
+    let mut command = std::process::Command::new(host);
+    command.args(wire::helper_args(owed));
+    link::start(command)
 }
 
 /// The switch as stored; `current` when it cannot be read (WARN).
@@ -194,102 +210,67 @@ async fn read_switch(pool: &SqlitePool, current: bool) -> bool {
     }
 }
 
-/// Runs the hold's thread and follows the switch (and whether the thread is
-/// stuck in a driver call) until the shutdown, then waits until the thread
-/// freed the clocks.
-async fn run<O, P>(pool: SqlitePool, parts: Parts<O, P>, mut shutdown: broadcast::Receiver<()>)
+/// Runs the `gpu-clocks` thread and follows the switch until the shutdown,
+/// then waits until the thread's helper freed the clocks.
+async fn run<L, P>(pool: SqlitePool, parts: Parts<L, P>, mut shutdown: broadcast::Receiver<()>)
 where
-    O: FnMut() -> Opened + Send + 'static,
+    L: FnMut(bool) -> Result<Started, String> + Send + 'static,
     P: Fn() -> bool + Send + 'static,
 {
     let enabled = Arc::new(AtomicBool::new(
         read_switch(&pool, DEFAULT_GPU_CLOCKS_HOLD).await,
     ));
-    let (settings_every, hung_after, store) = (parts.settings_every, parts.hung_after, parts.store);
-    let stepped = Arc::new(Mutex::new(Instant::now()));
+    let settings_every = parts.settings_every;
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let (freed, ended) = oneshot::channel::<()>();
-    let (switch, stamp) = (enabled.clone(), stepped.clone());
+    let switch = enabled.clone();
     let spawned = std::thread::Builder::new()
         .name("gpu-clocks".to_string())
         .spawn(move || {
-            hold_until(&stopped, parts, &switch, &stamp);
+            hold_until(&stopped, parts, &switch);
             let _ = freed.send(());
         });
     if let Err(e) = spawned {
         warn!(%e, "gpu clocks: the thread did not start - the clocks are not held");
         return;
     }
-    let mut stall = StallWatch::default();
     loop {
         tokio::select! {
             _ = shutdown.recv() => break,
             _ = tokio::time::sleep(settings_every) => {
                 let on = read_switch(&pool, enabled.load(Ordering::Relaxed)).await;
                 enabled.store(on, Ordering::Relaxed);
-                let age = stepped.lock().unwrap_or_else(PoisonError::into_inner).elapsed();
-                follow_stall(store, stall.check(age, hung_after), age);
             }
         }
     }
     drop(stop);
     // An error = the thread is gone without a word (a panic): ended too.
     let _ = ended.await;
-    store.set_hung(None);
-}
-
-/// A stuck thread is the status' error while it lasts, one WARN when it
-/// starts and one INFO when it ends.
-fn follow_stall(store: &GpuClocksStore, stall: Stall, age: Duration) {
-    match stall {
-        Stall::Fine => {}
-        Stall::Hung { tell } => {
-            let secs = age.as_secs();
-            store.set_hung(Some(format!(
-                "an NVML call has not returned for {secs} s: the clocks are as it left them"
-            )));
-            if tell {
-                warn!(
-                    age_s = secs,
-                    "gpu clocks: a driver call has not returned - the hold waits for it \
-                     (playback does not)"
-                );
-            }
-        }
-        Stall::Back => {
-            store.set_hung(None);
-            info!("gpu clocks: the driver call returned - the hold steps again");
-        }
-    }
 }
 
 /// The thread: a step every `step_every` until `stopped`'s sender is gone,
-/// then the clocks are freed; `stepped` is when its last step ended.
-fn hold_until<O: FnMut() -> Opened, P: Fn() -> bool>(
-    stopped: &Receiver<()>,
-    parts: Parts<O, P>,
-    enabled: &AtomicBool,
-    stepped: &Mutex<Instant>,
-) {
-    let mut worker = Worker::new(parts.open);
-    let tell = |worker: &Worker<O>, events: Vec<Event>| {
-        parts.store.publish(worker.status().clone());
-        *stepped.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-        events.iter().for_each(log);
-    };
+/// then the helper frees the clocks and ends.
+fn hold_until<L, P>(stopped: &Receiver<()>, parts: Parts<L, P>, enabled: &AtomicBool)
+where
+    L: FnMut(bool) -> Result<Started, String>,
+    P: Fn() -> bool,
+{
+    let mut helper = Supervisor::new(
+        parts.launch,
+        parts.store,
+        parts.hung_after,
+        parts.restart_first,
+    );
     loop {
-        let inputs = Inputs {
+        helper.step(Inputs {
             enabled: enabled.load(Ordering::Relaxed),
             playing: (parts.playing)(),
-        };
-        let events = worker.step(Instant::now(), now_ms(), inputs);
-        tell(&worker, events);
+        });
         if stopped.recv_timeout(parts.step_every) != Err(RecvTimeoutError::Timeout) {
             break;
         }
     }
-    let events = worker.stop(Instant::now(), now_ms());
-    tell(&worker, events);
+    helper.finish();
 }
 
 fn now_ms() -> i64 {
@@ -368,3 +349,7 @@ mod fake;
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
+
+/// The helper as a real process (Linux: signals, a card in a directory).
+#[cfg(all(test, target_os = "linux"))]
+mod process_tests;
