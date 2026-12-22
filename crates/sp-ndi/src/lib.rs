@@ -4,6 +4,7 @@
 //! over NDI. The NDI shared library is loaded at runtime via `libloading`,
 //! so the crate compiles on any platform without the NDI SDK installed.
 
+pub mod capture; // #415: the raw receive calls (the A/V gate's recorder)
 pub mod deinterleave;
 pub mod error;
 pub(crate) mod handle_table;
@@ -25,6 +26,7 @@ pub mod sender_mock;
 pub mod source_finder_mock;
 
 // Re-export key public types for convenience.
+pub use capture::{Captured, NdiCapture, RawAudio, RawVideo};
 pub use error::NdiError;
 pub use ndi_sdk::NdiLib;
 pub use receive::{NdiReceiveBackend, RealNdiReceiveBackend};
