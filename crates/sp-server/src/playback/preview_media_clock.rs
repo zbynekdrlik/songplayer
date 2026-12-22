@@ -26,7 +26,7 @@
 //! video feeder is idle, never between [`MediaClock::writing`] and
 //! [`MediaClock::written`].
 //!
-//! Units: µs since `clock_base` in `preview_encoder::run_child`.
+//! Units: µs since the child run started (`preview_encoder::run_child`).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -35,7 +35,7 @@ use std::time::Instant;
 /// bounds what the next picture fills at once to 13 slots, and is far above
 /// any source's frame period and the usual decode jitter, which are filled as
 /// before (#221).
-pub const GAP_HOLD_US: u64 = 10_000_000;
+pub const GAP_HOLD_US: u64 = 500_000;
 
 /// The stretch of running time since the last gap that was cut.
 #[derive(Debug, Clone, Copy)]

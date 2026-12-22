@@ -311,7 +311,8 @@ class VideoClock:
     pause) nothing is written, so the encoder starves and the picture holds
     pixel-exact; the next canvas first fills the slots decided before it
     arrived with the last written one, then takes its own slot once it is
-    decided. Its times are MediaClock times, so a fill is at most 13 slots. The
+    decided. Its times are MediaClock times, so a fill is at most 13 slots (the
+    10 s bound on what a BLOCKED write leaves is not ported). The
     newest canvas for a slot replaces the pending one; a pending canvas whose
     slot was decided before a newer one arrived stays (review round 3)."""
 
