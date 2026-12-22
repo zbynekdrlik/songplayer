@@ -25,7 +25,7 @@ The whole audio network works at one sample rate by default (SNV Dante: 96 kHz).
 
 ### 1. The output list
 
-One setting, `audio_outputs`: a JSON list. Each entry has these fields:
+One setting, `audio_outputs` (since #289 step 4 `audio_outputs_stamp`): a JSON list. Each entry has these fields:
 
 | Field | Meaning |
 |---|---|

@@ -108,9 +108,8 @@ the resampler and the device (ASIO / Dante).
   shorter one is played at the least one, no fault: `min_delay_ms` and the
   `note` on the status, the yellow line under the field in Nastavenia.
 - **The stored lists were moved over once** (`audio_out_seed.rs`,
-  `seed_outputs`, one `BEGIN IMMEDIATE` transaction: the list, its backup
-  `audio_outputs_before_stamp`, the marker `audio_delay_model` = `stamp`, the
-  delete of `audio_low_latency`). VBAN took its hidden part (+66.667 at
+  `seed_outputs`) into a key of its own, `audio_outputs_stamp` (`[]` on a box
+  with none): its presence says the move ran. VBAN took its hidden part (+66.667 at
   48 kHz, +83.333 elsewhere; with the old low-latency switch on +15 …
   +17.708). An ASIO / Dante entry only got `hand_off_delay: true`: its hidden
   part contains the device's latency, which only an open device tells. Such
@@ -121,18 +120,40 @@ the resampler and the device (ASIO / Dante).
   (`plays_as`). A disabled entry, or one whose device is absent (PP), waits
   with the flag as long as it takes. If the move cannot be written, the
   outputs run the moved list from memory (`present`).
-- **Rollback**: a version before step 4 reads a whole `delay_ms` only, so it
-  skips an entry with a fraction. First put `audio_outputs_before_stamp` back
-  into `audio_outputs` and delete `audio_delay_model`.
+- **An older build on the moved database needs no step.** It skips an entry
+  whose `delay_ms` has a fraction, so it must never see the moved list: its own
+  rows, `audio_outputs` and `audio_low_latency`, are read once by the move and
+  never written, and it plays every output at its old instant. Never write or
+  delete those two. The lists part from there: what is changed under one
+  version the other does not see (an output switched off since plays again
+  under the older build). A PATCH of either old key is refused
+  (`audio_delay::checked`; a dashboard tab loaded from the older version sends
+  them, and its list would lose `hand_off_delay`), and one of the new key while
+  the old list still waits for its move (`settings::moved_first`).
+- The move and `settle` hold the settings' write lock
+  (`playlist_fx::WRITES`), because `PUT /api/config` stores the whole list it
+  read. The dashboard's save re-reads the list right before its PATCH
+  (`save_refusal`); a delay settled between those two requests is written back
+  with its flag, the output reopens once and settles again at the same instant.
 - **A hole on a VBAN output** (`Stamps::see`): the receiver has no gap
   detection, so a stamp that does not follow is faded out and in inside the
   5 ms hold, and a hole forward counts in `vban.gaps` (ledger `gap`, a loss).
   Boundaries whose packets are still due are sent as silence on time
   (`fills`; at 66.7 ms and a block a slot ahead: two), a longer hole is only
   faded. A date step of the wall is no hole (`VbanClock::moved_100ns`).
+- **Sound and silence on consecutive stamps** (the program's standby, a
+  substituted block) are no hole but a step of the sound: faded like a jump,
+  both ways, on VBAN (`Fades::coming`) and on ASIO / Dante (`Fed::silent`).
+- **A stopped VBAN output** (its entry changed, went off, was removed) sends
+  the 5 ms it still held, faded, in the first packets of the next boundary
+  (`VbanSender::finish`), under 10 ms: over before the output built in its
+  place sends its first packet to the same receiver.
 - **A Dante entry's `latency_ms`** (#334, optional, 6–100): dstack's config
-  latency. Unset = dstack's own. It is inside the delay, so a change does not
-  move the sound; it only raises the least delay.
+  latency. Unset = dstack's own. It is inside the delay, so a change moves the
+  sound only when the least delay rises over `delay_ms`; with `hand_off_delay`
+  set every change would, so the dashboard locks the field until it is gone.
+- **The live gate** (`latencyRoomMs`): the latency within 50 ms of the delay
+  while `slew_eta_s` counts, else within 3 ms (half a long callback + 2).
 - The low-latency switch `audio_low_latency` (step 1) is deleted: type a
   smaller delay. A closed-loop sim of step 1 at a 15 ms ASIO target gave
   17–18 underruns in 900 s; since step 3 blocks come a slot ahead.
@@ -710,7 +731,7 @@ pinned against the `Cargo.toml` version by
 notice when the pin moves. Added to the lock with `cargo update --workspace`
 (it adds exactly the new tree).
 
-## The list (`audio_outputs`) and the network rate (`audio_network_rate`) — lane 1
+## The list (`audio_outputs_stamp`) and the network rate (`audio_network_rate`) — lane 1
 
 - ONE setting, a JSON list of `sp_core::audio_outputs::OutputEntry`:
   `{id, name, type, enabled, rate ("network" | Hz), delay_ms (0..=2000),
@@ -789,8 +810,9 @@ notice when the pin moves. Added to the lock with `cargo update --workspace`
 "network"), `int24`, the stream name as #210 put it on the wire
 (`wire_stream_name`), `enabled` as #210 was (only `"true"`), named after its
 `host:port`. A target #210 could never have resolved is skipped and named.
-It runs on the outputs task's first pass, ONLY while `audio_outputs` is
-ABSENT and an old key exists, and writes the list with `INSERT OR IGNORE` (a
+It runs on the outputs task's first pass, ONLY while `audio_outputs` (the older
+versions' list, which step 4's move then reads) is ABSENT and an old key
+exists, and writes that list with `INSERT OR IGNORE` (a
 list a PATCH stored meanwhile wins). A pass whose migration FAILED (a busy
 or unreadable database) tries it again on the next pass (5 s), never only
 at the next restart (`a_failed_migration_is_tried_again_on_the_next_pass`).
@@ -899,7 +921,8 @@ unit-tested; the mock specs in `settings-audio-outputs.spec.ts`):
 
 - right before its PATCH the save re-reads `GET /api/v1/settings` and
   refuses in Slovak, sending nothing, (1) while the migration is pending
-  (`audio_outputs` absent and a `vban_*` key present: a stored list would
+  (`audio_outputs_stamp` absent and an older version's list or a `vban_*` key
+  present: a stored list would
   stop the migration for good, FOH with it), (2) when the stored list
   changed since the page loaded it (compared as lists: the server stores it
   normalized), (3) when the rate changed elsewhere and this save would send
@@ -1792,7 +1815,7 @@ difference with its UTC time.
   longer keeps #285 off `main`. `THIRD-PARTY-NOTICES.txt` names dstack
   0.6.215 (dlink, dstack, dstack-audio-io, dstack-resample) with its
   LICENSE-MIT verbatim (it named 0.5.11 under the GPL until step 3).
-- `type: dante` in `audio_outputs`, at most one, `DanteDest {device, ip}`: the
+- `type: dante` in the list, at most one, `DanteDest {device, ip}`: the
   device name by Dante's own rule, the `ip` one IPv4 of this PC (a second
   address beside DVS, `Place::Ip`).
 - `DanteDevice` (`dante_device.rs`) implements the `AsioDevice` seam **in this

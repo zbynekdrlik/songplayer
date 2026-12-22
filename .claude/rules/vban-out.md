@@ -152,7 +152,8 @@ sender, and its 48 kHz INT24 bytes are #210's.
 this file is that first offset: 61.7 ms for the 66.667 ms the old outputs were
 moved to. The wait cap is the delay + 6 slots in at most 12 sleeps
 (`VBAN_WAIT_STEPS`). The samples go through the splice, so a stream starts
-faded in and a stamp that does not follow is faded out and in; a hole forward
+faded in, a stamp that does not follow is faded out and in, as is silence
+after sound and sound after silence, and a stopped stream ends faded; a hole forward
 is counted in `vban.gaps` and filled with silence while its packets are still
 due. The low-latency switch is deleted.
 
@@ -180,7 +181,7 @@ format, pinned against a copy of the 0.72.0 encoder by
 ## Settings + telemetry
 
 - Since #233 nothing reads the `vban_*` keys but the one-time migration:
-  each destination is an entry of `audio_outputs` (`audio-outputs.md`) with
+  each destination is an entry of `audio_outputs_stamp` (`audio-outputs.md`) with
   its own format, delay and ONE target. Ruling 4 (after release 0.74.0):
   the keys are deleted — by the migration's own write of the list, and by
   V32 on every box that already had it — and `sp_core::config::SETTING_VBAN_*`
