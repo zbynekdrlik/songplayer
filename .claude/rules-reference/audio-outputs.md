@@ -1543,7 +1543,7 @@ a little-endian `u32` body length, 1 ..= 65 536 (`check_len`, BEFORE the
 body is allocated), then the body, its first byte the kind:
 
 - 1 control (SongPlayer → host), typed JSON `Control`: `hello {protocol,
-  anchor}` (protocol 2), `add {handle, spec}`, `remove {handle}`;
+  anchor}` (protocol 3 since #289 step 3), `add {handle, spec}`, `remove {handle}`;
 - 2 a block (SongPlayer → host), binary, built in ONE buffer (12 838 bytes
   with its prefix, `BLOCK_FRAME_BYTES`): handle `u64`, the boundary `i64`
   (SongPlayer's timeline, untouched), SongPlayer's time anchor (`i64`

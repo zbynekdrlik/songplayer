@@ -38,7 +38,10 @@ use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::vban_packet::VBAN_BLOCK_SAMPLES;
 
 /// The protocol both sides speak (the hello carries it; they ship together).
-pub const PROTOCOL: u32 = 2;
+/// One more for every change of a frame's shape that `#[serde(default)]` does
+/// not cover, so a partial install fails at the hello with its reason: 3 is
+/// #289 step 3's status (`wire_status.rs`).
+pub const PROTOCOL: u32 = 3;
 /// The largest frame body (a block is 12 834 bytes, a status ~2 KiB).
 pub const MAX_FRAME_BYTES: usize = 65_536;
 /// The longest host log line forwarded (bytes, cut on a character boundary).
