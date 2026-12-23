@@ -1,5 +1,6 @@
 //! What a loaded page gives: its newest picture and its sound (#415). The
-//! client puts them in; the presentation's pipeline will take them out. A
+//! client puts them in; the presentation's pipeline takes them out
+//! (`playback::page_producer`), the operator's view the pictures too. A
 //! reader that does not come costs nothing: only the newest picture and the
 //! last second of sound are kept.
 
@@ -44,6 +45,11 @@ struct Inner {
     sound: VecDeque<(i64, Vec<f32>)>,
     kept: usize,
     counts: Counts,
+    /// The program may show it.
+    open: bool,
+    /// `shown` is not of the document before the present one.
+    fresh: bool,
+    gain_db: f64,
 }
 
 /// Since the page was loaded.
@@ -82,6 +88,7 @@ impl Feed {
             slot: picture.slot,
             at_100ns: picture.at_100ns,
         });
+        inner.fresh = true;
         true
     }
 
@@ -96,6 +103,44 @@ impl Feed {
         {
             inner.kept -= old.len();
         }
+    }
+
+    /// The page is there: the program may show it.
+    pub fn open(&self) {
+        self.lock().open = true;
+    }
+
+    /// The page is loaded anew or is not there: the program keeps the picture
+    /// it has.
+    pub fn hold(&self) {
+        self.lock().open = false;
+    }
+
+    /// A new document took the page's place. Held, the program must not get
+    /// what was painted before it: Chromium's error page, or the old address.
+    /// Open, a link is followed in sight.
+    pub fn committed(&self) {
+        let mut inner = self.lock();
+        inner.fresh &= inner.open;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.lock().open
+    }
+
+    /// The page's volume.
+    pub fn set_gain(&self, gain_db: f64) {
+        self.lock().gain_db = gain_db;
+    }
+
+    pub fn gain_db(&self) -> f64 {
+        self.lock().gain_db
+    }
+
+    /// The newest picture of the document that is there, for the program.
+    pub fn for_program(&self) -> Option<Shown> {
+        let inner = self.lock();
+        inner.shown.clone().filter(|_| inner.open && inner.fresh)
     }
 
     /// The newest picture.
@@ -119,6 +164,7 @@ impl Feed {
         let mut inner = self.lock();
         *inner = Inner {
             counts: inner.counts,
+            gain_db: inner.gain_db,
             ..Inner::default()
         };
     }
@@ -173,10 +219,31 @@ mod tests {
         assert!(feed.picture(picture(2, 0)));
         let shown = feed.shown().unwrap();
         assert_eq!((shown.textures.set, shown.slot), (2, 0));
+        assert!(feed.for_program().is_none(), "not there yet");
+        feed.open();
+        assert_eq!(feed.for_program().unwrap().slot, 0);
+        feed.set_gain(-3.0);
         assert_eq!(feed.counts().pictures, 2);
         feed.end();
         assert!(feed.shown().is_none() && !feed.picture(picture(2, 0)));
         assert_eq!(feed.counts().pictures, 2);
+        assert_eq!((feed.is_open(), feed.gain_db()), (false, -3.0));
+    }
+
+    #[test]
+    fn the_program_gets_nothing_from_before_the_document() {
+        let feed = Feed::default();
+        feed.textures(set(1));
+        feed.picture(picture(1, 0));
+        feed.committed();
+        feed.open();
+        assert!(feed.for_program().is_none(), "the error page before it");
+        assert!(feed.shown().is_some(), "the operator still sees it");
+        feed.picture(picture(1, 1));
+        assert_eq!(feed.for_program().unwrap().slot, 1);
+        // A link followed on the wall: the old one stands till the new paints.
+        feed.committed();
+        assert_eq!(feed.for_program().unwrap().slot, 1);
     }
 
     #[test]

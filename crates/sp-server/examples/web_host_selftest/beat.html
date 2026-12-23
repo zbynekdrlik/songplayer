@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>beat</title>
+<body style="margin: 0; background: #000">
+<script>
+  // Half a second white with a tone, half a second black and silent.
+  const audio = new AudioContext();
+  const gate = new GainNode(audio, { gain: 0 });
+  gate.connect(audio.destination);
+  const tone = new OscillatorNode(audio, { frequency: 1000 });
+  tone.connect(gate);
+  tone.start();
+  const start = Math.ceil(audio.currentTime + 0.5);
+  for (let s = 0; s < 120; s++) {
+    gate.gain.setValueAtTime(0.5, start + s);
+    gate.gain.setValueAtTime(0, start + s + 0.5);
+  }
+  const draw = () => {
+    const at = audio.currentTime - start;
+    const on = at >= 0 && at % 1 < 0.5;
+    document.body.style.background = on ? "#fff" : "#000";
+    requestAnimationFrame(draw);
+  };
+  draw();
+</script>

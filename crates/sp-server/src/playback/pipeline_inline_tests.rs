@@ -3,6 +3,7 @@
 //! Included via `#[path = "pipeline_inline_tests.rs"]` in pipeline.rs.
 
 use super::*;
+use crate::playback::media::Media;
 use crate::playback::ndi_health::PlaybackStateLabel;
 use std::time::Instant;
 
@@ -75,8 +76,7 @@ fn pipeline_play_emits_event_on_non_windows() {
     );
 
     pipeline.send(PipelineCommand::Play {
-        video: PathBuf::from("/tmp/test_video.mp4"),
-        audio: PathBuf::from("/tmp/test_audio.flac"),
+        media: Media::files("/tmp/test_video.mp4", "/tmp/test_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
         start_paused: false,
@@ -115,8 +115,7 @@ fn seek_does_not_collide_with_other_variants() {
     // Compile-time check that every variant is still distinct.
     let variants = [
         PipelineCommand::Play {
-            video: PathBuf::new(),
-            audio: PathBuf::new(),
+            media: Media::files("", ""),
             start_position_ms: None,
             part: Default::default(),
             start_paused: false,
@@ -168,24 +167,21 @@ fn pipeline_processes_multiple_sequential_plays() {
     );
 
     pipeline.send(PipelineCommand::Play {
-        video: PathBuf::from("/tmp/song-a_video.mp4"),
-        audio: PathBuf::from("/tmp/song-a_audio.flac"),
+        media: Media::files("/tmp/song-a_video.mp4", "/tmp/song-a_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
         start_paused: false,
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
     pipeline.send(PipelineCommand::Play {
-        video: PathBuf::from("/tmp/song-b_video.mp4"),
-        audio: PathBuf::from("/tmp/song-b_audio.flac"),
+        media: Media::files("/tmp/song-b_video.mp4", "/tmp/song-b_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
         start_paused: false,
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
     pipeline.send(PipelineCommand::Play {
-        video: PathBuf::from("/tmp/song-c_video.mp4"),
-        audio: PathBuf::from("/tmp/song-c_audio.flac"),
+        media: Media::files("/tmp/song-c_video.mp4", "/tmp/song-c_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
         start_paused: false,
@@ -232,8 +228,7 @@ fn play_with_start_position_ms_is_accepted() {
     );
 
     pipeline.send(PipelineCommand::Play {
-        video: PathBuf::from("/tmp/test_video.mp4"),
-        audio: PathBuf::from("/tmp/test_audio.flac"),
+        media: Media::files("/tmp/test_video.mp4", "/tmp/test_audio.flac"),
         start_position_ms: Some(5000),
         part: Default::default(),
         start_paused: false,

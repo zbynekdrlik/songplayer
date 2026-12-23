@@ -127,7 +127,16 @@ impl Host {
     }
 }
 
-struct FakeLaunch(mpsc::UnboundedSender<Host>, Vec<String>, Arc<AtomicU64>);
+struct FakeLaunch {
+    hosts: mpsc::UnboundedSender<Host>,
+    /// Why the first starts fail, the first one last.
+    failing: Vec<String>,
+    ended: Arc<AtomicU64>,
+    has_cef: bool,
+    /// How often CEF was got, and why that fails, the first one last.
+    got: Arc<AtomicU64>,
+    no_cef: Vec<NoBundle>,
+}
 
 #[async_trait::async_trait]
 impl Launch for FakeLaunch {
@@ -143,13 +152,27 @@ impl Launch for FakeLaunch {
         }
     }
 
+    fn has_cef(&self) -> bool {
+        self.has_cef
+    }
+
+    async fn get_cef(&mut self) -> Result<(), NoBundle> {
+        self.got.fetch_add(1, Ordering::Relaxed);
+        if let Some(why) = self.no_cef.pop() {
+            return Err(why);
+        }
+        self.has_cef = true;
+        Ok(())
+    }
+
     async fn start(&mut self) -> Result<Started<Self::Reader, Self::Writer, FakeProcess>, String> {
-        if let Some(why) = self.1.pop() {
+        assert!(self.has_cef);
+        if let Some(why) = self.failing.pop() {
             return Err(why);
         }
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (reader, writer) = tokio::io::split(theirs);
-        let _ = self.0.send(Host {
+        let _ = self.hosts.send(Host {
             reader,
             writer,
             proxy: 0,
@@ -158,7 +181,7 @@ impl Launch for FakeLaunch {
         Ok(Started {
             reader,
             writer,
-            process: FakeProcess(self.2.clone()),
+            process: FakeProcess(self.ended.clone()),
         })
     }
 }
@@ -171,11 +194,17 @@ struct Rig {
     task: tokio::task::JoinHandle<()>,
     pages: Vec<(i64, WebPage)>,
     ended: Arc<AtomicU64>,
+    got: Arc<AtomicU64>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
 /// first. The client runs on the real clock of a test that never waits long.
 async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
+    rig_of(urls, failing, &[], false).await
+}
+
+/// With CEF's failing downloads, and the background jobs `held`.
+async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool) -> Rig {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
     let id = crate::presentation::store::create(&pool, "a")
@@ -192,12 +221,23 @@ async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
             .unwrap();
         pages.push(stored::of_item(&pool, id, item).await.unwrap().unwrap());
     }
+    if held {
+        background_hold::hold_for_a_minute(&pool).await;
+    }
     let web = Arc::<WebHost>::default();
     let (tell, hosts) = mpsc::unbounded_channel();
     let (end, shutdown) = broadcast::channel(1);
     let failing = failing.iter().rev().map(ToString::to_string).collect();
     let ended = Arc::<AtomicU64>::default();
-    let launch = FakeLaunch(tell, failing, ended.clone());
+    let got = Arc::<AtomicU64>::default();
+    let launch = FakeLaunch {
+        hosts: tell,
+        failing,
+        ended: ended.clone(),
+        has_cef: false,
+        got: got.clone(),
+        no_cef: no_cef.iter().rev().cloned().collect(),
+    };
     let task = tokio::spawn(run(web.clone(), pool.clone(), &Net, launch, shutdown));
     Rig {
         web,
@@ -207,6 +247,7 @@ async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
         task,
         pages,
         ended,
+        got,
     }
 }
 
@@ -252,7 +293,7 @@ const READY: State = State::Ready { http_status: 200 };
 async fn a_page_is_opened_shown_and_closed_with_its_host() {
     let mut rig = rig(&["https://a.sk/x?pw=1"], &[]).await;
     assert_eq!(rig.web.status().host, HostState::Off);
-    let feed = rig.load(0, Why::Live);
+    let feed = rig.load(0, Why::Live(9));
     let mut host = rig.host().await;
     assert_eq!(rig.web.status().host, HostState::Starting);
     host.hello().await;
@@ -266,8 +307,11 @@ async fn a_page_is_opened_shown_and_closed_with_its_host() {
     assert_eq!(status.host, HostState::Running { cef: "150".into() });
     assert_eq!(status.starts, 1);
     host.say(Event::Loading { page }).await;
+    host.say(Event::Committed { page }).await;
     host.say(Event::Loaded { page, status: 200 }).await;
     rig.until(0, READY).await;
+    host.say(Event::Committed { page }).await;
+    rig.until(0, State::Loading).await;
     let textures = |set, handles| Event::Textures {
         page,
         textures: Textures {
@@ -323,7 +367,7 @@ async fn a_page_is_opened_shown_and_closed_with_its_host() {
     rig.until_that("off", off).await;
     assert_eq!(rig.ended.load(Ordering::Relaxed), 1);
     // The next page starts the next host, without a wait.
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     rig.host().await.hello().await;
 }
 
@@ -334,7 +378,7 @@ async fn an_address_that_leads_to_this_pc_never_reaches_the_host() {
         &[],
     )
     .await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     rig.load(1, Why::Ahead);
     rig.load(2, Why::Ahead);
     let mut host = rig.host().await;
@@ -368,7 +412,7 @@ async fn an_address_that_leads_to_this_pc_never_reaches_the_host() {
 #[tokio::test]
 async fn an_edit_in_the_store_reaches_the_loaded_page() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Clicked);
     let mut host = rig.host().await;
     host.hello().await;
     let (page, ..) = host.opened().await;
@@ -390,7 +434,7 @@ async fn an_edit_in_the_store_reaches_the_loaded_page() {
 #[tokio::test]
 async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     let mut host = rig.host().await;
     host.hello().await;
     let (page, ..) = host.opened().await;
@@ -398,6 +442,10 @@ async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
     rig.until(0, State::Crashed).await;
     let url = "https://a.sk/".to_string();
     assert_eq!(host.next().await, Command::Navigate { page, url });
+    host.say(Event::GivenUp { page }).await;
+    rig.until(0, State::Failed(Failure::NotAPage)).await;
+    host.say(Event::Loading { page }).await;
+    rig.until(0, State::Loading).await;
     host.say(Event::LoadFailed {
         page,
         code: -102,
@@ -420,20 +468,21 @@ async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
 #[tokio::test]
 async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
     let mut rig = rig(&["https://a.sk/"], &["no CEF"]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     let waiting = |rig: &Rig, text: &str| match rig.web.status().host {
         HostState::Waiting { reason } => reason.contains(text),
         _ => false,
     };
     rig.until_that("waiting", || waiting(&rig, "no CEF")).await;
-    assert_eq!(rig.state(0), Some(State::Loading));
+    let down = Some(State::Failed(Failure::Browser));
+    assert_eq!(rig.state(0), down);
     // It ends by itself.
     let mut host = rig.host().await;
     host.hello().await;
     let (first, ..) = host.opened().await;
     drop(host);
     rig.until_that("ended", || waiting(&rig, "ended")).await;
-    assert_eq!(rig.state(0), Some(State::Crashed));
+    assert_eq!(rig.state(0), down);
     // It says nothing any more.
     let mut host = rig.host().await;
     host.hello().await;
@@ -459,9 +508,109 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
 }
 
 #[tokio::test]
+async fn cef_is_got_as_soon_as_an_item_is_a_page() {
+    let rig = rig(&["https://a.sk/"], &[]).await;
+    let got = || rig.got.load(Ordering::Relaxed) == 1;
+    rig.until_that("got", got).await;
+    let off = || rig.web.status().host == HostState::Off;
+    rig.until_that("off again, no page is loaded", off).await;
+}
+
+/// The reason stays to be read, and a page that is wanted waits for no try
+/// ahead; its own failed one is not repeated each time the host is started.
+#[tokio::test]
+async fn cef_that_could_not_be_got_ahead_is_got_for_the_page() {
+    let failed = |why: &str| NoBundle::from(why.to_string());
+    let no_cef = [failed("the disk is full"), failed("no internet")];
+    let rig = rig_of(&["https://a.sk/"], &[], &no_cef, false).await;
+    let waits = |why: &str| {
+        let reason = why.to_string();
+        rig.web.status().host == HostState::Waiting { reason }
+    };
+    rig.until_that("the reason", || waits("the disk is full"))
+        .await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(waits("the disk is full"), "it stays");
+    assert_eq!(rig.got.load(Ordering::Relaxed), 1);
+    rig.load(0, Why::Live(9));
+    rig.until_that("the page's own", || waits("no internet"))
+        .await;
+    // The next start, 2 s later.
+    sleep(Duration::from_millis(2_500)).await;
+    assert!(waits("no internet"));
+    assert_eq!(rig.got.load(Ordering::Relaxed), 2);
+    let state = &rig.web.status().pages[0];
+    assert!(state.reason.as_ref().unwrap().contains("no internet"));
+}
+
+#[tokio::test]
+async fn cef_is_not_got_ahead_while_background_jobs_are_held() {
+    let mut rig = rig_of(&["https://a.sk/"], &[], &[], true).await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.got.load(Ordering::Relaxed), 0);
+    assert_eq!(rig.web.status().host, HostState::Off);
+    // A page on the program waits for no hold.
+    rig.load(0, Why::Live(9));
+    rig.host().await.hello().await;
+    assert_eq!(rig.got.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn cef_is_looked_for_again_when_the_hold_is_over() {
+    let rig = rig(&["https://a.sk/"], &[]).await;
+    background_hold::hold_for_a_minute(&rig.pool).await;
+    let (hosts, _) = mpsc::unbounded_channel();
+    let mut launch = FakeLaunch {
+        hosts,
+        failing: Vec::new(),
+        ended: Arc::default(),
+        has_cef: false,
+        got: Arc::default(),
+        no_cef: vec![NoBundle::WrongSum("another file".into())],
+    };
+    let (mut tries, none) = (Tries::default(), Tries::default());
+    let web = WebHost::default();
+    let got = |launch: &FakeLaunch| launch.got.load(Ordering::Relaxed);
+    let before = Instant::now();
+    let next = prepared(&web, &rig.pool, &mut launch, &mut tries, &none).await;
+    assert!(next.unwrap() >= before + PAGE_ITEMS_EVERY);
+    assert_eq!(got(&launch), 0);
+    background_hold::end_hold(&rig.pool).await;
+    // The wrong file: not again before the next start of SongPlayer.
+    let next = prepared(&web, &rig.pool, &mut launch, &mut tries, &none).await;
+    assert_eq!((next, got(&launch)), (None, 1));
+    let reason = "another file".to_string();
+    assert_eq!(idle(false, [&none, &tries]), HostState::Waiting { reason });
+    assert_eq!(idle(true, [&none, &tries]), HostState::Off);
+    // Nor after a page's own try, whichever failure it was.
+    let (mut fresh, now) = (Tries::default(), Instant::now());
+    let next = prepared(&web, &rig.pool, &mut launch, &mut fresh, &tries).await;
+    assert_eq!((next, got(&launch)), (None, 1));
+    let mut wanted = Tries::default();
+    wanted.failed(&NoBundle::from("no internet".to_string()), now);
+    let next = prepared(&web, &rig.pool, &mut launch, &mut fresh, &wanted).await;
+    assert_eq!((next, got(&launch)), (wanted.again(), 1));
+    launch.has_cef = true;
+    let next = prepared(&web, &rig.pool, &mut launch, &mut tries, &none).await;
+    assert_eq!((next, got(&launch)), (None, 1), "it is there");
+}
+
+#[tokio::test]
+async fn without_a_page_no_cef_is_got() {
+    let mut rig = rig(&[], &[]).await;
+    assert!(stored::any(&rig.pool).await.is_ok_and(|any| !any));
+    rig.end.send(()).unwrap();
+    timeout(Duration::from_secs(30), &mut rig.task)
+        .await
+        .expect("the task ends")
+        .unwrap();
+    assert_eq!(rig.got.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
 async fn the_shutdown_lets_the_host_write_its_logins() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     let mut host = rig.host().await;
     host.hello().await;
     host.opened().await;
@@ -473,6 +622,23 @@ async fn the_shutdown_lets_the_host_write_its_logins() {
         .await
         .expect("the task ends")
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_view_has_the_hand_until_it_ends() {
+    let rig = rig(&["https://a.sk/", "https://b.sk/"], &[]).await;
+    let [a, b] = [rig.pages[0].0, rig.pages[1].0];
+    let hand = rig.web.take(a, &rig.pages[0].1, false).unwrap();
+    assert!(rig.web.still_open(a) && !rig.web.still_open(b));
+    assert!(rig.web.may_take(a) && !rig.web.may_take(b));
+    drop(hand);
+    assert!(!rig.web.may_take(b), "its line broke");
+    let hand = rig.web.take(a, &rig.pages[0].1, false).unwrap();
+    hand.given_back();
+    assert!(!rig.web.may_take(b), "the rejoin time of before");
+    let hand = rig.web.take(b, &rig.pages[1].1, true).unwrap();
+    hand.given_back();
+    assert!(rig.web.may_take(a));
 }
 
 #[test]

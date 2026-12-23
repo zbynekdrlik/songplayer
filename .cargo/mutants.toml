@@ -23,6 +23,7 @@ test_tool = "nextest"
 exclude_globs = [
   "crates/sp-web/src/win/**",
   "crates/sp-server/src/web_host/client_win.rs",
+  "crates/sp-server/src/web_host/picture_win.rs",
   "crates/sp-gpu/src/win/**",
   "crates/sp-keeper/src/win.rs",
   "crates/sp-keeper/src/children.rs",

@@ -113,16 +113,20 @@ async fn an_opened_page_is_listed_and_takes_input_when_it_is_ready() {
     });
     assert_eq!(last, &expected);
     // The size is known before the page is there; it is not ready yet.
-    let (code, text) = give(items[0], click).await;
+    let (code, text) = give(items[2], click).await;
     assert_eq!(code, StatusCode::CONFLICT);
     assert_eq!(text, "Stránka ešte nie je pripravená.");
+    // The one opened before it is not in the hand any more.
+    let (code, text) = give(items[0], click).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(text, "Otvorená je iná stránka.");
     for wrong in [
         r#"{"type":"click","x":1}"#,
         r#"{"type":"zoom"}"#,
         r#"{"type":"click","x":1,"y":1,"z":1}"#,
         "",
     ] {
-        assert_eq!(give(items[0], wrong).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(give(items[2], wrong).await.0, StatusCode::BAD_REQUEST);
     }
     assert_eq!(give(-1, click).await.0, StatusCode::NOT_FOUND);
 }
@@ -135,20 +139,51 @@ async fn a_failed_and_a_ready_page_say_so() {
         presentation: 2,
         item: 3,
     };
-    let status = |state| PageStatus {
+    let status = |state, reason: Option<String>| PageStatus {
         id: 7,
         state,
+        reason,
         live: true,
         clicked: false,
         keep_loaded: false,
         crashes: 1,
+        size: (1920, 1080),
         feed: Default::default(),
     };
-    let failed = page(&status(State::Failed(Failure::TimedOut)), &[of]);
+    let failed = page(
+        &status(State::Failed(Failure::TimedOut), Some("Prečo".into())),
+        &[of],
+    );
     assert_eq!(failed.state, "failed");
-    assert_eq!(failed.reason, Some(Failure::TimedOut.text()));
+    assert_eq!(failed.reason, Some("Prečo".into()));
     assert_eq!((failed.presentation_id, failed.item_id), (Some(2), Some(3)));
-    let ready = page(&status(State::Ready { http_status: 404 }), &[]);
+    let ready = page(&status(State::Ready { http_status: 404 }, None), &[]);
     assert_eq!(ready.http_status, Some(404));
     assert_eq!((ready.reason, ready.item_id), (None, None));
+}
+
+#[tokio::test]
+async fn a_playlists_health_names_the_page_it_plays() {
+    use crate::rig::status::tests::row;
+    let state = test_state().await;
+    let (id, items) = pages(&state, 2).await;
+    state.ndi_health_registry.update(row(id));
+    state.ndi_health_registry.update(row(id + 1));
+    let web_page = async || {
+        let (code, body) = call(&state, "GET", "/api/v1/ndi/health", "").await;
+        assert_eq!(code, StatusCode::OK);
+        let rows: Vec<Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(rows.len(), 2);
+        let of = |id: i64| rows.iter().find(|r| r["playlist_id"] == id).unwrap();
+        assert_eq!(of(id + 1)["web_page"], Value::Null);
+        of(id)["web_page"].clone()
+    };
+    let _ = opened(&state, (id, items[1]), true).await;
+    assert_eq!(web_page().await, Value::Null, "opened is not playing");
+    let host = &state.web_host;
+    host.page_live(&state.pool, id, items[0]).await.unwrap();
+    let playing = json!({"item_id": items[0], "state": "loading", "reason": null});
+    assert_eq!(web_page().await, playing);
+    host.leave_program(id);
+    assert_eq!(web_page().await, Value::Null);
 }

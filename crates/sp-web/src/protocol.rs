@@ -20,7 +20,7 @@ use crate::reach::Reach;
 use crate::switches::Gpu;
 
 /// Both sides must have the same: they are installed together.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 3;
 /// The host's command line switch that names the pipe.
 pub const PIPE_SWITCH: &str = "sp-pipe";
 /// The host says [`Event::Alive`] this often, from the thread that runs its
@@ -106,6 +106,11 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    /// The mouse goes there with no button held.
+    Move {
+        x: i32,
+        y: i32,
+    },
     /// A left click.
     Click {
         x: i32,
@@ -196,7 +201,7 @@ impl Input {
     pub fn check(&self, width: u32, height: u32) -> Result<(), InputError> {
         let on = |v: i32, size: u32| u32::try_from(v).is_ok_and(|v| v < size);
         match self {
-            Self::Click { x, y } | Self::Scroll { x, y, .. } => {
+            Self::Move { x, y } | Self::Click { x, y } | Self::Scroll { x, y, .. } => {
                 if on(*x, width) && on(*y, height) {
                     Ok(())
                 } else {
@@ -260,6 +265,11 @@ pub enum Event {
     Loading {
         page: Page,
     },
+    /// The new page took the old one's place and goes on loading: what is
+    /// painted from now on is its. Never told of Chromium's own error page.
+    Committed {
+        page: Page,
+    },
     /// The main page is there. `status` is the server's answer (200, 404).
     Loaded {
         page: Page,
@@ -271,6 +281,11 @@ pub enum Event {
         page: Page,
         code: i32,
         server: String,
+    },
+    /// A navigation of the main page brought no page (a download, an empty
+    /// answer), and none was there before it.
+    GivenUp {
+        page: Page,
     },
     /// The page's process ended; the page shows nothing until a reload.
     Crashed {

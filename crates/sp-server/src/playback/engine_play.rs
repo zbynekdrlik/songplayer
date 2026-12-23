@@ -86,20 +86,9 @@ impl PlaybackEngine {
         part: Part,
         start_paused: bool,
     ) {
-        // Resolve paths first — if the video row is unknown, no side-effects.
-        let paths = match crate::db::models::get_song_paths(&self.pool, video_id).await {
-            Ok(Some(p)) => p,
-            Ok(None) => {
-                warn!(
-                    playlist_id,
-                    video_id, "PlayVideo: no paths for video; ignoring"
-                );
-                return;
-            }
-            Err(e) => {
-                warn!(playlist_id, video_id, %e, "PlayVideo: DB lookup failed; ignoring");
-                return;
-            }
+        // Look it up first: an unknown video has no side-effects.
+        let Some(media) = self.media(playlist_id, video_id, part.item).await else {
+            return;
         };
 
         // For custom playlists, bump current_position to the clicked item's
@@ -135,7 +124,6 @@ impl PlaybackEngine {
         self.clear_lyrics_display(playlist_id);
 
         // Send the pipeline command and update engine bookkeeping.
-        let (video_path, audio_path) = paths;
         if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
             if let Some(prev) = pp.current_video_id
                 && prev != video_id
@@ -156,15 +144,15 @@ impl PlaybackEngine {
             let (start_position_ms, part) = pp.begin_item(part, position_ms);
             info!(
                 playlist_id,
-                video_id, %video_path, %audio_path,
+                video_id,
+                ?media,
                 position_ms,
                 ?start_position_ms,
                 ?part,
                 "PlayVideo → jumping to clicked song"
             );
             pp.pipeline.send(PipelineCommand::Play {
-                video: video_path.into(),
-                audio: audio_path.into(),
+                media,
                 start_position_ms,
                 part,
                 start_paused,

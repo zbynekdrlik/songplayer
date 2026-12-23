@@ -194,6 +194,33 @@ impl Typed {
     }
 }
 
+/// #415: the page a presentation plays, on its row of `GET
+/// /api/v1/ndi/health` (`state`, `reason`: as on `GET /api/v1/web-pages`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayingPage {
+    pub item_id: i64,
+    pub state: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// What the dashboard says of a page that is not there; `None` once it is.
+/// `closed`, `waiting` and `lost` are the operator's view: its server closed it,
+/// another page is in the hand, or the line broke.
+pub fn page_note(state: &str, reason: Option<&str>) -> Option<String> {
+    match state {
+        "loading" => Some("Stránka sa načítava…".to_string()),
+        "failed" => Some(format!(
+            "{} Skúsi sa znova.",
+            reason.unwrap_or("Stránka sa nenačítala.")
+        )),
+        "crashed" => Some("Stránka spadla, načíta sa znova.".to_string()),
+        "closed" | "waiting" => reason.map(str::to_string),
+        "lost" => Some("Spojenie sa prerušilo, skúša sa znova…".to_string()),
+        _ => None,
+    }
+}
+
 /// The refusal of a play while this server has no page host.
 pub const NO_HOST_SK: &str = "Webové stránky sa zatiaľ nedajú prehrať.";
 

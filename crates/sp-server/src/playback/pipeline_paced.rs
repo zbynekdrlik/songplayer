@@ -18,7 +18,8 @@ use sp_core::presentation_trim::Part;
 use tracing::{debug, error, info, warn};
 
 use crate::playback::decode_thread::spawn_decode_thread;
-use crate::playback::ndi_health::{AudioStats, PacingStats, PlaybackStateLabel};
+use crate::playback::media::Media;
+use crate::playback::ndi_health::PlaybackStateLabel;
 use crate::playback::paced_output::{InstalledBus, PacedFeed, PipelineOutput, SharedHandoff};
 use crate::playback::paced_producer::{
     DecodeProducer, LATE_POLL, Next, QueuedFrame, fades_its_picture, picture_is_late, play_from,
@@ -29,12 +30,13 @@ use crate::playback::pacer::{
 };
 use crate::playback::pacer_queue::{ProducerAction, SharedQueue};
 use crate::playback::pacer_spin::spin_to_boundary;
+use crate::playback::page_producer::{PAGE_QUEUE_BOUND, PageInput, spawn_page};
 use crate::playback::pipeline::{
     DecodeResult, PipelineCommand, PipelineEvent, should_run_heartbeat,
 };
 // The song-start pre-roll's standby black: the idle fill's 1080p size (#147).
 use crate::playback::pipeline_paced_idle::{IDLE_H as STANDBY_H, IDLE_W as STANDBY_W};
-use crate::playback::pipeline_paced_submit::emit_heartbeat_paced;
+use crate::playback::pipeline_paced_submit::{emit_heartbeat_paced, ended_early, log_song_summary};
 
 /// Look-ahead depth of the decode queue (#147 box test 4 fix). ≥ 8 frames ≈
 /// 330 ms at 24 fps (> 3× the observed 93–111 ms decode p99), so a decode-tail
@@ -137,74 +139,6 @@ pub(crate) fn sleep_to_boundary(pacer: &Pacer, until_100ns: i64) {
             "paced: the wall stood still through a boundary wait — yielded 1 ms per check instead of spinning (#147)"
         );
     }
-}
-
-/// One INFO line summarising a song's paced emission (#147 lane 3, change 4):
-/// per-song DELTAS of the accumulating pacer counters (the health doc keeps the
-/// cumulative values) plus the per-song lag/iteration gauges. Emitted once at
-/// every song-end (EOS / stop / next / shutdown). `iter_p99_us >= interval`
-/// (≈ 33_333 µs @30 fps) is the "decoder couldn't keep up" signal that drives
-/// `max_lag_slots` up and forces the re-anchor. `(base, s)` = the pacing
-/// counters at the song's start and at its end (a natural end reads them
-/// before its play-out, whose frozen repeats are not the song's). The
-/// underruns are this song's too, by phase (#257: until then the line carried
-/// the pipeline's lifetime total under `audio_underruns`).
-fn log_song_summary(
-    pacer: &Pacer,
-    (base, s): (&PacingStats, &PacingStats),
-    audio_base: &AudioStats,
-    song_start: Instant,
-    playlist_id: i64,
-    reason: &str,
-) {
-    let a = pacer.audio_stats();
-    info!(
-        playlist_id,
-        reason,
-        emits = s.seq.saturating_sub(base.seq),
-        repeats = s.repeats.saturating_sub(base.repeats),
-        dropped = s.dropped.saturating_sub(base.dropped),
-        resyncs = s.resyncs.saturating_sub(base.resyncs),
-        relatches = s.relatches.saturating_sub(base.relatches),
-        max_lag_slots = pacer.max_lag_slots(),
-        iter_p50_us = pacer.iter_p50_us(),
-        iter_p99_us = pacer.iter_p99_us(),
-        // Paced audio (#148 v2): the last A/V media offset, this song's drop/pad
-        // corrections, and this song's underruns, by phase (#257).
-        av_align_err_ms = s.av_align_err_ms,
-        av_corrections = s.av_corrections.saturating_sub(base.av_corrections),
-        audio_underruns = a.underruns.saturating_sub(audio_base.underruns),
-        underruns_start = a.underruns_start.saturating_sub(audio_base.underruns_start),
-        underruns_mid = a.underruns_mid.saturating_sub(audio_base.underruns_mid),
-        underruns_end = a.underruns_end.saturating_sub(audio_base.underruns_end),
-        duration_s = song_start.elapsed().as_secs_f32(),
-        "paced: song summary"
-    );
-}
-
-/// #277: the song's video ended early after its `Started`: a failure, never
-/// its natural end. Its summary says `early-end` (`base` = the pacing and
-/// audio counters at the song's start), there is no play-out (the rest of
-/// its audio is no end underrun), and its `Error` carries
-/// `early_end::after_start`'s mark: it answers no Play.
-#[cfg_attr(test, mutants::skip)]
-fn ended_early(
-    pacer: &Pacer,
-    (summary_base, audio_base): (&PacingStats, &AudioStats),
-    song_start: Instant,
-    playlist_id: i64,
-    reason: &str,
-) -> DecodeResult {
-    let base = (summary_base, &pacer.stats());
-    log_song_summary(
-        pacer,
-        base,
-        audio_base,
-        song_start,
-        playlist_id,
-        "early-end",
-    );
-    DecodeResult::Error(crate::playback::early_end::after_start(reason))
 }
 
 /// The decode PRODUCER thread (#147 producer/consumer split). Owns the ENTIRE
@@ -563,8 +497,7 @@ pub(crate) fn decode_and_send_paced(
     cmd_rx: &Receiver<PipelineCommand>,
     output: &mut PipelineOutput<InstalledBus>,
     pacer: &mut Pacer,
-    video_path: &std::path::Path,
-    audio_path: &std::path::Path,
+    media: &Media,
     event_tx: &tokio::sync::mpsc::UnboundedSender<(i64, PipelineEvent)>,
     playlist_id: i64,
     paused: &mut bool,
@@ -575,7 +508,11 @@ pub(crate) fn decode_and_send_paced(
 ) -> DecodeResult {
     // Spawn the decode producer — it owns the decoder on its own STA thread and
     // fills the bounded look-ahead queue.
-    let shared: Arc<SharedQueue<QueuedFrame>> = Arc::new(SharedQueue::new(DECODE_QUEUE_BOUND));
+    let bound = match media {
+        Media::Files { .. } => DECODE_QUEUE_BOUND,
+        Media::Page(_) => PAGE_QUEUE_BOUND,
+    };
+    let shared: Arc<SharedQueue<QueuedFrame>> = Arc::new(SharedQueue::new(bound));
     let (open_tx, open_rx) = crossbeam_channel::bounded::<Result<(u64, f32, u64), String>>(1);
     // #378: a presentation item crossfades (or, at fade 0, cuts) in from
     // the picture before it (its pre-roll holds that picture); a song
@@ -585,19 +522,33 @@ pub(crate) fn decode_and_send_paced(
     let from_black_ms = pacer.arm_switch(&start.1);
     // #279 P3a: GPU-resident when `video_decode` = gpu takes effect.
     // #376 / #392: an item whose pictures fade needs them in RAM.
-    let mode = if fades_its_picture(&start.1, from_black_ms) {
-        crate::playback::video_decode::global().mode()
-    } else {
-        output.gpu().song_mode()
+    let producer = match media {
+        Media::Files { video, audio } => {
+            let mode = if fades_its_picture(&start.1, from_black_ms) {
+                crate::playback::video_decode::global().mode()
+            } else {
+                output.gpu().song_mode()
+            };
+            let song = SongInput {
+                video_path: video,
+                audio_path: audio,
+                start,
+                from_black_ms,
+                playlist_id,
+            };
+            spawn_producer(&song, &shared, open_tx, taps, event_tx, mode)
+        }
+        Media::Page(feed) => {
+            let page = PageInput {
+                feed: feed.clone(),
+                start_ms: start.0.unwrap_or(0),
+                part: start.1,
+                from_black_ms,
+                kept: pacer.kept_picture(),
+            };
+            spawn_page(page, &shared, open_tx, taps, event_tx, playlist_id)
+        }
     };
-    let song = SongInput {
-        video_path,
-        audio_path,
-        start,
-        from_black_ms,
-        playlist_id,
-    };
-    let producer = spawn_producer(&song, &shared, open_tx, taps, event_tx, mode);
 
     // The pre-roll's standby black (#147 song-start hole): the SAME cached NV12
     // black as the idle fill.
@@ -738,8 +689,7 @@ pub(crate) fn decode_and_send_paced(
                     break 'emit DecodeResult::Stopped;
                 }
                 Ok(PipelineCommand::Play {
-                    video,
-                    audio,
+                    media,
                     start_position_ms,
                     part,
                     start_paused,
@@ -747,8 +697,7 @@ pub(crate) fn decode_and_send_paced(
                     let base = (&summary_base, &pacer.stats());
                     log_song_summary(pacer, base, &audio_base, song_start, playlist_id, "next");
                     break 'emit DecodeResult::NewPlay {
-                        video,
-                        audio,
+                        media,
                         start: (start_position_ms, part),
                         start_paused,
                     };

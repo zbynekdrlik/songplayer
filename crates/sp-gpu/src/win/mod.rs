@@ -15,6 +15,7 @@
 //! `tests/ring.rs`.
 
 mod device;
+mod page;
 mod pipeline;
 mod probe;
 mod producer;
@@ -41,6 +42,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIResource;
 use windows::core::Interface;
 
 pub use device::adapters;
+pub use page::PageReader;
 pub use probe::{probe_gpu, probe_on_listed_adapter, probe_warp};
 pub use producer::ProducerGpu;
 pub use receiver::read_shared_texture;

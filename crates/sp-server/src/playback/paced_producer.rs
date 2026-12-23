@@ -211,17 +211,19 @@ pub enum Next {
 }
 
 /// The picture the held steps repeat (#257): the last frame handed on,
-/// shared by `Arc`.
-struct Held {
-    width: u32,
-    height: u32,
-    stride: u32,
-    video: Picture,
+/// shared by `Arc`. A web page's producer holds its pictures the same way
+/// (`page_producer.rs`, #415).
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub video: Picture,
 }
 
 impl Held {
     /// The picture of a frame handed on.
-    fn of(frame: &PacedFrame) -> Self {
+    pub fn of(frame: &PacedFrame) -> Self {
         Self {
             width: frame.width,
             height: frame.height,
@@ -237,7 +239,7 @@ impl Held {
     /// carries the gain it was faded at, so its outputs fade the WHOLE canvas
     /// to black with it (its bars too), never only the picture's own
     /// rectangle.
-    fn at_gain(&self, gain: f32) -> Picture {
+    pub fn at_gain(&self, gain: f32) -> Picture {
         match &self.video {
             Picture::Cpu(nv12) if gain < 1.0 => {
                 let mut faded = sp_decoder::frame_pool::take(nv12.len());
@@ -286,17 +288,22 @@ pub struct DecodeProducer {
 
 /// #392: an item's fade in from black ([`DecodeProducer::fading_in_from_black`]).
 #[derive(Clone, Copy, Debug)]
-struct FromBlack {
+pub struct FromBlack {
     /// Where the item starts (ms of its file).
     start_ms: u64,
     fade_ms: NonZeroU64,
 }
 
 impl FromBlack {
+    /// A fade over `fade_ms` from `start_ms`; `None` for one of 0.
+    pub fn new(start_ms: u64, fade_ms: u64) -> Option<Self> {
+        NonZeroU64::new(fade_ms).map(|fade_ms| Self { start_ms, fade_ms })
+    }
+
     /// The picture's gain at `ms` of the file: 0 at the start, rising to 1
     /// over the fade and past 1 after it (the caller takes the darker of it
     /// and the item's own gain, at most 1).
-    fn gain(self, ms: u64) -> f32 {
+    pub fn gain(self, ms: u64) -> f32 {
         ms.saturating_sub(self.start_ms) as f32 / self.fade_ms.get() as f32
     }
 }
@@ -336,10 +343,7 @@ impl DecodeProducer {
     /// of this and the item's own fade-in (never darkened twice); the sound
     /// is untouched, as in a crossfade; a seek forgets it.
     pub fn fading_in_from_black(mut self, fade_ms: u64) -> Self {
-        self.from_black = NonZeroU64::new(fade_ms).map(|fade_ms| FromBlack {
-            start_ms: self.pts_offset_ms,
-            fade_ms,
-        });
+        self.from_black = FromBlack::new(self.pts_offset_ms, fade_ms);
         self
     }
 

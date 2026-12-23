@@ -25,6 +25,15 @@ pub async fn all(pool: &SqlitePool) -> Result<BTreeMap<i64, WebPage>, sqlx::Erro
     rows.iter().map(page).collect()
 }
 
+/// Whether any item is a page.
+pub async fn any(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM presentation_items WHERE web_page_id IS NOT NULL)",
+    )
+    .fetch_one(pool)
+    .await
+}
+
 /// The page of item `item` of presentation `id`; `None` when it is none.
 pub async fn of_item(pool: &SqlitePool, id: i64, item: i64) -> Result<Option<Stored>, sqlx::Error> {
     let row = sqlx::query(
@@ -87,6 +96,7 @@ mod tests {
         let pool = crate::db::create_memory_pool().await.unwrap();
         crate::db::run_migrations(&pool).await.unwrap();
         let id = store::create(&pool, "a").await.unwrap();
+        assert!(!any(&pool).await.unwrap());
         let other = store::create(&pool, "b").await.unwrap();
         let page = |n: i64| WebPage {
             url: format!("https://p{n}.sk/"),
@@ -100,6 +110,7 @@ mod tests {
         }
         let foreign = store::add_web_page(&pool, other, "t", &page(4), 4).await;
         let foreign = foreign.unwrap().0;
+        assert!(any(&pool).await.unwrap());
         let (two, found) = of_item(&pool, id, items[1]).await.unwrap().unwrap();
         assert_eq!(found, page(2));
         assert_eq!(of_item(&pool, other, items[1]).await.unwrap(), None);

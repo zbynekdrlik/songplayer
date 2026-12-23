@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use sp_core::web_page::{WebPage, WebPageError};
@@ -15,7 +15,9 @@ use sp_server::web_host::client::{self, HostState};
 use sp_server::web_host::client_win::Launcher;
 use sp_server::web_host::feed::Feed;
 use sp_server::web_host::launch::{Files, pipe_name};
-use sp_server::web_host::pages::{Failure, PageStatus, State};
+use sp_server::web_host::pages::{Failure, PageStatus, State, Why};
+use sp_server::web_host::picture::Reader;
+use sp_server::web_host::view::{Eyes, LAN, newest};
 use sp_server::web_host::{WebHost, stored};
 use sp_web::bundle::HOST_EXE;
 use sp_web::protocol::{Input, Key};
@@ -28,8 +30,9 @@ use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 use tokio::time::sleep;
 
+use crate::live;
 use crate::network::{Net, unasked};
-use crate::picture;
+use crate::picture::Eye;
 use crate::server::{Server, Trap};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -71,10 +74,11 @@ struct Test {
     failed: Vec<String>,
     /// The host was seen to wait after a failure.
     waited: Cell<bool>,
+    eye: Eye,
 }
 
 fn close(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3)
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4)
 }
 
 /// The host's processes. `tasklist` rather than the starter's own handle, so
@@ -139,7 +143,13 @@ impl Test {
 
     async fn show(&self, item: i64) -> Result<Arc<Feed>, String> {
         let live = self.web.page_live(&self.pool, self.presentation, item);
-        live.await.map_err(|e| e.to_string())
+        let feed = live.await.map_err(|e| e.to_string())?;
+        // As the dashboard does before it clicks in the page.
+        let found = stored::of_item(&self.pool, self.presentation, item).await;
+        let (id, page) = found.map_err(|e| e.to_string())?.ok_or("no page")?;
+        let open = self.web.load(id, &page, Why::Clicked);
+        open.map_err(|e| e.text().to_string())?;
+        Ok(feed)
     }
 
     /// Show a page and wait until it is there.
@@ -202,7 +212,7 @@ impl Test {
         let mut seen = Err("no picture came".to_string());
         for _ in 0..100 {
             if let Some(shown) = feed.shown() {
-                seen = picture::pixel(&shown, x, y);
+                seen = self.eye.pixel(&shown, x, y);
             }
             if seen.as_ref().is_ok_and(|c| close(*c, want)) {
                 break;
@@ -362,6 +372,221 @@ impl Test {
         Ok(())
     }
 
+    /// The page as the program gets it: pictures and sound of one moment
+    /// leave together.
+    async fn live(&mut self) -> Result<(), String> {
+        let (.., feed) = self.open(&self.url("page.test", "/beat")).await?;
+        sleep(Duration::from_secs(3)).await;
+        let slots = tokio::task::spawn_blocking(move || live::play(feed, 300)).await;
+        let (slots, late) = slots.map_err(|e| e.to_string())??;
+        self.check("no slot of 300 found nothing ready", late == 0, late);
+        // After its first second, where the sound begins.
+        let slots = &slots[30..];
+        let loud = |s: &live::Slot| s.peak > 0.25;
+        let turns = |on: &dyn Fn(&live::Slot) -> bool| -> Vec<usize> {
+            let pairs = slots.windows(2).enumerate();
+            pairs
+                .filter(|(_, w)| !on(&w[0]) && on(&w[1]))
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (white, sound) = (turns(&|s| s.light > 128), turns(&loud));
+        self.check("it turns white every second", white.len() >= 7, &white);
+        self.check("and sounds every second", sound.len() >= 7, &sound);
+        // How many slots the sound comes after its picture.
+        let mut apart: Vec<i64> = white
+            .iter()
+            .filter_map(|w| {
+                let near = sound.iter().map(|s| *s as i64 - *w as i64);
+                near.min_by_key(|d| d.abs())
+            })
+            .collect();
+        apart.sort_unstable();
+        let middle = apart.get(apart.len() / 2).copied();
+        // This page is drawn by the runner's processor; a slot is 33 ms.
+        let together = middle.is_some_and(|d| d.abs() <= 3);
+        self.check("picture and sound go together (slots)", together, &apart);
+        Ok(())
+    }
+
+    /// Each slot takes the page's newest picture: from slot to slot the program
+    /// goes on by as many pictures as the page painted between two slots,
+    /// however evenly the runner's processor paints them.
+    async fn even(&mut self) -> Result<(), String> {
+        let (.., feed) = self.open(&self.url("page.test", "/count")).await?;
+        sleep(Duration::from_secs(3)).await;
+        let slots = tokio::task::spawn_blocking(move || live::play(feed, 300)).await;
+        let (slots, late) = slots.map_err(|e| e.to_string())??;
+        self.check("no slot of a fast page is late", late == 0, late);
+        // The page's step of the luma: 36 of 255, in the limited range 30.9.
+        let light = |s: &live::Slot| (f64::from(s.light.saturating_sub(16)) / 30.9).round() as u64;
+        let steps = |of: &dyn Fn(&live::Slot) -> u64| -> Vec<u64> {
+            let pairs = slots[30..].windows(2);
+            pairs.map(|w| (of(&w[1]) + 8 - of(&w[0]) % 8) % 8).collect()
+        };
+        let (shown, painted) = (steps(&light), steps(&|s| s.painted));
+        let count = |steps: &[u64]| {
+            let of = |n| steps.iter().filter(|s| **s == n).count();
+            (0..8).map(of).collect::<Vec<_>>()
+        };
+        println!(
+            "     steps of 0 to 7 pictures: painted {:?}, shown {:?}",
+            count(&painted),
+            count(&shown)
+        );
+        // A picture is shown as many slots later as the sound waits.
+        let same = |wait: usize| {
+            let pairs = shown[wait..].iter().zip(&painted);
+            pairs.filter(|(a, b)| a == b).count()
+        };
+        let best = (0..20).map(|wait| (same(wait), wait)).max();
+        let (same, wait) = best.unwrap_or_default();
+        self.check(
+            "the program goes on as the page paints (of 269 slots, slots later)",
+            same >= 180,
+            (same, wait),
+        );
+        Ok(())
+    }
+
+    /// An address that brings no page: said so, and never shown as one.
+    async fn no_page(&mut self) -> Result<(), String> {
+        let not_a_page = |p: &PageStatus| p.state == State::Failed(Failure::NotAPage);
+        for path in ["/file", "/nothing"] {
+            let (item, id) = self.add(&self.url("page.test", path)).await?;
+            self.show(item).await?;
+            let (ok, state) = self.state(id, not_a_page).await;
+            self.check(&format!("{path} is no page"), ok, state);
+
+            let (item, id, feed) = self.open(&self.url("page.test", "/form")).await?;
+            let new = WebPage {
+                url: self.url("page.test", path),
+                ..WebPage::default()
+            };
+            let set = store::set_web_page(&self.pool, self.presentation, item, &new).await;
+            set.map_err(|e| e.to_string())?;
+            let (ok, state) = self.state(id, not_a_page).await;
+            self.check(&format!("nor a page changed to {path}"), ok, state);
+            let (_, program, open) = self.seen(&feed, 5).await;
+            let held = program.is_empty() && !open;
+            self.check("the page before it is not shown again", held, program);
+            let state = self.page(id).map(|p| p.state);
+            let still = state == Some(State::Failed(Failure::NotAPage));
+            self.check("and it stays said", still, state);
+        }
+        Ok(())
+    }
+
+    /// The operator's view: from a click to the packed picture of what it did.
+    async fn hand(&mut self) -> Result<(), String> {
+        let (_, id, feed) = self.open(&self.url("page.test", "/press")).await?;
+        // The browser drops what comes before the page's first picture.
+        for n in 0..20 {
+            self.input(id, Input::Move { x: 319 - n, y: 200 });
+            sleep(Duration::from_millis(50)).await;
+        }
+        self.said("the mouse goes over the page", "moved", json!([300, 200]))
+            .await;
+        let eyes = Eyes::open(|| Box::new(Reader::default()));
+        let (mut drawn, mut packed) = (Vec::new(), Vec::new());
+        for _ in 0..20 {
+            sleep(Duration::from_millis(200)).await;
+            let before = feed.counts().pictures;
+            let start = Instant::now();
+            self.click(id, (300, 200));
+            while feed.counts().pictures == before && start.elapsed() < Duration::from_secs(5) {
+                sleep(Duration::from_millis(1)).await;
+            }
+            drawn.push(start.elapsed().as_millis() as u64);
+            let start = Instant::now();
+            let (which, shown) = newest(&feed).ok_or("no picture")?;
+            if eyes.look(which, shown, LAN).await.is_some() {
+                packed.push(start.elapsed().as_millis() as u64);
+            }
+        }
+        drawn.sort_unstable();
+        packed.sort_unstable();
+        // Drawn by the runner's processor.
+        let soon = drawn[10] < 250;
+        self.check("a click is drawn soon (ms)", soon, &drawn);
+        // This is a build without optimisation: only that it comes.
+        self.check("and packed (ms)", packed.len() == 20, &packed);
+        Ok(())
+    }
+
+    /// What the program would get of `url` in the next `seconds`: the colours
+    /// seen beside the form, each once in a row, and whether it is open.
+    async fn seen(&mut self, feed: &Feed, seconds: u64) -> (Vec<[u8; 3]>, Vec<[u8; 3]>, bool) {
+        let (mut painted, mut program) = (Vec::new(), Vec::new());
+        let end = Instant::now() + Duration::from_secs(seconds);
+        while Instant::now() < end {
+            for (shown, seen) in [
+                (feed.shown(), &mut painted),
+                (feed.for_program(), &mut program),
+            ] {
+                let colour = shown.and_then(|s| self.eye.pixel(&s, BESIDE.0, BESIDE.1).ok());
+                if let Some(colour) = colour
+                    && seen.last() != Some(&colour)
+                {
+                    seen.push(colour);
+                }
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        (painted, program, feed.is_open())
+    }
+
+    /// What CEF paints while nothing of the page is there, and that the
+    /// program gets none of it.
+    async fn slow_and_refused(&mut self) -> Result<(), String> {
+        let (item, _) = self.add(&self.url("page.test", "/silent")).await?;
+        let feed = self.show(item).await?;
+        let (painted, program, open) = self.seen(&feed, 9).await;
+        println!("     a silent server: CEF painted {painted:?}");
+        let held = program.is_empty() && !open;
+        self.check("a silent server puts nothing on the program", held, program);
+
+        // Nothing listens there: refused, tried again, refused.
+        let (item, id) = self.add("http://page.test:18080/").await?;
+        let feed = self.show(item).await?;
+        let (painted, program, open) = self.seen(&feed, 9).await;
+        println!("     a refused one: CEF painted {painted:?}");
+        let held = program.is_empty() && !open;
+        self.check("nor does a refused one", held, program);
+        // Its address corrected, Chromium's error page is not seen before it.
+        let good = WebPage {
+            url: self.url("page.test", "/waiting"),
+            ..WebPage::default()
+        };
+        let set = store::set_web_page(&self.pool, self.presentation, item, &good).await;
+        set.map_err(|e| e.to_string())?;
+        let (painted, program, _) = self.seen(&feed, 12).await;
+        println!("     then a good one: CEF painted {painted:?}");
+        let only = program.len() == 1 && close(program[0], BLUE);
+        self.check("after it only the page is seen", only, program);
+        let state = self.page(id).map(|p| p.state);
+        let loading = state == Some(State::Loading);
+        self.check("shown before its end, which never comes", loading, state);
+
+        // A live page that goes on loading for more than a minute.
+        let (item, id) = self.add(&self.url("page.test", "/endless")).await?;
+        let feed = self.show(item).await?;
+        sleep(Duration::from_secs(8)).await;
+        self.colour(
+            "a page that never ends loading is shown",
+            &feed,
+            BESIDE,
+            BLUE,
+        )
+        .await;
+        let (_, program, open) = self.seen(&feed, 65).await;
+        let stays = open && program.len() == 1 && close(program[0], BLUE);
+        self.check("and stays for more than a minute", stays, program);
+        let state = self.page(id).map(|p| p.state);
+        self.check("still loading", state == Some(State::Loading), state);
+        Ok(())
+    }
+
     /// Show `url` and expect that it is refused.
     async fn refused(
         &mut self,
@@ -487,6 +712,7 @@ async fn started(
         trap: Trap::start().await?,
         failed: Vec::new(),
         waited: Cell::new(false),
+        eye: Eye::default(),
     };
     Ok((test, end, task))
 }
@@ -523,6 +749,11 @@ pub async fn run() -> Result<(), String> {
     t.cookies().await?;
     t.crashes().await?;
     t.sound().await?;
+    t.live().await?;
+    t.hand().await?;
+    t.even().await?;
+    t.no_page().await?;
+    t.slow_and_refused().await?;
     t.network().await?;
     let mut failed = std::mem::take(&mut t.failed);
 

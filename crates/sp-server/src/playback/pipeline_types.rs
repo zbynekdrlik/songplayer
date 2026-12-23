@@ -4,16 +4,16 @@
 //! existing `pipeline::PipelineCommand` / `pipeline::PipelineEvent` path — and
 //! `super::*` in the `#[path]`-included test modules — still resolves.
 
-use std::path::PathBuf;
-
 use sp_core::presentation_trim::Part;
 use tracing::{info, warn};
+
+use crate::playback::media::Media;
 
 /// Commands sent from the async engine to the pipeline thread.
 #[derive(Debug)]
 pub enum PipelineCommand {
-    /// Start playing a song. Both the video sidecar (`.mp4`) and the audio
-    /// sidecar (`.flac`) must exist. When `start_position_ms` is `Some(ms)`,
+    /// Start playing `media`: a song's files, which must exist, or a web page
+    /// (#415). When `start_position_ms` is `Some(ms)`,
     /// the inner decode loop seeks to that offset BEFORE starting frame
     /// submission — atomic play-from-position eliminating the race between
     /// a separate Play+Seek dance (see issue #88). `part` = the points
@@ -22,8 +22,7 @@ pub enum PipelineCommand {
     /// on its first picture: nothing of it is heard, however late a `Pause`
     /// would come.
     Play {
-        video: PathBuf,
-        audio: PathBuf,
+        media: Media,
         start_position_ms: Option<u64>,
         part: Part,
         start_paused: bool,

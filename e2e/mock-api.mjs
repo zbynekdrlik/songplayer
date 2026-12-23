@@ -829,9 +829,9 @@ app.post("/api/v1/playlists/:id/play-video", (req, res) => {
   const pres = presentations.get(playlist_id);
   const presItem = pres && pres.items.find((i) => i.video_id === video_id && (item_id === undefined || i.id === item_id));
   if (pres && !presItem) return res.status(404).type("text/plain").send("no such item");
-  // #415: a page is never opened as a file; until there is a page host the
-  // tap is refused (sp_core::web_page::NO_HOST_SK).
-  if (presItem?.kind === "web") return res.status(409).type("text/plain").send("Webové stránky sa zatiaľ nedajú prehrať.");
+  // #415: without a page host the tap on a page is refused
+  // (sp_core::web_page::NO_HOST_SK).
+  if (presItem?.kind === "web" && !presWebHost) return res.status(409).type("text/plain").send("Webové stránky sa zatiaľ nedajú prehrať.");
   if (presItem) {
     playingOffAir.add(playlist_id);
     broadcastPlaybackState(playlist_id, "WaitingForScene", "Playing");
@@ -872,7 +872,7 @@ function tellPresentation(playlist_id, item, position_ms) {
   presPlaying.set(playlist_id, item);
   const now = JSON.stringify({
     type: "NowPlaying",
-    data: { playlist_id, video_id: item.video_id, song: item.title, artist: "", position_ms, duration_ms: item.duration_ms },
+    data: { playlist_id, video_id: item.video_id, song: item.title, artist: "", position_ms, duration_ms: item.duration_ms ?? 7200000 },
   });
   for (const ws of wsClients) sendLive(ws, now);
 }
@@ -1092,12 +1092,97 @@ app.post("/api/v1/presentations/:id/youtube", (req, res) => {
 // texts of `sp_core::web_page`, and "this PC" for its loopback and one name
 // (`tento-pocitac.test`) that stands for a name resolving to it.
 // `/__mock/web-host {on}` says whether the server has a page host; the reset
-// turns it off, as every server is today.
+// turns it off.
 let presWebHost = false;
 app.post("/__mock/web-host", (req, res) => {
   presWebHost = !!req.body?.on;
   res.status(204).end();
 });
+// #415: the pages in the operator's hand (`api/web_page_view.rs`). A page is
+// a plain picture that turns from red to green with a click. `state`/`reason`
+// are what the server tells of every page, in the views and in the health row
+// of the presentation that plays one: `/__mock/web-page {state, reason}` sets
+// them, with `{drop: true}` every view's line breaks, with `{broken: true}`
+// each gets a picture that is none; a GET shows what the pages were given.
+const WEB_RED = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUG/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AhgJbeAAAAAAAAAAAAAAP/9k=", "base64");
+const WEB_GREEN = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAJ1KAAAAAAAAAAAAAAP/Z", "base64");
+let webPage = { state: "ready", reason: null };
+let webSaid = []; // {item, ...message}, without the confirmations
+let webOpens = 0;
+const webViews = new Set();
+const webTell = (ws) =>
+  ws.send(JSON.stringify({ type: "page", width: ws.page.width, height: ws.page.height, ...webPage }));
+app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
+app.post("/__mock/web-page", (req, res) => {
+  const { state, reason, drop, broken } = req.body ?? {};
+  if (state) webPage = { state, reason: reason ?? null };
+  for (const ws of [...webViews]) drop ? ws.terminate() : broken ? ws.send(Buffer.from("no picture")) : webTell(ws);
+  res.status(204).end();
+});
+function presWebRows() {
+  return [...presPlaying]
+    .filter(([, item]) => item.kind === "web")
+    .map(([playlist_id, item]) => ({ ...NDI_HEALTH_DEFAULT[2], playlist_id, web_page: { item_id: item.id, ...webPage } }));
+}
+// One page is in the hand, as in `web_host/pages.rs`: while a view of it is
+// open, and 5 s after the last one's line broke, not after a clean close.
+const WEB_REJOIN_MS = 5000;
+let webHand = null; // {item, until}
+const webFree = (item) =>
+  !webHand || webHand.item === item || (Date.now() >= webHand.until && ![...webViews].some((ws) => ws.item === webHand.item));
+const webWss = new WebSocketServer({ noServer: true });
+const WEB_VIEW_RE = /^\/api\/v1\/presentations\/(\d+)\/items\/(\d+)\/web-page\/view\.ws$/;
+webWss.on("connection", (ws, page, item, click) => {
+  Object.assign(ws, { page, item });
+  if (click || webFree(item)) return webServe(ws, item);
+  // It gets the hand once it is free; that it waits is said after 1.5 s.
+  const reason = "Otvorená je iná stránka.";
+  let tellAt = Date.now() + 1500;
+  const look = setInterval(() => {
+    if (webFree(item)) {
+      clearInterval(look);
+      webServe(ws, item);
+    } else if (Date.now() >= tellAt) {
+      ws.send(JSON.stringify({ type: "waiting", reason }));
+      tellAt = Date.now() + 2000;
+    }
+  }, 250);
+  ws.on("close", () => clearInterval(look));
+});
+function webServe(ws, item) {
+  for (const other of [...webViews].filter((view) => view.item !== item)) {
+    other.send(JSON.stringify({ type: "closed", reason: "Otvorená je iná stránka." }));
+    other.close();
+    webViews.delete(other);
+  }
+  webHand = { item, until: 0 };
+  webViews.add(ws);
+  webOpens += 1;
+  let waits = false; // the last picture is not confirmed
+  let next = WEB_RED;
+  const push = () => {
+    if (waits || !next) return;
+    ws.send(next);
+    [waits, next] = [true, null];
+  };
+  webTell(ws);
+  push();
+  const tick = setInterval(() => webTell(ws), 2000);
+  ws.on("message", (data) => {
+    const said = JSON.parse(String(data));
+    if (said.type === "here") return;
+    if (said.type === "shown") waits = false;
+    else webSaid.push({ item, ...said });
+    if (said.type === "click") next = WEB_GREEN;
+    if (said.type === "reload") next = WEB_RED;
+    push();
+  });
+  ws.on("close", (code) => {
+    clearInterval(tick);
+    // 1006: no close message came.
+    if (webViews.delete(ws) && code === 1006 && webHand?.item === item) webHand.until = Date.now() + WEB_REJOIN_MS;
+  });
+}
 const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false };
 /** The page as stored, or null when it was refused. */
 function presWebPage(body, res) {
@@ -1241,6 +1326,12 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   presThumbAsks = [];
   presPartDelay = null;
   presWebHost = false;
+  webPage = { state: "ready", reason: null };
+  webSaid = [];
+  webOpens = 0;
+  for (const ws of webWss.clients) ws.terminate();
+  webViews.clear();
+  webHand = null;
   playVideoCalls = [];
   res.status(204).end();
 });
@@ -3024,7 +3115,7 @@ let ndiHealth = structuredClone(NDI_HEALTH_DEFAULT);
 app.get("/api/v1/ndi/health", (_req, res) => {
   const now = Date.now();
   res.json(
-    ndiHealth.map((row) => {
+    [...ndiHealth, ...presWebRows()].map((row) => {
       const f = row.open_failures;
       if (!f) return row;
       const left = f.retry_at_ms == null ? null : Math.max(0, f.retry_at_ms - now);
@@ -4375,14 +4466,19 @@ shareWss.on("connection", (ws) => {
 const PREVIEW_WS_RE = /^\/api\/v1\/playback\/(\d+)\/preview\.ws$/;
 
 server.on("upgrade", (req, socket, head) => {
-  let pathname;
+  let pathname, query;
   try {
-    pathname = new URL(req.url, "http://localhost").pathname;
+    ({ pathname, searchParams: query } = new URL(req.url, "http://localhost"));
   } catch {
     socket.destroy();
     return;
   }
-  if (pathname === "/api/v1/share/ws") {
+  const web = WEB_VIEW_RE.exec(pathname);
+  if (web) {
+    const item = presWebHost && presentations.get(Number(web[1]))?.items.find((i) => i.id === Number(web[2]) && i.kind === "web");
+    if (!item) return socket.destroy();
+    webWss.handleUpgrade(req, socket, head, (ws) => webWss.emit("connection", ws, item.web_page, item.id, query.get("click") === "true"));
+  } else if (pathname === "/api/v1/share/ws") {
     shareWss.handleUpgrade(req, socket, head, (ws) => shareWss.emit("connection", ws, req));
   } else if (pathname === "/api/v1/ws") {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));

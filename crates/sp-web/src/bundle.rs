@@ -20,6 +20,27 @@ pub const CEF_VERSION: &str = "150.0.30+chromium-150.0.7871.287";
 /// 150.0.14 the `cef` crate's bindings were made from (both read 22.12.2026).
 pub const CEF_API_HASH: &str = "c63591fb321ac707f8710f296a8ae1ec05a575db";
 
+/// Why there is no CEF.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoBundle {
+    /// What came is another file than the pinned one; it would be again.
+    WrongSum(String),
+    Failed(String),
+}
+
+impl From<String> for NoBundle {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl std::fmt::Display for NoBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::WrongSum(why) | Self::Failed(why)) = self;
+        f.write_str(why)
+    }
+}
+
 const MAX_ZIP_BYTES: u64 = 536_870_912;
 /// For each step of the download (connecting, one read), not for the whole:
 /// without the internet it ends after this.
@@ -83,13 +104,18 @@ pub fn sha256_of(path: &Path) -> Result<String, String> {
 
 /// Check `zip` against `want_sha256` and unpack what the host needs into
 /// `dir`, made afresh.
-pub fn unpack(zip: &Path, want_sha256: &str, dir: &Path) -> Result<(), String> {
+pub fn unpack(zip: &Path, want_sha256: &str, dir: &Path) -> Result<(), NoBundle> {
     let got = sha256_of(zip)?;
     if got != want_sha256 {
-        return Err(format!(
-            "the CEF bundle's sha256 is {got}, not the pinned {want_sha256}"
-        ));
+        let why = format!("the CEF bundle's sha256 is {got}, not the pinned {want_sha256}");
+        return Err(NoBundle::WrongSum(why));
     }
+    unpack_checked(zip, dir)?;
+    std::fs::write(dir.join(COMPLETE), want_sha256)
+        .map_err(|e| NoBundle::Failed(format!("marking the bundle: {e}")))
+}
+
+fn unpack_checked(zip: &Path, dir: &Path) -> Result<(), String> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).map_err(|e| format!("clearing {}: {e}", dir.display()))?;
     }
@@ -123,7 +149,7 @@ pub fn unpack(zip: &Path, want_sha256: &str, dir: &Path) -> Result<(), String> {
             return Err(format!("the CEF bundle holds no {need}"));
         }
     }
-    std::fs::write(dir.join(COMPLETE), want_sha256).map_err(|e| format!("marking the bundle: {e}"))
+    Ok(())
 }
 
 fn download(url: &str, to: &Path, most: u64) -> Result<(), String> {
@@ -148,7 +174,7 @@ fn download(url: &str, to: &Path, most: u64) -> Result<(), String> {
 
 /// The installed bundle, or download, check and unpack it. Blocks for the
 /// whole download (352 MB): never on a thread that serves something.
-pub fn ensure(tools_dir: &Path) -> Result<PathBuf, String> {
+pub fn ensure(tools_dir: &Path) -> Result<PathBuf, NoBundle> {
     if let Some(dir) = installed(tools_dir) {
         return Ok(dir);
     }
@@ -156,8 +182,9 @@ pub fn ensure(tools_dir: &Path) -> Result<PathBuf, String> {
     let parent = tools_dir.join("cef");
     std::fs::create_dir_all(&parent).map_err(|e| format!("making {}: {e}", parent.display()))?;
     let zip = parent.join("download.zip");
-    let result =
-        download(CEF_URL, &zip, MAX_ZIP_BYTES).and_then(|()| unpack(&zip, CEF_SHA256, &dir));
+    let result = download(CEF_URL, &zip, MAX_ZIP_BYTES)
+        .map_err(NoBundle::Failed)
+        .and_then(|()| unpack(&zip, CEF_SHA256, &dir));
     if zip.exists() {
         std::fs::remove_file(&zip).map_err(|e| format!("removing {}: {e}", zip.display()))?;
     }
@@ -270,7 +297,8 @@ mod tests {
         zip_with(&WHOLE, &zip);
         let to = dir.path().join("cef");
         let err = unpack(&zip, CEF_SHA256, &to).unwrap_err();
-        assert!(err.contains("not the pinned"), "{err}");
+        assert!(matches!(err, NoBundle::WrongSum(_)), "{err}");
+        assert!(err.to_string().contains("not the pinned"), "{err}");
         assert!(!to.exists());
     }
 
@@ -280,7 +308,8 @@ mod tests {
         let zip = dir.path().join("a.zip");
         let sha = zip_with(&WHOLE[..1], &zip);
         let to = dir.path().join("cef");
-        assert!(unpack(&zip, &sha, &to).unwrap_err().contains("libcef.dll"));
+        let err = unpack(&zip, &sha, &to).unwrap_err();
+        assert!(matches!(&err, NoBundle::Failed(why) if why.contains("libcef.dll")));
         assert!(!to.join(COMPLETE).exists());
     }
 

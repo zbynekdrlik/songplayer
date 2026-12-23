@@ -1,8 +1,8 @@
 //! Tests for the readback's row packing (#223 S1a, review round 4).
 
 use super::{
-    DXGI_B8G8R8A8_UNORM, DXGI_R8G8_UNORM, DXGI_R8G8B8A8_UNORM, mapped_len, texel_bytes, unpad_rows,
-    unpad_rows_into,
+    DXGI_B8G8R8A8_UNORM, DXGI_R8_UNORM, DXGI_R8G8_UNORM, DXGI_R8G8B8A8_UNORM, mapped_len,
+    texel_bytes, unpad_rows, unpad_rows_into,
 };
 
 const P: u8 = 0xEE;
@@ -66,11 +66,17 @@ fn a_texel_is_sized_by_its_format_and_an_unknown_one_is_refused() {
     assert_eq!(texel_bytes(DXGI_B8G8R8A8_UNORM), Some(4));
     assert_eq!(texel_bytes(DXGI_R8G8B8A8_UNORM), Some(4));
     assert_eq!(texel_bytes(DXGI_R8G8_UNORM), Some(2));
+    assert_eq!(texel_bytes(DXGI_R8_UNORM), Some(1));
     assert_eq!(
-        (DXGI_R8G8B8A8_UNORM, DXGI_R8G8_UNORM, DXGI_B8G8R8A8_UNORM),
-        (28, 49, 87)
+        (
+            DXGI_R8G8B8A8_UNORM,
+            DXGI_R8G8_UNORM,
+            DXGI_R8_UNORM,
+            DXGI_B8G8R8A8_UNORM
+        ),
+        (28, 49, 61, 87)
     );
-    for unknown in [0, 61, 103, 10, 88] {
+    for unknown in [0, 62, 103, 10, 88] {
         assert_eq!(texel_bytes(unknown), None, "format {unknown}");
     }
 }

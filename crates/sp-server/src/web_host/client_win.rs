@@ -2,8 +2,8 @@
 //! gate, `.cargo/mutants.toml`: process, job and pipe calls no Linux runner
 //! can make; the decisions are in `client.rs`, `launch.rs` and `sp-web`).
 //!
-//! One start: CEF's files (downloaded by a thread of its own when they are
-//! missing), our DLL copied beside them, a new pipe that only this user may
+//! One start: CEF's files (downloaded before it, by a thread of its own), our
+//! DLL copied beside them, a new pipe that only this user may
 //! open, and the process: no window, no admin rights, inside a Job object that
 //! ends it and its children with SongPlayer, holds them below normal priority
 //! and under one memory limit. Then its connect, and the check that it is it.
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sp_web::bundle;
+use sp_web::bundle::{self, NoBundle};
 use sp_web::win::job::{self, Contained, Limits};
 use sp_web::win::{background_thread, pipe, sockets, token};
 use tokio::io::{ReadHalf, WriteHalf};
@@ -23,7 +23,7 @@ use tracing::{info, warn};
 
 use super::client::{Launch, Process, Started};
 use super::feed::SharedTexture;
-use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, Setup, argument, pipe_name};
+use super::launch::{Files, HOST_LOG, MEMORY_MB, PROCESSOR_PERCENT, Setup, argument, pipe_name};
 use super::proxy::Guests;
 use crate::audio_host::launch::pipe_client_is_host;
 
@@ -34,32 +34,19 @@ const CONNECT_WAIT: Duration = Duration::from_secs(20);
 pub struct Launcher {
     files: Files,
     starts: u64,
-    /// Why there is no CEF, and when it is tried again.
-    no_bundle: Option<(String, Instant)>,
 }
 
 impl Launcher {
     pub fn new(files: Files) -> Self {
-        Self {
-            files,
-            starts: 0,
-            no_bundle: None,
-        }
+        Self { files, starts: 0 }
     }
 
     /// CEF's folder. The download has a thread of its own: SongPlayer's end
     /// never waits for it, and unpacking 430 MB takes nothing from the pictures
     /// and the sound (SongPlayer's own priority is high).
-    async fn bundle(&mut self) -> Result<PathBuf, String> {
-        if let Some((why, again)) = &self.no_bundle
-            && Instant::now() < *again
-        {
-            return Err(why.clone());
-        }
+    async fn got(&self) -> Result<PathBuf, NoBundle> {
         let tools = self.files.tools.clone();
-        if bundle::installed(&tools).is_none() {
-            info!(url = bundle::CEF_URL, "web host: getting CEF");
-        }
+        info!(url = bundle::CEF_URL, "web host: getting CEF");
         let (tell, told) = tokio::sync::oneshot::channel();
         std::thread::Builder::new()
             .name("web-host-cef".into())
@@ -70,14 +57,8 @@ impl Launcher {
                 let _ = tell.send(bundle::ensure(&tools));
             })
             .map_err(|e| format!("the thread that gets CEF: {e}"))?;
-        let got = told
-            .await
-            .unwrap_or_else(|_| Err("getting CEF ended without a word".to_string()));
-        self.no_bundle = got
-            .as_ref()
-            .err()
-            .map(|why| (why.clone(), Instant::now() + BUNDLE_AGAIN));
-        got
+        let silent = || NoBundle::Failed("getting CEF ended without a word".to_string());
+        told.await.unwrap_or_else(|_| Err(silent()))
     }
 }
 
@@ -99,6 +80,7 @@ fn process(files: &Files, cef: &Path, pipe: &str) -> Result<Contained, String> {
     let limits = Limits {
         below_normal: true,
         memory_mb: MEMORY_MB,
+        processor_percent: Some(PROCESSOR_PERCENT),
     };
     let log = files.logs.join(HOST_LOG);
     job::start(&exe, &argument(pipe), &limits, plain.as_ref(), &log)
@@ -163,10 +145,18 @@ impl Launch for Launcher {
         }
     }
 
+    fn has_cef(&self) -> bool {
+        bundle::installed(&self.files.tools).is_some()
+    }
+
+    async fn get_cef(&mut self) -> Result<(), NoBundle> {
+        self.got().await.map(drop)
+    }
+
     async fn start(
         &mut self,
     ) -> Result<Started<Self::Reader, Self::Writer, Self::Process>, String> {
-        let cef = self.bundle().await?;
+        let cef = bundle::installed(&self.files.tools).ok_or("CEF is not there")?;
         self.starts += 1;
         let name = pipe_name(std::process::id(), self.starts);
         let server = server(&name)?;

@@ -147,3 +147,19 @@ fn the_texts_name_the_limits() {
         &[-GAIN_MIN_DB, GAIN_MAX_DB].map(|n| n.to_string())
     ));
 }
+
+#[test]
+fn a_page_that_is_not_there_says_why() {
+    let note = |state, reason| page_note(state, reason);
+    assert_eq!(note("ready", None), None);
+    assert_eq!(note("loading", None).unwrap(), "Stránka sa načítava…");
+    let failed = note("failed", Some("Server neodpovedá.")).unwrap();
+    assert_eq!(failed, "Server neodpovedá. Skúsi sa znova.");
+    let unknown = note("failed", None).unwrap();
+    assert_eq!(unknown, "Stránka sa nenačítala. Skúsi sa znova.");
+    assert!(note("crashed", None).unwrap().contains("spadla"));
+    let closed = note("closed", Some("Otvorená je iná stránka."));
+    assert_eq!(closed.unwrap(), "Otvorená je iná stránka.");
+    assert_eq!(note("waiting", Some("Iná.")).unwrap(), "Iná.");
+    assert!(note("lost", None).unwrap().contains("prerušilo"));
+}

@@ -28,6 +28,7 @@ pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;
 pub mod preview_video;
+pub mod web_page_view;
 pub mod program; // #379 the program for the whole app: one poll, one cut, one cut button
 pub mod program_control; // #209 / #379 the program bar, on every page
 pub mod resolume_hosts;

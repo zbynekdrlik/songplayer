@@ -13,6 +13,7 @@ use tracing::warn;
 use crate::AppState;
 use crate::db::models;
 use crate::presentation::store;
+use crate::web_host::LiveError;
 
 #[derive(Debug, Deserialize)]
 pub struct AddItemRequest {
@@ -203,16 +204,18 @@ pub async fn post_play_video(
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
     };
-    // #415: a web page is played by the page host, not from a file. Until
-    // there is one the tap is refused and what plays goes on.
-    match store::is_web_page(&state.pool, req.video_id).await {
-        Ok(false) => {}
-        Ok(true) => return (StatusCode::CONFLICT, NO_HOST_SK).into_response(),
+    // #415: a web page is played by the page host, not from a file. Where
+    // there is none the tap is refused and what plays goes on.
+    let page = match store::is_web_page(&state.pool, req.video_id).await {
+        Ok(true) if !crate::web_host::available() => {
+            return (StatusCode::CONFLICT, NO_HOST_SK).into_response();
+        }
+        Ok(page) => page,
         Err(e) => {
             warn!(playlist_id, video_id = req.video_id, %e, "post_play_video: web page lookup failed");
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
-    }
+    };
     match kind.as_deref() {
         Some("custom") => {
             // Verify the video is in the set list — prevents a client from
@@ -261,8 +264,8 @@ pub async fn post_play_video(
             // normalized (a cached-but-not-yet-processed video has no
             // sidecar files for the engine to play).
             match models::video_playlist_membership(&state.pool, playlist_id, req.video_id).await {
-                Ok(Some(true)) => {}
-                Ok(Some(false)) => {
+                Ok(Some(ready)) if ready || page => {}
+                Ok(Some(_)) => {
                     return (StatusCode::CONFLICT, "video not normalized").into_response();
                 }
                 Ok(None) => {
@@ -286,8 +289,24 @@ pub async fn post_play_video(
             }
         }
     } else {
-        Default::default()
+        sp_core::presentation_trim::Part::default()
     };
+    if let Some(item) = part.item.filter(|_| page) {
+        // Loaded before the engine plays it, so a refusal reaches the operator.
+        if let Err(e) = state
+            .web_host
+            .page_live(&state.pool, playlist_id, item)
+            .await
+        {
+            warn!(playlist_id, item, %e, "post_play_video: the web page cannot be loaded");
+            let code = match e {
+                LiveError::Full(_) => StatusCode::CONFLICT,
+                LiveError::NoPage => StatusCode::NOT_FOUND,
+                LiveError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            return (code, e.to_string()).into_response();
+        }
+    }
 
     let _ = state
         .engine_tx

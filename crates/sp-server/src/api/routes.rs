@@ -854,10 +854,8 @@ pub async fn get_resolume_health(
 /// 3: a playlist has no NDI output of its own, so a row carries no receiver
 /// field; SP-program's are on `GET /api/v1/program`. Empty `[]` if no
 /// pipeline has reported a heartbeat yet.
-pub async fn get_ndi_health(
-    State(state): State<AppState>,
-) -> Json<Vec<crate::playback::ndi_health::PipelineHealthSnapshot>> {
-    Json(state.ndi_health_registry.snapshots())
+pub async fn get_ndi_health(State(state): State<AppState>) -> impl IntoResponse {
+    Json(super::web_pages::with_pages(&state).await)
 }
 
 pub async fn delete_resolume_host(

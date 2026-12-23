@@ -91,6 +91,7 @@ fn every_job_has_its_stable_name() {
         (Job::PlayHistory, "play_history"),
         (Job::PeerLeftovers, "peer_leftovers"),
         (Job::CacheSweep, "cache_sweep"),
+        (Job::WebBrowser, "web_browser"),
     ];
     for (job, name) in names {
         assert_eq!(job.as_str(), name);

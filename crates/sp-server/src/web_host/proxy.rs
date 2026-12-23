@@ -16,8 +16,10 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -27,7 +29,7 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
-use tokio::io::copy_bidirectional_with_sizes;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf, copy_bidirectional_with_sizes};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -43,6 +45,9 @@ const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// Servers whose failure is remembered.
 const MAX_FAILED: usize = 200;
 const TUNNEL_BUFFER: usize = 65_536;
+/// A tunnel with one side closed ends after this long without a word (at most
+/// twice as long: it is looked at once in this time).
+const LAST_WORDS: Duration = Duration::from_secs(30);
 
 /// Chromium's codes (net_error_list.h) for what happened to a connection.
 const NO_NETWORK: i32 = -106;
@@ -173,21 +178,98 @@ fn target(uri: &Uri, plain: Option<u16>) -> Option<(&str, u16)> {
     Some((uri.host()?, uri.port_u16().or(plain)?))
 }
 
-/// Everything in both directions, until both have ended.
 async fn tunnel(request: Request<Incoming>, mut server: TcpStream) {
     let ended = match hyper::upgrade::on(request).await {
         Ok(browser) => {
             let mut browser = TokioIo::new(browser);
-            let sizes = TUNNEL_BUFFER;
-            copy_bidirectional_with_sizes(&mut browser, &mut server, sizes, sizes)
+            both_ways(&mut browser, &mut server)
                 .await
-                .map(|_| ())
                 .map_err(|e| e.to_string())
         }
         Err(e) => Err(e.to_string()),
     };
     if let Err(e) = ended {
         debug!(e, "web proxy: a tunnel broke");
+    }
+}
+
+/// Everything in both directions, until both have ended, or one has and the
+/// other said nothing for [`LAST_WORDS`]: a side that is only half closed may
+/// stay so for ever.
+async fn both_ways<A, B>(browser: &mut A, server: &mut B) -> io::Result<()>
+where
+    A: AsyncRead + AsyncWrite + Unpin,
+    B: AsyncRead + AsyncWrite + Unpin,
+{
+    let sizes = TUNNEL_BUFFER;
+    let (one_ended, moved) = (AtomicBool::new(false), AtomicU64::new(0));
+    let heard = Heard {
+        one_ended: &one_ended,
+        moved: &moved,
+    };
+    let (mut browser, mut server) = (Watched(browser, heard), Watched(server, heard));
+    let silence = async {
+        let mut before = 0;
+        loop {
+            tokio::time::sleep(LAST_WORDS).await;
+            if one_ended.load(Ordering::Relaxed) && moved.load(Ordering::Relaxed) == before {
+                break;
+            }
+            before = moved.load(Ordering::Relaxed);
+        }
+    };
+    tokio::select! {
+        done = copy_bidirectional_with_sizes(&mut browser, &mut server, sizes, sizes) => {
+            done.map(|_| ())
+        }
+        () = silence => Ok(()),
+    }
+}
+
+/// What a tunnel's two sides said.
+#[derive(Clone, Copy)]
+struct Heard<'a> {
+    one_ended: &'a AtomicBool,
+    moved: &'a AtomicU64,
+}
+
+/// One side of a tunnel; what it says is noted.
+struct Watched<'a, S>(&'a mut S, Heard<'a>);
+
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<'_, S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut *self.0).poll_read(cx, buf);
+        if matches!(read, Poll::Ready(Ok(()))) {
+            let came = (buf.filled().len() - before) as u64;
+            if came == 0 {
+                self.1.one_ended.store(true, Ordering::Relaxed);
+            }
+            self.1.moved.fetch_add(came, Ordering::Relaxed);
+        }
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<'_, S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut *self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0).poll_shutdown(cx)
     }
 }
 

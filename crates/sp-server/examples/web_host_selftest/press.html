@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>press</title>
+<body style="margin: 0; height: 100vh; background: #104020">
+<script>
+  const say = (kind, value) =>
+    fetch("/say", { method: "POST", body: JSON.stringify({ kind, value }) });
+  let on = false;
+  addEventListener("click", () => {
+    on = !on;
+    document.body.style.background = on ? "#c0c020" : "#104020";
+  });
+  addEventListener("mousemove", (e) => say("moved", [e.clientX, e.clientY]));
+</script>

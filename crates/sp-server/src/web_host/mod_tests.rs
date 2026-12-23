@@ -4,6 +4,12 @@ use super::*;
 use crate::presentation::store;
 use sp_core::web_page::WebPage;
 
+thread_local! {
+    /// What [`available`] says in this test: no server of the tests shows
+    /// pages until the test says so.
+    pub(crate) static SHOWS_PAGES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 async fn presentation() -> (SqlitePool, i64, Vec<i64>) {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
@@ -46,10 +52,4 @@ async fn a_live_page_loads_the_next_one_ahead() {
     assert_eq!(loaded(&host)[2], loading(true), "the live one stays live");
     let none = host.page_live(&pool, id + 1, items[0]).await;
     assert!(matches!(none, Err(LiveError::NoPage)));
-}
-
-/// Until the pipeline takes its pictures the host is never started.
-#[test]
-fn the_host_is_hidden() {
-    assert!(!available());
 }

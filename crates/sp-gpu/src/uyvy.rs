@@ -112,7 +112,7 @@ pub fn constants_bytes() -> [u8; UYVY_CONSTANTS_BYTES] {
 pub const UYVY_TOLERANCE: u8 = 1;
 
 /// One UNORM channel byte as the shader reads it: `code / 255` in f32.
-fn unorm(code: u8) -> f32 {
+pub(crate) fn unorm(code: u8) -> f32 {
     f32::from(code) / 255.0
 }
 
@@ -128,7 +128,7 @@ pub fn straight(bgra: [u8; 4]) -> [f32; 3] {
 
 /// One row of the conversion applied to `rgb` in f32, summed left to right
 /// as written in the shader's `dot`.
-fn convert(row: [f32; 4], rgb: [f32; 3]) -> u8 {
+pub(crate) fn convert(row: [f32; 4], rgb: [f32; 3]) -> u8 {
     let value = rgb[0] * row[0] + rgb[1] * row[1] + rgb[2] * row[2] + row[3];
     unorm8(f64::from(value))
 }

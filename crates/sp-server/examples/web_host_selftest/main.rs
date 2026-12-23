@@ -13,6 +13,8 @@
 #[cfg(windows)]
 mod checks;
 #[cfg(windows)]
+mod live;
+#[cfg(windows)]
 mod network;
 #[cfg(windows)]
 mod picture;
