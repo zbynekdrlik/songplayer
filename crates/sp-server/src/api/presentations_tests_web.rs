@@ -257,3 +257,17 @@ async fn a_page_has_no_points_fade_end_or_thumbnail_but_a_transition_and_a_place
     let shown = store::items(&state.pool, id).await.unwrap();
     assert_eq!((shown[0].xfade_ms, shown[0].fit), (Some(0), "fill"));
 }
+
+/// The stored address is the one that was checked, not the text that came:
+/// what a browser reads differently from the text must not get past the check.
+#[tokio::test]
+async fn the_checked_spelling_of_the_address_is_stored() {
+    let state = test_state().await;
+    let id = made(&state, "s").await;
+    let uri = format!("/api/v1/presentations/{id}/web-pages");
+    let body = json!({"page": {"url": "HTTP://192.0.2.7:80/a/../b"}});
+    let (status, _) = ask(&state, "POST", &uri, &body.to_string()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let shown = view(&state, id).await;
+    assert_eq!(shown["items"][0]["web_page"]["url"], "http://192.0.2.7/b");
+}
