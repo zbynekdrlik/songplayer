@@ -18,12 +18,15 @@ pub enum PipelineCommand {
     /// submission — atomic play-from-position eliminating the race between
     /// a separate Play+Seek dance (see issue #88). `part` = the points
     /// and the fade of a presentation item (#376, `paced_producer::start_song`);
-    /// every other Play carries none.
+    /// every other Play carries none. `start_paused` (#414) = it opens paused
+    /// on its first picture: nothing of it is heard, however late a `Pause`
+    /// would come.
     Play {
         video: PathBuf,
         audio: PathBuf,
         start_position_ms: Option<u64>,
         part: Part,
+        start_paused: bool,
     },
     /// Pause playback (send black frames).
     Pause,

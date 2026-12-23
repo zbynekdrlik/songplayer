@@ -287,9 +287,9 @@ impl System for Pc {
         }
     }
 
-    fn start(&mut self, streak: u32) -> Result<App, String> {
+    fn start(&mut self, streak: u32, unrecorded: bool) -> Result<App, String> {
         let mut command = Command::new(&self.exe);
-        command.args(restarted_args(streak));
+        command.args(restarted_args(streak, unrecorded));
         if let Some(dir) = self.exe.parent() {
             command.current_dir(dir);
         }
@@ -310,10 +310,12 @@ impl System for Pc {
             .map_or(0, |d| d.as_millis() as i64)
     }
 
-    fn record(&mut self, end: CrashEnd) {
-        if let Err(e) = record::append(&record::path_in(&self.data_dir), end) {
+    fn record(&mut self, end: CrashEnd) -> bool {
+        let kept = record::append(&record::path_in(&self.data_dir), end);
+        if let Err(e) = &kept {
             self.log(&format!("the record of crashes: {e}"));
         }
+        kept.is_ok()
     }
 
     fn log(&mut self, line: &str) {

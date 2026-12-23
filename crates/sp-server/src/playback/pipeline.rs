@@ -235,6 +235,7 @@ fn run_loop_windows(
                 audio,
                 start_position_ms,
                 part,
+                start_paused: _,
             }) => {
                 info!(
                     playlist_id,

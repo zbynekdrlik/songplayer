@@ -28,12 +28,14 @@ pub trait System {
     fn helpers(&mut self) -> Result<Vec<String>, String>;
     /// Ends them.
     fn end_helpers(&mut self);
-    /// Starts the app after crash `streak` of a row.
-    fn start(&mut self, streak: u32) -> Result<Self::App, String>;
+    /// Starts the app after crash `streak` of a row; `unrecorded` = the record
+    /// lacks one of them.
+    fn start(&mut self, streak: u32, unrecorded: bool) -> Result<Self::App, String>;
     fn sleep_1s(&mut self);
     fn now_ms(&mut self) -> i64;
     /// Keeps `end` where the app reads it at its next start.
-    fn record(&mut self, end: CrashEnd);
+    /// `false` = it could not.
+    fn record(&mut self, end: CrashEnd) -> bool;
     fn log(&mut self, line: &str);
 }
 
@@ -76,7 +78,7 @@ pub fn keep<S: System>(sys: &mut S, app: S::App) {
         if let Err(why) = wait_to_start(sys, wait) {
             return sys.log(&format!("not started again: {why}"));
         }
-        ended = match sys.start(streak) {
+        ended = match sys.start(streak, false) {
             Ok(app) => {
                 sys.log("the app is started again");
                 sys.wait_end(app)

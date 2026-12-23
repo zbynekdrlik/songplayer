@@ -69,6 +69,16 @@ fn point(paused: bool) -> PlayingPoint {
         position_ms: 61_500,
         paused,
         held_end: false,
+        ended: false,
+    }
+}
+
+/// The song played and ended, and nothing followed it.
+fn ended() -> PlayingPoint {
+    PlayingPoint {
+        position_ms: 0,
+        ended: true,
+        ..point(false)
     }
 }
 
@@ -95,11 +105,12 @@ fn opened_paused(commands: &Receiver<PipelineCommand>) -> (Option<u64>, Part) {
             PipelineCommand::Play {
                 start_position_ms,
                 part,
+                start_paused: true,
                 ..
             },
             PipelineCommand::Pause,
         ] => (*start_position_ms, *part),
-        sent => panic!("no Play and Pause: {sent:?}"),
+        sent => panic!("no paused Play and Pause: {sent:?}"),
     }
 }
 
@@ -184,9 +195,11 @@ async fn a_paused_item_opens_with_no_transition_and_keeps_it_for_later() {
     started(&mut engine, &stored, Some(1)).await;
     let (from, part) = opened_paused(&commands);
     assert_eq!((from, part.item), (Some(61_500), Some(item)));
-    // From black, a transition's first picture is black.
-    assert_eq!(part.xfade_ms, 0);
-    assert_eq!(engine.pipelines[&PLAYLIST].part.xfade_ms, 1_000);
+    // From black, a transition's or a fade's first picture is black.
+    assert_eq!((part.xfade_ms, part.fade_ms), (0, 0));
+    assert_eq!(part.picture_gain(61_500.0, 61_500, 90_000), 1.0);
+    let kept = engine.pipelines[&PLAYLIST].part;
+    assert_eq!((kept.xfade_ms, kept.fade_ms), (1_000, 1_000));
     assert_eq!(engine.playing_point(), Some(stored));
 }
 
@@ -227,24 +240,36 @@ async fn an_item_held_at_its_end_shows_its_end_and_plays_from_its_start() {
 }
 
 #[tokio::test]
-async fn any_other_start_picks_a_song() {
-    // A normal start, and a second crash in a row.
-    for restarted in [None, Some(2)] {
-        let mut engine = engine().await;
-        started(&mut engine, &point(false), restarted).await;
-        assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
-    }
+async fn a_start_after_no_crash_picks_a_song() {
+    let mut engine = engine().await;
+    started(&mut engine, &point(false), None).await;
+    assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
+}
+
+/// The other song is the played one: only the crashes keep 42 from coming.
+#[tokio::test]
+async fn after_a_second_crash_another_song_plays() {
+    let mut engine = engine().await;
+    sqlx::query("UPDATE play_history SET video_id = 43")
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    started(&mut engine, &point(false), Some(2)).await;
+    assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
 }
 
 /// #414 review: Loop and a custom playlist came back to the same song.
 #[tokio::test]
 async fn after_a_second_crash_no_mode_plays_the_same_song() {
     use PlaybackMode::{Continuous, Loop, Single};
-    for (kind, mode) in [
-        ("youtube", Loop),
-        ("custom", Loop),
-        ("custom", Continuous),
-        ("custom", Single),
+    for (kind, mode, paused) in [
+        ("youtube", Loop, false),
+        ("custom", Loop, false),
+        ("custom", Continuous, false),
+        ("custom", Single, false),
+        ("youtube", Continuous, true),
+        ("youtube", Loop, true),
+        ("custom", Single, true),
     ] {
         let mut engine = engine().await;
         sqlx::query("UPDATE playlists SET kind = ?, loop_video_id = 42 WHERE id = 7")
@@ -263,10 +288,91 @@ async fn after_a_second_crash_no_mode_plays_the_same_song() {
             .unwrap();
         }
         engine.pipelines.get_mut(&PLAYLIST).unwrap().mode = mode;
-        started(&mut engine, &point(false), Some(2)).await;
-        let plays = engine.playing_point().map(|p| p.video_id);
-        assert_eq!(plays, Some(PICKED), "{kind} {mode:?}");
+        let commands = listen(&mut engine);
+        started(&mut engine, &point(paused), Some(2)).await;
+        let next = PlayingPoint {
+            video_id: PICKED,
+            position_ms: 0,
+            ..point(paused)
+        };
+        let what = format!("{kind} {mode:?} paused {paused}");
+        assert_eq!(engine.playing_point(), Some(next), "{what}");
+        if paused {
+            // #414 review: a silent program stays silent.
+            assert_eq!(opened_paused(&commands), (Some(0), Part::default()));
+        }
     }
+}
+
+/// The program is silent, on, and only ▶ ends that.
+async fn assert_stays_silent(engine: &mut PlaybackEngine, commands: &Receiver<PipelineCommand>) {
+    assert_eq!(engine.playing_point(), Some(ended()));
+    let pp = &engine.pipelines[&PLAYLIST];
+    assert!(pp.scene_active.load(Ordering::Acquire));
+    assert_eq!(pp.state, PlayState::WaitingForScene);
+    // A song that arrives starts only a playlist that never had one.
+    engine.on_video_processed("yt43").await;
+    assert!(commands.is_empty());
+    engine.handle_engine_play(PLAYLIST).await;
+    assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
+}
+
+#[tokio::test]
+async fn a_program_whose_song_ended_stays_silent_after_a_crash() {
+    let mut before = engine().await;
+    let _commands = listen(&mut before);
+    before.pipelines.get_mut(&PLAYLIST).unwrap().mode = PlaybackMode::Single;
+    on(&mut before).await;
+    let started = PipelineEvent::Started {
+        duration_ms: 90_000,
+        position_ms: 0,
+    };
+    before.handle_pipeline_event(PLAYLIST, started).await;
+    before
+        .handle_pipeline_event(PLAYLIST, PipelineEvent::Ended)
+        .await;
+    let left = PlayingPoint {
+        video_id: PICKED,
+        ..ended()
+    };
+    assert_eq!(before.playing_point(), Some(left));
+
+    for restarted in [1, 2] {
+        let mut engine = engine().await;
+        let commands = listen(&mut engine);
+        self::started(&mut engine, &ended(), Some(restarted)).await;
+        assert_stays_silent(&mut engine, &commands).await;
+    }
+}
+
+/// Songs that cannot be opened: the next one waits for its time, and a start
+/// after a crash tries at once.
+#[tokio::test]
+async fn a_program_that_waits_to_try_again_is_not_silent_on_purpose() {
+    let mut engine = engine().await;
+    let _commands = listen(&mut engine);
+    on(&mut engine).await;
+    for _ in 0..3 {
+        assert!(engine.playing_point().is_some());
+        let failed = PipelineEvent::Error("no such file".to_string());
+        engine.handle_pipeline_event(PLAYLIST, failed).await;
+    }
+    assert!(engine.pipelines[&PLAYLIST].failures.retry.is_some());
+    assert_eq!(engine.playing_point(), None);
+}
+
+/// Only the first ON plays on, also when the program has left again by then.
+#[tokio::test]
+async fn an_on_that_came_too_late_ends_the_claim() {
+    let mut engine = engine().await;
+    engine.on_air = Default::default();
+    engine.on_air.publish([PLAYLIST].into(), Some(PLAYLIST));
+    engine.on_air.publish([].into(), None);
+    started(&mut engine, &point(false), Some(1)).await;
+    assert_eq!(engine.claim, None);
+    engine.on_air.publish([PLAYLIST].into(), Some(PLAYLIST));
+    on(&mut engine).await;
+    assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
 }
 
 #[tokio::test]
@@ -365,9 +471,14 @@ async fn a_song_or_an_item_that_is_gone_is_not_resumed() {
         ..point(true)
     };
     for stored in [gone, no_item] {
-        let mut engine = engine().await;
-        started(&mut engine, &stored, Some(1)).await;
-        assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
+        for paused in [false, true] {
+            let mut engine = engine().await;
+            let stored = PlayingPoint { paused, ..stored };
+            started(&mut engine, &stored, Some(1)).await;
+            let plays = engine.playing_point().map(|p| (p.video_id, p.paused));
+            // #414 review: a paused program stays silent whatever is gone.
+            assert_eq!(plays, Some((PICKED, paused)), "{stored:?}");
+        }
     }
 }
 
@@ -455,16 +566,29 @@ async fn something_else_that_plays_is_told_at_once() {
     // The same song further on waits for the tick; so does "nothing plays".
     let later = PlayingPoint {
         position_ms: 70_000,
-        held_end: true,
-        ..point(true)
+        ..point(false)
     };
     keeper.tell_new(Some(later), 3);
     keeper.tell_new(None, 3);
     assert_eq!(told(), Some((2, point(false))));
-    let item = PlayingPoint {
-        item: Some(5),
+    let held = PlayingPoint {
+        paused: true,
         ..later
     };
-    keeper.tell_new(Some(item), 4);
-    assert_eq!(told(), Some((4, item)));
+    // #414 review: silent from now on, or no longer: a crash within the tick
+    // must not start it, nor keep it silent.
+    let item = PlayingPoint {
+        item: Some(5),
+        ..held
+    };
+    for (at_ms, new) in (4..).zip([held, ended(), later, item]) {
+        keeper.tell_new(Some(new), at_ms);
+        assert_eq!(told(), Some((at_ms, new)));
+    }
+    let end = PlayingPoint {
+        held_end: true,
+        ..item
+    };
+    keeper.tell_new(Some(end), 9);
+    assert_eq!(told(), Some((7, item)), "still silent: it waits");
 }

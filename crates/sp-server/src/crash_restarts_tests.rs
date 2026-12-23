@@ -73,15 +73,27 @@ fn the_answer_holds_the_last_day() {
     let recent = end(NOW - SHOWN_MS + 1, Some(2));
     sp_keeper::record::append(&file, recent.clone()).unwrap();
     assert_eq!(
-        answer(dir.path(), Some(true), NOW),
+        answer(dir.path(), Some(true), false, NOW),
         CrashRestarts {
             kept: Some(true),
             ends: vec![recent],
             now_ms: NOW,
+            error: None,
         }
     );
     std::fs::write(&file, "{").unwrap();
-    assert!(answer(dir.path(), None, NOW).ends.is_empty());
+    // #414 review: no crash is told, and that nothing was read.
+    let unread = answer(dir.path(), None, false, NOW);
+    assert!(unread.ends.is_empty());
+    let error = unread.error.unwrap();
+    assert!(error.contains("crash-restarts.json"), "{error}");
+}
+
+#[test]
+fn a_crash_the_keeper_could_not_write_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = answer(dir.path(), Some(true), true, NOW).error.unwrap();
+    assert!(error.contains("sp-keeper.log"), "{error}");
 }
 
 #[tokio::test]

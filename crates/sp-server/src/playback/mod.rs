@@ -637,6 +637,7 @@ impl PlaybackEngine {
                         audio: audio_path.into(),
                         start_position_ms,
                         part,
+                        start_paused: false,
                     });
 
                     // #229 follow-up: Loop plays it after a restart too
@@ -838,6 +839,7 @@ impl PlaybackEngine {
                                         audio: audio_path.into(),
                                         start_position_ms: None,
                                         part: Default::default(),
+                                        start_paused: false,
                                     });
                                     // #229: played once it starts (`song_started`).
                                     pp.record_on_start = Some(video_id);
@@ -886,6 +888,7 @@ impl PlaybackEngine {
                                 audio: audio_path.into(),
                                 start_position_ms,
                                 part,
+                                start_paused: false,
                             });
                             played = true;
                         }

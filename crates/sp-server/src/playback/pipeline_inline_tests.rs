@@ -79,6 +79,7 @@ fn pipeline_play_emits_event_on_non_windows() {
         audio: PathBuf::from("/tmp/test_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
+        start_paused: false,
     });
     // Give the thread a moment to process.
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -118,6 +119,7 @@ fn seek_does_not_collide_with_other_variants() {
             audio: PathBuf::new(),
             start_position_ms: None,
             part: Default::default(),
+            start_paused: false,
         },
         PipelineCommand::Pause,
         PipelineCommand::Resume,
@@ -170,6 +172,7 @@ fn pipeline_processes_multiple_sequential_plays() {
         audio: PathBuf::from("/tmp/song-a_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
+        start_paused: false,
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
     pipeline.send(PipelineCommand::Play {
@@ -177,6 +180,7 @@ fn pipeline_processes_multiple_sequential_plays() {
         audio: PathBuf::from("/tmp/song-b_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
+        start_paused: false,
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
     pipeline.send(PipelineCommand::Play {
@@ -184,6 +188,7 @@ fn pipeline_processes_multiple_sequential_plays() {
         audio: PathBuf::from("/tmp/song-c_audio.flac"),
         start_position_ms: None,
         part: Default::default(),
+        start_paused: false,
     });
     std::thread::sleep(std::time::Duration::from_millis(50));
     pipeline.shutdown();
@@ -231,6 +236,7 @@ fn play_with_start_position_ms_is_accepted() {
         audio: PathBuf::from("/tmp/test_audio.flac"),
         start_position_ms: Some(5000),
         part: Default::default(),
+        start_paused: false,
     });
     std::thread::sleep(std::time::Duration::from_millis(50));
     pipeline.shutdown();
@@ -255,13 +261,17 @@ fn play_with_start_position_ms_is_accepted() {
     let _ = event_rx;
 }
 
-/// Pin: `PipelineCommand::Play` must reset `paused = false` BEFORE
-/// entering `decode_and_send_paced`, so a stale `Pause` cannot leak across
-/// video changes. Static check via `include_str!` — fires red if the
-/// `paused = false` statement is moved out of the Play arm, deleted,
-/// or commented out.
+/// Pin: `PipelineCommand::Play` must set `paused` to its own `start_paused`
+/// BEFORE entering `decode_and_send_paced`, so a stale `Pause` cannot leak
+/// across video changes and (#414) a song opened paused is never heard.
+/// Static check via `include_str!` — fires red if the statement is moved out
+/// of the Play arm, deleted, or commented out; also when the Play that comes
+/// while another song plays does not bring its own.
 #[test]
-fn play_command_clears_paused_state() {
+fn play_command_sets_the_paused_state_it_brings() {
+    let paced = include_str!("pipeline_paced.rs");
+    assert!(!paced.contains("start_paused: _"), "a Play drops it");
+    assert!(include_str!("pipeline.rs").contains("opens_paused = new_paused;"));
     let src = include_str!("pipeline.rs");
     let play_arm_start = src
         .find("Ok(PipelineCommand::Play {")
@@ -280,8 +290,8 @@ fn play_command_clears_paused_state() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        live_lines.contains("paused = false;"),
-        "PipelineCommand::Play must clear `paused = false;` (live statement, not \
+        live_lines.contains("paused = opens_paused;"),
+        "PipelineCommand::Play must set `paused = opens_paused;` (live statement, not \
          a comment) BEFORE decode_and_send_paced. Current Play arm:\n{play_block}"
     );
 }

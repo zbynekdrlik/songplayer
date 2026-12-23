@@ -46,8 +46,17 @@ pub fn watch(args: &[String]) -> Option<Watch> {
 /// row.
 const RESTARTED: &str = "--restarted";
 
-pub fn restarted_args(streak: u32) -> [String; 2] {
-    [RESTARTED.to_string(), streak.to_string()]
+/// Added when a crash of the row could not be written to the record: the app
+/// tells it, the record cannot.
+const UNRECORDED: &str = "--unrecorded";
+
+pub fn restarted_args(streak: u32, _unrecorded: bool) -> Vec<String> {
+    vec![RESTARTED.to_string(), streak.to_string()]
+}
+
+/// Whether the keeper told the app that the record lacks a crash.
+pub fn unrecorded(args: &[String]) -> bool {
+    args.iter().any(|a| a == UNRECORDED)
 }
 
 /// The app's arguments: `Some(streak)` when the keeper started it (and so
@@ -89,7 +98,11 @@ mod tests {
 
     #[test]
     fn the_app_knows_a_start_by_the_keeper() {
-        assert_eq!(restarted(&restarted_args(3)), Some(3));
+        for lost in [false, true] {
+            let args = restarted_args(3, lost);
+            assert_eq!((restarted(&args), unrecorded(&args)), (Some(3), lost));
+        }
+        assert!(!unrecorded(&[]));
         assert_eq!(restarted(&[]), None);
         assert_eq!(restarted(&strings(&["--restarted"])), None);
     }

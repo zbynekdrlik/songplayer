@@ -41,6 +41,9 @@ pub struct CrashRestarts {
     pub ends: Vec<CrashEnd>,
     /// The server's clock, UTC ms.
     pub now_ms: i64,
+    /// Why `ends` may lack a crash: the record cannot be read, or the keeper
+    /// could not write one of this app's crashes to it.
+    pub error: Option<String>,
 }
 
 /// An exit code as Windows people write it: `3`, `0xC0000005`.

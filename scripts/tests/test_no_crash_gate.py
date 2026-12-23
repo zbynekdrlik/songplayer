@@ -52,7 +52,7 @@ def _gate(answer, since=str(_SINCE)):
     return done.returncode, done.stdout
 
 
-def _answer(kept=True, *ends):
+def _answer(kept=True, *ends, error=None):
     ends = [
         {
             "at_ms": at,
@@ -63,7 +63,7 @@ def _answer(kept=True, *ends):
         }
         for at, code in ends
     ]
-    return {"kept": kept, "ends": ends, "now_ms": _SINCE + 1}
+    return {"kept": kept, "ends": ends, "now_ms": _SINCE + 1, "error": error}
 
 
 def test_a_watched_app_with_no_crash_since_the_deploy_passes():
@@ -79,6 +79,8 @@ def test_a_watched_app_with_no_crash_since_the_deploy_passes():
         (_answer(False), "no keeper"),
         (_answer(None), "no keeper"),
         (None, "does not answer: HTTP 503"),
+        (_answer(True, error="crash-restarts.json: refused"), "json: refused"),
+        ({"kept": True, "ends": [], "now_ms": _SINCE}, "undefined"),
     ],
 )
 def test_a_crash_no_keeper_or_no_answer_fails(answer, says):
@@ -140,6 +142,9 @@ def test_snv_sees_the_app_the_box_had_come_back():
         "schtasks.exe /run",
         "$LASTEXITCODE",
         "/api/v1/status",
+        "/api/v1/crash-restarts",
+        "-eq $true",
+        "no keeper",
         "throw",
     ]
     places = [had.index(part) for part in order]

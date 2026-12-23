@@ -48,6 +48,8 @@ pub struct PlayingPoint {
     pub paused: bool,
     /// Paused by its end, on its last picture: ▶ plays it from its start.
     pub held_end: bool,
+    /// It ended or was stopped and nothing follows: the program is silent.
+    pub ended: bool,
 }
 
 impl PlayingPoint {
@@ -57,6 +59,7 @@ impl PlayingPoint {
             position_ms: 0,
             paused: false,
             held_end: false,
+            ended: false,
             ..self
         }
     }
@@ -198,6 +201,7 @@ impl PlaybackEngine {
             position_ms,
             paused,
             held_end,
+            ended: false,
         })
     }
 

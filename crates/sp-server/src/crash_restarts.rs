@@ -81,17 +81,30 @@ pub async fn get(State(state): State<crate::AppState>) -> Json<CrashRestarts> {
         .cache_dir
         .parent()
         .map_or(PathBuf::new(), PathBuf::from);
-    Json(answer(&data_dir, sp_keeper::kept(), utc_now_ms()))
+    let args: Vec<String> = std::env::args().collect();
+    let unrecorded = sp_keeper::args::unrecorded(&args);
+    Json(answer(
+        &data_dir,
+        sp_keeper::kept(),
+        unrecorded,
+        utc_now_ms(),
+    ))
 }
 
-fn answer(data_dir: &Path, kept: Option<bool>, now_ms: i64) -> CrashRestarts {
+/// `unrecorded` = the keeper could not write a crash of this app's row.
+fn answer(data_dir: &Path, kept: Option<bool>, _unrecorded: bool, now_ms: i64) -> CrashRestarts {
     let mut ends =
         sp_keeper::record::read(&sp_keeper::record::path_in(data_dir)).unwrap_or_else(|e| {
             warn!(%e, "the record of crashes could not be read");
             Vec::new()
         });
     ends.retain(|end| now_ms - end.at_ms < SHOWN_MS);
-    CrashRestarts { kept, ends, now_ms }
+    CrashRestarts {
+        kept,
+        ends,
+        now_ms,
+        error: None,
+    }
 }
 
 #[cfg(test)]

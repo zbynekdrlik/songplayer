@@ -20,6 +20,10 @@ struct Fake {
     /// The helpers cannot be listed.
     blind: bool,
     records: Vec<CrashEnd>,
+    /// Whether each record can be written, the first one's first; then yes.
+    writable: VecDeque<bool>,
+    /// What each start was told about them.
+    unrecorded: Vec<bool>,
     log: Vec<String>,
 }
 
@@ -61,7 +65,8 @@ impl System for Fake {
         self.helper_kills.push(self.now_s);
     }
 
-    fn start(&mut self, streak: u32) -> Result<(), String> {
+    fn start(&mut self, streak: u32, unrecorded: bool) -> Result<(), String> {
+        self.unrecorded.push(unrecorded);
         self.starts.push((self.now_s, streak));
         self.start_errors.pop_front().map_or(Ok(()), Err)
     }
@@ -75,8 +80,9 @@ impl System for Fake {
         i64::from(self.now_s) * 1000
     }
 
-    fn record(&mut self, end: CrashEnd) {
+    fn record(&mut self, end: CrashEnd) -> bool {
         self.records.push(end);
+        self.writable.pop_front().unwrap_or(true)
     }
 
     fn log(&mut self, line: &str) {
@@ -235,4 +241,13 @@ fn a_start_that_fails_counts_as_a_crash() {
     let failed = &fake.records[1];
     assert_eq!((failed.at_ms, failed.exit_code), (2_000, None));
     assert_eq!((failed.ran_s, failed.streak), (0, 2));
+}
+
+/// #414 review: a crash the record lacks reaches the app, and stays told.
+#[test]
+fn the_app_is_told_that_the_record_lacks_a_crash() {
+    let mut fake = ends(&[(Some(1), false, 3); 5]);
+    fake.ends.push_back((Some(0), false, 3));
+    fake.writable = [true, false, false, true].into();
+    assert_eq!(kept(fake).unrecorded, [false, true, true, true, true]);
 }

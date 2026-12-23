@@ -153,6 +153,7 @@ impl PlaybackEngine {
                 audio: audio_path.into(),
                 start_position_ms,
                 part,
+                start_paused: false,
             });
 
             // #134: a manually-picked song must count toward "already

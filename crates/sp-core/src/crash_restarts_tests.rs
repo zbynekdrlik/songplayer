@@ -17,6 +17,7 @@ fn status(kept: Option<bool>, ends: Vec<CrashEnd>) -> CrashRestarts {
         kept,
         ends,
         now_ms: NOW,
+        error: None,
     }
 }
 
