@@ -1,0 +1,84 @@
+//! A page on the program: the producer that feeds a presentation's pipeline,
+//! emptied as the program empties it.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sp_core::presentation_trim::{Part, Trim};
+use sp_server::playback::pacer_queue::SharedQueue;
+use sp_server::playback::page_producer::{PAGE_QUEUE_BOUND, PageInput, PageProducer, run};
+use sp_server::playback::picture::Picture;
+use sp_server::playback::playlist_fx::FxRegister;
+use sp_server::playback::preview::PreviewTap;
+use sp_server::playback::preview::preview_stream::{DecodeTaps, StreamTap};
+use sp_server::presentation::convert::STILL_MS;
+use sp_server::web_host::feed::Feed;
+use sp_server::web_host::picture::Reader;
+
+/// One slot of the program: whether it is white, and its loudest sample.
+#[derive(Debug, Clone, Copy)]
+pub struct Slot {
+    pub white: bool,
+    pub peak: f32,
+}
+
+/// Play `feed` for `slots` slots of 1/30 s. Blocking.
+pub fn play(feed: Arc<Feed>, slots: u32) -> Result<Vec<Slot>, String> {
+    let queue = Arc::new(SharedQueue::new(PAGE_QUEUE_BOUND));
+    let (open_tx, open_rx) = crossbeam_channel::bounded(1);
+    let page = PageInput {
+        feed,
+        start_ms: 0,
+        part: Part {
+            trim: Trim {
+                start_ms: None,
+                end_ms: Some(STILL_MS),
+            },
+            still: true,
+            item: Some(1),
+            ..Part::default()
+        },
+        from_black_ms: 0,
+        kept: None,
+    };
+    let taps = DecodeTaps {
+        preview: PreviewTap::new(Default::default(), "selftest".into()),
+        stream: StreamTap::new("selftest".into(), 0),
+    };
+    let producer = {
+        let queue = queue.clone();
+        std::thread::spawn(move || {
+            let slot = FxRegister::default().slot(1);
+            let page = PageProducer::new(page, Reader::default(), slot, taps);
+            run(page, &queue, &open_tx, |_| {});
+        })
+    };
+    let opened = open_rx.recv_timeout(Duration::from_secs(5));
+    opened.map_err(|e| format!("the page did not open: {e}"))??;
+    while !queue.is_primed() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let start = Instant::now();
+    let mut seen = Vec::new();
+    let mut late = 0;
+    for n in 0..slots {
+        let at = start + Duration::from_secs(1) * n / 30;
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+        let Some((frame, ..)) = queue.consumer_pop() else {
+            late += 1;
+            continue;
+        };
+        let Picture::Cpu(nv12) = &frame.video else {
+            return Err("a picture on the graphics card".into());
+        };
+        let samples = frame.audio.iter().flat_map(|a| &a.data);
+        seen.push(Slot {
+            white: nv12[nv12.len() / 3] > 128,
+            peak: samples.fold(0.0f32, |max, s| max.max(s.abs())),
+        });
+    }
+    queue.stop();
+    producer.join().map_err(|_| "the producer panicked")?;
+    println!("     {late} of {slots} slots found nothing ready");
+    Ok(seen)
+}

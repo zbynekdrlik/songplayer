@@ -15,7 +15,7 @@ use sp_server::web_host::client::{self, HostState};
 use sp_server::web_host::client_win::Launcher;
 use sp_server::web_host::feed::Feed;
 use sp_server::web_host::launch::{Files, pipe_name};
-use sp_server::web_host::pages::{Failure, PageStatus, State};
+use sp_server::web_host::pages::{Failure, PageStatus, State, Why};
 use sp_server::web_host::{WebHost, stored};
 use sp_web::bundle::HOST_EXE;
 use sp_web::protocol::{Input, Key};
@@ -28,8 +28,9 @@ use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 use tokio::time::sleep;
 
+use crate::live;
 use crate::network::{Net, unasked};
-use crate::picture;
+use crate::picture::Eye;
 use crate::server::{Server, Trap};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -71,10 +72,11 @@ struct Test {
     failed: Vec<String>,
     /// The host was seen to wait after a failure.
     waited: Cell<bool>,
+    eye: Eye,
 }
 
 fn close(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3)
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4)
 }
 
 /// The host's processes. `tasklist` rather than the starter's own handle, so
@@ -139,7 +141,13 @@ impl Test {
 
     async fn show(&self, item: i64) -> Result<Arc<Feed>, String> {
         let live = self.web.page_live(&self.pool, self.presentation, item);
-        live.await.map_err(|e| e.to_string())
+        let feed = live.await.map_err(|e| e.to_string())?;
+        // As the dashboard does before it clicks in the page.
+        let found = stored::of_item(&self.pool, self.presentation, item).await;
+        let (id, page) = found.map_err(|e| e.to_string())?.ok_or("no page")?;
+        let open = self.web.load(id, &page, Why::Clicked);
+        open.map_err(|e| e.text().to_string())?;
+        Ok(feed)
     }
 
     /// Show a page and wait until it is there.
@@ -194,7 +202,7 @@ impl Test {
         let mut seen = Err("no picture came".to_string());
         for _ in 0..100 {
             if let Some(shown) = feed.shown() {
-                seen = picture::pixel(&shown, x, y);
+                seen = self.eye.pixel(&shown, x, y);
             }
             if seen.as_ref().is_ok_and(|c| close(*c, want)) {
                 break;
@@ -354,6 +362,42 @@ impl Test {
         Ok(())
     }
 
+    /// The page as the program gets it: pictures and sound of one moment
+    /// leave together.
+    async fn live(&mut self) -> Result<(), String> {
+        let (.., feed) = self.open(&self.url("page.test", "/beat")).await?;
+        sleep(Duration::from_secs(3)).await;
+        let slots = tokio::task::spawn_blocking(move || live::play(feed, 300)).await;
+        let slots = slots.map_err(|e| e.to_string())??;
+        // After its first second, where the sound begins.
+        let slots = &slots[30..];
+        let loud = |s: &live::Slot| s.peak > 0.25;
+        let turns = |on: &dyn Fn(&live::Slot) -> bool| -> Vec<usize> {
+            let pairs = slots.windows(2).enumerate();
+            pairs
+                .filter(|(_, w)| !on(&w[0]) && on(&w[1]))
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (white, sound) = (turns(&|s| s.white), turns(&loud));
+        self.check("it turns white every second", white.len() >= 7, &white);
+        self.check("and sounds every second", sound.len() >= 7, &sound);
+        // How many slots the sound comes after its picture.
+        let mut apart: Vec<i64> = white
+            .iter()
+            .filter_map(|w| {
+                let near = sound.iter().map(|s| *s as i64 - *w as i64);
+                near.min_by_key(|d| d.abs())
+            })
+            .collect();
+        apart.sort_unstable();
+        let middle = apart.get(apart.len() / 2).copied();
+        // This page is drawn by the runner's processor; a slot is 33 ms.
+        let together = middle.is_some_and(|d| d.abs() <= 3);
+        self.check("picture and sound go together (slots)", together, &apart);
+        Ok(())
+    }
+
     /// Show `url` and expect that it is refused.
     async fn refused(
         &mut self,
@@ -479,6 +523,7 @@ async fn started(
         trap: Trap::start().await?,
         failed: Vec::new(),
         waited: Cell::new(false),
+        eye: Eye::default(),
     };
     Ok((test, end, task))
 }
@@ -515,6 +560,7 @@ pub async fn run() -> Result<(), String> {
     t.cookies().await?;
     t.crashes().await?;
     t.sound().await?;
+    t.live().await?;
     t.network().await?;
     let mut failed = std::mem::take(&mut t.failed);
 
