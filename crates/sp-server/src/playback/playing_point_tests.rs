@@ -336,6 +336,10 @@ async fn a_program_whose_song_ended_stays_silent_after_a_crash() {
         ..ended()
     };
     assert_eq!(before.playing_point(), Some(left));
+    // Cut to, but its ON has not come yet: it is about to play.
+    let pp = &before.pipelines[&PLAYLIST];
+    pp.scene_active.store(false, Ordering::Release);
+    assert_eq!(before.playing_point(), None);
 
     for restarted in [1, 2] {
         let mut engine = engine().await;
@@ -343,6 +347,24 @@ async fn a_program_whose_song_ended_stays_silent_after_a_crash() {
         self::started(&mut engine, &ended(), Some(restarted)).await;
         assert_stays_silent(&mut engine, &commands).await;
     }
+}
+
+/// Nothing there can play any more: black until ▶, not a later download.
+#[tokio::test]
+async fn a_paused_program_with_nothing_to_open_stays_silent() {
+    let mut engine = engine().await;
+    let commands = listen(&mut engine);
+    sqlx::query("UPDATE videos SET normalized = 0")
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    started(&mut engine, &point(true), Some(2)).await;
+    assert_eq!(engine.playing_point(), Some(ended()));
+    sqlx::query("UPDATE videos SET normalized = 1")
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    assert_stays_silent(&mut engine, &commands).await;
 }
 
 /// Songs that cannot be opened: the next one waits for its time, and a start
@@ -460,25 +482,38 @@ async fn a_cut_after_the_program_s_first_value_plays_nothing_on() {
     assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
 }
 
+/// Another song plays, or opens paused where the one that is gone was.
 #[tokio::test]
-async fn a_song_or_an_item_that_is_gone_is_not_resumed() {
-    let gone = PlayingPoint {
-        video_id: 999,
-        ..point(true)
-    };
-    let no_item = PlayingPoint {
-        item: Some(5),
-        ..point(true)
-    };
-    for stored in [gone, no_item] {
-        for paused in [false, true] {
-            let mut engine = engine().await;
-            let stored = PlayingPoint { paused, ..stored };
-            started(&mut engine, &stored, Some(1)).await;
-            let plays = engine.playing_point().map(|p| (p.video_id, p.paused));
-            // #414 review: a paused program stays silent whatever is gone.
-            assert_eq!(plays, Some((PICKED, paused)), "{stored:?}");
-        }
+async fn a_song_that_is_gone_is_not_resumed() {
+    for paused in [false, true] {
+        let mut engine = engine().await;
+        let gone = PlayingPoint {
+            video_id: 999,
+            ..point(paused)
+        };
+        started(&mut engine, &gone, Some(1)).await;
+        let plays = engine.playing_point().map(|p| (p.video_id, p.paused));
+        assert_eq!(plays, Some((PICKED, paused)));
+    }
+}
+
+/// Only the operator starts an item of a presentation (#362).
+#[tokio::test]
+async fn an_item_that_is_gone_leaves_the_presentation_silent() {
+    for paused in [false, true] {
+        let mut engine = engine().await;
+        let commands = listen(&mut engine);
+        let items = presentation(&engine).await;
+        let gone = PlayingPoint {
+            item: Some(items[1] + 1),
+            ..point(paused)
+        };
+        started(&mut engine, &gone, Some(1)).await;
+        assert!(commands.is_empty(), "paused {paused}");
+        assert_eq!(
+            engine.pipelines[&PLAYLIST].state,
+            PlayState::WaitingForScene
+        );
     }
 }
 
