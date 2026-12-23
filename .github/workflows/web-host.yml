@@ -230,7 +230,17 @@ jobs:
           Clear-DnsClientCache
 
       - name: Build SongPlayer's client
-        run: cargo build --locked -p sp-server --example web_host_selftest
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked -p sp-server --example web_host_selftest
+          if ($LASTEXITCODE -ne 0) { throw 'the client is not built' }
+          # Spout (sp-gpu) needs Common-Controls 6.0. The linker writes that
+          # manifest beside the program's own file, not beside cargo's copy.
+          $manifest = @(Get-ChildItem target\debug -Recurse -Filter 'web_host_selftest*.exe.manifest')
+          if ($manifest.Count -ne 1) { throw "$($manifest.Count) manifests were found" }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\client" | Out-Null
+          Copy-Item target\debug\examples\web_host_selftest.exe "$env:RUNNER_TEMP\client"
+          Copy-Item $manifest[0].FullName "$env:RUNNER_TEMP\client\web_host_selftest.exe.manifest"
 
       - name: Get OBS's CEF build
         working-directory: sp-web-host
@@ -244,12 +254,16 @@ jobs:
 
       - name: Build the host
         working-directory: sp-web-host
-        run: cargo build --locked --release -p sp-web-host
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release -p sp-web-host
+          if ($LASTEXITCODE -ne 0) { throw 'the host is not built' }
+          Copy-Item target\release\sp_web_host.dll "$env:RUNNER_TEMP\client"
 
       - name: SongPlayer's client opens pages
         run: |
           $ErrorActionPreference = 'Stop'
-          & target/debug/examples/web_host_selftest.exe --dll "$PWD\sp-web-host\target\release\sp_web_host.dll" --tools "$env:RUNNER_TEMP\tools" --out "$env:RUNNER_TEMP\songplayer"
+          & "$env:RUNNER_TEMP\client\web_host_selftest.exe" --dll "$env:RUNNER_TEMP\client\sp_web_host.dll" --tools "$env:RUNNER_TEMP\tools" --out "$env:RUNNER_TEMP\songplayer"
           if ($LASTEXITCODE -ne 0) { throw 'the selftest failed' }
 
       - name: The same from an elevated admin with UAC, as on resume-snv
@@ -259,9 +273,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           # Under C:\, where every account may read.
           $folder = 'C:\web-host-uac'
-          New-Item -ItemType Directory "$folder\songplayer" | Out-Null
+          New-Item -ItemType Directory $folder | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\client" "$folder\songplayer" -Recurse
           Copy-Item "$env:RUNNER_TEMP\tools" $folder -Recurse
-          Copy-Item target\debug\examples\web_host_selftest.exe, sp-web-host\target\release\sp_web_host.dll "$folder\songplayer"
           Copy-Item sp-web-host\ci\uac.ps1 $folder
           & "$folder\uac.ps1" -Folder $folder -SongPlayer
 
