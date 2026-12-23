@@ -13,7 +13,9 @@
 param(
     [ValidateSet('main', 'raise', 'trial')][string]$Part = 'main',
     # Holds bundle\ and tools\; readable for every account
-    [Parameter(Mandatory = $true)][string]$Folder
+    [Parameter(Mandatory = $true)][string]$Folder,
+    # Instead of trial.ps1: SongPlayer's own client, from songplayer\
+    [switch]$SongPlayer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,12 +28,13 @@ $done = Join-Path $Folder 'said\exit.txt'
 $screen = Join-Path $Folder 'said\screen.txt'
 
 function Get-Arguments([string]$Next) {
-    "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Part $Next -Folder `"$Folder`""
+    $more = if ($SongPlayer) { ' -SongPlayer' } else { '' }
+    "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Part $Next -Folder `"$Folder`"$more"
 }
 
 if ($Part -eq 'raise') {
     # The plain half first: there is nothing to take away from its token.
-    & (Join-Path $Folder 'bundle\trial.ps1') -Page tone -Seconds 5 -Picture memory -Gpu off -Tools (Join-Path $Folder 'tools') -Out $plain
+    if (-not $SongPlayer) { & (Join-Path $Folder 'bundle\trial.ps1') -Page tone -Seconds 5 -Picture memory -Gpu off -Tools (Join-Path $Folder 'tools') -Out $plain }
     Start-Process $ps -Verb RunAs -ArgumentList (Get-Arguments 'trial')
     exit 0
 }
@@ -46,7 +49,12 @@ if ($Part -eq 'trial') {
         [void][Uac.Token]::GetTokenInformation($me.Token, 18, [ref]$type, 4, [ref]$used)
         # 2 is TokenElevationTypeFull, the one Chromium starts itself again for.
         if ($type -ne 2) { throw "the elevation type is $type, not 2: this proves nothing" }
-        & (Join-Path $Folder 'bundle\trial.ps1') -Page tone -Seconds 10 -Picture memory -Gpu off -Tools (Join-Path $Folder 'tools') -Out $out
+        if ($SongPlayer) {
+            $own = Join-Path $Folder 'songplayer'
+            & (Join-Path $own 'web_host_selftest.exe') --dll (Join-Path $own 'sp_web_host.dll') --tools (Join-Path $Folder 'tools') --out $out | Out-Host
+        } else {
+            & (Join-Path $Folder 'bundle\trial.ps1') -Page tone -Seconds 10 -Picture memory -Gpu off -Tools (Join-Path $Folder 'tools') -Out $out
+        }
         $code = "$LASTEXITCODE"
     } catch {
         Write-Host "$_"
@@ -69,14 +77,14 @@ Add-LocalGroupMember -SID S-1-5-32-544 -Member $user
 $login = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\$user", $secret
 Start-Process $ps -Credential $login -WorkingDirectory $Folder -ArgumentList (Get-Arguments 'raise')
 
-$until = (Get-Date).AddMinutes(4)
+$until = (Get-Date).AddMinutes($(if ($SongPlayer) { 12 } else { 4 }))
 while (-not (Test-Path -LiteralPath $done) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
 if (Test-Path -LiteralPath $screen) { Get-Content -LiteralPath $screen | Write-Host }
-if (-not (Test-Path -LiteralPath $done)) { throw 'the elevated trial did not end within 4 minutes' }
+if (-not (Test-Path -LiteralPath $done)) { throw 'the elevated trial did not end in time' }
 $code = Get-Content -LiteralPath $done
 $wrong = @()
-if ($code -ne '0') { $wrong += "trial.ps1 ended with: $code" }
-foreach ($result in $plain, $out) {
+if ($code -ne '0') { $wrong += "it ended with: $code" }
+foreach ($result in $(if (-not $SongPlayer) { $plain, $out })) {
     $report = Get-Content (Join-Path $result 'report.json') -Raw | ConvertFrom-Json
     $processes = @($report.watch.processes)
     Write-Host "$result, end: $($report.end | ConvertTo-Json -Compress)"

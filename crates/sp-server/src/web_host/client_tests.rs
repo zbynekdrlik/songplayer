@@ -5,6 +5,7 @@
 use std::net::IpAddr;
 
 use sp_web::protocol::{Picture, Pixels, Sound, Textures, View, read_command};
+use sp_web::switches::Gpu;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
@@ -69,12 +70,19 @@ impl Host {
     /// The start until the browser runs.
     async fn hello(&mut self) {
         let Command::Start {
-            protocol, reach, ..
+            protocol,
+            profile_dir,
+            log_dir,
+            reach,
+            gpu,
         } = self.next().await
         else {
             panic!("no start");
         };
         assert_eq!(protocol, PROTOCOL);
+        assert_eq!(profile_dir, std::path::Path::new("/profile"));
+        assert_eq!(log_dir, std::path::Path::new("/logs"));
+        assert_eq!(gpu, Gpu::Warp);
         assert_eq!(reach.own, ["10.77.9.21".parse::<IpAddr>().unwrap()]);
         assert_eq!(reach.pages_port, None);
         self.say(Event::Hello {
@@ -101,8 +109,12 @@ impl Launch for FakeLaunch {
     type Writer = WriteHalf<DuplexStream>;
     type Process = FakeProcess;
 
-    fn folders(&self) -> (PathBuf, PathBuf) {
-        ("/profile".into(), "/logs".into())
+    fn setup(&self) -> Setup {
+        Setup {
+            profile: "/profile".into(),
+            logs: "/logs".into(),
+            gpu: Gpu::Warp,
+        }
     }
 
     async fn start(&mut self) -> Result<Started<Self::Reader, Self::Writer, FakeProcess>, String> {

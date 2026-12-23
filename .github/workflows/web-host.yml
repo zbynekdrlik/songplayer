@@ -6,11 +6,14 @@ name: Web page host
 
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, web-client-415]
     paths:
       - ".github/workflows/web-host.yml"
       - "sp-web-host/**"
       - "crates/sp-web/**"
+      - "crates/sp-server/src/web_host/**"
+      - "crates/sp-server/src/presentation/web_address.rs"
+      - "crates/sp-server/examples/web_host_selftest/**"
   workflow_dispatch:
 
 permissions:
@@ -199,3 +202,73 @@ jobs:
           path: ${{ runner.temp }}/bundle/
           if-no-files-found: error
           retention-days: 90
+
+  songplayer:
+    name: SongPlayer's client with the host (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            sp-web-host
+
+      # What the browser finds when it looks a name up by itself.
+      - name: Lead the names of the test to this runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = 'page.test', 'other.test', 'rebind.test', 'trap.test'
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" ($names | ForEach-Object { "`r`n127.0.0.1 $_" })
+          Clear-DnsClientCache
+
+      - name: Build SongPlayer's client
+        run: cargo build --locked -p sp-server --example web_host_selftest
+
+      - name: Get OBS's CEF build
+        working-directory: sp-web-host
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release -p sp-web-trial
+          if ($LASTEXITCODE -ne 0) { throw 'the launcher is not built' }
+          $cef = & target/release/sp-web-trial.exe bundle --tools "$env:RUNNER_TEMP/tools" | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0) { throw 'the CEF build is not there' }
+          "SP_CEF_DIR=$cef" >> $env:GITHUB_ENV
+
+      - name: Build the host
+        working-directory: sp-web-host
+        run: cargo build --locked --release -p sp-web-host
+
+      - name: SongPlayer's client opens pages
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & target/debug/examples/web_host_selftest.exe --dll "$PWD\sp-web-host\target\release\sp_web_host.dll" --tools "$env:RUNNER_TEMP\tools" --out "$env:RUNNER_TEMP\songplayer"
+          if ($LASTEXITCODE -ne 0) { throw 'the selftest failed' }
+
+      - name: The same from an elevated admin with UAC, as on resume-snv
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Under C:\, where every account may read.
+          $folder = 'C:\web-host-uac'
+          New-Item -ItemType Directory "$folder\songplayer" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\tools" $folder -Recurse
+          Copy-Item target\debug\examples\web_host_selftest.exe, sp-web-host\target\release\sp_web_host.dll "$folder\songplayer"
+          Copy-Item sp-web-host\ci\uac.ps1 $folder
+          & "$folder\uac.ps1" -Folder $folder -SongPlayer
+
+      - name: Upload the host's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-host-songplayer
+          path: ${{ runner.temp }}/songplayer/web-host/
+          retention-days: 30

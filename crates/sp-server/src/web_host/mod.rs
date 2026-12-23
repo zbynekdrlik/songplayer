@@ -15,7 +15,7 @@
 
 pub mod client;
 #[cfg(windows)]
-mod client_win;
+pub mod client_win;
 pub mod feed;
 pub mod launch;
 pub mod pages;

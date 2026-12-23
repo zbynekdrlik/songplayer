@@ -22,7 +22,7 @@ use tracing::info;
 
 use super::client::{Launch, Process, Started};
 use super::feed::SharedTexture;
-use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, argument, pipe_name};
+use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, Setup, argument, pipe_name};
 use crate::audio_host::launch::pipe_client_is_host;
 
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
@@ -118,8 +118,12 @@ impl Launch for Launcher {
     type Writer = WriteHalf<NamedPipeServer>;
     type Process = Contained;
 
-    fn folders(&self) -> (PathBuf, PathBuf) {
-        (self.files.profile.clone(), self.files.logs.clone())
+    fn setup(&self) -> Setup {
+        Setup {
+            profile: self.files.profile.clone(),
+            logs: self.files.logs.clone(),
+            gpu: self.files.gpu,
+        }
     }
 
     async fn start(

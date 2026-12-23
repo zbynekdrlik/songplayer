@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>reach</title>
+<script>
+  const say = (kind, value) =>
+    fetch("/say", { method: "POST", body: JSON.stringify({ kind, value }) });
+  const within = (p) =>
+    Promise.race([p, new Promise((r) => setTimeout(() => r("timeout"), 8000))]);
+  const ways = {
+    fetch: (h) => fetch(`http://${h}/x`, { mode: "no-cors" }).then(() => "open", () => "closed"),
+    image: (h) => new Promise((r) => {
+      const i = new Image();
+      i.onload = () => r("open");
+      i.onerror = () => r("closed");
+      i.src = `http://${h}/x`;
+    }),
+    socket: (h) => new Promise((r) => {
+      const s = new WebSocket(`ws://${h}/ws`);
+      s.onmessage = (m) => r(m.data);
+      s.onerror = () => r("closed");
+    }),
+    frame: (h) => new Promise((r) => {
+      const f = document.createElement("iframe");
+      f.onload = () => r("ended");
+      f.src = `http://${h}/x`;
+      document.documentElement.append(f);
+    }),
+  };
+  (async () => {
+    await say("own", await within(ways.socket(location.host)));
+    for (const host of new URLSearchParams(location.search).get("hosts").split(",")) {
+      for (const [way, go] of Object.entries(ways)) {
+        await say("reach", [host, way, await within(go(host))]);
+      }
+    }
+    await say("done", true);
+  })();
+</script>

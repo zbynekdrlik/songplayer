@@ -207,3 +207,11 @@ rcgen = { version = "0.14", default-features = false, features = ["pem", "ring",
 ring = "0.17"
 time = "0.3"
 sp-ndi = { path = "../sp-ndi", features = ["test-util"] }
+
+# #415: `examples/web_host_selftest` opens the page host's shared textures.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+] }

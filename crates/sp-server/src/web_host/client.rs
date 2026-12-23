@@ -14,7 +14,6 @@
 //! - An address is never logged: it can hold a room's password.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -26,7 +25,6 @@ use sp_web::protocol::{
     Command, Event, FromHost, Input, PROTOCOL, Page, WireError, read_from_host, write,
 };
 use sp_web::reach::Reach;
-use sp_web::switches::Gpu;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast};
@@ -34,6 +32,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
+use super::launch::Setup;
 use super::pages::{Do, Failure, Full, PageStatus, Pages, Refused, Why};
 use super::stored;
 use crate::audio_host::restart::after_host_end;
@@ -178,8 +177,7 @@ pub trait Launch: Send {
     type Writer: AsyncWrite + Unpin + Send;
     type Process: Process;
 
-    /// The browser's profile and the folder of its logs.
-    fn folders(&self) -> (PathBuf, PathBuf);
+    fn setup(&self) -> Setup;
     async fn start(&mut self)
     -> Result<Started<Self::Reader, Self::Writer, Self::Process>, String>;
 }
@@ -439,7 +437,7 @@ async fn session<R, W, P>(
     pool: &SqlitePool,
     network: &dyn Network,
     started: Started<R, W, P>,
-    folders: (PathBuf, PathBuf),
+    setup: Setup,
     shutdown: &mut broadcast::Receiver<()>,
 ) -> End
 where
@@ -469,13 +467,13 @@ where
     };
     let start = Command::Start {
         protocol: PROTOCOL,
-        profile_dir: folders.0,
-        log_dir: folders.1,
+        profile_dir: setup.profile,
+        log_dir: setup.logs,
         reach: Reach {
             pages_port: None,
             own,
         },
-        gpu: Gpu::Auto,
+        gpu: setup.gpu,
     };
     if let Err(e) = session.send(&start).await {
         return End::Failed(e);
@@ -569,8 +567,8 @@ pub async fn run<L: Launch>(
         let end = match started {
             Ok(started) => {
                 let since = Instant::now();
-                let folders = launch.folders();
-                let end = session(&host, &pool, network, started, folders, &mut shutdown).await;
+                let setup = launch.setup();
+                let end = session(&host, &pool, network, started, setup, &mut shutdown).await;
                 ran = since.elapsed();
                 end
             }

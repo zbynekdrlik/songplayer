@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use sp_web::bundle::HOST_DLL;
 use sp_web::protocol::PIPE_SWITCH;
+use sp_web::switches::Gpu;
 
 /// Between two tries to get CEF: each one can download 352 MB.
 pub const BUNDLE_AGAIN: Duration = Duration::from_secs(600);
@@ -27,6 +28,17 @@ pub struct Files {
     pub tools: PathBuf,
     pub profile: PathBuf,
     pub logs: PathBuf,
+    /// How the browser draws. SongPlayer leaves it to Chromium; the selftest
+    /// runs on a PC with no graphics card.
+    pub gpu: Gpu,
+}
+
+/// What a started host is told.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    pub profile: PathBuf,
+    pub logs: PathBuf,
+    pub gpu: Gpu,
 }
 
 impl Files {
@@ -37,6 +49,7 @@ impl Files {
             tools,
             profile: data_dir.join("web-profile"),
             logs: data_dir.join("web-host"),
+            gpu: Gpu::Auto,
         }
     }
 }
