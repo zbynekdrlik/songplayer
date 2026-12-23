@@ -107,6 +107,8 @@ fn the_page_unused_longest_makes_room() {
     // 1 left the program at 2, 2 at 3; 3 is live. 1 is used again.
     p.input(1, Input::Reload, 10).unwrap();
     work(&mut p, 10);
+    let last = 10 + CLICKED_MS;
+    assert!(p.is_clicked(1, last - 1) && !p.is_clicked(1, last));
     let two = run_of(&p, 2);
     p.load(4, &page(4), Why::Live, 10 + CLICKED_MS).unwrap();
     assert_eq!(ids(&p), [1, 3, 4]);

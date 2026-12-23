@@ -566,6 +566,14 @@ async fn a_silence_ends_with_the_run_it_was_of() {
         let pool = &engine.pool;
         let first = claim_after(pool, Some(1), CRASH, RUN + 1).await;
         assert_eq!(first, None, "nothing of that run is known");
+        let second = claim_after(pool, Some(2), CRASH, RUN + 1).await;
+        let heard = PlayingPoint {
+            paused: false,
+            held_end: false,
+            ended: false,
+            ..stored
+        };
+        assert_eq!(second, Some(Claim::StepPast(heard)));
         // Only the operator starts an item, and in this run nobody did.
         let item = PlayingPoint {
             item: Some(5),
