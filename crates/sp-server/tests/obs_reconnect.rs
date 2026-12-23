@@ -34,7 +34,6 @@ async fn obs_client_reconnects_after_server_initiated_clean_close() {
     let fake_obs = FakeObsServer::spawn_with_state(fake_state).await;
 
     let obs_state = Arc::new(RwLock::new(obs::ObsState::default()));
-    let (obs_event_tx, _obs_event_rx) = broadcast::channel::<obs::ObsEvent>(16);
     let (_shutdown_tx, shutdown_rx) = broadcast::channel::<()>(1);
 
     let _client = obs::ObsClient::spawn(
@@ -43,7 +42,6 @@ async fn obs_client_reconnects_after_server_initiated_clean_close() {
             password: None,
         },
         obs_state,
-        obs_event_tx,
         shutdown_rx,
     );
 

@@ -2,20 +2,17 @@
  * Deterministic waits for an OBS program-scene switch to actually take effect
  * (#170).
  *
- * #221 L3: the driver now talks to SongPlayer's obs-websocket facade, so the
- * transition is SP-program's — the Settings fade (#221 L5 deleted cg OBS's
- * transition as a source), or a Cut that ends at once — and its
- * Started/Ended events are SongPlayer's. What follows is the #170
- * history of the cg OBS driver, whose OBS ran **Studio Mode** with a
- * **`Fade` transition of 2000ms**. Two consequences the naive
- * "SetCurrentProgramScene then sleep" approach raced (round 3):
+ * #410: the driver switches cg OBS only (PP's manual scene and its
+ * restore); SongPlayer's own program is cut through its API
+ * (`program-cut.ts`). cg OBS runs **Studio Mode** with a **`Fade` transition
+ * of 2000ms** (#170). Two consequences the naive "SetCurrentProgramScene
+ * then sleep" approach raced (round 3):
  *
  *  1. A SAME-scene `SetCurrentProgramScene` still runs a real 2 s transition,
  *     leaving `preview == program == that scene`. From that state OBS then
  *     DROPS the next `SetCurrentProgramScene`'s `CurrentProgramSceneChanged`
- *     event (reproduced live). #221 L3: the driver now talks to SongPlayer's
- *     facade, where a same-scene transition is the designed re-kick, so the
- *     old same-scene skip is gone.
+ *     event (reproduced live). So every caller guards its cg OBS switch
+ *     against the scene already on program.
  *  2. `GetCurrentProgramScene` reports the target *during* the fade, so a
  *     name-only wait returns before the transition has actually ended and
  *     before SongPlayer's event has fired — the wait must require BOTH the
@@ -74,7 +71,7 @@ export async function waitForSceneSwitchApplied(
         `OBS scene switch to "${target}" did not settle within ${timeoutMs}ms ` +
           `(last program "${current}", transitionActive=${isTransitionActive()}). ` +
           `The switch must reach the target AND the transition must end ` +
-          `(SongPlayer's facade: SP-program's transition; #221 L3); a dropped/stuck ` +
+          `(cg OBS's studio transition); a dropped/stuck ` +
           `transition or a missing scene surfaces here instead of as a ` +
           `mysterious downstream failure. (#170)`,
       );

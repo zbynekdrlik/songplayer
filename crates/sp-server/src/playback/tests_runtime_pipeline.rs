@@ -21,13 +21,11 @@ use tokio::sync::{broadcast, mpsc};
 async fn engine_with_migrated_pool() -> (PlaybackEngine, SqlitePool) {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
-    let (obs_tx, _obs_rx) = broadcast::channel(16);
     let (resolume_tx, _resolume_rx) = mpsc::channel(16);
     let (ws_tx, _ws_rx) = broadcast::channel::<ServerMsg>(16);
     let engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

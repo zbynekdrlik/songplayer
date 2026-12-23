@@ -184,6 +184,19 @@ fn the_burn_starts_off_and_follows_its_switch() {
     assert_eq!(item.burned(), 2);
 }
 
+/// #407: the alpha is on at the start (the owner's #388 rule) and follows
+/// its switch both ways, apart from the burn.
+#[test]
+fn the_ndi_alpha_starts_on_and_follows_its_switch() {
+    let item = ProgramItem::default();
+    assert!(item.ndi_alpha());
+    item.set_ndi_alpha(false);
+    assert!(!item.ndi_alpha());
+    assert!(!item.burn_on(), "the burn is its own switch");
+    item.set_ndi_alpha(true);
+    assert!(item.ndi_alpha());
+}
+
 #[test]
 fn each_mark_replaces_the_playlist_s_last_one_with_a_newer_seq() {
     let item = ProgramItem::default();

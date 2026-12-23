@@ -4,13 +4,14 @@
 //! over NDI. The NDI shared library is loaded at runtime via `libloading`,
 //! so the crate compiles on any platform without the NDI SDK installed.
 
+pub mod capture; // #415: the raw receive calls (the A/V gate's recorder)
 pub mod deinterleave;
 pub mod error;
 pub(crate) mod handle_table;
 pub mod ndi_sdk;
-pub(crate) mod network_ready;
 pub mod receive; // #212: the receive half (recv + FrameSync FFI, mockable trait)
 pub mod receiver; // #212: the safe RAII `NdiFrameSync` + planar→interleaved audio
+pub mod runtime; // #357: one NDIlib_initialize … NDIlib_destroy span
 pub mod sender;
 pub mod sender_real;
 pub mod source_finder; // #305 item 3: one long-lived source finder (discoverability)
@@ -25,10 +26,12 @@ pub mod sender_mock;
 pub mod source_finder_mock;
 
 // Re-export key public types for convenience.
+pub use capture::{Captured, NdiCapture, RawAudio, RawVideo};
 pub use error::NdiError;
 pub use ndi_sdk::NdiLib;
 pub use receive::{NdiReceiveBackend, RealNdiReceiveBackend};
 pub use receiver::{CapturedAudio, CapturedVideo, NdiFrameSync};
+pub use runtime::NdiRuntime;
 #[cfg(any(test, feature = "test-util"))]
 pub use sender::test_util;
 pub use sender::{AudioFrame, NdiBackend, NdiSender, RealNdiBackend, VideoFrame};
@@ -100,6 +103,7 @@ mod tests {
         assert_eq!(PixelFormat::Bgra.four_cc(), FourCCVideoType::BGRA);
         assert_eq!(PixelFormat::Nv12.four_cc(), FourCCVideoType::NV12);
         assert_eq!(PixelFormat::Uyva.four_cc(), FourCCVideoType::UYVA);
+        assert_eq!(PixelFormat::Uyvy.four_cc(), FourCCVideoType::UYVY);
     }
 
     #[test]
@@ -125,9 +129,9 @@ mod tests {
     }
 
     #[test]
-    fn ndi_lib_load_fails_gracefully_without_sdk() {
+    fn ndi_lib_open_fails_gracefully_without_sdk() {
         // On CI / dev machines without NDI SDK, this must return an error, not panic.
-        let result = NdiLib::load();
+        let result = NdiLib::open();
         match result {
             Err(NdiError::LibraryNotFound(_)) => {} // expected
             Err(other) => panic!("Expected LibraryNotFound, got: {other}"),

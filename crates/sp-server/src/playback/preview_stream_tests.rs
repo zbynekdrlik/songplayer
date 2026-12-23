@@ -197,13 +197,22 @@ fn offer_video_queues_a_fixed_canvas_frame_with_a_viewer() {
     let (_guard, _relay) = ViewerGuard::subscribe(&tap);
     assert!(tap.shared().has_viewer());
     let src = solid_nv12(1920, 1080, 1920, 128, 128);
+    let before = Instant::now();
     tap.try_offer_video(1920, 1080, 1920, &src);
     let frame = tap
         .shared()
         .video_receiver()
         .try_recv()
         .expect("a frame is queued while watched");
-    assert_eq!(frame.len(), OUT_NV12_LEN, "always the fixed 640x360 canvas");
+    assert_eq!(
+        frame.nv12.len(),
+        OUT_NV12_LEN,
+        "always the fixed 640x360 canvas"
+    );
+    assert!(
+        (before..=Instant::now()).contains(&frame.arrival),
+        "stamped when it was offered"
+    );
 }
 
 #[test]
@@ -217,13 +226,13 @@ fn a_recycled_frame_is_the_next_offers_buffer() {
     let (_guard, _relay) = ViewerGuard::subscribe(&tap);
     let rx = tap.shared().video_receiver();
     tap.try_offer_video(1920, 1080, 1920, &solid_nv12(1920, 1080, 1920, 200, 90));
-    let first = rx.try_recv().expect("a frame is queued while watched");
+    let first = rx.try_recv().expect("a frame is queued while watched").nv12;
     let first_ptr = first.as_ptr() as usize;
 
     tap.shared().recycle_frame(first);
 
     tap.try_offer_video(1920, 1080, 1920, &solid_nv12(1920, 1080, 1920, 30, 160));
-    let second = rx.try_recv().expect("the second frame is queued");
+    let second = rx.try_recv().expect("the second frame is queued").nv12;
     assert_eq!(
         second.as_ptr() as usize,
         first_ptr,
@@ -382,7 +391,7 @@ fn offer_picture_feeds_the_stream_video_and_audio_taps() {
         .video_receiver()
         .try_recv()
         .expect("the video tap got the frame");
-    assert_eq!(frame.len(), OUT_NV12_LEN);
+    assert_eq!(frame.nv12.len(), OUT_NV12_LEN);
     let got = stream
         .shared()
         .audio_receiver()

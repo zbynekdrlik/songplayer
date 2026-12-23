@@ -74,17 +74,17 @@ fn a_disconnect_forgets_everything_of_cg_obs() {
     );
 }
 
-/// #221 L6: the client subscribes to cg OBS's Scenes events (the facade
-/// passes `SceneListChanged` on) and its Outputs events (the #154 stream /
-/// record state); no Transitions any more (cg OBS's transition is no longer
-/// read).
+/// The client subscribes to cg OBS's Outputs events alone (the #154 stream
+/// / record state): no Transitions since #221 L6 (cg OBS's transition is no
+/// longer read), no Scenes since #410 (the facade that passed
+/// `SceneListChanged` on is gone).
 #[test]
-fn the_identify_subscribes_scenes_and_outputs_only() {
+fn the_identify_subscribes_outputs_only() {
     const SCENES: u64 = 1 << 2;
     const TRANSITIONS: u64 = 1 << 4;
     const OUTPUTS: u64 = 1 << 6;
-    assert_eq!(EVENT_SUBSCRIPTIONS, SCENES | OUTPUTS);
-    assert_eq!(EVENT_SUBSCRIPTIONS & TRANSITIONS, 0);
+    assert_eq!(EVENT_SUBSCRIPTIONS, OUTPUTS);
+    assert_eq!(EVENT_SUBSCRIPTIONS & (SCENES | TRANSITIONS), 0);
 }
 
 #[test]

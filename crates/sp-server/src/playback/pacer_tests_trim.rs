@@ -23,6 +23,7 @@ const PART: Part = Part {
     item: None,
     xfade_ms: 0,
     hold_end: false,
+    place: sp_core::fit::Place::Target,
 };
 
 /// Play the 100 s file as an item with `PART`, from `start_ms`.
@@ -139,6 +140,7 @@ fn a_sound_that_was_not_cut_is_not_raised() {
         item: None,
         xfade_ms: 0,
         hold_end: false,
+        place: sp_core::fit::Place::Target,
         trim: Trim {
             start_ms: None,
             end_ms: Some(1_000),
@@ -200,6 +202,7 @@ fn play_slides(at: &[u64], (start, end, fade_ms): (u64, Option<u64>, u64)) -> Pl
         item: None,
         xfade_ms: 0,
         hold_end: false,
+        place: sp_core::fit::Place::Target,
     };
     let producer = Producer::of(Box::new(Slides(at.to_vec(), 0)), 70_000 * 48);
     play_item(producer, (start, part), &[])
@@ -323,6 +326,7 @@ fn a_photo_stands_on_the_grid_to_its_end_point_and_ends_naturally() {
             item: None,
             xfade_ms: 0,
             hold_end: false,
+            place: sp_core::fit::Place::Target,
         };
         let mut producer = Producer::of(Box::new(Photo(false)), 48_000);
         let (from, part) = (0, still);
@@ -397,6 +401,7 @@ fn a_photo_whose_first_picture_comes_late_stands_from_its_start() {
         item: Some(1),
         xfade_ms: 1_000,
         hold_end: false,
+        place: sp_core::fit::Place::Target,
     };
     let video = Video {
         num: 1,

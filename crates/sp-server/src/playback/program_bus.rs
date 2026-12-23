@@ -90,7 +90,6 @@ use crate::playback::program_transition::{
     Window,
 };
 use crate::playback::submit_handoff::{HandoffOutcome, SubmitJob, SubmitQueue};
-use crate::remote::RemoteShared;
 
 /// The program output's NDI source name.
 pub const PROGRAM_NDI_NAME: &str = "SP-program";
@@ -198,6 +197,9 @@ pub struct ProgramHealth {
     pub receivers_polled: bool,
     /// Boundary of the last submitted pair (100 ns); 0 = none yet.
     pub last_stamp_100ns: i64,
+    /// #405: the last boundary served with an NDI sender ATTACHED (100 ns);
+    /// 0 = none yet. The one above moves with no sender too (#357).
+    pub last_wire_stamp_100ns: i64,
     /// #210: how late the sender served its boundaries, per stage.
     pub timing: BoundaryTimingStatus,
     /// #289 step 2: the audio side (`program_audio.rs`).
@@ -228,9 +230,14 @@ impl ProgramStatus {
     /// field or a log line shows the stamp a receiver sees). 0 = none stays 0.
     pub fn on_wire(mut self, fleet: &FleetShift) -> Self {
         self.cut_boundary_100ns = self.cut_boundary_100ns.map(|b| fleet.wire_100ns(b));
-        let last = &mut self.health.last_stamp_100ns;
-        if *last != 0 {
-            *last = fleet.wire_100ns(*last);
+        let health = &mut self.health;
+        for last in [
+            &mut health.last_stamp_100ns,
+            &mut health.last_wire_stamp_100ns,
+        ] {
+            if *last != 0 {
+                *last = fleet.wire_100ns(*last);
+            }
         }
         if let Some(w) = self.transition.active.as_mut() {
             w.start_boundary_100ns = fleet.wire_100ns(w.start_boundary_100ns);
@@ -639,6 +646,11 @@ impl ProgramCore {
         self.health.last_stamp_100ns = stamp_100ns;
     }
 
+    /// #405: that boundary had an NDI sender attached.
+    pub fn record_on_wire(&mut self, stamp_100ns: i64) {
+        self.health.last_wire_stamp_100ns = stamp_100ns;
+    }
+
     /// Latest `SP-program` receiver connection count (#221: turning dark — a
     /// source on program with no receiver — and the first receiver found or
     /// back are logged).
@@ -731,23 +743,21 @@ pub struct ProgramBus {
     input: Arc<NdiInputShared>,
     /// #360: the notebook screen share (source `-3`, `share` on the API).
     share: Arc<crate::screen_share::ShareShared>,
-    /// #213: the Companion remote control's telemetry (`remote` on
-    /// `GET /api/v1/program`).
-    remote: Arc<RemoteShared>,
     /// #223 S2: the `SP-program-MAX` hand-off + telemetry (`max`).
     max: Arc<MaxOut>,
     /// #147: the sender's per-boundary trace (`GET /api/v1/program/trace`).
     trace: Arc<ProgramTrace>,
     /// #228: the item on air + the 911014 burn switch (`program_item.rs`).
     item: Arc<crate::playback::program_item::ProgramItem>,
-    /// #213: serializes [`persist_and_cut`] — the API and the remote control
-    /// can cut concurrently, and the persisted source must be the one cut last.
+    /// #213: serializes [`persist_and_cut`] — two cuts may run concurrently,
+    /// and the persisted source must be the one cut last.
     cut_serial: tokio::sync::Mutex<()>,
     /// #221: what is on air, published on every cut and on the startup
     /// selection (`program_on_air.rs`).
     on_air: watch::Sender<OnAir>,
-    /// #221: one scene switch at a time, in arrival order, across every
-    /// client (`program_switch::switch_scene`).
+    /// #221: one switch at a time, in arrival order, across every client
+    /// (`program_switch::switch_source`: its catalog read, persist and cut
+    /// as one).
     switch_order: tokio::sync::Mutex<()>,
 }
 
@@ -770,7 +780,6 @@ impl ProgramBus {
             outputs: Arc::new(AudioOutputs::new()),
             input: Arc::new(NdiInputShared::default()),
             share: Arc::default(),
-            remote: Arc::new(RemoteShared::default()),
             max: Arc::new(MaxOut::new()),
             trace: Arc::new(ProgramTrace::new()),
             item: Arc::default(),
@@ -793,11 +802,6 @@ impl ProgramBus {
     /// #360: the notebook screen share.
     pub fn share(&self) -> &Arc<crate::screen_share::ShareShared> {
         &self.share
-    }
-
-    /// #213: the remote control's telemetry.
-    pub fn remote(&self) -> &Arc<RemoteShared> {
-        &self.remote
     }
 
     /// #223 S2: the `SP-program-MAX` hand-off and its telemetry.
@@ -892,7 +896,7 @@ impl ProgramBus {
         self.on_air.borrow().clone()
     }
 
-    /// #221: the order of the scene switches (`program_switch`).
+    /// #221: the order of the switches (`program_switch`).
     pub fn switch_order(&self) -> &tokio::sync::Mutex<()> {
         &self.switch_order
     }
@@ -921,6 +925,11 @@ impl ProgramBus {
     /// See [`ProgramCore::record_submitted`].
     pub fn record_submitted(&self, stamp_100ns: i64) {
         self.lock().core.record_submitted(stamp_100ns);
+    }
+
+    /// See [`ProgramCore::record_on_wire`].
+    pub fn record_on_wire(&self, stamp_100ns: i64) {
+        self.lock().core.record_on_wire(stamp_100ns);
     }
 
     /// See [`ProgramCore::set_connections`].

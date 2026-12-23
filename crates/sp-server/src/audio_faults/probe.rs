@@ -14,7 +14,8 @@
 //!   outside a fade) and `ndi_late` (boundaries taken over a slot late, from
 //!   the trace) are risks. Never gated.
 //! - `out:<id>`, every enabled output but the post-deploy probe's own
-//!   (`e2e-…`): `blocks_dropped` (loss). VBAN: `blocks_substituted`,
+//!   (`e2e-…`): `blocks_dropped` and `late_blocks` (losses: a block that
+//!   did not come in time), `thin_margin` (a risk: under 5 ms left). VBAN: `blocks_substituted`,
 //!   `send_error` (losses), each packet over 10 ms late (`late_packet`, a
 //!   risk event). ASIO: `underrun`, `hard_recentre`, `reset`, `resync`,
 //!   `overflow` (frames) and the host going down (`host_down`, a state) are
@@ -129,6 +130,8 @@ fn vban_into(probe: &mut Probe, vban: &VbanStatus) {
     probe.counters.extend([
         Counter::loss(kinds::BLOCKS_SUBSTITUTED, vban.blocks_substituted),
         Counter::loss(kinds::SEND_ERROR, vban.send_errors),
+        Counter::loss(kinds::LATE_BLOCKS, vban.late_blocks),
+        Counter::risk(kinds::THIN_MARGIN, vban.thin_margins),
     ]);
     let late = vban
         .late_events
@@ -146,6 +149,8 @@ fn vban_into(probe: &mut Probe, vban: &VbanStatus) {
 fn asio_into(probe: &mut Probe, asio: &AsioStatus) {
     probe.counters.extend([
         Counter::loss(kinds::UNDERRUN, asio.underruns),
+        Counter::loss(kinds::LATE_BLOCKS, asio.late_blocks),
+        Counter::risk(kinds::THIN_MARGIN, asio.thin_margins),
         Counter::loss(kinds::HARD_RECENTRE, asio.hard_recentres),
         Counter::loss(kinds::RESET, asio.resets),
         Counter::loss(kinds::RESYNC, asio.resyncs),
@@ -167,6 +172,7 @@ fn dante_into(probe: &mut Probe, dante: &DanteFigures) {
     probe.counters.retain(|c| c.kind != kinds::OVERLOAD);
     probe.counters.extend([
         Counter::loss(kinds::PUMP_MISSED, dante.pump_missed),
+        Counter::loss(kinds::TX_SEND_ERROR, dante.tx_send_errors),
         Counter::risk(kinds::PUMP_OVERRUN, dante.pump_overruns),
     ]);
 }

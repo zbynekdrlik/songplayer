@@ -1,0 +1,225 @@
+# #357: after NDIlib_destroy + NDIlib_initialize in the SAME process, does
+# the NDI runtime bind the PC's CURRENT addresses, one added after the first
+# init included? The one unproven premise of the #357 design (issue comment
+# 7845335716), proven or refuted here before any code rests on it.
+#
+# A GitHub-hosted Windows runner only: the probe step adds an address to the
+# runner's own adapter, which must never happen on a production PC (never a
+# self-hosted runner of the production boxes). Not part of ci.yml's Gate;
+# it deploys nothing.
+#
+# The probe is crates/sp-ndi/examples/ndi_rebind_probe.rs: one JSON line per
+# phase with the local addresses of its own UDP 5353 sockets (the NDI
+# runtime's own mDNS). The verdict, the probe step's last lines:
+# - PROVEN: the first report (before the address existed) holds a specific
+#   address but not the probe address, the report after the address was
+#   added but before the re-init lacks it too, and the report after
+#   NDIlib_destroy + NDIlib_initialize holds it;
+# - REFUTED: the report after the re-init lacks it;
+# - SELF-FOLLOWS: the runtime took the address up with no re-init (the
+#   re-init would be needless: a finding, failed so it is read);
+# - INCONCLUSIVE: no specific 5353 address in the first report.
+# Every outcome but PROVEN fails the job. Both sets are printed either way.
+name: NDI re-bind probe
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - ".github/workflows/ndi-rebind-probe.yml"
+      - "crates/sp-ndi/examples/ndi_rebind_probe.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ndi-rebind-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The NDI SDK header's NDILIB_REDIST_URL (http://ndi.link/NDIRedistV6)
+  # redirects here (read 18.12.2026): NDI 6 Runtime 6.4.0.2, an Inno Setup
+  # 6.1.0 installer. A new build at the URL fails the sha256 check: check it,
+  # then pin its sha256 here.
+  NDI_RUNTIME_URL: https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20Runtime.exe
+  NDI_RUNTIME_SHA256: 5972CCA54649039318FF5F167FD9940270CAFC09678B01E0C35695382270A144
+  # TEST-NET-1 (RFC 5737): never routed, never anyone's address.
+  PROBE_ADDRESS: 192.0.2.77
+
+jobs:
+  probe:
+    name: NDI re-bind probe (hosted Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the NDI 6 runtime (silent)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $installer = Join-Path $env:RUNNER_TEMP 'ndi-6-runtime.exe'
+          $log = Join-Path $env:RUNNER_TEMP 'ndi-6-runtime-install.log'
+          Invoke-WebRequest -Uri $env:NDI_RUNTIME_URL -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 10
+          $sha = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($sha -ne $env:NDI_RUNTIME_SHA256) {
+            throw "the NDI runtime installer reads sha256 $sha, pinned $($env:NDI_RUNTIME_SHA256): NDI published another build at that URL - check it, then pin its sha256"
+          }
+          Write-Host "NDI runtime installer $((Get-Item -LiteralPath $installer).VersionInfo.ProductVersion), sha256 $sha"
+          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=$log") -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 | Write-Host }
+            throw "the NDI runtime installer exited $($install.ExitCode)"
+          }
+          $dir = [Environment]::GetEnvironmentVariable('NDI_RUNTIME_DIR_V6', 'Machine')
+          if ([string]::IsNullOrWhiteSpace($dir)) { throw 'the NDI runtime installer set no machine NDI_RUNTIME_DIR_V6' }
+          $dll = Join-Path $dir 'Processing.NDI.Lib.x64.dll'
+          if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw "NDI_RUNTIME_DIR_V6 is $dir, which holds no Processing.NDI.Lib.x64.dll" }
+          Write-Host "NDI runtime: $dll, version $((Get-Item -LiteralPath $dll).VersionInfo.FileVersion)"
+          # This job's environment was read before the install: hand it on.
+          Add-Content -Path $env:GITHUB_ENV -Value "NDI_RUNTIME_DIR_V6=$dir"
+
+      - name: Build the probe
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked -p sp-ndi --example ndi_rebind_probe
+          if ($LASTEXITCODE -ne 0) { throw "cargo build exited $LASTEXITCODE" }
+
+      - name: Probe a re-init against an address added after the first init
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $address = $env:PROBE_ADDRESS
+          $probeExe = Join-Path $env:GITHUB_WORKSPACE 'target\debug\examples\ndi_rebind_probe.exe'
+          $marker = Join-Path $env:RUNNER_TEMP 'ndi-rebind-probe.marker'
+          if (-not (Test-Path -LiteralPath $probeExe -PathType Leaf)) { throw "no probe at $probeExe" }
+          if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
+
+          # One JSON line of the probe, its phase checked; bounded.
+          function Read-Report([System.Diagnostics.Process]$Probe, [string]$Phase, [int]$TimeoutSec) {
+            $read = $Probe.StandardOutput.ReadLineAsync()
+            if (-not $read.Wait($TimeoutSec * 1000)) { throw "no '$Phase' report from the probe within $TimeoutSec s" }
+            $text = $read.Result
+            if ($null -eq $text) { throw "the probe's output ended before its '$Phase' report" }
+            Write-Host "probe: $text"
+            $report = $text | ConvertFrom-Json
+            if ($report.phase -ne $Phase) { throw "expected the probe's '$Phase' report, read '$($report.phase)'" }
+            return $report
+          }
+
+          # Windows' own view of a process's IPv4 UDP 5353 sockets.
+          function Get-Mdns([int]$ProcessId) {
+            return @(Get-NetUDPEndpoint |
+              Where-Object { $_.OwningProcess -eq $ProcessId -and $_.LocalPort -eq 5353 -and $_.LocalAddress -notlike '*:*' } |
+              ForEach-Object { $_.LocalAddress } | Sort-Object -Unique)
+          }
+
+          # The adapter of the default route: the runner's own LAN.
+          $routes = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Sort-Object -Property RouteMetric)
+          if ($routes.Count -eq 0) { throw 'no IPv4 default route on the runner' }
+          $ifIndex = $routes[0].InterfaceIndex
+          $adapter = Get-NetAdapter -InterfaceIndex $ifIndex
+          if ("$($adapter.Status)" -ne 'Up') { throw "the default route's adapter $($adapter.Name) is $($adapter.Status), not Up" }
+          $ipInterface = Get-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4
+          $ownAddresses = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 | ForEach-Object { $_.IPAddress })
+          Write-Host "adapter: $($adapter.Name) ($($adapter.InterfaceDescription)), ifIndex $ifIndex, DHCP $($ipInterface.Dhcp), IPv4 $($ownAddresses -join ', ')"
+          if ($ownAddresses -contains $address) { throw "$address is on the adapter before the probe started" }
+          Get-NetIPAddress -AddressFamily IPv4 | Sort-Object -Property InterfaceIndex |
+            Format-Table -AutoSize InterfaceIndex, InterfaceAlias, IPAddress, PrefixLength, PrefixOrigin, AddressState | Out-String | Write-Host
+
+          $start = [System.Diagnostics.ProcessStartInfo]::new($probeExe)
+          $start.ArgumentList.Add($marker)
+          $start.ArgumentList.Add($address)
+          $start.UseShellExecute = $false
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
+          $probe = [System.Diagnostics.Process]::Start($start)
+          $probeErr = $probe.StandardError.ReadToEndAsync()
+          try {
+            $initial = Read-Report $probe 'initial' 90
+            # Compared on the specific addresses only. The wildcard 0.0.0.0:5353
+            # is shared with the DNS client's own mDNS socket, and
+            # Get-NetUDPEndpoint lists one owner per address and port (run
+            # 50332385861: the probe's 0.0.0.0:5353 read as another process's).
+            $windowsInitial = @(Get-Mdns $probe.Id | Where-Object { $_ -ne '0.0.0.0' })
+            $probeInitial = @($initial.mdns | Where-Object { $_ -ne '0.0.0.0' } | Sort-Object -Unique)
+            if (($windowsInitial -join ',') -ne ($probeInitial -join ',')) {
+              throw "the probe's own read of its specific 5353 sockets ($($probeInitial -join ', ')) is not Windows' (Get-NetUDPEndpoint: $($windowsInitial -join ', '))"
+            }
+
+            # A static address beside the DHCP lease: New-NetIPAddress alone
+            # would switch DHCP off on the adapter and take the runner's own
+            # address with it.
+            & netsh interface ipv4 set interface "interface=$ifIndex" dhcpstaticipcoexistence=enabled
+            if ($LASTEXITCODE -ne 0) { throw "netsh could not let DHCP and a static address coexist on ifIndex $ifIndex (exit $LASTEXITCODE)" }
+            $null = New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address -PrefixLength 24 -SkipAsSource $false -PolicyStore ActiveStore
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ($true) {
+              $state = "$((Get-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address).AddressState)"
+              if ($state -eq 'Preferred') { break }
+              if ([DateTime]::UtcNow -gt $deadline) { throw "$address is still $state after 30 s, never Preferred" }
+              Start-Sleep -Milliseconds 250
+            }
+            $ipInterfaceAfter = Get-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4
+            $addressesAfter = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 | ForEach-Object { $_.IPAddress })
+            Write-Host "after the add: DHCP $($ipInterfaceAfter.Dhcp), IPv4 $($addressesAfter -join ', ')"
+            if ("$($ipInterfaceAfter.Dhcp)" -ne "$($ipInterface.Dhcp)") { throw "adding $address turned DHCP $($ipInterface.Dhcp) into $($ipInterfaceAfter.Dhcp)" }
+            foreach ($own in $ownAddresses) {
+              if ($addressesAfter -notcontains $own) { throw "adding $address took $own off the adapter" }
+            }
+            Set-Content -LiteralPath $marker -Value 'added'
+
+            $null = Read-Report $probe 'marker' 150
+            $beforeReinit = Read-Report $probe 'before_reinit' 60
+            $reinit = Read-Report $probe 'reinit' 120
+            $afterReinit = Read-Report $probe 'after_reinit' 90
+            $windowsAfter = @(Get-Mdns $probe.Id)
+            $found = Read-Report $probe 'find' 60
+            if (-not $probe.WaitForExit(30000)) { throw 'the probe did not exit within 30 s of its last report' }
+            if ($probe.ExitCode -ne 0) { throw "the probe exited $($probe.ExitCode)" }
+          } finally {
+            if (-not $probe.HasExited) {
+              $probe.Kill($true)
+              $null = $probe.WaitForExit(10000)
+            }
+            if ($probeErr.Wait(10000)) {
+              if ($probeErr.Result) { Write-Host "probe stderr:"; Write-Host $probeErr.Result }
+            } else {
+              Write-Host 'probe stderr: not read within 10 s'
+            }
+          }
+
+          $initialMdns = @($initial.mdns)
+          $beforeMdns = @($beforeReinit.mdns)
+          $afterMdns = @($afterReinit.mdns)
+          $sources = @($found.sources | ForEach-Object { "$($_.name) at $($_.url)" })
+          Write-Host '--- the NDI runtime''s mDNS (UDP 5353) sockets in the probe, by local address ---'
+          Write-Host "first report, before $address existed (settled: $($initial.settled)): $($initialMdns -join ', ')"
+          Write-Host "after $address was added, before the re-init: $($beforeMdns -join ', ')"
+          Write-Host "after NDIlib_destroy + NDIlib_initialize ($($reinit.destroy_initialize_ms) ms): $($afterMdns -join ', ')"
+          Write-Host "  Get-NetUDPEndpoint then: $($windowsAfter -join ', ')"
+          Write-Host "NDIlib_find after the re-init lists: $($sources -join '; ')"
+
+          $specific = @($initialMdns | Where-Object { $_ -ne '0.0.0.0' })
+          if ($specific.Count -eq 0) {
+            throw 'INCONCLUSIVE: the first report holds no specific 5353 address, so it cannot show which addresses the runtime bound'
+          }
+          if ($initialMdns -contains $address) {
+            throw "INCONCLUSIVE: the first report already holds $address"
+          }
+          if ($beforeMdns -contains $address) {
+            throw "SELF-FOLLOWS: the runtime bound $address with NO re-init - the #357 re-init would be needless"
+          }
+          if ($afterMdns -notcontains $address) {
+            throw "REFUTED: after NDIlib_destroy + NDIlib_initialize the runtime's 5353 sockets do not hold $address"
+          }
+          Write-Host "PROVEN: the runtime bound $address only after NDIlib_destroy + NDIlib_initialize in the same process"

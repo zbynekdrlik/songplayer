@@ -34,6 +34,17 @@ consumer derives the stem names from the CURRENT audio, so:
 
 Design record: #136 comment 5894034820.
 
+## The two files of a cached song
+
+- `{song}_{artist}_{video_id}_normalized[_gf]_video.mp4`: the YouTube video stream copied, never
+  re-encoded. `_gf` marks a title that Gemini did not resolve.
+- `{song}_{artist}_{video_id}_normalized[_gf]_audio.flac`: the YouTube Opus audio decoded, two-pass
+  loudnorm to -14 LUFS, encoded to FLAC once. The signal stays lossless from here on.
+- `MediaFoundationVideoReader` (Windows) reads the video and `SymphoniaAudioReader` (any platform) the
+  audio; `SplitSyncedDecoder` keeps them together with the audio as the master clock, 40 ms tolerance.
+- At start `startup::self_heal_cache` deletes old single-file `.mp4` songs and half pairs that no DB row
+  records, and links complete pairs to their rows.
+
 ## The set
 
 - A song = the video + the audio (the DB's `file_path` / `audio_file_path`)

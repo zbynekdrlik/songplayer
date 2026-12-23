@@ -5,6 +5,7 @@ pub mod audio; // #233: GET /api/v1/audio/asio-drivers (the ASIO driver list)
 pub mod audio_faults; // #257: GET /api/v1/audio/faults (the audio fault ledger)
 pub mod blocked; // #265: GET/POST /api/v1/blocked + DELETE /api/v1/blocked/{youtube_id}
 pub mod compression; // #387: gzip for the API's JSON answers (a 1 Mb/s link)
+pub mod control_ws; // #410: GET /api/v1/control/ws (the program pushed to a controller)
 pub mod dabing; // #180 dubbing D1
 pub mod dabing_probe; // #232 unit 2: POST /api/v1/dabing/probe (the live Live Translate gate)
 pub mod diag; // #223 S0: POST /api/v1/diag/decode-bench
@@ -15,6 +16,7 @@ pub mod lyrics_g35t; // #144: POST /api/v1/lyrics/g35t/probe (the live g35t gate
 pub mod metadata; // #136: status.metadata + POST /api/v1/metadata/probe
 pub mod mix; // #184 round G — the ONE live mixer console
 pub mod mix_apply; // #184 live-first mix apply seam
+pub mod ndi_runtime; // #357: POST /api/v1/program/ndi-reinit + GET …/ndi-runtime (live A/B)
 pub mod playlist_audio; // #242: GET/PUT /api/v1/playlists/{id}/audio (own volume + EQ)
 pub mod presentations; // #362: /api/v1/presentations
 pub mod preview;
@@ -240,6 +242,11 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         )
         // #209: the program bus — SongPlayer's own NDI `SP-program` (master switcher).
         .route("/api/v1/program", axum::routing::get(program::get_program))
+        // #410: the program's state pushed to a controller (Companion).
+        .route(
+            "/api/v1/control/ws",
+            axum::routing::get(control_ws::control_ws),
+        )
         .route(
             "/api/v1/program/cut",
             axum::routing::post(program::post_program_cut),
@@ -253,6 +260,20 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/program/burn",
             axum::routing::post(program::post_program_burn),
+        )
+        // #407: NDI SP-program with or without its alpha (in memory, default on).
+        .route(
+            "/api/v1/program/ndi-alpha",
+            axum::routing::post(program::post_program_ndi_alpha),
+        )
+        // #357: one re-init of the NDI runtime, for the live A/B (never automatic).
+        .route(
+            "/api/v1/program/ndi-reinit",
+            axum::routing::post(ndi_runtime::post_ndi_reinit),
+        )
+        .route(
+            "/api/v1/program/ndi-runtime",
+            axum::routing::get(ndi_runtime::get_ndi_runtime),
         )
         // #243: a deploy quiesces the Spout senders before it kills SongPlayer.
         .route(
@@ -341,6 +362,17 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/video-upgrade",
             axum::routing::get(video_upgrade::status).post(video_upgrade::upgrade),
         )
+        // #405: dcontroller's rig-service contract (`docs/rig-service.md`)
+        .route("/api/status", axum::routing::get(crate::rig::get_status))
+        .route(
+            "/api/config",
+            axum::routing::get(crate::rig::get_config)
+                .put(crate::rig::put_config)
+                .layer(axum::extract::DefaultBodyLimit::max(crate::rig::BODY_LIMIT)),
+        )
+        .route("/api/schema", axum::routing::get(crate::rig::get_schema))
+        .route("/api/sources", axum::routing::get(crate::rig::get_sources))
+        .route("/api/state", axum::routing::put(crate::rig::put_state))
         // WebSocket
         // #360: the notebook screen share (source -3).
         .route(
@@ -429,6 +461,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/presentations/{id}/items/{item}/end",
             axum::routing::put(presentations::set_end),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/fit",
+            axum::routing::put(presentations::set_fit),
         )
         .route(
             "/api/v1/presentations/{id}/items/{item}/thumb",

@@ -121,6 +121,12 @@ pub struct StatusResponse {
     /// #355: which set of playlist sounds plays, PP's last push (`routes_status`).
     #[serde(default)]
     pub audio_fx_profile: sp_core::audio_fx_profile::FxProfileStatus,
+    /// #404: this node's own HTTPS on :443 (`crate::web_tls`).
+    #[serde(default)]
+    pub web_tls: sp_core::web_tls::WebTlsStatus,
+    /// #317: the GPU's clocks held while video plays (`playback::gpu_clocks`).
+    #[serde(default)]
+    pub gpu_clocks: sp_core::gpu_clocks::GpuClocksStatus,
 }
 
 // #136 / #223 S3b: moved to `routes_status` for the 1000-line cap.
@@ -762,6 +768,8 @@ pub async fn status(State(state): State<AppState>) -> impl IntoResponse {
         data_size: crate::data_size::current(),
         dante_refusals: crate::dante_guard::global().refusals(),
         audio_fx_profile: super::routes_status::audio_fx_profile(&state.pool).await,
+        web_tls: crate::web_tls::global().status(),
+        gpu_clocks: crate::playback::gpu_clocks::global().current(),
     })
 }
 

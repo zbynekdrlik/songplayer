@@ -24,6 +24,8 @@ use sp_ndi::test_util::{MockNdiReceiveBackend, MockVideoFrame};
 
 #[path = "ndi_input_tests_fhd.rs"]
 mod fhd;
+#[path = "ndi_input_tests_follow.rs"]
+mod follow; // #357
 #[path = "ndi_input_tests_lifecycle.rs"]
 mod lifecycle;
 #[path = "ndi_input_tests_pool.rs"]

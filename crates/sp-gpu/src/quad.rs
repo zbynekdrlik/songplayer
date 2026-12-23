@@ -100,15 +100,21 @@ pub fn ndc_rect(place: Placement, width: u32, height: u32) -> [f32; 4] {
 }
 
 /// #267: the part of the picture a quad placed by `fill` shows, in texture
-/// coordinates `[left, top, right, bottom]`: every column, and rows
+/// coordinates `[left, top, right, bottom]`: columns `crop_left..crop_left +
+/// w` of the `scaled_w` columns (#392 gap 3: a cover cuts its sides) and rows
 /// `crop_top..crop_top + h` of the `scaled_h` rows the picture was scaled
 /// to, as fractions of them. A whole picture ([`Fill::whole`]) is exactly
-/// `[0, 0, 1, 1]`; a degenerate one (no rows) reads `[0, 0, 1, 0]` (its
-/// quad covers nothing).
+/// `[0, 0, 1, 1]`; a degenerate one (no columns, no rows) reads `[0, 0, 0,
+/// 0]` (its quad covers nothing).
 pub fn uv_rect(fill: Fill) -> [f32; 4] {
-    let rows = f64::from(fill.scaled_h.max(1));
-    let v = |row: u32| (f64::from(row) / rows) as f32;
-    [0.0, v(fill.crop_top), 1.0, v(fill.crop_top + fill.place.h)]
+    let edge = |at: u32, of: u32| (f64::from(at) / f64::from(of.max(1))) as f32;
+    let (place, w, h) = (fill.place, fill.scaled_w, fill.scaled_h);
+    [
+        edge(fill.crop_left, w),
+        edge(fill.crop_top, h),
+        edge(fill.crop_left + place.w, w),
+        edge(fill.crop_top + place.h, h),
+    ]
 }
 
 /// #279 P2: `uv` (the part of a `picture`-sized picture a quad shows,

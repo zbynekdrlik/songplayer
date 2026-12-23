@@ -1,8 +1,8 @@
 //! Smoke test that the shared `FakeObsServer` harness performs the OBS
 //! WebSocket 5.x Hello/Identify/Identified handshake correctly.
 //!
-//! This is the foundation for the OBS client's integration tests
-//! (`remote_control.rs`, `obs_reconnect.rs`).
+//! This is the foundation for the OBS client's integration test
+//! (`obs_reconnect.rs`).
 
 mod common;
 
@@ -130,8 +130,7 @@ async fn fake_obs_server_pushes_events() {
         .unwrap();
     let _identified = read_next_json(&mut read).await.unwrap();
 
-    // Push cg OBS's scene list from the server side (the one event the
-    // remote-control facade passes on).
+    // Push an event from the server side (the harness's `push_event`).
     server
         .push_event(
             "SceneListChanged",

@@ -19,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Serialize;
+use sp_core::fit::Place;
 use tracing::warn;
 
 use crate::error::GpuError;
@@ -282,7 +283,7 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
         handle: written.handle,
         keep: written.keep,
     });
-    GpuFrame(inner, false)
+    GpuFrame(inner, Place::Target)
 }
 
 /// One decoded picture in a ring slot (VRAM), shared by `Arc`: a clone is a
@@ -290,11 +291,11 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
 /// lives the slot is not written again; the last one's drop frees it. The
 /// [`id`](Self::id) names the picture: no two frames of a process share one,
 /// so it labels the picture for the compositor (sp-server's `PictureIds`).
-/// #388: the second field marks it to be placed WHOLE on every target
-/// ([`into_whole`](Self::into_whole)), the mark a CPU picture carries in
-/// its own `Nv12Picture::whole`.
+/// #388 / #392 gap 3: the second field is how it is placed on every target
+/// ([`into_placed`](Self::into_placed)), the mark a CPU picture carries in
+/// its own `Nv12Picture::place`.
 #[derive(Clone)]
-pub struct GpuFrame(Arc<FrameInner>, bool);
+pub struct GpuFrame(Arc<FrameInner>, Place);
 
 struct FrameInner {
     core: Arc<RingCore>,
@@ -358,23 +359,24 @@ impl GpuFrame {
     }
 
     /// Whether `other` is a clone of this frame (an `Arc` identity; the
-    /// whole mark aside).
+    /// placement aside).
     pub fn ptr_eq(&self, other: &GpuFrame) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// #388: this frame marked to be placed WHOLE on every target: a
-    /// presentation photo's picture decoded GPU-resident (`video_decode` =
-    /// gpu), which `SP-program-MAX` must aspect-fit as it does the CPU
-    /// picture of the same photo, never fill its width with (#267). The
+    /// #388 / #392 gap 3: this frame placed by `place` on every target: a
+    /// presentation item's picture decoded GPU-resident (`video_decode` =
+    /// gpu), which every target must place as it does the CPU picture of the
+    /// same item (a photo whole, never MAX's fill of its width, #267). The
     /// same slot and id: a clone, not another picture.
-    pub fn into_whole(self) -> Self {
-        GpuFrame(self.0, true)
+    pub fn into_placed(self, place: Place) -> Self {
+        GpuFrame(self.0, place)
     }
 
-    /// #388: whether it is placed whole on every target
-    /// ([`into_whole`](Self::into_whole)).
-    pub fn is_whole(&self) -> bool {
+    /// #388 / #392 gap 3: how it is placed on every target
+    /// ([`into_placed`](Self::into_placed); a decoded frame: the target's
+    /// own rule).
+    pub fn place(&self) -> Place {
         self.1
     }
 
@@ -403,7 +405,7 @@ impl fmt::Debug for GpuFrame {
             .field("height", &self.0.size.1)
             .field("ring", &self.0.core.id())
             .field("slot", &self.0.slot)
-            .field("whole", &self.1)
+            .field("place", &self.1)
             .finish()
     }
 }

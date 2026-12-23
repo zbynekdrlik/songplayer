@@ -2,8 +2,8 @@ use super::{
     AUDIO_FRAME_BYTES, FrameError, HEADER_LEN, Hello, HelloError, KIND_AUDIO, KIND_VIDEO_DELTA,
     KIND_VIDEO_KEY, MAX_FRAME_BYTES, MAX_NAME_CHARS, SOUND_NOTE_SK, STATE_BUFFERING, STATE_IDLE,
     STATE_PLAYING, STATE_REFILLING, ShareFrame, ShareStatus, cut_back_label_sk, cut_back_target,
-    encode_frame, parse_frame, parse_hello, pcm_s16_to_f32, program_line_sk, remember_back,
-    state_sk, status_line_sk, underruns_sk,
+    encode_frame, insecure_sk, parse_frame, parse_hello, pcm_s16_to_f32, program_line_sk,
+    remember_back, state_sk, status_line_sk, underruns_sk,
 };
 
 #[test]
@@ -361,4 +361,17 @@ fn the_sound_note_names_the_jack_and_full_volume() {
     assert!(SOUND_NOTE_SK.contains("jack"));
     assert!(SOUND_NOTE_SK.contains("100 %"));
     assert!(SOUND_NOTE_SK.contains("celej obrazovke"));
+}
+
+/// #404: the page names this node's own https address, never another's.
+#[test]
+fn the_insecure_text_names_the_nodes_own_https_address() {
+    assert_eq!(
+        insecure_sk(Some("sppp.example.org")),
+        "Zdieľanie funguje len cez https adresu (sppp.example.org) — na http adrese ho prehliadač nepovolí."
+    );
+    assert_eq!(
+        insecure_sk(None),
+        "Zdieľanie funguje len cez https adresu — na http adrese ho prehliadač nepovolí."
+    );
 }

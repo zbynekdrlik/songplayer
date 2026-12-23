@@ -18,6 +18,7 @@ mod embedded_scripts; // #207: the Python tool scripts a worker writes into tool
 mod engine_command;
 mod engine_dispatch;
 pub use engine_command::EngineCommand;
+pub mod exit_wait; // #404, #317: the exit's bounded wait for a task that puts something back
 pub mod gemini_api; // #136: the Gemini key-list contract every Gemini caller shares
 pub mod log_rotate; // #261: the crash records and the ASIO host's log rotate to .1 at 10 MiB
 pub mod lyrics;
@@ -35,9 +36,9 @@ pub mod presentation; // #362: prepared images / videos / MP3s / YouTube played 
 pub mod presenter;
 pub mod process_start; // #196: process-start instant for /api/v1/status.uptime_s
 pub mod prod_env; // #233: the production environment (edition, Defender, firewall) guard
-pub mod remote; // #213: the Companion remote control (obs-websocket 5 subset → program bus)
 pub mod reprocess;
 pub mod resolume;
+pub mod rig; // #405: dcontroller's rig-service contract (/api/status, /api/config, …)
 pub mod screen_share; // #360: a notebook's screen + sound as program source -3
 pub mod shutdown;
 mod song_input; // #136: a stem / dub job's input, re-read after the heavy slot
@@ -51,6 +52,7 @@ mod tools_ready; // #144: publish the ready tools, then the slow follow-ups
 pub mod ui_usage; // #256: the dashboard's usage log - its 400-day prune
 pub mod video_upgrade; // #223 S11: a cached song's video upgraded in place
 pub mod wall; // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
+pub mod web_tls; // #404: the same router over this node's own TLS on :443 (Let's Encrypt)
 
 pub use panic_hook::install_panic_hook;
 
@@ -669,8 +671,8 @@ pub async fn start(
         }
     });
 
-    // 7. OBS WebSocket client (#221 L6: no scene detection; it serves the
-    // facade's forwards and manual press, and the title text).
+    // 7. OBS WebSocket client (#221 L6: no scene detection; #410: no facade;
+    // it sends the title text and keeps the stream/record state).
     let obs_side = obs_bridge::start_obs(&pool, &obs_state, &shutdown_tx).await?;
 
     // 8. Reprocess worker — on the SAME metadata chain as the download worker
@@ -700,12 +702,13 @@ pub async fn start(
     crate::stems::control::init_from_settings(&pool).await;
     // #223 S3b: `video_hw_decode` applied before any pipeline opens a song.
     crate::playback::video_decode::start(&pool, &shutdown_tx).await;
+    // #317: the GPU's clocks held while anything plays; freed at the exit.
+    let clocks = playback::gpu_clocks::start(&pool, &ndi_health_registry, &shutdown_tx);
 
     // 10. Playback engine (bridges API commands to the engine state machine)
     let mut engine = playback::PlaybackEngine::new(playback::PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: config.cache_dir.clone(),
-        obs_event_tx: obs_side.event_tx,
         obs_cmd_tx: obs_side.cmd_tx,
         resolume_tx: resolume_cmd_tx,
         ws_event_tx: event_tx.clone(),
@@ -783,6 +786,7 @@ pub async fn start(
     // 11. Axum HTTP server
     // #384: the imports an earlier run left go on once the tools are ready.
     api::presentations::spawn_resume(state.clone());
+    let data_dir = config.data_dir();
     let router = api::router(state, config.dist_dir).merge(peer::router(exchange));
     let listener = {
         use socket2::{Domain, Socket, Type};
@@ -792,17 +796,18 @@ pub async fn start(
         socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], config.port)).into())?;
         socket.listen(128)?;
         let tcp = tokio::net::TcpListener::from_std(socket.into())?;
-        dante_guard::GuardedListener::new(
-            tcp,
-            dante_guard::global().clone(),
-            dante_guard::Which::Http,
-        )
+        let (guard, side) = (dante_guard::global().clone(), dante_guard::Side::Http);
+        dante_guard::GuardedListener::new(tcp, guard, side)
     };
     dante_guard::start(pool.clone(), shutdown_tx.subscribe()); // #255: the refused set, every 10 s
+    // #404: the same router on :443 under this node's public name (none = off).
+    let https_stop = shutdown_rx.resubscribe();
+    let https = web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);
     info!(port = config.port, "HTTP server listening");
 
     // Serve with graceful shutdown
-    axum::serve(listener, router)
+    let service = router.into_make_service_with_connect_info::<rig::caller::Caller>();
+    axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             let _ = shutdown_rx.recv().await;
             info!("shutdown signal received, stopping HTTP server");
@@ -814,6 +819,10 @@ pub async fn start(
     // awaits it, and the process must not end under a Spout lock.
     let _ = shutdown_tx.send(());
     playback::program_max::stop_and_wait(program_max, playback::program_max::MAX_STOP_WAIT).await;
+    exit_wait::wait_ended("gpu clocks", clocks, playback::gpu_clocks::EXIT_WAIT).await;
+    // #404: it was told to stop with :8920; a certificate attempt it cut off
+    // still removes its DNS record.
+    exit_wait::wait_ended("https", https, web_tls::EXIT_WAIT).await;
     info!("server stopped");
 
     Ok(())

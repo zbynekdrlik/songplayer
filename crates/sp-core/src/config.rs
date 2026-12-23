@@ -42,18 +42,25 @@ pub const SETTING_NDI_INPUT_ENABLED: &str = "ndi_input_enabled";
 /// cg OBS's manual-scene NDI output). Empty = nothing to receive.
 pub const SETTING_NDI_INPUT_SOURCE: &str = "ndi_input_source";
 
-/// #213 (C of EPIC #174): the Companion-compatible remote control, an
-/// obs-websocket 5 subset SongPlayer serves on its own port. `"true"` listens;
-/// anything else (or absent) = off, the default.
-pub const SETTING_REMOTE_WS_ENABLED: &str = "remote_ws_enabled";
-/// #213: the remote control's TCP port ([`DEFAULT_REMOTE_WS_PORT`] when absent
-/// or not a port).
-pub const SETTING_REMOTE_WS_PORT: &str = "remote_ws_port";
-/// #213: the optional remote-control password. Set = the obs-websocket 5
-/// SHA-256 challenge auth; empty = no auth.
-pub const SETTING_REMOTE_WS_PASSWORD: &str = "remote_ws_password";
-/// #213: the default remote-control port, next to cg OBS's own 4455.
-pub const DEFAULT_REMOTE_WS_PORT: u16 = 4456;
+/// #410: the settings of the deleted #213 remote control (an obs-websocket
+/// 5 subset SongPlayer served on :4456; Companion now uses SongPlayer's HTTP
+/// API, `docs/control-api.md`). V54 deleted their rows; a settings PATCH
+/// refuses them ([`checked_retired_remote`]), so nothing re-creates them.
+pub const RETIRED_REMOTE_SETTINGS: [&str; 3] =
+    ["remote_ws_enabled", "remote_ws_port", "remote_ws_password"];
+
+/// #410: a settings PATCH value for `key`: one of [`RETIRED_REMOTE_SETTINGS`]
+/// is refused with the reason (it names the key, never the value); any other
+/// key passes as it is.
+pub fn checked_retired_remote(key: &str, value: &str) -> Result<String, String> {
+    if RETIRED_REMOTE_SETTINGS.contains(&key) {
+        return Err(format!(
+            "{key} is no longer a setting: the obs-websocket remote control is gone, \
+             Companion uses SongPlayer's HTTP API (docs/control-api.md)"
+        ));
+    }
+    Ok(value.to_string())
+}
 
 /// #215: the transition every program cut uses: `fade` or `cut`; anything
 /// else (or absent) is the default fade of [`SETTING_PROGRAM_TRANSITION_MS`].
@@ -63,6 +70,8 @@ pub const SETTING_PROGRAM_TRANSITION: &str = "program_transition";
 pub const SETTING_PROGRAM_TRANSITION_MS: &str = "program_transition_ms";
 /// #215: the default fade length (9 slots of the 30 fps grid).
 pub const DEFAULT_PROGRAM_TRANSITION_MS: u32 = 300;
+/// #405: the shortest fade length a stored value names.
+pub const MIN_PROGRAM_TRANSITION_MS: u32 = 1;
 /// #215: the longest fade `SP-program` makes (300 slots of the 30 fps grid); a
 /// longer duration is clamped to it.
 pub const MAX_PROGRAM_TRANSITION_MS: u32 = 10_000;
@@ -72,7 +81,7 @@ pub const MAX_PROGRAM_TRANSITION_MS: u32 = 10_000;
 /// ONE rule the server and the Nastavenia form share.
 pub fn program_transition_ms(raw: Option<&str>) -> u32 {
     raw.and_then(|v| v.trim().parse::<u32>().ok())
-        .filter(|&ms| ms != 0)
+        .filter(|&ms| ms >= MIN_PROGRAM_TRANSITION_MS)
         .unwrap_or(DEFAULT_PROGRAM_TRANSITION_MS)
 }
 
@@ -278,7 +287,7 @@ pub fn program_video_quiet_to_us(raw: Option<&str>) -> u64 {
 
 /// A stored phase in ms as µs: from 0 up to (not including) 1000 ms,
 /// rounded to the µs; anything else is `default`.
-fn phase_ms_as_us(raw: Option<&str>, default: u64) -> u64 {
+pub(crate) fn phase_ms_as_us(raw: Option<&str>, default: u64) -> u64 {
     raw.and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|ms| (0.0..1000.0).contains(ms))
         .map_or(default, |ms| (ms * 1000.0).round() as u64)
@@ -426,7 +435,7 @@ pub const SECRET_SETTINGS: &[&str] = &[
     SETTING_GEMINI_API_KEY,
     SETTING_OBS_WEBSOCKET_PASSWORD,
     SETTING_PEER_API_KEY,
-    SETTING_REMOTE_WS_PASSWORD,
+    crate::web_tls::SETTING_ACME_CF_TOKEN, // #404
 ];
 
 /// #229: a setting NAMED like a credential is secret too, listed or not: the
@@ -451,7 +460,7 @@ pub const PROGRAM_INPUT_LABEL: &str = "OBS manuál";
 /// source ever offers under it, so the bus fills every boundary with its
 /// standby pair (black + silence).
 pub const PROGRAM_BLANK_ID: i64 = -2;
-/// #245: Blank's scene name (the facade, Companion) and its dashboard label.
+/// #245: Blank's scene name (the one resolver's) and its dashboard label.
 pub const PROGRAM_BLANK_LABEL: &str = "Blank";
 /// #360: the program-bus source id of the notebook screen share.
 pub const PROGRAM_SHARE_ID: i64 = -3;
@@ -546,12 +555,30 @@ mod tests {
         }
     }
 
+    /// #410: the deleted remote control's settings are refused by name, the
+    /// value never in the reason; every other key passes as sent.
     #[test]
-    fn remote_ws_setting_keys_and_default_port() {
-        assert_eq!(SETTING_REMOTE_WS_ENABLED, "remote_ws_enabled");
-        assert_eq!(SETTING_REMOTE_WS_PORT, "remote_ws_port");
-        assert_eq!(SETTING_REMOTE_WS_PASSWORD, "remote_ws_password");
-        assert_eq!(DEFAULT_REMOTE_WS_PORT, 4456);
+    fn the_retired_remote_settings_are_refused() {
+        assert_eq!(
+            RETIRED_REMOTE_SETTINGS,
+            ["remote_ws_enabled", "remote_ws_port", "remote_ws_password"]
+        );
+        for key in RETIRED_REMOTE_SETTINGS {
+            let reason = checked_retired_remote(key, "example-remote-value").unwrap_err();
+            assert!(
+                reason.starts_with(&format!("{key} is no longer a setting")),
+                "{reason}"
+            );
+            assert!(reason.contains("docs/control-api.md"), "{reason}");
+            assert!(!reason.contains("example-remote-value"), "{reason}");
+        }
+        for key in ["remote_ws", "obs_websocket_url", "remote_ws_port ", ""] {
+            assert_eq!(
+                checked_retired_remote(key, " x "),
+                Ok(" x ".to_string()),
+                "{key:?}"
+            );
+        }
     }
 
     #[test]
@@ -904,7 +931,7 @@ mod tests {
                 "gemini_api_key",
                 "obs_websocket_password",
                 "peer_api_key",
-                "remote_ws_password",
+                "acme_cf_token",
             ]
         );
         for key in SECRET_SETTINGS {

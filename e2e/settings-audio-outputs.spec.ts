@@ -971,22 +971,22 @@ test("a running ASIO output shows its resampling in Slovak, each figure with a t
   expect(realConsoleErrors()).toEqual([]);
 });
 
-test("the reserve an underrun left reads as one, not as the target (#233 Q1)", async ({
+test("a block that did not come in time shows on the row, the lag it left on the slew chip (#289)", async ({
   page,
   request,
 }) => {
   await seedAsio(request, "96000");
   const set = await request.post("/__mock/asio-resampling", {
-    data: { id: "out-1", cushion_ms: 13.33, underruns: 4 },
+    data: { id: "out-1", late_blocks: 1, offset_ms: 235.1, slew_eta_s: 850 },
   });
   expect(set.status()).toBe(200);
   await openSettings(page);
   await expect(page.locator('[data-testid="audio-output-state"]')).toHaveText(
-    "beží · oneskorenie 71 ms · výpadky 4 · núdzové skoky 0",
+    "beží · oneskorenie 71 ms · výpadky 0 · núdzové skoky 0 · oneskorené bloky 1",
     { timeout: 10000 },
   );
-  await expect(chip(page, "asio-slew")).toHaveText("drží rezervu +13,3 ms po výpadku");
-  await expect(chip(page, "asio-slew")).toHaveAttribute("title", /ako rezervu \(najviac 33,3 ms\)/);
+  await expect(chip(page, "asio-late-blocks")).toHaveAttribute("title", /neprišiel včas/);
+  await expect(chip(page, "asio-slew")).toHaveText("dorovnáva odchýlku +235,1 ms · ešte asi 14 min");
   expect(realConsoleErrors()).toEqual([]);
 });
 

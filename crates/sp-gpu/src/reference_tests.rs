@@ -37,7 +37,7 @@ fn picture_a() -> Nv12Picture<'static> {
         height: 2,
         stride: 6,
         data: &A,
-        whole: false,
+        place: sp_core::fit::Place::Target,
         gain_q8: 256,
     }
 }
@@ -49,7 +49,7 @@ fn picture_b() -> Nv12Picture<'static> {
         height: 2,
         stride: 4,
         data: &B,
-        whole: false,
+        place: sp_core::fit::Place::Target,
         gain_q8: 256,
     }
 }

@@ -312,7 +312,8 @@ pub enum Problem {
 }
 
 impl Problem {
-    fn text(self) -> &'static str {
+    /// What is wrong, to follow the field's name.
+    pub fn text(self) -> &'static str {
         match self {
             Self::Empty => "is empty",
             Self::TooLong => "is too long",

@@ -402,6 +402,9 @@ async fn a_whole_part_passes_the_body_limit_and_more_is_refused() {
     assert_eq!(status, StatusCode::NO_CONTENT, "a whole part");
     let (status, _) = send(&state, "PUT", &part, vec![5u8; PART_BODY_LIMIT + 1]).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    // 8 MiB no test needs any more.
+    let data = state.cache_dir.parent().unwrap();
+    std::fs::remove_file(data.join("uploads").join(format!("{uid}.part"))).unwrap();
 }
 
 /// One item of `kind` in a new presentation; its video row `ready` or not.
@@ -597,3 +600,7 @@ mod slideshow;
 /// #392 gap 2: an item's own transition (a child module over these helpers).
 #[path = "presentations_tests_transition.rs"]
 mod transition;
+
+/// #392 gap 3: an item's placement mode (a child module over these helpers).
+#[path = "presentations_tests_fit.rs"]
+mod fit;

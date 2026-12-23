@@ -25,6 +25,10 @@
  * Spout's registry listing `SP-program` at 1920×1080, at least one grid
  * second of its boundaries out, none failed and no sender refused.
  *
+ * #272: on a node with wall-bridge (all but PP) the sends must follow Arena's
+ * own frames. The spec waits, bounded, until they do and are measured, then
+ * judges; the display's grid there fails with the engine's state named.
+ *
  * The cost p99s are logged, not gated here: the budget (upload + draw + send
  * under 10 ms) and Arena's side (its source list, a scratch layer's FPS) are
  * the main session's box gate (`.claude/rules/gpu-max.md`). API-level on
@@ -35,8 +39,10 @@ import { test, expect, APIRequestContext } from "@playwright/test";
 import {
   MIN_BOUNDARIES,
   MaxStatus,
+  arenaReadFailures,
   fhdGateFailures,
   maxGateFailures,
+  mustFollowArena,
   noDisplayToPaceOn,
 } from "./max-gate";
 
@@ -54,6 +60,10 @@ async function readProgram(request: APIRequestContext): Promise<ProgramRead> {
   return (await resp.json()) as ProgramRead;
 }
 
+/** #272: how long Arena's frames may take to become the measured grid: 30 s
+ *  of its pictures, and as long again for a start of either program. */
+const ARENA_WITHIN_MS = 75_000;
+
 async function readMax(request: APIRequestContext): Promise<MaxStatus> {
   return (await readProgram(request)).max;
 }
@@ -69,7 +79,7 @@ function logLine(what: string, read: ProgramRead): string {
 
 test.describe("SP-program-MAX (#223 S2)", () => {
   test("composes on the GPU and keeps up with every boundary", async ({ request }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(180_000);
 
     // The thread builds its compositors and senders at the first boundary
     // after the start: wait for the first one of each to go out (and, #239,
@@ -86,6 +96,20 @@ test.describe("SP-program-MAX (#223 S2)", () => {
         },
       )
       .toBeGreaterThan(0);
+    // #272: Arena's refresh is measured from 30 s of its pictures on. The
+    // setting `off` will not change by waiting.
+    const exchange = await request.get("/api/v1/exchange/status");
+    expect(exchange.status(), "GET /api/v1/exchange/status").toBe(200);
+    const node = ((await exchange.json()) as { node_name: string | null }).node_name;
+    const arenaRequired = mustFollowArena(node);
+    console.log(`[#272 max] node ${node}: Arena's frames required: ${arenaRequired}`);
+    const deadline = Date.now() + ARENA_WITHIN_MS;
+    while (arenaRequired && Date.now() < deadline) {
+      const { arena } = await readMax(request);
+      if (arena.offset_us === null || arenaReadFailures(arena).length === 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+
     const firstRead = await readProgram(request);
     const first = firstRead.max;
     console.log(logLine("first", firstRead));
@@ -125,6 +149,7 @@ test.describe("SP-program-MAX (#223 S2)", () => {
         `p99 own draw ${second.fhd.draw_us_p99} us + send ${second.fhd.send_us_p99} us ` +
         `(#251 step 2: drawn from MAX's upload, in MAX's compose)`,
     );
+    console.log(`[#272 max] the sends' grid ${JSON.stringify(second.arena)}`);
     // #365: a PC with no display refresh to pace on (its primary dark, Arena
     // on no display) is not judged on the grid.
     const wallResp = await request.get("/api/v1/wall");
@@ -133,7 +158,10 @@ test.describe("SP-program-MAX (#223 S2)", () => {
     console.log(
       `[#365 max] wall state ${wallState}; grid judged: ${!noDisplayToPaceOn(second, wallState)}`,
     );
-    expect(maxGateFailures(first, second, wallState), "the SP-program-MAX gate").toEqual([]);
+    expect(
+      maxGateFailures(first, second, wallState, arenaRequired),
+      "the SP-program-MAX gate",
+    ).toEqual([]);
     expect(
       fhdGateFailures(first.fhd, second.fhd),
       "the SP-program (1920x1080) Spout gate",

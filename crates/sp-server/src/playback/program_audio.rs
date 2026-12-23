@@ -241,10 +241,14 @@ impl AudioSide {
             // CPU and the GPU NDI paths both send `Limited::audio`.
             outputs.apply_ndi_gain(audio.as_deref_mut());
         }
+        let fed_100ns = now();
+        if let Some(outputs) = &self.outputs {
+            outputs.note_handed(stamp_100ns, fed_100ns);
+        }
         Limited {
             stamp_100ns,
             audio,
-            fed_100ns: now(),
+            fed_100ns,
             limited_frames,
         }
     }

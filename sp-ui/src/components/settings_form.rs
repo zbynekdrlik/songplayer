@@ -1,10 +1,10 @@
 //! Settings form for OBS, Gemini, paid AI (#229 item C), dub, the NDI input
-//! "OBS manuál" (#212), the
-//! Companion remote control (#213), the program transition (#215; #221 L5
+//! "OBS manuál" (#212; #410 deleted the Companion remote control's
+//! fieldset with the facade), the program transition (#215; #221 L5
 //! deleted the OBS follow and the "podľa OBS" transition), the program's
 //! Spout outputs (#239: `SP-program-MAX` and `SP-program`), the downloads'
-//! cap, GPU decoding and the 4K upgrade (#223 S13, `video_settings.rs`) and
-//! cache configuration. #233: #210's VBAN fieldset moved to "Zvukové výstupy"
+//! cap, GPU decoding and the 4K upgrade (#223 S13, `video_settings.rs`; #317:
+//! the GPU's clocks held while video plays) and cache configuration. #233: #210's VBAN fieldset moved to "Zvukové výstupy"
 //! (`audio_outputs.rs`, the output list), which saves its own two settings;
 //! this form MERGES what it saved into `store.settings`, so the list it does
 //! not carry survives its save, and it re-reads only the OTHER settings (a
@@ -14,14 +14,20 @@ use std::collections::HashMap;
 
 use leptos::prelude::*;
 use sp_core::config;
+use sp_core::gpu_clocks::{
+    DEFAULT_GPU_CLOCKS_HOLD, SETTING_GPU_CLOCKS_HOLD, gpu_clocks_hold, gpu_clocks_hold_to_send,
+};
+use sp_core::program_transition_save::{kind_to_send, ms_to_send};
 
 use crate::api;
 use crate::components::ai_task_settings::AiTaskSettings;
 use crate::components::playlist_audio_profile::{FxProfileChoice, FxProfileSection};
 use crate::components::presentation_gain_field::{PresentationGainChoice, PresentationGainField};
 use crate::components::program_ndi_gain_field::{NdiGainChoice, NdiGainField};
+use crate::components::rig_machine_field::{RigMachineChoice, RigMachineField};
 use crate::components::settings_cat::SettingsCat;
 use crate::components::video_settings::VideoSettings;
+use crate::components::web_tls_fields::{WebTlsChoice, WebTlsFields};
 use crate::store::DashboardStore;
 
 /// Helper: find a setting value or return a default.
@@ -100,6 +106,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let fx_profile = FxProfileChoice::new(store);
     let presentation_gain = PresentationGainChoice::new(store); // #389
     let ndi_gain = NdiGainChoice::new(store); // #403
+    let web_tls = WebTlsChoice::new(store); // #404
+    let rig_machine = RigMachineChoice::new(store); // #405
     // #321: each text AI task's OpenRouter model, as shown.
     let ai_tasks = RwSignal::new(HashMap::<String, String>::new());
     let cache_dir = RwSignal::new(String::new());
@@ -108,19 +116,17 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     // #212: the NDI input "OBS manuál" (off by default, no source).
     let ndi_input_enabled = RwSignal::new(false);
     let ndi_input_source = RwSignal::new(String::new());
-    // #213: the Companion remote control (off by default, port 4456, no password).
-    let remote_enabled = RwSignal::new(false);
-    let remote_port = RwSignal::new(config::DEFAULT_REMOTE_WS_PORT.to_string());
-    let remote_password = RwSignal::new(String::new());
     // #215: the program transition (a fade by default).
     let transition_mode = RwSignal::new("fade".to_string());
     let transition_ms = RwSignal::new(config::DEFAULT_PROGRAM_TRANSITION_MS.to_string());
     // #239: the program's Spout outputs, both on unless they say "false".
     let max_enabled = RwSignal::new(config::DEFAULT_PROGRAM_MAX_ENABLED);
     let spout_fhd_enabled = RwSignal::new(config::DEFAULT_PROGRAM_SPOUT_FHD_ENABLED);
-    // #223 S13: the downloads' cap ("" = automatic), GPU decoding, the 4K upgrade.
+    // #223 S13: the downloads' cap ("" = automatic), GPU decoding, the 4K
+    // upgrade; #317: the GPU's clocks held while video plays (off by default).
     let max_resolution = RwSignal::new(String::new());
     let hw_decode = RwSignal::new(false);
+    let gpu_clocks = RwSignal::new(DEFAULT_GPU_CLOCKS_HOLD);
     let upgrade_enabled = RwSignal::new(false);
     let save_status = RwSignal::new(String::new());
     // #248: saves in flight (a spec waits for 0 after a committed change).
@@ -182,18 +188,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             config::SETTING_NDI_INPUT_SOURCE,
             "",
         ));
-        remote_enabled
-            .set(setting_value(&settings, config::SETTING_REMOTE_WS_ENABLED, "false") == "true");
-        remote_port.set(setting_value(
-            &settings,
-            config::SETTING_REMOTE_WS_PORT,
-            &config::DEFAULT_REMOTE_WS_PORT.to_string(),
-        ));
-        remote_password.set(setting_value(
-            &settings,
-            config::SETTING_REMOTE_WS_PASSWORD,
-            "",
-        ));
         transition_mode.set(transition_choice(&setting_value(
             &settings,
             config::SETTING_PROGRAM_TRANSITION,
@@ -224,6 +218,9 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                 .get(config::SETTING_VIDEO_HW_DECODE)
                 .map(String::as_str),
         ));
+        gpu_clocks.set(gpu_clocks_hold(
+            settings.get(SETTING_GPU_CLOCKS_HOLD).map(String::as_str),
+        ));
         upgrade_enabled.set(config::video_upgrade_enabled(
             settings
                 .get(config::SETTING_VIDEO_UPGRADE_ENABLED)
@@ -239,7 +236,13 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             return;
         }
         // #403 review: a blank / unreadable gain is never sent as 0 dB.
-        if let Some(why) = ndi_gain.refusal().or(presentation_gain.refusal()) {
+        // #404: nor a name or token the server would refuse.
+        let refusal = ndi_gain
+            .refusal()
+            .or(presentation_gain.refusal())
+            .or(web_tls.refusal())
+            .or(rig_machine.refusal());
+        if let Some(why) = refusal {
             save_status.set(why.into());
             return;
         }
@@ -262,6 +265,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         fx_profile.add(&mut settings); // #355: only when changed here
         presentation_gain.add(&mut settings); // #389: only when changed here
         ndi_gain.add(&mut settings); // #403: only when changed here
+        web_tls.add(&mut settings); // #404: only when changed here
+        rig_machine.add(&mut settings); // #405: only when changed here
         // #321: each text AI task setting only when it was changed here.
         let loaded_ai = store
             .settings
@@ -280,26 +285,20 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             config::SETTING_NDI_INPUT_SOURCE.to_string(),
             ndi_input_source.get().trim().to_string(),
         );
-        settings.insert(
-            config::SETTING_REMOTE_WS_ENABLED.to_string(),
-            remote_enabled.get().to_string(),
-        );
-        settings.insert(
-            config::SETTING_REMOTE_WS_PORT.to_string(),
-            remote_port.get().trim().to_string(),
-        );
-        settings.insert(
-            config::SETTING_REMOTE_WS_PASSWORD.to_string(),
-            remote_password.get(),
-        );
-        settings.insert(
-            config::SETTING_PROGRAM_TRANSITION.to_string(),
-            transition_mode.get(),
-        );
-        settings.insert(
-            config::SETTING_PROGRAM_TRANSITION_MS.to_string(),
-            transition_ms.get().trim().to_string(),
-        );
+        // #405: dcontroller sets the transition too, so the kind and the
+        // length each go only when changed here.
+        let (loaded_kind, loaded_ms) = store.settings.with_untracked(|s| {
+            (
+                s.get(config::SETTING_PROGRAM_TRANSITION).cloned(),
+                s.get(config::SETTING_PROGRAM_TRANSITION_MS).cloned(),
+            )
+        });
+        if let Some(value) = kind_to_send(loaded_kind.as_deref(), &transition_mode.get()) {
+            settings.insert(config::SETTING_PROGRAM_TRANSITION.to_string(), value);
+        }
+        if let Some(value) = ms_to_send(loaded_ms.as_deref(), &transition_ms.get()) {
+            settings.insert(config::SETTING_PROGRAM_TRANSITION_MS.to_string(), value);
+        }
         // #239: each Spout switch only when it was changed here (#229's
         // rule) — a tab opened before it changed elsewhere never sends the
         // old value back.
@@ -331,6 +330,12 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         if let Some(value) = config::video_hw_decode_to_send(loaded_hw.as_deref(), hw_decode.get())
         {
             settings.insert(config::SETTING_VIDEO_HW_DECODE.to_string(), value);
+        }
+        let loaded_clocks = store
+            .settings
+            .with_untracked(|s| s.get(SETTING_GPU_CLOCKS_HOLD).cloned());
+        if let Some(value) = gpu_clocks_hold_to_send(loaded_clocks.as_deref(), gpu_clocks.get()) {
+            settings.insert(SETTING_GPU_CLOCKS_HOLD.to_string(), value);
         }
         let upgrade = upgrade_enabled.get();
         if let Some(value) = config::video_upgrade_to_send(loaded_upgrade.as_deref(), upgrade) {
@@ -393,6 +398,8 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                         />
                     </label>
                 </fieldset>
+                <WebTlsFields state=web_tls />
+                <RigMachineField state=rig_machine />
             </SettingsCat>
 
             <SettingsCat key="ai">
@@ -505,43 +512,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                 </fieldset>
             </SettingsCat>
 
-            <SettingsCat key="inputs">
-                <fieldset data-testid="settings-remote">
-                    <legend>"Diaľkové ovládanie (Companion)"</legend>
-                    <label>
-                        <input
-                            type="checkbox"
-                            data-testid="settings-remote-enabled"
-                            prop:checked=move || remote_enabled.get()
-                            on:change=move |ev| remote_enabled.set(event_target_checked(&ev))
-                        />
-                        "Ovládať program zo Stream Decku cez obs-websocket (Companion)"
-                    </label>
-                    <label>
-                        "Port"
-                        <input
-                            type="number"
-                            autocomplete="off"
-                            min="1"
-                            max="65535"
-                            data-testid="settings-remote-port"
-                            prop:value=move || remote_port.get()
-                            on:input=move |ev| remote_port.set(event_target_value(&ev))
-                        />
-                    </label>
-                    <label>
-                        "Heslo (nepovinné)"
-                        <input
-                            type="password"
-                            autocomplete="new-password"
-                            data-testid="settings-remote-password"
-                            prop:value=move || remote_password.get()
-                            on:input=move |ev| remote_password.set(event_target_value(&ev))
-                        />
-                    </label>
-                </fieldset>
-            </SettingsCat>
-
             <SettingsCat key="program">
                 <fieldset data-testid="settings-program-transition">
                     <legend>"Prechody programu (SP-program)"</legend>
@@ -613,6 +583,7 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                 <VideoSettings
                     max_resolution=max_resolution
                     hw_decode=hw_decode
+                    gpu_clocks=gpu_clocks
                     upgrade_enabled=upgrade_enabled
                 />
             </SettingsCat>

@@ -208,7 +208,6 @@ fn obs_title_text(rx: &mut mpsc::Receiver<ObsCommand>) -> Option<String> {
             assert_eq!(source_name, "#sp-title");
             Some(text)
         }
-        Ok(other) => panic!("expected the OBS title text, got {other:?}"),
         Err(_) => None,
     }
 }

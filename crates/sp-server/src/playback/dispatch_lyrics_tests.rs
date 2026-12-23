@@ -60,13 +60,11 @@ async fn build_engine() -> (
 ) {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, resolume_rx) = mpsc::channel(16);
     let (ws_tx, ws_rx) = broadcast::channel::<ServerMsg>(16);
     let engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

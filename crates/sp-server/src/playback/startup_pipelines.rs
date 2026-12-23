@@ -147,17 +147,21 @@ pub fn ndi_ports_free(ports: &[u16]) -> bool {
 /// pure pieces it drives are unit-tested.
 #[cfg_attr(test, mutants::skip)]
 pub async fn wait_for_program_ports() {
+    let waited = tokio::task::spawn_blocking(wait_for_program_ports_blocking).await;
+    if let Err(e) = waited {
+        warn!(%e, "ndi: the SP-program port wait failed — proceeding");
+    }
+}
+
+/// #357: [`wait_for_program_ports`] on the calling thread (the `ndi-runtime`
+/// supervisor waits here before it publishes a new span, so the new
+/// `SP-program` sender gets the port its receivers reconnect to).
+#[cfg_attr(test, mutants::skip)] // orchestration over real ports, as above
+pub fn wait_for_program_ports_blocking() {
     let ports = ndi_port_range(NDI_SENDERS);
-    let outcome = {
-        let ports = ports.clone();
-        tokio::task::spawn_blocking(move || {
-            wait_for_ports_free(ndi_ports_free, &ports, PORT_WAIT_MAX_POLLS, || {
-                std::thread::sleep(PORT_WAIT_POLL_INTERVAL)
-            })
-        })
-        .await
-        .unwrap_or(PortWaitOutcome::TimedOut(PORT_WAIT_MAX_POLLS))
-    };
+    let outcome = wait_for_ports_free(ndi_ports_free, &ports, PORT_WAIT_MAX_POLLS, || {
+        std::thread::sleep(PORT_WAIT_POLL_INTERVAL)
+    });
     match outcome {
         PortWaitOutcome::FreeImmediately => {
             info!(?ports, "ndi: the SP-program port span is free")

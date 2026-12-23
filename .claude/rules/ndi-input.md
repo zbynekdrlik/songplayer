@@ -36,9 +36,11 @@ label "OBS manuál". Design record: #212 comment 5847592877 (Approach 1).
     them.
 - The receive symbols are resolved OPTIONALLY (`NdiLib::recv: Option<RecvFns>`).
   A runtime without them keeps every sender working; there is just no input.
-  `RealNdiReceiveBackend::new(lib)` shares the ONE `NdiLib`
-  (`RealNdiBackend::lib()`), because `NDIlib_initialize` must run once per
-  process.
+  `RealNdiReceiveBackend::new(runtime)` shares the senders' ONE
+  `NdiRuntime` span (`RealNdiBackend::runtime()`), so one
+  `NDIlib_initialize` serves both (#357: `NdiLib::open` initializes
+  nothing; a span's last holder's drop is its `NDIlib_destroy`,
+  `sp-ndi/src/runtime.rs`).
 - **`RealNdiReceiveBackend` locks PER receiver and PER FrameSync.** This uses
   `handle_table::HandleTable`, the same pattern #147 round 11 introduced for
   the senders. It is NEVER one lock across every SDK call.
@@ -52,7 +54,8 @@ label "OBS manuál". Design record: #212 comment 5847592877 (Approach 1).
   - `NdiReceiveBackend`'s doc states the contract: calls on DIFFERENT handles
     never wait for each other.
   - The SDK calls live in `RecvHandles`. `RealNdiReceiveBackend` only adds the
-    `NdiLib` (which keeps the library loaded and serves `find`) and delegates.
+    `NdiRuntime` span (which keeps the library loaded and serves `find`) and
+    delegates.
   - The lock scope is pinned over FAKE SDK functions
     (`receive.rs` `calls_on_one_instance_never_wait_for_a_slow_call_on_another`),
     with a gate that holds one instance's destroy or capture. The other pair's
@@ -223,6 +226,35 @@ that is ~14 black-filled program slots. Design record: #212 comment 5849076208
     standby while counting no fills or resyncs. The fix would then be a
     per-connect suffix on the receiver name.
   - `last_close_ms` / `last_connect_ms` show the SDK's real cost.
+
+## The NDI runtime span (#357)
+
+The input's receive backend follows the NDI runtime span
+(`ndi_input_connect.rs` `follow_span`, design comment 7857136813): when the
+`ndi-runtime` supervisor re-inits NDI (a new span binds the PC's current
+addresses), the pair is closed off the grid thread as at a settings change,
+a running connect is abandoned, and the backend handle is dropped on
+`ndi-input-close` (it can be the span's last holder: `NDIlib_destroy`). An
+`ndi-input-open` helper builds the next backend on the new span; the
+connect path reconnects through it. Through that gap the LAST picture
+stands in for the standby black (`Captured::Held`, with silence, never
+live; the owner's rule: no black in production), at most
+`INPUT_HOLD_THROUGH_REINIT` = 300 boundaries; a live picture ends the hold,
+a settings change shows its standby as before. The source list
+(`run_input_config_task`) takes the span current at each find
+(`ndi_runtime::holders::receive_now`). Tests: `ndi_input_tests_follow.rs`.
+
+The address watch (`ndi_runtime::addresses`, 1 s poll) judges each address
+with the Dante guard's set (`dante_guard::global().subnets()`), which keeps
+a Dante address's subnet while the address is away (`lan-mdns.md`). Live
+test of an address change on a box: NEVER add a static IP to a
+DHCP-enabled adapter (`New-NetIPAddress` on resolume-snv's `Ethernet 4`,
+19.12.2026 05:11 CET: the DHCP address and the default route went, the
+box was off the LAN for 2.5 min, Dante70 lost its address for 9 s and cg
+OBS's NDI senders stopped announcing until camera-box relaunched OBS). The
+re-init itself is proven on a hosted runner (the rebind probe) and by
+`POST /api/v1/program/ndi-reinit`; an address change on a box needs the
+owner's window and a path that leaves the LAN address alone.
 
 ## Settings, API, UI
 

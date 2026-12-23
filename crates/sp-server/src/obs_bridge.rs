@@ -19,8 +19,6 @@ use crate::obs;
 
 /// What the server needs from its OBS side.
 pub(crate) struct ObsWiring {
-    /// cg OBS's events (the engine's, the #213 facade's).
-    pub(crate) event_tx: broadcast::Sender<obs::ObsEvent>,
     /// The OBS client's command channel; `None` when OBS is not configured.
     pub(crate) cmd_tx: Option<mpsc::Sender<obs::ObsCommand>>,
 }
@@ -32,22 +30,12 @@ pub(crate) async fn start_obs(
     obs_state: &Arc<RwLock<obs::ObsState>>,
     shutdown_tx: &broadcast::Sender<()>,
 ) -> Result<ObsWiring, sqlx::Error> {
-    let (event_tx, _) = broadcast::channel::<obs::ObsEvent>(64);
     let Some(config) = obs::load_obs_config(pool).await? else {
-        return Ok(ObsWiring {
-            event_tx,
-            cmd_tx: None,
-        });
+        return Ok(ObsWiring { cmd_tx: None });
     };
-    let client = obs::ObsClient::spawn(
-        config,
-        obs_state.clone(),
-        event_tx.clone(),
-        shutdown_tx.subscribe(),
-    );
+    let client = obs::ObsClient::spawn(config, obs_state.clone(), shutdown_tx.subscribe());
     info!("OBS WebSocket client started");
     Ok(ObsWiring {
-        event_tx,
         cmd_tx: Some(client.cmd_sender()),
     })
 }

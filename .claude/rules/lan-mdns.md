@@ -2,7 +2,6 @@
 paths:
   - "crates/sp-server/src/mdns.rs"
   - "crates/sp-server/src/dante_guard*.rs"
-  - "crates/sp-server/src/remote/session_tests_dante.rs"
 ---
 
 # LAN `sp.local` mDNS advertisement (#51)
@@ -11,8 +10,11 @@ sp-server advertises `sp.local` (an mDNS A record → the box's routable LAN
 IPv4) so the dashboard stays reachable at `http://sp.local:8920` when the
 church LAN loses internet. `crates/sp-server/src/mdns.rs`, wired in
 `lib.rs::start()`, surfaced on `/api/v1/status` as `lan_url` / `lan_ip`, shown
-by the sp-ui `LanAddress` header component. The internet name
-`sp.newlevel.media` is a SEPARATE concern (behind Cloudflare Access, #155).
+by the HealthBar's LAN segment. Two other names are SEPARATE concerns: the
+internet name `sp.newlevel.media` (the tunnel, behind Cloudflare Access, #155)
+and the node's own https name on :443 (`web_tls_name`, #404, `web-tls.md`:
+resolved by the LAN router's DNS, not by mDNS). `sp.local` stays plain http, so
+it is no secure context (no screen sharing from it).
 
 ## Crates + version-matching gotcha
 
@@ -49,8 +51,9 @@ uncertain bit — verify live, don't assume.
 ## IP selection: the default route's address, mDNS pinned to it (#255)
 
 `select_lan_ipv4(addrs, default_route)` filters non-loopback / non-link-local
-(169.254/16) / non-unspecified via std `Ipv4Addr` methods (reimplemented, not
-reused: `sp_ndi::network_ready::is_real_ipv4` is `pub(crate)` + Windows-only).
+(169.254/16) / non-unspecified via std `Ipv4Addr` methods (#60's
+`sp_ndi::network_ready` is deleted by #357; NDI's own rule is
+`playback::ndi_runtime::bindable`).
 
 - **The default route's address wins** when the host holds it as a real
   address: `default_route_ipv4` = a UDP socket `connect`ed to TEST-NET-2
@@ -96,8 +99,9 @@ reduced to `String` in the trait so the fake needn't construct an
 ## The Dante guard: LAN services refuse the Dante leg (#255 item C)
 
 ROZHODNUTÉ (dstack, the two-network standard's owner, 10.11.2026; #255):
-HTTP `:8920` and the remote facade `:4456` keep listening on `0.0.0.0`
-(a bind to the LAN address breaks when it changes) and DROP, unread and
+HTTP `:8920` keeps listening on `0.0.0.0` (#410 deleted the remote facade
+`:4456`, the guard's second listener)
+(a bind to the LAN address breaks when it changes) and DROPS, unread and
 unanswered, every accepted connection whose LOCAL address
 (`TcpStream::local_addr`) is in a Dante subnet. The app must be safe with
 the firewall off; dstack's TCP-in block (the group `dstack Dante leg`) is
@@ -107,23 +111,30 @@ only the second line.
   or a comma list, read ONCE at start; one bad item = the whole value
   ignored with one WARN) PLUS, always, the subnet of each enabled
   `type: dante` output's `ip`, its prefix from the host interface that
-  holds that address (`if_addrs` `prefixlen`; an address no interface holds
-  adds nothing). Neither = nothing refused. An IPv4-mapped IPv6 local
+  holds that address (`if_addrs` `prefixlen`). #357: an address no
+  interface holds right now keeps the subnet of the LAST set that contains
+  it (`refused_set`'s `kept`, the live guard passes its own set), else it
+  is refused as itself, a `/32`, until an interface shows its prefix — a
+  Dante leg that drops its address (resolume-snv, 19.12.2026, 9 s) left the
+  set empty, the guard refused nothing and the NDI address watch, which
+  reads the same set, re-initialised for the Dante address. A disabled
+  output or a moved `ip` drops the kept subnet. Neither = nothing refused. An IPv4-mapped IPv6 local
   address counts as its IPv4 one.
 - **Live** (`dante_guard_live.rs`): one process-wide `DanteGuard`
   (`global()`), refreshed every 10 s by `start` (spawned in `lib.rs`; the
   audio outputs through `audio_out_config::load`, the interfaces through
   `if_addrs`; a failed read keeps the set, an INFO when it changes).
   HTTP serves through `GuardedListener` (an axum 0.8 `serve::Listener`
-  over `TcpListener` whose `accept` loops past refused streams); the
-  facade's accept loop asks the same guard (`remote::serve_guarded`;
-  `serve` passes `global()`).
-- **Visible:** `GET /api/v1/status` `dante_refusals {http, remote}` (counts
-  since the start); one WARN per minute per listener naming the peer and
-  the local address (`warn_due`).
+  over `TcpListener` whose `accept` loops past refused streams). #404: the
+  https listener on :443 wraps a second `GuardedListener` on the same guard,
+  so it refuses the Dante leg before the TLS handshake. Each listener has its
+  `Side`: its own count, its own once-a-minute WARN naming it.
+- **Visible:** `GET /api/v1/status` `dante_refusals {http, https}` (the counts
+  since the start; #410: no `remote` any more); one WARN per minute naming
+  the peer and the local address (`warn_due`).
 - **Tests:** pure in `dante_guard_tests.rs`; real sockets on 127.0.0.1 in
-  `dante_guard_live_tests.rs` (axum) and `remote/session_tests_dante.rs`
-  (the facade). The refused set is written `127.0.0.1/8` — an address and
+  `dante_guard_live_tests.rs` (axum). The refused set is written
+  `127.0.0.1/8` — an address and
   its prefix, as an interface gives it — so the network's host bits must
   be cleared for the test to refuse (the RED kept them).
 - **Live check (box):** from a Dante-leg host `curl http://<dante ip>:8920`

@@ -7,7 +7,10 @@
 //! page starts and stops it and shows the server's status line
 //! (`sp_core::screen_share::status_line_sk`). Testids: `share-page`,
 //! `share-start`, `share-stop`, `share-status`, `share-error`,
-//! `share-choices`, `share-insecure`, `share-sound-note`.
+//! `share-choices`, `share-insecure`, `share-https-link`, `share-sound-note`.
+//!
+//! #404: on a page that is no secure context the text names this node's own
+//! https address (`web_tls.name` on the status), with a link to it.
 //!
 //! #360 owner trial #2: the page cuts the share to program itself, so one
 //! tab does it all, with the app's one program state and cut button
@@ -26,7 +29,7 @@
 use leptos::prelude::*;
 use sp_core::config::PROGRAM_SHARE_ID;
 use sp_core::screen_share::{
-    CHOICES_SK, INSECURE_SK, SOUND_NOTE_SK, ShareStatus, cut_back_label_sk, cut_back_target,
+    CHOICES_SK, SOUND_NOTE_SK, ShareStatus, cut_back_label_sk, cut_back_target, insecure_sk,
     program_line_sk, remember_back, status_line_sk,
 };
 use wasm_bindgen::closure::Closure;
@@ -34,6 +37,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::components::program::{CutButton, Program, source_name};
 use crate::components::share_airplay::AirplayPanel;
+use crate::components::web_tls_fields::WebTlsRead;
 use crate::store::DashboardStore;
 
 #[wasm_bindgen(module = "/screen_share.js")]
@@ -69,6 +73,15 @@ pub fn SharePage() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let running = StoredValue::new_local(None::<Running>);
     let sharing = RwSignal::new(false);
+    // #404: the node's https name, asked only where the page needs it.
+    let https_name = RwSignal::new(None::<String>);
+    if !secure {
+        leptos::task::spawn_local(async move {
+            if let Ok(read) = crate::api::get::<WebTlsRead>("/api/v1/status").await {
+                let _ = https_name.try_set(read.web_tls.and_then(|s| s.name));
+            }
+        });
+    }
 
     // #360 trial #2: what is on program, and the cut from this page.
     let store = expect_context::<DashboardStore>();
@@ -145,7 +158,16 @@ pub fn SharePage() -> impl IntoView {
             <p class="share-choices" data-testid="share-choices">{CHOICES_SK}</p>
             <p class="share-sound-note" data-testid="share-sound-note">{SOUND_NOTE_SK}</p>
             {(!secure).then(|| view! {
-                <p class="share-insecure" data-testid="share-insecure">{INSECURE_SK}</p>
+                <p class="share-insecure" data-testid="share-insecure">
+                    {move || insecure_sk(https_name.get().as_deref())}
+                </p>
+                {move || https_name.get().map(|name| {
+                    let url = sp_core::web_tls::https_url(&name, "/zdielat");
+                    let href = url.clone();
+                    view! {
+                        <p><a data-testid="share-https-link" href=href>{url}</a></p>
+                    }
+                })}
             })}
             {(secure && !supported).then(|| view! {
                 <p class="share-insecure" data-testid="share-unsupported">

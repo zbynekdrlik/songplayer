@@ -400,56 +400,6 @@ async fn a_persisted_playlist_restores_whatever_the_input_setting() {
     assert_eq!(bus.status().source, Some(5));
 }
 
-// ---- #213: the `remote` block (the Companion remote control) ---------------
-
-#[tokio::test]
-async fn the_remote_block_reports_the_stored_settings_and_the_live_state() {
-    let state = test_state().await;
-    let (status, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        json["remote"],
-        serde_json::json!({
-            "enabled": false,
-            "port": 4456,
-            "auth": false,
-            "listening": false,
-            "error": null,
-            "clients": 0,
-            "refused_over_cap": 0,
-            "requests": 0,
-            "last_request": null,
-            "last_remote_cut": null,
-            "unsupported_requests": [],
-            "last_transition_duration": null,
-            "program_scene": null,
-        })
-    );
-
-    // The obs-websocket spec's example password (the only password in tests).
-    for (key, value) in [
-        ("remote_ws_enabled", "true"),
-        ("remote_ws_port", "4460"),
-        ("remote_ws_password", "supersecretpassword"),
-    ] {
-        crate::db::models::set_setting(&state.pool, key, value)
-            .await
-            .unwrap();
-    }
-    state.program_bus.remote().record_request("GetSceneList");
-    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
-    assert_eq!(json["remote"]["enabled"], true);
-    assert_eq!(json["remote"]["port"], 4460);
-    assert_eq!(json["remote"]["auth"], true);
-    assert_eq!(json["remote"]["requests"], 1);
-    assert_eq!(
-        json["remote"]["last_request"]["request_type"],
-        "GetSceneList"
-    );
-    // The password itself is never part of the answer.
-    assert!(!json.to_string().contains("supersecretpassword"));
-}
-
 // ---- #215: the `transition` block -----------------------------------------
 
 #[tokio::test]
@@ -558,16 +508,17 @@ async fn a_dashboard_cut_is_published_with_the_playlists_catalog_scene() {
     assert_eq!(program_scene_name(&on_air).as_deref(), Some("OBS manuál"));
 }
 
-/// #221 L3: `remote.program_scene` is SP-program's scene from the one
-/// resolver — what the facade answers `GetCurrentProgramScene` with and
-/// feeds back to Companion — after a dashboard cut too.
+/// #221 L3: `/api/v1/status.active_scene` is SP-program's scene from the one
+/// resolver after a cut (#410: the post-deploy suites and the scene
+/// vocabulary of `e2e/program-cut.ts` read it; the facade that answered
+/// `GetCurrentProgramScene` with it is deleted).
 #[tokio::test]
-async fn the_remote_block_names_sp_programs_scene_after_a_dashboard_cut() {
+async fn the_status_names_sp_programs_scene_after_a_cut() {
     let state = test_state().await;
     let fast = add_playlist(&state.pool, "fast").await; // ndi_output_name SP-fast
-    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
-    assert_eq!(json["remote"]["program_scene"], serde_json::Value::Null);
-    let (status, json) = call(
+    let (_, json) = call(state.clone(), "GET", "/api/v1/status", None).await;
+    assert_eq!(json["active_scene"], serde_json::Value::Null);
+    let (status, _) = call(
         state.clone(),
         "POST",
         "/api/v1/program/cut",
@@ -575,7 +526,8 @@ async fn the_remote_block_names_sp_programs_scene_after_a_dashboard_cut() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(json["remote"]["program_scene"], "sp-fast");
+    let (_, json) = call(state.clone(), "GET", "/api/v1/status", None).await;
+    assert_eq!(json["active_scene"], "sp-fast");
     enable_input(&state, "CG-OBS (manual)").await;
     call(
         state.clone(),
@@ -584,8 +536,8 @@ async fn the_remote_block_names_sp_programs_scene_after_a_dashboard_cut() {
         Some(serde_json::json!({ "source": -1 })),
     )
     .await;
-    let (_, json) = call(state, "GET", "/api/v1/program", None).await;
-    assert_eq!(json["remote"]["program_scene"], "OBS manuál");
+    let (_, json) = call(state, "GET", "/api/v1/status", None).await;
+    assert_eq!(json["active_scene"], "OBS manuál");
 }
 
 /// #210: `health.timing` carries the `SP-program` sender's per-boundary

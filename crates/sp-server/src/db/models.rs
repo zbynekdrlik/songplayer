@@ -105,7 +105,8 @@ pub async fn get_videos_for_playlist(
         "SELECT id, playlist_id, youtube_id, title, song, artist,
                 duration_ms, file_path, normalized, gemini_failed,
                 suppress_resolume_en, spotify_track_id,
-                download_attempts, last_download_error, dub_requested, dub_status
+                download_attempts, last_download_error, dub_requested, dub_status,
+                video_width, video_height
          FROM videos WHERE playlist_id = ? AND removed_at IS NULL ORDER BY id",
     )
     .bind(playlist_id)
@@ -135,7 +136,8 @@ pub async fn upsert_video(
          RETURNING id, playlist_id, youtube_id, title, song, artist,
                    duration_ms, file_path, normalized, gemini_failed,
                    suppress_resolume_en, spotify_track_id,
-                   download_attempts, last_download_error, dub_requested, dub_status",
+                   download_attempts, last_download_error, dub_requested, dub_status,
+                   video_width, video_height",
     )
     .bind(playlist_id)
     .bind(youtube_id)
@@ -165,6 +167,8 @@ fn row_to_video(r: &sqlx::sqlite::SqliteRow) -> Video {
         stems_state: None, // #177: populated by api/videos.rs, not here
         dub_requested: r.get::<i64, _>("dub_requested") != 0, // #180 (V26)
         dub_status: r.get("dub_status"), // #180 (V26)
+        video_width: r.get("video_width"), // #317 (V34)
+        video_height: r.get("video_height"),
     }
 }
 

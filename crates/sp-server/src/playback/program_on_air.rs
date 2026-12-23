@@ -23,8 +23,8 @@
 //!   the set. #221 B4 step 6: the set is that playlist alone (no more cg OBS
 //!   record), so it has at most one member.
 //!
-//! The facade's per-session preview and feedback (#221 L2, L3),
-//! `/api/v1/status` and the playback authority (L4b) read them.
+//! `/api/v1/status`, the controller socket (`api/control_ws.rs`, #410) and
+//! the playback authority (L4b) read them.
 
 use std::collections::BTreeSet;
 

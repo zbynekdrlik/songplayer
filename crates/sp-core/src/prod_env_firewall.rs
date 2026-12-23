@@ -9,7 +9,9 @@
 //!   same on every PC): every profile on, each default action (inbound and
 //!   outbound) Allow, every enabled Block rule in the group
 //!   [`DANTE_LEG_GROUP`], whose rules are, by name, exactly one set of
-//!   [`DANTE_LEG_RULE_SETS`] (#401).
+//!   [`DANTE_LEG_RULE_SETS`] (#401), or in one of dstack's side groups
+//!   [`SIDE_GROUPS`] (#409: [`NDI_OFF_LEG`], dstack#609, and
+//!   [`MDNS_HUB`], dstack#612), each holding none or exactly its rules.
 //!
 //! Anything else is a problem. dstack#155's per-box group `dstack155` is no
 //! longer accepted (#322: every PC moved to the generic filter): its rules
@@ -23,7 +25,7 @@ use serde::{Deserialize, Serialize};
 pub const DANTE_LEG_GROUP: &str = "dstack Dante leg";
 
 /// The rules of [`DANTE_LEG_GROUP`] by `DisplayName`, as dstack v0.6.295+'s
-/// `dante-leg.ps1` (`Get-DanteLegRules`, read at v0.6.298) creates them, in
+/// `dante-leg.ps1` (`Get-DanteLegRules`, read at v0.6.322) creates them, in
 /// its order, every one an enabled Block rule bound to the Dante adapter
 /// alone (#401: v0.6.295 added `UDP out` and `UDP out, from Dante's ports`,
 /// dstack#609's allow list). The in-process check and
@@ -67,13 +69,72 @@ pub const DANTE_LEG_RULE_NAMES_BEFORE_0_6_295: [&str; 10] = [
 pub const DANTE_LEG_RULE_SETS: &[&[&str]] =
     &[&DANTE_LEG_RULE_NAMES, &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295];
 
-/// Whether a rule belongs to [`DANTE_LEG_GROUP`]: by its `RuleGroup` or its
-/// `DisplayGroup` (padding and ASCII case ignored).
-pub fn in_dante_leg_group(rule_group: Option<&str>, display_group: Option<&str>) -> bool {
-    [rule_group, display_group]
-        .into_iter()
-        .flatten()
-        .any(|name| name.trim().eq_ignore_ascii_case(DANTE_LEG_GROUP))
+/// #409: a group of dstack's beside [`DANTE_LEG_GROUP`], installed by its
+/// own mode of `dante-leg.ps1` so the generic group keeps exactly its set. A
+/// PC holds none of its rules or exactly all of them, by `DisplayName`
+/// (dstack's final names, given on songplayer#357 / #409 before any PC got
+/// them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SideGroup {
+    pub name: &'static str,
+    pub rules: &'static [&'static str],
+}
+
+/// #409 (dstack#609): Arena.exe's own mDNS (UDP 5353) blocked on the Dante
+/// adapter, so its NDI sources are announced and found on the LAN alone
+/// (resolume-snv and songs-snv since 17.12.2026).
+pub const NDI_OFF_LEG: SideGroup = SideGroup {
+    name: "dstack NDI off the Dante leg",
+    rules: &[
+        "dstack NDI off the Dante leg: Arena mDNS out",
+        "dstack NDI off the Dante leg: Arena mDNS in",
+    ],
+};
+
+/// #357 (dstack#612, v0.6.308 `dante-leg.ps1 -Mode mdns-hub`): UDP 5353 on
+/// the Dante adapter left to the PC's mDNS hub (`dmdns`) and Audinate's
+/// DanteDiscovery alone, so no other program's mDNS (NDI's) reaches the
+/// Dante VLAN.
+pub const MDNS_HUB: SideGroup = SideGroup {
+    name: "dstack Dante leg mDNS hub",
+    rules: &[
+        "dstack Dante leg mDNS hub: UDP out to 5353",
+        "dstack Dante leg mDNS hub: UDP out from 5353",
+        "dstack Dante leg mDNS hub: UDP in to 5353",
+        "dstack Dante leg mDNS hub: UDP in from 5353",
+    ],
+};
+
+/// Every side group, in the order their problems are named.
+pub const SIDE_GROUPS: [SideGroup; 2] = [NDI_OFF_LEG, MDNS_HUB];
+
+/// Which group of dstack's an enabled Block rule belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleHome {
+    /// [`DANTE_LEG_GROUP`].
+    DanteLeg,
+    /// #409: `SIDE_GROUPS[i]`.
+    Side(usize),
+    /// None of them: a foreign rule.
+    Outside,
+}
+
+/// The group a rule belongs to: by its `RuleGroup` or its `DisplayGroup`
+/// (padding and ASCII case ignored).
+pub fn rule_home(rule_group: Option<&str>, display_group: Option<&str>) -> RuleHome {
+    let names = |group: &str| {
+        [rule_group, display_group]
+            .into_iter()
+            .flatten()
+            .any(|name| name.trim().eq_ignore_ascii_case(group))
+    };
+    if names(DANTE_LEG_GROUP) {
+        return RuleHome::DanteLeg;
+    }
+    SIDE_GROUPS
+        .iter()
+        .position(|side| names(side.name))
+        .map_or(RuleHome::Outside, RuleHome::Side)
 }
 
 /// A default action's value (`MSFT_NetFirewallProfile`
@@ -121,6 +182,19 @@ pub fn action_sk(action: u32) -> String {
         ACTION_NOT_CONFIGURED => "nenastavené".to_string(),
         other => format!("hodnota {other}"),
     }
+}
+
+/// How a group differs from dstack's rules, for a problem text: each part
+/// only when there is one.
+pub fn differences_sk(missing: &[String], unexpected: &[String]) -> String {
+    let mut text = String::new();
+    if !missing.is_empty() {
+        text += &format!("; chýbajúce pravidlá: {}", names_sk(missing));
+    }
+    if !unexpected.is_empty() {
+        text += &format!("; pravidlá navyše: {}", names_sk(unexpected));
+    }
+    text
 }
 
 /// How many rule names a problem text lists before it counts the rest.

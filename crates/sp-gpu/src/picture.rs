@@ -1,6 +1,7 @@
 //! One NV12 picture as the compositor reads it, and the check that it is
 //! whole before anything is uploaded (pure).
 
+use sp_core::fit::Place;
 use sp_core::nv12::{nv12_chroma_row, nv12_len};
 
 /// The largest picture side a Direct3D 11 texture takes
@@ -22,12 +23,12 @@ pub struct Nv12Picture<'a> {
     pub height: u32,
     pub stride: u32,
     pub data: &'a [u8],
-    /// #388: placed WHOLE on every target (`Fit::Aspect`), whatever the
-    /// target's own rule: a presentation photo, whose import no longer pads
-    /// it to 16:9, so `SP-program-MAX` pillarboxes a portrait photo as it
-    /// did, never filling its width with it (#267's rule for any other
-    /// picture).
-    pub whole: bool,
+    /// #392 gap 3: how it is placed on every target: [`Place::Target`] = the
+    /// target's own rule (a song: `SP-program-MAX` fills its width, #267),
+    /// else a presentation item's mode — whole (#388: a photo, whose import no
+    /// longer pads it to 16:9, so a portrait photo stays pillarboxed),
+    /// covering the target cut to it, or stretched over it.
+    pub place: Place,
     /// #388 review: the picture's own fade over black, Q8 (256 = none): its
     /// bytes are ALREADY darkened by it (a presentation item's fade, #376,
     /// or its fade in from black, #392: sp-decoder's `nv12_fade`), so the

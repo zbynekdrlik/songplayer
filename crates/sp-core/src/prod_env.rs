@@ -129,13 +129,21 @@ pub enum EnvProblem {
         profile: FirewallProfile,
         defaults: FirewallDefaults,
     },
-    /// #255: enabled Block rules outside dstack's group (their names; a
+    /// #255: enabled Block rules outside dstack's groups (their names; a
     /// leftover rule of the old group `dstack155` is one, #322).
     FirewallBlockOutsideGroup(Vec<String>),
     /// #255, #401: the group's enabled Block rules are, by name, no set of
     /// `firewall::DANTE_LEG_RULE_SETS`: the names missing from the closest
     /// set and the rules it does not hold (a second rule of one name too).
     FirewallGroupIncomplete {
+        missing: Vec<String>,
+        unexpected: Vec<String>,
+    },
+    /// #409: one of dstack's side groups (`firewall::SIDE_GROUPS`) holds an
+    /// enabled Block rule, but not exactly its rules: the group, the names
+    /// missing and the rules it should not hold.
+    FirewallSideGroupIncomplete {
+        group: String,
         missing: Vec<String>,
         unexpected: Vec<String>,
     },
@@ -231,6 +239,9 @@ impl EnvProblem {
             }
             Self::FirewallBlockOutsideGroup(_) => "firewall_block_outside_group".to_string(),
             Self::FirewallGroupIncomplete { .. } => "firewall_group_incomplete".to_string(),
+            Self::FirewallSideGroupIncomplete { .. } => {
+                "firewall_side_group_incomplete".to_string()
+            }
             Self::FirewallOffWithDanteLeg => "firewall_off_with_dante_leg".to_string(),
             Self::SoundGridPortUnset => "soundgrid_port_unset".to_string(),
             Self::SoundGridPortMissing { .. } => "soundgrid_port_missing".to_string(),
@@ -318,19 +329,20 @@ impl EnvProblem {
             Self::FirewallGroupIncomplete {
                 missing,
                 unexpected,
-            } => {
-                let mut text = format!(
-                    "skupina pravidiel „{DANTE_LEG_GROUP}“ nemá pravidlá, aké vytvára skript \
-                     dstack dante-leg.ps1"
-                );
-                if !missing.is_empty() {
-                    text += &format!("; chýbajúce pravidlá: {}", firewall::names_sk(missing));
-                }
-                if !unexpected.is_empty() {
-                    text += &format!("; pravidlá navyše: {}", firewall::names_sk(unexpected));
-                }
-                text
-            }
+            } => format!(
+                "skupina pravidiel „{DANTE_LEG_GROUP}“ nemá pravidlá, aké vytvára skript \
+                 dstack dante-leg.ps1{}",
+                firewall::differences_sk(missing, unexpected)
+            ),
+            Self::FirewallSideGroupIncomplete {
+                group,
+                missing,
+                unexpected,
+            } => format!(
+                "skupina pravidiel „{group}“ nemá presne pravidlá, aké určil dstack (žiadne \
+                 alebo všetky){}",
+                firewall::differences_sk(missing, unexpected)
+            ),
             Self::FirewallOffWithDanteLeg => format!(
                 "brána firewall je vypnutá a sieť Dante nie je filtrovaná — zapni ju podľa \
                  štandardu dstack: všetky profily zapnuté, predvolená akcia povoliť \
@@ -505,8 +517,8 @@ pub struct FirewallState {
     /// (`None`: not read, or an older server).
     #[serde(default)]
     pub dante_leg_group_rules: Option<u32>,
-    /// The enabled Block rules outside that group, by name (`None`: not
-    /// read).
+    /// The enabled Block rules outside dstack's groups (#409: the second is
+    /// `dstack NDI off the Dante leg`), by name (`None`: not read).
     #[serde(default)]
     pub block_rules_outside_group: Option<Vec<String>>,
 }
@@ -606,8 +618,8 @@ pub const RULE_SK: &str = "Produkčný počítač musí bežať na Windows LTSC 
      Enterprise, s vypnutou ochranou Windows Defender v reálnom čase (ani v pasívnom režime), \
      bez iného antivírusu — nič nesmie kontrolovať programy, ktoré MediaPlayer spúšťa. \
      Brána firewall je vypnutá vo všetkých profiloch (len počítač bez siete Dante), alebo zapnutá vo všetkých \
-     podľa štandardu dstack: predvolene všetko povolené a blokuje len skupina pravidiel dstack \
-     („dstack Dante leg“). \
+     podľa štandardu dstack: predvolene všetko povolené a blokujú len skupiny pravidiel dstack \
+     („dstack Dante leg“ a „dstack NDI off the Dante leg“). \
      Sieťová karta, ktorú má ovládač SoundGrid zvolenú ako port, beží na ovládači NDIS s vypnutým moderovaním \
      prerušení, riadením toku a úsporou energie, automatické aktualizácie Windows sú vypnuté a MMCSS je nastavené \
      pre Pro Audio. Počítač so sieťou Dante má zapnutú jednu fyzickú sieťovú kartu, jednu predvolenú trasu cez LAN \

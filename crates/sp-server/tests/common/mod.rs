@@ -4,9 +4,11 @@
 //!
 //! Covers:
 //! - Hello (op 0) → Identify (op 1) → Identified (op 2) handshake with no auth.
-//! - RequestResponse (op 7) replies to `GetInputList`, `GetInputSettings`,
-//!   `GetSceneList` and `SetCurrentProgramScene` (anything else: an empty
-//!   success).
+//! - RequestResponse (op 7) replies to `GetInputList` and
+//!   `GetInputSettings` (anything else: an empty success).
+//!
+//! #410 deleted the facade's end-to-end test (`remote_control.rs`) and with
+//! it the harness's cg OBS scenes (`GetSceneList`, `SetCurrentProgramScene`).
 //! - Pushing events (op 5) via a control channel.
 //!
 //! #221 L6 deleted the OBS client's scene detection and transition reader,
@@ -45,13 +47,7 @@ pub struct FakeObsState {
     /// caused the reconnect loop to terminate instead of backing off and
     /// reconnecting.
     pub close_after_identify: bool,
-    /// #213: the scenes `GetSceneList` lists, in order (their uuid is
-    /// `uuid-<name>`). `SetCurrentProgramScene` accepts only these.
-    pub scene_list: Vec<String>,
-    /// #213: cg OBS's own program scene (`GetSceneList`;
-    /// `SetCurrentProgramScene` sets it).
-    pub program_scene: Option<String>,
-    /// #213: every request received, as `{requestType, requestData}`.
+    /// Every request received, as `{requestType, requestData}`.
     pub requests: Vec<Value>,
 }
 
@@ -267,7 +263,7 @@ async fn handle_request(req: &Value, state: &Arc<Mutex<FakeObsState>>) -> Value 
         "requestType": request_type,
         "requestData": req["d"]["requestData"],
     }));
-    let mut request_status = json!({ "result": true, "code": 100 });
+    let request_status = json!({ "result": true, "code": 100 });
 
     let response_data = match request_type {
         "GetInputList" => {
@@ -299,38 +295,6 @@ async fn handle_request(req: &Value, state: &Arc<Mutex<FakeObsState>>) -> Value 
                 .cloned()
                 .unwrap_or_else(|| "unknown".to_string());
             json!({ "inputSettings": settings, "inputKind": kind })
-        }
-        "GetSceneList" => {
-            let s = state.lock().await;
-            let scenes: Vec<Value> = s
-                .scene_list
-                .iter()
-                .enumerate()
-                .map(|(i, name)| {
-                    json!({ "sceneIndex": i, "sceneName": name, "sceneUuid": format!("uuid-{name}") })
-                })
-                .collect();
-            json!({
-                "currentProgramSceneName": s.program_scene,
-                "currentProgramSceneUuid": s.program_scene.as_ref().map(|n| format!("uuid-{n}")),
-                "currentPreviewSceneName": null,
-                "currentPreviewSceneUuid": null,
-                "scenes": scenes,
-            })
-        }
-        "SetCurrentProgramScene" => {
-            let scene = req["d"]["requestData"]["sceneName"].as_str().unwrap_or("");
-            let mut s = state.lock().await;
-            if s.scene_list.iter().any(|n| n == scene) {
-                s.program_scene = Some(scene.to_string());
-            } else {
-                request_status = json!({
-                    "result": false,
-                    "code": 600,
-                    "comment": format!("No source was found by the name of `{scene}`."),
-                });
-            }
-            json!({})
         }
         _ => json!({}),
     };

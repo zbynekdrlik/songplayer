@@ -70,8 +70,8 @@ async fn a_cut_to_a_connected_share_selects_it_and_names_it() {
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["source"], json!(-3));
     assert_eq!(json["previous"], json!(slow));
-    assert_eq!(json["remote"]["last_remote_cut"]["action"], json!("share"));
-    assert_eq!(json["remote"]["program_scene"], json!(PROGRAM_SHARE_LABEL));
+    let (_, status) = call(state.clone(), "GET", "/api/v1/status", None).await;
+    assert_eq!(status["active_scene"], json!(PROGRAM_SHARE_LABEL));
     let on_air = state.program_bus.on_air_now();
     assert_eq!(on_air.source, Some(PROGRAM_SHARE_ID));
     assert_eq!(wall_owner(&on_air), None, "the share owns no wall output");

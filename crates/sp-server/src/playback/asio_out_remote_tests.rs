@@ -51,8 +51,8 @@ fn running_status() -> AsioStatus {
         latency_ms: 71.2,
         offset_ms: 1.5,
         slew_eta_s: Some(3.0),
-        cushion_ms: 4.0,
         underruns: 3,
+        late_blocks: 2,
         resyncs: 7,
         ..AsioStatus::default()
     }
@@ -115,10 +115,9 @@ fn a_host_that_is_down_reads_waiting_with_its_reason() {
             s.status.locked,
             s.status.latency_ms,
             s.status.offset_ms,
-            s.status.slew_eta_s,
-            s.status.cushion_ms
+            s.status.slew_eta_s
         ),
-        (0.0, 0.0, false, 0.0, 0.0, None, 0.0)
+        (0.0, 0.0, false, 0.0, 0.0, None)
     );
     assert_eq!(
         (

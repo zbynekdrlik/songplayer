@@ -35,7 +35,7 @@ fn production() -> EnvFacts {
             dante_leg: DANTE_LEG_RULE_NAMES_BEFORE_0_6_295
                 .map(str::to_string)
                 .to_vec(),
-            outside: Vec::new(),
+            ..firewall::BlockRules::default()
         }),
         audio: audio::production_example(),
         network: network::snv_example(),
@@ -505,6 +505,7 @@ fn the_status_carries_every_fact_and_problem() {
         firewall_rules: Some(firewall::BlockRules {
             dante_leg: vec!["dstack Dante leg: TCP in".to_string()],
             outside: vec!["Block X".to_string()],
+            ..firewall::BlockRules::default()
         }),
         audio: audio::production_example(),
         // #255 item D: a second default route, through the Dante leg.

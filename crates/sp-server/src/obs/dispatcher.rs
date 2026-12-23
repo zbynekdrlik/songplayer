@@ -92,9 +92,7 @@ impl Dispatcher {
 
     /// The first half of [`Self::send_and_await`]: register a waiter for
     /// `req_id`, then write `msg` (the write lock is released on return). A
-    /// write error cancels the registration. #221: a caller that must keep
-    /// its frames in order (`remote_call::run_calls`) writes with this and
-    /// waits with [`Self::wait`] off its own path.
+    /// write error cancels the registration.
     pub async fn send(
         &self,
         write: &crate::obs::SharedWrite,

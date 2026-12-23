@@ -10,9 +10,10 @@
 //! ROZHODNUTÉ 2026-09-13). The internet name `sp.newlevel.media` is handled
 //! separately behind Cloudflare Access (#155) and is out of scope here.
 //!
-//! IP selection mirrors the non-APIPA / non-loopback logic in
-//! [`sp_ndi::network_ready`] so the record never binds the stale-APIPA
-//! failure mode described in `CLAUDE.md` (the 2026-04-27 NDI incident).
+//! IP selection keeps to non-APIPA / non-loopback addresses (the intent of
+//! #60's network-ready gate, deleted by #357) so the record never binds the
+//! stale-APIPA failure mode described in `CLAUDE.md` (the 2026-04-27 NDI
+//! incident).
 //!
 //! Coexistence with the NDI SDK's mDNS socket: that failure was the NDI
 //! runtime binding its announce socket to a stale APIPA address once at
@@ -69,11 +70,9 @@ pub fn new_status_handle() -> LanStatusHandle {
 }
 
 /// `true` for a regular routable LAN IPv4 — not loopback, not link-local
-/// (APIPA `169.254/16`), not unspecified (`0.0.0.0`). Applies the same
-/// non-APIPA / non-loopback intent as `sp_ndi::network_ready::is_real_ipv4`
-/// (plus an extra `!is_unspecified()` guard); reimplemented rather than reused
-/// because that helper is `pub(crate)` and Windows-only in sp-ndi, so it can't
-/// be called from sp-server (least of all on Linux CI).
+/// (APIPA `169.254/16`), not unspecified (`0.0.0.0`): the non-APIPA /
+/// non-loopback intent of #60's network-ready gate (deleted by #357; NDI's
+/// own rule is now `playback::ndi_runtime::bindable`).
 pub(crate) fn is_real_lan_ipv4(addr: Ipv4Addr) -> bool {
     !addr.is_loopback() && !addr.is_link_local() && !addr.is_unspecified()
 }
@@ -116,22 +115,28 @@ pub(crate) fn select_lan_ipv4(
     reals.first().copied()
 }
 
-/// Enumerate every IPv4 address on the host's interfaces via `if-addrs` (the
-/// same crate `mdns-sd` uses internally). Loopback / APIPA are NOT filtered
-/// here — [`select_lan_ipv4`] does that.
+/// Every IPv4 address on the host's interfaces with its prefix length, via
+/// `if-addrs` (the same crate `mdns-sd` uses internally). Nothing is filtered.
+#[cfg_attr(test, mutants::skip)] // the OS's interface table; what reads it is tested pure
+pub(crate) fn ipv4_interfaces() -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
+    Ok(if_addrs::get_if_addrs()?
+        .into_iter()
+        .filter_map(|iface| match iface.addr {
+            if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.prefixlen)),
+            if_addrs::IfAddr::V6(_) => None,
+        })
+        .collect())
+}
+
+/// [`ipv4_interfaces`]' addresses; loopback / APIPA are NOT filtered here —
+/// [`select_lan_ipv4`] does that.
 // mutants::skip — thin wrapper over the OS interface table; only meaningfully
 // exercisable on a real host, and the pure `select_lan_ipv4` it feeds is
 // mutation-covered.
 #[cfg_attr(test, mutants::skip)]
 fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
-    match if_addrs::get_if_addrs() {
-        Ok(ifaces) => ifaces
-            .into_iter()
-            .filter_map(|iface| match iface.addr {
-                if_addrs::IfAddr::V4(v4) => Some(v4.ip),
-                if_addrs::IfAddr::V6(_) => None,
-            })
-            .collect(),
+    match ipv4_interfaces() {
+        Ok(ifaces) => ifaces.into_iter().map(|(ip, _)| ip).collect(),
         Err(e) => {
             warn!("mdns: failed to enumerate host interfaces: {e}");
             Vec::new()
@@ -145,7 +150,7 @@ fn list_ipv4_addresses() -> Vec<Ipv4Addr> {
 // mutants::skip — composes the OS probe with the pure selector; the selector
 // is mutation-covered directly.
 #[cfg_attr(test, mutants::skip)]
-fn current_lan_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn current_lan_ipv4() -> Option<Ipv4Addr> {
     select_lan_ipv4(&list_ipv4_addresses(), default_route_ipv4())
 }
 

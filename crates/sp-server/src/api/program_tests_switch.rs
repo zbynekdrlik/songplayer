@@ -1,12 +1,12 @@
 //! #221 L4a: `POST /api/v1/program/cut` goes through the ONE switch path
-//! (`program_switch::switch_source`, `via=dashboard`), through the real axum
-//! router: a playlist is cut with its catalog scene, -1 with none, the switch
-//! waits for the `switch_order`, and (B4 step 6) cg OBS is told nothing — the
-//! dashboard has no way to cg OBS at all any more. ROZHODNUTÉ 6022247729: a
-//! cut to an inactive playlist or one whose catalog names no scene is refused
-//! (409, nothing changes, a keep with its reason), and both program answers
-//! list those playlists (`cut_refused`). Shares the helpers of
-//! `program_tests.rs`.
+//! (`program_switch::switch_source`), through the real axum router: a
+//! playlist is cut with its catalog scene, -1 with none, the switch waits for
+//! the `switch_order`, and (B4 step 6) cg OBS is told nothing — the API has no
+//! way to cg OBS at all. ROZHODNUTÉ 6022247729: a cut to an inactive playlist
+//! or one whose catalog names no scene is refused (409, nothing changes), and
+//! both program answers list those playlists (`cut_refused`). #410: the
+//! answers carry no `remote` block (the facade and its cut record are
+//! deleted). Shares the helpers of `program_tests.rs`.
 //! Wired via `#[cfg(test)] #[path = "program_tests_switch.rs"] mod tests_switch;`.
 
 use std::time::Duration;
@@ -24,14 +24,11 @@ use crate::playback::program_bus::SETTING_PROGRAM_SOURCE;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `remote.last_remote_cut` as `GET /api/v1/program` serializes it.
-fn last_cut(state: &AppState) -> Value {
-    let settings = crate::remote::RemoteSettings::disabled();
-    let status = state
-        .program_bus
-        .remote()
-        .status(&settings, &state.program_bus.on_air_now());
-    serde_json::to_value(status).unwrap()["last_remote_cut"].clone()
+/// The source the cut persisted (`program_source`).
+async fn persisted(state: &AppState) -> Option<String> {
+    get_setting(&state.pool, SETTING_PROGRAM_SOURCE)
+        .await
+        .unwrap()
 }
 
 async fn cut(state: &AppState, source: i64) -> (StatusCode, Value) {
@@ -39,28 +36,24 @@ async fn cut(state: &AppState, source: i64) -> (StatusCode, Value) {
     call(state.clone(), "POST", "/api/v1/program/cut", Some(body)).await
 }
 
-/// #221 B4 step 6: a dashboard cut to a playlist sends NOTHING to cg OBS —
-/// no mirror, so no `cg_forward` — and the program answer has no
-/// `legacy_cg` record any more.
+/// #221 B4 step 6 + #410: the program answer carries neither the deleted
+/// `legacy_cg` record nor the deleted facade's `remote` block.
 #[tokio::test]
-async fn a_dashboard_playlist_cut_sends_nothing_to_cg_obs() {
+async fn a_dashboard_playlist_cut_answers_with_no_remote_or_legacy_block() {
     let state = test_state().await;
     let fast = add_playlist(&state.pool, "fast").await;
     let (status, json) = cut(&state, fast).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["source"], fast);
-    let record = last_cut(&state);
-    assert_eq!(record["scene"], "sp-fast");
-    assert_eq!(record["action"], "playlist");
-    assert_eq!(record["via"], "dashboard");
-    assert_eq!(record["cg_forward"], Value::Null, "nothing went to cg OBS");
     assert!(json.get("legacy_cg").is_none(), "{json}");
+    assert!(json.get("remote").is_none(), "{json}");
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert!(json.get("remote").is_none(), "{json}");
 }
 
-/// The cut lands on the catalog scene and is recorded with the cut's own
-/// boundary.
+/// The cut lands on the catalog scene, persisted, with its own boundary.
 #[tokio::test]
-async fn a_dashboard_playlist_cut_is_published_and_recorded_with_its_catalog_scene() {
+async fn a_dashboard_playlist_cut_is_published_and_persisted_with_its_catalog_scene() {
     let state = test_state().await;
     let fast = add_playlist(&state.pool, "fast").await; // ndi_output_name SP-fast
     let (status, json) = cut(&state, fast).await;
@@ -70,14 +63,14 @@ async fn a_dashboard_playlist_cut_is_published_and_recorded_with_its_catalog_sce
         state.program_bus.on_air_now().scene.as_deref(),
         Some("sp-fast")
     );
-    let record = last_cut(&state);
-    assert_eq!(record["source"], fast);
-    assert_eq!(record["cut_boundary_100ns"], json["cut_boundary_100ns"]);
+    assert_eq!(persisted(&state).await, Some(fast.to_string()));
+    let (_, now) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(now["cut_boundary_100ns"], json["cut_boundary_100ns"]);
 }
 
 /// #245: `{"source": -2}` cuts to Blank, SongPlayer's own black — with no
-/// playlist row and no NDI input needed — persisted, published and
-/// recorded as `Blank`, and nothing goes to cg OBS.
+/// playlist row and no NDI input needed — persisted and published as
+/// `Blank`.
 #[tokio::test]
 async fn a_dashboard_cut_to_blank_needs_no_playlist_and_no_input() {
     let state = test_state().await;
@@ -92,26 +85,7 @@ async fn a_dashboard_cut_to_blank_needs_no_playlist_and_no_input() {
         state.program_bus.on_air_now().scene.as_deref(),
         Some("Blank")
     );
-    let persisted = get_setting(&state.pool, SETTING_PROGRAM_SOURCE)
-        .await
-        .unwrap();
-    assert_eq!(persisted.as_deref(), Some("-2"));
-    let record = last_cut(&state);
-    assert_eq!(
-        (
-            &record["scene"],
-            &record["action"],
-            &record["source"],
-            &record["via"]
-        ),
-        (
-            &json!("Blank"),
-            &json!("blank"),
-            &json!(-2),
-            &json!("dashboard")
-        )
-    );
-    assert_eq!(record["cg_forward"], Value::Null, "nothing went to cg OBS");
+    assert_eq!(persisted(&state).await.as_deref(), Some("-2"));
     // Another negative id is no source.
     assert_eq!(cut(&state, -4).await.0, StatusCode::NOT_FOUND);
 }
@@ -126,12 +100,7 @@ async fn a_dashboard_cut_to_the_input_is_a_cut_only() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["source"], -1);
     assert_eq!(state.program_bus.on_air_now().scene, None);
-    let record = last_cut(&state);
-    assert_eq!(record["scene"], "OBS manuál");
-    assert_eq!(record["action"], "input");
-    assert_eq!(record["source"], -1);
-    assert_eq!(record["via"], "dashboard");
-    assert_eq!(record["cg_forward"], Value::Null, "nothing went to cg OBS");
+    assert_eq!(persisted(&state).await.as_deref(), Some("-1"));
 }
 
 /// An active playlist with this NDI output name (`add_playlist` always names
@@ -175,8 +144,7 @@ async fn cut_text(state: &AppState, source: i64) -> (StatusCode, String) {
 /// #221 ROZHODNUTÉ 6022247729: a dashboard cut to `source` is refused with
 /// 409 and changes NOTHING while `on_program` (published as `sp-fast`) is on
 /// SP-program: the source, its on-air scene, the persisted source and the
-/// cut counter stay. It is recorded as a keep with `reason`. Returns the
-/// answer's `error` (the reason in words).
+/// cut counter stay. Returns the answer's `error` (the reason in words).
 async fn assert_refused(state: &AppState, source: i64, reason: &str, on_program: i64) -> String {
     let cuts = state.program_bus.status().health.cuts;
     let (status, text) = cut_text(state, source).await;
@@ -192,18 +160,8 @@ async fn assert_refused(state: &AppState, source: i64, reason: &str, on_program:
         state.program_bus.on_air_now().scene.as_deref(),
         Some("sp-fast")
     );
-    let stored = get_setting(&state.pool, SETTING_PROGRAM_SOURCE)
-        .await
-        .unwrap();
+    let stored = persisted(state).await;
     assert_eq!(stored, Some(on_program.to_string()), "nothing persisted");
-    let record = last_cut(state);
-    assert_eq!(record["action"], "keep");
-    assert_eq!(record["reason"], reason);
-    assert_eq!(record["scene"], source.to_string());
-    assert_eq!(record["source"], Value::Null);
-    assert_eq!(record["cut_boundary_100ns"], Value::Null);
-    assert_eq!(record["via"], "dashboard");
-    assert_eq!(record["cg_forward"], Value::Null);
     body["error"]
         .as_str()
         .expect("the reason in words")
@@ -262,12 +220,12 @@ async fn after_a_refusal_a_playlist_with_a_scene_and_the_input_still_cut() {
         state.program_bus.on_air_now().scene.as_deref(),
         Some("sp-worship")
     );
-    assert_eq!(last_cut(&state)["action"], "playlist");
+    assert_eq!(persisted(&state).await, Some(worship.to_string()));
     enable_input(&state, "CG-OBS (manual)").await;
     let (status, json) = cut(&state, -1).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["source"], -1);
-    assert_eq!(last_cut(&state)["action"], "input");
+    assert_eq!(persisted(&state).await.as_deref(), Some("-1"));
 }
 
 /// Both program answers list the playlists a cut refuses, with the reason,
@@ -308,14 +266,16 @@ async fn a_dashboard_cut_that_cannot_be_persisted_is_500_and_cuts_nothing() {
     let (status, _) = cut(&state, fast).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(state.program_bus.status().source, None);
-    let record = last_cut(&state);
-    assert_eq!(record["action"], "keep");
-    assert_eq!(record["reason"], "persist_failed");
-    assert_eq!(record["via"], "dashboard");
+    assert_eq!(
+        state.program_bus.on_air_now().source,
+        None,
+        "nothing published"
+    );
 }
 
-/// The dashboard cut waits for the switch order like a press: while a switch
-/// holds it, nothing is cut ("must not happen yet", the safe direction).
+/// The cut waits for the switch order (persist + cut as one, in arrival
+/// order): while another cut holds it, nothing is cut ("must not happen
+/// yet", the safe direction).
 #[tokio::test]
 async fn a_dashboard_cut_waits_for_the_switch_order() {
     let state = test_state().await;

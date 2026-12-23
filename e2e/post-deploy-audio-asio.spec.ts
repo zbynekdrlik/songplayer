@@ -190,7 +190,7 @@ test.describe("ASIO output (#233)", () => {
       if (second.note) console.log(`[#233 asio] note: ${second.note}`);
       expect(asioGateFailures(f, second), `ASIO output ${f.id}`).toEqual([]);
       // #289 step 0: the device's own latency is measured and served.
-      console.log(`[#289 device] ${f.id}: device_latency_ms ${second.device_latency_ms}`);
+      console.log(`[#289 device] ${f.id}: device_latency_ms ${second.device_latency_ms}, margin_us ${JSON.stringify(second.margin_us)}`);
       expect(deviceLatencyFailures(second), `output ${f.id}`).toEqual([]);
       // #285: a native Dante output's stack figures over the same minute
       // (none for any other output).

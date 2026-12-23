@@ -59,6 +59,11 @@ pub mod kinds {
     pub const SEND_ERROR: &str = "send_error";
     /// VBAN output: one packet sent over 10 ms late (an event).
     pub const LATE_PACKET: &str = "late_packet";
+    /// Output: a block that did not come in time (#289 step 3): a silence
+    /// under fades on an ASIO / Dante output, a gap at a VBAN receiver.
+    pub const LATE_BLOCKS: &str = "late_blocks";
+    /// Output: a block that came with under 5 ms left (#289 step 3).
+    pub const THIN_MARGIN: &str = "thin_margin";
     /// ASIO output: an underrun. Pipeline: a block cut short mid-song (the
     /// decode fell behind the cushion, #257 `underruns_mid`).
     pub const UNDERRUN: &str = "underrun";
@@ -85,6 +90,9 @@ pub mod kinds {
     pub const OVERLOAD: &str = "overload";
     /// Dante output: blocks the device's pump never ran (#285).
     pub const PUMP_MISSED: &str = "pump_missed";
+    /// Dante output: packets the stack refused after their retries, lost
+    /// (#411, dstack's `tx[].send_errors`).
+    pub const TX_SEND_ERROR: &str = "tx_send_error";
     /// Dante output: blocks that took the pump longer than a block.
     pub const PUMP_OVERRUN: &str = "pump_overrun";
     /// ASIO output: its host process went down (a state).

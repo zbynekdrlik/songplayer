@@ -30,6 +30,8 @@ export interface OutputStatus {
   /** #289 step 0: the output device's own latency, ms; null for VBAN and
    * before an ASIO / Dante device's first open. */
   device_latency_ms?: number | null;
+  /** #289 step 3: how early the last minute's blocks came, µs. */
+  margin_us?: { p50: number; p99: number; min: number } | null;
   blocks_sent: number;
   blocks_dropped: number;
   vban?: VbanTelemetry;
@@ -57,6 +59,8 @@ export interface DanteTelemetry {
   pump_late: number;
   pump_missed: number;
   pump_overruns: number;
+  /** #411: packets dstack refused after their retries (lost); absent before 0.119.0. */
+  tx_send_errors?: number;
   /** #325 (dstack v0.6.127): the pump's re-bootstraps, all and by cause. */
   pump_rebootstraps?: number;
   pump_rebootstraps_late?: number;
@@ -178,6 +182,10 @@ export function danteGateFailures(first: OutputStatus, second: OutputStatus): st
   // while out-4 sends packets 2-5 ms late, dev CI 43124069179):
   // `danteGateLog` names those.
   if (b.pump_missed > a.pump_missed) f.push(`${at}: pump_missed ${a.pump_missed} -> ${b.pump_missed}`);
+  // #411: a packet the stack refused after its retries never left: lost audio.
+  const lostA = a.tx_send_errors ?? 0;
+  const lostB = b.tx_send_errors ?? 0;
+  if (lostB > lostA) f.push(`${at}: tx_send_errors ${lostA} -> ${lostB} (packets lost)`);
   // #325: a regression guard — the pump must run in MMCSS at HIGH (an
   // MMCSS-HIGH pump still woke 7 ms late once under load; one that lost
   // MMCSS would starve under SongPlayer's own HIGH_PRIORITY_CLASS threads).
@@ -196,6 +204,8 @@ export interface AsioTelemetry {
   sample_type: string;
   ppm: number;
   underruns: number;
+  /** Blocks that did not come in time, each one silence under fades (#289). */
+  late_blocks: number;
   resets: number;
   /** The owner's "fault": a faded skip or insert (#233 review round 2). */
   hard_recentres: number;
@@ -316,6 +326,7 @@ export function asioGateFailures(first: OutputStatus, second: OutputStatus): str
     f.push(`it runs at ${second.rate} Hz, the driver at ${b.driver_rate} Hz`);
   }
   if (b.underruns > a.underruns) f.push(`${b.underruns - a.underruns} underruns in the window`);
+  if (b.late_blocks > a.late_blocks) f.push(`${b.late_blocks - a.late_blocks} late blocks in the window`);
   if (b.resets > a.resets) f.push(`the driver was reopened ${b.resets - a.resets} times in the window`);
   if (b.hard_recentres > a.hard_recentres) {
     f.push(`${b.hard_recentres - a.hard_recentres} hard re-centres in the window`);

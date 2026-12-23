@@ -1,21 +1,26 @@
 /**
- * #229: which scenes the PP post-deploy subset presses through SongPlayer's
- * facade, and what it puts back, pure so the mock suite tests them
- * (`pp-scenes.spec.ts`); the box reads are `post-deploy-pp.spec.ts`.
+ * #229: which sources the PP post-deploy subset cuts SP-program to, which
+ * manual scene it sets on cg OBS, and what it puts back, pure so the mock
+ * suite tests them (`pp-scenes.spec.ts`); the box reads are
+ * `post-deploy-pp.spec.ts`. #410: every program switch is a cut through
+ * SongPlayer's own API (`POST /api/v1/program/cut`, `program-cut.ts`), the
+ * path Companion's module takes; the obs-websocket facade on :4456 is
+ * deleted.
  *
- * - The PLAYLIST scene comes from SongPlayer's own scene catalog, never from
- *   the facade's scene list: that list is cg OBS's, forwarded
- *   (`remote/protocol.rs::with_songplayer_scenes`), and PP's cg OBS has no
- *   `sp-*` scene of its own. The catalog (`playback/scene_catalog.rs`): an
- *   ACTIVE playlist's `ndi_output_name`, ASCII-lowercased, is its scene; a
- *   blank one, or one another active playlist shares, names none.
+ * - The PLAYLIST comes from SongPlayer's own scene catalog
+ *   (`program-cut.ts::catalogScenes`, `playback/scene_catalog.rs`): an ACTIVE
+ *   playlist's `ndi_output_name`, ASCII-lowercased, is its scene; a blank
+ *   one, one named "Blank", or one another active playlist shares names
+ *   none. PP's cg OBS has no `sp-*` scene of its own.
  * - The MANUAL scene (`pickManualScene`, #229 ROZHODNUTÉ 11.11.2026, under
  *   the owner's "pick any scene, I don't care at this phase", 12.10.2026, and
  *   "a design that fails when an optional thing is absent is a failure",
  *   11.11.2026): the repo variable `PP_MANUAL_SCENE` when cg OBS has it;
  *   else the scene cg OBS already has on program when that is a manual scene
- *   (pressing it cuts SP-program to "OBS manuál" and leaves what cg OBS shows
- *   as it is); else the first manual scene in cg OBS's list. The choice and
+ *   (the gate then leaves what cg OBS shows as it is); else the first manual
+ *   scene in cg OBS's list. The gate sets it on cg OBS (its own websocket),
+ *   then cuts SP-program to "OBS manuál" (-1), as Companion's manual keys do
+ *   (their OBS action, then `cut -1`). The choice and
  *   why are logged, so an operator renaming or deleting a scene never fails
  *   the deploy. A configured scene that exists but is not a manual one still
  *   fails, and so does a cg OBS with no manual scene at all. The gate puts cg
@@ -24,44 +29,14 @@
  *   once it is on "OBS manuál"; nothing here can see that (a precondition,
  *   `peer-exchange.md` "PP deploy").
  * - What goes BACK after the gate: SP-program's start source only while the
- *   gate's own last press is still the latest switch (`programRestoreTarget`),
- *   cg OBS's scene only while the gate's move is still there
- *   (`cgRestoreTarget`). An operator's press meanwhile is kept.
+ *   program is still the gate's own last cut (`programRestoreTarget`), cg
+ *   OBS's scene only while the gate's move is still there
+ *   (`cgRestoreTarget`). An operator's switch meanwhile is kept.
  */
 
-import { AV_PROBE_SCENE } from "./av-sync-probe";
-import { pickBaselineScene } from "./obs-baseline-scene";
+import { AV_PROBE_SCENE, pickBaselineScene } from "./obs-baseline-scene";
+import { OBS_MANUAL, asciiLower, catalogScenes, isBlankScene } from "./program-cut";
 import { isDabing, type PlaylistRow } from "./program-state";
-
-/** "OBS manuál" (sp-core `PROGRAM_INPUT_LABEL`): the NDI input's name in the
- *  scene resolver, not a cg OBS scene. */
-export const OBS_MANUAL = "OBS manuál";
-
-/** #245: "Blank" (sp-core `PROGRAM_BLANK_LABEL`, any ASCII case,
- *  `is_blank_scene`): SongPlayer's own black. A facade press of it cuts
- *  SP-program to source -2 and tells cg OBS nothing, even when cg OBS has a
- *  scene of that name. */
-export const SONGPLAYER_BLANK = "blank";
-
-/** Rust's `to_ascii_lowercase` (the catalog's case rule). */
-function asciiLower(s: string): string {
-  return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
-}
-
-/** The scene catalog: scene name → playlist id, sorted by scene name. */
-export function catalogScenes(rows: PlaylistRow[]): Map<string, number> {
-  const named = new Map<string, number[]>();
-  for (const r of rows) {
-    if (!r.is_active || r.ndi_output_name.trim() === "") continue;
-    const scene = asciiLower(r.ndi_output_name);
-    named.set(scene, [...(named.get(scene) ?? []), r.id]);
-  }
-  const scenes = [...named.entries()]
-    .filter(([, ids]) => ids.length === 1)
-    .map(([scene, ids]): [string, number] => [scene, ids[0]])
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return new Map(scenes);
-}
 
 /** Every name an active playlist carries (lowercased): a press of one of
  *  them is never the manual-scene test. */
@@ -107,7 +82,7 @@ export interface ManualSceneInput {
   configured: string;
   /** cg OBS's own program scene, read on cg OBS just before the press. */
   cgProgram: string;
-  /** cg OBS's scenes (the facade's forwarded `GetSceneList`). */
+  /** cg OBS's scenes (its own `GetSceneList`). */
   scenes: string[];
   /** `playlistNames(rows)`. */
   playlistNames: Set<string>;
@@ -115,14 +90,15 @@ export interface ManualSceneInput {
 
 /** A manual scene: not blank, none of the active playlists' names
  *  (`playlistNames`), not the A/V gate's probe scene, not "OBS manuál", not
- *  SongPlayer's own "Blank" (#245, any ASCII case). */
+ *  "Blank" (any ASCII case: SongPlayer's own black's name, #245, and cg
+ *  OBS's black scene: no content to check). */
 export function isManualScene(scene: string, playlistNames: Set<string>): boolean {
   return (
     scene.trim() !== "" &&
     !playlistNames.has(asciiLower(scene)) &&
     scene !== AV_PROBE_SCENE &&
     scene !== OBS_MANUAL &&
-    asciiLower(scene) !== SONGPLAYER_BLANK
+    !isBlankScene(scene)
   );
 }
 
@@ -181,117 +157,64 @@ export function cgRestoreTarget(
   return moved !== null && now === moved.to ? moved.from : null;
 }
 
-/** A facade press the gate sent: the scene and the instant it was sent
- *  (Unix ms; the runner and SongPlayer share PP's clock). */
-export interface GatePress {
-  scene: string;
-  sentAtMs: number;
-  /** The source the press puts on program when it is not refused: the
-   *  playlist's id, or -1 ("OBS manuál") for a manual scene. */
+/** A program the API reported: its source and the first boundary that source
+ *  owns (`cut_boundary_100ns`, a wire stamp; only a cut to ANOTHER source
+ *  moves it, `null` for a source restored at startup). */
+export interface ProgramMark {
+  source: number | null;
+  cut_boundary_100ns: number | null;
+}
+
+/** A cut the gate sent (`POST /api/v1/program/cut`), recorded before it was
+ *  sent: `landed` = its 200 answer's program, `null` while it is unknown or
+ *  when the cut was refused (409 / 404: it moved nothing). */
+export interface GateCut {
   source: number;
-}
-
-/** `remote.last_remote_cut` of `GET /api/v1/program`, the fields the
- *  restore reads (`at_ms`: Unix ms, when the switch was recorded). */
-export interface LastCutView {
-  scene: string;
-  action: string;
-  at_ms: number;
-}
-
-/** A pressed scene as the server records it (`remote::clip`: its first 64
- *  characters, Unicode scalar values). */
-export function recordedScene(scene: string): string {
-  return [...scene].slice(0, 64).join("");
-}
-
-/** Whether the latest recorded switch (`remote.last_remote_cut`) is the
- *  gate's own last press: its scene (as recorded), recorded at or after the
- *  instant the gate sent it (a refused keep included). */
-export function gateIsLatest(presses: GatePress[], cut: LastCutView | null): boolean {
-  const last = presses.at(-1);
-  return (
-    last !== undefined &&
-    cut !== null &&
-    cut.scene === recordedScene(last.scene) &&
-    cut.at_ms >= last.sentAtMs
-  );
+  landed: ProgramMark | null;
 }
 
 /**
- * The source SP-program goes back to after the gate (`POST
- * /api/v1/program/cut`, which tells cg OBS nothing): the start source, only
- * while the program is still what the gate left — the latest recorded
- * switch is the gate's own last press (`gateIsLatest`) — and the program is
- * not on the start source already. A press that switched is the gate's
- * wherever it landed: every switch through SongPlayer replaces
- * `last_remote_cut`, so nobody moved the program since (12.10.2026 on PP a
- * press of "Blank" landed on SongPlayer's own Blank, -2, not the predicted
- * "OBS manuál", and the old source check left the program silent). A
- * refused last press (a keep: the NDI input inactive, cg OBS refusing)
- * moved nothing, so the program is the gate's only while it is on the
- * source of the press before it (an operator's cut between the two presses
- * is kept). `null` otherwise: no press, nothing was on program at the
- * start, or someone switched since.
+ * What a cut whose POST threw (a timeout, a reset) landed as, read back
+ * from the program: the program read AFTER the throw (`after`) when it
+ * carries the cut's source and its cut boundary moved since the read made
+ * right BEFORE the POST (`before`): only a cut to another source moves it,
+ * so the server applied this cut. `null` otherwise: not applied, an
+ * unreadable read either side (it cannot be told), or the program already
+ * on that source before (a cut to it moves nothing, and nothing needs
+ * putting back for it).
+ */
+export function lostCutLanded(
+  source: number,
+  before: ProgramMark | null,
+  after: ProgramMark | null,
+): ProgramMark | null {
+  if (before === null || after === null || after.source !== source) return null;
+  return after.cut_boundary_100ns !== before.cut_boundary_100ns ? after : null;
+}
+
+/** The same program: the same source owning since the same boundary. */
+export function sameProgram(a: ProgramMark, b: ProgramMark): boolean {
+  return a.source === b.source && a.cut_boundary_100ns === b.cut_boundary_100ns;
+}
+
+/**
+ * The source SP-program goes back to after the gate (a cut, which never
+ * touches cg OBS): the start source, only while the program is still what
+ * the gate's newest LANDED cut left (`sameProgram`: no switch since — every
+ * cut to another source moves the cut boundary) and it is not on the start
+ * source already. A refused cut moved nothing, so after one the program is
+ * the gate's only while it is still its cut before. `null` otherwise:
+ * nothing was on program at the start, no cut of the gate landed, or
+ * someone switched since. Known limit: a fleet date step between the cut
+ * and the read relabels the wire stamp, so the program reads as switched
+ * and stays (the safe side).
  */
 export function programRestoreTarget(
   start: number | null,
-  presses: GatePress[],
-  now: { source: number | null; last_remote_cut: LastCutView | null },
+  cuts: GateCut[],
+  now: ProgramMark,
 ): number | null {
-  const cut = now.last_remote_cut;
-  if (start === null || cut === null || !gateIsLatest(presses, cut)) return null;
-  if (cut.action === "keep") {
-    const before = presses.at(-2);
-    if (before === undefined || now.source !== before.source) return null;
-  }
+  const last = [...cuts].reverse().find((c) => c.landed !== null)?.landed ?? null;
+  if (start === null || last === null || !sameProgram(last, now)) return null;
   return now.source === start ? null : start;
-}
-
-/**
- * How cg OBS goes back on its own scene after the gate moved it
- * (`cgRestoreTarget`): through the facade when the gate left SP-program on
- * "OBS manuál" (-1), no cut back is due, nothing switched since and that
- * scene is a manual one (`isManualScene`) — the press moves cg OBS and
- * SongPlayer names the program by that scene again — else on cg OBS
- * directly (SP-program is cut back to a playlist, or someone switched since:
- * a facade press would cut SP-program to "OBS manuál"; a playlist's name
- * would cut SP-program to that playlist).
- */
-export function cgRestoreVia(o: {
-  programBack: number | null;
-  gateIsLatest: boolean;
-  source: number | null;
-  backIsManual: boolean;
-}): "facade" | "cg" {
-  const facade = o.programBack === null && o.gateIsLatest && o.source === -1 && o.backIsManual;
-  return facade ? "facade" : "cg";
-}
-
-/** `GET /api/v1/program`, the fields the manual-cut check reads. */
-export interface ManualCutView {
-  source: number | null;
-  remote: {
-    last_remote_cut: {
-      scene: string;
-      action: string;
-      source: number | null;
-      cg_forward: string | null;
-    } | null;
-  };
-}
-
-/** The press of manual scene `scene` landed: "OBS manuál" (-1) is on
- *  program, and the last facade switch cut the input for that scene after
- *  cg OBS accepted it (`remote.last_remote_cut`). */
-export function manualCutLanded(p: ManualCutView, scene: string): boolean {
-  const cut = p.remote.last_remote_cut;
-  return (
-    p.source === -1 &&
-    cut !== null &&
-    cut.scene === recordedScene(scene) &&
-    cut.action === "input" &&
-    cut.source === -1 &&
-    cut.cg_forward === "ok"
-  );
 }

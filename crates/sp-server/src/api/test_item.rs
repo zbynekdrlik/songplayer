@@ -28,8 +28,7 @@
 //!   before that clip's import, `400` an unknown name or a body that does
 //!   not read (fixed texts). `POST /api/v1/test-item/stop` pauses the test
 //!   playlist: `204`, `404` while no clip is imported. Neither touches the
-//!   program: its scene `sp-test` is pressed through the facade like any
-//!   playlist's.
+//!   program: it is cut to by its id like any playlist.
 //!
 //! The bodies are read as bytes and parsed into typed structs (unknown
 //! fields refused), never through `serde_json::Value`.

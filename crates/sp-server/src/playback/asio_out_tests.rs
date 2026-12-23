@@ -370,8 +370,8 @@ fn a_block_stamped_far_ahead_overflows_the_ring_and_is_counted() {
         substituted: false,
     };
     w.step(&o, &mut d, T0 + 50_000, Some(b));
-    assert_eq!(d.ring_frames(), 22_413, "the ring is full: 19 200 + 3 213");
-    assert_eq!(o.snapshot().status.overflows, 82_223);
+    assert_eq!(d.ring_frames(), 48_013, "the ring is full: 44 800 + 3 213");
+    assert_eq!(o.snapshot().status.overflows, 56_623);
 }
 
 #[test]
@@ -786,7 +786,7 @@ fn a_clock_still_lost_at_the_reopen_reads_as_a_lost_clock() {
 /// underruns and the overloads (a run's servo and ring count from 0 again);
 /// and right after an open the latency is 0 (no window measured yet), not
 /// the resampler's and the driver's 4 ms. Two runs, each a first block
-/// stamped a second ahead: 82 223 frames over the ring each (scratch
+/// stamped a second ahead: 56 623 frames over the ring each (scratch
 /// model) — and its priming is no re-centre (the owner's ruling, 8.10.2026).
 #[test]
 fn the_overflows_add_up_across_runs_and_a_priming_is_no_re_centre() {
@@ -813,7 +813,7 @@ fn the_overflows_add_up_across_runs_and_a_priming_is_no_re_centre() {
         t += 60_000 + 2 * S;
     }
     assert_eq!(d.starts, 2);
-    assert_eq!(seen, vec![(82_223, 0, 0.0), (164_446, 0, 0.0)]);
+    assert_eq!(seen, vec![(56_623, 0, 0.0), (113_246, 0, 0.0)]);
 }
 
 /// #233 review round 4: a close publishes the run's counters with it — a
@@ -840,7 +840,7 @@ fn a_close_publishes_the_runs_counters() {
     assert_eq!(snap.state, "waiting");
     assert_eq!(
         (snap.status.overflows, snap.status.hard_recentres),
-        (82_223, 0)
+        (56_623, 0)
     );
 }
 

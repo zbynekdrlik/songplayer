@@ -1,7 +1,7 @@
 """Drift / step fit of the post-deploy A/V gate's per-window profile (#147).
 
 ``av_sync_check.segment_profile`` measures the A/V offset (``av_ms``) of every
-2 s window of the OBS recording. ``drift_and_step`` turns that list into the
+2 s window of the recording. ``drift_and_step`` turns that list into the
 two numbers that tell a steady clock DRIFT from a sudden JUMP (a resync):
 
 * ``drift_ms_per_10s``: the least-squares slope of av_ms over time;

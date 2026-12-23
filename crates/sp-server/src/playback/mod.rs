@@ -36,6 +36,7 @@ pub(crate) mod failure_backoff; // #229: the pause after failed opens (pure; the
 mod failure_retry; // #229: the engine's retry of a playlist whose opens fail
 pub mod fleet_shift; // #224 part 2: a date step relabels (pure split + the relabel registry)
 pub mod frame_buf; // #203 shared-frame seam: Arc<Vec<u8>> holdover, no pixel copy
+pub mod gpu_clocks; // #317: the NVIDIA GPU's clocks held while video plays
 pub mod gpu_resident; // #279 P3a: the precondition, the producer lease, the GPU pipelines' table
 mod handle_pipeline_event;
 pub mod lock_state;
@@ -49,6 +50,7 @@ pub mod ndi_health;
 pub(crate) mod ndi_health_expect; // #221: SP-program's receiver (the program's degraded reason + log)
 mod ndi_health_transport; // #201 round 2: pure reported-label -> TransportState (Linux-tested)
 pub mod ndi_input; // #212: the NDI input "OBS manuál" on the genlock grid → the program bus
+pub mod ndi_runtime; // #357: when NDI must bind the PC's addresses again (pure)
 pub mod nv12_fit; // #215: aspect-kept NV12 placement (preview letterbox + program fit)
 pub mod paced_grid; // #147 the paced output's own boundary clock (pure, Linux-tested)
 pub mod paced_output; // #168/#147 a playlist's paced output: handoff + consumer → the program bus (cross-platform)
@@ -120,7 +122,6 @@ pub mod vban_rate; // #233: a VBAN destination's fixed-ratio rate conversion (ru
 pub mod vban_stall; // #210 part 2: the VBAN thread's late packets (ring, window max, WARN)
 pub mod video_decode; // #223 S3b: `video_hw_decode` (read at each song open) + its status
 pub mod wallclock;
-
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -134,16 +135,10 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, info, warn};
 
-use crate::obs::ObsEvent;
 use crate::playlist::selector::VideoSelector;
 
 use pipeline::{PipelineCommand, PipelineEvent, PlaybackPipeline};
 use state::{PlayAction, PlayEvent, PlayState};
-
-/// The loaded NDI SDK, shared (Windows only): `SP-program`'s sender
-/// (`program_output.rs`) and the NDI input "OBS manuál" use it.
-#[cfg(windows)]
-pub type SharedNdiBackend = Arc<sp_ndi::RealNdiBackend>;
 
 /// Minimum gap between `NowPlaying` position re-broadcasts per playlist.
 /// Keeps the WebSocket from flooding the dashboard on high-frequency
@@ -290,15 +285,12 @@ pub struct PlaybackEngine {
     pipelines: HashMap<i64, PlaylistPipeline>,
     event_rx: mpsc::UnboundedReceiver<(i64, PipelineEvent)>,
     event_tx: mpsc::UnboundedSender<(i64, PipelineEvent)>,
-    /// The loaded NDI SDK (Windows only): `SP-program`'s sender and the NDI
-    /// input "OBS manuál" use it. #221 lane 3: a playlist pipeline has no NDI
-    /// sender of its own.
-    #[cfg(windows)]
-    ndi_backend: Option<SharedNdiBackend>,
+    /// #357: the NDI library + the span its holders follow (`SP-program`'s
+    /// sender, the NDI input, the discover finder; never a playlist
+    /// pipeline, #221 lane 3); `None` without the NDI SDK or off Windows.
+    ndi: Option<Arc<ndi_runtime::run::NdiShared>>,
     /// For sending text source updates to OBS.
     obs_cmd_tx: Option<mpsc::Sender<crate::obs::ObsCommand>>,
-    /// cg OBS's events — #213: the remote-control facade re-emits the scene ones.
-    obs_event_tx: broadcast::Sender<ObsEvent>,
     /// For sending title show/hide commands to Resolume hosts.
     resolume_tx: mpsc::Sender<crate::resolume::ResolumeCommand>,
     /// WebSocket broadcast — forwards `NowPlaying` and `PlaybackStateChanged`
@@ -344,7 +336,6 @@ pub struct PlaybackEngine {
 pub struct PlaybackEngineConfig {
     pub pool: SqlitePool,
     pub cache_dir: PathBuf,
-    pub obs_event_tx: broadcast::Sender<ObsEvent>,
     pub obs_cmd_tx: Option<mpsc::Sender<crate::obs::ObsCommand>>,
     pub resolume_tx: mpsc::Sender<crate::resolume::ResolumeCommand>,
     pub ws_event_tx: broadcast::Sender<ServerMsg>,
@@ -359,7 +350,6 @@ impl PlaybackEngine {
         let PlaybackEngineConfig {
             pool,
             cache_dir,
-            obs_event_tx,
             obs_cmd_tx,
             resolume_tx,
             ws_event_tx,
@@ -369,20 +359,9 @@ impl PlaybackEngine {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
 
         #[cfg(windows)]
-        let ndi_backend = {
-            use sp_ndi::{NdiLib, RealNdiBackend};
-            use std::sync::Arc;
-            match NdiLib::load() {
-                Ok(lib) => {
-                    info!("NDI SDK loaded successfully for playback engine");
-                    Some(Arc::new(RealNdiBackend::new(Arc::new(lib))))
-                }
-                Err(e) => {
-                    warn!(%e, "NDI SDK not available — no SP-program, no NDI input");
-                    None
-                }
-            }
-        };
+        let ndi = ndi_runtime::run::open(); // #357: the span starts in start_program
+        #[cfg(not(windows))]
+        let ndi = None;
 
         let instant_origin = (std::time::Instant::now(), Utc::now());
 
@@ -392,10 +371,8 @@ impl PlaybackEngine {
             pipelines: HashMap::new(),
             event_rx,
             event_tx,
-            #[cfg(windows)]
-            ndi_backend,
+            ndi,
             obs_cmd_tx,
-            obs_event_tx,
             resolume_tx,
             ws_event_tx,
             presenter_client,

@@ -320,6 +320,20 @@ fn a_vban_entry_is_no_dante_device() {
     );
 }
 
+/// #357 (dstack#612): the stack names how its mDNS goes out; an older
+/// stack's line says nothing.
+#[test]
+fn the_stacks_line_names_how_its_mdns_goes_out() {
+    for via in ["service", "service_down", "process"] {
+        let line = format!(r#"{{"clock":{{"ready":1}},"mdns_via":"{via}"}}"#);
+        assert_eq!(figures_of(&line).unwrap().mdns_via.as_deref(), Some(via));
+    }
+    assert_eq!(
+        figures_of(r#"{"clock":{"ready":1}}"#).unwrap().mdns_via,
+        None
+    );
+}
+
 #[test]
 fn the_stacks_status_line_reads_as_the_figures() {
     let line = r#"{"clock":{"ready":1,"epoch":1},"tx":[
@@ -341,6 +355,20 @@ fn the_stacks_status_line_reads_as_the_figures() {
     // above reads the same with the test inverted).
     let flows = r#"{"tx":[{"live":1},{"live":1},{"live":0}]}"#;
     assert_eq!(figures_of(flows).unwrap().live_flows, 2);
+}
+
+/// #411: the stack counts each TX slot's packets refused after their
+/// retries (`send_errors`, lost); a flow that ended keeps its slot's count
+/// in the line, so its losses stay in the sum.
+#[test]
+fn a_slots_refused_packets_are_summed_an_ended_flows_included() {
+    let line = r#"{"tx":[
+        {"flow":1,"live":1,"send_errors":4},
+        {"flow":2,"live":0,"send_errors":900},
+        {"flow":3,"live":1}
+        ]}"#;
+    assert_eq!(figures_of(line).unwrap().tx_send_errors, 904);
+    assert_eq!(figures_of(r#"{"tx":[]}"#).unwrap().tx_send_errors, 0);
 }
 
 /// #325: dstack v0.6.127's engine part (`ctl/status.rs::engine_part`, the

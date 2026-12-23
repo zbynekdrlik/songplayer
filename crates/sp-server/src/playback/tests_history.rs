@@ -18,14 +18,11 @@ async fn handle_previous_with_empty_history_is_noop() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -78,14 +75,11 @@ async fn handle_previous_pops_history_and_plays() {
         .await
         .unwrap();
     }
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, mut ws_rx) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -160,14 +154,11 @@ async fn history_capacity_is_bounded() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -226,14 +217,11 @@ async fn processed_event_rewakes_waiting_pipeline_with_new_video() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -306,14 +294,11 @@ async fn processed_event_ignores_waiting_pipeline_with_inactive_scene() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,
@@ -381,14 +366,11 @@ async fn processed_event_does_not_play_inactive_scene() {
         .execute(&pool)
         .await
         .unwrap();
-
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(16);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool: pool.clone(),
         cache_dir: std::path::PathBuf::from("/tmp/test-cache"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

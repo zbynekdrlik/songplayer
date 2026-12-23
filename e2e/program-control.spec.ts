@@ -260,7 +260,7 @@ test("the Program control cuts to Blank and back", async ({ page, request }) => 
   expect(last.body).toEqual({ source: -2 });
   let program = await (await request.get("/api/v1/program")).json();
   expect([program.source, program.previous]).toEqual([-2, 1]);
-  expect(program.remote.last_remote_cut).toMatchObject({ scene: "Blank", action: "blank" });
+  expect(program).not.toHaveProperty("remote"); // #410: the facade's telemetry is gone
 
   const worship = control.locator('[data-testid="program-cut"][data-playlist-id="1"]');
   box = await worship.boundingBox();
@@ -378,8 +378,6 @@ test("the Program control cuts with the Nastavenia fade and names no cg OBS tran
   expect(program.transition.source).toBe("setting");
   expect(program).not.toHaveProperty("follow");
   expect(program).not.toHaveProperty("legacy_cg");
-  // A dashboard cut tells cg OBS nothing (#221 B4 step 6).
-  expect(program.remote.last_remote_cut.cg_forward).toBeNull();
   // SP-program's receiver (#221 B4 step 6): a source on program with no
   // receiver is named in the answer; a receiver clears it.
   expect(program.degraded_reason).toBe("no NDI receiver on SP-program");
@@ -459,7 +457,6 @@ test.describe("a playlist the cut refuses", () => {
     let last = await (await request.get("/__mock/program-last-cut")).json();
     expect(last.body).toBeNull();
     let program = await (await request.get("/api/v1/program")).json();
-    expect(program.remote.last_remote_cut).toBeNull();
     expect(program.source).toBe(1);
     await expect(page.getByTestId("program-error")).toHaveText("");
     await expect(page.getByTestId("program-source")).toHaveText(
@@ -498,8 +495,6 @@ test.describe("a playlist the cut refuses", () => {
     program = await (await request.get("/api/v1/program")).json();
     expect(program.source).toBe(2);
     expect(program.health.cuts).toBe(1);
-    expect(program.remote.last_remote_cut.action).toBe("keep");
-    expect(program.remote.last_remote_cut.reason).toBe("no_scene");
     expect(program.cut_refused).toEqual([
       { source: 30, reason: "playlist_inactive" },
       { source: 31, reason: "no_scene" },
@@ -553,7 +548,6 @@ test.describe("a playlist the cut refuses", () => {
     const program = await (await request.get("/api/v1/program")).json();
     expect(program.source).toBe(1);
     expect(program.health.cuts).toBe(0);
-    expect(program.remote.last_remote_cut.reason).toBe("playlist_inactive");
 
     // The browser logs the deliberate 409; it is the point of the test.
     // Zero other console errors — the last assertion.

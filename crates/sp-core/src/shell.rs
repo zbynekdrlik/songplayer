@@ -87,7 +87,7 @@ pub const SETTINGS_CATEGORIES: [(&str, &str); 9] = [
     ("video", "Video a výstupy Spout"),
     ("ai", "Texty a AI"),
     ("dabing", "Dabing"),
-    ("inputs", "Vstupy (NDI, Companion)"),
+    ("inputs", "Vstupy (NDI)"),
     ("connections", "Pripojenia (OBS, Resolume)"),
     ("system", "Systém a dáta"),
 ];

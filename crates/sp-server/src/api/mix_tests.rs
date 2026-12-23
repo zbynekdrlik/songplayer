@@ -357,6 +357,34 @@ async fn videos_payload_carries_stems_state_marker() {
     assert_eq!(state_of(unsup).as_deref(), Some("unavailable"));
 }
 
+/// #317: each row carries its video's downloaded size (null when unknown):
+/// the post-deploy GPU clocks gate finds a 3840×2160 song by it.
+#[tokio::test]
+async fn videos_payload_carries_the_downloaded_size() {
+    let state = test_state().await;
+    let pool = state.pool.clone();
+    insert_playlist(&pool, 774).await;
+    let uhd = insert_video(&pool, 774, "vl_uhd").await;
+    let unknown = insert_video(&pool, 774, "vl_unknown").await;
+    sqlx::query("UPDATE videos SET video_width = 3840, video_height = 2160 WHERE id = ?")
+        .bind(uhd)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let json = get_json(app(state), "/api/v1/playlists/774/videos").await;
+    let rows = json.as_array().unwrap();
+    let size_of = |id: i64| {
+        let row = rows.iter().find(|v| v["id"] == id).unwrap();
+        (row["video_width"].clone(), row["video_height"].clone())
+    };
+    assert_eq!(size_of(uhd), (3840.into(), 2160.into()));
+    assert_eq!(
+        size_of(unknown),
+        (serde_json::Value::Null, serde_json::Value::Null)
+    );
+}
+
 /// #177 mutation: the `stems_error` reason mapping — every arm.
 #[test]
 fn stems_error_covers_unavailable_failed_and_none() {

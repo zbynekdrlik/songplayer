@@ -376,6 +376,8 @@ fn every_kind_reads_in_slovak_an_unknown_one_as_sent() {
         ("mismatch", "nesedí zvuk"),
         ("slip", "posun"),
         ("underrun", "podtečenie"),
+        ("late_blocks", "oneskorený blok"),
+        ("thin_margin", "blok na poslednú chvíľu"),
         ("underrun_start", "podtečenie na začiatku"),
         ("underrun_end", "podtečenie na konci"),
         ("resync", "resync"),
@@ -404,6 +406,7 @@ fn every_kind_reads_in_slovak_an_unknown_one_as_sent() {
         ("pump_missed", "vynechaný blok Dante"),
         ("pump_late", "oneskorený blok Dante"),
         ("pump_overrun", "prekročený blok Dante"),
+        ("tx_send_error", "odmietnutý paket Dante"),
         ("start", "spustenie"),
         ("brand_new_kind", "brand_new_kind"),
     ];

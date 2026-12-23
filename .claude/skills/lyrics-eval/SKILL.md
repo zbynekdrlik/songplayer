@@ -32,7 +32,7 @@ wins the eval. Never propose a typed Rust backend registry or binary for eval.
 1. Venv probe on win-resolume: `Get-ChildItem 'C:\ProgramData\SongPlayer\cache\tools' -Directory` — any `*_venv` dir = already tried.
 2. Script probe: `Get-ChildItem 'C:\ProgramData\SongPlayer'` — `*_test.py`, `run_*.py` = prior experiments.
 3. Log probe: `*.log` files = prior outcomes.
-4. Pipeline-version history in `CLAUDE.md` — every model that ever ran production is named.
+4. Pipeline-version history in `.claude/rules-reference/claude-md-2026-12.md` ("Pipeline versioning") — every model that ever ran production is named.
 5. Memory probe: grep `~/.claude/projects/-home-newlevel-devel-songplayer/memory/` for the model name.
 Open with the audit summary THEN propose. Never treat a session as a blank slate.
 
@@ -83,7 +83,7 @@ Never propose "offset constants" to patch broken timing.
    `feedback_winresolume_is_shared_event_machine.md`.
 2. **win-resolume reachable.** `mcp__win-resolume__Ping` returns success. If
    not → STOP and report.
-3. **SongPlayer HTTP API reachable.** `curl -m 5 http://10.77.9.201:8920/api/v1/status` returns 200.
+3. **SongPlayer HTTP API reachable.** `curl -m 5 http://10.77.9.21:8920/api/v1/status` returns 200.
 4. **Backend API key set** in the environment where the backend wrapper will
    run (typically win-resolume; the dev host for cross-checks):
 

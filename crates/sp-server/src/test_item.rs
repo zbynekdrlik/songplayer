@@ -10,7 +10,7 @@
 //! - **The playlist.** One playlist of kind [`TEST_KIND`] (`kind` is free
 //!   text, no schema change): never synced (startup sync takes `youtube`
 //!   playlists only), mode `loop`, NDI name [`TEST_NDI_NAME`] (its scene
-//!   `sp-test`, pressed through the facade like any playlist's), one video
+//!   `sp-test`, cut to by its id like any playlist), one video
 //!   [`TEST_YOUTUBE_ID`] (`metadata_source = 'manual'`: never repaired).
 //! - **The import** ([`import`]): the clip is read from the box's sample dir
 //!   (`<data dir>/bench`, the decode bench's), its sha256 checked against
@@ -112,8 +112,7 @@ pub struct TestItem {
     pub video_id: i64,
     pub youtube_id: String,
     pub ndi_output_name: String,
-    /// The scene a facade press names (the scene catalog's rule: the NDI
-    /// name, lowercased).
+    /// Its scene (the scene catalog's rule: the NDI name, lowercased).
     pub scene: String,
     pub duration_ms: Option<i64>,
 }

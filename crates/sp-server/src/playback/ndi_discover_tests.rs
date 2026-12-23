@@ -1,15 +1,16 @@
 //! #305 item 3: the discoverability decisions (`ndi_discover.rs`) — the
 //! expected name, the Dante check, which listing counts, the state machine
 //! with its grace and its loss after three reads, and one read through the
-//! mock finder.
+//! mock finder. #357: a listing at a Dante address is a fault
+//! (`on_dante_network`), never `discoverable`.
 
 use sp_ndi::FoundSource;
 use sp_ndi::test_util::MockNdiSourceFinder;
 
 use super::{
     At, DISCOVER_GRACE_MS, DISCOVER_LOST_READS, DISCOVER_STALE_MS, DISCOVER_WAIT_MS, DiscoverLog,
-    DiscoverState, DiscoverStatus, Discovery, NOT_DISCOVERABLE_REASON, NdiDiscover, Sighting,
-    expected_name, on_dante, sighting,
+    DiscoverState, DiscoverStatus, Discovery, NOT_DISCOVERABLE_REASON, NdiDiscover,
+    ON_DANTE_REASON, Sighting, expected_name, on_dante, sighting,
 };
 use crate::dante_guard::Cidr;
 
@@ -30,6 +31,14 @@ fn seen(address: &str) -> Option<Sighting> {
     Some(Sighting {
         address: address.into(),
         on_dante: false,
+    })
+}
+
+/// #357: a listing at a Dante address.
+fn seen_on_dante(address: &str) -> Option<Sighting> {
+    Some(Sighting {
+        address: address.into(),
+        on_dante: true,
     })
 }
 
@@ -89,37 +98,43 @@ fn only_the_expected_name_counts_whatever_its_case() {
     assert_eq!(sighting(&[], NAME, &dante()), None);
 }
 
+/// #357: any listing of the expected name at a Dante address is the one
+/// reported, whatever else is listed (the SDK lists one URL per name, so
+/// several matches are not expected; a Dante one is never hidden).
 #[test]
-fn a_non_dante_listing_is_preferred_and_a_dante_one_still_counts() {
+fn any_dante_listing_is_the_one_reported() {
     let dante_entry = src(NAME, "10.77.7.107:5961");
     let lan = src(NAME, "10.77.9.201:5961");
     let lan2 = src(NAME, "10.77.9.202:5961");
     assert_eq!(
         sighting(
-            &[dante_entry.clone(), lan.clone(), lan2.clone()],
+            &[lan.clone(), dante_entry.clone(), lan2.clone()],
             NAME,
             &dante()
         ),
-        seen("10.77.9.201:5961"),
-        "the first non-Dante entry after a Dante one"
+        seen_on_dante("10.77.7.107:5961"),
+        "a Dante entry after a LAN one"
     );
     assert_eq!(
-        sighting(&[lan.clone(), dante_entry.clone()], NAME, &dante()),
-        seen("10.77.9.201:5961")
+        sighting(&[dante_entry.clone(), lan.clone()], NAME, &dante()),
+        seen_on_dante("10.77.7.107:5961"),
+        "a Dante entry first"
     );
     assert_eq!(
         sighting(&[lan2, lan], NAME, &dante()),
         seen("10.77.9.202:5961"),
-        "the first of two non-Dante entries"
+        "no Dante entry: the first of two LAN entries"
     );
     let second_dante = src(NAME, "10.77.7.108:5961");
     assert_eq!(
-        sighting(&[dante_entry, second_dante], NAME, &dante()),
-        Some(Sighting {
-            address: "10.77.7.107:5961".into(),
-            on_dante: true
-        }),
-        "only Dante listings: the first, reported"
+        sighting(&[dante_entry.clone(), second_dante], NAME, &dante()),
+        seen_on_dante("10.77.7.107:5961"),
+        "only Dante listings: the first"
+    );
+    assert_eq!(
+        sighting(&[dante_entry], NAME, &[]),
+        seen("10.77.7.107:5961"),
+        "no Dante subnet known: nothing is judged as Dante"
     );
 }
 
@@ -243,28 +258,146 @@ fn a_return_is_logged_once_with_its_new_address() {
         d.observe(None, at(t));
     }
     assert_eq!(d.status_at(30_000).state, DiscoverState::NotDiscoverable);
-    let back = Some(Sighting {
-        address: "10.77.7.107:5961".into(),
-        on_dante: true,
-    });
-    assert_eq!(d.observe(back, at(40_000)), DiscoverLog::Back);
+    assert_eq!(
+        d.observe(seen("10.77.9.201:5961"), at(40_000)),
+        DiscoverLog::Back
+    );
     let s = d.status_at(40_000);
     assert_eq!(s.state, DiscoverState::Discoverable);
     assert_eq!(
         (s.since_ms, s.seen_at_ms, s.misses),
         (Some(UTC + 40_000), Some(UTC + 40_000), 0)
     );
+    assert_eq!(s.address.as_deref(), Some("10.77.9.201:5961"));
+    assert!(!s.on_dante);
+    assert_eq!(s.reads, 4);
+    // #357: the latest listing is reported, and at a Dante address it is
+    // the fault.
+    assert_eq!(
+        d.observe(seen_on_dante("10.77.7.107:5961"), at(50_000)),
+        DiscoverLog::OnDante
+    );
+    let s = d.status_at(50_000);
+    assert!(s.on_dante, "the latest listing is reported");
+    assert_eq!(s.state, DiscoverState::OnDanteNetwork);
+    assert_eq!(s.address.as_deref(), Some("10.77.7.107:5961"));
+}
+
+/// #357: a return after a loss that lands on a Dante address is the fault
+/// (one WARN), never a return.
+#[test]
+fn a_return_on_the_dante_network_is_the_fault_not_a_return() {
+    let mut d = begun(0);
+    for t in [10_000, 20_000, 30_000] {
+        d.observe(None, at(t));
+    }
+    assert_eq!(d.status_at(30_000).state, DiscoverState::NotDiscoverable);
+    assert_eq!(
+        d.observe(seen_on_dante("10.77.7.107:5961"), at(40_000)),
+        DiscoverLog::OnDante
+    );
+    let s = d.status_at(40_000);
+    assert_eq!(s.state, DiscoverState::OnDanteNetwork);
+    assert_eq!(s.degraded_reason(), Some(ON_DANTE_REASON));
+    assert_eq!(
+        (s.since_ms, s.seen_at_ms, s.misses),
+        (Some(UTC + 40_000), Some(UTC + 40_000), 0)
+    );
+}
+
+/// #357: a listing at a Dante address is a fault at once (no grace: a
+/// listing is a fact), with one WARN, its own `degraded_reason`, and never
+/// `discoverable`.
+#[test]
+fn a_dante_listing_is_a_fault_at_once_never_discoverable() {
+    assert_eq!(ON_DANTE_REASON, "SP-program listed on the Dante network");
+    let mut d = begun(1_000);
+    assert_eq!(
+        d.observe(seen_on_dante("10.77.7.107:5961"), at(2_000)),
+        DiscoverLog::OnDante,
+        "inside the grace"
+    );
+    let s = d.status_at(2_000);
+    assert_eq!(s.state, DiscoverState::OnDanteNetwork);
+    assert_eq!(s.degraded_reason(), Some(ON_DANTE_REASON));
+    assert_eq!(
+        (s.since_ms, s.seen_at_ms, s.read_at_ms),
+        (Some(UTC + 2_000), Some(UTC + 2_000), Some(UTC + 2_000))
+    );
     assert_eq!(s.address.as_deref(), Some("10.77.7.107:5961"));
     assert!(s.on_dante);
-    assert_eq!(s.reads, 4);
+    assert_eq!((s.reads, s.misses), (1, 0));
+    // One WARN per start: the next Dante listing says nothing.
     assert_eq!(
-        d.observe(seen("10.77.9.201:5961"), at(50_000)),
+        d.observe(seen_on_dante("10.77.7.108:5961"), at(12_000)),
         DiscoverLog::Nothing
     );
-    assert!(
-        !d.status_at(50_000).on_dante,
-        "the latest listing is reported"
+    let s = d.status_at(12_000);
+    assert_eq!(s.since_ms, Some(UTC + 2_000), "the state's start is kept");
+    assert_eq!(s.seen_at_ms, Some(UTC + 12_000));
+    assert_eq!(s.address.as_deref(), Some("10.77.7.108:5961"));
+    // A stuck check reads stale, not the fault.
+    let s = d.status_at(12_000 + DISCOVER_STALE_MS + 1);
+    assert_eq!(s.state, DiscoverState::Stale);
+    assert_eq!(s.degraded_reason(), None);
+}
+
+/// #357: a discoverable source that moves to a Dante address warns once;
+/// the next LAN listing clears it with one INFO; a later Dante listing is a
+/// new start.
+#[test]
+fn a_dante_listing_starts_with_a_warn_and_clears_with_an_info() {
+    let mut d = begun(0);
+    assert_eq!(
+        d.observe(seen("10.77.9.201:5961"), at(10_000)),
+        DiscoverLog::FirstSeen
     );
+    assert_eq!(
+        d.observe(seen_on_dante("10.77.7.107:5961"), at(20_000)),
+        DiscoverLog::OnDante
+    );
+    assert_eq!(d.status_at(20_000).state, DiscoverState::OnDanteNetwork);
+    assert_eq!(d.status_at(20_000).since_ms, Some(UTC + 20_000));
+    assert_eq!(
+        d.observe(seen("10.77.9.201:5961"), at(30_000)),
+        DiscoverLog::OffDante
+    );
+    let s = d.status_at(30_000);
+    assert_eq!(s.state, DiscoverState::Discoverable);
+    assert_eq!(s.since_ms, Some(UTC + 30_000));
+    assert_eq!(s.degraded_reason(), None);
+    assert!(!s.on_dante);
+    assert_eq!(
+        d.observe(seen("10.77.9.201:5961"), at(40_000)),
+        DiscoverLog::Nothing
+    );
+    assert_eq!(
+        d.observe(seen_on_dante("10.77.7.107:5961"), at(50_000)),
+        DiscoverLog::OnDante,
+        "a new start, a new WARN"
+    );
+}
+
+/// #357: a Dante listing that is gone keeps its verdict until the 3-read
+/// loss past the grace (unchanged), which then reads not discoverable.
+#[test]
+fn a_dante_listing_lost_for_three_reads_is_not_discoverable() {
+    let mut d = begun(0);
+    assert_eq!(
+        d.observe(seen_on_dante("10.77.7.107:5961"), at(10_000)),
+        DiscoverLog::OnDante
+    );
+    for t in [40_000, 50_000] {
+        assert_eq!(d.observe(None, at(t)), DiscoverLog::Nothing);
+    }
+    let s = d.status_at(50_000);
+    assert_eq!(s.state, DiscoverState::OnDanteNetwork, "two misses");
+    assert_eq!(s.misses, 2);
+    assert_eq!(d.observe(None, at(60_000)), DiscoverLog::Lost);
+    let s = d.status_at(60_000);
+    assert_eq!(s.state, DiscoverState::NotDiscoverable);
+    assert_eq!(s.degraded_reason(), Some(NOT_DISCOVERABLE_REASON));
+    assert_eq!(s.since_ms, Some(UTC + 60_000));
 }
 
 #[test]
@@ -310,6 +443,7 @@ fn the_state_serializes_in_snake_case() {
     let json = |state| serde_json::to_value(state).unwrap();
     assert_eq!(json(DiscoverState::Starting), "starting");
     assert_eq!(json(DiscoverState::Discoverable), "discoverable");
+    assert_eq!(json(DiscoverState::OnDanteNetwork), "on_dante_network");
     assert_eq!(json(DiscoverState::NotDiscoverable), "not_discoverable");
     assert_eq!(json(DiscoverState::Unavailable), "unavailable");
     assert_eq!(json(DiscoverState::Stale), "stale");
@@ -330,8 +464,12 @@ fn a_poll_reads_the_one_finder_and_judges_its_list() {
         src(NAME, "10.77.7.107:5961"),
     ]);
     let (log, status) = discover.poll(&finder, &dante(), || at(11_000));
-    assert_eq!(log, DiscoverLog::FirstSeen);
-    assert_eq!(status.state, DiscoverState::Discoverable);
+    assert_eq!(
+        log,
+        DiscoverLog::OnDante,
+        "#357: a Dante listing is the fault"
+    );
+    assert_eq!(status.state, DiscoverState::OnDanteNetwork);
     assert!(status.on_dante, "the Dante subnets are applied");
     assert_eq!(status, discover.status_at(11_000));
     assert_eq!(finder.polls(), vec![DISCOVER_WAIT_MS]);
@@ -368,4 +506,55 @@ fn a_poll_reads_the_one_finder_and_judges_its_list() {
         DiscoverState::Unavailable,
         "an unavailable check never reads stale, whatever it read before"
     );
+}
+
+// --- #357: the finder lets a left span go within one epoch check ------------
+
+mod epoch_wait {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use super::super::{DISCOVER_EPOCH_CHECK, DISCOVER_POLL, wait_poll_or_moved};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_standing_epoch_waits_the_whole_poll() {
+        let start = tokio::time::Instant::now();
+        let moved = wait_poll_or_moved(&|| 2, 2, DISCOVER_POLL, DISCOVER_EPOCH_CHECK).await;
+        assert!(!moved);
+        assert_eq!(start.elapsed(), DISCOVER_POLL, "exactly the poll");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_moved_epoch_ends_the_wait_at_the_next_check() {
+        let epoch = Arc::new(AtomicU64::new(2));
+        let mover = epoch.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1_100)).await;
+            mover.store(3, Ordering::SeqCst);
+        });
+        let start = tokio::time::Instant::now();
+        let read = epoch.clone();
+        let moved = wait_poll_or_moved(
+            &move || read.load(Ordering::SeqCst),
+            2,
+            DISCOVER_POLL,
+            DISCOVER_EPOCH_CHECK,
+        )
+        .await;
+        assert!(moved);
+        assert_eq!(
+            start.elapsed(),
+            Duration::from_millis(1_250),
+            "the first check after the move (checks at 0, 250, … ms)"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_epoch_moved_before_the_wait_ends_it_at_once() {
+        let start = tokio::time::Instant::now();
+        assert!(wait_poll_or_moved(&|| 4, 2, DISCOVER_POLL, DISCOVER_EPOCH_CHECK).await);
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(DISCOVER_EPOCH_CHECK, Duration::from_millis(250));
+    }
 }

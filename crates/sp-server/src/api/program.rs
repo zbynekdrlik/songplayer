@@ -14,13 +14,13 @@
 //!   the notebook screen share "Zdieľanie NB" — only while a sharer is
 //!   connected (`share.connected`), else `404`.
 //!   #221 L4a: the cut goes through the ONE switch path
-//!   (`program_switch::switch_source`, `via=dashboard`): under the bus's
-//!   `switch_order`, recorded as `remote.last_remote_cut`. #221 B4 step 6:
-//!   cg OBS is told nothing (the legacy mirror is deleted). #221
-//!   ROZHODNUTÉ 6022247729: a playlist that is inactive or whose catalog
-//!   names no scene is refused with `409` + `{reason, error}` (every
-//!   consumer takes SP-program, so the cut would black them all), recorded
-//!   as a keep.
+//!   (`program_switch::switch_source`), under the bus's `switch_order`.
+//!   #221 B4 step 6: cg OBS is told nothing (the legacy mirror is deleted).
+//!   #221 ROZHODNUTÉ 6022247729: a playlist that is inactive or whose
+//!   catalog names no scene is refused with `409` + `{reason, error}` (every
+//!   consumer takes SP-program, so the cut would black them all). #410:
+//!   this is the cut every controller takes (Companion's module,
+//!   `docs/control-api.md`); the #213 obs-websocket facade is deleted.
 //!
 //! Both answer the program state plus `outputs` (#233): every audio output
 //! of the list in list order (`playback::audio_out::OutputStatus`: id, type,
@@ -30,9 +30,8 @@
 //! `outputs_problems` (stored entries this version could not run),
 //! `audio_low_latency` (#289: the switch the outputs were last applied
 //! with); `input`,
-//! the #212 NDI input's (`playback::ndi_input::NdiInputStatus`), `remote`, the #213
-//! Companion remote control's (`remote::RemoteStatus`, #221 L3: with
-//! `program_scene`, SP-program's scene name), and `degraded_reason` (#221
+//! the #212 NDI input's (`playback::ndi_input::NdiInputStatus`; #410 deleted
+//! the #213 remote control's `remote` block), and `degraded_reason` (#221
 //! B4 step 6: "no NDI receiver on SP-program" while a source is on program
 //! and nothing receives `SP-program`, `ndi_health_expect`). The program
 //! state itself carries `transition` (#215): the transition the next cut
@@ -60,6 +59,12 @@
 //! while the quiesce holds (60 s from the last ask), and `max.state` reads
 //! `quiesced` (`202 {"state"}`).
 //!
+//! #407: `POST /api/v1/program/ndi-alpha {"on": bool}` sends NDI
+//! `SP-program` with its alpha (UYVA, #388) or as UYVY, in memory only (a
+//! restart sends UYVA): `200 {"ndi_alpha": bool}`. A measurement of what the
+//! alpha costs on the wire, never a setting. Both answers carry `ndi_alpha`,
+//! and `ndi.fourcc` names the FourCC on the wire.
+//!
 //! #279 P1b: both answers also carry `ndi`
 //! (`playback::ndi_feed::NdiStatus`): `program_ndi_source` as applied
 //! (`setting`), where the last boundary's NDI picture came from (`source`,
@@ -79,18 +84,15 @@ use sp_core::screen_share::ShareStatus;
 
 use crate::AppState;
 use crate::playback::audio_out::OutputStatus;
-use crate::playback::ndi_feed::NdiStatus;
+use crate::playback::ndi_feed::{self, NdiStatus};
 use crate::playback::ndi_health_expect::program_degraded_reason;
 use crate::playback::ndi_input::{InputSettings, NdiInputStatus, load_input_settings};
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
 use crate::playback::program_item::ItemStatus;
 use crate::playback::program_max::{GpuStatus, MaxStatus};
-use crate::playback::program_switch::{
-    RefusedSource, SourceError, Via, refused_sources, switch_source,
-};
+use crate::playback::program_switch::{RefusedSource, SourceError, refused_sources, switch_source};
 use crate::playback::program_trace::TraceAnswer;
 use crate::playback::wallclock::utc_now_100ns;
-use crate::remote::{RemoteSettings, RemoteStatus, load_remote_settings};
 
 /// Body of `POST /api/v1/program/cut`.
 #[derive(Debug, Deserialize)]
@@ -108,9 +110,8 @@ pub struct CutRefusedBody {
     pub error: &'static str,
 }
 
-/// The body of both program routes: the program state + the audio outputs,
-/// NDI input and remote-control telemetry, and SP-program's receiver
-/// expectation.
+/// The body of both program routes: the program state + the audio outputs
+/// and NDI input telemetry, and SP-program's receiver expectation.
 #[derive(Debug, Serialize)]
 pub struct ProgramResponse {
     #[serde(flatten)]
@@ -118,7 +119,8 @@ pub struct ProgramResponse {
     /// #221 B4 step 6: SP-program's degraded reason — a source is on
     /// program and nothing receives `SP-program` (`null` otherwise, and
     /// before the sender polled its receivers); #305 item 3: else
-    /// "SP-program not discoverable on the network" (`ndi.discoverable`).
+    /// `ndi.discoverable`'s: "SP-program not discoverable on the network",
+    /// or (#357) "SP-program listed on the Dante network".
     pub degraded_reason: Option<&'static str>,
     /// #233: every audio output, in list order.
     pub outputs: Vec<OutputStatus>,
@@ -131,7 +133,6 @@ pub struct ProgramResponse {
     pub input: NdiInputStatus,
     /// #360: the notebook screen share (source `-3`).
     pub share: ShareStatus,
-    pub remote: RemoteStatus,
     pub max: MaxStatus,
     /// #279 P1b: NDI `SP-program`'s source and its delay line; #403: its
     /// audio's gain.
@@ -144,6 +145,8 @@ pub struct ProgramResponse {
     pub cut_refused: Option<Vec<RefusedSource>>,
     /// #228: the 911014 burn switch, and the boundaries burned since start.
     pub burn_on: bool,
+    /// #407: NDI `SP-program` sends its alpha (UYVA); `false` = UYVY.
+    pub ndi_alpha: bool,
     pub burned_boundaries: u64,
     /// #228: the item on the wire (`null`: none).
     pub on_air_item: Option<OnAirItem>,
@@ -184,6 +187,18 @@ pub struct BurnAnswer {
     pub burn_on: bool,
 }
 
+/// The body of `POST /api/v1/program/ndi-alpha` (#407).
+#[derive(Debug, Deserialize)]
+pub struct NdiAlphaRequest {
+    pub on: bool,
+}
+
+/// The answer of `POST /api/v1/program/ndi-alpha`: the switch as it is now.
+#[derive(Debug, Serialize)]
+pub struct NdiAlphaAnswer {
+    pub ndi_alpha: bool,
+}
+
 /// The answer of `POST /api/v1/program/spout/quiesce` (#243 follow-up):
 /// `max.state` as it is when the answer is made. The thread quiesces on its
 /// own time (its boundary in flight first): poll `GET /api/v1/program`
@@ -196,7 +211,6 @@ pub struct QuiesceAnswer {
 /// The STORED settings the telemetry blocks report next to their live state.
 struct StoredSettings {
     input: InputSettings,
-    remote: RemoteSettings,
 }
 
 impl ProgramResponse {
@@ -207,12 +221,10 @@ impl ProgramResponse {
         cut_refused: Option<Vec<RefusedSource>>,
         on_air_item: Option<OnAirItem>,
     ) -> Self {
-        let health = &program.health;
-        let polled = health.receivers_polled.then_some(health.connections);
-        // #305 item 3: the receiver reason first, else "not discoverable".
-        let ndi = bus.max().ndi_status();
-        let degraded_reason = program_degraded_reason(program.source, polled)
-            .or_else(|| ndi.discoverable.degraded_reason());
+        let degraded_reason = degraded_reason(bus, &program);
+        let mut ndi = bus.max().ndi_status();
+        let ndi_alpha = bus.item().ndi_alpha();
+        ndi.fourcc = ndi_feed::wire_fourcc(ndi_alpha); // #407: what goes out
         Self {
             program,
             degraded_reason,
@@ -222,7 +234,6 @@ impl ProgramResponse {
             audio_low_latency: bus.outputs().low_latency(),
             input: bus.input().status(&stored.input),
             share: bus.share().status(),
-            remote: bus.remote().status(&stored.remote, &bus.on_air_now()),
             max: bus.max().status(),
             ndi: NdiAnswer {
                 status: ndi,
@@ -232,10 +243,21 @@ impl ProgramResponse {
             gpu: bus.max().gpu_status(),
             cut_refused,
             burn_on: bus.item().burn_on(),
+            ndi_alpha,
             burned_boundaries: bus.item().burned(),
             on_air_item,
         }
     }
+}
+
+/// `degraded_reason` (also the rig-service status's, #405): the receiver
+/// reason first, else #305 item 3 the discoverability's (not discoverable,
+/// or #357 listed on the Dante network).
+pub(crate) fn degraded_reason(bus: &ProgramBus, program: &ProgramStatus) -> Option<&'static str> {
+    let health = &program.health;
+    let polled = health.receivers_polled.then_some(health.connections);
+    program_degraded_reason(program.source, polled)
+        .or_else(|| bus.max().ndi_status().discoverable.degraded_reason())
 }
 
 /// #228: the item on the wire, with its video's YouTube id and title (both
@@ -269,19 +291,15 @@ async fn cut_refused(state: &AppState) -> Option<Vec<RefusedSource>> {
         .ok()
 }
 
-/// The STORED input and remote-control settings (a save shows at once; the
-/// settings tasks apply them within their 5 s poll). An unreadable setting
-/// reads as disabled.
+/// The STORED input settings (a save shows at once; the settings task
+/// applies them within its 5 s poll). An unreadable setting reads as
+/// disabled.
 async fn stored_settings(state: &AppState) -> StoredSettings {
     let input = load_input_settings(&state.pool).await.unwrap_or_else(|e| {
         warn!(%e, "program: reading the NDI input settings failed");
         InputSettings::default()
     });
-    let remote = load_remote_settings(&state.pool).await.unwrap_or_else(|e| {
-        warn!(%e, "program: reading the remote-control settings failed");
-        RemoteSettings::disabled()
-    });
-    StoredSettings { input, remote }
+    StoredSettings { input }
 }
 
 /// `GET /api/v1/program`.
@@ -314,6 +332,25 @@ pub async fn post_program_burn(
     );
     Json(BurnAnswer {
         burn_on: item.burn_on(),
+    })
+}
+
+/// `POST /api/v1/program/ndi-alpha {"on": bool}` (#407): NDI `SP-program`
+/// with its alpha (UYVA) or as UYVY — in memory only, a restart sends UYVA.
+/// `200` with the switch as it is now.
+pub async fn post_program_ndi_alpha(
+    State(state): State<AppState>,
+    Json(body): Json<NdiAlphaRequest>,
+) -> Json<NdiAlphaAnswer> {
+    let item = state.program_bus.item();
+    item.set_ndi_alpha(body.on);
+    info!(
+        on = body.on,
+        fourcc = ndi_feed::wire_fourcc(body.on),
+        "program: NDI SP-program's alpha switched (#407 measurement)"
+    );
+    Json(NdiAlphaAnswer {
+        ndi_alpha: item.ndi_alpha(),
     })
 }
 
@@ -352,7 +389,7 @@ pub async fn post_spout_quiesce(
 /// for a playlist that is inactive or whose catalog names no scene (#221
 /// ROZHODNUTÉ 6022247729), `500` when the playlists cannot be read or the
 /// selection cannot be persisted (then nothing is cut). #221 L4a: through
-/// the one switch path (`switch_source`, `via=dashboard`).
+/// the one switch path (`switch_source`).
 pub async fn post_program_cut(
     State(state): State<AppState>,
     Json(body): Json<CutRequest>,
@@ -383,7 +420,7 @@ pub async fn post_program_cut(
         }
     }
     let bus = &state.program_bus;
-    let status = match switch_source(&state.pool, bus, body.source, Via::Dashboard).await {
+    let status = match switch_source(&state.pool, bus, body.source).await {
         Ok(status) => status,
         Err(SourceError::Refused(refusal)) => {
             let body = CutRefusedBody {

@@ -36,14 +36,11 @@ fn the_constants_are_camera_boxs() {
         BASE_LATENCY_100NS,
         crate::playback::vban_packet::VBAN_SEND_LATENCY_100NS
     );
-    // The floor (#233 comment 6056680979, Q2): the splice's hold + one slot.
     let hold_100ns = (crate::playback::asrc::SPLICE_FADE_S * 1e7).round() as i64;
-    assert_eq!(hold_100ns, 50_000);
-    assert_eq!(HARD_FLOOR_100NS, hold_100ns + SLOT_100NS);
-    assert_eq!(HARD_FLOOR_100NS, 383_333, "38.3 ms");
-    assert_eq!(HARD_EXCESS_100NS, 4 * SLOT_100NS + 1, "four slots");
-    // The cushion an underrun leaves (Q1): at most one slot.
-    assert_eq!(CUSHION_MAX_100NS, SLOT_100NS);
+    assert_eq!(HOLD_100NS, hold_100ns);
+    assert_eq!(EARLY_EDGE_100NS, 4 * SLOT_100NS + 1, "four slots");
+    // #289: past every lag the program's queues (10 blocks) can leave.
+    assert_eq!(LATE_EDGE_100NS, 11 * SLOT_100NS);
     assert_eq!(CALM_ZONE_MS, 1.0);
 }
 
@@ -235,7 +232,7 @@ fn obs_at(t0: i64, k: i64, late_100ns: i64, buffered: u64, consumed: u64) -> Obs
         buffered_frames: buffered,
         pending_skip_frames: 0,
         consumed_frames: consumed,
-        underrun_frames: 0,
+        silent: false,
     }
 }
 
@@ -251,7 +248,7 @@ fn at(at: i64, buffered: u64, consumed: u64) -> Observation {
         buffered_frames: buffered,
         pending_skip_frames: 0,
         consumed_frames: consumed,
-        underrun_frames: 0,
+        silent: false,
     }
 }
 
@@ -298,14 +295,21 @@ fn the_first_block_primes_the_ring_and_is_no_re_centre() {
 #[test]
 fn a_recentres_cause_reads_as_its_wire_name() {
     assert_eq!(
-        [Recentre::Prime, Recentre::Deficit, Recentre::Excess].map(Recentre::as_str),
-        ["prime", "deficit", "excess"]
+        [
+            Recentre::Prime,
+            Recentre::Deficit,
+            Recentre::Excess,
+            Recentre::Missing
+        ]
+        .map(Recentre::as_str),
+        ["prime", "deficit", "excess", "missing"]
     );
 }
 
 /// After the priming: a block exactly at the floor (38.3 ms) is left to the
-/// slew, one 100 ns less is a hard insert; exactly 4 slots over is left, one
-/// more is a hard skip. Each counted as a fault.
+/// slew, one 100 ns less is a hard insert; exactly 11 slots over is left
+/// (#289: past any lag a stall leaves), one more is a hard skip. Each counted
+/// as a fault.
 #[test]
 fn a_block_past_the_last_resorts_edge_re_centres_hard() {
     let mut s = Servo::new(RATE, BASE_LATENCY_100NS);
@@ -319,12 +323,12 @@ fn a_block_past_the_last_resorts_edge_re_centres_hard() {
         (283_334, Some(Recentre::Deficit))
     );
     assert_eq!(s.status().hard_recentres, 1);
-    let c = s.observe(obs(3, 1_999_999, 0, 9_600));
+    let c = s.observe(obs(3, 4_333_329, 0, 9_600));
     assert_eq!((c.recentre_100ns, c.recentre), (0, None));
-    let d = s.observe(obs(4, 2_000_000, 0, 12_800));
+    let d = s.observe(obs(4, 4_333_330, 0, 12_800));
     assert_eq!(
         (d.recentre_100ns, d.recentre),
-        (-1_333_334, Some(Recentre::Excess))
+        (-3_666_664, Some(Recentre::Excess))
     );
     assert_eq!(s.status().hard_recentres, 2);
 }
@@ -342,9 +346,9 @@ fn a_delayed_output_is_slewed_up_to_4_slots_short_then_re_centred_hard() {
     // buffered 0: the latency is the hand-off lateness alone.
     let a = s.observe(obs(1, target - 600_000, 0, 3_200));
     assert_eq!((a.recentre_100ns, a.recentre), (0, None));
-    let b = s.observe(obs(2, target - HARD_EXCESS_100NS, 0, 6_400));
+    let b = s.observe(obs(2, target - EARLY_EDGE_100NS, 0, 6_400));
     assert_eq!((b.recentre_100ns, b.recentre), (0, None));
-    let c = s.observe(obs(3, target - HARD_EXCESS_100NS - 1, 0, 9_600));
+    let c = s.observe(obs(3, target - EARLY_EDGE_100NS - 1, 0, 9_600));
     assert_eq!(
         (c.recentre_100ns, c.recentre),
         (1_333_334, Some(Recentre::Deficit))
@@ -426,30 +430,30 @@ fn steady_hold() -> ServoAction {
 }
 
 /// A skip longer than one block runs over several: frames still to skip are
-/// not counted as buffered, so the servo does not ask for them again (150 ms
-/// over: past the last resort's 4 slots).
+/// not counted as buffered, so the servo does not ask for them again (400 ms
+/// over: past the last resort's 11 slots).
 #[test]
 fn a_pending_skip_is_not_asked_for_again() {
     let mut s = Servo::new(RATE, BASE_LATENCY_100NS);
     s.observe(obs(0, 0, 6_400, 0));
-    let mut o = obs(1, 0, 6_400 + 14_400, 3_200);
+    let mut o = obs(1, 0, 6_400 + 38_400, 3_200);
     let ask = s.observe(o);
     assert_eq!(
         (ask.recentre_100ns, ask.recentre),
-        (BASE_LATENCY_100NS - 2_166_667, Some(Recentre::Excess)),
-        "skip 150 ms"
+        (BASE_LATENCY_100NS - 4_666_667, Some(Recentre::Excess)),
+        "skip 400 ms"
     );
     o = Observation {
-        pending_skip_frames: 14_400,
-        ..obs(2, 0, 6_400 + 14_400, 6_400)
+        pending_skip_frames: 38_400,
+        ..obs(2, 0, 6_400 + 38_400, 6_400)
     };
     assert_eq!(s.observe(o).recentre_100ns, 0, "already being skipped");
     assert_eq!(s.status().hard_recentres, 1);
 }
 
 /// A worker stall: blocks 31–35 are all handled at block 31's boundary +
-/// 250 ms, the ring down to the splice's hold (480 frames). The first is
-/// 188.3 ms over (past the last resort's 4 slots) and asks for a hard skip;
+/// 450 ms, the ring down to the splice's hold (480 frames). The first is
+/// 388.3 ms over (past the last resort's 11 slots) and asks for a hard skip;
 /// while it runs the frames still to skip outnumber the buffered ones (to
 /// play: negative) and nothing more is asked.
 #[test]
@@ -457,15 +461,15 @@ fn a_skip_after_a_stall_is_not_asked_again_while_it_outruns_the_ring() {
     let mut s = Servo::new(RATE, BASE_LATENCY_100NS);
     s.observe(obs(0, 0, 6_400, 0));
     steady(&mut s, 1, 30, FEED);
-    let when = T0 + 31 * SLOT_100NS + 2_500_000;
+    let when = T0 + 31 * SLOT_100NS + 4_500_000;
     let mut asked = Vec::new();
-    // The skip: 18_080 frames, each block's 3_200 eaten in turn.
+    // The skip: 37_280 frames, each block's 3_200 eaten in turn.
     for (k, buffered, pending) in [
         (31, 480, 0),
-        (32, 480, 14_880),
-        (33, 480, 11_680),
-        (34, 480, 8_480),
-        (35, 480, 5_280),
+        (32, 480, 34_080),
+        (33, 480, 30_880),
+        (34, 480, 27_680),
+        (35, 480, 24_480),
     ] {
         let a = s.observe(Observation {
             handled_100ns: when,
@@ -473,11 +477,11 @@ fn a_skip_after_a_stall_is_not_asked_again_while_it_outruns_the_ring() {
             buffered_frames: buffered,
             pending_skip_frames: pending,
             consumed_frames: 113_599,
-            underrun_frames: 0,
+            silent: false,
         });
         asked.push(a.recentre_100ns);
     }
-    assert_eq!(asked, [-1_883_334, 0, 0, 0, 0]);
+    assert_eq!(asked, [-3_883_334, 0, 0, 0, 0]);
     assert_eq!(s.status().hard_recentres, 1);
 }
 
@@ -811,4 +815,68 @@ fn a_jump_of_the_cards_position_rebases_once() {
     let st = s.status();
     assert_eq!((st.rebases, st.hard_recentres), (1, 0), "{st:?}");
     assert!((st.rate_ppm - 10.0).abs() < 0.5, "{st:?}");
+}
+
+/// #289 step 3 (the owner's ruling 6860359169, which supersedes #233's Q1):
+/// the lag an underrun leaves is an offset like any other, whole: nothing
+/// of it is kept. 20 ms over the target after 20 ms of silence drains.
+#[test]
+fn the_lag_an_underrun_leaves_is_drained_whole() {
+    let mut s = Servo::new(96_000.0, BASE_LATENCY_100NS);
+    let mut last = None;
+    for k in 0..90i64 {
+        let late = k >= 30;
+        last = Some(s.observe(Observation {
+            handled_100ns: k * SLOT_100NS,
+            stamp_100ns: k * SLOT_100NS,
+            buffered_frames: if late { 8_320 } else { 6_400 },
+            pending_skip_frames: 0,
+            consumed_frames: k as u64 * 3_200,
+            silent: false,
+        }));
+    }
+    let st = s.status();
+    assert!((19.9..20.1).contains(&st.offset_ms), "{st:?}");
+    assert!(last.unwrap().correction_ppm < -5.0, "it drains: {last:?}");
+}
+
+/// The floor per target: a missing boundary (a slot under the target) reads
+/// under it at every target up to today's 66.7 ms, where it is the 38.3 ms it
+/// always was; a longer target keeps that floor, and never plays more than
+/// four slots early.
+#[test]
+fn the_floor_catches_a_missing_boundary_at_every_target() {
+    assert_eq!(floor_100ns(BASE_LATENCY_100NS), 383_333);
+    for target in [-150_000, 0, 200_000, BASE_LATENCY_100NS] {
+        assert_eq!(floor_100ns(target), target - SLOT_100NS + 50_000);
+    }
+    assert_eq!(floor_100ns(BASE_LATENCY_100NS + 1_000_000), 383_333);
+    assert_eq!(floor_100ns(BASE_LATENCY_100NS + 1_050_001), 383_334);
+    assert_eq!(floor_100ns(3_666_666), 3_666_666 - EARLY_EDGE_100NS);
+}
+
+/// #289: the first block after a late block's silence. One that would play
+/// early waits for its instant in that silence: inserted whole, no fault, and
+/// the rate fit is kept. One that is late, or right on time, keeps its place.
+#[test]
+fn a_block_after_silence_waits_for_its_instant_and_a_late_one_keeps_its_lag() {
+    // 6 400 frames handled 100 ns ahead are exactly the target.
+    for (late_100ns, buffered, wants) in [
+        (0, 3_200, (333_333, Some(Recentre::Prime))),
+        (0, 6_399, (103, Some(Recentre::Prime))),
+        (-1, 6_400, (0, None)),
+        (0, 16_000, (0, None)),
+    ] {
+        let mut s = Servo::new(RATE, BASE_LATENCY_100NS);
+        s.observe(obs(0, 0, 6_400, 0));
+        steady(&mut s, 1, 30 * 70, FEED);
+        assert!(s.status().locked);
+        let a = s.observe(Observation {
+            silent: true,
+            ..obs(30 * 70 + 1, late_100ns, buffered, (30 * 70 + 1) * 3_200)
+        });
+        assert_eq!((a.recentre_100ns, a.recentre), wants, "{buffered}");
+        let st = s.status();
+        assert_eq!((st.hard_recentres, st.locked), (0, true), "{buffered}");
+    }
 }

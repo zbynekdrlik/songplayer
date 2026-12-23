@@ -355,6 +355,8 @@ pub fn kind_sk(kind: &str) -> &str {
         "mismatch" => "nesedí zvuk",
         "slip" => "posun",
         "underrun" => "podtečenie",
+        "late_blocks" => "oneskorený blok",
+        "thin_margin" => "blok na poslednú chvíľu",
         // #257: a pipeline's underrun at a song's start / at its end.
         "underrun_start" => "podtečenie na začiatku",
         "underrun_end" => "podtečenie na konci",
@@ -384,6 +386,7 @@ pub fn kind_sk(kind: &str) -> &str {
         "pump_missed" => "vynechaný blok Dante",
         "pump_late" => "oneskorený blok Dante",
         "pump_overrun" => "prekročený blok Dante",
+        "tx_send_error" => "odmietnutý paket Dante",
         START => "spustenie",
         other => other,
     }

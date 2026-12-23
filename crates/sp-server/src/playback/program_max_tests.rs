@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use sp_core::fit::Place;
 use sp_gpu::{ComposeStats, GpuError, Side, SpoutSendStats};
 use tokio::sync::broadcast;
 
@@ -328,6 +329,7 @@ fn the_max_block_has_its_api_names() {
         keys,
         [
             "adapter",
+            "arena",
             "coalesced",
             "compose_late",
             "compose_phase_us",
@@ -424,27 +426,34 @@ fn a_picture_is_the_jobs_own_frame_and_layout() {
         "the same bytes"
     );
     assert_eq!(nv12.data.len(), 48);
-    assert!(!nv12.whole, "a song's picture fills MAX's width");
+    assert_eq!(
+        nv12.place,
+        Place::Target,
+        "a song's picture fills MAX's width"
+    );
     assert_eq!(nv12.gain_q8, 256, "not faded");
-    // #388: a photo's picture is placed whole on every target.
-    let photo = MaxPicture {
-        video: SharedFrame::whole_picture(vec![7; 48]).into(),
-        ..picture.clone()
-    };
-    let Side::Cpu(nv12) = photo.side(43) else {
-        panic!("a CPU picture is uploaded");
-    };
-    assert!(nv12.whole, "the photo's mark reaches the compositor");
+    // #388 / #392 gap 3: an item's picture carries its mode to the
+    // compositor.
+    for place in [Place::Fit, Place::Fill, Place::Stretch] {
+        let item = MaxPicture {
+            video: SharedFrame::placed(vec![7; 48], place).into(),
+            ..picture.clone()
+        };
+        let Side::Cpu(nv12) = item.side(43) else {
+            panic!("a CPU picture is uploaded");
+        };
+        assert_eq!(nv12.place, place, "the item's mode reaches the compositor");
+    }
     // #388 review: a picture faded on the producer carries its gain to
     // the compositor (its fade's black over the whole target).
     let faded = MaxPicture {
-        video: SharedFrame::faded(vec![7; 48], true, 96).into(),
+        video: SharedFrame::faded(vec![7; 48], Place::Fill, 96).into(),
         ..picture
     };
     let Side::Cpu(nv12) = faded.side(44) else {
         panic!("a CPU picture is uploaded");
     };
-    assert_eq!((nv12.whole, nv12.gain_q8), (true, 96));
+    assert_eq!((nv12.place, nv12.gain_q8), (Place::Fill, 96));
 }
 
 async fn settings_pool() -> sqlx::SqlitePool {
@@ -578,6 +587,20 @@ async fn the_settings_task_applies_every_change_and_stops_max_at_shutdown() {
         .unwrap();
     eventually("the compose phase applied", || {
         max.compose_phase() == Duration::from_millis(12)
+    })
+    .await;
+    set_setting(&pool, "program_max_arena_offset_ms", "11.5")
+        .await
+        .unwrap();
+    eventually("Arena's offset applied", || {
+        max.arena.status(Instant::now()).offset_us == Some(11_500)
+    })
+    .await;
+    set_setting(&pool, "program_max_arena_offset_ms", "off")
+        .await
+        .unwrap();
+    eventually("Arena's grid switched off", || {
+        max.arena.status(Instant::now()).offset_us.is_none()
     })
     .await;
     set_setting(&pool, "program_video_quiet_to_ms", "8")

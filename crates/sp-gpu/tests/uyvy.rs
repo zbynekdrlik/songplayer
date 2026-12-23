@@ -170,7 +170,7 @@ fn a_faded_4_by_3_picture_fades_its_bars_in_black() {
         height: 1080,
         stride,
         data: &data,
-        whole: false,
+        place: sp_core::fit::Place::Target,
         gain_q8: 64,
     }));
     assert_eq!(faded.clear_alpha(), 0.75);

@@ -45,6 +45,7 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
+use sp_core::fit::Place;
 use sp_core::genlock::GENLOCK_GRID_FPS;
 use sp_core::presentation_trim::Part;
 use sp_decoder::{
@@ -231,10 +232,11 @@ impl Held {
 
     /// The picture at `gain` of its item's fade (#376): itself at full gain,
     /// else a darker copy. The held one stays whole, so a picture that stands
-    /// goes through a fade in either direction with the sound. #388: the copy
-    /// of a photo's picture is placed whole too; #388 review: and carries the
-    /// gain it was faded at, so its outputs fade the WHOLE canvas to black
-    /// with it (its bars too), never only the picture's own rectangle.
+    /// goes through a fade in either direction with the sound. #388 / #392
+    /// gap 3: the copy is placed by its item's mode too; #388 review: and
+    /// carries the gain it was faded at, so its outputs fade the WHOLE canvas
+    /// to black with it (its bars too), never only the picture's own
+    /// rectangle.
     fn at_gain(&self, gain: f32) -> Picture {
         match &self.video {
             Picture::Cpu(nv12) if gain < 1.0 => {
@@ -242,7 +244,7 @@ impl Held {
                 let luma = (self.stride * self.height) as usize;
                 fade_nv12_into(nv12, luma, gain, &mut faded);
                 let gain_q8 = u32::from(fade_weight(gain));
-                Picture::Cpu(SharedFrame::faded(faded, nv12.is_whole(), gain_q8))
+                Picture::Cpu(SharedFrame::faded(faded, nv12.place(), gain_q8))
             }
             video => video.clone(),
         }
@@ -414,7 +416,7 @@ impl DecodeProducer {
                 let ms = video.timestamp_ms;
                 let gain = decoder.gain_at(ms);
                 let ended = decoder.audio_ended();
-                let mut next = self.frame((video, gain, decoder.is_still()), audio, ended, taps);
+                let mut next = self.frame((video, gain, decoder.place()), audio, ended, taps);
                 // #381: an item from between two pictures.
                 if let (Next::Item(item), Some(next_ms)) = (&mut next, decoder.next_picture_ms()) {
                     item.0.pts_ns -= to_the_grid_ns(next_ms.saturating_sub(ms));
@@ -444,11 +446,11 @@ impl DecodeProducer {
 
     /// A decoded frame: held whole, and handed on as the first step of the
     /// held picture, at its item's `gain` (#376; a song's is 1: the decoded
-    /// buffer itself, no copy); #388: a photo's (`still`) marked to be placed
-    /// whole on every target.
+    /// buffer itself, no copy); #388 / #392 gap 3: placed by its item's mode
+    /// (`place`) on every target.
     fn frame(
         &mut self,
-        (video, gain, still): (DecodedVideoFrame, f32, bool),
+        (video, gain, place): (DecodedVideoFrame, f32, Place),
         audio: Vec<DecodedAudioFrame>,
         audio_ended: bool,
         taps: &DecodeTaps,
@@ -456,7 +458,7 @@ impl DecodeProducer {
         self.note_kind(&video);
         let ms = video.timestamp_ms;
         self.real_ms = ms;
-        self.held = Some(Held::of(&to_paced_frame_as(video, Vec::new(), 0, still)));
+        self.held = Some(Held::of(&to_paced_frame_as(video, Vec::new(), 0, place)));
         self.held_step((ms, gain), audio, audio_ended, taps)
     }
 
@@ -482,8 +484,8 @@ impl DecodeProducer {
             return Ok(Next::End);
         }
         if let Some(last) = before_end {
-            let still = decoder.is_still();
-            self.held = Some(Held::of(&to_paced_frame_as(last, Vec::new(), 0, still)));
+            let place = decoder.place();
+            self.held = Some(Held::of(&to_paced_frame_as(last, Vec::new(), 0, place)));
         }
         if self.held.is_none() {
             return Ok(Next::End);
@@ -621,17 +623,18 @@ pub fn to_paced_frame(
     audio: Vec<DecodedAudioFrame>,
     pts_offset_ms: u64,
 ) -> PacedFrame {
-    to_paced_frame_as(video, audio, pts_offset_ms, false)
+    to_paced_frame_as(video, audio, pts_offset_ms, Place::Target)
 }
 
-/// [`to_paced_frame`], #388: a photo's picture (`whole`) marked to be
-/// placed whole on every target: `SharedFrame::whole_picture` in CPU
-/// memory, `GpuFrame::into_whole` in a ring slot (`video_decode` = gpu).
+/// [`to_paced_frame`], #388 / #392 gap 3: a presentation item's picture
+/// placed by its mode (`place`) on every target: `SharedFrame::placed` in
+/// CPU memory, `GpuFrame::into_placed` in a ring slot (`video_decode` =
+/// gpu); a song's is `Place::Target`, each target's own rule.
 fn to_paced_frame_as(
     video: DecodedVideoFrame,
     audio: Vec<DecodedAudioFrame>,
     pts_offset_ms: u64,
-    whole: bool,
+    place: Place,
 ) -> PacedFrame {
     PacedFrame {
         pts_ns: pts_ns(video.timestamp_ms, pts_offset_ms),
@@ -643,10 +646,8 @@ fn to_paced_frame_as(
         // step) is an `Arc` bump of this allocation, recycled to the frame pool
         // on last drop. #279 P3a: a frame in a ring slot travels as itself.
         video: match video.gpu {
-            Some(frame) if whole => Picture::Gpu(frame.into_whole()),
-            Some(frame) => Picture::Gpu(frame),
-            None if whole => Picture::Cpu(SharedFrame::whole_picture(video.data)),
-            None => Picture::Cpu(SharedFrame::new(video.data)),
+            Some(frame) => Picture::Gpu(frame.into_placed(place)),
+            None => Picture::Cpu(SharedFrame::placed(video.data, place)),
         },
         audio: paced_audio(audio, pts_offset_ms),
     }

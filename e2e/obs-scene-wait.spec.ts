@@ -5,9 +5,9 @@
  * deployed box; these `test()` blocks never touch the `page` fixture. They
  * pin the contract `ObsDriver.switchScene` relies on: `GetCurrentProgramScene`
  * reports the target mid-transition, so the wait must require the transition
- * to have actually ENDED, not just the name to match. (#221 L3: the old
- * same-scene skip is gone — the driver talks to SongPlayer's facade, where a
- * same-scene transition is the designed re-kick.)
+ * to have actually ENDED, not just the name to match. (#410: the driver
+ * switches only cg OBS, for the A/V gate's probe scene and its restore; each
+ * caller guards its own switch against the scene already on program.)
  */
 
 import { test, expect } from "@playwright/test";

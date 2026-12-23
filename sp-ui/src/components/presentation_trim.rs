@@ -1,7 +1,10 @@
 //! #376: the "Strih" row in a presentation's Player: where the item
 //! starts and ends, and how long it fades in and out. #392 gap 2: and the
 //! item's own transition INTO it ("Prechod do položky"), a photo's too (a
-//! photo's row has only that field).
+//! photo's row has only that field and gap 3's). #392 gap 3: and how its
+//! pictures are placed on every output ("Prispôsobenie": the whole picture,
+//! the target filled and cut, or stretched), a photo's and a video's; a
+//! sound's picture is black, so its row has none.
 //!
 //! Each point is typed (`1:23`, a tenth as `1:23,5`; empty = none), set from
 //! the position the Player shows ("Začiatok tu" / "Koniec tu", only while the
@@ -19,8 +22,9 @@ use sp_core::presentation_slideshow::{
     item_transition_shown, item_transition_typed,
 };
 use sp_core::presentation_trim::{
-    END_HOLD_LABEL_SK, END_HOLD_TOOLTIP_SK, MAX_FADE_MS, Part, Trim, format_point, format_seconds,
-    parse_point, tile_points,
+    END_HOLD_LABEL_SK, END_HOLD_TOOLTIP_SK, ITEM_PLACES, MAX_FADE_MS, PLACE_LABEL_SK,
+    PLACE_NEXT_PLAY_SK, PLACE_TOOLTIP_SK, Part, Trim, format_point, format_seconds, parse_point,
+    place_label_sk, place_name, place_of_name, tile_points,
 };
 use sp_core::seek_model::format_position;
 
@@ -81,6 +85,8 @@ pub fn PresentationTrim(
             Effect::new(move |_| asked_x.set(stored_x()));
             // #392 gap 5: the video's end (in the part, as stored).
             let held = Memo::new(move |_| asked.get().hold_end);
+            // #392 gap 3: the item's placement (in the part, as stored).
+            let placed = Memo::new(move |_| asked.get().place);
             let note = RwSignal::new(String::new());
             let store = {
                 let base = base.clone();
@@ -103,6 +109,7 @@ pub fn PresentationTrim(
             let store_trim = store.clone();
             let store_x = store.clone();
             let store_end = store.clone();
+            let store_fit = store.clone();
             let set = Callback::new(move |wanted: Trim| match wanted.checked(Some(length_ms)) {
                 Ok(trim) => {
                     asked.update(|part| part.trim = trim);
@@ -148,6 +155,51 @@ pub fn PresentationTrim(
                 }
                 retype(&ev, &xfade_shown.get_untracked());
             };
+            // #392 gap 3: sent only when the choice differs from the one in
+            // force (a select re-dispatching the same value saves nothing).
+            let on_fit = move |ev: leptos::ev::Event| {
+                let Some(place) = place_of_name(&event_target_value(&ev)) else {
+                    return;
+                };
+                if place == asked.get_untracked().place {
+                    return;
+                }
+                #[derive(Serialize)]
+                struct Fit {
+                    fit: &'static str,
+                }
+                asked.update(|part| part.place = place);
+                store_fit("fit", body(&Fit { fit: place_name(place) }));
+                // after the save's own clear; a failure writes over it
+                note.set(PLACE_NEXT_PLAY_SK.to_string());
+            };
+            let fit = (!sound).then(|| {
+                view! {
+                    <label class="pres-trim-point" title=PLACE_TOOLTIP_SK>
+                        <span class="pres-trim-label">{PLACE_LABEL_SK}</span>
+                        <select
+                            class="pres-input pres-trim-fit"
+                            data-testid="presentation-trim-fit"
+                            prop:value=move || place_name(placed.get())
+                            on:change=on_fit
+                        >
+                            {ITEM_PLACES
+                                .into_iter()
+                                .map(|place| {
+                                    view! {
+                                        <option
+                                            value=place_name(place)
+                                            selected=move || placed.get() == place
+                                        >
+                                            {place_label_sk(place)}
+                                        </option>
+                                    }
+                                })
+                                .collect_view()}
+                        </select>
+                    </label>
+                }
+            });
             let transition = view! {
                 <label class="pres-trim-point">
                     <span class="pres-trim-label">{ITEM_TRANSITION_LABEL_SK}</span>
@@ -166,15 +218,16 @@ pub fn PresentationTrim(
                 </label>
             };
             if length_ms == 0 {
-                // A photo: its transition only.
+                // A photo: its placement and its transition.
                 return view! {
                     <div class="pres-trim" data-testid="presentation-trim" data-item=id.to_string()>
                         <div class="pres-trim-head">
-                            <span class="pres-trim-title">"Prechod: " {title}</span>
+                            <span class="pres-trim-title">"Prechod a prispôsobenie: " {title}</span>
                             <span class="pres-trim-note" data-testid="presentation-trim-note">
                                 {move || note.get()}
                             </span>
                         </div>
+                        {fit}
                         {transition}
                     </div>
                 }
@@ -256,6 +309,7 @@ pub fn PresentationTrim(
                             <span class="pres-trim-label">{END_HOLD_LABEL_SK}</span>
                         </label>
                     })}
+                    {fit}
                     {transition}
                 </div>
             }

@@ -3,6 +3,7 @@
 //! This crate is WASM-safe — no OS-specific dependencies.
 
 pub mod ai_tasks; // #321: the text AI tasks, their provider and OpenRouter model settings
+pub mod arena_offset; // #272: Arena's offset for the MAX sends, or `off`
 pub mod asio_resampling; // #233: a running ASIO output's chips (the owner's resampling row)
 pub mod audio_faults; // #257: the audio fault ledger's answer, the HealthBar segment, the panel's texts
 pub mod audio_faults_timeline; // #257: the panel's timeline (buckets, bars, axis)
@@ -22,6 +23,7 @@ pub mod dante_status; // #285: a running Dante output's chips and reasons
 pub mod data_size; // #261: the data dir's size on the status, Nastavenia's line
 pub mod fit;
 pub mod genlock;
+pub mod gpu_clocks; // #317: the GPU's clocks held while video plays (switch, status)
 pub mod health;
 pub mod lyrics;
 pub mod lyrics_follow;
@@ -39,8 +41,11 @@ pub mod presentation_trim;
 pub mod presentation_view; // #362: the presentations page's view rules
 pub mod preview_lag;
 pub mod prod_env; // #233: the production environment's problems, status and health segment
+pub mod program_ndi; // #357: SP-program's NDI listing, the HealthBar segment
 pub mod program_refusal;
+pub mod program_transition_save; // #405: a save sends the transition only when changed
 pub mod query_param; // #256: the one whole-count query parse (hours, days)
+pub mod rig; // #405: this PC's name on the rig (dcontroller's Map)
 pub mod screen_share; // #360: the notebook screen share (wire, status, texts)
 pub mod screen_share_airplay; // #364: the AirPlay receiver's settings
 pub mod scrub; // #380: scrubbing in the shared Player (pictures, pointer, keys)
@@ -53,6 +58,7 @@ pub mod upload_queue; // #377: the app's presentation upload queue (order, state
 pub mod video_upgrade_view; // #223 S13: Nastavenia's view of the 4K upgrade
 pub mod wall; // #259: the LED wall's state, problems, status and health segment
 pub mod wall_clip; // #275: SongPlayer's clip on the wall (the fact and the health bar's note)
+pub mod web_tls; // #404: the node's own HTTPS (settings, status, Nastavenia's texts)
 pub mod ws;
 
 #[cfg(test)]
@@ -241,6 +247,8 @@ mod tests {
             stems_state: None,
             dub_requested: false,
             dub_status: None,
+            video_width: Some(3840),
+            video_height: Some(2160),
         };
         let json = serde_json::to_string(&v).unwrap();
         let back: models::Video = serde_json::from_str(&json).unwrap();

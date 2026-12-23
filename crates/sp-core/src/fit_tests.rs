@@ -66,9 +66,13 @@ fn a_degenerate_source_is_a_zero_image_at_the_even_centre() {
     assert_eq!(aspect_fit(0, 0, 3840, 2160), place(0, 0, 1920, 1080));
 }
 
+/// A fill that keeps every column (`fill_width`'s: the whole width, #392
+/// gap 3's horizontal crop none).
 fn fill(place: Placement, scaled_h: u32, crop_top: u32) -> Fill {
     Fill {
         place,
+        scaled_w: place.w,
+        crop_left: 0,
         scaled_h,
         crop_top,
     }

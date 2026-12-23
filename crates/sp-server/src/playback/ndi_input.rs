@@ -59,6 +59,7 @@ use tracing::{info, warn};
 
 use crate::playback::fleet_shift;
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::ndi_runtime::follow::SpanFollow;
 use crate::playback::picture::Picture;
 use crate::playback::program_bus::ProgramBus;
 use crate::playback::submit_handoff::SubmitJob;
@@ -67,6 +68,7 @@ use crate::playback::vban_out::VbanClock;
 // The receiver lifecycle off the grid thread: connect, close, their timing.
 #[path = "ndi_input_connect.rs"]
 mod connect;
+pub use connect::{CLOSE_THREAD as INPUT_CLOSE_THREAD, OPEN_THREAD as INPUT_OPEN_THREAD};
 
 /// The receiver's own NDI name (what the source sees connected).
 pub const INPUT_RECV_NAME: &str = "SongPlayer program input";
@@ -91,6 +93,9 @@ pub const INPUT_MAX_VISIBLE: usize = 16;
 
 /// A failed receiver creation is retried this long after (5 s).
 pub const INPUT_RECONNECT_100NS: i64 = 5 * UNITS_PER_SECOND;
+/// #357: through an NDI re-init the last picture stands in for the standby
+/// black at most this many boundaries (10 s).
+pub const INPUT_HOLD_THROUGH_REINIT: u32 = 300;
 
 /// A normal wait is at most one grid slot; a boundary further ahead than two
 /// slots means the clock stepped backward — re-latch onto the grid.
@@ -474,6 +479,8 @@ enum Captured {
     Standby,
     /// Offer this picture + audio block.
     Picture(SharedFrame, u32, u32, Vec<f32>),
+    /// #357: the last picture again with silence (an NDI re-init), never live.
+    Held(SharedFrame, u32, u32),
     /// Not a program candidate: captured, nothing to offer.
     Skipped,
 }
@@ -493,7 +500,17 @@ pub struct NdiInput {
     standby: SharedFrame,
     standby_w: u32,
     standby_h: u32,
+    /// #357: the receive backend's follow of the NDI runtime span
+    /// (production); without one `backend` stays for the input's life.
+    follow: Option<InputFollow>,
+    /// #357: the last picture offered, and how many boundaries more it
+    /// stands in for the standby black (an NDI re-init's gap).
+    shown: Option<(SharedFrame, u32, u32)>,
+    hold_left: u32,
 }
+
+/// #357: the input's follow of the span builds its receive backend.
+pub type InputFollow = SpanFollow<Arc<dyn NdiReceiveBackend>>;
 
 impl NdiInput {
     /// An input receiving through `backend` (`None` = no NDI SDK: standby
@@ -519,6 +536,9 @@ impl NdiInput {
             standby: SharedFrame::new(black),
             standby_w,
             standby_h,
+            follow: None,
+            shown: None,
+            hold_left: 0,
         }
     }
 
@@ -546,11 +566,19 @@ impl NdiInput {
             // owning those boundaries with its standby pair, never a fill.
             Captured::Standby
         };
+        let captured = self.held_through_reinit(captured);
         // #215: a captured picture is live; the standby pair never is.
         let live = matches!(captured, Captured::Picture(..));
         let (w, h, video, samples) = match captured {
             Captured::Skipped => return,
             Captured::Picture(frame, w, h, samples) => (w, h, frame, samples),
+            Captured::Held(frame, w, h) => {
+                if !candidate {
+                    return; // not on program: no job
+                }
+                let silence = vec![0.0; (INPUT_AUDIO_CHANNELS * INPUT_AUDIO_SAMPLES) as usize];
+                (w, h, frame, silence)
+            }
             Captured::Standby => {
                 if !candidate {
                     return; // not on program: no job (the bus would not own it)
@@ -763,26 +791,33 @@ pub fn run_input_loop(input: &mut NdiInput, bus: &ProgramBus, clock: &mut dyn Vb
 pub fn start_ndi_input(
     pool: SqlitePool,
     bus: Arc<ProgramBus>,
-    receive: Option<Arc<dyn NdiReceiveBackend>>,
+    ndi: Option<Arc<crate::playback::ndi_runtime::run::NdiShared>>,
     shutdown: &broadcast::Sender<()>,
 ) {
+    // #357: the source list takes the span current at each find.
+    let receive = ndi
+        .as_ref()
+        .map(crate::playback::ndi_runtime::holders::receive_now);
     tokio::spawn(run_input_config_task(
         pool,
         bus.input().clone(),
-        receive.clone(),
+        receive,
         shutdown.subscribe(),
     ));
     #[cfg(windows)]
-    spawn_input_thread(receive, bus);
+    spawn_input_thread(ndi, bus);
     #[cfg(not(windows))]
-    let _ = (receive, bus);
+    let _ = (ndi, bus);
 }
 
 /// Windows: run [`run_input_loop`] on its own thread (`ndi-input`), paced on a
 /// `WallVbanClock` (the program wall domain).
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)]
-fn spawn_input_thread(receive: Option<Arc<dyn NdiReceiveBackend>>, bus: Arc<ProgramBus>) {
+fn spawn_input_thread(
+    ndi: Option<Arc<crate::playback::ndi_runtime::run::NdiShared>>,
+    bus: Arc<ProgramBus>,
+) {
     use crate::playback::program_output::{PROGRAM_STANDBY_H, PROGRAM_STANDBY_W};
     use crate::playback::vban_out::WallVbanClock;
     use crate::playback::wallclock::WallClock;
@@ -794,9 +829,13 @@ fn spawn_input_thread(receive: Option<Arc<dyn NdiReceiveBackend>>, bus: Arc<Prog
             // priority (the VBAN sender is an MMCSS "Pro Audio" thread since
             // #210 part 2, `mmcss.rs`).
             crate::playback::mmcss::raise_thread_priority("ndi-input");
-            info!(has_sdk = receive.is_some(), "ndi input thread started");
+            info!(has_sdk = ndi.is_some(), "ndi input thread started");
             let shared = bus.input().clone();
-            let mut input = NdiInput::new(receive, shared, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H);
+            let mut input = NdiInput::new(None, shared, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H);
+            // #357: its receive backend follows the NDI span.
+            if let Some(ndi) = &ndi {
+                input = input.with_follow(crate::playback::ndi_runtime::holders::input_follow(ndi));
+            }
             let mut clock = WallVbanClock::new(WallClock::system());
             run_input_loop(&mut input, &bus, &mut clock);
         });
@@ -812,7 +851,7 @@ fn spawn_input_thread(receive: Option<Arc<dyn NdiReceiveBackend>>, bus: Arc<Prog
 pub async fn run_input_config_task(
     pool: SqlitePool,
     shared: Arc<NdiInputShared>,
-    receive: Option<Arc<dyn NdiReceiveBackend>>,
+    receive: Option<crate::playback::ndi_runtime::holders::ReceiveNow>,
     mut shutdown: broadcast::Receiver<()>,
 ) {
     let mut applied: Option<InputSettings> = None;
@@ -830,11 +869,13 @@ pub async fn run_input_config_task(
                     applied = Some(settings.clone());
                 }
                 let since = found_at.map(|t| t.elapsed());
-                if let Some(rb) = receive.clone()
+                if let Some(now) = receive.clone()
                     && needs_find(settings.enabled, shared.is_connected(), since)
                 {
                     let names = tokio::task::spawn_blocking(move || {
-                        rb.find_source_names(INPUT_FIND_WAIT_MS)
+                        now()
+                            .map(|rb| rb.find_source_names(INPUT_FIND_WAIT_MS))
+                            .unwrap_or_default()
                     })
                     .await
                     .unwrap_or_default();

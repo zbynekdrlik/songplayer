@@ -23,7 +23,7 @@ use std::time::Duration;
 use tracing::warn;
 
 use crate::playback::program_output::BoundaryTicker;
-use crate::playback::vban_out::VbanClock;
+use crate::playback::vban_out::{VBAN_SLEEP_STEP_100NS, VBAN_WAIT_STEPS, VbanClock};
 use crate::playback::wallclock::{WallClock, to_us};
 
 /// How fast VBAN's clock pays back a date step's movement (#224 part 2):
@@ -188,5 +188,25 @@ impl VbanClock for WallVbanClock {
     /// UTC instant of a late packet).
     fn label_100ns(&self, t_100ns: i64) -> i64 {
         self.wall.fleet().label_100ns(t_100ns)
+    }
+}
+/// #233: sleep from `now_100ns` until `end_100ns` in sleeps of at most
+/// [`VBAN_SLEEP_STEP_100NS`] (under the wall's tick cap per read), reading the clock
+/// between two of them (each read ticks the wall) and planning the next from
+/// that read, so an oversleep never adds up. The read after the last sleep is
+/// the caller's.
+pub fn sleep_until(clock: &mut dyn VbanClock, now_100ns: i64, end_100ns: i64) {
+    let mut now = now_100ns;
+    for _ in 0..VBAN_WAIT_STEPS {
+        let left = end_100ns - now;
+        if left <= 0 {
+            return;
+        }
+        let step = left.min(VBAN_SLEEP_STEP_100NS);
+        clock.sleep_100ns(step);
+        if step == left {
+            return;
+        }
+        now = clock.now_100ns();
     }
 }

@@ -27,15 +27,8 @@ fn the_ten_live_playlists_are_their_scenes() {
     let catalog = SceneCatalog::new(LIVE);
     for (pid, ndi_name) in LIVE {
         let scene = ndi_name.to_ascii_lowercase();
-        assert_eq!(catalog.kind(&scene), SceneKind::Playlist(pid), "{scene}");
-        assert_eq!(catalog.scene_of(pid), Some(scene.as_str()));
+        assert_eq!(catalog.scene_of(pid), Some(scene.as_str()), "{scene}");
     }
-    // The manual cg OBS scenes on the box show no SongPlayer input.
-    for manual in ["Svedectvo", "Trailer", "CG Manual"] {
-        assert_eq!(catalog.kind(manual), SceneKind::Manual, "{manual}");
-    }
-    // #245: cg OBS's "Blank" is SongPlayer's own black now.
-    assert_eq!(catalog.kind("Blank"), SceneKind::Blank);
     assert!(catalog.conflicts().is_empty());
 }
 
@@ -44,10 +37,7 @@ fn the_ten_live_playlists_are_their_scenes() {
 #[test]
 fn blank_is_songplayer_s_own_scene_and_no_playlist_takes_it() {
     let catalog = SceneCatalog::new([(7, "SP-fast"), (13, "blank"), (14, "BLANK")]);
-    for scene in ["Blank", "blank", "BLANK"] {
-        assert_eq!(catalog.kind(scene), SceneKind::Blank, "{scene}");
-    }
-    assert_eq!(catalog.kind("sp-fast"), SceneKind::Playlist(7));
+    assert_eq!(catalog.scene_of(7), Some("sp-fast"));
     assert_eq!(catalog.scene_of(13), None);
     assert_eq!(catalog.scene_of(14), None);
     assert!(catalog.is_active(13), "an active playlist, with no scene");
@@ -61,33 +51,22 @@ fn blank_is_songplayer_s_own_scene_and_no_playlist_takes_it() {
 }
 
 #[test]
-fn a_scene_matches_its_playlist_ignoring_ascii_case_only() {
-    let catalog = SceneCatalog::new([(7, "SP-fast"), (12, "SP-Ďábel")]);
-    assert_eq!(catalog.kind("sp-fast"), SceneKind::Playlist(7));
-    assert_eq!(catalog.kind("SP-FAST"), SceneKind::Playlist(7));
-    assert_eq!(catalog.kind("Sp-Fast"), SceneKind::Playlist(7));
+fn a_scene_is_its_playlists_name_with_only_ascii_lowercased() {
+    let catalog = SceneCatalog::new([(7, "SP-fast"), (12, "SP-Ďábel"), (13, "SP-ďÁbel")]);
     assert_eq!(catalog.scene_of(7), Some("sp-fast"));
-    // Only ASCII letters fold: the rest of the name must match exactly.
-    assert_eq!(catalog.kind("sp-Ďábel"), SceneKind::Playlist(12));
+    // Only ASCII letters fold: the rest of the name stays as it is, so two
+    // names that differ only in a non-ASCII case are two scenes.
     assert_eq!(catalog.scene_of(12), Some("sp-Ďábel"));
-    assert_eq!(catalog.kind("sp-ďÁbel"), SceneKind::Manual);
-    // A different name is a manual scene, and so is none at all.
-    assert_eq!(catalog.kind("sp-fast "), SceneKind::Manual);
-    assert_eq!(catalog.kind("fast"), SceneKind::Manual);
-    assert_eq!(catalog.kind(""), SceneKind::Manual);
+    assert_eq!(catalog.scene_of(13), Some("sp-ďÁbel"));
     assert_eq!(catalog.scene_of(99), None);
 }
 
 #[test]
 fn an_empty_or_shared_ndi_name_names_no_scene() {
     let catalog = SceneCatalog::new([(1, ""), (2, "   "), (3, "SP-x"), (4, "sp-X"), (5, "SP-y")]);
-    assert_eq!(catalog.kind("sp-x"), SceneKind::Manual);
-    assert_eq!(catalog.kind(""), SceneKind::Manual);
-    assert_eq!(catalog.kind("   "), SceneKind::Manual);
     for pid in 1..=4 {
         assert_eq!(catalog.scene_of(pid), None, "playlist {pid}");
     }
-    assert_eq!(catalog.kind("sp-y"), SceneKind::Playlist(5));
     assert_eq!(catalog.scene_of(5), Some("sp-y"));
     assert_eq!(
         catalog.conflicts(),
@@ -122,7 +101,7 @@ fn the_catalog_of_playlist_rows_reads_their_ndi_output_names() {
     };
     let catalog = SceneCatalog::from_playlists(&[row(4, "SP-slow"), row(7, "SP-fast")]);
     assert_eq!(catalog, SceneCatalog::new([(4, "SP-slow"), (7, "SP-fast")]));
-    assert_eq!(catalog.kind("sp-slow"), SceneKind::Playlist(4));
+    assert_eq!(catalog.scene_of(4), Some("sp-slow"));
     assert_eq!(catalog.scene_of(7), Some("sp-fast"));
 }
 
@@ -195,23 +174,4 @@ async fn the_stored_catalog_holds_only_the_active_playlists() {
         scene_of_source(&pool, blank).await.as_deref(),
         Some("Blank")
     );
-}
-
-/// #326: the hidden test playlist (`kind` test) is no scene Companion lists,
-/// yet stays a playlist scene a press resolves.
-#[test]
-fn the_test_playlist_is_not_listed_but_still_resolves() {
-    let row = |id: i64, ndi: &str, kind: &str| Playlist {
-        id,
-        ndi_output_name: ndi.to_string(),
-        kind: kind.to_string(),
-        ..Default::default()
-    };
-    let catalog = SceneCatalog::from_playlists(&[
-        row(4, "SP-slow", "youtube"),
-        row(9, "SP-test", crate::test_item::TEST_KIND),
-        row(7, "SP-fast", ""),
-    ]);
-    assert_eq!(catalog.scene_names(), vec!["sp-fast", "sp-slow"]);
-    assert_eq!(catalog.kind("sp-test"), SceneKind::Playlist(9));
 }

@@ -1,6 +1,7 @@
 //! #305 item 3: is `SP-program` DISCOVERABLE on the network? A liveness
-//! signal, not a fix (the owner's #60 ruling: no sender re-create, no
-//! runtime re-init).
+//! signal, not a fix (the owner's #60 ruling: no sender re-create). The
+//! runtime re-init that makes NDI follow the network is #357's, triggered
+//! by an address change (`ndi_runtime::addresses`), never by this check.
 //!
 //! On resolume-pp (11.11.2026) the sender, its data port and its frame
 //! counters stayed alive while its advertisement was gone: no receiver could
@@ -15,13 +16,22 @@
 //!
 //! - `starting` — from the task's start; nothing is decided while the
 //!   source is not seen inside [`DISCOVER_GRACE_MS`];
-//! - `discoverable` — listed at the last read (a listing on a Dante subnet
-//!   counts, reported as `on_dante`: the local finder on resolume-snv resolves
-//!   `SP-program` to the Dante leg, the accepted case of ROZHODNUTÉ
-//!   6806263675; a non-Dante entry is preferred when several match);
+//! - `discoverable` — listed at the last read, at an address outside every
+//!   Dante subnet;
+//! - `on_dante_network` (#357) — listed at an address inside a Dante subnet
+//!   (`dante_guard`'s subnets): a FAULT, judged at once (no grace: a listing
+//!   is a fact), `degraded_reason` [`ON_DANTE_REASON`], one WARN when it
+//!   starts, one INFO when a listing outside the Dante network clears it.
+//!   The owner's ROZHODNUTÉ 7838579692 (18.12.2026): NDI must never appear
+//!   on the Dante network; it withdraws the accepted case of ROZHODNUTÉ
+//!   6806263675, under which resolume-snv listed `SP-program` only at its
+//!   Dante leg for 18 h while this check read `discoverable`. The SDK lists
+//!   ONE URL per name, so that URL is judged; a Dante entry is reported
+//!   whatever else is listed ([`sighting`]);
 //! - `not_discoverable` — not listed for [`DISCOVER_LOST_READS`] reads in a
 //!   row, past the grace: `degraded_reason` [`NOT_DISCOVERABLE_REASON`] on
-//!   `GET /api/v1/program`, one WARN on the loss, one INFO on the return;
+//!   `GET /api/v1/program`, one WARN on the loss, one INFO on the return
+//!   (a return at a Dante address is `on_dante_network` instead);
 //! - `unavailable` — no NDI SDK, no finder, or no `COMPUTERNAME`;
 //! - `stale` — no read for [`DISCOVER_STALE_MS`] (a stuck SDK read, a dead
 //!   task): the last verdict is no reading any more.
@@ -40,6 +50,7 @@ use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 use crate::dante_guard::{Cidr, refuses};
+use crate::playback::ndi_runtime::follow::{EpochNow, SpanHeld};
 use crate::playback::program_bus::PROGRAM_NDI_NAME;
 
 /// How often the finder is read.
@@ -55,6 +66,9 @@ pub const DISCOVER_LOST_READS: u32 = 3;
 pub const DISCOVER_STALE_MS: i64 = 35_000;
 /// `GET /api/v1/program` → `degraded_reason` while not discoverable.
 pub const NOT_DISCOVERABLE_REASON: &str = "SP-program not discoverable on the network";
+/// #357: `GET /api/v1/program` → `degraded_reason` while the finder lists
+/// `SP-program` at an address inside a Dante subnet.
+pub const ON_DANTE_REASON: &str = "SP-program listed on the Dante network";
 
 /// The state of `SP-program`'s discoverability.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -63,6 +77,9 @@ pub enum DiscoverState {
     #[default]
     Starting,
     Discoverable,
+    /// #357: listed at an address inside a Dante subnet: a fault (NDI must
+    /// never appear on the Dante network, the owner's ROZHODNUTÉ 7838579692).
+    OnDanteNetwork,
     NotDiscoverable,
     Unavailable,
     /// No read for [`DISCOVER_STALE_MS`]: the check itself is stuck.
@@ -81,7 +98,8 @@ pub struct DiscoverStatus {
     pub read_at_ms: Option<i64>,
     /// The `host:port` it was last listed at.
     pub address: Option<String>,
-    /// That address lies in a Dante subnet (no non-Dante entry was listed).
+    /// That address lies in a Dante subnet (#357: the state is then
+    /// `on_dante_network`).
     pub on_dante: bool,
     /// Reads made, and reads in a row without the source.
     pub reads: u64,
@@ -128,6 +146,11 @@ pub enum DiscoverLog {
     Lost,
     /// Listed again after a loss (an INFO).
     Back,
+    /// #357: listed at a Dante address (a WARN, once per start).
+    OnDante,
+    /// #357: listed again at an address outside every Dante subnet after a
+    /// Dante listing (an INFO).
+    OffDante,
     Nothing,
 }
 
@@ -146,10 +169,11 @@ pub fn on_dante(url: &str, dante: &[Cidr]) -> bool {
     host.parse().is_ok_and(|ip| refuses(dante, ip))
 }
 
-/// The listing of `expected` among `sources`: a non-Dante entry first,
-/// else the first Dante one; `None` when it is not listed. (The SDK lists
-/// one entry per name, so several matches are not expected; the choice is
-/// defensive.)
+/// The listing of `expected` among `sources`: #357, the first entry at a
+/// Dante address when there is one (a Dante listing is never hidden by
+/// another entry), else the first entry; `None` when it is not listed. (The
+/// SDK lists one entry per name, so several matches are not expected; the
+/// choice is defensive.)
 pub fn sighting(sources: &[FoundSource], expected: &str, dante: &[Cidr]) -> Option<Sighting> {
     let mut found = sources
         .iter()
@@ -159,10 +183,10 @@ pub fn sighting(sources: &[FoundSource], expected: &str, dante: &[Cidr]) -> Opti
             on_dante: on_dante(&s.url, dante),
         });
     let first = found.next()?;
-    if !first.on_dante {
+    if first.on_dante {
         return Some(first);
     }
-    Some(found.find(|s| !s.on_dante).unwrap_or(first))
+    Some(found.find(|s| s.on_dante).unwrap_or(first))
 }
 
 /// The state machine (see the module doc). `Default` = `starting`, not begun.
@@ -224,15 +248,22 @@ impl Discovery {
         s.seen_at_ms = Some(now_ms);
         s.address = Some(seen.address);
         s.on_dante = seen.on_dante;
-        if before == DiscoverState::Discoverable {
+        // #357: a Dante listing is the fault, judged at once.
+        let state = if seen.on_dante {
+            DiscoverState::OnDanteNetwork
+        } else {
+            DiscoverState::Discoverable
+        };
+        if before == state {
             return DiscoverLog::Nothing;
         }
-        s.state = DiscoverState::Discoverable;
+        s.state = state;
         s.since_ms = Some(now_ms);
-        if before == DiscoverState::NotDiscoverable {
-            DiscoverLog::Back
-        } else {
-            DiscoverLog::FirstSeen
+        match (before, state) {
+            (_, DiscoverState::OnDanteNetwork) => DiscoverLog::OnDante,
+            (DiscoverState::OnDanteNetwork, _) => DiscoverLog::OffDante,
+            (DiscoverState::NotDiscoverable, _) => DiscoverLog::Back,
+            _ => DiscoverLog::FirstSeen,
         }
     }
 
@@ -254,9 +285,14 @@ impl Discovery {
 }
 
 impl DiscoverStatus {
-    /// [`NOT_DISCOVERABLE_REASON`] while not discoverable.
+    /// [`NOT_DISCOVERABLE_REASON`] while not discoverable, [`ON_DANTE_REASON`]
+    /// while listed on the Dante network (#357).
     pub fn degraded_reason(&self) -> Option<&'static str> {
-        (self.state == DiscoverState::NotDiscoverable).then_some(NOT_DISCOVERABLE_REASON)
+        match self.state {
+            DiscoverState::NotDiscoverable => Some(NOT_DISCOVERABLE_REASON),
+            DiscoverState::OnDanteNetwork => Some(ON_DANTE_REASON),
+            _ => None,
+        }
     }
 }
 
@@ -338,36 +374,50 @@ fn log_read(log: DiscoverLog, status: &DiscoverStatus) {
             last_address = address,
             "ndi discover: {NOT_DISCOVERABLE_REASON} — receivers cannot find it (#305)"
         ),
+        DiscoverLog::OnDante => warn!(
+            expected,
+            address,
+            "ndi discover: {ON_DANTE_REASON} — NDI must never appear on the Dante network (#357)"
+        ),
+        DiscoverLog::OffDante => info!(
+            expected,
+            address, "ndi discover: SP-program is no longer listed on the Dante network"
+        ),
         DiscoverLog::Nothing => {}
     }
 }
 
-/// Start the check: the finder built ONCE from the engine's NDI SDK (none
-/// off Windows / without the SDK = `unavailable`), then one read every
-/// [`DISCOVER_POLL`] until shutdown.
+/// #357: a finder built on the NDI runtime span current now (never waits):
+/// that span's epoch and the finder; `None` while no span is current or the
+/// SDK gives no finder.
+pub type MakeFinder = Arc<dyn Fn() -> Option<(u64, Arc<dyn NdiSourceFinder>)> + Send + Sync>;
+
+/// Start the check: one read every [`DISCOVER_POLL`] until shutdown, with a
+/// finder that follows the NDI runtime span (#357: the epoch it reads moves
+/// at every re-init; the finder of a left span is dropped and one is built
+/// on the new span). `None` (no NDI SDK, off Windows) = `unavailable`.
 #[cfg_attr(test, mutants::skip)]
 pub fn start(
-    lib: Option<Arc<sp_ndi::NdiLib>>,
+    finders: Option<(EpochNow, MakeFinder)>,
     discover: Arc<NdiDiscover>,
     shutdown: &broadcast::Sender<()>,
 ) {
-    let finder = lib
-        .and_then(sp_ndi::RealNdiSourceFinder::new)
-        .map(|f| Arc::new(f) as Arc<dyn NdiSourceFinder>);
     let host = std::env::var("COMPUTERNAME").ok();
-    tokio::spawn(run(finder, host, discover, shutdown.subscribe()));
+    tokio::spawn(run(finders, host, discover, shutdown.subscribe()));
 }
 
-/// The task: `unavailable` without a finder or a machine name, else a read
-/// every [`DISCOVER_POLL`].
+/// The task: `unavailable` without an NDI SDK or a machine name, else a read
+/// every [`DISCOVER_POLL`] on the blocking pool, where the finder is also
+/// built and let go ([`SpanHeld`]). No read while no span is current (a
+/// re-init in progress): the verdict stands until the next one.
 #[cfg_attr(test, mutants::skip)]
 async fn run(
-    finder: Option<Arc<dyn NdiSourceFinder>>,
+    finders: Option<(EpochNow, MakeFinder)>,
     host: Option<String>,
     discover: Arc<NdiDiscover>,
     mut shutdown: broadcast::Receiver<()>,
 ) {
-    let Some(finder) = finder else {
+    let Some((epoch, make)) = finders else {
         warn!(
             "ndi discover: no NDI source finder (no NDI SDK) — SP-program's discoverability is not checked"
         );
@@ -383,20 +433,59 @@ async fn run(
     };
     info!(expected = %expected, "ndi discover: checking SP-program's discoverability every 10 s");
     discover.begin(expected, At::now());
+    let mut held = Some(SpanHeld::new(epoch.clone()));
     loop {
-        let (f, d) = (finder.clone(), discover.clone());
+        let seen = epoch(); // before the refresh: a move during it is seen below
+        let (d, m) = (discover.clone(), make.clone());
+        let mut h = held.take().unwrap_or_else(|| SpanHeld::new(epoch.clone()));
         let dante = crate::dante_guard::global().subnets();
-        let read = tokio::task::spawn_blocking(move || d.poll(&*f, &dante, At::now)).await;
-        match read {
-            Ok((log, status)) => log_read(log, &status),
+        let step = tokio::task::spawn_blocking(move || {
+            drop(h.refresh(|| m())); // a left span's finder goes here
+            let read = h.get().map(|f| d.poll(&**f, &dante, At::now));
+            (h, read)
+        })
+        .await;
+        match step {
+            Ok((h, read)) => {
+                held = Some(h);
+                if let Some((log, status)) = read {
+                    log_read(log, &status);
+                }
+            }
             Err(e) => warn!(%e, "ndi discover: a read failed"),
         }
         tokio::select! {
             _ = shutdown.recv() => break,
-            _ = tokio::time::sleep(DISCOVER_POLL) => {}
+            _ = wait_poll_or_moved(&*epoch, seen, DISCOVER_POLL, DISCOVER_EPOCH_CHECK) => {}
         }
     }
     info!("ndi discover: stopped");
+}
+
+/// #357: how often the task looks, between two reads, whether the NDI span
+/// moved on (a re-init waits for the finder to let its span go).
+pub const DISCOVER_EPOCH_CHECK: Duration = Duration::from_millis(250);
+
+/// Wait `poll`, or less: until `epoch()` is no longer `seen`, looked at
+/// every `check`. `true` = the span moved on (the finder lets it go at
+/// once); `false` = the poll's time came.
+pub async fn wait_poll_or_moved(
+    epoch: &(dyn Fn() -> u64 + Send + Sync),
+    seen: u64,
+    poll: Duration,
+    check: Duration,
+) -> bool {
+    let start = tokio::time::Instant::now();
+    loop {
+        if epoch() != seen {
+            return true;
+        }
+        let left = poll.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        tokio::time::sleep(left.min(check)).await;
+    }
 }
 
 #[cfg(test)]

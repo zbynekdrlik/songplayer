@@ -1,7 +1,7 @@
 ---
 name: win-resolume-ops
 description: >
-  Songplayer operations on the win-resolume machine (10.77.9.201). Load when
+  Songplayer operations on the win-resolume machine (10.77.9.21). Load when
   doing deployments, CI monitoring, runner checks, Resolume diagnostics, or any
   work that touches the live Windows machine — covers OBS/Resolume safety rules,
   runner health, CI cancel policy, and shared-machine discipline.
@@ -11,7 +11,7 @@ triggers:
   - resolume.lan
   - OBS
   - Resolume Arena
-  - 10.77.9.201
+  - 10.77.9.21
   - CI deploy
   - runner
   - SongPlayer.exe
@@ -22,10 +22,12 @@ triggers:
 
 ## Machine config
 
-- **IP:** 10.77.9.201 (resolume.lan)
+- **IP:** 10.77.9.21 (resolume.lan)
 - **User:** Resolume
-- **Services:** OBS (port 4455 WebSocket), Resolume Arena, RemoteOS MCP (port 8090),
-  OBS MCP via supergateway (port 8091), GitHub Actions runner, SongPlayer (port 8920)
+- **Services:** Resolume Arena, RemoteOS MCP (port 8090), GitHub Actions runner,
+  SongPlayer (port 8920; also its own HTTPS on :443 while `web_tls_name` is set,
+  #404). No OBS: the owner retired cg OBS on this PC on 22.12.2026 (#415).
+  `obs_connected: false` is normal here; never start OBS "to repair" it.
 - **SongPlayer data:** `C:\ProgramData\SongPlayer\`
 - **SongPlayer install:** `C:\Program Files\MediaPlayer\` (#361: the exe
   `MediaPlayer.exe` and the task `MediaPlayer`; `C:\Program Files\SongPlayer\`
@@ -76,7 +78,7 @@ discards cloudflared's real output.
 
 `sp.newlevel.media` is protected by a **Cloudflare Access** (Zero Trust) app with
 a One-time PIN identity provider and an e-mail allowlist (the 3 owners). Only the
-**public hostname** is gated — the LAN path (`http://10.77.9.201:8920`,
+**public hostname** is gated — the LAN path (`http://10.77.9.21:8920`,
 `sp.local`) is untouched. So the healthy signals differ by path:
 
 - **Public** `curl -sI https://sp.newlevel.media/` → **302** to
@@ -92,6 +94,16 @@ Full config (app/policy ids, add/remove an email, rollback, the service-token
 option for automated public-hostname checks) is in `scripts/cloudflare/README.md`.
 The Cloudflare API token lives at `~/.secrets/cloudflare-newlevel-access` on the
 dev box — never echo or commit it.
+
+### The node's own HTTPS on the LAN (`spsnv.newlevel.media` on :443) — #404
+
+While `web_tls_name` is set, SongPlayer itself listens on :443 with its own Let's
+Encrypt certificate, and the church LAN's DNS leads that name straight to the PC
+(no tunnel, no Access). From outside, the same name still goes through the
+tunnel above. What it does now: `GET /api/v1/status` `web_tls` (`state`,
+`last_error`, `next_attempt`), or Nastavenia "Pripojenia". The certificate and
+its key are in `C:\ProgramData\SongPlayer\tls\<name>\`: never print them. How it
+works, how to switch it on and the LAN DNS rule: `.claude/rules/web-tls.md`.
 
 ## MCP tool traps (cost two agents hours on 2026-08-05)
 
@@ -145,12 +157,12 @@ eval fixtures at `C:\ProgramData\SongPlayer\eval-cache\`, eval scaffolding at
 
 ## Subprocess priority — never saturate the machine
 
-The Windows machine running OBS + Resolume + SongPlayer is the LIVE event PC.
+The Windows machine running Resolume + SongPlayer is the LIVE event PC.
 Demucs, Gemini processing, and heavy subprocess work cause hardware overload and
 reboots (2026-04-21 incident). Always use `BELOW_NORMAL` priority for background
-subprocesses. Leave headroom for OBS + Resolume.
+subprocesses. Leave headroom for Resolume (on PP also for cg OBS).
 
-## OBS — never kill
+## OBS (PP only since 22.12.2026) — never kill
 
 NEVER `taskkill /F` OBS. Doing so causes a "restore dialog" on next start that
 gets stuck. Use OBS's graceful shutdown only. If OBS is unresponsive and needs
@@ -177,7 +189,7 @@ Force-kill and machine reboot still always require approval.
   - Arena's REST answers before its composition loads, and every param gets a new id. SongPlayer handles this (see `.claude/rules/resolume-driver.md`).
   - An Arena launch triggers Process Lasso's gaming mode, which once flipped the power plan to Balanced. camera-box fixed prolasso.ini, but tell camera-box the relaunch time.
 - **DMX/ArtNet** is bound to `Localhost`. The old `ethernet_32775` adapter does not exist and made Arena retry every 1.5 s.
-- **Screenshots.** MCP `Snapshot` shows the black output monitors. For the UI, use a PowerShell `CopyFromScreen` of the region (0,0 is the 3840×2160 UI screen), served via a fresh temp dir + `python -m http.server --bind 10.77.9.201`.
+- **Screenshots.** MCP `Snapshot` shows the black output monitors. For the UI, use a PowerShell `CopyFromScreen` of the region (0,0 is the 3840×2160 UI screen), served via a fresh temp dir + `python -m http.server --bind 10.77.9.21`.
 
 ## Resolume Arena — overnight hang pattern
 
@@ -195,7 +207,7 @@ When user reports "no lyrics on Resolume" / "no title" in the morning:
    via MCP). A hotkey script normally relaunches it — wait ~30 s and check
    `Get-Process Arena` before starting it yourself (`Start-Process
    'C:\Program Files\Resolume Arena*\Arena.exe'`). Never a second instance.
-   OBS stays never-kill. Root cause of the hang: #157 (light polling).
+   PP's OBS stays never-kill. Root cause of the hang: #157 (light polling).
 5. After Arena restart, SongPlayer clip mapping refreshes automatically —
    confirm `/api/v1/product` answers and the `no Resolume subtitle clips found`
    warnings stop before re-running E2E.
@@ -234,7 +246,7 @@ re-run CI.
 ## CI deploy monitoring — runner health
 
 When `Deploy to win-resolume` stays `queued` for >2 minutes:
-1. `ping 10.77.9.201` — is the machine up?
+1. `ping 10.77.9.21` — is the machine up?
 2. `gh api repos/zbynekdrlik/songplayer/actions/runners` — is the runner online?
 3. If ping fails or runner offline: tell user IMMEDIATELY. Do NOT wait silently.
 
@@ -254,7 +266,7 @@ Do NOT auto-cancel outside event windows. When there is no live wall running,
 let the full pipeline (E2E, 30-min snapshot) complete — the data is useful.
 
 **Event status is user-authoritative.** NEVER infer "event in progress" from
-OBS scene state (`sp-live`, `sp-fast`, etc.), playlist activity, or wall
+the program scene (`sp-live`, `sp-fast`, etc.), playlist activity, or wall
 traffic. The user's explicit statement is the only signal.
 
 ## CI polling — short intervals
@@ -352,7 +364,7 @@ an idle check; Claude during active prompts can too.
   `GET /api/v1/ndi/health`: `frames_submitted_total` is MONOTONIC and stalls/
   resets on a decoder reopen, `observed_fps` dips on a dropout. Pair it with a log
   grep for the absence of the reopen message and the presence of the feature's
-  own `info!` lines. curl to the box HTTP API (`http://10.77.9.201:8920/...`) is
+  own `info!` lines. curl to the box HTTP API (`http://10.77.9.21:8920/...`) is
   the sanctioned read path (the post-deploy suite uses the same), not ssh.
 
 ## Arena REST: switching a clip's NDI source (#221, 29.9.2026)
@@ -389,6 +401,35 @@ The REST deck-by-deck run failed. The safe path is an offline edit of the saved 
 - **Full `/composition` read (~15 MB):** PowerShell `Invoke-WebRequest` failed with "connection forcibly closed". Python `urllib` reads it in 0.4 s.
 - **Wall check from session 0:** the scheduled task `SP-WallShot` (interactive) runs `shot.ps1` and grabs the output displays to `shots\wall_after.png`. `wallmean.ps1` gives the video area's brightness: 0 = pure black.
 - **A black Spout clip:** re-triggering (`/connect`) does not bring the picture back. Re-open the source (`/open source:///video/SP-program-MAX`), then PUT the size back to 1920×1080 (#223 comment 5996266548).
+
+## The GPU's clocks (#317, 19.12.2026)
+
+SongPlayer holds the NVIDIA GPU's clocks fixed while anything plays and frees
+them ten minutes after (`video-decode.md`, "The GPU's clocks are held"), only
+where `gpu_clocks_hold` is `true` (stored on SNV; off by default, so off on
+PP until it is measured there). So on SNV steady clocks (about 1785 MHz
+graphics, 9501 MHz memory) are right.
+
+- **What SongPlayer says:** `GET /api/v1/status` → `gpu_clocks` (`state`,
+  `error`, `running_*` = what the card runs at). `throttled` = the card holds
+  itself under the clock (power, heat): left alone; `moved` = another program
+  freed them: set again 1 min doubling to 1 h.
+- **What the card does:** `nvidia-smi
+  --query-gpu=clocks.gr,clocks.mem,pstate,power.draw --format=csv -l 1`. No
+  command shows the locked range itself.
+- **Free them by hand** (an elevated prompt): `nvidia-smi -rgc` (graphics) and
+  `nvidia-smi -rmc` (memory). While something plays SongPlayer sets them again
+  (the first time a minute after it set them), so switch it off first: Nastavenia → Video, or `PATCH
+  /api/v1/settings {"gpu_clocks_hold": "false"}` (it frees them itself within
+  ~6 s). A reboot frees them too.
+- **Fix them by hand** (an A/B with the switch off): `nvidia-smi -lgc
+  1800,1800` and `nvidia-smi -lmc 9501,9501`.
+- They are set by a helper process, `sp-audio-host.exe --gpu-clocks` (a second
+  one beside the ASIO host's), only while the switch is on. SongPlayer killed =
+  the helper frees them and ends. A deploy ends both by name, so they can stay
+  fixed until the next start plays, or ten minutes after it: harmless, +12 W.
+- **No NVML in SongPlayer** (a driver reset crashed it): `tasklist /m nvml.dll`
+  must not list `MediaPlayer.exe`.
 
 ## Arena outputs, the wall's displays and Arena's own frames (#243/#259, 13.10.2026)
 
@@ -430,8 +471,9 @@ Arena "bridge" takes `SP-program-MAX`, and cg OBS is only the "OBS manuál" inpu
   - cg OBS: the INSTALLED OBS 32.1.2 (`%APPDATA%\obs-studio`, collection
     `Untitled`), websocket 4455 with no auth, NDI output `cg-obs`. The portable
     `_APPS\cg_obs` is a leftover.
-- **The AHK safe loop (`NL_STARTUP.ahk`) relaunches Arena-Bridge, Arena and OBS
-  one second after any of them is gone.**
+- **PP's AHK safe loop (`NL_STARTUP.ahk`) relaunches Arena-Bridge, Arena and OBS
+  one second after any of them is gone.** resolume-snv has no OBS to relaunch
+  (#415).
   - Alt+Q pauses the loop and kills nothing; Alt+L resumes it and starts whatever
     is missing. Send them with the MCP `Shortcut` tool.
   - To edit OBS's scene collection: Alt+Q, `(Get-Process obs64).CloseMainWindow()`,
@@ -477,8 +519,10 @@ Arena "bridge" takes `SP-program-MAX`, and cg OBS is only the "OBS manuál" inpu
     `setInputFiles`), choose the destination page, keep "Link to <connection>",
     then "Replace page N".
   - Press a button with `POST /api/location/<page>/<row>/<col>/press`.
-  - Page 13's `cg_obs` connection points at the facade `10.77.8.201:4456`, with
-    the SNV scene names (`sp-fast`…).
+  - Page 13's keys use the `songplayer-simple` module (SongPlayer's HTTP API,
+    one `cut {source}` each; companion-updater issue 99); the old `cg_obs`
+    connection to the :4456 facade is disabled, and the facade is deleted
+    (#410).
 - **RemoteOS shell output must be ASCII.** A Python script printing UTF-8 under
   `PYTHONIOENCODING=utf-8` came back as "(no output)". Use
   `sys.stdout.reconfigure(encoding="ascii", errors="backslashreplace")`.
@@ -498,7 +542,7 @@ Arena "bridge" takes `SP-program-MAX`, and cg OBS is only the "OBS manuál" inpu
 ## Dante NIC on win-resolume (#240, 9.10.2026)
 
 DVS (`resolume-snv`) runs on its own USB NIC, alias **`Dante`**, static
-10.77.7.107/24 in the FOH Dante segment (no gateway, no DNS, NetBIOS off,
+10.77.7.21/24 in the FOH Dante segment (no gateway, no DNS, NetBIOS off,
 only IPv4 + QoS + Npcap bound, metric 900; `Ethernet` metric 10). Before
 #240 DVS sat on `Ethernet` and its audio reached the Yamaha card's primary
 (10.77.7.104) through the MikroTik router → late packets at the card's
@@ -507,7 +551,7 @@ only IPv4 + QoS + Npcap bound, metric 900; `Ethernet` metric 10). Before
 - **Routing:** `10.77.7.0/24 via 10.77.8.1 on Ethernet` keeps every app's
   FOH-subnet traffic (VBAN to lv1) on the main NIC;
   `10.77.7.104/32 on-link on Dante` sends only the card's traffic over the
-  Dante NIC. DVS's sockets bound to 10.77.7.107 use the Dante NIC (strong
+  Dante NIC. DVS's sockets bound to 10.77.7.21 use the Dante NIC (strong
   host model).
 - **Firewall:** profiles enabled with default inbound/outbound **Allow**;
   only Dante-NIC-scoped **Block** rules (group "SongPlayer Dante NIC": all
@@ -520,7 +564,7 @@ only IPv4 + QoS + Npcap bound, metric 900; `Ethernet` metric 10). Before
   pktmon capture of VBAN (`pktmon filter add -t UDP -p 6980`), not only the
   API/MCP (inbound).
 - **NDI** is pinned to the main NIC: `C:\ProgramData\NDI\ndi-config.v1.json`
-  `adapters.allowed = ["10.77.9.201"]` (applies when OBS, Arena, SongPlayer
+  `adapters.allowed = ["10.77.9.21"]` (applies when OBS, Arena, SongPlayer
   restart). With an empty list NDI opens mDNS/SSDP sockets on every NIC.
 - The USB NIC must stay in the same USB port: in another port Windows makes
   a new adapter instance (DHCP with a gateway) and none of this applies.

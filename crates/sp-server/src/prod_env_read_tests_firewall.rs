@@ -84,6 +84,27 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
                 Some("DSTACK DANTE LEG"),
             ),
             rule("{8}", None, Some(" dstack Dante leg "), Some("Other")),
+            // #409: dstack's second group, as read on resolume-snv 17.12.2026.
+            rule(
+                "{9}",
+                Some("dstack NDI off the Dante leg: Arena mDNS out"),
+                Some("dstack NDI off the Dante leg"),
+                Some("dstack NDI off the Dante leg"),
+            ),
+            rule(
+                "{10}",
+                Some("dstack NDI off the Dante leg: Arena mDNS in"),
+                None,
+                Some("dstack NDI off the Dante leg"),
+            ),
+            // #357: the mDNS hub's group (dstack#612), by either field.
+            rule(
+                "{11}",
+                Some("dstack Dante leg mDNS hub: UDP out to 5353"),
+                Some("dstack Dante leg mDNS hub"),
+                None,
+            ),
+            rule("{12}", None, None, Some("dstack Dante leg mDNS hub")),
         ]),
         ..wmi()
     });
@@ -104,10 +125,20 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
     ]
     .map(str::to_string)
     .to_vec();
+    let ndi_off_leg: Vec<String> = [
+        "dstack NDI off the Dante leg: Arena mDNS out",
+        "dstack NDI off the Dante leg: Arena mDNS in",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let hub: Vec<String> = ["dstack Dante leg mDNS hub: UDP out to 5353", "{12}"]
+        .map(str::to_string)
+        .to_vec();
     assert_eq!(
         block_rules(&read),
         Ok(BlockRules {
             dante_leg: in_group.clone(),
+            side: [ndi_off_leg.clone(), hub.clone()],
             outside: outside.clone(),
         })
     );
@@ -115,6 +146,7 @@ fn the_groups_block_rules_are_counted_and_the_rest_named() {
         facts_from(&direct(), &read).firewall_rules,
         Some(BlockRules {
             dante_leg: in_group,
+            side: [ndi_off_leg, hub],
             outside,
         })
     );

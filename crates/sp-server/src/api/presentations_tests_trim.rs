@@ -158,6 +158,8 @@ async fn a_tap_plays_its_own_items_points() {
                     item: Some(named),
                     xfade_ms: 1_000,
                     hold_end: false,
+                    // #392 gap 3: the whole picture unless chosen.
+                    place: sp_core::fit::Place::Fit,
                 };
                 assert_eq!((playlist_id, video_id, part), (id, video, want), "{item}");
             }
@@ -233,6 +235,8 @@ async fn an_items_fade_is_set_and_a_picture_has_none() {
                 item: Some(picture),
                 xfade_ms: 1_000,
                 hold_end: false,
+                // #388: placed whole on every target.
+                place: sp_core::fit::Place::Fit,
             }
         ),
         other => panic!("expected PlayVideo, got {other:?}"),

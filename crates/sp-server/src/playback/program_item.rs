@@ -1,7 +1,9 @@
 //! #228: the item on air on `SP-program`, and the 911014 burn switch.
 //!
 //! - [`ProgramItem`] (on `ProgramBus::item()`) is shared: the burn switch
-//!   (`POST /api/v1/program/burn`, default OFF, never persisted), the item
+//!   (`POST /api/v1/program/burn`, default OFF, never persisted), #407's
+//!   NDI alpha switch (`POST /api/v1/program/ndi-alpha`, default ON, never
+//!   persisted: a measurement of what the alpha costs on the wire), the item
 //!   marks the engine writes, and the item the sender last put on the wire
 //!   (`on_air_item` on `GET /api/v1/program`).
 //! - [`ItemTrack`] is the `SP-program` sender's own (no lock): it follows the
@@ -152,12 +154,14 @@ impl ItemTrack {
     }
 }
 
-/// The program's item record and burn switch, shared by the engine (marks),
-/// the `SP-program` sender (reads marks and the switch, publishes the item)
-/// and the API.
+/// The program's item record and its two wire switches (the burn, #407's
+/// NDI alpha), shared by the engine (marks), the `SP-program` sender (reads
+/// marks and the switches, publishes the item) and the API.
 #[derive(Debug, Default)]
 pub struct ProgramItem {
     burn_on: AtomicBool,
+    /// #407: stored inverted, so the default (`false`) sends the alpha.
+    ndi_alpha_off: AtomicBool,
     burned: AtomicU64,
     seq: AtomicU64,
     marks: Mutex<HashMap<i64, ItemMark>>,
@@ -173,6 +177,19 @@ impl ProgramItem {
     /// Whether the burn is on.
     pub fn burn_on(&self) -> bool {
         self.burn_on.load(Ordering::Relaxed)
+    }
+
+    /// #407: send NDI `SP-program` with its alpha plane (UYVA, #388) or,
+    /// `false`, as UYVY: the same buffer, its first plane only. In memory
+    /// only: a restart sends UYVA again. A measurement switch, never a
+    /// setting (the owner's #388 rule: the bars transparent, always).
+    pub fn set_ndi_alpha(&self, on: bool) {
+        self.ndi_alpha_off.store(!on, Ordering::Relaxed);
+    }
+
+    /// #407: whether NDI `SP-program` carries its alpha (UYVA).
+    pub fn ndi_alpha(&self) -> bool {
+        !self.ndi_alpha_off.load(Ordering::Relaxed)
     }
 
     /// Count one boundary that went out burned.

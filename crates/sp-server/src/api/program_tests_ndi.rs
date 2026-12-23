@@ -46,6 +46,7 @@ async fn get_program_reports_the_ndi_block() {
             "readback_us_p99": 0,
             "uyvy_us_p99": 0,
             "discoverable": starting(),
+            "runtime": null,
             "gain_db": 0.0,
             "gain_limited_frames": 0,
         }),
@@ -90,6 +91,7 @@ async fn get_program_reports_the_ndi_block() {
             "readback_us_p99": 1700,
             "uyvy_us_p99": 450,
             "discoverable": starting(),
+            "runtime": null,
             "gain_db": 0.0,
             "gain_limited_frames": 0,
         }),
@@ -160,4 +162,102 @@ async fn get_program_reports_sp_program_s_discoverability() {
             "reason": null,
         })
     );
+}
+
+/// #357: a listing of `SP-program` at a Dante address is the fault
+/// `on_dante_network` on the route, with its own `degraded_reason` (whatever
+/// is on program, after the receiver reason); a LAN listing clears it.
+#[tokio::test]
+async fn get_program_names_a_dante_listing_as_a_fault() {
+    use crate::dante_guard::Cidr;
+    use crate::playback::ndi_discover::At;
+    use sp_ndi::FoundSource;
+    use sp_ndi::test_util::MockNdiSourceFinder;
+    let state = test_state().await;
+    let discover = state.program_bus.max().ndi.discover.clone();
+    let finder = MockNdiSourceFinder::default();
+    let dante = [Cidr::parse("10.77.7.0/24").unwrap()];
+    let mono = At::now().mono_ms;
+    let at = |t: i64| At {
+        mono_ms: mono - 21_000 + t,
+        utc_ms: t,
+    };
+    discover.begin("RESOLUME-SNV (SP-program)".into(), at(1_000));
+    let listed = |url: &str| {
+        vec![FoundSource {
+            name: "RESOLUME-SNV (SP-program)".into(),
+            url: url.into(),
+        }]
+    };
+    finder.set_sources(listed("10.77.7.107:5961"));
+    discover.poll(&finder, &dante, || at(11_000));
+    let (status, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["ndi"]["discoverable"]["state"], "on_dante_network");
+    assert_eq!(json["ndi"]["discoverable"]["on_dante"], true);
+    assert_eq!(json["ndi"]["discoverable"]["address"], "10.77.7.107:5961");
+    assert_eq!(json["ndi"]["discoverable"]["since_ms"], 11_000);
+    assert_eq!(
+        json["degraded_reason"], "SP-program listed on the Dante network",
+        "nothing on program: NDI must never appear on the Dante network"
+    );
+
+    // A source on program with no receiver: the receiver reason first.
+    let pid = add_playlist(&state.pool, "slow").await;
+    state.program_bus.select_initial(pid, None);
+    state.program_bus.set_connections(0);
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(json["degraded_reason"], "no NDI receiver on SP-program");
+    state.program_bus.set_connections(2);
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(
+        json["degraded_reason"], "SP-program listed on the Dante network",
+        "a receiver never hides it"
+    );
+
+    finder.set_sources(listed("10.77.9.201:5961"));
+    discover.poll(&finder, &dante, || at(21_000));
+    let (_, json) = call(state, "GET", "/api/v1/program", None).await;
+    assert_eq!(json["degraded_reason"], serde_json::Value::Null);
+    assert_eq!(json["ndi"]["discoverable"]["state"], "discoverable");
+    assert_eq!(json["ndi"]["discoverable"]["on_dante"], false);
+    assert_eq!(json["ndi"]["discoverable"]["since_ms"], 21_000);
+}
+
+/// #407: the alpha switch through the real router: ON at the start with
+/// `ndi.fourcc` UYVA, OFF names UYVY on the wire and in the answer, and
+/// back. The sender reads the same switch (`bus.item()`).
+#[tokio::test]
+async fn the_ndi_alpha_route_switches_the_fourcc_on_the_wire() {
+    let state = test_state().await;
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(json["ndi_alpha"], serde_json::json!(true), "{json}");
+    assert_eq!(json["ndi"]["fourcc"], "UYVA");
+
+    let off = Some(serde_json::json!({ "on": false }));
+    let (status, json) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", off).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json, serde_json::json!({ "ndi_alpha": false }));
+    assert!(!state.program_bus.item().ndi_alpha(), "the sender's switch");
+    assert!(!state.program_bus.item().burn_on(), "the burn is its own");
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(json["ndi_alpha"], serde_json::json!(false));
+    assert_eq!(json["ndi"]["fourcc"], "UYVY");
+
+    let on = Some(serde_json::json!({ "on": true }));
+    let (status, json) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", on).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json, serde_json::json!({ "ndi_alpha": true }));
+    let (_, json) = call(state, "GET", "/api/v1/program", None).await;
+    assert_eq!(json["ndi"]["fourcc"], "UYVA");
+}
+
+/// #407: a body without its switch is refused, and the alpha stays on.
+#[tokio::test]
+async fn an_ndi_alpha_request_without_its_switch_is_refused() {
+    let state = test_state().await;
+    let body = Some(serde_json::json!({ "alpha": false }));
+    let (status, _) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(state.program_bus.item().ndi_alpha());
 }

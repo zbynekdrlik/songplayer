@@ -180,10 +180,8 @@ async fn going_off_program_clears_the_obs_title_text_when_none_is_due() {
 /// Every `(source, text)` the engine set on cg OBS.
 fn obs_texts(obs_rx: &mut mpsc::Receiver<ObsCommand>) -> Vec<(String, String)> {
     let mut texts = Vec::new();
-    while let Ok(cmd) = obs_rx.try_recv() {
-        if let ObsCommand::SetTextSource { source_name, text } = cmd {
-            texts.push((source_name, text));
-        }
+    while let Ok(ObsCommand::SetTextSource { source_name, text }) = obs_rx.try_recv() {
+        texts.push((source_name, text));
     }
     texts
 }

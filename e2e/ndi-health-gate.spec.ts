@@ -14,6 +14,7 @@ import {
   EMIT_LATE_EDGES_US,
   classifyConnections,
   emitLateHistFailures,
+  discoverableProblem,
   discoverableState,
   programReceiverVerdict,
 } from "./ndi-health-gate";
@@ -103,6 +104,38 @@ test.describe("SP-program dark gate logic (#127, #221)", () => {
       false,
     );
     expect(programReceiverVerdict(program(7, 2, null, "unavailable")).ok, "no finder").toBe(false);
+  });
+
+  test("fails while SP-program is listed on the Dante network, naming it (#357)", () => {
+    const dante = programReceiverVerdict(
+      program(7, 2, "SP-program listed on the Dante network", "on_dante_network"),
+    );
+    expect(dante.ok).toBe(false);
+    expect(dante.discoverable).toBe("on_dante_network");
+    expect(dante.degraded_reason).toBe("SP-program listed on the Dante network");
+    // The state alone fails it, whatever the reason field says.
+    expect(programReceiverVerdict(program(7, 2, null, "on_dante_network")).ok).toBe(false);
+    expect(discoverableProblem("on_dante_network")).toBe(
+      "SP-program is listed on the Dante network (an address in a Dante subnet): NDI must never appear there (#357)",
+    );
+  });
+
+  test("discoverableProblem names why each state fails, nothing for discoverable (#357)", () => {
+    expect(discoverableProblem("discoverable")).toBeNull();
+    expect(discoverableProblem("not_discoverable")).toBe(
+      "SP-program is not discoverable on the network (#305)",
+    );
+    expect(discoverableProblem("starting")).toBe(
+      "the server's discoverability check is still in its 30 s grace",
+    );
+    expect(discoverableProblem("unavailable")).toBe(
+      "the server cannot check discoverability (no NDI source finder or no COMPUTERNAME)",
+    );
+    expect(discoverableProblem("stale")).toBe(
+      "the server's discoverability check made no read for 35 s",
+    );
+    expect(discoverableProblem("missing")).toBe("the server sends no ndi.discoverable");
+    expect(discoverableProblem("x_new")).toBe("ndi.discoverable.state is x_new");
   });
 
   test("a server that sends no discoverability fails the gate (#305)", () => {

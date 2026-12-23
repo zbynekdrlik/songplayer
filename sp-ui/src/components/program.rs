@@ -207,6 +207,9 @@ pub struct Program {
     pub state: RwSignal<Option<ProgramState>>,
     /// The audio outputs' live state, from the same answer.
     pub outputs: RwSignal<ProgramOutputs>,
+    /// #357: `ndi.discoverable.state` from the same answer (`None` until
+    /// read, or when the server names none).
+    pub ndi_listing: RwSignal<Option<String>>,
     /// The last cut's refusal or failure, in Slovak.
     pub error: RwSignal<Option<String>>,
     /// The source on program. A Memo, so an unchanged poll never touches a
@@ -224,6 +227,7 @@ impl Program {
         let program = Self {
             state,
             outputs: RwSignal::new(ProgramOutputs::default()),
+            ndi_listing: RwSignal::new(None),
             error: RwSignal::new(None),
             source: Memo::new(move |_| state.with(|s| s.as_ref().and_then(|s| s.source))),
             turn: StoredValue::new(0),
@@ -260,6 +264,14 @@ impl Program {
             && self.outputs.with_untracked(|o| *o != outputs)
         {
             self.outputs.set(outputs);
+        }
+        // #357: the listing is telemetry, read whatever the turn.
+        let listing = body
+            .pointer("/ndi/discoverable/state")
+            .and_then(|s| s.as_str())
+            .map(str::to_string);
+        if self.ndi_listing.with_untracked(|l| *l != listing) {
+            self.ndi_listing.set(listing);
         }
         // Asked for before a cut: it may carry the source cut away from.
         if turn != self.turn.get_value() {

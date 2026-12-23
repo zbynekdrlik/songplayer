@@ -502,11 +502,11 @@ fn the_rule_names_the_audio_profile() {
          antivírusu — nič nesmie kontrolovať programy, ktoré MediaPlayer spúšťa. Brána firewall \
          je vypnutá vo všetkých profiloch (len počítač bez siete Dante), alebo zapnutá vo \
          všetkých \
-         podľa štandardu dstack: predvolene všetko povolené a blokuje len skupina pravidiel \
-         dstack („dstack Dante leg“)."
+         podľa štandardu dstack: predvolene všetko povolené a blokujú len skupiny pravidiel \
+         dstack („dstack Dante leg“ a „dstack NDI off the Dante leg“)."
     ));
     assert!(RULE_SK.ends_with(
-        "(„dstack Dante leg“). Sieťová karta, ktorú má ovládač SoundGrid zvolenú \
+        "„dstack NDI off the Dante leg“). Sieťová karta, ktorú má ovládač SoundGrid zvolenú \
          ako port, beží na ovládači NDIS s vypnutým moderovaním prerušení, riadením toku a \
          úsporou energie, automatické aktualizácie Windows sú vypnuté a MMCSS je nastavené pre \
          Pro Audio. Počítač so sieťou Dante má zapnutú jednu fyzickú sieťovú kartu, jednu \

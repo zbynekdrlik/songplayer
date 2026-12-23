@@ -137,6 +137,7 @@ const dvs = (blocks: number, over: Partial<OutputStatus> = {}, asio: Partial<Asi
     sample_type: "Int32LSB",
     ppm: 3.2,
     underruns: 0,
+    late_blocks: 0,
     resets: 0,
     hard_recentres: 0,
     resyncs: 0,
@@ -159,12 +160,13 @@ test.describe("ASIO gate (#233)", () => {
     const bad = dvs(
       1000,
       { state: "waiting", reason: "the driver asked for a reset", rate: 48000, latency_ms: 0 },
-      { underruns: 4, resets: 1, hard_recentres: 2, ppm: 301 },
+      { underruns: 4, late_blocks: 3, resets: 1, hard_recentres: 2, ppm: 301 },
     );
     expect(asioGateFailures(dvs(100), bad)).toEqual([
       "the ASIO output is waiting (the driver asked for a reset)",
       "it runs at 48000 Hz, the driver at 96000 Hz",
       "4 underruns in the window",
+      "3 late blocks in the window",
       "the driver was reopened 1 times in the window",
       "2 hard re-centres in the window",
       "its correction is 301 ppm (bound 300)",
@@ -441,6 +443,15 @@ test.describe("Dante gate (#285)", () => {
       "Dante output out-4: packets 2 ms or more late 0 -> 0, pump_late 2 -> 3, pump_overruns 1 -> 4; " +
         "rebootstraps 1 -> 1 (late 1, clock_back 0, reanchor 0, retime 0), wake_behind_max_us 7400, minute max 300, buckets [9000,40,3,1,1,0,0,0], late_wakes 1 -> 1 [], pump mmcss_high (mmcss_task 2)",
     );
+  });
+
+  test("packets the stack refused after their retries fail: they are lost (#411)", () => {
+    const sent = { late_bins: [2000, 20, 3, 1, 0, 0] };
+    const before = danteFigures({ tx_send_errors: 7 });
+    expect(danteGateFailures(out4(100, before), out4(1900, danteFigures({ ...sent, tx_send_errors: 7 })))).toEqual([]);
+    expect(danteGateFailures(out4(100, before), out4(1900, danteFigures({ ...sent, tx_send_errors: 919 })))).toEqual([
+      "Dante output out-4: tx_send_errors 7 -> 919 (packets lost)",
+    ]);
   });
 
   test("the pump must run in MMCSS at HIGH (#325)", () => {

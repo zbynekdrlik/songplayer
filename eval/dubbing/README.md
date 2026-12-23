@@ -37,7 +37,7 @@ python3 -m venv /tmp/evalvenv
 ## Secrets
 
 - **Gemini** — `GEMINI_API_KEY` env only. Since #229 the box's settings
-  endpoint `GET http://10.77.9.201:8920/api/v1/settings` shows
+  endpoint `GET http://10.77.9.21:8920/api/v1/settings` shows
   `gemini_api_key` as `********`, so never read it there: on dev1 put the key
   in `GEMINI_API_KEY` through the secret channel (`python3
   ~/devel/airuleset/airuleset.py secret exec GEMINI_API_KEY -- <cmd>`); on the

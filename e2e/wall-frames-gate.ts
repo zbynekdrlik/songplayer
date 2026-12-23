@@ -13,10 +13,10 @@
  * refresh long, the next a refresh short). An incomplete or failed capture
  * fails too, named as what it is, never as judder.
  *
- * Arena is closed software (the owner, #285, 1.11.2026): what it adds cannot be
- * fixed here, so its output has a budget of its own and SongPlayer's sender,
- * read in the same take, keeps `MAX_SLIPS` (`arenaOutputFailures`). A lost
- * frame, a jump back or a stall fails on either.
+ * #272, 18.12.2026: Arena's own output is judged from wall-bridge's engine
+ * windows (`wall-bridge-gate.ts`), never read here: SongPlayer's reader made
+ * it about 3× more uneven. This module judges SongPlayer's sender
+ * `SP-program-MAX` (and any manual take).
  */
 
 /** The reader's report fields the gate reads (`wall_analysis.analyse`). */
@@ -64,23 +64,11 @@ const MIN_COVERAGE = 0.95;
 const MIN_JUDGED = 300;
 /** The slips a take may hold (the owner, #272, 31.10.2026). */
 const MAX_SLIPS = 3;
-/** The slips Arena's own output may hold per 40 s take while the sender is
- *  even (the owner, #272, 5.11.2026). Measured over 21 push runs: the count ran
- *  2 to 19 with no trend and the sender stayed even in all 42 takes, so the
- *  earlier budget of 8 failed about every second deploy. */
-export const ARENA_MAX_SLIPS = 20;
 /** A slip holds a picture one refresh over the clip's longest even hold on a
  *  60 Hz wall (the capture's rate on resolume-snv): wall-30 3, wall-25 and
  *  wall-24 4. More is a stall, which never passes as a slip. */
 function maxSlipRefreshes(fps: number): number {
   return Math.ceil(60 / fps) + 1;
-}
-
-/** How many slips a take may hold, and whether a boundary whose timing
- *  contradicts itself counts as one (Arena's output) or fails the take. */
-interface SlipBudget {
-  maxSlips: number;
-  inconsistentIsSlip: boolean;
 }
 
 /** The slips the uneven boundaries make: two neighbours are one, one picture
@@ -101,18 +89,16 @@ function slipCount(at: number[]): number {
 /** Whether the take's only defect is at most `MAX_SLIPS` slips, with
  *  everything a clean verdict needs besides. A boundary the capture left
  *  unresolved may be a slip, so it counts as one. */
-function slipsOnly(report: WallFramesReport, budget: SlipBudget): boolean {
+function slipsOnly(report: WallFramesReport): boolean {
   const r = report.refreshes;
   const uneven = r?.uneven_boundaries ?? [];
-  const inconsistent = r?.inconsistent ?? 0;
-  const counted = budget.inconsistentIsSlip ? inconsistent : 0;
   return (
     r !== null &&
-    r.uneven + r.unresolved + counted > 0 &&
+    r.uneven + r.unresolved > 0 &&
     uneven.length === r.uneven &&
     uneven.every((b) => b.refreshes <= maxSlipRefreshes(report.fps)) &&
-    slipCount(uneven.map((b) => b.boundary)) + r.unresolved + counted <= budget.maxSlips &&
-    inconsistent === counted &&
+    slipCount(uneven.map((b) => b.boundary)) + r.unresolved <= MAX_SLIPS &&
+    (r.inconsistent ?? 0) === 0 &&
     r.judged >= MIN_JUDGED &&
     report.unverified.steps === 0 &&
     report.decoded >= MIN_COVERAGE * report.samples &&
@@ -128,7 +114,6 @@ export function wallFramesFailures(
   clip: string,
   exitCode: number | null,
   report: WallFramesReport | null,
-  budget: SlipBudget = { maxSlips: MAX_SLIPS, inconsistentIsSlip: false },
 ): string[] {
   const where = `${clip}:`;
   if (exitCode === EXIT_NOTHING_DECODED) {
@@ -149,7 +134,7 @@ export function wallFramesFailures(
   }
   const judged = exitCode === EXIT_DEFECTS && report.verdict === "defects";
   const unresolved = exitCode === EXIT_INCOMPLETE && report.verdict === "incomplete";
-  if ((judged || unresolved) && slipsOnly(report, budget)) {
+  if ((judged || unresolved) && slipsOnly(report)) {
     return [];
   }
   const failures = defects(where, report);
@@ -166,19 +151,6 @@ export function wallFramesFailures(
     return [`${where} the reader exited ${exitCode} with the verdict ${report.verdict}`];
   }
   return [];
-}
-
-/** The gate's failures for Arena's output, the take beside an even sender:
- *  `ARENA_MAX_SLIPS`, a contradictory boundary counted as a slip. */
-export function arenaOutputFailures(
-  clip: string,
-  exitCode: number | null,
-  report: WallFramesReport | null,
-): string[] {
-  return wallFramesFailures(clip, exitCode, report, {
-    maxSlips: ARENA_MAX_SLIPS,
-    inconsistentIsSlip: true,
-  });
 }
 
 /** One line per defect counter that is not zero. */
@@ -300,13 +272,23 @@ const REFRESH_TOLERANCE = 0.0015;
 /**
  * The reader cannot prove its `--refresh-hz` under Spout's jitter (`rate_noise`,
  * measured), so the gate compares it with the primary display's refresh SongPlayer
- * measures (`max.vblank_period_ns` on `GET /api/v1/program`), the clock Arena renders
- * in. A wrong rate would read as slips, inside the gate's allowance.
+ * measures (`max.vblank_period_ns` on `GET /api/v1/program`; #272: Arena's own period
+ * while the sends follow its frames, 59.993 Hz = 0.012 % off on resolume-snv). A wrong rate would read as slips, inside the gate's allowance.
  */
 export function refreshRateFailures(
   refreshHz: number,
-  periodNs: number | null | undefined,
+  vblankPeriodNs: number | null | undefined,
+  arena?: { grid: string; period_ns: number },
 ): string[] {
+  // #272: on Arena's grid `vblank_period_ns` is the grid's period, nominal
+  // until it is measured: only the measured one says anything.
+  const onArena = arena?.grid === "arena";
+  const periodNs = onArena ? arena.period_ns : vblankPeriodNs;
+  if (onArena && !periodNs) {
+    return [
+      `Arena's refresh is not measured (max.arena.period_ns ${periodNs}): the reader's ${refreshHz} Hz cannot be checked`,
+    ];
+  }
   if (!periodNs) {
     return [
       `the primary display's refresh is not measured (max.vblank_period_ns ${periodNs}): the reader's ${refreshHz} Hz cannot be checked`,
@@ -314,6 +296,6 @@ export function refreshRateFailures(
   }
   const measured = 1e9 / periodNs;
   return Math.abs(measured / refreshHz - 1) > REFRESH_TOLERANCE
-    ? [`the primary display refreshes at ${measured.toFixed(3)} Hz, the reader is told ${refreshHz} Hz`]
+    ? [`${onArena ? "Arena" : "the primary display"} refreshes at ${measured.toFixed(3)} Hz, the reader is told ${refreshHz} Hz`]
     : [];
 }

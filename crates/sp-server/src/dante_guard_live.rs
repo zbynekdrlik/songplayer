@@ -1,10 +1,10 @@
 //! #255 item C, the live part: the process-wide guard (the refused set +
-//! one refusal counter per listener), the axum 0.8 `Listener` wrapper that
-//! drops a refused connection before a byte is read, and the task that
-//! keeps the set current. The facade's own accept loop asks the same guard
-//! (`remote::serve_guarded`).
+//! each listener's refusal counter), the axum 0.8 `Listener` wrapper that
+//! drops a refused connection before a byte is read, and the task that keeps
+//! the set current. It stands before HTTP `:8920` and, #404, the node's own
+//! HTTPS `:443` ([`Side`]); #410 deleted the :4456 obs-websocket facade.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -21,30 +21,32 @@ use super::{Cidr, ENV_DANTE_SUBNET, dante_ips, env_subnets, refused_set, refuses
 /// interfaces.
 const REFRESH_EVERY: Duration = Duration::from_secs(10);
 
-/// Which listener a connection arrived on.
+/// The listener a connection came in on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Which {
-    /// HTTP `:8920` (the dashboard + API).
+pub enum Side {
+    /// `:8920` (the dashboard + API).
     Http,
-    /// The remote obs-websocket facade (`:4456`).
-    Remote,
+    /// `:443`, the same router over TLS (`web_tls`).
+    Https,
 }
 
-impl Which {
-    fn label(self) -> &'static str {
+impl Side {
+    /// Its name in the log, and on the status.
+    fn name(self) -> &'static str {
         match self {
-            Which::Http => "http",
-            Which::Remote => "remote",
+            Side::Http => "http",
+            Side::Https => "https",
         }
     }
 }
 
 /// `dante_refusals` on `GET /api/v1/status`: connections refused since the
-/// start, per listener.
+/// start, per listener ([`Side`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DanteRefusals {
     pub http: u64,
-    pub remote: u64,
+    #[serde(default)]
+    pub https: u64,
 }
 
 #[derive(Default)]
@@ -53,12 +55,12 @@ struct Refusals {
     last_warn: Mutex<Option<Instant>>,
 }
 
-/// The refused set + the counters.
+/// The refused set + each listener's counter.
 #[derive(Default)]
 pub struct DanteGuard {
     set: RwLock<Vec<Cidr>>,
     http: Refusals,
-    remote: Refusals,
+    https: Refusals,
 }
 
 impl DanteGuard {
@@ -81,39 +83,30 @@ impl DanteGuard {
         self.set.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    fn side(&self, which: Which) -> &Refusals {
-        match which {
-            Which::Http => &self.http,
-            Which::Remote => &self.remote,
-        }
-    }
-
-    /// Whether to refuse a connection accepted on `which` (its own local
-    /// address, its peer): counted, and logged at most once per minute per
+    /// Whether to refuse a connection accepted on `side` (its own local
+    /// address, its peer): counted, and logged at most once per minute and
     /// listener. An unreadable local address is served.
-    pub fn refuse(
-        &self,
-        which: Which,
-        local: std::io::Result<SocketAddr>,
-        peer: SocketAddr,
-    ) -> bool {
+    pub fn refuse(&self, side: Side, local: std::io::Result<SocketAddr>, peer: SocketAddr) -> bool {
         let Ok(local) = local else {
             return false;
         };
         if !refuses(&self.subnets(), local.ip()) {
             return false;
         }
-        let side = self.side(which);
-        side.count.fetch_add(1, Ordering::Relaxed);
+        let refusals = match side {
+            Side::Http => &self.http,
+            Side::Https => &self.https,
+        };
+        refusals.count.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
-        let mut last = side.last_warn.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = refusals.last_warn.lock().unwrap_or_else(|p| p.into_inner());
         if warn_due(*last, now) {
             *last = Some(now);
             warn!(
-                listener = which.label(),
+                listener = side.name(),
                 %peer,
                 %local,
-                refused = side.count.load(Ordering::Relaxed),
+                refused = refusals.count.load(Ordering::Relaxed),
                 "dante guard: refused a connection that arrived on the Dante network"
             );
         }
@@ -123,13 +116,13 @@ impl DanteGuard {
     pub fn refusals(&self) -> DanteRefusals {
         DanteRefusals {
             http: self.http.count.load(Ordering::Relaxed),
-            remote: self.remote.count.load(Ordering::Relaxed),
+            https: self.https.count.load(Ordering::Relaxed),
         }
     }
 }
 
-/// The process-wide guard both listeners ask (empty until the refresh
-/// task's first pass).
+/// The process-wide guard both listeners ask (empty until the refresh task's
+/// first pass).
 pub fn global() -> &'static Arc<DanteGuard> {
     static GUARD: OnceLock<Arc<DanteGuard>> = OnceLock::new();
     GUARD.get_or_init(|| Arc::new(DanteGuard::default()))
@@ -140,16 +133,13 @@ pub fn global() -> &'static Arc<DanteGuard> {
 pub struct GuardedListener {
     inner: TcpListener,
     guard: Arc<DanteGuard>,
-    which: Which,
+    side: Side,
 }
 
 impl GuardedListener {
-    pub fn new(inner: TcpListener, guard: Arc<DanteGuard>, which: Which) -> Self {
-        Self {
-            inner,
-            guard,
-            which,
-        }
+    /// `inner` behind `guard`, its refusals counted and named as `side`'s.
+    pub fn new(inner: TcpListener, guard: Arc<DanteGuard>, side: Side) -> Self {
+        Self { inner, guard, side }
     }
 }
 
@@ -160,7 +150,7 @@ impl axum::serve::Listener for GuardedListener {
     async fn accept(&mut self) -> (TcpStream, SocketAddr) {
         loop {
             let (stream, peer) = axum::serve::Listener::accept(&mut self.inner).await;
-            if !self.guard.refuse(self.which, stream.local_addr(), peer) {
+            if !self.guard.refuse(self.side, stream.local_addr(), peer) {
                 return (stream, peer);
             }
         }
@@ -204,20 +194,14 @@ async fn refresh(pool: &SqlitePool, env: &[Cidr]) {
             return;
         }
     };
-    let ifaces: Vec<(Ipv4Addr, u8)> = match if_addrs::get_if_addrs() {
-        Ok(list) => list
-            .into_iter()
-            .filter_map(|i| match i.addr {
-                if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.prefixlen)),
-                if_addrs::IfAddr::V6(_) => None,
-            })
-            .collect(),
+    let ifaces = match crate::mdns::ipv4_interfaces() {
+        Ok(ifaces) => ifaces,
         Err(e) => {
             warn!(%e, "dante guard: listing the interfaces failed; the set is kept");
             return;
         }
     };
-    let set = refused_set(env, &dante_ips(&entries), &ifaces);
+    let set = refused_set(env, &dante_ips(&entries), &ifaces, &global().subnets());
     if global().set_subnets(set.clone()) {
         let shown: Vec<String> = set.iter().map(Cidr::to_string).collect();
         info!(subnets = ?shown, "dante guard: refusing connections that arrive on these subnets");

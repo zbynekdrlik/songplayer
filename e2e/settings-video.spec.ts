@@ -2,7 +2,8 @@ import { test, expect, type Page } from "@playwright/test";
 import { commitSettings, openCategory, submitSettings } from "./settings-save";
 
 // #223 S13: the Nastavenia "Video: sťahovanie a 4K" fieldset — the download
-// cap select ("" = Automaticky), GPU decoding and the in-place 4K upgrade,
+// cap select ("" = Automaticky), GPU decoding, the GPU's clocks held while
+// video plays (#317, off unless "true") and the in-place 4K upgrade,
 // saved by the form's own Save, each ONLY when changed (#229's rule: a tab
 // opened before a change elsewhere never sends the old value back). Its
 // status line reads GET /api/v1/video-upgrade. A real user opens the
@@ -18,7 +19,12 @@ const ALLOWED_CONSOLE = [
   /integrity.*attribute.*ignored/,
 ];
 
-const VIDEO_KEYS = ["max_resolution", "video_hw_decode", "video_upgrade_enabled"];
+const VIDEO_KEYS = [
+  "max_resolution",
+  "video_hw_decode",
+  "gpu_clocks_hold",
+  "video_upgrade_enabled",
+];
 
 let consoleMessages: string[] = [];
 
@@ -149,6 +155,40 @@ test("GPU decoding and the 4K upgrade save only when clicked; the status follows
   await page.locator('[data-testid="settings-video-upgrade"]').uncheck();
   await save(page);
   expect(videoKeys(patches[patches.length - 1])).toEqual({ video_upgrade_enabled: "false" });
+  expect(realConsoleErrors()).toEqual([]);
+});
+
+test("the GPU's clocks are held only when switched on, saved only when clicked (#317)", async ({
+  page,
+  request,
+}) => {
+  const patches = settingsPatches(page);
+  await openSettings(page);
+  const hold = page.locator('[data-testid="settings-gpu-clocks-hold"]');
+  await expect(hold).not.toBeChecked();
+  await expect(page.locator('[data-testid="settings-video"] label').nth(2)).toContainText(
+    "Držať takty grafiky, kým hrá video",
+  );
+  await expect(page.locator('[data-testid="settings-gpu-clocks-hold-hint"]')).toHaveText(
+    "Stena sa nezastaví na konci 4K piesne. Grafika berie o pár wattov viac, kým niečo hrá. Zapnúť len na PC, kde sa to overilo.",
+  );
+  await submitSettings(page);
+  expect(videoKeys(patches[0])).toEqual({});
+
+  const clocks = async () => (await (await request.get("/api/v1/status")).json()).gpu_clocks;
+  expect(await clocks()).toMatchObject({ enabled: false, state: "off" });
+  await hold.check();
+  await save(page);
+  expect(videoKeys(patches[1])).toEqual({ gpu_clocks_hold: "true" });
+  expect(await clocks()).toMatchObject({ enabled: true, state: "idle" });
+
+  await page.reload();
+  await openSettings(page);
+  await expect(hold).toBeChecked();
+  await hold.uncheck();
+  await save(page);
+  expect(videoKeys(patches[patches.length - 1])).toEqual({ gpu_clocks_hold: "false" });
+  expect(await clocks()).toMatchObject({ enabled: false, state: "off" });
   expect(realConsoleErrors()).toEqual([]);
 });
 

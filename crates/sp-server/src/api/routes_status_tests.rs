@@ -44,6 +44,48 @@ async fn the_route_reports_no_hold_then_the_armed_one() {
     assert!((59..=60).contains(&left), "{left}");
 }
 
+/// #317: `GET /api/v1/status` carries what the hold published (the one test
+/// that touches the process-wide store; no hold runs in a test process).
+#[tokio::test]
+async fn the_status_carries_the_gpu_clocks() {
+    use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
+
+    let store = crate::playback::gpu_clocks::global();
+    store.publish(GpuClocksStatus {
+        enabled: true,
+        state: GpuClocksState::Held,
+        graphics_mhz: Some(1785),
+        memory_mhz: Some(9501),
+        running_graphics_mhz: Some(1770),
+        running_memory_mhz: Some(9501),
+        since_ms: Some(1_766_000_000_000),
+        error: None,
+    });
+    let state = test_state().await;
+    let req = Request::builder()
+        .uri("/api/v1/status")
+        .body(Body::empty())
+        .unwrap();
+    let resp = crate::api::router(state, None).oneshot(req).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        json["gpu_clocks"],
+        serde_json::json!({
+            "enabled": true,
+            "state": "held",
+            "graphics_mhz": 1785,
+            "memory_mhz": 9501,
+            "running_graphics_mhz": 1770,
+            "running_memory_mhz": 9501,
+            "since_ms": 1_766_000_000_000_i64,
+            "error": null,
+        })
+    );
+}
+
 /// #275: `GET /api/v1/wall` carries whether SongPlayer's clip runs in Arena
 /// (the Resolume drivers' facts, `resolume::sp_clip_store::global()`),
 /// stamped with the server's clock at the answer. Running wins over every
@@ -143,14 +185,15 @@ async fn the_status_carries_the_data_dir_size_null_until_measured() {
     assert_eq!(json["data_dir_measured_ms"], 1_760_000_000_000_i64);
 }
 
-/// #255 item C: `dante_refusals` names both listeners' counts, read from
-/// the process-wide guard both listeners ask.
+/// #255 item C: `dante_refusals` names each listener's count (HTTP `:8920`,
+/// #404: HTTPS `:443`), read from the process-wide guard they ask (#410: the
+/// facade's `remote` count left with the facade).
 #[tokio::test]
-async fn the_status_names_the_dante_refusals_of_both_listeners() {
+async fn the_status_names_the_dante_refusals_of_each_listener() {
     let json = status_json(test_state().await).await;
     let now = crate::dante_guard::global().refusals();
     assert_eq!(
         json["dante_refusals"],
-        serde_json::json!({"http": now.http, "remote": now.remote})
+        serde_json::json!({"http": now.http, "https": now.https})
     );
 }

@@ -421,7 +421,6 @@ const settings = {
   // #233: audio_outputs / audio_network_rate are absent (an empty list,
   // 48 kHz), as on a box that never had VBAN.
   // #212: the ndi_input_* keys are absent too (the input is off, no source).
-  // #213: the remote_ws_* keys are absent too (off, port 4456, no password).
   // #215: the program_* transition keys are absent too (the default 300 ms fade).
   // #229 item C: node_name and paid_ai_enabled are absent too (no node
   // segment, paid AI on).
@@ -437,15 +436,15 @@ const settingsInitial = { ...settings };
 // database is masked too). GET shows every non-blank secret as the mask (a
 // blank one as stored: it reveals nothing); a PATCH value exactly the mask
 // keeps the stored secret. The handlers below read and write `settings`
-// itself, so the mock's own routes (e.g. `remote.auth` of
-// `/api/v1/program`) still see the stored values in clear, like the server's
-// workers. (`peers` is not used by the dashboard and is not modelled.)
+// itself, so the mock's own routes still see the stored values in clear,
+// like the server's workers. (`peers` is not used by the dashboard and is
+// not modelled.)
 const SECRET_MASK = "********";
 const SECRET_SETTINGS = [
   "gemini_api_key",
   "obs_websocket_password",
   "peer_api_key",
-  "remote_ws_password",
+  "acme_cf_token",
 ];
 const SECRET_SETTING_SUFFIXES = ["_key", "_token", "_password", "_secret"];
 
@@ -920,6 +919,23 @@ app.put("/api/v1/presentations/:id/items/:item/transition", (req, res) => {
 });
 // #392 gap 5: as the server — a video's end holds its last picture; a
 // photo stands anyway, a sound has a black picture (400); strict body.
+// #392 gap 3: as the server — how an item's pictures are placed, a photo's
+// and a video's alike (`fit` | `fill` | `stretch`); strict body, the Slovak
+// refusal (sp_core::presentation_trim::PLACE_REFUSAL) for any other text.
+app.put("/api/v1/presentations/:id/items/:item/fit", (req, res) => {
+  const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
+  if (res.headersSent) return;
+  if (!it) return res.status(404).type("text/plain").send("no such item");
+  const body = req.body ?? {};
+  if (Object.keys(body).join() !== "fit" || typeof body.fit !== "string") {
+    return res.status(400).type("text/plain").send("body: fit must be a text");
+  }
+  if (!["fit", "fill", "stretch"].includes(body.fit)) {
+    return res.status(400).type("text/plain").send("Prispôsobenie je fit, fill alebo stretch.");
+  }
+  it.fit = body.fit;
+  res.status(204).end();
+});
 app.put("/api/v1/presentations/:id/items/:item/end", (req, res) => {
   const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
   if (res.headersSent) return;
@@ -1056,7 +1072,7 @@ app.post("/api/v1/presentations/:id/uploads/:uid/done", (req, res) => {
   const ext = up.name.split(".").pop().toLowerCase();
   const kind = ["png", "jpg", "jpeg", "webp", "heic"].includes(ext) ? "image" : ["mp3", "wav", "m4a", "flac"].includes(ext) ? "audio" : "video";
   const title = up.name.includes(".") ? up.name.slice(0, up.name.lastIndexOf(".")) : up.name;
-  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false });
+  p.items.push({ id: presNext++, video_id: presNext++, kind, title, source_name: up.name, duration_ms: kind === "image" ? 7200000 : 65000, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit" });
   res.status(202).end();
 });
 app.post("/api/v1/presentations/:id/youtube", (req, res) => {
@@ -1064,7 +1080,7 @@ app.post("/api/v1/presentations/:id/youtube", (req, res) => {
   if (!p) return;
   const url = String(req.body?.url ?? "");
   if (!/youtu\.?be/.test(url)) return res.status(400).type("text/plain").send("URL does not look like a YouTube video link");
-  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false };
+  const item = { id: presNext++, video_id: presNext++, kind: "youtube", title: "Mock YouTube video", source_name: url, duration_ms: 180000, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit" };
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title: item.title });
 });
@@ -1845,6 +1861,17 @@ function retiredAiRefusal(body) {
     : `${key} is no longer a setting: every text AI task goes to OpenRouter, its model is ai_model_<task>`;
 }
 
+// #410: as `sp_core::config::checked_retired_remote` — the deleted :4456
+// facade's settings (V54 deleted the rows) refuse the whole PATCH, naming the
+// key.
+const RETIRED_REMOTE_SETTINGS = ["remote_ws_enabled", "remote_ws_port", "remote_ws_password"];
+function retiredRemoteRefusal(body) {
+  const key = Object.keys(body).find((k) => RETIRED_REMOTE_SETTINGS.includes(k));
+  return key === undefined
+    ? null
+    : `${key} is no longer a setting: the obs-websocket remote control is gone, Companion uses SongPlayer's HTTP API (docs/control-api.md)`;
+}
+
 // #289: as `sp_core::audio_latency::low_latency` — only "true" (trimmed,
 // any case) is on; unset, blank or anything else is off.
 function lowLatency(raw) {
@@ -1911,6 +1938,81 @@ function airplayRefusal(body) {
   const p = body.airplay_pin === undefined ? "" : String(body.airplay_pin).trim();
   if (p !== "" && !/^\d{4}$/.test(p)) return "airplay_pin must be four digits";
   return null;
+}
+
+// #404: the node's https name and its Cloudflare token, as
+// `sp_core::web_tls::checked`.
+function webTlsRefusal(body) {
+  const name = body.web_tls_name === undefined ? "" : String(body.web_tls_name).trim();
+  const label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+  const host = new RegExp(`^(?:${label}\\.){2,}(?=[a-z0-9-]*[a-z])${label}$`);
+  if (name !== "" && (name.length > 253 || !host.test(name))) {
+    return "web_tls_name must be one lower-case host name under a zone (host.example.org), without a scheme, port, path or wildcard";
+  }
+  const token = body.acme_cf_token === undefined ? "" : String(body.acme_cf_token).trim();
+  if (token !== "" && token !== SECRET_MASK && !/^[A-Za-z0-9_-]{20,256}$/.test(token)) {
+    return "acme_cf_token must be 20 to 256 letters, digits, _ or -";
+  }
+  return null;
+}
+
+// #405: this PC's name on the rig, as `sp_core::rig::checked`.
+function rigMachineRefusal(body) {
+  const name = body.rig_machine_name === undefined ? "" : String(body.rig_machine_name).trim();
+  return name === "" || /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)
+    ? null
+    : "rig_machine_name must be 1 to 63 lower-case letters, digits or hyphens, no hyphen at either end";
+}
+
+// #404: `web_tls` on the status: off with no name, no_token with no token,
+// else serving for 60 more days. `/__mock/web-tls {…}` sets fields over it
+// (a failed renewal, a taken port); `{}` or `/__mock/settings-reset` clears
+// them.
+let webTlsOverride = {};
+app.post("/__mock/web-tls", (req, res) => {
+  webTlsOverride = req.body ?? {};
+  res.json(webTlsStatus());
+});
+function webTlsStatus() {
+  const name = String(settings.web_tls_name ?? "").trim();
+  const off = {
+    name: null,
+    state: "off",
+    listening: false,
+    not_after: null,
+    last_error: null,
+    next_attempt: null,
+  };
+  if (name === "") return off;
+  const now = Math.floor(Date.now() / 1000);
+  const status =
+    String(settings.acme_cf_token ?? "").trim() === ""
+      ? {
+          ...off,
+          name,
+          state: "no_token",
+          listening: true,
+          last_error: "no Cloudflare token (acme_cf_token) to get a certificate with",
+          next_attempt: now + 300,
+        }
+      : { ...off, name, state: "serving", listening: true, not_after: now + 60 * 86_400 };
+  return { ...status, ...webTlsOverride };
+}
+
+// #317: `gpu_clocks` of `GET /api/v1/status` (`sp_core::gpu_clocks`): off
+// unless the setting says exactly "true".
+function gpuClocksStatus() {
+  const enabled = String(settings.gpu_clocks_hold ?? "").trim() === "true";
+  return {
+    enabled,
+    state: enabled ? "idle" : "off",
+    graphics_mhz: null,
+    memory_mhz: null,
+    running_graphics_mhz: null,
+    running_memory_mhz: null,
+    since_ms: 1_766_000_000_000,
+    error: null,
+  };
 }
 
 // #364: a phone casting (`/__mock/airplay-casting {on}`, cleared by
@@ -2006,11 +2108,14 @@ app.patch("/api/v1/settings", (req, res) => {
     outputsRefusal(req.body) ??
     paidAiRefusal(req.body) ??
     retiredAiRefusal(req.body) ??
+    retiredRemoteRefusal(req.body) ??
     lowLatencyRefusal(req.body) ??
     fxProfileRefusal(req.body) ??
     presentationGainRefusal(req.body) ??
     ndiGainRefusal(req.body) ??
     airplayRefusal(req.body) ??
+    webTlsRefusal(req.body) ??
+    rigMachineRefusal(req.body) ??
     maxResolutionRefusal(req.body);
   if (refusal) {
     res.status(400).send(refusal);
@@ -2038,7 +2143,10 @@ app.patch("/api/v1/settings", (req, res) => {
       key === "presentation_gain_db" ||
       key === "program_ndi_gain_db" ||
       key === "airplay_name" ||
-      key === "airplay_pin"
+      key === "airplay_pin" ||
+      key === "web_tls_name" ||
+      key === "acme_cf_token" ||
+      key === "rig_machine_name"
     ) {
       // stored trimmed, as `format::checked` / `presentation_gain::checked` do
       settings[key] = String(value).trim();
@@ -2069,6 +2177,7 @@ app.post("/__mock/settings-reset", (_req, res) => {
   failModes.settings = false;
   failModes["asio-drivers"] = false;
   airplayCastingSince = null;
+  webTlsOverride = {};
   settingsNextGet = null;
   outputsSkipped.clear();
   asioHeld.clear();
@@ -2444,7 +2553,12 @@ app.get("/api/v1/status", (_req, res) => {
     // reads these to show the offline-LAN URL + raw-IP fallback.
     lan_url: "http://sp.local:8920",
     lan_ip: "10.77.9.201",
-    dante_refusals: { http: 0, remote: 0 },
+    dante_refusals: { http: 0, https: 0 },
+    // #404: the node's own HTTPS on :443.
+    web_tls: webTlsStatus(),
+    // #317: the GPU's clocks held while video plays; the mock has no card
+    // and nothing that decodes, so a switched-on hold is idle.
+    gpu_clocks: gpuClocksStatus(),
     // #229 item C: the node's name and its paid-AI switch, as the server
     // (`paid_ai_held` = the kinds held while off; the mock's lyrics and
     // metadata always are).
@@ -2843,16 +2957,14 @@ app.post("/__mock/ndi-health-reset", (_req, res) => {
 // cut at once (the real one lands on the boundary after next).
 let programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
 let programLastCut = null;
-// #221 L4a: the dashboard cut is recorded as `remote.last_remote_cut` with
-// `via: "dashboard"`, like the server's switch path. #221 B4 step 6: it tells
-// cg OBS nothing (`cg_forward` null).
-let programLastRemoteCut = null;
 // #215: the mock runs no program sender, so a spec can inject a running fade
 // window (`/__mock/program-transition-active`); cleared by
 // `/__mock/program-reset`. A spec can also set SP-program's receiver count
 // (`/__mock/program-connections`, #221 B4 step 6).
 let programActiveWindow = null;
 let programConnections = 0;
+// #357: SP-program's NDI listing state (`/__mock/program-ndi-listing`).
+let programNdiListing = "discoverable";
 // #221 test-only: answer `cut_refused: null` (the server could not read its
 // playlists), so the dashboard disables nothing while the cut still refuses
 // (`/__mock/program-refusals-hidden {hidden}`, cleared by
@@ -2993,6 +3105,22 @@ function programBody() {
       list_holder: null,
       // #239: the SP-program Spout sender (1920x1080) next to MAX.
       fhd: mockFhdStatus(),
+      // #272: the grid the sends follow; no boundary and no wall-bridge here.
+      arena: {
+        grid: "none",
+        engine: "not_asked",
+        offset_us:
+          String(settings.program_max_arena_offset_ms ?? "").trim().toLowerCase() === "off"
+            ? null
+            : mockPhaseUs(settings.program_max_arena_offset_ms, 12200),
+        arrival_age_ms: null,
+        period_ns: 0,
+        send_to_arrival_us_p1: 0,
+        send_to_arrival_us_p50: 0,
+        send_to_arrival_us_p99: 0,
+        steps: 0,
+        source_changes: 0,
+      },
     },
     // #279 P1b: NDI SP-program's source (mirrors `ndi_feed::NdiStatus`).
     // `program_ndi_source` is `gpu` only when it says so (trimmed); the mock
@@ -3016,11 +3144,11 @@ function programBody() {
       // #305 item 3: SP-program's discoverability (mirrors
       // `ndi_discover::DiscoverStatus`); the mock reads it as listed.
       discoverable: {
-        state: "discoverable",
+        state: programNdiListing,
         since_ms: 0,
         seen_at_ms: 0,
-        address: "127.0.0.1:5961",
-        on_dante: false,
+        address: programNdiListing === "on_dante_network" ? "10.77.7.107:5961" : "127.0.0.1:5961",
+        on_dante: programNdiListing === "on_dante_network",
         reads: 1,
         misses: 0,
         expected: "MOCK (SP-program)",
@@ -3180,8 +3308,9 @@ function mockAsioOutput(e, network) {
             latency_ms: latency,
             offset_ms: 0,
             slew_eta_s: null,
-            cushion_ms: 0,
             underruns: 0,
+            late_blocks: 0,
+            thin_margins: 0,
             resets: 0,
             hard_recentres: 0,
             last_hard_recentre: null,
@@ -3215,6 +3344,7 @@ function mockDanteOutput(e) {
     pump_late: 0,
     pump_missed: 0,
     pump_overruns: 0,
+    tx_send_errors: 0,
     // #325: dstack v0.6.127's pump wakes and thread scheduling.
     pump_rebootstraps: 0,
     pump_rebootstraps_late: 0,
@@ -3326,25 +3456,6 @@ function inputBody() {
     visible_sources: [],
   };
 }
-// #213: the Companion remote control — mirrors `RemoteStatus`, from the stored
-// settings like the real API (the mock runs no listener).
-function remoteBody() {
-  const port = Number.parseInt((settings.remote_ws_port || "").trim(), 10);
-  return {
-    enabled: settings.remote_ws_enabled === "true",
-    port: port >= 1 && port <= 65535 ? port : 4456,
-    auth: (settings.remote_ws_password || "").trim() !== "",
-    listening: false,
-    error: null,
-    clients: 0,
-    refused_over_cap: 0,
-    requests: 0,
-    last_request: null,
-    last_remote_cut: programLastRemoteCut,
-    unsupported_requests: [],
-    last_transition_duration: null,
-  };
-}
 // #360: the screen share — mirrors `ShareStatus` (`sp_core::screen_share`)
 // from the mock's one share socket: a hello starts the session, every binary
 // frame is counted by kind (`GET /__mock/share-stats`), a closed socket ends
@@ -3407,7 +3518,7 @@ app.post("/__mock/share-reset", (_req, res) => {
 });
 
 app.get("/api/v1/program", (_req, res) => {
-  res.json({ ...programBody(), input: inputBody(), share: shareBody(), remote: remoteBody() });
+  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
   const source = Number(req.body?.source);
@@ -3432,41 +3543,12 @@ app.post("/api/v1/program/cut", (req, res) => {
   // can prove a disabled button posted nothing.
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
-  // refused (409), nothing changes, and it is recorded as a keep.
+  // refused (409) and nothing changes.
   const refusal = source === -1 || source === -2 || source === -3 ? null : cutRefusal(source);
   if (refusal !== null) {
-    programLastRemoteCut = {
-      scene: String(source),
-      action: "keep",
-      source: null,
-      reason: refusal,
-      cut_boundary_100ns: null,
-      at_ms: Date.now(),
-      via: "dashboard",
-      cg_forward: null,
-    };
     res.status(409).json({ reason: refusal, error: CUT_REFUSAL_TEXT[refusal] });
     return;
   }
-  const playlist = activePlaylists().find((p) => p.id === source);
-  programLastRemoteCut = {
-    scene:
-      source === -1
-        ? "OBS manuál"
-        : source === -2
-          ? "Blank"
-          : source === -3
-            ? "Zdieľanie NB"
-            : asciiLower(playlist.ndi_output_name),
-    action: source === -1 ? "input" : source === -2 ? "blank" : source === -3 ? "share" : "playlist",
-    source,
-    reason: null,
-    cut_boundary_100ns: null,
-    at_ms: Date.now(),
-    via: "dashboard",
-    // #221 B4 step 6: a dashboard cut tells cg OBS nothing.
-    cg_forward: null,
-  };
   if (programState.source !== source) {
     programState = {
       source,
@@ -3477,7 +3559,7 @@ app.post("/api/v1/program/cut", (req, res) => {
     };
     if (playingOffAir.delete(source)) broadcastPlaybackState(source, "Playing", "Playing");
   }
-  res.json({ ...programBody(), input: inputBody(), share: shareBody(), remote: remoteBody() });
+  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
 });
 // #147: mirrors `GET /api/v1/program/trace` (`playback::program_trace::
 // TraceAnswer`): the mock runs no SP-program sender, so the trace holds no
@@ -3543,11 +3625,18 @@ app.post("/__mock/program-reset", (_req, res) => {
   programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
   playingOffAir.clear();
   programLastCut = null;
-  programLastRemoteCut = null;
   programActiveWindow = null;
   programConnections = 0;
   programRefusalsHidden = false;
+  programNdiListing = "discoverable";
   res.json({ status: "reset" });
+});
+// #357 test-only: SP-program's NDI listing state
+// (`ndi.discoverable.state`), `{state}`; reset to "discoverable".
+app.post("/__mock/program-ndi-listing", (req, res) => {
+  const state = req.body?.state;
+  programNdiListing = typeof state === "string" ? state : "discoverable";
+  res.json({ state: programNdiListing });
 });
 app.post("/__mock/program-refusals-hidden", (req, res) => {
   programRefusalsHidden = req.body?.hidden === true;

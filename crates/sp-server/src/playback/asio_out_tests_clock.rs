@@ -280,7 +280,7 @@ fn a_reopen_during_a_wait_logs_its_stale_blocks_at_debug() {
 
 /// Review round 11: the counters of a run closed for a clock reopen carry
 /// over, like any close's. Two runs, each primed with a block stamped a
-/// second ahead (82 223 frames over the ring, the overflow test's pin),
+/// second ahead (56 623 frames over the ring, the overflow test's pin),
 /// the first reopened after 60 s with no tick: 164 446 overflows.
 #[test]
 fn a_clock_reopen_keeps_the_closed_runs_counters() {
@@ -296,7 +296,7 @@ fn a_clock_reopen_keeps_the_closed_runs_counters() {
             substituted: false,
         };
         w.step(&o, &mut d, t + 50_000, Some(ahead));
-        assert_eq!(o.snapshot().status.overflows, 82_223 * run, "run {run}");
+        assert_eq!(o.snapshot().status.overflows, 56_623 * run, "run {run}");
         if run == 1 {
             let mut k = 0;
             while o.snapshot().status.clock_waits == 0 {

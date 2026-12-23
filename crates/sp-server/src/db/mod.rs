@@ -65,62 +65,10 @@ macro_rules! pickable_row {
 }
 pub(crate) use pickable_row;
 
-/// All migrations as (version, SQL) tuples.
-/// Each SQL string may contain multiple statements separated by semicolons.
-const MIGRATIONS: &[(i32, &str)] = &[
-    (1, MIGRATION_V1),
-    (2, MIGRATION_V2),
-    (3, MIGRATION_V3),
-    (4, MIGRATION_V4),
-    (5, MIGRATION_V5),
-    (6, MIGRATION_V6),
-    (7, MIGRATION_V7),
-    (8, MIGRATION_V8),
-    (9, MIGRATION_V9),
-    (10, MIGRATION_V10),
-    (11, MIGRATION_V11),
-    (12, MIGRATION_V12),
-    (13, MIGRATION_V13),
-    (14, MIGRATION_V14),
-    (15, MIGRATION_V15),
-    (16, MIGRATION_V16),
-    (17, MIGRATION_V17),
-    (18, MIGRATION_V18),
-    (19, MIGRATION_V19),
-    (20, MIGRATION_V20),
-    (21, MIGRATION_V21),
-    (22, MIGRATION_V22),
-    (23, MIGRATION_V23),
-    (24, MIGRATION_V24),
-    (25, MIGRATION_V25),
-    (26, MIGRATION_V26),
-    (27, MIGRATION_V27),
-    (28, MIGRATION_V28),
-    (29, MIGRATION_V29),
-    (30, MIGRATION_V30),
-    (31, MIGRATION_V31),
-    (32, MIGRATION_V32),
-    (33, MIGRATION_V33),
-    (34, MIGRATION_V34),
-    (35, MIGRATION_V35),
-    (36, MIGRATION_V36),
-    (37, MIGRATION_V37),
-    (38, MIGRATION_V38),
-    (39, MIGRATION_V39),
-    (40, MIGRATION_V40),
-    (41, MIGRATION_V41),
-    (42, MIGRATION_V42),
-    (43, MIGRATION_V43),
-    (44, MIGRATION_V44),
-    (45, MIGRATION_V45),
-    (46, migration_v46::MIGRATION_V46),
-    (47, migration_v47::MIGRATION_V47),
-    (48, migration_v48::MIGRATION_V48),
-    (49, migration_v49::MIGRATION_V49),
-    (50, migration_v50::MIGRATION_V50),
-    (51, migration_v51::MIGRATION_V51),
-    (52, migration_v52::MIGRATION_V52),
-];
+// The migrations in order (V46 on: one module each, declared there).
+#[path = "migration_list.rs"]
+mod migration_list;
+use migration_list::MIGRATIONS;
 
 const MIGRATION_V1: &str = "
 CREATE TABLE playlists (
@@ -763,21 +711,6 @@ const MIGRATION_V45: &str = "
 DELETE FROM settings
 WHERE key IN ('ai_model', 'ai_api_url') OR key GLOB 'ai_provider_*'
 ";
-
-#[path = "migration_v46.rs"]
-mod migration_v46;
-#[path = "migration_v47.rs"]
-mod migration_v47;
-#[path = "migration_v48.rs"]
-mod migration_v48;
-#[path = "migration_v49.rs"]
-mod migration_v49;
-#[path = "migration_v50.rs"]
-mod migration_v50;
-#[path = "migration_v51.rs"]
-mod migration_v51;
-#[path = "migration_v52.rs"]
-mod migration_v52;
 
 /// Connection-pool tuning for the FILE-backed pool (#184 round A).
 ///

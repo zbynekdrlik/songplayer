@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/sp-server/src/db/mod.rs"
+  - "crates/sp-server/src/db/migration_*.rs"
   - "crates/sp-server/src/db/mod_tests*.rs"
   - "crates/sp-server/src/db/mod_test_helpers.rs"
 ---
@@ -8,10 +9,16 @@ paths:
 # DB migrations (manual, in `db/mod.rs`)
 
 Migrations are `(version, &str SQL)` tuples in `MIGRATIONS`; `run_migrations`
-applies every not-yet-applied one in order, splitting each SQL on `;`. Add a new
-`(N, MIGRATION_VN)` tuple + the `const MIGRATION_VN` (keep it inline unless
-`mod.rs` nears the 1000-line cap) + a `#[path = "mod_tests_vN.rs"] #[cfg(test)]
-mod tests_vN;` hook. NEVER edit an already-shipped migration.
+applies every not-yet-applied one in order, splitting each SQL on `;`. NEVER
+edit an already-shipped migration.
+
+**The list lives in `db/migration_list.rs`** (#410: `db/mod.rs` had reached
+999 lines at V53), a child module of `db/mod.rs` re-exported there as
+`MIGRATIONS` (`crate::db::MIGRATIONS` in the tests is unchanged). V1-V45 are
+`mod.rs`'s own consts (`super::MIGRATION_VN` in the list). A new migration
+goes into its own `migration_vN.rs` (`pub(super) const MIGRATION_VN`, its
+`#[cfg(test)] #[path = "mod_tests_vN.rs"] mod tests;` at the end), declared in
+`migration_list.rs` next to its tuple: `db/mod.rs` is never touched for it.
 
 ## A NEW migration that mutates rows a PRIOR version's test asserts breaks that
 ## test's isolation (#184 round G1)

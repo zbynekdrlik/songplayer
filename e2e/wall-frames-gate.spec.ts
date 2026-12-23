@@ -15,7 +15,6 @@ import {
   EXIT_USAGE,
   ArenaLayer,
   WallFramesReport,
-  arenaOutputFailures,
   coveringLayers,
   refreshRateFailures,
   wallFramesFailures,
@@ -350,8 +349,8 @@ test("Arena's Blank generator draws nothing, so a Blank clip above the MAX clip 
   expect(coveringLayers(layers)).toEqual(["L4 'SNV BG'"]);
 });
 
-/** A take of Arena's output: `slips` slips + `inconsistent` contradictory boundaries. */
-function arenaTake(slips: number, inconsistent: number): WallFramesReport {
+/** A take with `slips` slips + `inconsistent` contradictory boundaries. */
+function slipTake(slips: number, inconsistent: number): WallFramesReport {
   const report = oneSlip();
   const uneven = unevenSlips(slips);
   report.refreshes = { ...report.refreshes!, uneven: uneven.length, uneven_boundaries: uneven, inconsistent };
@@ -365,38 +364,11 @@ function unevenSlips(slips: number): { boundary: number; refreshes: number }[] {
   ]).flat();
 }
 
-test("Arena's output passes its measured take: 4 slips, 3 contradictory boundaries (#285)", () => {
-  expect(arenaOutputFailures("wall-25", EXIT_DEFECTS, arenaTake(4, 3))).toEqual([]);
+test("four slips, or one beside a contradictory boundary, fail the sender (#285)", () => {
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, slipTake(4, 0))).not.toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, slipTake(1, 1))).not.toEqual([]);
 });
 
-test("the sender does not get Arena's budget (#285)", () => {
-  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, arenaTake(4, 0))).not.toEqual([]);
-  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, arenaTake(1, 1))).not.toEqual([]);
-});
-
-test("Arena's output fails over 20 slips, contradictory boundaries counted (owner, #272, 5.11.2026)", () => {
-  expect(arenaOutputFailures("wall-25", EXIT_DEFECTS, arenaTake(20, 0))).toEqual([]);
-  expect(arenaOutputFailures("wall-25", EXIT_DEFECTS, arenaTake(18, 3))).not.toEqual([]);
-  expect(arenaOutputFailures("wall-25", EXIT_DEFECTS, arenaTake(21, 0))).not.toEqual([]);
-});
-
-test("Arena's budget never covers a lost frame, a jump back or a stall (#285)", () => {
-  const stall = arenaTake(1, 0);
-  stall.refreshes!.uneven_boundaries![0].refreshes = 4;
-  for (const report of [
-    { ...arenaTake(1, 0), lost_frames: 1 },
-    { ...arenaTake(1, 0), jumps_back: 1 },
-    stall,
-  ]) {
-    expect(arenaOutputFailures("wall-25", EXIT_DEFECTS, report)).not.toEqual([]);
-  }
-});
-
-test("Arena's output with only contradictory boundaries, verdict incomplete, passes (#285)", () => {
-  const report = arenaTake(0, 2);
-  report.verdict = "incomplete";
-  expect(arenaOutputFailures("wall-25", EXIT_INCOMPLETE, report)).toEqual([]);
-});
 
 test.describe("refreshRateFailures", () => {
   test("the box's own measured refresh agrees with the rate the reader is told", () => {
@@ -408,6 +380,16 @@ test.describe("refreshRateFailures", () => {
     expect(refreshRateFailures(60, 20_000_000)[0]).toContain("50.000 Hz");
     expect(refreshRateFailures(60, 16_806_723)[0]).toContain("59.500 Hz");
     expect(refreshRateFailures(60, 8_333_333)[0]).toContain("120.000 Hz");
+  });
+
+  test("on Arena's own frames the measured rate is judged, never the nominal one (#272)", () => {
+    const nominal = 16_666_667;
+    const on = (period_ns: number) => refreshRateFailures(60, nominal, { grid: "arena", period_ns });
+    expect(on(16_668_611)).toEqual([]);
+    expect(on(0)[0]).toContain("cannot be checked");
+    expect(on(20_000_000)[0]).toContain("50.000 Hz");
+    const display = { grid: "display", period_ns: 0 };
+    expect(refreshRateFailures(60, nominal, display)).toEqual([]);
   });
 
   test("a refresh SongPlayer does not measure fails too: an unchecked rate reads as judder", () => {

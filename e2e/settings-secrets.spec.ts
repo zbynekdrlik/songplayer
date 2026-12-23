@@ -8,11 +8,11 @@ import { commitSettings, openCategory } from "./settings-save";
 // it and `""` clears it; the PATCH answers 204 with no body. The mock mirrors
 // that contract (`e2e/mock-api.mjs` `shownSettings`). A real user opens
 // Nastavenia, sees the masks in the password fields, saves a plain change,
-// types a new key and clears a password, and reloads. Asserts the visible
-// result AND the backend effect: the PATCH body the form sent, the mock's
-// stored secrets (through `GET /api/v1/program` `remote.auth`, which reads
-// the stored remote password) and a fresh GET. Zero console errors is each
-// test's last assertion.
+// types a new Gemini key and clears the OBS WebSocket password, and reloads.
+// Asserts the visible result AND the backend effect: the PATCH body the form
+// sent and a fresh GET (a kept secret still reads as the mask, a cleared one
+// as stored, empty; the keep itself is pinned in Rust,
+// api/settings_tests.rs). Zero console errors is each test's last assertion.
 
 const MASK = "********";
 
@@ -21,7 +21,6 @@ const MASK = "********";
 const SEEDED = {
   gemini_api_key: "example-gemini-one,example-gemini-two",
   obs_websocket_password: "example-obs-pass",
-  remote_ws_password: "example-remote-pass",
   peer_api_key: "example-peer-key-for-the-tests-1",
 };
 
@@ -51,8 +50,8 @@ function realConsoleErrors(): string[] {
 async function openSettings(page: Page) {
   await page.goto("/");
   await page.locator('[data-testid="nav-settings"]').click();
-  await openCategory(page, "inputs");
-  await expect(page.locator('[data-testid="settings-remote"]')).toBeVisible({
+  await openCategory(page, "connections");
+  await expect(page.getByRole("group", { name: "OBS WebSocket" })).toBeVisible({
     timeout: 10000,
   });
   await expect(page.locator('[data-testid="settings-gemini-model"]')).toHaveValue(
@@ -61,14 +60,13 @@ async function openSettings(page: Page) {
   );
 }
 
-/** The three secret fields of the form, located the way an operator reads them. */
+/** The secret fields of the form, located the way an operator reads them. */
 function secretFields(page: Page) {
   return {
     obsPassword: page
       .getByRole("group", { name: "OBS WebSocket" })
       .getByLabel("Heslo", { exact: true }),
     geminiKey: page.getByLabel("API kľúč"),
-    remotePassword: page.locator('[data-testid="settings-remote-password"]'),
   };
 }
 
@@ -132,7 +130,6 @@ test("every stored secret reads as the mask, in the API and in the Nastavenia fo
   const { text, json } = await readSettings(request);
   expect(json["gemini_api_key"]).toBe(MASK);
   expect(json["obs_websocket_password"]).toBe(MASK);
-  expect(json["remote_ws_password"]).toBe(MASK);
   expect(json["peer_api_key"]).toBe(MASK);
   expect(json["gemini_model"], "a plain setting reads as stored").toBe(
     "gemini-2.5-flash",
@@ -145,7 +142,6 @@ test("every stored secret reads as the mask, in the API and in the Nastavenia fo
   for (const [cat, field] of [
     ["connections", fields.obsPassword],
     ["ai", fields.geminiKey],
-    ["inputs", fields.remotePassword],
   ] as const) {
     await openCategory(page, cat);
     await expect(field).toHaveValue(MASK);
@@ -173,19 +169,15 @@ test("a save that changes only a plain setting sends the masks back and keeps th
   expect(patches).toHaveLength(1);
   expect(patches[0]["gemini_api_key"]).toBe(MASK);
   expect(patches[0]["obs_websocket_password"]).toBe(MASK);
-  expect(patches[0]["remote_ws_password"]).toBe(MASK);
   expect(patches[0]["gemini_model"]).toBe("gemini-2.5-pro");
 
-  // Backend effect: the remote control still has a password (`remote.auth`),
-  // so the masked save did not clear it. The keep itself (nothing written
-  // for a masked value) is pinned in Rust: api/settings_tests.rs.
-  const program = await (await request.get("/api/v1/program")).json();
-  expect(program.remote.auth).toBe(true);
-
+  // Backend effect: the secrets still read as the mask below (a cleared one
+  // would read ""), so the masked save did not clear them. The keep itself
+  // (nothing written for a masked value) is pinned in Rust:
+  // api/settings_tests.rs.
   const { text, json } = await readSettings(request);
   expect(json["gemini_api_key"]).toBe(MASK);
   expect(json["obs_websocket_password"]).toBe(MASK);
-  expect(json["remote_ws_password"]).toBe(MASK);
   expect(json["peer_api_key"]).toBe(MASK);
   expect(json["gemini_model"]).toBe("gemini-2.5-pro");
   expectNoClearValue(text);
@@ -200,7 +192,8 @@ test("typing a new secret replaces it and a cleared one is removed; a reload sho
   const patches = settingsPatches(page);
   await openSettings(page);
   const fields = secretFields(page);
-  await expect(fields.remotePassword).toHaveValue(MASK);
+  await openCategory(page, "connections");
+  await expect(fields.obsPassword).toHaveValue(MASK);
 
   // #248: each committed field saves the whole form.
   await openCategory(page, "ai");
@@ -208,25 +201,22 @@ test("typing a new secret replaces it and a cleared one is removed; a reload sho
   await fields.geminiKey.click();
   await fields.geminiKey.fill("example-gemini-three");
   await save(page);
-  await openCategory(page, "inputs");
-  await fields.remotePassword.click();
-  await fields.remotePassword.fill("");
+  await openCategory(page, "connections");
+  await fields.obsPassword.click();
+  await fields.obsPassword.fill("");
   await save(page);
 
   expect(patches).toHaveLength(2);
   expect(patches[0]["gemini_api_key"]).toBe("example-gemini-three");
-  expect(patches[1]["remote_ws_password"]).toBe("");
-  expect(patches[1]["obs_websocket_password"], "an untouched secret goes back masked").toBe(
+  expect(patches[0]["obs_websocket_password"], "an untouched secret goes back masked").toBe(
     MASK,
   );
+  expect(patches[1]["obs_websocket_password"]).toBe("");
 
-  // Backend effect: the cleared remote password is gone.
-  const program = await (await request.get("/api/v1/program")).json();
-  expect(program.remote.auth).toBe(false);
-
+  // Backend effect: the cleared OBS password is gone.
   const { text, json } = await readSettings(request);
   expect(json["gemini_api_key"]).toBe(MASK);
-  expect(json["remote_ws_password"], "a cleared secret reads as stored: empty").toBe("");
+  expect(json["obs_websocket_password"], "a cleared secret reads as stored: empty").toBe("");
   expect(text.includes("example-gemini-three"), "the new key shown by GET").toBe(false);
 
   // A fresh load shows the new key masked and the cleared password empty.
@@ -234,8 +224,8 @@ test("typing a new secret replaces it and a cleared one is removed; a reload sho
   const reloaded = secretFields(page);
   await openCategory(page, "ai");
   await expect(reloaded.geminiKey).toHaveValue(MASK);
-  await openCategory(page, "inputs");
-  await expect(reloaded.remotePassword).toHaveValue("");
+  await openCategory(page, "connections");
+  await expect(reloaded.obsPassword).toHaveValue("");
 
   expect(realConsoleErrors()).toEqual([]);
 });

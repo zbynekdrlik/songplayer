@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::LateCallback;
 use crate::playback::asio_loop::LoopStatus;
+use crate::playback::audio_out::output_margin::MarginStatus;
 
 /// `outputs[i].asio`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -31,25 +32,31 @@ pub struct AsioStatus {
     /// `kAsioLatenciesChanged`; `None` before the first open.
     pub device_latency_ms: Option<f64>,
     /// The servo's last window: the offset the resampler's ratio drains,
-    /// ms — the latency outside [target, target + cushion] (positive =
-    /// later; 0 inside it and while waiting).
+    /// ms — the latency less the target (positive = later; 0 while waiting).
     pub offset_ms: f64,
     /// The seconds the drain still needs (`None` inside the calm zone, and
     /// while waiting).
     pub slew_eta_s: Option<f64>,
-    /// The excess the card's underruns left, kept over the target, ms (#233
-    /// comment 6056680979, Q1: at most one slot; it decays slowly through
-    /// the level loop; 0 while waiting).
-    pub cushion_ms: f64,
     /// Callbacks that found the ring short, since the output was built.
     pub underruns: u64,
+    /// #289 step 3: the times the next block had not come when the ring was
+    /// about to run dry, since the output was built: each is one silence
+    /// under fades, a fault.
+    pub late_blocks: u64,
+    /// Blocks that came with under 5 ms left before that
+    /// (`output_margin::THIN_MARGIN_100NS`), since the output was built.
+    pub thin_margins: u64,
+    /// How early the blocks came over the last minute, µs (`None` before
+    /// the first after the priming); shown as `outputs[i].margin_us`.
+    #[serde(skip)]
+    pub margin_us: Option<MarginStatus>,
     /// Closes (a reset, a rate change, a stall) since the output was built.
     pub resets: u64,
-    /// Hard re-centres (a fade, then silence inserted or audio skipped,
-    /// because too little was buffered — the ring would run dry, or a
-    /// delayed output played more than 4 slots early — or too much, the ring
-    /// would overflow), since the output was built: faults. An open's
-    /// priming is none.
+    /// Hard re-centres (a fade, then silence inserted or audio skipped: a
+    /// program boundary was missing, a delayed output played more than 4
+    /// slots early, or one more than 11 slots late) and the boundaries missing
+    /// on a late or delayed output (faded over, nothing inserted), since the
+    /// output was built: faults. An open's priming is none.
     pub hard_recentres: u64,
     /// The last hard re-centre, since the output was built.
     pub last_hard_recentre: Option<HardRecentre>,
@@ -92,9 +99,9 @@ pub struct AsioStatus {
 /// A hard re-centre as the status shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct HardRecentre {
-    /// `deficit` (too little buffered: the ring would run dry, or a delayed
-    /// output played more than 4 slots early) or `excess` (the ring would
-    /// overflow).
+    /// `deficit` (a boundary missing, or a delayed output more than 4 slots
+    /// early), `excess` (more than 11 slots late) or `missing` (a boundary
+    /// missing with enough buffered: 0 ms, only faded over).
     pub cause: &'static str,
     /// Inserted (> 0) or skipped (< 0), ms.
     pub ms: f64,

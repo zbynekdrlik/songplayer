@@ -129,8 +129,10 @@ use crate::playback::submitter::FrameSubmitter;
 use crate::playback::wallclock::WallClock;
 #[path = "program_output_canvas.rs"]
 mod canvas; // #388: the CPU canvas side, sent as UYVA
+#[path = "program_output_follow.rs"]
+pub mod follow;
 #[path = "program_output_ndi.rs"]
-mod ndi;
+mod ndi; // #357: the sender follows the NDI runtime span
 
 /// The program's picture size, 1080p (the paced idle size): #223, every
 /// picture `SP-program` sends is this canvas, its standby black included
@@ -179,6 +181,8 @@ pub struct ProgramOutput<B: NdiBackend> {
     ndi: ndi::NdiLine,
     /// #279 P2: GPU pictures the canvas could not fit (shown black).
     canvas_misses: CpuMisses,
+    /// #357: the sender's follow of the NDI runtime span (production).
+    follow: Option<follow::SenderFollow<B>>,
 }
 
 /// #215: one run of mixed boundaries as the `SP-program` sender saw it: how
@@ -323,6 +327,17 @@ impl<B: NdiBackend> ProgramOutput<B> {
     /// 1920×1080 in production; the tests use small canvases).
     pub fn new(sender: NdiSender<B>, width: u32, height: u32) -> Self {
         let submitter = FrameSubmitter::new(sender, GENLOCK_GRID_FPS as i32, 1);
+        Self::with_submitter(submitter, width, height)
+    }
+
+    /// #357: the 1920×1080 output with no sender yet: its follow of the NDI
+    /// span ([`Self::with_follow`]) makes one.
+    pub fn fhd_detached() -> Self {
+        let submitter = FrameSubmitter::detached(GENLOCK_GRID_FPS as i32, 1);
+        Self::with_submitter(submitter, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H)
+    }
+
+    fn with_submitter(submitter: FrameSubmitter<B>, width: u32, height: u32) -> Self {
         let silence = silent_block();
         Self {
             submitter,
@@ -341,6 +356,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
             track: ItemTrack::default(),
             ndi: ndi::NdiLine::default(),
             canvas_misses: CpuMisses::default(),
+            follow: None,
         }
     }
 
@@ -525,9 +541,17 @@ impl<B: NdiBackend> ProgramOutput<B> {
         log_mix_run(&std::mem::take(&mut self.mix_run));
     }
 
+    /// #357: an NDI sender is attached: what is served goes out.
+    pub fn is_attached(&self) -> bool {
+        self.submitter.is_attached()
+    }
+
     /// Current `SP-program` receiver connection count.
     pub fn connections(&self) -> i32 {
-        self.submitter.sender().get_no_connections(0)
+        // #357: no receivers while no sender is attached.
+        self.submitter
+            .sender()
+            .map_or(0, |s| s.get_no_connections(0))
     }
 
     /// Release the async holdover (the sender thread's exit).
@@ -585,7 +609,7 @@ pub fn next_check_wait(now_100ns: i64) -> Duration {
 /// block's first packet was due is WARNed (rate-limited by
 /// `BoundaryTiming::observe`).
 #[cfg_attr(test, mutants::skip)]
-pub fn run_program_loop<B: NdiBackend>(
+pub fn run_program_loop<B: NdiBackend + 'static>(
     out: &mut ProgramOutput<B>,
     bus: &ProgramBus,
     wall: &mut WallClock,
@@ -593,6 +617,7 @@ pub fn run_program_loop<B: NdiBackend>(
     let mut since_conn_poll = CONN_POLL_EVERY; // poll on the first pair
     let mut ticker = BoundaryTicker::default();
     loop {
+        out.follow_ndi(); // #357: never waits
         let now = wall.now_100ns();
         for _ in 0..ticker.advance(now) {
             wall.tick(); // once per grid boundary, like the pacer walls
@@ -602,6 +627,9 @@ pub fn run_program_loop<B: NdiBackend>(
             Take::Job(job, source) => {
                 let marks = out.serve(job, source, || wall.now_100ns());
                 bus.record_submitted(marks.stamp_100ns);
+                if out.is_attached() {
+                    bus.record_on_wire(marks.stamp_100ns);
+                }
                 if let Some(late) = bus.record_timing(&marks) {
                     warn_late_boundary(&late);
                 }
@@ -629,11 +657,9 @@ impl super::PlaybackEngine {
     /// #210 + #233: also start the audio outputs' task (the `vban_*`
     /// migration, the 5 s list re-read, one thread per output).
     /// #212: also start the NDI input "OBS manuál" (its settings task, and on
-    /// Windows its grid thread on the engine's NDI SDK). #213: also start the
-    /// Companion remote control's settings task (its listener cuts this bus and
-    /// reaches cg OBS through the engine's OBS client, for a manual scene).
-    /// #215: also keep the bus for the deferred scene-go-off pause; #221 L5:
-    /// start the transition-settings task (the OBS follow is deleted).
+    /// Windows its grid thread on the engine's NDI SDK). #215: also keep the
+    /// bus for the deferred scene-go-off pause; #221 L5: start the
+    /// transition-settings task (the OBS follow is deleted).
     /// #221 L4b: also start the playback authority (`program_authority.rs`),
     /// whose first value plays the restored program. #223 S2: also start
     /// `SP-program-MAX` (its setting, then its thread). Call once, after the
@@ -654,36 +680,29 @@ impl super::PlaybackEngine {
         if !install(bus.clone()) {
             warn!("program bus: a bus was already installed — keeping the first one");
         }
+        // #357: the `ndi-runtime` supervisor starts the NDI span (and every
+        // re-init); the sender, the input and the finder follow it.
+        let ndi = self.ndi.clone();
+        if let Some(ndi) = &ndi {
+            super::ndi_runtime::run::spawn_supervisor(ndi.clone());
+            super::ndi_runtime::addresses::spawn_watch(ndi.clone());
+        }
         #[cfg(windows)]
         {
             // #289 step 2: the audio side first, whatever the NDI sender does.
             super::program_audio::spawn_audio_thread(bus.clone());
-            crate::playback::startup_pipelines::wait_for_program_ports().await;
-            spawn_program_thread(self.ndi_backend.clone(), bus.clone());
+            spawn_program_thread(ndi.clone(), bus.clone());
         }
-        #[cfg(windows)]
-        let receive = self
-            .ndi_backend
-            .as_ref()
-            .and_then(|b| sp_ndi::RealNdiReceiveBackend::new(b.lib().clone()))
-            .map(|r| Arc::new(r) as Arc<dyn sp_ndi::NdiReceiveBackend>);
-        #[cfg(not(windows))]
-        let receive: Option<Arc<dyn sp_ndi::NdiReceiveBackend>> = None;
-        #[cfg(windows)]
-        let ndi_lib = self.ndi_backend.as_ref().map(|b| b.lib().clone());
-        #[cfg(not(windows))]
-        let ndi_lib = None;
-        // #305 item 3: is SP-program discoverable (one long-lived finder).
-        super::ndi_discover::start(ndi_lib, bus.max().ndi.discover.clone(), shutdown);
+        // #305 item 3: is SP-program discoverable (one finder on the span).
+        let finders = ndi.as_ref().map(super::ndi_runtime::holders::finders);
+        super::ndi_discover::start(finders, bus.max().ndi.discover.clone(), shutdown);
         crate::playback::ndi_input::start_ndi_input(
             self.pool.clone(),
             bus.clone(),
-            receive,
+            ndi.clone(),
             shutdown,
         );
         crate::screen_share::input::start_share(bus.clone()); // #360
-        let upstream =
-            crate::remote::Upstream::new(self.obs_cmd_tx.clone(), self.obs_event_tx.clone());
         // #221 L4b: SP-program's playlist drives playback.
         tokio::spawn(super::program_authority::run_program_authority(
             bus.clone(),
@@ -696,7 +715,6 @@ impl super::PlaybackEngine {
             bus.clone(),
             shutdown,
         );
-        crate::remote::start_remote(self.pool.clone(), bus.clone(), upstream, shutdown);
         // #147: the trace's once-a-minute clump summary.
         crate::playback::program_trace_log::start(bus.trace().clone(), shutdown);
         // #257: the audio fault ledger reads every audio path every 5 s.
@@ -704,6 +722,9 @@ impl super::PlaybackEngine {
         crate::audio_faults::start(self.pool.clone(), bus.clone(), registry, shutdown);
         tokio::spawn(async move {
             let _ = shutdown_rx.recv().await;
+            if let Some(ndi) = &ndi {
+                super::ndi_runtime::run::stop(ndi); // #357
+            }
             bus.stop();
             bus.outputs().stop_all();
             bus.input().stop();
@@ -712,34 +733,31 @@ impl super::PlaybackEngine {
     }
 }
 
-/// Windows: create the `SP-program` sender on the shared NDI backend and run
-/// [`run_program_loop`] on its own thread. #221 review round 2: when there is
-/// no sender (no NDI SDK, the sender or the thread could not be created),
-/// nothing will ever poll its receivers, so the bus reads a polled 0 at once
-/// (`degraded_reason` names it instead of waiting for a first poll).
+/// Windows: run [`run_program_loop`] on its own thread. #357: its sender
+/// follows the NDI span (made off the thread once the supervisor publishes
+/// one); with no NDI SDK the thread still serves every boundary (MAX, the
+/// trace) with no sender. #221 review round 2: until a sender is attached
+/// the loop's polls read 0 receivers, so `degraded_reason` names it.
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)]
-fn spawn_program_thread(backend: Option<super::SharedNdiBackend>, bus: Arc<ProgramBus>) {
-    let Some(backend) = backend else {
-        warn!("NDI SDK not available — no SP-program output");
-        bus.set_connections(0);
-        return;
-    };
+fn spawn_program_thread(
+    ndi: Option<Arc<super::ndi_runtime::run::NdiShared>>,
+    bus: Arc<ProgramBus>,
+) {
+    if ndi.is_none() {
+        warn!("NDI SDK not available — SP-program has no NDI sender");
+    }
+    bus.set_connections(0);
     let no_thread = bus.clone();
     let spawned = std::thread::Builder::new()
         .name("program-output".into())
         .spawn(move || {
             crate::playback::pipeline_paced::request_high_res_timer();
-            let sender = match NdiSender::new_with_clocking(backend, PROGRAM_NDI_NAME, false, false)
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::error!(%e, "failed to create the SP-program NDI sender");
-                    bus.set_connections(0);
-                    return;
-                }
-            };
-            let mut out = ProgramOutput::fhd(sender)
+            let mut out = ProgramOutput::fhd_detached();
+            if let Some(ndi) = &ndi {
+                out = out.with_follow(super::ndi_runtime::holders::sender_follow(ndi));
+            }
+            let mut out = out
                 .with_audio_line(bus.audio_line().clone())
                 .with_max(bus.max().clone())
                 .with_video_clock(Box::new(super::program_max_send::SpinClock))

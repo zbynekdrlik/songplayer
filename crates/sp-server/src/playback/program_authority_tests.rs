@@ -216,13 +216,11 @@ async fn engine() -> PlaybackEngine {
         .await
         .unwrap();
     }
-    let (obs_tx, _) = broadcast::channel(16);
     let (resolume_tx, _) = mpsc::channel(64);
     let (ws_tx, _) = broadcast::channel::<ServerMsg>(64);
     let mut engine = PlaybackEngine::new(PlaybackEngineConfig {
         pool,
         cache_dir: std::path::PathBuf::from("/tmp/test-cache-authority"),
-        obs_event_tx: obs_tx,
         obs_cmd_tx: None,
         resolume_tx,
         ws_event_tx: ws_tx,

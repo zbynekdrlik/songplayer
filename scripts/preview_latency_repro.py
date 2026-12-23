@@ -14,10 +14,11 @@ TCP listeners exactly like `run_child`:
   (``--source testsrc2`` puts a detailed lavfi picture under it);
 * the video feeder is a 1:1 port of `preview_video_clock.rs` (#221 A1):
   nothing is written until a NEW frame arrives; each 40 ms slot of the
-  MONOTONIC clock takes the newest frame that arrived by its decision (half a
+  MEDIA clock (`preview_media_clock.rs`, #387: the monotonic clock without
+  what a gap lasts past 500 ms, ``--gap fill`` = with it) takes the newest frame that arrived by its decision (half a
   slot late); during a pause NOTHING is written, so the encoder starves; the
-  next frame fills the slots decided before it arrived with the last one (at
-  most 250), then takes its own slot. The encoder reads it at
+  next frame fills the slots decided before it arrived with the last one,
+  then takes its own slot. The encoder reads it at
   `-framerate 25` with NO wall-clock stamp; frame 0 is the origin the audio
   aligns to;
 * the audio feeder is a 1:1 port of `spawn_audio_feeder`: preroll
@@ -51,6 +52,11 @@ pause (``pause_last_new_picture_emit_s``, the #221 E2E bound is 3 s in the
 browser), and the E2E's own criterion: how often the WHOLE decoded 64x36
 picture changes after it (``pause_exact_picture_changes_after_last_new``;
 a repeated picture is re-encoded and breathes, a starved encoder shows 0).
+``--pause-ms M`` plays on after M ms and reports what the encoder then sends
+(#387): the burst, every fragment's size, and the round trips the shim would
+measure on a ``--link-kbps`` link when its viewer connects at the resume.
+``--dump`` keeps the timed fragments for a replay to a real browser. A
+``--switch-at`` after the resume checks the A/V placement across the pause.
 ``--step-ms S --step-at A`` steps the ffmpeg child's WALL clock by S ms at A s
 (an LD_PRELOAD shim over ``clock_gettime(CLOCK_REALTIME)`` / ``gettimeofday``,
 compiled with ``cc`` into ``--workdir``), like the box's nightly UTC step
@@ -105,7 +111,7 @@ RATE = 48_000
 PREVIEW_FPS = 25  # preview_video_clock.rs
 FRAME_US = 40_000
 DECIDE_LATE_US = 20_000
-MAX_GAP_FILL_SLOTS = 250
+GAP_HOLD_US = 500_000  # preview_media_clock.rs
 MARK_W, MARK_H = 160, 90  # the top-left block carrying the seam tick in its luma
 
 
@@ -161,8 +167,10 @@ class Shared:
     audio_feeder_start: float = 0.0
     switch_wall: float = 0.0
     pause_wall: float = 0.0
+    resume_wall: float = 0.0
+    init_wall: float = 0.0
     step_wall: float = 0.0
-    restart_requested: bool = False
+    media: "MediaClock | None" = None
     video_stats: list = field(default_factory=lambda: [0, 0, 0, 0])  # written, repeated, skipped, max_burst
     silence_written_frame: int = -1  # written_frames when the first silent CONTENT frame was written
     written_frames: int = 0
@@ -176,13 +184,15 @@ class Shared:
 
 
 def seam(sh: Shared, vq: queue.Queue, aq: queue.Queue, fps: float, switch_at: float,
-         stall_every: float, stall_ms: int, pause_at: float, pictures: list) -> None:
+         stall_every: float, stall_ms: int, pause_at: float, pause_ms: int,
+         pictures: list) -> None:
     """The decode seam: one video frame + one audio block per tick, drop-on-full.
 
     With ``stall_every`` > 0 the seam STALLS for ``stall_ms`` every
     ``stall_every`` seconds and then catches up by emitting the missed ticks
     back-to-back — the loaded-box decode hiccup + catch-up burst (#184 G2).
-    From ``pause_at`` s (> 0) on it offers nothing: the pipeline's pause.
+    From ``pause_at`` s (> 0) on it offers nothing: the pipeline's pause, which
+    ends after ``pause_ms`` (0 = never).
     ``pictures`` (``--source``) are detailed NV12 frames played in a loop under
     the marker; empty = a flat black frame."""
     flat = bytes([16]) * (OUT_W * OUT_H) + bytes([128]) * (OUT_W * OUT_H // 2)
@@ -204,7 +214,10 @@ def seam(sh: Shared, vq: queue.Queue, aq: queue.Queue, fps: float, switch_at: fl
         if pause_at > 0 and sh.audio_feeder_start and time.monotonic() - sh.audio_feeder_start >= pause_at:
             if not sh.pause_wall:
                 sh.pause_wall = time.monotonic()
-            continue
+            if pause_ms <= 0 or time.monotonic() - sh.pause_wall < pause_ms / 1000:
+                continue
+            if not sh.resume_wall:
+                sh.resume_wall = nxt = time.monotonic()
         n += 1
         f = bytearray(pictures[n % len(pictures)] if pictures else flat)
         # the tick in the marker block's luma (x264 encodes a change)
@@ -212,7 +225,7 @@ def seam(sh: Shared, vq: queue.Queue, aq: queue.Queue, fps: float, switch_at: fl
         for row in range(MARK_H):
             f[row * OUT_W:row * OUT_W + MARK_W] = bytes([luma]) * MARK_W
         try:
-            vq.put_nowait(bytes(f))
+            vq.put_nowait((time.monotonic(), bytes(f)))  # stamped at the tap
         except queue.Full:
             sh.video_drops += 1  # drop-on-full, like StreamShared::offer_video
         carry += block_frames_f
@@ -233,14 +246,85 @@ def seam(sh: Shared, vq: queue.Queue, aq: queue.Queue, fps: float, switch_at: fl
             sh.audio_drops += 1  # drop-on-full, like StreamShared::offer_audio
 
 
+class MediaClock:
+    """1:1 port of `preview_media_clock.rs::MediaClock` (#387): the monotonic
+    clock with every canvas-less gap cut to its first GAP_HOLD_US. Both feeders
+    count their input on it, so a pause is written into neither. A write that
+    BLOCKS is no gap (``writing``): ffmpeg reads no video while it opens and
+    probes its audio input, and a clock frozen then would hold back the very
+    audio it waits for (a deadlock, 10 of 36 starts here). It does not freeze
+    before the child's first ``output`` either: a pause in the first ~0.4 s
+    would leave ffmpeg without the ~1.3 s of audio its init needs. ``hold_us``
+    None never cuts a gap: the feeders before #387 (``--gap fill``)."""
+
+    def __init__(self, hold_us):
+        self.hold_us = float("inf") if hold_us is None else hold_us
+        self.seg = None  # (froze_us, media_us, resumed_us, last_us)
+        self.is_writing = False
+        self.has_output = False
+        self.skipped_us = 0
+        self.base = time.monotonic()
+        self.lock = threading.Lock()
+
+    def edge_us(self):
+        """When the clock freezes unless a canvas comes."""
+        if self.is_writing or not self.has_output:
+            return float("inf")
+        return self.seg[3] + self.hold_us
+
+    def output(self, at_us: int):
+        with self.lock:
+            self.has_output = True
+            if self.seg is not None:
+                self.seg = (*self.seg[:3], max(self.seg[3], at_us))
+
+    def writing(self):
+        with self.lock:
+            self.is_writing = True
+
+    def written(self, at_us: int):
+        with self.lock:
+            self.is_writing = False
+            froze, media, resumed, last = self.seg
+            self.seg = (froze, media, resumed, max(last, at_us))
+
+    def canvas(self, at_us: int):
+        with self.lock:
+            if self.seg is None:
+                self.seg = (at_us, at_us, at_us, at_us)
+                return
+            froze, media, resumed, last = self.seg
+            edge = self.edge_us()
+            if at_us > edge:
+                self.skipped_us += at_us - edge
+                froze, media, resumed = edge, media + edge - resumed, at_us
+            self.seg = (froze, media, resumed, max(last, at_us))
+
+    def media_us(self, t_us: int) -> int:
+        with self.lock:
+            if self.seg is None:
+                return t_us
+            froze, media, resumed, _last = self.seg
+            if t_us >= resumed:
+                return media + min(t_us, self.edge_us()) - resumed
+            return media - max(0, froze - t_us)
+
+    def us(self, t: float) -> int:
+        return max(0, int((t - self.base) * 1_000_000))
+
+    def at(self, t: float) -> int:
+        return self.media_us(self.us(t))
+
+
 class VideoClock:
     """1:1 port of `preview_video_clock.rs::VideoClock` (#221 A1): nothing is
     written until a NEW canvas arrives; a canvas belongs to the first slot
     decided (half a slot after its time) at or after its ARRIVAL; with none (a
     pause) nothing is written, so the encoder starves and the picture holds
     pixel-exact; the next canvas first fills the slots decided before it
-    arrived with the last written one (at most MAX_GAP_FILL_SLOTS, a longer gap
-    ends the encoder run), then takes its own slot once it is decided. The
+    arrived with the last written one, then takes its own slot once it is
+    decided. Its times are MediaClock times, so a fill is at most 13 slots (the
+    10 s bound on what a BLOCKED write leaves is not ported). The
     newest canvas for a slot replaces the pending one; a pending canvas whose
     slot was decided before a newer one arrived stays (review round 3)."""
 
@@ -274,18 +358,12 @@ class VideoClock:
             return None
         return self.slot_of(self.pending[0][1])
 
-    def must_restart(self) -> bool:
-        slot = self.pending_slot()
-        return slot is not None and slot > self.written + MAX_GAP_FILL_SLOTS
-
     def take_due(self, now_us: int):
         if not self.pending:
             return None
         if self.start_us is None:
             self.start_us = self.pending[0][1]
         slot = self.pending_slot()
-        if self.must_restart():  # the one bound predicate, as in the Rust
-            return None
         fill = slot - self.written
         if fill > 0 and self.last is not None:
             self.written += fill
@@ -318,37 +396,36 @@ def next_frame(vq: queue.Queue, timeout_s: float):
 
 
 def video_feeder(sh: Shared, sock: socket.socket, vq: queue.Queue) -> None:
-    """Port of `preview_video_clock.rs::spawn_video_feeder` on the monotonic clock."""
-    base = time.monotonic()
+    """Port of `preview_video_clock.rs::spawn_video_feeder` on the media clock."""
+    media = sh.media
 
     def us() -> int:
-        return int((time.monotonic() - base) * 1_000_000)
+        return media.at(time.monotonic())
 
     clock = VideoClock()
     while not sh.stop.is_set():
         fr = next_frame(vq, clock.wait_us(us()) / 1e6)
         while fr is not None:  # every canvas that came (the newest for a slot wins)
-            clock.offer(fr, us())
+            arrival, canvas = fr
+            media.canvas(media.us(arrival))
+            clock.offer(canvas, media.at(arrival))
             fr = next_frame(vq, 0)
         now = us()
-        if clock.must_restart():
-            print("video feeder: a gap over 10 s — production ends the encoder run here",
-                  file=sys.stderr)
-            sh.restart_requested = True
-            return
         while True:  # the gap's fill, then each canvas whose slot is decided
             due = clock.take_due(now)
             if due is None:
                 break
             canvas, n = due
+            media.writing()
             try:
                 for _ in range(n):
                     sock.sendall(canvas)
             except OSError as e:
                 print(f"video feeder: write failed ({e}) — child gone", file=sys.stderr)
                 return
+            media.written(media.us(time.monotonic()))
         if clock.start_us is not None and not sh.first_video_wall:
-            sh.first_video_wall = base + clock.start_us / 1e6  # frame 0's arrival: the origin
+            sh.first_video_wall = media.base + clock.start_us / 1e6  # frame 0's arrival: the origin
         sh.video_stats = [clock.written, clock.repeated, clock.skipped, clock.max_burst]
 
 
@@ -486,14 +563,17 @@ def g3_audio_feeder(sh: Shared, sock: socket.socket, aq: queue.Queue, lead_ms: i
     from collections import deque
     while not aq.empty():  # drop stale blocks queued before the connect
         aq.get_nowait()
-    gap_ms = 0 if not sh.first_video_wall else int((time.monotonic() - sh.first_video_wall) * 1000)
-    preroll = audio_preroll_samples(gap_ms, 0)  # the connect gap only — the lead is HELD
+    media = sh.media
     start = time.monotonic()
+    media_start = media.at(start)
+    gap_ms = 0 if not sh.first_video_wall else max(
+        0, media_start - media.us(sh.first_video_wall)) // 1000
+    preroll = audio_preroll_samples(gap_ms, 0)  # the connect gap only — the lead is HELD
     sh.audio_feeder_start = start
     tl = AudioTimeline(preroll // 2, lead_ms)
 
     def us(t: float) -> int:
-        return max(0, int((t - start) * 1_000_000))
+        return max(0, media.at(t) - media_start)
 
     held: deque = deque()
     contiguous = False  # the last write was tapped audio (not the preroll / a pad)
@@ -504,20 +584,22 @@ def g3_audio_feeder(sh: Shared, sock: socket.socket, aq: queue.Queue, lead_ms: i
             now_us = us(time.monotonic())
             wait_s = AFEED_POLL_S
             if held:
-                wait_s = min(AFEED_POLL_S, max(0.0, (tl.due_us(us(held[0][0])) - now_us) / 1e6))
+                wait_s = min(AFEED_POLL_S, max(0.0, (tl.due_us(held[0][0]) - now_us) / 1e6))
             try:
-                held.append(aq.get(timeout=wait_s) if wait_s > 0 else aq.get_nowait())
+                block = aq.get(timeout=wait_s) if wait_s > 0 else aq.get_nowait()
+                held.append((us(block[0]), *block[1:]))
             except queue.Empty:
                 pass
             while True:
                 try:
-                    held.append(aq.get_nowait())
+                    block = aq.get_nowait()
+                    held.append((us(block[0]), *block[1:]))
                 except queue.Empty:
                     break
             now_us = us(time.monotonic())
-            while held and tl.due_us(us(held[0][0])) <= now_us:
+            while held and tl.due_us(held[0][0]) <= now_us:
                 arrival, silent, block = held.popleft()
-                target = tl.block_target(us(arrival))
+                target = tl.block_target(arrival)
                 if not contiguous and target - written > SNAP_TOLERANCE_MS * FRAMES_PER_MS:
                     sock.sendall(bytes((target - written) * 8))  # snap after silence
                     sh.padded_frames += target - written
@@ -554,6 +636,9 @@ def read_boxes(sh: Shared, out) -> None:
         chunk = out.read1(65536)
         if not chunk:
             return
+        if not sh.media.has_output:
+            sh.media.output(sh.media.us(time.monotonic()))
+            sh.init_wall = time.monotonic()
         buf += chunk
         while len(buf) >= 8:
             size, typ = struct.unpack(">I4s", buf[:8])
@@ -689,10 +774,11 @@ def run(args) -> dict:
     env, step_file = step_env(args.workdir) if args.step_ms else (None, "")
     child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=env)
+    sh.media = MediaClock(GAP_HOLD_US if args.gap == "skip" and args.feeder == "g3" else None)
     vq: queue.Queue = queue.Queue(VIDEO_CHANNEL_CAP)
     aq: queue.Queue = queue.Queue(AUDIO_CHANNEL_CAP)
     for target, targs in ((seam, (sh, vq, aq, args.fps, args.switch_at, args.stall_every,
-                                  args.stall_ms, args.pause_at, source_pictures(args))),
+                                  args.stall_ms, args.pause_at, args.pause_ms, source_pictures(args))),
                           (read_boxes, (sh, child.stdout))):
         threading.Thread(target=target, args=targs, daemon=True).start()
     vl.settimeout(5)
@@ -786,6 +872,52 @@ def pause_metrics(sh: Shared, args, path: str, frags: list, vtid: int, onset) ->
     }
 
 
+def link_replay(frags: list, join: float, end: float, kbps: int, latency_ms: int,
+                other_kbps: int) -> dict:
+    """#387: a viewer that connects at ``join`` on a ``kbps`` link: its fragments
+    ``(leave_wall, bytes)`` and the page's other traffic (``other_kbps``, sent
+    ten times a second) go through ONE first-in first-out link, and the shim's
+    1 Hz ping comes back behind whatever is queued. Gives the round trips and
+    when `shouldReconnect` (two in a row over 3 s) fires."""
+    events = [(w, n, None) for w, n in frags if w >= join]
+    events += [(join + k / 10, other_kbps * 1000 / 8 / 10, None)
+               for k in range(int((end - join) * 10))]
+    events += [(join + k + latency_ms / 2000, 0, join + k) for k in range(1, int(end - join))]
+    free = join
+    rtts = []
+    for at, size, ping in sorted(events, key=lambda e: (e[0], e[1])):
+        free = max(free, at) + size * 8 / (kbps * 1000)
+        if ping is not None:
+            rtts.append((round(free + latency_ms / 2000 - join, 2),
+                         round(free + latency_ms / 2000 - ping, 2)))
+    fired = next((b[0] for a, b in zip(rtts, rtts[1:]) if a[1] > 3 and b[1] > 3), None)
+    return {"rtt_s": [r for _, r in rtts], "rtt_max_s": max(r for _, r in rtts),
+            "reconnect_after_join_s": fired}
+
+
+def resume_metrics(sh: Shared, args) -> dict:
+    """#387: what the encoder sends a viewer that watches on after a pause."""
+    sizes = [(w, len(m) + len(d)) for w, m, d in sh.fragments]
+    end = sizes[-1][0]
+    t0 = sh.resume_wall
+    before = [n for w, n in sizes if w < sh.pause_wall]
+    return {
+        "resume_pause_s": round(t0 - sh.pause_wall, 2),
+        "init_after_first_frame_s": round(sh.init_wall - sh.first_video_wall, 2),
+        "init_minus_resume_s": round(sh.init_wall - t0, 2),
+        "steady_kbit_s": (round(sum(before[2:]) * 8 / 1000 / (len(before[2:]) * 0.5))
+                          if before[2:] else None),
+        "burst_first_1s_fragments_kbytes": [
+            sum(1 for w, _ in sizes if t0 <= w < t0 + 1),
+            round(sum(n for w, n in sizes if t0 <= w < t0 + 1) / 1000)],
+        "first_2s_kbytes": round(sum(n for w, n in sizes if t0 <= w < t0 + 2) / 1000),
+        "fragments_after_resume": [[round(w - t0, 2), n] for w, n in sizes if w >= t0][:24],
+        "media_skipped_ms": sh.media.skipped_us // 1000,
+        "link": link_replay(sizes, t0, end, args.link_kbps, args.link_latency_ms,
+                            args.link_other_kbps),
+    }
+
+
 def analyse(sh: Shared, args, eff_sndbuf: int, stderr: str) -> dict:
     tracks = parse_init(sh.init)
     atid = next(t for t, d in tracks.items() if d["handler"] == "soun")
@@ -814,7 +946,7 @@ def analyse(sh: Shared, args, eff_sndbuf: int, stderr: str) -> dict:
             onset = first_audio + k * win / RATE
             break
     t_sw = sh.switch_wall
-    video_media_at_switch = t_sw - sh.first_video_wall
+    video_media_at_switch = (sh.media.at(t_sw) - sh.media.us(sh.first_video_wall)) / 1e6
     res = {
         "ffmpeg": subprocess.run([args.ffmpeg, "-version"], capture_output=True, text=True,
                                  check=True).stdout.splitlines()[0][:40],
@@ -833,6 +965,13 @@ def analyse(sh: Shared, args, eff_sndbuf: int, stderr: str) -> dict:
     }
     if sh.pause_wall:
         res.update(pause_metrics(sh, args, path, frags, vtid, onset))
+    if sh.resume_wall:
+        res.update(resume_metrics(sh, args))
+        if args.dump:  # for replaying the stream to a real browser
+            with open(args.dump, "w") as fh:
+                json.dump({"init": sh.init.hex(), "pause_s": sh.pause_wall - sh.resume_wall,
+                           "fragments": [[w - sh.resume_wall, (m + d).hex()]
+                                         for w, m, d in sh.fragments]}, fh)
     if t_sw and onset is not None:
         res["video_media_at_switch_s"] = round(video_media_at_switch, 3)
         res["content_shift_s"] = round(onset - video_media_at_switch, 3)
@@ -866,6 +1005,9 @@ def main() -> int:
                    help="SO_SNDBUF on the audio socket (0 = OS default)")
     p.add_argument("--feeder", choices=["g2", "g3"], default="g2",
                    help="g2 = the shipped 0.65.0-dev.15 feeder, g3 = the lead held in the feeder")
+    p.add_argument("--gap", choices=["skip", "fill"], default="skip",
+                   help="g3 only. skip = a gap over 500 ms is written into neither input (#387); "
+                        "fill = written into both at once on resume (until 0.118)")
     p.add_argument("--stall-every", type=float, default=0.0,
                    help="seam stall period in s (0 = a steady seam)")
     p.add_argument("--stall-ms", type=int, default=0, help="seam stall length, then a burst")
@@ -879,6 +1021,16 @@ def main() -> int:
     p.add_argument("--pause-at", type=float, default=0.0,
                    help="seconds after the audio feeder starts when the seam stops offering "
                         "(the pipeline's pause; 0 = never)")
+    p.add_argument("--pause-ms", type=int, default=0,
+                   help="play on after a pause this long (0 = the pause never ends); reports what "
+                        "the encoder sends then and the round trip it gives on the --link")
+    p.add_argument("--link-kbps", type=int, default=1000, help="the viewer's link (#387)")
+    p.add_argument("--link-latency-ms", type=int, default=100)
+    p.add_argument("--link-other-kbps", type=int, default=64,
+                   help="what the dashboard's own polls take of the link (#387: 64 gzipped)")
+    p.add_argument("--dump", default="",
+                   help="with --pause-ms: write the init and the fragments, timed from the "
+                        "resume, to this JSON file")
     p.add_argument("--step-ms", type=int, default=0,
                    help="step the ffmpeg child's wall clock by this many ms (0 = never)")
     p.add_argument("--step-at", type=float, default=6.0,

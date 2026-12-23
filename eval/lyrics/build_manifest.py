@@ -10,7 +10,7 @@ user to bucket them into the 6 manifest categories, and writes
 
 Usage:
     python eval/lyrics/build_manifest.py \\
-        --songplayer-url http://10.77.9.201:8920 \\
+        --songplayer-url http://10.77.9.21:8920 \\
         --out eval/lyrics/manifest.json
 """
 
@@ -209,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--songplayer-url",
-        default="http://10.77.9.201:8920",
+        default="http://10.77.9.21:8920",
         help="Base URL of the production SongPlayer HTTP API.",
     )
     p.add_argument(

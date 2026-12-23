@@ -239,11 +239,13 @@ fn the_status_shows_every_stamp_it_carries_on_the_wire() {
     core.select_initial(SRC);
     let idle = core.status().on_wire(&fleet);
     assert_eq!(idle.health.last_stamp_100ns, 0, "none yet stays none");
+    assert_eq!(idle.health.last_wire_stamp_100ns, 0);
     assert_eq!(idle.cut_boundary_100ns, None);
     assert_eq!(idle.transition.active, None);
     let mut st = core.status();
     st.cut_boundary_100ns = Some(b(3));
     st.health.last_stamp_100ns = b(2);
+    st.health.last_wire_stamp_100ns = b(1);
     st.transition.active = Some(ActiveWindow {
         from: Some(SRC),
         to: 5,
@@ -255,6 +257,7 @@ fn the_status_shows_every_stamp_it_carries_on_the_wire() {
     let wire = st.on_wire(&fleet);
     assert_eq!(wire.cut_boundary_100ns, Some(b(10)), "7 slots relabelled");
     assert_eq!(wire.health.last_stamp_100ns, b(9));
+    assert_eq!(wire.health.last_wire_stamp_100ns, b(8));
     assert_eq!(
         wire.transition.active.map(|w| w.start_boundary_100ns),
         Some(b(11))

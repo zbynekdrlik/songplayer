@@ -155,6 +155,7 @@ fn output(id: &str, enabled: bool, sent: u64, dropped: u64) -> OutputStatus {
         gain_limited_frames: 0,
         latency_ms: 83.4,
         device_latency_ms: None,
+        margin_us: None,
         blocks_sent: sent,
         blocks_dropped: dropped,
         vban: None,
@@ -174,6 +175,9 @@ fn vban_status(late_events: Vec<VbanLateEvent>) -> VbanStatus {
         send_errors: 2,
         blocks_dropped: 1,
         blocks_substituted: 5,
+        late_blocks: 6,
+        thin_margins: 7,
+        margin_us: None,
         late_sends: 40,
         late_max_us: 12_001,
         late_events,
@@ -208,6 +212,8 @@ fn a_vban_output_loses_its_drops_substitutions_and_send_errors_and_risks_a_late_
                 Counter::loss(kinds::BLOCKS_DROPPED, 1),
                 Counter::loss(kinds::BLOCKS_SUBSTITUTED, 5),
                 Counter::loss(kinds::SEND_ERROR, 2),
+                Counter::loss(kinds::LATE_BLOCKS, 6),
+                Counter::risk(kinds::THIN_MARGIN, 7),
             ],
             events: vec![Event {
                 kind: kinds::LATE_PACKET,
@@ -283,6 +289,7 @@ fn a_dante_output_loses_its_missed_blocks_and_a_pump_within_its_margin_is_no_ris
         pump_missed: 21,
         pump_late: 22,
         pump_overruns: 23,
+        tx_send_errors: 24,
         ..DanteFigures::default()
     };
     let out = OutputStatus {
@@ -297,6 +304,7 @@ fn a_dante_output_loses_its_missed_blocks_and_a_pump_within_its_margin_is_no_ris
         vec![
             Counter::loss(kinds::BLOCKS_DROPPED, 3),
             Counter::loss(kinds::PUMP_MISSED, 21),
+            Counter::loss(kinds::TX_SEND_ERROR, 24),
             Counter::risk(kinds::PUMP_OVERRUN, 23),
         ]
     );
@@ -339,6 +347,8 @@ fn an_asio_output_loses_its_faults_risks_its_late_callbacks_and_its_host_down_is
         late_callbacks: 16,
         overloads: 17,
         fast_callbacks: 18,
+        late_blocks: 19,
+        thin_margins: 21,
         reason_code: Some(HOST_DOWN_CODE),
         ..AsioStatus::default()
     };
@@ -352,6 +362,8 @@ fn an_asio_output_loses_its_faults_risks_its_late_callbacks_and_its_host_down_is
             counters: vec![
                 Counter::loss(kinds::BLOCKS_DROPPED, 3),
                 Counter::loss(kinds::UNDERRUN, 11),
+                Counter::loss(kinds::LATE_BLOCKS, 19),
+                Counter::risk(kinds::THIN_MARGIN, 21),
                 Counter::loss(kinds::HARD_RECENTRE, 12),
                 Counter::loss(kinds::RESET, 13),
                 Counter::loss(kinds::RESYNC, 14),

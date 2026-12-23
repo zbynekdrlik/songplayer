@@ -78,7 +78,7 @@ pub fn picture(id: u64, width: u32, height: u32, stride: u32, data: &[u8]) -> Si
         height,
         stride,
         data,
-        whole: false,
+        place: sp_core::fit::Place::Target,
         gain_q8: 256,
     })
 }

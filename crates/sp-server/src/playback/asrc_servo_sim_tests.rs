@@ -9,11 +9,12 @@
 //! skips at most one block per call) and counted in the observation as
 //! pending. The observation counts the splice's 5 ms hold as buffered, as
 //! the worker does (`asio_out.rs`: the ring + `Splice::held_frames`), while
-//! the card plays only the ring: its cushion is ~61.7 ms, not the target's
-//! 66.7 (review round 2: without the hold the harness had 5 ms more cushion
-//! than the worker, and fewer underruns). The card's underrun frames reach
-//! the servo as the worker counts them: a whole buffer per short callback
-//! once the first block primed the ring. A clock step shifts the program
+//! the card plays only the ring: ~61.7 ms, not the target's 66.7 (review
+//! round 2). Between two blocks the worker wakes as it asked to, up to 1 ms
+//! late, and puts silence behind a ring about to run dry
+//! (`asio_state::conceal_frames`, #289), unless the stall is its own. Here
+//! the blocks come at their boundary (a fill, the NDI input); a playlist's
+//! come a slot ahead (`asrc_servo_sim_tests_ahead.rs`). A clock step shifts the program
 //! timeline against the card at `step_at_s` (forward = the program catches
 //! up, backward = it pauses); a dropped buffer is one callback the host
 //! missed; `buffer_after` makes the card call back with another size from
@@ -29,23 +30,19 @@
 //! a +33 ms step (a date step's forward remainder) at three window phases,
 //! the pessimistic 10–33 ms hand-off with clumps (the stress case), a
 //! callback period that changes mid-run, a dropped buffer, a 100 ms step, a
-//! 150 ms worker stall at four phases of the slot — except the ring-limit
-//! cases, which force exactly one: a missing boundary (−33 ms, under the
-//! floor of the splice's hold + one slot since the main session's ruling,
-//! #233 comment 6056680979, Q2), a 300 ms stall at four phases and a 100 ms
-//! pause. The excess an underrun leaves is kept as cushion (Q1), up to one
-//! slot. A stall near 200 ms sits at the ring's
-//! limit: it leaves 4 slots over the target or just under, by phase (the
-//! model: none at 500.0 / 500.011 / 500.022 / 500.033 s, one at 500.03 s),
-//! so no test pins it. A +33 ms step is back within ±2 ms of the target in
+//! 150 and a 300 ms worker stall at four phases of the slot, a 100 ms
+//! pause — except a missing boundary (−33 ms, under `floor_100ns`): exactly
+//! one. No late block's lag is kept or skipped (#289, 6860359169).
+//! A +33 ms step is back within ±2 ms of the target in
 //! at most 145.4 s (≤ 150 s asked): 60 s ramping to 300 ppm at 5 ppm/s, a
 //! cruise, the stop curve. Every figure pinned here comes from a scratch
 //! model of this file and the servo (`rust-workspace.md`, deriving pins),
 //! whose run of the old cases matched their earlier pins exactly.
 
 use super::*;
+use crate::playback::asio_state::{conceal_frames, conceal_wait_100ns};
 
-struct Lcg(u64);
+pub(super) struct Lcg(u64);
 
 impl Lcg {
     fn unit(&mut self) -> f64 {
@@ -59,7 +56,7 @@ impl Lcg {
 
 /// How late each block is handed over.
 #[derive(Clone, Copy)]
-enum Lateness {
+pub(super) enum Lateness {
     /// Uniform over `[0, jitter_s]` (one draw).
     Uniform,
     /// SP-program's hand-off as MEASURED over 4 h (#233 comment 6056680979,
@@ -76,30 +73,44 @@ enum Lateness {
     /// (the audio is not there yet); the excess each such underrun leaves is
     /// kept as cushion (Q1), so the next late block finds the ring fuller.
     Realistic,
-    /// The same, but every late block within the cushion: singles 40–56 ms,
-    /// clumps of 2 only (a slot + 0–20 ms).
+    /// The same, but every late block within the ring of a source that is
+    /// not ahead (~61.7 ms, less the 7.3 ms a 512-frame card's silence
+    /// starts before it is dry): singles 40–52 ms, clumps of 2 only (a slot
+    /// + 0–18 ms).
     Absorbable,
+    /// [`Lateness::Measured`] over the ASIO host's pipe: up to 1 ms more.
+    Piped,
+    /// [`Lateness::Measured`], and one block in 900 up to 40 ms late.
+    Singles,
 }
 
 #[derive(Clone, Copy)]
-struct Case {
-    rate: f64,
-    buffer: u64,
-    card_ppm: f64,
-    jitter_s: f64,
-    lateness: Lateness,
-    step_s: f64,
-    step_at_s: f64,
-    drop_at_s: Option<f64>,
+pub(super) struct Case {
+    pub(super) rate: f64,
+    pub(super) buffer: u64,
+    pub(super) card_ppm: f64,
+    pub(super) jitter_s: f64,
+    pub(super) lateness: Lateness,
+    pub(super) step_s: f64,
+    pub(super) step_at_s: f64,
+    pub(super) drop_at_s: Option<f64>,
     /// The worker stalls from this boundary (s) for `stall_s`: those blocks
     /// are all handled at its end, back to back.
-    stall_at_s: Option<f64>,
-    stall_s: f64,
+    pub(super) stall_at_s: Option<f64>,
+    pub(super) stall_s: f64,
+    /// The stall is the hand-off's: the worker itself wakes on through it.
+    pub(super) worker_awake: bool,
+    /// How long before its boundary a block is handed over (#289: a slot).
+    pub(super) lead_s: f64,
+    /// From / to these seconds the source hands its blocks at their
+    /// boundary (a cut to the NDI input, a pause's fills).
+    pub(super) at_boundary: Option<(f64, f64)>,
+    pub(super) target_100ns: i64,
     /// From this second on the card calls back with this many frames.
-    buffer_after: Option<(f64, u64)>,
+    pub(super) buffer_after: Option<(f64, u64)>,
 }
 
-const SNV: Case = Case {
+pub(super) const SNV: Case = Case {
     rate: 96_000.0,
     buffer: 128,
     card_ppm: 0.0,
@@ -110,28 +121,41 @@ const SNV: Case = Case {
     drop_at_s: None,
     stall_at_s: None,
     stall_s: 0.0,
+    worker_awake: false,
+    lead_s: 0.0,
+    at_boundary: None,
+    target_100ns: BASE_LATENCY_100NS,
     buffer_after: None,
 };
-const RUN_S: f64 = 900.0;
-const SLOT_S: f64 = SLOT_100NS as f64 / 1e7;
+pub(super) const RUN_S: f64 = 900.0;
+pub(super) const SLOT_S: f64 = SLOT_100NS as f64 / 1e7;
 
 impl Lcg {
+    /// SP-program's measured hand-off ([`Lateness::Measured`]), s.
+    fn measured(&mut self) -> f64 {
+        let band = self.unit();
+        let v = self.unit();
+        if band < 0.5 {
+            0.000_030 + v * 0.000_040
+        } else if band < 0.99 {
+            0.000_070 + v * 0.000_071
+        } else if band < 0.999 {
+            0.000_141 + v * 0.000_101
+        } else {
+            0.000_242 + v * (0.009_36 - 0.000_242)
+        }
+    }
+
     /// One block's lateness (s), drawn as the case says.
     fn lateness(&mut self, c: &Case) -> f64 {
         match c.lateness {
             Lateness::Uniform => self.unit() * c.jitter_s,
-            Lateness::Measured => {
-                let band = self.unit();
-                let v = self.unit();
-                if band < 0.5 {
-                    0.000_030 + v * 0.000_040
-                } else if band < 0.99 {
-                    0.000_070 + v * 0.000_071
-                } else if band < 0.999 {
-                    0.000_141 + v * 0.000_101
-                } else {
-                    0.000_242 + v * (0.009_36 - 0.000_242)
-                }
+            Lateness::Measured => self.measured(),
+            Lateness::Piped => self.measured() + self.unit() * 0.001,
+            Lateness::Singles => {
+                let normal = self.measured();
+                let (e, v) = (self.unit(), self.unit());
+                if e < 1.0 / 900.0 { v * 0.040 } else { normal }
             }
             Lateness::Realistic => {
                 let normal = 0.010 + self.unit() * 0.023;
@@ -150,9 +174,9 @@ impl Lcg {
                 let normal = 0.010 + self.unit() * 0.023;
                 let e = self.unit();
                 if e < 1.0 / 900.0 {
-                    0.040 + self.unit() * 0.016
+                    0.040 + self.unit() * 0.012
                 } else if e < 1.0 / 900.0 + 1.0 / 1800.0 {
-                    SLOT_S + self.unit() * 0.020
+                    SLOT_S + self.unit() * 0.018
                 } else {
                     normal
                 }
@@ -162,38 +186,38 @@ impl Lcg {
 }
 
 #[derive(Debug, Default)]
-struct Outcome {
-    underruns: u64,
-    max_abs_ppm: f64,
-    final_ppm: f64,
-    worst_slew_excess: f64,
-    hard_recentres: u64,
-    worst_latency_err_ms: f64,
+pub(super) struct Outcome {
+    pub(super) underruns: u64,
+    pub(super) max_abs_ppm: f64,
+    pub(super) final_ppm: f64,
+    pub(super) worst_slew_excess: f64,
+    pub(super) hard_recentres: u64,
+    pub(super) worst_latency_err_ms: f64,
     /// Re-centres asked while a skip was still running (a skip asked twice).
-    asked_while_pending: u64,
+    pub(super) asked_while_pending: u64,
     /// The last block after the step whose latency was more than 2 ms off
     /// the target, s after the step (`None`: none was).
-    out_of_band_s: Option<f64>,
+    pub(super) out_of_band_s: Option<f64>,
     /// The correction's largest distance from the card after [`SETTLED_S`]
     /// (a kick shows here; the final value alone hides it).
-    max_off_card_ppm: f64,
+    pub(super) max_off_card_ppm: f64,
     /// The same after [`STEADY_S`]: the steady state.
-    max_off_card_steady_ppm: f64,
-    /// The largest cushion the servo kept (ms).
-    max_cushion_ms: f64,
-    /// The cushion and the latency error (ms) at the last block.
-    final_cushion_ms: f64,
-    final_err_ms: f64,
+    pub(super) max_off_card_steady_ppm: f64,
+    /// The latency error (ms) at the last block, and its largest value.
+    pub(super) final_err_ms: f64,
+    pub(super) max_err_ms: f64,
+    /// The silences the worker made for blocks that had not come.
+    pub(super) silences: u64,
 }
 
 /// The rate is locked (60 s) and the correction has slewed to it by then.
-const SETTLED_S: f64 = 120.0;
+pub(super) const SETTLED_S: f64 = 120.0;
 /// Past the lock's early spread (the regression's span is still short).
-const STEADY_S: f64 = 300.0;
+pub(super) const STEADY_S: f64 = 300.0;
 
 /// The card: frames waiting, frames taken, the next callback (s), the one
-/// callback to drop, and the underrun frames the worker reports (a whole
-/// buffer per short callback, once the first block primed the ring).
+/// callback to drop; and the worker's side of it between two blocks: its
+/// clock, and whether it plays a late block's silence.
 struct Card {
     c: Case,
     fill: f64,
@@ -201,7 +225,8 @@ struct Card {
     next_cb: f64,
     dropped: bool,
     primed: bool,
-    underrun_frames: u64,
+    silent: bool,
+    wake: Lcg,
 }
 
 impl Card {
@@ -226,19 +251,40 @@ impl Card {
                 if self.next_cb > 3.0 {
                     out.underruns += 1;
                 }
-                if self.primed {
-                    self.underrun_frames += buffer;
-                }
                 self.fill = 0.0;
                 self.consumed += buffer;
             }
             self.next_cb += period;
         }
     }
+
+    /// The worker waits for a block from `from` to `until` (s) with none:
+    /// it wakes when it asked to, up to 1 ms late, and makes the silence.
+    fn wait(&mut self, from: f64, until: f64, out: &mut Outcome) {
+        let mut now = from;
+        // A 0.5 ms shortest wait bounds the loop.
+        for _ in 0..10_000 {
+            let ring = self.fill.floor() as usize;
+            let buffer = self.c.buffer as u32;
+            now += conceal_wait_100ns(ring, buffer, self.c.rate) as f64 / 1e7;
+            now += self.wake.unit() * 0.001;
+            if now >= until {
+                break;
+            }
+            self.run_until(now, out);
+            let silence = conceal_frames(self.fill.floor() as usize, buffer, self.c.rate);
+            if silence > 0 {
+                out.silences += u64::from(!self.silent);
+                self.silent = true;
+                self.fill += silence as f64;
+            }
+        }
+        self.run_until(until, out);
+    }
 }
 
-fn run(c: Case) -> Outcome {
-    let mut servo = Servo::new(c.rate, BASE_LATENCY_100NS).with_callback_frames(c.buffer as u32);
+pub(super) fn run(c: Case) -> Outcome {
+    let mut servo = Servo::new(c.rate, c.target_100ns).with_callback_frames(c.buffer as u32);
     let mut rng = Lcg(7);
     let mut card = Card {
         c,
@@ -247,7 +293,8 @@ fn run(c: Case) -> Outcome {
         next_cb: 0.0,
         dropped: false,
         primed: false,
-        underrun_frames: 0,
+        silent: false,
+        wake: Lcg(11),
     };
     let mut out = Outcome::default();
     let (mut carry, mut last_handled, mut shift, mut stepped) = (0.0f64, 0.0f64, 0.0f64, false);
@@ -263,16 +310,27 @@ fn run(c: Case) -> Outcome {
             shift -= c.step_s;
             stepped = true;
         }
-        let mut handled = (stamp_s + 0.5 + shift + rng.lateness(&c)).max(last_handled);
+        let ahead = match c.at_boundary {
+            Some((from, to)) if (from..to).contains(&stamp_s) => 0.0,
+            _ => c.lead_s,
+        };
+        let on_time = stamp_s - ahead;
+        let mut handled = (on_time + 0.5 + shift + rng.lateness(&c)).max(last_handled);
+        let mut asleep = false;
         if let Some(at) = c.stall_at_s
-            && (at..at + c.stall_s).contains(&stamp_s)
+            && (at..at + c.stall_s).contains(&on_time)
         {
             handled = handled.max(at + c.stall_s + 0.5 + shift);
+            asleep = !c.worker_awake;
         }
         if handled > RUN_S {
             break;
         }
-        card.run_until(handled, &mut out);
+        if card.primed && !asleep {
+            card.wait(last_handled, handled, &mut out);
+        } else {
+            card.run_until(handled, &mut out);
+        }
         last_handled = handled;
         let wall_s = handled - 0.5 - shift;
         let handled_100ns = (wall_s * 1e7).round() as i64;
@@ -282,12 +340,12 @@ fn run(c: Case) -> Outcome {
             buffered_frames: card.fill.floor() as u64 + hold,
             pending_skip_frames: pending,
             consumed_frames: card.consumed,
-            underrun_frames: card.underrun_frames,
+            silent: std::mem::take(&mut card.silent),
         });
         card.primed = true;
         let latency_s = (card.fill + hold as f64 - pending as f64) / c.rate + (wall_s - stamp_s);
         let err_ms =
-            (latency_s + a.recentre_100ns as f64 / 1e7 - BASE_LATENCY_100NS as f64 / 1e7) * 1e3;
+            (latency_s + a.recentre_100ns as f64 / 1e7 - c.target_100ns as f64 / 1e7) * 1e3;
         let quiet = (handled - (c.step_at_s + 0.5)).abs() > 3.0
             && c.drop_at_s.is_none_or(|t| (handled - t).abs() > 3.0)
             && c.stall_at_s.is_none_or(|t| (handled - t).abs() > 3.0);
@@ -305,10 +363,8 @@ fn run(c: Case) -> Outcome {
                 out.max_off_card_steady_ppm = out.max_off_card_steady_ppm.max(off);
             }
         }
-        let cushion_ms = servo.status().cushion_ms;
-        out.max_cushion_ms = out.max_cushion_ms.max(cushion_ms);
-        out.final_cushion_ms = cushion_ms;
         out.final_err_ms = err_ms;
+        out.max_err_ms = out.max_err_ms.max(err_ms);
         if last_change.is_none_or(|(_, p)| p != a.correction_ppm) {
             if let Some((t, p)) = last_change {
                 let allowed = MAX_SLEW_PPM_PER_S * ((handled_100ns - t) as f64 / 1e7);
@@ -341,34 +397,35 @@ fn run(c: Case) -> Outcome {
 /// How close a case must hold: the per-block latency error (ms) and the
 /// final correction's distance from the card (ppm).
 #[derive(Clone, Copy)]
-struct Bounds {
-    latency_ms: f64,
-    final_ppm: f64,
+pub(super) struct Bounds {
+    pub(super) latency_ms: f64,
+    pub(super) final_ppm: f64,
 }
 
-const HELD: Bounds = Bounds {
+pub(super) const HELD: Bounds = Bounds {
     latency_ms: 2.0,
     final_ppm: 5.0,
 };
 
 /// No underrun, the ±300 ppm budget, the slew, no skip asked twice, and no
 /// hard re-centre.
-fn assert_smooth(o: &Outcome) {
+pub(super) fn assert_smooth(o: &Outcome) {
     assert_eq!(o.underruns, 0, "{o:?}");
     assert_ratio_only(o);
 }
 
 /// The budget, the slew, no skip asked twice, no hard re-centre (underruns
 /// allowed: a hand-off later than the cushion).
-fn assert_ratio_only(o: &Outcome) {
+pub(super) fn assert_ratio_only(o: &Outcome) {
     assert!(o.max_abs_ppm <= MAX_PPM, "{o:?}");
     assert!(o.worst_slew_excess <= 1e-9, "{o:?}");
     assert_eq!(o.asked_while_pending, 0, "{o:?}");
     assert_eq!(o.hard_recentres, 0, "{o:?}");
 }
 
-fn assert_within(o: &Outcome, card_ppm: f64, b: Bounds) {
+pub(super) fn assert_within(o: &Outcome, card_ppm: f64, b: Bounds) {
     assert_smooth(o);
+    assert_eq!(o.silences, 0, "{o:?}");
     assert!(o.worst_latency_err_ms <= b.latency_ms, "{o:?}");
     assert!((o.final_ppm - card_ppm).abs() <= b.final_ppm, "{o:?}");
 }
@@ -474,6 +531,7 @@ fn the_measured_hand_off_runs_with_no_underrun_and_no_hard_re_centre() {
             ..SNV
         });
         assert_smooth(&o);
+        assert_eq!(o.silences, 0, "{o:?}");
         assert!(o.worst_latency_err_ms <= latency_ms, "{o:?}");
         assert!(o.max_off_card_steady_ppm <= steady_ppm, "{o:?}");
         assert!((o.final_ppm - card_ppm).abs() <= 2.5, "{o:?}");
@@ -500,26 +558,25 @@ fn a_hand_off_late_within_the_cushion_moves_nothing() {
             ..SNV
         });
         assert_smooth(&o);
+        assert_eq!(o.silences, 0, "{o:?}");
         assert!(o.worst_latency_err_ms <= latency_ms, "{o:?}");
         assert!(o.max_off_card_ppm <= off_card_ppm, "{o:?}");
         assert!((o.final_ppm - card_ppm).abs() <= 2.5, "{o:?}");
     }
 }
 
-/// The pessimistic hand-off (the stress case): blocks past the cushion
-/// underrun the card, and the excess each leaves is KEPT as cushion (Q1, at
-/// most one slot), so the next late block finds the ring fuller — never a
-/// hard re-centre. The model's underrun callbacks: 29, 13, 13, 30 (97, 33,
-/// 33, 99 while the stop curve drained each excess), and the correction
-/// never more than ~37 ppm off the card after 120 s (over 50 ppm ~75 % of
-/// that time while it drained).
+/// The pessimistic hand-off (the stress case) of a source that is not
+/// ahead: a block past the ring's end is one silence under fades, never an
+/// underrun and never a hard re-centre, and the ratio works each lag off
+/// (#289; #233's cushion kept it, and the card ran dry 13–30 times). With a
+/// slot ahead the same hand-off is not heard (`sim_tests_ahead`).
 #[test]
 fn a_realistic_hand_off_with_clumps_needs_no_hard_re_centre() {
-    for (rate, buffer, card_ppm, underruns) in [
-        (96_000.0, 128, 0.0, 29),
-        (96_000.0, 512, 0.0, 13),
-        (48_000.0, 256, 0.0, 13),
-        (96_000.0, 128, 50.0, 30),
+    for (rate, buffer, card_ppm, silences) in [
+        (96_000.0, 128, 0.0, 16),
+        (96_000.0, 512, 0.0, 14),
+        (48_000.0, 256, 0.0, 14),
+        (96_000.0, 128, 50.0, 18),
     ] {
         let o = run(Case {
             rate,
@@ -528,11 +585,9 @@ fn a_realistic_hand_off_with_clumps_needs_no_hard_re_centre() {
             lateness: Lateness::Realistic,
             ..SNV
         });
-        assert_ratio_only(&o);
-        assert_eq!(o.underruns, underruns, "{o:?}");
-        assert!(o.worst_latency_err_ms <= 22.0, "{o:?}");
-        assert!(o.max_off_card_ppm <= 38.0, "{o:?}");
-        assert!(o.max_cushion_ms > 0.0, "{o:?}");
+        assert_smooth(&o);
+        assert!(o.silences <= silences, "{o:?}");
+        assert!(o.worst_latency_err_ms <= 33.0, "{o:?}");
     }
 }
 
@@ -616,67 +671,46 @@ fn a_48k_card_with_256_frame_buffers_is_followed() {
     );
 }
 
-/// The worker stalls 150 ms: the card runs dry (underruns: the audio is
-/// not there), the late blocks come back to back, and the excess they leave
-/// (the stall less the ring's cushion) is under the last resort's four
-/// slots — never a splice, at four phases of the slot (review round 2: a
-/// single phase can be lucky). One slot of it is kept as cushion (Q1; the
-/// rest is slewed away), and it decays slowly through the level loop: 400 s
-/// later ~19–22 ms are left (the model: 18.9–22.0 ms of cushion), the
-/// correction still under the card by P + I (≤ 53 ppm).
+/// The worker stalls: the card runs dry (underruns: the audio is not
+/// there), the late blocks come back to back, and the lag they leave (the
+/// stall less what the ring held) is the ratio's, at four phases of the slot
+/// (a single phase can be lucky): never a splice (#289, the owner's ruling
+/// 6860359169; a 300 ms stall was skipped before). 150 ms are worked off
+/// within the run, in at most 390 s; of 300 ms, 110 ms in 400 s.
 #[test]
-fn a_150_ms_worker_stall_is_slewed_at_every_phase() {
-    for phase in [0.0, 0.0083, 0.0167, 0.025] {
-        let o = run(Case {
-            card_ppm: 20.0,
-            stall_at_s: Some(500.0 + phase),
-            stall_s: 0.150,
-            ..SNV
-        });
-        assert!(o.underruns > 0, "the ring ran dry: {o:?}");
-        assert_ratio_only(&o);
-        assert_eq!(o.max_cushion_ms, 33.3333, "one slot kept: {o:?}");
-        assert!(
-            (18.0..=23.0).contains(&o.final_cushion_ms),
-            "decaying: {o:?}"
-        );
-        assert!(
-            (0.0..=o.final_cushion_ms + 1.0).contains(&o.final_err_ms),
-            "{o:?}"
-        );
-        assert!((-53.0..=0.0).contains(&(o.final_ppm - 20.0)), "{o:?}");
+fn a_worker_stall_is_slewed_at_every_phase() {
+    for (stall_s, lag_ms) in [(0.150, 81.0), (0.300, 232.0)] {
+        for phase in [0.0, 0.0083, 0.0167, 0.025] {
+            let o = run(Case {
+                card_ppm: 20.0,
+                stall_at_s: Some(500.0 + phase),
+                stall_s,
+                ..SNV
+            });
+            assert!(o.underruns > 0, "the ring ran dry: {o:?}");
+            assert_ratio_only(&o);
+            assert!((lag_ms - 27.0..=lag_ms).contains(&o.max_err_ms), "{o:?}");
+            if stall_s < 0.2 {
+                let back = o.out_of_band_s.expect("the stall moved the latency");
+                assert!(back <= 490.0, "{back} s: {o:?}");
+                assert!((o.final_ppm - 20.0).abs() <= 5.0, "{o:?}");
+            } else {
+                assert!(o.final_err_ms < o.max_err_ms - 110.0, "{o:?}");
+            }
+        }
     }
 }
 
-/// The ring-limit cases: a 300 ms stall leaves more than four slots over (the
-/// ring would overflow; four phases of the slot), a 100 ms pause a latency
-/// under the floor (38.3 ms): exactly one hard re-centre each, the skip
-/// asked once; the cushion its underruns left goes with the re-centre.
+/// A 100 ms pause of the program: the ring runs down, one silence, and the
+/// next block waits for its instant in it: no hard re-centre, no lag.
 #[test]
-fn a_300_ms_stall_or_a_100_ms_pause_forces_one_hard_re_centre() {
-    let stall = |phase: f64| Case {
-        card_ppm: 20.0,
-        stall_at_s: Some(500.0 + phase),
-        stall_s: 0.300,
-        ..SNV
-    };
-    let pause = Case {
+fn a_100_ms_pause_is_one_silence() {
+    let o = run(Case {
         card_ppm: 20.0,
         step_s: -0.100,
         ..SNV
-    };
-    for c in [
-        stall(0.0),
-        stall(0.0083),
-        stall(0.0167),
-        stall(0.025),
-        pause,
-    ] {
-        let o = run(c);
-        assert_eq!((o.hard_recentres, o.asked_while_pending), (1, 0), "{o:?}");
-        assert!(o.max_abs_ppm <= MAX_PPM, "{o:?}");
-        assert!(o.worst_slew_excess <= 1e-9, "{o:?}");
-        assert!((o.final_ppm - 20.0).abs() <= 5.0, "{o:?}");
-        assert_eq!(o.final_cushion_ms, 0.0, "{o:?}");
-    }
+    });
+    assert_smooth(&o);
+    assert_eq!((o.silences, o.out_of_band_s), (1, None), "{o:?}");
+    assert!((o.final_ppm - 20.0).abs() <= 5.0, "{o:?}");
 }

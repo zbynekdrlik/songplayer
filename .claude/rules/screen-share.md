@@ -117,11 +117,16 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   store, used through `airuleset.py secret exec`, keys `*client_id*` /
   `*client_secret*`; `spsnv` refuses it), and Cloudflare 403s Python's
   default User-Agent.
-- **Every real share is a tunnel share** (#360 release review): a browser
-  offers `getDisplayMedia` only in a secure context, and the hall's own
-  addresses (`http://10.77.9.201:8920`, `sp.local`) are plain http, so a
-  notebook shares through `https://spsnv…` / `sp.newlevel.media` at the 1.5 s
-  target; the 400 ms LAN target is the post-deploy gate's own localhost. The
+- **A share is a tunnel share until the node serves its own https** (#360
+  release review, #404): a browser offers `getDisplayMedia` only in a secure
+  context, and the hall's plain addresses (`http://10.77.9.21:8920`,
+  `sp.local`) are none. With `web_tls_name` empty a notebook shares through the
+  tunnel (`https://spsnv…` / `sp.newlevel.media`) at the 1.5 s target, and the
+  400 ms LAN target is only the post-deploy gate's own localhost. With the name
+  set and the LAN's DNS leading it to the box (`web-tls.md`) the same
+  `https://spsnv…` comes straight in on :443, carries no `cf-ray` and so is a
+  LAN share at 400 ms. The page on plain http names that address (`web_tls.name`
+  on the status) with a link, testid `share-https-link`. The
   page's `SendPolicy.status` reads "low" under half the target but never
   above `LOW_MS` 200 ms (a stall the deep buffer rode out is no slow link),
   and a sound-less share waits its path's delay (`ShareInput.path_delay_s`).
@@ -160,7 +165,7 @@ Design: #360 comment 7487172530; the settled details: ROZHODNUTÉ 7562879215.
   start, no wall owner (`program_on_air::wall_owner`), not counted as a
   playlist on air in the usage summary, ledger path `input:share`
   (underrun, hard_recentre, overflow, resync; gated in on program with a
-  sharer). The facade's press of "Zdieľanie NB" is the share, never cg OBS.
+  sharer). A cut to -3 is the share, never cg OBS.
 - One buffer per session and rate (`epoch`), one picture queue per session
   (`generation`): a stale picture's later stamp froze the next session.
 - Off program the input still steps the sound and places pictures
@@ -334,7 +339,10 @@ the phone, asked again every 2 s, and the other way round).
   the first switch-on into `<tools>/uxplay/<sha16>/`, sha256-pinned
   (`airplay/bundle.rs` `BUNDLE_TAG` / `BUNDLE_SHA256`, entries checked with
   `enclosed_name`, a `.complete` marker last). A new build = those two
-  constants. The child's GStreamer reads only the bundle
+  constants. UxPlay's own CMake adds `-march=native`, so the build passes
+  `-DNO_MARCH_NATIVE=ON` and `check_baseline.sh` refuses any AVX code in
+  uxplay.exe: a build for the runner's CPU passed the smoke there and died
+  on resolume-snv with 0xc000001d (22.12.2026). The child's GStreamer reads only the bundle
   (`uxplay_env`: its `bin` first on PATH, `GST_PLUGIN_SYSTEM_PATH`, the
   scanner, a registry in the tools dir).
 - **The RTP side** (pure, Linux-tested): `rtp.rs` (header, CSRCs,
