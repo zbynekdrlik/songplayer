@@ -111,6 +111,13 @@ export const SEND_PHASE_SLACK_US = 1_500;
  *  grid ticks. */
 export const COMPOSE_PHASE_SLACK_US = 1_500;
 
+/** #272: on Arena's frames the median start may lie this far BEFORE the
+ *  phase. The period is fitted anew with every picture (16 668 – 16 700 us in
+ *  the first 20 minutes on resolume-snv, 23.12.2026), so a start counted into
+ *  the refresh of its own time is not the setting modulo the period read
+ *  later. On the display's grid no start may lie before it. */
+export const REFIT_SLACK_US = 50;
+
 /** #272: on Arena's own frames the MEASURED time from a send to Arena's next
  *  picture lies this near to what the settings ask (offset − phase): the
  *  grid's own phase cannot show a grid that lost Arena. */
@@ -263,7 +270,8 @@ export function maxGateFailures(
   // setting modulo the refresh: SNV's 19 ms = 2333 us at 16 666.7 us.
   const periodUs = second.vblank_period_ns / 1_000;
   const want = phaseInRefresh(setting, periodUs);
-  if (phase < want || phase > want + SEND_PHASE_SLACK_US) {
+  const early = onArena ? REFIT_SLACK_US : 0;
+  if (phase < want - early || phase > want + SEND_PHASE_SLACK_US) {
     const into = want === setting ? "" : ` (${want} us into the refresh)`;
     failures.push(
       `the Spout sends start ${phase} us after the vblank (median), not at the ${setting} us phase${into}`,
@@ -273,7 +281,7 @@ export function maxGateFailures(
     const composed = second.compose_phase_us_p50;
     const composeSetting = second.compose_phase_us;
     const composeWant = phaseInRefresh(composeSetting, periodUs);
-    if (composed < composeWant || composed > composeWant + COMPOSE_PHASE_SLACK_US) {
+    if (composed < composeWant - early || composed > composeWant + COMPOSE_PHASE_SLACK_US) {
       const into = composeWant === composeSetting ? "" : ` (${composeWant} us into the refresh)`;
       failures.push(
         `the MAX composes start ${composed} us after the vblank (median), not at the ${composeSetting} us compose phase${into}`,
