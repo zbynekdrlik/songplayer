@@ -15,6 +15,7 @@ use serde::Serialize;
 use sp_core::playback::{PlaybackMode, TransportState};
 use sp_core::player_view::{self, NowPlayingView, PreviewView};
 use sp_core::preview_lag::preview_lag_display;
+use sp_core::web_page::page_note;
 
 use crate::api;
 use crate::components::live_mixer::LiveMixer;
@@ -22,6 +23,7 @@ use crate::components::lyrics_view::LyricsView;
 use crate::components::preview_video::PreviewVideo;
 use crate::components::scrub_picture::PausedPicture;
 use crate::components::seek_bar::{Seek, SeekRow};
+use crate::components::web_page_view::PageView;
 use crate::store::DashboardStore;
 
 #[derive(Serialize)]
@@ -86,19 +88,29 @@ fn preview_slot_memo(
 /// playing item is a still (`Signal` true) no seek row, one line instead.
 /// `shown_ms` (#376) gets the position the seek row shows, and the children
 /// stand under the transport, next to the bar they are set by. `start_ms`
-/// (#380) is where "Na začiatok" goes (default 0:00).
+/// (#380) is where "Na začiatok" goes (default 0:00). `opened` (#415): the web
+/// page item the operator opened to prepare it; the Player empties it when
+/// that page plays or is closed.
 #[component]
 pub fn Player(
     playlist_id: i64,
     #[prop(optional)] presentation: Option<Signal<bool>>,
     #[prop(optional)] shown_ms: Option<RwSignal<u64>>,
     #[prop(optional)] start_ms: Option<Signal<u64>>,
+    #[prop(optional)] opened: Option<RwSignal<Option<i64>>>,
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     let is_presentation = presentation.is_some();
-    let still = move || presentation.is_some_and(|s| s.get());
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
     let pid = playlist_id;
+    // #415: the web page that plays (its health row, the 1 Hz poll). Pause,
+    // seek and the volume are the page's own.
+    let page = Memo::new(move |_| {
+        let rows = store.ndi_health.get().into_iter();
+        rows.filter(|o| o.playlist_id == pid).find_map(|o| o.web_page)
+    });
+    let page_item = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.item_id)));
+    let still = move || page_item.get().is_some() || presentation.is_some_and(|s| s.get());
 
     // --- now-playing derivations (each subscribes to store.now_playing) ---
     let np = move || store.now_playing.get().get(&pid).cloned();
@@ -253,7 +265,8 @@ pub fn Player(
     if let Some(shown_ms) = shown_ms {
         Effect::new(move |_| shown_ms.set(seek.shown()));
     }
-    let has_song = Memo::new(move |_| has_content.get() && state_known.get());
+    let has_song =
+        Memo::new(move |_| has_content.get() && state_known.get() && page_item.get().is_none());
     seek.listen(has_song, Callback::new(move |()| play_pause()));
 
     // --- preview (click-to-start; offered only while the pipeline decodes) ---
@@ -271,6 +284,25 @@ pub fn Player(
             matches!(shown, Some(PreviewView::Video)),
         )
     });
+    // #415: a web page is worked with in the slot itself. One opened to
+    // prepare it stays when it goes live, and from then on follows what plays.
+    let opened = opened.unwrap_or_else(|| RwSignal::new(None));
+    // ONE memo of both: a closure that read `preview_view` and a memo made of
+    // it missed its changes (the slot stayed empty).
+    let slot_shows = Memo::new(move |_| {
+        let view = preview_view.get();
+        match player_view::page_in_slot(view, opened.get(), page_item.get()) {
+            // One value for a page, or it were made anew when it goes live.
+            Some(item) => (Some(item), PreviewView::Video),
+            None => (None, view),
+        }
+    });
+    Effect::new(move |_| {
+        if opened.get().is_some() && opened.get() == page_item.get() {
+            preview_on.set(true);
+            opened.set(None);
+        }
+    });
     // #184 round F/G: the latest picture lag (seconds behind the wall) the
     // preview shim reported (beacon lag or ping/pong transport lag, whichever is
     // worse); the readout shows only at ≥ 3 s.
@@ -280,7 +312,7 @@ pub fn Player(
     // changes, so the span re-renders on a real change, not on every tick — the
     // shared sp-ui rule that a slot closure reads a Memo, not a chatty signal.
     let preview_lag_readout = Memo::new(move |_| {
-        if preview_view.get() == PreviewView::Video {
+        if slot_shows.get() == (None, PreviewView::Video) {
             preview_lag_display(preview_lag.get())
         } else {
             None
@@ -354,7 +386,11 @@ pub fn Player(
             }}
 
             <div class="player-still" data-testid="player-still" class:player-hidden=move || !still()>
-                "Obrázok — drží sa, kým neťukneš na ďalšiu položku."
+                {move || match page.get() {
+                    None => "Obrázok — drží sa, kým neťukneš na ďalšiu položku.".to_string(),
+                    Some(p) => page_note(&p.state, p.reason.as_deref())
+                        .unwrap_or_else(|| "Webová stránka — ovláda sa v náhľade.".to_string()),
+                }}
             </div>
             // --- seek row (the range IS the progress; no second bar) ---
             <div class="player-seek-row" class:player-hidden=still>
@@ -378,7 +414,7 @@ pub fn Player(
                     class="player-btn player-btn-primary"
                     data-testid="player-playpause"
                     title=move || player_view::play_pause(state_known.get(), is_playing.get()).1
-                    prop:disabled=move || !state_known.get()
+                    prop:disabled=move || !state_known.get() || page_item.get().is_some()
                     on:click=move |_| play_pause()
                 >
                     // #225 review round 4: "⏯", disabled, until the state is
@@ -422,8 +458,22 @@ pub fn Player(
             // pipeline decodes, incl. an off-program dub on the Dabing page; a
             // paused or idle playlist's slot says why it offers none, #266) ---
             <div class="player-preview">
-                {move || match preview_view.get() {
-                    PreviewView::Video => {
+                {move || match slot_shows.get() {
+                    (Some(item), _) => {
+                        view! {
+                            <PageView
+                                presentation=pid
+                                item=item
+                                plays=Signal::derive(move || page_item.get() == Some(item))
+                                on_stop=Callback::new(move |_| {
+                                    opened.set(None);
+                                    preview_on.set(false);
+                                })
+                            />
+                        }
+                            .into_any()
+                    }
+                    (None, PreviewView::Video) => {
                         view! {
                             <PreviewVideo
                                 playlist_id=pid
@@ -433,7 +483,7 @@ pub fn Player(
                         }
                             .into_any()
                     }
-                    PreviewView::Start => {
+                    (None, PreviewView::Start) => {
                         view! {
                             <div class="preview-placeholder" data-testid="preview-placeholder">
                                 <button
@@ -451,7 +501,7 @@ pub fn Player(
                         }
                             .into_any()
                     }
-                    PreviewView::Placeholder => {
+                    (None, PreviewView::Placeholder) => {
                         view! {
                             <div class="preview-placeholder" data-testid="preview-placeholder">
                                 {move || preview_slot.get().text()}

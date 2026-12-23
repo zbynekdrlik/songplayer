@@ -169,6 +169,8 @@ fn an_input_stays_on_the_page() {
         dy: 1,
     };
     assert_eq!(scroll.check(1920, 700), Err(InputError::Outside));
+    let moved = Input::Move { x: 0, y: 700 };
+    assert_eq!(moved.check(1920, 700), Err(InputError::Outside));
     let text = |n| {
         Input::Text {
             text: "ľ".repeat(n),

@@ -346,3 +346,15 @@ fn a_running_preview_holds_through_a_pause_and_a_reconnect_waits_for_the_resume(
         ]
     );
 }
+
+#[test]
+fn a_web_page_takes_the_slot_when_it_is_opened_or_plays_in_the_preview() {
+    use PreviewView::{Placeholder, Start, Video};
+    for view in [Video, Start, Placeholder] {
+        assert_eq!(page_in_slot(view, Some(1), Some(2)), Some(1));
+        assert_eq!(page_in_slot(view, None, None), None);
+    }
+    assert_eq!(page_in_slot(Video, None, Some(2)), Some(2));
+    assert_eq!(page_in_slot(Start, None, Some(2)), None);
+    assert_eq!(page_in_slot(Placeholder, None, Some(2)), None);
+}

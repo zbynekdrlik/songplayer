@@ -146,6 +146,7 @@ async fn a_failed_and_a_ready_page_say_so() {
         clicked: false,
         keep_loaded: false,
         crashes: 1,
+        size: (1920, 1080),
         feed: Default::default(),
     };
     let failed = page(&status(State::Failed(Failure::TimedOut)), &[of]);
@@ -155,4 +156,30 @@ async fn a_failed_and_a_ready_page_say_so() {
     let ready = page(&status(State::Ready { http_status: 404 }), &[]);
     assert_eq!(ready.http_status, Some(404));
     assert_eq!((ready.reason, ready.item_id), (None, None));
+}
+
+#[tokio::test]
+async fn a_playlists_health_names_the_page_it_plays() {
+    use crate::rig::status::tests::row;
+    let state = test_state().await;
+    let (id, items) = pages(&state, 2).await;
+    state.ndi_health_registry.update(row(id));
+    state.ndi_health_registry.update(row(id + 1));
+    let web_page = async || {
+        let (code, body) = call(&state, "GET", "/api/v1/ndi/health", "").await;
+        assert_eq!(code, StatusCode::OK);
+        let rows: Vec<Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(rows.len(), 2);
+        let of = |id: i64| rows.iter().find(|r| r["playlist_id"] == id).unwrap();
+        assert_eq!(of(id + 1)["web_page"], Value::Null);
+        of(id)["web_page"].clone()
+    };
+    let _ = opened(&state, (id, items[1]), true).await;
+    assert_eq!(web_page().await, Value::Null, "opened is not playing");
+    let host = &state.web_host;
+    host.page_live(&state.pool, id, items[0]).await.unwrap();
+    let playing = json!({"item_id": items[0], "state": "loading", "reason": null});
+    assert_eq!(web_page().await, playing);
+    host.leave_program(id);
+    assert_eq!(web_page().await, Value::Null);
 }

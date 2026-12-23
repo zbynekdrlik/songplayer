@@ -1,0 +1,253 @@
+//! #415: `GET /api/v1/presentations/{id}/items/{item}/web-page/view.ws`: a
+//! page in the operator's hand. It loads the page if it is not loaded, never
+//! changes the program, and stays one of the loaded pages while it is open.
+//!
+//! - Server → browser: a text `{"type":"page","width","height","state",
+//!   "reason"}` (the states of `GET /api/v1/web-pages`; `width`×`height` is
+//!   the space of the points) at the start, on a change and every 2 s; a
+//!   binary message is the newest picture, a JPEG; `{"type":"closed",
+//!   "reason"}` (Slovak) before the server closes: another page was opened, or
+//!   there is no room for this one.
+//! - Browser → server: `{"type":"shown"}` after each picture (the next one is
+//!   sent only then, so a slow line gets fewer pictures, never old ones),
+//!   `{"type":"here"}` after each text, and the inputs of
+//!   `…/web-page/input`. An input that does not fit is dropped.
+//! - A browser that says nothing for [`IDLE`] is gone. A page of another host
+//!   is refused (`403`), like the screen share's.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State as Extract};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use sp_core::screen_share::origin_allowed;
+use sp_web::protocol::Input;
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
+use tracing::{info, warn};
+
+use super::screen_share::share_path;
+use super::web_pages::found;
+use crate::AppState;
+use crate::screen_share::audio_stage::SharePath;
+use crate::web_host::available;
+use crate::web_host::pages::{Refused, State, Why};
+use crate::web_host::picture::ReadPage;
+use crate::web_host::stored::Stored;
+use crate::web_host::view::{Eyes, LAN, Quality, TUNNEL};
+
+pub const IDLE: Duration = Duration::from_secs(15);
+const TELL_EVERY: Duration = Duration::from_secs(2);
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// A send to a half-open socket is given up after this.
+const SEND_WAIT: Duration = Duration::from_secs(5);
+/// The longest message is a text of 1000 characters.
+const MAX_MESSAGE: usize = 16 * 1024;
+const OTHER_OPEN: &str = "Otvorená je iná stránka.";
+const CLOSED: &str = "Stránka bola zatvorená.";
+
+/// What the browser says.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+enum Said {
+    Mark(Mark),
+    Input(Input),
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Mark {
+    Shown,
+    Here,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Told {
+    Page {
+        width: u32,
+        height: u32,
+        state: &'static str,
+        reason: Option<String>,
+    },
+    Closed {
+        reason: String,
+    },
+}
+
+#[cfg(windows)]
+#[cfg_attr(test, mutants::skip)] // a graphics device
+fn reader() -> Box<dyn ReadPage> {
+    Box::new(crate::web_host::picture::Reader::default())
+}
+
+/// Off Windows no page gives a picture.
+#[cfg(not(windows))]
+fn reader() -> Box<dyn ReadPage> {
+    struct Blind;
+    impl ReadPage for Blind {
+        fn read(
+            &mut self,
+            _: &crate::web_host::feed::Shown,
+        ) -> Option<crate::web_host::picture::Nv12> {
+            None
+        }
+    }
+    Box::new(Blind)
+}
+
+pub async fn view(
+    Extract(state): Extract<AppState>,
+    Path(at): Path<(i64, i64)>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    upgrade(state, at, &headers, ws, reader).await
+}
+
+async fn upgrade(
+    state: AppState,
+    at: (i64, i64),
+    headers: &HeaderMap,
+    ws: WebSocketUpgrade,
+    reader: fn() -> Box<dyn ReadPage>,
+) -> Response {
+    let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+    if !origin_allowed(text(header::ORIGIN), text(header::HOST)) {
+        warn!("web page: the view was refused - a page of another host");
+        return (StatusCode::FORBIDDEN, "a page of another host").into_response();
+    }
+    let page = match found(&state, at, available()).await {
+        Ok(page) => page,
+        Err(r) => return *r,
+    };
+    let quality = match share_path(headers) {
+        SharePath::Lan => LAN,
+        SharePath::Tunnel => TUNNEL,
+    };
+    ws.max_message_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| async move {
+            info!(id = at.0, item = at.1, page = page.0, "web page: opened");
+            let mut line = Line(socket);
+            if let Some(reason) = serve(&mut line, &state, &page, quality, reader).await {
+                let reason = reason.to_string();
+                line.tell(&Told::Closed { reason }).await;
+            }
+            info!(page = page.0, "web page: the view was closed");
+        })
+}
+
+struct Line(WebSocket);
+
+impl Line {
+    /// `false`: the browser is gone.
+    async fn send(&mut self, message: Message) -> bool {
+        matches!(timeout(SEND_WAIT, self.0.send(message)).await, Ok(Ok(())))
+    }
+
+    async fn tell(&mut self, told: &Told) -> bool {
+        let text = serde_json::to_string(told).unwrap_or_default();
+        self.send(Message::Text(text.into())).await
+    }
+}
+
+/// Which picture it was: a page loaded anew counts from zero again.
+type Which = (usize, u64);
+
+/// Until the browser goes (`None`) or the page is no more in this hand (why).
+async fn serve(
+    line: &mut Line,
+    state: &AppState,
+    (id, settings): &Stored,
+    quality: Quality,
+    reader: fn() -> Box<dyn ReadPage>,
+) -> Option<&'static str> {
+    let host = &state.web_host;
+    if let Err(full) = host.load(*id, settings, Why::Clicked) {
+        return Some(full.text());
+    }
+    let eyes = Eyes::open(reader);
+    let mut heard = Instant::now();
+    let mut told: Option<(Told, Instant)> = None;
+    let mut look = interval(LOOK_EVERY);
+    let mut frame = interval(Duration::from_secs(1) / quality.per_second);
+    frame.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // The browser still draws the last one.
+    let mut drawing = false;
+    let mut last: Option<Which> = None;
+    loop {
+        tokio::select! {
+            message = line.0.recv() => {
+                let text = match message {
+                    None | Some(Err(_) | Ok(Message::Close(_))) => return None,
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(_)) => continue,
+                };
+                heard = Instant::now();
+                match serde_json::from_str(text.as_str()) {
+                    Ok(Said::Mark(Mark::Shown)) => drawing = false,
+                    Ok(Said::Mark(Mark::Here)) => {}
+                    Ok(Said::Input(input)) => match host.input(*id, input) {
+                        Err(Refused::NotOpen) => return Some(OTHER_OPEN),
+                        Err(Refused::NotLoaded) => return Some(CLOSED),
+                        // It says itself that it is not ready.
+                        Ok(()) | Err(Refused::NotReady | Refused::Input(_)) => {}
+                    },
+                    // Never the text: it can be a password.
+                    Err(_) => warn!(page = id, "web page: an unknown message was dropped"),
+                }
+            }
+            _ = look.tick() => {
+                if heard.elapsed() > IDLE {
+                    return None;
+                }
+                let pages = host.status().pages;
+                let Some(page) = pages.iter().find(|p| p.id == *id) else {
+                    return Some(CLOSED);
+                };
+                if !host.still_open(*id) {
+                    return Some(OTHER_OPEN);
+                }
+                let now = Told::Page {
+                    width: page.size.0,
+                    height: page.size.1,
+                    state: page.state.name(),
+                    reason: match page.state {
+                        State::Failed(why) => Some(why.text()),
+                        _ => None,
+                    },
+                };
+                let known = told
+                    .as_ref()
+                    .is_some_and(|(was, at)| *was == now && at.elapsed() < TELL_EVERY);
+                if !known {
+                    if !line.tell(&now).await {
+                        return None;
+                    }
+                    told = Some((now, Instant::now()));
+                }
+            }
+            _ = frame.tick(), if !drawing => {
+                let Some(feed) = host.feed(*id) else { continue };
+                let which = (Arc::as_ptr(&feed) as usize, feed.counts().pictures);
+                let Some(shown) = feed.shown().filter(|_| last != Some(which)) else {
+                    continue;
+                };
+                // A few milliseconds: what comes meanwhile waits that long.
+                let Some(jpeg) = eyes.look(shown, quality).await else {
+                    continue;
+                };
+                if !line.send(Message::Binary(jpeg.into())).await {
+                    return None;
+                }
+                (last, drawing) = (Some(which), true);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "web_page_view_tests.rs"]
+mod tests;

@@ -137,6 +137,17 @@ impl WebHost {
         self.lock().pages.still_open(id, now)
     }
 
+    /// As when its item is removed.
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&self, id: i64) {
+        self.pages(|p, _| p.close(id));
+    }
+
+    /// The feed of a loaded page.
+    pub fn feed(&self, id: i64) -> Option<Arc<Feed>> {
+        self.lock().pages.feed(id)
+    }
+
     /// Click, scroll, type, go back or load again.
     pub fn input(&self, id: i64, input: Input) -> Result<(), Refused> {
         self.pages(|p, now| p.input(id, input, now))

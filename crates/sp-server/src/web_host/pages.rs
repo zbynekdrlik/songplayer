@@ -206,6 +206,8 @@ pub struct PageStatus {
     pub clicked: bool,
     pub keep_loaded: bool,
     pub crashes: u32,
+    /// The page's size, the space of its inputs.
+    pub size: (u32, u32),
     pub feed: Arc<Feed>,
 }
 
@@ -561,6 +563,7 @@ impl Pages {
                 clicked: self.is_clicked(*id, now_ms),
                 keep_loaded: e.page.keep_loaded,
                 crashes: e.crashes,
+                size: (e.page.width, e.page.height),
                 feed: e.feed.clone(),
             })
             .collect()

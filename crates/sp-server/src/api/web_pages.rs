@@ -11,9 +11,11 @@
 //!   the page for the operator's hand. The program does not change. 409 with
 //!   a Slovak text when three pages are loaded and none may be closed.
 //! - `POST …/web-page/input` `{type, …}` → 204 (`sp_web::protocol::Input`):
-//!   `click {x, y}`, `scroll {x, y, dx?, dy?}`, `key {key}`, `text {text}`,
+//!   `move {x, y}`, `click {x, y}`, `scroll {x, y, dx?, dy?}`, `key {key}`, `text {text}`,
 //!   `back`, `reload`; the points are page pixels. 409 while the page is not
 //!   loaded or not ready, 400 for a point outside it.
+//! - `GET …/web-page/view.ws`: the page's pictures and the hand on it, live
+//!   (`web_page_view`).
 //! - 404 when the item is no web page. While this server cannot show pages
 //!   (`web_host::available`), `open` and `input` answer 409.
 
@@ -23,12 +25,13 @@ use axum::extract::{Path, State as Extract};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use sp_core::web_page::NO_HOST_SK;
+use sp_core::web_page::{NO_HOST_SK, PlayingPage};
 use sp_web::protocol::{Input, InputError};
-use tracing::info;
+use tracing::{info, warn};
 
 use super::presentations::{parse, store_error};
 use crate::AppState;
+use crate::playback::ndi_health::PipelineHealthSnapshot;
 use crate::web_host::client::HostState;
 use crate::web_host::pages::{MAX_LOADED, PageStatus, Refused, State, Why};
 use crate::web_host::{available, stored};
@@ -117,12 +120,47 @@ pub async fn status(Extract(state): Extract<AppState>) -> Response {
     .into_response()
 }
 
+/// A row of `GET /api/v1/ndi/health` and the page its presentation plays.
+#[derive(Serialize)]
+pub struct HealthRow {
+    #[serde(flatten)]
+    row: PipelineHealthSnapshot,
+    web_page: Option<PlayingPage>,
+}
+
+/// The playlists' health with the pages they play.
+pub async fn with_pages(state: &AppState) -> Vec<HealthRow> {
+    let mut live = state.web_host.status().pages;
+    live.retain(|p| p.live);
+    // Read each second by every dashboard: the store only while one plays.
+    let items = if live.is_empty() {
+        Vec::new()
+    } else {
+        stored::items(&state.pool).await.unwrap_or_else(|e| {
+            warn!(%e, "web page: the playing pages' items could not be read");
+            Vec::new()
+        })
+    };
+    let rows = state.ndi_health_registry.snapshots().into_iter();
+    rows.map(|row| HealthRow {
+        web_page: live.iter().map(|p| page(p, &items)).find_map(|p| {
+            (p.presentation_id == Some(row.playlist_id)).then_some(PlayingPage {
+                item_id: p.item_id?,
+                state: p.state.to_string(),
+                reason: p.reason,
+            })
+        }),
+        row,
+    })
+    .collect()
+}
+
 fn conflict(text: &str) -> Response {
     (StatusCode::CONFLICT, text.to_string()).into_response()
 }
 
 /// The page of an item, once this server can show one (`can`).
-async fn found(
+pub(super) async fn found(
     state: &AppState,
     (id, item): (i64, i64),
     can: bool,

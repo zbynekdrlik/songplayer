@@ -91,6 +91,7 @@ impl Server {
                 .route("/form", get(|| async { Html(include_str!("form.html")) }))
                 .route("/tone", get(|| async { Html(include_str!("tone.html")) }))
                 .route("/beat", get(|| async { Html(include_str!("beat.html")) }))
+                .route("/press", get(|| async { Html(include_str!("press.html")) }))
                 .route("/reach", get(|| async { Html(include_str!("reach.html")) }))
                 .route(
                     "/to",

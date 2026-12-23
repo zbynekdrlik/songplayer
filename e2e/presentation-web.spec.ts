@@ -2,9 +2,10 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 
 // #415: a web page as an item of a presentation: offered only when the
 // server says it can show one (`web_host`), added and changed in the editor
-// under the tiles, refused on the page with the reason. Until a page host
-// exists the operator sees no way to add one, and a page prepared through
-// the API reads that it cannot be played yet. Zero console errors is each
+// under the tiles, refused on the page with the reason. Without a page host
+// the operator sees no way to add one, and a page prepared through
+// the API reads that it cannot be played yet. A page played or opened is
+// worked with in the Player: `presentation-web-live.spec.ts`. Zero console errors is each
 // test's last assertion.
 
 const ALLOWED_CONSOLE = [

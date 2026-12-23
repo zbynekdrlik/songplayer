@@ -436,6 +436,13 @@ pub fn preview_view(slot: PreviewSlot, preview_on: bool, showing: bool) -> Previ
     }
 }
 
+/// #415: the web page the preview slot shows in place of the video: the one
+/// the operator opened to prepare it, else the one that plays, once the
+/// preview was started. `None`: the slot is as `view` says.
+pub fn page_in_slot(view: PreviewView, opened: Option<i64>, playing: Option<i64>) -> Option<i64> {
+    opened.or(playing.filter(|_| view == PreviewView::Video))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

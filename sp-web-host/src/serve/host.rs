@@ -250,6 +250,7 @@ fn do_input(tab: &Tab, input: &Input) {
     let view = tab.view();
     let at = |x: i32, y: i32| mouse(view.to_units(x), view.to_units(y));
     match input {
+        Input::Move { x, y } => host.send_mouse_move_event(Some(&at(*x, *y)), 0),
         Input::Click { x, y } => {
             let event = at(*x, *y);
             host.set_focus(1);

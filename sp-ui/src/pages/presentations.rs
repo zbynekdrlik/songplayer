@@ -29,9 +29,9 @@
 //!   picked by its ⋯: its start, its end and its fade; a trimmed tile's
 //!   length reads `✂` and the length that plays.
 //!
-//! - #415: a web page is an item too ("Webová stránka", offered only when the
-//!   server has a page host; `components/presentation_web.rs`). One that
-//!   cannot be played reads "zatiaľ sa nedá prehrať".
+//! - #415: a web page is an item too ("Webová stránka", only when the server
+//!   has a page host; `components/presentation_web.rs`); its ⋯ "Otvoriť" opens
+//!   it in the Player's preview to prepare it, the program does not change.
 //!
 //! The presentation is read again every 2 s while the page is open.
 
@@ -201,6 +201,7 @@ pub fn PresentationsPage() -> impl IntoView {
     let trim_pick = RwSignal::new(None::<i64>);
     // #415: the web page being added or edited.
     let web_edit = RwSignal::new(None::<Edited>);
+    let web_open = RwSignal::new(None::<i64>);
     // Another presentation picked: its tiles wait for its own view, so no
     // tile of the old one asks the new one for a thumbnail or plays.
     Effect::new(move |prev: Option<Option<i64>>| {
@@ -210,6 +211,7 @@ pub fn PresentationsPage() -> impl IntoView {
             last_item.set(None);
             trim_pick.set(None);
             web_edit.set(None);
+            web_open.set(None);
         }
         reload();
         now
@@ -877,6 +879,10 @@ pub fn PresentationsPage() -> impl IntoView {
                                                                 <button class="pres-menu-item" data-testid="presentation-item-transition"
                                                                     on:click=move |_| pick_trim(item_id)>"Prechod"</button>
                                                             })}
+                                                            {(is_web && ready).then(|| view! {
+                                                                <button class="pres-menu-item" data-testid="presentation-item-open"
+                                                                    on:click=move |_| { menu.set(None); web_open.set(Some(item_id)) }>"Otvoriť"</button>
+                                                            })}
                                                             {is_web.then(|| view! {
                                                                 <button class="pres-menu-item" data-testid="presentation-item-web"
                                                                     on:click=move |_| edit_web(item_id)>"Upraviť stránku"</button>
@@ -979,7 +985,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                     <button class="pres-btn" data-testid="presentation-next" title="Ďalšia položka"
                                         on:click=move |_| step(true)>"Ďalšia ⏭"</button>
                                 </div>
-                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms start_ms=start_ms>
+                                <Player playlist_id=id presentation=Signal::derive(move || still.get()) shown_ms=shown_ms start_ms=start_ms opened=web_open>
                                     <PresentationTrim item=trim_item here=here save=save />
                                 </Player>
                             </div>

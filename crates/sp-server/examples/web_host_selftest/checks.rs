@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use sp_core::web_page::{WebPage, WebPageError};
@@ -16,6 +16,8 @@ use sp_server::web_host::client_win::Launcher;
 use sp_server::web_host::feed::Feed;
 use sp_server::web_host::launch::{Files, pipe_name};
 use sp_server::web_host::pages::{Failure, PageStatus, State, Why};
+use sp_server::web_host::picture::Reader;
+use sp_server::web_host::view::{Eyes, LAN};
 use sp_server::web_host::{WebHost, stored};
 use sp_web::bundle::HOST_EXE;
 use sp_web::protocol::{Input, Key};
@@ -398,6 +400,42 @@ impl Test {
         Ok(())
     }
 
+    /// The operator's view: from a click to the packed picture of what it did.
+    async fn hand(&mut self) -> Result<(), String> {
+        let (_, id, feed) = self.open(&self.url("page.test", "/press")).await?;
+        self.input(id, Input::Move { x: 300, y: 200 });
+        self.said("the mouse goes over the page", "moved", json!([300, 200]))
+            .await;
+        let eyes = Eyes::open(|| Box::new(Reader::default()));
+        let packed = async || match feed.shown() {
+            Some(shown) => eyes.look(shown, LAN).await,
+            None => None,
+        };
+        let mut last = packed().await;
+        let mut took = Vec::new();
+        for _ in 0..20 {
+            sleep(Duration::from_millis(200)).await;
+            let start = Instant::now();
+            self.click(id, (300, 200));
+            while start.elapsed() < Duration::from_secs(5) {
+                sleep(Duration::from_millis(5)).await;
+                let now = packed().await;
+                if now.is_some() && now != last {
+                    last = now;
+                    took.push(start.elapsed().as_millis() as u64);
+                    break;
+                }
+            }
+        }
+        took.sort_unstable();
+        self.check("each click is seen", took.len() == 20, &took);
+        // The runner draws by its processor; the PC's own time is measured there.
+        let middle = took.get(10).copied();
+        let soon = middle.is_some_and(|ms| ms < 500);
+        self.check("soon after it (ms)", soon, middle);
+        Ok(())
+    }
+
     /// Show `url` and expect that it is refused.
     async fn refused(
         &mut self,
@@ -561,6 +599,7 @@ pub async fn run() -> Result<(), String> {
     t.crashes().await?;
     t.sound().await?;
     t.live().await?;
+    t.hand().await?;
     t.network().await?;
     let mut failed = std::mem::take(&mut t.failed);
 

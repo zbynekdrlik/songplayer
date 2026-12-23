@@ -9,7 +9,8 @@
 //! - [`stored`]: what is read from the store;
 //! - [`launch`]: where the host's files are; `client_win`: the contained start.
 //!
-//! - [`picture`]: a page's newest picture as NV12.
+//! - [`picture`]: a page's newest picture as NV12; [`view`]: as a JPEG for the
+//!   operator's browser.
 //!
 //! The presentation's pipeline plays a page like its other items
 //! (`playback::media`, `playback::page_producer`).
@@ -21,8 +22,11 @@ pub mod feed;
 pub mod launch;
 pub mod pages;
 pub mod picture;
+#[cfg(windows)]
+mod picture_win;
 mod proxy;
 pub mod stored;
+pub mod view;
 
 use std::path::PathBuf;
 use std::sync::Arc;

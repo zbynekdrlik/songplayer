@@ -1,0 +1,245 @@
+// #415: a web page of a presentation in the operator's hand: its pictures on
+// a canvas, the mouse, the finger, the wheel and the keyboard back to it. The
+// messages are the server's `api/web_page_view.rs`.
+//
+// - A picture is confirmed once it is drawn, so on a slow line the next one
+//   is the newest, not one that waited.
+// - The mouse's moves and the wheel's turns are gathered and sent every
+//   50 ms, and only while the line takes them.
+// - The keyboard goes through a hidden text field: the browser's own layout,
+//   dead keys, an IME and a phone's keyboard make the text.
+
+const GATHER_MS = 50;
+const RETRY_MS = 2000;
+// The server says something at least every 2 s.
+const SILENT_MS = 8000;
+// A finger that moved further scrolls instead of clicking.
+const TAP_PX = 10;
+const LINE_PX = 40;
+const MAX_TEXT = 1000;
+// Kept in the field, so that a phone's Backspace has something to delete.
+const FILL = '\u200b';
+
+const KEYS = {
+  Enter: 'enter', Tab: 'tab', Backspace: 'backspace', Delete: 'delete', Escape: 'escape', ' ': 'space',
+  ArrowLeft: 'left', ArrowUp: 'up', ArrowRight: 'right', ArrowDown: 'down',
+  PageUp: 'page_up', PageDown: 'page_down', Home: 'home', End: 'end',
+};
+
+export class WebPageView {
+  // `onState(state, reason)`: the page's state as the server names it,
+  // `closed` (with the reason) or `lost` (the line; it is tried again).
+  constructor(canvas, keys, path, onState) {
+    this.canvas = canvas;
+    this.keys = keys;
+    this.path = path;
+    this.onState = onState;
+    this.over = false;
+    this.moved = null;
+    this.turned = null;
+    this.finger = null;
+    this.listeners = new AbortController();
+    this._listen();
+    this._clear();
+    this._connect();
+    this.gather = setInterval(() => this._send_gathered(), GATHER_MS);
+    this.watch = setInterval(() => {
+      if (!this.over && performance.now() - this.heard > SILENT_MS) this._lost();
+    }, 1000);
+    canvas.scrollIntoView({ block: 'nearest' });
+  }
+
+  _connect() {
+    this.heard = performance.now();
+    const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const ws = new WebSocket(scheme + location.host + this.path);
+    ws.binaryType = 'blob';
+    ws.onmessage = (ev) => {
+      this.heard = performance.now();
+      if (typeof ev.data === 'string') this._told(JSON.parse(ev.data));
+      else this._draw(ws, ev.data);
+    };
+    ws.onclose = () => this._lost();
+    this.ws = ws;
+  }
+
+  _drop() {
+    const ws = this.ws;
+    this.ws = null;
+    if (!ws) return;
+    ws.onmessage = ws.onclose = null;
+    // One closed while it connects writes an error to the console.
+    if (ws.readyState === WebSocket.CONNECTING) ws.onopen = () => ws.close();
+    else ws.close();
+  }
+
+  _lost() {
+    this._drop();
+    if (this.over) return;
+    this.onState('lost', '');
+    this.heard = performance.now();
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => this._connect(), RETRY_MS);
+  }
+
+  _told(told) {
+    if (told.type === 'closed') {
+      this.over = true;
+      this._drop();
+      this.onState('closed', told.reason);
+      return;
+    }
+    this.size = [told.width, told.height];
+    this.onState(told.state, told.reason || '');
+    this.say({ type: 'here' });
+  }
+
+  async _draw(ws, blob) {
+    try {
+      const picture = await createImageBitmap(blob);
+      if (this.canvas.width !== picture.width) this.canvas.width = picture.width;
+      if (this.canvas.height !== picture.height) this.canvas.height = picture.height;
+      this.canvas.getContext('2d').drawImage(picture, 0, 0);
+      picture.close();
+    } finally {
+      if (ws === this.ws) this.say({ type: 'shown' });
+    }
+  }
+
+  say(what) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(what));
+  }
+
+  // The page's pixel under a pointer; null beside the page.
+  _at(ev) {
+    if (!this.size) return null;
+    const [width, height] = this.size;
+    const box = this.canvas.getBoundingClientRect();
+    const scale = Math.min(box.width / width, box.height / height);
+    const x = Math.floor((ev.clientX - box.left - (box.width - width * scale) / 2) / scale);
+    const y = Math.floor((ev.clientY - box.top - (box.height - height * scale) / 2) / scale);
+    return x >= 0 && y >= 0 && x < width && y < height ? { x, y, scale } : null;
+  }
+
+  _turn(at, dx, dy) {
+    this.turned = { x: at.x, y: at.y, dx: (this.turned?.dx || 0) + dx, dy: (this.turned?.dy || 0) + dy };
+  }
+
+  _send_gathered(now) {
+    if (!now && this.ws?.bufferedAmount > 0) return;
+    if (this.moved) this.say({ type: 'move', ...this.moved });
+    this.moved = null;
+    const turned = this.turned;
+    if (!turned) return;
+    const [dx, dy] = [Math.trunc(turned.dx), Math.trunc(turned.dy)];
+    this.turned = null;
+    if (dx || dy) this.say({ type: 'scroll', x: turned.x, y: turned.y, dx, dy });
+  }
+
+  _click(at) {
+    this._send_gathered(true);
+    this.say({ type: 'click', x: at.x, y: at.y });
+  }
+
+  _listen() {
+    const { canvas, keys } = this;
+    const on = (el, name, act) =>
+      el.addEventListener(name, act, { signal: this.listeners.signal, passive: false });
+    on(canvas, 'pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const at = this._at(ev);
+      if (ev.pointerType === 'touch') {
+        this.finger = at && { at, x: ev.clientX, y: ev.clientY, scrolls: false };
+        canvas.setPointerCapture(ev.pointerId);
+      } else {
+        keys.focus({ preventScroll: true });
+        if (at) this._click(at);
+      }
+    });
+    // Without it the canvas would take the focus the field just got.
+    on(canvas, 'mousedown', (ev) => ev.preventDefault());
+    on(canvas, 'pointermove', (ev) => {
+      if (ev.pointerType !== 'touch') {
+        const at = this._at(ev);
+        if (at) this.moved = { x: at.x, y: at.y };
+        return;
+      }
+      const f = this.finger;
+      if (!f) return;
+      const [dx, dy] = [ev.clientX - f.x, ev.clientY - f.y];
+      if (!f.scrolls && Math.hypot(dx, dy) < TAP_PX) return;
+      f.scrolls = true;
+      [f.x, f.y] = [ev.clientX, ev.clientY];
+      this._turn(f.at, dx / f.at.scale, dy / f.at.scale);
+    });
+    on(canvas, 'pointerup', () => {
+      if (this.finger && !this.finger.scrolls) this._click(this.finger.at);
+      this.finger = null;
+    });
+    on(canvas, 'pointercancel', () => (this.finger = null));
+    on(canvas, 'wheel', (ev) => {
+      ev.preventDefault();
+      const at = this._at(ev);
+      const unit = ev.deltaMode === 0 ? 1 : LINE_PX;
+      if (at) this._turn(at, -ev.deltaX * unit, -ev.deltaY * unit);
+    });
+    on(keys, 'keydown', (ev) => {
+      if (ev.isComposing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      const key = KEYS[ev.key];
+      if (!key) return;
+      ev.preventDefault();
+      this.say({ type: 'key', key });
+    });
+    on(keys, 'input', (ev) => {
+      if (ev.isComposing) return;
+      if (ev.inputType?.startsWith('deleteContent')) this.say({ type: 'key', key: 'backspace' });
+      else this._type(keys.value);
+      this._clear();
+    });
+    on(keys, 'compositionend', (ev) => {
+      this._type(ev.data);
+      this._clear();
+    });
+  }
+
+  _type(text) {
+    const letters = [...text.replaceAll(FILL, '')];
+    for (let i = 0; i < letters.length; i += MAX_TEXT) {
+      this.say({ type: 'text', text: letters.slice(i, i + MAX_TEXT).join('') });
+    }
+  }
+
+  _clear() {
+    this.keys.value = FILL;
+    this.keys.setSelectionRange(1, 1);
+  }
+
+  back() {
+    this.say({ type: 'back' });
+  }
+
+  reload() {
+    this.say({ type: 'reload' });
+  }
+
+  // After `closed`: the page into this hand again.
+  open() {
+    if (!this.over) return;
+    this.over = false;
+    this._connect();
+  }
+
+  fullscreen() {
+    this.canvas.parentElement.requestFullscreen?.().catch(() => {});
+  }
+
+  destroy() {
+    this.over = true;
+    this.listeners.abort();
+    clearInterval(this.gather);
+    clearInterval(this.watch);
+    clearTimeout(this.retry);
+    this._drop();
+  }
+}
