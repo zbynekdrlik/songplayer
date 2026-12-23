@@ -4,12 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use sp_web::roles::ProcessInfo;
+
 use crate::config::{CONFIG_SWITCH, TrialConfig};
 use crate::events::{self, EVENTS_FILE, Event};
 use crate::judge::{Finding, Need};
 use crate::report::{
-    End, HOST_REPORT, HostReport, ProcessInfo, REPORT, Socket, SoundSession, TrialReport, Watch,
-    WindowInfo, read_json, write_json,
+    End, HOST_REPORT, HostReport, REPORT, Socket, SoundSession, TrialReport, Watch, WindowInfo,
+    read_json, write_json,
 };
 use crate::win::job::{self, Contained, Limits};
 use crate::win::sound::SoundWatch;

@@ -146,7 +146,8 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The installed bundle, or download, check and unpack it.
+/// The installed bundle, or download, check and unpack it. Blocks for the
+/// whole download (352 MB): never on a thread that serves something.
 pub fn ensure(tools_dir: &Path) -> Result<PathBuf, String> {
     if let Some(dir) = installed(tools_dir) {
         return Ok(dir);
@@ -155,7 +156,6 @@ pub fn ensure(tools_dir: &Path) -> Result<PathBuf, String> {
     let parent = tools_dir.join("cef");
     std::fs::create_dir_all(&parent).map_err(|e| format!("making {}: {e}", parent.display()))?;
     let zip = parent.join("download.zip");
-    println!("downloading {CEF_URL}");
     let result = download(CEF_URL, &zip).and_then(|()| unpack(&zip, CEF_SHA256, &dir));
     if zip.exists() {
         std::fs::remove_file(&zip).map_err(|e| format!("removing {}: {e}", zip.display()))?;

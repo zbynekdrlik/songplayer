@@ -1,0 +1,22 @@
+//! #415: what SongPlayer, the web page host and the host's trial share. No
+//! CEF, nothing that opens a port.
+//!
+//! - `bundle`: OBS's pinned CEF build, downloaded and checked;
+//! - `switches`: the browser's command line (network, sound, GPU);
+//! - `reach`: which addresses of this PC no page may open;
+//! - `roles`: what a process of the browser is;
+//! - `protocol`: what SongPlayer and the host say to each other over the pipe;
+//! - `gate`, `load_watch`, `slots`: the host's decisions that need no CEF;
+//! - `win`: the contained start (Job object, a token without admin rights).
+
+pub mod bundle;
+pub mod gate;
+pub mod load_watch;
+pub mod protocol;
+pub mod reach;
+pub mod roles;
+pub mod slots;
+pub mod switches;
+
+#[cfg(windows)]
+pub mod win;

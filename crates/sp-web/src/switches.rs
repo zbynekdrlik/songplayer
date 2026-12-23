@@ -1,6 +1,32 @@
 //! The browser's command line, in one place.
 
-use crate::config::{Gpu, TrialConfig};
+use serde::{Deserialize, Serialize};
+
+use crate::reach::Reach;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gpu {
+    /// Chromium's own choice.
+    #[default]
+    Auto,
+    /// Direct3D 11 on Windows' software adapter (WARP).
+    Warp,
+    /// No GPU process work: Chromium's software compositor.
+    Off,
+}
+
+/// What the command line depends on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Browser {
+    pub reach: Reach,
+    pub gpu: Gpu,
+    /// Let Chromium open the PC's sound device. Off: it gets no device at
+    /// all, and the page's sound exists only in the host's callback.
+    pub sound_device: bool,
+    /// Give the PC an invented camera and microphone (the trial only).
+    pub fake_camera: bool,
+}
 
 /// Chromium features the host never wants:
 /// - `MediaRouter`, `DialMediaRouteProvider`: looking for cast devices on
@@ -22,7 +48,7 @@ pub type Switch = (&'static str, Option<String>);
 
 /// The switches of the browser process (its children get theirs from it).
 /// `disable-features` is separate: CEF may have set some ([`features`]).
-pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
+pub fn switches(cfg: &Browser) -> Vec<Switch> {
     let mut all: Vec<Switch> = vec![
         // A page may start its sound without a click.
         ("autoplay-policy", Some("no-user-gesture-required".into())),
@@ -76,18 +102,16 @@ pub fn features(existing: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
-    fn names(edit: fn(&mut TrialConfig)) -> Vec<&'static str> {
-        let mut c = TrialConfig::new("http://a", 1, Path::new("/o"), Path::new("/p"));
+    fn names(edit: fn(&mut Browser)) -> Vec<&'static str> {
+        let mut c = Browser::default();
         edit(&mut c);
         switches(&c).into_iter().map(|s| s.0).collect()
     }
 
     #[test]
     fn the_network_is_held_to_the_default_route() {
-        let c = TrialConfig::new("http://a", 1, Path::new("/o"), Path::new("/p"));
-        assert!(switches(&c).contains(&(
+        assert!(switches(&Browser::default()).contains(&(
             "webrtc-ip-handling-policy",
             Some("default_public_interface_only".into())
         )));

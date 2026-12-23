@@ -5,12 +5,12 @@
 //!
 //! - `config`: what a trial does (page, size, rate, script), handed to the
 //!   host as a JSON file;
-//! - `switches`: the browser's command line (network, sound, GPU);
 //! - `events`: the host's event log, one JSON line each, readable even when
 //!   the host was killed; `report`: the reports;
 //! - `frames`, `tone`, `picture`, `png_out`, `wav`: the analysis of pictures and sound;
-//! - `bundle`: OBS's pinned CEF build, downloaded and checked;
-//! - `reach`: the addresses a page may open; `media`: which decoder plays;
+//! - `bundle`, `reach`, `switches` (from `sp-web`): OBS's pinned CEF build, the
+//!   addresses a page may open, the browser's command line;
+//! - `media`: which decoder plays;
 //! - `judge`: the built-in pages and what must be true of each;
 //! - `pages`: the local test pages and their server; `trap`: a port of this PC
 //!   that no page may reach;
@@ -20,7 +20,8 @@
 //!
 //! Nothing here reaches the wall, NDI or a sound device.
 
-pub mod bundle;
+pub use sp_web::{bundle, reach, switches};
+
 pub mod config;
 pub mod events;
 pub mod frames;
@@ -29,10 +30,7 @@ pub mod media;
 pub mod pages;
 pub mod picture;
 pub mod png_out;
-pub mod reach;
 pub mod report;
-pub mod roles;
-pub mod switches;
 pub mod tone;
 pub mod trap;
 pub mod wav;

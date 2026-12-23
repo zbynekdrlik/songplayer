@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sp_web::roles::ProcessInfo;
 
 use crate::config::TrialConfig;
 use crate::frames::{PaintStats, Spread};
@@ -58,21 +59,6 @@ pub struct HostReport {
     pub players: Vec<Player>,
     pub refused: BTreeMap<String, u64>,
     pub problems: Vec<String>,
-}
-
-/// One process of the contained tree.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ProcessInfo {
-    pub pid: u32,
-    /// `browser`, `renderer`, `gpu-process`, or a utility's own name.
-    pub role: String,
-    pub priority: String,
-    /// `untrusted`, `low`, `medium`, `high`, `system`.
-    pub integrity: String,
-    /// The token has restricting SIDs (Chromium's sandbox sets them).
-    pub restricted: bool,
-    /// The token has admin rights.
-    pub elevated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

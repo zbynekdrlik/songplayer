@@ -6,10 +6,11 @@ name: Web page host
 
 on:
   push:
-    branches: [dev, main, web-host-415]
+    branches: [dev, main]
     paths:
       - ".github/workflows/web-host.yml"
       - "sp-web-host/**"
+      - "crates/sp-web/**"
   workflow_dispatch:
 
 permissions:

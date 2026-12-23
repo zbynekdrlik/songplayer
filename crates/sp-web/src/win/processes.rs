@@ -17,8 +17,7 @@ use windows::Win32::System::Threading::{
 };
 
 use super::{Owned, room};
-use crate::report::ProcessInfo;
-use crate::roles::role_of;
+use crate::roles::{ProcessInfo, role_of};
 
 /// `ProcessCommandLineInformation`, not named by the `windows` crate.
 const COMMAND_LINE: PROCESSINFOCLASS = PROCESSINFOCLASS(60);

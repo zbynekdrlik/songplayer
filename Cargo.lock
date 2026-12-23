@@ -2138,6 +2138,7 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",
@@ -2782,6 +2783,22 @@ dependencies = [
  "windows-sys 0.59.0",
  "wiremock",
  "x509-parser",
+ "zip",
+]
+
+[[package]]
+name = "sp-web"
+version = "0.119.0"
+dependencies = [
+ "mutants",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "windows 0.58.0",
  "zip",
 ]
 

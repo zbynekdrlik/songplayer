@@ -1,4 +1,21 @@
-//! What a process of the browser is, from its command line.
+//! What a process of the browser is.
+
+use serde::{Deserialize, Serialize};
+
+/// One process of the contained tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    /// `browser`, `renderer`, `gpu-process`, or a utility's own name.
+    pub role: String,
+    pub priority: String,
+    /// `untrusted`, `low`, `medium`, `high`, `system`.
+    pub integrity: String,
+    /// The token has restricting SIDs (Chromium's sandbox sets them).
+    pub restricted: bool,
+    /// The token has admin rights.
+    pub elevated: bool,
+}
 
 /// `browser`, `renderer`, `gpu-process`, `crashpad-handler`, or a utility
 /// process by its service (`network.mojom.NetworkService`).

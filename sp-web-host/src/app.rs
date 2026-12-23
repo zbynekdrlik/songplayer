@@ -27,7 +27,7 @@ wrap_app! {
             let (Some(shared), Some(line), false) = (&self.shared, command_line, child) else {
                 return;
             };
-            for (name, value) in switches(&shared.cfg) {
+            for (name, value) in switches(&shared.cfg.browser()) {
                 match value {
                     Some(v) => line.append_switch_with_value(Some(&name.into()), Some(&v.as_str().into())),
                     None => line.append_switch(Some(&name.into())),

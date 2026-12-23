@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::judge::BuiltIn;
 use crate::reach::Reach;
+use crate::switches::Browser;
+pub use crate::switches::Gpu;
 
 /// The host's command line switch that names the config file.
 pub const CONFIG_SWITCH: &str = "sp-trial-config";
@@ -32,17 +34,6 @@ pub enum Picture {
     Memory,
     /// A shared Direct3D 11 texture (`OnAcceleratedPaint`).
     Texture,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Gpu {
-    /// Chromium's own choice.
-    Auto,
-    /// Direct3D 11 on Windows' software adapter (WARP).
-    Warp,
-    /// No GPU process work: Chromium's software compositor.
-    Off,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +225,16 @@ impl TrialConfig {
                 "{x},{y} is outside the page ({}x{})",
                 self.width, self.height
             ))
+        }
+    }
+
+    /// What the browser's command line depends on.
+    pub fn browser(&self) -> Browser {
+        Browser {
+            reach: self.reach.clone(),
+            gpu: self.gpu,
+            sound_device: self.sound_device,
+            fake_camera: self.fake_camera,
         }
     }
 

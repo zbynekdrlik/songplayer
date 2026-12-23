@@ -6,6 +6,7 @@ members = [
     "crates/sp-gpu",
     "crates/sp-recorder",
     "crates/sp-server",
+    "crates/sp-web",
 ]
 exclude = [
     "sp-ui",
