@@ -632,8 +632,11 @@ fn only_a_click_takes_the_hand_from_another_page() {
     assert_eq!(p.take(5, &page(5), true, 4), Err(NoHand::Full));
     p.view_closed(5, true, 4);
     assert!(p.is_clicked(2, 5), "a refused view changes nothing");
-    p.view_closed(2, false, 6);
-    assert!(p.may_take(1, 6), "no other page's broken view holds it");
+    p.view_closed(2, false, hour + 1);
+    assert!(
+        p.may_take(1, hour + 1),
+        "no other page's broken view holds it"
+    );
 }
 
 /// One operator goes from page to page.
