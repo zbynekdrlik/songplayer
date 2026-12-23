@@ -14,6 +14,8 @@
 //! app reads at its next start, `win` the Windows calls.
 
 pub mod args;
+#[cfg(windows)]
+pub mod children;
 pub mod logfile;
 pub mod policy;
 pub mod record;

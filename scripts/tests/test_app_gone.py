@@ -100,7 +100,17 @@ def test_the_script_waits_for_every_helper_the_keeper_waits_for():
     assert re.findall(r'"([\w-]+)"', waited) == names
     assert '$keeper = "sp-keeper"' in _SCRIPT
     assert '$apps = @("MediaPlayer", "SongPlayer")' in _SCRIPT
-    assert "(@($keeper) + $helpers + $apps)" in _SCRIPT
+    assert "$names = @($keeper) + $helpers + $apps" in _SCRIPT
+
+
+def test_the_script_waits_for_the_tools_by_their_folder_never_by_a_bare_name():
+    """#418: a download that outlived the app held its Dante ports. ffmpeg or
+    python of another program is not ours to end."""
+    assert '$tools = "C:\\ProgramData\\SongPlayer\\cache\\tools\\"' in _SCRIPT
+    code = [ln for ln in _SCRIPT.splitlines() if not ln.lstrip().startswith("#")]
+    assert any("$_.Path.StartsWith($tools" in line for line in code)
+    for tool in ["yt-dlp", "ffmpeg", "deno", "python"]:
+        assert not any(tool in line for line in code), tool
 
 
 def test_windows_powershell_reads_the_script():
