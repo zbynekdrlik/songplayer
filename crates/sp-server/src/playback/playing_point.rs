@@ -52,8 +52,13 @@ pub struct PlayingPoint {
 
 impl PlayingPoint {
     /// What it plays, wherever that is.
-    fn what(&self) -> (i64, i64, Option<i64>) {
-        (self.playlist_id, self.video_id, self.item)
+    fn what(self) -> Self {
+        Self {
+            position_ms: 0,
+            paused: false,
+            held_end: false,
+            ..self
+        }
     }
 }
 

@@ -160,6 +160,14 @@ async fn a_paused_song_shows_its_picture_paused_until_it_is_played() {
     assert_eq!(engine.playing_point(), Some(point(true)));
     let pp = &engine.pipelines[&PLAYLIST];
     assert!(pp.scene_active.load(Ordering::Acquire));
+    // A seek while paused moves only the resume point.
+    let sought = PlayingPoint {
+        position_ms: 70_000,
+        ..point(true)
+    };
+    engine.seeked(PLAYLIST, 70_000).await;
+    assert_eq!(engine.playing_point(), Some(sought));
+    engine.seeked(PLAYLIST, 61_500).await;
     engine.handle_engine_play(PLAYLIST).await;
     assert_eq!(engine.playing_point(), Some(point(false)));
 }
@@ -274,6 +282,10 @@ async fn after_a_second_crash_a_presentation_goes_to_its_next_item() {
             .bind(2_000)
             .bind(items[1])
             .execute(&engine.pool)
+            .await
+            .unwrap();
+        // The next one starts, whatever its own end does.
+        crate::presentation::store::set_end_hold(&engine.pool, PLAYLIST, items[1], true)
             .await
             .unwrap();
         let stored = PlayingPoint {
@@ -443,6 +455,7 @@ async fn something_else_that_plays_is_told_at_once() {
     // The same song further on waits for the tick; so does "nothing plays".
     let later = PlayingPoint {
         position_ms: 70_000,
+        held_end: true,
         ..point(true)
     };
     keeper.tell_new(Some(later), 3);
