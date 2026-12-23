@@ -159,14 +159,18 @@ impl WebHost {
 pub struct Started<R, W, P> {
     pub reader: R,
     pub writer: W,
-    /// Dropping it ends the host and everything it started.
+    /// Dropping it ends the host and everything it started, at the latest.
     pub process: P,
 }
 
 /// The host's process.
+#[async_trait::async_trait]
 pub trait Process: Send + Sync {
     /// Open a texture the host names by its own handle.
     fn texture(&self, theirs: u64) -> Result<SharedTexture, String>;
+    /// End it with everything it started, and wait until that is so: the next
+    /// host uses the same profile.
+    async fn ended(self);
 }
 
 /// Starts hosts.
@@ -229,7 +233,7 @@ struct Session<'a, W, P> {
     pool: &'a SqlitePool,
     network: &'static dyn Network,
     writer: W,
-    process: P,
+    process: &'a P,
     work: FuturesUnordered<BoxFuture<'a, Done>>,
     proxy: Proxy,
     reading_store: bool,
@@ -386,7 +390,8 @@ async fn session<R, W, P>(
     host: &WebHost,
     pool: &SqlitePool,
     network: &'static dyn Network,
-    started: Started<R, W, P>,
+    (reader, writer): (R, W),
+    process: &P,
     setup: Setup,
     shutdown: &mut broadcast::Receiver<()>,
 ) -> End
@@ -395,11 +400,6 @@ where
     W: AsyncWrite + Unpin + Send,
     P: Process,
 {
-    let Started {
-        reader,
-        writer,
-        process,
-    } = started;
     let proxy = match Proxy::start(network).await {
         Ok(proxy) => proxy,
         Err(e) => return End::Failed(format!("the pages' proxy: {e}")),
@@ -524,7 +524,15 @@ pub async fn run<L: Launch>(
             Ok(started) => {
                 let since = Instant::now();
                 let setup = launch.setup();
-                let end = session(&host, &pool, network, started, setup, &mut shutdown).await;
+                let Started {
+                    reader,
+                    writer,
+                    process,
+                } = started;
+                let pipe = (reader, writer);
+                let end =
+                    session(&host, &pool, network, pipe, &process, setup, &mut shutdown).await;
+                process.ended().await;
                 ran = since.elapsed();
                 end
             }

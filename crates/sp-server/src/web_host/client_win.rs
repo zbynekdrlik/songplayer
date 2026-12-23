@@ -17,14 +17,16 @@ use sp_web::win::job::{self, Contained, Limits};
 use sp_web::win::{pipe, token};
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
-use tokio::time::{Instant, timeout};
-use tracing::info;
+use tokio::time::{Instant, sleep, timeout};
+use tracing::{info, warn};
 
 use super::client::{Launch, Process, Started};
 use super::feed::SharedTexture;
 use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, Setup, argument, pipe_name};
 use crate::audio_host::launch::pipe_client_is_host;
 
+/// How long an ended host's processes may take to be gone.
+const END_WAIT: Duration = Duration::from_secs(5);
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
 
 pub struct Launcher {
@@ -106,7 +108,26 @@ fn server(name: &str) -> Result<NamedPipeServer, String> {
         .map_err(|e| format!("making the pipe {name}: {e}"))
 }
 
+#[async_trait::async_trait]
 impl Process for Contained {
+    async fn ended(self) {
+        if let Err(e) = self.kill_all() {
+            warn!(e, "web host: the old host");
+        }
+        let until = Instant::now() + END_WAIT;
+        loop {
+            match self.processes() {
+                Ok(left) if left.is_empty() => return,
+                Ok(left) if Instant::now() >= until => {
+                    warn!(?left, "web host: processes of the old host do not end");
+                    return;
+                }
+                Ok(_) => sleep(Duration::from_millis(20)).await,
+                Err(e) => return warn!(e, "web host: the old host"),
+            }
+        }
+    }
+
     fn texture(&self, theirs: u64) -> Result<SharedTexture, String> {
         self.open_handle(theirs)
     }

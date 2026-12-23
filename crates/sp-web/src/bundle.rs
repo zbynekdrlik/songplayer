@@ -164,13 +164,17 @@ pub fn ensure(tools_dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Put the host next to CEF's files: OBS's own `bootstrap.exe` under the
-/// host's name, and our DLL. Returns the program to start.
+/// host's name, and our DLL. A file that is there already stays: a process of
+/// the host before may still hold it. Returns the program to start.
 pub fn assemble(cef_dir: &Path, dll: &Path) -> Result<PathBuf, String> {
     let exe = cef_dir.join(HOST_EXE);
     for (from, to) in [
         (cef_dir.join(BOOTSTRAP), exe.clone()),
         (dll.to_path_buf(), cef_dir.join(HOST_DLL)),
     ] {
+        if to.is_file() && sha256_of(&to)? == sha256_of(&from)? {
+            continue;
+        }
         std::fs::copy(&from, &to)
             .map_err(|e| format!("copying {} to {}: {e}", from.display(), to.display()))?;
     }

@@ -3,6 +3,7 @@
 //! [`hold_time`].
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sp_core::web_page::WebPageError;
 use sp_web::protocol::{Picture, Pixels, Sound, Textures, View, read_command};
@@ -31,9 +32,15 @@ impl Network for Net {
     }
 }
 
-struct FakeProcess;
+/// Counts the hosts that were ended and waited for.
+struct FakeProcess(Arc<AtomicU64>);
 
+#[async_trait::async_trait]
 impl Process for FakeProcess {
+    async fn ended(self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn texture(&self, theirs: u64) -> Result<SharedTexture, String> {
         if theirs == 0 {
             return Err("no such handle".to_string());
@@ -116,7 +123,7 @@ impl Host {
     }
 }
 
-struct FakeLaunch(mpsc::UnboundedSender<Host>, Vec<String>);
+struct FakeLaunch(mpsc::UnboundedSender<Host>, Vec<String>, Arc<AtomicU64>);
 
 #[async_trait::async_trait]
 impl Launch for FakeLaunch {
@@ -147,7 +154,7 @@ impl Launch for FakeLaunch {
         Ok(Started {
             reader,
             writer,
-            process: FakeProcess,
+            process: FakeProcess(self.2.clone()),
         })
     }
 }
@@ -159,6 +166,7 @@ struct Rig {
     end: broadcast::Sender<()>,
     task: tokio::task::JoinHandle<()>,
     pages: Vec<(i64, WebPage)>,
+    ended: Arc<AtomicU64>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
@@ -184,7 +192,8 @@ async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
     let (tell, hosts) = mpsc::unbounded_channel();
     let (end, shutdown) = broadcast::channel(1);
     let failing = failing.iter().rev().map(ToString::to_string).collect();
-    let launch = FakeLaunch(tell, failing);
+    let ended = Arc::<AtomicU64>::default();
+    let launch = FakeLaunch(tell, failing, ended.clone());
     let task = tokio::spawn(run(web.clone(), pool.clone(), &Net, launch, shutdown));
     Rig {
         web,
@@ -193,6 +202,7 @@ async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
         end,
         task,
         pages,
+        ended,
     }
 }
 
@@ -307,6 +317,7 @@ async fn a_page_is_opened_shown_and_closed_with_its_host() {
     drop(host);
     let off = || rig.web.status().host == HostState::Off;
     rig.until_that("off", off).await;
+    assert_eq!(rig.ended.load(Ordering::Relaxed), 1);
     // The next page starts the next host, without a wait.
     rig.load(0, Why::Live);
     rig.host().await.hello().await;
@@ -440,6 +451,7 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
     rig.until_that("refused", || waiting(&rig, "protocol"))
         .await;
     assert_eq!(rig.web.status().starts, 2);
+    assert_eq!(rig.ended.load(Ordering::Relaxed), 3);
 }
 
 #[tokio::test]
