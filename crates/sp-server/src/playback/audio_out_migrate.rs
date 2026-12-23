@@ -10,11 +10,12 @@
 //! V32 deleted them on every box that already had the list (until then they
 //! were kept for a rollback to ≤ 0.73.0).
 
+use sp_core::audio_delay::LEGACY_AUDIO_OUTPUTS_KEY;
 use sp_core::audio_outputs::{
     LEGACY_VBAN_KEYS, MAX_NAME_LEN, OutputEntry, PROGRAM_RATE, RateChoice, VbanDest,
     VbanSampleFormat, validate_entry, wire_stream_name,
 };
-use sp_core::config::{DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_OUTPUTS};
+use sp_core::config::DEFAULT_VBAN_STREAM_NAME;
 use sqlx::SqlitePool;
 
 /// #210's `VBAN_MAX_TARGETS`: the targets its sender used.
@@ -91,7 +92,7 @@ pub enum MigrationOutcome {
 pub async fn store_list_if_absent(pool: &SqlitePool, text: &str) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let done = sqlx::query("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)")
-        .bind(SETTING_AUDIO_OUTPUTS)
+        .bind(LEGACY_AUDIO_OUTPUTS_KEY)
         .bind(text)
         .execute(&mut *tx)
         .await?;
@@ -117,7 +118,7 @@ pub async fn migrate_vban_settings(pool: &SqlitePool) -> Result<MigrationOutcome
             .bind(enabled_key)
             .bind(stream_name_key)
             .bind(targets_key)
-            .bind(SETTING_AUDIO_OUTPUTS)
+            .bind(LEGACY_AUDIO_OUTPUTS_KEY)
             .fetch_all(pool)
             .await?;
     let get = |k: &str| {
@@ -125,7 +126,7 @@ pub async fn migrate_vban_settings(pool: &SqlitePool) -> Result<MigrationOutcome
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.as_str())
     };
-    if get(SETTING_AUDIO_OUTPUTS).is_some() {
+    if get(LEGACY_AUDIO_OUTPUTS_KEY).is_some() {
         return Ok(MigrationOutcome::Nothing);
     }
     let old = LEGACY_VBAN_KEYS.into_iter().any(|k| get(k).is_some());

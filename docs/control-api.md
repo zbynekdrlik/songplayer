@@ -39,7 +39,7 @@ LED wall).
 | `POST /api/v1/playback/{playlist_id}/previous` | Previous song. |
 | `PUT /api/v1/playback/{playlist_id}/mode` | Body `{"mode": <m>}`, `<m>` one of `"continuous"`, `"single"`, `"loop"`. |
 | `POST /api/v1/playback/{playlist_id}/seek` | Body `{"position_ms": <u64>}`: seek the song playing. |
-| `POST /api/v1/playlists/{id}/play-video` | Body `{"video_id": <id>}`, optional `"position_ms"`: play one item of a playlist or a presentation. |
+| `POST /api/v1/playlists/{id}/play-video` | Body `{"video_id": <id>}`, optional `"position_ms"`: play one item of a playlist or a presentation. 409 for a web page item: it cannot be played yet, nothing changes. |
 
 The 409 reasons (`sp_core::program_refusal`):
 

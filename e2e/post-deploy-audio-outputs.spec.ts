@@ -47,7 +47,7 @@ let faultWindowStart: number | null = null;
 let fileStart: number | null = null;
 
 async function storedOutputs(request: APIRequestContext): Promise<StoredOutput[]> {
-  const stored = (await (await request.get("/api/v1/settings")).json()).audio_outputs as string | undefined;
+  const stored = (await (await request.get("/api/v1/settings")).json()).audio_outputs_stamp as string | undefined;
   return stored?.trim() ? (JSON.parse(stored) as StoredOutput[]) : [];
 }
 
@@ -91,7 +91,7 @@ test.describe("audio outputs (#233)", () => {
     // The box has a stored list (the migration ran). Without one the probe's
     // PATCH would store a list, and the migration then never runs (it acts
     // only while no list is stored): the outputs would stay off for good.
-    const stored = (await (await request.get("/api/v1/settings")).json()).audio_outputs as string | undefined;
+    const stored = (await (await request.get("/api/v1/settings")).json()).audio_outputs_stamp as string | undefined;
     expect(stored?.trim(), "a stored output list").toBeTruthy();
     const kept = (JSON.parse(stored as string) as { id: string }[]).filter((e) => !e.id.startsWith("e2e-"));
     // 480 datagrams a second on loopback: a 4 MiB receive buffer, so a busy
@@ -109,12 +109,12 @@ test.describe("audio outputs (#233)", () => {
         type: "vban",
         enabled: true,
         rate: 96000,
-        delay_ms: 0,
+        delay_ms: 66.667,
         vban: { host: "127.0.0.1", port, stream_name: "sp-e2e-96k", format: "int24" },
       },
     ];
     try {
-      const add = await request.patch("/api/v1/settings", { data: { audio_outputs: JSON.stringify(withProbe) } });
+      const add = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: JSON.stringify(withProbe) } });
       expect(add.status(), "the probe entry is accepted").toBe(204);
       await expect
         .poll(() => packets.length, {
@@ -135,13 +135,13 @@ test.describe("audio outputs (#233)", () => {
       // meanwhile), without the probe; the snapshot only if it cannot be read.
       let current = kept;
       try {
-        const now = (await (await request.get("/api/v1/settings")).json()).audio_outputs as string | undefined;
+        const now = (await (await request.get("/api/v1/settings")).json()).audio_outputs_stamp as string | undefined;
         if (now && now.trim()) current = JSON.parse(now) as { id: string }[];
       } catch {
         current = kept;
       }
       const restore = JSON.stringify(current.filter((e) => !e.id.startsWith("e2e-")));
-      const back = await request.patch("/api/v1/settings", { data: { audio_outputs: restore } });
+      const back = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: restore } });
       try {
         // #257: the probe output stops before its receiver closes: a send to
         // a closed port is a send error, a loss on the audio fault ledger.

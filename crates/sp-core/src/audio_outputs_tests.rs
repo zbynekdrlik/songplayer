@@ -22,7 +22,7 @@ fn foh() -> OutputEntry {
 
 #[test]
 fn the_setting_keys() {
-    assert_eq!(SETTING_AUDIO_OUTPUTS, "audio_outputs");
+    assert_eq!(SETTING_AUDIO_OUTPUTS, "audio_outputs_stamp");
     assert_eq!(SETTING_AUDIO_NETWORK_RATE, "audio_network_rate");
 }
 
@@ -52,7 +52,7 @@ fn missing_optional_fields_take_their_defaults() {
     .unwrap();
     assert!(e.enabled);
     assert_eq!(e.rate, RateChoice::Network);
-    assert_eq!(e.delay_ms, 0);
+    assert_eq!(e.delay_ms, 85.0);
     let v = e.vban.unwrap();
     assert_eq!(v.stream_name, "sp-program");
     assert_eq!(v.format, VbanSampleFormat::Int24);
@@ -153,12 +153,12 @@ fn every_limit_is_pinned_at_its_edge() {
         (rate.field, rate.problem),
         ("rate", Problem::UnsupportedRate)
     );
-    // delay: 0..=2000 ms
-    assert!(check(&|e| e.delay_ms = 2_000).is_ok());
-    let delay = check(&|e| e.delay_ms = 2_001).unwrap_err();
+    // delay: 0..=2500 ms (audio_delay_tests.rs)
+    assert!(check(&|e| e.delay_ms = 2_500.0).is_ok());
+    let delay = check(&|e| e.delay_ms = 2_501.0).unwrap_err();
     assert_eq!(
         (delay.field, delay.problem),
-        ("delay_ms", Problem::TooLarge)
+        ("delay_ms", Problem::DelayOutOfRange)
     );
     // vban.host: 1..=253 of A-Z a-z 0-9 . - _
     assert!(check(&|e| e.vban.as_mut().unwrap().host = "h".repeat(253)).is_ok());
@@ -262,7 +262,7 @@ fn the_list_counts_types_and_duplicates() {
         other => panic!("{other:?}"),
     }
     let mut bad_second = vec![foh(), OutputEntry::vban("out-2", "b", dest("h", 1))];
-    bad_second[1].delay_ms = 2_001;
+    bad_second[1].delay_ms = 2_501.0;
     match validate_list(&bad_second).unwrap_err() {
         ListError::Entry(e) => assert_eq!((e.index, e.field), (1, "delay_ms")),
         other => panic!("{other:?}"),
@@ -285,7 +285,7 @@ fn an_error_names_the_entry_the_id_and_the_field() {
     );
     assert_eq!(
         ListError::TooMany { count: 17 }.to_string(),
-        "audio_outputs has 17 entries (at most 16)"
+        "audio_outputs_stamp has 17 entries (at most 16)"
     );
     assert_eq!(
         ListError::TooMany { count: 17 }.sk(),
@@ -298,7 +298,7 @@ fn an_error_names_the_entry_the_id_and_the_field() {
     };
     assert_eq!(
         vban.to_string(),
-        "audio_outputs has 9 vban entries (at most 8)"
+        "audio_outputs_stamp has 9 vban entries (at most 8)"
     );
     assert_eq!(vban.sk(), "Výstupov VBAN je 9, najviac môže byť 8");
 }
@@ -338,9 +338,9 @@ fn every_problem_and_field_has_its_english_and_slovak_text() {
         ),
         (
             "delay_ms",
-            Problem::TooLarge,
-            "delay_ms is over 2000 ms",
-            "pole „oneskorenie“ má viac ako 2000 ms",
+            Problem::DelayOutOfRange,
+            "delay_ms must be a number from 0 to 2500 ms",
+            "pole „oneskorenie“ musí byť číslo od 0 do 2500 ms",
         ),
         (
             "vban",
@@ -417,7 +417,7 @@ fn ids_count_up_from_the_highest_and_a_new_vban_entry_is_ready_to_fill() {
     assert_eq!(fresh.kind, OutputType::Vban);
     assert!(fresh.enabled);
     assert_eq!(fresh.rate, RateChoice::Network);
-    assert_eq!(fresh.delay_ms, 0);
+    assert_eq!(fresh.delay_ms, 85.0);
     let v = fresh.vban.unwrap();
     assert_eq!((v.host.as_str(), v.port), ("", DEFAULT_VBAN_PORT));
     assert_eq!(v.stream_name, "sp-program");
@@ -559,8 +559,8 @@ fn asio_limits_at_their_edges() {
     assert_eq!(check(&|e| e.asio = None), Err(("asio", Problem::Missing)));
     // The shared rules hold for an ASIO entry too.
     assert_eq!(
-        check(&|e| e.delay_ms = 2_001),
-        Err(("delay_ms", Problem::TooLarge))
+        check(&|e| e.delay_ms = 2_501.0),
+        Err(("delay_ms", Problem::DelayOutOfRange))
     );
 }
 
@@ -618,7 +618,7 @@ fn at_most_four_asio_entries() {
     assert_eq!(MAX_ASIO_OUTPUTS, 4);
     assert_eq!(
         five.to_string(),
-        "audio_outputs has 5 asio entries (at most 4)"
+        "audio_outputs_stamp has 5 asio entries (at most 4)"
     );
     assert_eq!(five.sk(), "Výstupov ASIO je 5, najviac môže byť 4");
     // 8 VBAN and 4 ASIO entries are a whole list.
@@ -683,7 +683,7 @@ fn a_new_asio_entry_takes_the_next_id_and_channels_1_and_2() {
         ("out-5", "ASIO 5", OutputType::Asio)
     );
     assert!(e.enabled);
-    assert_eq!((e.rate, e.delay_ms), (RateChoice::Network, 0));
+    assert_eq!((e.rate, e.delay_ms), (RateChoice::Network, 85.0));
     assert_eq!(e.vban, None);
     assert_eq!(
         e.asio.unwrap(),

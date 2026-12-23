@@ -306,3 +306,47 @@ fn the_conversion_tips_name_the_product_mediaplayer() {
         assert!(!tip.contains("SongPlayer"), "{tip}");
     }
 }
+
+/// #382: an output that waits for its network adapter says what is missing,
+/// in words that fit an adapter.
+#[test]
+fn a_wait_for_the_adapter_names_what_is_missing() {
+    let texts = [
+        (
+            "no_adapter",
+            "sieťový adaptér s týmto názvom v počítači nie je",
+        ),
+        (
+            "no_address",
+            "sieťový adaptér Dante zatiaľ nemá adresu IP — výstup sa spustí sám, keď ju dostane",
+        ),
+        (
+            "address_settling",
+            "sieťový adaptér má inú adresu IP ako výstup — o pár sekúnd sa spustí na nej",
+        ),
+        (
+            "many_addresses",
+            "sieťový adaptér má viac adries IP — doplň tú, na ktorej má Dante bežať",
+        ),
+        (
+            "address_changed",
+            "sieťový adaptér Dante dostal inú adresu IP — výstup sa spúšťa na nej",
+        ),
+    ];
+    for (code, text) in texts {
+        assert_eq!(dante_reason_sk(code), text);
+    }
+}
+
+/// #382: the address the device runs on rides on `outputs[i].dante`.
+#[test]
+fn the_devices_address_serializes_by_name() {
+    let d = DanteFigures {
+        ip: "10.77.7.21".into(),
+        ..dante()
+    };
+    let json = serde_json::to_value(&d).unwrap();
+    assert_eq!(json["ip"], "10.77.7.21");
+    let old: DanteFigures = serde_json::from_str("{}").unwrap();
+    assert_eq!(old.ip, "");
+}

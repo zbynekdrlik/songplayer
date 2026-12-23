@@ -57,9 +57,9 @@ use crate::playback::asio_format::AsioSample;
 use crate::playback::asio_loop::{LoopFeed, LoopLink, LoopTaps, StartLoop, spawn_loop_thread};
 use crate::playback::asio_state::device_latency_ms as device_ms;
 use crate::playback::asio_state::{
-    ClockStep, DeviceEvents, POLL_100NS, RateWatch, Reason, StallWatch, admit_rate,
-    asio_latency_ms, backoff_100ns, buffer_note, clock_step, close_reason, failures_after_close,
-    ring_capacity_frames,
+    ClockStep, DeviceEvents, LOOK_AGAIN_100NS, POLL_100NS, RateWatch, Reason, StallWatch,
+    admit_rate, asio_latency_ms, backoff_100ns, buffer_note, clock_step, close_reason,
+    failures_after_close, ring_capacity_frames,
 };
 use crate::playback::asrc::{Asrc, Splice};
 use crate::playback::asrc_servo::{BASE_LATENCY_100NS, SLOT_100NS, Servo};
@@ -140,7 +140,10 @@ pub struct AsioOut {
     queue: BlockQueue,
     driver: String,
     channels: [u32; 2],
-    target_100ns: i64,
+    /// When it plays (`asio_out_delay.rs`); settled in place.
+    delay: Mutex<OutputDelay>,
+    /// The device's latency an old entry's delay was settled with, ms.
+    settled_with_ms: Mutex<Option<f64>>,
     /// Compare what it sends with what returns (`asio_loop.rs`).
     loop_check: bool,
     /// The network's rate an open is held against (#229, `asio_out_rate.rs`).
@@ -153,7 +156,7 @@ pub struct AsioOut {
 }
 
 impl AsioOut {
-    /// The output of an ASIO entry (its delay adds to the servo's target).
+    /// The output of an ASIO entry.
     pub fn for_entry(entry: &OutputEntry) -> Result<Self, String> {
         let a = entry
             .asio
@@ -163,7 +166,7 @@ impl AsioOut {
             id: entry.id.clone(),
             driver: a.driver.clone(),
             channels: a.channels,
-            delay_ms: entry.delay_ms,
+            delay: OutputDelay::of(entry),
             loop_check: a.loop_check,
             network_rate: None,
         }))
@@ -180,7 +183,7 @@ impl AsioOut {
             id: entry.id.clone(),
             driver: d.device.clone(),
             channels: [0, 1],
-            delay_ms: entry.delay_ms,
+            delay: OutputDelay::of(entry),
             loop_check: false,
             network_rate: None,
         }))
@@ -189,13 +192,13 @@ impl AsioOut {
     /// The output of `spec`: SongPlayer's side of an ASIO entry, or the
     /// ASIO host's (`audio_host`, `asio_out_remote.rs`).
     pub fn from_spec(spec: &AsioSpec) -> Self {
-        let delay_100ns = i64::from(spec.delay_ms) * 10_000;
         Self {
             id: spec.id.clone(),
-            queue: BlockQueue::new(queue_bound(delay_100ns)),
+            queue: BlockQueue::new(queue_bound(spec.delay.most_100ns() - BASE_LATENCY_100NS)),
             driver: spec.driver.clone(),
             channels: spec.channels,
-            target_100ns: BASE_LATENCY_100NS + delay_100ns,
+            delay: Mutex::new(spec.delay),
+            settled_with_ms: Mutex::new(None),
             loop_check: spec.loop_check,
             network_rate: spec.network_rate,
             live: Mutex::new(Live {
@@ -213,11 +216,6 @@ impl AsioOut {
             unsent: AtomicU64::new(0),
             start_error: Mutex::new(None),
         }
-    }
-
-    /// The servo's latency target: two grid slots + the entry's delay.
-    pub fn target_100ns(&self) -> i64 {
-        self.target_100ns
     }
 
     /// Hand the output one block (never waits); a full queue drops its
@@ -387,6 +385,9 @@ const NEVER: i64 = i64::MAX;
 pub struct AsioWorker {
     state: State,
     failures: u32,
+    /// #382: the wait for a network adapter that has had its WARN, until
+    /// the output opens or waits for another reason.
+    looking: Option<Reason>,
     resets: u64,
     closed: Closed,
     /// The last hard re-centre (shown with its age), and its WARN's limit.
@@ -421,6 +422,7 @@ impl AsioWorker {
                 retry_at_100ns: now_100ns,
             },
             failures: 0,
+            looking: None,
             resets: 0,
             closed: Closed::default(),
             last_hard: None,
@@ -491,7 +493,7 @@ impl AsioWorker {
                 self.waiting_for_clock = false;
                 // Its run so far observed one block, up to a minute ago: the
                 // servo starts afresh, primed by the next block it observes.
-                run.servo = new_servo(out, run.opened);
+                run.servo = new_servo(run.target_100ns(out), run.opened);
                 info!(
                     id = %out.id,
                     driver = %out.driver,
@@ -565,9 +567,13 @@ impl AsioWorker {
         }
         if ev.latencies_changed {
             run.driver_latency_frames = device.output_latency_frames();
+            // The sound stays where it is: the servo gives or takes what the
+            // device's latency changed by (an old entry's target is fixed).
+            run.servo.retarget(run.target_100ns(out));
             info!(
                 id = %out.id,
                 latency_frames = run.driver_latency_frames,
+                target_ms = run.servo.target_100ns() as f64 / 10_000.0,
                 "asio output: the driver's latency changed (read again)"
             );
         }
@@ -611,6 +617,7 @@ impl AsioWorker {
     fn open(&mut self, out: &AsioOut, device: &mut dyn AsioDevice, now_100ns: i64) {
         match build(out, device, now_100ns) {
             Ok((mut run, feed)) => {
+                self.looking = None;
                 let o = run.opened;
                 let rate = o.rate.round() as u32;
                 run.proving = self.proves_at_open(out, &o);
@@ -632,7 +639,10 @@ impl AsioWorker {
                         out_channels = o.out_channels,
                         sample_type = o.sample.name(),
                         latency_frames = run.driver_latency_frames,
-                        target_ms = out.target_100ns as f64 / 10_000.0,
+                        device_latency_ms = run.device_ms(),
+                        settled_with_ms = ?out.settled_with_ms(),
+                        delay = ?out.delay(),
+                        target_ms = run.servo.target_100ns() as f64 / 10_000.0,
                         "asio output: opened the driver (its rate, buffer and sample type are the driver's own)"
                     );
                     if let Some(note) = buffer_note(o.buffer_frames, rate) {
@@ -663,7 +673,9 @@ impl AsioWorker {
                 self.run_loop(out, feed);
             }
             Err(reason) => {
-                self.failures = self.failures.saturating_add(1);
+                if !reason.looks_again() {
+                    self.failures = self.failures.saturating_add(1);
+                }
                 self.wait(
                     out,
                     now_100ns,
@@ -686,6 +698,9 @@ impl AsioWorker {
     ) {
         self.resets += 1;
         self.failures = failures_after_close(self.failures, ran_100ns);
+        if reason.looks_again() {
+            self.failures -= 1; // the close is no failure (at least 1 above)
+        }
         let resets = self.resets;
         out.update(|l| l.status.resets = resets);
         // "waiting" and the reason are shown BEFORE the device is closed: a
@@ -699,16 +714,25 @@ impl AsioWorker {
         // Another close ends a wait for the clock (its own WARN says why).
         self.waiting_for_clock = false;
         // A parked driver never opens again in this process: no retry.
-        let wait = (reason != Reason::Parked).then(|| backoff_100ns(self.failures));
+        let looks_again = reason.looks_again();
+        let wait = (reason != Reason::Parked).then(|| match looks_again {
+            true => LOOK_AGAIN_100NS,
+            false => backoff_100ns(self.failures),
+        });
         let retry_in_s = wait.map(|w| w as f64 / 1e7);
-        warn!(
-            id = %out.id,
-            driver = %out.driver,
-            reason = %reason.text(),
-            failures = self.failures,
-            retry_in_s = ?retry_in_s,
-            "{what}"
-        );
+        if self.looking.as_ref() == Some(&reason) {
+            debug!(id = %out.id, reason = %reason.text(), "{what} - still");
+        } else {
+            warn!(
+                id = %out.id,
+                driver = %out.driver,
+                reason = %reason.text(),
+                failures = self.failures,
+                retry_in_s = ?retry_in_s,
+                "{what}"
+            );
+        }
+        self.looking = looks_again.then(|| reason.clone());
         self.state = State::Closed {
             retry_at_100ns: wait.map_or(NEVER, |w| now_100ns + w),
         };
@@ -728,8 +752,13 @@ impl AsioWorker {
         });
     }
 
-    /// Process shutdown: release the driver; no step opens it again.
-    pub fn shutdown(&mut self, device: &mut dyn AsioDevice) {
+    /// The output stops: play what the card still has out under a fade
+    /// (`asio_out_stop.rs`), then release the driver; no step opens it again.
+    pub fn shutdown(&mut self, device: &mut dyn AsioDevice, clock: &mut dyn VbanClock) {
+        if let State::Running(run) = &mut self.state {
+            let ticking = run.clock_base && device.consumed_frames() > run.consumed_at_prime;
+            stop::fade_out(run, device, clock, ticking);
+        }
         device.close();
         self.state = State::Closed {
             retry_at_100ns: NEVER,
@@ -747,17 +776,17 @@ fn build(
     let opened = device.open(&out.driver, out.channels)?;
     let rate = f64::from(admit_rate(opened.rate)?);
     let asrc = Asrc::new(rate).map_err(Reason::Failed)?;
-    let capacity = ring_capacity_frames(rate, out.target_100ns, asrc.max_out_frames());
+    let capacity = ring_capacity_frames(rate, out.delay().most_100ns(), asrc.max_out_frames());
     let (producer, consumer) = rtrb::RingBuffer::new(capacity * VBAN_CHANNELS);
     let feed = loop_check::tap(out, device, rate);
     let started = device.start(consumer)?;
     let opened = Opened { rate, ..opened };
     let feed = feed.map(|f| f.with_inputs(started.loop_inputs));
-    let run = Run {
+    let mut run = Run {
         opened,
         opened_at_100ns: now_100ns,
         producer,
-        servo: new_servo(out, opened),
+        servo: new_servo(BASE_LATENCY_100NS, opened),
         splice: Splice::new(rate, capacity, asrc.max_out_frames()),
         asrc,
         zeros: vec![0.0; VBAN_BLOCK_SAMPLES],
@@ -777,13 +806,15 @@ fn build(
         proving: false,
         rate: RateWatch::default(),
     };
+    // Its target needs the started device's latency.
+    run.servo = new_servo(run.target_100ns(out), opened);
     Ok((run, feed))
 }
 
-/// A drift servo for `out` on a driver opened as `opened` (its admitted
-/// rate and callback period).
-fn new_servo(out: &AsioOut, opened: Opened) -> Servo {
-    Servo::new(opened.rate, out.target_100ns).with_callback_frames(opened.buffer_frames)
+/// A drift servo holding `target_100ns` on a driver opened as `opened` (its
+/// admitted rate and callback period).
+fn new_servo(target_100ns: i64, opened: Opened) -> Servo {
+    Servo::new(opened.rate, target_100ns).with_callback_frames(opened.buffer_frames)
 }
 
 /// The blocks an open dropped, logged when there were any: at DEBUG for a
@@ -817,6 +848,8 @@ fn publish(
     last_hard: Option<HardRecentre>,
     (timing, now_100ns): (&events::CallbackTiming, i64),
 ) {
+    run.settle(out);
+    let stamp_delay_ms = out.delay().stamp_ms();
     let servo = run.servo.status();
     let mut counters = *closed;
     counters.add(run, device);
@@ -832,6 +865,8 @@ fn publish(
         l.status.locked = servo.locked;
         l.status.latency_ms = latency;
         l.status.device_latency_ms = Some(device_ms(run.driver_latency_frames, run.opened.rate));
+        l.status.stamp_delay_ms = stamp_delay_ms;
+        l.status.min_delay_ms = Some(run.min_delay_ms());
         l.status.offset_ms = servo.offset_ms;
         l.status.slew_eta_s = servo.slew_eta_s;
         l.status.last_hard_recentre = last_hard;
@@ -858,7 +893,7 @@ pub fn run_asio_worker(out: &AsioOut, device: &mut dyn AsioDevice, clock: &mut d
         };
         wait_100ns = worker.step(out, device, clock.now_100ns(), block);
     }
-    worker.shutdown(device);
+    worker.shutdown(device, clock);
     drop(running);
     info!(id = %out.id, driver = %out.driver, "asio output: stopped");
 }
@@ -866,6 +901,11 @@ pub fn run_asio_worker(out: &AsioOut, device: &mut dyn AsioDevice, clock: &mut d
 #[path = "asio_out_feed.rs"]
 mod feed;
 use feed::{Hard, WARN_EVERY_100NS, log_hard, process};
+#[path = "asio_out_delay.rs"]
+mod delay;
+#[path = "asio_out_stop.rs"]
+mod stop;
+pub use delay::{OutputDelay, ms_of, ms_to_100ns, round_ms};
 #[path = "asio_out_events.rs"]
 mod events;
 pub use events::LateCallback;
@@ -887,8 +927,14 @@ pub(crate) mod fake;
 #[path = "asio_out_tests.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "asio_out_tests_adapter.rs"]
+mod tests_adapter;
+#[cfg(test)]
 #[path = "asio_out_tests_clock.rs"]
 mod tests_clock;
+#[cfg(test)]
+#[path = "asio_out_tests_instant.rs"]
+mod tests_instant;
 #[cfg(test)]
 #[path = "asio_out_tests_loop.rs"]
 mod tests_loop;
@@ -904,6 +950,9 @@ mod tests_silent;
 #[cfg(test)]
 #[path = "asio_out_tests_stall.rs"]
 mod tests_stall;
+#[cfg(test)]
+#[path = "asio_out_tests_stop.rs"]
+mod tests_stop;
 #[cfg(test)]
 #[path = "asio_out_tests_timing.rs"]
 mod tests_timing;

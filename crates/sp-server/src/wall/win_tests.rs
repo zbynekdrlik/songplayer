@@ -278,3 +278,98 @@ fn the_guard_ends_arenas_reporter_first_only_when_it_is_the_one_read() {
     assert_eq!(reporter.child.wait().unwrap().code(), Some(1));
     assert_eq!(arena.child.wait().unwrap().code(), Some(1));
 }
+
+/// A visible 1×1 window of this test on a thread of its own, which takes
+/// messages until it is told to end.
+struct Window {
+    hwnd: usize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Window {
+    fn open() -> Self {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DispatchMessageW, GetMessageW, MSG, WM_APP, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        };
+        let (opened, handle) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // SAFETY: a window of a system class with no parent, menu,
+            // module or data; `class` outlives the call.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                    WS_POPUP | WS_VISIBLE,
+                    0,
+                    0,
+                    1,
+                    1,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                )
+            };
+            opened.send(hwnd as usize).unwrap();
+            // SAFETY: an all-zero MSG is a valid out-buffer.
+            let mut msg: MSG = unsafe { std::mem::zeroed() };
+            // SAFETY: `msg` outlives each call; this thread's own messages.
+            while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0
+                && msg.message != WM_APP
+            {
+                // SAFETY: the message just read.
+                unsafe { DispatchMessageW(&msg) };
+            }
+        });
+        let hwnd = handle.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_ne!(hwnd, 0, "no window");
+        Self {
+            hwnd,
+            thread: Some(thread),
+        }
+    }
+
+    /// The window's thread, suspended (`true`) or going on.
+    fn suspend(&self, stop: bool) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
+        let handle = self.thread.as_ref().unwrap().as_raw_handle();
+        // SAFETY: the thread's own handle, open while `thread` is held.
+        let before = unsafe {
+            if stop {
+                SuspendThread(handle as _)
+            } else {
+                ResumeThread(handle as _)
+            }
+        };
+        assert_ne!(before, u32::MAX);
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+        // SAFETY: posts to this test's own window.
+        unsafe { PostMessageW(self.hwnd as HWND, WM_APP, 0, 0) };
+        let _ = self.thread.take().unwrap().join();
+    }
+}
+
+/// #414: wall-bridge suspended Arena for 100 s and the guard read no hang.
+/// Its window thread was suspended while it waited for a message.
+#[test]
+fn a_window_whose_thread_is_suspended_is_hung() {
+    let me = std::process::id();
+    let window = Window::open();
+    assert_eq!(WinReader.hung(me), Ok(false), "a window that answers");
+    window.suspend(true);
+    // Longer than the 5 s after which Windows itself calls a window hung.
+    std::thread::sleep(Duration::from_secs(6));
+    let hung = WinReader.hung(me);
+    window.suspend(false);
+    assert_eq!(hung, Ok(true), "a suspended window");
+    assert_eq!(WinReader.hung(me), Ok(false), "a window that answers again");
+}

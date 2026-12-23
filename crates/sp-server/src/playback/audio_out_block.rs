@@ -47,6 +47,14 @@ impl ProgramBlock {
             samples,
         }
     }
+
+    /// Its sound; `None` = silence (a block that is not one program block is
+    /// silence too).
+    pub fn sound(&self) -> Option<&[f32]> {
+        self.samples
+            .as_deref()
+            .filter(|s| s.len() == VBAN_BLOCK_SAMPLES)
+    }
 }
 
 /// `frame` is one program audio block: 48 kHz, stereo, 1600 frames.

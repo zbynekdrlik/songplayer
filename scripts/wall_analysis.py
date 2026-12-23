@@ -321,7 +321,8 @@ class Timing:
     """When the capture looked (see ``analyse``): ``times`` ``None`` = one
     sample per refresh; ``blind`` each picture's blind span; ``error`` how
     far one capture instant may be off; ``locked`` each picture one wall
-    refresh (its instants on the refreshes)."""
+    refresh (its instants on the refreshes); ``moving`` the pictures are
+    sent on a clock of their own that steps (``analyse``)."""
 
     times: list[float] | None
     blind: list[float] | None
@@ -330,6 +331,7 @@ class Timing:
     span: tuple[float, float] | None
     error: float = 0.0
     late: list[float] | None = None
+    moving: bool = False
 
     def by(self, k: int) -> float:
         """An instant at or after picture ``k``'s content was on screen:
@@ -482,6 +484,7 @@ def analyse(
     locked: bool = False,
     late: list[float] | None = None,
     time_error: float = POLL_TIME_ERROR,
+    moving_clock: bool = False,
 ) -> dict:
     """The report of a capture of the ``fps`` clip (see the module doc).
 
@@ -492,7 +495,11 @@ def analyse(
     and end (default: its first and last picture); ``late`` each dxcam
     picture's acquire window after its time; ``locked`` whether each
     recorded picture is one wall refresh; ``time_error`` how far a present's
-    instant may be off. Without times, each sample is one refresh. The refresh check needs the wall's ``refresh_hz``. ``clean``
+    instant may be off; ``moving_clock``: the pictures follow a clock that
+    steps (#272: ``SP-program-MAX`` is sent on Arena's own frames), so a
+    boundary over a step, which fits no whole number of refreshes, is held
+    the nearest number and counted in ``clock_moves``. Without times, each
+    sample is one refresh. The refresh check needs the wall's ``refresh_hz``. ``clean``
     needs ``min_boundaries`` boundaries judged for judder."""
     n_frames = clip.frame_count(fps, clip.CLIP_SECONDS) if frames is None else frames
     period = 1 / refresh_hz if refresh_hz else None
@@ -504,7 +511,7 @@ def analyse(
         blind = capture_blind(times, blind)
         if span is None and times:
             span = (times[0], times[-1])
-    timing = Timing(times, blind, period, locked, span, error, late)
+    timing = Timing(times, blind, period, locked, span, error, late, moving_clock)
     if times is not None and not presents and not locked:
         readings = mixed_exposures(readings, n_frames, fps, grid_fps)
     runs = boundaries(readings)
@@ -748,6 +755,16 @@ def held_range(n: int, runs: list[Boundary], timing: Timing) -> tuple[int, float
     return lo, math.ceil(timing.most(next_by - start_lo) - EPS) - 1
 
 
+def nearest_hold(n: int, runs: list[Boundary], timing: Timing) -> int | None:
+    """The refreshes boundary ``n`` was held to the nearest one, from its
+    first picture to the next one's; ``None`` for the capture's last."""
+    if n + 1 >= len(runs) or timing.times is None or not timing.period:
+        return None
+    t = timing.times
+    held = t[runs[n + 1].first_sample] - t[runs[n].first_sample]
+    return round(held / timing.period)
+
+
 def refresh_report(
     runs: list[Boundary],
     steps: list[Step],
@@ -769,13 +786,15 @@ def refresh_report(
     left a 4-refresh boundary open; a stall that also stalled dxcam hid
     judder). ``uneven_boundaries`` numbers each uneven boundary and gives the
     fewest refreshes it surely held and the sample it began at (#330: the
-    reader puts a UTC on it). ``None`` without a refresh rate."""
+    reader puts a UTC on it). On a ``moving`` clock a contradictory boundary is
+    judged by its ``nearest_hold``: ``clock_moves`` counts those held as
+    expected, any other is uneven. ``None`` without a refresh rate."""
     if not timing.period:
         return None
     allowance = round(SEAM_HOLD_S / timing.period)
     uneven = []
     uneven_boundaries = []
-    judged = unresolved = inconsistent = 0
+    judged = unresolved = inconsistent = clock_moves = 0
     seam_hold = 0
     last = len(runs) - 1
     # The song's last boundary and the new play's first, around each wrap.
@@ -783,8 +802,15 @@ def refresh_report(
     for n, run in enumerate(runs):
         lo, hi = held_range(n, runs, timing)
         if lo > hi:  # no count fits: the capture's timing broke its model
-            inconsistent += 1
-            continue
+            nearest = nearest_hold(n, runs, timing) if timing.moving else None
+            if nearest is None:
+                inconsistent += 1
+                continue
+            if nearest in expected:
+                judged += 1
+                clock_moves += 1
+                continue
+            lo = hi = nearest
         if n in held:
             seam_hold = max(seam_hold, lo)
             if lo > max(expected) + allowance or hi < min(expected):
@@ -813,6 +839,7 @@ def refresh_report(
         "uneven_boundaries": uneven_boundaries[:UNEVEN_BOUNDARIES_MAX],
         "unresolved": unresolved,
         "inconsistent": inconsistent,
+        "clock_moves": clock_moves,
         "seam_hold_s": round(seam_hold * timing.period, 3),
     }
 

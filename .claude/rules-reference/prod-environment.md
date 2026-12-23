@@ -372,10 +372,12 @@ with `gh api repos/zbynekdrlik/dstack/contents/docs/two-networks.md?ref=dev
 §6 "Checking a PC" items 1–3, as gate problems, on a PC that HAS a Dante
 leg. It replaced the DVS note.
 
-- **A Dante leg** = the interface holding the `ip` of an enabled `type:
-  dante` audio output (`dante_guard::dante_ips`, the LAN guard's own rule;
-  each address once). `run` reads the outputs from the DB at each check
-  (`prod_env::dante_ips`, then `next_check(platform, bound, dante)`: the
+- **A Dante leg** = the interface holding the address of an enabled `type:
+  dante` audio output: its `ip`, or what its named adapter (`dante.nic`, #382)
+  holds now (`dante_guard::leg::legs`; each address once). A named adapter
+  with no address is the problem `dante_leg_no_address` and still a leg
+  (`NetworkFacts::bare_nics`). `run` reads the outputs from the DB at each check
+  (`prod_env::dante_legs`, then `next_check(platform, bound, dante)`: the
   direct read is `fn(&[Ipv4Addr]) -> DirectRead`). No such output (PP
   today) = nothing judged (the facts are still read and shown). The
   outputs unread = `unreadable:dante_outputs`.
@@ -476,7 +478,7 @@ leg. It replaced the DVS note.
   `mutants::skip`; windows-sys feature `Win32_Networking_WinSock` for
   `AF_INET` / `SOCKADDR_INET`, an IPv4 `S_addr` is in network order:
   `to_ne_bytes`).
-- **Status** `two_networks: {dante_ips, physical_enabled, physical_up,
+- **Status** `two_networks: {dante_ips, bare_nics, physical_enabled, physical_up,
   default_routes, legs: [{ip, nic, gateways, metric, automatic_metric,
   dns_registration, netbios_options, file_sharing_bound, client_bound}],
   links: [{nic, speed, full_duplex}]}` (#346: `links` per physical adapter
@@ -672,7 +674,12 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
      service runs: stopped or missing = Defender off, nothing to set; another
      state = a blocker); the policy keys `…\Windows Defender\Real-Time
      Protection` `Disable{RealtimeMonitoring,BehaviorMonitoring,
-     OnAccessProtection,ScanOnRealtimeEnable,IOAVProtection}` = 1.
+     OnAccessProtection,ScanOnRealtimeEnable,IOAVProtection}` = 1;
+  6. NDI (#416): `C:\ProgramData\NDI\ndi-config.v1.json`
+     `ndi.rudp.send.enable` false, every other key kept, the file before the
+     first change beside it as `ndi-config.v1.before-setup.json`. The file
+     holds encrypted remote connections: never print it, PowerShell 5.1's
+     JSON error included. NDI programs read it only at their start.
   The firewall is NEVER changed (#255, dstack#155: "must never turn
   profiles off again"; it turned every profile off until 10.11.2026):
   `Read-ProdPcFirewallStandard` reads the ACTIVE store (each profile's

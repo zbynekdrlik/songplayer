@@ -149,9 +149,9 @@ jobs:
       - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile)
         run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1
       - name: Lint with ruff
-        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py
+        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py
       - name: Format check with ruff
-        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py
+        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py
       - name: Run pytest
         run: pytest eval/lyrics/tests -v
       - name: Run scripts pytest (#171 segment stitch / additivity, #156 minidump helpers)
@@ -511,6 +511,32 @@ jobs:
           if ($viaProfile -ne $own) { throw "Get-ProdPcUserAppData read '$viaProfile' for this user, Windows says '$own'" }
           $where = Resolve-SoundGridPreferencesPath
           Write-Host "SoundGrid's preferences would be read from $($where.Path) ($($where.User)); this user's AppData $own"
+      # #416 review: NDI's settings file goes through Windows PowerShell 5.1's
+      # own JSON writer and parser on the PCs; Pester runs in PowerShell 7.
+      - name: Rewrite an NDI settings file under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PWD\scripts\setup-prod-pc.ps1", [ref]$null, [ref]$null)
+          foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            . ([scriptblock]::Create($definition.Extent.Text))
+          }
+          $path = Join-Path $env:RUNNER_TEMP 'ndi-416\ndi-config.v1.json'
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+          $before = '{"ndi":{"adapters":{"allowed":["10.0.0.1"]},"empty":{},"none":null,"mark":"a&b<c>\u0027d","rudp":{"recv":{"enable":false}}}}'
+          [IO.File]::WriteAllText($path, $before)
+          Set-ProdPcNdiRudpOff -Path $path
+          $config = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+          if ($config.ndi.rudp.send.enable -ne $false) { throw 'reliable UDP is not off for senders' }
+          $config.ndi.rudp.PSObject.Properties.Remove('send')
+          $after = ConvertTo-Json -InputObject $config -Depth 50 -Compress
+          $wanted = ConvertTo-Json -InputObject ($before | ConvertFrom-Json) -Depth 50 -Compress
+          if ($after -cne $wanted) { throw "the rewrite changed more than its key: $after" }
+          if ($after -notlike '*"allowed":`["10.0.0.1"`]*' -or $config.ndi.mark -cne "a&b<c>'d") { throw "a value changed its shape: $after" }
+          $message = ''
+          try { ConvertFrom-ProdPcNdiJson -Text 'blob-1234 {' | Out-Null } catch { $message = $_.Exception.Message }
+          if ($message -cne "NDI's settings file is not valid JSON (11 characters)") { throw 'the parse error is not the fixed text' }
+          Remove-Item -LiteralPath $path, ([IO.Path]::ChangeExtension($path, 'before-setup.json'))
       # #361 review: scripts/product-cutover.ps1's Windows glue runs here
       # before it reaches a box. -Plan reads the runner (tasks, processes,
       # Program Files, the WER keys) and changes nothing; then a throwaway
@@ -944,6 +970,9 @@ jobs:
     #             the sp-server suite runs ~160 s before a test late in the
     #             order, so six late-killed mutants (build ~1.5-3.5 min +
     #             ~2.7 min each, two at a time) ran past 20 min).
+    #  - rest   = the range's mutants less those an earlier run of it already
+    #             caught in a file unchanged since (scripts/mutation_shards.py,
+    #             #417): one survivor made the next push test all 896 again.
     #  - sharding = round-robin (mutant i on shard i % N): the default slice
     #             put a crate's mutants together, and with `--in-diff` listing
     #             them file by file, eight ~5-min sp-server mutants landed in
@@ -955,6 +984,7 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
     outputs:
       base: ${{ steps.plan.outputs.base }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -981,13 +1011,22 @@ jobs:
             BEFORE="$(git rev-parse HEAD~1)"
           fi
           BASE="$BEFORE"
+          # The shards skip the baseline: under a broken test every mutant reads
+          # as caught. Only a commit whose Test job passed counts below.
+          tests_passed() {
+            [ "$(gh api "repos/${{ github.repository }}/commits/$1/check-runs?check_name=Test" \
+              --jq 'any(.check_runs[]; .conclusion == "success")')" = "true" ]
+          }
           FOUND=""
           for sha in $(git rev-list -n 60 HEAD~1); do
-            verdict=$(gh api "repos/${{ github.repository }}/commits/$sha/check-runs?per_page=100" \
-              --jq '[.check_runs[] | select(.name | startswith("Mutation Testing")) | select(.conclusion != "skipped") | .conclusion] | if length == 0 then "none" elif all(. == "success") then "green" else "red" end' \
-              2>/dev/null || echo "none")
+            # Every page: a commit holds up to 256 shards' runs, 100 a page.
+            verdict=$(gh api --paginate "repos/${{ github.repository }}/commits/$sha/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.name | startswith("Mutation Testing")) | select(.conclusion != "skipped") | .conclusion // "running"' \
+              2>/dev/null | sort -u | paste -sd, || echo "none")
+            verdict=${verdict:-none}
+            if [ "$verdict" = "success" ]; then verdict=green; fi
             echo "$sha mutation verdict: $verdict"
-            if [ "$verdict" = "green" ]; then
+            if [ "$verdict" = "green" ] && tests_passed "$sha"; then
               FOUND="$sha"
               break
             fi
@@ -1001,15 +1040,32 @@ jobs:
           git diff "$BASE" HEAD > push.diff
           COUNT=0
           SLOW=0
+          : > mutants.list
+          : > rest.list
           if [ -s push.diff ]; then
+            # `--colors never`: CARGO_TERM_COLOR is `always` here, and the names
+            # are compared with the ones cargo-mutants writes to its reports.
             # A failed --list (bad diff, build error) must FAIL the plan, never
             # silently default to 0 mutants = the smallest fan-out (0.60.0 review).
-            if ! cargo mutants --in-diff push.diff --list > mutants.list; then
+            if ! cargo mutants --in-diff push.diff --list --colors never > mutants.list; then
               echo "::error::mutant listing failed for $BASE..HEAD — refusing to plan shards from a default count"
               exit 1
             fi
-            COUNT=$(grep -c . mutants.list || true)
-            SLOW=$(grep -cE '^crates/(sp-server|sp-decoder|sp-gpu)/' mutants.list || true)
+            # The shard reports of this range's earlier runs. A report that
+            # cannot be fetched only means more mutants to test.
+            mkdir -p reports
+            git rev-list "$BASE..HEAD~1" > range.commits
+            gh run list --workflow ci.yml --branch dev --event push --limit 30 \
+              --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > runs.list
+            while read -r run sha; do
+              if grep -qx "$sha" range.commits && tests_passed "$sha"; then
+                gh run download "$run" --pattern 'mutants-report-shard-*' --dir "reports/$sha" \
+                  || echo "::notice::no mutation reports from run $run ($sha)"
+              fi
+            done < runs.list
+            python3 scripts/mutation_shards.py rest --all mutants.list --reports reports --out rest.list
+            COUNT=$(grep -c . rest.list || true)
+            SLOW=$(grep -cE '^crates/(sp-server|sp-decoder|sp-gpu)/' rest.list || true)
           fi
           # 16.12.2026 (CI run 49773227270): a sp-server / sp-decoder / sp-gpu
           # mutant costs 8-10 min on GitHub's runners (build 3.4-6 min + the
@@ -1024,9 +1080,17 @@ jobs:
           # mutants in it. More shards only queue; the bound stays 20 min.
           if [ "$N" -gt 256 ]; then N=256; fi
           SHARDS=$(python3 -c "import json,sys; n=int(sys.argv[1]); print(json.dumps([f'{i}/{n}' for i in range(n)]))" "$N")
-          echo "mutants in range: $COUNT ($SLOW in slow crates) -> $N shards"
+          echo "mutants to test: $COUNT ($SLOW in slow crates) -> $N shards"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
+      - name: Hand the lists to the shards
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-lists
+          path: |
+            mutants.list
+            rest.list
+          if-no-files-found: error
 
   mutation-testing:
     name: Mutation Testing (${{ matrix.shard }})
@@ -1043,6 +1107,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # The account's 20 runners serve every project (#417): a big range on all
+      # of them held camera-box, dstack, obs, presenter and vstack for hours.
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.mutation-plan.outputs.shards) }}
     steps:
@@ -1057,6 +1124,10 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.140
+      - uses: actions/download-artifact@v4
+        with:
+          name: mutation-lists
+          path: mutation-lists
       - name: "Mutation testing: zero survivors in changed code"
         # Ends the step itself 3 min before the job's 20-min bound, so a shard
         # that runs long FAILS with its log and the report below, instead of a
@@ -1072,17 +1143,26 @@ jobs:
             echo "No source changes in the pushed range -- nothing to mutate"
             exit 0
           fi
-          echo "=== mutant list (in-diff, shard ${{ matrix.shard }}) ==="
-          cargo mutants --in-diff push.diff --shard ${{ matrix.shard }} --sharding round-robin --list 2>&1 || true
-          echo "=== end mutant list ==="
+          # This shard's mutants, by name; cargo-mutants skips every other one
+          # (`--iterate`) and must name exactly these before it runs them.
+          python3 scripts/mutation_shards.py share --all mutation-lists/mutants.list \
+            --rest mutation-lists/rest.list --shard ${{ matrix.shard }} --out own.list --output mutants-out
+          cat own.list
+          if [ ! -s own.list ]; then
+            echo "Nothing left for this shard"
+            exit 0
+          fi
+          cargo mutants --in-diff push.diff --iterate --output mutants-out \
+            --list --colors never > listed.list
+          diff <(sort own.list) <(sort listed.list)
           # Diff-scoped, no baseline rebuild, nextest, 2 mutants in parallel; the
           # `mutants` profile drops debuginfo so peak memory stays under the 16 G
           # runner. A MISSED mutant is a HARD failure (never continue-on-error) —
           # write assertions that kill it. If a legit unit overruns 20 min per
           # shard, that is a "split the unit" signal, NOT a reason to raise the
           # cap (no-timeout-band-aids.md).
-          cargo mutants --in-diff push.diff --shard ${{ matrix.shard }} \
-            --sharding round-robin --baseline=skip --test-tool=nextest \
+          cargo mutants --in-diff push.diff --iterate \
+            --baseline=skip --test-tool=nextest \
             --jobs 2 --timeout 300 --build-timeout 600 --output mutants-out
       - name: Upload mutants report
         if: always()

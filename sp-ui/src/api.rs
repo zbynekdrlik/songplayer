@@ -58,6 +58,27 @@ pub async fn post_json_status<T: Serialize, R: DeserializeOwned>(
     resp.json::<R>().await.map_err(|e| (0, e.to_string()))
 }
 
+/// Send JSON to `path` (`PUT`, else `POST`) and discard a 2xx answer's body;
+/// the error is what the server wrote, when it wrote anything (a refusal
+/// meant for the operator).
+pub async fn send_json_told<T: Serialize>(put: bool, path: &str, body: &T) -> Result<(), String> {
+    let request = if put {
+        Request::put(path)
+    } else {
+        Request::post(path)
+    };
+    let sent = request.json(body).map_err(|e| e.to_string())?.send().await;
+    let resp = sent.map_err(|e| e.to_string())?;
+    if resp.ok() {
+        return Ok(());
+    }
+    let text = resp.text().await.unwrap_or_default();
+    Err(match text.is_empty() {
+        true => format!("server odpovedal {}", resp.status()),
+        false => text,
+    })
+}
+
 /// DELETE `path`.
 pub async fn delete(path: &str) -> Result<(), String> {
     let resp = Request::delete(path)

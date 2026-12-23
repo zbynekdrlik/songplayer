@@ -157,6 +157,19 @@ export interface CutRead {
   outgoingTransport: string | null;
 }
 
+/** The outgoing song must be louder than this before the cut, dBFS. */
+export const AUDIBLE_DB = -50;
+
+/** And have this much left: the fade, the wait for the incoming song and a
+ *  quiet ending. Its own end is no hole in the crossfade. */
+export const SONG_LEFT_MS = 15_000;
+
+/** Whether the cut can be judged now: the last seconds' level and what the
+ *  song on program has left (`null`: none, or its length is unknown). */
+export function readyToCut(levelDb: number, leftMs: number | null): boolean {
+  return levelDb > AUDIBLE_DB && leftMs !== null && leftMs >= SONG_LEFT_MS;
+}
+
 /** The verdict: one line per failure. */
 export function transitionFailures(samples: Int16Array, read: CutRead): string[] {
   const f: string[] = [];
@@ -168,7 +181,7 @@ export function transitionFailures(samples: Int16Array, read: CutRead): string[]
     return f;
   }
   const pre = medianLevelDb(samples, preFrom, preTo);
-  if (!Number.isFinite(pre) || pre < -50) {
+  if (!Number.isFinite(pre) || pre < AUDIBLE_DB) {
     f.push(`the outgoing song was silent before the cut (median ${pre.toFixed(1)} dBFS): no judgement possible`);
     return f;
   }

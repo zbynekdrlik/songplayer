@@ -61,7 +61,7 @@ pub struct AsioFigures {
     pub resyncs: u64,
 }
 
-pub const LATENCY_TIP: &str = "Čas od hranice programu MediaPlayera po výstup z karty: cieľ 66,7 ms (+ nastavené oneskorenie výstupu), k tomu resampler a vlastné oneskorenie ovládača.";
+pub const LATENCY_TIP: &str = "Nameraný čas od značky programu MediaPlayera po výstup z karty: v cieli sa rovná nastavenému oneskoreniu výstupu. Resampler aj vlastné oneskorenie zariadenia sú v ňom.";
 pub const UNDERRUNS_TIP: &str = "Koľkokrát karta nedostala zvuk včas (podtečenie zásobníka), odkedy výstup beží — každé je krátka medzera v zvuku.";
 pub const LATE_TIP: &str = "Koľkokrát zvuk z programu MediaPlayera neprišiel včas a výstup medzitým hral ticho (s 5 ms prelínaním). Oneskorený zvuk potom zahrá celý a oneskorenie dorovná resampler plynule, asi 2 minúty na 33 ms. Je to porucha a je počuť; bežne 0.";
 pub const FAULTS_TIP: &str = "Koľkokrát musel výstup skokom vložiť ticho alebo preskočiť zvuk (s 5 ms prelínaním), lebo v zásobníku karty bolo zvuku primálo (chýbal kúsok programu, alebo by oneskorený výstup hral o viac ako 133,3 ms skôr) alebo priveľa (hral by o viac ako 366,7 ms neskôr). Je to porucha a je počuť; bežne 0 — rozdiely dorovnáva resampler plynule.";

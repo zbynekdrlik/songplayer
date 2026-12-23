@@ -28,6 +28,7 @@ use tracing::{info, warn};
 use super::Watch;
 use super::run::RuntimeControl;
 use crate::dante_guard::Cidr;
+use crate::dante_guard::leg::usable;
 
 /// How often the PC's addresses are read.
 pub const WATCH_POLL: Duration = Duration::from_secs(1);
@@ -99,16 +100,6 @@ pub fn run_watch(
     state
 }
 
-/// Whether a socket can be bound to `ip` now. Windows lists a new address
-/// some seconds before it can be used; NDI cannot bind it until then. Any
-/// other failure says nothing about the address, so it counts as usable.
-fn usable(ip: Ipv4Addr) -> bool {
-    !matches!(
-        std::net::UdpSocket::bind((ip, 0)),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable
-    )
-}
-
 /// The PC's IPv4 addresses a socket can be bound to now (every interface;
 /// [`Watch`] judges which NDI may bind). `None` when the list cannot be read.
 #[cfg_attr(test, mutants::skip)] // the OS's interface list
@@ -130,6 +121,17 @@ pub fn read_addresses() -> Option<BTreeSet<Ipv4Addr>> {
     }
 }
 
+/// The Dante subnets of this moment, from a read of the addresses newer than
+/// [`read_addresses`]' (#382: a named adapter's new address is Dante's from
+/// its first read on, never a new address for NDI).
+#[cfg_attr(test, mutants::skip)] // the OS's interface list
+fn dante_now() -> Vec<Cidr> {
+    crate::dante_guard::current().map_or_else(
+        || crate::dante_guard::global().subnets(),
+        |view| view.refused,
+    )
+}
+
 /// Start the `ndi-address-watch` thread over the supervisor's `control`.
 #[cfg_attr(test, mutants::skip)] // a thread over the OS reads
 pub fn spawn_watch(shared: std::sync::Arc<super::run::NdiShared>) {
@@ -140,7 +142,7 @@ pub fn spawn_watch(shared: std::sync::Arc<super::run::NdiShared>) {
             run_watch(
                 &shared.control,
                 read_addresses,
-                || crate::dante_guard::global().subnets(),
+                dante_now,
                 || i64::try_from(origin.elapsed().as_millis()).unwrap_or(i64::MAX),
                 |d| shared.control.sleep(d),
             );

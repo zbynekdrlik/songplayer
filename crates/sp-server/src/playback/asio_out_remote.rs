@@ -24,21 +24,21 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AsioOut, AsioSnapshot, AsioStatus};
+use super::{AsioOut, AsioSnapshot, AsioStatus, OutputDelay};
 use crate::playback::asio_state::Reason;
-use crate::playback::asrc_servo::BASE_LATENCY_100NS;
 use crate::playback::audio_out::STATE_WAITING;
 use crate::playback::audio_out_queue::{RunGuard, Take};
 
 /// What an ASIO output is built from, on either side of the host's pipe:
 /// its entry's id, driver, 0-based channels, delay, loop check and the
 /// network's rate (#229).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AsioSpec {
     pub id: String,
     pub driver: String,
     pub channels: [u32; 2],
-    pub delay_ms: u32,
+    /// #289 step 4 (`asio_out_delay.rs`).
+    pub delay: OutputDelay,
     /// Compare what it sends with what returns (`asio_loop.rs`); off when
     /// a SongPlayer that predates it sends no such field.
     #[serde(default)]
@@ -51,13 +51,14 @@ pub struct AsioSpec {
 }
 
 impl AsioOut {
-    /// The spec this output was built from ([`AsioOut::from_spec`]).
+    /// The spec this output was built from ([`AsioOut::from_spec`]), its
+    /// delay as it counts now.
     pub fn spec(&self) -> AsioSpec {
         AsioSpec {
             id: self.id.clone(),
             driver: self.driver.clone(),
             channels: self.channels,
-            delay_ms: ((self.target_100ns - BASE_LATENCY_100NS) / 10_000) as u32,
+            delay: self.delay(),
             loop_check: self.loop_check,
             network_rate: self.network_rate,
         }
@@ -70,7 +71,14 @@ impl AsioOut {
 
     /// SongPlayer's side: the host's report of this output, as its status
     /// (the host's queue drops add to SongPlayer's own).
+    ///
+    /// A delay the host settled (`asio_out_delay.rs`) is this side's too, so
+    /// a restarted host is asked for the same instant.
     pub fn apply_remote(&self, snapshot: AsioSnapshot) {
+        if let (OutputDelay::HandOff(_), Some(ms)) = (self.delay(), snapshot.status.stamp_delay_ms)
+        {
+            self.settle(OutputDelay::Stamp(ms));
+        }
         self.update(|l| {
             l.state = snapshot.state;
             l.reason = snapshot.reason;

@@ -26,7 +26,7 @@ fn the_constants_are_camera_boxs() {
     assert_eq!(LEVEL_KI_PPM_PER_MS_S, 0.0002); // :264 / .h:130
     assert_eq!(LEVEL_INTEGRAL_MAX_PPM, 3.0); // :271 / .h:137
     assert_eq!(MAX_SANE_WINDOW_PPM, 100_000.0); // :447 / .h:109
-    // SongPlayer's own: one grid slot, VBAN's send budget, the last
+    // SongPlayer's own: one grid slot, the old two, the last
     // resort's edges, the calm zone.
     assert_eq!(
         SLOT_100NS,
@@ -34,7 +34,7 @@ fn the_constants_are_camera_boxs() {
     );
     assert_eq!(
         BASE_LATENCY_100NS,
-        crate::playback::vban_packet::VBAN_SEND_LATENCY_100NS
+        2 * sp_core::genlock::UNITS_PER_SECOND / sp_core::genlock::GENLOCK_GRID_FPS
     );
     let hold_100ns = (crate::playback::asrc::SPLICE_FADE_S * 1e7).round() as i64;
     assert_eq!(HOLD_100NS, hold_100ns);
@@ -273,6 +273,53 @@ fn frames_convert_from_100ns() {
 #[test]
 fn the_target_is_the_one_given() {
     assert_eq!(Servo::new(RATE, 777_777).target_100ns(), 777_777);
+}
+
+/// #289 step 4: the target moves while it runs: the ratio takes the latency
+/// there, nothing is inserted or skipped, the card's rate stays known.
+#[test]
+fn a_moved_target_is_reached_by_the_ratio_alone() {
+    for by_ms in [-10.0, 10.0] {
+        let to = BASE_LATENCY_100NS + (by_ms * 1e4) as i64;
+        let mut s = Servo::new(RATE, BASE_LATENCY_100NS);
+        // A perfect card: what is buffered follows the ratio alone.
+        let mut buffered = 0.0;
+        let mut run = |s: &mut Servo, from: i64, to: i64| {
+            for k in from..to {
+                let a = s.observe(Observation {
+                    handled_100ns: k * SLOT_100NS,
+                    stamp_100ns: k * SLOT_100NS,
+                    buffered_frames: f64::round(buffered) as u64,
+                    pending_skip_frames: 0,
+                    consumed_frames: (k as f64 * RATE / 30.0) as u64,
+                    silent: false,
+                });
+                if k == 0 {
+                    buffered = BASE_LATENCY_100NS as f64 * RATE / 1e7;
+                } else {
+                    assert_eq!(a.recentre, None, "{by_ms} at {k}");
+                    buffered += RATE / 30.0 * a.correction_ppm / 1e6;
+                }
+            }
+        };
+        run(&mut s, 0, 600);
+        assert!(s.status().offset_ms.abs() < 0.05);
+        s.retarget(to);
+        assert_eq!(s.target_100ns(), to);
+        // Two windows: the first may have begun before.
+        run(&mut s, 600, 661);
+        let off = s.status().offset_ms;
+        assert!((off + by_ms).abs() < 0.3, "{by_ms}: {off}");
+        run(&mut s, 661, 18_000);
+        let st = s.status();
+        assert!(st.offset_ms.abs() < 1.05, "{by_ms}: {}", st.offset_ms);
+        assert!(
+            (st.latency_ms - to as f64 / 1e4).abs() < 1.05,
+            "{by_ms}: {}",
+            st.latency_ms
+        );
+        assert_eq!(st.hard_recentres, 0);
+    }
 }
 
 /// The first block primes the ring to the target — inserted like a

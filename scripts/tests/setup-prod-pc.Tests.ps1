@@ -72,6 +72,7 @@ BeforeAll {
                     $adapter.settings | Add-Member -NotePropertyName $action.Name -NotePropertyValue ([string]$action.Wanted) -Force
                 }
                 'power' { $Facts.power.cpmincores_ac = $action.Wanted }
+                'ndi_config' { $Facts.ndi.rudp_send = $action.Wanted }
                 'defender' { $Facts.defender.preferences.($action.Name) = $action.Wanted }
                 default { throw "no fake apply for $($action.Kind)" }
             }
@@ -1436,6 +1437,103 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_songplayer')
         $blockers[0].Text | Should -Match 'MediaPlayer\.exe or SongPlayer\.exe'
         $blockers[0].Text | Should -Match "Dante device\): $([regex]::Escape($rules[3].name))$"
+    }
+}
+
+Describe 'NDI: reliable UDP off for senders (issue 416)' {
+    BeforeAll {
+        # The shape of resolume-snv's file (23.12.2026), the names made up.
+        $script:NdiText = '{"ndi":{"adapters":{"allowed":["10.77.9.21"]},"groups":{"send":"Public"},"networks":{"ips":""},"rudp":{"recv":{"enable":false}},"tcp":{"recv":{"enable":true}}}}'
+    }
+
+    It 'reads <Expected> from <Text>' -TestCases @(
+        @{ Text = ''; Expected = '(none)' }
+        @{ Text = '{"ndi":{"rudp":{"recv":{"enable":false}}}}'; Expected = '(none)' }
+        @{ Text = '{"ndi":{"rudp":{"send":{"enable":true}}}}'; Expected = $true }
+        @{ Text = '{"ndi":{"rudp":{"send":{"enable":false}}}}'; Expected = $false }
+    ) {
+        param($Text, $Expected)
+        Get-ProdPcNdiRudpSend -Text $Text | Should -BeExactly $Expected
+    }
+
+    It 'sets the one key and keeps the rest, a list of one entry included' {
+        $new = ConvertTo-ProdPcNdiRudpOff -Text $script:NdiText
+        Get-ProdPcNdiRudpSend -Text $new | Should -BeExactly $false
+        $config = $new | ConvertFrom-Json
+        $config.ndi.rudp.PSObject.Properties.Remove('send')
+        ConvertTo-Json -InputObject $config -Depth 50 -Compress | Should -BeExactly $script:NdiText
+    }
+
+    It 'turns a stored true off, and makes the file of a PC that has none' {
+        Get-ProdPcNdiRudpSend -Text (ConvertTo-ProdPcNdiRudpOff -Text '{"ndi":{"rudp":{"send":{"enable":true}}}}') | Should -BeExactly $false
+        ConvertTo-Json -InputObject ((ConvertTo-ProdPcNdiRudpOff -Text '') | ConvertFrom-Json) -Depth 9 -Compress | Should -BeExactly '{"ndi":{"rudp":{"send":{"enable":false}}}}'
+    }
+
+    It 'plans one change until it is off, then none' {
+        foreach ($current in @('(none)', $true)) {
+            $facts = Read-Fixture 'snv'
+            $before = @(Get-ProdPcPlan -Facts $facts).Count
+            $facts | Add-Member -NotePropertyName 'ndi' -NotePropertyValue ([pscustomobject]@{ path = 'C:\ProgramData\NDI\ndi-config.v1.json'; rudp_send = $current })
+            $plan = @(Get-ProdPcPlan -Facts $facts)
+            $plan.Count | Should -Be ($before + 1)
+            $plan[-1].Area | Should -BeExactly 'ndi'
+            $plan[-1].Path | Should -BeExactly 'C:\ProgramData\NDI\ndi-config.v1.json'
+            Set-FactsAsApplied -Facts $facts -Actions @($plan[-1])
+            @(Get-ProdPcPlan -Facts $facts).Count | Should -Be $before
+        }
+    }
+
+    It 'writes the file whole and keeps the one before it' {
+        $path = Join-Path $TestDrive 'NDI/ndi-config.v1.json'
+        Set-ProdPcNdiRudpOff -Path $path
+        Get-ProdPcNdiRudpSend -Text ([IO.File]::ReadAllText($path)) | Should -BeExactly $false
+        [IO.File]::WriteAllText($path, $script:NdiText)
+        Set-ProdPcNdiRudpOff -Path $path
+        Get-ProdPcNdiRudpSend -Text ([IO.File]::ReadAllText($path)) | Should -BeExactly $false
+        [IO.File]::ReadAllText((Join-Path $TestDrive 'NDI/ndi-config.v1.before-setup.json')) | Should -BeExactly $script:NdiText
+        Test-Path -LiteralPath "$path.new" | Should -BeFalse
+    }
+
+    It 'keeps the first file as the backup when it is turned off a second time' {
+        $path = Join-Path $TestDrive 'NDI2/ndi-config.v1.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+        [IO.File]::WriteAllText($path, $script:NdiText)
+        Set-ProdPcNdiRudpOff -Path $path
+        [IO.File]::WriteAllText($path, '{"ndi":{"rudp":{"send":{"enable":true}}}}')
+        Set-ProdPcNdiRudpOff -Path $path
+        Get-ProdPcNdiRudpSend -Text ([IO.File]::ReadAllText($path)) | Should -BeExactly $false
+        [IO.File]::ReadAllText((Join-Path $TestDrive 'NDI2/ndi-config.v1.before-setup.json')) | Should -BeExactly $script:NdiText
+    }
+
+    It 'never repeats the text of a file it cannot parse' {
+        foreach ($call in @({ Get-ProdPcNdiRudpSend -Text 'blob-1234 {' }, { ConvertTo-ProdPcNdiRudpOff -Text 'blob-1234 {' })) {
+            $message = ''
+            try { & $call | Out-Null } catch { $message = $_.Exception.Message }
+            $message | Should -BeExactly "NDI's settings file is not valid JSON (11 characters)"
+        }
+    }
+
+    It 'reads a file it cannot parse as unreadable, and that blocks NDI alone' {
+        $programData = $env:ProgramData
+        try {
+            $env:ProgramData = Join-Path $TestDrive 'broken'
+            New-Item -ItemType Directory -Force -Path (Join-Path $env:ProgramData 'NDI') | Out-Null
+            $path = Join-Path $env:ProgramData 'NDI\ndi-config.v1.json'
+            [IO.File]::WriteAllText($path, 'blob-1234 {')
+            $read = Read-ProdPcNdi
+        } finally {
+            $env:ProgramData = $programData
+        }
+        $facts = Read-Fixture 'snv'
+        $actions = @(Get-ProdPcPlan -Facts $facts).Count
+        $blockers = @(Get-ProdPcBlockers -Facts $facts).Count
+        $facts | Add-Member -NotePropertyName 'ndi' -NotePropertyValue (ConvertTo-Json -InputObject $read | ConvertFrom-Json)
+        @(Get-ProdPcPlan -Facts $facts).Count | Should -Be $actions
+        $now = @(Get-ProdPcBlockers -Facts $facts)
+        $now.Count | Should -Be ($blockers + 1)
+        $now[-1].Code | Should -BeExactly 'unreadable:ndi'
+        $now[-1].Text | Should -Match 'not valid JSON'
+        $now[-1].Text | Should -Not -Match 'blob'
     }
 }
 

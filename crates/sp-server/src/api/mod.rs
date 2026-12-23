@@ -434,6 +434,15 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::post(presentations::add_youtube),
         )
         .route(
+            // #415: a web page as an item
+            "/api/v1/presentations/{id}/web-pages",
+            axum::routing::post(presentations::add_web_page),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/web-page",
+            axum::routing::put(presentations::set_web_page),
+        )
+        .route(
             "/api/v1/presentations/{id}/order",
             axum::routing::put(presentations::reorder),
         )

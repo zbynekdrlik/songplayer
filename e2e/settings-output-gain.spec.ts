@@ -65,7 +65,7 @@ test("an output's gain is edited, saved with the list, and read back after a rel
   page,
   request,
 }) => {
-  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs: ONE_OUTPUT } });
+  const seeded = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: ONE_OUTPUT } });
   expect(seeded.status()).toBe(204);
   const patches = settingsPatches(page);
   await openOutputs(page);
@@ -80,7 +80,7 @@ test("an output's gain is edited, saved with the list, and read back after a rel
   await page.locator('[data-testid="audio-outputs-save"]').click();
   await expect(page.locator('[data-testid="audio-outputs-message"]')).toHaveText("Uložené");
   expect(patches).toHaveLength(1);
-  const sent = JSON.parse(String(patches[0].audio_outputs));
+  const sent = JSON.parse(String(patches[0].audio_outputs_stamp));
   expect(sent[0].gain_db).toBe(-20.5);
 
   const program = await (await request.get("/api/v1/program")).json();
@@ -94,7 +94,7 @@ test("an output's gain is edited, saved with the list, and read back after a rel
 });
 
 test("a gain out of range is refused in Slovak and nothing is sent (#403)", async ({ page, request }) => {
-  await request.patch("/api/v1/settings", { data: { audio_outputs: ONE_OUTPUT } });
+  await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: ONE_OUTPUT } });
   const patches = settingsPatches(page);
   await openOutputs(page);
   const gain = page.locator('[data-testid="audio-output-row"][data-id="out-1"] [data-testid="audio-output-gain"]');
@@ -167,7 +167,7 @@ test("the server's rules refuse a bad NDI gain (#403)", async ({ request }) => {
   const bad = JSON.stringify([
     { id: "out-1", name: "a", type: "vban", gain_db: "-6", vban: { host: "h", port: 6980 } },
   ]);
-  const answer = await request.patch("/api/v1/settings", { data: { audio_outputs: bad } });
+  const answer = await request.patch("/api/v1/settings", { data: { audio_outputs_stamp: bad } });
   expect(answer.status()).toBe(400);
   expect(await answer.text()).toBe("entry 1 (id out-1): gain_db has the wrong type");
 });

@@ -1,6 +1,6 @@
 //! #233: a VBAN destination's rate conversion — 48 kHz passes untouched
-//! (FOH's bytes), every other rate gives exactly rate/30 frames per block,
-//! keeps a tone's pitch, and reports its delay (half the block FFT).
+//! (FOH's samples), every other rate gives exactly rate/30 frames per block,
+//! keeps a tone's pitch, and reports its delay (the converter's own).
 
 use super::*;
 use std::io::Write;
@@ -55,12 +55,39 @@ fn every_other_rate_gives_exactly_rate_over_30_frames_per_block() {
         );
         let short = c.convert(Some(&[0.5; 3199][..])).unwrap().len();
         assert_eq!(short, rate as usize / 30 * 2, "a wrong length is silence");
-        assert_eq!(c.delay_frames(), fft_delay_frames(rate));
+        assert_eq!(c.delay_frames(), conversion_delay_frames(rate));
     }
-    assert_eq!(fft_delay_frames(48_000), 0);
-    assert_eq!(fft_delay_frames(44_100), 735, "half the block FFT");
-    assert_eq!(fft_delay_frames(96_000), 1_600);
-    assert_eq!(fft_delay_frames(192_000), 3_200);
+    // The converter's own delay + the first block's top-up: never padded.
+    let delays = [44_100, 48_000, 88_200, 96_000, 192_000].map(conversion_delay_frames);
+    assert_eq!(delays, [119, 0, 239, 260, 520]);
+}
+
+/// A change of the program at a block's start is heard in what the FIFO still
+/// holds and the filter's window, and nowhere after.
+#[test]
+fn the_change_frames_cover_what_mixes_the_old_and_the_new() {
+    assert_eq!(VbanRateConverter::new(48_000).change_frames(), 0);
+    for rate in [44_100u32, 88_200, 96_000, 192_000] {
+        let mut c = VbanRateConverter::new(rate);
+        for _ in 0..7 {
+            c.convert(Some(&[0.5; 3200][..])).unwrap();
+        }
+        let mixed = c.change_frames();
+        let out = c.convert(Some(&[-0.5; 3200][..])).unwrap();
+        let steady = out
+            .iter()
+            .step_by(2)
+            .rposition(|x| (x + 0.5).abs() > 1e-4)
+            .unwrap();
+        assert!(steady < mixed, "{rate}: {steady} of {mixed}");
+        assert!(mixed < steady + 150 * rate as usize / 48_000, "{rate}");
+    }
+    // Frames left in the FIFO count one by one (these rates leave none).
+    let mut c = VbanRateConverter::new(96_000);
+    let empty = c.change_frames();
+    let conversion = c.conversion.as_mut().unwrap();
+    conversion.fifo.extend([0.0; 3 * VBAN_CHANNELS]);
+    assert_eq!(c.change_frames(), empty + 3);
 }
 
 #[test]
@@ -108,7 +135,7 @@ fn a_converter_rubato_refuses_sends_silence_and_says_why() {
 /// block as one FFT): a 1 kHz tone at −1 dBFS keeps a THD+N of at least
 /// 120 dB (the scratch model: about 148 dB), and a 20 kHz tone leaves nothing
 /// over −120 dBFS between 24 and 48 kHz (the model: about −178 dBFS). The
-/// first two blocks (its 16.7 ms delay) are left out; the figures go to the
+/// first two blocks (its delay) are left out; the figures go to the
 /// CI log.
 #[test]
 fn the_96k_converter_keeps_a_thd_n_over_120_db_and_its_upper_band_clean() {

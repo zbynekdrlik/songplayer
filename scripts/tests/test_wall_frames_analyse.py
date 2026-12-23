@@ -191,6 +191,7 @@ def test_a_repeated_boundary_is_judder_at_a_known_refresh_rate():
         "uneven_boundaries": [{"boundary": 2, "refreshes": 4, "sample": 4}],
         "unresolved": 0,
         "inconsistent": 0,
+        "clock_moves": 0,
     }
     assert report["verdict"] == "defects"
 

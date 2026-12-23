@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use dstack::flows::client::Client;
 use dstack::flows::control::FlowRequest;
 use dstack::media::packet;
-use sp_core::audio_outputs::RateChoice;
+use sp_core::audio_outputs::{DanteDest, RateChoice};
 
 use super::*;
 use crate::playback::asio_out::{AsioOut, run_asio_worker};
@@ -108,7 +108,8 @@ fn claim_slot(ip: Ipv4Addr) -> Slot {
 fn params(dir: &Path, ip: Ipv4Addr) -> DanteParams {
     DanteParams {
         device: "SongPlayer-test".into(),
-        ip,
+        place: DantePlace::Ip(ip),
+        latency_ms: None,
         rate: 48_000,
         network_rate: 96_000,
         dir: dir.to_path_buf(),
@@ -282,23 +283,25 @@ fn an_entry_builds_at_the_network_rate_or_its_own() {
     let dest = DanteDest {
         device: "SongPlayer".into(),
         ip: "10.77.9.210".into(),
+        nic: None,
+        latency_ms: None,
     };
     let mut entry = OutputEntry::dante("out-1", "Dante", dest);
     let p = DanteParams::for_entry(&entry, 96_000).unwrap();
     // #285 step 2: the worker writes the program's 48 kHz, dlink converts
     // to the network's 96 kHz on the device's clock.
     assert_eq!((p.rate, p.network_rate), (48_000, 96_000));
-    assert_eq!(p.ip, Ipv4Addr::new(10, 77, 9, 210));
+    assert_eq!(p.place, DantePlace::Ip(Ipv4Addr::new(10, 77, 9, 210)));
     assert_eq!(p.clock, ClockSource::Dsync);
     // dlink's whole TX path is its 15 ms budget: 720 frames at 48 kHz,
     // the converter's delay included.
-    let lat = p.latency_frames();
+    let lat = p.latency_frames(None);
     assert!((718..=720).contains(&lat), "latency {lat}");
     entry.rate = RateChoice::Fixed(48_000);
     let same = DanteParams::for_entry(&entry, 96_000).unwrap();
     assert_eq!((same.rate, same.network_rate), (48_000, 48_000));
     assert!(!same.config().converts());
-    assert!((718..=720).contains(&same.latency_frames()));
+    assert!((718..=720).contains(&same.latency_frames(None)));
 }
 
 #[test]
@@ -311,6 +314,8 @@ fn a_vban_entry_is_no_dante_device() {
             DanteDest {
                 device: "a".into(),
                 ip: "10.0.0.1".into(),
+                nic: None,
+                latency_ms: None,
             },
         )
     };
@@ -475,6 +480,8 @@ fn an_output_with_no_device_running_shows_no_dante_figures() {
         DanteDest {
             device: "SongPlayer".into(),
             ip: "10.0.0.5".into(),
+            nic: None,
+            latency_ms: None,
         },
     );
     let out = RunningOutput {
@@ -713,7 +720,7 @@ fn the_device_serves_a_receiver_the_rings_audio() {
     let slot = claim_slot(test_ipv4());
     let ip = slot.ip;
     let p = on_slot(dir.path(), &slot);
-    let latency = u32::try_from(p.latency_frames()).unwrap();
+    let latency = u32::try_from(p.latency_frames(None)).unwrap();
     let link = DanteLink::default();
     let mut device = DanteDevice::linked(p, link.clone());
     let opened = device.open("", [0, 1]).expect("the device set up");
@@ -832,6 +839,8 @@ fn a_program_block_reaches_the_wire_through_the_asio_worker() {
         DanteDest {
             device: "SongPlayer-test".into(),
             ip: ip.to_string(),
+            nic: None,
+            latency_ms: None,
         },
     );
     let out = Arc::new(AsioOut::for_dante(&entry).unwrap());
@@ -908,3 +917,10 @@ fn the_channels_carry_dvs_s_names() {
         .unwrap();
     assert_eq!(cfg.tx, ["01", "02"]);
 }
+
+// #382: the device on a named network adapter.
+#[path = "dante_device_tests_adapter.rs"]
+mod adapter;
+
+#[path = "dante_device_tests_latency.rs"]
+mod latency;

@@ -29,6 +29,7 @@
 use serde::{Deserialize, Serialize};
 use sp_core::audio_outputs::OutputType;
 
+use crate::dante_guard::leg::NoPlace;
 use crate::playback::asrc_servo::{
     LATE_EDGE_100NS, SLOT_100NS, frames_from_100ns, frames_to_100ns,
 };
@@ -60,6 +61,10 @@ pub fn backoff_100ns(failures: u32) -> i64 {
     let i = (failures.max(1) as usize - 1).min(BACKOFF_S.len() - 1);
     BACKOFF_S[i] * 10_000_000
 }
+
+/// The wait before the next look at a network adapter that gives a Dante
+/// output no address ([`Reason::looks_again`], #382): 2 s, every time.
+pub const LOOK_AGAIN_100NS: i64 = 20_000_000;
 
 /// The failure count after a close of an output that ran `ran_100ns`.
 pub fn failures_after_close(failures: u32, ran_100ns: i64) -> u32 {
@@ -103,9 +108,22 @@ pub enum Reason {
     /// why (its exe is missing, it did not start, it ended). SongPlayer
     /// starts it again after the backoff.
     HostDown(String),
+    /// #382: the network adapter a Dante output names gives it no address
+    /// now. A calm wait ([`Reason::looks_again`]).
+    Place(NoPlace),
+    /// #382: that adapter holds another address than the one the output ran
+    /// on: it starts again on the new one.
+    AddressChanged,
 }
 
 impl Reason {
+    /// #382: a wait for the network adapter, no fault: the next look comes
+    /// after [`LOOK_AGAIN_100NS`] whatever came before, the backoff does not
+    /// grow, and one reason is one WARN.
+    pub fn looks_again(&self) -> bool {
+        matches!(self, Self::Place(_) | Self::AddressChanged)
+    }
+
     /// A stable code (the dashboard maps it to Slovak).
     pub fn code(&self) -> &'static str {
         match self {
@@ -123,6 +141,8 @@ impl Reason {
             Self::NoClock => "no_clock",
             Self::ClockOffRate => "clock_off_rate",
             Self::HostDown(_) => "host_down",
+            Self::Place(why) => why.code(),
+            Self::AddressChanged => "address_changed",
         }
     }
 
@@ -141,6 +161,8 @@ impl Reason {
             }
             Self::Refused(e) | Self::Failed(e) => e.clone(),
             Self::HostDown(why) => format!("the ASIO host process (sp-audio-host) is not running: {why}"),
+            Self::Place(why) => why.text(),
+            Self::AddressChanged => "the network adapter holds another IPv4 address: the output starts again on it".into(),
             Self::Reset => "the driver asked for a reset".into(),
             Self::RateChanged(0) => "the driver lost its clock (no rate)".into(),
             Self::RateChanged(r) => format!("the driver's rate changed to {r} Hz"),
@@ -176,12 +198,18 @@ pub struct DeviceEvents {
     /// Buffer switches that came [`GapKind::Fast`] after the one before (a
     /// catch-up burst), since the output started (monotonic).
     pub fast_callbacks: u64,
+    /// The named network adapter holds another address (a Dante device's,
+    /// #382).
+    pub address_changed: bool,
 }
 
 /// Whether the events close an output opened at `opened_rate`.
 pub fn close_reason(ev: &DeviceEvents, opened_rate: f64) -> Option<Reason> {
     if ev.reset || ev.buffer_size_change {
         return Some(Reason::Reset);
+    }
+    if ev.address_changed {
+        return Some(Reason::AddressChanged);
     }
     match ev.rate_changed {
         Some(r) if (r - opened_rate).abs() >= 1.0 => Some(rate_change(r)),

@@ -18,14 +18,16 @@
 //!   `peers`: `peer::config::checked`) refuses the whole PATCH with 400 and
 //!   the reason, before anything is written. The reason names keys, peers and
 //!   positions, never a secret.
-//! - #233: `audio_outputs` / `audio_network_rate` are checked by
+//! - #233: `audio_outputs_stamp` / `audio_network_rate` are checked by
 //!   `playback::audio_out_config::checked`: a bad value refuses the whole
 //!   PATCH (400, the reason names the entry and the field, never the value),
-//!   a good one is stored normalized.
+//!   a good one is stored normalized. #289 step 4: the older versions' keys
+//!   `audio_outputs` and `audio_low_latency` are never written
+//!   (`sp_core::audio_delay::checked`: 400, reload the page), and the list is
+//!   refused until theirs has been moved (`moved_first`).
 //!
 //! - #229 item C: `paid_ai_enabled` takes `true`, `false` or `""` only
 //!   (`paid_ai::checked`); anything else refuses the PATCH (400).
-//! - #289: `audio_low_latency` likewise (`sp_core::audio_latency::checked`).
 //! - #403: `program_ndi_gain_db` takes `""` or a number of dB from −60 to
 //!   +12 (`sp_core::output_gain::checked`); anything else refuses the PATCH.
 //! - #364 round 5: a PATCH that sends the AirPlay switch or the PIN and
@@ -56,7 +58,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::Deserialize;
-use sp_core::config::{SECRET_MASK, SETTING_PEERS, is_secret_setting};
+use sp_core::config::{SECRET_MASK, SETTING_AUDIO_OUTPUTS, SETTING_PEERS, is_secret_setting};
 use sqlx::{Row, SqlitePool};
 use tracing::warn;
 
@@ -119,15 +121,21 @@ pub async fn prepare_with(
         .filter(|(key, value)| !keeps_stored(key, value))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
+    if sent.contains_key(SETTING_AUDIO_OUTPUTS) {
+        moved_first(pool).await?; // #289
+    }
     let mut keys: Vec<&String> = sent.keys().collect();
     keys.sort();
     let mut writes = Vec::new();
     for key in keys {
         let value = crate::playback::audio_out_config::checked(key, &sent[key])?;
+        let value = sp_core::audio_delay::checked(key, &value)?; // #289
+        if key == sp_core::config::SETTING_AUDIO_OUTPUTS {
+            crate::dante_guard::check_names(pool, &value).await?; // #382
+        }
         let value = crate::paid_ai::checked(key, &value)?;
         let value = sp_core::ai_tasks::checked_setting(key, &value)?; // #321
         let value = sp_core::config::checked_retired_remote(key, &value)?; // #410
-        let value = sp_core::audio_latency::checked(key, &value)?;
         let value = sp_core::audio_fx_profile::checked(key, &value)?; // #355
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = sp_core::output_gain::checked(key, &value)?; // #403
@@ -140,6 +148,22 @@ pub async fn prepare_with(
     }
     make_airplay_pin(pool, &mut writes, fresh_pin).await;
     Ok(writes)
+}
+
+/// #289 step 4: refuse a list while the outputs an older version stored wait
+/// for their move (`playback::audio_out_seed`): the new key's presence says
+/// that it ran, so they would never come over.
+async fn moved_first(pool: &SqlitePool) -> Result<(), String> {
+    let stored: Vec<(String, String)> = sqlx::query_as("SELECT key, '' FROM settings")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("reading the stored outputs failed: {e}"))?;
+    if sp_core::audio_outputs_save::migration_pending(&stored.into_iter().collect()) {
+        return Err(format!(
+            "the stored outputs are still being moved to {SETTING_AUDIO_OUTPUTS}: try again in a few seconds"
+        ));
+    }
+    Ok(())
 }
 
 /// #364: a PATCH that sends the AirPlay switch or the PIN and leaves AirPlay

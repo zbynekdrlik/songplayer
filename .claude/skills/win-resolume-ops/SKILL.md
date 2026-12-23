@@ -566,6 +566,12 @@ only IPv4 + QoS + Npcap bound, metric 900; `Ethernet` metric 10). Before
 - **NDI** is pinned to the main NIC: `C:\ProgramData\NDI\ndi-config.v1.json`
   `adapters.allowed = ["10.77.9.21"]` (applies when OBS, Arena, SongPlayer
   restart). With an empty list NDI opens mDNS/SSDP sockets on every NIC.
+  `ndi.rudp.send.enable = false` in the same file (#416, set by
+  `scripts/setup-prod-pc.ps1`): over reliable UDP a starting receiver cost
+  strih-snv 126 `CG-obs` frames in 10 starts, over TCP 0 in 10 (off / on /
+  off / on, 23.12.2026). The sender alone decides, no receiver is touched.
+  Arena's NDI outputs follow at Arena's next start. The file also holds
+  encrypted remote connections: never print it whole.
 - The USB NIC must stay in the same USB port: in another port Windows makes
   a new adapter instance (DHCP with a gateway) and none of this applies.
 - Dante Controller on `Ethernet` still sees the card's secondary

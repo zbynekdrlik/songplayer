@@ -5,13 +5,13 @@
 pub mod ai_tasks; // #321: the text AI tasks, their provider and OpenRouter model settings
 pub mod arena_offset; // #272: Arena's offset for the MAX sends, or `off`
 pub mod asio_resampling; // #233: a running ASIO output's chips (the owner's resampling row)
+pub mod audio_delay; // #289: an output's delay from the stamp (range, texts, settings keys)
 pub mod audio_faults; // #257: the audio fault ledger's answer, the HealthBar segment, the panel's texts
 pub mod audio_faults_timeline; // #257: the panel's timeline (buckets, bars, axis)
 pub mod audio_fx; // #242: a playlist's own volume + parametric EQ (model, filters, curve)
 pub mod audio_fx_profile; // #355: which set of playlist sounds plays (SNV own / PP copy)
 pub mod audio_fx_send; // #278: the EQ panel's live sends (50 ms throttle, one in flight)
 pub mod audio_fx_view; // #278: the EQ panel's view maths (drag, sliders, labels, grid, order)
-pub mod audio_latency; // #289: the `audio_low_latency` switch (read, check, send, texts)
 pub mod audio_level;
 pub mod audio_outputs;
 pub mod audio_outputs_save; // #233 release review: the dashboard's save decisions
@@ -58,6 +58,7 @@ pub mod upload_queue; // #377: the app's presentation upload queue (order, state
 pub mod video_upgrade_view; // #223 S13: Nastavenia's view of the 4K upgrade
 pub mod wall; // #259: the LED wall's state, problems, status and health segment
 pub mod wall_clip; // #275: SongPlayer's clip on the wall (the fact and the health bar's note)
+pub mod web_page; // #415: a web page as an item of a presentation (settings, limits, texts)
 pub mod web_tls; // #404: the node's own HTTPS (settings, status, Nastavenia's texts)
 pub mod ws;
 

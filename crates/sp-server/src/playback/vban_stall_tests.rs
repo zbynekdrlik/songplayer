@@ -11,7 +11,7 @@ use crate::playback::fleet_shift::FleetShift;
 use crate::playback::vban_clock::WallVbanClock;
 use crate::playback::vban_out::tests::{FakeClock, RecordingSink, active_config};
 use crate::playback::vban_out::{VbanClock, VbanOut, VbanSender};
-use crate::playback::vban_packet::{VBAN_PACKETS_PER_SECOND, VBAN_SEND_LATENCY_100NS};
+use crate::playback::vban_packet::VBAN_PACKETS_PER_SECOND;
 use crate::playback::wallclock::{SystemClock, WallClock};
 use sp_core::genlock::UNITS_PER_SECOND;
 
@@ -176,24 +176,28 @@ fn the_max_covers_the_bucket_being_filled_and_the_last_full_one() {
 fn a_late_packet_of_the_sender_reaches_the_status_at_its_send_instant() {
     let out = VbanOut::new();
     out.set_config(active_config(&["10.0.0.1:6980"]));
-    let l = VBAN_SEND_LATENCY_100NS;
+    let l = crate::playback::vban_out::tests::L;
     // The thread reaches the block's packet 0 12 ms after it was due.
     let sent = P + l + 120_000;
     let mut clock = FakeClock::at(sent);
     let mut sink = RecordingSink::on(&clock);
-    let n =
-        VbanSender::default().send_block(&out, &ProgramBlock::silence(P), &mut sink, &mut clock);
+    let n = VbanSender::for_out(&out).send_block(
+        &out,
+        &ProgramBlock::silence(P),
+        &mut sink,
+        &mut clock,
+    );
     assert_eq!(n, 8);
     let st = out.status();
     assert_eq!(
         st.late_events,
         vec![
             VbanLateEvent {
-                utc_ms: 1_790_777_131_278,
+                utc_ms: 1_790_777_131_273,
                 late_us: 12_000,
             },
             VbanLateEvent {
-                utc_ms: 1_790_777_131_278,
+                utc_ms: 1_790_777_131_273,
                 late_us: 7_833,
             },
         ],
@@ -228,14 +232,14 @@ impl VbanClock for ShiftedClock {
 fn a_late_packet_of_the_sender_is_stamped_with_its_clocks_label() {
     let out = VbanOut::new();
     out.set_config(active_config(&["10.0.0.1:6980"]));
-    let sent = P + VBAN_SEND_LATENCY_100NS + 120_000;
+    let sent = P + crate::playback::vban_out::tests::L + 120_000;
     let mut clock = ShiftedClock(FakeClock::at(sent));
     let mut sink = RecordingSink::on(&clock.0);
-    VbanSender::default().send_block(&out, &ProgramBlock::silence(P), &mut sink, &mut clock);
+    VbanSender::for_out(&out).send_block(&out, &ProgramBlock::silence(P), &mut sink, &mut clock);
     assert_eq!(
         out.status().late_events[0],
         VbanLateEvent {
-            utc_ms: 1_790_777_141_278,
+            utc_ms: 1_790_777_141_273,
             late_us: 12_000,
         },
         "the send reading + 10 s"

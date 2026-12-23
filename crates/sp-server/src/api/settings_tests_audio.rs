@@ -18,8 +18,69 @@ async fn a_valid_list_is_stored_normalized_with_its_defaults() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
-        r#"[{"id":"out-1","name":"a","type":"vban","enabled":true,"rate":"network","delay_ms":0,"vban":{"host":"h","port":6980,"stream_name":"sp-program","format":"int24"}}]"#
+        r#"[{"id":"out-1","name":"a","type":"vban","enabled":true,"rate":"network","delay_ms":85,"vban":{"host":"h","port":6980,"stream_name":"sp-program","format":"int24"}}]"#
     );
+}
+
+/// #289 step 4 (M1): a dashboard tab of the version before saves the key it
+/// loaded. Its list lost the flag of an unsettled output, so nothing of it may
+/// be taken: the PATCH is refused whole, with what to do.
+#[tokio::test]
+async fn a_tab_of_the_version_before_is_refused_and_moves_no_output() {
+    let state = test_state().await;
+    let moved = ONE.replace(
+        "\"type\"",
+        "\"hand_off_delay\":true,\"delay_ms\":0,\"type\"",
+    );
+    for (key, value) in [
+        ("audio_outputs", ONE),
+        ("audio_outputs_stamp", &moved),
+        ("audio_low_latency", "true"),
+    ] {
+        crate::db::models::set_setting(&state.pool, key, value)
+            .await
+            .unwrap();
+    }
+    for (key, value) in [("audio_outputs", ONE), ("audio_low_latency", "false")] {
+        let (status, text) =
+            patch(&state, &body(&[(key, value), (SETTING_GEMINI_MODEL, "m")])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}");
+        assert_eq!(
+            text,
+            format!(
+                "{key} is kept as it was for older versions of SongPlayer and is not written any more: reload the page (the outputs are in audio_outputs_stamp)"
+            )
+        );
+    }
+    let now = async |key| stored(&state.pool, key).await;
+    assert_eq!(now("audio_outputs").await.unwrap(), ONE);
+    assert_eq!(now("audio_outputs_stamp").await.unwrap(), moved);
+    assert_eq!(now("audio_low_latency").await.unwrap(), "true");
+    assert_eq!(now(SETTING_GEMINI_MODEL).await, None);
+}
+
+/// The new key's presence says the move ran, so a list written before it would
+/// lose the outputs of the box for good.
+#[tokio::test]
+async fn a_list_is_refused_while_the_old_one_is_not_moved_yet() {
+    let state = test_state().await;
+    for (key, value) in [("audio_outputs", ONE), ("vban_targets", "h:6980")] {
+        crate::db::models::set_setting(&state.pool, key, value)
+            .await
+            .unwrap();
+        let (status, text) = patch(&state, &body(&[("audio_outputs_stamp", "[]")])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}");
+        assert_eq!(
+            text,
+            "the stored outputs are still being moved to audio_outputs_stamp: try again in a few seconds"
+        );
+        assert_eq!(stored(&state.pool, "audio_outputs_stamp").await, None);
+        sqlx::query("DELETE FROM settings WHERE key = ?")
+            .bind(key)
+            .execute(&state.pool)
+            .await
+            .unwrap();
+    }
 }
 
 #[tokio::test]
@@ -87,7 +148,7 @@ async fn an_asio_entry_is_stored_and_one_driver_twice_is_refused() {
     let one = format!("[{dvs}]");
     let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_OUTPUTS, &one)])).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let normalized = r#"[{"id":"out-2","name":"DVS","type":"asio","enabled":true,"rate":"network","delay_ms":0,"asio":{"driver":"Dante Virtual Soundcard (x64)","channels":[0,1]}}]"#;
+    let normalized = r#"[{"id":"out-2","name":"DVS","type":"asio","enabled":true,"rate":"network","delay_ms":85,"asio":{"driver":"Dante Virtual Soundcard (x64)","channels":[0,1]}}]"#;
     assert_eq!(
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
         normalized
@@ -103,48 +164,6 @@ async fn an_asio_entry_is_stored_and_one_driver_twice_is_refused() {
         stored(&state.pool, SETTING_AUDIO_OUTPUTS).await.unwrap(),
         normalized,
         "the refused list wrote nothing"
-    );
-}
-
-/// #289: `audio_low_latency` takes `true`, `false` or `""` only (stored
-/// lower case); anything else refuses the whole PATCH and writes nothing.
-#[tokio::test]
-async fn the_low_latency_switch_takes_true_false_or_blank_only() {
-    use sp_core::audio_latency::SETTING_AUDIO_LOW_LATENCY;
-    let state = test_state().await;
-    let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_LOW_LATENCY, " TRUE ")])).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        stored(&state.pool, SETTING_AUDIO_LOW_LATENCY)
-            .await
-            .unwrap(),
-        "true"
-    );
-    let (status, text) = patch(
-        &state,
-        &body(&[
-            (SETTING_AUDIO_LOW_LATENCY, "yes"),
-            (SETTING_GEMINI_MODEL, "model-x"),
-        ]),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(text, "audio_low_latency must be true or false");
-    assert_eq!(
-        stored(&state.pool, SETTING_AUDIO_LOW_LATENCY)
-            .await
-            .unwrap(),
-        "true",
-        "the refused value wrote nothing"
-    );
-    assert_eq!(stored(&state.pool, SETTING_GEMINI_MODEL).await, None);
-    let (status, _) = patch(&state, &body(&[(SETTING_AUDIO_LOW_LATENCY, "false")])).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        stored(&state.pool, SETTING_AUDIO_LOW_LATENCY)
-            .await
-            .unwrap(),
-        "false"
     );
 }
 
@@ -464,4 +483,23 @@ async fn a_name_only_patch_makes_no_pin() {
     .await
     .unwrap();
     assert_eq!(w, [(SETTING_AIRPLAY_NAME.to_string(), "Sála".to_string())]);
+}
+
+/// #382: the check of a Dante output's adapter name reads the stored outputs;
+/// it runs for the outputs alone, whatever text another setting holds.
+#[tokio::test]
+async fn only_the_outputs_are_checked_for_a_dante_adapters_name() {
+    let text = r#"[{"id":"out-4","name":"Dante","type":"dante","dante":{"device":"songplayer-snv","ip":"10.77.7.21","nic":"Dante70"}}]"#;
+    let read = crate::playback::audio_out_config::parse_stored(Some(text)).entries;
+    assert_eq!(read[0].dante.as_ref().unwrap().nic(), Some("Dante70"));
+    let state = test_state().await;
+    state.pool.close().await;
+    let refused = crate::dante_guard::check_names(&state.pool, text).await;
+    assert!(refused.is_err(), "the check reads the stored outputs");
+    let sent = std::collections::HashMap::from([(SETTING_GEMINI_MODEL.into(), text.into())]);
+    let writes = crate::api::settings::prepare(&state.pool, &sent).await;
+    assert_eq!(
+        writes,
+        Ok(vec![(SETTING_GEMINI_MODEL.to_string(), text.to_string())])
+    );
 }

@@ -72,6 +72,9 @@ pub fn asrc_params() -> SincInterpolationParameters {
 /// card's rate, with the servo's correction.
 pub struct Asrc {
     inner: Converter,
+    /// Its delay at the nominal ratio: the converter truncates the current
+    /// one, which would read a frame less for any correction under 0.
+    delay_frames: usize,
     /// One block, channel-major `f64`.
     input: Vec<f64>,
     /// The converter's output, channel-major, `max_out` frames a channel.
@@ -93,6 +96,7 @@ impl Asrc {
         .map_err(|e| e.to_string())?;
         let max_out = inner.output_frames_max();
         Ok(Self {
+            delay_frames: inner.delay_frames(),
             inner,
             input: vec![0.0; VBAN_BLOCK_SAMPLES],
             output: vec![0.0; max_out * VBAN_CHANNELS],
@@ -148,7 +152,7 @@ impl Asrc {
 
     /// The resampler's delay, in frames at the card's rate.
     pub fn delay_frames(&self) -> usize {
-        self.inner.delay_frames()
+        self.delay_frames
     }
 
     /// The frames of a block's output that a change of the program at the

@@ -54,7 +54,8 @@ wall report read `ok`. Design: comment 6169337303.
   `Arena.exe` (never `Arena-Bridge.exe`, PP's other Resolume) with its
   `GetProcessTimes` (start + kernel/user CPU, a handle opened for
   `PROCESS_QUERY_LIMITED_INFORMATION` only), whether a VISIBLE top-level
-  window of it is `IsHungAppWindow` (sends nothing to it), and its crash
+  window of it leaves an empty message (`WM_NULL`) unanswered for 1 s
+  (#414: `IsHungAppWindow` missed an Arena suspended for 100 s), and its crash
   reporters = each `BugSplatMonitor.exe` whose Toolhelp PARENT is that
   Arena AND that started no earlier than it (review round 1: a parent id
   is never updated and outlives its parent, ids are reused, so a reporter

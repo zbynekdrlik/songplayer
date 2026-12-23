@@ -361,6 +361,9 @@ pub async fn start(
     );
     tokio::spawn(upgrade);
 
+    // #255: the Dante network, before anything binds or names an address (5 s at most).
+    dante_guard::start(pool.clone(), shutdown_tx.subscribe()).await;
+
     // #51: advertise `sp.local` over mDNS so the dashboard stays reachable on
     // the LAN with no internet. Reads `lan_mdns_enabled` (default on); a
     // failure only degrades to no advertisement, it never blocks startup.
@@ -799,7 +802,6 @@ pub async fn start(
         let (guard, side) = (dante_guard::global().clone(), dante_guard::Side::Http);
         dante_guard::GuardedListener::new(tcp, guard, side)
     };
-    dante_guard::start(pool.clone(), shutdown_tx.subscribe()); // #255: the refused set, every 10 s
     // #404: the same router on :443 under this node's public name (none = off).
     let https_stop = shutdown_rx.resubscribe();
     let https = web_tls::start(pool.clone(), data_dir, router.clone(), https_stop);

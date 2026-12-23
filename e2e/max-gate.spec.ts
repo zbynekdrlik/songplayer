@@ -280,7 +280,7 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
     ]);
   });
 
-  test("at most one new slot pick between the reads", () => {
+  test("at most one new slot pick between the reads, which lie seconds apart", () => {
     expect(MAX_SLOT_REPICKS).toBe(1);
     expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 3 })).toEqual([]);
     expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 4 })).toEqual([
@@ -401,13 +401,13 @@ test.describe("the sends on Arena's own frames (#272)", () => {
       send_off_grid: 42,
       send_phase_us_p50: 9_000,
       compose_phase_us_p50: 5_000,
-      slot_repicks: 4,
+      slot_repicks: 5,
     };
     expect(maxGateFailures(onArena(100), off)).toEqual([
       "2 boundaries were sent off the grid of Arena's frames",
       "the Spout sends start 9000 us after the vblank (median), not at the 19000 us phase (2331 us into the refresh)",
       "the MAX composes start 5000 us after the vblank (median), not at the 13000 us compose phase",
-      "the send slot was picked anew 2 times between the reads",
+      "the send slot was picked anew 3 times between the reads",
     ]);
   });
 

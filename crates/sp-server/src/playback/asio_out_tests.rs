@@ -12,7 +12,6 @@ use std::sync::Arc;
 use super::fake::{FakeDevice, dvs};
 use super::*;
 use crate::playback::asio_format::unsupported_sample_text;
-use crate::playback::asrc_servo::BASE_LATENCY_100NS;
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::program_max_worker::tests::wait_until;
 use crate::playback::vban_out::tests::FakeClock;
@@ -24,7 +23,7 @@ const S: i64 = 10_000_000;
 const DVS: &str = "Dante Virtual Soundcard (x64)";
 
 fn entry() -> OutputEntry {
-    OutputEntry::asio(
+    fake::from_before(OutputEntry::asio(
         "out-3",
         "DVS",
         AsioDest {
@@ -32,7 +31,7 @@ fn entry() -> OutputEntry {
             channels: [0, 1],
             loop_check: false,
         },
-    )
+    ))
 }
 
 fn out() -> AsioOut {
@@ -404,7 +403,7 @@ fn shutdown_closes_the_driver_once_and_nothing_reopens_it() {
     let mut d = FakeDevice::answering(vec![Ok(dvs(96_000.0))]);
     let mut w = AsioWorker::new(T0);
     w.step(&o, &mut d, T0, None);
-    w.shutdown(&mut d);
+    w.shutdown(&mut d, &mut FakeClock::at(T0));
     assert_eq!(d.closes, 1);
     w.step(&o, &mut d, T0 + 3_600 * S, None);
     assert_eq!((d.opened.len(), d.closes), (1, 1));
@@ -413,10 +412,8 @@ fn shutdown_closes_the_driver_once_and_nothing_reopens_it() {
 #[test]
 fn the_queue_drops_its_oldest_block_and_holds_the_delay() {
     let mut e = entry();
-    e.delay_ms = 100;
+    e.delay_ms = 100.0;
     let o = AsioOut::for_entry(&e).unwrap();
-    assert_eq!(o.target_100ns(), BASE_LATENCY_100NS + 1_000_000);
-    assert_eq!(out().target_100ns(), BASE_LATENCY_100NS);
     for k in 0..30 {
         o.push(block(k));
     }
@@ -924,9 +921,10 @@ fn a_hard_re_centre_is_counted_and_shown_across_runs() {
     let o = out();
     let mut d = FakeDevice::answering(vec![Ok(dvs(96_000.0)), Ok(dvs(96_000.0))]);
     let mut w = AsioWorker::new(T0);
-    let expected = |ago_s| HardRecentre {
+    // The settled entry's target is 0.4 us off the old two slots.
+    let expected = |run_no, ago_s| HardRecentre {
         cause: "deficit",
-        ms: 65.0416,
+        ms: if run_no == 1 { 65.0416 } else { 65.042 },
         lateness_ms: -60.0,
         ago_s,
     };
@@ -943,13 +941,17 @@ fn a_hard_re_centre_is_counted_and_shown_across_runs() {
         d.drain(25);
         let s = o.snapshot().status;
         assert_eq!(s.hard_recentres, run_no, "{s:?}");
-        assert_eq!(s.last_hard_recentre, Some(expected(0.0)), "{s:?}");
+        assert_eq!(s.last_hard_recentre, Some(expected(run_no, 0.0)), "{s:?}");
         // The next block, one slot on: 65 ms over — slewed, not spliced.
         w.step(&o, &mut d, T0 + (k + 1) * SLOT + 50_000, Some(block(k + 1)));
         d.drain(25);
         let s = o.snapshot().status;
         assert_eq!(s.hard_recentres, run_no, "{s:?}");
-        assert_eq!(s.last_hard_recentre, Some(expected(0.0333333)), "{s:?}");
+        assert_eq!(
+            s.last_hard_recentre,
+            Some(expected(run_no, 0.0333333)),
+            "{s:?}"
+        );
         if run_no == 1 {
             d.events.push_back(DeviceEvents {
                 reset: true,
@@ -971,7 +973,7 @@ fn a_hard_re_centre_is_counted_and_shown_across_runs() {
             assert_eq!(s.state, "waiting");
             assert_eq!(
                 s.status.last_hard_recentre,
-                Some(expected(1.0616666)),
+                Some(expected(run_no, 1.0616666)),
                 "{s:?}"
             );
         }

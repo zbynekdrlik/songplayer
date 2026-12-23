@@ -5,9 +5,9 @@
 //!   [`save_refusal`] decides on what the server holds NOW against what the
 //!   page loaded: a list changed elsewhere (the main session's API, another
 //!   dashboard) is never overwritten, nor a rate changed elsewhere when this
-//!   save would send one, and nothing is saved while the old `vban_*` keys
-//!   still wait for their migration (a stored list would stop it for good,
-//!   FOH with it).
+//!   save would send one, and nothing is saved while an older
+//!   version's outputs still wait for their move (a stored list would stop it
+//!   for good, FOH with it).
 //! - The rate is sent only when it changed from the one loaded
 //!   ([`rate_to_send`]).
 //! - A number field that holds no whole number is refused at save
@@ -23,12 +23,13 @@
 
 use std::collections::HashMap;
 
+use crate::audio_delay::LEGACY_AUDIO_OUTPUTS_KEY;
 use crate::audio_outputs::{LEGACY_VBAN_KEYS, OutputEntry, field_sk, shown_id};
 use crate::config::{SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS, audio_network_rate};
 
 /// The old keys still wait for their migration into the list.
 pub const MIGRATION_PENDING: &str =
-    "Výstupy sa ešte prenášajú zo starých nastavení VBAN — skúste uložiť o pár sekúnd";
+    "Výstupy sa ešte prenášajú zo starých nastavení — skúste uložiť o pár sekúnd";
 
 /// The list (or the rate this save would send) changed on the server since
 /// the page loaded it.
@@ -46,7 +47,7 @@ fn present(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|v| !v.is_empty())
 }
 
-/// Two stored values of `audio_outputs` hold the same list: compared as
+/// Two stored values of the list hold the same list: compared as
 /// lists when both read (the server stores the list normalized, the page
 /// keeps the text it sent), else as text.
 pub fn same_list(a: Option<&str>, b: Option<&str>) -> bool {
@@ -58,12 +59,15 @@ pub fn same_list(a: Option<&str>, b: Option<&str>) -> bool {
     }
 }
 
-/// The migration of the old keys has not run on the server: `audio_outputs`
-/// is absent (the key, as the server's migration reads it) and one of
-/// [`LEGACY_VBAN_KEYS`] exists.
+/// The stored outputs have not been moved to [`SETTING_AUDIO_OUTPUTS`] yet
+/// (`now`: the stored settings): it is absent and an older version's list or
+/// one of [`LEGACY_VBAN_KEYS`] exists.
 pub fn migration_pending(now: &HashMap<String, String>) -> bool {
     !now.contains_key(SETTING_AUDIO_OUTPUTS)
-        && LEGACY_VBAN_KEYS.iter().any(|k| now.contains_key(*k))
+        && LEGACY_VBAN_KEYS
+            .iter()
+            .chain([&LEGACY_AUDIO_OUTPUTS_KEY])
+            .any(|k| now.contains_key(*k))
 }
 
 /// Why the save must not send, from `now` (the settings the server holds,
@@ -108,7 +112,7 @@ pub fn parse_whole(text: &str) -> Option<u32> {
 /// number (#403: the gain, a number with a fraction, "no number"), in
 /// `ListError::sk`'s words.
 pub fn not_a_number_sk(index: usize, id: &str, field: &'static str) -> String {
-    let what = if field == "gain_db" {
+    let what = if matches!(field, "gain_db" | "delay_ms") {
         "nie je číslo"
     } else {
         "nie je celé číslo"

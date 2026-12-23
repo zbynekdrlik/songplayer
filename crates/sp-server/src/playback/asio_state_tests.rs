@@ -307,6 +307,20 @@ fn every_reason_code_has_its_slovak_on_the_dashboard() {
         Reason::NoClock,
         Reason::ClockOffRate,
         Reason::HostDown(String::new()),
+        Reason::Place(NoPlace::NoAdapter {
+            nic: String::new(),
+            present: vec![],
+        }),
+        Reason::Place(NoPlace::NoAddress { nic: String::new() }),
+        Reason::Place(NoPlace::Settling {
+            nic: String::new(),
+            ip: std::net::Ipv4Addr::LOCALHOST,
+        }),
+        Reason::Place(NoPlace::ManyAddresses {
+            nic: String::new(),
+            count: 2,
+        }),
+        Reason::AddressChanged,
     ];
     // One reason of every variant: a new variant fails to compile here (no
     // wildcard) until it is listed above (review round 5).
@@ -324,15 +338,19 @@ fn every_reason_code_has_its_slovak_on_the_dashboard() {
         Reason::NoClock => 10,
         Reason::HostDown(_) => 11,
         Reason::ClockOffRate => 12,
+        Reason::Place(_) => 13,
+        Reason::AddressChanged => 14,
     };
     let listed: std::collections::BTreeSet<usize> = reasons.iter().map(variant).collect();
-    assert_eq!(listed.len(), 13, "every variant is listed");
+    assert_eq!(listed.len(), 15, "every variant is listed");
     for r in reasons {
-        assert_ne!(
-            sp_core::audio_outputs::asio_reason_sk(r.code()),
-            "neznámy dôvod",
-            "{r:?}"
-        );
+        // #382: the adapter's reasons come from a Dante output alone.
+        let sk = if r.looks_again() {
+            sp_core::dante_status::dante_reason_sk(r.code())
+        } else {
+            sp_core::audio_outputs::asio_reason_sk(r.code())
+        };
+        assert_ne!(sk, "neznámy dôvod", "{r:?}");
     }
 }
 
@@ -572,4 +590,32 @@ fn silence_starts_a_callback_and_2_ms_before_the_ring_is_dry() {
 fn a_blocks_margin_is_the_ring_less_one_callback() {
     assert_eq!(ring_margin_100ns(1_088, 128, 96_000.0), 100_000);
     assert_eq!(ring_margin_100ns(32, 128, 96_000.0), -10_000);
+}
+
+/// #382: the named adapter holds another address: the device starts again.
+#[test]
+fn a_changed_address_closes_the_output_and_has_its_code() {
+    let ev = DeviceEvents {
+        address_changed: true,
+        ..Default::default()
+    };
+    assert_eq!(close_reason(&ev, 48_000.0), Some(Reason::AddressChanged));
+    assert_eq!(Reason::AddressChanged.code(), "address_changed");
+    assert!(
+        Reason::AddressChanged
+            .text()
+            .contains("another IPv4 address")
+    );
+    assert!(Reason::AddressChanged.looks_again());
+    let place = Reason::Place(crate::dante_guard::leg::NoPlace::NoAddress {
+        nic: "Dante70".into(),
+    });
+    assert_eq!(place.code(), "no_address");
+    assert_eq!(
+        place.text(),
+        "the network adapter \"Dante70\" has no IPv4 address yet"
+    );
+    assert!(place.looks_again());
+    assert!(!Reason::Reset.looks_again());
+    assert_eq!(LOOK_AGAIN_100NS, 20_000_000);
 }

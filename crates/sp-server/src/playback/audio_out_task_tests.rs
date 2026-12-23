@@ -75,7 +75,7 @@ fn an_added_entry_is_built_and_the_rest_kept_in_settings_order() {
 fn a_changed_entry_is_rebuilt_and_its_old_output_stopped() {
     let a = entry("out-1", FIXED);
     let mut a2 = a.clone();
-    a2.delay_ms = 10;
+    a2.delay_ms = 100.0;
     let p = plan(&[ran(&a, 48_000)], &[a2], 48_000);
     assert_eq!(
         p,
@@ -202,7 +202,7 @@ async fn apply_keeps_an_unchanged_output_when_another_is_added() {
     assert_eq!(resolved.len(), 3);
 
     let mut a2 = a.clone();
-    a2.delay_ms = 10;
+    a2.delay_ms = 100.0;
     apply(
         &outputs,
         settings(vec![a2, b], 96_000),
@@ -215,7 +215,7 @@ async fn apply_keeps_an_unchanged_output_when_another_is_added() {
         !Arc::ptr_eq(&sink_a, &vban(&third[0])),
         "a changed entry is rebuilt"
     );
-    assert_eq!(vban(&third[0]).delay_100ns(), 100_000);
+    assert_eq!(vban(&third[0]).timing().delay_100ns, 1_000_000);
     assert_eq!(
         sink_a.take_timeout(Duration::ZERO),
         VbanTake::Stopped,
@@ -353,7 +353,7 @@ async fn the_task_migrates_at_its_start_and_stops_every_output_at_shutdown() {
     );
     assert_eq!(vban(&list[0]).format().rate_hz(), 48_000);
     assert!(
-        crate::db::models::get_setting(&pool, "audio_outputs")
+        crate::db::models::get_setting(&pool, "audio_outputs_stamp")
             .await
             .unwrap()
             .is_some(),
@@ -377,7 +377,7 @@ fn a_new_name_only_relabels_the_output() {
     renamed.name = "FOH".into();
     assert!(same_but_name_or_gain(&a, &renamed));
     let mut moved = renamed.clone();
-    moved.delay_ms = 10;
+    moved.delay_ms = 100.0;
     assert!(
         !same_but_name_or_gain(&a, &moved),
         "any other field is a change"
@@ -463,14 +463,14 @@ async fn a_stored_value_that_is_no_list_keeps_what_runs() {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
     let list = serde_json::to_string(&vec![entry("out-1", FIXED)]).unwrap();
-    crate::db::models::set_setting(&pool, "audio_outputs", &list)
+    crate::db::models::set_setting(&pool, "audio_outputs_stamp", &list)
         .await
         .unwrap();
     let outputs = AudioOutputs::new();
     let mut state = TaskState::default();
     tick(&pool, &outputs, &mut state, &no_thread).await;
     let foh = vban(&outputs.running()[0]);
-    crate::db::models::set_setting(&pool, "audio_outputs", "not json")
+    crate::db::models::set_setting(&pool, "audio_outputs_stamp", "not json")
         .await
         .unwrap();
     crate::db::models::set_setting(&pool, "audio_network_rate", "96000")
@@ -488,7 +488,7 @@ async fn a_stored_value_that_is_no_list_keeps_what_runs() {
     let problems = outputs.problems();
     assert_eq!(problems.len(), 1);
     assert!(
-        problems[0].starts_with("audio_outputs is not a JSON list"),
+        problems[0].starts_with("audio_outputs_stamp is not a JSON list"),
         "{problems:?}"
     );
     assert_eq!(outputs.network_rate(), 48_000, "nothing else applied");
@@ -641,6 +641,8 @@ fn dante_output(id: &str) -> OutputEntry {
         sp_core::audio_outputs::DanteDest {
             device: "SongPlayer".into(),
             ip: "10.0.0.1".into(),
+            nic: None,
+            latency_ms: None,
         },
     )
 }
@@ -701,5 +703,5 @@ async fn a_switched_off_dante_entry_starts_nothing() {
 #[path = "audio_out_task_tests_gain.rs"]
 mod gain;
 
-#[path = "audio_out_task_tests_latency.rs"]
-mod latency;
+#[path = "audio_out_task_tests_delay.rs"]
+mod delay;

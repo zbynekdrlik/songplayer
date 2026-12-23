@@ -24,7 +24,7 @@ fn out() -> AsioOut {
             loop_check: false,
         },
     );
-    AsioOut::for_entry(&entry).unwrap()
+    AsioOut::for_entry(&fake::from_before(entry)).unwrap()
 }
 
 /// The program block due at `due_100ns`.
@@ -100,9 +100,10 @@ fn a_driver_silent_for_5_min_runs_by_itself_once_it_ticks() {
     assert_eq!(warns.len(), 1, "{warns:#?}");
     assert!(warns[0].contains("waits for its clock"), "{warns:#?}");
     let infos = at(" INFO ");
-    assert_eq!(infos.len(), 2, "{infos:#?}");
+    assert_eq!(infos.len(), 3, "{infos:#?}");
     assert!(infos[0].contains("opened the driver"), "{infos:#?}");
     assert!(infos[1].contains("gives a clock now"), "{infos:#?}");
+    assert!(infos[2].contains("counts from the stamp now"), "{infos:#?}");
     let debugs = at("DEBUG");
     let reopens = debugs
         .iter()

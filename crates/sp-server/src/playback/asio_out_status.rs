@@ -31,6 +31,13 @@ pub struct AsioStatus {
     /// the driver's, or dlink's TX path), from its last open and re-read on
     /// `kAsioLatenciesChanged`; `None` before the first open.
     pub device_latency_ms: Option<f64>,
+    /// #289 step 4: the delay the output holds, from the stamp, ms; `None`
+    /// while an entry from before still counts the old way
+    /// (`asio_out_delay.rs`).
+    pub stamp_delay_ms: Option<f64>,
+    /// The least `delay_ms` the open device can play, ms (a shorter one plays
+    /// at this); `None` before the first open.
+    pub min_delay_ms: Option<f64>,
     /// The servo's last window: the offset the resampler's ratio drains,
     /// ms — the latency less the target (positive = later; 0 while waiting).
     pub offset_ms: f64,

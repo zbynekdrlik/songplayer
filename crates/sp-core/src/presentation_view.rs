@@ -9,6 +9,30 @@ pub fn thumb_url(presentation: i64, item: i64, video_id: i64) -> String {
     format!("/api/v1/presentations/{presentation}/items/{item}/thumb?v={video_id}")
 }
 
+/// #415: the kind of an item that is a web page (never stored in
+/// `presentation_items.item_kind`, `sp-server`'s `presentation::store`).
+pub const WEB: &str = "web";
+
+/// Whether an item of `kind` stands until the next one: no length, no place
+/// to seek to, no start, end or fade of its own.
+pub fn stands(kind: &str) -> bool {
+    matches!(kind, "image" | WEB)
+}
+
+/// Whether an item of `kind` has a thumbnail: a sound's picture is black, a
+/// page has no file.
+pub fn has_thumb(kind: &str) -> bool {
+    !matches!(kind, "audio" | WEB)
+}
+
+/// Why an item that cannot be played now waits.
+pub fn not_ready_sk(kind: &str) -> &'static str {
+    match kind {
+        WEB => "zatiaľ sa nedá prehrať",
+        _ => "pripravuje sa",
+    }
+}
+
 /// An item's kind in words.
 pub fn kind_sk(kind: &str) -> &'static str {
     match kind {
@@ -16,6 +40,7 @@ pub fn kind_sk(kind: &str) -> &'static str {
         "video" => "video",
         "audio" => "zvuk",
         "youtube" => "YouTube",
+        WEB => "webová stránka",
         _ => "",
     }
 }
@@ -27,6 +52,7 @@ pub fn kind_badge(kind: &str) -> &'static str {
         "video" => "VIDEO",
         "audio" => "ZVUK",
         "youtube" => "YOUTUBE",
+        WEB => "WEB",
         _ => "",
     }
 }
@@ -36,6 +62,7 @@ pub fn kind_sign(kind: &str) -> &'static str {
     match kind {
         "audio" => "♪",
         "image" => "▣",
+        WEB => "www",
         _ => "▶",
     }
 }

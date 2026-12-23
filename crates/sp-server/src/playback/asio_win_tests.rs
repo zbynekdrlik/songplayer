@@ -230,6 +230,7 @@ fn a_driver_message_is_counted_answered_and_polled_once() {
             callback_gap_max_100ns: 0,
             late_callbacks: 0,
             fast_callbacks: 0,
+            address_changed: false,
         }
     );
     let again = d.poll();

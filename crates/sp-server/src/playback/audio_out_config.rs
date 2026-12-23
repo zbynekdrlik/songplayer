@@ -1,4 +1,4 @@
-//! #233: the outputs' settings on the server. A PATCH of `audio_outputs` /
+//! #233: the outputs' settings on the server. A PATCH of `audio_outputs_stamp` /
 //! `audio_network_rate` is parsed strictly — every error names the entry, the
 //! (sanitized) id and the field, never the value: serde's own error text can
 //! quote the input — and stored normalized. The outputs task reads the stored
@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
+use sp_core::audio_delay::DEFAULT_DELAY_MS;
 use sp_core::audio_outputs::{
     AsioDest, DanteDest, EntryError, MAX_ASIO_OUTPUTS, MAX_OUTPUTS, MAX_VBAN_OUTPUTS, OutputEntry,
     OutputType, Problem, RateChoice, SUPPORTED_RATES, VbanDest, VbanSampleFormat, driver_taken,
     max_of_type, shown_id, validate_entry, validate_list,
 };
 use sp_core::config::{
-    DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS, audio_network_rate,
+    DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_NETWORK_RATE, SETTING_AUDIO_OUTPUTS,
 };
 use sqlx::SqlitePool;
 
@@ -73,7 +74,7 @@ impl<'a> Reader<'a> {
 fn list_items(raw: &str) -> Result<Vec<Box<RawValue>>, String> {
     serde_json::from_str(raw).map_err(|e| {
         format!(
-            "audio_outputs is not a JSON list (line {}, column {})",
+            "{SETTING_AUDIO_OUTPUTS} is not a JSON list (line {}, column {})",
             e.line(),
             e.column()
         )
@@ -108,12 +109,20 @@ fn asio_dest(raw: &RawValue, at: &str) -> Result<AsioDest, String> {
     })
 }
 
-/// A Dante entry's `dante` block.
+/// A Dante entry's `dante` block. #382: a block that names its adapter
+/// (`nic`, trimmed; blank = none) needs no `ip`.
 fn dante_dest(raw: &RawValue, at: &str) -> Result<DanteDest, String> {
     let r = Reader::of(raw, at, "dante.", &format!("{at}: dante"))?;
+    let nic = r.opt::<String>("nic")?.map(|n| n.trim().to_string());
+    let nic = nic.filter(|n| !n.is_empty());
     Ok(DanteDest {
         device: r.req("device")?,
-        ip: r.req("ip")?,
+        ip: match &nic {
+            Some(_) => r.opt("ip")?.unwrap_or_default(),
+            None => r.req("ip")?,
+        },
+        nic,
+        latency_ms: r.opt("latency_ms")?,
     })
 }
 
@@ -145,7 +154,8 @@ fn entry(index: usize, raw: &RawValue) -> Result<OutputEntry, String> {
         kind,
         enabled: r.opt("enabled")?.unwrap_or(true),
         rate: r.opt::<RateChoice>("rate")?.unwrap_or_default(),
-        delay_ms: r.opt("delay_ms")?.unwrap_or(0),
+        delay_ms: r.opt("delay_ms")?.unwrap_or(DEFAULT_DELAY_MS),
+        hand_off_delay: r.opt("hand_off_delay")?.unwrap_or(false),
         gain_db: r.opt("gain_db")?.unwrap_or(0.0),
         vban,
         asio,
@@ -255,7 +265,7 @@ pub fn checked(key: &str, value: &str) -> Result<String, String> {
                 parse_list(value)?
             };
             serde_json::to_string(&entries)
-                .map_err(|_| "audio_outputs could not be written".to_string())
+                .map_err(|_| format!("{SETTING_AUDIO_OUTPUTS} could not be written"))
         }
         SETTING_AUDIO_NETWORK_RATE => match value.trim().parse::<u32>() {
             Ok(rate) if SUPPORTED_RATES.contains(&rate) => Ok(rate.to_string()),
@@ -278,25 +288,17 @@ pub struct OutputsSettings {
     pub not_a_list: bool,
 }
 
-/// Read the two settings (the outputs task, every 5 s).
+/// Read the two settings (the outputs task, every 5 s), the delays counted
+/// from the stamp (`audio_out_seed::present`).
 pub async fn load(pool: &SqlitePool) -> Result<OutputsSettings, sqlx::Error> {
-    use crate::db::models::get_setting;
-    let stored = parse_stored(get_setting(pool, SETTING_AUDIO_OUTPUTS).await?.as_deref());
-    let rate = get_setting(pool, SETTING_AUDIO_NETWORK_RATE).await?;
+    let (list, network_rate) = crate::playback::audio_out_seed::present(pool).await?;
+    let stored = parse_stored(list.as_deref());
     Ok(OutputsSettings {
         entries: stored.entries,
-        network_rate: audio_network_rate(rate.as_deref()),
+        network_rate,
         problems: stored.problems,
         not_a_list: stored.not_a_list,
     })
-}
-
-/// #289: the stored `audio_low_latency` (the outputs task, every 5 s): ON
-/// only for `"true"` (`sp_core::audio_latency::low_latency`).
-pub async fn load_low_latency(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
-    use sp_core::audio_latency::{SETTING_AUDIO_LOW_LATENCY, low_latency};
-    let raw = crate::db::models::get_setting(pool, SETTING_AUDIO_LOW_LATENCY).await?;
-    Ok(low_latency(raw.as_deref()))
 }
 
 /// #403: the stored `program_ndi_gain_db` (the outputs task, every 5 s):
