@@ -60,7 +60,7 @@ def test_the_acquire_window_ends_at_the_receive_not_at_a_slow_read(monkeypatch):
     assert clock[0] == pytest.approx(0.0043)
 
 
-def spout_take(steps_ms: list[float]) -> dict:
+def spout_take(steps_ms: list[float], moving_clock: bool = False) -> dict:
     """A 30 fps take from Arena's sender: one picture per boundary after
     each interval, read by polls 0.6 ms apart."""
     times = [0.0]
@@ -76,6 +76,7 @@ def spout_take(steps_ms: list[float]) -> dict:
         late=[0.0004] * len(times),
         span=(times[0] - 0.02, times[-1] + 0.02),
         time_error=wf.SPOUT_TIME_ERROR,
+        moving_clock=moving_clock,
     )
 
 
@@ -103,6 +104,34 @@ def test_a_slip_still_reads_as_judder_at_the_spout_time_error():
     assert (long["refreshes"], short["refreshes"]) == (3, 1)
     # #330: each names the sample it began at, the reader's key to its UTC.
     assert [long["sample"], short["sample"]] == report["refreshes"]["uneven_samples"]
+
+
+# #272, resolume-snv 23.12.2026: SP-program-MAX is sent on Arena's own frames,
+# and Arena's clock steps by up to 8 ms, many seconds apart. The interval over
+# a step fits no whole number of the display's refreshes.
+STEP_MS = 40.6
+
+
+def test_a_step_of_the_clock_the_sends_follow_is_no_contradiction():
+    steps = jitter(200) + [STEP_MS] + jitter(200)
+    fixed = spout_take(steps)["refreshes"]
+    assert (fixed["inconsistent"], fixed["clock_moves"]) == (1, 0)
+    report = spout_take(steps, moving_clock=True)
+    moved = report["refreshes"]
+    assert (moved["inconsistent"], moved["uneven"], moved["clock_moves"]) == (0, 0, 1)
+    assert moved["judged"] == fixed["judged"] + 1
+    assert report["verdict"] == "clean"
+
+
+def test_a_moving_clock_hides_no_slip():
+    # Off by most of a refresh: one picture too few or too many.
+    for held_ms, refreshes in ((43.0, 3), (23.0, 1), (50.0, 3), (16.67, 1)):
+        steps = jitter(200) + [held_ms] + jitter(200)
+        report = spout_take(steps, moving_clock=True)
+        held = report["refreshes"]["uneven_boundaries"]
+        assert [b["refreshes"] for b in held] == [refreshes], held_ms
+        assert report["refreshes"]["clock_moves"] == 0
+        assert report["verdict"] == "defects"
 
 
 def test_the_list_holds_every_boundary_of_arena_s_budget():
@@ -298,6 +327,20 @@ def test_main_judges_a_spout_capture_as_a_dxcam_one(monkeypatch, capsys):
     )
     assert code == 0
     assert json.loads(out)["verdict"] == "clean"
+
+
+def test_main_reads_a_sender_on_a_moving_clock_only_when_told(monkeypatch, capsys):
+    told = []
+    real = wf.analyse
+
+    def spy(*args, **kwargs):
+        told.append(kwargs["moving_clock"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(wf, "analyse", spy)
+    spout_run(monkeypatch, capsys, dxcam_capture())
+    spout_run(monkeypatch, capsys, dxcam_capture(), "--moving-clock")
+    assert told == [False, True]
 
 
 def test_main_names_the_sender_when_no_copy_shows(monkeypatch, capsys):
