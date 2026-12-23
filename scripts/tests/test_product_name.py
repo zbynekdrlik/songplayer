@@ -122,7 +122,20 @@ def test_the_installer_puts_the_web_hosts_dll_beside_the_exe():
     dll = _index(names, "Build sp-web-host.dll")
     assert dll < _index(names, "Build Tauri app")
     made = _code(_step(build, "Build sp-web-host.dll"))
-    assert '-Tools "$env:RUNNER_TEMP/web-host" -Out src-tauri/resources' in made
+    assert "./sp-web-host/ci/build.ps1 -Out src-tauri/resources" in made
+
+
+def test_an_ordinary_build_downloads_no_cef():
+    # 352 MB from OBS in each run would stop every deploy when OBS is down.
+    script = _text("sp-web-host/ci/build.ps1")
+    assert "bundle" not in script and "sp-web-trial" not in script
+    lib = (_REPO / "sp-web-host/lib/libcef.lib").read_bytes()
+    assert lib.startswith(b"!<arch>\n") and len(lib) < 200_000
+    # The one place that has OBS's build compares the two.
+    compare = _code(
+        _step(_text(".github/workflows/web-host.yml"), "Get OBS's CEF build")
+    )
+    assert "Get-FileHash lib/libcef.lib" in compare
 
 
 def test_ci_refuses_an_installer_with_files_of_cef():

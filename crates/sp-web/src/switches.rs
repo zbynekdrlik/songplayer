@@ -143,6 +143,23 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_itself_asks_google_nothing() {
+        let all = switches(&Browser::default());
+        assert!(all.contains(&("allow-browser-signin", Some("false".into()))));
+        let off = features("");
+        let off: Vec<_> = off.split(',').collect();
+        for f in [
+            "AutofillServerCommunication",
+            "NetworkTimeServiceQuerying",
+            "PreconnectToSearch",
+            "SearchEnginePreconnect2",
+            "AimServerEligibilityEnabled",
+        ] {
+            assert!(off.contains(&f), "{f}");
+        }
+    }
+
+    #[test]
     fn no_sound_device_unless_asked_for() {
         assert!(names(|_| ()).contains(&"disable-audio-output"));
         assert!(!names(|c| c.sound_device = true).contains(&"disable-audio-output"));

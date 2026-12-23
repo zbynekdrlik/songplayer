@@ -57,6 +57,7 @@ async fn a_web_address_elsewhere_is_taken_as_a_browser_reads_it() {
         ),
         ("http://10.0.0.8/", "http://10.0.0.8/"),
         ("http://[2001:db8::7]/", "http://[2001:db8::7]/"),
+        ("http://[64:ff9b::10.0.0.8]/", "http://[64:ff9b::a00:8]/"),
     ] {
         assert_eq!(asked(typed).await, Ok(read.to_string()), "{typed}");
     }
@@ -80,6 +81,14 @@ async fn this_pc_is_refused_however_it_is_written() {
         "http://10.0.0.9:8920/",
         "http://[::ffff:10.0.0.9]/",
         "http://[2001:db8::9]/",
+        // An IPv4 address inside an IPv6 one: the old "compatible" form, a
+        // NAT64 gateway's, 6to4.
+        "http://[::127.0.0.1]/",
+        "http://[::10.0.0.9]/",
+        "http://[64:ff9b::127.0.0.1]/",
+        "http://[64:ff9b::10.0.0.9]/",
+        "http://[2002:7f00:1::1]/",
+        "http://[2002:a00:9::1]/",
         "http://169.254.1.2/",
         "http://[fe80::5]/",
         "http://loopback.example/",

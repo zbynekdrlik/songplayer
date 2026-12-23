@@ -26,7 +26,7 @@ use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 use tokio::time::sleep;
 
-use crate::network::Net;
+use crate::network::{Net, unasked};
 use crate::picture;
 use crate::server::{Server, Trap};
 
@@ -519,6 +519,8 @@ pub async fn run() -> Result<(), String> {
     let _ = end.send(());
     let ended = tokio::time::timeout(Duration::from_secs(20), task).await;
     t.check("the client ends", matches!(ended, Ok(Ok(()))), &ended);
+    let asked = unasked();
+    t.check("the browser itself asked nobody", asked.is_empty(), asked);
     failed.append(&mut t.failed);
 
     println!("{} checks failed", failed.len());
