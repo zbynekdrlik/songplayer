@@ -9,6 +9,7 @@
 //! - A row of crashes ends: `sp_core::crash_restarts::WAITS_S`, then no more.
 //! - Nothing starts while a helper of the old process lives (`HELPERS`): two
 //!   processes would hold the same ASIO driver, Dante device or browser.
+//! - What the app starts ends with it (`children`), the keeper excepted.
 //!
 //! `policy` decides, `run` is the loop over a `System`, `record` the file the
 //! app reads at its next start, `win` the Windows calls.
@@ -57,6 +58,16 @@ pub fn start(data_dir: &std::path::Path) -> Result<(), String> {
         let _ = data_dir;
         Ok(())
     }
+}
+
+/// Makes everything this process starts from now on end with it (#418). After
+/// [`start`]: the keeper outlives the app.
+#[cfg_attr(test, mutants::skip)] // Windows glue
+pub fn hold_children() -> Result<(), String> {
+    #[cfg(windows)]
+    return children::hold();
+    #[cfg(not(windows))]
+    Ok(())
 }
 
 /// The keeper process's `main`; its exit code.

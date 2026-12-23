@@ -8,6 +8,12 @@
 # from the next app. So: wait for all of them, end what is left after
 # $GraceSec seconds, and say what still runs after $TimeoutSec.
 #
+# The programs in the app's tools folder (yt-dlp, ffmpeg, deno, the lyrics
+# python) end with the app too (#418), but one left behind can hold a port of
+# the app's Dante output or a file. They are found by the FOLDER they run from:
+# another program's ffmpeg or python is not ours. A venv's python.exe there
+# ends the base python it started.
+#
 # sp-keeper.exe starts the app again after an unplanned end, so each step ends
 # it BEFORE it stops the app; one still here is ended at once.
 #
@@ -27,17 +33,22 @@ $ErrorActionPreference = "Stop"
 $keeper = "sp-keeper"
 $helpers = @("sp-audio-host", "sp-web-host", "uxplay")
 $apps = @("MediaPlayer", "SongPlayer")
+$names = @($keeper) + $helpers + $apps
+$tools = "C:\ProgramData\SongPlayer\cache\tools\"
 
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 while ($true) {
-    $left = @(Get-Process -Name (@($keeper) + $helpers + $apps) -ErrorAction SilentlyContinue)
+    $left = @(Get-Process | Where-Object {
+        $names -contains $_.ProcessName -or
+        ($_.Path -and $_.Path.StartsWith($tools, [StringComparison]::OrdinalIgnoreCase))
+    })
     if ($left.Count -eq 0) {
         Write-Host "app gone: no process of ours is left ($([int]$clock.Elapsed.TotalSeconds) s)"
         exit 0
     }
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) {
-        $names = ($left | ForEach-Object { "$($_.ProcessName).exe (PID $($_.Id))" }) -join ", "
-        Write-Host "::error::still running after $TimeoutSec s: $names"
+        $still = ($left | ForEach-Object { "$($_.ProcessName).exe (PID $($_.Id))" }) -join ", "
+        Write-Host "::error::still running after $TimeoutSec s: $still"
         exit 1
     }
     # Never the app: the step that stops it quiesces its Spout senders first.

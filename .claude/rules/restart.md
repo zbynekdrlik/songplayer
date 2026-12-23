@@ -4,6 +4,7 @@ paths:
   - "crates/sp-core/src/crash_restarts*.rs"
   - "crates/sp-server/src/crash_restarts*.rs"
   - "crates/sp-server/src/playback/playing_point*.rs"
+  - "crates/sp-server/tests/child_sockets.rs"
   - "src-tauri/keeper.nsh"
   - "src-tauri/src/bin/sp-keeper.rs"
   - "src-tauri/src/lib.rs"
@@ -31,8 +32,15 @@ paths:
 - It waits for the helpers of the old process (`HELPERS`) and ends the ones left after 15 s.
   30 s after that first attempt it starts the app whatever is left, and logs the names: one
   output that stays taken is better than no app. A process list it cannot read counts as a
-  helper left. If it cannot wait for the app itself, it does nothing while MediaPlayer is listed. A new helper exe of ours goes into `HELPERS` and into `scripts/app-gone.ps1`
+  helper left. If it cannot wait for the app itself, it does nothing while MediaPlayer is listed.
+  A new helper exe of ours goes into `HELPERS` and into `scripts/app-gone.ps1`
   (`test_app_gone.py` compares them).
+- **Everything else the app starts ends with it** (#418, `sp-keeper/src/children.rs`): the app
+  puts itself into a Windows job right after it started the keeper. No child can leave that job,
+  so a program that must outlive the app cannot be started by the app.
+- A child gets every INHERITABLE handle of the app, and a socket it got stays taken after the app
+  is gone. Std's and tokio's sockets are not inheritable (mio from 1.2.6). On Windows a
+  `try_clone()` of a std socket IS: clear `HANDLE_FLAG_INHERIT` on the clone.
 - What the program does then (`playing_point.rs`, setting `playing_point`, at most 5 s old):
   - After the FIRST crash of a row it plays on at the same item and position. A paused one opens
     paused on its picture, one held at its end on its last picture (at most 0.5 s before the end).
@@ -51,8 +59,8 @@ paths:
 ## Deploys and the installer
 
 - Every step that stops the app: `taskkill` `sp-keeper.exe`, then the app, then
-  `scripts/app-gone.ps1`, which waits for the app and all our helpers, ends helpers left after
-  5 s and exits 1 naming what still runs after 30 s. Nothing is installed then: SNV starts the
+  `scripts/app-gone.ps1`, which waits for the app, all our helpers and every program that runs
+  from `cache\tools` (found by that folder, never by a bare name), ends the ones left after 5 s and exits 1 naming what still runs after 30 s. Nothing is installed then: SNV starts the
   app the box had, says whether it answers, and fails; PP fails and its always() step does it.
 - Both E2E jobs end with `e2e/no-crash.mjs`: red when the app crashed since the deploy stopped
   the old one, or when no keeper watches it. The suite alone can pass over a crashing build.

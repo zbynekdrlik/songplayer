@@ -36,6 +36,11 @@ pub fn run() {
     } else if let Err(e) = sp_keeper::start(&data_dir) {
         tracing::error!("the keeper did not start: {e} - after a crash nothing starts this app");
     }
+    // #418: after the keeper, which outlives this process, and before
+    // everything else this process starts.
+    if let Err(e) = sp_keeper::hold_children() {
+        tracing::error!("{e} - a download can outlive this app and hold its sound ports");
+    }
 
     // Create Tokio runtime for sp-server.
     let runtime = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
