@@ -287,7 +287,7 @@ pub fn program_video_quiet_to_us(raw: Option<&str>) -> u64 {
 
 /// A stored phase in ms as µs: from 0 up to (not including) 1000 ms,
 /// rounded to the µs; anything else is `default`.
-fn phase_ms_as_us(raw: Option<&str>, default: u64) -> u64 {
+pub(crate) fn phase_ms_as_us(raw: Option<&str>, default: u64) -> u64 {
     raw.and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|ms| (0.0..1000.0).contains(ms))
         .map_or(default, |ms| (ms * 1000.0).round() as u64)

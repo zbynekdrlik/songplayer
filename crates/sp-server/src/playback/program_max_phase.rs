@@ -17,6 +17,7 @@
 
 use std::time::Duration;
 
+use sp_core::arena_offset::{SETTING_PROGRAM_MAX_ARENA_OFFSET_MS, program_max_arena_offset_us};
 use sp_core::config::{
     NdiSource, SETTING_PROGRAM_MAX_COMPOSE_PHASE_MS, SETTING_PROGRAM_MAX_SPOUT_SEND,
     SETTING_PROGRAM_MAX_VBLANK_PHASE_MS, SETTING_PROGRAM_NDI_SOURCE,
@@ -209,6 +210,13 @@ pub async fn load_max_compose_phase_us(pool: &SqlitePool) -> Result<u64, sqlx::E
     Ok(program_max_compose_phase_us(raw.as_deref()))
 }
 
+/// #272: read `program_max_arena_offset_ms`, µs, `None` for `off`
+/// (`sp_core::arena_offset`'s rule).
+pub async fn load_max_arena_offset_us(pool: &SqlitePool) -> Result<Option<u64>, sqlx::Error> {
+    let raw = crate::db::models::get_setting(pool, SETTING_PROGRAM_MAX_ARENA_OFFSET_MS).await?;
+    Ok(program_max_arena_offset_us(raw.as_deref()))
+}
+
 /// #251 step 4: read the video side's quiet window, µs (`sp_core::config`'s
 /// rule for each end).
 pub async fn load_video_quiet_us(pool: &SqlitePool) -> Result<(u64, u64), sqlx::Error> {
@@ -238,6 +246,14 @@ pub(super) async fn apply_phase_settings(pool: &SqlitePool, max: &MaxOut) {
             }
         }
         Err(e) => warn!(%e, "program max: reading the compose phase failed"),
+    }
+    match load_max_arena_offset_us(pool).await {
+        Ok(us) => {
+            if max.arena.set_offset_us(us) {
+                info!(offset_us = ?us, "program max: Arena's offset applied (None: off)");
+            }
+        }
+        Err(e) => warn!(%e, "program max: reading Arena's offset failed"),
     }
     match load_video_quiet_us(pool).await {
         Ok((from_us, to_us)) => {

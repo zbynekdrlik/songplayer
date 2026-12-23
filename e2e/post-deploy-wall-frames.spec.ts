@@ -48,7 +48,7 @@ import {
   refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
-import { coversTake, engineFailures, parseWindows, takeCounts } from "./wall-bridge-gate";
+import { ENGINE_TAKE_S, coversTake, engineFailures, parseWindows, takeCounts } from "./wall-bridge-gate";
 
 /** The e2e venv's Python (numpy + SpoutGL, ci.yml "Prepare the A/V gate's own Python"). */
 const PYTHON =
@@ -78,7 +78,7 @@ interface OnAirItem {
 }
 
 interface ProgramRead {
-  max?: { vblank_period_ns?: number | null };
+  max?: { vblank_period_ns?: number | null; arena?: { grid: string; period_ns: number } };
   source: number | null;
   on_air_item: OnAirItem | null;
 }
@@ -288,7 +288,11 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
     const on = await program(request);
     startSource = on.source;
 
-    const failures: string[] = refreshRateFailures(Number(REFRESH_HZ), on.max?.vblank_period_ns);
+    const failures: string[] = refreshRateFailures(
+      Number(REFRESH_HZ),
+      on.max?.vblank_period_ns,
+      on.max?.arena,
+    );
     for (const clip of CLIPS) {
       const start = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
       // The route answers 204 No Content (`api/test_item.rs::post_start`).
@@ -305,10 +309,10 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
         );
       }
       // Take 1: Arena's output with no reader of ours, wall-bridge's verdict.
-      // It lies in the clip's first play (from 3 s, 40 s of 60 s): a loop
+      // It lies in the clip's first play (from 3-15 s, 40.5 s of 60 s): a loop
       // seam's open hold would read as a picture held 4+ refreshes, a stall.
       const from = Date.now();
-      await new Promise((resolve) => setTimeout(resolve, TAKE_S * 1000));
+      await new Promise((resolve) => setTimeout(resolve, ENGINE_TAKE_S * 1000));
       const to = Date.now();
       const windows = await takeWindows(from, to);
       if (typeof windows === "string") {

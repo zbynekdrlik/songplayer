@@ -5,7 +5,7 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { pickReadyDub, type DabingList } from "./box-api";
+import { decodesSince, pickReadyDub, type DabingList, type HealthRow } from "./box-api";
 
 const DABING = 648;
 const list = (...videos: DabingList["videos"]): DabingList => ({ playlist_id: DABING, videos });
@@ -36,5 +36,30 @@ test.describe("pickReadyDub", () => {
   test("no ready dub on the Dabing playlist picks nothing", () => {
     expect(pickReadyDub(list({ video_id: 351, playlist_id: 516, dub_status: "ready" }))).toBeUndefined();
     expect(pickReadyDub(list())).toBeUndefined();
+  });
+});
+
+test.describe("decodesSince: a playback proven after the click (#387)", () => {
+  const row = (transport: string, last_heartbeat_ts?: string | null): HealthRow => ({
+    playlist_id: 648,
+    ndi_name: "SP-dabing",
+    frames_submitted_last_5s: 150,
+    state: "Paused",
+    transport,
+    last_heartbeat_ts,
+  });
+  const before = "2026-12-22T21:25:38.100Z";
+  const after = "2026-12-22T21:25:43.100Z";
+
+  test("only a Playing row of a later heartbeat counts", () => {
+    expect(decodesSince(row("Playing", before), before)).toBe(false);
+    expect(decodesSince(row("Paused", after), before)).toBe(false);
+    expect(decodesSince(row("Playing", after), before)).toBe(true);
+  });
+
+  test("a pipeline with no row at the click counts from its first heartbeat", () => {
+    expect(decodesSince(undefined, undefined)).toBe(false);
+    expect(decodesSince(row("Playing", null), undefined)).toBe(false);
+    expect(decodesSince(row("Playing", after), undefined)).toBe(true);
   });
 });

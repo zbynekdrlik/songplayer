@@ -35,6 +35,11 @@ export interface EngineWindow {
 /** Fewer whole windows than this in a take = no verdict. */
 export const MIN_WINDOWS = 3;
 
+/** How long a take of the engine's windows lasts (s): three windows and the
+ *  rest of the one it began in, each a little over 10 s (10.002-10.024 s
+ *  measured), so 40 s could hold only two whole ones. */
+export const ENGINE_TAKE_S = 40.5;
+
 /** What a take's windows add up to. */
 export interface TakeCounts {
   windows: number;

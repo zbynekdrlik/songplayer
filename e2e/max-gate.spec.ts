@@ -6,6 +6,8 @@
 
 import { test, expect } from "@playwright/test";
 import {
+  ARRIVAL_SLACK_US,
+  ArenaStatus,
   COMPOSE_PHASE_SLACK_US,
   FhdStatus,
   MAX_SLOT_REPICKS,
@@ -14,6 +16,7 @@ import {
   SEND_PHASE_SLACK_US,
   fhdGateFailures,
   maxGateFailures,
+  mustFollowArena,
 } from "./max-gate";
 
 /** #239: the SP-program Spout sender running next to MAX, listed at 1080p. */
@@ -32,6 +35,20 @@ function fhd(submitted: number): FhdStatus {
     send_us_p99: 500,
   };
 }
+
+/** #272: no wall-bridge, the display's grid. */
+const ON_DISPLAY: ArenaStatus = {
+  grid: "display",
+  engine: "unreachable",
+  offset_us: 12_200,
+  arrival_age_ms: null,
+  period_ns: 0,
+  send_to_arrival_us_p1: 0,
+  send_to_arrival_us_p50: 0,
+  send_to_arrival_us_p99: 0,
+  steps: 0,
+  source_changes: 0,
+};
 
 /** A box where MAX runs: the RTX, 3840×2160, `running`. */
 function running(submitted: number): MaxStatus {
@@ -68,6 +85,7 @@ function running(submitted: number): MaxStatus {
     spout_name: "SP-program-MAX",
     adapter: "NVIDIA GeForce RTX 3070 Ti",
     fhd: fhd(submitted),
+    arena: ON_DISPLAY,
   };
 }
 
@@ -350,5 +368,147 @@ test.describe("SP-program (1920x1080) Spout gate (#239)", () => {
       "state",
       "submitted",
     ]);
+  });
+});
+
+/** resolume-snv on Arena's own frames: 59.993 Hz, the box's settings (send
+ *  19 ms, compose 13 ms): 12.2 − 19 ms = 9 869 us before the picture. */
+function onArena(submitted: number, arena: Partial<ArenaStatus> = {}): MaxStatus {
+  return {
+    ...running(submitted),
+    vblank_period_ns: 16_668_611,
+    vblank_phase_us: 19_000,
+    send_phase_us_p50: 2_340,
+    arena: {
+      ...ON_DISPLAY,
+      grid: "arena",
+      engine: "ok",
+      arrival_age_ms: 40,
+      period_ns: 16_668_611,
+      send_to_arrival_us_p1: 8_000,
+      send_to_arrival_us_p50: 9_850,
+      send_to_arrival_us_p99: 12_400,
+      ...arena,
+    },
+  };
+}
+
+test.describe("the sends on Arena's own frames (#272)", () => {
+  test("they pass with every grid check judged", () => {
+    expect(maxGateFailures(onArena(100), onArena(130))).toEqual([]);
+    const off = {
+      ...onArena(130),
+      send_off_grid: 42,
+      send_phase_us_p50: 9_000,
+      compose_phase_us_p50: 5_000,
+      slot_repicks: 4,
+    };
+    expect(maxGateFailures(onArena(100), off)).toEqual([
+      "2 boundaries were sent off the grid of Arena's frames",
+      "the Spout sends start 9000 us after the vblank (median), not at the 19000 us phase (2331 us into the refresh)",
+      "the MAX composes start 5000 us after the vblank (median), not at the 13000 us compose phase",
+      "the send slot was picked anew 2 times between the reads",
+    ]);
+  });
+
+  test("a period measured anew between the sends and the read is no fault", () => {
+    // resolume-snv 23.12.2026 (CI run 51201819763): the sends lay 2316 us into
+    // the refresh of their time, the read's period (16 679 956 ns) makes the
+    // same setting 2320 us, and the gate failed a box on its grid by 4 us.
+    const at = (send_phase_us_p50: number, compose_phase_us_p50 = 13_000) =>
+      maxGateFailures(onArena(100), {
+        ...onArena(130),
+        vblank_period_ns: 16_679_956,
+        send_phase_us_p50,
+        compose_phase_us_p50,
+      });
+    expect(at(2_316)).toEqual([]);
+    expect(at(2_270)).toEqual([]);
+    expect(at(2_320, 12_950)).toEqual([]);
+    expect(at(2_269)).toHaveLength(1);
+    expect(at(2_320, 12_949)).toHaveLength(1);
+  });
+
+  test("a display that does not tick is no fault, and excuses nothing", () => {
+    const dark = { ...onArena(130), vblank_state: "not_ticking" };
+    expect(maxGateFailures(onArena(100), dark)).toEqual([]);
+    const failing = { ...dark, compose_phase_us_p50: 5_000 };
+    expect(maxGateFailures(onArena(100), failing, "no_display_output")).toHaveLength(1);
+  });
+
+  test("sends away from where Arena's pictures ask for them fail", () => {
+    expect(ARRIVAL_SLACK_US).toBe(1_500);
+    const at = (us: number) =>
+      maxGateFailures(onArena(100), onArena(130, { send_to_arrival_us_p50: us }));
+    expect(at(8_370)).toEqual([]);
+    expect(at(11_360)).toEqual([]);
+    expect(at(4_500)).toEqual([
+      "the Spout sends start 4500 us before Arena's next picture (median), not 9869 us",
+    ]);
+    expect(at(11_400)).toHaveLength(1);
+    // Around the refresh: asked 200 us, measured 16 500.
+    const near = { ...onArena(130, { offset_us: 2_531, send_to_arrival_us_p50: 16_500 }) };
+    expect(maxGateFailures(onArena(100), near)).toEqual([]);
+  });
+
+  test("nothing measured yet, or the display's grid, is not judged by the pictures", () => {
+    const none = { send_to_arrival_us_p50: 0, send_to_arrival_us_p99: 0 };
+    expect(maxGateFailures(onArena(100), onArena(130, none))).toEqual([]);
+    const display = { grid: "display", send_to_arrival_us_p50: 4_000 };
+    expect(maxGateFailures(onArena(100), onArena(130, display))).toEqual([]);
+  });
+
+  test("a node with wall-bridge must follow Arena; PP keeps its own rule", () => {
+    expect(mustFollowArena("snv")).toBe(true);
+    expect(mustFollowArena(null)).toBe(true); // a lost name lets nothing pass
+    expect(mustFollowArena("pp")).toBe(false);
+  });
+
+  test("where Arena must be followed, a gate without its frames is red and says why", () => {
+    const judged = (arena: Partial<ArenaStatus>, required = true) =>
+      maxGateFailures(onArena(100), onArena(130, arena), "output_on", required);
+    expect(judged({})).toEqual([]);
+    for (const engine of ["old", "unreachable", "bad_answer", "other_sender", "not_asked"]) {
+      const lost = { grid: "display", engine };
+      expect(judged(lost)).toEqual([
+        `the sends follow the grid "display", not Arena's frames: wall-bridge's engine answers "${engine}"`,
+      ]);
+      expect(judged(lost, false)).toEqual([]);
+    }
+    expect(judged({ grid: "none", engine: "ok" })).toContain(
+      `the sends follow the grid "none", not Arena's frames: wall-bridge's engine answers "ok", but its pictures make no grid (none for 8 s, or another rate)`,
+    );
+    const none = { send_to_arrival_us_p50: 0, send_to_arrival_us_p99: 0 };
+    expect(judged(none)).toEqual([
+      "no send was measured against Arena's pictures (send_to_arrival_us_p99 0)",
+    ]);
+    expect(judged({ period_ns: 0 })).toEqual([
+      "Arena's refresh is not measured (arena.period_ns 0)",
+    ]);
+  });
+
+  test("the setting off is named as such", () => {
+    const off = { grid: "display", offset_us: null };
+    const second = { ...onArena(130, off), vblank_state: "not_ticking" };
+    expect(maxGateFailures(onArena(100), second, "no_display_output", true)).toEqual([
+      'the setting program_max_arena_offset_ms is "off": the sends follow the grid "display", not Arena\'s frames',
+    ]);
+    expect(maxGateFailures(onArena(100), onArena(130, off))).toEqual([]);
+  });
+
+  test("the mock reads the setting like the server", async ({ request }) => {
+    const save = async (value: string) => {
+      const data = { program_max_arena_offset_ms: value };
+      expect((await request.patch("/api/v1/settings", { data })).ok()).toBe(true);
+      return (await (await request.get("/api/v1/program")).json()).max.arena.offset_us;
+    };
+    expect(await save(" Off ")).toBeNull();
+    expect(await save("14.75")).toBe(14_750);
+    expect(await save("x")).toBe(12_200);
+  });
+
+  test("the mock's block has the server's fields", async ({ request }) => {
+    const program = await (await request.get("/api/v1/program")).json();
+    expect(Object.keys(program.max.arena).sort()).toEqual(Object.keys(ON_DISPLAY).sort());
   });
 });

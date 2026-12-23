@@ -8,6 +8,7 @@ import { test, expect } from "@playwright/test";
 import {
   ARENA_MAX_SLIPS,
   EngineWindow,
+  ENGINE_TAKE_S,
   MIN_WINDOWS,
   coversTake,
   engineFailures,
@@ -120,4 +121,23 @@ test("an answer that is not wall-bridge's window list is named", () => {
   expect(parseWindows({ windows: [{ ...window(T0), runs: [1, "x"] }] })).toBe(
     "a wall-bridge window lacks a field the gate reads",
   );
+});
+
+// CI 51164630546 (22.12.2026): a 40 s take that began just after a window's
+// start held two whole windows, because the engine's windows last
+// 10.002-10.024 s, not 10 s.
+test("a take holds three whole windows wherever it begins", () => {
+  const windowMs = 10_030;
+  const windows = Array.from({ length: 12 }, (_, i) => ({
+    start_ms: i * windowMs,
+    end_ms: (i + 1) * windowMs,
+    new: 300,
+    runs: [0, 300, 0, 0, 0, 0, 0, 0, 0],
+    drops: 0,
+    missed_vblanks: 0,
+  }));
+  for (let from = 0; from < windowMs; from += 10) {
+    const counts = takeCounts(windows as never, from, from + ENGINE_TAKE_S * 1000);
+    expect(counts.windows, `from ${from} ms`).toBeGreaterThanOrEqual(MIN_WINDOWS);
+  }
 });

@@ -20,6 +20,19 @@ export interface HealthRow {
   /** The pipeline's own decoding state (#201): "Playing" while it decodes,
    *  on or off program (the Player toggle's source). */
   transport?: string;
+  /** When the pipeline last reported; the row's `transport` is as of then
+   *  (every 5 s). On the server's monotonic clock: it is off the wall clock
+   *  by every UTC step since the start, so compare it only with itself. */
+  last_heartbeat_ts?: string | null;
+}
+
+/**
+ * Whether `row` says the pipeline decodes, as of a heartbeat after `seen` (the
+ * `last_heartbeat_ts` read once ▶ was clicked): the row of the moment of the
+ * click can still be the previous test's playback (#387).
+ */
+export function decodesSince(row: HealthRow | undefined, seen: string | null | undefined): boolean {
+  return row?.transport === "Playing" && !!row.last_heartbeat_ts && row.last_heartbeat_ts !== seen;
 }
 
 /** Every playlist pipeline's health row (`/api/v1/ndi/health`). */
