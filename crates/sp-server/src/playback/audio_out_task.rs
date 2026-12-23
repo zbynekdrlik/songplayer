@@ -94,13 +94,14 @@ pub fn same_but_name_or_gain(running: &OutputEntry, wanted: &OutputEntry) -> boo
 
 /// The entry a running output plays now: its own, or, once its delay settled
 /// (`asio_out_delay.rs`), the same with that delay from the stamp.
+/// An entry that counts from the stamp already gives its own delay back.
 pub fn plays_as(output: &RunningOutput) -> OutputEntry {
     let settled = match &output.sink {
         Some(OutputSink::Asio(out) | OutputSink::Dante(out, ..)) => out.delay().stamp_ms(),
         _ => None,
     };
     match settled {
-        Some(ms) if output.entry.hand_off_delay => OutputEntry {
+        Some(ms) => OutputEntry {
             delay_ms: ms,
             hand_off_delay: false,
             ..output.entry.clone()
