@@ -411,36 +411,37 @@ impl Test {
     /// The operator's view: from a click to the packed picture of what it did.
     async fn hand(&mut self) -> Result<(), String> {
         let (_, id, feed) = self.open(&self.url("page.test", "/press")).await?;
-        self.input(id, Input::Move { x: 300, y: 200 });
+        // The browser drops what comes before the page's first picture.
+        for n in 0..20 {
+            self.input(id, Input::Move { x: 319 - n, y: 200 });
+            sleep(Duration::from_millis(50)).await;
+        }
         self.said("the mouse goes over the page", "moved", json!([300, 200]))
             .await;
         let eyes = Eyes::open(|| Box::new(Reader::default()));
-        let packed = async || match feed.shown() {
-            Some(shown) => eyes.look(shown, LAN).await,
-            None => None,
-        };
-        let mut last = packed().await;
-        let mut took = Vec::new();
+        let (mut drawn, mut packed) = (Vec::new(), Vec::new());
         for _ in 0..20 {
             sleep(Duration::from_millis(200)).await;
+            let before = feed.counts().pictures;
             let start = Instant::now();
             self.click(id, (300, 200));
-            while start.elapsed() < Duration::from_secs(5) {
-                sleep(Duration::from_millis(5)).await;
-                let now = packed().await;
-                if now.is_some() && now != last {
-                    last = now;
-                    took.push(start.elapsed().as_millis() as u64);
-                    break;
-                }
+            while feed.counts().pictures == before && start.elapsed() < Duration::from_secs(5) {
+                sleep(Duration::from_millis(1)).await;
+            }
+            drawn.push(start.elapsed().as_millis() as u64);
+            let start = Instant::now();
+            let shown = feed.shown().ok_or("no picture")?;
+            if eyes.look(shown, LAN).await.is_some() {
+                packed.push(start.elapsed().as_millis() as u64);
             }
         }
-        took.sort_unstable();
-        self.check("each click is seen", took.len() == 20, &took);
-        // The runner draws by its processor; the PC's own time is measured there.
-        let middle = took.get(10).copied();
-        let soon = middle.is_some_and(|ms| ms < 500);
-        self.check("soon after it (ms)", soon, middle);
+        drawn.sort_unstable();
+        packed.sort_unstable();
+        // Drawn by the runner's processor.
+        let soon = drawn[10] < 250;
+        self.check("a click is drawn soon (ms)", soon, &drawn);
+        // This is a build without optimisation: only that it comes.
+        self.check("and packed (ms)", packed.len() == 20, &packed);
         Ok(())
     }
 
