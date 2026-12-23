@@ -133,7 +133,7 @@ impl<L: FnMut() -> Result<Started, String>> Client<L> {
 
     fn answer(&mut self) -> Result<NvidiaFacts, String> {
         if let Some((at, why)) = &self.lost
-            && at.elapsed() < self.retry
+            && self.retry.checked_sub(at.elapsed()).is_some()
         {
             return Err(why.clone());
         }

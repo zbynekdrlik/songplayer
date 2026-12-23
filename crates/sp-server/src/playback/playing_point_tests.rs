@@ -185,6 +185,8 @@ async fn a_changed_point_is_stored_and_an_unchanged_one_is_not_written_again() {
     let (shutdown, _) = broadcast::channel(1);
     let mut keeper = start(&pool, &shutdown);
     keeper.due().await;
+    let next = futures::poll!(std::pin::pin!(keeper.due()));
+    assert!(next.is_pending(), "the next one is EVERY away");
     keeper.tell(Some(point(false)));
     let json = serde_json::to_string(&point(false)).unwrap();
     stored_becomes(&pool, &json).await;
