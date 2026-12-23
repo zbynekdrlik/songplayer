@@ -72,11 +72,11 @@ mod tests {
     fn a_given_up_navigation_leaves_the_page_that_was_there() {
         let mut w = LoadWatch::default();
         w.begin();
-        assert_eq!(w.error(ABORTED), None, "nothing was there");
+        assert_eq!(w.error(-3), None, "nothing was there");
         w.begin();
         w.end(404);
         w.begin();
-        assert_eq!(w.error(ABORTED), Some(Load::Loaded { status: 404 }));
+        assert_eq!(w.error(-3), Some(Load::Loaded { status: 404 }));
     }
 
     #[test]
@@ -85,9 +85,9 @@ mod tests {
         w.end(200);
         w.error(-7);
         w.begin();
-        assert_eq!(w.error(ABORTED), None);
+        assert_eq!(w.error(-3), None);
         w.end(200);
         w.crashed();
-        assert_eq!(w.error(ABORTED), None);
+        assert_eq!(w.error(-3), None);
     }
 }

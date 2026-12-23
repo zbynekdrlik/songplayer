@@ -53,5 +53,9 @@ mod tests {
             "network.mojom.NetworkService"
         );
         assert_eq!(role_of(&format!("{exe} --type=utility")), "utility");
+        assert_eq!(
+            role_of(&format!("{exe} --type=renderer --utility-sub-type=x")),
+            "renderer"
+        );
     }
 }

@@ -252,6 +252,7 @@ def test_the_windows_only_files_are_left_out_by_path():
     globs = config["exclude_globs"]
     assert "crates/sp-web/src/win/**" in globs
     assert "crates/sp-keeper/src/win.rs" in globs
+    assert "crates/sp-keeper/src/children.rs" in globs
 
 
 def test_the_shard_count_keeps_about_four_mutants_a_shard_up_to_the_matrix_limit():

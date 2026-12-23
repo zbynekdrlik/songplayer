@@ -42,7 +42,7 @@ const DIAL_WAITS: Duration = Duration::from_secs(10);
 const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// Servers whose failure is remembered.
 const MAX_FAILED: usize = 200;
-const TUNNEL_BUFFER: usize = 64 * 1024;
+const TUNNEL_BUFFER: usize = 65_536;
 
 /// Chromium's codes (net_error_list.h) for what happened to a connection.
 const NO_NETWORK: i32 = -106;
