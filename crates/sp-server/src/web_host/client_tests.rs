@@ -252,7 +252,7 @@ const READY: State = State::Ready { http_status: 200 };
 async fn a_page_is_opened_shown_and_closed_with_its_host() {
     let mut rig = rig(&["https://a.sk/x?pw=1"], &[]).await;
     assert_eq!(rig.web.status().host, HostState::Off);
-    let feed = rig.load(0, Why::Live);
+    let feed = rig.load(0, Why::Live(9));
     let mut host = rig.host().await;
     assert_eq!(rig.web.status().host, HostState::Starting);
     host.hello().await;
@@ -323,7 +323,7 @@ async fn a_page_is_opened_shown_and_closed_with_its_host() {
     rig.until_that("off", off).await;
     assert_eq!(rig.ended.load(Ordering::Relaxed), 1);
     // The next page starts the next host, without a wait.
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     rig.host().await.hello().await;
 }
 
@@ -334,7 +334,7 @@ async fn an_address_that_leads_to_this_pc_never_reaches_the_host() {
         &[],
     )
     .await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     rig.load(1, Why::Ahead);
     rig.load(2, Why::Ahead);
     let mut host = rig.host().await;
@@ -368,7 +368,7 @@ async fn an_address_that_leads_to_this_pc_never_reaches_the_host() {
 #[tokio::test]
 async fn an_edit_in_the_store_reaches_the_loaded_page() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Clicked);
     let mut host = rig.host().await;
     host.hello().await;
     let (page, ..) = host.opened().await;
@@ -390,7 +390,7 @@ async fn an_edit_in_the_store_reaches_the_loaded_page() {
 #[tokio::test]
 async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     let mut host = rig.host().await;
     host.hello().await;
     let (page, ..) = host.opened().await;
@@ -420,7 +420,7 @@ async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
 #[tokio::test]
 async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
     let mut rig = rig(&["https://a.sk/"], &["no CEF"]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     let waiting = |rig: &Rig, text: &str| match rig.web.status().host {
         HostState::Waiting { reason } => reason.contains(text),
         _ => false,
@@ -461,7 +461,7 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
 #[tokio::test]
 async fn the_shutdown_lets_the_host_write_its_logins() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
-    rig.load(0, Why::Live);
+    rig.load(0, Why::Live(9));
     let mut host = rig.host().await;
     host.hello().await;
     host.opened().await;

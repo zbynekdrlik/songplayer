@@ -271,3 +271,43 @@ async fn the_checked_spelling_of_the_address_is_stored() {
     let shown = view(&state, id).await;
     assert_eq!(shown["items"][0]["web_page"]["url"], "http://192.0.2.7/b");
 }
+
+/// Where pages can be shown, a tap loads the page and the engine plays it.
+#[tokio::test]
+async fn a_tap_plays_a_page_that_can_be_shown() {
+    crate::web_host::tests::SHOWS_PAGES.set(true);
+    let (state, mut engine) = test_state_with_engine_rx().await;
+    let id = made(&state, "w").await;
+    let mut kept = Vec::new();
+    for _ in 0..4 {
+        kept.push(page(&state, id).await);
+    }
+    sqlx::query("UPDATE web_pages SET keep_loaded = 1")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let shown = view(&state, id).await;
+    assert_eq!(shown["web_host"], true);
+    assert_eq!(shown["items"][0]["ready"], true);
+    while engine.try_recv().is_ok() {}
+    let uri = format!("/api/v1/playlists/{id}/play-video");
+    let mut tap = async |(item, video): (i64, i64)| {
+        let body = json!({"video_id": video, "item_id": item}).to_string();
+        let got = send(&state, "POST", &uri, body.into_bytes()).await;
+        (got, engine.try_recv().ok())
+    };
+    let (got, told) = tap(kept[0]).await;
+    assert_eq!(got.0, StatusCode::NO_CONTENT, "{}", got.1);
+    let Some(crate::EngineCommand::PlayVideo { part, video_id, .. }) = told else {
+        panic!("the engine is told: {told:?}");
+    };
+    assert_eq!((part.item, video_id), (Some(kept[0].0), kept[0].1));
+    assert!(state.web_host.status().pages[0].live);
+    assert_eq!(tap(kept[2]).await.0.0, StatusCode::NO_CONTENT);
+    // Three pages stay loaded: the fourth is refused with the reason, and
+    // what plays goes on.
+    let (got, told) = tap(kept[3]).await;
+    let full = crate::web_host::pages::Full.text().to_string();
+    assert_eq!(got, (StatusCode::CONFLICT, full));
+    assert!(told.is_none());
+}

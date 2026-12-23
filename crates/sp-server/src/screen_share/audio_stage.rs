@@ -225,6 +225,12 @@ impl AudioStage {
     /// counters are kept). `Err` when the converter refuses the rate (the
     /// stage stays as it was).
     pub fn start_on(&mut self, rate_hz: u32, epoch: u64, path: SharePath) -> Result<(), String> {
+        self.start_at(rate_hz, epoch, path.start_target_s())
+    }
+
+    /// [`AudioStage::start_on`] with the start target itself, s (#415: a web
+    /// page's sound comes from this PC, so its buffer is short).
+    pub fn start_at(&mut self, rate_hz: u32, epoch: u64, target_s: f64) -> Result<(), String> {
         let conv = Converter::drifting(
             rate_hz,
             PROGRAM_RATE,
@@ -239,7 +245,7 @@ impl AudioStage {
         self.epoch = epoch;
         self.controller = controller();
         self.state = StageState::Buffering;
-        self.floor_target_s = path.start_target_s();
+        self.floor_target_s = target_s;
         self.target_s = self.floor_target_s;
         self.envelope = ArrivalClock::default();
         self.lag = LagFilter::default();

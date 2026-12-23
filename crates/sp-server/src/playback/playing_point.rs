@@ -397,9 +397,9 @@ impl PlaybackEngine {
                 crate::presentation::store::part_of(&self.pool, pid, video, point.item).await
             }
         };
-        let paths = crate::db::models::get_song_paths(&self.pool, video).await;
-        match (part, paths) {
-            (Ok(part), Ok(paths)) => part.filter(|_| paths.is_some()),
+        let there = super::media::can_play(&self.pool, video).await;
+        match (part, there) {
+            (Ok(part), Ok(there)) => part.filter(|_| there),
             (Err(e), _) | (_, Err(e)) => {
                 warn!(?point, %e, "after a crash: what played could not be read");
                 None

@@ -68,7 +68,7 @@ fn ready(p: &mut Pages, n: i64, why: Why, now: i64) {
 fn a_page_goes_from_loading_to_ready() {
     let mut p = started();
     assert!(!p.wants_host());
-    p.load(1, &page(1), Why::Live, 5).unwrap();
+    p.load(1, &page(1), Why::Live(9), 5).unwrap();
     assert!(p.wants_host());
     assert_eq!(state(&p, 1), Some(State::Loading));
     let sent = work(&mut p, 5);
@@ -89,7 +89,7 @@ fn a_page_goes_from_loading_to_ready() {
     assert_eq!(state(&p, 1), Some(State::Loading));
     // Asked for again: nothing to do.
     p.loaded(at, 200, 11);
-    p.load(1, &page(1), Why::Live, 12).unwrap();
+    p.load(1, &page(1), Why::Live(9), 12).unwrap();
     assert_eq!(work(&mut p, 12), []);
     let status = p.status(12);
     assert_eq!(
@@ -102,13 +102,14 @@ fn a_page_goes_from_loading_to_ready() {
 fn the_page_unused_longest_makes_room() {
     let mut p = started();
     for n in 1..=3 {
-        ready(&mut p, n, Why::Live, n);
+        ready(&mut p, n, Why::Live(9), n);
     }
     // 1 left the program at 2, 2 at 3; 3 is live. 1 is used again.
+    p.load(1, &page(1), Why::Clicked, 10).unwrap();
     p.input(1, Input::Reload, 10).unwrap();
     work(&mut p, 10);
     let two = run_of(&p, 2);
-    p.load(4, &page(4), Why::Live, 10 + CLICKED_MS).unwrap();
+    p.load(4, &page(4), Why::Live(9), 10 + CLICKED_MS).unwrap();
     assert_eq!(ids(&p), [1, 3, 4]);
     let sent = work(&mut p, 10 + CLICKED_MS);
     assert_eq!(sent[0], Command::Close { page: two });
@@ -118,18 +119,18 @@ fn the_page_unused_longest_makes_room() {
 #[test]
 fn the_time_on_the_program_counts_as_use() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     ready(&mut p, 2, Why::Ahead, 2);
     ready(&mut p, 3, Why::Ahead, 3);
-    p.leave_program(100);
-    p.load(4, &page(4), Why::Live, 101).unwrap();
+    p.leave_program(9, 100);
+    p.load(4, &page(4), Why::Live(9), 101).unwrap();
     assert_eq!(ids(&p), [1, 3, 4], "2 was unused longest, not 1");
 }
 
 #[test]
 fn the_live_the_clicked_and_the_kept_page_stay() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     ready(&mut p, 2, Why::Clicked, 2);
     p.load(3, &kept(3), Why::Ahead, 3).unwrap();
     work(&mut p, 3);
@@ -142,7 +143,7 @@ fn the_live_the_clicked_and_the_kept_page_stay() {
     );
     assert!(p.status(4)[1].clicked, "still the clicked one");
     // A new live page: the one before it may go.
-    p.load(4, &page(4), Why::Live, 5).unwrap();
+    p.load(4, &page(4), Why::Live(9), 5).unwrap();
     assert_eq!(ids(&p), [2, 3, 4]);
     // A page is clicked only for a while.
     let last = 2 + CLICKED_MS;
@@ -154,7 +155,7 @@ fn the_live_the_clicked_and_the_kept_page_stay() {
 #[test]
 fn a_clicked_page_takes_the_place_of_the_one_clicked_before() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     p.load(2, &kept(2), Why::Ahead, 2).unwrap();
     ready(&mut p, 3, Why::Clicked, 3);
     p.load(4, &page(4), Why::Clicked, 4).unwrap();
@@ -169,29 +170,30 @@ fn a_clicked_page_takes_the_place_of_the_one_clicked_before() {
 fn the_page_loaded_ahead_goes_last() {
     let mut p = started();
     ready(&mut p, 1, Why::Ahead, 1);
-    ready(&mut p, 2, Why::Live, 2);
-    ready(&mut p, 3, Why::Live, 3);
-    p.load(4, &page(4), Why::Live, 4).unwrap();
+    ready(&mut p, 2, Why::Live(9), 2);
+    ready(&mut p, 3, Why::Live(9), 3);
+    p.load(4, &page(4), Why::Live(9), 4).unwrap();
     assert_eq!(ids(&p), [1, 3, 4]);
 }
 
 #[test]
 fn a_closed_page_is_nobodys_any_more() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     p.load(1, &page(1), Why::Clicked, 1).unwrap();
     p.load(1, &page(1), Why::Ahead, 1).unwrap();
     p.close(1);
     p.close(1);
     assert_eq!(work(&mut p, 2).len(), 1);
-    assert_eq!((p.live, p.clicked, p.ahead), (None, None, None));
+    assert!(p.live.is_empty());
+    assert_eq!((p.clicked, p.ahead), (None, None));
     assert!(!p.wants_host());
 }
 
 #[test]
 fn a_refused_address_is_not_opened_and_the_reason_stays() {
     let mut p = started();
-    p.load(1, &page(1), Why::Live, 1).unwrap();
+    p.load(1, &page(1), Why::Live(9), 1).unwrap();
     p.take_todo();
     let at = run_of(&p, 1);
     let why = Failure::Address(WebPageError::ThisPc);
@@ -211,7 +213,7 @@ fn a_refused_address_is_not_opened_and_the_reason_stays() {
 #[test]
 fn an_edit_reaches_the_loaded_page() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     let at = run_of(&p, 1);
     let mut new = page(1);
     new.gain_db = -6.0;
@@ -241,7 +243,7 @@ fn an_edit_reaches_the_loaded_page() {
 #[test]
 fn an_edit_during_the_check_wins() {
     let mut p = started();
-    p.load(1, &page(1), Why::Live, 1).unwrap();
+    p.load(1, &page(1), Why::Live(9), 1).unwrap();
     let old = p.take_todo();
     p.edit(1, &page(9), 2);
     let new = p.take_todo();
@@ -257,7 +259,7 @@ fn an_edit_during_the_check_wins() {
 #[test]
 fn an_edit_to_a_bad_address_closes_the_old_page() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     let at = run_of(&p, 1);
     p.edit(1, &page(9), 2);
     p.take_todo();
@@ -276,7 +278,7 @@ fn an_edit_to_a_bad_address_closes_the_old_page() {
 #[test]
 fn the_store_edits_and_removes() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 1);
+    ready(&mut p, 1, Why::Live(9), 1);
     ready(&mut p, 2, Why::Ahead, 2);
     let two = run_of(&p, 2);
     p.stored(&BTreeMap::from([(1, page(1)), (7, page(7))]), 3);
@@ -287,7 +289,7 @@ fn the_store_edits_and_removes() {
 #[test]
 fn a_crashed_page_is_loaded_again_with_a_growing_wait() {
     let mut p = started();
-    ready(&mut p, 1, Why::Live, 0);
+    ready(&mut p, 1, Why::Live(9), 0);
     let at = run_of(&p, 1);
     let mut now = 10;
     for wait in [500, 2_000, 10_000, 30_000, 60_000, 60_000] {
@@ -315,7 +317,7 @@ fn a_crashed_page_is_loaded_again_with_a_growing_wait() {
 #[test]
 fn a_page_that_never_comes_fails_and_may_still_come() {
     let mut p = started();
-    p.load(1, &page(1), Why::Live, 7).unwrap();
+    p.load(1, &page(1), Why::Live(9), 7).unwrap();
     work(&mut p, 7);
     p.tick(6 + LOAD_LIMIT_MS);
     assert_eq!(state(&p, 1), Some(State::Loading));
@@ -330,7 +332,7 @@ fn a_page_that_never_comes_fails_and_may_still_come() {
 #[test]
 fn a_new_host_opens_every_page_and_the_old_ones_words_are_dropped() {
     let mut p = Pages::default();
-    p.load(1, &page(1), Why::Live, 0).unwrap();
+    p.load(1, &page(1), Why::Live(9), 0).unwrap();
     assert!(p.take_todo().is_empty(), "no host yet");
     p.tick(LOAD_LIMIT_MS);
     assert_eq!(state(&p, 1), Some(State::Loading), "it waits for the host");
@@ -353,7 +355,7 @@ fn a_new_host_opens_every_page_and_the_old_ones_words_are_dropped() {
     let new = run_of(&p, 1);
     p.not_opened(new, 7);
     assert_eq!(state(&p, 1), Some(State::Failed(Failure::NotOpened)));
-    p.load(1, &page(1), Why::Live, 8).unwrap();
+    p.load(1, &page(1), Why::Live(9), 8).unwrap();
     assert!(matches!(work(&mut p, 8)[..], [Command::Open { .. }]));
 }
 
@@ -365,6 +367,8 @@ fn an_input_goes_only_to_a_page_that_can_take_it() {
     let key = Input::Key { key: Key::Enter };
     assert_eq!(p.input(1, click.clone(), 0), Err(Refused::NotLoaded));
     p.load(1, &page(1), Why::Ahead, 0).unwrap();
+    assert_eq!(p.input(1, click.clone(), 0), Err(Refused::NotOpen));
+    p.load(1, &page(1), Why::Clicked, 0).unwrap();
     assert_eq!(p.input(1, click.clone(), 0), Err(Refused::NotReady));
     work(&mut p, 0);
     let at = run_of(&p, 1);
@@ -402,4 +406,114 @@ fn the_states_and_reasons_have_their_words() {
     let this_pc = Failure::Address(WebPageError::ThisPc);
     assert_eq!(this_pc.text(), WebPageError::ThisPc.text());
     assert!(Full.text().contains(&MAX_LOADED.to_string()));
+}
+
+#[test]
+fn each_presentation_has_its_own_live_page() {
+    let mut p = started();
+    p.load(1, &page(1), Why::Live(9), 1).unwrap();
+    p.load(2, &page(2), Why::Live(8), 2).unwrap();
+    p.load(3, &page(3), Why::Live(8), 3).unwrap();
+    let live = |p: &Pages| p.status(4).iter().map(|s| s.live).collect::<Vec<_>>();
+    assert_eq!(live(&p), [true, false, true]);
+    p.load(4, &page(4), Why::Ahead, 4).unwrap();
+    assert_eq!(ids(&p), [1, 3, 4], "both live ones stay");
+    p.leave_program(8, 5);
+    assert_eq!(live(&p), [true, false, false]);
+    p.leave_program(7, 5);
+    assert_eq!(live(&p), [true, false, false]);
+}
+
+#[test]
+fn only_the_page_opened_last_takes_the_hand() {
+    let mut p = started();
+    ready(&mut p, 1, Why::Live(9), 1);
+    ready(&mut p, 2, Why::Clicked, 2);
+    let back = Input::Back;
+    assert_eq!(p.input(1, back.clone(), 3), Err(Refused::NotOpen));
+    assert!(!p.still_open(1, 3));
+    assert_eq!(p.input(2, back.clone(), 3), Ok(()));
+    p.load(1, &page(1), Why::Clicked, 4).unwrap();
+    assert_eq!(p.input(2, back.clone(), 5), Err(Refused::NotOpen));
+    assert_eq!(p.input(1, back.clone(), 5), Ok(()));
+    // It stays in the hand as long as somebody looks at it, and after.
+    assert!(p.still_open(1, 100_000));
+    assert!(p.is_clicked(1, 99_999 + CLICKED_MS) && !p.is_clicked(1, 100_000 + CLICKED_MS));
+    assert_eq!(p.input(1, back, 900_000), Ok(()));
+}
+
+#[test]
+fn a_page_that_did_not_load_is_tried_again() {
+    let mut p = started();
+    p.load(1, &page(1), Why::Ahead, 0).unwrap();
+    work(&mut p, 0);
+    let at = run_of(&p, 1);
+    let mut now = 1;
+    for wait in [2_000, 10_000, 30_000, 60_000, 60_000] {
+        p.failed(at, Failure::Network(-106), now);
+        p.tick(now + wait - 1);
+        assert_eq!(work(&mut p, now), []);
+        now += wait;
+        p.tick(now);
+        assert!(matches!(work(&mut p, now)[..], [Command::Navigate { .. }]));
+    }
+    p.loaded(at, 200, now);
+    p.failed(at, Failure::Network(-106), now);
+    p.tick(now + 2_000);
+    assert_eq!(work(&mut p, now).len(), 1, "from the shortest wait again");
+    // One that is only slow gets its time.
+    now += 2_000 + LOAD_LIMIT_MS;
+    p.tick(now);
+    assert_eq!(state(&p, 1), Some(State::Failed(Failure::TimedOut)));
+    p.tick(now + 59_999);
+    assert_eq!(work(&mut p, now), []);
+    p.tick(now + 60_000);
+    assert_eq!(work(&mut p, now).len(), 1);
+    // A refused address too: a name may come back.
+    p.load(2, &page(2), Why::Ahead, now).unwrap();
+    p.take_todo();
+    let two = run_of(&p, 2);
+    let gone = Failure::Address(WebPageError::NotFound);
+    p.checked(two, "https://p2.sk/", Err(gone), now);
+    p.tick(now + 2_000);
+    assert_eq!(p.take_todo().len(), 1);
+}
+
+#[test]
+fn the_program_gets_a_page_only_when_it_is_there() {
+    let mut p = started();
+    let is_open = |p: &Pages| p.entries[&1].feed.is_open();
+    p.load(1, &page(1), Why::Live(9), 0).unwrap();
+    work(&mut p, 0);
+    let at = run_of(&p, 1);
+    p.tick(SHOW_LOADING_MS - 1);
+    assert!(!is_open(&p));
+    p.loaded(at, 200, 100);
+    assert!(is_open(&p));
+    p.loading(at, 200);
+    assert!(is_open(&p), "a link is followed on the wall");
+    p.failed(at, Failure::Network(-105), 300);
+    assert!(!is_open(&p));
+    p.tick(300 + 2_000);
+    work(&mut p, 2_300);
+    p.loading(at, 2_300);
+    p.tick(2_299 + SHOW_LOADING_MS);
+    assert!(!is_open(&p));
+    p.tick(2_300 + SHOW_LOADING_MS);
+    assert!(is_open(&p), "one that never ends loading");
+    p.crashed(at, false, 8_000);
+    assert!(!is_open(&p));
+    p.loaded(at, 200, 9_000);
+    p.edit(1, &page(5), 9_001);
+    assert!(!is_open(&p), "the old address stays till the new is there");
+}
+
+#[test]
+fn the_volume_reaches_the_feed() {
+    let mut p = started();
+    let loud = |gain_db| WebPage { gain_db, ..page(1) };
+    p.load(1, &loud(-6.0), Why::Ahead, 0).unwrap();
+    assert_eq!(p.entries[&1].feed.gain_db(), -6.0);
+    p.edit(1, &loud(3.5), 1);
+    assert_eq!(p.entries[&1].feed.gain_db(), 3.5);
 }

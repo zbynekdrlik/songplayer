@@ -9,9 +9,10 @@
 //! - [`stored`]: what is read from the store;
 //! - [`launch`]: where the host's files are; `client_win`: the contained start.
 //!
-//! Nothing takes the pictures yet, so [`available`] says no: pages can be
-//! prepared through the API, the dashboard offers none, playing or opening one
-//! is refused, and the task that starts the host is not even made.
+//! - [`picture`]: a page's newest picture as NV12.
+//!
+//! The presentation's pipeline plays a page like its other items
+//! (`playback::media`, `playback::page_producer`).
 
 pub mod client;
 #[cfg(windows)]
@@ -19,6 +20,7 @@ pub mod client_win;
 pub mod feed;
 pub mod launch;
 pub mod pages;
+pub mod picture;
 mod proxy;
 pub mod stored;
 
@@ -36,7 +38,10 @@ use pages::{Full, Why};
 /// Whether this server can show a web page. The dashboard offers "Webová
 /// stránka" only when it can, and a page's item is `ready` then.
 pub fn available() -> bool {
-    false
+    #[cfg(test)]
+    return tests::SHOWS_PAGES.get();
+    #[cfg(not(test))]
+    cfg!(windows)
 }
 
 /// Why a page did not go live.
@@ -63,7 +68,7 @@ impl WebHost {
         let found = stored::of_item(pool, id, item).await?;
         let (page, settings) = found.ok_or(LiveError::NoPage)?;
         let feed = self
-            .load(page, &settings, Why::Live)
+            .load(page, &settings, Why::Live(id))
             .map_err(LiveError::Full)?;
         self.ahead(pool, id, item).await;
         Ok(feed)
@@ -72,7 +77,7 @@ impl WebHost {
     /// An item that is no page goes to the program: the page that was there
     /// is live no more, the next one is loaded ahead.
     pub async fn item_live(&self, pool: &SqlitePool, id: i64, item: i64) {
-        self.leave_program();
+        self.leave_program(id);
         self.ahead(pool, id, item).await;
     }
 
@@ -130,4 +135,4 @@ pub fn spawn(
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]
-mod tests;
+pub(crate) mod tests;

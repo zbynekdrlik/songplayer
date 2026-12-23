@@ -175,6 +175,7 @@ async fn given(state: &AppState, at: (i64, i64), body: &Bytes, can: bool) -> Res
     match state.web_host.input(page, input) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(Refused::NotLoaded) => conflict("Stránka nie je načítaná."),
+        Err(Refused::NotOpen) => conflict("Otvorená je iná stránka."),
         Err(Refused::NotReady) => conflict("Stránka ešte nie je pripravená."),
         Err(Refused::Input(InputError::Outside)) => {
             (StatusCode::BAD_REQUEST, "the point is not on the page").into_response()

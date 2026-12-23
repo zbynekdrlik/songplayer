@@ -744,6 +744,7 @@ pub async fn start(
     // #15 part 2: share the preview registry BEFORE pipelines spawn (each
     // pipeline registers a preview tap into it at spawn).
     engine.set_preview_registry(preview_registry.clone());
+    engine.set_web_host(state.web_host.clone()); // #415
 
     // A pipeline for every active playlist, in playlist.id order and its row's
     // mode (#225 unit 2), before `start_program` and the engine loop. #221 lane

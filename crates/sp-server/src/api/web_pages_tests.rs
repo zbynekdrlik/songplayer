@@ -113,16 +113,20 @@ async fn an_opened_page_is_listed_and_takes_input_when_it_is_ready() {
     });
     assert_eq!(last, &expected);
     // The size is known before the page is there; it is not ready yet.
-    let (code, text) = give(items[0], click).await;
+    let (code, text) = give(items[2], click).await;
     assert_eq!(code, StatusCode::CONFLICT);
     assert_eq!(text, "Stránka ešte nie je pripravená.");
+    // The one opened before it is not in the hand any more.
+    let (code, text) = give(items[0], click).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(text, "Otvorená je iná stránka.");
     for wrong in [
         r#"{"type":"click","x":1}"#,
         r#"{"type":"zoom"}"#,
         r#"{"type":"click","x":1,"y":1,"z":1}"#,
         "",
     ] {
-        assert_eq!(give(items[0], wrong).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(give(items[2], wrong).await.0, StatusCode::BAD_REQUEST);
     }
     assert_eq!(give(-1, click).await.0, StatusCode::NOT_FOUND);
 }

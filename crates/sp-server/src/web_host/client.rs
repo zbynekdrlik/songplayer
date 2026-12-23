@@ -126,9 +126,15 @@ impl WebHost {
         })
     }
 
-    /// The program shows no page any more.
-    pub fn leave_program(&self) {
-        self.pages(Pages::leave_program);
+    /// This presentation plays no page any more.
+    pub fn leave_program(&self, presentation: i64) {
+        self.pages(|p, now| p.leave_program(presentation, now));
+    }
+
+    /// The operator still looks at page `id`; `false`: another one is open.
+    pub fn still_open(&self, id: i64) -> bool {
+        let now = self.now_ms();
+        self.lock().pages.still_open(id, now)
     }
 
     /// Click, scroll, type, go back or load again.
