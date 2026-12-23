@@ -204,7 +204,7 @@ fn a_stopped_output_fades_out_before_its_driver_closes() {
     }
 }
 
-/// The successor of the same device waits 2 s for it (`asio_state::BACKOFF_S`)
+/// The successor of the same device waits 2 s for it (`asio_state::HELD_TRIES`)
 /// and the ASIO host's exit 2 s: a long delay is cut after 1 s, a card that
 /// died or asks for a reset is not waited for.
 #[test]

@@ -1243,7 +1243,7 @@ own callback thread and the ring holds two slots or more):
   entry's successor starts while its predecessor still releases the same
   driver (`apply` starts the new output before it discards the old), so it
   is refused `Reason::Held` (code `held`, "predchádzajúci výstup ešte
-  neuvoľnil ovládač") and opens after the 2 s backoff: never two
+  neuvoľnil ovládač") and asks again every 50 ms, for 2 s, then every 2 s (#289): never two
   instances of one driver in one process (review round 1; before, it
   waited only if the driver happened to refuse the second init).
 - the process exit does not wait for the release: the box stops SongPlayer

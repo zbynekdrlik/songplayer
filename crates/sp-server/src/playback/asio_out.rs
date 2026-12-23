@@ -57,9 +57,9 @@ use crate::playback::asio_format::AsioSample;
 use crate::playback::asio_loop::{LoopFeed, LoopLink, LoopTaps, StartLoop, spawn_loop_thread};
 use crate::playback::asio_state::device_latency_ms as device_ms;
 use crate::playback::asio_state::{
-    ClockStep, DeviceEvents, LOOK_AGAIN_100NS, POLL_100NS, RateWatch, Reason, StallWatch,
-    admit_rate, asio_latency_ms, backoff_100ns, buffer_note, clock_step, close_reason,
-    failures_after_close, ring_capacity_frames,
+    ClockStep, DeviceEvents, HELD_AGAIN_100NS, HELD_TRIES, LOOK_AGAIN_100NS, POLL_100NS, RateWatch,
+    Reason, StallWatch, admit_rate, asio_latency_ms, backoff_100ns, buffer_note, clock_step,
+    close_reason, failures_after_close, ring_capacity_frames,
 };
 use crate::playback::asrc::{Asrc, Splice};
 use crate::playback::asrc_servo::{BASE_LATENCY_100NS, SLOT_100NS, Servo};
@@ -388,6 +388,8 @@ pub struct AsioWorker {
     /// #382: the wait for a network adapter that has had its WARN, until
     /// the output opens or waits for another reason.
     looking: Option<Reason>,
+    /// The tries in a row at a driver another output of ours holds.
+    held: u32,
     resets: u64,
     closed: Closed,
     /// The last hard re-centre (shown with its age), and its WARN's limit.
@@ -423,6 +425,7 @@ impl AsioWorker {
             },
             failures: 0,
             looking: None,
+            held: 0,
             resets: 0,
             closed: Closed::default(),
             last_hard: None,
@@ -618,6 +621,7 @@ impl AsioWorker {
         match build(out, device, now_100ns) {
             Ok((mut run, feed)) => {
                 self.looking = None;
+                self.held = 0;
                 let o = run.opened;
                 let rate = o.rate.round() as u32;
                 run.proving = self.proves_at_open(out, &o);
@@ -673,7 +677,7 @@ impl AsioWorker {
                 self.run_loop(out, feed);
             }
             Err(reason) => {
-                if !reason.looks_again() {
+                if !reason.looks_again() && reason != Reason::Held {
                     self.failures = self.failures.saturating_add(1);
                 }
                 self.wait(
@@ -714,13 +718,20 @@ impl AsioWorker {
         // Another close ends a wait for the clock (its own WARN says why).
         self.waiting_for_clock = false;
         // A parked driver never opens again in this process: no retry.
-        let looks_again = reason.looks_again();
+        self.held = if reason == Reason::Held {
+            self.held + 1
+        } else {
+            0
+        };
+        let replacing = (1..=HELD_TRIES).contains(&self.held);
+        let looks_again = reason.looks_again() || self.held > HELD_TRIES;
         let wait = (reason != Reason::Parked).then(|| match looks_again {
             true => LOOK_AGAIN_100NS,
+            false if replacing => HELD_AGAIN_100NS,
             false => backoff_100ns(self.failures),
         });
         let retry_in_s = wait.map(|w| w as f64 / 1e7);
-        if self.looking.as_ref() == Some(&reason) {
+        if replacing || self.looking.as_ref() == Some(&reason) {
             debug!(id = %out.id, reason = %reason.text(), "{what} - still");
         } else {
             warn!(

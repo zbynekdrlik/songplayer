@@ -66,6 +66,13 @@ pub fn backoff_100ns(failures: u32) -> i64 {
 /// output no address ([`Reason::looks_again`], #382): 2 s, every time.
 pub const LOOK_AGAIN_100NS: i64 = 20_000_000;
 
+/// The wait before the next try at a driver the output before this one still
+/// fades out on ([`Reason::Held`], #289): 50 ms, a claim inside this process.
+pub const HELD_AGAIN_100NS: i64 = 500_000;
+/// So many such tries (2 s; that output lets go within 1 s), then every
+/// [`LOOK_AGAIN_100NS`]: something else of ours keeps the driver.
+pub const HELD_TRIES: u32 = 40;
+
 /// The failure count after a close of an output that ran `ran_100ns`.
 pub fn failures_after_close(failures: u32, ran_100ns: i64) -> u32 {
     if ran_100ns >= STABLE_RUN_100NS {

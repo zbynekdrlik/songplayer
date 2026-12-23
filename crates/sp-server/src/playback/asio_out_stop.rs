@@ -14,8 +14,7 @@ use crate::playback::vban_out::VbanClock;
 use crate::playback::vban_packet::VBAN_CHANNELS;
 
 /// The longest the driver stays open for it, in polls: 1 s. The output built
-/// in its place tries the same driver again after 2 s
-/// (`asio_state::BACKOFF_S`), and the ASIO host gives its workers 2 s at its
+/// in its place asks for the driver for 2 s (`asio_state::HELD_TRIES`), and the ASIO host gives its workers 2 s at its
 /// exit: more in the ring (a delay over 1 s) is cut.
 const MOST_POLLS: i64 = 100;
 /// A card that took nothing for two callbacks and this many polls has died.

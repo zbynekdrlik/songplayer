@@ -20,7 +20,7 @@
 //!   driver's name before it loads the driver and `close` gives it back
 //!   after the release, so a rebuilt entry's successor never loads a second
 //!   instance while its predecessor still releases the first (it is refused
-//!   as `Reason::Held` and tries again after the 2 s backoff).
+//!   as `Reason::Held` and tries again 50 ms later).
 //! - ASIO callbacks carry no user pointer: [`ASIO_SLOTS`] static slots, each
 //!   with its own four callbacks, hold the running streams. Two per ASIO
 //!   entry: a replaced output's old worker may still hold its slot while its
