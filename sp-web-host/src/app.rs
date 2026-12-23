@@ -57,13 +57,6 @@ wrap_app! {
                     None => line.append_switch(Some(&name.into())),
                 }
             }
-            // Temporary: which part of the browser asks www.google.com.
-            for folder in [r"D:\a\_temp\songplayer\web-host", r"C:\a\_temp\songplayer\web-host"] {
-                if std::path::Path::new(folder).is_dir() {
-                    let to = format!(r"{folder}\net.json");
-                    line.append_switch_with_value(Some(&"log-net-log".into()), Some(&to.as_str().into()));
-                }
-            }
             let name = CefString::from(DISABLE_FEATURES);
             let ours = features(&CefString::from(&line.switch_value(Some(&name))).to_string());
             line.remove_switch(Some(&name));
