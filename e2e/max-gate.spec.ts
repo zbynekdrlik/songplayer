@@ -411,6 +411,24 @@ test.describe("the sends on Arena's own frames (#272)", () => {
     ]);
   });
 
+  test("a period measured anew between the sends and the read is no fault", () => {
+    // resolume-snv 23.12.2026 (CI run 51201819763): the sends lay 2316 us into
+    // the refresh of their time, the read's period (16 679 956 ns) makes the
+    // same setting 2320 us, and the gate failed a box on its grid by 4 us.
+    const at = (send_phase_us_p50: number, compose_phase_us_p50 = 13_000) =>
+      maxGateFailures(onArena(100), {
+        ...onArena(130),
+        vblank_period_ns: 16_679_956,
+        send_phase_us_p50,
+        compose_phase_us_p50,
+      });
+    expect(at(2_316)).toEqual([]);
+    expect(at(2_270)).toEqual([]);
+    expect(at(2_320, 12_950)).toEqual([]);
+    expect(at(2_269)).toHaveLength(1);
+    expect(at(2_320, 12_949)).toHaveLength(1);
+  });
+
   test("a display that does not tick is no fault, and excuses nothing", () => {
     const dark = { ...onArena(130), vblank_state: "not_ticking" };
     expect(maxGateFailures(onArena(100), dark)).toEqual([]);
