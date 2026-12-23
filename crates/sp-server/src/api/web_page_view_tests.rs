@@ -157,6 +157,9 @@ async fn only_the_page_clicked_last_stays_in_the_hand() {
     say(&mut first, json!({"type": "click", "x": 1, "y": 1})).await;
     say(&mut first, json!({"type": "click", "x": 1, "y": 700})).await;
     say(&mut first, json!({"type": "sing"})).await;
+    // The longest text, of the longest characters.
+    let long = "\u{1F600}".repeat(1000);
+    say(&mut first, json!({"type": "text", "text": long})).await;
     say(&mut first, json!({"type": "here"})).await;
     assert_eq!(told(&mut first).await["type"], "page");
     let closed = json!({"type": "closed", "reason": "Otvorená je iná stránka."});
@@ -296,6 +299,26 @@ async fn a_foreign_page_an_unknown_item_and_a_server_without_a_host_are_refused(
     assert_eq!(open(-1, own.clone()).await, 404);
     SHOWS_PAGES.set(false);
     assert_eq!(open(items[0], own).await, 409);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn off_windows_no_page_gives_a_picture() {
+    let shown = Shown {
+        textures: std::sync::Arc::new(crate::web_host::feed::TextureSet {
+            set: 1,
+            width: 32,
+            height: 16,
+            pixels: sp_web::protocol::Pixels::Bgra8,
+            adapter: 1,
+            textures: vec![1],
+        }),
+        slot: 0,
+        at_100ns: 0,
+    };
+    let mut picture = Nv12::default();
+    assert!(!reader().read(&shown, &mut picture));
+    assert_eq!(picture, Nv12::default());
 }
 
 #[test]

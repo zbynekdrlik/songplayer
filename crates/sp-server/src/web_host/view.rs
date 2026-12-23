@@ -200,8 +200,9 @@ fn small_size(picture: &Nv12, max_width: u32) -> (usize, usize) {
 /// between and the share of the second, of 256.
 fn between(at: usize, of: usize, source: usize) -> (usize, usize, i32) {
     // In 256ths of a source line, from the middle of the first one.
+    // Below the last one's end, as `at` is below `of`.
     let place = ((2 * at + 1) * source * 256 / (2 * of)).saturating_sub(128);
-    let first = (place / 256).min(source - 1);
+    let first = place / 256;
     (first, (first + 1).min(source - 1), (place % 256) as i32)
 }
 
