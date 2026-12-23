@@ -531,14 +531,13 @@ stops SongPlayer:
 
 - `GET /rig-lease.json?resources=resolume-snv` (camera-box issue 1450: the box-scoped view, so a holder of only SNV's cameras / strih / stream never blocks SongPlayer's deploy; today's server ignores the query and answers the whole-rig view, schema 1 unchanged; pinned by `test_every_ci_lease_wait_asks_the_resolume_snv_view`) (camera-box `scripts/rig-lease-server.py`, :8890;
   `held`, `stale`, `holder.repo`, `expected_release_at`, `ttl_s`), trying
-  `http://10.77.9.195:8890` (dev1's LAN address, 12.11.2026; it was
-  10.77.9.200 from 29.9.2026, refused once it moved: the gate then read the
-  name below, correctly) and then `http://dev1:8890` (the mDNS name `dev1.local`: it
+  `http://dev1.lan:8890` (the router's name for dev1, #420; its LAN address
+  moved four times until 23.12.2026) and then `http://dev1:8890` (the mDNS name `dev1.local`: it
   survives a LAN IP change, but one cold lookup from the box's Python failed
   with `getaddrinfo failed`). win-resolume has NO tailscale, so the
   tailscale address times out, and camera-box's documented `10.77.9.103` is
-  stale (dev1's LAN IP moved). If dev1's LAN IP moves again, the name keeps
-  the gate working; update the first URL. The lease is only as good as what a holder declares:
+  stale (dev1's LAN IP moved).
+  The lease is only as good as what a holder declares:
   the server's group `snv-video` (cams, strih, stream, imag) does NOT
   include `resolume-snv`; a holder of it never stops our deploy (camera-box
   run 43165398426, 12.11.2026, met our 06:05Z restart's E2E audio).
@@ -612,7 +611,7 @@ line with camera-box first.
 
 - `POST /rig-lease/acquire {repo, run_id, run_url, job, max_hold_s
   60..14400, reason (one line, <= 200 chars), resources}` on
-  `http://10.77.9.195:8890` then `http://dev1:8890` (base URLs, no path)
+  `http://dev1.lan:8890` then `http://dev1:8890` (base URLs, no path)
   with `Authorization: Bearer $RIG_LEASE_TOKEN` (repo secret
   `RIG_LEASE_TOKEN`, camera-box's token, the one restreamer uses; set by
   camera-box after the owner's OK). 200 → `{lease_id, url}` into
@@ -929,7 +928,7 @@ the `genlock_pacing` setting this was written for is deleted, #221 lane 3).
 
 camera-box's release E2E needs SP-program silent (its stream guard). Before
 pausing it (`POST /api/v1/playback/{source}/pause`), read the rig lease
-(`http://10.77.9.195:8890/rig-lease.json`): if SongPlayer's own deploy/E2E
+(`http://dev1.lan:8890/rig-lease.json`): if SongPlayer's own deploy/E2E
 holds it, wait for that run to end — a pause mid-run makes SongPlayer's own
 A/V gate record digital silence and fail (CI 43529621238). Resume with
 `.../play` when the other run releases the lease.
