@@ -171,9 +171,6 @@ The full text of this rule is in `.claude/rules-reference/audio-outputs.md`, whi
 
 [… the earlier parts of this section are in the reference file]
 
-- **Still open (dstack#664): every reopening of the Dante output inside the running app fails with
-  os error 10048** until `uxplay.exe` ends: it always runs and inherits the 32 RX sockets. So an
-  edit that reopens the output silences FOH. `restart.md` has the cause.
 - **The conversion chip names the network rate** (#285, design 6809328088
   item 2): the worker hands dlink 48 kHz, so `asio_resampling_chips` alone
   read "48 kHz bez prevodu" while dlink converts on the device's clock.

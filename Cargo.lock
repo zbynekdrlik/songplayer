@@ -593,8 +593,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "0.6.326"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
+version = "0.6.328"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.328#1dda0320fa5a0c6048a434ad4546a8ed284fa650"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -611,8 +611,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dstack"
-version = "0.6.326"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
+version = "0.6.328"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.328#1dda0320fa5a0c6048a434ad4546a8ed284fa650"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -635,13 +635,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.326"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
+version = "0.6.328"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.328#1dda0320fa5a0c6048a434ad4546a8ed284fa650"
 
 [[package]]
 name = "dstack-resample"
-version = "0.6.326"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
+version = "0.6.328"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.328#1dda0320fa5a0c6048a434ad4546a8ed284fa650"
 dependencies = [
  "rubato",
 ]
@@ -1580,7 +1580,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.328#1dda0320fa5a0c6048a434ad4546a8ed284fa650"
 dependencies = [
  "fastrand",
  "flume",
