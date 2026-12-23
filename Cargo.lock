@@ -2703,6 +2703,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sp-keeper"
+version = "0.120.0-dev.1"
+dependencies = [
+ "mutants",
+ "serde",
+ "serde_json",
+ "sp-core",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "sp-ndi"
 version = "0.120.0-dev.1"
 dependencies = [

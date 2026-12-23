@@ -1,0 +1,28 @@
+[package]
+name = "sp-keeper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# #414: `sp-keeper.exe`, which starts MediaPlayer again after an unplanned
+# end. The exe itself is a `[[bin]]` of src-tauri, so the installer ships it.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sp-core = { path = "../sp-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+# The `mutants::skip` attribute as a no-op (see sp-ndi).
+mutants = "0.0.4"

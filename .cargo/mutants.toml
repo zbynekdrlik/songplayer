@@ -122,6 +122,11 @@ exclude_re = [
   #   uyvy); the module is proven on WARP (windows-latest) by tests/warp.rs,
   #   tests/spout.rs and tests/uyvy.rs.
   'sp-gpu/src/win/',
+  # sp-keeper/src/win.rs (#414): the keeper's Windows calls, cfg(windows):
+  #   dead on the Linux runner. Its decisions are policy.rs and run.rs (gated);
+  #   win_tests.rs runs it on real processes in the Windows job, and
+  #   scripts/keeper-e2e.ps1 runs the shipped exes.
+  'sp-keeper/src/win\.rs',
   # sp-decoder/src/h264_mft.rs (#360): Media Foundation's H.264 decoder MFT,
   #   cfg(windows) COM glue, dead on the Linux runner; its decisions are the
   #   pure, gated fns of h264.rs, and tests/h264_mft.rs decodes a real stream

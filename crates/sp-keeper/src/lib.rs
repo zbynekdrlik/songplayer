@@ -1,0 +1,75 @@
+//! #414: the keeper. MediaPlayer starts `sp-keeper.exe` beside it, first
+//! thing; the keeper waits until MediaPlayer's process ENDS and starts it
+//! again when that end was not planned.
+//!
+//! - It never judges a hang: only a dead process is started again.
+//! - A planned end is never undone: exit code 0, tray Exit (the app sets the
+//!   keeper's event first), Windows logging off. A deploy and the installer
+//!   end the keeper BEFORE the app, so nothing comes back in their way.
+//! - A row of crashes ends: `sp_core::crash_restarts::WAITS_S`, then no more.
+//! - Nothing starts while a helper of the old process lives (`HELPERS`): two
+//!   processes would hold the same ASIO driver, Dante device or browser.
+//!
+//! `policy` decides, `run` is the loop over a `System`, `record` the file the
+//! app reads at its next start, `win` the Windows calls.
+
+pub mod args;
+pub mod logfile;
+pub mod policy;
+pub mod record;
+pub mod run;
+#[cfg(windows)]
+pub mod win;
+
+/// The keeper's exe, beside the app's.
+pub const KEEPER_EXE: &str = "sp-keeper.exe";
+/// The app's exe.
+pub const APP_EXE: &str = "MediaPlayer.exe";
+/// Our helper processes that hold a device or a surface of the old process
+/// for a moment after it ended.
+pub const HELPERS: [&str; 2] = ["sp-audio-host.exe", "sp-web-host.exe"];
+
+/// Whether a keeper watches this process; `None` off Windows.
+#[cfg_attr(test, mutants::skip)] // Windows glue
+pub fn kept() -> Option<bool> {
+    #[cfg(windows)]
+    return Some(win::kept(std::process::id()));
+    #[cfg(not(windows))]
+    None
+}
+
+/// Tells this process's keeper that the end that comes now is planned.
+#[cfg_attr(test, mutants::skip)] // Windows glue
+pub fn announce_planned_end() {
+    #[cfg(windows)]
+    win::announce_planned_end(std::process::id());
+}
+
+/// Starts the keeper of this process, `data_dir` being where it writes.
+#[cfg_attr(test, mutants::skip)] // Windows glue
+pub fn start(data_dir: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    return win::start_keeper(data_dir);
+    #[cfg(not(windows))]
+    {
+        let _ = data_dir;
+        Ok(())
+    }
+}
+
+/// The keeper process's `main`; its exit code.
+#[cfg_attr(test, mutants::skip)] // the process entry
+pub fn run_main() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(watch) = args::watch(&args) else {
+        eprintln!("usage: sp-keeper --pid <n> --created <n> --data <dir> (MediaPlayer starts it)");
+        return 2;
+    };
+    #[cfg(windows)]
+    return win::run(&watch);
+    #[cfg(not(windows))]
+    {
+        eprintln!("sp-keeper runs on Windows only (pid {})", watch.pid);
+        2
+    }
+}
