@@ -175,3 +175,72 @@ async fn removing_one_of_two_items_on_one_video_keeps_the_other() {
     assert!(remove(&pool, id, b).await.unwrap());
     assert_eq!(videos().await, 0, "the last item takes its video");
 }
+
+/// #415: a web page item is no file for anything that opens or downloads
+/// one, also when its row wrongly reads as made; a file item beside it is.
+#[tokio::test]
+async fn nothing_opens_a_web_page_as_a_file() {
+    use super::{add_web_page, is_web_page, part_of};
+    use crate::db::models::get_song_paths;
+    use sp_core::web_page::WebPage;
+
+    let pool = pool().await;
+    let id = create(&pool, "w").await.unwrap();
+    let page = WebPage {
+        url: "https://a.sk/".to_string(),
+        ..WebPage::default()
+    };
+    let (item, web) = add_web_page(&pool, id, "A", &page, 1).await.unwrap();
+    assert!(is_web_page(&pool, web).await.unwrap());
+    assert!(!is_web_page(&pool, web + 1).await.unwrap(), "no such row");
+    let next = || async {
+        let next = crate::downloader::fetch_next_unprocessed(&pool).await;
+        next.unwrap().map(|v| v.id)
+    };
+    assert_eq!(next().await, None, "a page is not downloaded");
+    let clip = video(&pool, id, "dQw4w9WgXcQ", false).await;
+    add_item(&pool, id, clip, "youtube", "c", "", 2)
+        .await
+        .unwrap();
+    assert!(!is_web_page(&pool, clip).await.unwrap());
+    assert_eq!(next().await, Some(clip), "a YouTube item is");
+
+    sqlx::query("UPDATE videos SET normalized = 1, file_path = 'v', audio_file_path = 'a'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(get_song_paths(&pool, web).await.unwrap(), None);
+    let paths = Some(("v".to_string(), "a".to_string()));
+    assert_eq!(get_song_paths(&pool, clip).await.unwrap(), paths);
+    let read = items(&pool, id).await.unwrap();
+    assert!(!read[0].ready && read[1].ready);
+
+    // It stands like a photo, under its own item id.
+    let part = part_of(&pool, id, web, None).await.unwrap().unwrap();
+    assert!(part.still);
+    assert_eq!(part.item, Some(item));
+    assert_eq!(
+        part.trim.end_ms,
+        Some(crate::presentation::convert::STILL_MS)
+    );
+}
+
+/// A page's id is never used again: the page host keeps loaded pages by it.
+#[tokio::test]
+async fn a_removed_pages_id_does_not_come_back() {
+    let pool = pool().await;
+    let id = create(&pool, "w").await.unwrap();
+    let page = sp_core::web_page::WebPage::default();
+    let ids = || async {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM web_pages")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let (item, _) = super::add_web_page(&pool, id, "A", &page, 1).await.unwrap();
+    assert_eq!(ids().await, [1]);
+    assert!(remove(&pool, id, item).await.unwrap());
+    assert_eq!(ids().await, [0_i64; 0]);
+    super::add_web_page(&pool, id, "B", &page, 1).await.unwrap();
+    assert_eq!(ids().await, [2]);
+}

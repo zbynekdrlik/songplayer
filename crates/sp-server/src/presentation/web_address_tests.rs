@@ -1,0 +1,125 @@
+//! #415: no page leads to this PC, however its address is written.
+
+use super::*;
+
+/// This PC is 10.0.0.9 and 2001:db8::9.
+struct Fake {
+    own_fails: bool,
+}
+
+const FAKE: Fake = Fake { own_fails: false };
+
+#[async_trait::async_trait]
+impl Network for Fake {
+    fn own(&self) -> std::io::Result<Vec<IpAddr>> {
+        if self.own_fails {
+            return Err(std::io::Error::other("no adapters"));
+        }
+        Ok(vec![ip("10.0.0.9"), ip("2001:db8::9")])
+    }
+
+    async fn resolve(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+        Ok(match host {
+            "app.sli.do" => vec![ip("192.0.2.7"), ip("2001:db8::7")],
+            "neighbour.example" => vec![ip("10.0.0.8")],
+            "loopback.example" => vec![ip("127.0.0.1")],
+            "own.example" => vec![ip("10.0.0.9")],
+            "own6.example" => vec![ip("2001:db8::9")],
+            "mixed.example" => vec![ip("192.0.2.7"), ip("10.0.0.9")],
+            "empty.example" => vec![],
+            _ => return Err(std::io::Error::other("no such name")),
+        })
+    }
+}
+
+fn ip(text: &str) -> IpAddr {
+    text.parse().unwrap()
+}
+
+async fn asked(address: &str) -> Result<String, WebPageError> {
+    match check(address, &FAKE).await {
+        Ok(url) => Ok(url.to_string()),
+        Err(AddressError::Refused(why)) => Err(why),
+        Err(e) => panic!("{address}: {e}"),
+    }
+}
+
+#[tokio::test]
+async fn a_web_address_elsewhere_is_taken_as_a_browser_reads_it() {
+    for (typed, read) in [
+        (
+            "HTTPS://App.Sli.do/event/x?y=1#z",
+            "https://app.sli.do/event/x?y=1#z",
+        ),
+        (
+            "http://neighbour.example:8920",
+            "http://neighbour.example:8920/",
+        ),
+        ("http://10.0.0.8/", "http://10.0.0.8/"),
+        ("http://[2001:db8::7]/", "http://[2001:db8::7]/"),
+    ] {
+        assert_eq!(asked(typed).await, Ok(read.to_string()), "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn this_pc_is_refused_however_it_is_written() {
+    for address in [
+        "http://localhost:8920/",
+        "http://LOCALHOST./",
+        "http://a.localhost/",
+        "http://127.0.0.1:8920/",
+        "http://127.9.9.9/",
+        "http://2130706433/",
+        "http://0x7f.1/",
+        "http://0.0.0.0/",
+        "http://0.1.2.3/",
+        "http://[::1]:8920/",
+        "http://[::]/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://10.0.0.9:8920/",
+        "http://[::ffff:10.0.0.9]/",
+        "http://[2001:db8::9]/",
+        "http://169.254.1.2/",
+        "http://[fe80::5]/",
+        "http://loopback.example/",
+        "http://own.example/",
+        "http://own.example./",
+        "http://own6.example/",
+        "http://mixed.example/",
+    ] {
+        assert_eq!(asked(address).await, Err(WebPageError::ThisPc), "{address}");
+    }
+}
+
+#[tokio::test]
+async fn an_address_that_cannot_be_opened_is_refused() {
+    for (address, why) in [
+        ("file:///c:/x", WebPageError::Scheme),
+        ("ftp://app.sli.do/", WebPageError::Scheme),
+        ("a.sk", WebPageError::Address),
+        ("http://", WebPageError::Address),
+        ("http://a b/", WebPageError::Address),
+        ("http://gone.example/", WebPageError::NotFound),
+        ("http://empty.example/", WebPageError::NotFound),
+    ] {
+        assert_eq!(asked(address).await, Err(why), "{address}");
+    }
+}
+
+/// Unknown own addresses let nothing through.
+#[tokio::test]
+async fn unreadable_own_addresses_refuse_every_page() {
+    let network = Fake { own_fails: true };
+    let got = check("http://10.0.0.8/", &network).await;
+    assert!(matches!(got, Err(AddressError::Own(_))), "{got:?}");
+}
+
+/// The system's own reader: this PC has its loopback at least, and
+/// `localhost` resolves to one.
+#[tokio::test]
+async fn the_system_reads_its_adapters_and_names() {
+    assert!(System.own().unwrap().contains(&ip("127.0.0.1")));
+    let found = System.resolve("localhost").await.unwrap();
+    assert!(!found.is_empty() && found.iter().all(|ip| ip.is_loopback()));
+}

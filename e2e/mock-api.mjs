@@ -829,6 +829,9 @@ app.post("/api/v1/playlists/:id/play-video", (req, res) => {
   const pres = presentations.get(playlist_id);
   const presItem = pres && pres.items.find((i) => i.video_id === video_id && (item_id === undefined || i.id === item_id));
   if (pres && !presItem) return res.status(404).type("text/plain").send("no such item");
+  // #415: a page is never opened as a file; until there is a page host the
+  // tap is refused (sp_core::web_page::NO_HOST_SK).
+  if (presItem?.kind === "web") return res.status(409).type("text/plain").send("Webové stránky sa zatiaľ nedajú prehrať.");
   if (presItem) {
     playingOffAir.add(playlist_id);
     broadcastPlaybackState(playlist_id, "WaitingForScene", "Playing");
@@ -878,7 +881,7 @@ app.put("/api/v1/presentations/:id/items/:item/trim", (req, res) => {
   const it = presOf(req, res)?.items.find((i) => i.id === Number(req.params.item));
   if (res.headersSent) return;
   if (!it) return res.status(404).type("text/plain").send("no such item");
-  if (it.kind === "image") return res.status(400).type("text/plain").send("a picture has no start or end");
+  if (it.kind === "image" || it.kind === "web") return res.status(400).type("text/plain").send("a picture has no start or end");
   const start = req.body?.start_ms ?? 0;
   const end = req.body?.end_ms ?? it.duration_ms;
   if (end > it.duration_ms || start >= it.duration_ms) return res.status(400).type("text/plain").send("a point lies outside the item");
@@ -899,7 +902,7 @@ app.put("/api/v1/presentations/:id/items/:item/fade", (req, res) => {
   if (res.headersSent) return;
   if (!it) return res.status(404).type("text/plain").send("no such item");
   const ms = req.body?.fade_ms;
-  if (it.kind === "image" || !Number.isInteger(ms) || ms < 0 || ms > 10000) return res.status(400).type("text/plain").send("the fade is 10 s at most");
+  if (it.kind === "image" || it.kind === "web" || !Number.isInteger(ms) || ms < 0 || ms > 10000) return res.status(400).type("text/plain").send("the fade is 10 s at most");
   it.fade_ms = ms;
   res.status(204).end();
 });
@@ -941,7 +944,7 @@ app.put("/api/v1/presentations/:id/items/:item/end", (req, res) => {
   if (res.headersSent) return;
   if (!it) return res.status(404).type("text/plain").send("no such item");
   const body = req.body ?? {};
-  if (it.kind === "image") return res.status(400).type("text/plain").send("a picture stands until the next tap");
+  if (it.kind === "image" || it.kind === "web") return res.status(400).type("text/plain").send("a picture stands until the next tap");
   if (it.kind === "audio") return res.status(400).type("text/plain").send("a sound has no picture to hold");
   if (Object.keys(body).join() !== "hold" || typeof body.hold !== "boolean") {
     return res.status(400).type("text/plain").send("hold must be true or false");
@@ -979,9 +982,10 @@ app.get("/api/v1/presentations/:id", (req, res) => {
   res.json({
     id: Number(req.params.id),
     name: p.name,
-    items: p.items.map((it, position) => ({ ...it, position })),
+    items: p.items.map((it, position) => ({ ...it, position, ready: it.kind === "web" ? presWebHost : it.ready })),
     imports: [],
     slideshow: p.slideshow,
+    web_host: presWebHost,
   });
 });
 // #378: the slideshow, as the server (`sp_core::presentation_slideshow`):
@@ -1084,6 +1088,61 @@ app.post("/api/v1/presentations/:id/youtube", (req, res) => {
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title: item.title });
 });
+// #415: a web page as an item (`api/presentations_web.rs`): the limits and
+// texts of `sp_core::web_page`, and "this PC" for its loopback and one name
+// (`tento-pocitac.test`) that stands for a name resolving to it.
+// `/__mock/web-host {on}` says whether the server has a page host; the reset
+// turns it off, as every server is today.
+let presWebHost = false;
+app.post("/__mock/web-host", (req, res) => {
+  presWebHost = !!req.body?.on;
+  res.status(204).end();
+});
+const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false };
+/** The page as stored, or null when it was refused. */
+function presWebPage(body, res) {
+  const refuse = (why) => (res.status(400).type("text/plain").send(why), null);
+  const known = ["url", ...Object.keys(WEB_DEFAULTS)];
+  if (typeof body?.url !== "string" || Object.keys(body).some((k) => !known.includes(k))) return refuse("body: bad page");
+  const page = { ...WEB_DEFAULTS, ...body };
+  if (!/^https?:\/\//i.test(page.url)) return refuse("Adresa musí začínať http:// alebo https://.");
+  let url;
+  try {
+    url = new URL(page.url);
+  } catch {
+    return refuse("Adresa sa nedá prečítať.");
+  }
+  if (/^(localhost|127\..*|tento-pocitac\.test)$/.test(url.hostname)) {
+    return refuse("Adresa vedie na tento počítač, takú stránku nemožno otvoriť.");
+  }
+  const size = (v, min, max) => Number.isInteger(v) && v >= min && v <= max && v % 2 === 0;
+  if (!size(page.width, 320, 1920) || !size(page.height, 180, 1080)) {
+    return refuse("Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.");
+  }
+  if (!Number.isInteger(page.zoom_percent) || page.zoom_percent < 25 || page.zoom_percent > 500) return refuse("Zväčšenie je 25 až 500 %.");
+  if (!(page.gain_db >= -30 && page.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
+  return { ...page, url: url.href };
+}
+app.post("/api/v1/presentations/:id/web-pages", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const page = presWebPage(req.body?.page, res);
+  if (!page) return;
+  const title = String(req.body.title ?? "").trim() || new URL(page.url).hostname;
+  const item = { id: presNext++, video_id: presNext++, kind: "web", title, source_name: "", duration_ms: null, ready: false, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit", web_page: page };
+  p.items.push(item);
+  res.status(201).json({ item_id: item.id, video_id: item.video_id, title });
+});
+app.put("/api/v1/presentations/:id/items/:item/web-page", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const page = presWebPage(req.body, res);
+  if (!page) return;
+  const it = p.items.find((i) => i.id === Number(req.params.item) && i.kind === "web");
+  if (!it) return res.status(404).type("text/plain").send("no such web page");
+  it.web_page = page;
+  res.status(204).end();
+});
 app.put("/api/v1/presentations/:id/order", (req, res) => {
   const p = presOf(req, res);
   if (!p) return;
@@ -1148,6 +1207,7 @@ app.get("/api/v1/presentations/:id/items/:item/thumb", (req, res) => {
   const it = p.items.find((i) => i.id === Number(req.params.item));
   if (!it) return res.status(404).type("text/plain").send("no such item");
   if (it.kind === "audio") return res.status(404).type("text/plain").send("a sound has no picture");
+  if (it.kind === "web") return res.status(404).type("text/plain").send("a web page has no thumbnail");
   if (!it.ready) return res.status(404).type("text/plain").send("the item is not made yet");
   presThumbAsks.push(it.id);
   res.type("image/png").send(PRES_THUMB);
@@ -1180,6 +1240,7 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   presSlideshowPuts = [];
   presThumbAsks = [];
   presPartDelay = null;
+  presWebHost = false;
   playVideoCalls = [];
   res.status(204).end();
 });

@@ -1,0 +1,202 @@
+//! #415: a web page as an item of a presentation, WASM-safe: its settings,
+//! their limits and the Slovak reasons one is refused, shared by the server
+//! and the page editor.
+//!
+//! [`WebPage::checked`] judges the text of the address only. Where the
+//! address leads (a number written another way, a name that resolves to this
+//! PC) is the server's check, `presentation::web_address` in `sp-server`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::audio_fx::{GAIN_MAX_DB, GAIN_MIN_DB};
+
+/// The longest address.
+pub const MAX_URL_CHARS: usize = 2_048;
+/// The smallest page.
+pub const MIN_WIDTH: u32 = 320;
+pub const MIN_HEIGHT: u32 = 180;
+/// The largest page of phase 1 (4K pages are phase 4).
+pub const MAX_WIDTH: u32 = 1_920;
+pub const MAX_HEIGHT: u32 = 1_080;
+/// The zoom a browser offers.
+pub const MIN_ZOOM_PERCENT: u32 = 25;
+pub const MAX_ZOOM_PERCENT: u32 = 500;
+
+/// A page's settings (V55 `web_pages`); only the address has no default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebPage {
+    pub url: String,
+    #[serde(default = "default_width")]
+    pub width: u32,
+    #[serde(default = "default_height")]
+    pub height: u32,
+    #[serde(default = "default_zoom")]
+    pub zoom_percent: u32,
+    #[serde(default)]
+    pub gain_db: f64,
+    /// Never closed to make room for another page.
+    #[serde(default)]
+    pub keep_loaded: bool,
+}
+
+fn default_width() -> u32 {
+    MAX_WIDTH
+}
+
+fn default_height() -> u32 {
+    MAX_HEIGHT
+}
+
+fn default_zoom() -> u32 {
+    100
+}
+
+impl Default for WebPage {
+    /// No address yet, 1920×1080, 100 %, 0 dB.
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            width: default_width(),
+            height: default_height(),
+            zoom_percent: default_zoom(),
+            gain_db: 0.0,
+            keep_loaded: false,
+        }
+    }
+}
+
+/// Why a page's settings are refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebPageError {
+    /// Not `http://` or `https://`.
+    Scheme,
+    /// Not readable as an address.
+    Address,
+    /// Longer than [`MAX_URL_CHARS`].
+    TooLong,
+    /// It leads to this PC (or to a link-local address).
+    ThisPc,
+    /// Its name has no address in the network.
+    NotFound,
+    Size,
+    Zoom,
+    Gain,
+}
+
+impl WebPageError {
+    /// The API's and the page's text.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Scheme => "Adresa musí začínať http:// alebo https://.",
+            Self::Address => "Adresa sa nedá prečítať.",
+            Self::TooLong => "Adresa je dlhšia ako 2048 znakov.",
+            Self::ThisPc => "Adresa vedie na tento počítač, takú stránku nemožno otvoriť.",
+            Self::NotFound => "Adresa sa v sieti nenašla.",
+            Self::Size => "Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.",
+            Self::Zoom => "Zväčšenie je 25 až 500 %.",
+            Self::Gain => "Hlasitosť je −30 až +12 dB.",
+        }
+    }
+}
+
+impl WebPage {
+    /// These settings with the address trimmed, or why they cannot be
+    /// stored.
+    pub fn checked(self) -> Result<Self, WebPageError> {
+        let url = checked_url(&self.url)?.to_string();
+        // Even: the picture is NV12, one colour sample for two points.
+        let size = |v: u32, min: u32, max: u32| (min..=max).contains(&v) && v.is_multiple_of(2);
+        if !size(self.width, MIN_WIDTH, MAX_WIDTH) || !size(self.height, MIN_HEIGHT, MAX_HEIGHT) {
+            return Err(WebPageError::Size);
+        }
+        if !(MIN_ZOOM_PERCENT..=MAX_ZOOM_PERCENT).contains(&self.zoom_percent) {
+            return Err(WebPageError::Zoom);
+        }
+        if !(GAIN_MIN_DB..=GAIN_MAX_DB).contains(&self.gain_db) {
+            return Err(WebPageError::Gain);
+        }
+        Ok(Self { url, ..self })
+    }
+}
+
+/// The address trimmed, when its text can be one of a web page.
+fn checked_url(url: &str) -> Result<&str, WebPageError> {
+    let url = url.trim();
+    if url.chars().count() > MAX_URL_CHARS {
+        return Err(WebPageError::TooLong);
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(WebPageError::Scheme);
+    };
+    if !["http", "https"]
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s))
+    {
+        return Err(WebPageError::Scheme);
+    }
+    if rest.is_empty()
+        || rest.starts_with(['/', '?', '#'])
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(WebPageError::Address);
+    }
+    Ok(url)
+}
+
+/// The editor's fields as typed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Typed {
+    pub url: String,
+    pub width: String,
+    pub height: String,
+    pub zoom: String,
+    pub gain: String,
+    pub keep_loaded: bool,
+}
+
+impl From<&WebPage> for Typed {
+    fn from(page: &WebPage) -> Self {
+        Self {
+            url: page.url.clone(),
+            width: page.width.to_string(),
+            height: page.height.to_string(),
+            zoom: page.zoom_percent.to_string(),
+            gain: page.gain_db.to_string(),
+            keep_loaded: page.keep_loaded,
+        }
+    }
+}
+
+impl Typed {
+    /// The page typed (a decimal comma is read too), or the Slovak reason it
+    /// is not saved.
+    pub fn page(&self) -> Result<WebPage, &'static str> {
+        let whole = |text: &str, why: WebPageError| text.trim().parse::<u32>().map_err(|_| why);
+        let page = || {
+            WebPage {
+                url: self.url.clone(),
+                width: whole(&self.width, WebPageError::Size)?,
+                height: whole(&self.height, WebPageError::Size)?,
+                zoom_percent: whole(&self.zoom, WebPageError::Zoom)?,
+                gain_db: self
+                    .gain
+                    .trim()
+                    .replace(',', ".")
+                    .replace('−', "-")
+                    .parse()
+                    .map_err(|_| WebPageError::Gain)?,
+                keep_loaded: self.keep_loaded,
+            }
+            .checked()
+        };
+        page().map_err(WebPageError::text)
+    }
+}
+
+/// The refusal of a play while this server has no page host.
+pub const NO_HOST_SK: &str = "Webové stránky sa zatiaľ nedajú prehrať.";
+
+#[cfg(test)]
+#[path = "web_page_tests.rs"]
+mod tests;

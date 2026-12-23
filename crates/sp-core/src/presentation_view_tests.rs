@@ -93,3 +93,15 @@ fn each_kind_has_its_words_badge_and_sign() {
     assert_eq!(all("youtube"), ("YouTube", "YOUTUBE", "▶"));
     assert_eq!(all("?"), ("", "", "▶"));
 }
+
+#[test]
+fn a_web_page_stands_without_a_thumbnail_and_says_it_cannot_play_yet() {
+    let of = |kind| (stands(kind), has_thumb(kind), not_ready_sk(kind));
+    assert_eq!(of("web"), (true, false, "zatiaľ sa nedá prehrať"));
+    assert_eq!(of("image"), (true, true, "pripravuje sa"));
+    assert_eq!(of("audio"), (false, false, "pripravuje sa"));
+    assert_eq!(of("video"), (false, true, "pripravuje sa"));
+    assert_eq!(of("youtube"), (false, true, "pripravuje sa"));
+    let texts = (kind_sk("web"), kind_badge("web"), kind_sign("web"));
+    assert_eq!(texts, ("webová stránka", "WEB", "www"));
+}

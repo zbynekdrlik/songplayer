@@ -58,6 +58,7 @@ pub mod upload_queue; // #377: the app's presentation upload queue (order, state
 pub mod video_upgrade_view; // #223 S13: Nastavenia's view of the 4K upgrade
 pub mod wall; // #259: the LED wall's state, problems, status and health segment
 pub mod wall_clip; // #275: SongPlayer's clip on the wall (the fact and the health bar's note)
+pub mod web_page; // #415: a web page as an item of a presentation (settings, limits, texts)
 pub mod web_tls; // #404: the node's own HTTPS (settings, status, Nastavenia's texts)
 pub mod ws;
 

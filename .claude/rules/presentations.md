@@ -12,6 +12,9 @@ paths:
   - "crates/sp-server/src/db/mod_tests_v51.rs"
   - "crates/sp-server/src/db/migration_v52.rs"
   - "crates/sp-server/src/db/mod_tests_v52.rs"
+  - "crates/sp-server/src/db/migration_v55.rs"
+  - "crates/sp-core/src/web_page*.rs"
+  - "e2e/presentation-web.spec.ts"
   - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
   - "crates/sp-server/src/playback/paced_producer_tests_from_black.rs"
@@ -261,3 +264,20 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   never on `http://resolume-snv:8920`. The registration failure is caught.
 - `e2e/presentations.spec.ts`: a page `fetch` POST to `/share-target`
   answered by the worker (`opaqueredirect`), then the banner.
+
+## A web page is an item (#415)
+
+- An item with V55 `web_page_id` IS a page. Its `item_kind` column reads
+  `image` (the CHECK has no `web`), so never read that column: splice
+  `store::item_kind!()`, and `store::not_web_page!("<videos id>")` (or
+  `is_web_page`) into whatever opens, downloads or converts a file.
+- `web_host::available()` is the one switch for "this server can show
+  pages": the dashboard's add button and a page's `ready`. While it is
+  `false`, play-video answers 409 before the engine hears anything. The
+  slideshow's `next_after` passes over a page by its `normalized = 0`, not by
+  this switch: the step that plays pages changes `next_after`,
+  `post_play_video` and the switch together.
+- An address is checked at save only against the names of that moment: the
+  page host calls `web_address::check` again at each open.
+- Log a page's host, never its address (vdo.ninja carries the room's
+  password in it).

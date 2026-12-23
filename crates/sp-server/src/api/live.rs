@@ -7,6 +7,7 @@ use axum::{
     response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
+use sp_core::web_page::NO_HOST_SK;
 use tracing::warn;
 
 use crate::AppState;
@@ -202,6 +203,16 @@ pub async fn post_play_video(
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
     };
+    // #415: a web page is played by the page host, not from a file. Until
+    // there is one the tap is refused and what plays goes on.
+    match store::is_web_page(&state.pool, req.video_id).await {
+        Ok(false) => {}
+        Ok(true) => return (StatusCode::CONFLICT, NO_HOST_SK).into_response(),
+        Err(e) => {
+            warn!(playlist_id, video_id = req.video_id, %e, "post_play_video: web page lookup failed");
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+    }
     match kind.as_deref() {
         Some("custom") => {
             // Verify the video is in the set list — prevents a client from
