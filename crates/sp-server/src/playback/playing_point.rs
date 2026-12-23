@@ -209,19 +209,18 @@ impl PlaybackEngine {
     /// one later is the operator's, not this crash's.
     pub(super) async fn resumed_paused(&mut self, playlist_id: i64) -> bool {
         // Taken by any first ON: a cut elsewhere ends the claim.
-        let claim = self.claim.take();
-        if self.on_air.first_owner() != Some(playlist_id) {
-            return false;
-        }
-        let point = match claim {
-            Some(Claim::PlayOn(point)) => Some(point),
-            Some(Claim::StepPast(point)) if point.playlist_id == playlist_id => {
-                self.step_past(point).await
-            }
-            _ => None,
+        let first = self.on_air.first_owner();
+        let here = |claim: &Claim| {
+            let (Claim::PlayOn(point) | Claim::StepPast(point)) = claim;
+            point.playlist_id == playlist_id && first == Some(playlist_id)
         };
-        let Some(point) = point.filter(|p| p.playlist_id == playlist_id) else {
-            return false;
+        let point = match self.claim.take().filter(here) {
+            Some(Claim::PlayOn(point)) => point,
+            Some(Claim::StepPast(point)) => match self.step_past(point).await {
+                Some(next) => next,
+                None => return false,
+            },
+            None => return false,
         };
         let Some(part) = self.part_to_resume(&point).await else {
             return false;
