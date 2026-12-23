@@ -37,19 +37,21 @@ pub struct Browser {
 /// - `WebRtcHideLocalIpsWithMdns`: its mDNS responder listens on every
 ///   adapter; with the default-route policy no local address is shown anyway;
 /// - `HardwareMediaKeyHandling`: a page would take the PC's media keys;
-/// - the rest: what Chromium asks Google by itself at a start (form hints, the
-///   time, a connection to its search page). What a page asks Google goes on.
-pub const DISABLED_FEATURES: [&str; 9] = [
+/// - `AutofillServerCommunication`, `NetworkTimeServiceQuerying`: what the
+///   browser itself asks Google (form hints, the time); see also [`NOWHERE`].
+pub const DISABLED_FEATURES: [&str; 6] = [
     "MediaRouter",
     "DialMediaRouteProvider",
     "WebRtcHideLocalIpsWithMdns",
     "HardwareMediaKeyHandling",
     "AutofillServerCommunication",
     "NetworkTimeServiceQuerying",
-    "PreconnectToSearch",
-    "SearchEnginePreconnect2",
-    "AimServerEligibilityEnabled",
 ];
+
+/// Where the browser finds its own Google account and search page, which it
+/// asks for at each start: Chromium opens no connection to this port. A page
+/// that goes to Google is not concerned.
+const NOWHERE: &str = "https://localhost:1/";
 
 pub const DISABLE_FEATURES: &str = "disable-features";
 
@@ -79,8 +81,8 @@ pub fn switches(cfg: &Browser) -> Vec<Switch> {
         ),
         ("disable-background-networking", None),
         ("disable-component-update", None),
-        // The browser's own Google account, not the login on a page.
-        ("allow-browser-signin", Some("false".into())),
+        ("gaia-url", Some(NOWHERE.into())),
+        ("google-base-url", Some(NOWHERE.into())),
         ("noerrdialogs", None),
     ];
     if let Some(port) = cfg.proxy {
