@@ -299,6 +299,9 @@ pub(crate) fn setting_enabled(value: &str) -> bool {
 }
 
 /// The advertiser loop. Owns the `ServiceDaemon` for its whole lifetime.
+// mutants::skip — the real daemon opens sockets (no CI test can run it); what
+// it does with an address is `reconcile`'s, tested over the fake.
+#[cfg_attr(test, mutants::skip)]
 async fn run_lan_mdns(
     port: u16,
     status: LanStatusHandle,
