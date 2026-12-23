@@ -232,7 +232,8 @@ fn pass_target(
 }
 
 /// The pass's constant buffer: [`constants_bytes`], made once (immutable).
-fn constants(device: &ID3D11Device) -> Result<ID3D11Buffer, GpuError> {
+/// #415: the page's pass (`page.rs`) uses the same.
+pub(super) fn constants(device: &ID3D11Device) -> Result<ID3D11Buffer, GpuError> {
     let bytes = constants_bytes();
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: UYVY_CONSTANTS_BYTES as u32,

@@ -99,11 +99,15 @@
 //! decoded picture into a slot of it (`ProducerGpu::copy_from`, Windows;
 //! off Windows it cannot be built). [`RingStats`] carries the copies'
 //! p99 and the slots' VRAM.
+//!
+//! #415: `PageReader` (Windows) reads a web page's shared texture as NV12
+//! ([`page`]).
 
 mod adapter;
 mod color;
 mod composition;
 mod error;
+pub mod page;
 mod picture;
 pub mod probe;
 mod quad;
@@ -167,7 +171,7 @@ pub use stub::{
 };
 #[cfg(windows)]
 pub use win::{
-    Compositor, ListSentinel, PictureRing, ProducerGpu, SpoutSender, VblankTracker, VideoDevice,
-    adapters, mutex_holder, probe_gpu, probe_on_listed_adapter, probe_warp, read_shared_texture,
-    spout_list_holder, spout_sender_info, spout_sender_names,
+    Compositor, ListSentinel, PageReader, PictureRing, ProducerGpu, SpoutSender, VblankTracker,
+    VideoDevice, adapters, mutex_holder, probe_gpu, probe_on_listed_adapter, probe_warp,
+    read_shared_texture, spout_list_holder, spout_sender_info, spout_sender_names,
 };
