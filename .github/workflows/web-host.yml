@@ -6,7 +6,7 @@ name: Web page host
 
 on:
   push:
-    branches: [dev, main, web-client-415]
+    branches: [dev, main]
     paths:
       - ".github/workflows/web-host.yml"
       - "sp-web-host/**"
@@ -271,70 +271,3 @@ jobs:
           name: web-host-songplayer
           path: ${{ runner.temp }}/songplayer/web-host/
           retention-days: 30
-
-  # Only while #415's branch is tried: ci.yml builds the installer.
-  installer:
-    name: The installer brings sp-web-host.dll (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2.0.0" --locked
-      - name: Stand-ins for the dashboard and mimalloc
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory dist | Out-Null
-          Set-Content dist/index.html '<!doctype html><title>x</title>'
-          foreach ($f in 'mimalloc.dll', 'mimalloc-redirect.dll', 'minject.exe', 'LICENSE-mimalloc.txt') { Set-Content "src-tauri/resources/mimalloc/$f" x }
-      - name: Build sp-web-host.dll (#415)
-        run: ./sp-web-host/ci/build.ps1 -Tools "$env:RUNNER_TEMP/web-host" -Out src-tauri/resources
-      - name: Build Tauri app
-        run: cargo tauri build
-      - name: Check the installer ships sp-audio-host.exe (#233)
-        # #233: every ASIO output runs in the ASIO host process, which
-        # SongPlayer starts from next to its own exe. Tauri's NSIS bundle
-        # installs every non-main binary of the package there; read the
-        # installer's file list with 7-Zip (it lists NSIS installers) and fail
-        # when the host is missing, so a box can never be deployed without it.
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' | Select-Object -First 1
-          if (-not $installer) { throw 'no NSIS installer was built' }
-          $listing = & 7z l $installer.FullName
-          if ($LASTEXITCODE -ne 0) { throw "7z could not list $($installer.Name) (exit $LASTEXITCODE)" }
-          $hits = @($listing | Select-String -Pattern 'sp-audio-host\.exe')
-          if ($hits.Count -lt 1) { throw "$($installer.Name) does not ship sp-audio-host.exe" }
-          $hits | ForEach-Object { Write-Host $_.Line }
-          Write-Host "$($installer.Name) ships sp-audio-host.exe."
-      - name: Check the installer ships sp-web-host.dll and nothing of CEF (#415)
-        # Next to MediaPlayer.exe (no folder in its path), where SongPlayer
-        # looks for it. CEF has H.264 and AAC in it: the PC downloads it
-        # itself, no installer of ours may carry it.
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' | Select-Object -First 1
-          if (-not $installer) { throw 'no NSIS installer was built' }
-          $listing = & 7z l $installer.FullName
-          if ($LASTEXITCODE -ne 0) { throw "7z could not list $($installer.Name) (exit $LASTEXITCODE)" }
-          if (-not ($listing -match '\ssp-web-host\.dll$')) { throw "$($installer.Name) does not ship sp-web-host.dll next to MediaPlayer.exe" }
-          $cef = @($listing -match 'libcef|bootstrap\.exe|sp-web-host\.exe|\.pak$')
-          if ($cef) { throw "$($installer.Name) ships files of CEF: $cef" }
-          Write-Host "$($installer.Name) ships sp-web-host.dll and nothing of CEF."
-      - name: Install it
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' | Select-Object -First 1
-          Start-Process $installer.FullName -ArgumentList '/S' -Wait
-          $dir = "$env:ProgramFiles\MediaPlayer"
-          Get-ChildItem $dir -Recurse -File | ForEach-Object { Write-Host $_.FullName $_.Length }
-          foreach ($f in 'MediaPlayer.exe', 'sp-audio-host.exe', 'sp-web-host.dll', 'resources\THIRD-PARTY-NOTICES.txt', 'resources\mimalloc\mimalloc.dll', 'resources\mimalloc\minject.exe', 'resources\mimalloc\mimalloc-redirect.dll', 'resources\mimalloc\LICENSE-mimalloc.txt') {
-            if (-not (Test-Path "$dir\$f")) { throw "$f is not installed" }
-          }

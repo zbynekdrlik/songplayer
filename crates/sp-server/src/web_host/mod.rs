@@ -9,7 +9,7 @@
 //! - [`stored`]: what is read from the store;
 //! - [`launch`]: where the host's files are; `client_win`: the contained start.
 //!
-//! Nothing takes the pictures yet and the installer does not bring the host,
+//! Nothing takes the pictures yet,
 //! so [`available`] says no: pages can be prepared through the API, the
 //! dashboard offers none, playing or opening one is refused, and the task
 //! that starts the host is not even made.

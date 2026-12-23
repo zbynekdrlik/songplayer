@@ -39,6 +39,11 @@ target\release\sp-web-trial.exe selftest --host $exe --out C:\Temp\selftest
 On Linux the Windows code can be checked with
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu`.
 
+`ci/build.ps1` builds `sp-web-host.dll` the same way for the installer.
+SongPlayer's own client is tried with the host by
+`crates/sp-server/examples/web_host_selftest` (see `web-host.yml`, which also
+leads its names to 127.0.0.1).
+
 ## No admin rights
 
 The host never runs elevated. An elevated starter gives it a filtered copy of its

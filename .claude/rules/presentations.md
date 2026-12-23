@@ -285,9 +285,13 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   password in it).
 - The page host (`sp-server/src/web_host/`, `sp-web-host/src/serve/`) is
   complete on both sides but never started: `web_host::available()` is the one
-  switch. Before it says yes: the pipeline takes `Feed`, the installer brings
-  `sp-web-host.dll` beside `MediaPlayer.exe` (never CEF's files), and the
-  deploys' kill lists name `sp-web-host.exe`.
+  switch. Before it says yes: the pipeline takes `Feed`. The installer brings
+  `sp-web-host.dll`, never a file of CEF.
+- What the two do together on Windows is tried by
+  `examples/web_host_selftest` in `web-host.yml`, never by `Build (Windows)`.
+- A CEF handler method that is not written is not CEF's own default: the `cef`
+  crate answers with zero, which for `on_before_resource_load` cancels every
+  request.
 - A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
   zoom, which all pages of one host name would share.
 - An edit reaches a loaded page through the client's read of `web_pages` each
