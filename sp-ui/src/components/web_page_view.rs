@@ -18,6 +18,7 @@ extern "C" {
         canvas: &web_sys::HtmlCanvasElement,
         keys: &web_sys::HtmlTextAreaElement,
         path: String,
+        clicked: bool,
         on_state: &JsValue,
     ) -> WebPageView;
 
@@ -40,10 +41,12 @@ extern "C" {
 type OnState = Closure<dyn Fn(String, String)>;
 
 /// `plays`: it is what the presentation plays now, else it is only prepared.
+/// `clicked`: a person opened it, it did not only follow the program.
 #[component]
 pub fn PageView(
     presentation: i64,
     item: i64,
+    clicked: bool,
     #[prop(into)] plays: Signal<bool>,
     #[prop(into)] on_stop: Callback<()>,
 ) -> impl IntoView {
@@ -60,7 +63,7 @@ pub fn PageView(
             let told: OnState = Closure::new(move |name: String, reason: String| {
                 let _ = state.try_set((name, reason));
             });
-            let view = WebPageView::new(&canvas, &keys, path, told.as_ref());
+            let view = WebPageView::new(&canvas, &keys, path, clicked, told.as_ref());
             shown.set_value(Some((view, told)));
         }
     });

@@ -297,8 +297,12 @@ pub fn Player(
             None => (None, view),
         }
     });
+    // A person asked for the view that is mounted next; one that follows the
+    // program takes no page out of another hand.
+    let by_click = StoredValue::new(false);
     Effect::new(move |_| {
         if opened.get().is_some() && opened.get() == page_item.get() {
+            by_click.set_value(slot_shows.get_untracked().0 != opened.get_untracked());
             preview_on.set(true);
             opened.set(None);
         }
@@ -460,10 +464,13 @@ pub fn Player(
             <div class="player-preview">
                 {move || match slot_shows.get() {
                     (Some(item), _) => {
+                        let clicked = by_click.get_value() || opened.get_untracked() == Some(item);
+                        by_click.set_value(false);
                         view! {
                             <PageView
                                 presentation=pid
                                 item=item
+                                clicked=clicked
                                 plays=Signal::derive(move || page_item.get() == Some(item))
                                 on_stop=Callback::new(move |_| {
                                     opened.set(None);
@@ -474,6 +481,7 @@ pub fn Player(
                             .into_any()
                     }
                     (None, PreviewView::Video) => {
+                        by_click.set_value(false);
                         view! {
                             <PreviewVideo
                                 playlist_id=pid
@@ -492,6 +500,7 @@ pub fn Player(
                                     data-testid="preview-start"
                                     on:click=move |_| {
                                         preview_lag.set(0.0);
+                                        by_click.set_value(true);
                                         preview_on.set(true);
                                     }
                                 >

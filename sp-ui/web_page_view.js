@@ -27,12 +27,15 @@ const KEYS = {
 };
 
 export class WebPageView {
+  // `clicked`: a person's click opened it, so it takes the hand from another
+  // page; following the program or joining again it waits for a free one.
   // `onState(state, reason)`: the page's state as the server names it,
   // `closed` (with the reason) or `lost` (the line; it is tried again).
-  constructor(canvas, keys, path, onState) {
+  constructor(canvas, keys, path, clicked, onState) {
     this.canvas = canvas;
     this.keys = keys;
     this.path = path;
+    this.clicked = clicked;
     this.onState = onState;
     this.over = false;
     this.moved = null;
@@ -52,7 +55,8 @@ export class WebPageView {
   _connect() {
     this.heard = performance.now();
     const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const ws = new WebSocket(scheme + location.host + this.path);
+    const ws = new WebSocket(scheme + location.host + this.path + (this.clicked ? '?click=true' : ''));
+    this.clicked = false;
     ws.binaryType = 'blob';
     ws.onmessage = (ev) => {
       this.heard = performance.now();
@@ -101,6 +105,9 @@ export class WebPageView {
       if (this.canvas.height !== picture.height) this.canvas.height = picture.height;
       this.canvas.getContext('2d').drawImage(picture, 0, 0);
       picture.close();
+    } catch (e) {
+      // One that cannot be drawn: the one before stays, the next one comes.
+      console.info('web page: a picture was passed over:', e.message);
     } finally {
       if (ws === this.ws) this.say({ type: 'shown' });
     }
@@ -227,6 +234,7 @@ export class WebPageView {
   open() {
     if (!this.over) return;
     this.over = false;
+    this.clicked = true;
     this._connect();
   }
 
