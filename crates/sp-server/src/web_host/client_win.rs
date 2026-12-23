@@ -1,0 +1,157 @@
+//! The contained start of the page host on Windows (#415; out of the mutation
+//! gate, `.cargo/mutants.toml`: process, job and pipe calls no Linux runner
+//! can make; the decisions are in `client.rs`, `launch.rs` and `sp-web`).
+//!
+//! One start: CEF's files (downloaded by a thread of its own when they are
+//! missing), our DLL copied beside them, a new pipe that only this user may
+//! open, and the process: no window, no admin rights, inside a Job object that
+//! ends it and its children with SongPlayer, holds them below normal priority
+//! and under one memory limit. Then its connect, and the check that it is it.
+
+use std::os::windows::io::AsRawHandle;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use sp_web::bundle;
+use sp_web::win::job::{self, Contained, Limits};
+use sp_web::win::{pipe, token};
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::time::{Instant, timeout};
+use tracing::info;
+
+use super::client::{Launch, Process, Started};
+use super::feed::SharedTexture;
+use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, argument, pipe_name};
+use crate::audio_host::launch::pipe_client_is_host;
+
+const CONNECT_WAIT: Duration = Duration::from_secs(20);
+
+pub struct Launcher {
+    files: Files,
+    starts: u64,
+    /// Why there is no CEF, and when it is tried again.
+    no_bundle: Option<(String, Instant)>,
+}
+
+impl Launcher {
+    pub fn new(files: Files) -> Self {
+        Self {
+            files,
+            starts: 0,
+            no_bundle: None,
+        }
+    }
+
+    /// CEF's folder. The download has a thread of its own: SongPlayer's end
+    /// never waits for it.
+    async fn bundle(&mut self) -> Result<PathBuf, String> {
+        if let Some((why, again)) = &self.no_bundle
+            && Instant::now() < *again
+        {
+            return Err(why.clone());
+        }
+        let tools = self.files.tools.clone();
+        if bundle::installed(&tools).is_none() {
+            info!(url = bundle::CEF_URL, "web host: getting CEF");
+        }
+        let (tell, told) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("web-host-cef".into())
+            .spawn(move || {
+                let _ = tell.send(bundle::ensure(&tools));
+            })
+            .map_err(|e| format!("the thread that gets CEF: {e}"))?;
+        let got = told
+            .await
+            .unwrap_or_else(|_| Err("getting CEF ended without a word".to_string()));
+        self.no_bundle = got
+            .as_ref()
+            .err()
+            .map(|why| (why.clone(), Instant::now() + BUNDLE_AGAIN));
+        got
+    }
+
+    fn process(&self, cef: &std::path::Path, pipe: &str) -> Result<Contained, String> {
+        if !self.files.dll.is_file() {
+            return Err(format!("{} is missing", self.files.dll.display()));
+        }
+        let exe = bundle::assemble(cef, &self.files.dll)?;
+        let plain = token::plain()?;
+        for folder in [&self.files.profile, &self.files.logs] {
+            std::fs::create_dir_all(folder)
+                .map_err(|e| format!("making {}: {e}", folder.display()))?;
+            if let Some(plain) = &plain {
+                plain.allow(folder)?;
+            }
+        }
+        let limits = Limits {
+            below_normal: true,
+            memory_mb: MEMORY_MB,
+        };
+        let log = self.files.logs.join(HOST_LOG);
+        job::start(&exe, &argument(pipe), &limits, plain.as_ref(), &log)
+    }
+}
+
+fn server(name: &str) -> Result<NamedPipeServer, String> {
+    let mut rights = pipe::Rights::new()?;
+    let mut options = ServerOptions::new();
+    options
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .max_instances(1);
+    // SAFETY: a whole SECURITY_ATTRIBUTES that outlives the call.
+    unsafe { options.create_with_security_attributes_raw(name, rights.as_ptr()) }
+        .map_err(|e| format!("making the pipe {name}: {e}"))
+}
+
+impl Process for Contained {
+    fn texture(&self, theirs: u64) -> Result<SharedTexture, String> {
+        self.open_handle(theirs)
+    }
+}
+
+#[async_trait::async_trait]
+impl Launch for Launcher {
+    type Reader = ReadHalf<NamedPipeServer>;
+    type Writer = WriteHalf<NamedPipeServer>;
+    type Process = Contained;
+
+    fn folders(&self) -> (PathBuf, PathBuf) {
+        (self.files.profile.clone(), self.files.logs.clone())
+    }
+
+    async fn start(
+        &mut self,
+    ) -> Result<Started<Self::Reader, Self::Writer, Self::Process>, String> {
+        let cef = self.bundle().await?;
+        self.starts += 1;
+        let name = pipe_name(std::process::id(), self.starts);
+        let server = server(&name)?;
+        let process = self.process(&cef, &name)?;
+        info!(pid = process.pid, "web host: started");
+        match timeout(CONNECT_WAIT, server.connect()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(format!("the host's pipe: {e}")),
+            Err(_) => return Err("the host did not open its pipe".to_string()),
+        }
+        pipe_client_is_host(process.pid, client_pid(&server))?;
+        let (reader, writer) = tokio::io::split(server);
+        Ok(Started {
+            reader,
+            writer,
+            process,
+        })
+    }
+}
+
+/// The process at the other end, `None` when Windows cannot tell.
+fn client_pid(server: &NamedPipeServer) -> Option<u32> {
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+    let mut pid = 0u32;
+    // SAFETY: the pipe's handle is open while `server` lives, and the call
+    // writes one u32.
+    let ok = unsafe { GetNamedPipeClientProcessId(server.as_raw_handle().cast(), &mut pid) };
+    (ok != 0).then_some(pid)
+}

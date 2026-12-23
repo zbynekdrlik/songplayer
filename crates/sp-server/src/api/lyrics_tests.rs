@@ -32,6 +32,7 @@ async fn test_state_with_cache_dir() -> (crate::AppState, tempfile::TempDir) {
     let (sync_tx, _) = mpsc::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let state = crate::AppState {
+        web_host: Default::default(),
         pool: pool.clone(),
         event_tx,
         engine_tx,

@@ -7,6 +7,7 @@
 //! - `roles`: what a process of the browser is;
 //! - `protocol`: what SongPlayer and the host say to each other over the pipe;
 //! - `gate`, `load_watch`, `slots`: the host's decisions that need no CEF;
+//! - `zoom`: a page's size and points under its own zoom;
 //! - `win`: the contained start (Job object, a token without admin rights).
 
 pub mod bundle;
@@ -17,6 +18,7 @@ pub mod reach;
 pub mod roles;
 pub mod slots;
 pub mod switches;
+pub mod zoom;
 
 #[cfg(windows)]
 pub mod win;

@@ -34,6 +34,7 @@ pub mod test_item; // #228: /api/v1/test-item (camera-box's measurement clip as 
 pub mod ui_usage; // #256: POST /api/v1/ui-usage + GET /api/v1/ui-usage/summary (the usage log)
 pub mod video_upgrade; // #223 S11: POST /api/v1/video-upgrade (one song's in-place upgrade)
 pub mod videos;
+pub mod web_pages; // #415: the loaded web pages: status, open, input
 pub mod websocket;
 pub mod youtube_probe; // #232: POST /api/v1/youtube/probe (the live YouTube gate)
 
@@ -442,6 +443,15 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/presentations/{id}/items/{item}/web-page",
             axum::routing::put(presentations::set_web_page),
         )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/web-page/open",
+            axum::routing::post(web_pages::open),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/web-page/input",
+            axum::routing::post(web_pages::input),
+        )
+        .route("/api/v1/web-pages", axum::routing::get(web_pages::status))
         .route(
             "/api/v1/presentations/{id}/order",
             axum::routing::put(presentations::reorder),

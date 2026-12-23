@@ -15,6 +15,7 @@ use sp_core::fit::Place;
 use sp_core::presentation_trim::{Part, Trim, place_name, place_of_name};
 use sp_core::presentation_view::WEB;
 use sp_core::web_page::WebPage;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::PRESENTATION_KIND;
@@ -154,6 +155,18 @@ pub async fn is_presentation(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::E
     Ok(kind.as_deref() == Some(PRESENTATION_KIND))
 }
 
+/// #415: the settings in a row with the columns of `web_pages`.
+pub(crate) fn web_page_of(r: &SqliteRow, url: String) -> Result<WebPage, sqlx::Error> {
+    Ok(WebPage {
+        url,
+        width: r.try_get("width")?,
+        height: r.try_get("height")?,
+        zoom_percent: r.try_get("zoom_percent")?,
+        gain_db: r.try_get("gain_db")?,
+        keep_loaded: r.try_get("keep_loaded")?,
+    })
+}
+
 /// Presentation `id`'s items, in order.
 pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error> {
     let rows = sqlx::query(concat!(
@@ -173,14 +186,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
     rows.iter()
         .map(|r| {
             let web_page = match r.try_get::<Option<String>, _>("url")? {
-                Some(url) => Some(WebPage {
-                    url,
-                    width: r.try_get("width")?,
-                    height: r.try_get("height")?,
-                    zoom_percent: r.try_get("zoom_percent")?,
-                    gain_db: r.try_get("gain_db")?,
-                    keep_loaded: r.try_get("keep_loaded")?,
-                }),
+                Some(url) => Some(web_page_of(r, url)?),
                 None => None,
             };
             Ok(Item {
@@ -192,7 +198,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
                 source_name: r.try_get("source_name")?,
                 duration_ms: r.try_get("duration_ms")?,
                 ready: match web_page {
-                    Some(_) => super::web_host::available(),
+                    Some(_) => crate::web_host::available(),
                     None => r.try_get("ready")?,
                 },
                 trim: trim((r.try_get("start_ms")?, r.try_get("end_ms")?)),

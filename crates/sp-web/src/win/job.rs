@@ -6,12 +6,13 @@
 use std::ffi::{OsStr, c_void};
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
@@ -23,7 +24,7 @@ use windows::Win32::System::JobObjects::{
 };
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessAsUserW,
-    CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
@@ -254,6 +255,27 @@ impl Contained {
         Ok(Some(code))
     }
 
+    /// Open for this process what the host names by its own handle.
+    pub fn open_handle(&self, theirs: u64) -> Result<OwnedHandle, String> {
+        let mut ours = HANDLE::default();
+        // SAFETY: the process handle is open, with all rights over its child;
+        // a number that is no handle there is an error. The copy is owned at
+        // once.
+        unsafe {
+            DuplicateHandle(
+                self.process.0,
+                HANDLE(theirs as *mut c_void),
+                GetCurrentProcess(),
+                &mut ours,
+                0,
+                false,
+                DUPLICATE_SAME_ACCESS,
+            )
+            .map_err(|e| format!("a handle of the host: {e}"))?;
+            Ok(OwnedHandle::from_raw_handle(ours.0))
+        }
+    }
+
     /// End the host's main process only.
     pub fn kill(&self) -> Result<(), String> {
         // SAFETY: the process handle is open.
@@ -390,6 +412,13 @@ mod tests {
         let (c, _dir) = run("/c ping -n 60 127.0.0.1 >nul").unwrap();
         let p = processes::describe(c.pid).unwrap();
         assert!(!p.elevated && p.integrity == "medium", "{p:?}");
+    }
+
+    #[test]
+    fn a_handle_that_is_not_there_is_not_opened() {
+        let (c, _dir) = run("/c ping -n 60 127.0.0.1 >nul").unwrap();
+        assert!(c.open_handle(0x7fff_fff4).is_err());
+        assert!(c.open_handle(0).is_err());
     }
 
     #[test]

@@ -52,6 +52,7 @@ mod tools_ready; // #144: publish the ready tools, then the slow follow-ups
 pub mod ui_usage; // #256: the dashboard's usage log - its 400-day prune
 pub mod video_upgrade; // #223 S11: a cached song's video upgraded in place
 pub mod wall; // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
+pub mod web_host; // #415: the contained browser that shows web pages (hidden until step 3)
 pub mod web_tls; // #404: the same router over this node's own TLS on :443 (Let's Encrypt)
 
 pub use panic_hook::install_panic_hook;
@@ -91,6 +92,8 @@ pub struct AppState {
     /// Directory where cached media and lyrics JSON files are stored.
     pub cache_dir: PathBuf,
     pub ai_client: Arc<ai::client::AiClient>,
+    /// #415: the web pages the page host has loaded.
+    pub web_host: Arc<web_host::WebHost>,
     /// Presenter HTTP client; None = push disabled. See `presenter` module.
     pub presenter_client: Option<Arc<presenter::PresenterClient>>,
     /// Resolume registry exposing per-host health snapshots.
@@ -337,6 +340,7 @@ pub async fn start(
         decode_bench: Arc::new(diag::decode_bench::DecodeBench::new(
             config.data_dir().join("bench"),
         )),
+        web_host: Arc::default(),
     };
     // #229: this node in the exchange; its routes merge into the router below,
     // its hasher fills the catalog's sha256 cache while the node serves.
@@ -380,6 +384,14 @@ pub async fn start(
         pool.clone(),
         share,
         tools_dir.clone(),
+        shutdown_tx.subscribe(),
+    );
+
+    web_host::spawn(
+        state.web_host.clone(),
+        pool.clone(),
+        tools_dir.clone(),
+        config.data_dir(),
         shutdown_tx.subscribe(),
     );
 

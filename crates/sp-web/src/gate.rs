@@ -74,6 +74,11 @@ fn kind(address: &str) -> Kind {
     match url.scheme() {
         "about" | "blob" | "data" => Kind::Inside,
         "http" | "https" => Kind::Web(url.origin().ascii_serialization()),
+        // A WebSocket is judged like the page's own requests to that server.
+        "ws" | "wss" => {
+            let origin = url.origin().ascii_serialization();
+            Kind::Web(origin.replacen("ws", "http", 1))
+        }
         _ => Kind::Other,
     }
 }
@@ -168,13 +173,17 @@ mod tests {
             g.request("https://A.sk:443/y", now, || "y"),
             Step::Wait { ask: None }
         );
+        assert_eq!(
+            g.request("wss://a.sk/socket", now, || "s"),
+            Step::Wait { ask: None }
+        );
         // Another port and another scheme are other origins.
         assert_eq!(ask(g.request("https://a.sk:8920/", now, || "p")), 2);
-        assert_eq!(ask(g.request("http://a.sk/", now, || "h")), 3);
+        assert_eq!(ask(g.request("ws://a.sk/", now, || "h")), 3);
         let answered = g.answer(1, true, now).unwrap();
         assert_eq!(
             (answered.origin.as_str(), answered.waiting),
-            (A, vec!["x", "y"])
+            (A, vec!["x", "y", "s"])
         );
         assert_eq!(g.request("https://a.sk/z", now, || "z"), Step::Go);
         assert!(g.answer(1, true, now).is_none(), "answered already");

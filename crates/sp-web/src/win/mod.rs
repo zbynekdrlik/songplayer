@@ -1,7 +1,9 @@
 //! The contained start of the host: a Job object, a token without admin
 //! rights, a pipe only this PC's user may open.
 
+pub mod clock;
 pub mod job;
+pub mod pipe;
 pub mod processes;
 pub mod token;
 

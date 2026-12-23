@@ -16,6 +16,8 @@ sp-decoder = { path = "../sp-decoder" }
 # #223 S2: the SP-program-MAX GPU compositor + its Spout sender (Windows; the
 # off-Windows stub reports `Unsupported`), driven by `playback/program_max*.rs`.
 sp-gpu = { path = "../sp-gpu" }
+# #415: the page host's protocol, its CEF bundle and its contained start.
+sp-web = { path = "../sp-web" }
 
 tokio = { workspace = true }
 axum = { workspace = true }

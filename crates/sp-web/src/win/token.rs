@@ -39,7 +39,7 @@ use super::{Owned, processes, room};
 const SYSTEM: &str = "S-1-5-18";
 
 /// Memory that Windows gave and wants back.
-struct Local(*mut c_void);
+pub(super) struct Local(pub(super) *mut c_void);
 
 impl Drop for Local {
     fn drop(&mut self) {
@@ -111,6 +111,15 @@ pub fn plain() -> Result<Option<Plain>, String> {
     filtered()
         .map(Some)
         .map_err(|e| format!("making a token without admin rights: {e}"))
+}
+
+/// The SID of this process' user, as text.
+pub(super) fn own_user() -> windows::core::Result<String> {
+    let mut own = HANDLE::default();
+    // SAFETY: the pseudo handle needs no closing; the token is owned at once.
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut own) }?;
+    let own = Owned(own);
+    sid_text(user_sid(&user_of(own.0)?))
 }
 
 fn filtered() -> Result<Plain, String> {

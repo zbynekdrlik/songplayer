@@ -22,6 +22,7 @@ async fn state_with_engine() -> (AppState, mpsc::Receiver<crate::EngineCommand>)
     let (sync_tx, _) = mpsc::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     let state = AppState {
+        web_host: Default::default(),
         pool: pool.clone(),
         event_tx,
         engine_tx,

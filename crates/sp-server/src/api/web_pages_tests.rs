@@ -1,0 +1,154 @@
+//! #415: the loaded pages over the API. The routes go through the real
+//! router; what a server that can show pages answers is asked of the
+//! handlers, because this one cannot yet.
+
+use axum::body::Body;
+use axum::http::Request;
+use serde_json::{Value, json};
+use sp_core::web_page::WebPage;
+use tower::ServiceExt;
+
+use super::*;
+use crate::api::routes::tests::test_state;
+use crate::presentation::store;
+
+async fn answer(r: Response) -> (StatusCode, String) {
+    let status = r.status();
+    let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+async fn call(state: &AppState, method: &str, uri: &str, body: &str) -> (StatusCode, String) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let app = crate::api::router(state.clone(), None);
+    answer(app.oneshot(request).await.unwrap()).await
+}
+
+/// A presentation with `n` pages that are kept loaded: its id, their items.
+async fn pages(state: &AppState, n: i64) -> (i64, Vec<i64>) {
+    let id = store::create(&state.pool, "a").await.unwrap();
+    let mut items = Vec::new();
+    for i in 0..n {
+        let page = WebPage {
+            url: format!("https://p{i}.sk/?password=x"),
+            keep_loaded: true,
+            ..WebPage::default()
+        };
+        let added = store::add_web_page(&state.pool, id, "t", &page, i).await;
+        items.push(added.unwrap().0);
+    }
+    (id, items)
+}
+
+async fn status_of(state: &AppState) -> Value {
+    let (code, body) = call(state, "GET", "/api/v1/web-pages", "").await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(!body.contains("password"), "no address: {body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+#[tokio::test]
+async fn while_no_page_can_be_shown_nothing_is_loaded() {
+    let state = test_state().await;
+    let (id, items) = pages(&state, 1).await;
+    let at = format!("/api/v1/presentations/{id}/items/{}/web-page", items[0]);
+    let refused = (StatusCode::CONFLICT, NO_HOST_SK.to_string());
+    let open = call(&state, "POST", &format!("{at}/open"), "").await;
+    assert_eq!(open, refused);
+    let back = r#"{"type":"back"}"#;
+    let input = call(&state, "POST", &format!("{at}/input"), back).await;
+    assert_eq!(input, refused);
+    let none = format!("/api/v1/presentations/{}/items/{}", id + 1, items[0]);
+    let none = call(&state, "POST", &format!("{none}/web-page/open"), "").await;
+    assert_eq!(none.0, StatusCode::NOT_FOUND);
+    let expected = json!({
+        "available": false,
+        "limit": 3,
+        "host": {"state": "off", "cef": null, "reason": null, "starts": 0},
+        "pages": [],
+    });
+    assert_eq!(status_of(&state).await, expected);
+}
+
+#[tokio::test]
+async fn an_opened_page_is_listed_and_takes_input_when_it_is_ready() {
+    let state = test_state().await;
+    let (id, items) = pages(&state, 4).await;
+    let give = async |item: i64, body: &str| {
+        let body = Bytes::from(body.to_string());
+        answer(given(&state, (id, item), &body, true).await).await
+    };
+    let click = r#"{"type":"click","x":5,"y":6}"#;
+    let (code, text) = give(items[0], click).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(text, "Stránka nie je načítaná.");
+    for item in &items[..3] {
+        let (code, _) = answer(opened(&state, (id, *item), true).await).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+    }
+    let (code, text) = answer(opened(&state, (id, items[3]), true).await).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(text, crate::web_host::pages::Full.text());
+    let status = status_of(&state).await;
+    assert_eq!(status["pages"].as_array().unwrap().len(), 3);
+    let last = &status["pages"][2];
+    let page_id = last["page_id"].as_i64().unwrap();
+    let expected = json!({
+        "page_id": page_id,
+        "presentation_id": id,
+        "item_id": items[2],
+        "state": "loading",
+        "reason": null,
+        "http_status": null,
+        "live": false,
+        "clicked": true,
+        "keep_loaded": true,
+        "crashes": 0,
+        "pictures": 0,
+        "sound_blocks": 0,
+    });
+    assert_eq!(last, &expected);
+    // The size is known before the page is there; it is not ready yet.
+    let (code, text) = give(items[0], click).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(text, "Stránka ešte nie je pripravená.");
+    for wrong in [
+        r#"{"type":"click","x":1}"#,
+        r#"{"type":"zoom"}"#,
+        r#"{"type":"click","x":1,"y":1,"z":1}"#,
+        "",
+    ] {
+        assert_eq!(give(items[0], wrong).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(give(-1, click).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_failed_and_a_ready_page_say_so() {
+    use crate::web_host::pages::Failure;
+    let of = stored::Of {
+        page: 7,
+        presentation: 2,
+        item: 3,
+    };
+    let status = |state| PageStatus {
+        id: 7,
+        state,
+        live: true,
+        clicked: false,
+        keep_loaded: false,
+        crashes: 1,
+        feed: Default::default(),
+    };
+    let failed = page(&status(State::Failed(Failure::TimedOut)), &[of]);
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.reason, Some(Failure::TimedOut.text()));
+    assert_eq!((failed.presentation_id, failed.item_id), (Some(2), Some(3)));
+    let ready = page(&status(State::Ready { http_status: 404 }), &[]);
+    assert_eq!(ready.http_status, Some(404));
+    assert_eq!((ready.reason, ready.item_id), (None, None));
+}
