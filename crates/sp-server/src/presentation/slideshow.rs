@@ -60,6 +60,17 @@ pub async fn next_after(
     if !show.on {
         return Ok(None);
     }
+    item_after(pool, id, item, show.looped).await
+}
+
+/// The item after `item` of presentation `id` that can play, by position:
+/// [`next_after`] whatever the slideshow is. #414: after a crash too.
+pub async fn item_after(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    looped: bool,
+) -> Result<Option<(i64, i64)>, sqlx::Error> {
     // The ended item keeps its place in the order even when it could not
     // play now; the other items that cannot play are left out.
     let rows: Vec<(i64, i64, bool)> = sqlx::query_as(
@@ -75,7 +86,7 @@ pub async fn next_after(
         .filter(|(item_id, _, ready)| *ready || *item_id == item)
         .map(|r| r.0)
         .collect();
-    let next = next_item(&order, item, show.looped);
+    let next = next_item(&order, item, looped);
     Ok(next.and_then(|next| rows.iter().find(|r| r.0 == next).map(|r| (r.0, r.1))))
 }
 

@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>reach</title>
+<script>
+  const say = (kind, value) =>
+    fetch("/say", { method: "POST", body: JSON.stringify({ kind, value }) });
+  const within = (p) =>
+    Promise.race([p, new Promise((r) => setTimeout(() => r("timeout"), 8000))]);
+  const ways = {
+    fetch: (h) => fetch(`http://${h}/x`, { mode: "no-cors" }).then(() => "open", () => "closed"),
+    image: (h) => new Promise((r) => {
+      const i = new Image();
+      i.onload = () => r("open");
+      i.onerror = () => r("closed");
+      i.src = `http://${h}/x`;
+    }),
+    socket: (h) => new Promise((r) => {
+      const s = new WebSocket(`ws://${h}/ws`);
+      s.onmessage = (m) => r(m.data);
+      s.onerror = () => r("closed");
+    }),
+    // WebRTC over TCP: the other side says that it listens at this address.
+    webrtc: async (h) => {
+      const [name, port] = h.split(":");
+      const ip = /^[0-9.]+$/.test(name) ? name : "127.0.0.1";
+      const [here, there] = [new RTCPeerConnection(), new RTCPeerConnection()];
+      here.createDataChannel("x");
+      await here.setLocalDescription(await here.createOffer());
+      await there.setRemoteDescription(here.localDescription);
+      await there.setLocalDescription(await there.createAnswer());
+      await here.setRemoteDescription(there.localDescription);
+      await here.addIceCandidate({
+        candidate: `candidate:1 1 tcp 1518280447 ${ip} ${port} typ host tcptype passive`,
+        sdpMLineIndex: 0,
+      });
+      await new Promise((r) => setTimeout(r, 3000));
+      here.close();
+      there.close();
+      return "ended";
+    },
+    frame: (h) => new Promise((r) => {
+      const f = document.createElement("iframe");
+      f.onload = () => r("ended");
+      f.src = `http://${h}/x`;
+      document.documentElement.append(f);
+    }),
+  };
+  (async () => {
+    await say("own", await within(ways.socket(location.host)));
+    for (const host of new URLSearchParams(location.search).get("hosts").split(",")) {
+      for (const [way, go] of Object.entries(ways)) {
+        await say("reach", [host, way, await within(go(host))]);
+      }
+    }
+    await say("done", true);
+  })();
+</script>

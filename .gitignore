@@ -26,3 +26,6 @@ e2e/post-deploy-report/
 # src-tauri resolves its own lockfile at build time; never tracked (#328 review)
 src-tauri/Cargo.lock
 .claude/worktrees/
+
+# #415: built by sp-web-host/ci/build.ps1 for the installer
+src-tauri/resources/sp-web-host.dll

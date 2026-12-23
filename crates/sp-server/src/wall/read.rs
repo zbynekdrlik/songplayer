@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sp_core::wall::{ArenaOutput, ArenaWindow, Connected, Display, Grid};
 
 use super::decide;
@@ -43,7 +44,7 @@ pub struct Arena {
 
 /// What NVAPI said. Its two reads are independent: a failed grid read never
 /// discards the connected displays.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NvidiaFacts {
     /// Not needed: every display Arena wants is there with its size.
     #[default]
@@ -95,9 +96,8 @@ impl WallFacts {
 /// The box's raw reads. Each answers why it failed; none changes anything.
 pub trait WallReader {
     /// NVAPI: every display each NVIDIA GPU reports connected, and the
-    /// Mosaic grids, each read on its own; `None` when the NVIDIA driver is
-    /// not installed.
-    fn nvidia(&self) -> Option<NvidiaRaw>;
+    /// Mosaic grids, each read on its own.
+    fn nvidia(&self) -> NvidiaFacts;
     /// Windows' displays attached to the desktop, with their current mode.
     fn displays(&self) -> Result<Vec<Display>, String>;
     /// Every process: its id, its parent's id and its image's file name.
@@ -110,8 +110,8 @@ pub trait WallReader {
     fn file(&self, path: &Path) -> Result<Option<String>, String>;
     /// #254: process `pid`'s start and CPU time.
     fn times(&self, pid: u32) -> Result<ProcessTimes, String>;
-    /// #254: a visible top-level window of process `pid` does not answer
-    /// (`IsHungAppWindow`).
+    /// #254: a visible top-level window of process `pid` does not answer an
+    /// empty message (#414).
     fn hung(&self, pid: u32) -> Result<bool, String>;
 }
 
@@ -127,14 +127,15 @@ pub fn read_facts(reader: &dyn WallReader) -> WallFacts {
         guard: processes.map(|list| guard_facts(reader, &list)),
     };
     if decide::needs_nvidia(&facts) {
-        facts.nvidia = nvidia(reader);
+        facts.nvidia = reader.nvidia();
     }
     facts
 }
 
-/// NVAPI through `reader`: no driver, or each read decoded on its own.
-pub fn nvidia(reader: &dyn WallReader) -> NvidiaFacts {
-    match reader.nvidia() {
+/// What NVAPI's structures say: no driver (`None`), or each read decoded on
+/// its own.
+pub fn nvidia_facts(raw: Option<NvidiaRaw>) -> NvidiaFacts {
+    match raw {
         None => NvidiaFacts::NoDriver,
         Some(raw) => NvidiaFacts::Read {
             connected: raw

@@ -1461,9 +1461,9 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -1641,9 +1641,9 @@ dependencies = [
 
 [[package]]
 name = "mio"
-version = "1.2.0"
+version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50b7e5b27aa02a74bac8c3f23f448f8d87ff11f92d3aac1a6ed369ee08cc56c1"
+checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
 dependencies = [
  "libc",
  "log",
@@ -2138,6 +2138,7 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",
@@ -2702,6 +2703,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sp-keeper"
+version = "0.120.0"
+dependencies = [
+ "mutants",
+ "serde",
+ "serde_json",
+ "sp-core",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "sp-ndi"
 version = "0.121.0-dev.1"
 dependencies = [
@@ -2739,12 +2752,16 @@ dependencies = [
  "dstack-resample",
  "flate2",
  "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "if-addrs 0.15.0",
  "instant-acme",
  "jpeg-encoder",
  "libloading",
  "libsqlite3-sys",
  "mdns-sd 0.21.3",
+ "mio",
  "mutants",
  "qrcode",
  "rand 0.8.5",
@@ -2764,7 +2781,9 @@ dependencies = [
  "sp-core",
  "sp-decoder",
  "sp-gpu",
+ "sp-keeper",
  "sp-ndi",
+ "sp-web",
  "sqlx",
  "tempfile",
  "thiserror",
@@ -2782,6 +2801,22 @@ dependencies = [
  "windows-sys 0.59.0",
  "wiremock",
  "x509-parser",
+ "zip",
+]
+
+[[package]]
+name = "sp-web"
+version = "0.120.0"
+dependencies = [
+ "mutants",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "windows 0.58.0",
  "zip",
 ]
 

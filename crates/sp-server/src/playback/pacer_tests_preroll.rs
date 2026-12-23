@@ -634,3 +634,36 @@ fn a_paused_seek_read_on_the_due_boundary_keeps_it_with_the_held_picture() {
         );
     }
 }
+
+/// #414: a song paused before it showed anything (opened paused after a
+/// crash) holds its first picture, silent, not the pre-roll's black.
+#[test]
+fn a_pause_before_the_first_picture_holds_that_picture_silent() {
+    let (mut pacer, clk) = anchored_pacer();
+    let bv = black_frame();
+    let mut rec = Rec {
+        black: Some(bv.clone()),
+        ..Rec::default()
+    };
+    pacer.preroll(black(&bv), &mut rec, || Some(()), |_, until| clk.set(until));
+    let shown = song_frame(0);
+    let picture = shown.video.clone();
+    let mut frames = vec![song_frame(33_000_000), shown];
+    rec.boundaries.clear();
+    rec.videos.clear();
+    for _ in 0..3 {
+        pacer.hold_first(|| frames.pop());
+        while let ServiceOutcome::Wait { until_100ns } =
+            pacer.service_standby(Standby::FrozenLast, &mut rec)
+        {
+            clk.set(until_100ns);
+        }
+    }
+    assert_eq!(rec.videos.len(), 3);
+    assert!(rec.videos.iter().all(|v| v.ptr_eq(&picture)));
+    assert_eq!(frames.len(), 1, "one picture is taken");
+    // After a seek the picture before it stays up.
+    pacer.anchor_seek();
+    pacer.hold_first(|| frames.pop());
+    assert_eq!(frames.len(), 1);
+}

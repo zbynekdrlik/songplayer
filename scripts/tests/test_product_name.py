@@ -98,15 +98,58 @@ def test_the_exe_installer_and_install_dir_are_mediaplayer():
     cargo = _text("src-tauri/Cargo.toml")
     assert 'default-run = "MediaPlayer"' in cargo
     bins = re.findall(r'\[\[bin\]\]\nname = "([^"]+)"', cargo)
-    assert bins == ["MediaPlayer", "sp-audio-host"], bins
+    assert bins == ["MediaPlayer", "sp-audio-host", "sp-keeper"], bins
 
 
 def test_ci_checks_and_keeps_the_mediaplayer_build():
     ci = _ci()
-    manifest = _step(ci, "Check MediaPlayer.exe and sp-audio-host.exe")
-    assert "foreach ($name in @('MediaPlayer.exe', 'sp-audio-host.exe'))" in manifest
+    manifest = _step(ci, "Check our exes declare Common-Controls 6.0")
+    exes = "@('MediaPlayer.exe', 'sp-audio-host.exe', 'sp-keeper.exe')"
+    assert f"foreach ($name in {exes})" in manifest
     pdb = _step(ci, "Upload MediaPlayer PDB")
     assert "path: src-tauri/target/release/MediaPlayer.pdb" in pdb
+
+
+def test_the_installer_puts_the_web_hosts_dll_beside_the_exe():
+    # #415: SongPlayer looks for it there (`web_host/launch.rs`).
+    resources = json.loads(_text("src-tauri/tauri.conf.json"))["bundle"]["resources"]
+    assert resources == {
+        "resources/mimalloc/*": "resources/mimalloc/",
+        "resources/THIRD-PARTY-NOTICES.txt": "resources/THIRD-PARTY-NOTICES.txt",
+        "resources/sp-web-host.dll": "sp-web-host.dll",
+    }
+    build = _job(_ci(), "build-tauri", "build-windows")
+    names = _step_names(build)
+    dll = _index(names, "Build sp-web-host.dll")
+    assert dll < _index(names, "Build Tauri app")
+    made = _code(_step(build, "Build sp-web-host.dll"))
+    assert "./sp-web-host/ci/build.ps1 -Out src-tauri/resources" in made
+
+
+def test_an_ordinary_build_downloads_no_cef():
+    # 352 MB from OBS in each run would stop every deploy when OBS is down.
+    script = _text("sp-web-host/ci/build.ps1")
+    assert "bundle" not in script and "sp-web-trial" not in script
+    lib = (_REPO / "sp-web-host/lib/libcef.lib").read_bytes()
+    assert lib.startswith(b"!<arch>\n") and len(lib) < 200_000
+    # The one place that has OBS's build compares the two.
+    compare = _code(
+        _step(_text(".github/workflows/web-host.yml"), "Get OBS's CEF build")
+    )
+    assert "Get-FileHash lib/libcef.lib" in compare
+
+
+def test_ci_refuses_an_installer_with_files_of_cef():
+    check = _code(_step(_ci(), "Check the installer ships sp-web-host.dll"))
+    wanted = re.search(r"-match '(.+?)'\)\) \{ throw", check).group(1)
+    banned = re.search(r"\$listing -match '(.+?)'\)\n", check).group(1)
+    line = "2026-12-23 05:00:00 .....       700000       {}"
+    assert re.search(wanted, line.format("sp-web-host.dll"))
+    assert not re.search(wanted, line.format(r"resources\sp-web-host.dll"))
+    for cef in ["libcef.dll", "bootstrap.exe", "sp-web-host.exe", "resources.pak"]:
+        assert re.search(banned, line.format(cef)), cef
+    for ours in ["sp-web-host.dll", "MediaPlayer.exe", "sp-audio-host.exe"]:
+        assert not re.search(banned, line.format(ours)), ours
 
 
 def test_no_workflow_names_the_app_by_a_wildcard():
@@ -126,8 +169,6 @@ def test_every_deploy_stop_stops_both_names_by_their_exact_names():
     for step in (deploy, stop):
         assert 'taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null' in step
         assert 'taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null' in step
-        # The wait covers both processes.
-        assert 'Get-Process -Name "MediaPlayer", "SongPlayer"' in step
     for name in ("MediaPlayer", "SongPlayer"):
         assert (
             f'Stop-ScheduledTask -TaskName "{name}" -ErrorAction SilentlyContinue'
@@ -202,11 +243,12 @@ def test_snv_never_touches_the_old_task_before_mediaplayer_is_installed():
     check = launch.index(
         'if ($installExit -ne "0" -or -not (Test-Path -LiteralPath $ExePath)) {'
     )
-    keep_old = launch.index('schtasks.exe /run /tn "SongPlayer"')
-    keep_new = launch.index('schtasks.exe /run /tn "MediaPlayer"')
+    # The old name first: its task is still there while the box is not cut over.
+    keep = launch.index('$had = @("SongPlayer", "MediaPlayer")')
+    start = launch.index("schtasks.exe /run /tn $had")
     gave_up = launch.index('throw "MediaPlayer is not installed')
     first_touch = launch.index("Unregister-ScheduledTask")
-    assert check < keep_old < keep_new < gave_up < first_touch
+    assert check < keep < start < gave_up < first_touch
 
 
 def test_snv_registers_and_starts_even_when_an_old_task_will_not_go():

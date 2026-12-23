@@ -250,10 +250,12 @@ def test_songplayer_is_started_again_whatever_happened_before():
     assert "did not come back" in start
     conditions = _conditions(text)
     assert [c for c in conditions if "always()" in c] == ["if: always()"]
-    # #361 review: the one `!cancelled()` is the profile step's (it runs
-    # after a failed cut-over once the install worked, never after a cancel).
+    # #361 review: the profile step runs after a failed cut-over once the
+    # install worked, never after a cancel. #414: the crash gate runs after a
+    # failed suite.
     assert [c for c in conditions if "cancelled()" in c] == [
-        "if: ${{ !cancelled() && steps.install.outcome == 'success' }}"
+        "if: ${{ !cancelled() && steps.install.outcome == 'success' }}",
+        "if: ${{ !cancelled() && steps.suite.outcome != 'skipped' }}",
     ]
 
 

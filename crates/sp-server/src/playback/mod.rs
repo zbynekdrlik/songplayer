@@ -71,6 +71,7 @@ pub(crate) mod pipeline_paced_idle;
 pub(crate) mod pipeline_paced_submit; // #168 the paced heartbeat over the output's snapshot
 #[cfg(not(windows))]
 pub(crate) mod pipeline_stub;
+pub mod playing_point; // #414: what plays on program, kept for a restart after a crash
 pub mod playlist_fx; // #242: every playlist's live sound + the stream wrapper
 pub mod playlist_fx_dsp; // #242: the volume ramp + biquad EQ on the samples
 pub mod playlist_fx_profile; // #355: the register plays the active set (SNV own / PP copy)
@@ -252,6 +253,8 @@ struct PlaylistPipeline {
     paused_at: Option<(i64, u64)>,
     /// #392 gap 5: paused on the held last picture of its item (`mark_held_end`); every Play clears it.
     held_end: engine_play::HeldEnd,
+    /// #414: the current song ended or failed; every Play clears it.
+    song_over: bool,
     /// #229: the failed opens in a row and the pending retry
     /// (`failure_retry.rs`); a `Started` ends the run.
     failures: failure_retry::FailureState,
@@ -328,6 +331,8 @@ pub struct PlaybackEngine {
     /// #221 L4b: the playlists on air as the playback authority last diffed
     /// them, read by its stale check (`program_authority.rs`).
     on_air: program_authority::OnAirPlaylists,
+    /// #414: where the program's first ON plays on after a crash.
+    claim: Option<playing_point::Claim>,
 }
 
 /// Construction-time configuration for [`PlaybackEngine`]. Bundling these
@@ -386,6 +391,7 @@ impl PlaybackEngine {
             preview_registry: std::sync::Arc::new(crate::playback::preview::PreviewRegistry::new()),
             program: std::sync::OnceLock::new(),
             on_air: Default::default(),
+            claim: None,
         }
     }
 
@@ -500,10 +506,8 @@ impl PlaybackEngine {
             }
             // #221 (review rounds 1-2): the wall owner's ON re-syncs the
             // whole wall (`scene_off::wall_after_owner_on`).
-            if self.on_air.owner() == Some(playlist_id) {
-                self.wall_after_owner_on(playlist_id, video_id.is_some())
-                    .await;
-            }
+            self.wall_after_owner_on(playlist_id, video_id.is_some())
+                .await;
         } else {
             self.scene_off(playlist_id).await; // #215: held through a transition
         }
@@ -633,6 +637,7 @@ impl PlaybackEngine {
                         audio: audio_path.into(),
                         start_position_ms,
                         part,
+                        start_paused: false,
                     });
 
                     // #229 follow-up: Loop plays it after a restart too
@@ -834,6 +839,7 @@ impl PlaybackEngine {
                                         audio: audio_path.into(),
                                         start_position_ms: None,
                                         part: Default::default(),
+                                        start_paused: false,
                                     });
                                     // #229: played once it starts (`song_started`).
                                     pp.record_on_start = Some(video_id);
@@ -882,6 +888,7 @@ impl PlaybackEngine {
                                 audio: audio_path.into(),
                                 start_position_ms,
                                 part,
+                                start_paused: false,
                             });
                             played = true;
                         }

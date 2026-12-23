@@ -15,6 +15,10 @@
 //! #230: while a `sp-90s` press holds the background jobs, an amber
 //! segment says so (`sp_core::background_hold::label`), polled every 5 s.
 //!
+//! #414: the app's crashes of the last day, or that nothing would start it
+//! again after one, is an amber or red segment
+//! (`sp_core::crash_restarts::label`), polled every 10 s.
+//!
 //! #233: while the box violates the production environment (an edition that
 //! is neither LTSC nor IoT Enterprise, Defender's real-time protection on, a
 //! firewall profile on, or a fact that cannot be read), a red segment names
@@ -55,6 +59,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
 use sp_core::background_hold::{self, BackgroundHold};
+use sp_core::crash_restarts::{self, CrashRestarts};
 use sp_core::health;
 use sp_core::prod_env::{self, EnvironmentStatus};
 use sp_core::program_ndi;
@@ -123,6 +128,12 @@ pub fn HealthBar(
     let hold = RwSignal::new(BackgroundHold::default());
     let _hold_poll = Effect::new(move |_| {
         poll_into("/api/v1/background-hold", 5_000, cancelled, hold);
+    });
+    // #414: the app's crashes, polled every 10 s (the keeper starts it again
+    // while the page is open).
+    let crashes = RwSignal::new(CrashRestarts::default());
+    let _crash_poll = Effect::new(move |_| {
+        poll_into("/api/v1/crash-restarts", 10_000, cancelled, crashes);
     });
     // #233: the production environment, polled every 10 s (the server checks
     // it every minute; a box that turns Defender on shows up with no reload).
@@ -356,6 +367,15 @@ pub fn HealthBar(
                 background_hold::label(&hold.get()).map(|(tone, text, tip)| {
                     let cls = format!("health-seg {}", tone.css_class());
                     view! { <span class=cls title=tip data-testid="health-background-hold">{text}</span> }
+                        .into_any()
+                })
+            }}
+            // #414: only after a crash, while nothing would start the app again, or
+            // when the record of crashes is not complete.
+            {move || {
+                crash_restarts::label(&crashes.get()).map(|(tone, text, tip)| {
+                    let cls = format!("health-seg {}", tone.css_class());
+                    view! { <span class=cls title=tip data-testid="health-crash">{text}</span> }
                         .into_any()
                 })
             }}

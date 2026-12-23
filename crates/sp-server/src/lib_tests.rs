@@ -67,6 +67,7 @@ mod tests {
         let (resolume_tx, _) = mpsc::channel::<resolume::ResolumeCommand>(16);
 
         let state = AppState {
+            web_host: Default::default(),
             pool: pool.clone(),
             event_tx,
             engine_tx,
@@ -103,6 +104,7 @@ mod tests {
         let (resolume_tx, _) = mpsc::channel::<resolume::ResolumeCommand>(16);
 
         let state = AppState {
+            web_host: Default::default(),
             pool: pool.clone(),
             event_tx,
             engine_tx,

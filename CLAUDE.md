@@ -68,7 +68,8 @@ Linux run says nothing about it.
 - **Live PC.** Heavy background jobs once rebooted it. They run at `BELOW_NORMAL` priority and
   contained; every spawned process uses `CREATE_NO_WINDOW`, so no console opens on the wall.
 - **Never force-kill OBS** (its restore dialog then blocks the next start). Force-killing SongPlayer
-  needs the owner's approval, because the wall can go dark. A hung Arena may be killed.
+  needs the owner's approval, because the wall can go dark. A killed SongPlayer comes back by itself
+  unless `sp-keeper.exe` is ended first. A hung Arena may be killed.
 - **Local models run on `win-resolume`**, in the venvs under `cache\tools\`, not on another machine.
 - **Never recreate an NDI sender to "recover" a receiver.** NDI runtime mDNS binding is
   process-global and two senders cannot share a name in one process, so it cannot work. Only the
@@ -100,6 +101,7 @@ Server and data
 - database migrations → `.claude/rules/db-migrations.md`
 - secret settings and masking → `.claude/rules/settings-masking.md`
 - crash diagnostics → `.claude/rules/crash-diagnostics.md`
+- restart after a crash, `sp-keeper.exe` → `.claude/rules/restart.md`
 - production PC environment check → `.claude/rules/prod-environment.md`
 - heavy child processes → `.claude/rules/heavy-containment.md`
 - background hold during a service → `.claude/rules/background-hold.md`

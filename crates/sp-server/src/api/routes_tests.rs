@@ -55,6 +55,7 @@ pub(crate) async fn test_state_with_cache_dir(cache_dir: std::path::PathBuf) -> 
     let (sync_tx, _) = mpsc::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     AppState {
+        web_host: Default::default(),
         pool: pool.clone(),
         event_tx,
         engine_tx,

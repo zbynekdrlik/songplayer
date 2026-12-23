@@ -235,6 +235,7 @@ fn run_loop_windows(
                 audio,
                 start_position_ms,
                 part,
+                start_paused,
             }) => {
                 info!(
                     playlist_id,
@@ -243,7 +244,8 @@ fn run_loop_windows(
                     ?audio,
                     start_position_ms,
                     ?part,
-                    "pipeline: Play received (paused -> false)"
+                    start_paused,
+                    "pipeline: Play received (paused -> start_paused)"
                 );
                 // Inner loop: decode current song; on NewPlay, restart decode
                 // with the new pair. Breaks out to outer loop on Ended/Stopped/
@@ -253,6 +255,7 @@ fn run_loop_windows(
                 // `start_position_ms` and `part` only apply to the first song
                 // of this Play; a NewPlay brings its own.
                 let mut current_start = (start_position_ms, part);
+                let mut opens_paused = start_paused;
                 let shutdown_requested = loop {
                     info!(
                         ?current_video,
@@ -260,7 +263,7 @@ fn run_loop_windows(
                         playlist_id,
                         "starting playback"
                     );
-                    paused = false;
+                    paused = opens_paused;
 
                     let decode_result = crate::playback::pipeline_paced::decode_and_send_paced(
                         &cmd_rx,
@@ -302,6 +305,7 @@ fn run_loop_windows(
                             video: new_v,
                             audio: new_a,
                             start: new_start,
+                            start_paused: new_paused,
                         } => {
                             info!(?new_v, ?new_a, playlist_id, "switching to new song");
                             // #378: a tap during a slideshow crossfades too;
@@ -311,6 +315,7 @@ fn run_loop_windows(
                             current_video = new_v;
                             current_audio = new_a;
                             current_start = new_start;
+                            opens_paused = new_paused;
                             continue;
                         }
                         DecodeResult::Error(msg) => {
@@ -380,6 +385,7 @@ pub(crate) enum DecodeResult {
         audio: PathBuf,
         /// Its start position and its item's points (#376).
         start: (Option<u64>, sp_core::presentation_trim::Part),
+        start_paused: bool,
     },
     /// Decoder error.
     Error(String),

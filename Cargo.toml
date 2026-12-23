@@ -4,11 +4,14 @@ members = [
     "crates/sp-ndi",
     "crates/sp-decoder",
     "crates/sp-gpu",
+    "crates/sp-keeper",
     "crates/sp-recorder",
     "crates/sp-server",
+    "crates/sp-web",
 ]
 exclude = [
     "sp-ui",
+    "sp-web-host",
     "src-tauri",
 ]
 resolver = "2"

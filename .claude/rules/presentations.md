@@ -277,7 +277,25 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   slideshow's `next_after` passes over a page by its `normalized = 0`, not by
   this switch: the step that plays pages changes `next_after`,
   `post_play_video` and the switch together.
-- An address is checked at save only against the names of that moment: the
-  page host calls `web_address::check` again at each open.
+- The browser's one way to the network is `web_host/proxy.rs`: it looks a
+  name up once per connection, judges it and dials that very address. Never
+  give the browser another way (a bypass list, a check before its own lookup):
+  WebSockets pass every CEF request callback. WebRTC's UDP does not use it.
+  It serves only processes of the host's Job object.
+- `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
+  pin needs its own copy (`web-host.yml` compares them).
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
+- The page host (`sp-server/src/web_host/`, `sp-web-host/src/serve/`) is
+  complete on both sides but never started: `web_host::available()` is the one
+  switch. Before it says yes: the pipeline takes `Feed`. The installer brings
+  `sp-web-host.dll`, never a file of CEF.
+- What the two do together on Windows is tried by
+  `examples/web_host_selftest` in `web-host.yml`, never by `Build (Windows)`.
+- A CEF handler method that is not written is not CEF's own default: the `cef`
+  crate answers with zero, which for `on_before_resource_load` cancels every
+  request.
+- A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
+  zoom, which all pages of one host name would share.
+- An edit reaches a loaded page through the client's read of `web_pages` each
+  second, never through a call in a handler.

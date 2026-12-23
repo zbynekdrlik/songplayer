@@ -115,6 +115,7 @@ fn install_pipeline(
         part: Default::default(),
         paused_at: None,
         held_end: Default::default(),
+        song_over: false,
         failures: Default::default(),
         record_on_start: None,
         pending_plays: Default::default(),

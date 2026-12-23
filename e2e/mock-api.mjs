@@ -2720,6 +2720,27 @@ app.post("/__mock/background-hold-reset", (_req, res) => {
   res.json(backgroundHold);
 });
 
+// #414: `GET /api/v1/crash-restarts` (sp-core `CrashRestarts`): the keeper
+// watches and nothing crashed by default. `POST /__mock/crash-restarts
+// {kept, ends, error}` sets them (an end's `ago_ms` becomes its `at_ms`),
+// `{}` clears them.
+let crashRestarts = { kept: true, ends: [], error: null };
+app.get("/api/v1/crash-restarts", (_req, res) => {
+  res.json({ ...crashRestarts, now_ms: Date.now() });
+});
+app.post("/__mock/crash-restarts", (req, res) => {
+  const { kept = true, ends = [], error = null } = req.body ?? {};
+  crashRestarts = {
+    kept,
+    error,
+    ends: ends.map(({ ago_ms, ...end }) => ({
+      ...end,
+      at_ms: Date.now() - ago_ms,
+    })),
+  };
+  res.json(crashRestarts);
+});
+
 // #256: the dashboard's usage log, as the server takes it
 // (`sp_core::ui_usage`): `POST /api/v1/ui-usage` reads the body as text
 // whatever its content type (a `navigator.sendBeacon` string arrives as

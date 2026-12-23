@@ -392,6 +392,7 @@ fn every_kind_reads_in_slovak_an_unknown_one_as_sent() {
         ("late_callback", "oneskorené volanie"),
         ("overflow", "pretečenie"),
         ("host_down", "hostiteľ ASIO nebeží"),
+        ("crash", "pád aplikácie"),
         ("no_return", "slučka sa nevracia"),
         ("late_dropped", "neskoro zahodené"),
         ("coalesced", "zahodený blok programu"),
@@ -433,6 +434,7 @@ fn each_kind_measures_its_amount_in_its_unit_on_its_path() {
         ("program", "limited", Unit::Frames),
         ("out:out-1", "late_packet", Unit::Micros),
         ("out:out-2", "host_down", Unit::Nothing),
+        ("app", "crash", Unit::ExitCode),
         ("loop:out-2", "no_return", Unit::Nothing),
         ("program", "start", Unit::Nothing),
         ("out:out-2", "underrun", Unit::Count),
@@ -459,6 +461,9 @@ fn an_amount_reads_with_its_unit() {
         ("loop:a", "mismatch", 1, None, Some("1 vzorka")),
         ("loop:a", "slip", -3, None, Some("-3 vzorky")),
         ("out:a", "host_down", 1, Some(48_000), None),
+        ("app", "crash", 1, None, Some("kód 1")),
+        ("app", "crash", 0xC000_0005, None, Some("kód 0xC0000005")),
+        ("app", "crash", -1, None, None),
     ];
     for (path, kind, amount, rate, text) in table {
         assert_eq!(

@@ -63,14 +63,28 @@ impl PlaybackEngine {
     /// [`handle_play_video`](Self::handle_play_video) of a presentation item
     /// with its points (#376): it starts at its start point, or at
     /// `position_ms` when one is given (a resume), and ends at its end point.
-    // mutants::skip: I/O-heavy orchestrator — covered by handle_play_video integration tests in playback/tests.rs.
-    #[cfg_attr(test, mutants::skip)]
     pub async fn handle_play_item(
         &mut self,
         playlist_id: i64,
         video_id: i64,
         position_ms: Option<u64>,
         part: Part,
+    ) {
+        self.play_item(playlist_id, video_id, position_ms, part, false)
+            .await;
+    }
+
+    /// [`handle_play_item`](Self::handle_play_item); `start_paused` = the
+    /// pipeline opens it paused (#414), and the caller pauses the playlist.
+    // mutants::skip: I/O-heavy orchestrator — covered by handle_play_video integration tests in playback/tests.rs.
+    #[cfg_attr(test, mutants::skip)]
+    pub(super) async fn play_item(
+        &mut self,
+        playlist_id: i64,
+        video_id: i64,
+        position_ms: Option<u64>,
+        part: Part,
+        start_paused: bool,
     ) {
         // Resolve paths first — if the video row is unknown, no side-effects.
         let paths = match crate::db::models::get_song_paths(&self.pool, video_id).await {
@@ -153,6 +167,7 @@ impl PlaybackEngine {
                 audio: audio_path.into(),
                 start_position_ms,
                 part,
+                start_paused,
             });
 
             // #134: a manually-picked song must count toward "already

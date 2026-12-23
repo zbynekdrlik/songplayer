@@ -4,7 +4,7 @@ use sp_core::presentation_slideshow::Slideshow;
 use sp_core::presentation_trim::{Part, Trim};
 use sqlx::SqlitePool;
 
-use super::{get, next_after, set};
+use super::{get, item_after, next_after, set};
 use crate::db::{create_memory_pool, run_migrations};
 use crate::presentation::store::{add_item, create, part_of, remove};
 
@@ -90,6 +90,17 @@ async fn the_next_item_follows_the_order_and_wraps_only_in_a_loop() {
     assert!(remove(&pool, id, it[1].0).await.unwrap());
     assert_eq!(next_after(&pool, id, it[1].0).await.unwrap(), None);
     assert_eq!(next_after(&pool, id, it[0].0).await.unwrap(), Some(it[2]));
+}
+
+/// #414: the item after one, whatever the slideshow is set to.
+#[tokio::test]
+async fn an_item_after_another_needs_no_slideshow() {
+    let pool = pool().await;
+    let (id, it) = presentation(&pool, &["image", "video"]).await;
+    let after = |n: usize, looped| item_after(&pool, id, it[n].0, looped);
+    assert_eq!(after(0, false).await.unwrap(), Some(it[1]));
+    assert_eq!(after(1, false).await.unwrap(), None);
+    assert_eq!(after(1, true).await.unwrap(), Some(it[0]));
 }
 
 #[tokio::test]

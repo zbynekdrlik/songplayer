@@ -55,7 +55,9 @@ wall report read `ok`. Design: comment 6169337303.
   `GetProcessTimes` (start + kernel/user CPU, a handle opened for
   `PROCESS_QUERY_LIMITED_INFORMATION` only), whether a VISIBLE top-level
   window of it leaves an empty message (`WM_NULL`) unanswered for 1 s
-  (#414: `IsHungAppWindow` missed an Arena suspended for 100 s), and its crash
+  (#414: `IsHungAppWindow` missed an Arena suspended for 100 s; never add
+  `SMTO_ABORTIFHUNG`: after 5 s it returns with no `ERROR_TIMEOUT` and the
+  hang reads as an answer), and its crash
   reporters = each `BugSplatMonitor.exe` whose Toolhelp PARENT is that
   Arena AND that started no earlier than it (review round 1: a parent id
   is never updated and outlives its parent, ids are reused, so a reporter
@@ -269,7 +271,11 @@ in `guard_win.rs`, never here).
   thread; windows-sys feature `Win32_UI_HiDpi`), so window and display
   rectangles compare as read whatever the process's own awareness or a
   display's scaling. `win_tests.rs` pins the switch and the restore.
-- **NVAPI** (`%SystemRoot%\System32\nvapi64.dll`, loaded by that FULL path
+- **NVAPI, in a helper process only** (#414, `nvapi_helper.rs`:
+  `sp-audio-host.exe --nvapi`, one line asks, one JSON line answers within
+  5 s, a lost one is started again after 60 s; SongPlayer itself never loads
+  the DLL, because the driver can end the process that calls it)
+  (`%SystemRoot%\System32\nvapi64.dll`, loaded by that FULL path
   at run time with `libloading`, as sp-ndi loads NDI; never a bare name a
   search order could resolve elsewhere; entry points through
   `nvapi_QueryInterface(id)`, `extern "C"`, status 0 = OK):
@@ -286,8 +292,8 @@ in `guard_win.rs`, never here).
   - **Two reads, two results** (`read::NvidiaFacts::Read {connected,
     grids}`): a failed `EnumDisplayGrids` never discards the connected
     displays; `not_joined` is told only when BOTH answered.
-  - **The session** (`nvapi::Session`, pure and Linux-tested; `win.rs`
-    holds one in a static `Mutex`): the DLL is loaded once and kept;
+  - **The session** (`nvapi::Session`, pure and Linux-tested; the
+    helper holds one, `nvapi_win.rs`): the DLL is loaded once and kept;
     `NvAPI_Initialize` runs before the first read and again after any read
     that answered a non-OK status (`reset`, the DLL stays loaded); a failed
     load or Initialize is answered from memory, with its reason, for

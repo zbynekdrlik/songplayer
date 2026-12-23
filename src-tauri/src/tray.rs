@@ -76,6 +76,8 @@ pub fn setup_tray(
                 let _ = app.clipboard().write_text(&dashboard_url_for_copy);
             }
             "quit" => {
+                // #414: whatever happens from here on, the operator ended it.
+                sp_keeper::announce_planned_end();
                 // #81: broadcast shutdown, then BLOCK on the server task
                 // join with a real wall-clock timeout. The previous code
                 // slept a fixed 500 ms and then called app.exit(0)

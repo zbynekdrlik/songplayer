@@ -38,8 +38,8 @@ notebook could share its screen only through the Cloudflare tunnel.
   save that failed between them left a new key beside the old chain, and the
   next start had no certificate.
 - **No child process may hold the port.** The socket comes from `socket2`
-  (`mod.rs` `open`, as `:8920`'s): tokio's own bind (mio) makes an inheritable
-  one on Windows, and a yt-dlp started meanwhile would keep :443 open after the
+  (`mod.rs` `open`, as `:8920`'s): tokio's own bind made an inheritable
+  one on Windows before mio 1.2.6, and a yt-dlp started meanwhile would keep :443 open after the
   name was cleared or SongPlayer was killed. No `SO_REUSEADDR` on Windows: it
   lets a bind succeed on a port another program listens on, so a taken port
   would not be seen.

@@ -120,6 +120,9 @@ pub mod kinds {
     /// NDI input: a boundary offered as standby (silence), the source's
     /// format unsupported.
     pub const UNSUPPORTED: &str = "unsupported";
+    /// #414: the app itself ended unplanned (path `app`, an event; its amount
+    /// is the exit code).
+    pub const CRASH: &str = "crash";
 }
 
 /// Whether one row of `kind` is ONE occurrence (an event or a state: its
@@ -134,6 +137,7 @@ pub fn row_counted(kind: &str) -> bool {
             | kinds::DROPOUT
             | kinds::SLIP
             | kinds::NO_RETURN
+            | kinds::CRASH
     )
 }
 
