@@ -6,6 +6,7 @@ import {
   frameAt,
   longestZeroRun,
   medianLevelDb,
+  readyToCut,
   rmsDb,
   transitionFailures,
   type Arrival,
@@ -191,4 +192,16 @@ test("the cue's wait moves the judged span", () => {
   }
   expect(transitionFailures(s, read()).filter((x) => x.includes("went silent"))).toEqual([]);
   expect(transitionFailures(s, read({ cueFrames: RATE })).some((x) => x.includes("went silent"))).toBe(true);
+});
+
+test("the cut waits for an audible song that does not end in the fade", () => {
+  // resolume-snv 23.12.2026 (CI run 51241962009): cut 1.3 s before the end of
+  // a 174 s song, at -45 dBFS; its own end read as a hole in the crossfade.
+  expect(readyToCut(-44.8, 1_300)).toBe(false);
+  expect(readyToCut(-16, 14_999)).toBe(false);
+  expect(readyToCut(-16, 15_000)).toBe(true);
+  expect(readyToCut(-50, 60_000)).toBe(false);
+  expect(readyToCut(-49.9, 60_000)).toBe(true);
+  // No song on program, or one of unknown length.
+  expect(readyToCut(-16, null)).toBe(false);
 });
