@@ -225,11 +225,13 @@ impl System for Pc {
     type App = App;
 
     fn wait_end(&mut self, app: App) -> Ended {
-        self.ended = Some(app.pid);
         if let Err(e) = &app.event {
             self.log(&format!("{e}: a planned end cannot be told apart"));
         }
-        app.wait().unwrap_or_else(|e| {
+        let ended = app.wait();
+        // Not seen to end: it counts as running while it is listed.
+        self.ended = ended.is_ok().then_some(app.pid);
+        ended.unwrap_or_else(|e| {
             self.log(&e);
             Ended {
                 exit_code: None,

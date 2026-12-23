@@ -5,8 +5,13 @@ use sp_core::crash_restarts::{CrashEnd, code_text};
 use crate::policy::{Ended, is_clean, next_streak, wait_s};
 
 /// How long the old process's helpers have to go by themselves, seconds; the
-/// keeper then ends them (their owner is dead) and goes on waiting.
+/// keeper then ends them (their owner is dead).
 pub const ORPHAN_S: u32 = 15;
+
+/// How often it ends them, each time followed by another wait but the last:
+/// 30 s after the first attempt the app is started whatever is left. One
+/// output that stays taken is better than no app at all.
+const ATTEMPTS: u32 = 3;
 
 /// What the keeper asks of the PC.
 pub trait System {
@@ -100,26 +105,36 @@ fn taken_over<S: System>(sys: &mut S) -> Option<&'static str> {
     }
 }
 
-/// Waits `wait` seconds and then until no helper of the old process is left;
+/// Waits `wait` seconds and then for the helpers of the old process to go;
 /// an error when the start is not wanted any more.
 fn wait_to_start<S: System>(sys: &mut S, wait: u32) -> Result<(), &'static str> {
     for _ in 0..wait {
         sys.sleep_1s();
         taken_over(sys).map_or(Ok(()), Err)?;
     }
-    for waited in 0u32.. {
-        let left = sys.helpers().unwrap_or_else(|e| vec![e]);
-        if left.is_empty() {
-            break;
+    for _ in 0..ATTEMPTS {
+        for _ in 0..ORPHAN_S {
+            if left_over(sys).is_none() {
+                return Ok(());
+            }
+            sys.sleep_1s();
+            taken_over(sys).map_or(Ok(()), Err)?;
         }
-        if waited % 60 == ORPHAN_S {
-            sys.log(&format!("still running, ended now: {}", left.join(", ")));
+        if let Some(left) = left_over(sys) {
+            sys.log(&format!("still running, ended now: {left}"));
             sys.end_helpers();
         }
-        sys.sleep_1s();
-        taken_over(sys).map_or(Ok(()), Err)?;
+    }
+    if let Some(left) = left_over(sys) {
+        sys.log(&format!("started all the same, still running: {left}"));
     }
     Ok(())
+}
+
+/// The old process's helpers that still run, or why they cannot be listed.
+fn left_over<S: System>(sys: &mut S) -> Option<String> {
+    let left = sys.helpers().unwrap_or_else(|e| vec![e]);
+    (!left.is_empty()).then(|| left.join(", "))
 }
 
 #[cfg(test)]

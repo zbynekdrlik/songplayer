@@ -73,7 +73,9 @@ pub fn label(status: &CrashRestarts) -> Option<(HealthTone, String, String)> {
         n => format!("Aplikácia spadla {n}× za 24 h"),
     };
     let mut tip = format!("Naposledy spadla {} ({code}).", ago_sk(ago_ms));
-    let in_a_row = ago_ms < (SETTLED_S as i64) * 1000;
+    // The row ends once the app, back after its wait, has run long enough.
+    let settled_s = SETTLED_S as i64 + last.restart_in_s.map_or(0, i64::from);
+    let in_a_row = ago_ms < settled_s * 1000;
     let last_try = last.streak as usize == WAITS_S.len();
     let tone = if status.kept == Some(false) {
         tip.push_str(&format!(" {NOT_KEPT}"));
