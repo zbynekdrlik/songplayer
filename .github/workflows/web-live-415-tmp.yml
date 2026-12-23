@@ -1,4 +1,4 @@
-# Temporary (#415): the Windows parts of this branch. Removed before it is merged.
+# Temporary (#415): the Windows parts of this branch. Removed before it is merged. Second run: the operator's view.
 name: Web live 415 (temporary)
 
 on:
@@ -87,7 +87,7 @@ jobs:
           $page = $LASTEXITCODE
           cargo test --locked -p sp-web
           $web = $LASTEXITCODE
-          cargo test --locked -p sp-server --lib -- web_ playback::media playback::pipeline presentation playing_point
+          cargo test --locked -p sp-server --lib -- web_ ndi_health playback::media playback::pipeline presentation playing_point
           if ($page -or $web -or $LASTEXITCODE) { throw "page $page, sp-web $web, sp-server $LASTEXITCODE" }
 
       - name: Upload the host's logs
