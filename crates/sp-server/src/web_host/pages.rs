@@ -290,6 +290,7 @@ impl Pages {
 
     /// The address of [`Do::Check`] was judged.
     pub fn checked(&mut self, page: Page, url: &str, result: Result<String, Failure>, now_ms: i64) {
+        let next_run = self.runs + 1;
         let Some(e) = self.current(page) else {
             return;
         };
@@ -308,7 +309,11 @@ impl Pages {
                 if !std::mem::take(&mut e.opened) {
                     return;
                 }
-                // The page of the old address must not stand for the new one.
+                // The page of the old address must not stand for the new one,
+                // and what it still says is of another opening.
+                e.run = next_run;
+                e.feed.end();
+                self.runs = next_run;
                 Command::Close { page }
             }
         };

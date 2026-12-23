@@ -263,10 +263,14 @@ fn an_edit_to_a_bad_address_closes_the_old_page() {
     p.take_todo();
     p.checked(at, "https://p9.sk/", Err(Failure::Unchecked), 3);
     assert_eq!(p.take_todo(), [Do::Send(Command::Close { page: at })]);
+    // The host says that it is closed: that was no crash.
+    p.crashed(at, true, 3);
     assert_eq!(state(&p, 1), Some(State::Failed(Failure::Unchecked)));
-    // Corrected: it is opened again, not navigated.
+    // Corrected: it is opened again, under a number of its own.
     p.edit(1, &page(1), 4);
-    assert!(matches!(work(&mut p, 4)[0], Command::Open { .. }));
+    assert!(matches!(work(&mut p, 4)[0], Command::Open { page, .. } if page.run > at.run));
+    p.load(2, &page(2), Why::Ahead, 5).unwrap();
+    assert!(run_of(&p, 2).run > run_of(&p, 1).run);
 }
 
 #[test]

@@ -43,8 +43,9 @@ use crate::presentation::web_address::{AddressError, Network, check};
 pub const SILENCE: Duration = Duration::from_secs(3);
 /// From the start of its process to the running browser.
 pub const HELLO_WAIT: Duration = Duration::from_secs(60);
-/// How long a host may take to write the logins and end.
-const QUIT_WAIT: Duration = Duration::from_secs(3);
+/// How long a host may take to close its pages (it gives them 3 s), write the
+/// logins and end.
+const QUIT_WAIT: Duration = Duration::from_secs(6);
 const TICK: Duration = Duration::from_millis(250);
 pub const STORED_EVERY: Duration = Duration::from_secs(1);
 /// Reasons of refused origins that are remembered.

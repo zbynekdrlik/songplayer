@@ -61,6 +61,6 @@ mod tests {
     fn this_user_gets_the_rights() {
         let mut rights = Rights::new().unwrap();
         assert!(!rights.as_ptr().is_null());
-        assert!(!rights.attributes.lpSecurityDescriptor.0.is_null());
+        assert!(!rights.attributes.lpSecurityDescriptor.is_null());
     }
 }

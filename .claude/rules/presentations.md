@@ -281,3 +281,12 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   page host calls `web_address::check` again at each open.
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
+- The page host (`sp-server/src/web_host/`, `sp-web-host/src/serve/`) is
+  complete on both sides but never started: `web_host::available()` is the one
+  switch. Before it says yes: the pipeline takes `Feed`, the installer brings
+  `sp-web-host.dll` beside `MediaPlayer.exe` (never CEF's files), and the
+  deploys' kill lists name `sp-web-host.exe`.
+- A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
+  zoom, which all pages of one host name would share.
+- An edit reaches a loaded page through the client's read of `web_pages` each
+  second, never through a call in a handler.
