@@ -148,7 +148,8 @@ Local ML models run HERE, not on any other box. Established venvs under
 an `hf_models` HuggingFace cache (the old whisperx, parakeet, vibevoice, crisper and
 ctc venvs were deleted 5.11.2026, #286). When a task needs a local model, inspect those first and mirror a proven
 torch/CUDA build rather than starting from zero — and never propose moving this
-project's model work to another machine.
+project's model work to another machine. A deploy ends every program that runs from
+`cache\tools`, an evaluation you started by hand too: start long ones when no deploy is due.
 
 Also here: system python `C:\Program Files\Python312\python.exe` (3.12.10),
 eval fixtures at `C:\ProgramData\SongPlayer\eval-cache\`, eval scaffolding at

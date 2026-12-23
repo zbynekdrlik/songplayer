@@ -40,20 +40,26 @@ paths:
   so a program that must outlive the app cannot be started by the app.
 - A child gets every INHERITABLE handle of the app, and a socket it got stays taken after the app
   is gone. Std's and tokio's sockets are not inheritable (mio from 1.2.6). On Windows a
-  `try_clone()` of a std socket IS: clear `HANDLE_FLAG_INHERIT` on the clone.
+  `try_clone()` of a std socket IS: clear `HANDLE_FLAG_INHERIT` on the clone. **Still open:** dstack
+  clones its Dante RX sockets so (dstack#664). Until that is fixed and our pin moved, a Dante output
+  reopened while a child runs can fail with os error 10048.
 - What the program does then (`playing_point.rs`, setting `playing_point`, at most 5 s old):
   - After the FIRST crash of a row it plays on at the same item and position. A paused one opens
     paused on its picture, one held at its end on its last picture (at most 0.5 s before the end).
     Only when the point is at most 30 s older than the crash.
   - After a later crash it steps past that song, which may be the cause: a presentation goes to
-    its next item (paused if it was), a custom playlist to its next song, Loop loops another
-    song from then on. A paused song is not kept paused then: another one starts.
+    its next item, a custom playlist to its next song, Loop loops another song from then on.
+  - **A silent program never starts to play by itself.** Paused: what it steps to opens paused, also
+    when the paused song is gone; with nothing to open it stays black. Song ended or stopped
+    (`ended` in the point): nothing is picked, also not when a download finishes. ▶ starts it.
   - The only song or item there plays again. A crash is not proven to be its fault, a black wall
     is no better, and the keeper gives up after the sixth crash anyway.
   - Only the playlist that is on program when the app comes back; a later cut starts as always.
 - Where to look: `C:\ProgramData\SongPlayer\sp-keeper.log`, `crash-restarts.json` (the last 20),
   the fault ledger (path `app`, kind `crash`, amount = the exit code),
-  `GET /api/v1/crash-restarts`, the health bar's segment.
+  `GET /api/v1/crash-restarts`, the health bar's segment. Its `error` says that the record cannot
+  be read, or that the keeper could not write a crash (`--unrecorded` in the app's arguments; a
+  later start by hand forgets that one).
 - A keeper-started app is no child of the Windows task: the task reads `Ready` while the app runs.
 
 ## Deploys and the installer
@@ -62,9 +68,11 @@ paths:
   `scripts/app-gone.ps1`, which waits for the app, all our helpers and every program that runs
   from `cache\tools` (found by that folder, never by a bare name), ends the ones left after 5 s
   and exits 1 naming what still runs after 30 s. Nothing is installed then: SNV starts the app
-  the box had, says whether it answers, and fails; PP fails and its always() step does it.
+  the box had, says whether it answers and a keeper watches it, and fails; PP fails and its
+  always() step does it. An evaluation started by hand from `cache\tools` (`lyrics_venv`) is
+  ended by a deploy too.
 - Both E2E jobs end with `e2e/no-crash.mjs`: red when the app crashed since the deploy stopped
-  the old one, or when no keeper watches it. The suite alone can pass over a crashing build.
+  the old one, when no keeper watches it, or when the answer has an `error`. The suite alone can pass over a crashing build.
 - `src-tauri/keeper.nsh` does the same first step in the installer and the uninstaller.
 - `scripts/keeper-e2e.ps1` (end of the job `Build Tauri (Windows)`) installs the built
   installer on the hosted runner, kills the app and sees it come back, and sees it stay down
