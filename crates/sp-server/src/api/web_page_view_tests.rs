@@ -209,3 +209,20 @@ fn what_the_browser_says_is_read() {
     assert_eq!(read(r#"{"type":"move","x":1,"y":2}"#), Some(moved));
     assert_eq!(read(r#"{"type":"zoom"}"#), None);
 }
+
+#[test]
+fn a_silent_browser_is_gone_and_a_state_is_told_when_it_is_news() {
+    assert!(!gone(IDLE));
+    assert!(gone(IDLE + Duration::from_millis(1)));
+    let state = |state| Told::Page {
+        width: 2,
+        height: 2,
+        state,
+        reason: None,
+    };
+    let (ready, just) = (state("ready"), Duration::from_millis(250));
+    assert!(is_news(&ready, None));
+    assert!(!is_news(&ready, Some((&ready, just))));
+    assert!(is_news(&ready, Some((&state("loading"), just))));
+    assert!(is_news(&ready, Some((&ready, TELL_EVERY))));
+}

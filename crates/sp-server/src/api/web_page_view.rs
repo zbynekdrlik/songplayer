@@ -153,6 +153,16 @@ impl Line {
     }
 }
 
+/// Whether the browser is gone, which said nothing for `silent`.
+fn gone(silent: Duration) -> bool {
+    silent > IDLE
+}
+
+/// Whether the page's state is told now; `told`: the last one and its age.
+fn is_news(now: &Told, told: Option<(&Told, Duration)>) -> bool {
+    told.is_none_or(|(was, age)| was != now || age >= TELL_EVERY)
+}
+
 /// Which picture it was: a page loaded anew counts from zero again.
 type Which = (usize, u64);
 
@@ -200,7 +210,7 @@ async fn serve(
                 }
             }
             _ = look.tick() => {
-                if heard.elapsed() > IDLE {
+                if gone(heard.elapsed()) {
                     return None;
                 }
                 let pages = host.status().pages;
@@ -219,10 +229,8 @@ async fn serve(
                         _ => None,
                     },
                 };
-                let known = told
-                    .as_ref()
-                    .is_some_and(|(was, at)| *was == now && at.elapsed() < TELL_EVERY);
-                if !known {
+                let last = told.as_ref().map(|(was, at)| (was, at.elapsed()));
+                if is_news(&now, last) {
                     if !line.tell(&now).await {
                         return None;
                     }

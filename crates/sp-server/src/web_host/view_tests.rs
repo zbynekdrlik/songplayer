@@ -35,6 +35,50 @@ fn the_colours_are_the_pages() {
 }
 
 #[test]
+fn each_colour_stays_where_it_is() {
+    // Four fields: red, green / blue, white.
+    let fields = [
+        [63, 102, 240],
+        [173, 42, 26],
+        [32, 240, 118],
+        [235, 128, 128],
+    ];
+    let (w, h) = (32, 16);
+    let field = |x: usize, y: usize| fields[usize::from(y >= h / 2) * 2 + usize::from(x >= w / 2)];
+    let mut bytes: Vec<u8> = (0..w * h).map(|i| field(i % w, i / w)[0]).collect();
+    for i in 0..w * h / 4 {
+        let [_, cb, cr] = field(i % (w / 2) * 2, i / (w / 2) * 2);
+        bytes.extend([cb, cr]);
+    }
+    let picture = Nv12 {
+        width: 32,
+        height: 16,
+        bytes,
+    };
+    for max_width in [32, 16] {
+        let (ow, oh, rgb) = small(&picture, max_width).unwrap();
+        let (ow, oh) = (usize::from(ow), usize::from(oh));
+        for y in 0..oh {
+            for x in 0..ow {
+                let (right, below) = (x >= ow / 2, y >= oh / 2);
+                let want = match (right, below) {
+                    (false, false) => [255, 0, 0],
+                    (true, false) => [0, 255, 0],
+                    (false, true) => [0, 0, 255],
+                    (true, true) => [255; 3],
+                };
+                let at = (y * ow + x) * 3;
+                assert!(
+                    near(&rgb[at..at + 3], want),
+                    "{x},{y}: {:?}",
+                    &rgb[at..at + 3]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_smaller_picture_is_smoothed_and_keeps_its_shape() {
     // Stripes one point wide: half the size is grey, not one of the two.
     let mut stripes = plain(16, 8, [16, 128, 128]);
