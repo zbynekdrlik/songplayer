@@ -11,9 +11,11 @@ paths:
   - "scripts/app-gone.ps1"
   - "scripts/keeper-e2e.ps1"
   - "scripts/tests/test_app_gone.py"
+  - "scripts/tests/test_no_crash_gate.py"
   - ".github/workflows/ci.yml"
   - ".github/workflows/deploy-pp.yml"
   - "e2e/health-crash.spec.ts"
+  - "e2e/no-crash.mjs"
 ---
 
 # Restart after a crash: `sp-keeper.exe` (#414)
@@ -26,12 +28,21 @@ paths:
   event), Windows logging off, another MediaPlayer already running.
 - Waits: 2, 5, 15, 60, 300 s (`sp_core::crash_restarts::WAITS_S`). After the sixth crash in a row
   it gives up; 10 minutes of running end the row.
-- It starts nothing while a helper of the old process lives (`HELPERS`); a helper left after
-  15 s is ended. A new helper exe of ours goes into `HELPERS` and into `scripts/app-gone.ps1`
+- It waits for the helpers of the old process (`HELPERS`) and ends the ones left after 15 s.
+  30 s after that first attempt it starts the app whatever is left, and logs the names: one
+  output that stays taken is better than no app. A process list it cannot read counts as a
+  helper left. If it cannot wait for the app itself, it does nothing while MediaPlayer is listed. A new helper exe of ours goes into `HELPERS` and into `scripts/app-gone.ps1`
   (`test_app_gone.py` compares them).
-- After the FIRST crash of a row the program plays on at the item and position of at most
-  5 s before (setting `playing_point`). After a second one it picks a song as always, so a
-  song that kills the app is not played for ever.
+- What the program does then (`playing_point.rs`, setting `playing_point`, at most 5 s old):
+  - After the FIRST crash of a row it plays on at the same item and position. A paused one opens
+    paused on its picture, one held at its end on its last picture (at most 0.5 s before the end).
+    Only when the point is at most 30 s older than the crash.
+  - After a later crash it steps past that song, which may be the cause: a presentation goes to
+    its next item (paused if it was), a custom playlist to its next song, Loop loops another
+    song from then on. A paused song is not kept paused then: another one starts.
+  - The only song or item there plays again. A crash is not proven to be its fault, a black wall
+    is no better, and the keeper gives up after the sixth crash anyway.
+  - Only the playlist that is on program when the app comes back; a later cut starts as always.
 - Where to look: `C:\ProgramData\SongPlayer\sp-keeper.log`, `crash-restarts.json` (the last 20),
   the fault ledger (path `app`, kind `crash`, amount = the exit code),
   `GET /api/v1/crash-restarts`, the health bar's segment.
@@ -42,7 +53,9 @@ paths:
 - Every step that stops the app: `taskkill` `sp-keeper.exe`, then the app, then
   `scripts/app-gone.ps1`, which waits for the app and all our helpers, ends helpers left after
   5 s and exits 1 naming what still runs after 30 s. Nothing is installed then: SNV starts the
-  app the box had and fails, PP fails and its always() step starts the app.
+  app the box had, says whether it answers, and fails; PP fails and its always() step does it.
+- Both E2E jobs end with `e2e/no-crash.mjs`: red when the app crashed since the deploy stopped
+  the old one, or when no keeper watches it. The suite alone can pass over a crashing build.
 - `src-tauri/keeper.nsh` does the same first step in the installer and the uninstaller.
 - `scripts/keeper-e2e.ps1` (end of the job `Build Tauri (Windows)`) installs the built
   installer on the hosted runner, kills the app and sees it come back, and sees it stay down

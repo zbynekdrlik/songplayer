@@ -25,7 +25,7 @@ use tracing::{info, warn};
 
 use super::PlaybackEngine;
 use super::engine_play::HeldEnd;
-use super::state::PlayState;
+use super::state::{PlayEvent, PlayState};
 
 /// The setting that holds the point (JSON; `null` = nothing played).
 pub const SETTING_PLAYING_POINT: &str = "playing_point";
@@ -98,7 +98,7 @@ impl PointKeeper {
     /// [`tell`](Self::tell) at once when something else plays than was told
     /// last: a song that ends the app as it opens is known by then.
     pub fn tell_new(&self, point: Option<PlayingPoint>, now_ms: i64) {
-        let told = point.map(|point| point.what());
+        let told = self.tx.borrow().map(|kept| kept.point.what());
         if point.is_some_and(|point| Some(point.what()) != told) {
             self.tell(point, now_ms);
         }
@@ -146,9 +146,9 @@ async fn claim_after(
     if crashes > 1 {
         // However old: a song that ends the app as it opens may have done so
         // before its point was written, and an older point names it then.
-        return None;
+        return Some(Claim::StepPast(point));
     }
-    if crashed_at_ms == Some(at_ms + FRESH_MS * 1000) {
+    if crashed_at_ms.is_none_or(|crashed| crashed - at_ms > FRESH_MS) {
         info!(
             ?point,
             at_ms, crashed_at_ms, "after a crash: the point is not of the run that crashed"
@@ -178,7 +178,7 @@ impl PlaybackEngine {
     pub fn playing_point(&self) -> Option<PlayingPoint> {
         let playlist_id = self.on_air.owner()?;
         let pp = self.pipelines.get(&playlist_id)?;
-        let held_end = pp.held_end == HeldEnd::Sought;
+        let held_end = pp.held_end == HeldEnd::AtStart;
         let (video_id, position_ms, paused) = match (&pp.state, pp.paused_at) {
             (PlayState::Playing { video_id }, _) => (*video_id, pp.cached_position_ms, false),
             // Its resume point is its start; the picture up is its last one.
@@ -210,7 +210,7 @@ impl PlaybackEngine {
     pub(super) async fn resumed_paused(&mut self, playlist_id: i64) -> bool {
         // Taken by any first ON: a cut elsewhere ends the claim.
         let claim = self.claim.take();
-        if false {
+        if self.on_air.first_owner() != Some(playlist_id) {
             return false;
         }
         let point = match claim {
@@ -270,15 +270,22 @@ impl PlaybackEngine {
     /// Opens the point's video paused on the picture it showed
     /// (`Pacer::hold_first`), as a pause there left it.
     async fn open_paused(&mut self, point: PlayingPoint, part: Part) {
-        let Some(pp) = self.pipelines.get_mut(&point.playlist_id) else {
-            return;
+        let pid = point.playlist_id;
+        // Its transition would darken that picture: from black, it is black.
+        let shown = Part {
+            xfade_ms: 0,
+            ..part
         };
-        pp.scene_active.store(true, Ordering::Release);
-        pp.state = PlayState::WaitingForScene;
-        pp.current_video_id = Some(point.video_id);
-        pp.part = part;
-        pp.paused_at = Some((point.video_id, point.position_ms));
-        self.broadcast_state(point.playlist_id);
+        self.handle_play_item(pid, point.video_id, Some(point.position_ms), shown)
+            .await;
+        if let Some(pp) = self.pipelines.get_mut(&pid) {
+            pp.scene_active.store(true, Ordering::Release);
+            pp.part = part;
+        }
+        self.apply_event(pid, PlayEvent::SceneOff).await;
+        if point.held_end {
+            self.mark_held_end(pid);
+        }
     }
 
     /// How the point's video plays; `None` = its item or its file is gone.

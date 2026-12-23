@@ -239,7 +239,7 @@ impl Pacer {
     /// sound. Not after a seek: that holds the picture before it.
     pub fn hold_first(&mut self, pull: impl FnOnce() -> Option<PacedFrame>) {
         if self.last_frame.is_none() && !self.seek_settling {
-            let _ = pull;
+            self.last_frame = pull();
         }
     }
 

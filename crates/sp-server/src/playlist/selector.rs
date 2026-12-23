@@ -51,7 +51,7 @@ impl VideoSelector {
                     }
                     // #229 follow-up: after a restart, the song it looped.
                     let looped = super::loop_memory::remembered(pool, playlist_id).await?;
-                    if let Some(id) = looped {
+                    if let Some(id) = looped.filter(|id| !avoid.contains(id)) {
                         return Ok(Some(id));
                     }
                     Self::select_random_unplayed(pool, playlist_id, avoid).await
@@ -77,14 +77,14 @@ impl VideoSelector {
                 // #229 follow-up: after a restart, the song it looped; #414:
                 // or the item after it.
                 None => match super::loop_memory::remembered(pool, playlist_id).await? {
-                    Some(_) if false => {
+                    Some(id) if avoid.contains(&id) => {
                         Self::first_custom(pool, playlist_id, avoid).await
                     }
                     looped => Ok(looped),
                 },
             },
             // #414: a program that would stay black goes on after crashes too.
-            PlaybackMode::Single if false => {
+            PlaybackMode::Single if current_video_id.is_none() && !avoid.is_empty() => {
                 Self::first_custom(pool, playlist_id, avoid).await
             }
             PlaybackMode::Single => Ok(None),
@@ -147,7 +147,7 @@ impl VideoSelector {
         .bind(from)
         .fetch_all(pool)
         .await?;
-        let wanted = round.first();
+        let wanted = round.iter().find(|(_, video)| !avoid.contains(video));
         let Some((position, video)) = wanted.or(round.first()) else {
             return Ok(None);
         };
