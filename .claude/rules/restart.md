@@ -60,8 +60,9 @@ paths:
 
 - Every step that stops the app: `taskkill` `sp-keeper.exe`, then the app, then
   `scripts/app-gone.ps1`, which waits for the app, all our helpers and every program that runs
-  from `cache\tools` (found by that folder, never by a bare name), ends the ones left after 5 s and exits 1 naming what still runs after 30 s. Nothing is installed then: SNV starts the
-  app the box had, says whether it answers, and fails; PP fails and its always() step does it.
+  from `cache\tools` (found by that folder, never by a bare name), ends the ones left after 5 s
+  and exits 1 naming what still runs after 30 s. Nothing is installed then: SNV starts the app
+  the box had, says whether it answers, and fails; PP fails and its always() step does it.
 - Both E2E jobs end with `e2e/no-crash.mjs`: red when the app crashed since the deploy stopped
   the old one, or when no keeper watches it. The suite alone can pass over a crashing build.
 - `src-tauri/keeper.nsh` does the same first step in the installer and the uninstaller.
