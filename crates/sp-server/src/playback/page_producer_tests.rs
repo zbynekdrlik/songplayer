@@ -187,22 +187,23 @@ fn the_picture_is_as_late_as_the_sound() {
     let first = |of: &dyn Fn(usize) -> bool| (0..60).find(|&k| of(k)).unwrap();
     let bright = first(&|k| pictures[k] == 200);
     let heard = first(&|k| loud[k]);
-    assert_eq!(bright, 33, "the buffer's three slots");
-    assert!(heard.abs_diff(bright) <= 1, "heard at {heard}");
-    assert_eq!(pictures[..33], [100; 33]);
+    // And the one it is read in: the host's sound is on its way as long.
+    assert_eq!(bright, 34, "the buffer's three slots");
+    assert_eq!(heard, 33);
+    assert_eq!(pictures[..34], [100; 34]);
     assert!(loud[heard..].iter().all(|l| *l), "without a gap");
 }
 
 #[test]
-fn the_line_is_a_slot_shorter_than_the_sound_is_late() {
-    assert_eq!(line_slots(3.0, 0), 2);
-    assert_eq!(line_slots(3.75, 2), 2, "it stays while it nearly fits");
-    assert_eq!(line_slots(3.8, 2), 3);
-    assert_eq!(line_slots(2.2, 2), 1);
+fn the_line_is_as_long_as_the_sound_is_late() {
+    assert_eq!(line_slots(3.0, 0), 3);
+    assert_eq!(line_slots(2.75, 2), 2, "it stays while it nearly fits");
+    assert_eq!(line_slots(2.8, 2), 3);
+    assert_eq!(line_slots(1.2, 2), 1);
     assert_eq!(line_slots(0.0, 5), 0);
     assert_eq!(line_slots(15.0, 2), LINE_MAX);
     assert_eq!(line_slots(40.0, 2), LINE_MAX);
-    assert_eq!(SOUND_MOST_S * FPS as f64, (LINE_MAX + READ_SLOTS) as f64);
+    assert_eq!(SOUND_MOST_S * FPS as f64, LINE_MAX as f64);
 }
 
 #[test]
