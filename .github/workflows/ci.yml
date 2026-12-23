@@ -1011,9 +1011,11 @@ jobs:
           : > mutants.list
           : > rest.list
           if [ -s push.diff ]; then
+            # `--colors never`: CARGO_TERM_COLOR is `always` here, and the names
+            # are compared with the ones cargo-mutants writes to its reports.
             # A failed --list (bad diff, build error) must FAIL the plan, never
             # silently default to 0 mutants = the smallest fan-out (0.60.0 review).
-            if ! cargo mutants --in-diff push.diff --list > mutants.list; then
+            if ! cargo mutants --in-diff push.diff --list --colors never > mutants.list; then
               echo "::error::mutant listing failed for $BASE..HEAD — refusing to plan shards from a default count"
               exit 1
             fi
@@ -1118,7 +1120,8 @@ jobs:
             echo "Nothing left for this shard"
             exit 0
           fi
-          cargo mutants --in-diff push.diff --iterate --output mutants-out --list > listed.list
+          cargo mutants --in-diff push.diff --iterate --output mutants-out \
+            --list --colors never > listed.list
           diff <(sort own.list) <(sort listed.list)
           # Diff-scoped, no baseline rebuild, nextest, 2 mutants in parallel; the
           # `mutants` profile drops debuginfo so peak memory stays under the 16 G

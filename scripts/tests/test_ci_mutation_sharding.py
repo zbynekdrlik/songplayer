@@ -39,6 +39,19 @@ def test_a_shard_runs_the_mutants_the_plan_left_to_it_and_no_others():
     assert "diff <(sort own.list) <(sort listed.list)" in _CI.read_text("utf-8")
 
 
+def test_every_list_of_names_is_plain_text():
+    """`CARGO_TERM_COLOR: always` coloured the names, so none matched a report's
+    and every shard refused its list (CI run 51276982125)."""
+    lists = [
+        line
+        for line in _commands(_CI.read_text(encoding="utf-8"))
+        if "cargo mutants" in line and "--list" in line
+    ]
+    assert len(lists) == 2, lists
+    for line in lists:
+        assert "--colors never" in line, line
+
+
 def test_the_gate_leaves_runners_to_the_other_projects():
     text = _CI.read_text(encoding="utf-8").split("\n  mutation-testing:")[1]
     assert "max-parallel: 10\n" in text.split("steps:")[0]
