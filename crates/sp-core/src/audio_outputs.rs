@@ -13,7 +13,8 @@ use std::fmt;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::config::DEFAULT_VBAN_STREAM_NAME;
+use crate::audio_delay::{self, DEFAULT_DELAY_MS};
+use crate::config::{DEFAULT_VBAN_STREAM_NAME, SETTING_AUDIO_OUTPUTS};
 
 /// #233 ruling 4 (after release 0.74.0): the keys #210 kept its VBAN output
 /// in — `vban_enabled`, `vban_stream_name`, `vban_targets` — are no settings
@@ -40,11 +41,12 @@ pub const MAX_DANTE_OUTPUTS: usize = 1;
 /// A Dante device name: Dante's own limit, 1 to 31 letters, digits and
 /// hyphens, no hyphen at either end.
 pub const MAX_DANTE_NAME_LEN: usize = 31;
+/// A Windows network adapter's name (`IF_MAX_STRING_SIZE`), characters.
+pub const MAX_NIC_NAME_LEN: usize = 256;
 /// An ASIO driver's registry description, characters.
 pub const MAX_DRIVER_NAME_LEN: usize = 128;
 /// The highest ASIO output channel an entry names (0-based; shown 1-based).
 pub const MAX_ASIO_CHANNEL: u32 = 511;
-pub const MAX_DELAY_MS: u32 = 2_000;
 pub const MAX_ID_LEN: usize = 32;
 pub const MAX_NAME_LEN: usize = 64;
 pub const MAX_HOST_LEN: usize = 253;
@@ -196,13 +198,34 @@ pub struct AsioDest {
     pub loop_check: bool,
 }
 
-/// A native Dante device (#285): the name it announces and the IPv4 address
-/// of this PC it serves on. Beside DVS that is a second address of the NIC.
-/// Always two TX channels at the network rate.
+/// A native Dante device (#285): the name it announces and where on this PC
+/// it serves: the IPv4 address `ip`, or (#382) the network adapter `nic`, by
+/// its Windows name, whose address the output follows. Always two TX
+/// channels at the network rate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DanteDest {
     pub device: String,
+    /// With `nic` set it may be empty: it only picks one of several
+    /// addresses on that adapter.
+    #[serde(default)]
     pub ip: String,
+    /// #382: read through [`DanteDest::nic`]. Absent in a list stored
+    /// before it, and written only when set, so such a list reads and
+    /// writes back unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nic: Option<String>,
+    /// #334: the device's own Dante latency, whole ms; `None` = the stack's
+    /// default, or what Dante Controller set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
+}
+
+impl DanteDest {
+    /// The adapter the device follows, trimmed; `None` when it is blank or
+    /// not set (the device serves on `ip`).
+    pub fn nic(&self) -> Option<&str> {
+        self.nic.as_deref().map(str::trim).filter(|n| !n.is_empty())
+    }
 }
 
 /// `skip_serializing_if` for a flag written only when it is set.
@@ -226,8 +249,17 @@ pub struct OutputEntry {
     pub enabled: bool,
     #[serde(default)]
     pub rate: RateChoice,
-    #[serde(default)]
-    pub delay_ms: u32,
+    /// #289 step 4: from the stamp to the sound leaving the output device, ms
+    /// ([`crate::audio_delay`]).
+    #[serde(
+        default = "audio_delay::default_delay_ms",
+        serialize_with = "audio_delay::serialize_ms"
+    )]
+    pub delay_ms: f64,
+    /// `delay_ms` still counts the way it did before step 4 (an ASIO / Dante
+    /// entry not opened since: `playback/audio_out_seed.rs`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hand_off_delay: bool,
     /// #403: this output's own gain, dB (−60 … +12), after the program's
     /// limiter; 0 dB when absent, and written only when not 0, so a list
     /// stored before it reads and writes back unchanged.
@@ -242,7 +274,7 @@ pub struct OutputEntry {
 }
 
 impl OutputEntry {
-    /// An enabled VBAN entry at the network rate, no delay.
+    /// An enabled VBAN entry at the network rate, delay 0.
     pub fn vban(id: &str, name: &str, dest: VbanDest) -> Self {
         Self {
             id: id.to_string(),
@@ -250,7 +282,8 @@ impl OutputEntry {
             kind: OutputType::Vban,
             enabled: true,
             rate: RateChoice::Network,
-            delay_ms: 0,
+            delay_ms: 0.0,
+            hand_off_delay: false,
             gain_db: 0.0,
             vban: Some(dest),
             asio: None,
@@ -258,7 +291,7 @@ impl OutputEntry {
         }
     }
 
-    /// An enabled ASIO entry, no delay (its rate is the driver's).
+    /// An enabled ASIO entry, delay 0 (its rate is the driver's).
     pub fn asio(id: &str, name: &str, dest: AsioDest) -> Self {
         Self {
             id: id.to_string(),
@@ -266,7 +299,8 @@ impl OutputEntry {
             kind: OutputType::Asio,
             enabled: true,
             rate: RateChoice::Network,
-            delay_ms: 0,
+            delay_ms: 0.0,
+            hand_off_delay: false,
             gain_db: 0.0,
             vban: None,
             asio: Some(dest),
@@ -274,7 +308,7 @@ impl OutputEntry {
         }
     }
 
-    /// A Dante entry at the network rate, no delay.
+    /// A Dante entry at the network rate, delay 0.
     pub fn dante(id: &str, name: &str, dest: DanteDest) -> Self {
         Self {
             id: id.to_string(),
@@ -282,7 +316,8 @@ impl OutputEntry {
             kind: OutputType::Dante,
             enabled: true,
             rate: RateChoice::Network,
-            delay_ms: 0,
+            delay_ms: 0.0,
+            hand_off_delay: false,
             gain_db: 0.0,
             vban: None,
             asio: None,
@@ -299,7 +334,10 @@ pub enum Problem {
     BadCharacters,
     Duplicate,
     UnsupportedRate,
-    TooLarge,
+    /// #289 step 4: a delay outside 0 … 2500 ms.
+    DelayOutOfRange,
+    /// #334: a Dante latency outside 6 … 100 ms.
+    DanteLatencyOutOfRange,
     Missing,
     BadPort,
     OutOfRange,
@@ -320,7 +358,8 @@ impl Problem {
             Self::BadCharacters => "has a character that is not allowed",
             Self::Duplicate => "is used by an earlier entry",
             Self::UnsupportedRate => "must be \"network\" or 44100, 48000, 88200, 96000 or 192000",
-            Self::TooLarge => "is over 2000 ms",
+            Self::DelayOutOfRange => audio_delay::RANGE_EN,
+            Self::DanteLatencyOutOfRange => audio_delay::DANTE_RANGE_EN,
             Self::Missing => "is missing",
             Self::BadAddress => "must be an IPv4 address of this PC",
             Self::GainOutOfRange => "must be a number from -60 to +12 dB",
@@ -345,7 +384,8 @@ impl Problem {
             Self::UnsupportedRate => {
                 "musí byť podľa siete alebo 44100, 48000, 88200, 96000 či 192000 Hz"
             }
-            Self::TooLarge => "má viac ako 2000 ms",
+            Self::DelayOutOfRange => audio_delay::RANGE_SK,
+            Self::DanteLatencyOutOfRange => audio_delay::DANTE_RANGE_SK,
             Self::Missing => "chýba",
             Self::BadAddress => "musí byť IPv4 adresa tohto počítača",
             Self::GainOutOfRange => crate::output_gain::RANGE_SK,
@@ -377,6 +417,8 @@ pub(crate) fn field_sk(field: &'static str) -> &'static str {
         "asio" => "nastavenie ASIO",
         "asio.driver" => "ovládač",
         "asio.channels" => "kanály",
+        "dante.nic" => "sieťový adaptér",
+        "dante.latency_ms" => "latencia Dante",
         _ => field,
     }
 }
@@ -424,12 +466,12 @@ impl fmt::Display for ListError {
             Self::TooMany { count } => {
                 write!(
                     f,
-                    "audio_outputs has {count} entries (at most {MAX_OUTPUTS})"
+                    "{SETTING_AUDIO_OUTPUTS} has {count} entries (at most {MAX_OUTPUTS})"
                 )
             }
             Self::TooManyOfType { kind, count, max } => write!(
                 f,
-                "audio_outputs has {count} {} entries (at most {max})",
+                "{SETTING_AUDIO_OUTPUTS} has {count} {} entries (at most {max})",
                 kind.as_str()
             ),
             Self::Entry(e) => fmt::Display::fmt(e, f),
@@ -514,9 +556,17 @@ fn host_problem(host: &str) -> Option<Problem> {
 fn driver_problem(driver: &str) -> Option<Problem> {
     if driver.trim().is_empty() {
         Some(Problem::Empty)
-    } else if driver.chars().count() > MAX_DRIVER_NAME_LEN {
+    } else {
+        label_problem(driver, MAX_DRIVER_NAME_LEN)
+    }
+}
+
+/// A name Windows gave (a driver, a network adapter): at most `max`
+/// characters, no control character.
+fn label_problem(label: &str, max: usize) -> Option<Problem> {
+    if label.chars().count() > max {
         Some(Problem::TooLong)
-    } else if driver.chars().any(char::is_control) {
+    } else if label.chars().any(char::is_control) {
         Some(Problem::BadCharacters)
     } else {
         None
@@ -589,8 +639,8 @@ pub fn validate_entry(index: usize, e: &OutputEntry) -> Result<(), EntryError> {
     {
         return Err(err("rate", Problem::UnsupportedRate));
     }
-    if e.delay_ms > MAX_DELAY_MS {
-        return Err(err("delay_ms", Problem::TooLarge));
+    if !audio_delay::in_range(e.delay_ms) {
+        return Err(err("delay_ms", Problem::DelayOutOfRange));
     }
     if !crate::output_gain::in_range(e.gain_db) {
         return Err(err("gain_db", Problem::GainOutOfRange));
@@ -628,8 +678,20 @@ pub fn validate_entry(index: usize, e: &OutputEntry) -> Result<(), EntryError> {
             if let Some(p) = dante_name_problem(&d.device) {
                 return Err(err("dante.device", p));
             }
-            if let Some(p) = dante_ip_problem(&d.ip) {
+            let nic = d.nic();
+            if let Some(p) = nic.and_then(|n| label_problem(n, MAX_NIC_NAME_LEN)) {
+                return Err(err("dante.nic", p));
+            }
+            // #382: an adapter's name is enough; an address beside it must
+            // still be one.
+            let ip_optional = nic.is_some() && d.ip.is_empty();
+            if let Some(p) = dante_ip_problem(&d.ip).filter(|_| !ip_optional) {
                 return Err(err("dante.ip", p));
+            }
+            if d.latency_ms
+                .is_some_and(|ms| !audio_delay::dante_latency_in_range(ms))
+            {
+                return Err(err("dante.latency_ms", Problem::DanteLatencyOutOfRange));
             }
         }
     }
@@ -757,7 +819,7 @@ pub fn next_id(entries: &[OutputEntry]) -> String {
 pub fn new_vban(entries: &[OutputEntry]) -> OutputEntry {
     let id = next_id(entries);
     let n = id_number(&id).unwrap_or(1);
-    OutputEntry::vban(
+    let entry = OutputEntry::vban(
         &id,
         &format!("VBAN {n}"),
         VbanDest {
@@ -766,7 +828,16 @@ pub fn new_vban(entries: &[OutputEntry]) -> OutputEntry {
             stream_name: default_stream_name(),
             format: VbanSampleFormat::Int24,
         },
-    )
+    );
+    at_default_delay(entry)
+}
+
+/// A new entry as the dashboard adds it.
+fn at_default_delay(entry: OutputEntry) -> OutputEntry {
+    OutputEntry {
+        delay_ms: DEFAULT_DELAY_MS,
+        ..entry
+    }
 }
 
 /// The entry the dashboard's "add ASIO" creates: the driver it is given
@@ -775,7 +846,7 @@ pub fn new_vban(entries: &[OutputEntry]) -> OutputEntry {
 pub fn new_asio(entries: &[OutputEntry], driver: &str) -> OutputEntry {
     let id = next_id(entries);
     let n = id_number(&id).unwrap_or(1);
-    OutputEntry::asio(
+    let entry = OutputEntry::asio(
         &id,
         &format!("ASIO {n}"),
         AsioDest {
@@ -783,7 +854,8 @@ pub fn new_asio(entries: &[OutputEntry], driver: &str) -> OutputEntry {
             channels: [0, 1],
             loop_check: false,
         },
-    )
+    );
+    at_default_delay(entry)
 }
 
 /// The entry the dashboard's "add Dante" creates: switched off (#285: the
@@ -797,106 +869,20 @@ pub fn new_dante(entries: &[OutputEntry]) -> OutputEntry {
         DanteDest {
             device: "SongPlayer".to_string(),
             ip: String::new(),
+            nic: None,
+            latency_ms: None,
         },
     );
     entry.enabled = false;
-    entry
+    at_default_delay(entry)
 }
 
-/// The stored (0-based) ASIO channel of the dashboard's 1-based `shown`
-/// one. A shown 0 is no channel: it wraps to `u32::MAX`, which validation
-/// refuses ("musí byť 1 až 512"), and [`asio_channel_shown`] shows it as 0
-/// again (#233 review round 1: it read as channel 1 without a word).
-pub fn asio_channel_index(shown: u32) -> u32 {
-    shown.wrapping_sub(1)
-}
-
-/// The dashboard's 1-based form of a stored ASIO channel (the inverse of
-/// [`asio_channel_index`] for every `u32`).
-pub fn asio_channel_shown(index: u32) -> u32 {
-    index.wrapping_add(1)
-}
-
-/// The dashboard's line for an ASIO output that is not running (`state` is
-/// its Slovak state): the reason in Slovak, then the next try — none for a
-/// parked driver, which no try can open (only a restart helps; #233 review
-/// round 4).
-pub fn asio_waiting_text(
-    state: &str,
-    reason_code: Option<&str>,
-    retry_in_s: Option<f64>,
-) -> String {
-    let mut parts = vec![state.to_string()];
-    if let Some(code) = reason_code {
-        parts.push(asio_reason_sk(code).to_string());
-    }
-    if let Some(s) = retry_in_s
-        && reason_code != Some("parked")
-    {
-        parts.push(format!("ďalší pokus o {s:.0} s"));
-    }
-    parts.join(" · ")
-}
-
-/// Why the dashboard's "Pridať výstup ASIO" is off, or `None` when an ASIO
-/// output can be added: the driver list is still loading (an empty text),
-/// its read failed, or the box lists no driver (#233 review round 2: a row
-/// with no driver to pick would only be refused).
-pub fn asio_add_refusal(listed: Option<&[String]>, read_failed: bool) -> Option<&'static str> {
-    match listed {
-        Some([]) => Some("V systéme nie je žiadny ovládač ASIO"),
-        Some(_) => None,
-        None if read_failed => Some("Zoznam ovládačov ASIO sa nenačítal"),
-        None => Some(""),
-    }
-}
-
-/// The dashboard's driver choices for an ASIO entry, `(value, label)`: the
-/// box's listed drivers, then the entry's own driver when the list lacks
-/// it. That driver is marked "(nenájdený)" only when the list is KNOWN
-/// (`Some`); while it is unknown (not read yet, or its read failed) it is
-/// offered unmarked — the dashboard claims only what it was told (#225,
-/// #233 review round 1). An entry with no driver adds nothing.
-pub fn asio_driver_options(listed: Option<&[String]>, current: &str) -> Vec<(String, String)> {
-    let mut options: Vec<(String, String)> = listed
-        .unwrap_or_default()
-        .iter()
-        .map(|n| (n.clone(), n.clone()))
-        .collect();
-    if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
-        let label = match listed {
-            Some(_) => format!("{current} (nenájdený)"),
-            None => current.to_string(),
-        };
-        options.push((current.to_string(), label));
-    }
-    options
-}
-
-/// The Slovak reason of a waiting ASIO output, by the server's stable code
-/// (`sp-server` `asio_state::Reason::code`; its English text is the
-/// tooltip). An unknown code (a later version's) reads as such.
-pub fn asio_reason_sk(code: &str) -> &'static str {
-    match code {
-        "not_found" => "ovládač nie je v systéme",
-        "busy" => "ovládač používa iný program",
-        "refused" => "ovládač sa nedá použiť",
-        "failed" => "chyba ovládača",
-        "reset" => "ovládač sa reštartuje",
-        "rate_changed" => "ovládač zmenil frekvenciu",
-        "clock_lost" => "ovládač stratil hodinový signál",
-        "stalled" => "ovládač neodpovedá",
-        "windows_only" => "ASIO funguje len vo Windows",
-        "held" => "predchádzajúci výstup ešte neuvoľnil ovládač",
-        "parked" => "ovládač zamrzol — pomôže len reštart MediaPlayera",
-        "no_clock" => "ovládač nedáva hodiny — napr. DVS nebeží alebo chýbajú hodiny Dante PTP",
-        "clock_off_rate" => {
-            "karta neberie zvuk svojou frekvenciou — hodiny sa nedajú použiť (napr. SoundGrid bez siete)"
-        }
-        "host_down" => "zvukový proces ASIO (sp-audio-host) nebeží — MediaPlayer ho spúšťa znova",
-        _ => "neznámy dôvod",
-    }
-}
+#[path = "audio_outputs_asio_text.rs"]
+mod asio_text;
+pub use asio_text::{
+    asio_add_refusal, asio_channel_index, asio_channel_shown, asio_driver_options, asio_reason_sk,
+    asio_waiting_text,
+};
 
 /// The stream name as #210 put it on the wire (`vban_packet::stream_name_bytes`):
 /// its first 16 characters, each non-ASCII or control character as `_`.

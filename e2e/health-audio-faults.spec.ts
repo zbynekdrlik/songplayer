@@ -474,7 +474,7 @@ test("frames read as milliseconds at their output's rate", async ({ page, reques
     },
   ];
   const saved = await request.patch("/api/v1/settings", {
-    data: { audio_outputs: JSON.stringify(outputs), audio_network_rate: "96000" },
+    data: { audio_outputs_stamp: JSON.stringify(outputs), audio_network_rate: "96000" },
   });
   expect(saved.status()).toBe(204);
   await scenario(page, "recent");

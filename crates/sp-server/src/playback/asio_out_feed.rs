@@ -14,7 +14,9 @@
 //! When audio is missing there and the servo saw no deficit (a late or
 //! delayed output holds more than its floor), it is a fault counted with the
 //! hard re-centres (`Recentre::Missing`); nothing is inserted, the hole
-//! shortens the lag.
+//! shortens the lag. Sound after silence, and silence after sound, goes under
+//! the same fades on consecutive stamps too (the program's standby, a block
+//! that was none): neither is late, both step the sound.
 
 use tracing::warn;
 
@@ -28,7 +30,7 @@ use crate::playback::asrc_servo::{
 };
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::stat_window::WarnLimiter;
-use crate::playback::vban_packet::{VBAN_BLOCK_SAMPLES, VBAN_CHANNELS};
+use crate::playback::vban_packet::VBAN_CHANNELS;
 
 /// A hard re-centre as the worker keeps it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +101,8 @@ pub(super) fn conceal(
 pub(super) struct Fed {
     pub(super) due_100ns: i64,
     pub(super) latency_100ns: i64,
+    /// It was silence: sound after it, or it after sound, is a step.
+    pub(super) silent: bool,
 }
 
 /// `next` is the program right after `last`: a slot later, give or take half
@@ -172,13 +176,14 @@ pub(super) fn process(
     let next = Fed {
         due_100ns: block.due_100ns,
         latency_100ns,
+        silent: block.sound().is_none(),
     };
     let last = run.fed.replace(Fed {
         latency_100ns: latency_100ns + action.recentre_100ns,
         ..next
     });
     let jump = !last.is_some_and(|last| follows(last, next));
-    if jump {
+    if jump || last.is_some_and(|last| last.silent != next.silent) {
         run.splice.mute_change(run.asrc.change_frames());
     }
     let missing = jump
@@ -202,11 +207,7 @@ pub(super) fn process(
         std::cmp::Ordering::Less => run.splice.skip(frames.unsigned_abs() as usize),
         std::cmp::Ordering::Equal => {}
     }
-    let input = block
-        .samples
-        .as_deref()
-        .filter(|s| s.len() == VBAN_BLOCK_SAMPLES)
-        .unwrap_or(&run.zeros);
+    let input = block.sound().unwrap_or(&run.zeros);
     let resampled = match run.asrc.process(input) {
         Ok(r) => r,
         Err(e) => {

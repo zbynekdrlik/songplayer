@@ -588,6 +588,7 @@ def capture(args: argparse.Namespace) -> dict:
         locked=args.locked,
         late=late,
         time_error=SPOUT_TIME_ERROR if spout else POLL_TIME_ERROR,
+        moving_clock=args.moving_clock,
     )
     report["located"] = located.report() if located else None
     if args.video is None:
@@ -629,6 +630,12 @@ def main(argv: list[str] | None = None) -> int:
         "--locked",
         action="store_true",
         help="each video picture is one wall refresh (the wall's own signal)",
+    )
+    parser.add_argument(
+        "--moving-clock",
+        action="store_true",
+        help="the pictures are sent on a clock that steps (SP-program-MAX on"
+        " Arena's frames)",
     )
     parser.add_argument("--seconds", type=float, default=20.0)
     parser.add_argument(

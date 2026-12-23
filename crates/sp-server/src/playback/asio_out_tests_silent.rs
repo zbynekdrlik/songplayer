@@ -25,7 +25,7 @@ fn out() -> AsioOut {
             loop_check: false,
         },
     );
-    AsioOut::for_entry(&entry).unwrap()
+    AsioOut::for_entry(&fake::from_before(entry)).unwrap()
 }
 
 /// The program block due at `due_100ns`.

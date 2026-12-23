@@ -15,6 +15,10 @@
 //! itself, a `/32`, until an interface shows its prefix (#357: the NDI
 //! address watch reads the same set). With neither, nothing is refused.
 //!
+//! #382: an output that names its network adapter (`dante.nic`) instead has
+//! every subnet of that adapter refused, read from its current addresses
+//! (`dante_guard_leg.rs`); `sp.local` asks the same guard (`mdns::lan_ipv4`).
+//!
 //! This file is the pure part (CIDR, containment, the set); the live
 //! guard, the accept filter and the refresh task are in
 //! `dante_guard_live.rs`.
@@ -22,11 +26,13 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-use sp_core::audio_outputs::{OutputEntry, OutputType};
+use sp_core::audio_outputs::{DanteDest, OutputEntry, OutputType};
 
+#[path = "dante_guard_leg.rs"]
+pub mod leg;
 #[path = "dante_guard_live.rs"]
 mod live;
-pub use live::{DanteGuard, DanteRefusals, GuardedListener, Side, global, start};
+pub use live::{DanteGuard, DanteRefusals, GuardedListener, LanView, Side, current, global, start};
 
 /// The env variable naming the Dante subnet(s) (the same name the
 /// Presenter uses).
@@ -87,13 +93,45 @@ pub fn env_subnets(raw: Option<&str>) -> Result<Vec<Cidr>, String> {
     raw.map_or(Ok(Vec::new()), parse_list)
 }
 
-/// The configured addresses of the enabled Dante outputs.
-pub fn dante_ips(entries: &[OutputEntry]) -> Vec<Ipv4Addr> {
+/// The enabled Dante outputs' places.
+pub fn dante_dests(entries: &[OutputEntry]) -> Vec<DanteDest> {
     entries
         .iter()
         .filter(|e| e.enabled && e.kind == OutputType::Dante)
-        .filter_map(|e| e.dante.as_ref()?.ip.trim().parse().ok())
+        .filter_map(|e| e.dante.clone())
         .collect()
+}
+
+/// An `audio_outputs_stamp` text a settings write is about to store: refused when
+/// it newly names the LAN's own adapter (`leg::lan_nic`), whatever the entry's
+/// switch says. Interfaces that cannot be listed refuse nothing.
+#[cfg_attr(test, mutants::skip)] // glue: the stored list, the OS's interfaces and routes
+pub async fn check_names(pool: &sqlx::SqlitePool, text: &str) -> Result<(), String> {
+    let dests = |text: &str| -> Vec<DanteDest> {
+        let entries = crate::playback::audio_out_config::parse_stored(Some(text)).entries;
+        entries.into_iter().filter_map(|e| e.dante).collect()
+    };
+    let new = dests(text);
+    if new.iter().all(|d| d.nic().is_none()) {
+        return Ok(());
+    }
+    let key = sp_core::config::SETTING_AUDIO_OUTPUTS;
+    let stored = crate::db::models::get_setting(pool, key)
+        .await
+        .map_err(|e| format!("reading {key} failed: {e}"))?;
+    let stored = dests(&stored.unwrap_or_default());
+    let read = tokio::task::spawn_blocking(|| {
+        Some((current()?.adapters, crate::mdns::default_route_ipv4()))
+    });
+    let Ok(Some((ifaces, route))) = read.await else {
+        return Ok(());
+    };
+    match leg::lan_nic(&new, &stored, &ifaces, route) {
+        Some(nic) => Err(format!(
+            "dante.nic \"{nic}\" is this PC's LAN adapter (it holds the default route): the dashboard would be refused on it. Name the Dante adapter, or leave the name empty and give dante.ip"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The refused set: the env's subnets, then for every Dante output's

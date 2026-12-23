@@ -29,7 +29,7 @@ const asio = (
   rate: 96000,
   format: "Int32LSB",
   channels: 2,
-  delay_ms: 0,
+  delay_ms: 70.667,
   latency_ms: 70.7,
   blocks_sent: blocks,
   blocks_dropped: 0,
@@ -44,6 +44,7 @@ const asio = (
     hard_recentres: hard,
     resyncs,
     latency_ms: 70.7,
+    stamp_delay_ms: 70.667,
   },
   ...over,
 });

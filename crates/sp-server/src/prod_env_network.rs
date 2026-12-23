@@ -12,9 +12,11 @@
 //!    (`NetbiosOptions` 2), File and Printer Sharing (`ms_server`) and
 //!    Client for Microsoft Networks (`ms_msclient`) unbound.
 //!
-//! The Dante leg: the interface that holds the `ip` of an enabled `type:
-//! dante` audio output (`dante_guard::dante_ips`, the same rule the LAN
-//! services' guard uses). No such output = nothing judged.
+//! The Dante leg: the interface that holds the address of an enabled `type:
+//! dante` audio output, its `ip` or the address its named adapter holds now
+//! (`dante_guard::leg::legs`, over the same outputs as the LAN services'
+//! guard). No such output = nothing judged; a named adapter with no address
+//! is a problem of its own (`dante_leg_no_address`, #382).
 //!
 //! Where each fact comes from (nothing spawns a process,
 //! `prod_env_network_win.rs` only reads):
@@ -202,6 +204,8 @@ pub struct NetworkFacts {
     /// The enabled Dante outputs' addresses, each once (`None`: the outputs
     /// could not be read).
     pub dante_ips: Option<Vec<Ipv4Addr>>,
+    /// #382: the named adapters that hold none.
+    pub bare_nics: Vec<String>,
     pub interfaces: Option<Vec<NetIf>>,
     /// §6.1's physical adapters (WMI; `None`: not read).
     pub physical: Option<Vec<PhysicalNic>>,
@@ -217,6 +221,7 @@ impl Default for NetworkFacts {
     fn default() -> Self {
         Self {
             dante_ips: Some(Vec::new()),
+            bare_nics: Vec::new(),
             interfaces: None,
             physical: None,
             default_routes: None,
@@ -394,6 +399,7 @@ pub fn read(
     let legs = ips.iter().map(|&ip| leg(reg, raw, ip, errors)).collect();
     NetworkFacts {
         dante_ips: Some(ips),
+        bare_nics: Vec::new(), // `prod_env::run` adds them
         interfaces: raw.interfaces.clone().ok(),
         physical: None,
         default_routes: raw.default_routes.clone().ok(),
@@ -570,11 +576,11 @@ fn leg_problems(leg: &LegFacts, f: &NetworkFacts) -> Vec<NetProblem> {
 }
 
 /// Whether the PC has a Dante leg: an enabled Dante output names an
-/// address (the fact the two-network rules, the leg's carriers and #340's
+/// address or an adapter (the fact the two-network rules, the leg's carriers and #340's
 /// firewall rule are judged by). The outputs unread = not known = no (that
 /// is `unreadable:dante_outputs`, a problem of its own).
 pub fn has_leg(f: &NetworkFacts) -> bool {
-    f.dante_ips.as_ref().is_some_and(|ips| !ips.is_empty())
+    !f.bare_nics.is_empty() || f.dante_ips.as_ref().is_some_and(|ips| !ips.is_empty())
 }
 
 /// #255: the adapters that carry a Dante leg, by name (dstack
@@ -633,6 +639,8 @@ pub fn problems(f: &NetworkFacts) -> Vec<EnvProblem> {
         )),
         Some(_) => {}
     }
+    let bare = f.bare_nics.iter().cloned();
+    all.extend(bare.map(|nic| NetProblem::LegNoAddress { nic }));
     for leg in &f.legs {
         all.extend(leg_problems(leg, f));
     }
@@ -685,6 +693,7 @@ pub fn view(f: &NetworkFacts) -> TwoNetworksView {
             .dante_ips
             .as_ref()
             .map(|ips| ips.iter().map(Ipv4Addr::to_string).collect()),
+        bare_nics: f.bare_nics.clone(),
         physical_enabled: names(|i| i.enabled),
         physical_up: names(|i| i.enabled && i.up),
         default_routes: f.default_routes.as_ref().map(|routes| {
@@ -727,6 +736,7 @@ pub fn snv_example() -> NetworkFacts {
     };
     NetworkFacts {
         dante_ips: Some(vec![Ipv4Addr::new(10, 77, 7, 107)]),
+        bare_nics: Vec::new(),
         interfaces: Some(vec![
             nic(12, "{E4000000-0000-4000-8000-000000000004}", "Ethernet 4"),
             nic(8, "{18000000-0000-4000-8000-000000000008}", "Ethernet"),

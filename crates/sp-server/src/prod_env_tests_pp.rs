@@ -103,6 +103,7 @@ fn pp() -> EnvFacts {
     let mut facts = EnvFacts {
         network: NetworkFacts {
             dante_ips: Some(Vec::new()),
+            bare_nics: Vec::new(),
             interfaces: Some(vec![
                 nic(
                     7,

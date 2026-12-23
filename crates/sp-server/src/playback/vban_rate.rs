@@ -9,17 +9,11 @@
 //! untouched: no copy, no filter, the #210 bytes. A silent block still goes
 //! through the filter (its state stays continuous).
 //!
-//! The delay stays `rate / 60` frames (16.7 ms), the rubato `Fft` path's
-//! (ROZHODNUTÉ with camera-box, #285, 3.11.2026: the CG song's audio and its
-//! NDI video line up at the venue through that timing). The FIFO starts with
-//! `rate / 60` minus the converter's own delay frames of silence. The
-//! converter's delay is 2.67 ms at 96 kHz, so it never needs that whole
-//! budget.
-//!
-//! #289: with `audio_low_latency` on ([`VbanRateConverter::for_latency`])
-//! the FIFO starts empty: the delay is the converter's own
-//! (`Converter::delay_frames`, 2.67 ms at 96 kHz), never padded to
-//! `rate / 60`.
+//! The FIFO starts empty: the delay is the converter's own (2.7 ms at 96 kHz,
+//! [`conversion_delay_frames`]) and lies inside the entry's `delay_ms`
+//! (`vban_timing.rs`). Until #289 step 4 it was padded to `rate / 60` (the
+//! rubato `Fft` path's 16.7 ms); the seeding migration (`audio_out_seed.rs`)
+//! put that time into the entry.
 //!
 //! If dstack refuses the converter (never for a supported rate:
 //! `vban_rate_tests` builds each) the destination sends silence, and its VBAN
@@ -46,46 +40,19 @@ pub fn block_frames_at(rate_hz: u32) -> usize {
     (i64::from(rate_hz) / GENLOCK_GRID_FPS) as usize
 }
 
-/// The destination's conversion delay at `rate_hz`, frames of its rate:
-/// half a block (`rate / 60`, 16.7 ms), 0 at 48 kHz.
-pub fn fft_delay_frames(rate_hz: u32) -> usize {
-    if passes_through(rate_hz) {
-        0
-    } else {
-        block_frames_at(rate_hz) / 2
-    }
-}
-
-/// The silence the FIFO starts with: the destination's delay less the
-/// converter's own (never negative).
-pub fn fifo_prime_frames(rate_hz: u32, converter_delay: usize) -> usize {
-    fft_delay_frames(rate_hz).saturating_sub(converter_delay)
-}
-
-/// #289: the silence the FIFO starts with: [`fifo_prime_frames`] with
-/// `audio_low_latency` off, none with it on (the delay is then the
-/// converter's own).
-pub fn prime_frames(rate_hz: u32, converter_delay: usize, low_latency: bool) -> usize {
-    if low_latency {
-        0
-    } else {
-        fifo_prime_frames(rate_hz, converter_delay)
-    }
-}
-
-/// #289: the conversion delay of a destination at `rate_hz` with
-/// `audio_low_latency` on, frames of its rate, as its sender runs it: the
-/// converter's own delay plus the first block's top-up (260 frames =
-/// 2.708 ms at 96 kHz), 0 at 48 kHz. Measured once per rate on a real
-/// converter (one silent block) and kept, for the status's `latency_ms`.
-pub fn low_latency_delay_frames(rate_hz: u32) -> usize {
+/// The conversion's delay at `rate_hz`, frames of its rate, as an output's
+/// sender runs it: the converter's own plus the first block's top-up (260
+/// frames = 2.708 ms at 96 kHz), 0 at 48 kHz. Measured once per rate on a real
+/// converter (one silent block) and kept: a sender's schedule needs it before
+/// its first block.
+pub fn conversion_delay_frames(rate_hz: u32) -> usize {
     use std::sync::Mutex;
     static MEASURED: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
     let mut measured = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&(_, frames)) = measured.iter().find(|(r, _)| *r == rate_hz) {
         return frames;
     }
-    let mut converter = VbanRateConverter::for_latency(rate_hz, true);
+    let mut converter = VbanRateConverter::new(rate_hz);
     converter.convert(None);
     let frames = converter.delay_frames();
     measured.push((rate_hz, frames));
@@ -105,11 +72,8 @@ struct Conversion {
     /// What [`VbanRateConverter::convert`] gives: `out_frames`, interleaved.
     out: Vec<f32>,
     out_frames: usize,
-    /// The silence the FIFO started with, frames (#289: and every top-up).
-    primed: usize,
-    /// #289 (`audio_low_latency` on): a FIFO short of a block is topped up
-    /// with leading silence instead of sending silence for the block.
-    top_up: bool,
+    /// The silence put in front of a FIFO short of a block, frames.
+    topped_up: usize,
 }
 
 /// One destination's converter (owned by its VBAN thread's sender).
@@ -119,16 +83,8 @@ pub struct VbanRateConverter {
 }
 
 impl VbanRateConverter {
-    /// The converter of a destination at `rate_hz`, padded to `rate / 60`
-    /// (#285's timing, `audio_low_latency` off).
+    /// The converter of a destination at `rate_hz`.
     pub fn new(rate_hz: u32) -> Self {
-        Self::for_latency(rate_hz, false)
-    }
-
-    /// #289: the converter of a destination at `rate_hz`: padded to
-    /// `rate / 60` with `low_latency` off ([`VbanRateConverter::new`]), else
-    /// only the converter's own delay ([`prime_frames`]).
-    pub fn for_latency(rate_hz: u32, low_latency: bool) -> Self {
         if passes_through(rate_hz) {
             return Self {
                 conversion: None,
@@ -143,7 +99,7 @@ impl VbanRateConverter {
             Fixed::Input,
         ) {
             Ok(converter) => Self {
-                conversion: Some(Conversion::of(converter, rate_hz, low_latency)),
+                conversion: Some(Conversion::of(converter, rate_hz)),
                 failed: None,
             },
             Err(e) => Self::refused(&e.to_string()),
@@ -165,11 +121,20 @@ impl VbanRateConverter {
     }
 
     /// The conversion's delay, frames at the destination's rate (0 at
-    /// 48 kHz): the FIFO's starting silence plus the converter's own.
+    /// 48 kHz): the converter's own plus the FIFO's top-ups.
     pub fn delay_frames(&self) -> usize {
         self.conversion
             .as_ref()
-            .map_or(0, |c| c.converter.delay_frames() + c.primed)
+            .map_or(0, |c| c.converter.delay_frames() + c.topped_up)
+    }
+
+    /// The frames at the start of the next block that a change of the program
+    /// there can be heard in: what the FIFO still holds and the filter's whole
+    /// window, both sides of its delay (0 at 48 kHz).
+    pub fn change_frames(&self) -> usize {
+        self.conversion.as_ref().map_or(0, |c| {
+            c.fifo.len() / VBAN_CHANNELS + 2 * c.converter.delay_frames()
+        })
     }
 
     /// Why the converter could not be built (the destination sends silence).
@@ -188,12 +153,10 @@ impl VbanRateConverter {
 }
 
 impl Conversion {
-    fn of(converter: Converter, rate_hz: u32, low_latency: bool) -> Self {
+    fn of(converter: Converter, rate_hz: u32) -> Self {
         let max_out = converter.output_frames_max();
         let out_frames = block_frames_at(rate_hz);
-        let primed = prime_frames(rate_hz, converter.delay_frames(), low_latency);
-        let mut fifo = VecDeque::with_capacity((primed + out_frames + max_out) * VBAN_CHANNELS);
-        fifo.extend(std::iter::repeat_n(0.0f32, primed * VBAN_CHANNELS));
+        let fifo = VecDeque::with_capacity((out_frames + max_out) * VBAN_CHANNELS);
         Self {
             converter,
             input: vec![0.0; VBAN_BLOCK_SAMPLES],
@@ -202,8 +165,7 @@ impl Conversion {
             fifo,
             out: vec![0.0; out_frames * VBAN_CHANNELS],
             out_frames,
-            primed,
-            top_up: low_latency,
+            topped_up: 0,
         }
     }
 
@@ -231,17 +193,14 @@ impl Conversion {
         }
         let want = self.out_frames * VBAN_CHANNELS;
         if self.fifo.len() < want {
-            if !self.top_up {
-                return None;
-            }
-            // #289: the converter's first call gives a few frames under a
+            // The converter's first call gives a few frames under a
             // block (4 at 96 kHz); the FIFO starts empty, so that shortfall
             // is put in front once, as silence, and counted in the delay.
             let missing = want - self.fifo.len();
             for _ in 0..missing {
                 self.fifo.push_front(0.0);
             }
-            self.primed += missing / VBAN_CHANNELS;
+            self.topped_up += missing / VBAN_CHANNELS;
         }
         for (o, x) in self.out.iter_mut().zip(self.fifo.drain(..want)) {
             *o = x;

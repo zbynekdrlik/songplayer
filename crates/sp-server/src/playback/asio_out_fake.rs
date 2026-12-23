@@ -51,6 +51,15 @@ pub(crate) fn dvs(rate: f64) -> Opened {
     }
 }
 
+/// `entry` as one from before #289 step 4, its device not opened since: its
+/// servo aims at the two slots + its delay.
+pub(crate) fn from_before(entry: OutputEntry) -> OutputEntry {
+    OutputEntry {
+        hand_off_delay: true,
+        ..entry
+    }
+}
+
 impl FakeDevice {
     /// A driver whose opens answer `opens` in turn, then open at 96 kHz.
     pub fn answering(opens: Vec<Result<Opened, Reason>>) -> Self {

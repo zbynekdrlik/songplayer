@@ -13,6 +13,7 @@ import {
   EXIT_INCOMPLETE,
   EXIT_NOTHING_DECODED,
   EXIT_USAGE,
+  MAX_CLOCK_MOVES,
   ArenaLayer,
   WallFramesReport,
   coveringLayers,
@@ -397,4 +398,27 @@ test.describe("refreshRateFailures", () => {
       expect(refreshRateFailures(60, none)[0]).toContain("cannot be checked");
     }
   });
+});
+
+/** #272, 23.12.2026: the sends follow Arena's clock, which steps. */
+function movedTake(clockMoves: number, slips = 0): WallFramesReport {
+  const report = slips > 0 ? slipTake(slips, 0) : clean();
+  report.refreshes = { ...report.refreshes!, clock_moves: clockMoves };
+  return report;
+}
+
+test("a few steps of the clock the sends follow pass, alone or beside slips (#272)", () => {
+  expect(MAX_CLOCK_MOVES).toBe(4);
+  expect(wallFramesFailures("wall-25", EXIT_CLEAN, movedTake(4))).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, movedTake(4, 3))).toEqual([]);
+});
+
+test("sends that move again and again fail, clean verdict or not (#272)", () => {
+  for (const [code, report] of [
+    [EXIT_CLEAN, movedTake(5)],
+    [EXIT_DEFECTS, movedTake(5, 1)],
+  ] as const) {
+    const failures = wallFramesFailures("wall-25", code, report);
+    expect(failures.join()).toContain("moved 5 times");
+  }
 });

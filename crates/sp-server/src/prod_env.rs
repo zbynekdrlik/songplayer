@@ -502,14 +502,24 @@ pub async fn next_check(
     }
 }
 
-/// The enabled Dante outputs' addresses (`dante_guard::dante_ips`), or why
-/// the audio outputs could not be read.
-#[cfg_attr(test, mutants::skip)] // glue: the DB read; the rule is `dante_guard::dante_ips`
-async fn dante_ips(pool: &sqlx::SqlitePool) -> Result<Vec<Ipv4Addr>, String> {
-    match crate::playback::audio_out_config::load(pool).await {
-        Ok(settings) => Ok(crate::dante_guard::dante_ips(&settings.entries)),
-        Err(e) => Err(format!("the audio outputs could not be read: {e}")),
+/// The enabled Dante outputs' addresses now and the named adapters that hold
+/// none (`dante_guard::leg::legs`), or why the audio outputs, or the PC's
+/// addresses an adapter's name needs, could not be read.
+#[cfg_attr(test, mutants::skip)] // glue: the DB and interface reads; the rule is `leg::legs`
+async fn dante_legs(pool: &sqlx::SqlitePool) -> Result<(Vec<Ipv4Addr>, Vec<String>), String> {
+    let settings = crate::playback::audio_out_config::load(pool)
+        .await
+        .map_err(|e| format!("the audio outputs could not be read: {e}"))?;
+    let outputs = crate::dante_guard::dante_dests(&settings.entries);
+    if outputs.iter().all(|d| d.nic().is_none()) {
+        return Ok((crate::dante_guard::leg::typed_ips(&outputs), Vec::new()));
     }
+    let now = tokio::task::spawn_blocking(crate::dante_guard::current).await;
+    let view = now
+        .map_err(|e| e.to_string())
+        .and_then(|view| view.ok_or_else(|| "the PC's addresses cannot be listed".to_string()))
+        .map_err(|e| format!("the Dante output's network adapter could not be read: {e}"))?;
+    Ok(crate::dante_guard::leg::legs(&outputs, &view.adapters))
 }
 
 /// The platform's reads: Windows reads the facts (`prod_env_win.rs`).
@@ -537,8 +547,14 @@ pub async fn run(pool: sqlx::SqlitePool, mut shutdown: tokio::sync::broadcast::R
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                let dante = dante_ips(&pool).await;
-                let check = next_check(platform.as_mut(), READ_BOUND, dante).await;
+                let (dante, bare_nics) = match dante_legs(&pool).await {
+                    Ok((ips, bare)) => (Ok(ips), bare),
+                    Err(why) => (Err(why), Vec::new()),
+                };
+                let mut check = next_check(platform.as_mut(), READ_BOUND, dante).await;
+                if let Check::Read(facts) = &mut check {
+                    facts.network.bare_nics = bare_nics;
+                }
                 apply(global(), &mut reporter, &check, chrono::Utc::now().timestamp_millis());
             }
             _ = shutdown.recv() => break,

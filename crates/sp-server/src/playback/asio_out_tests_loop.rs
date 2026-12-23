@@ -30,7 +30,7 @@ fn out(loop_check: bool) -> AsioOut {
             loop_check,
         },
     );
-    AsioOut::for_entry(&entry).unwrap()
+    AsioOut::for_entry(&fake::from_before(entry)).unwrap()
 }
 
 fn block(k: i64) -> ProgramBlock {

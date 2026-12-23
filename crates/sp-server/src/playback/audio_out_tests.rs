@@ -162,22 +162,59 @@ fn the_vban_state_table() {
     );
 }
 
+/// #289 step 4: the latency shown is the delay the output plays at; one too
+/// short plays at the least one and its note says so, whether it runs or not.
 #[test]
-fn a_vban_outputs_latency_is_the_send_budget_the_delay_and_the_converter() {
-    assert!((vban_latency_ms_at(0, 48_000, false) - 66.6666).abs() < 1e-3);
-    assert!((vban_latency_ms_at(40, 48_000, false) - 106.6666).abs() < 1e-3);
-    assert!((vban_latency_ms_at(0, 96_000, false) - (66.6666 + 16.6667)).abs() < 1e-3);
-    assert!((vban_latency_ms_at(10, 44_100, false) - (66.6666 + 10.0 + 16.6667)).abs() < 1e-3);
+fn a_vban_outputs_latency_is_its_delay_or_the_least_one_with_a_note() {
+    let of = |delay_ms: f64, rate: u32| {
+        let mut e = entry("out-1");
+        e.delay_ms = delay_ms;
+        e.rate = RateChoice::Fixed(rate);
+        let out = VbanOut::for_entry(&e, 48_000).unwrap();
+        let running = RunningOutput {
+            sink: Some(OutputSink::Vban(Arc::new(out))),
+            ..RunningOutput {
+                entry: e,
+                built_rate: rate,
+                sink: None,
+                error: None,
+            }
+        };
+        let idle = RunningOutput {
+            sink: None,
+            ..running.clone()
+        };
+        let s = running.status(48_000);
+        let i = idle.status(48_000);
+        assert_eq!(
+            (s.latency_ms, s.min_delay_ms, &s.note),
+            (i.latency_ms, i.min_delay_ms, &i.note)
+        );
+        (s.delay_ms, s.latency_ms, s.min_delay_ms, s.note)
+    };
+    assert_eq!(of(66.667, 48_000), (66.667, 66.667, Some(15.0), None));
+    assert_eq!(of(83.333, 96_000), (83.333, 83.333, Some(17.708), None));
+    // The seed of the low-latency switch at 96 kHz: no shorter delay.
+    assert_eq!(of(17.708, 96_000).3, None);
+    assert_eq!(
+        of(3.0, 48_000),
+        (
+            3.0,
+            15.0,
+            Some(15.0),
+            Some("delay_ms 3 is less than this output can play: it plays at 15 ms".into())
+        )
+    );
 }
 
 #[test]
 fn the_status_lists_every_entry_in_list_order() {
     let format = VbanFormat::new(96_000, VbanSampleFormat::Int24).unwrap();
-    let out = Arc::new(VbanOut::for_destination(format, 0));
+    let out = Arc::new(VbanOut::for_destination(format, 103.333));
     out.set_config(active_config(&["127.0.0.1:6980"]));
     let mut fast = entry("out-1");
     fast.rate = RateChoice::Fixed(96_000);
-    fast.delay_ms = 20;
+    fast.delay_ms = 103.333;
     let mut off = entry("out-2");
     off.enabled = false;
     let mut broken = entry("out-3");
@@ -212,8 +249,8 @@ fn the_status_lists_every_entry_in_list_order() {
     assert_eq!(st[0].name, "out-1");
     assert!(st[0].enabled);
     assert_eq!(st[0].state, STATE_OPENING, "no thread off Windows");
-    assert_eq!((st[0].channels, st[0].delay_ms), (2, 20));
-    assert!((st[0].latency_ms - (66.6666 + 20.0 + 16.6667)).abs() < 1e-3);
+    assert_eq!((st[0].channels, st[0].delay_ms), (2, 103.333));
+    assert!((st[0].latency_ms - 103.333).abs() < 1e-3);
     // #289 step 0: a VBAN receiver's buffer is no device SongPlayer reads.
     assert_eq!(st[0].device_latency_ms, None);
     assert_eq!(
@@ -348,7 +385,7 @@ fn the_status_notes_a_driver_rate_off_the_network_rate() {
             at96.channels,
             at96.delay_ms
         ),
-        ("out-3", "DVS", 2, 0)
+        ("out-3", "DVS", 2, 0.0)
     );
     assert_eq!(
         at96.note.as_deref(),
@@ -528,7 +565,7 @@ fn every_vban_reason_code_has_its_dashboard_text() {
 fn a_refused_rate_converter_makes_the_output_wait_with_its_reason() {
     let out = Arc::new(VbanOut::for_destination(
         VbanFormat::new(96_000, VbanSampleFormat::Int24).unwrap(),
-        0,
+        85.0,
     ));
     out.set_config(active_config(&["10.0.0.1:6980"]));
     let _sender = VbanSender::with_converter(&out, VbanRateConverter::refused("no FFT plan"));
@@ -564,7 +601,8 @@ fn a_waiting_vban_output_names_its_reason_code() {
 }
 
 /// #289 step 3: the hand-off's instant reaches every running VBAN output,
-/// whose line shows the margin (66.7 ms at the boundary); one with no sink
+/// whose line shows the margin until its first packet (two slots less the
+/// 5 ms hold at the boundary); one with no sink
 /// shows none.
 #[test]
 fn every_vban_output_shows_the_margin_of_the_hand_off() {
@@ -586,5 +624,5 @@ fn every_vban_output_shows_the_margin_of_the_hand_off() {
         .iter()
         .map(|o| o.margin_us.map(|m| m.p50))
         .collect();
-    assert_eq!(margins, [Some(66_666), None]);
+    assert_eq!(margins, [Some(61_666), None]);
 }

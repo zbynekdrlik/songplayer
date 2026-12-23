@@ -31,7 +31,7 @@ fn an_empty_store_shows_every_default() {
 #[test]
 fn the_config_shows_what_songplayer_plays() {
     let all = stored(&[
-        ("audio_outputs", TWO_OUTPUTS),
+        ("audio_outputs_stamp", TWO_OUTPUTS),
         ("program_ndi_gain_db", "-6"),
         ("presentation_gain_db", "99"),
         ("audio_fx_profile", " PP "),
@@ -54,7 +54,7 @@ fn the_config_shows_what_songplayer_plays() {
 /// An output's group is titled by its name: the form shows that, not the id.
 #[test]
 fn an_outputs_schema_is_titled_by_its_name() {
-    let schema = tree(&stored(&[("audio_outputs", TWO_OUTPUTS)])).schema();
+    let schema = tree(&stored(&[("audio_outputs_stamp", TWO_OUTPUTS)])).schema();
     let text = serde_json::to_string(&schema).unwrap();
     assert!(
         text.contains(r#""out-4":{"title":"Dante","type":"object""#),
@@ -116,7 +116,7 @@ fn changes(stored: &HashMap<String, String>, from: &str, to: &str) -> Vec<Change
 
 #[test]
 fn a_change_of_an_output_writes_the_whole_list_with_only_that_changed() {
-    let all = stored(&[("audio_outputs", TWO_OUTPUTS)]);
+    let all = stored(&[("audio_outputs_stamp", TWO_OUTPUTS)]);
     let on = changes(
         &all,
         r#""enabled":false,"gain_db":-20.5"#,
@@ -127,12 +127,12 @@ fn a_change_of_an_output_writes_the_whole_list_with_only_that_changed() {
     let expected = TWO_OUTPUTS
         .replace(r#""enabled":false"#, r#""enabled":true"#)
         .replace(r#""gain_db":-20.5,"#, "");
-    assert_eq!(out["audio_outputs"], expected);
+    assert_eq!(out["audio_outputs_stamp"], expected);
 }
 
 #[test]
 fn every_other_change_writes_its_own_setting_alone() {
-    let all = stored(&[("audio_outputs", TWO_OUTPUTS)]);
+    let all = stored(&[("audio_outputs_stamp", TWO_OUTPUTS)]);
     let of = |from: &str, to: &str| writes(&all, &changes(&all, from, to)).unwrap();
     for (from, to, key, value) in [
         (
@@ -166,7 +166,7 @@ fn every_other_change_writes_its_own_setting_alone() {
 #[test]
 fn an_unreadable_stored_output_blocks_a_change_of_the_outputs_only() {
     let list = TWO_OUTPUTS.replace("]", r#",{"id":"out-9","type":"new"}]"#);
-    let all = stored(&[("audio_outputs", &list)]);
+    let all = stored(&[("audio_outputs_stamp", &list)]);
     let why = writes(&all, &changes(&all, "-20.5", "1")).unwrap_err();
     assert!(
         why.starts_with(
@@ -184,7 +184,7 @@ fn a_list_the_settings_would_refuse_is_refused_with_its_field() {
     let vban = r#""type":"vban","vban":{"host":"h","port":6980}"#;
     let list =
         format!(r#"[{{"id":"out-1","name":"a",{vban}}},{{"id":"out-2","name":"b",{vban}}}]"#);
-    let all = stored(&[("audio_outputs", &list)]);
+    let all = stored(&[("audio_outputs_stamp", &list)]);
     let asked = changes(
         &all,
         r#""name":"a","enabled":true"#,

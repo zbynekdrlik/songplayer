@@ -56,6 +56,9 @@ pub struct WireStatus {
     /// #289 step 0; none from a host that predates it.
     #[serde(default)]
     pub device_latency_ms: Option<f64>,
+    /// #289 step 4.
+    pub stamp_delay_ms: Option<f64>,
+    pub min_delay_ms: Option<f64>,
     pub offset_ms: f64,
     pub slew_eta_s: Option<f64>,
     pub underruns: u64,
@@ -195,6 +198,8 @@ impl WireSnapshot {
                 locked: t.locked,
                 latency_ms: finite(t.latency_ms),
                 device_latency_ms: t.device_latency_ms.map(finite),
+                stamp_delay_ms: t.stamp_delay_ms.map(finite),
+                min_delay_ms: t.min_delay_ms.map(finite),
                 offset_ms: finite(t.offset_ms),
                 slew_eta_s: t.slew_eta_s.map(finite),
                 underruns: t.underruns,
@@ -250,6 +255,8 @@ impl WireSnapshot {
                 locked: t.locked,
                 latency_ms: t.latency_ms,
                 device_latency_ms: t.device_latency_ms,
+                stamp_delay_ms: t.stamp_delay_ms,
+                min_delay_ms: t.min_delay_ms,
                 offset_ms: t.offset_ms,
                 slew_eta_s: t.slew_eta_s,
                 underruns: t.underruns,

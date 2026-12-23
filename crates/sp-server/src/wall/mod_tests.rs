@@ -344,7 +344,20 @@ fn the_wall_reads_spawn_no_process_and_only_the_guard_ends_one() {
         "/connect",
         "/trigger",
     ];
+    // #414: the one message sent is the empty one, which asks a window whether
+    // it answers and does nothing in it: one import and one call of it.
+    let empty_message = [
+        "SendMessageTimeoutW, WM_NULL,",
+        "SendMessageTimeoutW(\n                    hwnd,\n                    WM_NULL,",
+    ];
     for (file, text) in sources {
+        let mut text = text.replace("\r\n", "\n");
+        if file == "win.rs" {
+            for allowed in empty_message {
+                assert_eq!(text.matches(allowed).count(), 1, "{file}: {allowed}");
+                text = text.replace(allowed, "");
+            }
+        }
         for word in banned {
             assert!(!text.contains(word), "{file} uses {word}");
         }

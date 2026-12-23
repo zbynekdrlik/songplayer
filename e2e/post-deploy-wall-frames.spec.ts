@@ -135,7 +135,7 @@ interface Take {
 }
 
 /** One Spout take of `sender` on `fps`'s clip, so two can read the same span. */
-function take(sender: string, fps: number): Promise<Take> {
+function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take> {
   const args = [
     READER,
     "--fps",
@@ -146,6 +146,7 @@ function take(sender: string, fps: number): Promise<Take> {
     REFRESH_HZ,
     "--seconds",
     String(TAKE_S),
+    ...(onArenasClock ? ["--moving-clock"] : []),
   ];
   return new Promise((resolve) => {
     const child = spawn(PYTHON, args, {
@@ -178,6 +179,7 @@ function logTake(label: string, result: Take): void {
       `boundaries ${r?.boundaries ?? "-"}, judged ${r?.refreshes?.judged ?? "-"}, ` +
       `uneven ${r?.refreshes?.uneven ?? "-"} ${JSON.stringify(r?.refreshes?.uneven_boundaries ?? [])}, ` +
       `unresolved ${r?.refreshes?.unresolved ?? "-"}, inconsistent ${r?.refreshes?.inconsistent ?? "-"}, ` +
+      `clock moves ${r?.refreshes?.clock_moves ?? "-"}, ` +
       `unverified steps ${r?.unverified?.steps ?? "-"}, ` +
       `jumps back ${r?.jumps_back ?? "-"}, ` +
       `lost ${r?.lost_frames ?? "-"}, lost boundaries ${r?.lost_boundaries ?? "-"} ` +
@@ -328,8 +330,9 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       const again = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
       expect(again.status(), `POST /api/v1/test-item/start ${clip.name} (take 2)`).toBe(204);
       await waitOnAir(request, clip.row);
+      const onArenasClock = (await program(request)).max?.arena?.grid === "arena";
       const senderFrom = Date.now();
-      const input = await take(INPUT_SENDER, clip.fps);
+      const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
       logTake(`${clip.name} sender`, input);
       failures.push(...wallFramesFailures(`${clip.name} sender`, input.code, input.report));
       const senderTo = Date.now();

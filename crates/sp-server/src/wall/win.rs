@@ -20,8 +20,9 @@
 //! - Arena's top-level windows (`EnumWindows`);
 //! - #254, for the guard: an Arena process's start and CPU time
 //!   (`GetProcessTimes` on a handle opened for limited query only) and
-//!   whether a visible window of it does not answer (`IsHungAppWindow`,
-//!   which sends nothing to it).
+//!   whether a visible window of it does not answer an empty message
+//!   (`WM_NULL`) within [`ANSWER_MS`] (#414: `IsHungAppWindow`, read
+//!   before, said nothing of a suspended Arena).
 //!
 //! Nothing spawns a process and nothing on the box is changed (the guard's
 //! one act is `guard_win.rs`'s, never this file's). Every
@@ -68,6 +69,10 @@ const MAX_PROCESSES: usize = 16_384;
 
 /// The longest window title read, in UTF-16 units.
 const TITLE_UNITS: usize = 512;
+
+/// How long a window has to answer an empty message, milliseconds. The guard
+/// acts only after 30 s of no answer with no CPU time spent (`guard.rs`).
+const ANSWER_MS: u32 = 1_000;
 
 /// The NVAPI entry points the check calls, from one loaded `nvapi64.dll`.
 struct Nvapi {
@@ -518,20 +523,37 @@ impl WallReader for WinReader {
 
     #[cfg_attr(test, mutants::skip)] // Windows glue
     fn hung(&self, pid: u32) -> Result<bool, String> {
+        use windows_sys::Win32::Foundation::{ERROR_TIMEOUT, GetLastError, SetLastError};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible,
+            GetWindowThreadProcessId, IsWindowVisible, SMTO_BLOCK, SMTO_ERRORONEXIT,
+            SendMessageTimeoutW, WM_NULL,
         };
         for hwnd in top_level_windows()? {
             let mut owner = 0_u32;
             // SAFETY: `hwnd` came from EnumWindows (a window closed since
             // answers 0); `owner` outlives the call.
             unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
-            // SAFETY: as above. IsHungAppWindow reads how long the window's
-            // thread has not taken a message; it sends nothing to it.
-            if owner == pid
-                && unsafe { IsWindowVisible(hwnd) } != 0
-                && unsafe { IsHungAppWindow(hwnd) } != 0
-            {
+            // SAFETY: as above.
+            if owner != pid || unsafe { IsWindowVisible(hwnd) } == 0 {
+                continue;
+            }
+            // SAFETY: as above. WM_NULL does nothing in its window; the last
+            // error is cleared first, so a failure with none reads 0.
+            let (answered, error) = unsafe {
+                SetLastError(0);
+                let answered = SendMessageTimeoutW(
+                    hwnd,
+                    WM_NULL,
+                    0,
+                    0,
+                    SMTO_BLOCK | SMTO_ERRORONEXIT,
+                    ANSWER_MS,
+                    std::ptr::null_mut(),
+                );
+                (answered, GetLastError())
+            };
+            // Any other failure is a window closed meanwhile.
+            if answered == 0 && error == ERROR_TIMEOUT {
                 return Ok(true);
             }
         }

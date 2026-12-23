@@ -126,7 +126,7 @@ fn fields(node: &Node, path: &str, out: &mut Vec<(String, String)>) {
 fn the_docs_config_fields_are_the_configs_with_their_ranges() {
     let mut served = Vec::new();
     fields(
-        &tree(&stored(&[("audio_outputs", TWO_OUTPUTS)])),
+        &tree(&stored(&[("audio_outputs_stamp", TWO_OUTPUTS)])),
         "",
         &mut served,
     );

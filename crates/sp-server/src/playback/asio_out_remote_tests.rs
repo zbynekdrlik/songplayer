@@ -15,7 +15,7 @@ fn spec() -> AsioSpec {
         id: "out-2".into(),
         driver: "Waves SoundGrid".into(),
         channels: [3, 4],
-        delay_ms: 250,
+        delay: OutputDelay::HandOff(250.0),
         loop_check: true,
         network_rate: Some(96_000),
     }
@@ -28,13 +28,11 @@ fn an_output_gives_back_the_spec_it_was_built_from() {
     let out = AsioOut::from_spec(&spec());
     assert_eq!(out.spec(), spec());
     assert_eq!(out.id(), "out-2");
-    // Its delay adds to the servo's target: two slots + 250 ms.
-    assert_eq!(out.target_100ns(), 666_666 + 2_500_000);
-    let zero = AsioOut::from_spec(&AsioSpec {
-        delay_ms: 0,
+    let stamp = AsioSpec {
+        delay: OutputDelay::Stamp(84.312),
         ..spec()
-    });
-    assert_eq!(zero.spec().delay_ms, 0);
+    };
+    assert_eq!(AsioOut::from_spec(&stamp).spec(), stamp);
 }
 
 fn running_status() -> AsioStatus {
@@ -85,6 +83,30 @@ fn the_hosts_report_is_the_outputs_status_with_both_sides_drops() {
         ("running", None, 41, 9)
     );
     assert_eq!(s.status, running_status());
+}
+
+/// The host found an old entry's delay from the stamp: SongPlayer's side
+/// takes it over, so a restarted host is asked for the same instant; a
+/// later report changes no delay that already counts from the stamp.
+#[test]
+fn a_delay_the_host_settled_is_this_sides_too() {
+    let out = AsioOut::from_spec(&spec());
+    let report = |stamp_delay_ms| AsioSnapshot {
+        state: "running",
+        reason: None,
+        status: AsioStatus {
+            stamp_delay_ms,
+            ..running_status()
+        },
+        blocks_sent: 1,
+        blocks_dropped: 0,
+    };
+    out.apply_remote(report(None));
+    assert_eq!(out.delay(), OutputDelay::HandOff(250.0));
+    out.apply_remote(report(Some(334.312)));
+    assert_eq!(out.spec().delay, OutputDelay::Stamp(334.312));
+    out.apply_remote(report(Some(90.0)));
+    assert_eq!(out.delay(), OutputDelay::Stamp(334.312));
 }
 
 /// A host that is down: waiting, `host_down`, no next try shown, the run's
