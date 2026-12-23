@@ -35,11 +35,12 @@ jobs:
           New-Item $key -Force | Out-Null
           New-ItemProperty $key DumpFolder -Value 'C:\dumps' -PropertyType ExpandString -Force | Out-Null
           New-ItemProperty $key DumpType -Value 1 -PropertyType DWord -Force | Out-Null
-          cargo test -p sp-keeper children
-          Start-Sleep 5
-          $dumps = @(Get-ChildItem C:\dumps -Filter *.dmp)
-          $dumps | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
-          if ($dumps.Count -lt 1 -or $dumps[0].Length -lt 1000) { throw 'no dump' }
+          New-Item -ItemType Directory -Force C:\dumps | Out-Null
+          Get-Service WerSvc | Format-List Status, StartType
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' | Format-List
+          Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -ErrorAction SilentlyContinue | Format-List
+          cargo test -p sp-keeper --test crash_dump_probe -- --nocapture
+          exit $LASTEXITCODE
       - name: Sockets a child gets
         if: ${{ !cancelled() }}
         run: cargo test -p sp-server --no-fail-fast --test child_sockets --test dstack_sockets_probe
