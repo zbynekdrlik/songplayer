@@ -172,8 +172,9 @@ a restart, inform the user.
 
 Never `taskkill /F /IM MediaPlayer.exe` (the app's exe since #361, `SongPlayer.exe`
 before) without explicit user approval. Force-
-killing SongPlayer can send the wall dark mid-event. Use the graceful stop
-endpoint or ask the user to restart.
+killing SongPlayer can send the wall dark mid-event. A killed one comes back by
+itself after 2 s (`.claude/rules/restart.md`); to keep it down, end
+`sp-keeper.exe` first or use tray Exit.
 
 Exception: when user has explicitly stated win-resolume is dedicated for dev
 (no event running), restart-class actions can proceed without per-call approval.
