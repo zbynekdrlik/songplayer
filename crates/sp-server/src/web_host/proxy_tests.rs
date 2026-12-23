@@ -365,3 +365,13 @@ async fn a_small_packet_is_sent_at_once() {
     quick(&stream);
     assert!(stream.nodelay().unwrap());
 }
+
+#[test]
+fn only_the_first_stranger_is_logged() {
+    let seen = AtomicBool::new(false);
+    assert!(!first_stranger(&seen, &Ok(true)));
+    assert!(first_stranger(&seen, &Ok(false)));
+    assert!(!first_stranger(&seen, &Err("gone".into())));
+    let seen = AtomicBool::new(false);
+    assert!(first_stranger(&seen, &Err("gone".into())));
+}

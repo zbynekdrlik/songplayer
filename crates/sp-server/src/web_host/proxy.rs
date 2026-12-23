@@ -249,6 +249,12 @@ fn quick(stream: &TcpStream) {
     }
 }
 
+/// Whether this is the first connection that is not the browser's: only that
+/// one is logged.
+fn first_stranger(seen: &AtomicBool, known: &Result<bool, String>) -> bool {
+    known != &Ok(true) && !seen.swap(true, Ordering::Relaxed)
+}
+
 impl Way {
     fn is_guest(&self, browser: &TcpStream) -> bool {
         let ends = browser
@@ -257,7 +263,7 @@ impl Way {
         let known = ends
             .map_err(|e| e.to_string())
             .and_then(|(from, to)| (self.guests)(from, to));
-        if known != Ok(true) && !self.stranger.swap(true, Ordering::Relaxed) {
+        if first_stranger(&self.stranger, &known) {
             warn!(
                 ?known,
                 "web proxy: a connection is not the browser's - refused"
