@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 sp-core = { path = "../sp-core" }
+sp-keeper = { path = "../sp-keeper" }
 sp-ndi = { path = "../sp-ndi" }
 sp-decoder = { path = "../sp-decoder" }
 # #223 S2: the SP-program-MAX GPU compositor + its Spout sender (Windows; the

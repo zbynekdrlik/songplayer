@@ -71,6 +71,7 @@ pub(crate) mod pipeline_paced_idle;
 pub(crate) mod pipeline_paced_submit; // #168 the paced heartbeat over the output's snapshot
 #[cfg(not(windows))]
 pub(crate) mod pipeline_stub;
+pub mod playing_point; // #414: what plays on program, kept for a restart after a crash
 pub mod playlist_fx; // #242: every playlist's live sound + the stream wrapper
 pub mod playlist_fx_dsp; // #242: the volume ramp + biquad EQ on the samples
 pub mod playlist_fx_profile; // #355: the register plays the active set (SNV own / PP copy)
@@ -328,6 +329,8 @@ pub struct PlaybackEngine {
     /// #221 L4b: the playlists on air as the playback authority last diffed
     /// them, read by its stale check (`program_authority.rs`).
     on_air: program_authority::OnAirPlaylists,
+    /// #414: where the program's first ON plays on after a crash.
+    resume_point: Option<playing_point::PlayingPoint>,
 }
 
 /// Construction-time configuration for [`PlaybackEngine`]. Bundling these
@@ -386,6 +389,7 @@ impl PlaybackEngine {
             preview_registry: std::sync::Arc::new(crate::playback::preview::PreviewRegistry::new()),
             program: std::sync::OnceLock::new(),
             on_air: Default::default(),
+            resume_point: None,
         }
     }
 

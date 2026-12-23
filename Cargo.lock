@@ -2780,6 +2780,7 @@ dependencies = [
  "sp-core",
  "sp-decoder",
  "sp-gpu",
+ "sp-keeper",
  "sp-ndi",
  "sp-web",
  "sqlx",

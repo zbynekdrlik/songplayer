@@ -41,7 +41,8 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "perMachine"
+        "installMode": "perMachine",
+        "installerHooks": "./keeper.nsh"
       }
     }
   }

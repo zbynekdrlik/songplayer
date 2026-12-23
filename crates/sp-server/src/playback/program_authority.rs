@@ -199,8 +199,12 @@ impl PlaybackEngine {
                 playlist_id,
                 "program authority: on air with no pipeline — creating it"
             );
+            self.resume_point = None; // #414: only the first ON plays on
             self.ensure_pipeline_for_playlist(playlist_id).await;
             return;
+        }
+        if on && self.resumed_paused(playlist_id).await {
+            return; // #414: paused where it was before the crash
         }
         self.handle_scene_change(playlist_id, on).await;
     }

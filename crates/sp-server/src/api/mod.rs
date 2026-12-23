@@ -173,6 +173,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         )
         // #259: the LED wall report (Arena's own output setup vs the box)
         .route("/api/v1/wall", axum::routing::get(routes_status::wall))
+        .route(
+            "/api/v1/crash-restarts",
+            axum::routing::get(crate::crash_restarts::get),
+        )
         // #256: the dashboard's usage log (its batches, and their summary)
         .route(
             "/api/v1/blocked",

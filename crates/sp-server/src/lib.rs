@@ -7,6 +7,7 @@ pub mod audio_host; // #233: every ASIO output runs in the sp-audio-host process
 pub mod background_hold; // #230: a sp-90s press holds the background jobs
 pub mod cache_sweep; // #261: the daily cache sweep (files no row needs) + the data dir's size
 pub mod cache_sweep_plan; // #261: what the sweep deletes, decided with no I/O
+pub mod crash_restarts; // #414: the app's unplanned ends, told at the next start
 pub mod dabing;
 pub mod daily_pass; // the daily timer (#260 retention, #256 usage-log prune, #261 bounds)
 pub mod dante_guard; // #255 item C: refuse LAN-service connections that arrive on the Dante leg
@@ -140,6 +141,8 @@ pub struct ServerConfig {
     pub port: u16,
     /// Directory containing the WASM frontend (`dist/`). If set, serves static files.
     pub dist_dir: Option<PathBuf>,
+    /// #414: the keeper started this process, after this many crashes in a row.
+    pub restarted: Option<u32>,
 }
 
 impl ServerConfig {
@@ -162,6 +165,7 @@ impl Default for ServerConfig {
             cache_dir: PathBuf::from("cache"),
             port: sp_core::config::DEFAULT_API_PORT,
             dist_dir: None,
+            restarted: None,
         }
     }
 }
@@ -232,6 +236,8 @@ pub async fn start(
     if let Err(e) = startup::requeue_unsupported_stems(&pool).await {
         tracing::warn!("stems re-queue within cap failed (non-fatal): {e}");
     }
+
+    crash_restarts::tell(&pool, &config.data_dir()).await; // #414
 
     // 2. Channels
     let (shutdown_tx, _) = broadcast::channel::<()>(1);
@@ -758,6 +764,8 @@ pub async fn start(
     );
     tokio::spawn(fx_sync);
     engine.create_startup_pipelines(&active_playlists);
+    engine.resume_after_crash(config.restarted).await; // #414: before the program starts
+    let mut point = playback::playing_point::start(&pool, &shutdown_tx);
     let program_max = program_bus.max().clone(); // #243: waited for at shutdown
     engine.start_program(program_bus, &shutdown_tx).await;
 
@@ -790,6 +798,7 @@ pub async fn start(
                         engine.on_video_processed(youtube_id).await;
                     }
                 }
+                () = point.due() => point.tell(engine.playing_point()),
                 _ = engine_shutdown.recv() => {
                     info!("engine command bridge shutting down");
                     break;
