@@ -3,7 +3,10 @@
 them one shard takes (ci.yml `mutation-plan` / `mutation-testing`, #417).
 
 `rest`: the range's mutants without those an earlier run of the same range
-already caught (or found unviable) in a file that has not changed since. A
+already caught (or found unviable), as long as the file has not changed since,
+its crate's test files lost no line and no dependency moved. The workflow hands
+over only the reports of commits whose `Test` job passed: the shards skip the
+baseline, so under a broken test every mutant reads as caught. A
 range is only left behind when all its shards are green, so before this one
 surviving mutant made the next push test every other one again: 896 mutants,
 two hours of every runner the account has.
@@ -30,14 +33,20 @@ def source_of(mutant: str) -> str:
     return mutant.split(":", 1)[0]
 
 
-def verdicts(report: Path) -> set[str]:
-    """The mutants a run's downloaded shard reports settle."""
+def verdicts(
+    report: Path, kinds: tuple[str, ...] = ("caught.txt", "unviable.txt")
+) -> set[str]:
+    """The mutants a run's downloaded shard reports settle (or name in `kinds`)."""
     return {
-        name
-        for kind in ("caught.txt", "unviable.txt")
-        for path in report.rglob(kind)
-        for name in lines(path)
+        name for kind in kinds for path in report.rglob(kind) for name in lines(path)
     }
+
+
+def git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
+    )
+    return done.stdout
 
 
 def blob(repo: Path, commit: str, path: str) -> str | None:
@@ -51,14 +60,56 @@ def blob(repo: Path, commit: str, path: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
+def crate_of(path: str) -> str:
+    """`crates/sp-core/src/x.rs` -> `crates/sp-core`."""
+    return "/".join(path.split("/")[:2])
+
+
+def dependencies(repo: Path, commit: str) -> dict[str, str]:
+    """Every Cargo.toml and Cargo.lock at `commit`, without our own version."""
+    names = git(repo, "ls-tree", "-r", "--name-only", commit).splitlines()
+    version = "own"
+    if "VERSION" in names:
+        version = git(repo, "show", f"{commit}:VERSION").strip()
+    return {
+        name: git(repo, "show", f"{commit}:{name}").replace(f'"{version}"', '"own"')
+        for name in names
+        if name.split("/")[-1] in ("Cargo.toml", "Cargo.lock")
+    }
+
+
+def weakened(repo: Path, then: str, head: str) -> set[str]:
+    """The crates whose test files lost a line between the two commits."""
+    crates = set()
+    for row in git(repo, "diff", "--numstat", "--no-renames", then, head).splitlines():
+        _, removed, path = row.split("\t")
+        if "test" in path and removed != "0":
+            crates.add(crate_of(path))
+    return crates
+
+
 def rest(mutants: list[str], reports: Path, repo: Path, head: str) -> list[str]:
     """`mutants` less those settled at a commit (a folder of `reports` named by
-    it) where their file was what it is at `head`."""
+    it) where their file was what it is at `head`, their crate's tests lost
+    nothing since and the dependencies are the same. Oldest commit first: a
+    newer run that missed a mutant takes an older verdict back."""
     settled: set[str] = set()
-    for report in sorted(p for p in reports.iterdir() if p.is_dir()):
+    found = [p for p in reports.iterdir() if p.is_dir()]
+    if not found:
+        return mutants
+    needs = dependencies(repo, head)
+    for report in sorted(
+        found, key=lambda p: int(git(repo, "rev-list", "--count", p.name))
+    ):
+        settled -= verdicts(report, ("missed.txt", "timeout.txt"))
+        if dependencies(repo, report.name) != needs:
+            continue
+        weak = weakened(repo, report.name, head)
         same: dict[str, bool] = {}
         for name in verdicts(report):
             source = source_of(name)
+            if crate_of(source) in weak:
+                continue
             if source not in same:
                 then = blob(repo, report.name, source)
                 same[source] = then is not None and then == blob(repo, head, source)

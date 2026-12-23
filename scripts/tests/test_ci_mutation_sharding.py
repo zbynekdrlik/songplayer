@@ -174,7 +174,9 @@ def test_a_commit_whose_tests_failed_settles_nothing():
     plan = _CI.read_text(encoding="utf-8")
     assert "check-runs?check_name=Test" in plan
     base = plan.index('if [ "$verdict" = "green" ] && tests_passed "$sha"; then')
-    reports = plan.index('if grep -qx "$sha" range.commits && tests_passed "$sha"; then')
+    reports = plan.index(
+        'if grep -qx "$sha" range.commits && tests_passed "$sha"; then'
+    )
     assert plan.index("tests_passed() {") < base < reports
 
 
