@@ -48,9 +48,9 @@ enum Command {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Command::Bundle { tools } => {
-            sp_web_trial::bundle::ensure(&tools).map(|dir| println!("{}", dir.display()))
-        }
+        Command::Bundle { tools } => sp_web_trial::bundle::ensure(&tools)
+            .map(|dir| println!("{}", dir.display()))
+            .map_err(|e| e.to_string()),
         Command::Assemble { cef, dll } => {
             sp_web_trial::bundle::assemble(&cef, &dll).map(|exe| println!("{}", exe.display()))
         }
