@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Query, State, WebSocketUpgrade};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use futures::StreamExt;
@@ -81,6 +81,14 @@ async fn socket(up: WebSocketUpgrade) -> Response {
 
 const BLUE: &str = "<!doctype html><body style='background:#2060c0'>";
 
+fn file() -> Response {
+    let head = [
+        (header::CONTENT_TYPE, "application/zip"),
+        (header::CONTENT_DISPOSITION, "attachment; filename=a.zip"),
+    ];
+    (head, "PK").into_response()
+}
+
 fn endless() -> Response {
     let first = futures::stream::once(async { Ok::<_, std::io::Error>(BLUE) });
     let body = Body::from_stream(first.chain(futures::stream::pending()));
@@ -102,6 +110,7 @@ impl Server {
                 .route("/form", get(|| async { Html(include_str!("form.html")) }))
                 .route("/tone", get(|| async { Html(include_str!("tone.html")) }))
                 .route("/beat", get(|| async { Html(include_str!("beat.html")) }))
+                .route("/count", get(|| async { Html(include_str!("count.html")) }))
                 .route("/press", get(|| async { Html(include_str!("press.html")) }))
                 .route("/reach", get(|| async { Html(include_str!("reach.html")) }))
                 .route(
@@ -112,6 +121,9 @@ impl Server {
                 )
                 // Says nothing, for ever.
                 .route("/silent", get(std::future::pending::<Response>))
+                // A file to save, and no answer at all.
+                .route("/file", get(|| async { file() }))
+                .route("/nothing", get(|| async { StatusCode::NO_CONTENT }))
                 // Its first part comes, its end never.
                 .route("/endless", get(|| async { endless() }))
                 // Kept from its end by a picture.

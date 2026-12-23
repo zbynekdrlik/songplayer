@@ -11,7 +11,7 @@ use sp_core::presentation_trim::Trim;
 use sp_ndi::AudioFrame;
 use sp_web::protocol::{Page, Picture as Told, Pixels, Sound};
 
-/// A page's picture is its number in every byte. It is read at once.
+/// A page's picture is its number in every byte. It is read between two asks.
 struct Fake {
     feed: Arc<Feed>,
     newest: Option<Held>,
@@ -19,6 +19,7 @@ struct Fake {
 
 impl Look for Fake {
     fn newest(&mut self) -> Option<Held> {
+        let before = self.newest.clone();
         if let Some(shown) = self.feed.for_program() {
             let nv12 = SharedFrame::placed(vec![shown.at_100ns as u8; 12], Place::Fit);
             self.newest = Some(Held {
@@ -28,7 +29,7 @@ impl Look for Fake {
                 video: Picture::Cpu(nv12),
             });
         }
-        self.newest.clone()
+        before
     }
 }
 
@@ -103,8 +104,11 @@ fn rig_of(feed: Arc<Feed>, change: impl FnOnce(&mut PageInput)) -> Rig {
         feed: feed.clone(),
         newest: None,
     };
+    let mut page = PageProducer::new(input, pictures, register.slot(7), taps());
+    // As [`run`] does until there is one.
+    page.look();
     Rig {
-        page: PageProducer::new(input, pictures, register.slot(7), taps()),
+        page,
         feed,
         register,
         at: Instant::now(),
@@ -190,6 +194,18 @@ fn the_picture_is_as_late_as_the_sound() {
 }
 
 #[test]
+fn the_line_is_a_slot_shorter_than_the_sound_is_late() {
+    assert_eq!(line_slots(3.0, 0), 2);
+    assert_eq!(line_slots(3.75, 2), 2, "it stays while it nearly fits");
+    assert_eq!(line_slots(3.8, 2), 3);
+    assert_eq!(line_slots(2.2, 2), 1);
+    assert_eq!(line_slots(0.0, 5), 0);
+    assert_eq!(line_slots(15.0, 2), LINE_MAX);
+    assert_eq!(line_slots(40.0, 2), LINE_MAX);
+    assert_eq!(SOUND_MOST_S * FPS as f64, (LINE_MAX + READ_SLOTS) as f64);
+}
+
+#[test]
 fn a_stopped_video_starts_again_with_the_short_buffer() {
     let feed = feed();
     feed.open();
@@ -218,14 +234,14 @@ fn a_stopped_video_starts_again_with_the_short_buffer() {
     play(&mut rig, 7, false);
     let back = play(&mut rig, 60, true);
     assert!(rig.page.sound.stage.target_s() > SOUND_TARGET_S);
-    assert!(rig.page.late > 3 && back.last() == Some(&true));
+    assert!(rig.page.wait > 2 && back.last() == Some(&true));
     // However it stalls, the sound is never later than the pictures can be.
     for _ in 0..6 {
         play(&mut rig, 8, false);
         play(&mut rig, 60, true);
     }
     assert_eq!(rig.page.sound.stage.target_s(), 0.5);
-    assert_eq!(rig.page.late, LINE_MAX);
+    assert_eq!(rig.page.wait, LINE_MAX);
 }
 
 #[test]
@@ -301,6 +317,7 @@ fn a_page_that_is_not_there_leaves_the_picture_before_it() {
     assert_eq!(rig.page.position_ms(), 666, "its time runs");
     assert!(rig.page.input.kept.is_some());
     feed.open();
+    assert_eq!(rig.step().0, 77, "it is read meanwhile");
     assert_eq!(rig.step().0, 120);
     assert!(rig.page.input.kept.is_none(), "given back");
     // It crashes and is loaded again: its last picture stands meanwhile.

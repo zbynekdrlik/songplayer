@@ -26,8 +26,20 @@ pub fn background_thread() -> Result<(), String> {
         .map_err(|e| format!("the background priority: {e}"))
 }
 
-/// Do `work` with this thread in the background, and bring it back.
+thread_local! {
+    /// Whether [`in_background`] said a failure of this thread already.
+    static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Do `work` with this thread in the background, and bring it back. `failed`
+/// hears of the thread's first failure only: it works on, many times a second.
 pub fn in_background<T>(work: impl FnOnce() -> T, failed: impl Fn(String)) -> T {
+    let failed = |e| {
+        SAID.replace(true);
+        {
+            failed(e);
+        }
+    };
     let there = background_thread();
     let done = work();
     match there {
@@ -74,6 +86,22 @@ mod tests {
         assert_eq!(first, Ok(()));
         // Windows' own proof that it is there already.
         assert!(again.is_err());
+    }
+
+    #[test]
+    fn a_thread_says_its_failure_once() {
+        std::thread::spawn(|| {
+            super::background_thread().unwrap();
+            let said = std::cell::Cell::new(0);
+            for n in 0..5 {
+                // It is there already.
+                let done = super::in_background(|| n, |_| said.set(said.get() + 1));
+                assert_eq!(done, n);
+            }
+            assert_eq!(said.get(), 1);
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

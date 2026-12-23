@@ -84,7 +84,8 @@ pub fn PageView(
     let note = Memo::new(move |_| {
         state.with(|(name, reason)| page_note(name, Some(reason.as_str()).filter(|r| !r.is_empty())))
     });
-    let closed = Memo::new(move |_| state.with(|s| s.0 == "closed"));
+    // Not in this hand: a click takes it.
+    let away = Memo::new(move |_| state.with(|s| matches!(s.0.as_str(), "closed" | "waiting")));
     view! {
         <div class="page-view" data-testid="player-page" data-item=item>
             <div class="page-view-box">
@@ -111,7 +112,7 @@ pub fn PageView(
                 }}
             </div>
             <div class="preview-controls">
-                {move || closed.get().then(|| view! {
+                {move || away.get().then(|| view! {
                     <button type="button" class="preview-btn" data-testid="player-page-open" on:click=move |_| tell(WebPageView::open)>
                         "Otvoriť znova"
                     </button>

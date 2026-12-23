@@ -130,6 +130,7 @@ fn every_job_has_its_slovak_name() {
         ("play_history", "mazanie starej histórie prehrávania"),
         ("peer_leftovers", "mazanie záznamov výmeny bez skladby"),
         ("cache_sweep", "čistenie cache"),
+        ("web_browser", "prehliadač stránok"),
     ];
     for (job, sk) in names {
         assert_eq!(job_sk(job), sk);

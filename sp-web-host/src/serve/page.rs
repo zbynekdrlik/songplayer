@@ -62,6 +62,7 @@ impl Tab {
             None => return,
             Some(Load::Loading) => Event::Loading { page },
             Some(Load::Committed) => Event::Committed { page },
+            Some(Load::GivenUp) => Event::GivenUp { page },
             Some(Load::Loaded { status }) => Event::Loaded { page, status },
             Some(Load::Failed { code }) => Event::LoadFailed {
                 page,

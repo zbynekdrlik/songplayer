@@ -8,9 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The size and the points.
 fn made(picture: &Nv12, max_width: u32) -> Option<(u16, u16, Vec<u8>)> {
-    // A buffer that was used before.
-    let mut rgb = vec![7; 5];
-    small(picture, max_width, &mut rgb).map(|(w, h)| (w, h, rgb))
+    // One that was used before.
+    let mut room = Room {
+        rgb: vec![7; 5],
+        columns: vec![(1, 2, 3)],
+        ..Room::default()
+    };
+    small(picture, max_width, &mut room).map(|(w, h)| (w, h, room.rgb))
 }
 
 /// `width`×`height` of one colour.
@@ -123,7 +127,9 @@ fn a_place_lies_between_its_two_lines() {
 
 #[test]
 fn the_jpeg_is_one() {
-    let packed = jpeg(&plain(64, 32, [90, 128, 128]), TUNNEL, &mut Vec::new()).unwrap();
+    let mut room = Room::default();
+    assert!(jpeg(&plain(64, 32, [90, 128, 128]), TUNNEL, &mut room));
+    let packed = &room.jpeg;
     assert_eq!(packed[..2], [0xFF, 0xD8]);
     assert_eq!(packed[packed.len() - 2..], [0xFF, 0xD9]);
 }
@@ -210,4 +216,39 @@ async fn all_views_share_the_thread_and_its_pictures() {
         host.views().upgrade().is_none(),
         "it ends with the last view"
     );
+}
+
+#[test]
+fn the_packing_has_its_room_before_it_goes_to_the_background() {
+    let mut room = Room::default();
+    let mut picture = plain(1_920, 1_080, [90, 128, 128]);
+    // The hardest to pack.
+    for (n, byte) in picture.bytes.iter_mut().enumerate() {
+        *byte = (n * 7_919 % 251) as u8;
+    }
+    let sizes = |room: &Room| {
+        let Room { columns, rgb, jpeg } = room;
+        [columns.capacity(), rgb.capacity(), jpeg.capacity()]
+    };
+    room.make(&picture, LAN.max_width);
+    let made = sizes(&room);
+    assert_eq!(made, [1_280, 1_280 * 720 * 3, 1_280 * 720 * 3]);
+    for _ in 0..2 {
+        room.make(&picture, LAN.max_width);
+        assert!(jpeg(&picture, LAN, &mut room));
+        assert_eq!(sizes(&room), made, "nothing grew");
+    }
+    assert!(room.jpeg.len() > 100_000);
+    let of = |width, height| Nv12 {
+        width,
+        height,
+        ..Nv12::default()
+    };
+    assert_eq!(small_size(&of(0, 4), 8), (0, 0));
+    assert_eq!(small_size(&of(4, 0), 8), (0, 0));
+    assert_eq!(small_size(&of(4, 4), 0), (0, 0));
+    assert_eq!(small_size(&of(4_000, 1), 8), (8, 1));
+    let nothing = Nv12::default();
+    room.make(&nothing, LAN.max_width);
+    assert!(!jpeg(&nothing, LAN, &mut room));
 }

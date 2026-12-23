@@ -160,5 +160,6 @@ fn a_page_that_is_not_there_says_why() {
     assert!(note("crashed", None).unwrap().contains("spadla"));
     let closed = note("closed", Some("Otvorená je iná stránka."));
     assert_eq!(closed.unwrap(), "Otvorená je iná stránka.");
+    assert_eq!(note("waiting", Some("Iná.")).unwrap(), "Iná.");
     assert!(note("lost", None).unwrap().contains("prerušilo"));
 }

@@ -64,6 +64,8 @@ pub enum Job {
     /// #261: the cache's files no row needs any more go, and the data dir
     /// is measured.
     CacheSweep,
+    /// #415: the web pages' browser (352 MB) is got ahead.
+    WebBrowser,
 }
 
 impl Job {
@@ -85,6 +87,7 @@ impl Job {
             Self::PlayHistory => "play_history",
             Self::PeerLeftovers => "peer_leftovers",
             Self::CacheSweep => "cache_sweep",
+            Self::WebBrowser => "web_browser",
         }
     }
 }

@@ -1,4 +1,5 @@
 use std::sync::mpsc;
+use std::time::Instant;
 
 use super::*;
 use crate::web_host::feed::TextureSet;
@@ -115,26 +116,65 @@ fn a_read_that_hangs_holds_nobody_and_the_newest_comes_after_it() {
 }
 
 #[test]
-fn a_still_page_is_read_once_and_a_paused_one_not_at_all() {
+fn a_read_is_what_the_ask_is_for_and_of_the_newest_then() {
     let feed = feed(10);
     let (mut pictures, asked, go) = pictures(&feed);
+    for _ in 0..9 {
+        go.send(true).unwrap();
+    }
     show(&feed, 1);
     // Nobody asked for it yet.
     assert!(asked.recv_timeout(Duration::from_millis(50)).is_err());
-    for _ in 0..3 {
-        go.send(true).unwrap();
-    }
     until(&mut pictures, 1);
     for _ in 0..20 {
-        until(&mut pictures, 1);
+        pictures.newest();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(asked.try_iter().collect::<Vec<_>>(), [1]);
-    std::thread::sleep(2 * UNASKED);
+    assert_eq!(asked.try_iter().collect::<Vec<_>>(), [1], "a still page");
+    // A clock of the reader's own would take it now.
     show(&feed, 2);
-    std::thread::sleep(2 * POLL);
-    assert_eq!(asked.try_iter().count(), 0, "paused");
-    until(&mut pictures, 2);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(asked.try_iter().count(), 0);
+    show(&feed, 3);
+    assert_eq!(number(pictures.newest()), Some(1), "from the ask before");
+    assert_eq!(asked.recv_timeout(WAIT), Ok(3));
+    until(&mut pictures, 3);
+}
+
+/// The program's slots over a page of 60 pictures a second, whose clock is not
+/// the program's, with asks that are not quite in time.
+#[test]
+fn a_page_of_60_a_second_goes_in_steps_of_two() {
+    struct Now;
+    impl ReadPage for Now {
+        fn read(&mut self, shown: &Shown, picture: &mut Nv12) -> bool {
+            picture.width = shown.at_100ns as u32;
+            true
+        }
+    }
+    let feed = feed(22);
+    let mut reading = Reading {
+        reader: Now,
+        place: Place::Fit,
+        last: None,
+    };
+    let (mut painted, mut steps, mut before) = (0, [0; 5], 0);
+    for slot in 1..=3_000u64 {
+        // Up to 3 ms late.
+        let ask_us = slot * 33_333 + (slot * 7 % 4) * 1_000;
+        while (painted + 1) * 16_680 <= ask_us {
+            painted += 1;
+            show(&feed, painted as i64);
+        }
+        let Read::New(held) = reading.newest(&feed) else {
+            panic!("slot {slot} has no new picture");
+        };
+        steps[(held.width - before) as usize] += 1;
+        before = held.width;
+        assert!(matches!(reading.newest(&feed), Read::Nothing));
+    }
+    // Only while the page's clock passes the asks'.
+    assert!(steps[2] >= 2_600, "{steps:?}");
 }
 
 #[test]
@@ -155,11 +195,26 @@ fn a_picture_that_cannot_be_read_gives_its_buffer_back_and_is_tried_again() {
     assert_eq!(frame_pool::pool_len(len), 1, "one buffer for the four");
 }
 
-/// The program shows 30 pictures of a page's 60.
 #[test]
-fn not_every_picture_of_a_fast_page_is_read() {
-    let ms = Duration::from_millis;
-    assert_eq!(until_next(None), ms(4), "nothing new: looked again soon");
-    assert_eq!(until_next(Some(ms(3))), ms(22));
-    assert_eq!(until_next(Some(ms(190))), ms(0), "it is late already");
+fn one_ask_tries_again_until_the_next_one_is_due() {
+    let feed = feed(26);
+    let (mut pictures, asked, go) = pictures(&feed);
+    show(&feed, 1);
+    for got in [false, false, true] {
+        go.send(got).unwrap();
+    }
+    pictures.newest();
+    for _ in 0..3 {
+        assert_eq!(asked.recv_timeout(WAIT), Ok(1));
+    }
+    until(&mut pictures, 1);
+    show(&feed, 2);
+    for _ in 0..TRIES {
+        go.send(false).unwrap();
+    }
+    pictures.newest();
+    for _ in 0..TRIES {
+        assert_eq!(asked.recv_timeout(WAIT), Ok(2));
+    }
+    assert!(asked.recv_timeout(Duration::from_millis(50)).is_err());
 }

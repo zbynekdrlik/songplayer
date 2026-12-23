@@ -4,6 +4,7 @@
 //! - Only the packing goes to the background: SongPlayer's class is HIGH, where
 //!   the lowest thread priority still stands above Arena. The reading never:
 //!   a thread put aside while it holds the page's texture would stop the page.
+//!   Nor do its buffers grow there ([`Room`]): it could hold the heap's lock.
 //! - All views share one thread, one graphics device and the packed pictures
 //!   ([`WebHost::eyes`]): only one page is in the hand, however many look.
 
@@ -81,7 +82,7 @@ impl Eyes {
             .spawn(move || {
                 let mut reader = reader();
                 // Used again for each picture.
-                let (mut picture, mut rgb) = (Nv12::default(), Vec::new());
+                let (mut picture, mut room) = (Nv12::default(), Room::default());
                 // The last one of each quality.
                 let mut packed: Vec<(Quality, Instant, Packed)> = Vec::new();
                 for (which, shown, quality, answer) in rx {
@@ -95,10 +96,13 @@ impl Eyes {
                         continue;
                     }
                     let got = reader.read(&shown, &mut picture);
-                    let jpeg = got.then(|| in_background(|| jpeg(&picture, quality, &mut rgb)));
-                    let new = jpeg.flatten().map(|jpeg| Packed {
+                    let new = got && {
+                        room.make(&picture, quality.max_width);
+                        in_background(|| jpeg(&picture, quality, &mut room))
+                    };
+                    let new = new.then(|| Packed {
                         which,
-                        jpeg: jpeg.into(),
+                        jpeg: Bytes::copy_from_slice(&room.jpeg),
                     });
                     if let Some(new) = &new {
                         packed.retain(|p| p.0 != quality);
@@ -147,17 +151,49 @@ fn in_background<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-fn jpeg(picture: &Nv12, quality: Quality, rgb: &mut Vec<u8>) -> Option<Vec<u8>> {
-    let (width, height) = small(picture, quality.max_width, rgb)?;
-    let mut out = Vec::new();
-    let encoder = Encoder::new(&mut out, quality.jpeg);
-    match encoder.encode(rgb, width, height, ColorType::Rgb) {
-        Ok(()) => Some(out),
-        Err(e) => {
-            warn!(%e, "web page: its picture could not be packed");
-            None
+/// What the packing writes to, used again for each picture.
+#[derive(Default)]
+struct Room {
+    columns: Vec<(usize, usize, i32)>,
+    rgb: Vec<u8>,
+    jpeg: Vec<u8>,
+}
+
+impl Room {
+    /// Room for `picture` made smaller. The JPEG takes far less than the points.
+    fn make(&mut self, picture: &Nv12, max_width: u32) {
+        let (w, h) = small_size(picture, max_width);
+        self.columns.clear();
+        self.columns.reserve(w);
+        for bytes in [&mut self.rgb, &mut self.jpeg] {
+            bytes.clear();
+            let _ = h;
         }
     }
+}
+
+/// Pack the picture into `room.jpeg`; `false` when it cannot be.
+fn jpeg(picture: &Nv12, quality: Quality, room: &mut Room) -> bool {
+    let Some((width, height)) = small(picture, quality.max_width, room) else {
+        return false;
+    };
+    room.jpeg.clear();
+    let encoder = Encoder::new(&mut room.jpeg, quality.jpeg);
+    let done = encoder.encode(&room.rgb, width, height, ColorType::Rgb);
+    if let Err(e) = &done {
+        warn!(%e, "web page: its picture could not be packed");
+    }
+    done.is_ok()
+}
+
+/// The size of the picture at most `max_width` wide; nothing for no picture.
+fn small_size(picture: &Nv12, max_width: u32) -> (usize, usize) {
+    let (w, h) = (picture.width as usize, picture.height as usize);
+    if w == 0 || h == 0 || max_width == 0 {
+        return (0, 0);
+    }
+    let out_w = w.min(max_width as usize);
+    (out_w, ((h * out_w + w / 2) / w).max(1))
 }
 
 /// For one row or column of the smaller picture: the two source lines it lies
@@ -169,19 +205,19 @@ fn between(at: usize, of: usize, source: usize) -> (usize, usize, i32) {
     (first, (first + 1).min(source - 1), (place % 256) as i32)
 }
 
-/// The picture as RGB into `rgb`, at most `max_width` wide: smoothed, so that
-/// small letters stay readable. Its size.
-fn small(picture: &Nv12, max_width: u32, rgb: &mut Vec<u8>) -> Option<(u16, u16)> {
+/// The picture as RGB into `room.rgb`, at most `max_width` wide: smoothed, so
+/// that small letters stay readable. Its size.
+fn small(picture: &Nv12, max_width: u32, room: &mut Room) -> Option<(u16, u16)> {
     let (w, h) = (picture.width as usize, picture.height as usize);
-    if w == 0 || h == 0 || max_width == 0 || picture.bytes.len() < w * h * 3 / 2 {
+    let (out_w, out_h) = small_size(picture, max_width);
+    if out_w == 0 || picture.bytes.len() < w * h * 3 / 2 {
         return None;
     }
-    let out_w = w.min(max_width as usize);
-    let out_h = ((h * out_w + w / 2) / w).max(1);
     let (luma, chroma) = picture.bytes.split_at(w * h);
-    let columns: Vec<_> = (0..out_w).map(|x| between(x, out_w, w)).collect();
+    let Room { columns, rgb, .. } = room;
+    columns.clear();
+    columns.extend((0..out_w).map(|x| between(x, out_w, w)));
     rgb.clear();
-    rgb.reserve(out_w * out_h * 3);
     for y in 0..out_h {
         let (above, below, down) = between(y, out_h, h);
         let (above, below) = (&luma[above * w..][..w], &luma[below * w..][..w]);

@@ -205,6 +205,60 @@ test("a broken line is joined again and a page taken by another hand is opened a
   await other.close();
 });
 
+test("one operator goes from page to page without a word about another hand (#415)", async ({ page, request }) => {
+  const { items } = await pages(page, request);
+  await open(page, 0);
+  await expect.poll(() => colour(page)).toBe("red");
+  // Every text the view shows from now on.
+  await page.evaluate(() => {
+    const seen: string[] = ((window as any).seenNotes = []);
+    new MutationObserver(() => {
+      const note = document.querySelector('[data-testid="player-page-note"]')?.textContent;
+      if (note) seen.push(note);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  for (const n of [1, 0]) {
+    await open(page, n);
+    await expect(page.getByTestId("player-page")).toHaveAttribute("data-item", String(items[n]));
+    await expect.poll(async () => (await mock(request)).open).toEqual([items[n]]);
+    await expect.poll(() => colour(page)).toBe("red");
+  }
+  // The program's change is no click: the view follows it.
+  await tile(page, 0).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("player-page-hint")).toHaveText("Stránka hrá — klikaj a píš priamo do nej.");
+  await tile(page, 1).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("player-page")).toHaveAttribute("data-item", String(items[1]));
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[1]]);
+  await expect.poll(() => colour(page)).toBe("red");
+  const seen: string[] = await page.evaluate(() => (window as any).seenNotes);
+  expect(seen.filter((note) => note.includes("iná stránka"))).toEqual([]);
+});
+
+test("a view that waits opens by itself when the other hand is gone (#415)", async ({ page, context, request }) => {
+  const { items } = await pages(page, request);
+  await tile(page, 0).getByTestId("presentation-item-play").click();
+  await page.getByTestId("preview-start").click();
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[0]]);
+  const other = await context.newPage();
+  await other.goto("/prezentacie");
+  await open(other, 1);
+  await expect(page.getByTestId("player-page-note")).toHaveText("Otvorená je iná stránka.");
+  // The program goes to the page of the other hand, and back.
+  await tile(page, 1).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("player-page-note")).toHaveCount(0);
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[1], items[1]]);
+  await tile(page, 0).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("player-page")).toHaveAttribute("data-item", String(items[0]));
+  await expect(page.getByTestId("player-page-note")).toHaveText("Otvorená je iná stránka.");
+  await expect(page.getByTestId("player-page-open")).toBeVisible();
+  await other.getByTestId("preview-stop").click();
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[0]]);
+  await expect(page.getByTestId("player-page-note")).toHaveCount(0);
+  await expect(page.getByTestId("player-page-open")).toHaveCount(0);
+  await expect.poll(() => colour(page)).toBe("red");
+  await other.close();
+});
+
 test("a view that follows the program takes no page out of another hand (#415)", async ({ page, context, request }) => {
   const { id, items } = await pages(page, request);
   const added = await request.post(`/api/v1/presentations/${id}/web-pages`, { data: { title: "Tretia", page: { url: "https://p3.sk/" } } });

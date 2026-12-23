@@ -390,7 +390,7 @@ impl Test {
                 .map(|(n, _)| n)
                 .collect()
         };
-        let (white, sound) = (turns(&|s| s.white), turns(&loud));
+        let (white, sound) = (turns(&|s| s.light > 128), turns(&loud));
         self.check("it turns white every second", white.len() >= 7, &white);
         self.check("and sounds every second", sound.len() >= 7, &sound);
         // How many slots the sound comes after its picture.
@@ -406,6 +406,57 @@ impl Test {
         // This page is drawn by the runner's processor; a slot is 33 ms.
         let together = middle.is_some_and(|d| d.abs() <= 3);
         self.check("picture and sound go together (slots)", together, &apart);
+        Ok(())
+    }
+
+    /// The pictures of a page of 60 a second reach the program in even steps.
+    async fn even(&mut self) -> Result<(), String> {
+        let (.., feed) = self.open(&self.url("page.test", "/count")).await?;
+        sleep(Duration::from_secs(3)).await;
+        let (before, start) = (feed.counts().pictures, Instant::now());
+        let of = feed.clone();
+        let slots = tokio::task::spawn_blocking(move || live::play(of, 300)).await;
+        let (slots, late) = slots.map_err(|e| e.to_string())??;
+        let painted = (feed.counts().pictures - before) as f64 / start.elapsed().as_secs_f64();
+        self.check("no slot of a fast page is late", late == 0, late);
+        // The page's step of the luma: 36 of 255, in the limited range 30.9.
+        let step = |s: &live::Slot| (f64::from(s.light.saturating_sub(16)) / 30.9).round() as u32;
+        let mut steps = [0u32; 8];
+        for w in slots[30..].windows(2) {
+            steps[((step(&w[1]) + 8 - step(&w[0])) % 8) as usize] += 1;
+        }
+        println!("     the page painted {painted:.1} a second; steps of 0 to 7: {steps:?}");
+        // The runner's processor paints, not always in time.
+        let most = steps.iter().max().copied().unwrap_or(0);
+        self.check("the pictures come in even steps", most >= 215, steps);
+        Ok(())
+    }
+
+    /// An address that brings no page: said so, and never shown as one.
+    async fn no_page(&mut self) -> Result<(), String> {
+        let not_a_page = |p: &PageStatus| p.state == State::Failed(Failure::NotAPage);
+        for path in ["/file", "/nothing"] {
+            let (item, id) = self.add(&self.url("page.test", path)).await?;
+            self.show(item).await?;
+            let (ok, state) = self.state(id, not_a_page).await;
+            self.check(&format!("{path} is no page"), ok, state);
+
+            let (item, id, feed) = self.open(&self.url("page.test", "/form")).await?;
+            let new = WebPage {
+                url: self.url("page.test", path),
+                ..WebPage::default()
+            };
+            let set = store::set_web_page(&self.pool, self.presentation, item, &new).await;
+            set.map_err(|e| e.to_string())?;
+            let (ok, state) = self.state(id, not_a_page).await;
+            self.check(&format!("nor a page changed to {path}"), ok, state);
+            let (_, program, open) = self.seen(&feed, 5).await;
+            let held = program.is_empty() && !open;
+            self.check("the page before it is not shown again", held, program);
+            let state = self.page(id).map(|p| p.state);
+            let still = state == Some(State::Failed(Failure::NotAPage));
+            self.check("and it stays said", still, state);
+        }
         Ok(())
     }
 
@@ -683,6 +734,8 @@ pub async fn run() -> Result<(), String> {
     t.sound().await?;
     t.live().await?;
     t.hand().await?;
+    t.even().await?;
+    t.no_page().await?;
     t.slow_and_refused().await?;
     t.network().await?;
     let mut failed = std::mem::take(&mut t.failed);

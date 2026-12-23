@@ -28,9 +28,10 @@ const KEYS = {
 
 export class WebPageView {
   // `clicked`: a person's click opened it, so it takes the hand from another
-  // page; following the program or joining again it waits for a free one.
+  // page; following the program or joining again it gets it once it is free.
   // `onState(state, reason)`: the page's state as the server names it,
-  // `closed` (with the reason) or `lost` (the line; it is tried again).
+  // `waiting` (another page is in the hand), `closed` (both with the reason)
+  // or `lost` (the line; it is tried again).
   constructor(canvas, keys, path, clicked, onState) {
     this.canvas = canvas;
     this.keys = keys;
@@ -38,6 +39,7 @@ export class WebPageView {
     this.clicked = clicked;
     this.onState = onState;
     this.over = false;
+    this.waiting = false;
     this.moved = null;
     this.turned = null;
     this.finger = null;
@@ -68,6 +70,7 @@ export class WebPageView {
   }
 
   _drop() {
+    clearTimeout(this.retry);
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -91,6 +94,12 @@ export class WebPageView {
       this.over = true;
       this._drop();
       this.onState('closed', told.reason);
+      return;
+    }
+    this.waiting = false;
+    if (this.waiting) {
+      this.onState('waiting', told.reason);
+      this.say({ type: 'here' });
       return;
     }
     this.size = [told.width, told.height];
@@ -230,10 +239,11 @@ export class WebPageView {
     this.say({ type: 'reload' });
   }
 
-  // After `closed`: the page into this hand again.
+  // After `closed`, or while it waits: the page into this hand now.
   open() {
-    if (!this.over) return;
-    this.over = false;
+    if (!this.over && !this.waiting) return;
+    this.over = this.waiting = false;
+    this._drop();
     this.clicked = true;
     this._connect();
   }

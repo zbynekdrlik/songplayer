@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sp_core::web_page::WebPage;
+#[cfg(not(windows))]
 use sp_web::protocol::Picture;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error, Message as Msg};
@@ -159,14 +160,19 @@ async fn only_the_page_clicked_last_stays_in_the_hand() {
     say(&mut first, json!({"type": "here"})).await;
     assert_eq!(told(&mut first).await["type"], "page");
     let closed = json!({"type": "closed", "reason": "Otvorená je iná stránka."});
+    let waiting = json!({"type": "waiting", "reason": "Otvorená je iná stránka."});
     // One that only follows the program, or joins again, finds it taken.
     let (mut follows, _) = tokio_tungstenite::connect_async(url(items[1]))
         .await
         .unwrap();
-    assert_eq!(told(&mut follows).await, closed);
+    assert_eq!(told(&mut follows).await, waiting);
     let status = state.web_host.status();
     assert_eq!(status.pages.len(), 1, "nothing was loaded for it");
     assert!(status.pages[0].clicked);
+    let start = Instant::now();
+    assert_eq!(told(&mut follows).await, waiting, "and goes on");
+    assert!(start.elapsed() > Duration::from_secs(1), "not all the time");
+    drop(follows);
     let click = format!("{}?click=true", url(items[1]));
     let (mut second, _) = tokio_tungstenite::connect_async(click).await.unwrap();
     assert_eq!(told(&mut second).await["type"], "page");
@@ -185,6 +191,86 @@ async fn only_the_page_clicked_last_stays_in_the_hand() {
         last = told(&mut second).await;
     }
     assert_eq!(last, gone);
+}
+
+/// One operator: the dashboard closes the view of one page and opens the next.
+#[tokio::test]
+async fn the_next_view_gets_the_hand_when_the_last_one_is_closed() {
+    let (state, at, id, items) = server().await;
+    let url = |item: i64| format!("ws://{at}/{id}/{item}");
+    let open = async |item: i64| {
+        let opened = tokio_tungstenite::connect_async(url(item)).await;
+        opened.unwrap().0
+    };
+    let mut first = open(items[0]).await;
+    assert_eq!(told(&mut first).await["type"], "page");
+    let mut second = open(items[1]).await;
+    first.close(None).await.unwrap();
+    assert_eq!(told(&mut second).await["type"], "page", "without a word");
+    // The page of the one that waits is changed meanwhile.
+    let mut third = open(items[0]).await;
+    assert_eq!(told(&mut third).await["type"], "waiting");
+    let new = WebPage {
+        url: "https://p7.sk/".into(),
+        height: 900,
+        ..WebPage::default()
+    };
+    let set = store::set_web_page(&state.pool, id, items[0], &new).await;
+    assert!(set.unwrap());
+    // Its line breaks: it has the time to join again, then the hand is free.
+    drop(second);
+    let start = Instant::now();
+    let page = loop {
+        let told = told(&mut third).await;
+        if told["type"] == "page" {
+            break told;
+        }
+    };
+    assert_eq!(page["height"], 900);
+    let waited = start.elapsed();
+    assert!(waited >= Duration::from_secs(4), "{waited:?}");
+}
+
+#[tokio::test]
+async fn a_page_removed_while_it_is_waited_for_is_said() {
+    let (state, at, id, items) = server().await;
+    let url = |item: i64| format!("ws://{at}/{id}/{item}");
+    let (mut first, _) = tokio_tungstenite::connect_async(url(items[0]))
+        .await
+        .unwrap();
+    assert_eq!(told(&mut first).await["type"], "page");
+    let (mut second, _) = tokio_tungstenite::connect_async(url(items[1]))
+        .await
+        .unwrap();
+    assert_eq!(told(&mut second).await["type"], "waiting");
+    sqlx::query("DELETE FROM presentation_items WHERE id = ?")
+        .bind(items[1])
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    first.close(None).await.unwrap();
+    let gone = json!({"type": "closed", "reason": "Stránka bola zatvorená."});
+    let mut last = told(&mut second).await;
+    if last["type"] == "waiting" {
+        last = told(&mut second).await;
+    }
+    assert_eq!(last, gone);
+    // Three that must stay: no room for a fourth.
+    let page = WebPage {
+        keep_loaded: true,
+        ..WebPage::default()
+    };
+    for n in 101..=103 {
+        state
+            .web_host
+            .load(n, &page, crate::web_host::pages::Why::Live(n))
+            .unwrap();
+    }
+    let (mut third, _) = tokio_tungstenite::connect_async(url(items[0]))
+        .await
+        .unwrap();
+    let full = json!({"type": "closed", "reason": NoHand::Full.text()});
+    assert_eq!(told(&mut third).await, full);
 }
 
 #[tokio::test]

@@ -15,6 +15,9 @@
 //! - One page at a time is in the operator's hand, the one opened last;
 //!   only it takes input. A person's click takes the hand; a view that only
 //!   follows the program or joins again gets it when it is free.
+//! - The hand is free once the last view of its page was closed
+//!   ([`REJOIN_MS`] later when its line broke). Opened without a view (the
+//!   API's `open`) a page is in it for [`CLICKED_MS`].
 //! - The program gets a page's pictures only from when it is there
 //!   ([`Feed::open`]), so a load is never seen on the wall. From then on only
 //!   a failure takes them away, never slowness: a page may load for ever.
@@ -30,8 +33,11 @@ use sp_web::protocol::{Command, Input, InputError, Page, View};
 use super::feed::Feed;
 
 pub const MAX_LOADED: usize = 3;
-/// A page counts as being clicked this long after the last input.
+/// A page nobody has a view of counts as being clicked this long after it was
+/// opened and after each input.
 pub const CLICKED_MS: i64 = 60_000;
+/// A view whose line broke joins again within this time (2 s and the way).
+pub const REJOIN_MS: i64 = 5_000;
 /// A page of which nothing came in this time counts as failed (and may still
 /// come).
 pub const LOAD_LIMIT_MS: i64 = 60_000;
@@ -54,6 +60,8 @@ pub enum Failure {
     /// The browser's error code.
     Network(i32),
     TimedOut,
+    /// Nothing to show came: a file to save, or an empty answer.
+    NotAPage,
     /// The browser opened no page.
     NotOpened,
     /// The browser itself does not run.
@@ -77,6 +85,7 @@ impl Failure {
             }
             Self::Network(code) => format!("Stránku sa nepodarilo načítať (chyba {code})."),
             Self::TimedOut => "Stránka sa nenačítala do minúty.".to_string(),
+            Self::NotAPage => "Adresa nie je stránka.".to_string(),
             Self::NotOpened => "Prehliadač stránku neotvoril.".to_string(),
             Self::Browser => "Prehliadač stránok nebeží.".to_string(),
         }
@@ -207,8 +216,9 @@ impl Entry {
         self.set(State::Failed(why), now_ms);
         self.hold();
         self.fails += 1;
-        // One that is only slow may still come: the longest wait.
-        let step = if why == Failure::TimedOut {
+        // One that is only slow may still come, a file stays one: the longest
+        // wait.
+        let step = if matches!(why, Failure::TimedOut | Failure::NotAPage) {
             RELOAD_WAITS_MS.len()
         } else {
             self.fails as usize
@@ -251,8 +261,11 @@ pub struct Pages {
     entries: BTreeMap<i64, Entry>,
     /// Presentation → its page that plays.
     live: BTreeMap<i64, i64>,
-    /// The page in the hand, and until when it counts as being clicked.
+    /// The page opened last, and until when it is in the hand with no view of
+    /// it open.
     clicked: Option<(i64, i64)>,
+    /// How many views of a page are open.
+    views: BTreeMap<i64, u32>,
     ahead: Option<i64>,
     /// The host runs and takes commands.
     up: bool,
@@ -315,8 +328,9 @@ impl Pages {
         Ok(())
     }
 
-    /// Load `page` into the operator's hand. Without a person's click
-    /// (`clicked`) only when no other page is in it.
+    /// Load `page` into the operator's hand for a view that opens; its end is
+    /// [`Self::view_closed`]. Without a person's click (`clicked`) only when no
+    /// other page is in the hand.
     pub fn take(
         &mut self,
         id: i64,
@@ -324,12 +338,47 @@ impl Pages {
         clicked: bool,
         now_ms: i64,
     ) -> Result<(), NoHand> {
-        let other = |(open, until)| open != id && now_ms < until;
-        if !clicked && self.clicked.is_some_and(other) {
+        if !clicked && !self.may_take(id, now_ms) {
             return Err(NoHand::Taken);
         }
+        let until = self.clicked.filter(|(open, _)| *open == id);
+        let until = until.map_or(now_ms, |(_, until)| until);
         self.load(id, page, Why::Clicked, now_ms)
-            .map_err(|Full| NoHand::Full)
+            .map_err(|Full| NoHand::Full)?;
+        // The view holds it, no time does.
+        self.clicked = Some((id, until));
+        *self.views.entry(id).or_default() += 1;
+        Ok(())
+    }
+
+    /// Whether no other page than `id` is in the hand.
+    pub fn may_take(&self, id: i64, now_ms: i64) -> bool {
+        self.in_hand(now_ms).is_none_or(|open| open == id)
+    }
+
+    /// A view of page `id` that had the hand is no more; `broken`: its line
+    /// broke, so it may join again.
+    pub fn view_closed(&mut self, id: i64, broken: bool, now_ms: i64) {
+        let left = self.views.get(&id).map_or(0, |open| open.saturating_sub(1));
+        if left > 0 {
+            self.views.insert(id, left);
+            return;
+        }
+        self.views.remove(&id);
+        if let Some(e) = self.entries.get_mut(&id) {
+            e.used_ms = now_ms;
+        }
+        if let Some((open, until)) = &mut self.clicked
+            && *open == id
+        {
+            let _ = (broken, REJOIN_MS);
+            *until = now_ms + CLICKED_MS;
+        }
+    }
+
+    fn in_hand(&self, now_ms: i64) -> Option<i64> {
+        let (open, until) = self.clicked?;
+        (now_ms < until || self.views.contains_key(&open)).then_some(open)
     }
 
     /// No page plays in this presentation any more; the one that did stays
@@ -349,21 +398,13 @@ impl Pages {
         self.live.values().any(|live| *live == id)
     }
 
-    /// The operator still looks at page `id`; `false` when it is not in the
-    /// hand any more.
-    pub fn still_open(&mut self, id: i64, now_ms: i64) -> bool {
-        match &mut self.clicked {
-            Some((open, until)) if *open == id => {
-                *until = now_ms + CLICKED_MS;
-                true
-            }
-            _ => false,
-        }
+    /// Whether no other page was opened since page `id`.
+    pub fn still_open(&self, id: i64) -> bool {
+        self.clicked.is_some_and(|(open, _)| open == id)
     }
 
     fn is_clicked(&self, id: i64, now_ms: i64) -> bool {
-        self.clicked
-            .is_some_and(|(clicked, until)| clicked == id && now_ms < until)
+        self.in_hand(now_ms) == Some(id)
     }
 
     fn make_room(&mut self, now_ms: i64) -> Result<(), Full> {
@@ -490,7 +531,9 @@ impl Pages {
         if self.clicked.is_none_or(|(open, _)| open != id) {
             return Err(Refused::NotOpen);
         }
-        self.clicked = Some((id, now_ms + CLICKED_MS));
+        if !self.views.contains_key(&id) {
+            self.clicked = Some((id, now_ms + CLICKED_MS));
+        }
         e.used_ms = now_ms;
         let there = matches!(e.state, State::Loading | State::Ready { .. });
         if input == Input::Reload && !(there && e.opened) {
@@ -569,11 +612,25 @@ impl Pages {
         }
     }
 
+    /// The page that stands is whole. After a new address it can still be the
+    /// one before: the new one was a file to save, or an empty answer.
     pub fn loaded(&mut self, page: Page, http_status: i32, now_ms: i64) {
         if let Some(e) = self.current(page) {
             e.set(State::Ready { http_status }, now_ms);
             e.fails = 0;
             e.feed.open();
+        }
+    }
+
+    /// The browser gave the navigation up. When the page has no document of
+    /// its address, its address is none of a page.
+    pub fn given_up(&mut self, page: Page, now_ms: i64) {
+        if let Some(e) = self.current(page)
+            && e.state == State::Loading
+            && !e.feed.is_open()
+            && e.stands_ms.is_none()
+        {
+            let _ = (Failure::NotAPage, now_ms);
         }
     }
 

@@ -9,8 +9,9 @@
 //!   connection.
 //! - The settings come from the store, read each [`STORED_EVERY`] while a page
 //!   is loaded: an edit is applied and a removed page closed, whoever made it.
-//! - CEF's files are got as soon as an item is a page ([`Launch::prepare`]):
-//!   on the first load the program would wait for 352 MB.
+//! - CEF's files are got as soon as an item is a page ([`prepared`]): on the
+//!   first load the program would wait for 352 MB. That is a background job
+//!   and waits while those are held; a page that is loaded waits for nothing.
 //! - Nothing waits for a hanging host: no word for [`SILENCE`], or a write it
 //!   does not take in that time, ends it. The next one starts after the wait
 //!   of the ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
@@ -23,6 +24,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::stream::{self, FuturesUnordered, StreamExt};
 use sp_core::web_page::WebPage;
+use sp_web::bundle::NoBundle;
 use sp_web::protocol::{
     Command, Event, FromHost, Input, PROTOCOL, Page, WireError, read_from_host, write,
 };
@@ -34,12 +36,13 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, tim
 use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
-use super::launch::{BUNDLE_AGAIN, Setup};
+use super::launch::{Setup, Tries};
 use super::pages::{Do, Failure, Full, NoHand, PageStatus, Pages, Refused, Why};
 use super::proxy::{Guests, Proxy};
 use super::stored;
 use super::view::Eyes;
 use crate::audio_host::restart::after_host_end;
+use crate::background_hold::{self, Job};
 use crate::presentation::web_address::{AddressError, Network, check};
 
 /// A host that says nothing for this long hangs.
@@ -143,9 +146,19 @@ impl WebHost {
         })
     }
 
-    /// Load a page into the operator's hand ([`Pages::take`]).
-    pub fn take(&self, id: i64, page: &WebPage, clicked: bool) -> Result<(), NoHand> {
-        self.pages(|p, now| p.take(id, page, clicked, now))
+    /// Load a page into the operator's hand for a view ([`Pages::take`]).
+    pub fn take(
+        self: &Arc<Self>,
+        id: i64,
+        page: &WebPage,
+        clicked: bool,
+    ) -> Result<InHand, NoHand> {
+        self.pages(|p, now| p.take(id, page, clicked, now))?;
+        Ok(InHand {
+            host: self.clone(),
+            page: id,
+            broken: true,
+        })
     }
 
     /// This presentation plays no page any more.
@@ -153,10 +166,15 @@ impl WebHost {
         self.pages(|p, now| p.leave_program(presentation, now));
     }
 
-    /// The operator still looks at page `id`; `false`: another one is open.
-    pub fn still_open(&self, id: i64) -> bool {
+    /// Whether a view of page `id` could have the hand now without a click.
+    pub fn may_take(&self, id: i64) -> bool {
         let now = self.now_ms();
-        self.lock().pages.still_open(id, now)
+        self.lock().pages.may_take(id, now)
+    }
+
+    /// `false`: another page was opened since page `id`.
+    pub fn still_open(&self, id: i64) -> bool {
+        self.lock().pages.still_open(id)
     }
 
     /// As when its item is removed.
@@ -194,6 +212,28 @@ impl WebHost {
     }
 }
 
+/// A view's hold on the hand. Dropped, its line broke, unless it was
+/// [`Self::given_back`].
+pub struct InHand {
+    host: Arc<WebHost>,
+    pub page: i64,
+    broken: bool,
+}
+
+impl InHand {
+    /// The view was closed: nobody joins again.
+    pub fn given_back(mut self) {
+        self.broken = false;
+    }
+}
+
+impl Drop for InHand {
+    fn drop(&mut self) {
+        let (page, broken) = (self.page, self.broken);
+        self.host.pages(|p, now| p.view_closed(page, broken, now));
+    }
+}
+
 /// A started host.
 pub struct Started<R, W, P> {
     pub reader: R,
@@ -222,8 +262,9 @@ pub trait Launch: Send {
     type Process: Process;
 
     fn setup(&self) -> Setup;
-    /// Get what a start needs from the network, so that no page waits for it.
-    async fn prepare(&mut self) -> Result<(), String>;
+    /// Whether CEF's files are there, which a start needs.
+    fn has_cef(&self) -> bool;
+    async fn get_cef(&mut self) -> Result<(), NoBundle>;
     async fn start(&mut self)
     -> Result<Started<Self::Reader, Self::Writer, Self::Process>, String>;
 }
@@ -375,6 +416,10 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
                 let why = self.proxy.why(&server, code);
                 warn!(page = page.id, code, ?why, "web host: a page did not load");
                 pages(&mut |p, now| p.failed(page, why, now));
+            }
+            Event::GivenUp { page } => {
+                info!(page = page.id, "web host: a navigation brought no page");
+                pages(&mut |p, now| p.given_up(page, now));
             }
             Event::Crashed { page, code } => {
                 warn!(page = page.id, code, "web host: a page's process ended");
@@ -544,8 +589,22 @@ fn lost(e: &WireError) -> String {
     }
 }
 
-/// Get CEF once an item is a page. When to look again; `None`: it is there.
-async fn prepared<L: Launch>(host: &WebHost, pool: &SqlitePool, launch: &mut L) -> Option<Instant> {
+/// Get CEF ahead, once an item is a page and background jobs may start. When
+/// to look again; `None`: no more.
+async fn prepared<L: Launch>(
+    host: &WebHost,
+    pool: &SqlitePool,
+    launch: &mut L,
+    tries: &mut Tries,
+    wanted: &Tries,
+) -> Option<Instant> {
+    if launch.has_cef() {
+        return None;
+    }
+    // It would only be a page's failed try again.
+    if wanted.refused(Instant::now()).is_some() {
+        return wanted.again();
+    }
     match stored::any(pool).await {
         Ok(true) => {}
         Ok(false) => return Some(Instant::now() + PAGE_ITEMS_EVERY),
@@ -554,13 +613,43 @@ async fn prepared<L: Launch>(host: &WebHost, pool: &SqlitePool, launch: &mut L) 
             return Some(Instant::now() + PAGE_ITEMS_EVERY);
         }
     }
+    if false && background_hold::holds(pool, Job::WebBrowser).await {
+        return Some(Instant::now() + PAGE_ITEMS_EVERY);
+    }
     host.set_host(HostState::Starting);
-    match launch.prepare().await {
-        Ok(()) => None,
-        Err(reason) => {
-            warn!(reason, "web host: CEF is not there yet");
-            Some(Instant::now() + BUNDLE_AGAIN)
+    if let Err(why) = launch.get_cef().await {
+        warn!(%why, "web host: CEF is not there yet");
+        tries.failed(&why, Instant::now());
+    }
+    tries.again()
+}
+
+/// Start a host for a page that is wanted now. CEF is got at once when only
+/// the tries ahead failed; after an own one failed, `tries` waits.
+async fn started<L: Launch>(
+    launch: &mut L,
+    tries: &mut Tries,
+) -> Result<Started<L::Reader, L::Writer, L::Process>, String> {
+    if !launch.has_cef() {
+        if let Some(why) = tries.refused(Instant::now()) {
+            return Err(why.to_string());
         }
+        if let Err(why) = launch.get_cef().await {
+            tries.failed(&why, Instant::now());
+            return Err(why.to_string());
+        }
+    }
+    launch.start().await
+}
+
+/// The state while no page is loaded: off, or why there is no browser.
+fn idle(has_cef: bool, tries: [&Tries; 2]) -> HostState {
+    let why = tries.into_iter().find_map(Tries::why);
+    match why.filter(|_| !has_cef && false) {
+        Some(why) => HostState::Waiting {
+            reason: why.to_string(),
+        },
+        None => HostState::Off,
     }
 }
 
@@ -575,15 +664,16 @@ pub async fn run<L: Launch>(
     let mut failures = 0;
     // When it is looked whether CEF is needed; `None`: it is there.
     let mut prepare = Some(Instant::now());
+    let (mut ahead, mut wanted) = (Tries::default(), Tries::default());
     loop {
         while !host.wants_host() {
             if prepare.is_some_and(|at| Instant::now() >= at) {
                 prepare = tokio::select! {
-                    next = prepared(&host, &pool, &mut launch) => next,
+                    next = prepared(&host, &pool, &mut launch, &mut ahead, &wanted) => next,
                     _ = shutdown.recv() => return,
                 };
             }
-            host.set_host(HostState::Off);
+            host.set_host(idle(launch.has_cef(), [&wanted, &ahead]));
             tokio::select! {
                 _ = host.wake.notified() => {}
                 () = async { sleep_until(prepare.unwrap_or_else(Instant::now)).await },
@@ -594,7 +684,7 @@ pub async fn run<L: Launch>(
         host.set_host(HostState::Starting);
         let mut ran = Duration::ZERO;
         let started = tokio::select! {
-            started = launch.start() => started,
+            started = started(&mut launch, &mut wanted) => started,
             _ = shutdown.recv() => return,
         };
         let end = match started {

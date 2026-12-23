@@ -57,11 +57,18 @@ fn ids(p: &Pages) -> Vec<i64> {
 
 const READY: State = State::Ready { http_status: 200 };
 
+/// The page's document and its end.
+fn came(p: &mut Pages, at: Page, status: i32, now: i64) {
+    p.committed(at, now);
+    p.loaded(at, status, now);
+}
+
 /// Load page `n` and let it get ready.
 fn ready(p: &mut Pages, n: i64, why: Why, now: i64) {
     p.load(n, &page(n), why, now).unwrap();
     work(p, now);
-    p.loaded(run_of(p, n), 200, now);
+    let at = run_of(p, n);
+    came(p, at, 200, now);
 }
 
 #[test]
@@ -83,12 +90,12 @@ fn a_page_goes_from_loading_to_ready() {
         },
     };
     assert_eq!(sent, [open]);
-    p.loaded(at, 404, 9);
+    came(&mut p, at, 404, 9);
     assert_eq!(state(&p, 1), Some(State::Ready { http_status: 404 }));
     p.loading(at, 10);
     assert_eq!(state(&p, 1), Some(State::Loading));
     // Asked for again: nothing to do.
-    p.loaded(at, 200, 11);
+    came(&mut p, at, 200, 11);
     p.load(1, &page(1), Why::Live(9), 12).unwrap();
     assert_eq!(work(&mut p, 12), []);
     let status = p.status(12);
@@ -327,7 +334,7 @@ fn a_crashed_page_is_loaded_again_with_a_growing_wait() {
         assert_eq!(state(&p, 1), Some(State::Loading));
         p.tick(now);
         assert_eq!(work(&mut p, now), [], "once");
-        p.loaded(at, 200, now);
+        came(&mut p, at, 200, now);
     }
     assert_eq!(p.status(now)[0].crashes, 6);
     now += STEADY_MS;
@@ -347,7 +354,8 @@ fn a_page_that_never_comes_fails_and_may_still_come() {
     assert_eq!(state(&p, 1), Some(State::Loading));
     p.tick(7 + LOAD_LIMIT_MS);
     assert_eq!(state(&p, 1), Some(State::Failed(Failure::TimedOut)));
-    p.loaded(run_of(&p, 1), 200, 9);
+    let at = run_of(&p, 1);
+    came(&mut p, at, 200, 9);
     assert_eq!(state(&p, 1), Some(READY));
     p.tick(9 + LOAD_LIMIT_MS);
     assert_eq!(state(&p, 1), Some(READY));
@@ -375,14 +383,14 @@ fn a_new_host_opens_every_page_and_the_old_ones_words_are_dropped() {
     assert_eq!(told(&p), (State::Loading, None));
     assert_eq!(work(&mut p, 2).len(), 1);
     let old = run_of(&p, 1);
-    p.loaded(old, 200, 3);
+    came(&mut p, old, 200, 3);
     p.host_ended(None, 4);
     assert_eq!(told(&p), (State::Crashed, None));
     p.host_ended(Some("no CEF".into()), 4);
     assert_eq!(told(&p), down);
     p.host_started(5);
     assert!(matches!(work(&mut p, 5)[..], [Command::Open { .. }]));
-    p.loaded(old, 200, 6);
+    came(&mut p, old, 200, 6);
     p.crashed(old, false, 6);
     p.failed(old, Failure::TimedOut, 6);
     p.not_opened(old, 6);
@@ -421,7 +429,7 @@ fn an_input_goes_only_to_a_page_that_can_take_it() {
     assert_eq!(work(&mut p, 2).len(), 1);
     assert_eq!(p.input(1, Input::Reload, 2), Ok(()));
     assert!(matches!(work(&mut p, 2)[..], [Command::Navigate { .. }]));
-    p.loaded(at, 200, 3);
+    came(&mut p, at, 200, 3);
     assert_eq!(p.input(1, Input::Reload, 3), Ok(()));
     let input = Input::Reload;
     assert_eq!(work(&mut p, 3), [Command::Input { page: at, input }]);
@@ -469,15 +477,15 @@ fn only_the_page_opened_last_takes_the_hand() {
     ready(&mut p, 2, Why::Clicked, 2);
     let back = Input::Back;
     assert_eq!(p.input(1, back.clone(), 3), Err(Refused::NotOpen));
-    assert!(!p.still_open(1, 3));
+    assert!(!p.still_open(1) && p.still_open(2));
     assert_eq!(p.input(2, back.clone(), 3), Ok(()));
     p.load(1, &page(1), Why::Clicked, 4).unwrap();
     assert_eq!(p.input(2, back.clone(), 5), Err(Refused::NotOpen));
     assert_eq!(p.input(1, back.clone(), 5), Ok(()));
-    // It stays in the hand as long as somebody looks at it, and after.
-    assert!(p.still_open(1, 100_000));
-    assert!(p.is_clicked(1, 99_999 + CLICKED_MS) && !p.is_clicked(1, 100_000 + CLICKED_MS));
+    // Nobody has a view of it: each input keeps it for a minute.
+    assert!(p.is_clicked(1, 4 + CLICKED_MS) && !p.is_clicked(1, 5 + CLICKED_MS));
     assert_eq!(p.input(1, back, 900_000), Ok(()));
+    assert!(p.is_clicked(1, 900_001));
 }
 
 #[test]
@@ -495,7 +503,7 @@ fn a_page_that_did_not_load_is_tried_again() {
         p.tick(now);
         assert!(matches!(work(&mut p, now)[..], [Command::Navigate { .. }]));
     }
-    p.loaded(at, 200, now);
+    came(&mut p, at, 200, now);
     p.failed(at, Failure::Network(-106), now);
     p.tick(now + 2_000);
     assert_eq!(work(&mut p, now).len(), 1, "from the shortest wait again");
@@ -526,7 +534,7 @@ fn the_program_gets_a_page_only_when_it_is_there() {
     let at = run_of(&p, 1);
     p.tick(SHOW_LOADING_MS - 1);
     assert!(!is_open(&p));
-    p.loaded(at, 200, 100);
+    came(&mut p, at, 200, 100);
     assert!(is_open(&p));
     p.loading(at, 200);
     assert!(is_open(&p), "a link is followed on the wall");
@@ -549,7 +557,7 @@ fn the_program_gets_a_page_only_when_it_is_there() {
     p.tick(41_000);
     p.tick(41_000 + SHOW_LOADING_MS);
     assert!(!is_open(&p), "the document before the crash is gone");
-    p.loaded(at, 200, 50_000);
+    came(&mut p, at, 200, 50_000);
     p.edit(1, &page(5), 50_001);
     assert!(!is_open(&p), "the old address stays till the new is there");
 }
@@ -571,7 +579,7 @@ fn a_page_on_the_wall_is_never_taken_away_for_slowness() {
     assert!(is_open(&p));
     assert_eq!(state(&p, 1), Some(State::Loading));
     // Nor does the end of a link that was followed in it.
-    p.loaded(at, 200, 600_000);
+    came(&mut p, at, 200, 600_000);
     p.loading(at, 700_000);
     for s in 700..=900 {
         p.tick(s * 1_000);
@@ -583,7 +591,7 @@ fn a_page_on_the_wall_is_never_taken_away_for_slowness() {
     assert!(is_open(&p));
     assert_eq!(work(&mut p, 0), []);
     // One that says it is there although it was not awaited.
-    p.loaded(at, 200, 1_100_000);
+    came(&mut p, at, 200, 1_100_000);
     p.committed(at, 1_100_001);
     assert_eq!(state(&p, 1), Some(State::Loading));
 }
@@ -608,18 +616,112 @@ fn only_a_click_takes_the_hand_from_another_page() {
     let mut p = started();
     p.take(1, &page(1), true, 0).unwrap();
     // The view of what plays, and one that joins again.
-    assert_eq!(p.take(2, &page(2), false, 1), Err(NoHand::Taken));
+    let hour = 3_600_000;
+    assert_eq!(p.take(2, &page(2), false, hour), Err(NoHand::Taken));
     assert_eq!(ids(&p), [1], "nothing is loaded for it");
-    assert_eq!(p.take(1, &page(1), false, 1), Ok(()), "its own page");
-    assert_eq!(p.take(2, &page(2), false, CLICKED_MS), Err(NoHand::Taken));
-    assert_eq!(p.take(2, &page(2), false, 1 + CLICKED_MS), Ok(()), "free");
-    assert_eq!(p.take(1, &page(1), true, 2 + CLICKED_MS), Ok(()));
-    assert!(p.is_clicked(1, 3 + CLICKED_MS));
+    assert_eq!(p.take(1, &page(1), false, hour), Ok(()), "its own page");
+    assert_eq!(p.take(2, &page(2), true, hour), Ok(()));
+    // The views of page 1 end now; that is no matter of page 2's.
+    p.view_closed(1, false, hour);
+    p.view_closed(1, true, hour);
+    assert!(p.is_clicked(2, 2 * hour) && !p.may_take(1, 2 * hour));
     for n in [3, 4] {
         p.load(n, &kept(n), Why::Ahead, 3).unwrap();
     }
-    p.load(1, &kept(1), Why::Ahead, 3).unwrap();
+    p.load(2, &kept(2), Why::Ahead, 3).unwrap();
     assert_eq!(p.take(5, &page(5), true, 4), Err(NoHand::Full));
+    p.view_closed(5, true, 4);
+    assert!(p.is_clicked(2, 5), "a refused view changes nothing");
+    p.view_closed(2, false, 6);
+    assert!(p.may_take(1, 6), "no other page's broken view holds it");
+}
+
+/// One operator goes from page to page.
+#[test]
+fn the_hand_is_free_when_the_last_view_is_closed() {
+    let mut p = started();
+    p.take(1, &page(1), true, 0).unwrap();
+    p.take(1, &page(1), false, 10).unwrap();
+    p.input(1, Input::Reload, 20).unwrap();
+    p.view_closed(1, false, 30);
+    assert_eq!(p.take(2, &page(2), false, 31), Err(NoHand::Taken));
+    p.view_closed(1, false, 40);
+    assert!(p.may_take(2, 40) && !p.is_clicked(1, 40));
+    assert_eq!(p.take(2, &page(2), false, 40), Ok(()));
+    // A broken line has the time to join again.
+    p.view_closed(2, true, 100);
+    let last = 99 + REJOIN_MS;
+    assert_eq!(p.take(1, &page(1), false, last), Err(NoHand::Taken));
+    assert_eq!(p.take(2, &page(2), false, last), Ok(()));
+    p.view_closed(2, true, 200);
+    assert_eq!(p.take(1, &page(1), false, 200 + REJOIN_MS), Ok(()));
+    p.view_closed(1, false, 9_000);
+    // Opened by the API, it stays for its minute whatever view comes and goes.
+    p.load(1, &page(1), Why::Clicked, 10_000).unwrap();
+    p.take(1, &page(1), false, 11_000).unwrap();
+    p.view_closed(1, true, 12_000);
+    let last = 9_999 + CLICKED_MS;
+    assert!(p.is_clicked(1, last) && !p.is_clicked(1, last + 1));
+}
+
+#[test]
+fn a_closed_view_counts_as_use() {
+    let mut p = started();
+    p.take(1, &page(1), true, 0).unwrap();
+    ready(&mut p, 2, Why::Ahead, 50);
+    ready(&mut p, 3, Why::Live(9), 60);
+    p.view_closed(1, false, 100);
+    p.leave_program(9, 70);
+    p.load(3, &page(3), Why::Ahead, 80).unwrap();
+    p.load(4, &page(4), Why::Live(9), 101).unwrap();
+    assert_eq!(ids(&p), [1, 3, 4]);
+}
+
+/// A download, an answer without content, a navigation given up: the browser
+/// leaves the page before it.
+#[test]
+fn an_address_that_brings_no_page_is_said_and_the_old_page_is_not_shown() {
+    let mut p = started();
+    ready(&mut p, 1, Why::Live(9), 0);
+    let at = run_of(&p, 1);
+    p.edit(1, &page(5), 10);
+    work(&mut p, 10);
+    p.loading(at, 20);
+    p.loaded(at, 200, 30);
+    let none = Some(State::Failed(Failure::NotAPage));
+    assert_eq!(state(&p, 1), none);
+    assert!(!p.entries[&1].feed.is_open());
+    // Not a hundred downloads an hour.
+    p.tick(29 + 60_000);
+    assert_eq!(work(&mut p, 0), []);
+    p.tick(30 + 60_000);
+    assert_eq!(work(&mut p, 0).len(), 1);
+    // The first address of a page.
+    p.load(2, &page(2), Why::Ahead, 0).unwrap();
+    work(&mut p, 0);
+    let two = run_of(&p, 2);
+    p.loading(two, 1);
+    p.given_up(two, 2);
+    assert_eq!(state(&p, 2), none);
+    // One that replaced it still comes.
+    came(&mut p, two, 200, 3);
+    assert_eq!(state(&p, 2), Some(READY));
+    // A link to a file: the page it is on stays.
+    p.loading(two, 4);
+    p.loaded(two, 200, 5);
+    assert_eq!(state(&p, 2), Some(READY));
+    assert!(p.entries[&2].feed.is_open());
+    // The document stands and goes on by itself to a file.
+    p.edit(2, &page(6), 6);
+    p.committed(two, 7);
+    p.given_up(two, 8);
+    assert_eq!(state(&p, 2), Some(State::Loading));
+    // What follows another failure is its effect.
+    p.edit(2, &page(7), 9);
+    p.failed(two, Failure::Network(-102), 10);
+    p.loaded(two, 200, 11);
+    assert_eq!(state(&p, 2), Some(State::Failed(Failure::Network(-102))));
+    assert_eq!(Failure::NotAPage.text(), "Adresa nie je stránka.");
 }
 
 #[test]

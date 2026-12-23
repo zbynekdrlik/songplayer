@@ -282,6 +282,11 @@ pub enum Event {
         code: i32,
         server: String,
     },
+    /// A navigation of the main page brought no page (a download, an empty
+    /// answer), and none was there before it.
+    GivenUp {
+        page: Page,
+    },
     /// The page's process ended; the page shows nothing until a reload.
     Crashed {
         page: Page,

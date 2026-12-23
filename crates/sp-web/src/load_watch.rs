@@ -19,6 +19,8 @@ pub enum Load {
     Failed {
         code: i32,
     },
+    /// It was given up, and no page was there before it.
+    GivenUp,
 }
 
 #[derive(Debug, Default)]
@@ -57,7 +59,8 @@ impl LoadWatch {
     /// The load of the main frame failed.
     pub fn error(&mut self, code: i32) -> Option<Load> {
         if code == ABORTED {
-            return self.there.map(|status| Load::Loaded { status });
+            let before = self.there.map(|status| Load::Loaded { status });
+            return before;
         }
         self.failed = true;
         self.there = None;
@@ -92,7 +95,8 @@ mod tests {
         w.end(200);
         w.begin();
         w.committed();
-        assert_eq!(w.error(ABORTED), None, "the page before it is gone");
+        let gone = Some(Load::GivenUp);
+        assert_eq!(w.error(ABORTED), gone, "the page before it is gone");
         w.begin();
         w.error(-102);
         assert_eq!(w.committed(), None, "the error page");
@@ -102,7 +106,7 @@ mod tests {
     fn a_given_up_navigation_leaves_the_page_that_was_there() {
         let mut w = LoadWatch::default();
         w.begin();
-        assert_eq!(w.error(ABORTED), None, "nothing was there");
+        assert_eq!(w.error(ABORTED), Some(Load::GivenUp), "nothing was there");
         w.begin();
         w.end(404);
         w.begin();
@@ -114,10 +118,11 @@ mod tests {
         let mut w = LoadWatch::default();
         w.end(200);
         w.error(-7);
+        assert_eq!(w.error(ABORTED), None, "the reason was told");
         w.begin();
-        assert_eq!(w.error(ABORTED), None);
+        assert_eq!(w.error(ABORTED), Some(Load::GivenUp));
         w.end(200);
         w.crashed();
-        assert_eq!(w.error(ABORTED), None);
+        assert_eq!(w.error(ABORTED), Some(Load::GivenUp));
     }
 }

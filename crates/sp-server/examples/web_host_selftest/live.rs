@@ -16,10 +16,10 @@ use sp_server::presentation::convert::STILL_MS;
 use sp_server::web_host::feed::Feed;
 use sp_server::web_host::picture::Reader;
 
-/// One slot of the program: whether it is white, and its loudest sample.
+/// One slot of the program: its light (16 to 235), and its loudest sample.
 #[derive(Debug, Clone, Copy)]
 pub struct Slot {
-    pub white: bool,
+    pub light: u8,
     pub peak: f32,
 }
 
@@ -76,7 +76,7 @@ pub fn play(feed: Arc<Feed>, slots: u32) -> Result<(Vec<Slot>, u32), String> {
         };
         let samples = frame.audio.iter().flat_map(|a| &a.data);
         seen.push(Slot {
-            white: nv12[nv12.len() / 3] > 128,
+            light: nv12[nv12.len() / 3],
             peak: samples.fold(0.0f32, |max, s| max.max(s.abs())),
         });
     }

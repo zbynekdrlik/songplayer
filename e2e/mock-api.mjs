@@ -1116,7 +1116,7 @@ app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, opens: webO
 app.post("/__mock/web-page", (req, res) => {
   const { state, reason, drop, broken } = req.body ?? {};
   if (state) webPage = { state, reason: reason ?? null };
-  for (const ws of webViews) drop ? ws.terminate() : broken ? ws.send(Buffer.from("no picture")) : webTell(ws);
+  for (const ws of [...webViews]) drop ? ws.terminate() : broken ? ws.send(Buffer.from("no picture")) : webTell(ws);
   res.status(204).end();
 });
 function presWebRows() {
@@ -1124,18 +1124,38 @@ function presWebRows() {
     .filter(([, item]) => item.kind === "web")
     .map(([playlist_id, item]) => ({ ...NDI_HEALTH_DEFAULT[2], playlist_id, web_page: { item_id: item.id, ...webPage } }));
 }
+// One page is in the hand, as in `web_host/pages.rs`: while a view of it is
+// open, and 5 s after the last one's line broke, not after a clean close.
+const WEB_REJOIN_MS = 5000;
+let webHand = null; // {item, until}
+const webFree = (item) =>
+  !webHand || webHand.item === item || (Date.now() >= webHand.until && ![...webViews].some((ws) => ws.item === webHand.item));
 const webWss = new WebSocketServer({ noServer: true });
 const WEB_VIEW_RE = /^\/api\/v1\/presentations\/(\d+)\/items\/(\d+)\/web-page\/view\.ws$/;
 webWss.on("connection", (ws, page, item, click) => {
   Object.assign(ws, { page, item });
-  const closed = (view) => {
-    view.send(JSON.stringify({ type: "closed", reason: "Otvorená je iná stránka." }));
-    view.close();
-  };
-  // One page is in the hand: a click takes it, any other view gets it free.
-  const others = [...webViews].filter((other) => other.item !== item);
-  if (others.length && !click) return closed(ws);
-  others.forEach(closed);
+  if (click || webFree(item)) return webServe(ws, item);
+  // It gets the hand once it is free; that it waits is said after 1.5 s.
+  const reason = "Otvorená je iná stránka.";
+  let tellAt = Date.now() + 1500;
+  const look = setInterval(() => {
+    if (webFree(item)) {
+      clearInterval(look);
+      webServe(ws, item);
+    } else if (Date.now() >= tellAt) {
+      ws.send(JSON.stringify({ type: "waiting", reason }));
+      tellAt = Date.now() + 2000;
+    }
+  }, 250);
+  ws.on("close", () => clearInterval(look));
+});
+function webServe(ws, item) {
+  for (const other of [...webViews].filter((view) => view.item !== item)) {
+    other.send(JSON.stringify({ type: "closed", reason: "Otvorená je iná stránka." }));
+    other.close();
+    webViews.delete(other);
+  }
+  webHand = { item, until: 0 };
   webViews.add(ws);
   webOpens += 1;
   let waits = false; // the last picture is not confirmed
@@ -1157,11 +1177,12 @@ webWss.on("connection", (ws, page, item, click) => {
     if (said.type === "reload") next = WEB_RED;
     push();
   });
-  ws.on("close", () => {
+  ws.on("close", (code) => {
     clearInterval(tick);
-    webViews.delete(ws);
+    // 1006: no close message came.
+    if (webViews.delete(ws) && code === 1006 && webHand?.item === item) webHand.until = Date.now() + WEB_REJOIN_MS;
   });
-});
+}
 const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false };
 /** The page as stored, or null when it was refused. */
 function presWebPage(body, res) {
@@ -1308,7 +1329,9 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   webPage = { state: "ready", reason: null };
   webSaid = [];
   webOpens = 0;
-  for (const ws of webViews) ws.terminate();
+  for (const ws of webWss.clients) ws.terminate();
+  webViews.clear();
+  webHand = null;
   playVideoCalls = [];
   res.status(204).end();
 });

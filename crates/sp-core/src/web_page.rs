@@ -205,8 +205,8 @@ pub struct PlayingPage {
 }
 
 /// What the dashboard says of a page that is not there; `None` once it is.
-/// `closed` and `lost` are the operator's view: its server closed it, or the
-/// line broke.
+/// `closed`, `waiting` and `lost` are the operator's view: its server closed it,
+/// another page is in the hand, or the line broke.
 pub fn page_note(state: &str, reason: Option<&str>) -> Option<String> {
     match state {
         "loading" => Some("Stránka sa načítava…".to_string()),
