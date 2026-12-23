@@ -204,12 +204,13 @@ async fn all_views_share_the_thread_and_its_pictures() {
     assert_eq!((which.1, which.2), (1, 40));
     let first = a.look(which, shown.clone(), LAN).await.unwrap();
     assert_eq!((first.which, &first.jpeg[..2]), (which, &[0xFF, 0xD8][..]));
-    assert_eq!(b.look(which, shown.clone(), LAN).await, Some(first));
+    assert_eq!(b.look(which, shown.clone(), LAN).await, Some(first.clone()));
     assert_eq!(READ.load(Ordering::Relaxed), 1);
     // Another quality is another picture; then each has its own.
     let far = b.look(which, shown.clone(), TUNNEL).await.unwrap();
     assert_eq!(READ.load(Ordering::Relaxed), 2);
-    assert_eq!(a.look(which, shown, TUNNEL).await, Some(far));
+    assert_eq!(a.look(which, shown.clone(), TUNNEL).await, Some(far));
+    assert_eq!(a.look(which, shown, LAN).await, Some(first));
     assert_eq!(READ.load(Ordering::Relaxed), 2);
     tokio::time::sleep(Duration::from_millis(30)).await;
     let (which, shown) = paint(0, 41);
