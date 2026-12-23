@@ -456,3 +456,15 @@ def test_every_ci_lease_wait_asks_the_resolume_snv_view():
         assert all(
             u.endswith("/rig-lease.json?resources=resolume-snv") for u in urls
         ), urls
+
+
+def test_no_workflow_names_the_lease_server_by_its_address():
+    """#420: dev1's LAN address moved four times; its name moves with it."""
+    workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    hosts = [
+        (file.name, host)
+        for file in sorted(workflows.glob("*.yml"))
+        for host in re.findall(r"http://([^/:\s\"]+):8890", file.read_text("utf-8"))
+    ]
+    assert hosts.count(("ci.yml", "dev1.lan")) == 5, hosts
+    assert {host for _, host in hosts} == {"dev1.lan", "dev1"}
