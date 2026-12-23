@@ -2726,7 +2726,7 @@ app.post("/__mock/background-hold-reset", (_req, res) => {
 // clears them.
 let crashRestarts = { kept: true, ends: [] };
 app.get("/api/v1/crash-restarts", (_req, res) => {
-  res.json({ ...crashRestarts, now_ms: Date.now() });
+  res.json({ ...crashRestarts, now_ms: Date.now(), error: null });
 });
 app.post("/__mock/crash-restarts", (req, res) => {
   const { kept = true, ends = [] } = req.body ?? {};

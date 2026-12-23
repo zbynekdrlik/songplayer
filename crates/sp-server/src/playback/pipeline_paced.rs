@@ -742,7 +742,7 @@ pub(crate) fn decode_and_send_paced(
                     audio,
                     start_position_ms,
                     part,
-                    start_paused: _,
+                    start_paused,
                 }) => {
                     let base = (&summary_base, &pacer.stats());
                     log_song_summary(pacer, base, &audio_base, song_start, playlist_id, "next");
@@ -750,6 +750,7 @@ pub(crate) fn decode_and_send_paced(
                         video,
                         audio,
                         start: (start_position_ms, part),
+                        start_paused,
                     };
                 }
                 Ok(PipelineCommand::Pause) => {

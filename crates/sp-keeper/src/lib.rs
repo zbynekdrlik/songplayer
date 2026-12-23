@@ -7,8 +7,9 @@
 //!   keeper's event first), Windows logging off. A deploy and the installer
 //!   end the keeper BEFORE the app, so nothing comes back in their way.
 //! - A row of crashes ends: `sp_core::crash_restarts::WAITS_S`, then no more.
-//! - Nothing starts while a helper of the old process lives (`HELPERS`): two
-//!   processes would hold the same ASIO driver, Dante device or browser.
+//! - The app waits for the old process's helpers (`HELPERS`) to go, or two
+//!   processes would hold the same ASIO driver, Dante device or browser. The
+//!   ones left are ended; after 45 s it starts whatever still runs.
 //! - What the app starts ends with it (`children`), the keeper excepted.
 //!
 //! `policy` decides, `run` is the loop over a `System`, `record` the file the

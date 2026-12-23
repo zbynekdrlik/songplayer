@@ -1608,7 +1608,11 @@ jobs:
               while ((Get-Date) -lt $deadline) {
                 try {
                   $resp = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status" -TimeoutSec 5
-                  $back = "$had is back, version $($resp.version)"
+                  # Without a keeper it runs, but a crash stays down. An older
+                  # build has neither the keeper nor this endpoint.
+                  try { $kept = (Invoke-RestMethod -Uri "http://localhost:8920/api/v1/crash-restarts" -TimeoutSec 5).kept } catch { $kept = $null }
+                  $watched = if ($kept -eq $true) { "its keeper watches it" } else { "no keeper watches it: after a crash it stays down" }
+                  $back = "$had is back, version $($resp.version), $watched"
                   break
                 } catch { Start-Sleep -Seconds 3 }
               }

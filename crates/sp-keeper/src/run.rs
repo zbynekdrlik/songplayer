@@ -33,8 +33,8 @@ pub trait System {
     fn start(&mut self, streak: u32, unrecorded: bool) -> Result<Self::App, String>;
     fn sleep_1s(&mut self);
     fn now_ms(&mut self) -> i64;
-    /// Keeps `end` where the app reads it at its next start.
-    /// `false` = it could not.
+    /// Keeps `end` where the app reads it at its next start; `false` = it
+    /// could not.
     fn record(&mut self, end: CrashEnd) -> bool;
     fn log(&mut self, line: &str);
 }
@@ -43,6 +43,7 @@ pub trait System {
 /// row of crashes is over, or somebody else takes over.
 pub fn keep<S: System>(sys: &mut S, app: S::App) {
     let mut streak = 0;
+    let mut unrecorded = false;
     let mut ended = sys.wait_end(app);
     loop {
         let code = ended.exit_code.map_or("unknown".to_string(), code_text);
@@ -58,13 +59,14 @@ pub fn keep<S: System>(sys: &mut S, app: S::App) {
         }
         streak = next_streak(streak, ran_s);
         let wait = wait_s(streak);
-        sys.record(CrashEnd {
+        let recorded = sys.record(CrashEnd {
             at_ms: ended.at_ms,
             exit_code: ended.exit_code,
             ran_s,
             streak,
             restart_in_s: wait,
         });
+        unrecorded |= !recorded;
         let Some(wait) = wait else {
             return sys.log(&format!(
                 "the app crashed (code {code}) after {ran_s} s, crash {streak} in a row: \
@@ -78,7 +80,7 @@ pub fn keep<S: System>(sys: &mut S, app: S::App) {
         if let Err(why) = wait_to_start(sys, wait) {
             return sys.log(&format!("not started again: {why}"));
         }
-        ended = match sys.start(streak, false) {
+        ended = match sys.start(streak, unrecorded) {
             Ok(app) => {
                 sys.log("the app is started again");
                 sys.wait_end(app)

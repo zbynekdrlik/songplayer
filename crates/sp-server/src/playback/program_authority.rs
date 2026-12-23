@@ -200,6 +200,8 @@ impl PlaybackEngine {
     /// while it is not. An ON for a playlist with no pipeline creates the
     /// pipeline, which then goes on program (`ensure_pipeline_for_playlist`).
     pub(super) async fn on_program(&mut self, playlist_id: i64, on: bool) {
+        // #414: only the first ON plays on, also when it came too late.
+        let claim = if on { self.claim.take() } else { None };
         if self.on_air_contains(playlist_id) != on {
             debug!(
                 playlist_id,
@@ -212,12 +214,11 @@ impl PlaybackEngine {
                 playlist_id,
                 "program authority: on air with no pipeline — creating it"
             );
-            self.claim = None; // #414: only the first ON plays on
             self.ensure_pipeline_for_playlist(playlist_id).await;
             return;
         }
-        if on && self.resumed_paused(playlist_id).await {
-            return; // #414: paused where it was before the crash
+        if self.resumed_silent(playlist_id, claim).await {
+            return; // #414: silent as it was before the crash
         }
         self.handle_scene_change(playlist_id, on).await;
     }

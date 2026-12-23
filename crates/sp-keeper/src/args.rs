@@ -50,8 +50,10 @@ const RESTARTED: &str = "--restarted";
 /// tells it, the record cannot.
 const UNRECORDED: &str = "--unrecorded";
 
-pub fn restarted_args(streak: u32, _unrecorded: bool) -> Vec<String> {
-    vec![RESTARTED.to_string(), streak.to_string()]
+pub fn restarted_args(streak: u32, unrecorded: bool) -> Vec<String> {
+    let mut args = vec![RESTARTED.to_string(), streak.to_string()];
+    args.extend(unrecorded.then(|| UNRECORDED.to_string()));
+    args
 }
 
 /// Whether the keeper told the app that the record lacks a crash.

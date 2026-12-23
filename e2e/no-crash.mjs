@@ -19,7 +19,10 @@ export function faults(answer, sinceMs) {
       const code = end.exit_code === null ? "unknown" : `0x${end.exit_code.toString(16)}`;
       return `the app crashed at ${new Date(end.at_ms).toISOString()} after ${end.ran_s} s (exit code ${code})`;
     });
-  return answer.kept === true ? crashes : [...crashes, `no keeper watches the app (kept: ${answer.kept})`];
+  // An unread or unwritten record tells no crash: never a pass.
+  if (answer.error !== null) crashes.push(`the record of crashes is not complete: ${answer.error}`);
+  if (answer.kept !== true) crashes.push(`no keeper watches the app (kept: ${answer.kept})`);
+  return crashes;
 }
 
 /** The answer; an app that is being started again gets a minute. */

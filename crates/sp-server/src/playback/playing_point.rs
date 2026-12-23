@@ -12,7 +12,9 @@
 //!   with the song left out. When it is the only one there, it plays again:
 //!   a crash is not proven to be its fault, and black is no better.
 //!
-//! Any other start picks as always.
+//! A silent program (paused, or its song ended) never starts to play by
+//! itself: the song or item it steps to opens paused, and with none the
+//! program stays black until ▶. Any other start picks as always.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -26,6 +28,7 @@ use tracing::{info, warn};
 use super::PlaybackEngine;
 use super::engine_play::HeldEnd;
 use super::state::{PlayEvent, PlayState};
+use crate::playlist::selector::VideoSelector;
 
 /// The setting that holds the point (JSON; `null` = nothing played).
 pub const SETTING_PLAYING_POINT: &str = "playing_point";
@@ -53,13 +56,11 @@ pub struct PlayingPoint {
 }
 
 impl PlayingPoint {
-    /// What it plays, wherever that is.
+    /// What it plays and whether it is heard, wherever that is.
     fn what(self) -> Self {
         Self {
             position_ms: 0,
-            paused: false,
             held_end: false,
-            ended: false,
             ..self
         }
     }
@@ -104,7 +105,8 @@ impl PointKeeper {
     }
 
     /// [`tell`](Self::tell) at once when something else plays than was told
-    /// last: a song that ends the app as it opens is known by then.
+    /// last, or it fell silent: a song that ends the app as it opens is known
+    /// by then, and one just paused is not played aloud.
     pub fn tell_new(&self, point: Option<PlayingPoint>, now_ms: i64) {
         let told = self.tx.borrow().map(|kept| kept.point.what());
         if point.is_some_and(|point| Some(point.what()) != told) {
@@ -182,17 +184,23 @@ async fn stored(pool: &SqlitePool) -> Option<Stored> {
 }
 
 impl PlaybackEngine {
-    /// What plays on program now; `None` when no playlist does.
+    /// What plays on program now, or ended there; `None` when no playlist is
+    /// on, none of its songs played yet, or it waits to try the next one.
     pub fn playing_point(&self) -> Option<PlayingPoint> {
         let playlist_id = self.on_air.owner()?;
         let pp = self.pipelines.get(&playlist_id)?;
         let held_end = pp.held_end == HeldEnd::AtStart;
+        let mut ended = false;
         let (video_id, position_ms, paused) = match (&pp.state, pp.paused_at) {
             (PlayState::Playing { video_id }, _) => (*video_id, pp.cached_position_ms, false),
             // Its resume point is its start; the picture up is its last one.
             (_, Some((video_id, _))) if held_end => (video_id, pp.cached_position_ms, true),
             (_, Some((video_id, position_ms))) => (video_id, position_ms, true),
-            _ => return None,
+            _ => {
+                let on = pp.scene_active.load(Ordering::Acquire);
+                ended = on && pp.failures.retry.is_none();
+                (pp.current_video_id.filter(|_| ended)?, 0, false)
+            }
         };
         Some(PlayingPoint {
             playlist_id,
@@ -201,7 +209,7 @@ impl PlaybackEngine {
             position_ms,
             paused,
             held_end,
-            ended: false,
+            ended,
         })
     }
 
@@ -211,80 +219,102 @@ impl PlaybackEngine {
         self.claim = claim_after(&self.pool, restarted, crashed_at_ms).await;
     }
 
-    /// The program's first ON after a crash. True = `playlist_id` is paused
-    /// where it was and stays so: no scene-on may follow, it would start a
-    /// song. Nothing to resume, or the song is gone: the scene-on picks as
-    /// always. Only a playlist that was on program from the start: a cut to
-    /// one later is the operator's, not this crash's.
-    pub(super) async fn resumed_paused(&mut self, playlist_id: i64) -> bool {
-        // Taken by any first ON: a cut elsewhere ends the claim.
+    /// The program's first ON after a crash, with its `claim`. True =
+    /// `playlist_id` is silent as it was and stays so: no scene-on may
+    /// follow, it would start a song. False = it plays on, or the scene-on
+    /// picks as always. Only a playlist that was on program from the start: a
+    /// cut to one later is the operator's, not this crash's.
+    pub(super) async fn resumed_silent(&mut self, playlist_id: i64, claim: Option<Claim>) -> bool {
         let first = self.on_air.first_owner();
-        let here = |claim: &Claim| {
-            let (Claim::PlayOn(point) | Claim::StepPast(point)) = claim;
-            point.playlist_id == playlist_id && first == Some(playlist_id)
-        };
-        let point = match self.claim.take().filter(here) {
-            Some(Claim::PlayOn(point)) => point,
-            Some(Claim::StepPast(point)) => match self.step_past(point).await {
-                Some(next) => next,
-                None => return false,
-            },
+        let (point, again) = match claim {
+            Some(Claim::PlayOn(point)) => (point, true),
+            Some(Claim::StepPast(point)) => (point, false),
             None => return false,
         };
-        let Some(part) = self.part_to_resume(&point).await else {
+        if point.playlist_id != playlist_id || first != Some(playlist_id) {
             return false;
-        };
-        info!(?point, "after a crash: the program plays on");
-        if point.paused {
-            self.open_paused(point, part).await;
-        } else {
-            self.handle_play_item(playlist_id, point.video_id, Some(point.position_ms), part)
-                .await;
+        }
+        if point.ended {
+            self.stay_silent(point).await;
+            return true;
+        }
+        let mut found = None;
+        if again {
+            found = self.part_to_resume(&point).await.map(|part| (point, part));
+        }
+        if found.is_none() {
+            found = self.step_past(point).await;
+        }
+        match found {
+            Some((next, part)) if point.paused => self.open_paused(next, part).await,
+            Some((next, part)) => {
+                info!(?next, "after a crash: the program plays on");
+                self.handle_play_item(playlist_id, next.video_id, Some(next.position_ms), part)
+                    .await;
+            }
+            None if point.paused => self.stay_silent(point).await,
+            None => {}
         }
         point.paused
     }
 
-    /// The item after a presentation's `point`, from its start, paused if the
-    /// point was. Any other playlist: `None`, and its next selection leaves
-    /// the song out.
-    async fn step_past(&mut self, point: PlayingPoint) -> Option<PlayingPoint> {
-        info!(
-            ?point,
-            "after crashes in a row: what played is stepped past"
-        );
-        let Some(item) = point.item else {
-            let pp = self.pipelines.get_mut(&point.playlist_id)?;
-            pp.failures.run.note_failed(Some(point.video_id));
-            return None;
-        };
+    /// What follows `point`, from its start, paused if the point was, and how
+    /// it plays: a presentation's next item; any other playlist's next song
+    /// for a paused point. `None` = there is none, or the scene-on is to pick
+    /// that song, which leaves the point's one out.
+    async fn step_past(&mut self, point: PlayingPoint) -> Option<(PlayingPoint, Part)> {
+        info!(?point, "after a crash: what played is stepped past");
         let pid = point.playlist_id;
-        let next = crate::presentation::slideshow::item_after(&self.pool, pid, item, true).await;
-        let (item, video_id) = next
-            .inspect_err(|e| warn!(?point, %e, "after a crash: the next item could not be read"))
-            .ok()??;
+        let (item, video_id) = if let Some(item) = point.item {
+            let next = crate::presentation::slideshow::item_after(&self.pool, pid, item, true);
+            let next = next.await.inspect_err(
+                |e| warn!(?point, %e, "after a crash: the next item could not be read"),
+            );
+            let (item, video_id) = next.ok()??;
+            (Some(item), video_id)
+        } else {
+            let pp = self.pipelines.get_mut(&pid)?;
+            pp.failures.run.note_failed(Some(point.video_id));
+            if !point.paused {
+                return None;
+            }
+            let avoid = pp.failures.run.avoid(None);
+            let next = VideoSelector::select_next(&self.pool, pid, pp.mode, None, &avoid);
+            let next = next.await.inspect_err(
+                |e| warn!(?point, %e, "after a crash: the next song could not be picked"),
+            );
+            (None, next.ok()??)
+        };
         let next = PlayingPoint {
             video_id,
-            item: Some(item),
+            item,
             held_end: false,
             ..point
         };
         let part = self.part_to_resume(&next).await?;
-        Some(PlayingPoint {
-            position_ms: part.trim.start_ms.unwrap_or(0),
-            ..next
-        })
+        let position_ms = part.trim.start_ms.unwrap_or(0);
+        Some((
+            PlayingPoint {
+                position_ms,
+                ..next
+            },
+            part,
+        ))
     }
 
     /// Opens the point's video paused on the picture it showed
-    /// (`Pacer::hold_first`), as a pause there left it.
+    /// (`Pacer::hold_first`), as a pause there left it. Nothing of it is
+    /// heard: the Play itself opens it paused.
     async fn open_paused(&mut self, point: PlayingPoint, part: Part) {
+        info!(?point, "after a crash: the program is paused");
         let pid = point.playlist_id;
-        // Its transition would darken that picture: from black, it is black.
+        // Its transition or fade would darken that picture: both start black.
         let shown = Part {
             xfade_ms: 0,
+            fade_ms: 0,
             ..part
         };
-        self.handle_play_item(pid, point.video_id, Some(point.position_ms), shown)
+        self.play_item(pid, point.video_id, Some(point.position_ms), shown, true)
             .await;
         if let Some(pp) = self.pipelines.get_mut(&pid) {
             pp.scene_active.store(true, Ordering::Release);
@@ -294,6 +324,19 @@ impl PlaybackEngine {
         if point.held_end {
             self.mark_held_end(pid);
         }
+    }
+
+    /// The program is on and plays nothing, as before the crash: no song is
+    /// picked, also not when one arrives (`on_video_processed`), until ▶.
+    async fn stay_silent(&mut self, point: PlayingPoint) {
+        info!(?point, "after a crash: nothing played, nothing plays");
+        let pid = point.playlist_id;
+        if let Some(pp) = self.pipelines.get_mut(&pid) {
+            pp.scene_active.store(true, Ordering::Release);
+            pp.current_video_id = Some(point.video_id);
+        }
+        self.apply_event(pid, PlayEvent::VideosAvailable).await;
+        self.wall_after_owner_on(pid, false).await;
     }
 
     /// How the point's video plays; `None` = its item or its file is gone.

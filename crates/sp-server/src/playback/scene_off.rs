@@ -159,7 +159,11 @@ impl PlaybackEngine {
     /// owner's scene-on already sent the `Resync`, `push_title_for_playing`;
     /// one that plays nothing takes the old title down), its line
     /// (`resync_wall_lines`) and the stage display (`resync_presenter`).
+    /// The ON of a playlist that does not own the wall changes nothing there.
     pub(super) async fn wall_after_owner_on(&mut self, playlist_id: i64, playing: bool) {
+        if !self.on_air.may_write_wall(playlist_id) {
+            return;
+        }
         if !playing {
             self.resync_wall_title().await;
         }
