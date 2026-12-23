@@ -32,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from av_sync_fakes import in_sync_video
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
 
@@ -157,12 +158,7 @@ def _patch(monkeypatch, rec, seen):
     def video(_ffmpeg, _rec, _orig, center_s, analysis_start_s=0.0):
         seen.append(analysis_start_s)
         # The picture shows the settled position: in sync with the settled audio.
-        return {
-            "frames": 600,
-            "_offset_exact": SETTLED_OFFSET_S,
-            "_match_exact": 0.99,
-            "_contrast_exact": 0.01,
-        }
+        return in_sync_video(avs, SETTLED_OFFSET_S, analysis_start_s, REC_S)
 
     monkeypatch.setattr(avs, "decode_audio", fake_decode_audio)
     monkeypatch.setattr(avs, "_measure_video", video)
@@ -182,7 +178,7 @@ def test_a_take_past_the_settle_passes_from_the_analysis_start(monkeypatch):
     assert abs(r["audio"]["rate_ppm"]) < 5.0
     assert r["audio"]["offset_s"] == pytest.approx(SETTLED_OFFSET_S, abs=0.0005)
     assert r["dropouts"]["dropout_count"] == 0
-    assert abs(r["av_ms"]) < 1.0
+    assert abs(r["av_error_ms"]) < 1.0
     # The per-window profile covers the analysed part only.
     assert len(r["segments"]) == 10
     assert all(s["t_s"] >= SLEW_S - 1e-6 for s in r["segments"])

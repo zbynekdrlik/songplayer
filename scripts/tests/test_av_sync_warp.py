@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from av_sync_fakes import in_sync_video
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
 
@@ -195,12 +196,7 @@ def test_measure_compensates_the_drift_and_reports_it(monkeypatch):
 
     def video(_ffmpeg, _rec, _orig, center_s, _analysis_start_s=0.0):
         # The picture is in sync with the audio at the recording's midpoint.
-        return {
-            "frames": 600,
-            "_offset_exact": START_S + 10.0 * 16.8e-6,
-            "_match_exact": 0.99,
-            "_contrast_exact": 0.01,
-        }
+        return in_sync_video(avs, START_S + 10.0 * 16.8e-6, 0.0, 20.0)
 
     monkeypatch.setattr(avs, "decode_audio", fake_decode_audio)
     monkeypatch.setattr(avs, "_measure_video", video)
@@ -213,7 +209,7 @@ def test_measure_compensates_the_drift_and_reports_it(monkeypatch):
     assert r["audio"]["corr"] >= 0.98
     assert r["audio"]["corr_unwarped"] < r["audio"]["corr"]
     assert r["dropouts"]["glitch_blocks"] == 0
-    assert abs(r["av_ms"]) < 0.5
+    assert abs(r["av_error_ms"]) < 0.5
     line = avs.summary_line(r)
     assert "rate_ppm=" in line and "warped=True" in line
     assert "fit_residual_ms=" in line

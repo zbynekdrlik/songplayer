@@ -165,10 +165,12 @@ async fn only_the_page_clicked_last_stays_in_the_hand() {
     let closed = json!({"type": "closed", "reason": "Otvorená je iná stránka."});
     let waiting = json!({"type": "waiting", "reason": "Otvorená je iná stránka."});
     // One that only follows the program, or joins again, finds it taken.
+    let asked = Instant::now();
     let (mut follows, _) = tokio_tungstenite::connect_async(url(items[1]))
         .await
         .unwrap();
     assert_eq!(told(&mut follows).await, waiting);
+    assert!(asked.elapsed() >= QUIET_WAIT, "it is said too early");
     let status = state.web_host.status();
     assert_eq!(status.pages.len(), 1, "nothing was loaded for it");
     assert!(status.pages[0].clicked);

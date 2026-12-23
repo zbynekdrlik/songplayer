@@ -50,6 +50,15 @@ fn the_colours_are_the_pages() {
 }
 
 #[test]
+fn a_colour_is_rounded_to_the_nearest() {
+    // 130.375 and 126.883 (BT.709, limited range).
+    for (y, grey) in [(128, 130), (125, 127)] {
+        let (_, _, out) = made(&plain(8, 4, [y, 128, 128]), 8).unwrap();
+        assert_eq!(out[..3], [grey; 3], "{y}");
+    }
+}
+
+#[test]
 fn each_colour_stays_where_it_is() {
     // Four fields: red, green / blue, white.
     let fields = [
