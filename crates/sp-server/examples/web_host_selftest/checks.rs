@@ -1,5 +1,6 @@
 //! What is done with the pages, and what must be true.
 
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -66,6 +67,8 @@ struct Test {
     server: Server,
     trap: Trap,
     failed: Vec<String>,
+    /// The host was seen to wait after a failure.
+    waited: Cell<bool>,
 }
 
 fn close(a: [u8; 3], b: [u8; 3]) -> bool {
@@ -107,6 +110,9 @@ impl Test {
     /// Wait until page `id` is in a state that `fits`; the last one seen.
     async fn state(&self, id: i64, fits: impl Fn(&PageStatus) -> bool) -> (bool, Option<State>) {
         for _ in 0..900 {
+            if matches!(self.web.status().host, HostState::Waiting { .. }) {
+                self.waited.set(true);
+            }
             if self.page(id).is_some_and(|p| fits(&p)) {
                 return (true, self.page(id).map(|p| p.state));
             }
@@ -250,7 +256,7 @@ impl Test {
         };
         let set = store::set_web_page(&self.pool, self.presentation, item, &zoomed).await;
         set.map_err(|e| e.to_string())?;
-        self.said("the zoom is applied", "size", json!([960, 540, 2.0]))
+        self.said("the zoom is applied", "size", json!([960, 540, 2]))
             .await;
         self.click(id, (1500, 800));
         self.said(
@@ -282,6 +288,8 @@ impl Test {
         .await;
         let starts = self.web.status().starts;
         self.check("it was a new host", starts == before + 1, (before, starts));
+        let waited = self.waited.get();
+        self.check("which started at once", !waited, waited);
         Ok(())
     }
 
@@ -445,6 +453,7 @@ async fn started(
         server: Server::start().await?,
         trap: Trap::start().await?,
         failed: Vec::new(),
+        waited: Cell::new(false),
     };
     Ok((test, end, task))
 }

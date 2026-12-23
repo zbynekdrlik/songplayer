@@ -193,6 +193,32 @@ mod tests {
         sha256_of(path).unwrap()
     }
 
+    #[test]
+    fn a_host_that_is_there_is_not_written_again() {
+        // Its last process may still hold the file.
+        let dir = tempfile::tempdir().unwrap();
+        let (cef, dll) = (dir.path().join("cef"), dir.path().join("x.dll"));
+        std::fs::create_dir(&cef).unwrap();
+        std::fs::write(cef.join(BOOTSTRAP), "program").unwrap();
+        std::fs::write(&dll, "one").unwrap();
+        let exe = assemble(&cef, &dll).unwrap();
+        let written = |name: &str| {
+            std::fs::metadata(cef.join(name))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let before = (written(HOST_EXE), written(HOST_DLL));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(assemble(&cef, &dll).unwrap(), exe);
+        assert_eq!((written(HOST_EXE), written(HOST_DLL)), before);
+        // A new build is.
+        std::fs::write(&dll, "two").unwrap();
+        assemble(&cef, &dll).unwrap();
+        assert_eq!(std::fs::read(cef.join(HOST_DLL)).unwrap(), b"two");
+        assert_eq!(std::fs::read(exe).unwrap(), b"program");
+    }
+
     const WHOLE: [&str; 7] = [
         "Release/bootstrap.exe",
         "Release/libcef.dll",
