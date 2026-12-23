@@ -148,8 +148,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile)
-        run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1
+      - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile + pyyaml)
+        run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1 pyyaml==6.0.2
       - name: Lint with ruff
         run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py
       - name: Format check with ruff
@@ -1295,6 +1295,8 @@ jobs:
       # #370: "true" when this job lost its rig lease before its end; the E2E
       # job's release fails the run on it, so a loss never skips the E2E
       lease_lost: ${{ steps.lease_release.outputs.lease_lost }}
+      # #414: when the old app was gone (UTC ms): a crash after it is this build's.
+      stopped_at_ms: ${{ steps.deploy.outputs.stopped_at_ms }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1497,6 +1499,7 @@ jobs:
             Add-Content -Path $env:GITHUB_OUTPUT -Value "install_exit=not installed over a running process"
             exit 0
           }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "stopped_at_ms=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
 
           $DataDir = "C:\ProgramData\SongPlayer"
           # NEVER delete songplayer.db-wal / -shm here (#184 round A, 2026-09-21):
@@ -1591,12 +1594,26 @@ jobs:
           $installExit = "${{ steps.deploy.outputs.install_exit }}"
           if ($installExit -ne "0" -or -not (Test-Path -LiteralPath $ExePath)) {
             Write-Host "::error::MediaPlayer is not installed (installer exit '$installExit', $ExePath present: $(Test-Path -LiteralPath $ExePath)) - starting the app the box had"
-            if (Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue) {
-              schtasks.exe /run /tn "SongPlayer"
-            } elseif (Get-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue) {
-              schtasks.exe /run /tn "MediaPlayer"
+            $had = @("SongPlayer", "MediaPlayer") | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
+            $back = "it has no task to start"
+            if ($had) {
+              # #414: as deploy-pp.yml's Start step. The ended app's instance
+              # can still read Running, and the start is then ignored.
+              try { Stop-ScheduledTask -TaskName $had } catch { Write-Warning "Stop-ScheduledTask: $($_.Exception.Message)" }
+              $deadline = (Get-Date).AddSeconds(15)
+              while (((Get-ScheduledTask -TaskName $had).State -eq "Running") -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+              schtasks.exe /run /tn $had
+              $back = "$had did not answer within 90 s (schtasks.exe exited $LASTEXITCODE) - the wall may be dark"
+              $deadline = (Get-Date).AddSeconds(90)
+              while ((Get-Date) -lt $deadline) {
+                try {
+                  $resp = Invoke-RestMethod -Uri "http://localhost:8920/api/v1/status" -TimeoutSec 5
+                  $back = "$had is back, version $($resp.version)"
+                  break
+                } catch { Start-Sleep -Seconds 3 }
+              }
             }
-            throw "MediaPlayer is not installed (installer exit '$installExit') - see the deploy step; no task was changed"
+            throw "MediaPlayer is not installed (installer exit '$installExit') - see the deploy step; no task was changed; the app the box had: $back"
           }
 
           # #361: the task is MediaPlayer; the old one is SongPlayer. Both by
@@ -2841,6 +2858,21 @@ jobs:
           & $py scripts\program_transport.py restore $file
           if ($LASTEXITCODE -ne 0) {
             Write-Error "FAIL: SP-program's playlist transport was not put back (exit $LASTEXITCODE)"
+            exit 1
+          }
+
+      # #414: the keeper starts a crashed app again within seconds, so the
+      # suite can pass over a build that crashes. After a failed suite too.
+      - name: No crash since the deploy, and a keeper watches the app (#414)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        env:
+          SONGPLAYER_URL: http://localhost:8920
+          STOPPED_AT_MS: ${{ needs.deploy-resolume.outputs.stopped_at_ms }}
+        run: |
+          node "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs" "$env:STOPPED_AT_MS"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "FAIL: the app crashed since the deploy, or nothing watches it (see above; C:\ProgramData\SongPlayer\sp-keeper.log)"
             exit 1
           }
 

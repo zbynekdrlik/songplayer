@@ -106,6 +106,10 @@ jobs:
     needs: [resolve]
     runs-on: [self-hosted, windows, resolume-pp]
     timeout-minutes: 30
+    outputs:
+      # Issue 414: when the old app was gone (UTC ms): a crash after it is
+      # this build's.
+      stopped_at_ms: ${{ steps.stop.outputs.stopped_at_ms }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -238,6 +242,7 @@ jobs:
       # always() Start step brings SongPlayer back, instead of PP waiting
       # dark for the job's timeout.
       - name: Stop SongPlayer
+        id: stop
         shell: powershell
         timeout-minutes: 5
         run: |
@@ -269,6 +274,7 @@ jobs:
             Write-Error "FAIL: a process of ours is still running (named above) - not installing over it"
             exit 1
           }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "stopped_at_ms=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
           $deadline = (Get-Date).AddSeconds(30)
           while ((Get-Date) -lt $deadline) {
             $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
@@ -480,6 +486,7 @@ jobs:
       # post-deploy-ui-usage.spec.ts (#256: PP's own usage log answers its
       # summary, and the gate's automated session adds nothing to it).
       - name: Post-deploy Playwright (PP subset)
+        id: suite
         shell: powershell
         env:
           SONGPLAYER_URL: http://localhost:8920
@@ -539,6 +546,26 @@ jobs:
             exit 1
           }
           Write-Host "OK: the PP post-deploy suite passed"
+
+      # Issue 414: the keeper starts a crashed app again within seconds, so
+      # the suite can pass over a build that crashes. After a failed suite too.
+      - name: No crash since the deploy, and a keeper watches the app (issue 414)
+        if: ${{ !cancelled() && steps.suite.outcome != 'skipped' }}
+        shell: powershell
+        env:
+          SONGPLAYER_URL: http://localhost:8920
+          STOPPED_AT_MS: ${{ needs.deploy-pp.outputs.stopped_at_ms }}
+        run: |
+          # An older build dispatched on purpose (a rollback) has no keeper.
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs")) {
+            Write-Host "::warning::this build predates the keeper (issue 414) - its crashes are not checked"
+            exit 0
+          }
+          node "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs" "$env:STOPPED_AT_MS"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "FAIL: the app crashed since the deploy, or nothing watches it (see above; C:\ProgramData\SongPlayer\sp-keeper.log)"
+            exit 1
+          }
 
       - name: Upload the PP post-deploy report on failure
         if: failure()
