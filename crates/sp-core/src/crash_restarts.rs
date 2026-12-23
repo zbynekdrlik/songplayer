@@ -14,8 +14,8 @@ pub const WAITS_S: [u32; 5] = [2, 5, 15, 60, 300];
 /// An app that ran this long ended its row of crashes.
 pub const SETTLED_S: u64 = 600;
 
-/// How far back the server answers and the health bar counts.
-pub const SHOWN_MS: i64 = 24 * 3_600_000;
+/// How far back the server answers and the health bar counts: 24 hours.
+pub const SHOWN_MS: i64 = 86_400_000;
 
 /// One unplanned end of the app.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
