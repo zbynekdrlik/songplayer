@@ -266,6 +266,27 @@ fn after_a_pause_the_sound_of_the_meantime_is_not_played() {
 }
 
 #[test]
+fn a_sound_starts_anew_after_the_quiet_slots_and_keeps_its_time() {
+    let feed = feed();
+    feed.open();
+    let mut page = PageSound::new(&feed, FxRegister::default().slot(7));
+    feed.sound(Sound {
+        page: Page { id: 1, run: 1 },
+        at_100ns: 500_000,
+        samples: vec![0.5; 96],
+    });
+    // 1 ms of sound: too little to play.
+    page.block(0, &feed);
+    assert_eq!(page.playout.ts_at(page.playout.consumed()), Some(50_000));
+    let first = page.epoch;
+    page.block(QUIET_SLOTS, &feed);
+    assert_eq!(page.epoch, first, "it may still come");
+    page.block(QUIET_SLOTS + 1, &feed);
+    assert_eq!(page.epoch, first + 1);
+    assert_eq!(page.playout.frames(), 0);
+}
+
+#[test]
 fn both_volumes_reach_the_sound_without_a_jump() {
     let feed = feed();
     feed.open();

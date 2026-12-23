@@ -424,6 +424,20 @@ async fn a_side_ends_when_nothing_more_comes() {
     }
 }
 
+#[tokio::test]
+async fn a_flush_reaches_the_side() {
+    let (one_ended, moved) = (AtomicBool::new(false), AtomicU64::new(0));
+    let heard = Heard {
+        one_ended: &one_ended,
+        moved: &moved,
+    };
+    let mut held = tokio::io::BufWriter::new(Vec::new());
+    let mut side = Watched(&mut held, heard);
+    side.write_all(b"abc").await.unwrap();
+    side.flush().await.unwrap();
+    assert_eq!(held.get_ref(), b"abc");
+}
+
 #[test]
 fn only_the_first_stranger_is_logged() {
     let seen = AtomicBool::new(false);
