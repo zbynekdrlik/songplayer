@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use sp_core::presentation_trim::{Part, Trim};
 use sp_server::playback::pacer_queue::SharedQueue;
+use sp_server::playback::page_pictures::Pictures;
 use sp_server::playback::page_producer::{PAGE_QUEUE_BOUND, PageInput, PageProducer, run};
 use sp_server::playback::picture::Picture;
 use sp_server::playback::playlist_fx::FxRegister;
@@ -22,8 +23,9 @@ pub struct Slot {
     pub peak: f32,
 }
 
-/// Play `feed` for `slots` slots of 1/30 s. Blocking.
-pub fn play(feed: Arc<Feed>, slots: u32) -> Result<Vec<Slot>, String> {
+/// Play `feed` for `slots` slots of 1/30 s. Blocking. The slots, and how many
+/// found nothing ready.
+pub fn play(feed: Arc<Feed>, slots: u32) -> Result<(Vec<Slot>, u32), String> {
     let queue = Arc::new(SharedQueue::new(PAGE_QUEUE_BOUND));
     let (open_tx, open_rx) = crossbeam_channel::bounded(1);
     let page = PageInput {
@@ -49,7 +51,8 @@ pub fn play(feed: Arc<Feed>, slots: u32) -> Result<Vec<Slot>, String> {
         let queue = queue.clone();
         std::thread::spawn(move || {
             let slot = FxRegister::default().slot(1);
-            let page = PageProducer::new(page, Reader::default(), slot, taps);
+            let pictures = Pictures::of(page.feed.clone(), page.part.place, Reader::default);
+            let page = PageProducer::new(page, pictures, slot, taps);
             run(page, &queue, &open_tx, |_| {});
         })
     };
@@ -79,6 +82,5 @@ pub fn play(feed: Arc<Feed>, slots: u32) -> Result<Vec<Slot>, String> {
     }
     queue.stop();
     producer.join().map_err(|_| "the producer panicked")?;
-    println!("     {late} of {slots} slots found nothing ready");
-    Ok(seen)
+    Ok((seen, late))
 }

@@ -91,6 +91,7 @@ async fn say(client: &mut Client, what: Value) {
         .unwrap();
 }
 
+#[cfg(not(windows))]
 fn picture(state: &AppState, slot: usize) {
     let page = &state.web_host.status().pages[0];
     page.feed.picture(Picture {

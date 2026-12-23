@@ -8,9 +8,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Query, State, WebSocketUpgrade};
+use axum::http::header;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
+use futures::StreamExt;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -76,6 +79,14 @@ async fn socket(up: WebSocketUpgrade) -> Response {
     })
 }
 
+const BLUE: &str = "<!doctype html><body style='background:#2060c0'>";
+
+fn endless() -> Response {
+    let first = futures::stream::once(async { Ok::<_, std::io::Error>(BLUE) });
+    let body = Body::from_stream(first.chain(futures::stream::pending()));
+    ([(header::CONTENT_TYPE, "text/html")], body).into_response()
+}
+
 #[derive(serde::Deserialize)]
 struct To {
     u: String,
@@ -98,6 +109,15 @@ impl Server {
                     get(|Query(to): Query<To>| async move {
                         Redirect::temporary(&to.u).into_response()
                     }),
+                )
+                // Says nothing, for ever.
+                .route("/silent", get(std::future::pending::<Response>))
+                // Its first part comes, its end never.
+                .route("/endless", get(|| async { endless() }))
+                // Kept from its end by a picture.
+                .route(
+                    "/waiting",
+                    get(|| async { Html(format!("{BLUE}<img src=/silent>")) }),
                 )
                 .route("/ws", get(socket))
                 .route("/say", post(say))

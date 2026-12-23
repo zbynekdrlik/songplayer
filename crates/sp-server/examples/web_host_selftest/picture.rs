@@ -21,11 +21,13 @@ fn of(picture: &Nv12, x: u32, y: u32) -> [u8; 3] {
 }
 
 #[derive(Default)]
-pub struct Eye(Reader);
+pub struct Eye(Reader, Nv12);
 
 impl Eye {
     pub fn pixel(&mut self, shown: &Shown, x: u32, y: u32) -> Result<[u8; 3], String> {
-        let picture = self.0.read(shown).ok_or("the picture could not be read")?;
-        Ok(of(&picture, x, y))
+        if !self.0.read(shown, &mut self.1) {
+            return Err("the picture could not be read".to_string());
+        }
+        Ok(of(&self.1, x, y))
     }
 }
