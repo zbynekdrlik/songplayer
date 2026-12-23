@@ -58,6 +58,18 @@ fn number(held: Option<Held>) -> Option<u8> {
     })
 }
 
+/// Ask as the producer does, until the reader is at a picture. Which one.
+fn read(pictures: &mut Pictures, asked: &mpsc::Receiver<i64>) -> i64 {
+    let end = Instant::now() + WAIT;
+    while Instant::now() < end {
+        pictures.newest();
+        if let Ok(number) = asked.recv_timeout(Duration::from_millis(10)) {
+            return number;
+        }
+    }
+    panic!("nothing was read");
+}
+
 /// Ask as the producer does, until `want` is the newest.
 fn until(pictures: &mut Pictures, want: u8) -> Held {
     let end = Instant::now() + WAIT;
@@ -77,7 +89,7 @@ fn a_read_that_hangs_holds_nobody_and_the_newest_comes_after_it() {
     let (mut pictures, asked, go) = pictures(&feed);
     show(&feed, 1);
     assert_eq!(number(pictures.newest()), None);
-    assert_eq!(asked.recv_timeout(WAIT), Ok(1));
+    assert_eq!(read(&mut pictures, &asked), 1);
     // The card is stuck: every question is answered with what there is.
     for _ in 0..50 {
         assert_eq!(number(pictures.newest()), None);
@@ -87,14 +99,13 @@ fn a_read_that_hangs_holds_nobody_and_the_newest_comes_after_it() {
     go.send(true).unwrap();
     let held = until(&mut pictures, 1);
     assert_eq!((held.width, held.height, held.stride), (6, 2, 6));
-    until(&mut pictures, 1);
-    assert_eq!(asked.recv_timeout(WAIT), Ok(3), "never an old one");
+    assert_eq!(read(&mut pictures, &asked), 3, "never an old one");
     show(&feed, 4);
     assert_eq!(number(pictures.newest()), Some(1));
     go.send(true).unwrap();
     until(&mut pictures, 3);
     // Gone in the middle of a read: the thread ends after it.
-    assert_eq!(asked.recv_timeout(WAIT), Ok(4));
+    assert_eq!(read(&mut pictures, &asked), 4);
     drop(pictures);
     drop(go);
     assert_eq!(
@@ -132,48 +143,23 @@ fn a_picture_that_cannot_be_read_gives_its_buffer_back_and_is_tried_again() {
     let len = 14 * 2 * 3 / 2;
     let (mut pictures, asked, go) = pictures(&feed);
     show(&feed, 1);
-    pictures.newest();
-    for _ in 0..2 {
+    for _ in 0..3 {
+        assert_eq!(read(&mut pictures, &asked), 1);
         go.send(false).unwrap();
     }
-    for _ in 0..3 {
-        pictures.newest();
-        assert_eq!(asked.recv_timeout(WAIT), Ok(1));
-    }
-    // The third read holds the one buffer there is.
-    assert_eq!(frame_pool::pool_len(len), 0);
+    assert_eq!(read(&mut pictures, &asked), 1);
+    drop(pictures);
     go.send(false).unwrap();
-    pictures.newest();
-    assert_eq!(asked.recv_timeout(WAIT), Ok(1));
-    go.send(true).unwrap();
-    until(&mut pictures, 1);
-    assert_eq!(frame_pool::pool_len(len), 0, "the program has it now");
+    let ended = asked.recv_timeout(WAIT);
+    assert_eq!(ended, Err(mpsc::RecvTimeoutError::Disconnected));
+    assert_eq!(frame_pool::pool_len(len), 1, "one buffer for the four");
 }
 
-/// A page's program shows 30 pictures of its 60.
+/// The program shows 30 pictures of a page's 60.
 #[test]
-fn it_does_not_read_every_picture_of_a_fast_page() {
-    struct Count(mpsc::Sender<Instant>);
-    impl ReadPage for Count {
-        fn read(&mut self, _: &Shown, picture: &mut Nv12) -> bool {
-            picture.bytes.resize(8, 0);
-            self.0.send(Instant::now()).is_ok()
-        }
-    }
-    let feed = feed(18);
-    let (tx, rx) = mpsc::channel();
-    let mut pictures = Pictures::of(feed.clone(), Place::Fit, || Count(tx));
-    let mut reads = Vec::new();
-    for n in 0.. {
-        show(&feed, n);
-        pictures.newest();
-        reads.extend(rx.try_iter());
-        if reads.len() == 6 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let near = reads.windows(2).map(|w| w[1] - w[0]).min().unwrap();
-    // The clock of the read is taken a little after the one of its turn.
-    assert!(near >= READ_EVERY - Duration::from_millis(10), "{near:?}");
+fn not_every_picture_of_a_fast_page_is_read() {
+    let ms = Duration::from_millis;
+    assert_eq!(until_next(None), ms(4), "nothing new: looked again soon");
+    assert_eq!(until_next(Some(ms(3))), ms(22));
+    assert_eq!(until_next(Some(ms(190))), ms(0), "it is late already");
 }

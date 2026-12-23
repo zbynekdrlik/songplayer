@@ -108,6 +108,12 @@ fn same(a: &Shown, b: &Shown) -> bool {
     Arc::ptr_eq(&a.textures, &b.textures) && (a.slot, a.at_100ns) == (b.slot, b.at_100ns)
 }
 
+/// How long to rest: `took` is the time a read took, `None` when there was
+/// nothing to read.
+fn until_next(took: Option<Duration>) -> Duration {
+    took.map_or(POLL, |took| READ_EVERY.saturating_sub(took))
+}
+
 /// The thread's body.
 fn read(shared: &Shared, feed: &Feed, place: Place, mut reader: impl ReadPage) {
     let mut last: Option<Shown> = None;
@@ -126,22 +132,19 @@ fn read(shared: &Shared, feed: &Feed, place: Place, mut reader: impl ReadPage) {
             }
             Some((shown, picture))
         });
-        let rest = match read {
-            None => POLL,
-            Some((shown, picture)) => {
-                last = Some(shown);
-                let held = Held {
-                    width: picture.width,
-                    height: picture.height,
-                    stride: picture.width,
-                    video: Picture::Cpu(SharedFrame::placed(picture.bytes, place)),
-                };
-                // The one before is dropped after the lock.
-                let _before = shared.lock().newest.replace(held);
-                READ_EVERY.saturating_sub(start.elapsed())
-            }
-        };
-        if !shared.rest(rest) {
+        let took = read.is_some().then(|| start.elapsed());
+        if let Some((shown, picture)) = read {
+            last = Some(shown);
+            let held = Held {
+                width: picture.width,
+                height: picture.height,
+                stride: picture.width,
+                video: Picture::Cpu(SharedFrame::placed(picture.bytes, place)),
+            };
+            // The one before is dropped after the lock.
+            let _before = shared.lock().newest.replace(held);
+        }
+        if !shared.rest(until_next(took)) {
             return;
         }
     }
