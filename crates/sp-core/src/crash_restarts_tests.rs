@@ -43,6 +43,40 @@ fn an_app_nobody_watches_says_so() {
     assert!(tip.contains("sama sa nespustí"), "{tip}");
 }
 
+/// Its last crash may be missing: never "all is well".
+#[test]
+fn a_record_that_is_not_complete_says_so() {
+    let broken = |kept, ends| {
+        let error = Some("crash-restarts.json: refused".to_string());
+        label(&CrashRestarts {
+            error,
+            ..status(kept, ends)
+        })
+        .unwrap()
+    };
+    let missing = "Záznam o pádoch nie je úplný, niektorý pád v ňom môže chýbať \
+                   (crash-restarts.json: refused).";
+    let alone = (
+        HealthTone::Warn,
+        "Záznam o pádoch nie je úplný".to_string(),
+        missing.to_string(),
+    );
+    assert_eq!(broken(Some(true), vec![]), alone);
+    // What is known goes first, with its own tone.
+    let (tone, text, tip) = broken(Some(false), vec![]);
+    assert_eq!(
+        (tone, text.as_str()),
+        (HealthTone::Warn, "Po páde sa nespustí")
+    );
+    assert!(tip.ends_with(&format!(" {missing}")), "{tip}");
+    let (tone, text, tip) = broken(Some(true), vec![end(900_000, 6, None)]);
+    assert_eq!(
+        (tone, text.as_str()),
+        (HealthTone::Error, "Aplikácia spadla pred 15 min")
+    );
+    assert!(tip.ends_with(&format!(" {missing}")), "{tip}");
+}
+
 #[test]
 fn one_crash_with_a_restart_is_amber() {
     let (tone, text, tip) = label(&status(Some(true), vec![end(300_000, 1, Some(2))])).unwrap();

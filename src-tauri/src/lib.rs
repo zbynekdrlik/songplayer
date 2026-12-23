@@ -31,9 +31,14 @@ pub fn run() {
     // by the keeper is watched by it already.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let restarted = sp_keeper::args::restarted(&args);
+    // A run lives through its crashes: the keeper tells a restart its id.
+    let run = sp_keeper::args::run(&args).unwrap_or_else(|| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.map_or(0, |since| since.as_millis() as i64)
+    });
     if let Some(crashes) = restarted {
         tracing::warn!(crashes, "started again by the keeper after a crash");
-    } else if let Err(e) = sp_keeper::start(&data_dir) {
+    } else if let Err(e) = sp_keeper::start(&data_dir, run) {
         tracing::error!("the keeper did not start: {e} - after a crash nothing starts this app");
     }
     // #418: after the keeper, which outlives this process, and before
@@ -72,6 +77,7 @@ pub fn run() {
             port: sp_core::config::DEFAULT_API_PORT,
             dist_dir,
             restarted,
+            run,
         };
         if let Err(e) = sp_server::start(config, server_shutdown).await {
             // #229: a server that failed must not leave the shell up without

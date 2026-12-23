@@ -91,7 +91,7 @@ fn times(process: HANDLE) -> Result<(u64, u64), String> {
 }
 
 /// Starts this process's keeper: no window, normal priority, nothing shared.
-pub fn start_keeper(data_dir: &Path) -> Result<(), String> {
+pub fn start_keeper(data_dir: &Path, run: i64) -> Result<(), String> {
     // SAFETY: the pseudo handle of this process needs no closing.
     let (created, _) = times(unsafe { GetCurrentProcess() })?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -100,6 +100,7 @@ pub fn start_keeper(data_dir: &Path) -> Result<(), String> {
         pid: std::process::id(),
         created,
         data_dir: data_dir.to_path_buf(),
+        run,
     };
     quiet(
         Command::new(&keeper)
@@ -217,6 +218,7 @@ fn running(images: &[&str]) -> Result<Vec<(u32, String)>, String> {
 struct Pc {
     exe: PathBuf,
     data_dir: PathBuf,
+    run: i64,
     /// The app watched last, once it was seen to end.
     ended: Option<u32>,
 }
@@ -289,7 +291,7 @@ impl System for Pc {
 
     fn start(&mut self, streak: u32, unrecorded: bool) -> Result<App, String> {
         let mut command = Command::new(&self.exe);
-        command.args(restarted_args(streak, unrecorded));
+        command.args(restarted_args(streak, self.run, unrecorded));
         if let Some(dir) = self.exe.parent() {
             command.current_dir(dir);
         }
@@ -348,6 +350,7 @@ pub fn run(watch: &Watch) -> i32 {
     let mut pc = Pc {
         exe: exe.with_file_name(APP_EXE),
         data_dir: watch.data_dir.clone(),
+        run: watch.run,
         ended: None,
     };
     pc.log(&format!("watching the app, process {}", watch.pid));

@@ -75,6 +75,7 @@ fn an_app_whose_end_was_not_seen_counts_as_running() {
     let mut pc = Pc {
         exe: PathBuf::new(),
         data_dir: dir.path().to_path_buf(),
+        run: 0,
         ended: None,
     };
     // Another creation time: the wait for it is refused, the process lives.

@@ -143,6 +143,8 @@ pub struct ServerConfig {
     pub dist_dir: Option<PathBuf>,
     /// #414: the keeper started this process, after this many crashes in a row.
     pub restarted: Option<u32>,
+    /// #414: the same at a restart by the keeper, new at any other start.
+    pub run: i64,
 }
 
 impl ServerConfig {
@@ -166,6 +168,7 @@ impl Default for ServerConfig {
             port: sp_core::config::DEFAULT_API_PORT,
             dist_dir: None,
             restarted: None,
+            run: 0,
         }
     }
 }
@@ -766,9 +769,9 @@ pub async fn start(
     engine.create_startup_pipelines(&active_playlists);
     let crashed_at = crash_restarts::last_ms(&config.data_dir()); // #414: before the program starts
     engine
-        .resume_after_crash(config.restarted, crashed_at)
+        .resume_after_crash(config.restarted, crashed_at, config.run)
         .await;
-    let mut point = playback::playing_point::start(&pool, &shutdown_tx);
+    let mut point = playback::playing_point::start(&pool, &shutdown_tx, config.run);
     let program_max = program_bus.max().clone(); // #243: waited for at shutdown
     engine.start_program(program_bus, &shutdown_tx).await;
 

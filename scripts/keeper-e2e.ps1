@@ -126,6 +126,10 @@ try {
     $said = Invoke-RestMethod -Uri "$api/crash-restarts"
     $ends = @($said.ends)
     Assert-That ($said.kept -eq $true) "the keeper watches the new one"
+    $runs = @($keeper.Id, $app.Id | ForEach-Object {
+        [regex]::Match((Get-CimInstance Win32_Process -Filter "ProcessId=$_").CommandLine, "--run (\d{13})").Groups[1].Value
+    })
+    Assert-That ($runs[0] -and $runs[0] -eq $runs[1]) "the restart is of the same run: $runs"
     Assert-That ($ends.Count -eq 1 -and $ends[0].exit_code -eq 4294967295 -and $ends[0].streak -eq 1 -and $ends[0].restart_in_s -eq 2) "one crash with its code: $(ConvertTo-Json -InputObject $ends -Compress)"
     $faults = Invoke-WebRequest -Uri "$api/audio/faults?hours=1" -UseBasicParsing
     Assert-That ($faults.Content -match '"path":"app"' -and $faults.Content -match '"crash"') "the fault ledger holds it"

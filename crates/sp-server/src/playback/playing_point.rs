@@ -69,6 +69,8 @@ impl PlayingPoint {
 /// The setting: a point and when it was true, UTC ms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Stored {
+    /// The run it is of (`ServerConfig::run`).
+    run: i64,
     at_ms: i64,
     point: PlayingPoint,
 }
@@ -82,6 +84,7 @@ pub(super) enum Claim {
 
 /// The engine loop's end: its ticks, and the point the writer task reads.
 pub struct PointKeeper {
+    run: i64,
     ticks: tokio::time::Interval,
     tx: watch::Sender<Option<Stored>>,
 }
@@ -97,6 +100,7 @@ impl PointKeeper {
         self.tx.send_if_modified(|kept| {
             let changed = point.is_some() || kept.is_some();
             *kept = point.map(|point| Stored {
+                run: self.run,
                 at_ms: now_ms,
                 point,
             });
@@ -115,13 +119,13 @@ impl PointKeeper {
     }
 }
 
-/// Starts the writer task.
-pub fn start(pool: &SqlitePool, shutdown: &broadcast::Sender<()>) -> PointKeeper {
+/// Starts the writer task, for the points of `run`.
+pub fn start(pool: &SqlitePool, shutdown: &broadcast::Sender<()>, run: i64) -> PointKeeper {
     let (tx, rx) = watch::channel(None);
     tokio::spawn(write_changes(pool.clone(), rx, shutdown.subscribe()));
     let mut ticks = tokio::time::interval(EVERY);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    PointKeeper { ticks, tx }
+    PointKeeper { run, ticks, tx }
 }
 
 async fn write_changes(
@@ -150,9 +154,10 @@ async fn claim_after(
     pool: &SqlitePool,
     restarted: Option<u32>,
     crashed_at_ms: Option<i64>,
+    _run: i64,
 ) -> Option<Claim> {
     let crashes = restarted?;
-    let Stored { at_ms, point } = stored(pool).await?;
+    let Stored { at_ms, point, .. } = stored(pool).await?;
     if crashes > 1 {
         // However old: a song that ends the app as it opens may have done so
         // before its point was written, and an older point names it then.
@@ -215,8 +220,13 @@ impl PlaybackEngine {
 
     /// Reads what the program is to do after crash `restarted` of a row,
     /// which came at `crashed_at_ms`. Before the program starts.
-    pub async fn resume_after_crash(&mut self, restarted: Option<u32>, crashed_at_ms: Option<i64>) {
-        self.claim = claim_after(&self.pool, restarted, crashed_at_ms).await;
+    pub async fn resume_after_crash(
+        &mut self,
+        restarted: Option<u32>,
+        crashed_at_ms: Option<i64>,
+        run: i64,
+    ) {
+        self.claim = claim_after(&self.pool, restarted, crashed_at_ms, run).await;
     }
 
     /// The program's first ON after a crash, with its `claim`. True =

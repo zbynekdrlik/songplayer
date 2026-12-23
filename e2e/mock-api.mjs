@@ -2722,16 +2722,17 @@ app.post("/__mock/background-hold-reset", (_req, res) => {
 
 // #414: `GET /api/v1/crash-restarts` (sp-core `CrashRestarts`): the keeper
 // watches and nothing crashed by default. `POST /__mock/crash-restarts
-// {kept, ends}` sets both (an end's `ago_ms` becomes its `at_ms`), `{}`
-// clears them.
-let crashRestarts = { kept: true, ends: [] };
+// {kept, ends, error}` sets them (an end's `ago_ms` becomes its `at_ms`),
+// `{}` clears them.
+let crashRestarts = { kept: true, ends: [], error: null };
 app.get("/api/v1/crash-restarts", (_req, res) => {
-  res.json({ ...crashRestarts, now_ms: Date.now(), error: null });
+  res.json({ ...crashRestarts, now_ms: Date.now() });
 });
 app.post("/__mock/crash-restarts", (req, res) => {
-  const { kept = true, ends = [] } = req.body ?? {};
+  const { kept = true, ends = [], error = null } = req.body ?? {};
   crashRestarts = {
     kept,
+    error,
     ends: ends.map(({ ago_ms, ...end }) => ({
       ...end,
       at_ms: Date.now() - ago_ms,

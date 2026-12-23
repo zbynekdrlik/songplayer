@@ -12,6 +12,8 @@ const PLAYLIST: i64 = 7;
 const PLAYED: i64 = 42;
 /// The song a selection picks.
 const PICKED: i64 = 43;
+/// The run that crashed.
+const RUN: i64 = 7_000;
 /// When the app crashed.
 const CRASH: Option<i64> = Some(1_800_000_000_000);
 
@@ -85,7 +87,12 @@ fn ended() -> PlayingPoint {
 /// The setting holds `point`, true `ago_ms` before the crash.
 async fn store(pool: &SqlitePool, point: PlayingPoint, ago_ms: i64) {
     let at_ms = CRASH.unwrap() - ago_ms;
-    let json = serde_json::to_string(&Stored { at_ms, point }).unwrap();
+    let json = serde_json::to_string(&Stored {
+        run: RUN,
+        at_ms,
+        point,
+    })
+    .unwrap();
     set_setting(pool, SETTING_PLAYING_POINT, &json)
         .await
         .unwrap();
@@ -141,7 +148,7 @@ async fn presentation(engine: &PlaybackEngine) -> [i64; 2] {
 /// program goes on.
 async fn started(engine: &mut PlaybackEngine, stored: &PlayingPoint, restarted: Option<u32>) {
     store(&engine.pool, *stored, 5_000).await;
-    engine.resume_after_crash(restarted, CRASH).await;
+    engine.resume_after_crash(restarted, CRASH, RUN).await;
     on(engine).await;
 }
 
@@ -179,6 +186,11 @@ async fn a_paused_song_shows_its_picture_paused_until_it_is_played() {
     engine.seeked(PLAYLIST, 70_000).await;
     assert_eq!(engine.playing_point(), Some(sought));
     engine.seeked(PLAYLIST, 61_500).await;
+    // Cut to again, but its ON has not come yet: it is about to play.
+    let scene = engine.pipelines[&PLAYLIST].scene_active.clone();
+    scene.store(false, Ordering::Release);
+    assert_eq!(engine.playing_point(), None);
+    scene.store(true, Ordering::Release);
     engine.handle_engine_play(PLAYLIST).await;
     assert_eq!(engine.playing_point(), Some(point(false)));
 }
@@ -212,6 +224,7 @@ async fn an_item_held_at_its_end_shows_its_end_and_plays_from_its_start() {
         .unwrap();
     let part = crate::presentation::store::part_of(&before.pool, PLAYLIST, PLAYED, Some(item));
     let part = part.await.unwrap().unwrap();
+    on(&mut before).await;
     before.handle_play_item(PLAYLIST, PLAYED, None, part).await;
     before
         .pipelines
@@ -349,6 +362,38 @@ async fn a_program_whose_song_ended_stays_silent_after_a_crash() {
     }
 }
 
+/// #414 review: with no next song, nothing is sent and the song goes on.
+#[tokio::test]
+async fn a_song_that_goes_on_after_a_skip_has_not_ended() {
+    let mut engine = engine().await;
+    let commands = listen(&mut engine);
+    sqlx::query("UPDATE playlists SET kind = 'custom' WHERE id = 7")
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    engine.pipelines.get_mut(&PLAYLIST).unwrap().mode = PlaybackMode::Single;
+    on(&mut engine).await;
+    engine.handle_play_video(PLAYLIST, PLAYED, None).await;
+    let started = PipelineEvent::Started {
+        duration_ms: 90_000,
+        position_ms: 0,
+    };
+    engine.handle_pipeline_event(PLAYLIST, started).await;
+    assert_eq!(commands.try_iter().count(), 1);
+    engine.apply_event(PLAYLIST, PlayEvent::Skip).await;
+    assert!(commands.is_empty());
+    assert_eq!(engine.playing_point(), None);
+    engine
+        .handle_pipeline_event(PLAYLIST, PipelineEvent::Ended)
+        .await;
+    assert_eq!(engine.playing_point(), Some(ended()));
+    // The next one fails, and nothing follows it either.
+    engine.handle_play_video(PLAYLIST, PLAYED, None).await;
+    let failed = PipelineEvent::Error("no such file".to_string());
+    engine.handle_pipeline_event(PLAYLIST, failed).await;
+    assert_eq!(engine.playing_point(), Some(ended()));
+}
+
 /// Nothing there can play any more: black until ▶, not a later download.
 #[tokio::test]
 async fn a_paused_program_with_nothing_to_open_stays_silent() {
@@ -459,15 +504,97 @@ async fn only_a_point_of_the_run_that_crashed_is_played_on() {
     let on = Some(Claim::PlayOn(point(false)));
     for (ago_ms, claim) in [(30_000, on), (30_001, None)] {
         store(&pool, point(false), ago_ms).await;
-        assert_eq!(claim_after(&pool, Some(1), CRASH).await, claim, "{ago_ms}");
+        assert_eq!(
+            claim_after(&pool, Some(1), CRASH, RUN).await,
+            claim,
+            "{ago_ms}"
+        );
     }
-    assert_eq!(claim_after(&pool, None, CRASH).await, None);
+    assert_eq!(claim_after(&pool, None, CRASH, RUN).await, None);
     // A song that crashes as it opens may not be written: an older point
     // names it.
     let past = Some(Claim::StepPast(point(false)));
-    assert_eq!(claim_after(&pool, Some(2), CRASH).await, past);
+    assert_eq!(claim_after(&pool, Some(2), CRASH, RUN).await, past);
     store(&pool, point(false), 0).await;
-    assert_eq!(claim_after(&pool, Some(1), None).await, None, "no crash");
+    assert_eq!(
+        claim_after(&pool, Some(1), None, RUN).await,
+        None,
+        "no crash"
+    );
+}
+
+/// Its position is not the crash's, its silence is.
+#[tokio::test]
+async fn an_old_or_undated_point_keeps_only_its_silence() {
+    let pool = pool().await;
+    let held = PlayingPoint {
+        held_end: true,
+        ..point(true)
+    };
+    let paused = PlayingPoint {
+        position_ms: 0,
+        ..point(true)
+    };
+    for (stored, kept) in [(held, paused), (ended(), ended())] {
+        for (ago_ms, crash) in [(30_001, CRASH), (0, None)] {
+            store(&pool, stored, ago_ms).await;
+            let claim = claim_after(&pool, Some(1), crash, RUN).await;
+            assert_eq!(claim, Some(Claim::PlayOn(kept)));
+        }
+    }
+}
+
+/// #414 review: silent in the evening, started anew in the morning, and two
+/// crashes before that run's first point: it is to play.
+#[tokio::test]
+async fn a_silence_ends_with_the_run_it_was_of() {
+    let held = PlayingPoint {
+        held_end: true,
+        ..point(true)
+    };
+    for stored in [ended(), point(true), held] {
+        let mut engine = engine().await;
+        store(&engine.pool, stored, 5_000).await;
+        engine.resume_after_crash(Some(2), CRASH, RUN + 1).await;
+        on(&mut engine).await;
+        let plays = PlayingPoint {
+            video_id: PICKED,
+            position_ms: 0,
+            ..point(false)
+        };
+        assert_eq!(engine.playing_point(), Some(plays));
+        let pool = &engine.pool;
+        let first = claim_after(pool, Some(1), CRASH, RUN + 1).await;
+        assert_eq!(first, None, "nothing of that run is known");
+        // Only the operator starts an item, and in this run nobody did.
+        let item = PlayingPoint {
+            item: Some(5),
+            ..stored
+        };
+        store(pool, item, 5_000).await;
+        let second = claim_after(pool, Some(2), CRASH, RUN + 1).await;
+        assert_eq!(second, None);
+    }
+}
+
+/// Paused, its position not known: it opens at its start point.
+#[tokio::test]
+async fn an_item_with_no_known_position_opens_at_its_start_point() {
+    let mut engine = engine().await;
+    let [item, _] = presentation(&engine).await;
+    sqlx::query("UPDATE presentation_items SET start_ms = 2000")
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    let commands = listen(&mut engine);
+    let stored = PlayingPoint {
+        item: Some(item),
+        ..point(true)
+    };
+    store(&engine.pool, stored, 60_000).await;
+    engine.resume_after_crash(Some(1), CRASH, RUN).await;
+    on(&mut engine).await;
+    assert_eq!(opened_paused(&commands).0, Some(2_000));
 }
 
 /// The program came back on something else (a camera): the operator's later
@@ -532,12 +659,12 @@ async fn a_program_that_starts_on_another_playlist_ends_the_claim() {
 #[tokio::test]
 async fn an_unreadable_point_is_none() {
     let pool = pool().await;
-    assert_eq!(claim_after(&pool, Some(2), CRASH).await, None);
+    assert_eq!(claim_after(&pool, Some(2), CRASH, RUN).await, None);
     for stored in ["null", "{"] {
         set_setting(&pool, SETTING_PLAYING_POINT, stored)
             .await
             .unwrap();
-        let claim = claim_after(&pool, Some(2), CRASH).await;
+        let claim = claim_after(&pool, Some(2), CRASH, RUN).await;
         assert_eq!(claim, None, "{stored}");
     }
 }
@@ -568,7 +695,7 @@ async fn stored_becomes(pool: &SqlitePool, want: &str) {
 async fn the_point_is_stored_with_its_time_and_nothing_only_once() {
     let pool = pool().await;
     let (shutdown, _) = broadcast::channel(1);
-    let mut keeper = start(&pool, &shutdown);
+    let mut keeper = start(&pool, &shutdown, RUN);
     keeper.due().await;
     let next = futures::poll!(std::pin::pin!(keeper.due()));
     assert!(next.is_pending(), "the next one is EVERY away");
@@ -580,7 +707,14 @@ async fn the_point_is_stored_with_its_time_and_nothing_only_once() {
         keeper.tell(Some(point(true)), at_ms);
         assert!(watched.has_changed().unwrap());
         let point = point(true);
-        assert_eq!(*watched.borrow_and_update(), Some(Stored { at_ms, point }));
+        assert_eq!(
+            *watched.borrow_and_update(),
+            Some(Stored {
+                run: RUN,
+                at_ms,
+                point
+            })
+        );
     }
     let json = serde_json::to_string(&*keeper.tx.borrow()).unwrap();
     stored_becomes(&pool, &json).await;
@@ -592,7 +726,7 @@ async fn the_point_is_stored_with_its_time_and_nothing_only_once() {
 #[tokio::test]
 async fn something_else_that_plays_is_told_at_once() {
     let (shutdown, _) = broadcast::channel(1);
-    let keeper = start(&pool().await, &shutdown);
+    let keeper = start(&pool().await, &shutdown, RUN);
     let told = || keeper.tx.borrow().map(|kept| (kept.at_ms, kept.point));
     keeper.tell_new(None, 1);
     assert_eq!(told(), None);

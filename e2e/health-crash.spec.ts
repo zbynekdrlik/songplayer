@@ -98,3 +98,19 @@ test("an app nothing would start again says so on every page", async ({
     );
   }
 });
+
+test("a record of crashes that is not complete is told", async ({
+  page,
+  request,
+}) => {
+  await request.post("/__mock/crash-restarts", {
+    data: { error: "crash-restarts.json: refused" },
+  });
+  await page.goto("/");
+  const segment = page.getByTestId("health-crash");
+  await expect(segment).toHaveText("Záznam o pádoch nie je úplný", {
+    timeout: 10000,
+  });
+  await expect(segment).toHaveClass(/health-warn/);
+  await expect(segment).toHaveAttribute("title", /json: refused/);
+});

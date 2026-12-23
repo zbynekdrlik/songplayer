@@ -49,14 +49,15 @@ pub fn announce_planned_end() {
     win::announce_planned_end(std::process::id());
 }
 
-/// Starts the keeper of this process, `data_dir` being where it writes.
+/// Starts the keeper of this process, `data_dir` being where it writes and
+/// `run` what every restart by it is told ([`args::run`]).
 #[cfg_attr(test, mutants::skip)] // Windows glue
-pub fn start(data_dir: &std::path::Path) -> Result<(), String> {
+pub fn start(data_dir: &std::path::Path, run: i64) -> Result<(), String> {
     #[cfg(windows)]
-    return win::start_keeper(data_dir);
+    return win::start_keeper(data_dir, run);
     #[cfg(not(windows))]
     {
-        let _ = data_dir;
+        let _ = (data_dir, run);
         Ok(())
     }
 }

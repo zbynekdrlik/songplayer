@@ -269,9 +269,32 @@ fn play_with_start_position_ms_is_accepted() {
 /// while another song plays does not bring its own.
 #[test]
 fn play_command_sets_the_paused_state_it_brings() {
-    let paced = include_str!("pipeline_paced.rs");
-    assert!(!paced.contains("start_paused: _"), "a Play drops it");
-    assert!(include_str!("pipeline.rs").contains("opens_paused = new_paused;"));
+    // Every line that names it, in order: another one, a changed one or one
+    // commented out fails.
+    let names = |src: &str| -> Vec<String> {
+        let live = src.lines().map(|l| l.split("//").next().unwrap().trim());
+        live.filter(|l| l.contains("start_paused") || l.contains("opens_paused"))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(
+        names(include_str!("pipeline_paced.rs")),
+        ["start_paused,", "start_paused,"],
+        "a Play while a song plays hands on its own"
+    );
+    assert_eq!(
+        names(include_str!("pipeline.rs")),
+        [
+            "start_paused,",
+            "start_paused,",
+            r#""pipeline: Play received (paused -> start_paused)""#,
+            "let mut opens_paused = start_paused;",
+            "paused = opens_paused;",
+            "start_paused: new_paused,",
+            "opens_paused = new_paused;",
+            "start_paused: bool,",
+        ]
+    );
     let src = include_str!("pipeline.rs");
     let play_arm_start = src
         .find("Ok(PipelineCommand::Play {")

@@ -18,8 +18,9 @@ _WORKFLOWS = _REPO / ".github" / "workflows"
 _SINCE = 1_800_000_000_000
 
 
-def _gate(answer, since=str(_SINCE)):
-    """The script's exit code and output over an app that answers `answer`."""
+def _gate(answer, since=str(_SINCE), record=""):
+    """The script's exit code and output over an app that answers `answer`;
+    `record` = the name an unreadable record got at the deploy."""
 
     class App(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -37,6 +38,7 @@ def _gate(answer, since=str(_SINCE)):
         **os.environ,
         "SONGPLAYER_URL": f"http://127.0.0.1:{server.server_port}",
         "SP_ANSWER_WITHIN_MS": "0",
+        "CRASH_RECORD": record,
     }
     try:
         done = subprocess.run(
@@ -89,6 +91,65 @@ def test_a_crash_no_keeper_or_no_answer_fails(answer, says):
     assert says in out
 
 
+def test_a_record_the_deploy_put_aside_fails_that_one_gate():
+    name = "crash-restarts.unreadable-20261223T140000Z.json"
+    code, out = _gate(_answer(), record=name)
+    assert code == 1
+    assert name in out
+
+
+def _aside(folder):
+    script = _REPO / "scripts" / "crash-record-aside.mjs"
+    done = subprocess.run(
+        ["node", str(script), str(folder)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return done.returncode, done.stdout.strip()
+
+
+_END = {"at_ms": 5, "exit_code": 3, "ran_s": 9, "streak": 1, "restart_in_s": 2}
+
+
+@pytest.mark.parametrize(
+    "ends",
+    [None, [], [_END, {**_END, "exit_code": None, "restart_in_s": None}]],
+)
+def test_a_readable_record_or_none_stays(tmp_path, ends):
+    record = tmp_path / "crash-restarts.json"
+    if ends is not None:
+        record.write_text(json.dumps(ends), encoding="utf-8")
+    assert _aside(tmp_path) == (0, "")
+    assert [p.name for p in tmp_path.iterdir()] == (
+        [] if ends is None else [record.name]
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"{",
+        b"{}",
+        b"\xef\xbb\xbf[]",
+        json.dumps([{**_END, "at_ms": "5"}]).encode(),
+        json.dumps([{**_END, "exit_code": -1}]).encode(),
+        json.dumps([{**_END, "restart_in_s": 1.5}]).encode(),
+        json.dumps([{"at_ms": 5}]).encode(),
+        b"[null]",
+    ],
+)
+def test_an_unreadable_record_is_put_aside(tmp_path, content):
+    (tmp_path / "crash-restarts.json").write_bytes(content)
+    code, name = _aside(tmp_path)
+    assert code == 0
+    assert name.startswith("crash-restarts.unreadable-")
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+    assert (tmp_path / name).read_bytes() == content
+
+
 def test_a_deploy_with_no_time_fails():
     code, out = _gate(_answer(), since="")
     assert code == 1
@@ -126,6 +187,28 @@ def test_both_e2e_jobs_end_with_the_gate(workflow, deploy, e2e, suite):
         "${{ steps." + stop["id"] + ".outputs.stopped_at_ms }}"
     )
     assert stop["run"].index("app-gone.ps1") < stop["run"].index("stopped_at_ms=")
+    # An unreadable record goes aside while the app is stopped, once: this gate
+    # fails, the next deploy's does not. No node = said too.
+    assert f"needs.{deploy}.outputs.crash_record" in gate["env"]["CRASH_RECORD"]
+    assert jobs[deploy]["outputs"]["crash_record"] == (
+        "${{ steps." + stop["id"] + ".outputs.crash_record }}"
+    )
+    order = [
+        "app-gone.ps1",
+        '$record = "not checked"',
+        "scripts\\crash-record-aside.mjs",
+        "$LASTEXITCODE -ne 0",
+        "crash_record=$record",
+    ]
+    places = [stop["run"].index(order[0])]
+    for part in order[1:]:
+        places.append(stop["run"].index(part, places[-1]))
+    if workflow == "deploy-pp.yml":
+        assert "wf\\scripts\\crash-record-aside.mjs" in stop["run"]
+        (own,) = [
+            s for s in jobs[deploy]["steps"] if s.get("with", {}).get("path") == "wf"
+        ]
+        assert "scripts/crash-record-aside.mjs" in own["with"]["sparse-checkout"]
 
 
 def test_snv_sees_the_app_the_box_had_come_back():
