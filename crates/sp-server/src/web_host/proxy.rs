@@ -44,7 +44,7 @@ const DIAL_WAITS: Duration = Duration::from_secs(10);
 const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// Servers whose failure is remembered.
 const MAX_FAILED: usize = 200;
-const TUNNEL_BUFFER: usize = 64 * 1024;
+const TUNNEL_BUFFER: usize = 65_536;
 /// A tunnel with one side closed ends after this long without a word (at most
 /// twice as long: it is looked at once in this time).
 const LAST_WORDS: Duration = Duration::from_secs(30);
@@ -331,6 +331,20 @@ fn quick(stream: &TcpStream) {
     }
 }
 
+/// Keep why `server` is not reached; whether that is new.
+fn remember(failed: &mut HashMap<String, Failure>, server: &str, why: Failure) -> bool {
+    if failed.len() >= MAX_FAILED {
+        failed.clear();
+    }
+    failed.insert(server.to_string(), why) != Some(why)
+}
+
+/// Whether this is the first connection that is not the browser's: only that
+/// one is logged.
+fn first_stranger(seen: &AtomicBool, known: &Result<bool, String>) -> bool {
+    known != &Ok(true) && !seen.swap(true, Ordering::Relaxed)
+}
+
 impl Way {
     fn is_guest(&self, browser: &TcpStream) -> bool {
         let ends = browser
@@ -339,7 +353,7 @@ impl Way {
         let known = ends
             .map_err(|e| e.to_string())
             .and_then(|(from, to)| (self.guests)(from, to));
-        if known != Ok(true) && !self.stranger.swap(true, Ordering::Relaxed) {
+        if first_stranger(&self.stranger, &known) {
             warn!(
                 ?known,
                 "web proxy: a connection is not the browser's - refused"
@@ -382,12 +396,9 @@ impl Way {
                 Some(stream)
             }
             Err(why) => {
-                if failed.len() >= MAX_FAILED {
-                    failed.clear();
-                }
                 // Said once, not at each try. A server's name, never the
                 // address of a page: that can hold a password.
-                if failed.insert(server.clone(), why) != Some(why) {
+                if remember(&mut failed, &server, why) {
                     warn!(server, ?why, "web proxy: a server is not reached");
                 }
                 None

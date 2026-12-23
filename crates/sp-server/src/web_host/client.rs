@@ -355,7 +355,7 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
     }
 
     fn read_store(&mut self) {
-        if self.hello && !std::mem::replace(&mut self.reading_store, true) {
+        if begins_read(self.hello, &mut self.reading_store) {
             let began = self.host.lock().pages.read_begins();
             self.work.push(Box::pin(stored_pages(self.pool, began)));
         }
@@ -720,9 +720,8 @@ pub async fn run<L: Launch>(
             }
             End::Failed(reason) => reason,
         };
-        let (count, wait) = after_host_end(failures, (ran.as_nanos() / 100) as i64);
+        let (count, wait) = rest_after(failures, ran);
         failures = count;
-        let wait = Duration::from_nanos(wait.max(0) as u64 * 100);
         warn!(
             reason,
             failures,
@@ -735,6 +734,18 @@ pub async fn run<L: Launch>(
             _ = shutdown.recv() => return,
         }
     }
+}
+
+/// One read of the store at a time, and none before the browser runs.
+fn begins_read(hello: bool, reading: &mut bool) -> bool {
+    hello && !std::mem::replace(reading, true)
+}
+
+/// [`after_host_end`] in the clock's own units: the failures in a row, and how
+/// long the next start waits.
+fn rest_after(failures: u32, ran: Duration) -> (u32, Duration) {
+    let (count, wait) = after_host_end(failures, (ran.as_nanos() / 100) as i64);
+    (count, Duration::from_nanos(wait.max(0) as u64 * 100))
 }
 
 #[cfg(test)]

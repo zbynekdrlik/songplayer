@@ -26,6 +26,7 @@ exclude_globs = [
   "crates/sp-server/src/web_host/picture_win.rs",
   "crates/sp-gpu/src/win/**",
   "crates/sp-keeper/src/win.rs",
+  "crates/sp-keeper/src/children.rs",
   "crates/sp-decoder/src/h264_mft.rs",
   "crates/sp-server/src/playback/asio_win*.rs",
   "crates/sp-server/src/audio_host/client_win.rs",

@@ -151,7 +151,17 @@ fn a_message_too_long_is_not_sent() {
         text: "x".repeat(n),
     };
     assert!(text(MAX_JSON).frame().is_err());
-    assert!(text(MAX_JSON - 100).frame().is_ok());
+    let around = text(0).frame().unwrap().len() - 5;
+    let largest = text(MAX_JSON - around).frame().unwrap();
+    assert_eq!(largest.len(), 5 + MAX_JSON);
+    assert!(text(MAX_JSON - around + 1).frame().is_err());
+}
+
+#[test]
+fn a_broken_pipe_says_why() {
+    assert_eq!(WireError::End.to_string(), "the pipe was closed");
+    let bad = WireError::Bad("the kind 9".into());
+    assert_eq!(bad.to_string(), "a wrong frame: the kind 9");
 }
 
 #[test]

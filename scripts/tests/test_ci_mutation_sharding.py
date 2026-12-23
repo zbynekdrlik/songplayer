@@ -155,6 +155,17 @@ def test_a_moved_dependency_settles_nothing_and_a_version_bump_does(tmp_path):
     assert mutation_shards.rest([A, B], reports, repo, "HEAD") == [A, B]
 
 
+def test_the_dashboards_dependencies_do_not_count(tmp_path):
+    """It is no member of the workspace the mutants are tested in."""
+    repo, reports, commit = _crates(tmp_path)
+    _reported(reports, commit, "caught.txt", [A, B])
+    (repo / "sp-ui").mkdir()
+    (repo / "sp-ui" / "Cargo.toml").write_text('web-sys = "0.3"\n')
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "ui")
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == []
+
+
 def test_the_newest_verdict_on_a_mutant_counts(tmp_path):
     repo, reports, first = _crates(tmp_path)
     commits = [first]
@@ -241,6 +252,7 @@ def test_the_windows_only_files_are_left_out_by_path():
     globs = config["exclude_globs"]
     assert "crates/sp-web/src/win/**" in globs
     assert "crates/sp-keeper/src/win.rs" in globs
+    assert "crates/sp-keeper/src/children.rs" in globs
 
 
 def test_the_shard_count_keeps_about_four_mutants_a_shard_up_to_the_matrix_limit():

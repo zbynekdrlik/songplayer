@@ -68,7 +68,8 @@ def crate_of(path: str) -> str:
 
 
 def dependencies(repo: Path, commit: str) -> dict[str, str]:
-    """Every Cargo.toml and Cargo.lock at `commit`, without our own version."""
+    """The workspace's Cargo.toml and Cargo.lock files at `commit`, without our
+    own version."""
     names = git(repo, "ls-tree", "-r", "--name-only", commit).splitlines()
     version = "own"
     if "VERSION" in names:
@@ -77,6 +78,7 @@ def dependencies(repo: Path, commit: str) -> dict[str, str]:
         name: git(repo, "show", f"{commit}:{name}").replace(f'"{version}"', '"own"')
         for name in names
         if name.split("/")[-1] in ("Cargo.toml", "Cargo.lock")
+        and (name.startswith("crates/") or "/" not in name)
     }
 
 

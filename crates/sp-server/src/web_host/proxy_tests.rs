@@ -400,3 +400,27 @@ async fn a_small_packet_is_sent_at_once() {
     quick(&stream);
     assert!(stream.nodelay().unwrap());
 }
+
+#[test]
+fn only_the_first_stranger_is_logged() {
+    let seen = AtomicBool::new(false);
+    assert!(!first_stranger(&seen, &Ok(true)));
+    assert!(first_stranger(&seen, &Ok(false)));
+    assert!(!first_stranger(&seen, &Err("gone".into())));
+    let seen = AtomicBool::new(false);
+    assert!(first_stranger(&seen, &Err("gone".into())));
+}
+
+#[test]
+fn a_failure_is_news_once_and_the_memory_is_bounded() {
+    let mut failed = HashMap::new();
+    assert!(remember(&mut failed, "a.sk:443", Failure::Network(-102)));
+    assert!(!remember(&mut failed, "a.sk:443", Failure::Network(-102)));
+    assert!(remember(&mut failed, "a.sk:443", Failure::Network(-118)));
+    for n in 1..200 {
+        remember(&mut failed, &format!("{n}.sk:443"), THIS_PC);
+    }
+    assert_eq!(failed.len(), 200);
+    remember(&mut failed, "b.sk:443", THIS_PC);
+    assert_eq!(failed.len(), 1);
+}

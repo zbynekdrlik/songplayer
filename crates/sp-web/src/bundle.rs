@@ -41,7 +41,7 @@ impl std::fmt::Display for NoBundle {
     }
 }
 
-const MAX_ZIP_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ZIP_BYTES: u64 = 536_870_912;
 /// For each step of the download (connecting, one read), not for the whole:
 /// without the internet it ends after this.
 const STALL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -152,7 +152,7 @@ fn unpack_checked(zip: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn download(url: &str, to: &Path) -> Result<(), String> {
+fn download(url: &str, to: &Path, most: u64) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(STALL)
         .build()
@@ -164,10 +164,10 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
         .map_err(|e| format!("downloading the CEF bundle: {e}"))?;
     let mut file =
         std::fs::File::create(to).map_err(|e| format!("making {}: {e}", to.display()))?;
-    let written = std::io::copy(&mut answer.take(MAX_ZIP_BYTES + 1), &mut file)
+    let written = std::io::copy(&mut answer.take(most + 1), &mut file)
         .map_err(|e| format!("downloading the CEF bundle: {e}"))?;
-    if written > MAX_ZIP_BYTES {
-        return Err(format!("the CEF bundle is over {MAX_ZIP_BYTES} bytes"));
+    if written > most {
+        return Err(format!("the CEF bundle is over {most} bytes"));
     }
     Ok(())
 }
@@ -182,7 +182,7 @@ pub fn ensure(tools_dir: &Path) -> Result<PathBuf, NoBundle> {
     let parent = tools_dir.join("cef");
     std::fs::create_dir_all(&parent).map_err(|e| format!("making {}: {e}", parent.display()))?;
     let zip = parent.join("download.zip");
-    let result = download(CEF_URL, &zip)
+    let result = download(CEF_URL, &zip, MAX_ZIP_BYTES)
         .map_err(NoBundle::Failed)
         .and_then(|()| unpack(&zip, CEF_SHA256, &dir));
     if zip.exists() {
@@ -333,6 +333,41 @@ mod tests {
         assert_eq!(installed(dir.path()), None);
         std::fs::write(to.join(COMPLETE), "").unwrap();
         assert_eq!(installed(dir.path()), Some(to.clone()));
-        assert_eq!(ensure(dir.path()), Ok(to), "nothing is fetched for it");
+        // Nothing is downloaded then.
+        assert_eq!(ensure(dir.path()), Ok(to));
+    }
+
+    #[test]
+    fn a_bundle_lies_under_the_start_of_its_checksum() {
+        let want = Path::new("tools").join("cef").join("3f120367db3f2314");
+        assert_eq!(install_dir(Path::new("tools")), want);
+    }
+
+    /// The address of a server that gives one caller this answer.
+    fn answers(status: &'static str) -> String {
+        use std::io::Write;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/cef.zip", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut caller, _) = server.accept().unwrap();
+            let mut asked = [0u8; 4096];
+            let _ = caller.read(&mut asked).unwrap();
+            let head = "content-length: 10\r\nconnection: close";
+            write!(caller, "HTTP/1.1 {status}\r\n{head}\r\n\r\n0123456789").unwrap();
+        });
+        url
+    }
+
+    #[test]
+    fn a_download_is_whole_and_never_over_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a.zip");
+        download(&answers("200 OK"), &to, 10).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"0123456789");
+        let err = download(&answers("200 OK"), &to, 9).unwrap_err();
+        assert_eq!(err, "the CEF bundle is over 9 bytes");
+        let none = dir.path().join("none.zip");
+        assert!(download(&answers("404 Not Found"), &none, 10).is_err());
+        assert!(!none.exists());
     }
 }

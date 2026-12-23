@@ -29,7 +29,7 @@ pub const ALIVE_EVERY_MS: u64 = 500;
 
 /// The largest JSON body. An address has at most 2048 characters, a text
 /// [`MAX_TEXT`].
-pub const MAX_JSON: usize = 64 * 1024;
+pub const MAX_JSON: usize = 65_536;
 /// The most characters one [`Input::Text`] holds.
 pub const MAX_TEXT: usize = 4_096;
 /// The longest sound block: 100 ms at 48 kHz.

@@ -151,6 +151,26 @@ impl<R: ReadPage> Reading<R> {
             video: Picture::Cpu(SharedFrame::placed(picture.bytes, self.place)),
         })
     }
+
+    /// One ask. `false`: the producer went.
+    fn answer(&mut self, shared: &Shared, feed: &Feed) -> bool {
+        for _ in 0..TRIES {
+            match self.newest(feed) {
+                Read::Nothing => break,
+                Read::New(held) => {
+                    // The one before is dropped after the lock.
+                    let _before = shared.lock().newest.replace(held);
+                    break;
+                }
+                Read::Failed => {
+                    if !shared.rest(TRY_AGAIN) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 /// The thread's body.
@@ -160,23 +180,7 @@ fn read(shared: &Shared, feed: &Feed, place: Place, reader: impl ReadPage) {
         place,
         last: None,
     };
-    while shared.asked() {
-        for _ in 0..TRIES {
-            match reading.newest(feed) {
-                Read::Nothing => break,
-                Read::New(held) => {
-                    // The one before is dropped after the lock.
-                    let _before = shared.lock().newest.replace(held);
-                    break;
-                }
-                Read::Failed => {
-                    if !shared.rest(TRY_AGAIN) {
-                        return;
-                    }
-                }
-            }
-        }
-    }
+    while shared.asked() && reading.answer(shared, feed) {}
 }
 
 #[cfg(all(test, not(windows)))]

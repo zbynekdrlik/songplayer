@@ -116,29 +116,48 @@ fn a_read_that_hangs_holds_nobody_and_the_newest_comes_after_it() {
 }
 
 #[test]
-fn a_read_is_what_the_ask_is_for_and_of_the_newest_then() {
+fn a_read_waits_for_the_ask() {
     let feed = feed(10);
     let (mut pictures, asked, go) = pictures(&feed);
-    for _ in 0..9 {
-        go.send(true).unwrap();
-    }
     show(&feed, 1);
-    // Nobody asked for it yet.
-    assert!(asked.recv_timeout(Duration::from_millis(50)).is_err());
-    until(&mut pictures, 1);
-    for _ in 0..20 {
-        pictures.newest();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(asked.try_iter().collect::<Vec<_>>(), [1], "a still page");
-    // A clock of the reader's own would take it now.
+    let unasked = asked.recv_timeout(Duration::from_millis(100));
+    assert_eq!(unasked, Err(mpsc::RecvTimeoutError::Timeout));
     show(&feed, 2);
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(asked.try_iter().count(), 0);
+    go.send(true).unwrap();
+    until(&mut pictures, 2);
+    assert_eq!(asked.recv_timeout(WAIT), Ok(2), "what is newest then");
+}
+
+#[test]
+fn one_ask_is_one_picture_tried_until_the_next_ask_is_due() {
+    let feed = feed(26);
+    let (asked_tx, asked) = mpsc::channel();
+    let (go, go_rx) = mpsc::channel();
+    let mut reading = Reading {
+        reader: Slow(asked_tx, go_rx),
+        place: Place::Fit,
+        last: None,
+    };
+    let shared = Shared::default();
+    let mut answer = |goes: &[bool]| {
+        for got in goes {
+            go.send(*got).unwrap();
+        }
+        assert!(reading.answer(&shared, &feed));
+        let tried = asked.try_iter().collect::<Vec<_>>();
+        (tried, number(shared.lock().newest.clone()))
+    };
+    assert_eq!(answer(&[]), (vec![], None), "no picture yet");
+    show(&feed, 1);
+    assert_eq!(answer(&[false, false, true]), (vec![1; 3], Some(1)));
+    assert_eq!(answer(&[]), (vec![], Some(1)), "a still page");
+    show(&feed, 2);
+    assert_eq!(answer(&[false; TRIES]), (vec![2; TRIES], Some(1)));
+    assert_eq!(answer(&[true]), (vec![2], Some(2)), "at the next ask");
+    shared.lock().stop = true;
     show(&feed, 3);
-    assert_eq!(number(pictures.newest()), Some(1), "from the ask before");
-    assert_eq!(asked.recv_timeout(WAIT), Ok(3));
-    until(&mut pictures, 3);
+    go.send(false).unwrap();
+    assert!(!reading.answer(&shared, &feed), "the producer went");
 }
 
 /// The program's slots over a page of 60 pictures a second, whose clock is not
@@ -193,28 +212,4 @@ fn a_picture_that_cannot_be_read_gives_its_buffer_back_and_is_tried_again() {
     let ended = asked.recv_timeout(WAIT);
     assert_eq!(ended, Err(mpsc::RecvTimeoutError::Disconnected));
     assert_eq!(frame_pool::pool_len(len), 1, "one buffer for the four");
-}
-
-#[test]
-fn one_ask_tries_again_until_the_next_one_is_due() {
-    let feed = feed(26);
-    let (mut pictures, asked, go) = pictures(&feed);
-    show(&feed, 1);
-    for got in [false, false, true] {
-        go.send(got).unwrap();
-    }
-    pictures.newest();
-    for _ in 0..3 {
-        assert_eq!(asked.recv_timeout(WAIT), Ok(1));
-    }
-    until(&mut pictures, 1);
-    show(&feed, 2);
-    for _ in 0..TRIES {
-        go.send(false).unwrap();
-    }
-    pictures.newest();
-    for _ in 0..TRIES {
-        assert_eq!(asked.recv_timeout(WAIT), Ok(2));
-    }
-    assert!(asked.recv_timeout(Duration::from_millis(50)).is_err());
 }
