@@ -1191,6 +1191,8 @@ jobs:
           cargo mutants --in-diff push.diff --iterate --output mutants-out \
             --list --colors never > listed.list
           diff <(sort own.list) <(sort listed.list)
+          # Its modules' tests first: the whole suite is near the 300 s bound below.
+          python3 scripts/mutation_shards.py order --own own.list >> .config/nextest.toml
           # Diff-scoped, no baseline rebuild, nextest, 2 mutants in parallel; the
           # `mutants` profile drops debuginfo so peak memory stays under the 16 G
           # runner. A MISSED mutant is a HARD failure (never continue-on-error) —

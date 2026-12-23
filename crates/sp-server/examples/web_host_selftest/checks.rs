@@ -174,7 +174,15 @@ impl Test {
             host == HostState::Off,
             host,
         );
-        let left = hosts()?;
+        // Windows lists a process of a closed job for a moment longer.
+        let mut left = hosts()?;
+        for _ in 0..50 {
+            if left.is_empty() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            left = hosts()?;
+        }
         self.check("none of its processes is left", left.is_empty(), left);
         Ok(())
     }

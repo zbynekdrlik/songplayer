@@ -17,6 +17,21 @@ profile = "mutants"
 # here — a doctest would compile a separate binary per mutant).
 test_tool = "nextest"
 
+# Windows-only files, by path: `exclude_re` below lets every "delete field"
+# mutant through (cargo-mutants 27.1.0; run 51354542045, four of
+# sp-web/src/win/job.rs). Why each one is out is said beside its line there.
+exclude_globs = [
+  "crates/sp-web/src/win/**",
+  "crates/sp-server/src/web_host/client_win.rs",
+  "crates/sp-gpu/src/win/**",
+  "crates/sp-keeper/src/win.rs",
+  "crates/sp-decoder/src/h264_mft.rs",
+  "crates/sp-server/src/playback/asio_win*.rs",
+  "crates/sp-server/src/audio_host/client_win.rs",
+  "crates/sp-server/src/audio_host/host_win.rs",
+  "crates/sp-server/src/screen_share/airplay/child_win.rs",
+]
+
 # === STRUCTURAL exclusions ==================================================
 # Files whose functions are integration-only glue (live OBS / yt-dlp / Gemini /
 # HTTP / a Python subprocess), external-library wrappers validated only against
