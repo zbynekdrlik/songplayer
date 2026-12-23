@@ -1,6 +1,7 @@
 //! TEMPORARY (#418): does a crash still leave its WER dump in the job?
 #![cfg(windows)]
 
+use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -9,6 +10,8 @@ fn crash(how: &str) -> bool {
         .args(["--exact", "a_crash_leaves_its_dump", "--nocapture"])
         .env("PROBE_CRASH", how)
         .stdin(Stdio::null())
+        // CREATE_DEFAULT_ERROR_MODE: the runner's own hides crashes from WER.
+        .creation_flags(0x0400_0000)
         .spawn()
         .unwrap();
     let pid = app.id();
