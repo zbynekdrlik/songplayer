@@ -389,3 +389,14 @@ async fn a_tunnel_with_one_side_closed_ends_when_nothing_more_comes() {
     assert!(silent >= Duration::from_secs(30), "{silent:?}");
     assert!(silent <= Duration::from_secs(60), "{silent:?}");
 }
+
+#[tokio::test]
+async fn a_small_packet_is_sent_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    assert!(!stream.nodelay().unwrap());
+    quick(&stream);
+    assert!(stream.nodelay().unwrap());
+}

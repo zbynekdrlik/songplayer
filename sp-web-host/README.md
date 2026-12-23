@@ -5,7 +5,7 @@ of two forms, chosen by its one argument:
 
 - `--sp-pipe=<name>`: SongPlayer's (`src/serve/`). SongPlayer's side is
   `crates/sp-server/src/web_host/`; both speak `crates/sp-web/src/protocol.rs`.
-  SongPlayer does not start it while `web_host::available()` is false.
+  It runs only while a page is loaded.
 - `--sp-trial-config=<file>`: the trial, which shows one page and measures it.
 
 It never listens on a port, opens no window and no sound device.

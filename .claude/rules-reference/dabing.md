@@ -960,12 +960,12 @@ $d = New-Item -ItemType Directory (Join-Path $env:TEMP "sp-evlog-$(Get-Random)")
 Copy-Item -LiteralPath $src (Join-Path $d 'events.jsonl')
 $py = 'C:\ProgramData\SongPlayer\cache\tools\lyrics_venv\Scripts\python.exe'
 $p = Start-Process -FilePath $py -WindowStyle Hidden -PassThru `
-  -ArgumentList @('-m', 'http.server', '8931', '--bind', '10.77.9.201',
+  -ArgumentList @('-m', 'http.server', '8931', '--bind', '10.77.9.21',
                   '--directory', "`"$d`"")
 $p.Id; $d.FullName   # note both
 ```
 
-From dev1: `curl -fo 344_dub_events.jsonl http://10.77.9.201:8931/events.jsonl`.
+From dev1: `curl -fo 344_dub_events.jsonl http://10.77.9.21:8931/events.jsonl`.
 Then STOP that server and remove the copy on the box: `Stop-Process -Id <pid>;
 Remove-Item -Recurse -LiteralPath '<temp dir>'` (only the pid you started). t0 in
 the log = the `send_start` event's `t`; each `input_transcription` /

@@ -16,6 +16,8 @@ skips what `previously_caught.txt` names. (`--examine-re` cannot pick them: it
 lets every "delete field" mutant through.) They are written there and never to
 `caught.txt`, which `rest` reads: a shard that was cut before its first mutant
 must not report the others' as caught.
+
+`order`: the nextest overrides that run a shard's own modules' tests first.
 """
 
 import argparse
@@ -126,6 +128,26 @@ def share(left: list[str], shard: str) -> list[str]:
     return left[i::n]
 
 
+def module_of(source: str) -> list[str]:
+    """`crates/x/src/web_host/proxy.rs` -> `["web_host", "proxy"]`."""
+    parts = source.split("/src/", 1)[-1].removesuffix(".rs").split("/")
+    return parts[:-1] if parts[-1] in ("mod", "lib", "main") else parts
+
+
+def own_tests_first(own: list[str]) -> str:
+    """nextest overrides that start the tests of a shard's mutated modules, then
+    of their parent modules, before all others: a whole sp-server run takes
+    nearly cargo-mutants' 300 s, and nextest goes by name."""
+    modules = {tuple(module_of(source_of(name))) for name in own} - {()}
+    parents = {m[:-1] for m in modules if len(m) > 1} - modules
+    return "".join(
+        "\n[[profile.default.overrides]]\n"
+        f"filter = 'test(/^{'::'.join(module)}::/)'\npriority = {priority}\n"
+        for priority, found in ((80, modules), (70, parents))
+        for module in sorted(found)
+    )
+
+
 def write(path: Path, names: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
@@ -145,7 +167,12 @@ def main(argv: list[str]) -> int:
     mine.add_argument("--output", type=Path, required=True)
     for command in (left, mine):
         command.add_argument("--all", type=Path, required=True)
+    order = commands.add_parser("order")
+    order.add_argument("--own", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "order":
+        print(own_tests_first(lines(args.own)), end="")
+        return 0
     mutants = lines(args.all)
     if args.command == "rest":
         remaining = rest(mutants, args.reports, Path.cwd(), args.head)

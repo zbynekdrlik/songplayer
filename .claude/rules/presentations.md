@@ -14,7 +14,13 @@ paths:
   - "crates/sp-server/src/db/mod_tests_v52.rs"
   - "crates/sp-server/src/db/migration_v55.rs"
   - "crates/sp-core/src/web_page*.rs"
-  - "e2e/presentation-web.spec.ts"
+  - "e2e/presentation-web*.spec.ts"
+  - "crates/sp-server/src/web_host/**"
+  - "crates/sp-server/src/api/web_page*.rs"
+  - "crates/sp-server/src/playback/page_producer*.rs"
+  - "crates/sp-server/src/playback/media*.rs"
+  - "sp-ui/src/components/web_page_view.rs"
+  - "sp-ui/web_page_view.js"
   - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
   - "crates/sp-server/src/playback/paced_producer_tests_from_black.rs"
@@ -272,11 +278,15 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   `store::item_kind!()`, and `store::not_web_page!("<videos id>")` (or
   `is_web_page`) into whatever opens, downloads or converts a file.
 - `web_host::available()` is the one switch for "this server can show
-  pages": the dashboard's add button and a page's `ready`. While it is
-  `false`, play-video answers 409 before the engine hears anything. The
-  slideshow's `next_after` passes over a page by its `normalized = 0`, not by
-  this switch: the step that plays pages changes `next_after`,
-  `post_play_video` and the switch together.
+  pages": the dashboard's add button, a page's `ready`, play-video and the
+  slideshow's `next_after`. It is `cfg!(windows)`, so a test on Linux sets
+  `web_host::tests::SHOWS_PAGES` in its own thread.
+- A page plays through `playback::page_producer`, not a decoder: it never
+  ends, has no place to seek to, and its pictures wait as long as its sound
+  is buffered (`SOUND_TARGET_S`). Change one and the lip sync goes.
+- A page is live per presentation, but in ONE hand: `Why::Clicked` takes it
+  from every other page, and an input to any other is refused. The view's
+  socket keeps the hand while it is open; the API's `open` for a minute.
 - The browser's one way to the network is `web_host/proxy.rs`: it looks a
   name up once per connection, judges it and dials that very address. Never
   give the browser another way (a bypass list, a check before its own lookup):
@@ -286,10 +296,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   pin needs its own copy (`web-host.yml` compares them).
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
-- The page host (`sp-server/src/web_host/`, `sp-web-host/src/serve/`) is
-  complete on both sides but never started: `web_host::available()` is the one
-  switch. Before it says yes: the pipeline takes `Feed`. The installer brings
-  `sp-web-host.dll`, never a file of CEF.
+- The installer brings `sp-web-host.dll`, never a file of CEF.
+- SongPlayer runs in the HIGH class: a thread that packs pictures for a
+  browser lowers itself (`web_host/view.rs`), or it stands above Arena.
 - What the two do together on Windows is tried by
   `examples/web_host_selftest` in `web-host.yml`, never by `Build (Windows)`.
 - A CEF handler method that is not written is not CEF's own default: the `cef`

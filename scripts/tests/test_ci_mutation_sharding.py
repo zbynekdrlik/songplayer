@@ -11,6 +11,7 @@ shards took 0.8 min). Mutant i goes to shard i % k instead.
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -192,6 +193,54 @@ def test_a_shard_never_reports_the_others_mutants_as_caught(tmp_path):
     skipped = out / "mutants.out" / "previously_caught.txt"
     assert mutation_shards.lines(skipped) == [names[0], names[2]]
     assert mutation_shards.verdicts(out) == set()
+
+
+def test_a_mutants_own_tests_run_before_the_others():
+    """The sp-server suite is close to cargo-mutants' 300 s bound: in name
+    order the tests of `web_host` had not started when it hit."""
+    text = mutation_shards.own_tests_first(
+        [
+            "crates/sp-server/src/web_host/proxy.rs:45:33: replace * with /",
+            "crates/sp-server/src/web_host/mod.rs:9:1: replace f",
+            "crates/sp-core/src/wall.rs:1:1: replace g",
+            "crates/sp-core/src/lib.rs:1:1: replace h",
+        ]
+    )
+    rules = [
+        (x["filter"], x["priority"])
+        for x in tomllib.loads(text)["profile"]["default"]["overrides"]
+    ]
+    assert rules == [
+        ("test(/^wall::/)", 80),
+        ("test(/^web_host::/)", 80),
+        ("test(/^web_host::proxy::/)", 80),
+    ]
+    ci = _CI.read_text(encoding="utf-8")
+    order = "scripts/mutation_shards.py order --own own.list >> .config/nextest.toml"
+    run = ci.index("--baseline=skip --test-tool=nextest")
+    assert ci.index("--out own.list") < ci.index(order) < run
+
+
+def test_a_parent_module_comes_after_the_mutants_own():
+    text = mutation_shards.own_tests_first(
+        ["crates/sp-server/src/presentation/web_address.rs:121:40: replace x"]
+    )
+    rules = [
+        (x["filter"], x["priority"])
+        for x in tomllib.loads(text)["profile"]["default"]["overrides"]
+    ]
+    assert rules == [
+        ("test(/^presentation::web_address::/)", 80),
+        ("test(/^presentation::/)", 70),
+    ]
+
+
+def test_the_windows_only_files_are_left_out_by_path():
+    """`exclude_re` lets every "delete field" mutant through."""
+    config = tomllib.loads((_CI.parents[2] / ".cargo" / "mutants.toml").read_text())
+    globs = config["exclude_globs"]
+    assert "crates/sp-web/src/win/**" in globs
+    assert "crates/sp-keeper/src/win.rs" in globs
 
 
 def test_the_shard_count_keeps_about_four_mutants_a_shard_up_to_the_matrix_limit():
