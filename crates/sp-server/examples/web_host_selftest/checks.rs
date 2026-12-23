@@ -409,26 +409,43 @@ impl Test {
         Ok(())
     }
 
-    /// The pictures of a page of 60 a second reach the program in even steps.
+    /// Each slot takes the page's newest picture: from slot to slot the program
+    /// goes on by as many pictures as the page painted between two slots,
+    /// however evenly the runner's processor paints them.
     async fn even(&mut self) -> Result<(), String> {
         let (.., feed) = self.open(&self.url("page.test", "/count")).await?;
         sleep(Duration::from_secs(3)).await;
-        let (before, start) = (feed.counts().pictures, Instant::now());
-        let of = feed.clone();
-        let slots = tokio::task::spawn_blocking(move || live::play(of, 300)).await;
+        let slots = tokio::task::spawn_blocking(move || live::play(feed, 300)).await;
         let (slots, late) = slots.map_err(|e| e.to_string())??;
-        let painted = (feed.counts().pictures - before) as f64 / start.elapsed().as_secs_f64();
         self.check("no slot of a fast page is late", late == 0, late);
         // The page's step of the luma: 36 of 255, in the limited range 30.9.
-        let step = |s: &live::Slot| (f64::from(s.light.saturating_sub(16)) / 30.9).round() as u32;
-        let mut steps = [0u32; 8];
-        for w in slots[30..].windows(2) {
-            steps[((step(&w[1]) + 8 - step(&w[0])) % 8) as usize] += 1;
-        }
-        println!("     the page painted {painted:.1} a second; steps of 0 to 7: {steps:?}");
-        // The runner's processor paints, not always in time.
-        let most = steps.iter().max().copied().unwrap_or(0);
-        self.check("the pictures come in even steps", most >= 215, steps);
+        let light = |s: &live::Slot| (f64::from(s.light.saturating_sub(16)) / 30.9).round() as u64;
+        let steps = |of: &dyn Fn(&live::Slot) -> u64| -> Vec<u64> {
+            let pairs = slots[30..].windows(2);
+            pairs.map(|w| (of(&w[1]) + 8 - of(&w[0]) % 8) % 8).collect()
+        };
+        let (shown, painted) = (steps(&light), steps(&|s| s.painted));
+        let count = |steps: &[u64]| {
+            let of = |n| steps.iter().filter(|s| **s == n).count();
+            (0..8).map(of).collect::<Vec<_>>()
+        };
+        println!(
+            "     steps of 0 to 7 pictures: painted {:?}, shown {:?}",
+            count(&painted),
+            count(&shown)
+        );
+        // A picture is shown as many slots later as the sound waits.
+        let same = |wait: usize| {
+            let pairs = shown[wait..].iter().zip(&painted);
+            pairs.filter(|(a, b)| a == b).count()
+        };
+        let best = (0..20).map(|wait| (same(wait), wait)).max();
+        let (same, wait) = best.unwrap_or_default();
+        self.check(
+            "the program goes on as the page paints (of 269 slots, slots later)",
+            same >= 180,
+            (same, wait),
+        );
         Ok(())
     }
 

@@ -21,6 +21,8 @@ use sp_server::web_host::picture::Reader;
 pub struct Slot {
     pub light: u8,
     pub peak: f32,
+    /// How many pictures the page had painted when the slot was taken.
+    pub painted: u64,
 }
 
 /// Play `feed` for `slots` slots of 1/30 s. Blocking. The slots, and how many
@@ -29,7 +31,7 @@ pub fn play(feed: Arc<Feed>, slots: u32) -> Result<(Vec<Slot>, u32), String> {
     let queue = Arc::new(SharedQueue::new(PAGE_QUEUE_BOUND));
     let (open_tx, open_rx) = crossbeam_channel::bounded(1);
     let page = PageInput {
-        feed,
+        feed: feed.clone(),
         start_ms: 0,
         part: Part {
             trim: Trim {
@@ -77,6 +79,7 @@ pub fn play(feed: Arc<Feed>, slots: u32) -> Result<(Vec<Slot>, u32), String> {
         let samples = frame.audio.iter().flat_map(|a| &a.data);
         seen.push(Slot {
             light: nv12[nv12.len() / 3],
+            painted: feed.counts().pictures,
             peak: samples.fold(0.0f32, |max, s| max.max(s.abs())),
         });
     }

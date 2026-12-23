@@ -332,6 +332,7 @@ mod tests {
         std::fs::create_dir_all(&to).unwrap();
         assert_eq!(installed(dir.path()), None);
         std::fs::write(to.join(COMPLETE), "").unwrap();
-        assert_eq!(installed(dir.path()), Some(to));
+        assert_eq!(installed(dir.path()), Some(to.clone()));
+        assert_eq!(ensure(dir.path()), Ok(to), "nothing is fetched for it");
     }
 }
