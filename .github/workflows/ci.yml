@@ -547,6 +547,32 @@ jobs:
           if ($viaProfile -ne $own) { throw "Get-ProdPcUserAppData read '$viaProfile' for this user, Windows says '$own'" }
           $where = Resolve-SoundGridPreferencesPath
           Write-Host "SoundGrid's preferences would be read from $($where.Path) ($($where.User)); this user's AppData $own"
+      # #416 review: NDI's settings file goes through Windows PowerShell 5.1's
+      # own JSON writer and parser on the PCs; Pester runs in PowerShell 7.
+      - name: Rewrite an NDI settings file under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PWD\scripts\setup-prod-pc.ps1", [ref]$null, [ref]$null)
+          foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            . ([scriptblock]::Create($definition.Extent.Text))
+          }
+          $path = Join-Path $env:RUNNER_TEMP 'ndi-416\ndi-config.v1.json'
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+          $before = '{"ndi":{"adapters":{"allowed":["10.0.0.1"]},"empty":{},"none":null,"mark":"a&b<c>\u0027d","rudp":{"recv":{"enable":false}}}}'
+          [IO.File]::WriteAllText($path, $before)
+          Set-ProdPcNdiRudpOff -Path $path
+          $config = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+          if ($config.ndi.rudp.send.enable -ne $false) { throw 'reliable UDP is not off for senders' }
+          $config.ndi.rudp.PSObject.Properties.Remove('send')
+          $after = ConvertTo-Json -InputObject $config -Depth 50 -Compress
+          $wanted = ConvertTo-Json -InputObject ($before | ConvertFrom-Json) -Depth 50 -Compress
+          if ($after -cne $wanted) { throw "the rewrite changed more than its key: $after" }
+          if ($after -notlike '*"allowed":`["10.0.0.1"`]*' -or $config.ndi.mark -cne "a&b<c>'d") { throw "a value changed its shape: $after" }
+          $message = ''
+          try { ConvertFrom-ProdPcNdiJson -Text 'blob-1234 {' | Out-Null } catch { $message = $_.Exception.Message }
+          if ($message -cne "NDI's settings file is not valid JSON (11 characters)") { throw 'the parse error is not the fixed text' }
+          Remove-Item -LiteralPath $path, ([IO.Path]::ChangeExtension($path, 'before-setup.json'))
       # #361 review: scripts/product-cutover.ps1's Windows glue runs here
       # before it reaches a box. -Plan reads the runner (tasks, processes,
       # Program Files, the WER keys) and changes nothing; then a throwaway
@@ -1021,6 +1047,12 @@ jobs:
             BEFORE="$(git rev-parse HEAD~1)"
           fi
           BASE="$BEFORE"
+          # The shards skip the baseline: under a broken test every mutant reads
+          # as caught. Only a commit whose Test job passed counts below.
+          tests_passed() {
+            [ "$(gh api "repos/${{ github.repository }}/commits/$1/check-runs?check_name=Test" \
+              --jq 'any(.check_runs[]; .conclusion == "success")')" = "true" ]
+          }
           FOUND=""
           for sha in $(git rev-list -n 60 HEAD~1); do
             # Every page: a commit holds up to 256 shards' runs, 100 a page.
@@ -1030,7 +1062,7 @@ jobs:
             verdict=${verdict:-none}
             if [ "$verdict" = "success" ]; then verdict=green; fi
             echo "$sha mutation verdict: $verdict"
-            if [ "$verdict" = "green" ]; then
+            if [ "$verdict" = "green" ] && tests_passed "$sha"; then
               FOUND="$sha"
               break
             fi
@@ -1062,7 +1094,7 @@ jobs:
             gh run list --workflow ci.yml --branch dev --event push --limit 30 \
               --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > runs.list
             while read -r run sha; do
-              if grep -qx "$sha" range.commits; then
+              if grep -qx "$sha" range.commits && tests_passed "$sha"; then
                 gh run download "$run" --pattern 'mutants-report-shard-*' --dir "reports/$sha" \
                   || echo "::notice::no mutation reports from run $run ($sha)"
               fi

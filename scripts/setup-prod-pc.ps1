@@ -1064,14 +1064,29 @@ function Add-ProdPcFirewallReview {
     }
 }
 
-# Every action the profile needs on this PC (only what differs, in the
-# order of the header) and every blocker.
+# Windows PowerShell 5.1's System.Array type data makes ConvertTo-Json write
+# a wrapped array as {"value": [...], "Count": n}: drop it (the documented
+# workaround; PowerShell 6+ has none).
+function Remove-ProdPcArrayTypeData {
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        Remove-TypeData -TypeName System.Array -ErrorAction SilentlyContinue
+    }
+}
+
+# NDI's settings file parsed. PowerShell 5.1's own error repeats the whole
+# input, and this file holds remote connections: the error here never does.
+function ConvertFrom-ProdPcNdiJson {
+    param([string]$Text)
+    try { return ($Text | ConvertFrom-Json) } catch { $length = $Text.Length }
+    throw "NDI's settings file is not valid JSON ($length characters)"
+}
+
 # Whether NDI senders may use reliable UDP by NDI's settings file: its
 # value as the plan shows it ('(none)' = NDI's own default, which is on).
 function Get-ProdPcNdiRudpSend {
     param([string]$Text)
     if ($Text.Trim() -eq '') { return '(none)' }
-    $node = $Text | ConvertFrom-Json
+    $node = ConvertFrom-ProdPcNdiJson -Text $Text
     foreach ($name in @('ndi', 'rudp', 'send', 'enable')) {
         $node = Get-ProdPcField $node $name
         if ($null -eq $node) { return '(none)' }
@@ -1082,7 +1097,8 @@ function Get-ProdPcNdiRudpSend {
 # NDI's settings file with reliable UDP off for senders, all else kept.
 function ConvertTo-ProdPcNdiRudpOff {
     param([string]$Text)
-    $config = if ($Text.Trim() -eq '') { [pscustomobject]@{} } else { $Text | ConvertFrom-Json }
+    Remove-ProdPcArrayTypeData
+    $config = if ($Text.Trim() -eq '') { [pscustomobject]@{} } else { ConvertFrom-ProdPcNdiJson -Text $Text }
     $node = $config
     foreach ($name in @('ndi', 'rudp', 'send')) {
         $next = Get-ProdPcField $node $name
@@ -1099,14 +1115,21 @@ function ConvertTo-ProdPcNdiRudpOff {
 # A facts file from before issue 416 has no 'ndi': nothing is planned (a
 # live read always has it, Read-ProdPcFacts).
 function Add-ProdPcNdiReview {
-    param($Facts, $Actions)
+    param($Facts, $Actions, $Blockers)
     $ndi = Get-ProdPcField $Facts 'ndi'
     if ($null -eq $ndi) { return }
+    $unreadable = Get-ProdPcField $ndi 'unreadable'
+    if ($null -ne $unreadable) {
+        $Blockers.Add((New-ProdPcBlocker 'unreadable:ndi' "reliable UDP for NDI senders was not checked: $unreadable"))
+        return
+    }
     $current = Get-ProdPcField $ndi 'rudp_send'
     if ($current -is [bool] -and -not $current) { return }
     $Actions.Add((New-ProdPcAction -Area 'ndi' -Name 'rudp.send.enable' -Current $current -Wanted $false -Reason 'NDI over reliable UDP stops for 0.4 s when packets overtake each other (issue 416)' -Kind 'ndi_config' -Target @{ Path = (Get-ProdPcField $ndi 'path') }))
 }
 
+# Every action the profile needs on this PC (only what differs, in the
+# order of the header) and every blocker.
 function Get-ProdPcReview {
     param($Facts)
     $actions = New-Object System.Collections.Generic.List[object]
@@ -1165,7 +1188,7 @@ function Get-ProdPcReview {
 
     Add-ProdPcFirewallReview -Facts $Facts -Blockers $blockers
     Add-ProdPcEveryNicReview -Facts $Facts -Actions $actions -Blockers $blockers
-    Add-ProdPcNdiReview -Facts $Facts -Actions $actions
+    Add-ProdPcNdiReview -Facts $Facts -Actions $actions -Blockers $blockers
     return [pscustomobject]@{ Actions = $actions.ToArray(); Blockers = $blockers.ToArray() }
 }
 
@@ -1579,19 +1602,21 @@ function Add-ProdPcFactsStandard {
     return $Facts
 }
 
-# Every fact the plan needs, read from this PC, in the same shape as a
-# -FactsJson file (a JSON round trip: the plan always reads that shape).
-# Each adapter's settings: every keyword dstack's NIC standard names.
 # NDI's settings file, reduced to the one value the plan needs: the rest
-# (remote connections among it) must not reach a log or a facts file.
+# (remote connections among it) must not reach a log or a facts file. A file
+# that cannot be read or parsed blocks NDI alone: the rest still applies.
 function Read-ProdPcNdi {
     $path = Join-Path $env:ProgramData 'NDI\ndi-config.v1.json'
-    $text = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { '' }
-    return [ordered]@{ path = $path; rudp_send = (Get-ProdPcNdiRudpSend -Text $text) }
+    try {
+        $text = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { '' }
+        return [ordered]@{ path = $path; rudp_send = (Get-ProdPcNdiRudpSend -Text $text) }
+    } catch {
+        return [ordered]@{ path = $path; unreadable = $_.Exception.Message }
+    }
 }
 
 # Written beside the file and swapped in, so NDI never reads half of it;
-# the file as it was stays as *.before-setup.json.
+# the file as it was before the first change stays as *.before-setup.json.
 function Set-ProdPcNdiRudpOff {
     param([string]$Path)
     $text = if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' }
@@ -1601,18 +1626,18 @@ function Set-ProdPcNdiRudpOff {
     if ($text -eq '') {
         Move-Item -LiteralPath $new -Destination $Path -Force
     } else {
-        [IO.File]::Replace($new, $Path, [IO.Path]::ChangeExtension($Path, 'before-setup.json'))
+        $backup = [IO.Path]::ChangeExtension($Path, 'before-setup.json')
+        if (Test-Path -LiteralPath $backup) { $backup = [NullString]::Value }
+        [IO.File]::Replace($new, $Path, $backup)
     }
 }
 
+# Every fact the plan needs, read from this PC, in the same shape as a
+# -FactsJson file (a JSON round trip: the plan always reads that shape).
+# Each adapter's settings: every keyword dstack's NIC standard names.
 function Read-ProdPcFacts {
     param($Standard)
-    # Windows PowerShell 5.1's System.Array type data makes ConvertTo-Json
-    # write a wrapped array as {"value": [...], "Count": n}: drop it (the
-    # documented workaround; PowerShell 6+ has none).
-    if ($PSVersionTable.PSVersion.Major -lt 6) {
-        Remove-TypeData -TypeName System.Array -ErrorAction SilentlyContinue
-    }
+    Remove-ProdPcArrayTypeData
     $registry = New-Object System.Collections.Generic.List[object]
     foreach ($want in @(Get-ProdPcRegistryWants)) {
         $registry.Add((Read-ProdPcRegistryValue -Path $want.Path -Name $want.Name))

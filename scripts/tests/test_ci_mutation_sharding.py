@@ -106,6 +106,80 @@ def test_only_what_was_caught_in_an_unchanged_file_is_left_out(tmp_path):
     assert left == [at("same.rs", i) for i in (3, 4, 5, 6)] + [at("edited.rs", 1)]
 
 
+def _reported(reports: Path, commit: str, kind: str, names: list[str]) -> None:
+    report = reports / commit / "mutants-report-shard-0" / "mutants.out"
+    report.mkdir(parents=True, exist_ok=True)
+    (report / kind).write_text("".join(f"{x}\n" for x in names))
+
+
+def _crates(tmp_path: Path) -> tuple[Path, Path, str]:
+    """A repo of two crates, its version in the files that name it."""
+    repo, reports = tmp_path / "repo", tmp_path / "reports"
+    for crate in ("a", "b"):
+        (repo / "crates" / crate / "src").mkdir(parents=True)
+        (repo / "crates" / crate / "src" / "f.rs").write_text("fn f() {}\n")
+        (repo / "crates" / crate / "src" / "f_tests.rs").write_text("one\ntwo\n")
+    (repo / "VERSION").write_text("1.0.0-dev.1\n")
+    (repo / "Cargo.lock").write_text('own "1.0.0-dev.1"\nmio "1.2.0"\n')
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "one")
+    return repo, reports, _git(repo, "rev-parse", "HEAD")
+
+
+A, B = "crates/a/src/f.rs:1:1: replace f", "crates/b/src/f.rs:1:1: replace f"
+
+
+def test_a_caught_mutant_is_tested_again_when_its_crates_tests_lose_a_line(tmp_path):
+    repo, reports, commit = _crates(tmp_path)
+    _reported(reports, commit, "caught.txt", [A, B])
+    tests = repo / "crates" / "a" / "src" / "f_tests.rs"
+    tests.write_text("one\ntwo\nthree\n")
+    _git(repo, "commit", "-qam", "a test more")
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == []
+    tests.write_text("one\nthree\n")
+    _git(repo, "commit", "-qam", "a test less")
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == [A]
+
+
+def test_a_moved_dependency_settles_nothing_and_a_version_bump_does(tmp_path):
+    repo, reports, commit = _crates(tmp_path)
+    _reported(reports, commit, "caught.txt", [A, B])
+    (repo / "VERSION").write_text("1.0.0\n")
+    (repo / "Cargo.lock").write_text('own "1.0.0"\nmio "1.2.0"\n')
+    _git(repo, "commit", "-qam", "release")
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == []
+    (repo / "Cargo.lock").write_text('own "1.0.0"\nmio "1.2.6"\n')
+    _git(repo, "commit", "-qam", "mio")
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == [A, B]
+
+
+def test_the_newest_verdict_on_a_mutant_counts(tmp_path):
+    repo, reports, first = _crates(tmp_path)
+    commits = [first]
+    for text in ("two", "three"):
+        (repo / "note").write_text(text)
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", text)
+        commits.append(_git(repo, "rev-parse", "HEAD"))
+    _reported(reports, commits[0], "caught.txt", [A])
+    _reported(reports, commits[0], "missed.txt", [B])
+    _reported(reports, commits[1], "timeout.txt", [A])
+    _reported(reports, commits[1], "caught.txt", [B])
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == [A]
+
+
+def test_a_commit_whose_tests_failed_settles_nothing():
+    """`--baseline=skip`: under a broken test every mutant reads as caught."""
+    plan = _CI.read_text(encoding="utf-8")
+    assert "check-runs?check_name=Test" in plan
+    base = plan.index('if [ "$verdict" = "green" ] && tests_passed "$sha"; then')
+    reports = plan.index(
+        'if grep -qx "$sha" range.commits && tests_passed "$sha"; then'
+    )
+    assert plan.index("tests_passed() {") < base < reports
+
+
 def test_a_shard_never_reports_the_others_mutants_as_caught(tmp_path):
     names = [f"a.rs:{i}:1: replace f" for i in range(4)]
     for file, content in (("all", names), ("rest", names[1:])):

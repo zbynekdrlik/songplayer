@@ -280,11 +280,11 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
     ]);
   });
 
-  test("at most two new slot picks between the reads", () => {
-    expect(MAX_SLOT_REPICKS).toBe(2);
-    expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 4 })).toEqual([]);
-    expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 5 })).toEqual([
-      "the send slot was picked anew 3 times between the reads",
+  test("at most one new slot pick between the reads, which lie seconds apart", () => {
+    expect(MAX_SLOT_REPICKS).toBe(1);
+    expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 3 })).toEqual([]);
+    expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 4 })).toEqual([
+      "the send slot was picked anew 2 times between the reads",
     ]);
   });
 });

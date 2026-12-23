@@ -134,9 +134,9 @@ function phaseInRefresh(settingUs: number, periodUs: number): number {
  *  display) and SongPlayer's 30 fps carries the lead out of its window. With
  *  Arena at 16.669 ms a frame that is once per 110-155 s, and a step of its
  *  clock can bring one forward: 14 in 25 minutes of undisturbed playback, two
- *  of them 42 s apart (23.12.2026, #272). More than two between two reads a
- *  minute apart means the pick flaps. */
-export const MAX_SLOT_REPICKS = 2;
+ *  of them 42 s apart (23.12.2026, #272). The two reads lie about two seconds
+ *  apart, so a second pick between them means the pick flaps. */
+export const MAX_SLOT_REPICKS = 1;
 
 /**
  * #365 (owner, 9.12.2026): a PC with NO display refresh to pace on — its

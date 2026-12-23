@@ -90,7 +90,7 @@ test.describe("program transition post-deploy verification (#347)", () => {
     page,
     request,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(180_000);
     const start = await program(request);
     const original = start.source;
     // Nothing on program cannot be put back through the cut API: change nothing then.

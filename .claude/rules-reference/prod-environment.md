@@ -674,7 +674,12 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
      service runs: stopped or missing = Defender off, nothing to set; another
      state = a blocker); the policy keys `…\Windows Defender\Real-Time
      Protection` `Disable{RealtimeMonitoring,BehaviorMonitoring,
-     OnAccessProtection,ScanOnRealtimeEnable,IOAVProtection}` = 1.
+     OnAccessProtection,ScanOnRealtimeEnable,IOAVProtection}` = 1;
+  6. NDI (#416): `C:\ProgramData\NDI\ndi-config.v1.json`
+     `ndi.rudp.send.enable` false, every other key kept, the file before the
+     first change beside it as `ndi-config.v1.before-setup.json`. The file
+     holds encrypted remote connections: never print it, PowerShell 5.1's
+     JSON error included. NDI programs read it only at their start.
   The firewall is NEVER changed (#255, dstack#155: "must never turn
   profiles off again"; it turned every profile off until 10.11.2026):
   `Read-ProdPcFirewallStandard` reads the ACTIVE store (each profile's

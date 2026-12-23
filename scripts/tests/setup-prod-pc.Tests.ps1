@@ -1493,6 +1493,48 @@ Describe 'NDI: reliable UDP off for senders (issue 416)' {
         [IO.File]::ReadAllText((Join-Path $TestDrive 'NDI/ndi-config.v1.before-setup.json')) | Should -BeExactly $script:NdiText
         Test-Path -LiteralPath "$path.new" | Should -BeFalse
     }
+
+    It 'keeps the first file as the backup when it is turned off a second time' {
+        $path = Join-Path $TestDrive 'NDI2/ndi-config.v1.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+        [IO.File]::WriteAllText($path, $script:NdiText)
+        Set-ProdPcNdiRudpOff -Path $path
+        [IO.File]::WriteAllText($path, '{"ndi":{"rudp":{"send":{"enable":true}}}}')
+        Set-ProdPcNdiRudpOff -Path $path
+        Get-ProdPcNdiRudpSend -Text ([IO.File]::ReadAllText($path)) | Should -BeExactly $false
+        [IO.File]::ReadAllText((Join-Path $TestDrive 'NDI2/ndi-config.v1.before-setup.json')) | Should -BeExactly $script:NdiText
+    }
+
+    It 'never repeats the text of a file it cannot parse' {
+        foreach ($call in @({ Get-ProdPcNdiRudpSend -Text 'blob-1234 {' }, { ConvertTo-ProdPcNdiRudpOff -Text 'blob-1234 {' })) {
+            $message = ''
+            try { & $call | Out-Null } catch { $message = $_.Exception.Message }
+            $message | Should -BeExactly "NDI's settings file is not valid JSON (11 characters)"
+        }
+    }
+
+    It 'reads a file it cannot parse as unreadable, and that blocks NDI alone' {
+        $programData = $env:ProgramData
+        try {
+            $env:ProgramData = Join-Path $TestDrive 'broken'
+            New-Item -ItemType Directory -Force -Path (Join-Path $env:ProgramData 'NDI') | Out-Null
+            $path = Join-Path $env:ProgramData 'NDI\ndi-config.v1.json'
+            [IO.File]::WriteAllText($path, 'blob-1234 {')
+            $read = Read-ProdPcNdi
+        } finally {
+            $env:ProgramData = $programData
+        }
+        $facts = Read-Fixture 'snv'
+        $actions = @(Get-ProdPcPlan -Facts $facts).Count
+        $blockers = @(Get-ProdPcBlockers -Facts $facts).Count
+        $facts | Add-Member -NotePropertyName 'ndi' -NotePropertyValue (ConvertTo-Json -InputObject $read | ConvertFrom-Json)
+        @(Get-ProdPcPlan -Facts $facts).Count | Should -Be $actions
+        $now = @(Get-ProdPcBlockers -Facts $facts)
+        $now.Count | Should -Be ($blockers + 1)
+        $now[-1].Code | Should -BeExactly 'unreadable:ndi'
+        $now[-1].Text | Should -Match 'not valid JSON'
+        $now[-1].Text | Should -Not -Match 'blob'
+    }
 }
 
 Describe 'setup-prod-pc.ps1 itself' {
