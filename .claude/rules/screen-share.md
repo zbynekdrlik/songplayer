@@ -467,4 +467,6 @@ the phone, asked again every 2 s, and the other way round).
   spec `e2e/share-airplay.spec.ts`.
 - **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
   off passes (logged); on needs `running` with a pid that listens on TCP
-  7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s.
+  7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s,
+  and its `_airplay._tcp` entry (`airplay-advert.ts`, multicast DNS asked from
+  `lan_ip`) names the LAN address alone.
