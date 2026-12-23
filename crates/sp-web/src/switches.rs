@@ -49,8 +49,9 @@ pub const DISABLED_FEATURES: [&str; 6] = [
 ];
 
 /// Where the browser finds its own Google account and search page, which it
-/// asks for at each start: Chromium opens no connection to this port. A page
-/// that goes to Google is not concerned.
+/// asks at each start: Chromium opens no connection to this port. A page that
+/// goes to Google is not concerned. One empty connection to www.google.com
+/// stays, made ahead for a search.
 const NOWHERE: &str = "https://localhost:1/";
 
 pub const DISABLE_FEATURES: &str = "disable-features";
