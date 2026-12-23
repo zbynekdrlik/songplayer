@@ -3,8 +3,8 @@
 //! memory. While somebody watches, the ring's writer also draws the slot into
 //! a small NV12 of its own and copies that where the CPU can read it
 //! (`win/small.rs`): under the slot's key, so nobody else ever takes the key
-//! the compositor needs, and some twelve pictures before the producer reads
-//! it, so that read never waits.
+//! the compositor needs. The producer reads it a few pictures later
+//! (`paced_producer.rs`), when the graphics card is done with it.
 //!
 //! Each sample is the nearest one, as the preview takes them from a CPU
 //! picture (`preview_stream::letterbox_nv12_into`): a song's preview looks

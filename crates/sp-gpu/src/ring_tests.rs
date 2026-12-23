@@ -362,8 +362,11 @@ fn a_small_picture_comes_with_the_pictures_written_after_it_is_asked_for() {
     let asked = picture();
     assert_eq!(asked.read_small(&mut bytes), SmallRead::Read((640, 360)));
     assert_eq!(bytes, vec![FAKE_SMALL; 640 * 360 * 3 / 2]);
-    ring.fail_small();
-    assert_eq!(picture().read_small(&mut bytes), SmallRead::Missed);
+    ring.small_after(1);
+    let behind = picture();
+    assert_eq!(behind.read_small(&mut bytes), SmallRead::Missed);
+    picture();
+    assert_eq!(behind.read_small(&mut bytes), SmallRead::Read((640, 360)));
     asked.want_small(false);
     assert_eq!(picture().read_small(&mut bytes), SmallRead::NotAsked);
     // A picture keeps its own.

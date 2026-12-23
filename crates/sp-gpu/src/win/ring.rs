@@ -73,7 +73,8 @@ enum SmallState {
     /// Nobody watched a preview yet.
     NotYet,
     Ready(SmallPass),
-    /// It could not be made or a draw failed: said once, the ring's copies go on.
+    /// It could not be made or a draw failed: said once, the ring's copies go
+    /// on. Tried again when a preview is opened again.
     Failed,
 }
 
@@ -226,6 +227,7 @@ impl PictureRing {
             let device = (&self.device, &self.context);
             self.small.draw(device, slot, visible)
         } else {
+            self.small.nobody_asks();
             Small::NotAsked
         };
         // SAFETY: a live object.
@@ -298,6 +300,12 @@ impl PictureRing {
 }
 
 impl SmallState {
+    fn nobody_asks(&mut self) {
+        if matches!(self, SmallState::Failed) {
+            *self = SmallState::NotYet;
+        }
+    }
+
     /// The small picture of `slot`, whose key the caller holds.
     fn draw(
         &mut self,

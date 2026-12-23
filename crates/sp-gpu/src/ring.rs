@@ -480,21 +480,28 @@ pub const FAKE_HANDLE_BASE: isize = isize::MIN;
 #[derive(Clone)]
 pub struct FakeRing {
     core: Arc<RingCore>,
-    small_fails: Arc<AtomicBool>,
+    /// The pictures asked small so far, and how many later ones the graphics
+    /// card needs before one can be read.
+    small_made: Arc<AtomicU64>,
+    small_after: Arc<AtomicU64>,
 }
 
 /// Every byte of a [`FakeRing`]'s small picture.
 #[doc(hidden)]
 pub const FAKE_SMALL: u8 = 77;
 
-/// A small picture of so many bytes; `None` cannot be read.
-struct FakeSmall(Option<usize>);
+/// A small picture of `bytes`, readable once `made` reached `ready`.
+struct FakeSmall {
+    bytes: usize,
+    made: Arc<AtomicU64>,
+    ready: u64,
+}
 
 impl ReadSmall for FakeSmall {
     fn read(&self, out: &mut Vec<u8>) -> bool {
         out.clear();
-        out.resize(self.0.unwrap_or(0), FAKE_SMALL);
-        self.0.is_some()
+        out.resize(self.bytes, FAKE_SMALL);
+        self.made.load(Ordering::Relaxed) >= self.ready
     }
 }
 
@@ -503,13 +510,15 @@ impl FakeRing {
     pub fn new(capacity: usize) -> Self {
         Self {
             core: RingCore::new(capacity),
-            small_fails: Arc::default(),
+            small_made: Arc::default(),
+            small_after: Arc::default(),
         }
     }
 
-    /// From now on the small pictures cannot be read.
-    pub fn fail_small(&self) {
-        self.small_fails.store(true, Ordering::Relaxed);
+    /// From now on a small picture can be read once `later` more were made
+    /// (a graphics card that is behind).
+    pub fn small_after(&self, later: u64) {
+        self.small_after.store(later, Ordering::Relaxed);
     }
 
     fn small(&self, picture: (u32, u32)) -> Small {
@@ -517,9 +526,12 @@ impl FakeRing {
             return Small::NotAsked;
         }
         let (w, h) = small_size(picture);
-        let bytes = w as usize * h as usize * 3 / 2;
-        let fails = self.small_fails.load(Ordering::Relaxed);
-        Small::Asked(Some(Arc::new(FakeSmall((!fails).then_some(bytes)))))
+        let number = self.small_made.fetch_add(1, Ordering::Relaxed) + 1;
+        Small::Asked(Some(Arc::new(FakeSmall {
+            bytes: w as usize * h as usize * 3 / 2,
+            made: Arc::clone(&self.small_made),
+            ready: number + self.small_after.load(Ordering::Relaxed),
+        })))
     }
 
     /// A frame of a `width`×`height` picture, written as the Windows ring

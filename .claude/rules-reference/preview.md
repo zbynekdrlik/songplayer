@@ -571,7 +571,7 @@ ring's writer also makes each picture small:
 - `SmallPicture::offer` (`paced_producer.rs`) tells the ring at every
   picture whether a viewer or a thumbnail poll wants them
   (`GpuFrame::want_small`). The first pictures after a viewer comes were
-  written before that: `SmallRead::NotAsked`, no miss, about 0.4 s.
+  written before that: `SmallRead::NotAsked`, no miss.
 - The writer draws the slot into an NV12 of at most 640×360 and copies it
   to a staging texture, both the slot's own, UNDER THE SLOT'S KEY
   (`sp-gpu/src/win/small.rs`). Never read a slot outside it: a second
@@ -579,10 +579,12 @@ ring's writer also makes each picture small:
   is a black wall.
 - The draws go through a deferred context, executed with the state
   restored: Media Foundation decodes through the same immediate context.
-- The producer maps with `DO_NOT_WAIT`, some twelve pictures later. A
-  small picture that is not there is a counted miss (`preview_misses`, the
-  rate-limited WARN), its sound still offered; a failed draw never fails
-  the ring's copy.
+- The taps are offered a picture right after the decoder wrote it, BEFORE
+  the 12-picture queue, so the graphics card has not drawn it yet. The
+  producer reads it `SMALL_LATER` (6) pictures later, its sound with it, and
+  maps with `DO_NOT_WAIT`. One that is not there is a counted miss (`preview_misses`, the
+  rate-limited WARN), its sound still offered. A failed draw never fails
+  the ring's copy; it is tried again when a preview is opened again.
 - The samples are the nearest ones with `letterbox_nv12_into`'s integer
   arithmetic (`small::reference` is the exact model, compared byte for byte
   on WARP in `sp-gpu/tests/ring.rs`).

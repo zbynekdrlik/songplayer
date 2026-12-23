@@ -42,6 +42,7 @@
 //! opens the readers and pushes what this hands it, so every item is built
 //! and tested here, on Linux.
 
+use std::collections::VecDeque;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -277,7 +278,7 @@ pub struct DecodeProducer {
     /// #279 P3b: the watched GPU pictures whose small one could not be read
     /// (their audio still offered).
     preview_misses: CpuMisses,
-    small: SmallPicture,
+    small: SmallPictures,
     /// #279 P3a: whether the last decoded frame lay on the GPU.
     gpu_kind: Option<bool>,
     /// #279 P3a: a change of it not taken yet.
@@ -331,7 +332,7 @@ impl DecodeProducer {
             held: None,
             early: None,
             preview_misses: CpuMisses::default(),
-            small: SmallPicture::default(),
+            small: SmallPictures::default(),
             gpu_kind: None,
             kind_change: None,
             from_black: None,
@@ -446,7 +447,11 @@ impl DecodeProducer {
             let at = (ms, decoder.gain_at(ms));
             return Ok(self.held_step(at, audio, decoder.audio_ended(), taps));
         }
-        self.after_the_video(decoder, taps)
+        let next = self.after_the_video(decoder, taps)?;
+        if matches!(next, Next::End) {
+            self.small.hand_on_all(&mut self.preview_misses, taps);
+        }
+        Ok(next)
     }
 
     /// A decoded frame: held whole, and handed on as the first step of the
@@ -522,6 +527,7 @@ impl DecodeProducer {
         let video = held.at_gain(gain);
         match &video {
             Picture::Cpu(nv12) => {
+                self.small.hand_on_all(&mut self.preview_misses, taps);
                 taps.offer_picture(held.width, held.height, held.stride, nv12, &audio)
             }
             Picture::Gpu(frame) => self
@@ -568,6 +574,7 @@ impl DecodeProducer {
         );
         if moved {
             self.held = None;
+            self.small.line.clear();
             // #320: a refused seek moved nothing, so the last real picture
             // stays where it was (a late run's `current_ms` is no picture).
             self.real_ms = real;
@@ -583,15 +590,23 @@ impl DecodeProducer {
     }
 }
 
-/// #279 P3b: a GPU picture's small NV12 for the preview taps.
-#[derive(Default)]
-struct SmallPicture(Vec<u8>);
+/// #279 P3b: how many pictures later a GPU picture's small one is read: the
+/// taps are offered a picture right after the decoder wrote it, when the
+/// graphics card has not drawn it yet. It keeps no slot of the ring from the
+/// decoder: these are the newest of the decode queue's pictures.
+const SMALL_LATER: usize = 6;
 
-impl SmallPicture {
-    /// The small picture and the audio to the taps. Nobody watching: only the
-    /// audio, and the ring makes no small pictures. One that was asked for and
-    /// cannot be read is a miss, counted in `misses` (and WARNed,
-    /// rate-limited); one written before somebody watched is none.
+/// #279 P3b: the small NV12 of the GPU pictures for the preview taps, each
+/// [`SMALL_LATER`] pictures late and its sound with it.
+#[derive(Default)]
+struct SmallPictures {
+    line: VecDeque<(GpuFrame, Vec<DecodedAudioFrame>)>,
+    bytes: Vec<u8>,
+}
+
+impl SmallPictures {
+    /// The next picture. Nobody watching: nothing is offered, and the ring
+    /// makes no small pictures.
     fn offer(
         &mut self,
         misses: &mut CpuMisses,
@@ -601,16 +616,40 @@ impl SmallPicture {
     ) {
         let wanted = taps.wants_picture();
         frame.want_small(wanted);
-        if wanted {
-            match frame.read_small(&mut self.0) {
-                SmallRead::Read((w, h)) => return taps.offer_picture(w, h, w, &self.0, audio),
-                SmallRead::Missed => {
-                    misses.note_now(CpuUse::Preview, frame);
-                }
-                SmallRead::NotAsked => {}
-            }
+        if !wanted {
+            return self.line.clear();
         }
-        taps.offer_audio(audio);
+        self.line.push_back((frame.clone(), audio.to_vec()));
+        if self.line.len() > SMALL_LATER {
+            self.hand_on(misses, taps);
+        }
+    }
+
+    /// Every picture still in the line (one from CPU memory follows, or the
+    /// song is over).
+    fn hand_on_all(&mut self, misses: &mut CpuMisses, taps: &DecodeTaps) {
+        while !self.line.is_empty() {
+            self.hand_on(misses, taps);
+        }
+    }
+
+    /// The oldest one to the taps. One that was asked for and cannot be read
+    /// is a miss, counted in `misses` (and WARNed, rate-limited), its sound
+    /// still offered; one written before somebody watched is none.
+    fn hand_on(&mut self, misses: &mut CpuMisses, taps: &DecodeTaps) {
+        let Some((frame, audio)) = self.line.pop_front() else {
+            return;
+        };
+        match frame.read_small(&mut self.bytes) {
+            SmallRead::Read((w, h)) => {
+                return taps.offer_picture(w, h, w, &self.bytes, &audio);
+            }
+            SmallRead::Missed => {
+                misses.note_now(CpuUse::Preview, &frame);
+            }
+            SmallRead::NotAsked => {}
+        }
+        taps.offer_audio(&audio);
     }
 }
 
