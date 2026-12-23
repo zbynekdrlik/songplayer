@@ -65,14 +65,24 @@ test("a crash is told with its code, a row of crashes in red, and nothing before
   await request.post("/__mock/crash-restarts", {
     data: { ends: [1, 2, 3, 4, 5].map((n) => crash(n, 60_000)) },
   });
+  await page.reload(); // no wait for the next poll
   await expect(segment).toHaveText("Aplikácia spadla 5× za 24 h", {
-    timeout: 15000,
+    timeout: 10000,
   });
   await expect(segment).toHaveClass(/health-error/);
   await expect(segment).toHaveAttribute("title", /už sa nespustí/);
 
-  await request.post("/__mock/crash-restarts", { data: {} });
-  await expect(segment).toHaveCount(0, { timeout: 15000 });
+  // The keeper gave up after the sixth: the app that tells it was started by
+  // a person.
+  await request.post("/__mock/crash-restarts", {
+    data: { ends: [1, 2, 3, 4, 5, 6].map((n) => crash(n, 3_600_000)) },
+  });
+  await page.reload();
+  await expect(segment).toHaveText("Aplikácia spadla 6× za 24 h", {
+    timeout: 10000,
+  });
+  await expect(segment).toHaveClass(/health-error/);
+  await expect(segment).toHaveAttribute("title", /preto sa už sama nespustila/);
 });
 
 test("an app nothing would start again says so on every page", async ({

@@ -336,8 +336,8 @@ impl WallReader for WinReader {
     fn hung(&self, pid: u32) -> Result<bool, String> {
         use windows_sys::Win32::Foundation::{ERROR_TIMEOUT, GetLastError, SetLastError};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowThreadProcessId, IsWindowVisible, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-            SMTO_ERRORONEXIT, SendMessageTimeoutW, WM_NULL,
+            GetWindowThreadProcessId, IsWindowVisible, SMTO_BLOCK, SMTO_ERRORONEXIT,
+            SendMessageTimeoutW, WM_NULL,
         };
         for hwnd in top_level_windows()? {
             let mut owner = 0_u32;
@@ -349,7 +349,10 @@ impl WallReader for WinReader {
                 continue;
             }
             // SAFETY: as above. WM_NULL does nothing in its window; the last
-            // error is cleared first, so a failure with none reads 0.
+            // error is cleared first, so a failure with none reads 0. Never
+            // SMTO_ABORTIFHUNG: once Windows itself calls the window hung (5 s)
+            // it gives up at once WITHOUT ERROR_TIMEOUT, and reads as answered
+            // here (CI run 51296406860, `win_tests.rs`).
             let (answered, error) = unsafe {
                 SetLastError(0);
                 let answered = SendMessageTimeoutW(
@@ -357,7 +360,7 @@ impl WallReader for WinReader {
                     WM_NULL,
                     0,
                     0,
-                    SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                    SMTO_BLOCK | SMTO_ERRORONEXIT,
                     ANSWER_MS,
                     std::ptr::null_mut(),
                 );
