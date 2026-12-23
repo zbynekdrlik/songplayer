@@ -21,8 +21,8 @@
 //!
 //! - the facts, read through a [`read::WallReader`] — Arena's process and
 //!   windows, its saved output setup (`resolume.rs`), Windows' displays,
-//!   and NVAPI from `System32\nvapi64.dll` loaded at run time (`win.rs`,
-//!   Windows only) only when a display Arena wants is gone or has another
+//!   and NVAPI (Windows only, in a helper process: #414, `nvapi_helper.rs`)
+//!   only when a display Arena wants is gone or has another
 //!   size — behind the bounded reader (`prod_env::Reader`, [`READ_BOUND`]):
 //!   a hung driver never freezes the report;
 //! - the pure decision ([`decide`]).
@@ -48,6 +48,9 @@ use crate::prod_env::Reader;
 pub mod decide;
 pub mod guard;
 pub mod nvapi;
+pub mod nvapi_helper;
+#[cfg(windows)]
+mod nvapi_win;
 pub mod read;
 pub mod resolume;
 

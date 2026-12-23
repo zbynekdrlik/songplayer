@@ -24,8 +24,7 @@ pub const STUCK_EXIT: i32 = 3;
 /// The helper process; its exit code.
 #[cfg_attr(test, mutants::skip)] // the process entry; `serve` is tested
 pub fn run(owed: bool) -> i32 {
-    #[cfg(windows)]
-    super::win::no_crash_dialog();
+    no_crash_dialog();
     serve(
         std::io::stdin(),
         std::io::stdout(),
@@ -97,6 +96,13 @@ fn answer<O: FnMut() -> Opened>(
     line.push(b'\n');
     output.write_all(&line)?;
     output.flush()
+}
+
+/// A driver that ends this process opens no dialog on the wall.
+#[cfg_attr(test, mutants::skip)] // platform wiring
+pub(crate) fn no_crash_dialog() {
+    #[cfg(windows)]
+    super::win::no_crash_dialog();
 }
 
 /// Ends this process at once, whatever its other thread is stuck in.

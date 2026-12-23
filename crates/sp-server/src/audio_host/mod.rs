@@ -55,12 +55,19 @@ pub mod wire_status;
 /// The ASIO host's `main` (`src-tauri/src/bin/sp-audio-host.rs`): the exit
 /// code. `--pipe <name>` names SongPlayer's pipe. `--gpu-clocks` runs the
 /// GPU clock helper instead (#317, `playback::gpu_clocks::helper`): a process
-/// of its own that shares only the exe.
+/// of its own that shares only the exe; `--nvapi` runs the wall check's
+/// (#414, `wall::nvapi_helper`) in the same way.
 #[cfg_attr(test, mutants::skip)] // the process entry; its argument parse is `launch::pipe_arg` (tested)
 pub fn run_host_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(owed) = crate::playback::gpu_clocks::wire::helper_asked(&args) {
         return crate::playback::gpu_clocks::helper::run(owed);
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == crate::wall::nvapi_helper::HELPER_ARG)
+    {
+        return crate::wall::nvapi_helper::run();
     }
     let Some(pipe) = launch::pipe_arg(&args) else {
         eprintln!("usage: sp-audio-host --pipe <name> (SongPlayer starts it)");

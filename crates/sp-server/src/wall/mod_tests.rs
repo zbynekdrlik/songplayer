@@ -307,7 +307,8 @@ async fn a_check_reads_within_its_bound() {
 }
 
 /// The report reads the box without launching anything (a launched process
-/// is what Defender scanned on PP, #233) and changes nothing on it. #254:
+/// is what Defender scanned on PP, #233; #414: but the one NVAPI helper it
+/// keeps, through the GPU clocks' `start_host`) and changes nothing on it. #254:
 /// its ONE act, the guard's end of a dead Arena, lives in `guard_win.rs`
 /// alone, and no wall file names Arena's clip routes (clips run only from
 /// the operator's Stream Deck).
@@ -319,6 +320,8 @@ fn the_wall_reads_spawn_no_process_and_only_the_guard_ends_one() {
         ("resolume.rs", include_str!("resolume.rs")),
         ("decide.rs", include_str!("decide.rs")),
         ("nvapi.rs", include_str!("nvapi.rs")),
+        ("nvapi_helper.rs", include_str!("nvapi_helper.rs")),
+        ("nvapi_win.rs", include_str!("nvapi_win.rs")),
         ("win.rs", include_str!("win.rs")),
         ("guard.rs", include_str!("guard.rs")),
         ("guard_win.rs", include_str!("guard_win.rs")),

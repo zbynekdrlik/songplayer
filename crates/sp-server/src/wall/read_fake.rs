@@ -22,7 +22,9 @@ use sp_core::wall::{ArenaOutput, ArenaWindow, Connected, Display, DisplayId, Gri
 
 use super::guard::{ArenaProcess, ProcessKey, ProcessTimes};
 use super::nvapi::{NvGpuDisplayIds, NvMosaicGridTopoV2};
-use super::read::{Arena, NvidiaFacts, NvidiaRaw, ProcessEntry, WallFacts, WallReader};
+use super::read::{
+    Arena, NvidiaFacts, NvidiaRaw, ProcessEntry, WallFacts, WallReader, nvidia_facts,
+};
 use super::resolume;
 
 /// The span's device key (Arena's `deviceId` of Display 1).
@@ -381,9 +383,9 @@ impl FakeReader {
 }
 
 impl WallReader for FakeReader {
-    fn nvidia(&self) -> Option<NvidiaRaw> {
+    fn nvidia(&self) -> NvidiaFacts {
         self.nvidia_asked.set(self.nvidia_asked.get() + 1);
-        self.nvidia.clone()
+        nvidia_facts(self.nvidia.clone())
     }
 
     fn displays(&self) -> Result<Vec<Display>, String> {
