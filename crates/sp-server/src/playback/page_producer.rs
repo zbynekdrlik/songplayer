@@ -245,6 +245,7 @@ impl<L: Look> PageProducer<L> {
         }
         if let Some(first) = self.line.front() {
             // Not needed any more, and it can hold a picture on the card.
+            self.input.kept = None;
             return first.clone();
         }
         self.input

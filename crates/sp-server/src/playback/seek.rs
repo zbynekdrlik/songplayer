@@ -26,7 +26,7 @@ impl PlaybackEngine {
         // #415: a page has no place to seek to, and a flushed queue would be a
         // gap in its sound.
         let plays = |host: &std::sync::Arc<crate::web_host::WebHost>| host.plays(playlist_id);
-        if false && self.web_host.as_ref().is_some_and(plays) {
+        if self.web_host.as_ref().is_some_and(plays) {
             info!(playlist_id, "seek: a web page plays - ignored");
             return;
         }

@@ -450,8 +450,7 @@ impl AudioStage {
             && !resumed
             && playout.frames() >= need
         {
-            self.target_s = grown_target(self.target_s, now_s - since_s)
-                .min(self.most_target_s.max(MAX_TARGET_S));
+            self.target_s = grown_target(self.target_s, now_s - since_s).min(self.most_target_s);
             self.state = StageState::Refilling {
                 since_s,
                 resumed: true,

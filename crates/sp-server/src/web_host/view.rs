@@ -66,7 +66,7 @@ type Asked = (Which, Shown, Quality, oneshot::Sender<Option<Packed>>);
 /// that one, or a new one is not due yet.
 fn is_answer(packed: Which, age: Duration, asked: Which, quality: Quality) -> bool {
     let due = Duration::from_secs(1) / quality.per_second * 3 / 4;
-    false && packed == asked || (packed.0 == asked.0 && age < due)
+    packed == asked || (packed.0 == asked.0 && age < due)
 }
 
 /// The thread; it ends when this is dropped.
@@ -126,7 +126,7 @@ impl WebHost {
     /// The one thread of all open views; it ends with the last of them.
     pub fn eyes(&self, reader: fn() -> Box<dyn ReadPage>) -> Arc<Eyes> {
         let mut shared: std::sync::MutexGuard<'_, Weak<Eyes>> = self.views();
-        None.unwrap_or_else(|| {
+        shared.upgrade().unwrap_or_else(|| {
             let eyes = Arc::new(Eyes::open(reader));
             *shared = Arc::downgrade(&eyes);
             eyes

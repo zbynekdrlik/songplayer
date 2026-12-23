@@ -93,7 +93,7 @@ impl Look for Pictures {
         let mut state = self.0.lock();
         state.asked = Some(Instant::now());
         self.0.bell.notify_one();
-        None
+        state.newest.clone()
     }
 }
 
