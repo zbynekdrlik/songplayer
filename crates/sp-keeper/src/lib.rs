@@ -27,7 +27,7 @@ pub const KEEPER_EXE: &str = "sp-keeper.exe";
 pub const APP_EXE: &str = "MediaPlayer.exe";
 /// Our helper processes that hold a device or a surface of the old process
 /// for a moment after it ended.
-pub const HELPERS: [&str; 2] = ["sp-audio-host.exe", "sp-web-host.exe"];
+pub const HELPERS: [&str; 3] = ["sp-audio-host.exe", "sp-web-host.exe", "uxplay.exe"];
 
 /// Whether a keeper watches this process; `None` off Windows.
 #[cfg_attr(test, mutants::skip)] // Windows glue

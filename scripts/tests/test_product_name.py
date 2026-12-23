@@ -98,13 +98,14 @@ def test_the_exe_installer_and_install_dir_are_mediaplayer():
     cargo = _text("src-tauri/Cargo.toml")
     assert 'default-run = "MediaPlayer"' in cargo
     bins = re.findall(r'\[\[bin\]\]\nname = "([^"]+)"', cargo)
-    assert bins == ["MediaPlayer", "sp-audio-host"], bins
+    assert bins == ["MediaPlayer", "sp-audio-host", "sp-keeper"], bins
 
 
 def test_ci_checks_and_keeps_the_mediaplayer_build():
     ci = _ci()
-    manifest = _step(ci, "Check MediaPlayer.exe and sp-audio-host.exe")
-    assert "foreach ($name in @('MediaPlayer.exe', 'sp-audio-host.exe'))" in manifest
+    manifest = _step(ci, "Check our exes declare Common-Controls 6.0")
+    exes = "@('MediaPlayer.exe', 'sp-audio-host.exe', 'sp-keeper.exe')"
+    assert f"foreach ($name in {exes})" in manifest
     pdb = _step(ci, "Upload MediaPlayer PDB")
     assert "path: src-tauri/target/release/MediaPlayer.pdb" in pdb
 
@@ -151,15 +152,6 @@ def test_ci_refuses_an_installer_with_files_of_cef():
         assert not re.search(banned, line.format(ours)), ours
 
 
-def test_both_deploys_end_both_hosts_by_name():
-    deploy = _step(_job(_ci(), "deploy-resolume", "e2e-resolume"), "Deploy SongPlayer")
-    for stop in [_code(deploy), _code(_step(_pp(), "Stop SongPlayer"))]:
-        app = stop.index('taskkill /F /IM "MediaPlayer.exe"')
-        for host in ["sp-audio-host.exe", "sp-web-host.exe"]:
-            assert stop.count(f'taskkill /F /IM "{host}"') == 1, host
-            assert app < stop.index(f'taskkill /F /IM "{host}"'), host
-
-
 def test_no_workflow_names_the_app_by_a_wildcard():
     # A wildcard over task or process names (the old `-like "*ongPlayer*"`)
     # can end another program's task; each name is written out.
@@ -177,8 +169,6 @@ def test_every_deploy_stop_stops_both_names_by_their_exact_names():
     for step in (deploy, stop):
         assert 'taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null' in step
         assert 'taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null' in step
-        # The wait covers both processes.
-        assert 'Get-Process -Name "MediaPlayer", "SongPlayer"' in step
     for name in ("MediaPlayer", "SongPlayer"):
         assert (
             f'Stop-ScheduledTask -TaskName "{name}" -ErrorAction SilentlyContinue'

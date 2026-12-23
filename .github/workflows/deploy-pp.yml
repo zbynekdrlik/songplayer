@@ -111,8 +111,8 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.head_sha }}
 
-      # Issue 361: the two scripts that act on the app by its NAME (the
-      # Spout quiesce and the cut-over from SongPlayer to MediaPlayer) come
+      # Issue 361: the scripts that act on the app by its NAME (the Spout
+      # quiesce, the wait for its end, the cut-over to MediaPlayer) come
       # from THIS workflow's commit, not from the build's tree: a dispatched
       # rollback to a build from before the rename checks out a quiesce that
       # knows only SongPlayer.exe and no cut-over at all, and PP would then
@@ -123,6 +123,7 @@ jobs:
           ref: ${{ github.sha }}
           path: wf
           sparse-checkout: |
+            scripts/app-gone.ps1
             scripts/product-cutover.ps1
             scripts/spout-quiesce.ps1
           sparse-checkout-cone-mode: false
@@ -249,35 +250,30 @@ jobs:
           & "$env:GITHUB_WORKSPACE\wf\scripts\spout-quiesce.ps1"
           # Issue 361: the app is MediaPlayer (task + exe); PP not cut over
           # yet runs SongPlayer's. Both by their exact names, never a wildcard.
+          # Issue 414: the keeper first: it starts the app again after a kill.
+          taskkill /F /IM "sp-keeper.exe" 2>&1 | Out-Null
           Stop-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue
           Stop-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue
           taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null
           taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
-          # #233: the ASIO host dies with SongPlayer (its kill-on-close Job
-          # object); killed by name too, so the installer never meets it.
-          # #317: the GPU clock helper is the same exe (--gpu-clocks), in no
-          # job: it frees the clocks and ends once SongPlayer is gone.
-          taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null
-          # #415: the web page host dies with SongPlayer too (its own Job
-          # object). It holds a copy of sp-web-host.dll, not the installed one.
-          taskkill /F /IM "sp-web-host.exe" 2>&1 | Out-Null
           $deadline = (Get-Date).AddSeconds(20)
           while ((Get-Date) -lt $deadline) {
-            $proc = Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue
             $states = @(@(Get-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue) + @(Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue) | ForEach-Object { $_.State })
-            if (-not $proc -and $states -notcontains "Running") { break }
+            if ($states -notcontains "Running") { break }
             Start-Sleep -Milliseconds 500
+          }
+          # Issue 414: the app and its helper processes (the ASIO host, the web
+          # page host, AirPlay): one stuck in a driver keeps its exe locked.
+          & "$env:GITHUB_WORKSPACE\wf\scripts\app-gone.ps1"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "FAIL: a process of ours is still running (named above) - not installing over it"
+            exit 1
           }
           $deadline = (Get-Date).AddSeconds(30)
           while ((Get-Date) -lt $deadline) {
             $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
             if (-not $listening) { break }
             Start-Sleep -Seconds 1
-          }
-          $proc = @(Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue)
-          if ($proc.Count -gt 0) {
-            Write-Error "FAIL: $($proc[0].ProcessName).exe (PID $($proc[0].Id)) is still running - not installing over it"
-            exit 1
           }
           $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
           if ($listening) {
