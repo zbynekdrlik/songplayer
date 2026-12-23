@@ -296,3 +296,15 @@ def test_a_range_with_a_slow_crates_mutant_gets_one_mutant_a_shard():
     )
     # the clamps still apply after the choice
     assert plan.index("N=$COUNT") < plan.index('if [ "$N" -gt 256 ]; then N=256; fi')
+
+
+def test_no_test_module_is_mutated():
+    """#417: cargo-mutants skips a module by a plain `#[cfg(test)]` alone."""
+    mutated = [
+        file.name
+        for file in sorted((_CI.parents[2] / "crates").rglob("*.rs"))
+        if re.search(
+            r"^\s*#\[cfg\(a(ll|ny)\([^\]]*\btest\b", file.read_text("utf-8"), re.M
+        )
+    ]
+    assert mutated == []
