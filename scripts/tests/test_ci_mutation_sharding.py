@@ -1,16 +1,21 @@
-"""The mutation gate spreads each crate's mutants over every shard (ci.yml).
+"""The mutation gate spreads each crate's mutants over every shard (ci.yml),
+tests none a second time and leaves runners to the other projects (#417).
 
-cargo-mutants' default `--sharding slice` gives shard k the k-th run of
-consecutive mutants, and `--in-diff` lists them file by file. A sp-server
-mutant costs ~5 min (its build + the slow sp-server suite) where a sp-core
-one costs seconds, so a push with many of both put eight sp-server mutants
-in one shard and ran it past the 20-min bound (#242, CI run 37956682432:
-shards 50-56 cancelled while the sp-core shards took 0.8 min).
-`--sharding round-robin` (mutant i on shard i % k) spreads them evenly.
+A sp-server mutant costs ~5 min (its build + the slow sp-server suite) where a
+sp-core one costs seconds, and they are listed file by file: shards of
+consecutive mutants put eight sp-server ones in one and ran it past the 20-min
+bound (#242, CI run 37956682432: shards 50-56 cancelled while the sp-core
+shards took 0.8 min). Mutant i goes to shard i % k instead.
 """
 
 import re
+import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import mutation_shards  # noqa: E402
 
 _CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 
@@ -21,15 +26,85 @@ def _commands(text: str) -> list[str]:
     return [line.strip() for line in joined.split("\n")]
 
 
-def test_every_sharded_mutants_command_shards_round_robin():
-    sharded = [
+def test_a_shard_runs_the_mutants_the_plan_left_to_it_and_no_others():
+    runs = [
         line
         for line in _commands(_CI.read_text(encoding="utf-8"))
-        if "cargo mutants" in line and "--shard " in line
+        if line.startswith("cargo mutants") and "--iterate" in line
     ]
-    assert len(sharded) == 2, f"the shard's list + run commands, found {sharded}"
-    for line in sharded:
-        assert "--sharding round-robin" in line, line
+    assert len(runs) == 2, f"the shard's list + run commands, found {runs}"
+    for line in runs:
+        assert "--in-diff push.diff" in line and "--output mutants-out" in line, line
+    assert "--shard " not in " ".join(runs)
+    assert "diff <(sort own.list) <(sort listed.list)" in _CI.read_text("utf-8")
+
+
+def test_the_gate_leaves_runners_to_the_other_projects():
+    text = _CI.read_text(encoding="utf-8").split("\n  mutation-testing:")[1]
+    assert "max-parallel: 10\n" in text.split("steps:")[0]
+
+
+def test_every_mutant_is_on_exactly_one_shard():
+    names = [f"crates/a/src/x.rs:{i}:1: replace f" for i in range(11)]
+    shares = [mutation_shards.share(names, f"{i}/4") for i in range(4)]
+    assert shares[1] == [names[1], names[5], names[9]]
+    assert sorted(sum(shares, [])) == sorted(names)
+    assert mutation_shards.share(names[:2], "3/4") == []
+
+
+def _git(repo: Path, *args: str) -> str:
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    done = subprocess.run(
+        ["git", "-C", str(repo), *who, *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def test_only_what_was_caught_in_an_unchanged_file_is_left_out(tmp_path):
+    repo, reports = tmp_path / "repo", tmp_path / "reports"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in ("same.rs", "edited.rs"):
+        (repo / name).write_text("fn a() {}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "one")
+    commit = _git(repo, "rev-parse", "HEAD")
+    (repo / "edited.rs").write_text("fn b() {}\n")
+    _git(repo, "commit", "-qam", "two")
+
+    def at(name: str, line: int) -> str:
+        return f"{name}:{line}:1: replace a"
+
+    for shard, kind, names in [
+        (0, "caught.txt", [at("same.rs", 1), at("edited.rs", 1)]),
+        (1, "unviable.txt", [at("same.rs", 2)]),
+        (1, "missed.txt", [at("same.rs", 3)]),
+        (2, "timeout.txt", [at("same.rs", 4)]),
+        (2, "previously_caught.txt", [at("same.rs", 5)]),
+    ]:
+        report = reports / commit / f"mutants-report-shard-{shard}" / "mutants.out"
+        report.mkdir(parents=True, exist_ok=True)
+        (report / kind).write_text("".join(f"{x}\n" for x in names))
+    mutants = [at("same.rs", i) for i in range(1, 7)] + [at("edited.rs", 1)]
+    left = mutation_shards.rest(mutants, reports, repo, "HEAD")
+    assert left == [at("same.rs", i) for i in (3, 4, 5, 6)] + [at("edited.rs", 1)]
+
+
+def test_a_shard_never_reports_the_others_mutants_as_caught(tmp_path):
+    names = [f"a.rs:{i}:1: replace f" for i in range(4)]
+    for file, content in (("all", names), ("rest", names[1:])):
+        (tmp_path / file).write_text("".join(f"{x}\n" for x in content))
+    out = tmp_path / "mutants-out"
+    args = ["share", "--all", str(tmp_path / "all"), "--rest", str(tmp_path / "rest")]
+    args += ["--shard", "0/2", "--out", str(tmp_path / "own"), "--output", str(out)]
+    assert mutation_shards.main(args) == 0
+    assert mutation_shards.lines(tmp_path / "own") == [names[1], names[3]]
+    skipped = out / "mutants.out" / "previously_caught.txt"
+    assert mutation_shards.lines(skipped) == [names[0], names[2]]
+    assert mutation_shards.verdicts(out) == set()
 
 
 def test_the_shard_count_keeps_about_four_mutants_a_shard_up_to_the_matrix_limit():
@@ -63,7 +138,7 @@ def test_a_range_with_a_slow_crates_mutant_gets_one_mutant_a_shard():
     plan = text.split("- name: Plan the mutation range and shard count")[1]
     plan = plan.split("\n      - name:")[0].split("\n  mutation-testing:")[0]
     slow = re.search(
-        r"SLOW=\$\(grep -cE '\^crates/\(sp-server\|sp-decoder\|sp-gpu\)/' mutants\.list"
+        r"SLOW=\$\(grep -cE '\^crates/\(sp-server\|sp-decoder\|sp-gpu\)/' rest\.list"
         r" \|\| true\)",
         plan,
     )
