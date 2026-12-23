@@ -41,10 +41,10 @@ paths:
   so a program that must outlive the app cannot be started by the app.
 - A child gets every INHERITABLE handle of the app, and a socket it got stays taken after the app
   is gone. Std's and tokio's sockets are not inheritable (mio from 1.2.6). On Windows a
-  `try_clone()` of a std socket IS: clear `HANDLE_FLAG_INHERIT` on the clone. **Still open:** dstack
-  clones its 32 Dante RX sockets so (dstack#664), and `uxplay.exe`, which always runs, gets them.
-  Until that is fixed and our pin moved, EVERY reopening of the Dante output inside the running app
-  fails with os error 10048 until uxplay ends (seen live 23.12.2026: FOH silent for 45 s).
+  `try_clone()` of a std socket IS: clear `HANDLE_FLAG_INHERIT` on the clone.
+  dstack does so for its 32 Dante RX sockets from v0.6.328 on (dstack#664). Before, `uxplay.exe`,
+  which always runs, held them: a Dante output that closed in the running app could not open again
+  (os error 10048, FOH silent for 45 s on 23.12.2026).
 - What the program does then (`playing_point.rs`, setting `playing_point`, at most 5 s old):
   - After the FIRST crash of a row it plays on at the same item and position. A paused one opens
     paused on its picture, one held at its end on its last picture (at most 0.5 s before the end).
