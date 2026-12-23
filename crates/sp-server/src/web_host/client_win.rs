@@ -10,11 +10,12 @@
 
 use std::os::windows::io::AsRawHandle;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use sp_web::bundle;
 use sp_web::win::job::{self, Contained, Limits};
-use sp_web::win::{pipe, token};
+use sp_web::win::{pipe, sockets, token};
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::time::{Instant, sleep, timeout};
@@ -23,6 +24,7 @@ use tracing::{info, warn};
 use super::client::{Launch, Process, Started};
 use super::feed::SharedTexture;
 use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, Setup, argument, pipe_name};
+use super::proxy::Guests;
 use crate::audio_host::launch::pipe_client_is_host;
 
 /// How long an ended host's processes may take to be gone.
@@ -126,6 +128,14 @@ impl Process for Contained {
                 Err(e) => return warn!(e, "web host: the old host"),
             }
         }
+    }
+
+    fn guests(&self) -> Guests {
+        let members = self.members();
+        Arc::new(move |from, to| match sockets::owner(from, to)? {
+            Some(pid) => members.has(pid),
+            None => Ok(false),
+        })
     }
 
     fn texture(&self, theirs: u64) -> Result<SharedTexture, String> {

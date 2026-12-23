@@ -5,6 +5,7 @@ pub mod clock;
 pub mod job;
 pub mod pipe;
 pub mod processes;
+pub mod sockets;
 pub mod token;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};

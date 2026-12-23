@@ -52,6 +52,10 @@ const NOT_CONNECTED: i32 = -104;
 const TUNNEL_FAILED: i32 = -111;
 const NO_REPLY: i32 = -324;
 
+/// Whether the connection from the first address (its program's) to the second
+/// (the proxy's) is the browser's.
+pub type Guests = Arc<dyn Fn(SocketAddr, SocketAddr) -> Result<bool, String> + Send + Sync>;
+
 /// The running proxy. Dropping it ends it with all its connections.
 pub struct Proxy {
     port: u16,
@@ -62,6 +66,7 @@ pub struct Proxy {
 /// The way out, shared by all connections.
 struct Way {
     network: &'static dyn Network,
+    guests: Guests,
     /// Why a server (`name:port`) could not be reached the last time.
     failed: Mutex<HashMap<String, Failure>>,
     /// Closed when the proxy is gone.
@@ -76,12 +81,13 @@ type Body = Either<Incoming, Empty<Bytes>>;
 struct Unanswered;
 
 impl Proxy {
-    pub async fn start(network: &'static dyn Network) -> io::Result<Self> {
+    pub async fn start(network: &'static dyn Network, guests: Guests) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let (alive, gone) = watch::channel(());
         let way = Arc::new(Way {
             network,
+            guests,
             failed: Mutex::default(),
             gone,
         });

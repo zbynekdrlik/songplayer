@@ -8,6 +8,7 @@ use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -18,7 +19,7 @@ use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+    JOBOBJECTINFOCLASS, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
     TerminateJobObject,
 };
@@ -42,8 +43,21 @@ pub struct Limits {
     pub memory_mb: usize,
 }
 
+/// Who is in a job; it does not keep the job alive.
+pub struct Members(Weak<Owned>);
+
+impl Members {
+    /// Whether process `pid` is in the job; nobody is once the job is gone.
+    pub fn has(&self, pid: u32) -> Result<bool, String> {
+        match self.0.upgrade() {
+            Some(job) => Ok(processes_of(&job)?.contains(&pid)),
+            None => Ok(false),
+        }
+    }
+}
+
 pub struct Contained {
-    job: Owned,
+    job: Arc<Owned>,
     process: Owned,
     pub pid: u32,
 }
@@ -176,7 +190,7 @@ pub fn start(
     }
     .map_err(|e| format!("starting {}: {e}", exe.display()))?;
     let contained = Contained {
-        job,
+        job: Arc::new(job),
         process: Owned(started.hProcess),
         pid: started.dwProcessId,
     };
@@ -234,6 +248,31 @@ struct IdList {
     ids: [usize; MAX_PROCESSES],
 }
 
+fn query<T>(job: &Owned, class: JOBOBJECTINFOCLASS, out: &mut T) -> Result<(), String> {
+    // SAFETY: `out` is the struct of `class`, passed with its own size.
+    unsafe {
+        QueryInformationJobObject(
+            job.0,
+            class,
+            (&raw mut *out).cast::<c_void>(),
+            size_of::<T>() as u32,
+            None,
+        )
+    }
+    .map_err(|e| format!("asking the job: {e}"))
+}
+
+fn processes_of(job: &Owned) -> Result<Vec<u32>, String> {
+    let mut list = Box::new(IdList {
+        assigned: 0,
+        listed: 0,
+        ids: [0; MAX_PROCESSES],
+    });
+    query(job, JobObjectBasicProcessIdList, list.as_mut())?;
+    let ids = list.ids.iter().take(list.listed as usize);
+    Ok(ids.map(|&id| id as u32).collect())
+}
+
 impl Contained {
     /// Wait for the host's main process; its exit code when it has ended.
     pub fn wait(&self, time: Duration) -> Result<Option<u32>, String> {
@@ -288,47 +327,26 @@ impl Contained {
         unsafe { TerminateJobObject(self.job.0, 1) }.map_err(|e| format!("ending the job: {e}"))
     }
 
-    fn query<T>(
-        &self,
-        class: windows::Win32::System::JobObjects::JOBOBJECTINFOCLASS,
-        out: &mut T,
-    ) -> Result<(), String> {
-        // SAFETY: `out` is the struct of `class`, passed with its own size.
-        unsafe {
-            QueryInformationJobObject(
-                self.job.0,
-                class,
-                (&raw mut *out).cast::<c_void>(),
-                size_of::<T>() as u32,
-                None,
-            )
-        }
-        .map_err(|e| format!("asking the job: {e}"))
-    }
-
     /// The ids of the processes that run in the job.
     pub fn processes(&self) -> Result<Vec<u32>, String> {
-        let mut list = Box::new(IdList {
-            assigned: 0,
-            listed: 0,
-            ids: [0; MAX_PROCESSES],
-        });
-        self.query(JobObjectBasicProcessIdList, list.as_mut())?;
-        let ids = list.ids.iter().take(list.listed as usize);
-        Ok(ids.map(|&id| id as u32).collect())
+        processes_of(&self.job)
+    }
+
+    pub fn members(&self) -> Members {
+        Members(Arc::downgrade(&self.job))
     }
 
     /// Processor seconds of the whole tree, ended processes included.
     pub fn processor_seconds(&self) -> Result<f64, String> {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        self.query(JobObjectBasicAccountingInformation, &mut info)?;
+        query(&self.job, JobObjectBasicAccountingInformation, &mut info)?;
         Ok((info.TotalUserTime + info.TotalKernelTime) as f64 / 1e7)
     }
 
     /// The most memory the whole tree had committed at once.
     pub fn peak_memory_mb(&self) -> Result<f64, String> {
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        self.query(JobObjectExtendedLimitInformation, &mut info)?;
+        query(&self.job, JobObjectExtendedLimitInformation, &mut info)?;
         Ok(info.PeakJobMemoryUsed as f64 / (1024.0 * 1024.0))
     }
 }
@@ -382,7 +400,12 @@ mod tests {
             assert_eq!(processes::describe(*pid).unwrap().priority, "below normal");
         }
         assert!(c.peak_memory_mb().unwrap() > 0.0);
+        let members = c.members();
+        assert_eq!(members.has(c.pid), Ok(true));
+        assert_eq!(members.has(std::process::id()), Ok(false));
+        let pid = c.pid;
         drop(c);
+        assert_eq!(members.has(pid), Ok(false), "it holds no job open");
         for _ in 0..100 {
             if pids.iter().all(|p| processes::describe(*p).is_err()) {
                 return;

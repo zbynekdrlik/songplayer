@@ -41,6 +41,10 @@ impl Process for FakeProcess {
         self.0.fetch_add(1, Ordering::Relaxed);
     }
 
+    fn guests(&self) -> Guests {
+        Arc::new(|_, _| Ok(true))
+    }
+
     fn texture(&self, theirs: u64) -> Result<SharedTexture, String> {
         if theirs == 0 {
             return Err("no such handle".to_string());

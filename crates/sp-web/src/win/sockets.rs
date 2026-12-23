@@ -1,15 +1,16 @@
-//! The sockets of a set of processes, by the local address they use: which
-//! network adapters the browser touches.
+//! Which process has which socket: what the browser touches ([`find`]), and
+//! who is at the other end of a connection inside this PC ([`owner`]).
 
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
-    MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDP6TABLE_OWNER_PID,
-    MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID,
+    MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6ROW_OWNER_PID,
+    MIB_UDP6TABLE_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+    UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
@@ -111,6 +112,32 @@ pub fn find(pids: &[u32]) -> Result<Vec<Found>, String> {
     Ok(all)
 }
 
+/// Every IPv4 TCP socket of this PC.
+fn tcp4() -> Result<Vec<MIB_TCPROW_OWNER_PID>, String> {
+    let family = u32::from(AF_INET.0);
+    rows(offset_of!(MIB_TCPTABLE_OWNER_PID, table), |data, size| {
+        // SAFETY: as in `find`.
+        unsafe { GetExtendedTcpTable(data, size, false, family, TCP_TABLE_OWNER_PID_ALL, 0) }
+    })
+}
+
+/// The process whose own IPv4 socket is at `from` and leads to `to`.
+pub fn owner(from: SocketAddr, to: SocketAddr) -> Result<Option<u32>, String> {
+    let is =
+        |a: SocketAddr, address: u32, field: u32| a.ip() == v4(address) && a.port() == port(field);
+    let found = tcp4()?
+        .into_iter()
+        .find(|r| is(from, r.dwLocalAddr, r.dwLocalPort) && is(to, r.dwRemoteAddr, r.dwRemotePort));
+    Ok(found.map(|r| r.dwOwningPid))
+}
+
+/// The IPv4 ports process `pid` listens on.
+pub fn listening(pid: u32) -> Result<Vec<u16>, String> {
+    let mut all = tcp4()?;
+    all.retain(|r| r.dwOwningPid == pid && r.dwState == MIB_TCP_STATE_LISTEN.0 as u32);
+    Ok(all.iter().map(|r| port(r.dwLocalPort)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +154,19 @@ mod tests {
         assert!(has("udp", ip(udp.local_addr().unwrap())), "{found:?}");
         assert!(has("tcp", ip(tcp.local_addr().unwrap())), "{found:?}");
         assert_eq!(find(&[]).unwrap(), []);
+    }
+
+    #[test]
+    fn a_connection_inside_this_pc_has_an_owner() {
+        let me = std::process::id();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = server.local_addr().unwrap();
+        assert!(listening(me).unwrap().contains(&to.port()));
+        let ours = std::net::TcpStream::connect(to).unwrap();
+        let from = ours.local_addr().unwrap();
+        assert_eq!(owner(from, to), Ok(Some(me)));
+        assert!(!listening(me).unwrap().contains(&from.port()));
+        assert_eq!(owner(from, from), Ok(None));
     }
 
     #[test]

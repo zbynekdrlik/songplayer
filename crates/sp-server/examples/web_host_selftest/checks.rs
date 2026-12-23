@@ -21,8 +21,10 @@ use sp_web::bundle::HOST_EXE;
 use sp_web::protocol::{Input, Key};
 use sp_web::roles::ProcessInfo;
 use sp_web::switches::Gpu;
-use sp_web::win::{processes, token};
+use sp_web::win::{processes, sockets, token};
 use sqlx::SqlitePool;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 use tokio::time::sleep;
 
@@ -418,6 +420,26 @@ impl Test {
         self.check("a page's own WebSocket works", own == [json!("hello")], own);
         let hits = self.trap.hits() - before;
         self.check("no part of a page reached this PC", hits == 0, hits);
+        self.stranger().await
+    }
+
+    /// This program is no browser: SongPlayer's proxy does not serve it.
+    async fn stranger(&mut self) -> Result<(), String> {
+        let mut ports = sockets::listening(std::process::id())?;
+        ports.retain(|p| ![self.server.port, self.trap.port].contains(p));
+        self.check("the proxy listens", ports.len() == 1, &ports);
+        let server = format!("page.test:{}", self.server.port);
+        let ask = format!("CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\n");
+        for port in ports {
+            let stream = TcpStream::connect(("127.0.0.1", port)).await;
+            let mut stream = stream.map_err(|e| format!("the proxy: {e}"))?;
+            // It may be closed before all is sent, or while it is read.
+            let _ = stream.write_all(ask.as_bytes()).await;
+            let mut head = [0; 64];
+            let read = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut head));
+            let got = read.await.map(|r| r.unwrap_or(0));
+            self.check("another program gets no answer", got == Ok(0), got);
+        }
         Ok(())
     }
 }

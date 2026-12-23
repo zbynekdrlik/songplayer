@@ -71,6 +71,10 @@ struct Rig {
 }
 
 async fn rig(names: &[(&'static str, &[&[&'static str]])]) -> Rig {
+    rig_for(names, Arc::new(|_, _| Ok(true))).await
+}
+
+async fn rig_for(names: &[(&'static str, &[&[&'static str]])], guests: Guests) -> Rig {
     let net: &'static Net = Box::leak(Box::default());
     *net.own.lock().unwrap() = vec![OWN];
     for (name, turns) in names {
@@ -93,7 +97,7 @@ async fn rig(names: &[(&'static str, &[&[&'static str]])]) -> Rig {
     });
     let app = Router::new().fallback(say);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let proxy = Proxy::start(net).await.unwrap();
+    let proxy = Proxy::start(net, guests).await.unwrap();
     Rig { net, proxy, server }
 }
 
@@ -296,6 +300,33 @@ async fn what_is_no_request_for_a_server_is_not_answered() {
         assert_eq!(rig.plain(&request).await, "", "{request}");
     }
     assert_eq!(rig.dialled(), 0);
+}
+
+/// Another program of this PC, and one that cannot be told.
+#[tokio::test]
+async fn only_the_browser_is_served() {
+    let answers = [Ok(true), Ok(false), Err("no table".to_string())];
+    for answer in answers {
+        let asked = Arc::<Mutex<Vec<(SocketAddr, SocketAddr)>>>::default();
+        let (seen, said) = (asked.clone(), answer.clone());
+        let guests: Guests = Arc::new(move |from, to| {
+            seen.lock().unwrap().push((from, to));
+            said.clone()
+        });
+        let rig = rig_for(&[("a.sk", &[&[FAR]])], guests).await;
+        let mut stream = rig.raw().await;
+        let ends = (stream.local_addr().unwrap(), stream.peer_addr().unwrap());
+        let server = format!("a.sk:{}", rig.server);
+        let ask = format!("GET http://{server}/ HTTP/1.1\r\nConnection: close\r\n\r\n");
+        // A refused one may be closed before all of it is sent.
+        let _ = stream.write_all(ask.as_bytes()).await;
+        let mut all = Vec::new();
+        let _ = stream.read_to_end(&mut all).await;
+        let served = answer == Ok(true);
+        assert_eq!(all.is_empty(), !served, "{answer:?}");
+        assert_eq!(rig.dialled(), usize::from(served), "{answer:?}");
+        assert_eq!(*asked.lock().unwrap(), [ends]);
+    }
 }
 
 #[tokio::test]

@@ -34,7 +34,7 @@ use tracing::{info, warn};
 use super::feed::{Feed, SharedTexture, TextureSet};
 use super::launch::Setup;
 use super::pages::{Do, Failure, Full, PageStatus, Pages, Refused, Why};
-use super::proxy::Proxy;
+use super::proxy::{Guests, Proxy};
 use super::stored;
 use crate::audio_host::restart::after_host_end;
 use crate::presentation::web_address::{AddressError, Network, check};
@@ -168,6 +168,8 @@ pub struct Started<R, W, P> {
 pub trait Process: Send + Sync {
     /// Open a texture the host names by its own handle.
     fn texture(&self, theirs: u64) -> Result<SharedTexture, String>;
+    /// Who may use the pages' proxy: this process and what it started.
+    fn guests(&self) -> Guests;
     /// End it with everything it started, and wait until that is so: the next
     /// host uses the same profile.
     async fn ended(self);
@@ -400,7 +402,7 @@ where
     W: AsyncWrite + Unpin + Send,
     P: Process,
 {
-    let proxy = match Proxy::start(network).await {
+    let proxy = match Proxy::start(network, process.guests()).await {
         Ok(proxy) => proxy,
         Err(e) => return End::Failed(format!("the pages' proxy: {e}")),
     };
