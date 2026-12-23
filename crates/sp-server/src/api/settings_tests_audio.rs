@@ -484,3 +484,22 @@ async fn a_name_only_patch_makes_no_pin() {
     .unwrap();
     assert_eq!(w, [(SETTING_AIRPLAY_NAME.to_string(), "Sála".to_string())]);
 }
+
+/// #382: the check of a Dante output's adapter name reads the stored outputs;
+/// it runs for the outputs alone, whatever text another setting holds.
+#[tokio::test]
+async fn only_the_outputs_are_checked_for_a_dante_adapters_name() {
+    let text = r#"[{"id":"out-4","name":"Dante","type":"dante","dante":{"device":"songplayer-snv","ip":"10.77.7.21","nic":"Dante70"}}]"#;
+    let read = crate::playback::audio_out_config::parse_stored(Some(text)).entries;
+    assert_eq!(read[0].dante.as_ref().unwrap().nic(), Some("Dante70"));
+    let state = test_state().await;
+    state.pool.close().await;
+    let refused = crate::dante_guard::check_names(&state.pool, text).await;
+    assert!(refused.is_err(), "the check reads the stored outputs");
+    let sent = std::collections::HashMap::from([(SETTING_GEMINI_MODEL.into(), text.into())]);
+    let writes = crate::api::settings::prepare(&state.pool, &sent).await;
+    assert_eq!(
+        writes,
+        Ok(vec![(SETTING_GEMINI_MODEL.to_string(), text.to_string())])
+    );
+}

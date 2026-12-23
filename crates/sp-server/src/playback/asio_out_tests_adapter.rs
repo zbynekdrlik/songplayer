@@ -123,3 +123,26 @@ fn a_changed_address_starts_the_output_again_after_2_s() {
         assert_eq!(o.snapshot().state, "running");
     }
 }
+
+/// The close for a changed address is no failure: an open that fails after it
+/// starts the backoff at its first step.
+#[test]
+fn a_changed_address_does_not_lengthen_the_backoff() {
+    let o = out();
+    let failed = || Err(Reason::Failed("ARC on UDP 4440: in use".into()));
+    let mut d = FakeDevice::answering(vec![
+        Ok(dvs(48_000.0)),
+        failed(),
+        failed(),
+        Ok(dvs(48_000.0)),
+    ]);
+    let mut w = AsioWorker::new(T0);
+    let mut t = T0;
+    assert_eq!(opens(&mut w, &o, &mut d, &mut t, 1), [0]);
+    d.events.push_back(DeviceEvents {
+        address_changed: true,
+        ..Default::default()
+    });
+    // Closed at 1 s: 2 s to the next look, then the backoff's 2 s and 10 s.
+    assert_eq!(opens(&mut w, &o, &mut d, &mut t, 20), [3, 5, 15]);
+}
