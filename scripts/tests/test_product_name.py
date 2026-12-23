@@ -243,11 +243,12 @@ def test_snv_never_touches_the_old_task_before_mediaplayer_is_installed():
     check = launch.index(
         'if ($installExit -ne "0" -or -not (Test-Path -LiteralPath $ExePath)) {'
     )
-    keep_old = launch.index('schtasks.exe /run /tn "SongPlayer"')
-    keep_new = launch.index('schtasks.exe /run /tn "MediaPlayer"')
+    # The old name first: its task is still there while the box is not cut over.
+    keep = launch.index('$had = @("SongPlayer", "MediaPlayer")')
+    start = launch.index("schtasks.exe /run /tn $had")
     gave_up = launch.index('throw "MediaPlayer is not installed')
     first_touch = launch.index("Unregister-ScheduledTask")
-    assert check < keep_old < keep_new < gave_up < first_touch
+    assert check < keep < start < gave_up < first_touch
 
 
 def test_snv_registers_and_starts_even_when_an_old_task_will_not_go():
