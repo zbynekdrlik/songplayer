@@ -23,6 +23,13 @@ impl PlaybackEngine {
         let Some(pp) = self.pipelines.get_mut(&playlist_id) else {
             return;
         };
+        // #415: a page has no place to seek to, and a flushed queue would be a
+        // gap in its sound.
+        let plays = |host: &std::sync::Arc<crate::web_host::WebHost>| host.plays(playlist_id);
+        if false && self.web_host.as_ref().is_some_and(plays) {
+            info!(playlist_id, "seek: a web page plays - ignored");
+            return;
+        }
         // #392 gap 5: an item held at its end left its pipeline idle (no
         // `Seeked` comes): the seek moves the resume point here.
         let held = pp.held_end != super::engine_play::HeldEnd::No;

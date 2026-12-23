@@ -29,7 +29,7 @@ struct Open {
 }
 
 impl Reader {
-    fn try_read(&mut self, shown: &Shown) -> Result<Option<Nv12>, GpuError> {
+    fn try_read(&mut self, shown: &Shown, picture: &mut Nv12) -> Result<bool, GpuError> {
         let of = &shown.textures;
         if self.open.as_ref().is_none_or(|o| !Arc::ptr_eq(&o.of, of)) {
             // The device stays while the pages are on the same card.
@@ -47,36 +47,29 @@ impl Reader {
             });
         }
         let Some(open) = &self.open else {
-            return Ok(None);
+            return Ok(false);
         };
-        let (width, height) = open.size;
-        let len = width as usize * height as usize * 3 / 2;
-        let mut bytes = sp_decoder::frame_pool::take(len);
-        let got = open.gpu.read(shown.slot, &mut bytes)?;
-        Ok(got.then_some(Nv12 {
-            width,
-            height,
-            bytes,
-        }))
+        (picture.width, picture.height) = open.size;
+        open.gpu.read(shown.slot, &mut picture.bytes)
     }
 }
 
 impl ReadPage for Reader {
-    fn read(&mut self, shown: &Shown) -> Option<Nv12> {
+    fn read(&mut self, shown: &Shown, picture: &mut Nv12) -> bool {
         if let Some((set, until)) = &self.failed
             && Arc::ptr_eq(set, &shown.textures)
             && Instant::now() < *until
         {
-            return None;
+            return false;
         }
         self.failed = None;
-        match self.try_read(shown) {
-            Ok(picture) => picture,
+        match self.try_read(shown, picture) {
+            Ok(got) => got,
             Err(e) => {
                 warn!(%e, "web page: its picture could not be read - the last one stays");
                 self.open = None;
                 self.failed = Some((shown.textures.clone(), Instant::now() + RETRY));
-                None
+                false
             }
         }
     }

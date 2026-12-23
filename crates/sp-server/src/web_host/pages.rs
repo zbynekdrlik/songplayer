@@ -341,6 +341,10 @@ impl Pages {
         }
     }
 
+    pub fn plays(&self, presentation: i64) -> bool {
+        self.live.contains_key(&presentation)
+    }
+
     fn is_live(&self, id: i64) -> bool {
         self.live.values().any(|live| *live == id)
     }

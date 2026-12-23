@@ -12,13 +12,13 @@
 //!   "reason"}` (Slovak) before the server closes: another page was opened, or
 //!   there is no room for this one.
 //! - Browser → server: `{"type":"shown"}` after each picture (the next one is
-//!   sent only then, so a slow line gets fewer pictures, never old ones),
+//!   sent only then, so a slow line gets fewer pictures, never old ones: all
+//!   views of a page share the packed ones),
 //!   `{"type":"here"}` after each text, and the inputs of
 //!   `…/web-page/input`. An input that does not fit is dropped.
 //! - A browser that says nothing for [`IDLE`] is gone. A page of another host
 //!   is refused (`403`), like the screen share's.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -38,7 +38,7 @@ use crate::screen_share::audio_stage::SharePath;
 use crate::web_host::available;
 use crate::web_host::pages::{NoHand, Refused};
 use crate::web_host::picture::ReadPage;
-use crate::web_host::view::{Eyes, LAN, Quality, TUNNEL};
+use crate::web_host::view::{LAN, Quality, TUNNEL, Which, newest};
 
 pub const IDLE: Duration = Duration::from_secs(15);
 const TELL_EVERY: Duration = Duration::from_secs(2);
@@ -99,8 +99,9 @@ fn reader() -> Box<dyn ReadPage> {
         fn read(
             &mut self,
             _: &crate::web_host::feed::Shown,
-        ) -> Option<crate::web_host::picture::Nv12> {
-            None
+            _: &mut crate::web_host::picture::Nv12,
+        ) -> bool {
+            false
         }
     }
     Box::new(Blind)
@@ -184,9 +185,6 @@ fn is_news(now: &Told, told: Option<(&Told, Duration)>) -> bool {
     told.is_none_or(|(was, age)| was != now || age >= TELL_EVERY)
 }
 
-/// Which picture it was: a page loaded anew counts from zero again.
-type Which = (usize, u64);
-
 /// Page `id` is in the hand: until the browser goes (`None`) or the page is no more in this hand (why).
 async fn serve(
     line: &mut Line,
@@ -196,7 +194,7 @@ async fn serve(
     reader: fn() -> Box<dyn ReadPage>,
 ) -> Option<&'static str> {
     let host = &state.web_host;
-    let eyes = Eyes::open(reader);
+    let eyes = host.eyes(reader);
     let mut heard = Instant::now();
     let mut told: Option<(Told, Instant)> = None;
     let mut look = interval(LOOK_EVERY);
@@ -254,18 +252,20 @@ async fn serve(
             }
             _ = frame.tick(), if !drawing => {
                 let Some(feed) = host.feed(id) else { continue };
-                let which = (Arc::as_ptr(&feed) as usize, feed.counts().pictures);
-                let Some(shown) = feed.shown().filter(|_| last != Some(which)) else {
+                let new = newest(&feed).filter(|(which, _)| last != Some(*which));
+                let Some((which, shown)) = new else {
                     continue;
                 };
                 // A few milliseconds: what comes meanwhile waits that long.
-                let Some(jpeg) = eyes.look(shown, quality).await else {
+                let packed = eyes.look(which, shown, quality).await;
+                // Packed for another view, it can be the one sent before.
+                let Some(packed) = packed.filter(|p| last != Some(p.which)) else {
                     continue;
                 };
-                if !line.send(Message::Binary(jpeg.into())).await {
+                if !line.send(Message::Binary(packed.jpeg)).await {
                     return None;
                 }
-                (last, drawing) = (Some(which), true);
+                (last, drawing) = (Some(packed.which), true);
             }
         }
     }

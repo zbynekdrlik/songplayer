@@ -17,7 +17,7 @@
 //! - An address is never logged: it can hold a room's password.
 
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -38,6 +38,7 @@ use super::launch::{BUNDLE_AGAIN, Setup};
 use super::pages::{Do, Failure, Full, NoHand, PageStatus, Pages, Refused, Why};
 use super::proxy::{Guests, Proxy};
 use super::stored;
+use super::view::Eyes;
 use crate::audio_host::restart::after_host_end;
 use crate::presentation::web_address::{AddressError, Network, check};
 
@@ -89,6 +90,8 @@ pub struct WebHost {
     inner: Mutex<Inner>,
     wake: Notify,
     origin: Instant,
+    /// The thread of the operator's views ([`WebHost::eyes`]).
+    eyes: Mutex<Weak<Eyes>>,
 }
 
 impl Default for WebHost {
@@ -101,6 +104,7 @@ impl Default for WebHost {
             }),
             wake: Notify::new(),
             origin: Instant::now(),
+            eyes: Mutex::default(),
         }
     }
 }
@@ -108,6 +112,15 @@ impl Default for WebHost {
 impl WebHost {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn views(&self) -> MutexGuard<'_, Weak<Eyes>> {
+        self.eyes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a page plays in this presentation.
+    pub fn plays(&self, presentation: i64) -> bool {
+        self.lock().pages.plays(presentation)
     }
 
     fn now_ms(&self) -> i64 {

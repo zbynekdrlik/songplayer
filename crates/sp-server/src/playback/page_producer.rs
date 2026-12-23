@@ -9,11 +9,13 @@
 //!   runs on another clock than the program. Then the page's own volume, then
 //!   its playlist's (`playlist_fx`).
 //! - **Picture:** each slot shows the newest one from as many slots ago as the
-//!   sound is late, so a video's lips fit.
-//! - **A page that is not there** never makes the program black or shows an
-//!   error: the picture from before it stays (at most [`FIRST_WAIT`] without a
-//!   word, then as the item's own), a page that was there keeps its last one.
-//!   The operator reads the reason in the dashboard.
+//!   sound is late, so a video's lips fit. [`Look`] has it ready: a slow
+//!   graphics card repeats a picture, it never makes a gap in the sound.
+//! - **A page that is not there** never shows an error: the picture from before
+//!   it stays (at most [`FIRST_WAIT`] without a word, then as the item's own),
+//!   a page that was there keeps its last one. With no picture before it (the
+//!   first item after nothing played) the program is black until the page is
+//!   there. The operator reads the reason in the dashboard.
 //! - A page has no end of its own: only the slideshow's time ends it.
 
 use std::collections::VecDeque;
@@ -28,10 +30,13 @@ use tracing::warn;
 
 #[cfg(windows)]
 use crate::playback::decode_thread::spawn_decode_thread;
-use crate::playback::frame_buf::{BlackNv12, SharedFrame};
+use crate::playback::frame_buf::BlackNv12;
 use crate::playback::paced_producer::{FromBlack, Held, QueuedFrame, reported_duration_ms};
 use crate::playback::pacer::PacedFrame;
 use crate::playback::pacer_queue::{ProducerAction, SharedQueue};
+use crate::playback::page_pictures::Look;
+#[cfg(windows)]
+use crate::playback::page_pictures::Pictures;
 use crate::playback::picture::Picture;
 #[cfg(windows)]
 use crate::playback::pipeline::PipelineEvent;
@@ -44,8 +49,7 @@ use crate::playback::vban_packet::{VBAN_BLOCK_SAMPLES, VBAN_CHANNELS};
 use crate::presentation::convert::STILL_MS;
 use crate::screen_share::audio_stage::{AudioStage, StageState};
 use crate::screen_share::playout::Playout;
-use crate::web_host::feed::{Feed, Shown};
-use crate::web_host::picture::ReadPage;
+use crate::web_host::feed::Feed;
 use sp_core::audio_fx::PlaylistFx;
 
 /// Items ready ahead: enough for a late graphics card, little delay.
@@ -63,6 +67,8 @@ const QUIET_SLOTS: u64 = 9;
 const GAP: Duration = Duration::from_millis(250);
 /// Pictures kept for the lips, at most.
 const LINE_MAX: usize = 15;
+/// The most the sound's buffer grows to, s: the pictures wait no longer.
+const SOUND_MOST_S: f64 = LINE_MAX as f64 / FPS as f64;
 /// How often a waiting producer looks for the first picture or a command.
 const POLL: Duration = Duration::from_millis(5);
 /// Black, before any picture.
@@ -132,7 +138,7 @@ impl PageSound {
         self.playout = Playout::with_epoch(PROGRAM_RATE, self.epoch);
         if let Err(e) = self
             .stage
-            .start_at(PROGRAM_RATE, self.epoch, SOUND_TARGET_S)
+            .start_at(PROGRAM_RATE, self.epoch, SOUND_TARGET_S, SOUND_MOST_S)
         {
             warn!(%e, "web page: its sound could not start - it stays silent");
         }
@@ -181,13 +187,11 @@ impl PageSound {
 }
 
 /// See the module doc.
-pub struct PageProducer<R> {
+pub struct PageProducer<L> {
     input: PageInput,
-    reader: R,
+    pictures: L,
     taps: DecodeTaps,
     sound: PageSound,
-    /// The newest picture read, and which one it was.
-    newest: Option<(Shown, Held)>,
     /// The page's pictures of the last slots, the oldest first.
     line: VecDeque<Held>,
     /// How many slots late the pictures are shown.
@@ -202,17 +206,16 @@ pub struct PageProducer<R> {
     made_at: Option<Instant>,
 }
 
-impl<R: ReadPage> PageProducer<R> {
-    pub fn new(input: PageInput, reader: R, slot: Arc<FxSlot>, taps: DecodeTaps) -> Self {
+impl<L: Look> PageProducer<L> {
+    pub fn new(input: PageInput, pictures: L, slot: Arc<FxSlot>, taps: DecodeTaps) -> Self {
         // Heard by nobody before the item.
         input.feed.take_sound();
         let sound = PageSound::new(&input.feed, slot);
         Self {
             late: sound.late_slots().round() as usize,
             sound,
-            reader,
+            pictures,
             taps,
-            newest: None,
             line: VecDeque::new(),
             from_black: FromBlack::new(input.start_ms, input.from_black_ms),
             slots: 0,
@@ -224,27 +227,9 @@ impl<R: ReadPage> PageProducer<R> {
         }
     }
 
-    /// Read the page's newest picture. `true`: there is one, from now or
-    /// before.
+    /// Whether the page gave a picture.
     pub fn look(&mut self) -> bool {
-        if let Some(shown) = self.input.feed.for_program() {
-            let same = |old: &Shown| {
-                Arc::ptr_eq(&old.textures, &shown.textures)
-                    && (old.slot, old.at_100ns) == (shown.slot, shown.at_100ns)
-            };
-            if !self.newest.as_ref().is_some_and(|(old, _)| same(old))
-                && let Some(read) = self.reader.read(&shown)
-            {
-                let held = Held {
-                    width: read.width,
-                    height: read.height,
-                    stride: read.width,
-                    video: Picture::Cpu(SharedFrame::placed(read.bytes, self.input.part.place)),
-                };
-                self.newest = Some((shown, held));
-            }
-        }
-        self.newest.is_some()
+        self.pictures.newest().is_some()
     }
 
     /// The picture for this slot: the page's from [`Self::late`] slots ago,
@@ -254,15 +239,12 @@ impl<R: ReadPage> PageProducer<R> {
         if (want - self.late as f64).abs() > 0.75 {
             self.late = (want.round() as usize).min(LINE_MAX);
         }
-        if self.look()
-            && let Some((_, held)) = &self.newest
-        {
-            self.line.push_back(held.clone());
-        }
+        self.line.extend(self.pictures.newest());
         while self.line.len() > self.late + 1 {
             self.line.pop_front();
         }
         if let Some(first) = self.line.front() {
+            // Not needed any more, and it can hold a picture on the card.
             return first.clone();
         }
         self.input
@@ -369,12 +351,9 @@ pub(crate) fn spawn_page(
     let (queue, taps, event_tx) = (queue.clone(), taps.clone(), event_tx.clone());
     let slot = playlist_fx::global().slot(playlist_id);
     spawn_decode_thread(format!("paced-page-{playlist_id}"), move || {
-        let page = PageProducer::new(
-            page,
-            crate::web_host::picture::Reader::default(),
-            slot,
-            taps,
-        );
+        let reader = crate::web_host::picture::Reader::default;
+        let pictures = Pictures::of(page.feed.clone(), page.part.place, reader);
+        let page = PageProducer::new(page, pictures, slot, taps);
         run(page, &queue, &open_tx, |position_ms| {
             let _ = event_tx.send((playlist_id, PipelineEvent::Seeked { position_ms }));
         });
@@ -384,8 +363,8 @@ pub(crate) fn spawn_page(
 
 /// Fill `queue` with the page until it is stopped (the producer thread's
 /// body). `seeked` reports where a seek goes on from.
-pub fn run<R: ReadPage>(
-    mut page: PageProducer<R>,
+pub fn run<L: Look>(
+    mut page: PageProducer<L>,
     queue: &SharedQueue<QueuedFrame>,
     open_tx: &crossbeam_channel::Sender<Opened>,
     mut seeked: impl FnMut(u64),

@@ -1,31 +1,34 @@
 use super::*;
+use crate::playback::frame_buf::SharedFrame;
 use crate::playback::pacer::{PacedSink, Pacer};
 use crate::playback::playlist_fx::FxRegister;
 use crate::playback::preview::PreviewTap;
 use crate::playback::preview::preview_stream::StreamTap;
 use crate::playback::wallclock::WallClock;
 use crate::web_host::feed::TextureSet;
-use crate::web_host::picture::Nv12;
 use sp_core::fit::Place;
 use sp_core::presentation_trim::Trim;
 use sp_ndi::AudioFrame;
 use sp_web::protocol::{Page, Picture as Told, Pixels, Sound};
 
-/// A page's picture is its number in every byte.
-#[derive(Default)]
+/// A page's picture is its number in every byte. It is read at once.
 struct Fake {
-    reads: usize,
-    blind: bool,
+    feed: Arc<Feed>,
+    newest: Option<Held>,
 }
 
-impl ReadPage for Fake {
-    fn read(&mut self, shown: &Shown) -> Option<Nv12> {
-        self.reads += 1;
-        (!self.blind).then(|| Nv12 {
-            width: 4,
-            height: 2,
-            bytes: vec![shown.at_100ns as u8; 12],
-        })
+impl Look for Fake {
+    fn newest(&mut self) -> Option<Held> {
+        if let Some(shown) = self.feed.for_program() {
+            let nv12 = SharedFrame::placed(vec![shown.at_100ns as u8; 12], Place::Fit);
+            self.newest = Some(Held {
+                width: 4,
+                height: 2,
+                stride: 4,
+                video: Picture::Cpu(nv12),
+            });
+        }
+        self.newest.clone()
     }
 }
 
@@ -96,8 +99,12 @@ fn rig_of(feed: Arc<Feed>, change: impl FnOnce(&mut PageInput)) -> Rig {
     };
     change(&mut input);
     let register = FxRegister::default();
+    let pictures = Fake {
+        feed: feed.clone(),
+        newest: None,
+    };
     Rig {
-        page: PageProducer::new(input, Fake::default(), register.slot(7), taps()),
+        page: PageProducer::new(input, pictures, register.slot(7), taps()),
         feed,
         register,
         at: Instant::now(),
@@ -148,7 +155,6 @@ fn an_item_per_slot_with_its_time_and_its_sound() {
         assert_eq!(audio.timecode_100ns, Some((k * 10_000_000 / 30) as i64));
         assert!(!ended);
     }
-    assert_eq!(rig.page.reader.reads, 1, "a still page is read once");
 }
 
 #[test]
@@ -213,6 +219,13 @@ fn a_stopped_video_starts_again_with_the_short_buffer() {
     let back = play(&mut rig, 60, true);
     assert!(rig.page.sound.stage.target_s() > SOUND_TARGET_S);
     assert!(rig.page.late > 3 && back.last() == Some(&true));
+    // However it stalls, the sound is never later than the pictures can be.
+    for _ in 0..6 {
+        play(&mut rig, 8, false);
+        play(&mut rig, 60, true);
+    }
+    assert_eq!(rig.page.sound.stage.target_s(), 0.5);
+    assert_eq!(rig.page.late, LINE_MAX);
 }
 
 #[test]
@@ -286,8 +299,10 @@ fn a_page_that_is_not_there_leaves_the_picture_before_it() {
         assert_eq!(rig.step(), (77, 0.0));
     }
     assert_eq!(rig.page.position_ms(), 666, "its time runs");
+    assert!(rig.page.input.kept.is_some());
     feed.open();
     assert_eq!(rig.step().0, 120);
+    assert!(rig.page.input.kept.is_none(), "given back");
     // It crashes and is loaded again: its last picture stands meanwhile.
     feed.hold();
     show(&feed, 0);
@@ -300,23 +315,6 @@ fn a_page_that_is_not_there_leaves_the_picture_before_it() {
     let mut rig = rig_of(self::feed(), |_| {});
     let (frame, _, _) = rig.next();
     assert_eq!((frame.width, frame.height, luma(&frame)), (1920, 1080, 16));
-}
-
-#[test]
-fn a_picture_that_cannot_be_read_is_passed_over() {
-    let feed = feed();
-    feed.open();
-    show(&feed, 5);
-    let mut rig = rig_of(feed.clone(), |_| {});
-    rig.step();
-    rig.page.reader.blind = true;
-    show(&feed, 6);
-    assert_eq!(rig.step().0, 5);
-    rig.page.reader.blind = false;
-    for _ in 0..5 {
-        rig.step();
-    }
-    assert_eq!(rig.step().0, 6);
 }
 
 #[test]

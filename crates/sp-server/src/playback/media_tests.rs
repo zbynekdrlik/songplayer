@@ -152,6 +152,24 @@ async fn a_page_is_left_when_nothing_of_it_plays_and_comes_back() {
 }
 
 #[tokio::test]
+async fn a_seek_leaves_a_page_that_plays_alone() {
+    let mut rig = rig().await;
+    let seeks = |rig: &Rig| {
+        let all = rig.commands.try_iter();
+        all.filter(|c| matches!(c, PipelineCommand::Seek { .. }))
+            .count()
+    };
+    rig.tap(1).await;
+    rig.started().await;
+    rig.engine.seek(rig.id, 5_000);
+    assert_eq!(seeks(&rig), 0);
+    rig.tap(0).await;
+    rig.started().await;
+    rig.engine.seek(rig.id, 5_000);
+    assert_eq!(seeks(&rig), 1, "a photo or a video is sought");
+}
+
+#[tokio::test]
 async fn the_slideshow_goes_from_a_page_to_a_page() {
     let mut rig = rig().await;
     let show = Slideshow {

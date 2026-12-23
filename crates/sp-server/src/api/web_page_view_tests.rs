@@ -24,12 +24,13 @@ type Client =
 fn grey() -> Box<dyn ReadPage> {
     struct Grey;
     impl ReadPage for Grey {
-        fn read(&mut self, _: &Shown) -> Option<Nv12> {
-            Some(Nv12 {
+        fn read(&mut self, _: &Shown, picture: &mut Nv12) -> bool {
+            *picture = Nv12 {
                 width: 32,
                 height: 16,
                 bytes: vec![128; 32 * 16 * 3 / 2],
-            })
+            };
+            true
         }
     }
     Box::new(Grey)

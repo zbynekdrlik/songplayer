@@ -1,14 +1,22 @@
 //! A page's picture for the operator's browser (#415): read, made smaller and
-//! packed as a JPEG on a thread of its own, one at a time and below the
-//! threads that play.
+//! packed as a JPEG on a thread of its own, one at a time.
+//!
+//! - Only the packing goes to the background: SongPlayer's class is HIGH, where
+//!   the lowest thread priority still stands above Arena. The reading never:
+//!   a thread put aside while it holds the page's texture would stop the page.
+//! - All views share one thread, one graphics device and the packed pictures
+//!   ([`WebHost::eyes`]): only one page is in the hand, however many look.
 
-use std::sync::mpsc;
+use std::sync::{Arc, Weak, mpsc};
+use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use jpeg_encoder::{ColorType, Encoder};
 use tokio::sync::oneshot;
 use tracing::warn;
 
-use super::feed::Shown;
+use super::WebHost;
+use super::feed::{Feed, Shown};
 use super::picture::{Nv12, ReadPage};
 
 /// What a connection can carry.
@@ -33,7 +41,33 @@ pub const TUNNEL: Quality = Quality {
     jpeg: 60,
 };
 
-type Asked = (Shown, Quality, oneshot::Sender<Option<Vec<u8>>>);
+/// Which picture it is: its page's feed, the number and the time. A page
+/// loaded anew counts from zero again.
+pub type Which = (usize, u64, i64);
+
+/// The newest picture of `feed`, and which one it is.
+pub fn newest(feed: &Arc<Feed>) -> Option<(Which, Shown)> {
+    let pictures = feed.counts().pictures;
+    let shown = feed.shown()?;
+    let which = (Arc::as_ptr(feed) as usize, pictures, shown.at_100ns);
+    Some((which, shown))
+}
+
+/// A packed picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packed {
+    pub which: Which,
+    pub jpeg: Bytes,
+}
+
+type Asked = (Which, Shown, Quality, oneshot::Sender<Option<Packed>>);
+
+/// Whether the picture `packed` so long ago is the answer for `asked`: it is
+/// that one, or a new one is not due yet.
+fn is_answer(packed: Which, age: Duration, asked: Which, quality: Quality) -> bool {
+    let due = Duration::from_secs(1) / quality.per_second * 3 / 4;
+    false && packed == asked || (packed.0 == asked.0 && age < due)
+}
 
 /// The thread; it ends when this is dropped.
 pub struct Eyes(mpsc::Sender<Asked>);
@@ -45,12 +79,32 @@ impl Eyes {
         let started = std::thread::Builder::new()
             .name("web-page-view".into())
             .spawn(move || {
-                #[cfg(windows)]
-                lower_priority();
                 let mut reader = reader();
-                for (shown, quality, answer) in rx {
-                    let picture = reader.read(&shown);
-                    let _ = answer.send(picture.and_then(|p| jpeg(&p, quality)));
+                // Used again for each picture.
+                let (mut picture, mut rgb) = (Nv12::default(), Vec::new());
+                // The last one of each quality.
+                let mut packed: Vec<(Quality, Instant, Packed)> = Vec::new();
+                for (which, shown, quality, answer) in rx {
+                    let now = Instant::now();
+                    let last = packed.iter().find(|p| p.0 == quality);
+                    let known = last.filter(|(_, at, p)| {
+                        is_answer(p.which, now.duration_since(*at), which, quality)
+                    });
+                    if let Some((.., known)) = known {
+                        let _ = answer.send(Some(known.clone()));
+                        continue;
+                    }
+                    let got = reader.read(&shown, &mut picture);
+                    let jpeg = got.then(|| in_background(|| jpeg(&picture, quality, &mut rgb)));
+                    let new = jpeg.flatten().map(|jpeg| Packed {
+                        which,
+                        jpeg: jpeg.into(),
+                    });
+                    if let Some(new) = &new {
+                        packed.retain(|p| p.0 != quality);
+                        packed.push((quality, now, new.clone()));
+                    }
+                    let _ = answer.send(new);
                 }
             });
         if let Err(e) = started {
@@ -59,33 +113,45 @@ impl Eyes {
         Self(tx)
     }
 
-    /// The picture as a JPEG; `None` when it cannot be had now.
-    pub async fn look(&self, shown: Shown, quality: Quality) -> Option<Vec<u8>> {
+    /// The picture as a JPEG, or the one before it when a new one is not due
+    /// yet; `None` when it cannot be had now.
+    pub async fn look(&self, which: Which, shown: Shown, quality: Quality) -> Option<Packed> {
         let (tx, rx) = oneshot::channel();
-        self.0.send((shown, quality, tx)).ok()?;
+        self.0.send((which, shown, quality, tx)).ok()?;
         rx.await.ok().flatten()
     }
 }
 
-/// SongPlayer's class is HIGH: a normal thread of it would stand above
-/// Arena's.
-#[cfg(windows)]
-#[cfg_attr(test, mutants::skip)] // a Windows thread call
-fn lower_priority() {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
-    };
-    // SAFETY: a leaf call on the calling thread's own pseudo-handle.
-    if unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) } == 0 {
-        warn!("web page: the view's thread could not be put below the others");
+impl WebHost {
+    /// The one thread of all open views; it ends with the last of them.
+    pub fn eyes(&self, reader: fn() -> Box<dyn ReadPage>) -> Arc<Eyes> {
+        let mut shared: std::sync::MutexGuard<'_, Weak<Eyes>> = self.views();
+        None.unwrap_or_else(|| {
+            let eyes = Arc::new(Eyes::open(reader));
+            *shared = Arc::downgrade(&eyes);
+            eyes
+        })
     }
 }
 
-fn jpeg(picture: &Nv12, quality: Quality) -> Option<Vec<u8>> {
-    let (width, height, rgb) = small(picture, quality.max_width)?;
+#[cfg(windows)]
+#[cfg_attr(test, mutants::skip)] // Windows thread calls
+fn in_background<T>(work: impl FnOnce() -> T) -> T {
+    sp_web::win::in_background(work, |e| {
+        warn!(e, "web page: packing it for the browser");
+    })
+}
+
+#[cfg(not(windows))]
+fn in_background<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
+
+fn jpeg(picture: &Nv12, quality: Quality, rgb: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let (width, height) = small(picture, quality.max_width, rgb)?;
     let mut out = Vec::new();
     let encoder = Encoder::new(&mut out, quality.jpeg);
-    match encoder.encode(&rgb, width, height, ColorType::Rgb) {
+    match encoder.encode(rgb, width, height, ColorType::Rgb) {
         Ok(()) => Some(out),
         Err(e) => {
             warn!(%e, "web page: its picture could not be packed");
@@ -103,9 +169,9 @@ fn between(at: usize, of: usize, source: usize) -> (usize, usize, i32) {
     (first, (first + 1).min(source - 1), (place % 256) as i32)
 }
 
-/// The picture as RGB, at most `max_width` wide: smoothed, so that small
-/// letters stay readable.
-fn small(picture: &Nv12, max_width: u32) -> Option<(u16, u16, Vec<u8>)> {
+/// The picture as RGB into `rgb`, at most `max_width` wide: smoothed, so that
+/// small letters stay readable. Its size.
+fn small(picture: &Nv12, max_width: u32, rgb: &mut Vec<u8>) -> Option<(u16, u16)> {
     let (w, h) = (picture.width as usize, picture.height as usize);
     if w == 0 || h == 0 || max_width == 0 || picture.bytes.len() < w * h * 3 / 2 {
         return None;
@@ -114,7 +180,8 @@ fn small(picture: &Nv12, max_width: u32) -> Option<(u16, u16, Vec<u8>)> {
     let out_h = ((h * out_w + w / 2) / w).max(1);
     let (luma, chroma) = picture.bytes.split_at(w * h);
     let columns: Vec<_> = (0..out_w).map(|x| between(x, out_w, w)).collect();
-    let mut rgb = Vec::with_capacity(out_w * out_h * 3);
+    rgb.clear();
+    rgb.reserve(out_w * out_h * 3);
     for y in 0..out_h {
         let (above, below, down) = between(y, out_h, h);
         let (above, below) = (&luma[above * w..][..w], &luma[below * w..][..w]);
@@ -133,7 +200,7 @@ fn small(picture: &Nv12, max_width: u32) -> Option<(u16, u16, Vec<u8>)> {
             rgb.push(out(light + 138_438 * cb));
         }
     }
-    Some((out_w as u16, out_h as u16, rgb))
+    Some((out_w as u16, out_h as u16))
 }
 
 #[cfg(test)]

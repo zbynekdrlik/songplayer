@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
-use windows::core::{Interface, s};
+use windows::core::{Interface, PCSTR, s};
 
 use super::device::{Device, DeviceUse, create_on_luid, create_warp};
 use super::failed;
@@ -37,7 +37,6 @@ const LOCK_MS: u32 = 20;
 
 /// One plane: what it is drawn into, and its CPU-readable copy.
 struct Plane {
-    shader: ID3D11PixelShader,
     drawn: ID3D11Texture2D,
     view: ID3D11RenderTargetView,
     staging: ID3D11Texture2D,
@@ -51,11 +50,27 @@ struct Opened {
     planes: [Plane; 2],
 }
 
+fn code(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>, GpuError> {
+    compile((SHADER, s!("page.hlsl")), entry, model, "page")
+}
+
+fn pixel(device: &ID3D11Device, entry: PCSTR) -> Result<ID3D11PixelShader, GpuError> {
+    let code = code(entry, s!("ps_5_0"))?;
+    let mut shader = None;
+    // SAFETY: the bytecode is whole and outlives the call.
+    unsafe { device.CreatePixelShader(&code, None, Some(&mut shader)) }
+        .map_err(|e| failed("CreatePixelShader (page)", &e))?;
+    created(shader, "CreatePixelShader (page)")
+}
+
 /// Reads the pictures of one page. Used on one thread.
 pub struct PageReader {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     vertex: ID3D11VertexShader,
+    /// The luma's and the chroma's. Compiled once for the device: a page makes
+    /// new textures while it plays.
+    pixel: [ID3D11PixelShader; 2],
     raster: ID3D11RasterizerState,
     constants: ID3D11Buffer,
     opened: Option<Opened>,
@@ -73,18 +88,17 @@ impl PageReader {
     }
 
     fn on((device, context): Device) -> Result<Self, GpuError> {
-        let code = compile(
-            (SHADER, s!("page.hlsl")),
-            s!("vs_main"),
-            s!("vs_5_0"),
-            "page vertex",
-        )?;
+        let code = code(s!("vs_main"), s!("vs_5_0"))?;
         let mut vertex = None;
         // SAFETY: the bytecode is whole and outlives the call.
         unsafe { device.CreateVertexShader(&code, None, Some(&mut vertex)) }
             .map_err(|e| failed("CreateVertexShader (page)", &e))?;
         Ok(Self {
             vertex: created(vertex, "CreateVertexShader (page)")?,
+            pixel: [
+                pixel(&device, s!("ps_luma"))?,
+                pixel(&device, s!("ps_chroma"))?,
+            ],
             raster: raster(&device)?,
             constants: constants(&device)?,
             device,
@@ -132,8 +146,8 @@ impl PageReader {
         self.opened = Some(Opened {
             slots,
             planes: [
-                self.plane(s!("ps_luma"), size, DXGI_FORMAT_R8_UNORM, 1)?,
-                self.plane(s!("ps_chroma"), chroma, DXGI_FORMAT_R8G8_UNORM, 2)?,
+                self.plane(size, DXGI_FORMAT_R8_UNORM, 1)?,
+                self.plane(chroma, DXGI_FORMAT_R8G8_UNORM, 2)?,
             ],
         });
         Ok(size)
@@ -141,19 +155,10 @@ impl PageReader {
 
     fn plane(
         &self,
-        entry: windows::core::PCSTR,
         size: (u32, u32),
         format: DXGI_FORMAT,
         texel: usize,
     ) -> Result<Plane, GpuError> {
-        let code = compile((SHADER, s!("page.hlsl")), entry, s!("ps_5_0"), "page pixel")?;
-        let mut shader = None;
-        // SAFETY: the bytecode is whole and outlives the call.
-        unsafe {
-            self.device
-                .CreatePixelShader(&code, None, Some(&mut shader))
-        }
-        .map_err(|e| failed("CreatePixelShader (page)", &e))?;
         let bind = D3D11_BIND_RENDER_TARGET.0 as u32;
         let drawn = desc(size.0, size.1, format, D3D11_USAGE_DEFAULT, bind, 0, 0);
         let drawn = texture(&self.device, &drawn)?;
@@ -167,7 +172,6 @@ impl PageReader {
         let read = D3D11_CPU_ACCESS_READ.0 as u32;
         let staging = desc(size.0, size.1, format, D3D11_USAGE_STAGING, 0, read, 0);
         Ok(Plane {
-            shader: created(shader, "CreatePixelShader (page)")?,
             view: created(view, "CreateRenderTargetView (page)")?,
             drawn,
             staging: texture(&self.device, &staging)?,
@@ -192,8 +196,8 @@ impl PageReader {
             timeout if timeout == WAIT_TIMEOUT.0 => return Ok(false),
             other => return Err(GpuError::from_hresult("AcquireSync (page)", other)),
         }
-        for plane in &opened.planes {
-            self.draw(page, plane);
+        for (plane, shader) in opened.planes.iter().zip(&self.pixel) {
+            self.draw(page, plane, shader);
         }
         // SAFETY: taken above.
         unsafe { lock.ReleaseSync(0) }.map_err(|e| failed("ReleaseSync (page)", &e))?;
@@ -205,7 +209,7 @@ impl PageReader {
         Ok(true)
     }
 
-    fn draw(&self, page: &ID3D11ShaderResourceView, plane: &Plane) {
+    fn draw(&self, page: &ID3D11ShaderResourceView, plane: &Plane, shader: &ID3D11PixelShader) {
         let context = &self.context;
         let viewport = D3D11_VIEWPORT {
             Width: plane.size.0 as f32,
@@ -223,7 +227,7 @@ impl PageReader {
             context.IASetInputLayout(None);
             context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(&self.vertex, None);
-            context.PSSetShader(&plane.shader, None);
+            context.PSSetShader(shader, None);
             context.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
             context.PSSetShaderResources(0, Some(&[Some(page.clone())]));
             context.Draw(3, 0);
