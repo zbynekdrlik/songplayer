@@ -33,7 +33,7 @@ use super::presentations::{parse, store_error};
 use crate::AppState;
 use crate::playback::ndi_health::PipelineHealthSnapshot;
 use crate::web_host::client::HostState;
-use crate::web_host::pages::{MAX_LOADED, PageStatus, Refused, State, Why};
+use crate::web_host::pages::{MAX_LOADED, NoHand, PageStatus, Refused, State, Why};
 use crate::web_host::{available, stored};
 
 #[derive(Serialize)]
@@ -77,10 +77,7 @@ fn page(p: &PageStatus, items: &[stored::Of]) -> Page {
         presentation_id: item.map(|of| of.presentation),
         item_id: item.map(|of| of.item),
         state: p.state.name(),
-        reason: match p.state {
-            State::Failed(why) => Some(why.text()),
-            _ => None,
-        },
+        reason: p.reason.clone(),
         http_status: match p.state {
             State::Ready { http_status } => Some(http_status),
             _ => None,
@@ -213,7 +210,7 @@ async fn given(state: &AppState, at: (i64, i64), body: &Bytes, can: bool) -> Res
     match state.web_host.input(page, input) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(Refused::NotLoaded) => conflict("Stránka nie je načítaná."),
-        Err(Refused::NotOpen) => conflict("Otvorená je iná stránka."),
+        Err(Refused::NotOpen) => conflict(NoHand::Taken.text()),
         Err(Refused::NotReady) => conflict("Stránka ešte nie je pripravená."),
         Err(Refused::Input(InputError::Outside)) => {
             (StatusCode::BAD_REQUEST, "the point is not on the page").into_response()

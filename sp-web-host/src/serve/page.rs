@@ -61,6 +61,7 @@ impl Tab {
         self.host.out.event(&match load {
             None => return,
             Some(Load::Loading) => Event::Loading { page },
+            Some(Load::Committed) => Event::Committed { page },
             Some(Load::Loaded { status }) => Event::Loaded { page, status },
             Some(Load::Failed { code }) => Event::LoadFailed {
                 page,
@@ -222,6 +223,18 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                let load = lock(&self.tab.load).committed();
+                self.tab.tell(load, "");
+            }
+        }
+
         fn on_load_end(
             &self,
             _browser: Option<&mut Browser>,

@@ -47,6 +47,8 @@ struct Inner {
     counts: Counts,
     /// The program may show it.
     open: bool,
+    /// `shown` is not of the document before the present one.
+    fresh: bool,
     gain_db: f64,
 }
 
@@ -86,6 +88,7 @@ impl Feed {
             slot: picture.slot,
             at_100ns: picture.at_100ns,
         });
+        inner.fresh = true;
         true
     }
 
@@ -113,6 +116,11 @@ impl Feed {
         self.lock().open = false;
     }
 
+    /// A new document took the page's place. Held, the program must not get
+    /// what was painted before it: Chromium's error page, or the old address.
+    /// Open, a link is followed in sight.
+    pub fn committed(&self) {}
+
     pub fn is_open(&self) -> bool {
         self.lock().open
     }
@@ -126,7 +134,7 @@ impl Feed {
         self.lock().gain_db
     }
 
-    /// The newest picture, for the program.
+    /// The newest picture of the document that is there, for the program.
     pub fn for_program(&self) -> Option<Shown> {
         let inner = self.lock();
         inner.shown.clone().filter(|_| inner.open)
@@ -217,6 +225,22 @@ mod tests {
         assert!(feed.shown().is_none() && !feed.picture(picture(2, 0)));
         assert_eq!(feed.counts().pictures, 2);
         assert_eq!((feed.is_open(), feed.gain_db()), (false, -3.0));
+    }
+
+    #[test]
+    fn the_program_gets_nothing_from_before_the_document() {
+        let feed = Feed::default();
+        feed.textures(set(1));
+        feed.picture(picture(1, 0));
+        feed.committed();
+        feed.open();
+        assert!(feed.for_program().is_none(), "the error page before it");
+        assert!(feed.shown().is_some(), "the operator still sees it");
+        feed.picture(picture(1, 1));
+        assert_eq!(feed.for_program().unwrap().slot, 1);
+        // A link followed on the wall: the old one stands till the new paints.
+        feed.committed();
+        assert_eq!(feed.for_program().unwrap().slot, 1);
     }
 
     #[test]

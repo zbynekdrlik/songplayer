@@ -1,6 +1,9 @@
 //! #415: `GET /api/v1/presentations/{id}/items/{item}/web-page/view.ws`: a
 //! page in the operator's hand. It loads the page if it is not loaded, never
 //! changes the program, and stays one of the loaded pages while it is open.
+//! `?click=true`: a person's click opened it, so it takes the hand from another
+//! page; without it (it follows the program, or joins again) the hand must be
+//! free.
 //!
 //! - Server → browser: a text `{"type":"page","width","height","state",
 //!   "reason"}` (the states of `GET /api/v1/web-pages`; `width`×`height` is
@@ -19,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State as Extract};
+use axum::extract::{Path, Query, State as Extract};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -33,9 +36,8 @@ use super::web_pages::found;
 use crate::AppState;
 use crate::screen_share::audio_stage::SharePath;
 use crate::web_host::available;
-use crate::web_host::pages::{Refused, State, Why};
+use crate::web_host::pages::{NoHand, Refused};
 use crate::web_host::picture::ReadPage;
-use crate::web_host::stored::Stored;
 use crate::web_host::view::{Eyes, LAN, Quality, TUNNEL};
 
 pub const IDLE: Duration = Duration::from_secs(15);
@@ -45,8 +47,14 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 const SEND_WAIT: Duration = Duration::from_secs(5);
 /// The longest message is a text of 1000 characters.
 const MAX_MESSAGE: usize = 16 * 1024;
-const OTHER_OPEN: &str = "Otvorená je iná stránka.";
 const CLOSED: &str = "Stránka bola zatvorená.";
+
+/// How the view came to be open.
+#[derive(Debug, Default, Deserialize)]
+pub struct Opened {
+    #[serde(default)]
+    click: bool,
+}
 
 /// What the browser says.
 #[derive(Debug, PartialEq, Deserialize)]
@@ -101,15 +109,17 @@ fn reader() -> Box<dyn ReadPage> {
 pub async fn view(
     Extract(state): Extract<AppState>,
     Path(at): Path<(i64, i64)>,
+    Query(opened): Query<Opened>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    upgrade(state, at, &headers, ws, reader).await
+    upgrade(state, at, &opened, &headers, ws, reader).await
 }
 
 async fn upgrade(
     state: AppState,
     at: (i64, i64),
+    opened: &Opened,
     headers: &HeaderMap,
     ws: WebSocketUpgrade,
     reader: fn() -> Box<dyn ReadPage>,
@@ -127,11 +137,22 @@ async fn upgrade(
         SharePath::Lan => LAN,
         SharePath::Tunnel => TUNNEL,
     };
+    let click = opened.click;
     ws.max_message_size(MAX_MESSAGE)
         .on_upgrade(move |socket| async move {
-            info!(id = at.0, item = at.1, page = page.0, "web page: opened");
+            info!(
+                id = at.0,
+                item = at.1,
+                page = page.0,
+                click,
+                "web page: opened"
+            );
             let mut line = Line(socket);
-            if let Some(reason) = serve(&mut line, &state, &page, quality, reader).await {
+            let end = match state.web_host.take(page.0, &page.1, click) {
+                Ok(()) => serve(&mut line, &state, page.0, quality, reader).await,
+                Err(why) => Some(why.text()),
+            };
+            if let Some(reason) = end {
                 let reason = reason.to_string();
                 line.tell(&Told::Closed { reason }).await;
             }
@@ -166,18 +187,15 @@ fn is_news(now: &Told, told: Option<(&Told, Duration)>) -> bool {
 /// Which picture it was: a page loaded anew counts from zero again.
 type Which = (usize, u64);
 
-/// Until the browser goes (`None`) or the page is no more in this hand (why).
+/// Page `id` is in the hand: until the browser goes (`None`) or the page is no more in this hand (why).
 async fn serve(
     line: &mut Line,
     state: &AppState,
-    (id, settings): &Stored,
+    id: i64,
     quality: Quality,
     reader: fn() -> Box<dyn ReadPage>,
 ) -> Option<&'static str> {
     let host = &state.web_host;
-    if let Err(full) = host.load(*id, settings, Why::Clicked) {
-        return Some(full.text());
-    }
     let eyes = Eyes::open(reader);
     let mut heard = Instant::now();
     let mut told: Option<(Told, Instant)> = None;
@@ -199,8 +217,8 @@ async fn serve(
                 match serde_json::from_str(text.as_str()) {
                     Ok(Said::Mark(Mark::Shown)) => drawing = false,
                     Ok(Said::Mark(Mark::Here)) => {}
-                    Ok(Said::Input(input)) => match host.input(*id, input) {
-                        Err(Refused::NotOpen) => return Some(OTHER_OPEN),
+                    Ok(Said::Input(input)) => match host.input(id, input) {
+                        Err(Refused::NotOpen) => return Some(NoHand::Taken.text()),
                         Err(Refused::NotLoaded) => return Some(CLOSED),
                         // It says itself that it is not ready.
                         Ok(()) | Err(Refused::NotReady | Refused::Input(_)) => {}
@@ -214,20 +232,17 @@ async fn serve(
                     return None;
                 }
                 let pages = host.status().pages;
-                let Some(page) = pages.iter().find(|p| p.id == *id) else {
+                let Some(page) = pages.iter().find(|p| p.id == id) else {
                     return Some(CLOSED);
                 };
-                if !host.still_open(*id) {
-                    return Some(OTHER_OPEN);
+                if !host.still_open(id) {
+                    return Some(NoHand::Taken.text());
                 }
                 let now = Told::Page {
                     width: page.size.0,
                     height: page.size.1,
                     state: page.state.name(),
-                    reason: match page.state {
-                        State::Failed(why) => Some(why.text()),
-                        _ => None,
-                    },
+                    reason: page.reason.clone(),
                 };
                 let last = told.as_ref().map(|(was, at)| (was, at.elapsed()));
                 if is_news(&now, last) {
@@ -238,7 +253,7 @@ async fn serve(
                 }
             }
             _ = frame.tick(), if !drawing => {
-                let Some(feed) = host.feed(*id) else { continue };
+                let Some(feed) = host.feed(id) else { continue };
                 let which = (Arc::as_ptr(&feed) as usize, feed.counts().pictures);
                 let Some(shown) = feed.shown().filter(|_| last != Some(which)) else {
                     continue;

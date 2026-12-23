@@ -20,7 +20,7 @@ use crate::reach::Reach;
 use crate::switches::Gpu;
 
 /// Both sides must have the same: they are installed together.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 /// The host's command line switch that names the pipe.
 pub const PIPE_SWITCH: &str = "sp-pipe";
 /// The host says [`Event::Alive`] this often, from the thread that runs its
@@ -263,6 +263,11 @@ pub enum Event {
     /// The main page is being loaded, by whoever: a command, a link, a
     /// redirect of the page itself.
     Loading {
+        page: Page,
+    },
+    /// The new page took the old one's place and goes on loading: what is
+    /// painted from now on is its. Never told of Chromium's own error page.
+    Committed {
         page: Page,
     },
     /// The main page is there. `status` is the server's answer (200, 404).

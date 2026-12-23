@@ -127,7 +127,12 @@ impl Host {
     }
 }
 
-struct FakeLaunch(mpsc::UnboundedSender<Host>, Vec<String>, Arc<AtomicU64>);
+struct FakeLaunch(
+    mpsc::UnboundedSender<Host>,
+    Vec<String>,
+    Arc<AtomicU64>,
+    Arc<AtomicU64>,
+);
 
 #[async_trait::async_trait]
 impl Launch for FakeLaunch {
@@ -141,6 +146,11 @@ impl Launch for FakeLaunch {
             logs: "/logs".into(),
             gpu: Gpu::Warp,
         }
+    }
+
+    async fn prepare(&mut self) -> Result<(), String> {
+        self.3.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     async fn start(&mut self) -> Result<Started<Self::Reader, Self::Writer, FakeProcess>, String> {
@@ -171,6 +181,7 @@ struct Rig {
     task: tokio::task::JoinHandle<()>,
     pages: Vec<(i64, WebPage)>,
     ended: Arc<AtomicU64>,
+    prepared: Arc<AtomicU64>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
@@ -197,7 +208,8 @@ async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
     let (end, shutdown) = broadcast::channel(1);
     let failing = failing.iter().rev().map(ToString::to_string).collect();
     let ended = Arc::<AtomicU64>::default();
-    let launch = FakeLaunch(tell, failing, ended.clone());
+    let prepared = Arc::<AtomicU64>::default();
+    let launch = FakeLaunch(tell, failing, ended.clone(), prepared.clone());
     let task = tokio::spawn(run(web.clone(), pool.clone(), &Net, launch, shutdown));
     Rig {
         web,
@@ -207,6 +219,7 @@ async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
         task,
         pages,
         ended,
+        prepared,
     }
 }
 
@@ -268,6 +281,8 @@ async fn a_page_is_opened_shown_and_closed_with_its_host() {
     host.say(Event::Loading { page }).await;
     host.say(Event::Loaded { page, status: 200 }).await;
     rig.until(0, READY).await;
+    host.say(Event::Committed { page }).await;
+    rig.until(0, State::Loading).await;
     let textures = |set, handles| Event::Textures {
         page,
         textures: Textures {
@@ -426,14 +441,15 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
         _ => false,
     };
     rig.until_that("waiting", || waiting(&rig, "no CEF")).await;
-    assert_eq!(rig.state(0), Some(State::Loading));
+    let down = Some(State::Failed(Failure::Browser));
+    assert_eq!(rig.state(0), down);
     // It ends by itself.
     let mut host = rig.host().await;
     host.hello().await;
     let (first, ..) = host.opened().await;
     drop(host);
     rig.until_that("ended", || waiting(&rig, "ended")).await;
-    assert_eq!(rig.state(0), Some(State::Crashed));
+    assert_eq!(rig.state(0), down);
     // It says nothing any more.
     let mut host = rig.host().await;
     host.hello().await;
@@ -456,6 +472,27 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
         .await;
     assert_eq!(rig.web.status().starts, 2);
     assert_eq!(rig.ended.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test]
+async fn cef_is_got_as_soon_as_an_item_is_a_page() {
+    let rig = rig(&["https://a.sk/"], &[]).await;
+    let got = || rig.prepared.load(Ordering::Relaxed) == 1;
+    rig.until_that("prepared", got).await;
+    let off = || rig.web.status().host == HostState::Off;
+    rig.until_that("off again, no page is loaded", off).await;
+}
+
+#[tokio::test]
+async fn without_a_page_no_cef_is_got() {
+    let mut rig = rig(&[], &[]).await;
+    assert!(stored::any(&rig.pool).await.is_ok_and(|any| !any));
+    rig.end.send(()).unwrap();
+    timeout(Duration::from_secs(30), &mut rig.task)
+        .await
+        .expect("the task ends")
+        .unwrap();
+    assert_eq!(rig.prepared.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

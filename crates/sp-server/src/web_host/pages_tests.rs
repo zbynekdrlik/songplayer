@@ -281,9 +281,33 @@ fn the_store_edits_and_removes() {
     ready(&mut p, 1, Why::Live(9), 1);
     ready(&mut p, 2, Why::Ahead, 2);
     let two = run_of(&p, 2);
-    p.stored(&BTreeMap::from([(1, page(1)), (7, page(7))]), 3);
+    let read = p.read_begins();
+    p.stored(&BTreeMap::from([(1, page(1)), (7, page(7))]), read, 3);
     assert_eq!(work(&mut p, 3), [Command::Close { page: two }]);
     assert_eq!(ids(&p), [1]);
+}
+
+#[test]
+fn a_read_of_the_store_that_began_before_a_load_changes_nothing_of_it() {
+    let mut p = started();
+    ready(&mut p, 1, Why::Live(9), 1);
+    ready(&mut p, 3, Why::Live(8), 1);
+    let read = p.read_begins();
+    // Edited and opened again, and a new one added, while the store is read.
+    p.load(1, &page(5), Why::Clicked, 2).unwrap();
+    p.load(2, &page(2), Why::Ahead, 2).unwrap();
+    work(&mut p, 2);
+    p.stored(&BTreeMap::from([(1, page(1))]), read, 3);
+    assert!(
+        matches!(work(&mut p, 3)[..], [Command::Close { page }] if page.id == 3),
+        "only what it could know"
+    );
+    assert_eq!(ids(&p), [1, 2]);
+    assert_eq!(p.entries[&1].page.url, page(5).url);
+    let read = p.read_begins();
+    p.stored(&BTreeMap::from([(1, page(1))]), read, 4);
+    assert_eq!(ids(&p), [1]);
+    assert_eq!(p.entries[&1].page.url, page(1).url);
 }
 
 #[test]
@@ -336,14 +360,26 @@ fn a_new_host_opens_every_page_and_the_old_ones_words_are_dropped() {
     assert!(p.take_todo().is_empty(), "no host yet");
     p.tick(LOAD_LIMIT_MS);
     assert_eq!(state(&p, 1), Some(State::Loading), "it waits for the host");
-    p.host_ended(1);
+    let told = |p: &Pages| {
+        let page = p.status(1).remove(0);
+        (page.state, page.reason)
+    };
+    p.host_ended(Some("no CEF".into()), 1);
     assert_eq!(state(&p, 1), Some(State::Loading), "the host did not start");
+    let why = Some("Prehliadač stránok nebeží. (no CEF)".to_string());
+    let down = (State::Failed(Failure::Browser), why);
+    assert_eq!(told(&p), down);
+    p.load(1, &page(1), Why::Clicked, 1).unwrap();
+    assert_eq!(told(&p), down, "asked for again, it is no more there");
     p.host_started(2);
+    assert_eq!(told(&p), (State::Loading, None));
     assert_eq!(work(&mut p, 2).len(), 1);
     let old = run_of(&p, 1);
     p.loaded(old, 200, 3);
-    p.host_ended(4);
-    assert_eq!(state(&p, 1), Some(State::Crashed));
+    p.host_ended(None, 4);
+    assert_eq!(told(&p), (State::Crashed, None));
+    p.host_ended(Some("no CEF".into()), 4);
+    assert_eq!(told(&p), down);
     p.host_started(5);
     assert!(matches!(work(&mut p, 5)[..], [Command::Open { .. }]));
     p.loaded(old, 200, 6);
@@ -403,6 +439,8 @@ fn the_states_and_reasons_have_their_words() {
     assert_eq!(text(-102), "Server odmietol spojenie.");
     assert_eq!(text(-200), text(-299));
     assert_eq!(text(-300), "Stránku sa nepodarilo načítať (chyba -300).");
+    assert_eq!(NoHand::Full.text(), Full.text());
+    assert_eq!(NoHand::Taken.text(), "Otvorená je iná stránka.");
     let this_pc = Failure::Address(WebPageError::ThisPc);
     assert_eq!(this_pc.text(), WebPageError::ThisPc.text());
     assert!(Full.text().contains(&MAX_LOADED.to_string()));
@@ -497,15 +535,91 @@ fn the_program_gets_a_page_only_when_it_is_there() {
     p.tick(300 + 2_000);
     work(&mut p, 2_300);
     p.loading(at, 2_300);
-    p.tick(2_299 + SHOW_LOADING_MS);
+    p.tick(2_300 + 4 * SHOW_LOADING_MS);
+    assert!(!is_open(&p), "nothing has come of it: an empty page");
+    p.committed(at, 30_000);
+    p.tick(29_999 + SHOW_LOADING_MS);
     assert!(!is_open(&p));
-    p.tick(2_300 + SHOW_LOADING_MS);
+    // Another part of it, or a link in it: the document still stands.
+    p.loading(at, 30_000);
+    p.tick(30_000 + SHOW_LOADING_MS);
     assert!(is_open(&p), "one that never ends loading");
-    p.crashed(at, false, 8_000);
+    p.crashed(at, false, 40_000);
     assert!(!is_open(&p));
-    p.loaded(at, 200, 9_000);
-    p.edit(1, &page(5), 9_001);
+    p.tick(41_000);
+    p.tick(41_000 + SHOW_LOADING_MS);
+    assert!(!is_open(&p), "the document before the crash is gone");
+    p.loaded(at, 200, 50_000);
+    p.edit(1, &page(5), 50_001);
     assert!(!is_open(&p), "the old address stays till the new is there");
+}
+
+#[test]
+fn a_page_on_the_wall_is_never_taken_away_for_slowness() {
+    let mut p = started();
+    let is_open = |p: &Pages| p.entries[&1].feed.is_open();
+    p.load(1, &page(1), Why::Live(9), 0).unwrap();
+    work(&mut p, 0);
+    let at = run_of(&p, 1);
+    p.loading(at, 1);
+    p.committed(at, 2);
+    // Its end never comes.
+    for s in 1..=600 {
+        p.tick(s * 1_000);
+        assert_eq!(work(&mut p, 0), [], "not loaded again at {s} s");
+    }
+    assert!(is_open(&p));
+    assert_eq!(state(&p, 1), Some(State::Loading));
+    // Nor does the end of a link that was followed in it.
+    p.loaded(at, 200, 600_000);
+    p.loading(at, 700_000);
+    for s in 700..=900 {
+        p.tick(s * 1_000);
+    }
+    p.committed(at, 900_000);
+    for s in 900..=1_100 {
+        p.tick(s * 1_000);
+    }
+    assert!(is_open(&p));
+    assert_eq!(work(&mut p, 0), []);
+    // One that says it is there although it was not awaited.
+    p.loaded(at, 200, 1_100_000);
+    p.committed(at, 1_100_001);
+    assert_eq!(state(&p, 1), Some(State::Loading));
+}
+
+#[test]
+fn a_slow_page_that_comes_after_its_time_is_not_loaded_again() {
+    let mut p = started();
+    p.load(1, &page(1), Why::Live(9), 0).unwrap();
+    work(&mut p, 0);
+    let at = run_of(&p, 1);
+    p.tick(LOAD_LIMIT_MS);
+    assert_eq!(state(&p, 1), Some(State::Failed(Failure::TimedOut)));
+    p.committed(at, LOAD_LIMIT_MS + 50_000);
+    assert_eq!(state(&p, 1), Some(State::Loading));
+    p.tick(LOAD_LIMIT_MS + 60_000);
+    assert_eq!(work(&mut p, 0), [], "it is coming");
+    assert!(p.entries[&1].feed.is_open());
+}
+
+#[test]
+fn only_a_click_takes_the_hand_from_another_page() {
+    let mut p = started();
+    p.take(1, &page(1), true, 0).unwrap();
+    // The view of what plays, and one that joins again.
+    assert_eq!(p.take(2, &page(2), false, 1), Err(NoHand::Taken));
+    assert_eq!(ids(&p), [1], "nothing is loaded for it");
+    assert_eq!(p.take(1, &page(1), false, 1), Ok(()), "its own page");
+    assert_eq!(p.take(2, &page(2), false, CLICKED_MS), Err(NoHand::Taken));
+    assert_eq!(p.take(2, &page(2), false, 1 + CLICKED_MS), Ok(()), "free");
+    assert_eq!(p.take(1, &page(1), true, 2 + CLICKED_MS), Ok(()));
+    assert!(p.is_clicked(1, 3 + CLICKED_MS));
+    for n in [3, 4] {
+        p.load(n, &kept(n), Why::Ahead, 3).unwrap();
+    }
+    p.load(1, &kept(1), Why::Ahead, 3).unwrap();
+    assert_eq!(p.take(5, &page(5), true, 4), Err(NoHand::Full));
 }
 
 #[test]

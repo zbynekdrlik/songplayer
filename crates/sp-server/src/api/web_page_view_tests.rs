@@ -53,8 +53,11 @@ async fn server() -> (AppState, SocketAddr, i64, Vec<i64>) {
     let route = axum::routing::get(
         |Extract(state): Extract<AppState>,
          Path(at): Path<(i64, i64)>,
+         Query(opened): Query<Opened>,
          headers: HeaderMap,
-         ws: WebSocketUpgrade| async move { upgrade(state, at, &headers, ws, grey).await },
+         ws: WebSocketUpgrade| async move {
+            upgrade(state, at, &opened, &headers, ws, grey).await
+        },
     );
     let app = axum::Router::new()
         .route("/{id}/{item}", route)
@@ -140,7 +143,7 @@ async fn the_newest_picture_comes_when_the_last_one_is_drawn() {
 }
 
 #[tokio::test]
-async fn only_the_page_opened_last_stays_in_the_hand() {
+async fn only_the_page_clicked_last_stays_in_the_hand() {
     let (state, at, id, items) = server().await;
     let url = |item: i64| format!("ws://{at}/{id}/{item}");
     let (mut first, _) = tokio_tungstenite::connect_async(url(items[0]))
@@ -153,11 +156,18 @@ async fn only_the_page_opened_last_stays_in_the_hand() {
     say(&mut first, json!({"type": "sing"})).await;
     say(&mut first, json!({"type": "here"})).await;
     assert_eq!(told(&mut first).await["type"], "page");
-    let (mut second, _) = tokio_tungstenite::connect_async(url(items[1]))
+    let closed = json!({"type": "closed", "reason": "Otvorená je iná stránka."});
+    // One that only follows the program, or joins again, finds it taken.
+    let (mut follows, _) = tokio_tungstenite::connect_async(url(items[1]))
         .await
         .unwrap();
+    assert_eq!(told(&mut follows).await, closed);
+    let status = state.web_host.status();
+    assert_eq!(status.pages.len(), 1, "nothing was loaded for it");
+    assert!(status.pages[0].clicked);
+    let click = format!("{}?click=true", url(items[1]));
+    let (mut second, _) = tokio_tungstenite::connect_async(click).await.unwrap();
     assert_eq!(told(&mut second).await["type"], "page");
-    let closed = json!({"type": "closed", "reason": "Otvorená je iná stránka."});
     let mut last = told(&mut first).await;
     if last["type"] == "page" {
         last = told(&mut first).await;

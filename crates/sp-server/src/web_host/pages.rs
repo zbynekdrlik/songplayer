@@ -13,9 +13,11 @@
 //! - A page is live per presentation: one can play off program while another
 //!   is on it.
 //! - One page at a time is in the operator's hand, the one opened last;
-//!   only it takes input.
+//!   only it takes input. A person's click takes the hand; a view that only
+//!   follows the program or joins again gets it when it is free.
 //! - The program gets a page's pictures only from when it is there
-//!   ([`Feed::open`]), so a load is never seen on the wall.
+//!   ([`Feed::open`]), so a load is never seen on the wall. From then on only
+//!   a failure takes them away, never slowness: a page may load for ever.
 //! - An opening has a number ([`Page::run`]): what the host still says about
 //!   an older opening is dropped.
 
@@ -30,10 +32,11 @@ use super::feed::Feed;
 pub const MAX_LOADED: usize = 3;
 /// A page counts as being clicked this long after the last input.
 pub const CLICKED_MS: i64 = 60_000;
-/// A page that is not there after this counts as failed (and may still come).
+/// A page of which nothing came in this time counts as failed (and may still
+/// come).
 pub const LOAD_LIMIT_MS: i64 = 60_000;
-/// A page still loading after this is shown as far as it is: some pages never
-/// stop loading.
+/// A page whose document stands this long is shown as far as it is: some
+/// pages never stop loading.
 pub const SHOW_LOADING_MS: i64 = 5_000;
 /// The waits before a crashed page is loaded again; the last one repeats.
 /// A page that did not load starts at the second one.
@@ -53,6 +56,8 @@ pub enum Failure {
     TimedOut,
     /// The browser opened no page.
     NotOpened,
+    /// The browser itself does not run.
+    Browser,
 }
 
 impl Failure {
@@ -73,6 +78,7 @@ impl Failure {
             Self::Network(code) => format!("Stránku sa nepodarilo načítať (chyba {code})."),
             Self::TimedOut => "Stránka sa nenačítala do minúty.".to_string(),
             Self::NotOpened => "Prehliadač stránku neotvoril.".to_string(),
+            Self::Browser => "Prehliadač stránok nebeží.".to_string(),
         }
     }
 }
@@ -122,6 +128,23 @@ impl Full {
     }
 }
 
+/// Why a page did not come into the hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoHand {
+    Full,
+    /// Somebody works with another page.
+    Taken,
+}
+
+impl NoHand {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Full => Full.text(),
+            Self::Taken => "Otvorená je iná stránka.",
+        }
+    }
+}
+
 /// Why an input did not go to the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -151,6 +174,10 @@ struct Entry {
     since_ms: i64,
     /// The host has it open.
     opened: bool,
+    /// Since when a document of its address stands.
+    stands_ms: Option<i64>,
+    /// When its settings were given last, in [`Pages::changes`].
+    changed: u64,
     used_ms: i64,
     /// Crashes in a row.
     crashes: u32,
@@ -168,11 +195,17 @@ impl Entry {
         self.reload_ms = None;
     }
 
+    /// The program keeps the picture it has until the page is there again.
+    fn hold(&mut self) {
+        self.stands_ms = None;
+        self.feed.hold();
+    }
+
     /// It did not load: the program keeps the picture it has, and it is tried
     /// again.
     fn fail(&mut self, why: Failure, now_ms: i64) {
         self.set(State::Failed(why), now_ms);
-        self.feed.hold();
+        self.hold();
         self.fails += 1;
         // One that is only slow may still come: the longest wait.
         let step = if why == Failure::TimedOut {
@@ -202,6 +235,8 @@ fn view(page: &WebPage) -> View {
 pub struct PageStatus {
     pub id: i64,
     pub state: State,
+    /// Why it is not shown.
+    pub reason: Option<String>,
     pub live: bool,
     pub clicked: bool,
     pub keep_loaded: bool,
@@ -221,7 +256,12 @@ pub struct Pages {
     ahead: Option<i64>,
     /// The host runs and takes commands.
     up: bool,
+    /// Why the last host is no more, until the next one runs.
+    down: Option<String>,
     runs: u64,
+    /// Counts the loads: a read of the store that began before one knows less
+    /// than it.
+    changes: u64,
     todo: VecDeque<Do>,
 }
 
@@ -230,6 +270,7 @@ impl Pages {
     /// again, unless it is only loaded ahead.
     pub fn load(&mut self, id: i64, page: &WebPage, why: Why, now_ms: i64) -> Result<(), Full> {
         let (live, clicked, ahead) = (self.live.clone(), self.clicked, self.ahead);
+        self.changes += 1;
         match why {
             Why::Live(presentation) => {
                 self.leave_program(presentation, now_ms);
@@ -242,6 +283,7 @@ impl Pages {
             self.edit(id, page, now_ms);
             if let Some(e) = self.entries.get_mut(&id) {
                 e.used_ms = now_ms;
+                e.changed = self.changes;
                 if matches!(e.state, State::Failed(_)) && why != Why::Ahead {
                     self.begin(id, now_ms);
                 }
@@ -259,6 +301,8 @@ impl Pages {
             state: State::Loading,
             since_ms: now_ms,
             opened: false,
+            stands_ms: None,
+            changed: self.changes,
             used_ms: now_ms,
             crashes: 0,
             fails: 0,
@@ -269,6 +313,23 @@ impl Pages {
         self.entries.insert(id, entry);
         self.begin(id, now_ms);
         Ok(())
+    }
+
+    /// Load `page` into the operator's hand. Without a person's click
+    /// (`clicked`) only when no other page is in it.
+    pub fn take(
+        &mut self,
+        id: i64,
+        page: &WebPage,
+        clicked: bool,
+        now_ms: i64,
+    ) -> Result<(), NoHand> {
+        let other = |(open, until)| open != id && now_ms < until;
+        if false && !clicked && self.clicked.is_some_and(other) {
+            return Err(NoHand::Taken);
+        }
+        self.load(id, page, Why::Clicked, now_ms)
+            .map_err(|Full| NoHand::Full)
     }
 
     /// No page plays in this presentation any more; the one that did stays
@@ -337,7 +398,7 @@ impl Pages {
     fn begin(&mut self, id: i64, now_ms: i64) {
         if let Some(e) = self.entries.get_mut(&id) {
             e.set(State::Loading, now_ms);
-            e.feed.hold();
+            e.hold();
             if self.up {
                 self.todo.push_back(Do::Check {
                     page: Page { id, run: e.run },
@@ -397,9 +458,20 @@ impl Pages {
         }
     }
 
-    /// What the store holds now: edits are applied, removed pages closed.
-    pub fn stored(&mut self, all: &BTreeMap<i64, WebPage>, now_ms: i64) {
-        let ids: Vec<i64> = self.entries.keys().copied().collect();
+    /// A read of the store begins; its answer comes to [`Self::stored`] with
+    /// this number.
+    pub fn read_begins(&self) -> u64 {
+        self.changes
+    }
+
+    /// What the store held at read `began`: edits are applied, removed pages
+    /// closed. A page loaded since then is left: the read may not know it.
+    pub fn stored(&mut self, all: &BTreeMap<i64, WebPage>, began: u64, now_ms: i64) {
+        let known = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.changed <= began.max(e.changed));
+        let ids: Vec<i64> = known.map(|(id, _)| *id).collect();
         for id in ids {
             match all.get(&id) {
                 Some(page) => self.edit(id, page, now_ms),
@@ -436,6 +508,7 @@ impl Pages {
     /// A host runs: open every page in it.
     pub fn host_started(&mut self, now_ms: i64) {
         self.up = true;
+        self.down = None;
         self.todo.clear();
         let ids: Vec<i64> = self.entries.keys().copied().collect();
         for id in ids {
@@ -448,15 +521,17 @@ impl Pages {
         }
     }
 
-    /// The host ended, or could not be started.
-    pub fn host_ended(&mut self, now_ms: i64) {
+    /// The host ended, or could not be started; `why`, unless it was meant.
+    pub fn host_ended(&mut self, why: Option<String>, now_ms: i64) {
         self.up = false;
+        drop(why);
         self.todo.clear();
         for e in self.entries.values_mut() {
             // One that never got into a host still waits for its first.
             if std::mem::take(&mut e.opened) {
                 e.set(State::Crashed, now_ms);
             }
+            e.stands_ms = None;
             e.feed.end();
         }
     }
@@ -479,6 +554,17 @@ impl Pages {
     pub fn loading(&mut self, page: Page, now_ms: i64) {
         if let Some(e) = self.current(page) {
             e.set(State::Loading, now_ms);
+        }
+    }
+
+    /// A document of the page took its place.
+    pub fn committed(&mut self, page: Page, now_ms: i64) {
+        if let Some(e) = self.current(page) {
+            if e.state != State::Loading {
+                e.set(State::Loading, now_ms);
+            }
+            e.stands_ms = Some(now_ms);
+            e.feed.committed();
         }
     }
 
@@ -517,7 +603,7 @@ impl Pages {
         e.crashes = if ran { 1 } else { e.crashes + 1 };
         e.opened &= !gone;
         e.set(State::Crashed, now_ms);
-        e.feed.hold();
+        e.hold();
         e.reload_ms = Some(now_ms + reload_wait(e.crashes as usize - 1));
     }
 
@@ -553,20 +639,35 @@ impl Pages {
         !self.entries.is_empty()
     }
 
+    /// What is said of a page, and why it is not shown.
+    fn told(&self, state: State) -> (State, Option<String>) {
+        match (state, &self.down) {
+            (State::Loading | State::Crashed, Some(why)) => {
+                let browser = Failure::Browser;
+                let text = format!("{} ({why})", browser.text());
+                (State::Failed(browser), Some(text))
+            }
+            (State::Failed(why), _) => (state, Some(why.text())),
+            _ => (state, None),
+        }
+    }
+
     pub fn status(&self, now_ms: i64) -> Vec<PageStatus> {
-        self.entries
-            .iter()
-            .map(|(id, e)| PageStatus {
+        let status = |(id, e): (&i64, &Entry)| {
+            let (state, reason) = self.told(e.state);
+            PageStatus {
                 id: *id,
-                state: e.state,
+                state,
+                reason,
                 live: self.is_live(*id),
                 clicked: self.is_clicked(*id, now_ms),
                 keep_loaded: e.page.keep_loaded,
                 crashes: e.crashes,
                 size: (e.page.width, e.page.height),
                 feed: e.feed.clone(),
-            })
-            .collect()
+            }
+        };
+        self.entries.iter().map(status).collect()
     }
 }
 

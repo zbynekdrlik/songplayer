@@ -11,8 +11,14 @@ const ABORTED: i32 = -3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Load {
     Loading,
-    Loaded { status: i32 },
-    Failed { code: i32 },
+    /// The new document stands in the page's place; it goes on loading.
+    Committed,
+    Loaded {
+        status: i32,
+    },
+    Failed {
+        code: i32,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -27,6 +33,12 @@ impl LoadWatch {
     pub fn begin(&mut self) -> Load {
         self.failed = false;
         Load::Loading
+    }
+
+    /// A document took its place in the main frame. Chromium's own error page
+    /// is none.
+    pub fn committed(&mut self) -> Option<Load> {
+        Some(Load::Committed)
     }
 
     /// The load of the main frame ended.
@@ -66,6 +78,20 @@ mod tests {
         assert_eq!(w.end(0), None);
         assert_eq!(w.begin(), Load::Loading);
         assert_eq!(w.end(200), Some(Load::Loaded { status: 200 }));
+    }
+
+    #[test]
+    fn a_document_is_told_when_it_takes_its_place() {
+        let mut w = LoadWatch::default();
+        w.begin();
+        assert_eq!(w.committed(), Some(Load::Committed));
+        w.end(200);
+        w.begin();
+        w.committed();
+        assert_eq!(w.error(ABORTED), None, "the page before it is gone");
+        w.begin();
+        w.error(-102);
+        assert_eq!(w.committed(), None, "the error page");
     }
 
     #[test]

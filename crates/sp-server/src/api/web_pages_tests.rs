@@ -139,9 +139,10 @@ async fn a_failed_and_a_ready_page_say_so() {
         presentation: 2,
         item: 3,
     };
-    let status = |state| PageStatus {
+    let status = |state, reason: Option<String>| PageStatus {
         id: 7,
         state,
+        reason,
         live: true,
         clicked: false,
         keep_loaded: false,
@@ -149,11 +150,14 @@ async fn a_failed_and_a_ready_page_say_so() {
         size: (1920, 1080),
         feed: Default::default(),
     };
-    let failed = page(&status(State::Failed(Failure::TimedOut)), &[of]);
+    let failed = page(
+        &status(State::Failed(Failure::TimedOut), Some("Prečo".into())),
+        &[of],
+    );
     assert_eq!(failed.state, "failed");
-    assert_eq!(failed.reason, Some(Failure::TimedOut.text()));
+    assert_eq!(failed.reason, Some("Prečo".into()));
     assert_eq!((failed.presentation_id, failed.item_id), (Some(2), Some(3)));
-    let ready = page(&status(State::Ready { http_status: 404 }), &[]);
+    let ready = page(&status(State::Ready { http_status: 404 }, None), &[]);
     assert_eq!(ready.http_status, Some(404));
     assert_eq!((ready.reason, ready.item_id), (None, None));
 }

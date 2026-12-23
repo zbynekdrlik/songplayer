@@ -9,6 +9,8 @@
 //!   connection.
 //! - The settings come from the store, read each [`STORED_EVERY`] while a page
 //!   is loaded: an edit is applied and a removed page closed, whoever made it.
+//! - CEF's files are got as soon as an item is a page ([`Launch::prepare`]):
+//!   on the first load the program would wait for 352 MB.
 //! - Nothing waits for a hanging host: no word for [`SILENCE`], or a write it
 //!   does not take in that time, ends it. The next one starts after the wait
 //!   of the ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
@@ -28,12 +30,12 @@ use sp_web::reach::Reach;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
-use super::launch::Setup;
-use super::pages::{Do, Failure, Full, PageStatus, Pages, Refused, Why};
+use super::launch::{BUNDLE_AGAIN, Setup};
+use super::pages::{Do, Failure, Full, NoHand, PageStatus, Pages, Refused, Why};
 use super::proxy::{Guests, Proxy};
 use super::stored;
 use crate::audio_host::restart::after_host_end;
@@ -48,6 +50,8 @@ pub const HELLO_WAIT: Duration = Duration::from_secs(60);
 const QUIT_WAIT: Duration = Duration::from_secs(6);
 const TICK: Duration = Duration::from_millis(250);
 pub const STORED_EVERY: Duration = Duration::from_secs(1);
+/// How often is looked for the first item that is a page.
+const PAGE_ITEMS_EVERY: Duration = Duration::from_secs(10);
 
 /// What the host is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +130,11 @@ impl WebHost {
         })
     }
 
+    /// Load a page into the operator's hand ([`Pages::take`]).
+    pub fn take(&self, id: i64, page: &WebPage, clicked: bool) -> Result<(), NoHand> {
+        self.pages(|p, now| p.take(id, page, clicked, now))
+    }
+
     /// This presentation plays no page any more.
     pub fn leave_program(&self, presentation: i64) {
         self.pages(|p, now| p.leave_program(presentation, now));
@@ -200,6 +209,8 @@ pub trait Launch: Send {
     type Process: Process;
 
     fn setup(&self) -> Setup;
+    /// Get what a start needs from the network, so that no page waits for it.
+    async fn prepare(&mut self) -> Result<(), String>;
     async fn start(&mut self)
     -> Result<Started<Self::Reader, Self::Writer, Self::Process>, String>;
 }
@@ -221,7 +232,8 @@ enum Done {
         url: String,
         result: Result<String, Failure>,
     },
-    Stored(Option<std::collections::BTreeMap<i64, WebPage>>),
+    /// With [`Pages::read_begins`].
+    Stored(u64, Option<std::collections::BTreeMap<i64, WebPage>>),
 }
 
 async fn checked(page: Page, url: String, network: &dyn Network) -> Done {
@@ -236,14 +248,15 @@ async fn checked(page: Page, url: String, network: &dyn Network) -> Done {
     Done::Checked { page, url, result }
 }
 
-async fn stored_pages(pool: &SqlitePool) -> Done {
-    Done::Stored(match stored::all(pool).await {
+async fn stored_pages(pool: &SqlitePool, began: u64) -> Done {
+    let all = match stored::all(pool).await {
         Ok(all) => Some(all),
         Err(e) => {
             warn!(%e, "web host: the pages' settings could not be read - they stay as they are");
             None
         }
-    })
+    };
+    Done::Stored(began, all)
 }
 
 /// One host, from its start to its end.
@@ -289,7 +302,8 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
 
     fn read_store(&mut self) {
         if self.hello && !std::mem::replace(&mut self.reading_store, true) {
-            self.work.push(Box::pin(stored_pages(self.pool)));
+            let began = self.host.lock().pages.read_begins();
+            self.work.push(Box::pin(stored_pages(self.pool, began)));
         }
     }
 
@@ -305,10 +319,10 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
                 }
                 self.host.pages(|p, now| p.checked(page, &url, result, now));
             }
-            Done::Stored(all) => {
+            Done::Stored(began, all) => {
                 self.reading_store = false;
                 if let Some(all) = all {
-                    self.host.pages(|p, now| p.stored(&all, now));
+                    self.host.pages(|p, now| p.stored(&all, began, now));
                 }
             }
         }
@@ -339,6 +353,7 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
             }
             Event::Alive => {}
             Event::Loading { page } => pages(&mut |p, now| p.loading(page, now)),
+            Event::Committed { page } => pages(&mut |p, now| p.committed(page, now)),
             Event::Loaded { page, status } => {
                 info!(page = page.id, status, "web host: a page is there");
                 pages(&mut |p, now| p.loaded(page, status, now));
@@ -516,6 +531,26 @@ fn lost(e: &WireError) -> String {
     }
 }
 
+/// Get CEF once an item is a page. When to look again; `None`: it is there.
+async fn prepared<L: Launch>(host: &WebHost, pool: &SqlitePool, launch: &mut L) -> Option<Instant> {
+    match stored::any(pool).await {
+        Ok(true) => {}
+        Ok(false) => return Some(Instant::now() + PAGE_ITEMS_EVERY),
+        Err(e) => {
+            warn!(%e, "web host: whether an item is a page is not known");
+            return Some(Instant::now() + PAGE_ITEMS_EVERY);
+        }
+    }
+    host.set_host(HostState::Starting);
+    match launch.prepare().await {
+        Ok(()) => None,
+        Err(reason) => {
+            warn!(reason, "web host: CEF is not there yet");
+            Some(Instant::now() + BUNDLE_AGAIN)
+        }
+    }
+}
+
 /// Keep a host running while a page is loaded, until `shutdown`.
 pub async fn run<L: Launch>(
     host: Arc<WebHost>,
@@ -525,11 +560,21 @@ pub async fn run<L: Launch>(
     mut shutdown: broadcast::Receiver<()>,
 ) {
     let mut failures = 0;
+    // When it is looked whether CEF is needed; `None`: it is there.
+    let mut prepare = None::<Instant>;
     loop {
         while !host.wants_host() {
+            if prepare.is_some_and(|at| Instant::now() >= at) {
+                prepare = tokio::select! {
+                    next = prepared(&host, &pool, &mut launch) => next,
+                    _ = shutdown.recv() => return,
+                };
+            }
             host.set_host(HostState::Off);
             tokio::select! {
                 _ = host.wake.notified() => {}
+                () = async { sleep_until(prepare.unwrap_or_else(Instant::now)).await },
+                    if prepare.is_some() => {}
                 _ = shutdown.recv() => return,
             }
         }
@@ -557,8 +602,12 @@ pub async fn run<L: Launch>(
             }
             Err(e) => End::Failed(e),
         };
+        let why = match &end {
+            End::Failed(reason) => Some(reason.clone()),
+            End::Idle | End::Shutdown => None,
+        };
         let now = host.now_ms();
-        host.lock().pages.host_ended(now);
+        host.lock().pages.host_ended(why, now);
         let reason = match end {
             End::Shutdown => return,
             End::Idle => {

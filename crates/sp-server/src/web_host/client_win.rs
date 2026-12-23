@@ -166,6 +166,10 @@ impl Launch for Launcher {
         }
     }
 
+    async fn prepare(&mut self) -> Result<(), String> {
+        self.bundle().await.map(drop)
+    }
+
     async fn start(
         &mut self,
     ) -> Result<Started<Self::Reader, Self::Writer, Self::Process>, String> {
