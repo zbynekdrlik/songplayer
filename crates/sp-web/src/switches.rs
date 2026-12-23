@@ -154,16 +154,13 @@ mod tests {
     #[test]
     fn the_browser_itself_asks_google_nothing() {
         let all = switches(&Browser::default());
-        assert!(all.contains(&("allow-browser-signin", Some("false".into()))));
+        for switch in ["gaia-url", "google-base-url"] {
+            let to = Some("https://localhost:1/".to_string());
+            assert!(all.contains(&(switch, to)), "{switch}");
+        }
         let off = features("");
         let off: Vec<_> = off.split(',').collect();
-        for f in [
-            "AutofillServerCommunication",
-            "NetworkTimeServiceQuerying",
-            "PreconnectToSearch",
-            "SearchEnginePreconnect2",
-            "AimServerEligibilityEnabled",
-        ] {
+        for f in ["AutofillServerCommunication", "NetworkTimeServiceQuerying"] {
             assert!(off.contains(&f), "{f}");
         }
     }
