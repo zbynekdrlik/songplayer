@@ -132,6 +132,21 @@ async fn a_tap_plays_a_page_and_the_next_one_is_loaded_ahead() {
 }
 
 #[tokio::test]
+async fn an_item_without_files_that_is_no_page_says_so() {
+    let rig = rig().await;
+    let video: i64 = sqlx::query_scalar(
+        "INSERT INTO videos (playlist_id, youtube_id, normalized) \
+         VALUES (?, 'up000000002', 0) RETURNING id",
+    )
+    .bind(rig.id)
+    .fetch_one(&rig.engine.pool)
+    .await
+    .unwrap();
+    let none = rig.engine.look_up(rig.id, video, Some(rig.items[0].0));
+    assert!(matches!(none.await, Err(NoMedia::NoFiles)));
+}
+
+#[tokio::test]
 async fn a_page_is_left_when_nothing_of_it_plays_and_comes_back() {
     let mut rig = rig().await;
     rig.tap(1).await;

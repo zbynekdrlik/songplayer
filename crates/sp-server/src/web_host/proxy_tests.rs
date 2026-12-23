@@ -401,6 +401,29 @@ async fn a_small_packet_is_sent_at_once() {
     assert!(stream.nodelay().unwrap());
 }
 
+#[tokio::test]
+async fn a_side_ends_when_nothing_more_comes() {
+    let (one_ended, moved) = (AtomicBool::new(false), AtomicU64::new(0));
+    let heard = Heard {
+        one_ended: &one_ended,
+        moved: &moved,
+    };
+    let mut said = &b"abc"[..];
+    let mut side = Watched(&mut said, heard);
+    // The room holds something of before.
+    let mut room = [0; 8];
+    let mut room = ReadBuf::new(&mut room);
+    room.put_slice(b"xy");
+    for (ended, all) in [(false, &b"xyabc"[..]), (true, &b"xyabc"[..])] {
+        std::future::poll_fn(|cx| Pin::new(&mut side).poll_read(cx, &mut room))
+            .await
+            .unwrap();
+        assert_eq!(room.filled(), all);
+        assert_eq!(one_ended.load(Ordering::Relaxed), ended);
+        assert_eq!(moved.load(Ordering::Relaxed), 3);
+    }
+}
+
 #[test]
 fn only_the_first_stranger_is_logged() {
     let seen = AtomicBool::new(false);

@@ -400,7 +400,8 @@ fn a_new_host_opens_every_page_and_the_old_ones_words_are_dropped() {
     assert_eq!(state(&p, 1), Some(State::Loading));
     let new = run_of(&p, 1);
     p.not_opened(new, 7);
-    assert_eq!(state(&p, 1), Some(State::Failed(Failure::NotOpened)));
+    let failed = State::Failed(Failure::NotOpened);
+    assert_eq!(told(&p), (failed, Some(Failure::NotOpened.text())));
     p.load(1, &page(1), Why::Live(9), 8).unwrap();
     assert!(matches!(work(&mut p, 8)[..], [Command::Open { .. }]));
 }

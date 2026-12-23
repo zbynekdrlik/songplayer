@@ -52,6 +52,18 @@ fn pictures(feed: &Arc<Feed>) -> (Pictures, mpsc::Receiver<i64>, mpsc::Sender<bo
     (Pictures::of(feed.clone(), Place::Fit, reader), asked, go)
 }
 
+#[test]
+fn a_rest_lasts_unless_the_producer_goes() {
+    let shared = Shared::default();
+    let (start, time) = (Instant::now(), Duration::from_millis(60));
+    assert!(shared.rest(time));
+    assert!(start.elapsed() >= time, "{:?}", start.elapsed());
+    shared.lock().stop = true;
+    let start = Instant::now();
+    assert!(!shared.rest(WAIT));
+    assert!(start.elapsed() < WAIT);
+}
+
 fn number(held: Option<Held>) -> Option<u8> {
     held.map(|held| match &held.video {
         Picture::Cpu(nv12) => nv12[0],
