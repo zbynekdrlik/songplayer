@@ -9,12 +9,14 @@
 //! the check. What the browser sends is not kept or logged but for the names
 //! of refused servers.
 //!
-//! It listens on loopback, and only while a host runs. WebRTC's own media
+//! It listens on loopback, only while a host runs, and serves only the
+//! processes of that host ([`Guests`]). WebRTC's own media
 //! (UDP) does not go through a proxy.
 
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -67,6 +69,8 @@ pub struct Proxy {
 struct Way {
     network: &'static dyn Network,
     guests: Guests,
+    /// One that is not the browser was refused: said once.
+    stranger: AtomicBool,
     /// Why a server (`name:port`) could not be reached the last time.
     failed: Mutex<HashMap<String, Failure>>,
     /// Closed when the proxy is gone.
@@ -88,6 +92,7 @@ impl Proxy {
         let way = Arc::new(Way {
             network,
             guests,
+            stranger: AtomicBool::new(false),
             failed: Mutex::default(),
             gone,
         });
@@ -124,8 +129,11 @@ async fn listen(listener: TcpListener, way: Arc<Way>) {
     }
 }
 
-/// One connection of the browser.
+/// One connection of the browser. Another program's is closed without a word.
 async fn serve(browser: TcpStream, way: Arc<Way>) {
+    if !way.is_guest(&browser) {
+        return;
+    }
     quick(&browser);
     let answer = service_fn(|request| answer(request, way.clone()));
     let served = hyper::server::conn::http1::Builder::new()
@@ -242,6 +250,22 @@ fn quick(stream: &TcpStream) {
 }
 
 impl Way {
+    fn is_guest(&self, browser: &TcpStream) -> bool {
+        let ends = browser
+            .peer_addr()
+            .and_then(|from| Ok((from, browser.local_addr()?)));
+        let known = ends
+            .map_err(|e| e.to_string())
+            .and_then(|(from, to)| (self.guests)(from, to));
+        if known != Ok(true) && !self.stranger.swap(true, Ordering::Relaxed) {
+            warn!(
+                ?known,
+                "web proxy: a connection is not the browser's - refused"
+            );
+        }
+        known == Ok(true)
+    }
+
     /// Run `work` until it is done or the proxy is gone.
     fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
         let mut gone = self.gone.clone();
