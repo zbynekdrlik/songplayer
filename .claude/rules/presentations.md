@@ -283,10 +283,23 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   `web_host::tests::SHOWS_PAGES` in its own thread.
 - A page plays through `playback::page_producer`, not a decoder: it never
   ends, has no place to seek to, and its pictures wait as long as its sound
-  is buffered (`SOUND_TARGET_S`). Change one and the lip sync goes.
-- A page is live per presentation, but in ONE hand: `Why::Clicked` takes it
-  from every other page, and an input to any other is refused. The view's
-  socket keeps the hand while it is open; the API's `open` for a minute.
+  is buffered (`SOUND_TARGET_S`, at most `SOUND_MOST_S` = the longest line of
+  pictures). Change one and the lip sync goes. `PlaybackEngine::seek` leaves
+  a playing page alone.
+- The producer never waits for the graphics card: `page_pictures` reads on a
+  thread of its own, or a stall of the card is a gap in the sound.
+- A page on the wall is taken off only by a failure, never for slowness: its
+  60 s count only until its document came. `Event::Committed` (never for
+  Chromium's error page) says that it did; `Feed::for_program` gives nothing
+  painted before it, since CEF paints white or the error page there. A view
+  of the page in the dashboard does show that (`Feed::shown`).
+- A page is live per presentation, but in ONE hand, and an input to any other
+  is refused. Only a person's click takes it from another page (the view's
+  `?click=true`, the API's `open`); a view that follows the program or joins
+  again gets it when it is free. The view's socket keeps the hand while it
+  is open; the API's `open` for a minute.
+- CEF (352 MB) is fetched as soon as any item is a page, not at the first
+  play.
 - The browser's one way to the network is `web_host/proxy.rs`: it looks a
   name up once per connection, judges it and dials that very address. Never
   give the browser another way (a bypass list, a check before its own lookup):
@@ -297,8 +310,11 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
 - The installer brings `sp-web-host.dll`, never a file of CEF.
-- SongPlayer runs in the HIGH class: a thread that packs pictures for a
-  browser lowers itself (`web_host/view.rs`), or it stands above Arena.
+- SongPlayer runs in the HIGH class, where even `THREAD_PRIORITY_LOWEST` is
+  11, above Arena's 8. Only the background mode (`sp_web::win::in_background`)
+  goes below it, and only around the JPEG: never while the page's texture is
+  held, or the page host waits too. All views share one thread
+  (`WebHost::eyes`).
 - What the two do together on Windows is tried by
   `examples/web_host_selftest` in `web-host.yml`, never by `Build (Windows)`.
 - A CEF handler method that is not written is not CEF's own default: the `cef`
@@ -307,4 +323,5 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
   zoom, which all pages of one host name would share.
 - An edit reaches a loaded page through the client's read of `web_pages` each
-  second, never through a call in a handler.
+  second, never through a call in a handler. A read that began before a page
+  was opened or changed says nothing about it (`Pages::read_begins`).
