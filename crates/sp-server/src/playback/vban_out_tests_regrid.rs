@@ -471,7 +471,7 @@ fn the_clock_tells_how_far_a_date_step_moved_it() {
     let clk = VirtualClock::new(0);
     let wall = WallClock::with_fleet(Box::new(clk.clone()), Arc::new(FleetShift::default()));
     let mut clock = WallVbanClock::slewing(wall);
-    let mut pass = |clock: &mut WallVbanClock| {
+    let pass = |clock: &mut WallVbanClock| {
         for _ in 0..300 {
             clk.advance_ns(33_333_333);
             clock.now_100ns();
