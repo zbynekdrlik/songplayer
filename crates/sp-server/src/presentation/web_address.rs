@@ -104,12 +104,27 @@ pub async fn find(host: &str, network: &dyn Network) -> Result<Vec<IpAddr>, Addr
 /// Loopback, "this host" (0.x.x.x, ::), link-local or one of `own`, also
 /// when an IPv4 address is written as an IPv6 one.
 fn is_here(ip: IpAddr, own: &[IpAddr]) -> bool {
-    let ip = ip.to_canonical();
+    let ip = as_ipv4(ip);
     let special = match ip {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0,
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
     };
     special || own.iter().any(|own| own.to_canonical() == ip)
+}
+
+/// The IPv4 address an IPv6 one leads to: `::ffff:a.b.c.d`, the old
+/// `::a.b.c.d`, a NAT64 gateway's `64:ff9b::a.b.c.d` and 6to4 (`2002:`).
+fn as_ipv4(ip: IpAddr) -> IpAddr {
+    let ip = ip.to_canonical();
+    let IpAddr::V6(v6) = ip else { return ip };
+    let from = match v6.segments() {
+        [0, 0, 0, 0, 0, 0, high, _] if high != 0 => 12,
+        [0x64, 0xff9b, 0, 0, 0, 0, ..] => 12,
+        [0x2002, ..] => 2,
+        _ => return ip,
+    };
+    let all = v6.octets();
+    IpAddr::from([all[from], all[from + 1], all[from + 2], all[from + 3]])
 }
 
 #[cfg(test)]
