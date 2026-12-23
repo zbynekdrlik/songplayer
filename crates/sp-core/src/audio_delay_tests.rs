@@ -190,3 +190,14 @@ fn the_dante_latency_hint_says_when_the_sound_moves() {
     let old = dante_latency_hint_sk(true);
     assert!(old.contains("sa dá zmeniť, až keď"), "{old}");
 }
+
+#[test]
+fn a_settings_patch_keeps_every_value_but_the_older_versions_keys() {
+    assert_eq!(checked("ndi_gain_db", "-6").as_deref(), Ok("-6"));
+    assert_eq!(checked(SETTING_AUDIO_OUTPUTS, "[]").as_deref(), Ok("[]"));
+    for key in [LEGACY_AUDIO_OUTPUTS_KEY, LEGACY_LOW_LATENCY_KEY] {
+        let refused = checked(key, "[]").unwrap_err();
+        assert!(refused.starts_with(key), "{refused}");
+        assert!(refused.contains(SETTING_AUDIO_OUTPUTS), "{refused}");
+    }
+}

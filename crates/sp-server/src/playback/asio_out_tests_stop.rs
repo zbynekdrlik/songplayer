@@ -223,3 +223,15 @@ fn the_fade_out_never_holds_the_driver_long() {
     assert_eq!(took(120.0, 90, false, Then::Plays), 0);
     assert_eq!(took(120.0, 0, true, Then::Plays), 0);
 }
+
+/// A card is dead after two of its callbacks and five polls (10 ms each)
+/// without a frame taken, counted in whole polls.
+#[test]
+fn a_dead_card_is_given_two_callbacks_and_five_polls() {
+    // 2 callbacks of 128 at 96 kHz are 2.7 ms; of 2 048 at 48 kHz 85.3 ms.
+    for (card, polls) in [((96_000.0, 128, 128), 6), ((48_000.0, 2_048, 128), 14)] {
+        let scene = stopped(card, 120.0, 12, true, Then::Dead);
+        let took = (scene.closed_at - scene.stopped_at) / MS;
+        assert_eq!(took, 10 * polls, "{card:?}");
+    }
+}

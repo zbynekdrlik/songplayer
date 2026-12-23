@@ -192,16 +192,14 @@ impl Conversion {
             }
         }
         let want = self.out_frames * VBAN_CHANNELS;
-        if self.fifo.len() < want {
-            // The converter's first call gives a few frames under a
-            // block (4 at 96 kHz); the FIFO starts empty, so that shortfall
-            // is put in front once, as silence, and counted in the delay.
-            let missing = want - self.fifo.len();
-            for _ in 0..missing {
-                self.fifo.push_front(0.0);
-            }
-            self.topped_up += missing / VBAN_CHANNELS;
+        // The converter's first call gives a few frames under a block (4 at
+        // 96 kHz); the FIFO starts empty, so that shortfall is put in front
+        // once, as silence, and counted in the delay.
+        let missing = want.saturating_sub(self.fifo.len());
+        for _ in 0..missing {
+            self.fifo.push_front(0.0);
         }
+        self.topped_up += missing / VBAN_CHANNELS;
         for (o, x) in self.out.iter_mut().zip(self.fifo.drain(..want)) {
             *o = x;
         }

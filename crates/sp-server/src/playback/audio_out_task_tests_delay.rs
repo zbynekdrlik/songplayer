@@ -114,3 +114,32 @@ async fn the_first_pass_moves_the_list_and_runs_it_so() {
     };
     assert!(Arc::ptr_eq(a, b));
 }
+
+/// The delays are moved only once the list they stand in was written: a
+/// migration that failed leaves both for the next pass.
+#[tokio::test]
+async fn the_move_waits_for_a_migration_that_failed() {
+    let pool = pool().await;
+    for (k, v) in [("vban_enabled", "true"), ("vban_targets", "127.0.0.1:6980")] {
+        set_setting(&pool, k, v).await.unwrap();
+    }
+    // Only the list the migration writes is refused; the rest can be read.
+    sqlx::query(
+        "CREATE TRIGGER no_list BEFORE INSERT ON settings WHEN NEW.key = 'audio_outputs' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let outputs = AudioOutputs::new();
+    let mut state = TaskState::default();
+    tick(&pool, &outputs, &mut state, &|_, _| {}).await;
+    assert_eq!((state.migrated, state.seeded), (false, false));
+    sqlx::query("DROP TRIGGER no_list")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tick(&pool, &outputs, &mut state, &|_, _| {}).await;
+    assert_eq!((state.migrated, state.seeded), (true, true));
+    assert_eq!(outputs.running().len(), 1);
+}
