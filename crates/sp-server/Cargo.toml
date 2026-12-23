@@ -50,6 +50,11 @@ regex = { workspace = true }
 rand = { workspace = true }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 urlencoding = "2"
+# #415: the proxy the web pages' browser goes through (`web_host/proxy.rs`).
+# The HTTP that axum and reqwest are built on, already in the lock.
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 socket2 = "0.6.3"
 tempfile = "3.27.0"
 # #15 part 2 live video preview. Pure-Rust JPEG encoder for the low-res

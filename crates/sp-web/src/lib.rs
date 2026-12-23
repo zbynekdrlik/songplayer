@@ -6,12 +6,11 @@
 //! - `reach`: which addresses of this PC no page may open;
 //! - `roles`: what a process of the browser is;
 //! - `protocol`: what SongPlayer and the host say to each other over the pipe;
-//! - `gate`, `load_watch`, `slots`: the host's decisions that need no CEF;
+//! - `load_watch`, `slots`: the host's decisions that need no CEF;
 //! - `zoom`: a page's size and points under its own zoom;
 //! - `win`: the contained start (Job object, a token without admin rights).
 
 pub mod bundle;
-pub mod gate;
 pub mod load_watch;
 pub mod protocol;
 pub mod reach;

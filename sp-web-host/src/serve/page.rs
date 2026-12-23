@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use cef::*;
 use sp_web::load_watch::{Load, LoadWatch};
 use sp_web::protocol::{Event, MAX_SOUND_FRAMES, Page, Sound, View};
+use sp_web::reach;
 use sp_web::win::clock::now_100ns;
 
 use super::host::{Host, lock};
@@ -54,13 +55,18 @@ impl Tab {
         *lock(&self.view) = view;
     }
 
-    fn tell(&self, load: Option<Load>) {
+    /// `address`: what was loaded, for a failure.
+    fn tell(&self, load: Option<Load>, address: &str) {
         let page = self.page;
         self.host.out.event(&match load {
             None => return,
             Some(Load::Loading) => Event::Loading { page },
             Some(Load::Loaded { status }) => Event::Loaded { page, status },
-            Some(Load::Failed { code }) => Event::LoadFailed { page, code },
+            Some(Load::Failed { code }) => Event::LoadFailed {
+                page,
+                code,
+                server: reach::server(address),
+            },
         });
     }
 
@@ -224,7 +230,7 @@ wrap_load_handler! {
         ) {
             if frame.is_some_and(|f| f.is_main() == 1) {
                 let load = lock(&self.tab.load).end(http_status_code);
-                self.tab.tell(load);
+                self.tab.tell(load, "");
             }
         }
 
@@ -234,11 +240,12 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             error_code: Errorcode,
             _error_text: Option<&CefString>,
-            _failed_url: Option<&CefString>,
+            failed_url: Option<&CefString>,
         ) {
             if frame.is_some_and(|f| f.is_main() == 1) {
                 let load = lock(&self.tab.load).error(error_code.get_raw());
-                self.tab.tell(load);
+                let address = failed_url.map(CefString::to_string).unwrap_or_default();
+                self.tab.tell(load, &address);
             }
         }
     }
@@ -254,13 +261,18 @@ wrap_request_handler! {
             &self,
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
+            request: Option<&mut Request>,
             _user_gesture: c_int,
             _is_redirect: c_int,
         ) -> c_int {
+            let address = request.map(|r| CefString::from(&r.url()).to_string());
+            if !address.is_some_and(|a| reach::is_page(&a)) {
+                self.tab.refused("an address that is not of the web");
+                return 1;
+            }
             if frame.is_some_and(|f| f.is_main() == 1) {
                 let load = lock(&self.tab.load).begin();
-                self.tab.tell(Some(load));
+                self.tab.tell(Some(load), "");
             }
             0
         }
@@ -275,8 +287,7 @@ wrap_request_handler! {
             _request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut c_int>,
         ) -> Option<ResourceRequestHandler> {
-            let page = Some(self.tab.page);
-            Some(Guard::new(self.tab.host.clone(), page))
+            Some(NoPrograms::new())
         }
 
         fn on_render_process_terminated(
@@ -295,30 +306,10 @@ wrap_request_handler! {
     }
 }
 
-// Every request, each redirect too, waits here for its server's check.
 wrap_resource_request_handler! {
-    struct Guard {
-        host: Arc<Host>,
-        page: Option<Page>,
-    }
+    struct NoPrograms;
 
     impl ResourceRequestHandler {
-        fn on_before_resource_load(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            callback: Option<&mut Callback>,
-        ) -> ReturnValue {
-            let Some(request) = request else {
-                return ReturnValue::CANCEL;
-            };
-            let address = CefString::from(&request.url()).to_string();
-            let is_main = request.resource_type() == ResourceType::MAIN_FRAME;
-            let main = self.page.filter(|_| is_main);
-            self.host.request(&address, main, callback.cloned())
-        }
-
         /// No program of the PC is started for an address (`mailto:`).
         fn on_protocol_execution(
             &self,
@@ -330,32 +321,6 @@ wrap_resource_request_handler! {
             if let Some(allow) = allow_os_execution {
                 *allow = 0;
             }
-        }
-    }
-}
-
-/// For the requests that belong to no page (a service worker).
-pub fn nobodys_requests(host: Arc<Host>) -> RequestContextHandler {
-    Workers::new(host)
-}
-
-wrap_request_context_handler! {
-    struct Workers {
-        host: Arc<Host>,
-    }
-
-    impl RequestContextHandler {
-        fn resource_request_handler(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
-            _is_navigation: c_int,
-            _is_download: c_int,
-            _request_initiator: Option<&CefString>,
-            _disable_default_handling: Option<&mut c_int>,
-        ) -> Option<ResourceRequestHandler> {
-            Some(Guard::new(self.host.clone(), None))
         }
     }
 }

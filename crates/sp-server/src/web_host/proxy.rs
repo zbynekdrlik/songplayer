@@ -1,0 +1,323 @@
+//! The page host's only way to the network (#415). The browser is told to use
+//! this HTTP proxy for everything it opens: pages, their parts, each redirect,
+//! `fetch`, service workers and WebSockets.
+//!
+//! For each connection the server's name is looked up here, once, judged by
+//! `presentation::web_address` with this PC's addresses of that moment, and
+//! the very addresses that were judged are dialled. So no name can lead to
+//! this PC between the check and the use, and nothing asks the network past
+//! the check. What the browser sends is not kept or logged but for the names
+//! of refused servers.
+//!
+//! It listens on loopback, and only while a host runs. WebRTC's own media
+//! (UDP) does not go through a proxy.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use futures::stream::{FuturesUnordered, StreamExt};
+use http_body_util::{Either, Empty};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode, Uri};
+use hyper_util::rt::TokioIo;
+use tokio::io::copy_bidirectional_with_sizes;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::time::{sleep, timeout};
+use tracing::{debug, warn};
+
+use super::pages::Failure;
+use crate::presentation::web_address::{AddressError, Network, find};
+
+/// How long a server may take to answer the first call.
+const DIAL_WAITS: Duration = Duration::from_secs(10);
+/// A name's next address is tried this long after the one before it.
+const NEXT_ADDRESS: Duration = Duration::from_millis(250);
+/// Servers whose failure is remembered.
+const MAX_FAILED: usize = 200;
+const TUNNEL_BUFFER: usize = 64 * 1024;
+
+/// Chromium's codes (net_error_list.h) for what happened to a connection.
+const NO_NETWORK: i32 = -106;
+const REFUSED: i32 = -102;
+const NO_ANSWER: i32 = -118;
+const NOT_CONNECTED: i32 = -104;
+/// What the browser says when this proxy gave it no connection: for a tunnel
+/// and for a plain request.
+const TUNNEL_FAILED: i32 = -111;
+const NO_REPLY: i32 = -324;
+
+/// The running proxy. Dropping it ends it with all its connections.
+pub struct Proxy {
+    port: u16,
+    way: Arc<Way>,
+    _alive: watch::Sender<()>,
+}
+
+/// The way out, shared by all connections.
+struct Way {
+    network: &'static dyn Network,
+    /// Why a server (`name:port`) could not be reached the last time.
+    failed: Mutex<HashMap<String, Failure>>,
+    /// Closed when the proxy is gone.
+    gone: watch::Receiver<()>,
+}
+
+type Body = Either<Incoming, Empty<Bytes>>;
+
+/// The browser gets no answer; its connection is closed.
+#[derive(Debug, thiserror::Error)]
+#[error("no answer")]
+struct Unanswered;
+
+impl Proxy {
+    pub async fn start(network: &'static dyn Network) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        let (alive, gone) = watch::channel(());
+        let way = Arc::new(Way {
+            network,
+            failed: Mutex::default(),
+            gone,
+        });
+        way.spawn(listen(listener, way.clone()));
+        Ok(Self {
+            port,
+            way,
+            _alive: alive,
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Why a page of `server` (`name:port`) did not load, when the browser
+    /// says `code`.
+    pub fn why(&self, server: &str, code: i32) -> Failure {
+        let ours = matches!(code, TUNNEL_FAILED | NO_REPLY);
+        let known = self.way.failed().get(server).copied();
+        known.filter(|_| ours).unwrap_or(Failure::Network(code))
+    }
+}
+
+async fn listen(listener: TcpListener, way: Arc<Way>) {
+    loop {
+        match listener.accept().await {
+            Ok((browser, _)) => way.spawn(serve(browser, way.clone())),
+            Err(e) => {
+                warn!(%e, "web proxy: a connection was not taken");
+                sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+/// One connection of the browser.
+async fn serve(browser: TcpStream, way: Arc<Way>) {
+    quick(&browser);
+    let answer = service_fn(|request| answer(request, way.clone()));
+    let served = hyper::server::conn::http1::Builder::new()
+        .preserve_header_case(true)
+        .serve_connection(TokioIo::new(browser), answer)
+        .with_upgrades();
+    if let Err(e) = served.await {
+        debug!(%e, "web proxy: a connection of the browser ended");
+    }
+}
+
+async fn answer(request: Request<Incoming>, way: Arc<Way>) -> Result<Response<Body>, Unanswered> {
+    if request.method() == Method::CONNECT {
+        let status = match target(request.uri(), None) {
+            None => StatusCode::BAD_REQUEST,
+            Some((host, port)) => match way.reach(host, port).await {
+                Some(server) => {
+                    way.spawn(tunnel(request, server));
+                    StatusCode::OK
+                }
+                None => StatusCode::BAD_GATEWAY,
+            },
+        };
+        let mut response = Response::new(Either::Right(Empty::new()));
+        *response.status_mut() = status;
+        return Ok(response);
+    }
+    forward(request, &way).await.ok_or(Unanswered)
+}
+
+/// The server a request is for. Only `http` comes outside of a tunnel, and a
+/// request without a server is for this proxy itself: not answered.
+fn target(uri: &Uri, plain: Option<u16>) -> Option<(&str, u16)> {
+    if plain.is_some() && uri.scheme_str() != Some("http") {
+        return None;
+    }
+    Some((uri.host()?, uri.port_u16().or(plain)?))
+}
+
+/// Everything in both directions, until both have ended.
+async fn tunnel(request: Request<Incoming>, mut server: TcpStream) {
+    let ended = match hyper::upgrade::on(request).await {
+        Ok(browser) => {
+            let mut browser = TokioIo::new(browser);
+            let sizes = TUNNEL_BUFFER;
+            copy_bidirectional_with_sizes(&mut browser, &mut server, sizes, sizes)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    if let Err(e) = ended {
+        debug!(e, "web proxy: a tunnel broke");
+    }
+}
+
+/// One plain request, on a connection of its own.
+async fn forward(mut request: Request<Incoming>, way: &Way) -> Option<Response<Body>> {
+    let uri = request.uri().clone();
+    let (host, port) = target(&uri, Some(80))?;
+    let server = way.reach(host, port).await?;
+    let broke = |e: hyper::Error| debug!(%e, "web proxy: a plain request broke");
+    let (mut send, connection) = hyper::client::conn::http1::Builder::new()
+        .preserve_header_case(true)
+        .handshake(TokioIo::new(server))
+        .await
+        .map_err(broke)
+        .ok()?;
+    way.spawn(async move {
+        if let Err(e) = connection.await {
+            debug!(%e, "web proxy: a server's connection broke");
+        }
+    });
+    // The server is asked as if by the browser itself: a path, no proxy.
+    let path = uri.path_and_query().map_or("/", |p| p.as_str());
+    *request.uri_mut() = path.parse().ok()?;
+    own_connection(request.headers_mut());
+    if !request.headers().contains_key(header::HOST) {
+        let host = HeaderValue::from_str(uri.authority()?.as_str()).ok()?;
+        request.headers_mut().insert(header::HOST, host);
+    }
+    let mut response = send.send_request(request).await.map_err(broke).ok()?;
+    own_connection(response.headers_mut());
+    Some(response.map(Either::Left))
+}
+
+/// Without the headers that speak of one connection only.
+fn own_connection(headers: &mut HeaderMap) {
+    let named: Vec<String> = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(',').map(|n| n.trim().to_ascii_lowercase()))
+        .collect();
+    for name in named {
+        headers.remove(name);
+    }
+    for name in [
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authorization",
+        "upgrade",
+    ] {
+        headers.remove(name);
+    }
+}
+
+fn quick(stream: &TcpStream) {
+    if let Err(e) = stream.set_nodelay(true) {
+        debug!(%e, "web proxy: TCP_NODELAY");
+    }
+}
+
+impl Way {
+    /// Run `work` until it is done or the proxy is gone.
+    fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut gone = self.gone.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = gone.changed() => {}
+                () = work => {}
+            }
+        });
+    }
+
+    fn failed(&self) -> std::sync::MutexGuard<'_, HashMap<String, Failure>> {
+        self.failed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A connection to `host`, unless it is this PC.
+    async fn reach(&self, host: &str, port: u16) -> Option<TcpStream> {
+        let result = match find(host, self.network).await {
+            Ok(found) => self.dial(&found, port).await,
+            Err(AddressError::Refused(why)) => Err(Failure::Address(why)),
+            Err(e @ AddressError::Own(_)) => {
+                warn!(%e, "web proxy: a server could not be checked - refused");
+                Err(Failure::Unchecked)
+            }
+        };
+        let server = format!("{}:{port}", host.to_ascii_lowercase());
+        let mut failed = self.failed();
+        match result {
+            Ok(stream) => {
+                failed.remove(&server);
+                quick(&stream);
+                Some(stream)
+            }
+            Err(why) => {
+                if failed.len() >= MAX_FAILED {
+                    failed.clear();
+                }
+                // Said once, not at each try. A server's name, never the
+                // address of a page: that can hold a password.
+                if failed.insert(server.clone(), why) != Some(why) {
+                    warn!(server, ?why, "web proxy: a server is not reached");
+                }
+                None
+            }
+        }
+    }
+
+    /// The first of the addresses that answers.
+    async fn dial(&self, found: &[IpAddr], port: u16) -> Result<TcpStream, Failure> {
+        let mut tries: FuturesUnordered<_> = (0u32..)
+            .zip(found)
+            .map(|(n, ip)| async move {
+                sleep(NEXT_ADDRESS * n).await;
+                self.network.connect(SocketAddr::new(*ip, port)).await
+            })
+            .collect();
+        let first = async {
+            let mut last = io::Error::from(io::ErrorKind::NotFound);
+            while let Some(result) = tries.next().await {
+                match result {
+                    Ok(stream) => return Ok(stream),
+                    Err(e) => last = e,
+                }
+            }
+            Err(last)
+        };
+        match timeout(DIAL_WAITS, first).await {
+            Ok(result) => result.map_err(|e| Failure::Network(code(&e))),
+            Err(_) => Err(Failure::Network(NO_ANSWER)),
+        }
+    }
+}
+
+fn code(e: &io::Error) -> i32 {
+    match e.kind() {
+        io::ErrorKind::ConnectionRefused => REFUSED,
+        io::ErrorKind::TimedOut => NO_ANSWER,
+        io::ErrorKind::NetworkUnreachable | io::ErrorKind::NetworkDown => NO_NETWORK,
+        _ => NOT_CONNECTED,
+    }
+}
+
+#[cfg(test)]
+#[path = "proxy_tests.rs"]
+mod tests;

@@ -20,6 +20,9 @@ pub enum Gpu {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Browser {
     pub reach: Reach,
+    /// The HTTP proxy on 127.0.0.1 for everything that is opened, this PC's
+    /// own names too. None: the pages go to the network by themselves.
+    pub proxy: Option<u16>,
     pub gpu: Gpu,
     /// Let Chromium open the PC's sound device. Off: it gets no device at
     /// all, and the page's sound exists only in the host's callback.
@@ -63,11 +66,19 @@ pub fn switches(cfg: &Browser) -> Vec<Switch> {
         // start itself a second time to lose them.
         ("do-not-de-elevate", None),
         // No page reaches a port of this PC.
-        ("host-resolver-rules", Some(cfg.reach.resolver_rules())),
+        (
+            "host-resolver-rules",
+            Some(cfg.reach.resolver_rules(cfg.proxy)),
+        ),
         ("disable-background-networking", None),
         ("disable-component-update", None),
         ("noerrdialogs", None),
     ];
+    if let Some(port) = cfg.proxy {
+        all.push(("proxy-server", Some(format!("http://127.0.0.1:{port}"))));
+        // Chromium would go to loopback names past the proxy.
+        all.push(("proxy-bypass-list", Some("<-loopback>".into())));
+    }
     if !cfg.sound_device {
         all.push(("disable-audio-output", None));
     }
@@ -115,6 +126,20 @@ mod tests {
             "webrtc-ip-handling-policy",
             Some("default_public_interface_only".into())
         )));
+    }
+
+    #[test]
+    fn with_a_proxy_nothing_goes_past_it() {
+        assert!(!names(|_| ()).contains(&"proxy-server"));
+        let all = switches(&Browser {
+            proxy: Some(5001),
+            ..Browser::default()
+        });
+        let of = |name| all.iter().find(|s| s.0 == name).and_then(|s| s.1.clone());
+        assert_eq!(of("proxy-server").unwrap(), "http://127.0.0.1:5001");
+        assert_eq!(of("proxy-bypass-list").unwrap(), "<-loopback>");
+        let rules = of("host-resolver-rules").unwrap();
+        assert!(rules.starts_with("MAP 127.0.0.1:5001 127.0.0.1:5001, MAP localhost"));
     }
 
     #[test]

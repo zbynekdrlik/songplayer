@@ -2,10 +2,9 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cef::*;
-use sp_web::gate::{Gate, Step};
 use sp_web::protocol::{ALIVE_EVERY_MS, Command, Event, Input, PROTOCOL, Page, View};
 use sp_web::reach::Reach;
 use sp_web::switches::{self, Gpu};
@@ -19,13 +18,6 @@ use crate::trial::{TextVia, cef_version, mouse, press, type_text};
 /// Pictures a second, the most CEF gives.
 const FPS: i32 = 60;
 
-/// A request that waits for SongPlayer's word about its server.
-struct Held {
-    callback: Callback,
-    /// The page whose main address this is.
-    main: Option<Page>,
-}
-
 #[derive(Default)]
 struct Pages {
     open: HashMap<Page, Arc<Tab>>,
@@ -36,8 +28,8 @@ pub struct Host {
     pub out: Sender,
     sandbox: bool,
     reach: Reach,
+    proxy: u16,
     gpu: Gpu,
-    gate: Mutex<Gate<Held>>,
     pages: Mutex<Pages>,
     changed: Condvar,
 }
@@ -78,13 +70,13 @@ wrap_task! {
 }
 
 impl Host {
-    pub fn new(out: Sender, sandbox: bool, reach: Reach, gpu: Gpu) -> Self {
+    pub fn new(out: Sender, sandbox: bool, reach: Reach, proxy: u16, gpu: Gpu) -> Self {
         Self {
             out,
             sandbox,
             reach,
+            proxy,
             gpu,
-            gate: Mutex::default(),
             pages: Mutex::default(),
             changed: Condvar::new(),
         }
@@ -141,7 +133,6 @@ impl Host {
                     do_input(&tab, &input);
                 }
             }
-            Command::Answer { ask, allowed } => self.answer(ask, allowed),
             Command::Quit => self.quit(),
         }
     }
@@ -205,7 +196,6 @@ impl Host {
             pages.quitting = true;
             pages.open.values().cloned().collect()
         };
-        self.give_up_requests();
         if let Some(cookies) = cookie_manager_get_global_manager(None) {
             cookies.flush_store(None);
         }
@@ -219,65 +209,10 @@ impl Host {
         }
     }
 
-    fn give_up_requests(&self) {
-        let held = lock(&self.gate).end();
-        for held in held {
-            held.callback.cancel();
-        }
-    }
-
     /// The last page is gone, still on CEF's UI thread.
     fn end(&self) {
         ring::end();
-        // CEF must have all its objects back before it is shut down.
-        self.give_up_requests();
         self.changed.notify_all();
-    }
-
-    /// A page (`main`: its main address) or a worker asks for `address`.
-    pub fn request(
-        &self,
-        address: &str,
-        main: Option<Page>,
-        callback: Option<Callback>,
-    ) -> ReturnValue {
-        let Some(callback) = callback else {
-            return ReturnValue::CANCEL;
-        };
-        let hold = || Held { callback, main };
-        let step = lock(&self.gate).request(address, Instant::now(), hold);
-        match step {
-            Step::Go => ReturnValue::CONTINUE,
-            Step::Refuse { origin } => {
-                self.blocked(main, origin);
-                ReturnValue::CANCEL
-            }
-            Step::Wait { ask } => {
-                if let Some((ask, origin)) = ask {
-                    self.out.event(&Event::Ask { ask, origin });
-                }
-                ReturnValue::CONTINUE_ASYNC
-            }
-        }
-    }
-
-    pub fn blocked(&self, main: Option<Page>, origin: String) {
-        if let Some(page) = main {
-            self.out.event(&Event::Blocked { page, origin });
-        }
-    }
-
-    fn answer(&self, ask: u64, allowed: bool) {
-        let answered = lock(&self.gate).answer(ask, allowed, Instant::now());
-        let Some(answered) = answered else { return };
-        for held in answered.waiting {
-            if allowed {
-                held.callback.cont();
-            } else {
-                self.blocked(held.main, answered.origin.clone());
-                held.callback.cancel();
-            }
-        }
     }
 }
 
@@ -285,6 +220,7 @@ impl Side for Host {
     fn browser(&self) -> switches::Browser {
         switches::Browser {
             reach: self.reach.clone(),
+            proxy: Some(self.proxy),
             gpu: self.gpu,
             sound_device: false,
             fake_camera: false,
@@ -304,10 +240,6 @@ impl Side for Host {
         self.out.event(&Event::Problem {
             text: "a second host was started on this profile".to_string(),
         });
-    }
-
-    fn requests(self: Arc<Self>) -> Option<RequestContextHandler> {
-        Some(page::nobodys_requests(self))
     }
 }
 

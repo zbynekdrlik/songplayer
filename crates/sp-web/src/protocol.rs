@@ -73,6 +73,9 @@ pub enum Command {
         log_dir: PathBuf,
         /// This PC's addresses now, blocked in the browser's resolver.
         reach: Reach,
+        /// SongPlayer's proxy on 127.0.0.1, the browser's only way to the
+        /// network.
+        proxy: u16,
         gpu: Gpu,
     },
     Open {
@@ -94,11 +97,6 @@ pub enum Command {
     Input {
         page: Page,
         input: Input,
-    },
-    /// The answer to [`Event::Ask`].
-    Answer {
-        ask: u64,
-        allowed: bool,
     },
     /// Close every page, write the logins to the disk and end.
     Quit,
@@ -267,10 +265,12 @@ pub enum Event {
         page: Page,
         status: i32,
     },
-    /// The main page could not be loaded: Chromium's error code.
+    /// The main page could not be loaded: Chromium's error code, and the
+    /// server (`name:port`) it wanted, the last one of its redirects.
     LoadFailed {
         page: Page,
         code: i32,
+        server: String,
     },
     /// The page's process ended; the page shows nothing until a reload.
     Crashed {
@@ -283,18 +283,6 @@ pub enum Event {
     },
     Closed {
         page: Page,
-    },
-    /// A page wants something from `origin` (`https://name:port`). Until the
-    /// [`Command::Answer`] the request waits.
-    Ask {
-        ask: u64,
-        origin: String,
-    },
-    /// The page itself, or where it was redirected to, was not opened: the
-    /// answer for `origin` was no, or it is no web address (`origin` empty).
-    Blocked {
-        page: Page,
-        origin: String,
     },
     Textures {
         page: Page,

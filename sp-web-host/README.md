@@ -63,8 +63,10 @@ Chromium decodes the small `clip` on the processor by choice.
 These pages come from a server on 127.0.0.1, whose one port is opened for them.
 No page reaches anything else on this PC, because SongPlayer's API listens there
 (`crates/sp-web/src/reach.rs`). In the trial a foreign name that resolves to this
-PC still gets through. SongPlayer's form holds every request until SongPlayer has
-resolved its name (`crates/sp-web/src/gate.rs`).
+PC still gets through. In SongPlayer's form the browser has one way to the
+network: SongPlayer's proxy on 127.0.0.1, which looks each server up, judges it
+and connects to the very address it judged
+(`crates/sp-server/src/web_host/proxy.rs`).
 
 ## A script of clicks and text
 

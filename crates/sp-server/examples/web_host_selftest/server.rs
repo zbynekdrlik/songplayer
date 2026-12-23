@@ -84,6 +84,7 @@ struct To {
 impl Server {
     pub async fn start() -> Result<Self, String> {
         let (l, port) = listener().await?;
+        crate::network::SERVER.store(port, Ordering::Relaxed);
         let said = Said::default();
         let app =
             Router::new()

@@ -3,7 +3,7 @@
 //! CEF ends the load of Chromium's own error page like any other load, so a
 //! failure counts until the next navigation begins. A navigation that is
 //! given up (a link that is a download, one that another one replaced, one
-//! the gate refused) leaves the page that was there.
+//! that is no web address) leaves the page that was there.
 
 /// Chromium's "aborted": a navigation that was given up.
 const ABORTED: i32 = -3;

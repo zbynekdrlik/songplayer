@@ -19,6 +19,7 @@ async fn a_command_comes_back_as_it_was_sent() {
                 pages_port: None,
                 own: vec!["10.77.9.21".parse().unwrap()],
             },
+            proxy: 50_123,
             gpu: Gpu::Auto,
         },
         Command::Open {
@@ -35,10 +36,6 @@ async fn a_command_comes_back_as_it_was_sent() {
             input: Input::Text {
                 text: "ľščťžýáíé".into(),
             },
-        },
-        Command::Answer {
-            ask: 9,
-            allowed: false,
         },
         Command::Quit,
     ];

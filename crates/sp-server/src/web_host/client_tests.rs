@@ -4,9 +4,10 @@
 
 use std::net::IpAddr;
 
+use sp_core::web_page::WebPageError;
 use sp_web::protocol::{Picture, Pixels, Sound, Textures, View, read_command};
 use sp_web::switches::Gpu;
-use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
 use super::*;
@@ -50,9 +51,21 @@ impl Process for FakeProcess {
 struct Host {
     reader: ReadHalf<DuplexStream>,
     writer: WriteHalf<DuplexStream>,
+    proxy: u16,
 }
 
 impl Host {
+    /// Ask the proxy for a tunnel; the start of its answer.
+    async fn connect(&self, server: &str) -> String {
+        let proxy = (std::net::Ipv4Addr::LOCALHOST, self.proxy);
+        let mut stream = tokio::net::TcpStream::connect(proxy).await.unwrap();
+        let ask = format!("CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\n");
+        stream.write_all(ask.as_bytes()).await.unwrap();
+        let mut answer = [0; 12];
+        stream.read_exact(&mut answer).await.unwrap();
+        String::from_utf8_lossy(&answer).to_string()
+    }
+
     async fn next(&mut self) -> Command {
         let next = read_command(&mut self.reader);
         timeout(Duration::from_secs(60), next)
@@ -74,6 +87,7 @@ impl Host {
             profile_dir,
             log_dir,
             reach,
+            proxy,
             gpu,
         } = self.next().await
         else {
@@ -85,6 +99,7 @@ impl Host {
         assert_eq!(gpu, Gpu::Warp);
         assert_eq!(reach.own, ["10.77.9.21".parse::<IpAddr>().unwrap()]);
         assert_eq!(reach.pages_port, None);
+        self.proxy = proxy;
         self.say(Event::Hello {
             protocol: PROTOCOL,
             cef: "150".into(),
@@ -123,7 +138,11 @@ impl Launch for FakeLaunch {
         }
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (reader, writer) = tokio::io::split(theirs);
-        let _ = self.0.send(Host { reader, writer });
+        let _ = self.0.send(Host {
+            reader,
+            writer,
+            proxy: 0,
+        });
         let (reader, writer) = tokio::io::split(ours);
         Ok(Started {
             reader,
@@ -310,28 +329,24 @@ async fn an_address_that_leads_to_this_pc_never_reaches_the_host() {
     let refused = |why| State::Failed(Failure::Address(why));
     rig.until(0, refused(WebPageError::ThisPc)).await;
     rig.until(1, refused(WebPageError::NotFound)).await;
-    // A redirect to such a name.
-    for (ask, origin, allowed) in [
-        (1, "https://b.sk", true),
-        (2, "http://bad.sk:8920", false),
-        (3, "http://127.0.0.1:8920", false),
-        (4, "http://gone.sk", false),
-    ] {
-        let origin = origin.to_string();
-        host.say(Event::Ask { ask, origin }).await;
-        assert_eq!(host.next().await, Command::Answer { ask, allowed });
-    }
-    for (origin, why) in [
-        ("http://gone.sk", WebPageError::NotFound),
-        ("http://bad.sk:8920", WebPageError::ThisPc),
-        ("", WebPageError::Scheme),
-        ("http://never-asked.sk", WebPageError::ThisPc),
+    // A redirect to such a name: the browser finds the proxy closed there.
+    for (server, code, why) in [
+        ("bad.sk:8920", -111, Failure::Address(WebPageError::ThisPc)),
+        (
+            "gone.sk:443",
+            -111,
+            Failure::Address(WebPageError::NotFound),
+        ),
+        ("never-asked.sk:443", -111, Failure::Network(-111)),
     ] {
         host.say(Event::Loading { page }).await;
         rig.until(2, State::Loading).await;
-        let origin = origin.to_string();
-        host.say(Event::Blocked { page, origin }).await;
-        rig.until(2, refused(why)).await;
+        if !server.starts_with("never") {
+            assert_eq!(host.connect(server).await, "HTTP/1.1 502");
+        }
+        let server = server.to_string();
+        host.say(Event::LoadFailed { page, code, server }).await;
+        rig.until(2, State::Failed(why)).await;
     }
 }
 
@@ -368,7 +383,12 @@ async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
     rig.until(0, State::Crashed).await;
     let url = "https://a.sk/".to_string();
     assert_eq!(host.next().await, Command::Navigate { page, url });
-    host.say(Event::LoadFailed { page, code: -102 }).await;
+    host.say(Event::LoadFailed {
+        page,
+        code: -102,
+        server: "a.sk:443".into(),
+    })
+    .await;
     rig.until(0, State::Failed(Failure::Network(-102))).await;
     host.say(Event::Closed { page }).await;
     rig.until(0, State::Crashed).await;

@@ -277,8 +277,10 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   slideshow's `next_after` passes over a page by its `normalized = 0`, not by
   this switch: the step that plays pages changes `next_after`,
   `post_play_video` and the switch together.
-- An address is checked at save only against the names of that moment: the
-  page host calls `web_address::check` again at each open.
+- The browser's one way to the network is `web_host/proxy.rs`: it looks a
+  name up once per connection, judges it and dials that very address. Never
+  give the browser another way (a bypass list, a check before its own lookup):
+  WebSockets pass every CEF request callback. WebRTC's UDP does not use it.
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
 - The page host (`sp-server/src/web_host/`, `sp-web-host/src/serve/`) is

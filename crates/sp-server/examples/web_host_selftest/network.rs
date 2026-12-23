@@ -1,21 +1,27 @@
 //! What SongPlayer finds out about the names of the test.
 
-use std::net::IpAddr;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use sp_server::presentation::web_address::{Network, System};
+use tokio::net::TcpStream;
 
 /// A server on the internet (TEST-NET-1: it is nowhere).
 pub const FAR: &str = "192.0.2.7";
+
+/// The port of the test's server on loopback: the only one that is found at [`FAR`].
+pub static SERVER: AtomicU16 = AtomicU16::new(0);
 
 pub struct Net;
 
 #[async_trait::async_trait]
 impl Network for Net {
-    fn own(&self) -> std::io::Result<Vec<IpAddr>> {
+    fn own(&self) -> io::Result<Vec<IpAddr>> {
         System.own()
     }
 
-    async fn resolve(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+    async fn resolve(&self, host: &str) -> io::Result<Vec<IpAddr>> {
         let address = match host {
             // Leads to this PC, and SongPlayer sees it.
             "trap.test" => "127.0.0.1",
@@ -25,5 +31,12 @@ impl Network for Net {
             _ => return Ok(Vec::new()),
         };
         Ok(address.parse().into_iter().collect())
+    }
+
+    async fn connect(&self, server: SocketAddr) -> io::Result<TcpStream> {
+        if server.ip().to_string() != FAR || SERVER.load(Ordering::Relaxed) != server.port() {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).await
     }
 }

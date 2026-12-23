@@ -2,10 +2,11 @@
 //! page reaches a port of this PC: not over loopback, not over the PC's own
 //! addresses. The one exception is the server of the built-in pages.
 //!
-//! Two layers: [`Reach::check`] refuses an address before the browser gets it;
-//! [`Reach::resolver_rules`] stops everything a page opens by itself (images,
-//! frames, `fetch`, WebSockets) inside Chromium's resolver. A foreign *name*
-//! that resolves to this PC passes both.
+//! In SongPlayer's host its proxy judges every connection (sp-server's
+//! `web_host::proxy`); [`Reach::resolver_rules`] is for what asks for a name
+//! past a proxy (WebRTC). The trial has no proxy: there [`Reach::check`]
+//! refuses an address before the browser gets it, the rules stop what a page
+//! opens by itself, and a foreign *name* that resolves to this PC passes both.
 
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -54,11 +55,11 @@ impl Reach {
 
     /// Chromium's `host-resolver-rules`: the first rule that fits counts, and
     /// an address given as a number goes through them too.
-    pub fn resolver_rules(&self) -> String {
-        let mut rules = Vec::new();
-        if let Some(port) = self.pages_port {
-            rules.push(format!("MAP 127.0.0.1:{port} 127.0.0.1:{port}"));
-        }
+    pub fn resolver_rules(&self, proxy: Option<u16>) -> String {
+        let open = self.pages_port.into_iter().chain(proxy);
+        let mut rules: Vec<String> = open
+            .map(|port| format!("MAP 127.0.0.1:{port} 127.0.0.1:{port}"))
+            .collect();
         let mut blocked: Vec<String> = [
             "localhost",
             "*.localhost",
@@ -84,9 +85,54 @@ impl Reach {
     }
 }
 
+/// Whether a page may lead there: to a web server, or to what the browser has
+/// in itself.
+pub fn is_page(address: &str) -> bool {
+    Url::parse(address)
+        .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "about" | "blob" | "data"))
+}
+
+/// The server of a web address, `name:port`; empty when it has none.
+pub fn server(address: &str) -> String {
+    let url = Url::parse(address).ok();
+    let server =
+        url.and_then(|u| Some(format!("{}:{}", u.host_str()?, u.port_or_known_default()?)));
+    server.unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_leads_to_the_web_or_nowhere() {
+        for ok in [
+            "http://a.sk/",
+            "https://a.sk",
+            "about:blank",
+            "data:,x",
+            "blob:https://a.sk/1",
+        ] {
+            assert!(is_page(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "a.sk",
+            "file:///c:/x",
+            "chrome://settings",
+            "mailto:a@a.sk",
+        ] {
+            assert!(!is_page(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_server_is_named_without_the_rest_of_the_address() {
+        assert_eq!(server("https://A.sk/room?pw=1"), "a.sk:443");
+        assert_eq!(server("http://u:p@a.sk:81/"), "a.sk:81");
+        assert_eq!(server("http://[::1]/"), "[::1]:80");
+        assert_eq!(server("about:blank"), "");
+    }
 
     fn reach() -> Reach {
         Reach {
@@ -153,14 +199,14 @@ mod tests {
             assert!(r.check(bad).is_err(), "{bad}");
         }
         assert!(
-            r.resolver_rules()
+            r.resolver_rules(None)
                 .starts_with("MAP 127.0.0.1:5000 127.0.0.1:5000, MAP localhost ~NOTFOUND")
         );
     }
 
     #[test]
     fn the_resolver_rules_name_this_pcs_addresses() {
-        let rules = reach().resolver_rules();
+        let rules = reach().resolver_rules(None);
         assert!(!rules.contains("MAP 127.0.0.1:"));
         for host in ["127.*", "::1", "10.77.9.201", "::ffff:a4d:9c9", "fe80::5"] {
             assert!(rules.contains(&format!("MAP {host} ~NOTFOUND")), "{host}");

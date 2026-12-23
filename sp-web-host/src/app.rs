@@ -15,8 +15,6 @@ pub trait Side: Send + Sync {
     fn ready(self: Arc<Self>);
     /// Somebody started a second host on the same profile.
     fn second_start(&self);
-    /// For what no page asks for itself (a service worker).
-    fn requests(self: Arc<Self>) -> Option<RequestContextHandler>;
 }
 
 impl Side for Shared {
@@ -30,10 +28,6 @@ impl Side for Shared {
 
     fn second_start(&self) {
         self.refuse("second start on this profile");
-    }
-
-    fn requests(self: Arc<Self>) -> Option<RequestContextHandler> {
-        None
     }
 }
 
@@ -93,10 +87,6 @@ wrap_browser_process_handler! {
         ) -> ::std::os::raw::c_int {
             self.side.second_start();
             1
-        }
-
-        fn default_request_context_handler(&self) -> Option<RequestContextHandler> {
-            self.side.clone().requests()
         }
     }
 }

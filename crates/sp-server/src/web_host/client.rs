@@ -4,8 +4,9 @@
 //!
 //! - One task ([`run`]) owns the host. Everybody else changes [`Pages`]
 //!   through [`WebHost`] and wakes the task.
-//! - The address of every open, and the name behind every request of every
-//!   page (each redirect too), is judged by `presentation::web_address`.
+//! - The address of every open is judged by `presentation::web_address`;
+//!   everything a page opens itself goes through [`Proxy`], which judges each
+//!   connection.
 //! - The settings come from the store, read each [`STORED_EVERY`] while a page
 //!   is loaded: an edit is applied and a removed page closed, whoever made it.
 //! - Nothing waits for a hanging host: no word for [`SILENCE`], or a write it
@@ -13,14 +14,13 @@
 //!   of the ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
 //! - An address is never logged: it can hold a room's password.
 
-use std::collections::HashMap;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::stream::{self, FuturesUnordered, StreamExt};
-use sp_core::web_page::{WebPage, WebPageError};
+use sp_core::web_page::WebPage;
 use sp_web::protocol::{
     Command, Event, FromHost, Input, PROTOCOL, Page, WireError, read_from_host, write,
 };
@@ -34,6 +34,7 @@ use tracing::{info, warn};
 use super::feed::{Feed, SharedTexture, TextureSet};
 use super::launch::Setup;
 use super::pages::{Do, Failure, Full, PageStatus, Pages, Refused, Why};
+use super::proxy::Proxy;
 use super::stored;
 use crate::audio_host::restart::after_host_end;
 use crate::presentation::web_address::{AddressError, Network, check};
@@ -47,8 +48,6 @@ pub const HELLO_WAIT: Duration = Duration::from_secs(60);
 const QUIT_WAIT: Duration = Duration::from_secs(6);
 const TICK: Duration = Duration::from_millis(250);
 pub const STORED_EVERY: Duration = Duration::from_secs(1);
-/// Reasons of refused origins that are remembered.
-const MAX_REFUSED: usize = 200;
 
 /// What the host is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,11 +198,6 @@ enum Done {
         url: String,
         result: Result<String, Failure>,
     },
-    Asked {
-        ask: u64,
-        origin: String,
-        result: Result<(), WebPageError>,
-    },
     Stored(Option<std::collections::BTreeMap<i64, WebPage>>),
 }
 
@@ -217,22 +211,6 @@ async fn checked(page: Page, url: String, network: &dyn Network) -> Done {
         }
     };
     Done::Checked { page, url, result }
-}
-
-async fn asked(ask: u64, origin: String, network: &dyn Network) -> Done {
-    let result = match check(&origin, network).await {
-        Ok(_) => Ok(()),
-        Err(AddressError::Refused(why)) => Err(why),
-        Err(e @ AddressError::Own(_)) => {
-            warn!(%e, "web host: a request could not be checked - refused");
-            Err(WebPageError::ThisPc)
-        }
-    };
-    Done::Asked {
-        ask,
-        origin,
-        result,
-    }
 }
 
 async fn stored_pages(pool: &SqlitePool) -> Done {
@@ -249,12 +227,11 @@ async fn stored_pages(pool: &SqlitePool) -> Done {
 struct Session<'a, W, P> {
     host: &'a WebHost,
     pool: &'a SqlitePool,
-    network: &'a dyn Network,
+    network: &'static dyn Network,
     writer: W,
     process: P,
     work: FuturesUnordered<BoxFuture<'a, Done>>,
-    /// Why an origin was refused, for the page that wanted to go there.
-    refused: HashMap<String, WebPageError>,
+    proxy: Proxy,
     reading_store: bool,
     hello: bool,
 }
@@ -305,22 +282,6 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
                 }
                 self.host.pages(|p, now| p.checked(page, &url, result, now));
             }
-            Done::Asked {
-                ask,
-                origin,
-                result,
-            } => {
-                let allowed = result.is_ok();
-                if let Err(why) = result {
-                    // The origin has no path: no password can be in it.
-                    warn!(origin, ?why, "web host: a page's request is refused");
-                    if self.refused.len() >= MAX_REFUSED {
-                        self.refused.clear();
-                    }
-                    self.refused.insert(origin, why);
-                }
-                self.send(&Command::Answer { ask, allowed }).await?;
-            }
             Done::Stored(all) => {
                 self.reading_store = false;
                 if let Some(all) = all {
@@ -359,17 +320,10 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
                 info!(page = page.id, status, "web host: a page is there");
                 pages(&mut |p, now| p.loaded(page, status, now));
             }
-            Event::LoadFailed { page, code } => {
-                warn!(page = page.id, code, "web host: a page did not load");
-                pages(&mut |p, now| p.failed(page, Failure::Network(code), now));
-            }
-            Event::Blocked { page, origin } => {
-                let why = match self.refused.get(&origin) {
-                    Some(why) => *why,
-                    None if origin.is_empty() => WebPageError::Scheme,
-                    None => WebPageError::ThisPc,
-                };
-                pages(&mut |p, now| p.failed(page, Failure::Address(why), now));
+            Event::LoadFailed { page, code, server } => {
+                let why = self.proxy.why(&server, code);
+                warn!(page = page.id, code, ?why, "web host: a page did not load");
+                pages(&mut |p, now| p.failed(page, why, now));
             }
             Event::Crashed { page, code } => {
                 warn!(page = page.id, code, "web host: a page's process ended");
@@ -379,10 +333,6 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
             Event::OpenFailed { page } => {
                 warn!(page = page.id, "web host: the browser opened no page");
                 pages(&mut |p, now| p.not_opened(page, now));
-            }
-            Event::Ask { ask, origin } => {
-                let ask = asked(ask, origin, self.network);
-                self.work.push(Box::pin(ask));
             }
             Event::Textures { page, textures } => {
                 let feed = self.host.lock().pages.feed_of(page);
@@ -435,7 +385,7 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
 async fn session<R, W, P>(
     host: &WebHost,
     pool: &SqlitePool,
-    network: &dyn Network,
+    network: &'static dyn Network,
     started: Started<R, W, P>,
     setup: Setup,
     shutdown: &mut broadcast::Receiver<()>,
@@ -450,6 +400,11 @@ where
         writer,
         process,
     } = started;
+    let proxy = match Proxy::start(network).await {
+        Ok(proxy) => proxy,
+        Err(e) => return End::Failed(format!("the pages' proxy: {e}")),
+    };
+    let port = proxy.port();
     let mut session = Session {
         host,
         pool,
@@ -457,7 +412,7 @@ where
         writer,
         process,
         work: FuturesUnordered::new(),
-        refused: HashMap::new(),
+        proxy,
         reading_store: false,
         hello: false,
     };
@@ -473,6 +428,7 @@ where
             pages_port: None,
             own,
         },
+        proxy: port,
         gpu: setup.gpu,
     };
     if let Err(e) = session.send(&start).await {
@@ -545,7 +501,7 @@ fn lost(e: &WireError) -> String {
 pub async fn run<L: Launch>(
     host: Arc<WebHost>,
     pool: SqlitePool,
-    network: &dyn Network,
+    network: &'static dyn Network,
     mut launch: L,
     mut shutdown: broadcast::Receiver<()>,
 ) {

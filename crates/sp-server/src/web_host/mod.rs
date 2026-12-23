@@ -4,6 +4,7 @@
 //! - [`pages`]: which pages are loaded and what each one is doing (pure);
 //! - [`client`]: the task that starts the host, talks to it and starts it
 //!   again;
+//! - `proxy`: the pages' only way to the network, never to this PC;
 //! - [`feed`]: a page's pictures and sound, for the pipeline;
 //! - [`stored`]: what is read from the store;
 //! - [`launch`]: where the host's files are; `client_win`: the contained start.
@@ -19,6 +20,7 @@ pub mod client_win;
 pub mod feed;
 pub mod launch;
 pub mod pages;
+mod proxy;
 pub mod stored;
 
 use std::path::PathBuf;
@@ -111,11 +113,10 @@ pub fn spawn(
     };
     #[cfg(windows)]
     tokio::spawn(async move {
-        let network = crate::presentation::web_address::System;
         client::run(
             host,
             pool,
-            &network,
+            &crate::presentation::web_address::System,
             client_win::Launcher::new(files),
             shutdown,
         )

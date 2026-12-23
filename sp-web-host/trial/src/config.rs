@@ -231,6 +231,7 @@ impl TrialConfig {
     /// What the browser's command line depends on.
     pub fn browser(&self) -> Browser {
         Browser {
+            proxy: None,
             reach: self.reach.clone(),
             gpu: self.gpu,
             sound_device: self.sound_device,

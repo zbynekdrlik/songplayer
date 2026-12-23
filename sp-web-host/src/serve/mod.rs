@@ -47,6 +47,7 @@ fn serve(args: &MainArgs, sandbox_info: *mut u8, link: &link::Link) -> Result<()
         profile_dir,
         log_dir,
         reach,
+        proxy,
         gpu,
     }) = first
     else {
@@ -68,7 +69,7 @@ fn serve(args: &MainArgs, sandbox_info: *mut u8, link: &link::Link) -> Result<()
     keep_last_log(&log)?;
     // Chromium's own log names addresses from INFO on.
     let settings = entry::settings(&profile_dir, &log, cef::LogSeverity::ERROR, sandbox);
-    let host = Arc::new(Host::new(link.out.clone(), sandbox, reach, gpu));
+    let host = Arc::new(Host::new(link.out.clone(), sandbox, reach, proxy, gpu));
     let mut app = app::app(Some(host.clone()));
     if cef::initialize(Some(args), Some(&settings), Some(&mut app), sandbox_info) == 0 {
         let code = cef::get_exit_code();
