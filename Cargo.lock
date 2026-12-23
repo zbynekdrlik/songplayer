@@ -2792,7 +2792,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web"
-version = "0.119.0"
+version = "0.120.0-dev.1"
 dependencies = [
  "mutants",
  "reqwest",
