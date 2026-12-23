@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "sp-keeper"
-version = "0.120.0-dev.1"
+version = "0.120.0"
 dependencies = [
  "mutants",
  "serde",
@@ -2806,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web"
-version = "0.120.0-dev.1"
+version = "0.120.0"
 dependencies = [
  "mutants",
  "reqwest",
