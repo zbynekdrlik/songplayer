@@ -40,6 +40,9 @@ export interface WallFramesReport {
     unresolved: number;
     /** Boundaries whose timing contradicts itself: the capture's fault. */
     inconsistent?: number;
+    /** #272: steps of the clock the pictures are sent on (`--moving-clock`),
+     *  each over a boundary held the right number of refreshes. */
+    clock_moves?: number;
     /** The capture samples the uneven boundaries start at. */
     uneven_samples?: number[];
     /** Each uneven boundary's number and the fewest refreshes it surely
@@ -64,6 +67,9 @@ const MIN_COVERAGE = 0.95;
 const MIN_JUDGED = 300;
 /** The slips a take may hold (the owner, #272, 31.10.2026). */
 const MAX_SLIPS = 3;
+/** #272: the steps of Arena's clock a take may show in the sends that follow
+ *  it: twice the most seen in 40 s (2; resolume-snv, 23.12.2026, 9 takes). */
+export const MAX_CLOCK_MOVES = 4;
 /** A slip holds a picture one refresh over the clip's longest even hold on a
  *  60 Hz wall (the capture's rate on resolume-snv): wall-30 3, wall-25 and
  *  wall-24 4. More is a stall, which never passes as a slip. */
@@ -150,7 +156,7 @@ export function wallFramesFailures(
   if (exitCode !== EXIT_CLEAN || report.verdict !== "clean") {
     return [`${where} the reader exited ${exitCode} with the verdict ${report.verdict}`];
   }
-  return [];
+  return failures;
 }
 
 /** One line per defect counter that is not zero. */
@@ -161,6 +167,12 @@ function defects(where: string, report: WallFramesReport): string[] {
     const judged = report.refreshes?.judged ?? 0;
     out.push(
       `${where} JUDDER: ${uneven} of ${judged} judged boundaries were held the wrong number of refreshes`,
+    );
+  }
+  const moves = report.refreshes?.clock_moves ?? 0;
+  if (moves > MAX_CLOCK_MOVES) {
+    out.push(
+      `${where} the sends' clock moved ${moves} times (at most ${MAX_CLOCK_MOVES}): they follow no steady clock`,
     );
   }
   if (report.jumps_back > 0) {
