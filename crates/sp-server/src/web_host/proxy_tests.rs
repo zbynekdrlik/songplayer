@@ -354,3 +354,14 @@ async fn its_end_closes_the_port_and_every_tunnel() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn a_small_packet_is_sent_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    assert!(!stream.nodelay().unwrap());
+    quick(&stream);
+    assert!(stream.nodelay().unwrap());
+}
