@@ -82,6 +82,12 @@ fn the_change_frames_cover_what_mixes_the_old_and_the_new() {
         assert!(steady < mixed, "{rate}: {steady} of {mixed}");
         assert!(mixed < steady + 150 * rate as usize / 48_000, "{rate}");
     }
+    // Frames left in the FIFO count one by one (these rates leave none).
+    let mut c = VbanRateConverter::new(96_000);
+    let empty = c.change_frames();
+    let conversion = c.conversion.as_mut().unwrap();
+    conversion.fifo.extend([0.0; 3 * VBAN_CHANNELS]);
+    assert_eq!(c.change_frames(), empty + 3);
 }
 
 #[test]

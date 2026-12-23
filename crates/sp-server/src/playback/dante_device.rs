@@ -394,6 +394,24 @@ impl Process for RingProcess {
     }
 }
 
+/// One line per change of the named adapter's address. `mutants::skip`: it
+/// only logs.
+#[cfg_attr(test, mutants::skip)]
+fn log_follow(before: Option<Follow>, now: Follow, nic: &str, at: Ipv4Addr) {
+    match (before, now) {
+        (_, Follow::Moved) => {
+            info!(%nic, %at, "dante output: the network adapter holds another address; the output starts on it once it has held for 5 s");
+        }
+        (Some(Follow::Gone), Follow::Held) => {
+            info!(%nic, %at, "dante output: the network adapter has its address back");
+        }
+        (None | Some(Follow::Held), Follow::Gone) => {
+            warn!(%nic, %at, "dante output: the network adapter lost its address; the device keeps running and waits for it");
+        }
+        _ => {}
+    }
+}
+
 /// The stack's refusal as the worker's reason, a refused port named with
 /// its holder where Windows can tell (#324): `holder` answers a port's
 /// `(pid, image)`.
@@ -528,18 +546,7 @@ impl DanteDevice {
         }
         self.settle.read(name, &list, (self.adapters.now)());
         let now = leg::follow(name, *ip, at, &list);
-        match (last, now) {
-            (_, Follow::Moved) => {
-                info!(nic = %name, %at, "dante output: the network adapter holds another address; the output starts on it once it has held for 5 s");
-            }
-            (Some(Follow::Gone), Follow::Held) => {
-                info!(nic = %name, %at, "dante output: the network adapter has its address back");
-            }
-            (None | Some(Follow::Held), Follow::Gone) => {
-                warn!(nic = %name, %at, "dante output: the network adapter lost its address; the device keeps running and waits for it");
-            }
-            _ => {}
-        }
+        log_follow(last, now, name, at);
         self.seen = Some((list, now));
         now == Follow::Moved && self.settle.settled((self.adapters.now)())
     }

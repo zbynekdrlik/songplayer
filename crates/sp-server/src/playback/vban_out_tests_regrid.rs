@@ -463,3 +463,25 @@ fn the_vban_loop_publishes_what_its_clock_still_owes() {
     run_vban_loop(&out, &mut sink, &mut clock);
     assert_eq!(out.status().slew_owed_us, 12_345);
 }
+
+/// The clock says how far a date step moved its line: the remainder of the
+/// step past whole slots, 0 before it.
+#[test]
+fn the_clock_tells_how_far_a_date_step_moved_it() {
+    let clk = VirtualClock::new(0);
+    let wall = WallClock::with_fleet(Box::new(clk.clone()), Arc::new(FleetShift::default()));
+    let mut clock = WallVbanClock::slewing(wall);
+    let pass = |clock: &mut WallVbanClock| {
+        for _ in 0..300 {
+            clk.advance_ns(33_333_333);
+            clock.now_100ns();
+        }
+    };
+    pass(&mut clock);
+    assert_eq!(clock.moved_100ns(), 0);
+    // +260.3 ms = 7 slots + 26.97 ms.
+    clk.step_utc(2_603_000);
+    pass(&mut clock);
+    let moved = clock.moved_100ns();
+    assert!((269_600..=269_700).contains(&moved), "{moved}");
+}
