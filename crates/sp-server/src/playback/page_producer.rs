@@ -9,9 +9,10 @@
 //!   runs on another clock than the program. Then the page's own volume, then
 //!   its playlist's (`playlist_fx`).
 //! - **Picture:** each slot shows the newest one from as many slots ago as the
-//!   sound is late, so a video's lips fit. [`Look`] reads it meanwhile, one of
-//!   those slots: a slow graphics card repeats a picture, it never makes a gap
-//!   in the sound.
+//!   sound is late, so a video's lips fit, and one more, in which [`Look`]
+//!   reads it: a slow graphics card repeats a picture, it never makes a gap in
+//!   the sound. That one is not taken off: the sound is about as long on its
+//!   way from the host (`web_host_selftest` measures the two apart).
 //! - **A page that is not there** never shows an error: the picture from before
 //!   it stays (at most [`FIRST_WAIT`] without a word, then as the item's own),
 //!   a page that was there keeps its last one. With no picture before it (the
@@ -66,11 +67,8 @@ const QUIET_SLOTS: u64 = 9;
 /// The producer stood still for this long (a pause): the sound buffered since
 /// is old.
 const GAP: Duration = Duration::from_millis(250);
-/// Pictures kept for the lips, at most: with [`READ_SLOTS`] as many slots as
-/// [`SOUND_MOST_S`].
-const LINE_MAX: usize = 14;
-/// A picture is this old when [`Look`] gives it.
-const READ_SLOTS: usize = 1;
+/// Pictures kept for the lips, at most: as many slots as [`SOUND_MOST_S`].
+const LINE_MAX: usize = 15;
 /// The most the sound's buffer grows to, s: the pictures wait no longer.
 const SOUND_MOST_S: f64 = 0.5;
 /// How often a waiting producer looks for the first picture or a command.
@@ -193,12 +191,10 @@ impl PageSound {
 /// How many slots the pictures wait in the line while the sound is `late`
 /// slots late; `line`: how many now, kept while it nearly fits.
 fn line_slots(late: f64, line: usize) -> usize {
-    if (late - (line + READ_SLOTS) as f64).abs() <= 0.75 {
+    if (late - line as f64).abs() <= 0.75 {
         return line;
     }
-    (late.round() as usize)
-        .saturating_sub(READ_SLOTS)
-        .min(LINE_MAX)
+    (late.round() as usize).min(LINE_MAX)
 }
 
 /// See the module doc.

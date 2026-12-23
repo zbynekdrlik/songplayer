@@ -283,9 +283,10 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   `web_host::tests::SHOWS_PAGES` in its own thread.
 - A page plays through `playback::page_producer`, not a decoder: it never
   ends, has no place to seek to, and its pictures wait as long as its sound
-  is buffered (`SOUND_TARGET_S`, at most `SOUND_MOST_S`): in the producer's
-  line, and one slot of it in `page_pictures`. Change one and the lip sync
-  goes. `PlaybackEngine::seek` leaves
+  is buffered (`SOUND_TARGET_S`, at most `SOUND_MOST_S` = the longest line of
+  pictures), and one slot in `page_pictures`. That slot is not taken off the
+  line: measured on Windows, the sound then came 1 to 2 slots after its
+  picture. Change one and the lip sync goes. `PlaybackEngine::seek` leaves
   a playing page alone.
 - The producer never waits for the graphics card: `page_pictures` reads on a
   thread of its own, or a stall of the card is a gap in the sound. The
