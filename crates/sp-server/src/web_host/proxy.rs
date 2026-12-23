@@ -27,7 +27,7 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
-use tokio::io::copy_bidirectional_with_sizes;
+use tokio::io::{AsyncRead, AsyncWrite, copy_bidirectional_with_sizes};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -173,15 +173,12 @@ fn target(uri: &Uri, plain: Option<u16>) -> Option<(&str, u16)> {
     Some((uri.host()?, uri.port_u16().or(plain)?))
 }
 
-/// Everything in both directions, until both have ended.
 async fn tunnel(request: Request<Incoming>, mut server: TcpStream) {
     let ended = match hyper::upgrade::on(request).await {
         Ok(browser) => {
             let mut browser = TokioIo::new(browser);
-            let sizes = TUNNEL_BUFFER;
-            copy_bidirectional_with_sizes(&mut browser, &mut server, sizes, sizes)
+            both_ways(&mut browser, &mut server)
                 .await
-                .map(|_| ())
                 .map_err(|e| e.to_string())
         }
         Err(e) => Err(e.to_string()),
@@ -189,6 +186,17 @@ async fn tunnel(request: Request<Incoming>, mut server: TcpStream) {
     if let Err(e) = ended {
         debug!(e, "web proxy: a tunnel broke");
     }
+}
+
+/// Everything in both directions, until both have ended.
+async fn both_ways<A, B>(browser: &mut A, server: &mut B) -> io::Result<()>
+where
+    A: AsyncRead + AsyncWrite + Unpin,
+    B: AsyncRead + AsyncWrite + Unpin,
+{
+    let sizes = TUNNEL_BUFFER;
+    copy_bidirectional_with_sizes(browser, server, sizes, sizes).await?;
+    Ok(())
 }
 
 /// One plain request, on a connection of its own.

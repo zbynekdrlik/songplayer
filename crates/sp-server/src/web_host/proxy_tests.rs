@@ -354,3 +354,38 @@ async fn its_end_closes_the_port_and_every_tunnel() {
             .is_err()
     );
 }
+
+/// A browser that closed its side and a server that keeps its own open for
+/// ever held the tunnel, its two buffers and a port for as long.
+#[tokio::test(start_paused = true)]
+async fn a_tunnel_with_one_side_closed_ends_when_nothing_more_comes() {
+    let (mut browser, mut near) = tokio::io::duplex(1024);
+    let (mut far, mut server) = tokio::io::duplex(1024);
+    let start = tokio::time::Instant::now();
+    let after = |s| tokio::time::sleep(Duration::from_secs(s));
+    let tunnel = async {
+        let ended = tokio::time::timeout(Duration::from_secs(3600), both_ways(&mut near, &mut far));
+        ended.await.expect("it ends").unwrap();
+        start.elapsed()
+    };
+    let talk = async {
+        // Silent for minutes with both sides open: it stays.
+        after(600).await;
+        browser.write_all(b"ask").await.unwrap();
+        browser.shutdown().await.unwrap();
+        let mut asked = Vec::new();
+        server.read_to_end(&mut asked).await.unwrap();
+        assert_eq!(asked, b"ask");
+        // A slow answer comes whole.
+        for _ in 0..10 {
+            after(20).await;
+            server.write_all(b"a").await.unwrap();
+        }
+        let mut answer = [0; 10];
+        browser.read_exact(&mut answer).await.unwrap();
+    };
+    let (took, ()) = tokio::join!(tunnel, talk);
+    let silent = took - Duration::from_secs(800);
+    assert!(silent >= Duration::from_secs(30), "{silent:?}");
+    assert!(silent <= Duration::from_secs(60), "{silent:?}");
+}
