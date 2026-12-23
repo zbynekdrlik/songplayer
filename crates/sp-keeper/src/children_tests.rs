@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::{
 const PARENT: &str = "SP_KEEPER_TEST_PARENT";
 
 /// The app: it holds what it starts, starts a program that runs on, and ends
-/// with the code it reads.
+/// with the code it reads, or crashes.
 fn play_the_app(told: &str) -> ! {
     hold().expect("the app's job");
     // Two generations: cmd starts ping.
@@ -31,6 +31,9 @@ fn play_the_app(told: &str) -> ! {
     std::fs::rename(format!("{told}.new"), told).unwrap();
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).unwrap();
+    if line.trim() == "abort" {
+        std::process::abort();
+    }
     std::process::exit(line.trim().parse().unwrap());
 }
 
@@ -82,11 +85,12 @@ fn what_the_app_starts_ends_with_it() {
     assert!(ends_within(&child, 5_000), "killed: its child runs on");
 
     // An end of its own keeps its code: the keeper reads it.
-    for code in [0, 3] {
-        let (mut app, child) = an_app(&dir.path().join(format!("exit{code}")));
+    let crash = 0xC000_0409_u32 as i32;
+    for (how, code) in [("0", 0), ("3", 3), ("abort", crash)] {
+        let (mut app, child) = an_app(&dir.path().join(how));
         let mut stdin = app.stdin.take().unwrap();
-        std::io::Write::write_all(&mut stdin, format!("{code}\n").as_bytes()).unwrap();
+        std::io::Write::write_all(&mut stdin, format!("{how}\n").as_bytes()).unwrap();
         assert_eq!(app.wait().unwrap().code(), Some(code));
-        assert!(ends_within(&child, 5_000), "exit {code}: its child runs on");
+        assert!(ends_within(&child, 5_000), "{how}: its child runs on");
     }
 }
