@@ -2,8 +2,8 @@
 # workspace, outside the root one, so `cargo test --workspace` never needs
 # CEF (430 MB unpacked). Two crates:
 # - `sp-web-host` (here): the DLL CEF's `bootstrap.exe` loads. Windows only.
-# - `sp-web-trial` (`trial/`): everything that needs no CEF (the trial's
-#   config, the analysis, the bundle) and the program that starts the host,
+# - `sp-web-trial` (`trial/`): everything of the trial that needs no CEF (its
+#   config and analysis) and the program that starts the host,
 #   contains it and checks it. Its logic is tested on Linux.
 # Build from THIS folder: cargo reads `.cargo/config.toml` here.
 [workspace]

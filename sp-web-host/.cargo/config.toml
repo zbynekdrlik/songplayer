@@ -2,7 +2,7 @@
 # (without H.264 and AAC) and compiles CEF's C++ wrapper. The host needs
 # neither: it calls only the C interface of OBS's libcef.dll. This is cargo's
 # own override for a crate with a `links` key: the build script does not run.
-# `build.rs` of sp-web-host links libcef.lib from the pinned bundle.
+# `build.rs` of sp-web-host links the libcef.lib in `lib/`.
 [target.x86_64-pc-windows-msvc.cef_dll_wrapper]
 rustc-link-lib = []
 

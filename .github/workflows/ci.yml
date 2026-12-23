@@ -136,6 +136,8 @@ jobs:
           (cd src-tauri && cargo generate-lockfile)
           cargo audit -f src-tauri/Cargo.lock
           cargo audit -f sp-ui/Cargo.lock
+          # #415: sp-web-host.dll, which the installer brings, has its own.
+          cargo audit -f sp-web-host/Cargo.lock
 
   eval-checks:
     name: Eval Checks (ruff + pytest)
@@ -323,9 +325,9 @@ jobs:
       - name: Build sp-web-host.dll (#415)
         # SongPlayer's part of the web page host; tauri.conf.json's
         # bundle.resources installs it next to MediaPlayer.exe and the build
-        # below fails without it. CEF is fetched into the runner's temp only.
+        # below fails without it. Nothing of CEF is needed here.
         shell: pwsh
-        run: ./sp-web-host/ci/build.ps1 -Tools "$env:RUNNER_TEMP/web-host" -Out src-tauri/resources
+        run: ./sp-web-host/ci/build.ps1 -Out src-tauri/resources
       - name: Build Tauri app
         run: cargo tauri build
       - name: Check the exe's own lock holds the fixed SQLite (#296)

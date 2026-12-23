@@ -19,7 +19,9 @@ It never listens on a port, opens no window and no sound device.
 
 CEF is OBS's build, because it plays H.264 and AAC. `crates/sp-web/src/bundle.rs` pins its
 address and sha256; each PC downloads it from OBS. Do not put its files into our
-artifacts: that would redistribute the codecs. The `cef` crate's bindings fit it
+artifacts: that would redistribute the codecs. The one exception is `lib/libcef.lib`,
+the import library: a list of names without code, so that a build needs no download.
+`web-host.yml` checks that it is the pinned build's; a new pin brings a new one. The `cef` crate's bindings fit it
 because both have the same C interface hash, which the host checks at every
 start. When you change one of the two versions, compare that hash first.
 
@@ -29,10 +31,9 @@ Run cargo inside this folder: `.cargo/config.toml` stops the `cef-dll-sys` build
 script from downloading a second CEF, and it counts only from here.
 
 ```powershell
-cargo build --release -p sp-web-trial
-$env:SP_CEF_DIR = target\release\sp-web-trial.exe bundle --tools C:\Temp\tools
-cargo build --release -p sp-web-host
-$exe = target\release\sp-web-trial.exe assemble --cef $env:SP_CEF_DIR --dll target\release\sp_web_host.dll
+cargo build --release -p sp-web-trial -p sp-web-host
+$cef = target\release\sp-web-trial.exe bundle --tools C:\Temp\tools
+$exe = target\release\sp-web-trial.exe assemble --cef $cef --dll target\release\sp_web_host.dll
 target\release\sp-web-trial.exe selftest --host $exe --out C:\Temp\selftest
 ```
 

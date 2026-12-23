@@ -93,6 +93,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $cef = & target/release/sp-web-trial.exe bundle --tools "$env:RUNNER_TEMP/tools" | Select-Object -Last 1
           if ($LASTEXITCODE -ne 0) { throw 'the CEF build is not there' }
+          # Every build links the kept copy of its import library.
+          if ((Get-FileHash lib/libcef.lib).Hash -ne (Get-FileHash "$cef/libcef.lib").Hash) { throw "lib/libcef.lib is not the pinned build's: copy it from there" }
           "SP_CEF_DIR=$cef" >> $env:GITHUB_ENV
 
       - name: Clippy
@@ -243,7 +245,7 @@ jobs:
           Copy-Item $manifest[0].FullName "$env:RUNNER_TEMP\client\web_host_selftest.exe.manifest"
 
       - name: Build the host as for the installer
-        run: ./sp-web-host/ci/build.ps1 -Tools "$env:RUNNER_TEMP/tools" -Out "$env:RUNNER_TEMP/client"
+        run: ./sp-web-host/ci/build.ps1 -Out "$env:RUNNER_TEMP/client"
 
       - name: SongPlayer's client opens pages
         run: |
