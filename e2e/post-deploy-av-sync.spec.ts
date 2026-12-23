@@ -6,7 +6,8 @@
  * every NDI consumer takes, while an sp-* playlist is on program, then
  * compares the recording with the ORIGINAL cached sidecars
  * (`scripts/av_sync_check.py`: audio cross-correlation, video frame alignment,
- * sliding 10 ms dropout windows). It FAILS when |A/V| > 40 ms, when any
+ * sliding 10 ms dropout windows). It FAILS when the A/V is over 20 ms
+ * off what the same song reads in perfect sync (#415), when any
  * dropout exists, or when the measurement is not trustworthy (low
  * correlation, match or contrast). A "cannot measure" result is a failure,
  * never a skip.
@@ -102,7 +103,6 @@ const PYTHON =
 const FFMPEG = process.env.SP_FFMPEG || "C:\\ProgramData\\SongPlayer\\cache\\tools\\ffmpeg.exe";
 const SCRIPT = path.resolve(__dirname, "..", "scripts", "av_sync_check.py");
 
-const MAX_AV_MS = 40;
 const RECORD_S = 20;
 // The recorder's own bound: 15 s for the first picture and sound, the take,
 // 6 s for its end, and the file.
@@ -416,7 +416,6 @@ test.describe("post-deploy A/V sync + dropout gate (#147)", () => {
                 "--recording", recording,
                 "--orig-audio", path.join(cacheDir, pair.audio),
                 "--orig-video", path.join(cacheDir, pair.video),
-                "--max-av-ms", String(MAX_AV_MS),
                 "--ffmpeg", FFMPEG,
               ], // prettier-ignore
               ANALYSIS_TIMEOUT_MS,

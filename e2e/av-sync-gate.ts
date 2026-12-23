@@ -98,6 +98,7 @@ export function classifyAvSyncRun(code: number | null, stdout: string): AvSyncRu
     status?: string;
     reasons?: string[];
     av_ms?: number;
+    expected_av_ms?: number;
     unmeasurable_sides?: string[];
   };
   try {
@@ -119,7 +120,7 @@ export function classifyAvSyncRun(code: number | null, stdout: string): AvSyncRu
   }
   const reasons = (parsed.reasons ?? []).join("; ");
   if (status === "pass") {
-    return { status: "pass", detail: `pass (A/V ${parsed.av_ms} ms)`, retakeable: false };
+    return { status: "pass", detail: `pass (A/V ${parsed.av_ms} ms, in sync reads ${parsed.expected_av_ms} ms)`, retakeable: false };
   }
   if (status === "fail") {
     return { status: "fail", detail: `FAIL: ${reasons}`, retakeable: false };

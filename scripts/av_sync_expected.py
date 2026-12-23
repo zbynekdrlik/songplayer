@@ -28,4 +28,22 @@ def shown_pictures(
     The newest one due, blended toward the next one when the distance between
     the two lies strictly inside one to two slots (``is_blended_gap``).
     """
-    raise NotImplementedError
+    frames = np.asarray(orig_frames, dtype=np.float64)
+    pts = np.asarray(orig_pts, dtype=np.float64)
+    times = np.asarray(times, dtype=np.float64)
+    last = len(pts) - 1
+    gap = np.append(np.diff(pts), np.inf)
+    blended = (gap > SLOT_S + BLEND_DEAD_BAND_S) & (
+        gap < 2 * SLOT_S - BLEND_DEAD_BAND_S
+    )
+
+    due = np.clip(np.searchsorted(pts, times, side="right") - 1, 0, last)
+    early = np.clip(np.searchsorted(pts, times + ROUNDING_S, side="right") - 1, 0, last)
+    shown = np.where(blended[due], due, early)
+
+    into = times - pts[shown]
+    weight = np.where(
+        blended[shown] & (into >= BLEND_DEAD_BAND_S), into / gap[shown], 0.0
+    ).reshape(-1, *[1] * (frames.ndim - 1))
+    following = np.minimum(shown + 1, last)
+    return frames[shown] * (1.0 - weight) + frames[following] * weight

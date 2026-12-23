@@ -83,8 +83,8 @@ test.describe("A/V sync gate helpers (#147)", () => {
   });
 
   test("classifyAvSyncRun: pass / fail / cannot-measure from JSON + exit code", () => {
-    const pass = classifyAvSyncRun(0, JSON.stringify({ status: "pass", reasons: [], av_ms: 13 }));
-    expect(pass).toEqual({ status: "pass", detail: "pass (A/V 13 ms)", retakeable: false });
+    const pass = classifyAvSyncRun(0, JSON.stringify({ status: "pass", reasons: [], av_ms: -23, expected_av_ms: -23.5 }));
+    expect(pass).toEqual({ status: "pass", detail: "pass (A/V -23 ms, in sync reads -23.5 ms)", retakeable: false });
 
     const fail = classifyAvSyncRun(
       1,

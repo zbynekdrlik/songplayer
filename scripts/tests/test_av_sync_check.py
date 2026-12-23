@@ -448,7 +448,7 @@ def test_measure_turns_a_picture_step_exception_into_valid_json(monkeypatch):
 
 def test_measure_reports_av_from_the_video_step(monkeypatch):
     audio, frames, pts = _original()
-    rec_audio, _, _ = _recording(audio, frames, pts, start=20.0, av_ms=120.0)
+    rec_audio, _, rec_pts = _recording(audio, frames, pts, start=20.0, av_ms=120.0)
 
     def video(_ffmpeg, _rec, _orig, center_s, _analysis_start_s=0.0):
         # The picture shows orig 20.0 at rec 0: 120 ms behind the audio.
@@ -457,12 +457,17 @@ def test_measure_reports_av_from_the_video_step(monkeypatch):
             "_offset_exact": 20.0,
             "_match_exact": 0.99,
             "_contrast_exact": 0.01,
+            "_frames": (frames[: len(rec_pts)], rec_pts, frames, pts),
         }
 
     _patch_measure_inputs(monkeypatch, rec_audio, audio, video)
     r = avs.measure("rec.mkv", "a.flac", "v.mp4")
     json.dumps(r, allow_nan=False)
     assert r["av_ms"] == pytest.approx(120.0, abs=1.0)
+    # #415: judged against what this song reads in sync, about half a picture early.
+    assert r["expected_av_ms"] == pytest.approx(-20.0, abs=6.0)
+    assert r["av_error_ms"] == pytest.approx(r["av_ms"] - r["expected_av_ms"], abs=0.11)
+    assert r["reasons"] == [f"|A/V error| {r['av_error_ms']:.1f} ms > 20 ms"]
     assert r["status"] == "fail"
     assert r["video"] == {"frames": 600}  # the exact helper keys are removed
 
@@ -509,10 +514,10 @@ def test_glitch_is_reported_but_does_not_fail():
 
 
 def test_verdict_boundaries():
-    assert avs.verdict(0.99, 0.99, 0.01, 40.0, 0) == ("pass", [], [])
-    assert avs.verdict(0.99, 0.99, 0.01, -40.0, 0) == ("pass", [], [])
-    assert avs.verdict(0.99, 0.99, 0.01, 40.1, 0)[0] == "fail"
-    assert avs.verdict(0.99, 0.99, 0.01, -40.1, 0)[0] == "fail"
+    assert avs.verdict(0.99, 0.99, 0.01, 20.0, 0) == ("pass", [], [])
+    assert avs.verdict(0.99, 0.99, 0.01, -20.0, 0) == ("pass", [], [])
+    assert avs.verdict(0.99, 0.99, 0.01, 20.1, 0)[0] == "fail"
+    assert avs.verdict(0.99, 0.99, 0.01, -20.1, 0)[0] == "fail"
     assert avs.verdict(0.99, 0.99, 0.01, 0.0, 1)[0] == "fail"
     assert avs.verdict(0.9, 0.95, 0.002, 0.0, 0)[0] == "pass"
     assert avs.verdict(0.8999, 0.99, 0.01, 0.0, 0)[0] == "cannot_measure"
@@ -520,7 +525,7 @@ def test_verdict_boundaries():
     assert avs.verdict(0.99, 0.99, 0.0019, 0.0, 0)[0] == "cannot_measure"
     assert avs.verdict(float("nan"), 0.99, 0.01, 0.0, 0)[0] == "cannot_measure"
     assert avs.verdict(0.99, 0.99, 0.01, float("nan"), 0)[0] == "fail"
-    assert avs.verdict(0.99, 0.99, 0.01, 30.0, 0, max_av_ms=20.0)[0] == "fail"
+    assert avs.verdict(0.99, 0.99, 0.01, 20.0, 0, max_av_ms=19.0)[0] == "fail"
 
 
 def test_audio_side_cannot_measure_wins_over_everything():
