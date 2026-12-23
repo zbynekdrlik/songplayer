@@ -170,7 +170,8 @@ impl Feed {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
+#[cfg(not(windows))]
 mod tests {
     use super::*;
     use sp_web::protocol::Page;

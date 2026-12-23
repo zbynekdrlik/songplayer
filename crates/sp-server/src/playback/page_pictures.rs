@@ -183,6 +183,7 @@ fn read(shared: &Shared, feed: &Feed, place: Place, reader: impl ReadPage) {
     while shared.asked() && reading.answer(shared, feed) {}
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
+#[cfg(not(windows))]
 #[path = "page_pictures_tests.rs"]
 mod tests;

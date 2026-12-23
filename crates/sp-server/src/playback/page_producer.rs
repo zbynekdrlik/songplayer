@@ -414,6 +414,7 @@ pub fn run<L: Look>(
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
+#[cfg(not(windows))]
 #[path = "page_producer_tests.rs"]
 mod tests;

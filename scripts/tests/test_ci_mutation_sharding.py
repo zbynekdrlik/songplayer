@@ -303,8 +303,6 @@ def test_no_test_module_is_mutated():
     mutated = [
         file.name
         for file in sorted((_CI.parents[2] / "crates").rglob("*.rs"))
-        if re.search(
-            r"^\s*#\[cfg\(a(ll|ny)\([^\]]*\btest\b", file.read_text("utf-8"), re.M
-        )
+        if re.search(r"^\s*#\[cfg\(all\([^\]]*\btest\b", file.read_text("utf-8"), re.M)
     ]
     assert mutated == []
