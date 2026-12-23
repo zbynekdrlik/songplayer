@@ -605,16 +605,17 @@ async fn prepared<L: Launch>(
     if wanted.refused(Instant::now()).is_some() {
         return wanted.again();
     }
+    let later = Some(Instant::now() + PAGE_ITEMS_EVERY);
     match stored::any(pool).await {
         Ok(true) => {}
-        Ok(false) => return Some(Instant::now() + PAGE_ITEMS_EVERY),
+        Ok(false) => return later,
         Err(e) => {
             warn!(%e, "web host: whether an item is a page is not known");
-            return Some(Instant::now() + PAGE_ITEMS_EVERY);
+            return later;
         }
     }
     if background_hold::holds(pool, Job::WebBrowser).await {
-        return Some(Instant::now() + PAGE_ITEMS_EVERY);
+        return later;
     }
     host.set_host(HostState::Starting);
     if let Err(why) = launch.get_cef().await {

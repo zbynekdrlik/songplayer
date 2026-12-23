@@ -243,6 +243,10 @@ test("a view that waits opens by itself when the other hand is gone (#415)", asy
   await other.goto("/prezentacie");
   await open(other, 1);
   await expect(page.getByTestId("player-page-note")).toHaveText("Otvorená je iná stránka.");
+  // The other view does not learn what plays (it asks every second): one that
+  // saw its page go live would follow the program back with this one.
+  const told = await (await request.get("/api/v1/ndi/health")).json();
+  await other.route("**/api/v1/ndi/health", (route) => route.fulfill({ json: told }));
   // The program goes to the page of the other hand, and back.
   await tile(page, 1).getByTestId("presentation-item-play").click();
   await expect(page.getByTestId("player-page-note")).toHaveCount(0);
