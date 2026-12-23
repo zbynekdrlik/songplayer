@@ -30,6 +30,10 @@ sqlx = { workspace = true }
 # while the root lock read 0.40.0. RUSTSEC-2026-0459 needs 0.39, so this
 # floor is the exe's guard; CI's Build Tauri reads the version back.
 libsqlite3-sys = { version = ">=0.39.0, <0.41.0", default-features = false }
+# #418: a floor only, nothing here calls it. Tokio's sockets are not inherited
+# by the app's children from mio 1.2.6 on; src-tauri picks its own version, as
+# for libsqlite3-sys above. Test: `tests/child_sockets.rs`.
+mio = { version = "1.2.6", default-features = false }
 reqwest = { workspace = true }
 serde = { workspace = true }
 # #184 round G: `raw_value` lets `api/preview.rs::pong_frame` echo the ping number

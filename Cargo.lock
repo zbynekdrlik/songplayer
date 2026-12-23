@@ -2761,6 +2761,7 @@ dependencies = [
  "libloading",
  "libsqlite3-sys",
  "mdns-sd 0.21.3",
+ "mio",
  "mutants",
  "qrcode",
  "rand 0.8.5",
