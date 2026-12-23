@@ -13,8 +13,7 @@ use sp_gpu::FakeRing;
 
 use super::{Audio, SeekAnswer, Video, every, taps};
 use crate::playback::paced_producer::{DecodeProducer, KindChange, to_paced_frame};
-use crate::playback::preview::PreviewTap;
-use crate::playback::preview::preview_stream::{DecodeTaps, StreamTap, ViewerGuard};
+use crate::playback::preview::preview_stream::ViewerGuard;
 
 /// [`Video`] whose first `on_gpu` frames lie in ring slots, as a
 /// GPU-resident reader hands them over (no bytes, a stride of one chroma
