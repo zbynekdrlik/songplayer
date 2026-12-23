@@ -9,13 +9,13 @@
 //! and under one memory limit. Then its connect, and the check that it is it.
 
 use std::os::windows::io::AsRawHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use sp_web::bundle;
 use sp_web::win::job::{self, Contained, Limits};
-use sp_web::win::{pipe, sockets, token};
+use sp_web::win::{background_thread, pipe, sockets, token};
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::time::{Instant, sleep, timeout};
@@ -48,7 +48,8 @@ impl Launcher {
     }
 
     /// CEF's folder. The download has a thread of its own: SongPlayer's end
-    /// never waits for it.
+    /// never waits for it, and unpacking 430 MB takes nothing from the pictures
+    /// and the sound (SongPlayer's own priority is high).
     async fn bundle(&mut self) -> Result<PathBuf, String> {
         if let Some((why, again)) = &self.no_bundle
             && Instant::now() < *again
@@ -63,6 +64,9 @@ impl Launcher {
         std::thread::Builder::new()
             .name("web-host-cef".into())
             .spawn(move || {
+                if let Err(e) = background_thread() {
+                    warn!(e, "web host: getting CEF");
+                }
                 let _ = tell.send(bundle::ensure(&tools));
             })
             .map_err(|e| format!("the thread that gets CEF: {e}"))?;
@@ -75,27 +79,29 @@ impl Launcher {
             .map(|why| (why.clone(), Instant::now() + BUNDLE_AGAIN));
         got
     }
+}
 
-    fn process(&self, cef: &std::path::Path, pipe: &str) -> Result<Contained, String> {
-        if !self.files.dll.is_file() {
-            return Err(format!("{} is missing", self.files.dll.display()));
-        }
-        let exe = bundle::assemble(cef, &self.files.dll)?;
-        let plain = token::plain()?;
-        for folder in [&self.files.profile, &self.files.logs] {
-            std::fs::create_dir_all(folder)
-                .map_err(|e| format!("making {}: {e}", folder.display()))?;
-            if let Some(plain) = &plain {
-                plain.allow(folder)?;
-            }
-        }
-        let limits = Limits {
-            below_normal: true,
-            memory_mb: MEMORY_MB,
-        };
-        let log = self.files.logs.join(HOST_LOG);
-        job::start(&exe, &argument(pipe), &limits, plain.as_ref(), &log)
+/// Start the process. It copies files and Windows writes the rights into every
+/// file of the profile, so it runs on a thread that may block. Dropped before
+/// it is waited for, the process ends.
+fn process(files: &Files, cef: &Path, pipe: &str) -> Result<Contained, String> {
+    if !files.dll.is_file() {
+        return Err(format!("{} is missing", files.dll.display()));
     }
+    let exe = bundle::assemble(cef, &files.dll)?;
+    let plain = token::plain()?;
+    for folder in [&files.profile, &files.logs] {
+        std::fs::create_dir_all(folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
+        if let Some(plain) = &plain {
+            plain.allow(folder)?;
+        }
+    }
+    let limits = Limits {
+        below_normal: true,
+        memory_mb: MEMORY_MB,
+    };
+    let log = files.logs.join(HOST_LOG);
+    job::start(&exe, &argument(pipe), &limits, plain.as_ref(), &log)
 }
 
 fn server(name: &str) -> Result<NamedPipeServer, String> {
@@ -164,7 +170,10 @@ impl Launch for Launcher {
         self.starts += 1;
         let name = pipe_name(std::process::id(), self.starts);
         let server = server(&name)?;
-        let process = self.process(&cef, &name)?;
+        let files = self.files.clone();
+        let process = tokio::task::spawn_blocking(move || process(&files, &cef, &name))
+            .await
+            .map_err(|e| format!("starting the host: {e}"))??;
         info!(pid = process.pid, "web host: started");
         match timeout(CONNECT_WAIT, server.connect()).await {
             Ok(Ok(())) => {}

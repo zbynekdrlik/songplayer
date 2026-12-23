@@ -281,6 +281,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   name up once per connection, judges it and dials that very address. Never
   give the browser another way (a bypass list, a check before its own lookup):
   WebSockets pass every CEF request callback. WebRTC's UDP does not use it.
+  It serves only processes of the host's Job object.
+- `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
+  pin needs its own copy (`web-host.yml` compares them).
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
 - The page host (`sp-server/src/web_host/`, `sp-web-host/src/serve/`) is
