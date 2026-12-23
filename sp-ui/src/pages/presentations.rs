@@ -29,13 +29,18 @@
 //!   picked by its ⋯: its start, its end and its fade; a trimmed tile's
 //!   length reads `✂` and the length that plays.
 //!
+//! - #415: a web page is an item too ("Webová stránka", offered only when the
+//!   server has a page host; `components/presentation_web.rs`). One that
+//!   cannot be played reads "zatiaľ sa nedá prehrať".
+//!
 //! The presentation is read again every 2 s while the page is open.
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use sp_core::fit::Place;
 use sp_core::presentation_trim::{Part, Trim, place_of_name, tile_length, tile_points};
-use sp_core::presentation_view::{self, kind_badge, kind_sign, kind_sk};
+use sp_core::presentation_view::{self, has_thumb, kind_badge, kind_sign, kind_sk, not_ready_sk};
+use sp_core::web_page::WebPage;
 use wasm_bindgen::JsCast;
 
 use crate::api;
@@ -43,6 +48,7 @@ use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::presentation_slideshow::PresentationSlideshow;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
+use crate::components::presentation_web::{Edited, PresentationWeb};
 use crate::components::program::{CutButton, Program};
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
@@ -50,7 +56,7 @@ use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
 use crate::components::uploads::Uploads;
 use crate::store::DashboardStore;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 struct Item {
     id: i64,
     video_id: i64,
@@ -72,6 +78,9 @@ struct Item {
     /// absent = the whole picture).
     #[serde(default)]
     fit: String,
+    /// #415: a web page's settings.
+    #[serde(default)]
+    web_page: Option<WebPage>,
 }
 
 impl Item {
@@ -82,23 +91,26 @@ impl Item {
         }
     }
 
-    /// What its tile is built from. Its points and fade are not in it: a tile
-    /// rebuilt by a save would lose the tap that came right after it.
-    fn tile(&self) -> Self {
-        Self {
-            start_ms: None,
-            end_ms: None,
-            fade_ms: 0,
-            xfade_ms: None,
-            end_hold: false,
-            fit: String::new(),
-            ..self.clone()
-        }
+    /// What its tile is built from. Its points, its fade and a page's
+    /// settings are not in it: a tile rebuilt by a save would lose the tap
+    /// that came right after it.
+    fn tile(&self) -> (i64, i64, String, String, Option<u64>, bool) {
+        let (kind, title) = (self.kind.clone(), self.title.clone());
+        (
+            self.id,
+            self.video_id,
+            kind,
+            title,
+            self.duration_ms,
+            self.ready,
+        )
     }
 
     /// Its length; 0 for a still, or not known yet.
     fn length_ms(&self) -> u64 {
-        let ms = self.duration_ms.filter(|_| self.kind != "image");
+        let ms = self
+            .duration_ms
+            .filter(|_| !presentation_view::stands(&self.kind));
         ms.unwrap_or(0)
     }
 }
@@ -120,6 +132,10 @@ struct View {
     /// #378: its slideshow (absent from an older server = off).
     #[serde(default)]
     slideshow: Option<sp_core::presentation_slideshow::Slideshow>,
+    /// #415: the server can show web pages (absent from an older one): only
+    /// then the page offers to add one.
+    #[serde(default)]
+    web_host: bool,
 }
 
 #[derive(Deserialize)]
@@ -183,6 +199,8 @@ pub fn PresentationsPage() -> impl IntoView {
     let last_item = RwSignal::new(None::<i64>);
     // #376: the tile whose points were asked for by its ⋯ (a tap ends it).
     let trim_pick = RwSignal::new(None::<i64>);
+    // #415: the web page being added or edited.
+    let web_edit = RwSignal::new(None::<Edited>);
     // Another presentation picked: its tiles wait for its own view, so no
     // tile of the old one asks the new one for a thumbnail or plays.
     Effect::new(move |prev: Option<Option<i64>>| {
@@ -191,6 +209,7 @@ pub fn PresentationsPage() -> impl IntoView {
             view.set(None);
             last_item.set(None);
             trim_pick.set(None);
+            web_edit.set(None);
         }
         reload();
         now
@@ -295,7 +314,9 @@ pub fn PresentationsPage() -> impl IntoView {
     let save = Callback::new(move |change: Save| {
         saves.update_value(|s| s.0 += 1);
         queues.run(change.item, async move {
-            let Save { path, body, failed, .. } = change;
+            let Save {
+                path, body, failed, ..
+            } = change;
             let saved = api::put_json_empty_within(&path, &body, TAP_WAITS_MS).await;
             let _ = saves.try_update_value(|s| *s = (s.0 - 1, s.1.wrapping_add(1)));
             if let Err(why) = saved {
@@ -527,8 +548,11 @@ pub fn PresentationsPage() -> impl IntoView {
             return false;
         };
         view.with(|v| {
-            v.as_ref()
-                .is_some_and(|v| v.items.iter().any(|i| i.id == item && i.kind == "image"))
+            v.as_ref().is_some_and(|v| {
+                v.items
+                    .iter()
+                    .any(|i| i.id == item && presentation_view::stands(&i.kind))
+            })
         })
     });
     // #376: whose points the "Strih" row shows: the tile picked by its ⋯, else
@@ -584,6 +608,14 @@ pub fn PresentationsPage() -> impl IntoView {
             item.and_then(|i| i.start_ms).unwrap_or(0)
         })
     });
+    let edit_web = move |item: i64| {
+        menu.set(None);
+        let page = view.with_untracked(|v| {
+            let item = v.as_ref()?.items.iter().find(|i| i.id == item)?;
+            item.web_page.clone()
+        });
+        web_edit.set(page.map(|page| Edited::Item(item, page)));
+    };
     let pick_trim = move |item: i64| {
         menu.set(None);
         trim_pick.set(Some(item));
@@ -613,6 +645,8 @@ pub fn PresentationsPage() -> impl IntoView {
             play(item, video);
         }
     };
+
+    let web_host = Memo::new(move |_| view.with(|v| v.as_ref().is_some_and(|v| v.web_host)));
 
     view! {
         <div class="pres-page presentations-page" data-testid="presentations-page">
@@ -705,8 +739,10 @@ pub fn PresentationsPage() -> impl IntoView {
                                         let item_id = item.id;
                                         let ready = item.ready;
                                         let kind = item.kind.clone();
+                                        let is_web = kind == presentation_view::WEB;
+                                        let not_ready = not_ready_sk(&kind);
                                         let title = item.title.clone();
-                                        let thumb = (ready && kind != "audio")
+                                        let thumb = (ready && has_thumb(&kind))
                                             .then(|| sp_core::presentation_view::thumb_url(id, item_id, video_id));
                                         let thumb_failed = RwSignal::new(false);
                                         let length_ms = item.length_ms();
@@ -772,7 +808,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                                     <span class="pres-kind">{kind_badge(&kind)}</span>
                                                     {(!ready || has_points).then(|| view! {
                                                         <span class="pres-len">
-                                                            {move || if ready { tile_length(points.get(), length_ms) } else { "pripravuje sa".to_string() }}
+                                                            {move || if ready { tile_length(points.get(), length_ms) } else { not_ready.to_string() }}
                                                         </span>
                                                     })}
                                                     <span class="pres-now">
@@ -840,6 +876,10 @@ pub fn PresentationsPage() -> impl IntoView {
                                                             {(ready && !has_points).then(|| view! {
                                                                 <button class="pres-menu-item" data-testid="presentation-item-transition"
                                                                     on:click=move |_| pick_trim(item_id)>"Prechod"</button>
+                                                            })}
+                                                            {is_web.then(|| view! {
+                                                                <button class="pres-menu-item" data-testid="presentation-item-web"
+                                                                    on:click=move |_| edit_web(item_id)>"Upraviť stránku"</button>
                                                             })}
                                                             <button class="pres-menu-item danger" data-testid="presentation-item-remove"
                                                                 on:click=move |_| { menu.set(None); remove(item_id) }>"Odstrániť"</button>
@@ -917,8 +957,16 @@ pub fn PresentationsPage() -> impl IntoView {
                                             "Pridať"
                                         </button>
                                     </div>
+                                    // #415: only where the server can show one.
+                                    {move || web_host.get().then(|| view! {
+                                        <button class="pres-btn" data-testid="presentation-web-add"
+                                            on:click=move |_| web_edit.set(Some(Edited::New))>
+                                            "Webová stránka"
+                                        </button>
+                                    })}
                                 </li>
                             </ol>
+                            <PresentationWeb presentation=id edited=web_edit on_saved=Callback::new(move |()| reload()) />
                             // #378: under the tiles (a phone sees the tiles first).
                             <PresentationSlideshow
                                 presentation=id
