@@ -17,6 +17,8 @@ struct Fake {
     helpers_until: u32,
     helper_kills_needed: usize,
     helper_kills: Vec<u32>,
+    /// The helpers cannot be listed.
+    blind: bool,
     records: Vec<CrashEnd>,
     log: Vec<String>,
 }
@@ -42,14 +44,17 @@ impl System for Fake {
         self.app_runs_at.is_some_and(|at| self.now_s >= at)
     }
 
-    fn helpers(&mut self) -> Vec<String> {
+    fn helpers(&mut self) -> Result<Vec<String>, String> {
+        if self.blind {
+            return Err("the process list: refused".to_string());
+        }
         let gone =
             self.now_s >= self.helpers_until && self.helper_kills.len() >= self.helper_kills_needed;
-        if gone {
+        Ok(if gone {
             Vec::new()
         } else {
             vec!["sp-audio-host.exe".to_string()]
-        }
+        })
     }
 
     fn end_helpers(&mut self) {
@@ -181,12 +186,34 @@ fn nothing_starts_while_a_helper_of_the_old_app_runs() {
 }
 
 #[test]
-fn a_helper_that_stays_is_ended_after_15_s_and_then_each_minute() {
+fn a_helper_that_stays_is_ended_after_15_s_and_15_s_later_again() {
     let mut fake = ends(&[(Some(1), false, 1), (Some(0), false, 1)]);
     fake.helper_kills_needed = 2;
     let fake = kept(fake);
-    assert_eq!(fake.helper_kills, [17, 77]);
-    assert_eq!(fake.starts, [(78, 1)]);
+    assert_eq!(fake.helper_kills, [17, 32]);
+    assert_eq!(fake.starts, [(32, 1)]);
+}
+
+#[test]
+fn a_helper_that_never_goes_does_not_keep_the_app_down() {
+    let mut fake = ends(&[(Some(1), false, 1), (Some(0), false, 1)]);
+    fake.helpers_until = u32::MAX;
+    let fake = kept(fake);
+    // 2 s of the crash's own wait, 15 s, and 30 s after the first attempt.
+    assert_eq!(fake.helper_kills, [17, 32, 47]);
+    assert_eq!(fake.starts, [(47, 1)]);
+    let told = |l: &&String| l.contains("started all the same") && l.contains("sp-audio-host.exe");
+    assert_eq!(fake.log.iter().filter(told).count(), 1, "{:?}", fake.log);
+}
+
+#[test]
+fn helpers_that_cannot_be_listed_do_not_keep_the_app_down() {
+    let mut fake = ends(&[(Some(1), false, 1), (Some(0), false, 1)]);
+    fake.blind = true;
+    let fake = kept(fake);
+    assert_eq!(fake.starts, [(47, 1)]);
+    let told = |l: &&String| l.contains("started all the same") && l.contains("refused");
+    assert_eq!(fake.log.iter().filter(told).count(), 1, "{:?}", fake.log);
 }
 
 #[test]

@@ -18,8 +18,9 @@ pub trait System {
     fn logging_off(&mut self) -> bool;
     /// An app runs that somebody else started.
     fn app_runs(&mut self) -> bool;
-    /// The old process's helpers that still run.
-    fn helpers(&mut self) -> Vec<String>;
+    /// The old process's helpers that still run; an error when they cannot be
+    /// listed.
+    fn helpers(&mut self) -> Result<Vec<String>, String>;
     /// Ends them.
     fn end_helpers(&mut self);
     /// Starts the app after crash `streak` of a row.
@@ -107,7 +108,7 @@ fn wait_to_start<S: System>(sys: &mut S, wait: u32) -> Result<(), &'static str> 
         taken_over(sys).map_or(Ok(()), Err)?;
     }
     for waited in 0u32.. {
-        let left = sys.helpers();
+        let left = sys.helpers().unwrap_or_else(|e| vec![e]);
         if left.is_empty() {
             break;
         }

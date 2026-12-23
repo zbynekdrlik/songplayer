@@ -67,3 +67,21 @@ fn a_running_process_is_found_by_its_exe() {
     drop(process.stdin.take());
     process.wait().unwrap();
 }
+
+#[test]
+fn an_app_whose_end_was_not_seen_counts_as_running() {
+    let mut process = child(0);
+    let dir = tempfile::tempdir().unwrap();
+    let mut pc = Pc {
+        exe: PathBuf::new(),
+        data_dir: dir.path().to_path_buf(),
+        ended: None,
+    };
+    // Another creation time: the wait for it is refused, the process lives.
+    let ended = pc.wait_end(App::open(process.id(), Some(1)));
+    assert_eq!((ended.exit_code, pc.ended), (None, None));
+    drop(process.stdin.take());
+    let ended = pc.wait_end(App::open(process.id(), None));
+    assert_eq!((ended.exit_code, pc.ended), (Some(0), Some(process.id())));
+    process.wait().unwrap();
+}

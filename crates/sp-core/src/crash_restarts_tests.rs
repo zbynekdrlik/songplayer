@@ -69,10 +69,11 @@ fn the_newest_of_several_crashes_is_the_one_told() {
 #[test]
 fn the_last_try_warns_until_the_app_has_settled() {
     let last_try = |ago_ms| label(&status(Some(true), vec![end(ago_ms, 5, Some(300))])).unwrap();
-    let (tone, _, tip) = last_try(599_999);
+    // It came back 300 s after the crash and settles 600 s later.
+    let (tone, _, tip) = last_try(899_999);
     assert_eq!(tone, HealthTone::Error);
     assert!(tip.contains("už sa nespustí"), "{tip}");
-    assert_eq!(last_try(600_000).0, HealthTone::Warn);
+    assert_eq!(last_try(900_000).0, HealthTone::Warn);
     let fourth = label(&status(Some(true), vec![end(1_000, 4, Some(60))])).unwrap();
     assert_eq!(fourth.0, HealthTone::Warn);
 }

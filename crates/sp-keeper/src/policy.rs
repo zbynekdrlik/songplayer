@@ -41,6 +41,11 @@ pub fn wait_s(streak: u32) -> Option<u32> {
     WAITS_S.get(streak.checked_sub(1)? as usize).copied()
 }
 
+/// Whether one of the `listed` apps is not the one that `ended`.
+pub fn another_runs(listed: &[u32], ended: Option<u32>) -> bool {
+    listed.iter().any(|pid| Some(*pid) != ended)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +94,13 @@ mod tests {
             waits,
             [None, Some(2), Some(5), Some(15), Some(60), Some(300), None]
         );
+    }
+
+    #[test]
+    fn only_the_app_seen_to_end_is_not_another_one() {
+        assert!(!another_runs(&[], None));
+        assert!(!another_runs(&[7], Some(7)));
+        assert!(another_runs(&[7, 8], Some(7)));
+        assert!(another_runs(&[7], None), "nobody saw it end");
     }
 }

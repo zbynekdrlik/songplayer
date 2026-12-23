@@ -24,7 +24,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
 use crate::args::{Watch, restarted_args};
-use crate::policy::{Ended, life};
+use crate::policy::{Ended, another_runs, life};
 use crate::run::{System, keep};
 use crate::{APP_EXE, HELPERS, KEEPER_EXE, logfile, record};
 
@@ -217,15 +217,15 @@ fn running(images: &[&str]) -> Result<Vec<(u32, String)>, String> {
 struct Pc {
     exe: PathBuf,
     data_dir: PathBuf,
-    /// The app watched last.
-    pid: u32,
+    /// The app watched last, once it was seen to end.
+    ended: Option<u32>,
 }
 
 impl System for Pc {
     type App = App;
 
     fn wait_end(&mut self, app: App) -> Ended {
-        self.pid = app.pid;
+        self.ended = Some(app.pid);
         if let Err(e) = &app.event {
             self.log(&format!("{e}: a planned end cannot be told apart"));
         }
@@ -247,7 +247,10 @@ impl System for Pc {
 
     fn app_runs(&mut self) -> bool {
         match running(&[APP_EXE]) {
-            Ok(apps) => apps.iter().any(|(pid, _)| *pid != self.pid),
+            Ok(apps) => {
+                let listed: Vec<u32> = apps.iter().map(|(pid, _)| *pid).collect();
+                another_runs(&listed, self.ended)
+            }
             Err(e) => {
                 self.log(&e);
                 false
@@ -255,15 +258,12 @@ impl System for Pc {
         }
     }
 
-    fn helpers(&mut self) -> Vec<String> {
-        match running(&HELPERS) {
-            Ok(helpers) => helpers
-                .into_iter()
-                .map(|(pid, name)| format!("{name} ({pid})"))
-                .collect(),
-            // Not known to be gone: the start waits.
-            Err(e) => vec![e],
-        }
+    fn helpers(&mut self) -> Result<Vec<String>, String> {
+        let helpers = running(&HELPERS)?;
+        Ok(helpers
+            .into_iter()
+            .map(|(pid, name)| format!("{name} ({pid})"))
+            .collect())
     }
 
     fn end_helpers(&mut self) {
@@ -344,7 +344,7 @@ pub fn run(watch: &Watch) -> i32 {
     let mut pc = Pc {
         exe: exe.with_file_name(APP_EXE),
         data_dir: watch.data_dir.clone(),
-        pid: watch.pid,
+        ended: None,
     };
     pc.log(&format!("watching the app, process {}", watch.pid));
     keep(&mut pc, app);
