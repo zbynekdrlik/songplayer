@@ -51,24 +51,13 @@ pub(crate) fn now_ms() -> u64 {
 /// It read the scene-aware `state` (`Playing | WaitingForScene` + a song), so
 /// a PAUSED playlist off program offered a preview that could only stay
 /// black (the owner's ytslow at PP). A Memo (Rule 1): a position tick never
-/// re-runs the slot. #279 P3a: a song decoded GPU-resident (its health row's
-/// `gpu_decoded`, the 1 Hz poll) gives the preview taps no picture before
-/// P3b, so the slot says so (`player_view::gpu_preview`) instead of offering
-/// a preview that would stay black. Out of `Player` (review round 5), which
-/// is long.
+/// re-runs the slot. Out of `Player` (review round 5), which is long.
 fn preview_slot_memo(
     store: DashboardStore,
     pid: i64,
     state_known: Memo<bool>,
     has_content: Memo<bool>,
 ) -> Memo<player_view::PreviewSlot> {
-    let gpu_decoded = Memo::new(move |_| {
-        store
-            .ndi_health
-            .get()
-            .iter()
-            .any(|o| o.playlist_id == pid && o.gpu_decoded)
-    });
     Memo::new(move |_| {
         let (state, transport) = store
             .now_playing
@@ -76,9 +65,7 @@ fn preview_slot_memo(
             .get(&pid)
             .map(|i| (i.state, i.transport))
             .unwrap_or_default();
-        let slot =
-            player_view::preview_slot(state_known.get(), has_content.get(), state, transport);
-        player_view::gpu_preview(slot, gpu_decoded.get())
+        player_view::preview_slot(state_known.get(), has_content.get(), state, transport)
     })
 }
 

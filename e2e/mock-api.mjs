@@ -3025,8 +3025,8 @@ app.post("/__mock/blocked-reset", (_req, res) => {
 // states via `POST /__mock/ndi-health` (`POST /__mock/ndi-health-reset` puts
 // the default back). #229: every row carries `open_failures` (`null` while no
 // video failed to open since the last song started), as the server's does.
-// #279 P3a: and `gpu_decoded` (its song decodes GPU-resident: the Player
-// offers no live preview of it, `player-gpu-preview.spec.ts`).
+// #279 P3a: and `gpu_decoded` (its song decodes GPU-resident; the Player
+// offers its live preview all the same, `player-gpu-preview.spec.ts`).
 //
 // Default fixture exercises the three badges at once:
 //   - SP-worship   → LOCKED   (live, clock ok)

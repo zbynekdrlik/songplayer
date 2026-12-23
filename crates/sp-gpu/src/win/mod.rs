@@ -22,6 +22,7 @@ mod producer;
 mod receiver;
 mod ring;
 mod sides;
+mod small;
 mod spout_lock;
 mod spout_registry;
 mod spout_sender;

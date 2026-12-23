@@ -14,7 +14,7 @@
 use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -28,6 +28,7 @@ use crate::ring_state::{
     KEY_PRODUCER, RingFormat, RingState, SizeClass, SlotKey, SlotState, Take, copy_box,
     hresult_text,
 };
+use crate::small::small_size;
 
 /// The number of the next ring made in this process (ring numbers name a
 /// slot's texture in the compositor's open slots, [`SlotKey`]).
@@ -99,6 +100,8 @@ pub(crate) struct RingCore {
     full: AtomicU64,
     /// #279 P3a: the last copies' time into a slot, µs.
     copies: Mutex<VecDeque<u64>>,
+    /// #279 P3b: a preview wants each picture's small one.
+    small_wanted: AtomicBool,
 }
 
 impl RingCore {
@@ -111,6 +114,7 @@ impl RingCore {
             waits: AtomicU64::new(0),
             full: AtomicU64::new(0),
             copies: Mutex::new(VecDeque::with_capacity(COPY_WINDOW)),
+            small_wanted: AtomicBool::new(false),
         })
     }
 
@@ -200,6 +204,12 @@ impl RingCore {
         self.lock().is_dead()
     }
 
+    /// #279 P3b: whether a write makes the small picture too
+    /// ([`GpuFrame::want_small`]).
+    pub(crate) fn small_wanted(&self) -> bool {
+        self.small_wanted.load(Ordering::Relaxed)
+    }
+
     /// What slot `slot` holds now (the Windows ring keeps its textures in
     /// step with it).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -253,6 +263,32 @@ impl RingCore {
     }
 }
 
+/// #279 P3b: a slot's small picture ([`crate::small`]), read into CPU memory.
+pub(crate) trait ReadSmall: Send + Sync {
+    /// Its NV12 bytes, packed, into `out` (cleared). Never waits; `false`:
+    /// it cannot be read (now).
+    fn read(&self, out: &mut Vec<u8>) -> bool;
+}
+
+/// #279 P3b: the small picture a write made beside its slot's.
+pub(crate) enum Small {
+    /// Nobody watched a preview at the write.
+    NotAsked,
+    /// `None`: it could not be made.
+    Asked(Option<Arc<dyn ReadSmall>>),
+}
+
+/// #279 P3b: what [`GpuFrame::read_small`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmallRead {
+    /// The picture was written before anyone asked for small ones.
+    NotAsked,
+    /// Asked for, and not there.
+    Missed,
+    /// Its size; NV12, packed.
+    Read((u32, u32)),
+}
+
 /// What a written slot hands over ([`hand_over`]).
 pub(crate) struct Written {
     pub slot: usize,
@@ -266,6 +302,7 @@ pub(crate) struct Written {
     /// Kept alive while a frame refers to the slot: on Windows the NT
     /// handle, so the compositor can open it whatever the ring does.
     pub keep: Option<Arc<dyn Any + Send + Sync>>,
+    pub small: Small,
 }
 
 /// The frame of a slot its writer released with `KEY_CONSUMER`: the slot is
@@ -282,6 +319,7 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
         size: written.size,
         handle: written.handle,
         keep: written.keep,
+        small: written.small,
     });
     GpuFrame(inner, Place::Target)
 }
@@ -308,6 +346,7 @@ struct FrameInner {
     /// Held only so its drop runs after the frame's (the NT handle).
     #[allow(dead_code)]
     keep: Option<Arc<dyn Any + Send + Sync>>,
+    small: Small,
 }
 
 impl Drop for FrameInner {
@@ -348,6 +387,23 @@ impl GpuFrame {
             ring: self.0.core.id(),
             slot: self.0.slot,
             alloc_gen: self.0.alloc_gen,
+        }
+    }
+
+    /// #279 P3b: whether the ring's next writes make each picture's small one
+    /// too, for a preview somebody watches.
+    pub fn want_small(&self, wanted: bool) {
+        self.0.core.small_wanted.store(wanted, Ordering::Relaxed);
+    }
+
+    /// #279 P3b: the small picture ([`crate::small`]) into `out`. Never waits.
+    pub fn read_small(&self, out: &mut Vec<u8>) -> SmallRead {
+        match &self.0.small {
+            Small::NotAsked => SmallRead::NotAsked,
+            Small::Asked(Some(small)) if small.read(out) => {
+                SmallRead::Read(small_size(self.0.size))
+            }
+            Small::Asked(_) => SmallRead::Missed,
         }
     }
 
@@ -424,6 +480,22 @@ pub const FAKE_HANDLE_BASE: isize = isize::MIN;
 #[derive(Clone)]
 pub struct FakeRing {
     core: Arc<RingCore>,
+    small_fails: Arc<AtomicBool>,
+}
+
+/// Every byte of a [`FakeRing`]'s small picture.
+#[doc(hidden)]
+pub const FAKE_SMALL: u8 = 77;
+
+/// A small picture of so many bytes; `None` cannot be read.
+struct FakeSmall(Option<usize>);
+
+impl ReadSmall for FakeSmall {
+    fn read(&self, out: &mut Vec<u8>) -> bool {
+        out.clear();
+        out.resize(self.0.unwrap_or(0), FAKE_SMALL);
+        self.0.is_some()
+    }
 }
 
 impl FakeRing {
@@ -431,7 +503,23 @@ impl FakeRing {
     pub fn new(capacity: usize) -> Self {
         Self {
             core: RingCore::new(capacity),
+            small_fails: Arc::default(),
         }
+    }
+
+    /// From now on the small pictures cannot be read.
+    pub fn fail_small(&self) {
+        self.small_fails.store(true, Ordering::Relaxed);
+    }
+
+    fn small(&self, picture: (u32, u32)) -> Small {
+        if !self.core.small_wanted() {
+            return Small::NotAsked;
+        }
+        let (w, h) = small_size(picture);
+        let bytes = w as usize * h as usize * 3 / 2;
+        let fails = self.small_fails.load(Ordering::Relaxed);
+        Small::Asked(Some(Arc::new(FakeSmall((!fails).then_some(bytes)))))
     }
 
     /// A frame of a `width`×`height` picture, written as the Windows ring
@@ -460,6 +548,7 @@ impl FakeRing {
                 size: (width, height),
                 handle: FAKE_HANDLE_BASE + 4 * (taken.slot as isize + 1),
                 keep: None,
+                small: self.small((width, height)),
             },
         ))
     }

@@ -293,6 +293,12 @@ impl PreviewTap {
         Self { shared }
     }
 
+    /// Whether somebody polls the thumbnail.
+    pub fn is_watched(&self) -> bool {
+        self.shared.note_unsubscribe_if_stale();
+        self.shared.is_subscribed()
+    }
+
     /// Decode-thread hot path — see [`PreviewShared::offer`].
     pub fn try_offer(&self, width: u32, height: u32, stride: u32, nv12: &[u8]) {
         self.shared.offer(width, height, stride, nv12);

@@ -116,6 +116,7 @@ pub mod reference;
 mod residency;
 mod ring;
 pub mod ring_state;
+pub mod small;
 mod spout;
 mod spout_lock;
 pub mod spout_state;
@@ -145,9 +146,9 @@ pub use picture::{MAX_PICTURE_SIDE, Nv12Picture, PictureError, Plane, Planes};
 pub use quad::{QUAD_CONSTANTS_BYTES, QuadConstants, ndc_rect, uv_in_texture, uv_rect};
 pub use readback::{mapped_len, texel_bytes, unpad_rows, unpad_rows_into};
 pub use residency::{Resident, Upload, swap_slots, upload_for};
+pub use ring::{COPY_WINDOW, FakeRing, GpuFrame, RingStats, SmallRead};
 #[doc(hidden)]
-pub use ring::FAKE_HANDLE_BASE;
-pub use ring::{COPY_WINDOW, FakeRing, GpuFrame, RingStats};
+pub use ring::{FAKE_HANDLE_BASE, FAKE_SMALL};
 pub use ring_state::{RING_CAPACITY, RING_WAIT, RingFormat, SizeClass, SlotKey};
 pub use spout::{
     NAME_SLOT_LEN, SENDER_NAMES_MAP, SHARED_TEXTURE_INFO_LEN, SPOUT_FHD_SENDER_NAME,

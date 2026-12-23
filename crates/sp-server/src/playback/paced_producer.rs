@@ -52,7 +52,7 @@ use sp_decoder::{
     DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12_into,
     fade_weight,
 };
-use sp_gpu::GpuFrame;
+use sp_gpu::{GpuFrame, SmallRead};
 use tracing::info;
 
 use crate::playback::early_end::EarlyEnd;
@@ -274,10 +274,10 @@ pub struct DecodeProducer {
     /// #277: the video ended long before its own duration (since the start
     /// or the last seek): the song failed.
     early: Option<EarlyEnd>,
-    /// #279 P2: held steps whose GPU picture the preview taps could not
-    /// take (their audio still offered); #279 P3a: decoded GPU frames too,
-    /// while a viewer watches.
+    /// #279 P3b: the watched GPU pictures whose small one could not be read
+    /// (their audio still offered).
     preview_misses: CpuMisses,
+    small: SmallPicture,
     /// #279 P3a: whether the last decoded frame lay on the GPU.
     gpu_kind: Option<bool>,
     /// #279 P3a: a change of it not taken yet.
@@ -331,6 +331,7 @@ impl DecodeProducer {
             held: None,
             early: None,
             preview_misses: CpuMisses::default(),
+            small: SmallPicture::default(),
             gpu_kind: None,
             kind_change: None,
             from_black: None,
@@ -377,7 +378,7 @@ impl DecodeProducer {
         self.early
     }
 
-    /// #279 P2: the held steps whose GPU picture the preview taps missed.
+    /// #279 P3b: the GPU pictures a watched preview missed.
     pub fn preview_misses(&self) -> u64 {
         self.preview_misses.count()
     }
@@ -518,14 +519,14 @@ impl DecodeProducer {
         let gain = self
             .from_black
             .map_or(gain, |black| gain.min(black.gain(ms)));
-        // #279 P2: a held GPU picture gives the taps no picture (P3b), only
-        // its audio.
         let video = held.at_gain(gain);
         match &video {
             Picture::Cpu(nv12) => {
                 taps.offer_picture(held.width, held.height, held.stride, nv12, &audio)
             }
-            Picture::Gpu(frame) => offer_gpu(&mut self.preview_misses, taps, frame, &audio),
+            Picture::Gpu(frame) => self
+                .small
+                .offer(&mut self.preview_misses, taps, frame, &audio),
         }
         self.current_ms = ms;
         let frame = PacedFrame {
@@ -582,19 +583,35 @@ impl DecodeProducer {
     }
 }
 
-/// #279 P2 / P3a: a GPU picture gives the preview taps no picture (P3b),
-/// only its audio; while a viewer watches it is a miss, counted in
-/// `misses` (and WARNed, rate-limited).
-fn offer_gpu(
-    misses: &mut CpuMisses,
-    taps: &DecodeTaps,
-    frame: &GpuFrame,
-    audio: &[DecodedAudioFrame],
-) {
-    if taps.wants_picture() {
-        misses.note_now(CpuUse::Preview, frame);
+/// #279 P3b: a GPU picture's small NV12 for the preview taps.
+#[derive(Default)]
+struct SmallPicture(Vec<u8>);
+
+impl SmallPicture {
+    /// The small picture and the audio to the taps. Nobody watching: only the
+    /// audio, and the ring makes no small pictures. One that was asked for and
+    /// cannot be read is a miss, counted in `misses` (and WARNed,
+    /// rate-limited); one written before somebody watched is none.
+    fn offer(
+        &mut self,
+        misses: &mut CpuMisses,
+        taps: &DecodeTaps,
+        frame: &GpuFrame,
+        audio: &[DecodedAudioFrame],
+    ) {
+        let wanted = taps.wants_picture();
+        frame.want_small(wanted);
+        if wanted {
+            match frame.read_small(&mut self.0) {
+                SmallRead::Read((w, h)) => return taps.offer_picture(w, h, w, &self.0, audio),
+                SmallRead::Missed => {
+                    misses.note_now(CpuUse::Preview, frame);
+                }
+                SmallRead::NotAsked => {}
+            }
+        }
+        taps.offer_audio(audio);
     }
-    taps.offer_audio(audio);
 }
 
 /// A 0-based PTS in ns: `ms` from the origin `pts_offset_ms` (a position

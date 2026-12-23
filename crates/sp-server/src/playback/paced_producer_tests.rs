@@ -438,9 +438,9 @@ fn the_preview_gets_the_held_picture_and_its_audio_through_the_tail() {
 #[test]
 fn a_held_ring_frame_gives_the_preview_its_audio_only_and_is_counted() {
     // #279 P2: past the video's end the held picture is a ring frame (P3a's
-    // hardware decode). The preview taps cannot read it yet (P3b): each
-    // held step offers its chunk alone and counts the miss, never a panic;
-    // the queue item carries the ring frame itself (an `Arc` bump).
+    // hardware decode), here one written before anyone watched: each held
+    // step offers its chunk alone; the queue item carries the ring frame
+    // itself (an `Arc` bump).
     let mut dec = decoder(&[0, 100], &every(0, 300, 100), false);
     let mut p = DecodeProducer::new(0);
     let stream = StreamTap::new("t".into(), 0);
@@ -464,13 +464,13 @@ fn a_held_ring_frame_gives_the_preview_its_audio_only_and_is_counted() {
     });
     while video.try_recv().is_ok() {}
     while audio.try_recv().is_ok() {}
-    for (step, ms) in [(1, 200), (2, 300)] {
+    for ms in [200, 300] {
         let (item, at, _) = p.next_item(&mut dec, &taps).unwrap().expect("a held step");
         assert_eq!(at, ms);
         assert!(video.try_recv().is_err(), "no picture offered at {ms}");
         let block = audio.try_recv().expect("its chunk was offered");
         assert_eq!(block.samples, vec![ms as f32; 4]);
-        assert_eq!(p.preview_misses(), step, "one miss per held step");
+        assert_eq!(p.preview_misses(), 0, "it was never asked for");
         assert!(
             item.video.gpu().is_some_and(|g| g.ptr_eq(&frame)),
             "the ring frame itself"

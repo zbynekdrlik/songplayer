@@ -562,12 +562,7 @@ default:
   2's flip logs it);
 - the bench's report carries `gpu_resident` and `ring` (`diag-bench.md`).
 
-**Never set `video_decode` = `gpu` on PP before P3b** (the design's
-shared-benefit line: PP's preview gate keeps software until then). A
-GPU-decoded song offers no preview (`preview.md`), so every `deploy-pp`
-run would fail `post-deploy-pp-preview.spec.ts`: the on-program card
-shows "Náhľad nedostupný pri GPU dekódovaní." and has no
-`preview-start`.
+A GPU-decoded song has its live preview since P3b (`preview.md`).
 
 - **The setting** `video_decode` (`sp_core::config::video_decode`: exactly
   `gpu`, trimmed, is `VideoDecode::Gpu`, anything else software) is read
@@ -614,7 +609,7 @@ shows "Náhľad nedostupný pri GPU dekódovaní." and has no
     `ReturnGate`, 30 on time in a row) changes no setting: a GPU-resident
     song keeps decoding into its ring and NDI shows its pictures black
     until the readback returns (the compositor that stopped reading back
-    is MAX's too). P3b's CPU path for a ring frame is what lifts it;
+    is MAX's too);
   - `PipelineGpu`'s drop race (review round 3, left): a playlist
     re-created while its old pipeline still tears down. The old
     `PipelineGpu`'s drop forgets the playlist's row, now the NEW
@@ -1692,13 +1687,9 @@ shows "Náhľad nedostupný pri GPU dekódovaní." and has no
        - before the 72 h run, which runs `gpu` during services, the main
          session decides on #279: the two follow-up candidates above (the
          drop race; a ring killed on a healthy device, reopened in
-         software), and the run's deploy policy. Every dev push deploys to
-         SNV, whose `post-deploy-preview.spec.ts` and
-         `post-deploy-owner-path.spec.ts` fail on a GPU-decoded song before
-         P3b, and a 72 h deploy hold is a freeze the owner ruled out on
-         18.10 (green builds deploy). So the run comes after P3b, or runs
-         in segments: switched back (`video_decode` first) before each
-         deploy and on again after its E2E, the samples around it
+         software), and the run's deploy policy. A 72 h deploy
+         hold is a freeze the owner ruled out on 18.10 (green builds
+         deploy): deploys go on during the run, the samples around them
          excluded;
        - then the 72 h continuous monitor (plan §9 P3a; its
          `wall_monitor5.py` predates the missing pictures: extend it, or
@@ -1714,14 +1705,6 @@ shows "Náhľad nedostupný pri GPU dekódovaní." and has no
      above). A side no worse than software but outside the acceptance band
      is no revert: P3a's end state is not reached, recorded on #279 for the
      main session to decide.
-
-  Throughout: while `video_decode` = `gpu` is set on SNV,
-  `post-deploy-preview.spec.ts` and `post-deploy-owner-path.spec.ts` find
-  no live preview on a GPU-decoded song (none before P3b): a deploy is
-  never held; the A/B, and every gate-3 span run with `gpu` set, yields
-  to it through its `finally`, `video_decode` back first (the driver's
-  guards above); the 72 h run's deploy policy is above; never on PP
-  before P3b (above).
 
 ## Tests and gates
 

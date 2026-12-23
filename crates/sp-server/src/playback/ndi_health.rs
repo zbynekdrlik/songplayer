@@ -87,7 +87,7 @@ pub struct PipelineHealthSnapshot {
     /// dashboard's Player says why the program is black from it.
     pub open_failures: Option<sp_core::playback::OpenFailures>,
     /// #279 P3a: the pipeline's song decodes GPU-resident (its pictures stay
-    /// on the GPU): the Player offers no preview of it before P3b. Read live
+    /// on the GPU). Read live
     /// from `gpu_resident::pipelines()` at each read ([`NdiHealthRegistry::snapshots`]).
     #[serde(default)]
     pub gpu_decoded: bool,

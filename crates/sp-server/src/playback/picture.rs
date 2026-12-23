@@ -138,8 +138,8 @@ impl fmt::Debug for Picture {
 pub enum CpuUse {
     /// `SP-program`'s canvas fit and fade (`program_output.rs`): black.
     Canvas,
-    /// The preview taps, from a held step past the video's end
-    /// (`paced_producer.rs`): no picture, the audio still offered.
+    /// The preview taps (`paced_producer.rs`), when the picture's small one
+    /// cannot be read: no picture, the audio still offered.
     Preview,
 }
 
@@ -151,7 +151,7 @@ impl CpuUse {
                 "shown as black: the canvas never reads ring frames (#279 P3a precondition)"
             }
             CpuUse::Preview => {
-                "no picture offered, its audio kept (#279 P3b gives the preview its GPU path)"
+                "no picture offered, its audio kept: its small one could not be read (#279 P3b)"
             }
         }
     }

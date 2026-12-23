@@ -653,7 +653,7 @@ Order: the NDI readback must exist before decode may stay on the GPU. Otherwise 
 
 ### P3b: preview from GPU frames
 
-- `PreviewStage` (640×360 aspect-fit, UYVY→NV12 or a UYVY encoder input), only when a tap wants a picture.
+- The ring's writer draws each picture small (at most 640×360, NV12) under the slot's key, only while a tap wants pictures (#279, the design comment of 24.12.2026; it replaces §5.7's `PreviewStage`).
 - The PP preview gate (`post-deploy-pp-preview.spec.ts`) passes with `gpu`.
 - **Wall:** no regression with the preview open (A/B viewer on and off).
 

@@ -65,6 +65,10 @@ impl VideoStream for OnGpu {
 /// A decoder whose first `on_gpu` frames (at 0, 100, 200, 300 ms) lie on
 /// the GPU, with a chunk every 100 ms.
 fn decoder(on_gpu: usize) -> SplitSyncedDecoder {
+    decoder_on(&FakeRing::new(16), on_gpu)
+}
+
+fn decoder_on(ring: &FakeRing, on_gpu: usize) -> SplitSyncedDecoder {
     SplitSyncedDecoder::new(
         Box::new(OnGpu {
             frames: Video {
@@ -72,7 +76,7 @@ fn decoder(on_gpu: usize) -> SplitSyncedDecoder {
                 next: 0,
                 seeks: SeekAnswer::Lands,
             },
-            ring: FakeRing::new(16),
+            ring: ring.clone(),
             on_gpu,
             handed: 0,
         }),
@@ -109,8 +113,11 @@ fn a_ring_frame_travels_as_a_gpu_picture() {
     );
 }
 
+/// #279 P3b: from the first picture written after a viewer came, a watched
+/// preview gets each one's small picture; the one before has none, and that
+/// is no miss.
 #[test]
-fn gpu_frames_give_a_watched_preview_their_audio_and_count_a_miss() {
+fn a_watched_preview_gets_the_small_pictures_of_gpu_frames() {
     let mut dec = decoder(2);
     let mut p = DecodeProducer::new(0);
     let stream = StreamTap::new("t".into(), 0);
@@ -126,12 +133,11 @@ fn gpu_frames_give_a_watched_preview_their_audio_and_count_a_miss() {
     let (first, ms, _) = p.next_item(&mut dec, &taps).unwrap().expect("frame 0");
     assert_eq!(ms, 0);
     assert!(first.video.gpu().is_some(), "a GPU picture");
-    assert!(video.try_recv().is_err(), "no picture offered");
+    assert!(video.try_recv().is_err(), "written before it was asked for");
     assert_eq!(
         audio.try_recv().expect("its chunk").samples,
         vec![0.0f32; 4]
     );
-    assert_eq!(p.preview_misses(), 1);
     assert_eq!(
         p.take_kind_change(),
         Some(KindChange {
@@ -144,14 +150,17 @@ fn gpu_frames_give_a_watched_preview_their_audio_and_count_a_miss() {
 
     let (second, _, _) = p.next_item(&mut dec, &taps).unwrap().expect("frame 1");
     assert!(second.video.gpu().is_some());
-    assert_eq!(p.preview_misses(), 2);
+    let small = video.try_recv().expect("its small picture");
+    let (middle, colour) = (640 * 180 + 320, 640 * 360 + 640 * 90 + 320);
+    assert_eq!((small.nv12[middle], small.nv12[colour]), (77, 77));
+    assert_eq!(audio.try_recv().expect("its chunk").samples.len(), 4);
     assert_eq!(p.take_kind_change(), None, "the same kind");
 
     // The reader fell back to software: a CPU picture, offered.
     let (third, _, _) = p.next_item(&mut dec, &taps).unwrap().expect("frame 2");
     assert_eq!(third.video.expect_cpu()[0], 3, "frame 2's bytes");
     assert!(video.try_recv().is_ok(), "the CPU picture is offered");
-    assert_eq!(p.preview_misses(), 2, "no miss");
+    assert_eq!(p.preview_misses(), 0, "no miss");
     assert_eq!(
         p.take_kind_change(),
         Some(KindChange {
@@ -161,6 +170,46 @@ fn gpu_frames_give_a_watched_preview_their_audio_and_count_a_miss() {
         }),
         "a change mid-song"
     );
+}
+
+/// #279 P3b: a small picture that cannot be read is a miss: no picture, its
+/// sound all the same.
+#[test]
+fn a_small_picture_that_cannot_be_read_is_a_miss() {
+    let ring = FakeRing::new(16);
+    ring.fail_small();
+    let mut dec = decoder_on(&ring, 3);
+    let mut p = DecodeProducer::new(0);
+    let taps = taps();
+    let (_viewer, _relay) = ViewerGuard::subscribe(&taps.stream);
+    let video = taps.stream.shared().video_receiver();
+    let audio = taps.stream.shared().audio_receiver();
+    for misses in 0..3 {
+        p.next_item(&mut dec, &taps).unwrap().expect("a frame");
+        assert!(audio.try_recv().is_ok(), "its sound");
+        assert!(video.try_recv().is_err(), "no picture");
+        assert_eq!(p.preview_misses(), misses);
+    }
+}
+
+/// #279 P3b: a poll of the thumbnail alone asks for the small pictures too.
+#[test]
+fn the_thumbnail_gets_the_small_pictures_of_gpu_frames() {
+    let mut dec = decoder(3);
+    let mut p = DecodeProducer::new(0);
+    let taps = taps();
+    assert!(!taps.wants_picture());
+    taps.preview.note_viewer_request();
+    assert!(taps.wants_picture(), "polled");
+    for _ in 0..2 {
+        p.next_item(&mut dec, &taps).unwrap().expect("a frame");
+    }
+    let start = std::time::Instant::now();
+    while taps.preview.latest_jpeg().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(10), "no thumbnail");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(p.preview_misses(), 0);
 }
 
 #[test]
