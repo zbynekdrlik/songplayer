@@ -46,6 +46,10 @@ async function main() {
   const sinceMs = /^\d{13}$/.test(process.argv[2] ?? "") ? Number(process.argv[2]) : NaN;
   if (Number.isNaN(sinceMs)) throw new Error(`when was the deploy? got "${process.argv[2] ?? ""}"`);
   const found = faults(await read(), sinceMs);
+  // The deploy moved it away (scripts/crash-record-aside.mjs): only this gate
+  // can tell that crashes before it may be lost.
+  const aside = process.env.CRASH_RECORD;
+  if (aside) found.push(`the deploy could not read the record of crashes: ${aside}`);
   for (const fault of found) console.log(`::error::${fault}`);
   if (found.length > 0) process.exitCode = 1;
   else console.log(`no crash since ${new Date(sinceMs).toISOString()}, and a keeper watches the app`);

@@ -370,7 +370,8 @@ pub fn HealthBar(
                         .into_any()
                 })
             }}
-            // #414: only after a crash, or while nothing would start the app again.
+            // #414: only after a crash, while nothing would start the app again, or
+            // when the record of crashes is not complete.
             {move || {
                 crash_restarts::label(&crashes.get()).map(|(tone, text, tip)| {
                     let cls = format!("health-seg {}", tone.css_class());

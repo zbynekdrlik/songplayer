@@ -1329,6 +1329,7 @@ jobs:
       lease_lost: ${{ steps.lease_release.outputs.lease_lost }}
       # #414: when the old app was gone (UTC ms): a crash after it is this build's.
       stopped_at_ms: ${{ steps.deploy.outputs.stopped_at_ms }}
+      crash_record: ${{ steps.deploy.outputs.crash_record }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1532,6 +1533,13 @@ jobs:
             exit 0
           }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "stopped_at_ms=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+          # #414: an unreadable record of crashes would fail the gate of every
+          # later deploy: put aside while the app is stopped, told to this one's.
+          $record = "not checked"
+          $record = node "$env:GITHUB_WORKSPACE\scripts\crash-record-aside.mjs" "C:\ProgramData\SongPlayer"
+          if ($LASTEXITCODE -ne 0) { $record = "not put aside" }
+          if ($record) { Write-Host "::warning::the record of crashes cannot be read: $record" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "crash_record=$record"
 
           $DataDir = "C:\ProgramData\SongPlayer"
           # NEVER delete songplayer.db-wal / -shm here (#184 round A, 2026-09-21):
@@ -2905,6 +2913,7 @@ jobs:
         env:
           SONGPLAYER_URL: http://localhost:8920
           STOPPED_AT_MS: ${{ needs.deploy-resolume.outputs.stopped_at_ms }}
+          CRASH_RECORD: ${{ needs.deploy-resolume.outputs.crash_record }}
         run: |
           node "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs" "$env:STOPPED_AT_MS"
           if ($LASTEXITCODE -ne 0) {

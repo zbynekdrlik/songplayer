@@ -63,8 +63,13 @@ const RESTARTED: &str = "--restarted";
 /// tells it, the record cannot.
 const UNRECORDED: &str = "--unrecorded";
 
-pub fn restarted_args(streak: u32, _run: i64, unrecorded: bool) -> Vec<String> {
-    let mut args = vec![RESTARTED.to_string(), streak.to_string()];
+pub fn restarted_args(streak: u32, run: i64, unrecorded: bool) -> Vec<String> {
+    let mut args = vec![
+        RESTARTED.to_string(),
+        streak.to_string(),
+        RUN.to_string(),
+        run.to_string(),
+    ];
     args.extend(unrecorded.then(|| UNRECORDED.to_string()));
     args
 }

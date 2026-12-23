@@ -110,6 +110,7 @@ jobs:
       # Issue 414: when the old app was gone (UTC ms): a crash after it is
       # this build's.
       stopped_at_ms: ${{ steps.stop.outputs.stopped_at_ms }}
+      crash_record: ${{ steps.stop.outputs.crash_record }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,6 +129,7 @@ jobs:
           path: wf
           sparse-checkout: |
             scripts/app-gone.ps1
+            scripts/crash-record-aside.mjs
             scripts/product-cutover.ps1
             scripts/spout-quiesce.ps1
           sparse-checkout-cone-mode: false
@@ -275,6 +277,13 @@ jobs:
             exit 1
           }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "stopped_at_ms=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+          # Issue 414: an unreadable record of crashes would fail the gate of every
+          # later deploy: put aside while the app is stopped, told to this one's.
+          $record = "not checked"
+          $record = node "$env:GITHUB_WORKSPACE\wf\scripts\crash-record-aside.mjs" "C:\ProgramData\SongPlayer"
+          if ($LASTEXITCODE -ne 0) { $record = "not put aside" }
+          if ($record) { Write-Host "::warning::the record of crashes cannot be read: $record" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "crash_record=$record"
           $deadline = (Get-Date).AddSeconds(30)
           while ((Get-Date) -lt $deadline) {
             $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
@@ -555,6 +564,7 @@ jobs:
         env:
           SONGPLAYER_URL: http://localhost:8920
           STOPPED_AT_MS: ${{ needs.deploy-pp.outputs.stopped_at_ms }}
+          CRASH_RECORD: ${{ needs.deploy-pp.outputs.crash_record }}
         run: |
           # An older build dispatched on purpose (a rollback) has no keeper.
           if (-not (Test-Path "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs")) {

@@ -10,6 +10,7 @@ paths:
   - "src-tauri/src/lib.rs"
   - "src-tauri/src/tray.rs"
   - "scripts/app-gone.ps1"
+  - "scripts/crash-record-aside.mjs"
   - "scripts/keeper-e2e.ps1"
   - "scripts/tests/test_app_gone.py"
   - "scripts/tests/test_no_crash_gate.py"
@@ -47,12 +48,18 @@ paths:
 - What the program does then (`playing_point.rs`, setting `playing_point`, at most 5 s old):
   - After the FIRST crash of a row it plays on at the same item and position. A paused one opens
     paused on its picture, one held at its end on its last picture (at most 0.5 s before the end).
-    Only when the point is at most 30 s older than the crash.
+    An older point gives no position: what was heard is picked anew, what was paused opens paused
+    from its start.
   - After a later crash it steps past that song, which may be the cause: a presentation goes to
     its next item, a custom playlist to its next song, Loop loops another song from then on.
   - **A silent program never starts to play by itself.** Paused: what it steps to opens paused, also
-    when the paused song is gone; with nothing to open it stays black. Song ended or stopped
-    (`ended` in the point): nothing is picked, also not when a download finishes. ▶ starts it.
+    when the paused song is gone; with nothing to open it stays black. Song ended or failed
+    with none to follow (`ended` in the point, `song_over` in the engine): nothing is picked, also
+    not when a download finishes. The operator starts it: ▶ on a YouTube playlist; a tap on the
+    song on a custom playlist in Single, a tap on the item in a presentation (▶ picks nothing there).
+  - That silence is of one RUN: a planned start and the restarts after its crashes (`--run` in the
+    keeper's and the app's arguments, stored with the point). A planned start ends it. From an
+    earlier run's point a second crash takes only the song to step past.
   - The only song or item there plays again. A crash is not proven to be its fault, a black wall
     is no better, and the keeper gives up after the sixth crash anyway.
   - Only the playlist that is on program when the app comes back; a later cut starts as always.
@@ -60,7 +67,9 @@ paths:
   the fault ledger (path `app`, kind `crash`, amount = the exit code),
   `GET /api/v1/crash-restarts`, the health bar's segment. Its `error` says that the record cannot
   be read, or that the keeper could not write a crash (`--unrecorded` in the app's arguments; a
-  later start by hand forgets that one).
+  later start by hand forgets that one). The health bar then warns "Záznam o pádoch nie je úplný".
+  A deploy renames a record it cannot read to `crash-restarts.unreadable-<time>.json`
+  (`scripts/crash-record-aside.mjs`): that deploy's gate fails, the next one's does not.
 - A keeper-started app is no child of the Windows task: the task reads `Ready` while the app runs.
 
 ## Deploys and the installer

@@ -192,6 +192,7 @@ impl PlaybackEngine {
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     pp.cancel_title_timers();
                     pp.lyrics_state = None;
+                    pp.song_over = true;
                 }
                 self.clear_lyrics_display(playlist_id);
                 self.apply_event(playlist_id, PlayEvent::VideoEnded).await;
@@ -215,6 +216,7 @@ impl PlaybackEngine {
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     pp.cancel_title_timers();
                     pp.lyrics_state = None;
+                    pp.song_over = true;
                 }
                 self.clear_lyrics_display(playlist_id);
                 // #229: counted; from the 3rd failure in a row the next song waits.

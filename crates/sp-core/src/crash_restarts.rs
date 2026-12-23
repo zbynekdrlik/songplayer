@@ -56,8 +56,21 @@ pub fn code_text(code: u32) -> String {
 }
 
 /// The health bar's segment: tone, text, tooltip. Nothing while the keeper
-/// watches and the app did not crash in the last day.
+/// watches, the app did not crash in the last day and the record tells so.
 pub fn label(status: &CrashRestarts) -> Option<(HealthTone, String, String)> {
+    let known = known_label(status);
+    let Some(error) = &status.error else {
+        return known;
+    };
+    let missing = format!("{NOT_COMPLETE}, niektorý pád v ňom môže chýbať ({error}).");
+    Some(match known {
+        Some((tone, text, tip)) => (tone, text, format!("{tip} {missing}")),
+        None => (HealthTone::Warn, NOT_COMPLETE.to_string(), missing),
+    })
+}
+
+/// What the record says, whether it is complete or not.
+fn known_label(status: &CrashRestarts) -> Option<(HealthTone, String, String)> {
     let Some(last) = status.ends.last() else {
         return (status.kept == Some(false)).then(|| {
             (
@@ -96,6 +109,7 @@ pub fn label(status: &CrashRestarts) -> Option<(HealthTone, String, String)> {
     Some((tone, text, tip))
 }
 
+const NOT_COMPLETE: &str = "Záznam o pádoch nie je úplný";
 const NOT_KEPT: &str = "Ak teraz spadne, sama sa nespustí. Pomôže reštart aplikácie.";
 
 #[cfg(test)]

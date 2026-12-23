@@ -149,6 +149,7 @@ impl super::PlaylistPipeline {
         self.cached_position_ms = start_ms;
         self.paused_at = None;
         self.held_end = super::engine_play::HeldEnd::No;
+        self.song_over = false;
         self.failures.cancel_retry();
         self.record_on_start = None;
         self.pending_plays.sent();

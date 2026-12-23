@@ -14,7 +14,10 @@
 //!
 //! A silent program (paused, or its song ended) never starts to play by
 //! itself: the song or item it steps to opens paused, and with none the
-//! program stays black until ▶. Any other start picks as always.
+//! program stays black until the operator starts something. That holds within
+//! one run (`ServerConfig::run`): a planned start ends it.
+//!
+//! Any other start picks as always.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -36,7 +39,7 @@ pub const SETTING_PLAYING_POINT: &str = "playing_point";
 /// How often the engine tells its point: what is heard twice after a crash.
 pub const EVERY: Duration = Duration::from_secs(5);
 
-/// The oldest point, before the crash, that can be of the run that crashed.
+/// The oldest point, before the crash, whose position is played on from.
 const FRESH_MS: i64 = 30_000;
 
 /// What the program's playlist plays.
@@ -51,11 +54,16 @@ pub struct PlayingPoint {
     pub paused: bool,
     /// Paused by its end, on its last picture: ▶ plays it from its start.
     pub held_end: bool,
-    /// It ended or was stopped and nothing follows: the program is silent.
+    /// It ended or failed and nothing follows: the program is silent.
     pub ended: bool,
 }
 
 impl PlayingPoint {
+    /// Nothing of it is heard.
+    fn silent(self) -> bool {
+        self.paused || self.ended
+    }
+
     /// What it plays and whether it is heard, wherever that is.
     fn what(self) -> Self {
         Self {
@@ -154,10 +162,30 @@ async fn claim_after(
     pool: &SqlitePool,
     restarted: Option<u32>,
     crashed_at_ms: Option<i64>,
-    _run: i64,
+    run: i64,
 ) -> Option<Claim> {
     let crashes = restarted?;
-    let Stored { at_ms, point, .. } = stored(pool).await?;
+    let Stored {
+        run: of_run,
+        at_ms,
+        point,
+    } = stored(pool).await?;
+    if of_run != run {
+        info!(
+            ?point,
+            of_run, run, "after a crash: nothing of this run is known"
+        );
+        // A planned start ends a silence. The song may still be the cause:
+        // Loop and a custom playlist start with the same one in each run. An
+        // item is only the operator's to start.
+        let heard = PlayingPoint {
+            paused: false,
+            held_end: false,
+            ended: false,
+            ..point
+        };
+        return (crashes > 1 && point.item.is_none()).then_some(Claim::StepPast(heard));
+    }
     if crashes > 1 {
         // However old: a song that ends the app as it opens may have done so
         // before its point was written, and an older point names it then.
@@ -166,9 +194,14 @@ async fn claim_after(
     if crashed_at_ms.is_none_or(|crashed| crashed - at_ms > FRESH_MS) {
         info!(
             ?point,
-            at_ms, crashed_at_ms, "after a crash: the point is not of the run that crashed"
+            at_ms, crashed_at_ms, "after a crash: the point is too old to play on from"
         );
-        return None;
+        // Its silence still holds, only the position is not known.
+        return point.silent().then_some(Claim::PlayOn(PlayingPoint {
+            position_ms: 0,
+            held_end: false,
+            ..point
+        }));
     }
     Some(Claim::PlayOn(point))
 }
@@ -196,14 +229,16 @@ impl PlaybackEngine {
         let pp = self.pipelines.get(&playlist_id)?;
         let held_end = pp.held_end == HeldEnd::AtStart;
         let mut ended = false;
+        let on = pp.scene_active.load(Ordering::Acquire);
         let (video_id, position_ms, paused) = match (&pp.state, pp.paused_at) {
             (PlayState::Playing { video_id }, _) => (*video_id, pp.cached_position_ms, false),
+            // Its ON is still to come and starts a song.
+            _ if !on => return None,
             // Its resume point is its start; the picture up is its last one.
             (_, Some((video_id, _))) if held_end => (video_id, pp.cached_position_ms, true),
             (_, Some((video_id, position_ms))) => (video_id, position_ms, true),
             _ => {
-                let on = pp.scene_active.load(Ordering::Acquire);
-                ended = on && pp.failures.retry.is_none();
+                ended = pp.song_over && pp.failures.retry.is_none();
                 (pp.current_video_id.filter(|_| ended)?, 0, false)
             }
         };
@@ -219,7 +254,7 @@ impl PlaybackEngine {
     }
 
     /// Reads what the program is to do after crash `restarted` of a row,
-    /// which came at `crashed_at_ms`. Before the program starts.
+    /// which came at `crashed_at_ms`, in `run`. Before the program starts.
     pub async fn resume_after_crash(
         &mut self,
         restarted: Option<u32>,
@@ -255,6 +290,15 @@ impl PlaybackEngine {
         if found.is_none() {
             found = self.step_past(point).await;
         }
+        let found = found.map(|(next, part)| {
+            let start_ms = part.trim.start_ms.unwrap_or(0);
+            let position_ms = next.position_ms.max(start_ms);
+            let next = PlayingPoint {
+                position_ms,
+                ..next
+            };
+            (next, part)
+        });
         match found {
             Some((next, part)) if point.paused => self.open_paused(next, part).await,
             Some((next, part)) => {
@@ -298,18 +342,12 @@ impl PlaybackEngine {
         let next = PlayingPoint {
             video_id,
             item,
+            position_ms: 0,
             held_end: false,
             ..point
         };
         let part = self.part_to_resume(&next).await?;
-        let position_ms = part.trim.start_ms.unwrap_or(0);
-        Some((
-            PlayingPoint {
-                position_ms,
-                ..next
-            },
-            part,
-        ))
+        Some((next, part))
     }
 
     /// Opens the point's video paused on the picture it showed
@@ -337,13 +375,14 @@ impl PlaybackEngine {
     }
 
     /// The program is on and plays nothing, as before the crash: no song is
-    /// picked, also not when one arrives (`on_video_processed`), until ▶.
+    /// picked, also not when one arrives (`on_video_processed`).
     async fn stay_silent(&mut self, point: PlayingPoint) {
         info!(?point, "after a crash: nothing played, nothing plays");
         let pid = point.playlist_id;
         if let Some(pp) = self.pipelines.get_mut(&pid) {
             pp.scene_active.store(true, Ordering::Release);
             pp.current_video_id = Some(point.video_id);
+            pp.song_over = true;
         }
         self.apply_event(pid, PlayEvent::VideosAvailable).await;
         self.wall_after_owner_on(pid, false).await;
