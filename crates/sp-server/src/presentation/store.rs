@@ -5,13 +5,49 @@
 //!   no YouTube URL, its scene label `SP-pres<id>` (`ndi_output_name`).
 //! - Its items are V47 rows, numbered 0.. by `position` with no gap: an add
 //!   goes last, a move renumbers, a removal closes the gap.
+//! - #415: an item with a V55 `web_page_id` IS a web page (kind `web`),
+//!   whatever its `item_kind` column reads: [`is_web_page`] and the two SQL
+//!   fragments beside it are the only places that say so. Its `videos` row
+//!   names no file, so what opens a file refuses it.
 
 use serde::Serialize;
 use sp_core::fit::Place;
 use sp_core::presentation_trim::{Part, Trim, place_name, place_of_name};
-use sqlx::{Row, SqlitePool};
+use sp_core::presentation_view::WEB;
+use sp_core::web_page::WebPage;
+use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::PRESENTATION_KIND;
+
+/// #415: SQL, true for a video row (its id column named) that is no web
+/// page: the ONE rule, spliced where a file is opened or downloaded.
+macro_rules! not_web_page {
+    ($video_id:literal) => {
+        concat!(
+            "NOT EXISTS (SELECT 1 FROM presentation_items web WHERE web.video_id = ",
+            $video_id,
+            " AND web.web_page_id IS NOT NULL)"
+        )
+    };
+}
+pub(crate) use not_web_page;
+
+/// #415: SQL, the kind of item `i` (`presentation_items i`); V47's CHECK
+/// keeps `web` out of the column.
+macro_rules! item_kind {
+    () => {
+        "CASE WHEN i.web_page_id IS NOT NULL THEN 'web' ELSE i.item_kind END"
+    };
+}
+pub(crate) use item_kind;
+
+/// #415: whether `video_id` is a web page: it has no file to open.
+pub async fn is_web_page(pool: &SqlitePool, video_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(concat!("SELECT NOT ", not_web_page!("?")))
+        .bind(video_id)
+        .fetch_one(pool)
+        .await
+}
 
 /// A presentation in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,7 +67,8 @@ pub struct Item {
     pub title: String,
     pub source_name: String,
     pub duration_ms: Option<i64>,
-    /// Its files are made (a YouTube item before its download: `false`).
+    /// It can be played: its files are made (a YouTube item before its
+    /// download: `false`), a web page while there is a page host.
     pub ready: bool,
     /// Its points (#376): `start_ms` / `end_ms`, `null` = the file's own.
     #[serde(flatten)]
@@ -46,6 +83,8 @@ pub struct Item {
     /// #392 gap 3: how its pictures are placed on every output: `fit`,
     /// `fill` or `stretch` ([`stored_place`]).
     pub fit: &'static str,
+    /// #415: a web page's settings (`null` for every other item).
+    pub web_page: Option<WebPage>,
 }
 
 /// #392 gap 3: a stored mode (V53 `presentation_items.fit`); a text the API
@@ -117,32 +156,51 @@ pub async fn is_presentation(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::E
 
 /// Presentation `id`'s items, in order.
 pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT i.id, i.video_id, i.position, i.item_kind, i.title, i.source_name, \
+    let rows = sqlx::query(concat!(
+        "SELECT i.id, i.video_id, i.position, ",
+        item_kind!(),
+        " AS kind, i.title, i.source_name, \
                 v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms, \
-                i.xfade_ms, i.end_hold, i.fit \
+                i.xfade_ms, i.end_hold, i.fit, \
+                w.url, w.width, w.height, w.zoom_percent, w.gain_db, w.keep_loaded \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
+         LEFT JOIN web_pages w ON w.id = i.web_page_id \
          WHERE i.playlist_id = ? ORDER BY i.position, i.id",
-    )
+    ))
     .bind(id)
     .fetch_all(pool)
     .await?;
     rows.iter()
         .map(|r| {
+            let web_page = match r.try_get::<Option<String>, _>("url")? {
+                Some(url) => Some(WebPage {
+                    url,
+                    width: r.try_get("width")?,
+                    height: r.try_get("height")?,
+                    zoom_percent: r.try_get("zoom_percent")?,
+                    gain_db: r.try_get("gain_db")?,
+                    keep_loaded: r.try_get("keep_loaded")?,
+                }),
+                None => None,
+            };
             Ok(Item {
                 id: r.try_get("id")?,
                 video_id: r.try_get("video_id")?,
                 position: r.try_get("position")?,
-                kind: r.try_get("item_kind")?,
+                kind: r.try_get("kind")?,
                 title: r.try_get("title")?,
                 source_name: r.try_get("source_name")?,
                 duration_ms: r.try_get("duration_ms")?,
-                ready: r.try_get("ready")?,
+                ready: match web_page {
+                    Some(_) => super::web_host::available(),
+                    None => r.try_get("ready")?,
+                },
                 trim: trim((r.try_get("start_ms")?, r.try_get("end_ms")?)),
                 fade_ms: r.try_get("fade_ms")?,
                 xfade_ms: r.try_get("xfade_ms")?,
                 end_hold: r.try_get("end_hold")?,
                 fit: place_name(stored_place(r.try_get("fit")?)),
+                web_page,
             })
         })
         .collect()
@@ -150,7 +208,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
 
 /// Add `video_id` as the last item of presentation `id`; the item's id.
 pub async fn add_item(
-    pool: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     id: i64,
     video_id: i64,
     kind: &str,
@@ -170,8 +228,90 @@ pub async fn add_item(
     .bind(title)
     .bind(source_name)
     .bind(now_ms)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await
+}
+
+/// #415: add a web page titled `title` as the last item of presentation
+/// `id`: `(the item's id, its video's id)`. The video row keeps the item
+/// like every other one; it is never `normalized` (no file) and its
+/// `youtube_id` has no YouTube id's length, so no cached file is ever
+/// taken for its own. The column's kind is a photo's, the nearest it knows.
+pub async fn add_web_page(
+    pool: &SqlitePool,
+    id: i64,
+    title: &str,
+    page: &WebPage,
+    now_ms: i64,
+) -> Result<(i64, i64), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let page_id: i64 = sqlx::query_scalar(
+        "INSERT INTO web_pages (url, width, height, zoom_percent, gain_db, keep_loaded) \
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(&page.url)
+    .bind(page.width)
+    .bind(page.height)
+    .bind(page.zoom_percent)
+    .bind(page.gain_db)
+    .bind(page.keep_loaded)
+    .fetch_one(&mut *tx)
+    .await?;
+    let video_id: i64 = sqlx::query_scalar(
+        "INSERT INTO videos (playlist_id, youtube_id, title, normalized) \
+         VALUES (?, ?, ?, 0) RETURNING id",
+    )
+    .bind(id)
+    .bind(format!("web_page_item_{page_id}"))
+    .bind(title)
+    .fetch_one(&mut *tx)
+    .await?;
+    let item = add_item(&mut *tx, id, video_id, "image", title, "", now_ms).await?;
+    sqlx::query("UPDATE presentation_items SET web_page_id = ? WHERE id = ?")
+        .bind(page_id)
+        .bind(item)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((item, video_id))
+}
+
+/// #415: replace the settings of web page item `item` of presentation `id`
+/// (checked by the caller); `false` = no such item, or it is no page.
+pub async fn set_web_page(
+    pool: &SqlitePool,
+    id: i64,
+    item: i64,
+    page: &WebPage,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE web_pages SET url = ?, width = ?, height = ?, zoom_percent = ?, gain_db = ?, \
+         keep_loaded = ? WHERE id = \
+         (SELECT web_page_id FROM presentation_items WHERE id = ? AND playlist_id = ?)",
+    )
+    .bind(&page.url)
+    .bind(page.width)
+    .bind(page.height)
+    .bind(page.zoom_percent)
+    .bind(page.gain_db)
+    .bind(page.keep_loaded)
+    .bind(item)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// #415: delete the pages no item has any more (an item removed, or gone
+/// with its playlist).
+pub(crate) async fn drop_unused_web_pages(db: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM web_pages WHERE NOT EXISTS \
+         (SELECT 1 FROM presentation_items WHERE web_page_id = web_pages.id)",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Number `order`'s items 0.. in that order (it must name every item of
@@ -240,12 +380,14 @@ pub async fn part_of(
     video_id: i64,
     item: Option<i64>,
 ) -> Result<Option<Part>, sqlx::Error> {
-    let row: Option<PartRow> = sqlx::query_as(
-        "SELECT id, item_kind, start_ms, end_ms, fade_ms, xfade_ms, end_hold, fit \
-         FROM presentation_items \
-         WHERE playlist_id = ? AND video_id = ? AND id = COALESCE(?, id) \
-         ORDER BY position, id LIMIT 1",
-    )
+    let row: Option<PartRow> = sqlx::query_as(concat!(
+        "SELECT i.id, ",
+        item_kind!(),
+        ", i.start_ms, i.end_ms, i.fade_ms, i.xfade_ms, i.end_hold, i.fit \
+         FROM presentation_items i \
+         WHERE i.playlist_id = ? AND i.video_id = ? AND i.id = COALESCE(?, i.id) \
+         ORDER BY i.position, i.id LIMIT 1",
+    ))
     .bind(id)
     .bind(video_id)
     .bind(item)
@@ -261,8 +403,9 @@ pub async fn part_of(
     // crossfades.
     let show = super::slideshow::get(pool, id).await?.unwrap_or_default();
     let part = match kind.as_str() {
-        // #378: a photo is one picture that stands for its hold.
-        "image" => Part {
+        // #378: a photo is one picture that stands for its hold; so does a
+        // web page (#415: it has no end of its own).
+        "image" | WEB => Part {
             trim: Trim {
                 start_ms: None,
                 end_ms: Some(show.photo_ms(super::convert::STILL_MS)),
@@ -303,10 +446,12 @@ pub async fn kind_and_length(
     id: i64,
     item: i64,
 ) -> Result<Option<(String, Option<u64>)>, sqlx::Error> {
-    let row: Option<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT i.item_kind, v.duration_ms FROM presentation_items i \
+    let row: Option<(String, Option<i64>)> = sqlx::query_as(concat!(
+        "SELECT ",
+        item_kind!(),
+        ", v.duration_ms FROM presentation_items i \
          JOIN videos v ON v.id = i.video_id WHERE i.id = ? AND i.playlist_id = ?",
-    )
+    ))
     .bind(item)
     .bind(id)
     .fetch_optional(pool)
@@ -441,6 +586,7 @@ pub async fn remove(pool: &SqlitePool, id: i64, item: i64) -> Result<bool, sqlx:
     .bind(position)
     .execute(&mut *tx)
     .await?;
+    drop_unused_web_pages(&mut tx).await?;
     tx.commit().await?;
     Ok(true)
 }

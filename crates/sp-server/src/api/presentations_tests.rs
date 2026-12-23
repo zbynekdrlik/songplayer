@@ -604,3 +604,7 @@ mod transition;
 /// #392 gap 3: an item's placement mode (a child module over these helpers).
 #[path = "presentations_tests_fit.rs"]
 mod fit;
+
+/// #415: a web page as an item (a child module over these helpers).
+#[path = "presentations_tests_web.rs"]
+mod web;

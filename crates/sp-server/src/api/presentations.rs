@@ -36,6 +36,8 @@
 //!   other text. Applied from the item's next start (a tap, the slideshow's
 //!   advance, Previous): a picture on the wall, a paused or a looping item
 //!   keeps its mode until then, as a trim does.
+//! - `POST …/{id}/web-pages`, `PUT …/{id}/items/{item}/web-page`: a web page
+//!   as an item (#415, `presentations_web.rs`).
 //! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
 //!   (a presentation's video belongs to it and is normalized); pause and
 //!   seek are the Player's.
@@ -54,6 +56,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sp_core::presentation_trim::{MAX_FADE_MS, Trim};
+use sp_core::presentation_view::{has_thumb, stands};
 use tracing::{error, info, warn};
 
 use crate::presentation::import::{ContainedFfmpeg, import};
@@ -158,6 +161,13 @@ fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Box<Response>>
         .map_err(|e| Box::new((StatusCode::BAD_REQUEST, format!("body: {e}")).into_response()))
 }
 
+/// Whether `text` can name a presentation or an item.
+fn is_title(text: &str) -> bool {
+    (1..=200).contains(&text.chars().count()) && !text.chars().any(char::is_control)
+}
+
+const BAD_TITLE: &str = "the title must be 1 to 200 characters";
+
 fn store_error(e: sqlx::Error) -> Response {
     error!(%e, "presentations: the store failed");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -198,7 +208,7 @@ pub async fn create(State(state): State<AppState>, body: Bytes) -> Response {
         Err(r) => return *r,
     };
     let name = body.name.trim();
-    if !(1..=200).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+    if !is_title(name) {
         return (
             StatusCode::BAD_REQUEST,
             "the name must be 1 to 200 characters",
@@ -237,6 +247,8 @@ pub struct PresentationView {
     pub imports: Vec<ImportState>,
     /// #378: its slideshow.
     pub slideshow: sp_core::presentation_slideshow::Slideshow,
+    /// #415: this server can show web pages; without it the page offers none.
+    pub web_host: bool,
 }
 
 pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
@@ -255,6 +267,7 @@ pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Response
             items,
             imports: imports_of(id, Instant::now()),
             slideshow: show.unwrap_or_default(),
+            web_host: crate::presentation::web_host::available(),
         })
         .into_response(),
         (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => store_error(e),
@@ -612,12 +625,8 @@ pub async fn rename(
         Err(r) => return *r,
     };
     let title = body.title.trim();
-    if !(1..=200).contains(&title.chars().count()) || title.chars().any(char::is_control) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "the title must be 1 to 200 characters",
-        )
-            .into_response();
+    if !is_title(title) {
+        return (StatusCode::BAD_REQUEST, BAD_TITLE).into_response();
     }
     match store::rename(&state.pool, id, item, body.title.trim()).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
@@ -640,7 +649,7 @@ pub async fn set_trim(
         Ok(None) => return (StatusCode::NOT_FOUND, "no such item").into_response(),
         Err(e) => return store_error(e),
     };
-    if kind == "image" {
+    if stands(&kind) {
         return (StatusCode::BAD_REQUEST, "a picture has no start or end").into_response();
     }
     let points = match asked.checked(length_ms) {
@@ -676,7 +685,7 @@ pub async fn set_fade(
         return (StatusCode::BAD_REQUEST, "the fade is 10 s at most").into_response();
     }
     match store::kind_and_length(&state.pool, id, item).await {
-        Ok(Some((kind, _))) if kind == "image" => {
+        Ok(Some((kind, _))) if stands(&kind) => {
             return (StatusCode::BAD_REQUEST, "a picture has no fade").into_response();
         }
         Ok(_) => {}
@@ -744,7 +753,7 @@ pub async fn set_end(
         Err(r) => return *r,
     };
     match store::kind_and_length(&state.pool, id, item).await {
-        Ok(Some((kind, _))) if kind == "image" => {
+        Ok(Some((kind, _))) if stands(&kind) => {
             return (
                 StatusCode::BAD_REQUEST,
                 "a picture stands until the next tap",
@@ -898,11 +907,13 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
     }
     sweep_thumbs_once(&state).await;
     type Row = (i64, String, Option<String>, bool);
-    let row: Result<Option<Row>, _> = sqlx::query_as(
-        "SELECT i.video_id, i.item_kind, v.file_path, v.normalized = 1 \
+    let row: Result<Option<Row>, _> = sqlx::query_as(concat!(
+        "SELECT i.video_id, ",
+        store::item_kind!(),
+        ", v.file_path, v.normalized = 1 \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          WHERE i.id = ? AND i.playlist_id = ?",
-    )
+    ))
     .bind(item)
     .bind(id)
     .fetch_optional(&state.pool)
@@ -912,8 +923,12 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
         Ok(None) => return (StatusCode::NOT_FOUND, "no such item").into_response(),
         Err(e) => return store_error(e),
     };
-    if kind == "audio" {
-        return (StatusCode::NOT_FOUND, "a sound has no picture").into_response();
+    if !has_thumb(&kind) {
+        let why = match kind.as_str() {
+            "audio" => "a sound has no picture",
+            _ => "a web page has no thumbnail",
+        };
+        return (StatusCode::NOT_FOUND, why).into_response();
     }
     let Some(file) = file.filter(|_| ready) else {
         return (StatusCode::NOT_FOUND, "the item is not made yet").into_response();
@@ -950,6 +965,10 @@ pub async fn thumb(State(state): State<AppState>, Path((id, item)): Path<(i64, i
 #[path = "presentations_slideshow.rs"]
 mod slideshow;
 pub use slideshow::set_slideshow;
+
+#[path = "presentations_web.rs"]
+mod web;
+pub use web::{add_web_page, set_web_page};
 
 #[cfg(test)]
 #[path = "presentations_tests.rs"]

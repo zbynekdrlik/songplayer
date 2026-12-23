@@ -98,6 +98,38 @@ async fn each_natural_end_plays_the_next_item_and_the_loop_goes_round() {
     }
 }
 
+/// #415: a web page has no file, and there is no page host: asked to play
+/// one, the engine sends the pipeline nothing and the item keeps playing;
+/// the slideshow passes over it.
+#[tokio::test]
+async fn a_web_page_is_never_opened_and_the_show_passes_over_it() {
+    let (mut engine, cmds) = rig().await;
+    let items = presentation(&engine).await;
+    let pool = engine.pool.clone();
+    let page = sp_core::web_page::WebPage::default();
+    let (page, video) = crate::presentation::store::add_web_page(&pool, 7, "w", &page, 1)
+        .await
+        .unwrap();
+    let order = [items[0], page, items[1], items[2]];
+    assert!(
+        crate::presentation::store::reorder(&pool, 7, &order)
+            .await
+            .unwrap()
+    );
+    slideshow::set(&pool, 7, show(true)).await.unwrap();
+    tap(&mut engine, 42, items[0]).await;
+    assert!(played(&cmds).is_some());
+
+    tap(&mut engine, video, page).await;
+    assert_eq!(cmds.try_iter().count(), 0, "the pipeline hears nothing");
+    let out = &engine.pipelines[&7];
+    assert_eq!(out.current_video_id, Some(42));
+    assert_eq!(out.part.item, Some(items[0]));
+
+    ended(&mut engine).await;
+    assert_eq!(played(&cmds).unwrap().1.item, Some(items[1]));
+}
+
 #[tokio::test]
 async fn the_last_item_with_no_loop_stops_the_show() {
     let (mut engine, cmds) = rig().await;

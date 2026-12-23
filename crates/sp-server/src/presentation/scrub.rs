@@ -54,13 +54,15 @@ struct Files {
 /// `None`: no such row, not made yet, or an item that is a sound or a still.
 async fn files_of(pool: &SqlitePool, video_id: i64) -> Result<Option<Files>, String> {
     type Row = (String, String, String);
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<Row> = sqlx::query_as(concat!(
         "SELECT youtube_id, file_path, audio_file_path FROM videos \
          WHERE id = ? AND normalized = 1 \
          AND file_path IS NOT NULL AND audio_file_path IS NOT NULL \
          AND NOT EXISTS (SELECT 1 FROM presentation_items i \
-                         WHERE i.video_id = videos.id AND i.item_kind IN ('audio', 'image'))",
-    )
+                         WHERE i.video_id = videos.id AND i.item_kind IN ('audio', 'image')) \
+         AND ",
+        super::store::not_web_page!("videos.id"), // #415
+    ))
     .bind(video_id)
     .fetch_optional(pool)
     .await

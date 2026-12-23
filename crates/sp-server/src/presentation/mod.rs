@@ -16,6 +16,8 @@ pub mod slideshow; // #378: the slideshow's settings and its next item
 pub mod store; // presentations and their items
 pub mod thumb; // an item's thumbnail, one JPEG of its made video
 pub mod upload; // an upload in 8 MiB parts (Cloudflare caps a body at 100 MB)
+pub mod web_address; // #415: which addresses a web page may have
+pub mod web_host; // #415: whether this server can show a web page
 
 /// The `playlists.kind` of a presentation.
 pub const PRESENTATION_KIND: &str = "presentation";
