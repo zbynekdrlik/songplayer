@@ -21,6 +21,7 @@ import {
   decode,
   frameAt,
   medianLevelDb,
+  readyToCut,
   transitionFailures,
   type Arrival,
   type CutRead,
@@ -42,12 +43,25 @@ interface Program {
   };
   health: { filled_owned: number };
   cut_refused?: { source: number }[] | null;
+  on_air_item: { playlist_id: number; video_id: number; position_ms: number } | null;
 }
 
 async function program(request: APIRequestContext): Promise<Program> {
   const r = await request.get("/api/v1/program", { timeout: 10_000 });
   expect(r.status(), "GET /api/v1/program").toBe(200);
   return (await r.json()) as Program;
+}
+
+/** What the song on program has left, ms; `null` when it is not `pid`'s or
+ *  its length is unknown. */
+async function songLeftMs(request: APIRequestContext, pid: number): Promise<number | null> {
+  const item = (await program(request)).on_air_item;
+  if (item?.playlist_id !== pid) return null;
+  const r = await request.get(`/api/v1/playlists/${pid}/videos`, { timeout: 10_000 });
+  expect(r.status(), `GET /api/v1/playlists/${pid}/videos`).toBe(200);
+  const videos = (await r.json()) as { id: number; duration_ms: number | null }[];
+  const length = videos.find((v) => v.id === item.video_id)?.duration_ms;
+  return length ? length - item.position_ms : null;
 }
 
 async function transport(request: APIRequestContext, pid: number): Promise<string | null> {
@@ -136,19 +150,25 @@ test.describe("program transition post-deploy verification (#347)", () => {
         .poll(() => transport(request, a.id), { message: `${a.ndi_output_name} plays`, timeout: 40_000 })
         .toBe("Playing");
       // Record until the outgoing song has been audible for the last 2.5 s
-      // (a song may open with a silent intro), at most 45 s.
+      // (a song may open with a silent intro) and does not end in the fade:
+      // at most the last 15 s of a song and 45 s of the next one.
       recording = true;
       await page.waitForTimeout(3_500);
       await expect
         .poll(
-          () => {
+          async () => {
+            const left = await songLeftMs(request, a.id);
             const d = decode(arrivals, STREAM);
             const n = d.samples.length / 2;
-            return medianLevelDb(d.samples, n - Math.round(2.5 * RATE), n);
+            return readyToCut(medianLevelDb(d.samples, n - Math.round(2.5 * RATE), n), left);
           },
-          { message: `${a.ndi_output_name}'s song is audible before the cut`, timeout: 45_000, intervals: [500] },
+          {
+            message: `${a.ndi_output_name}'s song is audible and has a while left before the cut`,
+            timeout: 60_000,
+            intervals: [500],
+          },
         )
-        .toBeGreaterThan(-50);
+        .toBe(true);
       const before = await program(request);
       const fadeMs = before.transition.duration_ms;
       const cutAt = Date.now();
