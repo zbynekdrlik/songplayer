@@ -561,7 +561,7 @@ pub async fn run<L: Launch>(
 ) {
     let mut failures = 0;
     // When it is looked whether CEF is needed; `None`: it is there.
-    let mut prepare = None::<Instant>;
+    let mut prepare = Some(Instant::now());
     loop {
         while !host.wants_host() {
             if prepare.is_some_and(|at| Instant::now() >= at) {

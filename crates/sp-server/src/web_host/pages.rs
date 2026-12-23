@@ -325,7 +325,7 @@ impl Pages {
         now_ms: i64,
     ) -> Result<(), NoHand> {
         let other = |(open, until)| open != id && now_ms < until;
-        if false && !clicked && self.clicked.is_some_and(other) {
+        if !clicked && self.clicked.is_some_and(other) {
             return Err(NoHand::Taken);
         }
         self.load(id, page, Why::Clicked, now_ms)
@@ -467,10 +467,7 @@ impl Pages {
     /// What the store held at read `began`: edits are applied, removed pages
     /// closed. A page loaded since then is left: the read may not know it.
     pub fn stored(&mut self, all: &BTreeMap<i64, WebPage>, began: u64, now_ms: i64) {
-        let known = self
-            .entries
-            .iter()
-            .filter(|(_, e)| e.changed <= began.max(e.changed));
+        let known = self.entries.iter().filter(|(_, e)| e.changed <= began);
         let ids: Vec<i64> = known.map(|(id, _)| *id).collect();
         for id in ids {
             match all.get(&id) {
@@ -524,7 +521,7 @@ impl Pages {
     /// The host ended, or could not be started; `why`, unless it was meant.
     pub fn host_ended(&mut self, why: Option<String>, now_ms: i64) {
         self.up = false;
-        drop(why);
+        self.down = why;
         self.todo.clear();
         for e in self.entries.values_mut() {
             // One that never got into a host still waits for its first.
@@ -614,11 +611,14 @@ impl Pages {
         }
         let mut again = Vec::new();
         for (id, e) in &mut self.entries {
-            let loading_ms = now_ms - e.since_ms;
-            if e.state == State::Loading && loading_ms >= LOAD_LIMIT_MS {
-                e.fail(Failure::TimedOut, now_ms);
-            } else if e.state == State::Loading && e.opened && loading_ms >= SHOW_LOADING_MS {
-                e.feed.open();
+            if e.state == State::Loading && !e.feed.is_open() {
+                match e.stands_ms {
+                    Some(since) if now_ms - since >= SHOW_LOADING_MS => e.feed.open(),
+                    None if now_ms - e.since_ms >= LOAD_LIMIT_MS => {
+                        e.fail(Failure::TimedOut, now_ms);
+                    }
+                    _ => {}
+                }
             }
             if e.reload_ms.is_some_and(|at| now_ms >= at) {
                 again.push(*id);

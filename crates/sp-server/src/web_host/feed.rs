@@ -119,7 +119,10 @@ impl Feed {
     /// A new document took the page's place. Held, the program must not get
     /// what was painted before it: Chromium's error page, or the old address.
     /// Open, a link is followed in sight.
-    pub fn committed(&self) {}
+    pub fn committed(&self) {
+        let mut inner = self.lock();
+        inner.fresh &= inner.open;
+    }
 
     pub fn is_open(&self) -> bool {
         self.lock().open
@@ -137,7 +140,7 @@ impl Feed {
     /// The newest picture of the document that is there, for the program.
     pub fn for_program(&self) -> Option<Shown> {
         let inner = self.lock();
-        inner.shown.clone().filter(|_| inner.open)
+        inner.shown.clone().filter(|_| inner.open && inner.fresh)
     }
 
     /// The newest picture.

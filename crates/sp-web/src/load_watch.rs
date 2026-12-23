@@ -38,6 +38,10 @@ impl LoadWatch {
     /// A document took its place in the main frame. Chromium's own error page
     /// is none.
     pub fn committed(&mut self) -> Option<Load> {
+        if self.failed {
+            return None;
+        }
+        self.there = None;
         Some(Load::Committed)
     }
 
