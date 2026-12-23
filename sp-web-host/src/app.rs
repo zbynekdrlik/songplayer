@@ -3,18 +3,48 @@
 use std::sync::Arc;
 
 use cef::*;
-use sp_web_trial::switches::{DISABLE_FEATURES, features, switches};
+use sp_web::switches::{self, DISABLE_FEATURES, features, switches};
 
 use crate::state::Shared;
 
-/// `shared` is there only in the browser process.
-pub fn app(shared: Option<Arc<Shared>>) -> App {
-    HostApp::new(shared)
+/// The browser process behind the command line: the trial, or SongPlayer's
+/// host.
+pub trait Side: Send + Sync {
+    fn browser(&self) -> switches::Browser;
+    /// CEF is ready, on its UI thread.
+    fn ready(self: Arc<Self>);
+    /// Somebody started a second host on the same profile.
+    fn second_start(&self);
+    /// For what no page asks for itself (a service worker).
+    fn requests(self: Arc<Self>) -> Option<RequestContextHandler>;
+}
+
+impl Side for Shared {
+    fn browser(&self) -> switches::Browser {
+        self.cfg.browser()
+    }
+
+    fn ready(self: Arc<Self>) {
+        self.change(|s| s.ready = true);
+    }
+
+    fn second_start(&self) {
+        self.refuse("second start on this profile");
+    }
+
+    fn requests(self: Arc<Self>) -> Option<RequestContextHandler> {
+        None
+    }
+}
+
+/// `side` is there only in the browser process.
+pub fn app(side: Option<Arc<dyn Side>>) -> App {
+    HostApp::new(side)
 }
 
 wrap_app! {
     struct HostApp {
-        shared: Option<Arc<Shared>>,
+        side: Option<Arc<dyn Side>>,
     }
 
     impl App {
@@ -24,10 +54,10 @@ wrap_app! {
             command_line: Option<&mut CommandLine>,
         ) {
             let child = process_type.is_some_and(|t| !t.to_string().is_empty());
-            let (Some(shared), Some(line), false) = (&self.shared, command_line, child) else {
+            let (Some(side), Some(line), false) = (&self.side, command_line, child) else {
                 return;
             };
-            for (name, value) in switches(&shared.cfg.browser()) {
+            for (name, value) in switches(&side.browser()) {
                 match value {
                     Some(v) => line.append_switch_with_value(Some(&name.into()), Some(&v.as_str().into())),
                     None => line.append_switch(Some(&name.into())),
@@ -40,19 +70,19 @@ wrap_app! {
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            self.shared.clone().map(HostProcess::new)
+            self.side.clone().map(HostProcess::new)
         }
     }
 }
 
 wrap_browser_process_handler! {
     struct HostProcess {
-        shared: Arc<Shared>,
+        side: Arc<dyn Side>,
     }
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            self.shared.change(|s| s.ready = true);
+            self.side.clone().ready();
         }
 
         /// A second host on the same profile: CEF would open a window here.
@@ -61,8 +91,12 @@ wrap_browser_process_handler! {
             _command_line: Option<&mut CommandLine>,
             _current_directory: Option<&CefString>,
         ) -> ::std::os::raw::c_int {
-            self.shared.refuse("second start on this profile");
+            self.side.second_start();
             1
+        }
+
+        fn default_request_context_handler(&self) -> Option<RequestContextHandler> {
+            self.side.clone().requests()
         }
     }
 }

@@ -5,16 +5,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cef::{CefString, MainArgs, Settings, sys};
+use sp_web::protocol::PIPE_SWITCH;
 use sp_web_trial::bundle::CEF_API_HASH;
 use sp_web_trial::config::{CONFIG_SWITCH, TrialConfig};
 use sp_web_trial::win::token;
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 use crate::state::Shared;
-use crate::{app, trial};
+use crate::{app, serve, trial};
 
 /// The host's own exit codes; CEF's are passed on as they are.
-const FAILED: i32 = 101;
+pub const FAILED: i32 = 101;
 const PANICKED: i32 = 102;
 
 /// Called by CEF's bootstrap. `sandbox_info` is null when it runs without a
@@ -33,13 +34,18 @@ pub unsafe extern "C" fn RunWinMain(
     // A panic must not run into the bootstrap's frames.
     std::panic::catch_unwind(|| start(instance, sandbox_info.cast())).unwrap_or_else(|_| {
         // The panic's text is already in host.log. CEF's threads still run and
-        // cannot be shut down from here: end at once, without their clean-up.
-        // SAFETY: ends this process only.
-        if let Err(e) = unsafe { TerminateProcess(GetCurrentProcess(), PANICKED as u32) } {
-            eprintln!("ending the host: {e}");
-        }
+        // cannot be shut down from here.
+        end_now(PANICKED);
         PANICKED
     })
+}
+
+/// End this process at once, without CEF's clean-up.
+pub fn end_now(code: i32) {
+    // SAFETY: ends this process only.
+    if let Err(e) = unsafe { TerminateProcess(GetCurrentProcess(), code as u32) } {
+        eprintln!("ending the host: {e}");
+    }
 }
 
 /// CEF's hash over the interface our bindings use. The first call also fixes
@@ -78,35 +84,48 @@ fn start(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> i32 {
     }
 }
 
+fn argument(switch: &str) -> Option<String> {
+    let prefix = format!("--{switch}=");
+    std::env::args().find_map(|a| a.strip_prefix(&prefix).map(str::to_string))
+}
+
 fn config() -> Result<TrialConfig, String> {
-    let prefix = format!("--{CONFIG_SWITCH}=");
-    let arg = std::env::args()
-        .find_map(|a| a.strip_prefix(&prefix).map(str::to_string))
-        .ok_or_else(|| format!("the host needs {prefix}<file>"))?;
+    let arg = argument(CONFIG_SWITCH)
+        .ok_or_else(|| format!("the host needs --{PIPE_SWITCH}= or --{CONFIG_SWITCH}="))?;
     TrialConfig::load(Path::new(&arg))
 }
 
-fn browser(args: &MainArgs, sandbox_info: *mut u8, api_hash: String) -> Result<i32, String> {
-    token::refuse_admin()?;
-    let cfg = config()?;
-    std::fs::create_dir_all(&cfg.profile_dir)
-        .map_err(|e| format!("making the profile {}: {e}", cfg.profile_dir.display()))?;
+/// The browser's settings. `profile`: its logins and its cache.
+pub fn settings(profile: &Path, log: &Path, level: cef::LogSeverity, sandbox: bool) -> Settings {
     let path = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
-    let settings = Settings {
-        no_sandbox: i32::from(sandbox_info.is_null()),
-        // CEF runs its own threads; this one runs the trial.
+    Settings {
+        no_sandbox: i32::from(!sandbox),
+        // CEF runs its own threads; the main one waits for its orders.
         multi_threaded_message_loop: 1,
         windowless_rendering_enabled: 1,
         // Nobody configures the browser through the command line.
         command_line_args_disabled: 1,
-        root_cache_path: path(&cfg.profile_dir),
-        cache_path: path(&cfg.profile_dir),
-        log_file: path(&cfg.out_dir.join("cef.log")),
-        log_severity: cef::LogSeverity::INFO,
+        root_cache_path: path(profile),
+        cache_path: path(profile),
+        log_file: path(log),
+        log_severity: level,
         accept_language_list: CefString::from("sk-SK,sk,en-US,en"),
         ..Settings::default()
-    };
-    let shared = Arc::new(Shared::new(cfg, !sandbox_info.is_null(), api_hash)?);
+    }
+}
+
+fn browser(args: &MainArgs, sandbox_info: *mut u8, api_hash: String) -> Result<i32, String> {
+    token::refuse_admin()?;
+    if let Some(pipe) = argument(PIPE_SWITCH) {
+        return serve::run(args, sandbox_info, &pipe);
+    }
+    let cfg = config()?;
+    std::fs::create_dir_all(&cfg.profile_dir)
+        .map_err(|e| format!("making the profile {}: {e}", cfg.profile_dir.display()))?;
+    let log = cfg.out_dir.join("cef.log");
+    let sandbox = !sandbox_info.is_null();
+    let settings = settings(&cfg.profile_dir, &log, cef::LogSeverity::INFO, sandbox);
+    let shared = Arc::new(Shared::new(cfg, sandbox, api_hash)?);
     let mut app = app::app(Some(shared.clone()));
     if cef::initialize(Some(args), Some(&settings), Some(&mut app), sandbox_info) == 0 {
         let code = cef::get_exit_code();

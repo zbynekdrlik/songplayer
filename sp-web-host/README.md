@@ -1,8 +1,14 @@
-# sp-web-host: the web page host (songplayer#415, phase 0)
+# sp-web-host: the web page host (songplayer#415)
 
-Shows one web page off-screen with CEF, in its own contained process, and
-measures it. Nothing here is connected to SongPlayer yet, and nothing reaches the
-wall, NDI or a sound device.
+Shows web pages off-screen with CEF, in its own contained process. It runs in one
+of two forms, chosen by its one argument:
+
+- `--sp-pipe=<name>`: SongPlayer's (`src/serve/`). SongPlayer's side is
+  `crates/sp-server/src/web_host/`; both speak `crates/sp-web/src/protocol.rs`.
+  SongPlayer does not start it while `web_host::available()` is false.
+- `--sp-trial-config=<file>`: the trial, which shows one page and measures it.
+
+It never listens on a port, opens no window and no sound device.
 
 - `src/`: `sp_web_host.dll`, loaded by CEF's own `bootstrap.exe` (renamed to
   `sp-web-host.exe`), which is how CEF gives a Windows program its sandbox.
@@ -11,7 +17,7 @@ wall, NDI or a sound device.
 - `trial.ps1`: a trial on a real PC, with the packet counters of every network
   adapter without the page, with it, and without it again.
 
-CEF is OBS's build, because it plays H.264 and AAC. `trial/src/bundle.rs` pins its
+CEF is OBS's build, because it plays H.264 and AAC. `crates/sp-web/src/bundle.rs` pins its
 address and sha256; each PC downloads it from OBS. Do not put its files into our
 artifacts: that would redistribute the codecs. The `cef` crate's bindings fit it
 because both have the same C interface hash, which the host checks at every
@@ -36,7 +42,7 @@ On Linux the Windows code can be checked with
 ## No admin rights
 
 The host never runs elevated. An elevated starter gives it a filtered copy of its
-own token (`trial/src/win/token.rs`) and adds the user to the rights of the output
+own token (`crates/sp-web/src/win/token.rs`) and adds the user to the rights of the output
 and profile folders, which the host could otherwise not write. The host refuses to
 start as an admin. This matters for SongPlayer too: Chromium, started elevated by a
 UAC admin, starts itself a second time and ends the first process, so its parent
@@ -56,8 +62,9 @@ Chromium decodes the small `clip` on the processor by choice.
 
 These pages come from a server on 127.0.0.1, whose one port is opened for them.
 No page reaches anything else on this PC, because SongPlayer's API listens there
-(`trial/src/reach.rs`). Open point for the real feature: a foreign name that
-resolves to this PC still gets through.
+(`crates/sp-web/src/reach.rs`). In the trial a foreign name that resolves to this
+PC still gets through. SongPlayer's form holds every request until SongPlayer has
+resolved its name (`crates/sp-web/src/gate.rs`).
 
 ## A script of clicks and text
 

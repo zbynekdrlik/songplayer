@@ -7,7 +7,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cef::*;
-use sp_web_trial::config::{Action, Clock, Picture, TextVia};
+pub use sp_web_trial::config::TextVia;
+use sp_web_trial::config::{Action, Clock, Picture};
 use sp_web_trial::events::Event;
 use sp_web_trial::frames::{analyse, spread};
 use sp_web_trial::png_out::write_bgra;
@@ -218,7 +219,7 @@ fn act(shared: &Arc<Shared>, action: &Action, script: &mut Script) -> Result<(),
             script.clicks.push(click);
         }
         Action::Text { text, via } => type_text(&page(shared)?, text, *via),
-        Action::Key { code } => press(&page(shared)?, *code),
+        Action::Key { code } => press(&page(shared)?, *code, None),
         Action::Wheel { x, y, dy } => {
             page(shared)?.send_mouse_wheel_event(Some(&mouse(*x, *y)), 0, *dy);
         }
@@ -239,7 +240,7 @@ fn act(shared: &Arc<Shared>, action: &Action, script: &mut Script) -> Result<(),
     Ok(())
 }
 
-fn mouse(x: i32, y: i32) -> MouseEvent {
+pub fn mouse(x: i32, y: i32) -> MouseEvent {
     MouseEvent { x, y, modifiers: 0 }
 }
 
@@ -270,7 +271,7 @@ fn click(shared: &Shared, at: (i32, i32), watch: (i32, i32)) -> Result<Click, St
     })
 }
 
-fn type_text(host: &BrowserHost, text: &str, via: TextVia) {
+pub fn type_text(host: &BrowserHost, text: &str, via: TextVia) {
     match via {
         TextVia::Commit => {
             // "No range": the text goes to the cursor.
@@ -294,14 +295,23 @@ fn type_text(host: &BrowserHost, text: &str, via: TextVia) {
     }
 }
 
-fn press(host: &BrowserHost, code: i32) {
-    for type_ in [KeyEventType::RAWKEYDOWN, KeyEventType::KEYUP] {
+/// `character`: what the key also types.
+pub fn press(host: &BrowserHost, code: i32, character: Option<u16>) {
+    let key = |type_| KeyEvent {
+        type_,
+        windows_key_code: code,
+        ..KeyEvent::default()
+    };
+    host.send_key_event(Some(&key(KeyEventType::RAWKEYDOWN)));
+    if let Some(unit) = character {
         host.send_key_event(Some(&KeyEvent {
-            type_,
-            windows_key_code: code,
-            ..KeyEvent::default()
+            character: unit,
+            unmodified_character: unit,
+            windows_key_code: i32::from(unit),
+            ..key(KeyEventType::CHAR)
         }));
     }
+    host.send_key_event(Some(&key(KeyEventType::KEYUP)));
 }
 
 wrap_completion_callback! {
@@ -336,7 +346,7 @@ unsafe extern "C" {
 
 /// The version of the libcef.dll that runs, in the form of
 /// `bundle::CEF_VERSION` (`sys::CEF_VERSION` is only what the bindings saw).
-fn cef_version() -> String {
+pub fn cef_version() -> String {
     // SAFETY: a plain lookup; 0-2 are CEF's own version, 3 its commit
     // number, 4-7 Chromium's version.
     let n = |entry| unsafe { cef_version_info(entry) };

@@ -31,11 +31,13 @@ thread_local! {
     static GPU: RefCell<Option<Gpu>> = const { RefCell::new(None) };
 }
 
-struct Gpu {
-    device: ID3D11Device1,
-    context: ID3D11DeviceContext,
+pub struct Gpu {
+    pub device: ID3D11Device1,
+    pub context: ID3D11DeviceContext,
     done: ID3D11Query,
     adapter: String,
+    /// `LUID.HighPart << 32 | LUID.LowPart`.
+    pub luid: i64,
     copy: Option<(ID3D11Texture2D, D3D11_TEXTURE2D_DESC)>,
 }
 
@@ -71,7 +73,12 @@ pub fn close() {
 
 impl Gpu {
     /// The texture opens only on the adapter it was made on: try each.
-    fn for_texture(handle: HANDLE) -> Result<Self, String> {
+    pub fn for_texture(handle: HANDLE) -> Result<Self, String> {
+        Self::first(|gpu| gpu.open(handle).map(|_| ()))
+    }
+
+    /// The first adapter that `fits`.
+    pub fn first(fits: impl Fn(&Self) -> windows::core::Result<()>) -> Result<Self, String> {
         let mut tried = Vec::new();
         // SAFETY: plain DXGI calls; every object is reference counted.
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|e| e.to_string())?;
@@ -84,21 +91,24 @@ impl Gpu {
             let desc = unsafe { adapter.GetDesc1() }.map_err(|e| e.to_string())?;
             let end = desc.Description.iter().position(|&c| c == 0);
             let name = String::from_utf16_lossy(&desc.Description[..end.unwrap_or(128)]);
+            let luid = desc.AdapterLuid;
+            let luid = i64::from(luid.HighPart) << 32 | i64::from(luid.LowPart);
             let gpu = adapter
                 .cast()
-                .and_then(|a| Self::on_adapter(&a, name.clone()))
-                .and_then(|gpu| gpu.open(handle).map(|_| gpu));
+                .and_then(|a| Self::on_adapter(&a, name.clone(), luid))
+                .and_then(|gpu| fits(&gpu).map(|()| gpu));
             match gpu {
                 Ok(gpu) => return Ok(gpu),
                 Err(e) => tried.push(format!("{name}: {e}")),
             }
         }
-        Err(format!("no adapter opens it ({})", tried.join("; ")))
+        Err(format!("no adapter does it ({})", tried.join("; ")))
     }
 
     fn on_adapter(
         adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter,
         name: String,
+        luid: i64,
     ) -> windows::core::Result<Self> {
         let mut device: Option<ID3D11Device> = None;
         let mut context: Option<ID3D11DeviceContext> = None;
@@ -129,17 +139,18 @@ impl Gpu {
                 context: context.ok_or_else(missing)?,
                 done: done.ok_or_else(missing)?,
                 adapter: name,
+                luid,
                 copy: None,
             })
         }
     }
 
-    fn open(&self, handle: HANDLE) -> windows::core::Result<ID3D11Texture2D> {
+    pub fn open(&self, handle: HANDLE) -> windows::core::Result<ID3D11Texture2D> {
         // SAFETY: CEF keeps the handle open for the whole callback.
         unsafe { self.device.OpenSharedResource1(handle) }
     }
 
-    fn texture(&self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D, String> {
+    pub fn texture(&self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D, String> {
         let mut out = None;
         // SAFETY: `desc` is whole and `out` is a valid out-pointer.
         unsafe { self.device.CreateTexture2D(desc, None, Some(&mut out)) }
@@ -174,9 +185,18 @@ impl Gpu {
             }
         };
         // SAFETY: both textures are of this device, with the same size and
-        // format; `ended` is a BOOL, the result of an event query.
+        // format.
         unsafe {
             self.context.CopyResource(&ours, &theirs);
+        }
+        self.finish()
+    }
+
+    /// Wait until the GPU has done everything it was given.
+    pub fn finish(&self) -> Result<(), String> {
+        // SAFETY: the query is of this device; `ended` is a BOOL, the result
+        // of an event query.
+        unsafe {
             self.context.End(&self.done);
             self.context.Flush();
             let start = Instant::now();

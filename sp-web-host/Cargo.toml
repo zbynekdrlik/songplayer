@@ -34,7 +34,9 @@ doctest = false
 
 [dependencies]
 serde_json = { workspace = true }
+sp-web = { path = "../crates/sp-web" }
 sp-web-trial = { path = "trial" }
+tokio = { version = "1", features = ["net", "rt", "sync", "macros"] }
 
 # The bindings of CEF 150.0.14; OBS's build is 150.0.30. They fit: CEF's hash
 # over its whole C interface, the experimental part included, is the same in
@@ -47,6 +49,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
     "Win32_System_Threading",
 ] }
 
