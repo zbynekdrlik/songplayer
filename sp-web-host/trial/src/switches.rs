@@ -1,0 +1,117 @@
+//! The browser's command line, in one place.
+
+use crate::config::{Gpu, TrialConfig};
+
+/// Chromium features the host never wants:
+/// - `MediaRouter`, `DialMediaRouteProvider`: looking for cast devices on
+///   every network adapter (mDNS and SSDP);
+/// - `WebRtcHideLocalIpsWithMdns`: its mDNS responder listens on every
+///   adapter; with the default-route policy no local address is shown anyway;
+/// - `HardwareMediaKeyHandling`: a page would take the PC's media keys.
+pub const DISABLED_FEATURES: [&str; 4] = [
+    "MediaRouter",
+    "DialMediaRouteProvider",
+    "WebRtcHideLocalIpsWithMdns",
+    "HardwareMediaKeyHandling",
+];
+
+pub const DISABLE_FEATURES: &str = "disable-features";
+
+/// A switch and its value.
+pub type Switch = (&'static str, Option<String>);
+
+/// The switches of the browser process (its children get theirs from it).
+/// `disable-features` is separate: CEF may have set some ([`features`]).
+pub fn switches(cfg: &TrialConfig) -> Vec<Switch> {
+    let mut all: Vec<Switch> = vec![
+        // A page may start its sound without a click.
+        ("autoplay-policy", Some("no-user-gesture-required".into())),
+        // WebRTC on the default route only, never on the Dante adapter. CEF
+        // ignores a switch it does not know, and Chromium has renamed this
+        // one before: the selftest's `webrtc` page proves that it works.
+        (
+            "webrtc-ip-handling-policy",
+            Some("default_public_interface_only".into()),
+        ),
+        // The host never has admin rights (`win::token`), so Chromium need not
+        // start itself a second time to lose them.
+        ("do-not-de-elevate", None),
+        // No page reaches a port of this PC.
+        ("host-resolver-rules", Some(cfg.reach.resolver_rules())),
+        ("disable-background-networking", None),
+        ("disable-component-update", None),
+        ("noerrdialogs", None),
+    ];
+    if !cfg.sound_device {
+        all.push(("disable-audio-output", None));
+    }
+    if cfg.fake_camera {
+        all.push(("use-fake-device-for-media-stream", None));
+    }
+    match cfg.gpu {
+        Gpu::Auto => {}
+        Gpu::Warp => {
+            all.push(("use-angle", Some("d3d11-warp".into())));
+            all.push(("ignore-gpu-blocklist", None));
+        }
+        Gpu::Off => {
+            all.push(("disable-gpu", None));
+            all.push(("disable-gpu-compositing", None));
+        }
+    }
+    all
+}
+
+/// `disable-features` with ours added to what is already there.
+pub fn features(existing: &str) -> String {
+    let mut all: Vec<&str> = existing.split(',').filter(|f| !f.is_empty()).collect();
+    for f in DISABLED_FEATURES {
+        if !all.contains(&f) {
+            all.push(f);
+        }
+    }
+    all.join(",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn names(edit: fn(&mut TrialConfig)) -> Vec<&'static str> {
+        let mut c = TrialConfig::new("http://a", 1, Path::new("/o"), Path::new("/p"));
+        edit(&mut c);
+        switches(&c).into_iter().map(|s| s.0).collect()
+    }
+
+    #[test]
+    fn the_network_is_held_to_the_default_route() {
+        let c = TrialConfig::new("http://a", 1, Path::new("/o"), Path::new("/p"));
+        assert!(switches(&c).contains(&(
+            "webrtc-ip-handling-policy",
+            Some("default_public_interface_only".into())
+        )));
+    }
+
+    #[test]
+    fn no_sound_device_unless_asked_for() {
+        assert!(names(|_| ()).contains(&"disable-audio-output"));
+        assert!(!names(|c| c.sound_device = true).contains(&"disable-audio-output"));
+    }
+
+    #[test]
+    fn the_gpu_choice_sets_its_own_switches() {
+        assert!(!names(|_| ()).contains(&"disable-gpu"));
+        assert!(names(|c| c.gpu = Gpu::Off).contains(&"disable-gpu"));
+        let warp = names(|c| c.gpu = Gpu::Warp);
+        assert!(warp.contains(&"use-angle") && !warp.contains(&"disable-gpu"));
+    }
+
+    #[test]
+    fn features_keep_what_cef_had_set() {
+        assert_eq!(features(""), DISABLED_FEATURES.join(","));
+        let merged = features("Foo,MediaRouter");
+        assert!(merged.starts_with("Foo,MediaRouter,DialMediaRouteProvider"));
+        assert_eq!(merged.matches("MediaRouter,").count(), 1);
+    }
+}

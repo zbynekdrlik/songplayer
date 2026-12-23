@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>webrtc</title></head><body><script>
+// Which addresses WebRTC would tell the other side.
+const say = (m) => console.log('SPTRIAL:' + JSON.stringify(m));
+(async () => {
+  const pc = new RTCPeerConnection();
+  const candidates = [];
+  pc.createDataChannel('x');
+  pc.addTransceiver('video', {direction: 'recvonly'});
+  pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) candidates.push(e.candidate.candidate); };
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((done) => {
+    const check = () => { if (pc.iceGatheringState === 'complete') done(); };
+    pc.onicegatheringstatechange = check;
+    check();
+    setTimeout(done, 4000);
+  });
+  say({kind: 'webrtc', state: pc.iceGatheringState, candidates, h264: pc.localDescription.sdp.includes('H264/90000')});
+})().catch((e) => say({kind: 'webrtc', error: String(e)}));
+</script></body></html>
