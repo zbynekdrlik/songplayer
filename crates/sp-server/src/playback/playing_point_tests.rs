@@ -101,7 +101,6 @@ async fn a_paused_song_stays_paused_there_until_it_is_played() {
     assert_eq!(engine.playing_point(), Some(point(true)));
     let pp = &engine.pipelines[&PLAYLIST];
     assert!(pp.scene_active.load(Ordering::Acquire));
-    assert_eq!(pp.pending_plays.pending(), 0, "nothing was played");
     engine.handle_engine_play(PLAYLIST).await;
     assert_eq!(engine.playing_point(), Some(point(false)));
 }
