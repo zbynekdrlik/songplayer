@@ -80,3 +80,22 @@ fn dstacks_rx_ports_with_its_receiver() {
     });
     assert_eq!(taken, Vec::<u16>::new());
 }
+
+#[test]
+fn a_clone_made_not_inheritable_reaches_no_child() {
+    let taken = taken_after(29600, || {
+        let socket = UdpSocket::bind((IP, 29600)).unwrap();
+        let clone = socket.try_clone().unwrap();
+        // SAFETY: the clone is open.
+        let ok = unsafe {
+            windows_sys::Win32::Foundation::SetHandleInformation(
+                clone.as_raw_socket() as usize as _,
+                HANDLE_FLAG_INHERIT,
+                0,
+            )
+        };
+        assert_ne!(ok, 0);
+        (socket, clone)
+    });
+    assert_eq!(taken, Vec::<u16>::new());
+}
