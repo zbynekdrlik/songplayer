@@ -46,7 +46,7 @@ export class WebPageView {
     this.watch = setInterval(() => {
       if (!this.over && performance.now() - this.heard > SILENT_MS) this._lost();
     }, 1000);
-    canvas.scrollIntoView({ block: 'nearest' });
+    canvas.closest('.page-view').scrollIntoView({ block: 'nearest' });
   }
 
   _connect() {

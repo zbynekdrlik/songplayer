@@ -2702,8 +2702,11 @@ body {
 }
 
 /* #415: a web page in the Player's preview slot. The box has the preview's
-   shape; a page of another one is centred in it. */
-.page-view-box { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; margin-bottom: 8px; }
+   shape; a page of another one is centred in it. The whole view with its
+   buttons fits between the program bar and a phone's tab bar. */
+.page-view { scroll-margin-bottom: 8px; }
+@media (max-width: 900px) { .page-view { scroll-margin-bottom: 72px; } }
+.page-view-box { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - var(--program-bar-max) - 100px); background: #000; margin-bottom: 8px; }
 .page-view-box:focus-within { outline: 2px solid var(--accent, #2563eb); }
 .page-view-picture { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; cursor: crosshair; }
 .page-view-keys {

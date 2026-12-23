@@ -145,7 +145,8 @@ test("the next page is prepared while another plays, and goes live as it is (#41
   await open(page, 1);
   await expect(page.getByTestId("player-page")).toHaveAttribute("data-item", String(items[1]));
   await expect(page.getByTestId("player-page-hint")).toHaveText("Príprava — stránka ešte nehrá, program sa nemení.");
-  await expect(page.getByTestId("player-page-picture")).toBeInViewport();
+  await expect(page.getByTestId("player-page-picture")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId("preview-stop")).toBeInViewport({ ratio: 1 });
   await page.getByTestId("player-page-picture").click();
   await expect.poll(() => colour(page)).toBe("green");
   expect((await said(request, "click")).map((s) => s.item)).toEqual([items[1]]);
