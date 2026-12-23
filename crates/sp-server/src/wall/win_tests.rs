@@ -366,10 +366,12 @@ fn a_window_whose_thread_is_suspended_is_hung() {
     let window = Window::open();
     assert_eq!(WinReader.hung(me), Ok(false), "a window that answers");
     window.suspend(true);
+    let at_once = WinReader.hung(me);
     // Longer than the 5 s after which Windows itself calls a window hung.
     std::thread::sleep(Duration::from_secs(6));
     let hung = WinReader.hung(me);
     window.suspend(false);
+    assert_eq!(at_once, Ok(true), "before Windows itself calls it hung");
     assert_eq!(hung, Ok(true), "a suspended window");
     assert_eq!(WinReader.hung(me), Ok(false), "a window that answers again");
 }

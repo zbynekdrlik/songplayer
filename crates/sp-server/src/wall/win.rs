@@ -336,8 +336,8 @@ impl WallReader for WinReader {
     fn hung(&self, pid: u32) -> Result<bool, String> {
         use windows_sys::Win32::Foundation::{ERROR_TIMEOUT, GetLastError, SetLastError};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowThreadProcessId, IsWindowVisible, SMTO_BLOCK, SMTO_ERRORONEXIT,
-            SendMessageTimeoutW, WM_NULL,
+            GetWindowThreadProcessId, IsWindowVisible, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+            SMTO_ERRORONEXIT, SendMessageTimeoutW, WM_NULL,
         };
         for hwnd in top_level_windows()? {
             let mut owner = 0_u32;
@@ -357,7 +357,7 @@ impl WallReader for WinReader {
                     WM_NULL,
                     0,
                     0,
-                    SMTO_BLOCK | SMTO_ERRORONEXIT,
+                    SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
                     ANSWER_MS,
                     std::ptr::null_mut(),
                 );

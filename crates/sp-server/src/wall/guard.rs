@@ -88,8 +88,8 @@ pub struct ArenaProcess {
     pub pid: u32,
     /// Its start and CPU time (why they could not be read).
     pub times: Result<ProcessTimes, String>,
-    /// A visible top-level window of it does not answer
-    /// (`IsHungAppWindow`).
+    /// A visible top-level window of it does not answer an empty message
+    /// (#414).
     pub hung: Result<bool, String>,
     /// Its crash reporter's processes: each `BugSplatMonitor.exe` it
     /// started (`read::guard_facts`: its parent, and started after it), by
