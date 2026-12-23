@@ -164,6 +164,32 @@ async fn a_tunnel_and_a_plain_request_reach_the_server() {
 }
 
 #[tokio::test]
+async fn a_kept_connection_answers_one_request_after_the_other() {
+    let rig = rig(&[("a.sk", &[&[FAR]]), ("b.sk", &[&[FAR]])]).await;
+    let mut stream = rig.raw().await;
+    for server in ["a.sk", "b.sk", "loop.sk"] {
+        let server = format!("{server}:{}", rig.server);
+        let ask = format!(
+            "GET http://{server}/x HTTP/1.1\r\nHost: {server}\r\n\
+             Proxy-Connection: keep-alive\r\n\r\n"
+        );
+        stream.write_all(ask.as_bytes()).await.unwrap();
+        let said = format!("GET /x {server}  false");
+        let mut answer = String::new();
+        while !answer.ends_with(&said) {
+            let mut some = [0; 1000];
+            let read = timeout(Duration::from_secs(5), stream.read(&mut some));
+            let n = read.await.expect("an answer").unwrap();
+            if n == 0 {
+                break;
+            }
+            answer += &String::from_utf8_lossy(&some[..n]);
+        }
+        assert_eq!(answer.is_empty(), server.starts_with("loop"), "{answer}");
+    }
+}
+
+#[tokio::test]
 async fn nothing_leads_to_this_pc() {
     let rig = rig(&[
         ("loop.sk", &[&["127.0.0.1"]]),

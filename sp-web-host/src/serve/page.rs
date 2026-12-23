@@ -310,6 +310,18 @@ wrap_resource_request_handler! {
     struct NoPrograms;
 
     impl ResourceRequestHandler {
+        /// Judged by SongPlayer's proxy. The `cef` crate's own answer here
+        /// would cancel every request.
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            ReturnValue::CONTINUE
+        }
+
         /// No program of the PC is started for an address (`mailto:`).
         fn on_protocol_execution(
             &self,

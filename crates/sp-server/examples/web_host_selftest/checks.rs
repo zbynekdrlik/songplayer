@@ -147,6 +147,9 @@ impl Test {
         let ready = |p: &PageStatus| matches!(p.state, State::Ready { .. });
         let (ok, state) = self.state(id, ready).await;
         self.check(&format!("a page is there: {url}"), ok, state);
+        if !ok {
+            return Err(self.failed.join("; "));
+        }
         Ok((item, id, feed))
     }
 
@@ -408,7 +411,7 @@ impl Test {
         let tried = self.server.said.all("reach");
         self.check(
             "every way was tried",
-            tried.len() == names.len() * 4,
+            tried.len() == names.len() * 5,
             &tried,
         );
         let own = self.server.said.all("own");
