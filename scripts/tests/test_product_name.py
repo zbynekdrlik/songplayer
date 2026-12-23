@@ -109,6 +109,44 @@ def test_ci_checks_and_keeps_the_mediaplayer_build():
     assert "path: src-tauri/target/release/MediaPlayer.pdb" in pdb
 
 
+def test_the_installer_puts_the_web_hosts_dll_beside_the_exe():
+    # #415: SongPlayer looks for it there (`web_host/launch.rs`).
+    resources = json.loads(_text("src-tauri/tauri.conf.json"))["bundle"]["resources"]
+    assert resources == {
+        "resources/mimalloc/*": "resources/mimalloc/",
+        "resources/THIRD-PARTY-NOTICES.txt": "resources/THIRD-PARTY-NOTICES.txt",
+        "resources/sp-web-host.dll": "sp-web-host.dll",
+    }
+    build = _job(_ci(), "build-tauri", "build-windows")
+    names = _step_names(build)
+    dll = _index(names, "Build sp-web-host.dll")
+    assert dll < _index(names, "Build Tauri app")
+    made = _code(_step(build, "Build sp-web-host.dll"))
+    assert '-Tools "$env:RUNNER_TEMP/web-host" -Out src-tauri/resources' in made
+
+
+def test_ci_refuses_an_installer_with_files_of_cef():
+    check = _code(_step(_ci(), "Check the installer ships sp-web-host.dll"))
+    wanted = re.search(r"-match '(.+?)'\)\) \{ throw", check).group(1)
+    banned = re.search(r"\$listing -match '(.+?)'\)\n", check).group(1)
+    line = "2026-12-23 05:00:00 .....       700000       {}"
+    assert re.search(wanted, line.format("sp-web-host.dll"))
+    assert not re.search(wanted, line.format(r"resources\sp-web-host.dll"))
+    for cef in ["libcef.dll", "bootstrap.exe", "sp-web-host.exe", "resources.pak"]:
+        assert re.search(banned, line.format(cef)), cef
+    for ours in ["sp-web-host.dll", "MediaPlayer.exe", "sp-audio-host.exe"]:
+        assert not re.search(banned, line.format(ours)), ours
+
+
+def test_both_deploys_end_both_hosts_by_name():
+    deploy = _step(_job(_ci(), "deploy-resolume", "e2e-resolume"), "Deploy SongPlayer")
+    for stop in [_code(deploy), _code(_step(_pp(), "Stop SongPlayer"))]:
+        app = stop.index('taskkill /F /IM "MediaPlayer.exe"')
+        for host in ["sp-audio-host.exe", "sp-web-host.exe"]:
+            assert stop.count(f'taskkill /F /IM "{host}"') == 1, host
+            assert app < stop.index(f'taskkill /F /IM "{host}"'), host
+
+
 def test_no_workflow_names_the_app_by_a_wildcard():
     # A wildcard over task or process names (the old `-like "*ongPlayer*"`)
     # can end another program's task; each name is written out.

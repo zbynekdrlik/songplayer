@@ -51,7 +51,7 @@ if ($Part -eq 'trial') {
         if ($type -ne 2) { throw "the elevation type is $type, not 2: this proves nothing" }
         if ($SongPlayer) {
             $own = Join-Path $Folder 'songplayer'
-            & (Join-Path $own 'web_host_selftest.exe') --dll (Join-Path $own 'sp_web_host.dll') --tools (Join-Path $Folder 'tools') --out $out | Out-Host
+            & (Join-Path $own 'web_host_selftest.exe') --dll (Join-Path $own 'sp-web-host.dll') --tools (Join-Path $Folder 'tools') --out $out | Out-Host
         } else {
             & (Join-Path $Folder 'bundle\trial.ps1') -Page tone -Seconds 10 -Picture memory -Gpu off -Tools (Join-Path $Folder 'tools') -Out $out
         }

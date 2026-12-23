@@ -258,6 +258,9 @@ jobs:
           # #317: the GPU clock helper is the same exe (--gpu-clocks), in no
           # job: it frees the clocks and ends once SongPlayer is gone.
           taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null
+          # #415: the web page host dies with SongPlayer too (its own Job
+          # object). It holds a copy of sp-web-host.dll, not the installed one.
+          taskkill /F /IM "sp-web-host.exe" 2>&1 | Out-Null
           $deadline = (Get-Date).AddSeconds(20)
           while ((Get-Date) -lt $deadline) {
             $proc = Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue
