@@ -205,6 +205,52 @@ test("a broken line is joined again and a page taken by another hand is opened a
   await other.close();
 });
 
+test("a view that follows the program takes no page out of another hand (#415)", async ({ page, context, request }) => {
+  const { id, items } = await pages(page, request);
+  const added = await request.post(`/api/v1/presentations/${id}/web-pages`, { data: { title: "Tretia", page: { url: "https://p3.sk/" } } });
+  items.push((await added.json()).item_id);
+  await page.reload();
+  await tile(page, 0).getByTestId("presentation-item-play").click();
+  await expect(tile(page, 0).locator(".pres-now")).toHaveText("HRÁ");
+  await page.getByTestId("preview-start").click();
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[0]]);
+
+  // Somebody else prepares the second page; the program goes on to the third.
+  const other = await context.newPage();
+  await other.goto("/prezentacie");
+  await open(other, 1);
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[1]]);
+  await tile(page, 2).getByTestId("presentation-item-play").click();
+  await expect(page.getByTestId("player-page")).toHaveAttribute("data-item", String(items[2]));
+  await expect(page.getByTestId("player-page-note")).toHaveText("Otvorená je iná stránka.");
+  expect((await mock(request)).open).toEqual([items[1]]);
+  await other.getByTestId("player-page-picture").click();
+  await expect.poll(() => colour(other)).toBe("green");
+  // A click takes it.
+  await page.getByTestId("player-page-open").click();
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[2]]);
+  await expect(other.getByTestId("player-page-note")).toHaveText("Otvorená je iná stránka.");
+  await other.close();
+  // So does the start of the preview, for the page that plays.
+  await page.getByTestId("preview-stop").click();
+  const third = await context.newPage();
+  await third.goto("/prezentacie");
+  await open(third, 1);
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[1]]);
+  await page.getByTestId("preview-start").click();
+  await expect.poll(async () => (await mock(request)).open).toEqual([items[2]]);
+  await third.close();
+});
+
+test("a picture that is none is passed over (#415)", async ({ page, request }) => {
+  await pages(page, request);
+  await open(page, 0);
+  await expect.poll(() => colour(page)).toBe("red");
+  await request.post("/__mock/web-page", { data: { broken: true } });
+  await page.getByTestId("player-page-picture").click();
+  await expect.poll(() => colour(page)).toBe("green");
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
