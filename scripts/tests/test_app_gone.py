@@ -93,7 +93,9 @@ def test_deploy_pp_checks_the_script_out():
 
 def test_the_script_waits_for_every_helper_the_keeper_waits_for():
     keeper = (_REPO / "crates/sp-keeper/src/lib.rs").read_text(encoding="utf-8")
-    helpers = re.search(r"HELPERS: \[&str; \d+\] = \[(.*?)\];", keeper, re.DOTALL).group(1)
+    helpers = re.search(
+        r"HELPERS: \[&str; \d+\] = \[(.*?)\];", keeper, re.DOTALL
+    ).group(1)
     names = re.findall(r'"([\w-]+)\.exe"', helpers)
     assert "sp-audio-host" in names and "sp-web-host" in names
     waited = re.search(r"\$helpers = @\((.*?)\)", _SCRIPT).group(1)

@@ -41,6 +41,7 @@ def _gate(answer, since=str(_SINCE)):
     try:
         done = subprocess.run(
             ["node", str(_REPO / "e2e" / "no-crash.mjs"), since],
+            check=False,
             env=env,
             capture_output=True,
             text=True,
