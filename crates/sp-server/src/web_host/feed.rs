@@ -182,17 +182,17 @@ mod tests {
     #[test]
     fn only_the_last_second_of_sound_is_kept() {
         let feed = Feed::default();
-        for i in 0..5 {
+        for i in 0..6 {
             feed.sound(block(i, MAX_SAMPLES / 4));
         }
         let kept: Vec<i64> = feed.take_sound().iter().map(|b| b.0).collect();
-        assert_eq!(kept, [1, 2, 3, 4]);
+        assert_eq!(kept, [2, 3, 4, 5]);
         assert!(feed.take_sound().is_empty());
         for i in 0..4 {
             feed.sound(block(i, MAX_SAMPLES / 4));
         }
         assert_eq!(feed.take_sound().len(), 4, "counted from zero again");
-        assert_eq!(feed.counts().sound_blocks, 9);
+        assert_eq!(feed.counts().sound_blocks, 10);
         feed.sound(block(9, 2));
         feed.end();
         assert!(feed.take_sound().is_empty());

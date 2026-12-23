@@ -249,6 +249,14 @@ fn quick(stream: &TcpStream) {
     }
 }
 
+/// Keep why `server` is not reached; whether that is new.
+fn remember(failed: &mut HashMap<String, Failure>, server: &str, why: Failure) -> bool {
+    if failed.len() >= MAX_FAILED {
+        failed.clear();
+    }
+    failed.insert(server.to_string(), why) != Some(why)
+}
+
 /// Whether this is the first connection that is not the browser's: only that
 /// one is logged.
 fn first_stranger(seen: &AtomicBool, known: &Result<bool, String>) -> bool {
@@ -306,12 +314,9 @@ impl Way {
                 Some(stream)
             }
             Err(why) => {
-                if failed.len() >= MAX_FAILED {
-                    failed.clear();
-                }
                 // Said once, not at each try. A server's name, never the
                 // address of a page: that can hold a password.
-                if failed.insert(server.clone(), why) != Some(why) {
+                if remember(&mut failed, &server, why) {
                     warn!(server, ?why, "web proxy: a server is not reached");
                 }
                 None

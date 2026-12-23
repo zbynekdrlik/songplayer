@@ -474,3 +474,23 @@ async fn the_shutdown_lets_the_host_write_its_logins() {
         .expect("the task ends")
         .unwrap();
 }
+
+#[test]
+fn the_store_is_read_once_at_a_time_and_never_before_the_browser_runs() {
+    let mut reading = false;
+    assert!(!begins_read(false, &mut reading));
+    assert!(!reading, "nothing began");
+    assert!(begins_read(true, &mut reading));
+    assert!(reading);
+    assert!(!begins_read(true, &mut reading));
+}
+
+#[test]
+fn the_rest_after_a_failed_host_is_in_real_time() {
+    for (failures, ran) in [(0, 1), (3, 1), (3, 3600)] {
+        let (count, wait) = after_host_end(failures, ran * 10_000_000);
+        assert!(wait > 0);
+        let got = rest_after(failures, Duration::from_secs(ran as u64));
+        assert_eq!(got, (count, Duration::from_micros(wait as u64 / 10)));
+    }
+}
