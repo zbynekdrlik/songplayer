@@ -764,7 +764,10 @@ pub async fn start(
     );
     tokio::spawn(fx_sync);
     engine.create_startup_pipelines(&active_playlists);
-    engine.resume_after_crash(config.restarted).await; // #414: before the program starts
+    let crashed_at = crash_restarts::last_ms(&config.data_dir()); // #414: before the program starts
+    engine
+        .resume_after_crash(config.restarted, crashed_at)
+        .await;
     let mut point = playback::playing_point::start(&pool, &shutdown_tx);
     let program_max = program_bus.max().clone(); // #243: waited for at shutdown
     engine.start_program(program_bus, &shutdown_tx).await;
@@ -798,12 +801,13 @@ pub async fn start(
                         engine.on_video_processed(youtube_id).await;
                     }
                 }
-                () = point.due() => point.tell(engine.playing_point()),
+                () = point.due() => point.tell(engine.playing_point(), audio_faults::utc_now_ms()),
                 _ = engine_shutdown.recv() => {
                     info!("engine command bridge shutting down");
                     break;
                 }
             }
+            point.tell_new(engine.playing_point(), audio_faults::utc_now_ms());
         }
     });
 

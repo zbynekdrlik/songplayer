@@ -330,7 +330,7 @@ pub struct PlaybackEngine {
     /// them, read by its stale check (`program_authority.rs`).
     on_air: program_authority::OnAirPlaylists,
     /// #414: where the program's first ON plays on after a crash.
-    resume_point: Option<playing_point::PlayingPoint>,
+    claim: Option<playing_point::Claim>,
 }
 
 /// Construction-time configuration for [`PlaybackEngine`]. Bundling these
@@ -389,7 +389,7 @@ impl PlaybackEngine {
             preview_registry: std::sync::Arc::new(crate::playback::preview::PreviewRegistry::new()),
             program: std::sync::OnceLock::new(),
             on_air: Default::default(),
-            resume_point: None,
+            claim: None,
         }
     }
 

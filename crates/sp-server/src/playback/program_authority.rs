@@ -74,6 +74,8 @@ pub struct OnAirPlaylists(Arc<Mutex<Diffed>>);
 struct Diffed {
     playlists: BTreeSet<i64>,
     owner: Option<i64>,
+    /// #414: the owner of the first value (the program restored at startup).
+    first: Option<Option<i64>>,
 }
 
 impl OnAirPlaylists {
@@ -84,7 +86,13 @@ impl OnAirPlaylists {
     /// The set and the wall owner of the value the task is about to send the
     /// events of.
     pub fn publish(&self, playlists: BTreeSet<i64>, owner: Option<i64>) {
-        *self.diffed() = Diffed { playlists, owner };
+        let mut diffed = self.diffed();
+        let first = diffed.first.or(Some(owner));
+        *diffed = Diffed {
+            playlists,
+            owner,
+            first,
+        };
     }
 
     /// Test-only: the diffed set alone, with no owner (so nobody writes the
@@ -104,6 +112,11 @@ impl OnAirPlaylists {
     /// value, or with nothing on air).
     pub fn owner(&self) -> Option<i64> {
         self.diffed().owner
+    }
+
+    /// #414: the owner of the task's first value.
+    pub fn first_owner(&self) -> Option<i64> {
+        self.diffed().first.flatten()
     }
 
     /// Whether `playlist_id` may write the shared wall outputs (the lines,
@@ -199,7 +212,7 @@ impl PlaybackEngine {
                 playlist_id,
                 "program authority: on air with no pipeline — creating it"
             );
-            self.resume_point = None; // #414: only the first ON plays on
+            self.claim = None; // #414: only the first ON plays on
             self.ensure_pipeline_for_playlist(playlist_id).await;
             return;
         }

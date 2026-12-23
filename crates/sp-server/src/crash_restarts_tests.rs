@@ -105,3 +105,18 @@ async fn the_route_reads_the_folder_above_the_cache() {
     let got: CrashRestarts = serde_json::from_slice(&body).unwrap();
     assert_eq!(got.ends, [recent]);
 }
+
+#[test]
+fn the_last_crash_s_time_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(last_ms(dir.path()), None);
+    let file = sp_keeper::record::path_in(dir.path());
+    for at_ms in [5, 9] {
+        let end = CrashEnd {
+            at_ms,
+            ..CrashEnd::default()
+        };
+        sp_keeper::record::append(&file, end).unwrap();
+    }
+    assert_eq!(last_ms(dir.path()), Some(9));
+}

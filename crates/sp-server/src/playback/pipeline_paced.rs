@@ -799,6 +799,11 @@ pub(crate) fn decode_and_send_paced(
                 // same Pacer sleep/emit machinery, handed off to the paced output,
                 // with one silent audio block like a playing boundary (#147).
                 // Commands are serviced at the loop top every iteration.
+                pacer.hold_first(|| {
+                    let (frame, decoded_ms, _) = shared.consumer_pop()?;
+                    last_decoded_ms = decoded_ms;
+                    Some(frame)
+                });
                 match pacer.service_standby(Standby::FrozenLast, &mut sink) {
                     ServiceOutcome::Wait { until_100ns } => sleep_to_boundary(pacer, until_100ns),
                     _ => pacer.tick_wall(),

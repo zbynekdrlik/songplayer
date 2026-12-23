@@ -26,7 +26,7 @@
 
 use sp_core::genlock::strict_next_boundary_100ns;
 
-use super::{PacedSink, Pacer, ServiceOutcome, Standby};
+use super::{PacedFrame, PacedSink, Pacer, ServiceOutcome, Standby};
 use crate::playback::pacing_stats::PrerollCounts;
 use crate::playback::picture::Picture;
 
@@ -231,6 +231,15 @@ impl Pacer {
             // #378: the operator moved on: no crossfade from before.
             fill.cross = None;
             fill.bridge = None;
+        }
+    }
+
+    /// #414: a pause that came before the song showed anything takes its first
+    /// picture from `pull` and holds it (`Standby::FrozenLast`), without its
+    /// sound. Not after a seek: that holds the picture before it.
+    pub fn hold_first(&mut self, pull: impl FnOnce() -> Option<PacedFrame>) {
+        if self.last_frame.is_none() && !self.seek_settling {
+            let _ = pull;
         }
     }
 

@@ -3,13 +3,17 @@
 use super::*;
 use crate::db::models::{get_setting, set_setting};
 use crate::playback::PlaybackEngineConfig;
-use crate::playback::pipeline::PipelineEvent;
+use crate::playback::pipeline::{PipelineCommand, PipelineEvent, PlaybackPipeline};
+use crossbeam_channel::Receiver;
+use sp_core::playback::PlaybackMode;
 
 const PLAYLIST: i64 = 7;
 /// Played before the crash; a selection picks the other, unplayed one.
 const PLAYED: i64 = 42;
 /// The song a selection picks.
 const PICKED: i64 = 43;
+/// When the app crashed.
+const CRASH: Option<i64> = Some(1_800_000_000_000);
 
 async fn pool() -> SqlitePool {
     let pool = crate::db::create_memory_pool().await.unwrap();
@@ -64,17 +68,69 @@ fn point(paused: bool) -> PlayingPoint {
         item: None,
         position_ms: 61_500,
         paused,
+        held_end: false,
     }
+}
+
+/// The setting holds `point`, true `ago_ms` before the crash.
+async fn store(pool: &SqlitePool, point: PlayingPoint, ago_ms: i64) {
+    let at_ms = CRASH.unwrap() - ago_ms;
+    let json = serde_json::to_string(&Stored { at_ms, point }).unwrap();
+    set_setting(pool, SETTING_PLAYING_POINT, &json)
+        .await
+        .unwrap();
+}
+
+/// The engine's pipeline from now on tells the test its commands.
+fn listen(engine: &mut PlaybackEngine) -> Receiver<PipelineCommand> {
+    let (pipeline, commands) = PlaybackPipeline::detached_for_test("SP-7");
+    engine.pipelines.get_mut(&PLAYLIST).unwrap().pipeline = pipeline;
+    commands
+}
+
+/// Where a video was opened and as what part, when it was paused at once.
+fn opened_paused(commands: &Receiver<PipelineCommand>) -> (Option<u64>, Part) {
+    match commands.try_iter().collect::<Vec<_>>().as_slice() {
+        [
+            PipelineCommand::Play {
+                start_position_ms,
+                part,
+                ..
+            },
+            PipelineCommand::Pause,
+        ] => (*start_position_ms, *part),
+        sent => panic!("no Play and Pause: {sent:?}"),
+    }
+}
+
+/// Makes the playlist a presentation of its two videos, videos both; their
+/// items.
+async fn presentation(engine: &PlaybackEngine) -> [i64; 2] {
+    sqlx::query("UPDATE playlists SET kind = 'presentation' WHERE id = 7")
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    let mut items = [0; 2];
+    for (n, video) in [PLAYED, PICKED].into_iter().enumerate() {
+        let added = crate::presentation::store::add_item(
+            &engine.pool,
+            PLAYLIST,
+            video,
+            "video",
+            "t",
+            "f",
+            1,
+        );
+        items[n] = added.await.unwrap();
+    }
+    items
 }
 
 /// The app starts after crash `restarted` with `stored` kept, and its
 /// program goes on.
 async fn started(engine: &mut PlaybackEngine, stored: &PlayingPoint, restarted: Option<u32>) {
-    let json = serde_json::to_string(stored).unwrap();
-    set_setting(&engine.pool, SETTING_PLAYING_POINT, &json)
-        .await
-        .unwrap();
-    engine.resume_after_crash(restarted).await;
+    store(&engine.pool, *stored, 5_000).await;
+    engine.resume_after_crash(restarted, CRASH).await;
     on(engine).await;
 }
 
@@ -95,14 +151,71 @@ async fn after_a_crash_the_song_plays_on_where_it_was() {
 }
 
 #[tokio::test]
-async fn a_paused_song_stays_paused_there_until_it_is_played() {
+async fn a_paused_song_shows_its_picture_paused_until_it_is_played() {
     let mut engine = engine().await;
+    let commands = listen(&mut engine);
     started(&mut engine, &point(true), Some(1)).await;
+    let (from, part) = opened_paused(&commands);
+    assert_eq!((from, part), (Some(61_500), Part::default()));
     assert_eq!(engine.playing_point(), Some(point(true)));
     let pp = &engine.pipelines[&PLAYLIST];
     assert!(pp.scene_active.load(Ordering::Acquire));
     engine.handle_engine_play(PLAYLIST).await;
     assert_eq!(engine.playing_point(), Some(point(false)));
+}
+
+#[tokio::test]
+async fn a_paused_item_opens_with_no_transition_and_keeps_it_for_later() {
+    let mut engine = engine().await;
+    let [item, _] = presentation(&engine).await;
+    let commands = listen(&mut engine);
+    let stored = PlayingPoint {
+        item: Some(item),
+        ..point(true)
+    };
+    started(&mut engine, &stored, Some(1)).await;
+    let (from, part) = opened_paused(&commands);
+    assert_eq!((from, part.item), (Some(61_500), Some(item)));
+    // From black, a transition's first picture is black.
+    assert_eq!(part.xfade_ms, 0);
+    assert_eq!(engine.pipelines[&PLAYLIST].part.xfade_ms, 1_000);
+    assert_eq!(engine.playing_point(), Some(stored));
+}
+
+#[tokio::test]
+async fn an_item_held_at_its_end_shows_its_end_and_plays_from_its_start() {
+    let mut before = engine().await;
+    let [item, _] = presentation(&before).await;
+    crate::presentation::store::set_end_hold(&before.pool, PLAYLIST, item, true)
+        .await
+        .unwrap();
+    let part = crate::presentation::store::part_of(&before.pool, PLAYLIST, PLAYED, Some(item));
+    let part = part.await.unwrap().unwrap();
+    before.handle_play_item(PLAYLIST, PLAYED, None, part).await;
+    before
+        .pipelines
+        .get_mut(&PLAYLIST)
+        .unwrap()
+        .cached_position_ms = 89_700;
+    assert!(before.hold_at_end(PLAYLIST).await);
+    let stored = before.playing_point().unwrap();
+    assert_eq!(
+        stored,
+        PlayingPoint {
+            item: Some(item),
+            position_ms: 89_700,
+            held_end: true,
+            ..point(true)
+        }
+    );
+
+    let mut engine = before;
+    let commands = listen(&mut engine);
+    started(&mut engine, &stored, Some(1)).await;
+    assert_eq!(opened_paused(&commands).0, Some(89_700));
+    assert_eq!(engine.playing_point(), Some(stored));
+    let paused_at = engine.pipelines[&PLAYLIST].paused_at;
+    assert_eq!(paused_at, Some((PLAYED, 0)), "▶ plays it from its start");
 }
 
 #[tokio::test]
@@ -113,6 +226,120 @@ async fn any_other_start_picks_a_song() {
         started(&mut engine, &point(false), restarted).await;
         assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
     }
+}
+
+/// #414 review: Loop and a custom playlist came back to the same song.
+#[tokio::test]
+async fn after_a_second_crash_no_mode_plays_the_same_song() {
+    use PlaybackMode::{Continuous, Loop, Single};
+    for (kind, mode) in [
+        ("youtube", Loop),
+        ("custom", Loop),
+        ("custom", Continuous),
+        ("custom", Single),
+    ] {
+        let mut engine = engine().await;
+        sqlx::query("UPDATE playlists SET kind = ?, loop_video_id = 42 WHERE id = 7")
+            .bind(kind)
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        for (position, video) in [PLAYED, PICKED].into_iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO playlist_items (playlist_id, video_id, position) VALUES (7, ?, ?)",
+            )
+            .bind(video)
+            .bind(position as i64)
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        }
+        engine.pipelines.get_mut(&PLAYLIST).unwrap().mode = mode;
+        started(&mut engine, &point(false), Some(2)).await;
+        let plays = engine.playing_point().map(|p| p.video_id);
+        assert_eq!(plays, Some(PICKED), "{kind} {mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn after_a_second_crash_a_presentation_goes_to_its_next_item() {
+    for paused in [false, true] {
+        let mut engine = engine().await;
+        let items = presentation(&engine).await;
+        let trim = sp_core::presentation_trim::Trim {
+            start_ms: Some(2_000),
+            end_ms: None,
+        };
+        sqlx::query("UPDATE presentation_items SET start_ms = ? WHERE id = ?")
+            .bind(2_000)
+            .bind(items[1])
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        let stored = PlayingPoint {
+            item: Some(items[0]),
+            held_end: paused,
+            ..point(paused)
+        };
+        started(&mut engine, &stored, Some(2)).await;
+        let next = PlayingPoint {
+            video_id: PICKED,
+            item: Some(items[1]),
+            position_ms: 2_000,
+            ..point(paused)
+        };
+        assert_eq!(engine.playing_point(), Some(next));
+        assert_eq!(engine.pipelines[&PLAYLIST].part.trim, trim);
+    }
+}
+
+#[tokio::test]
+async fn the_only_item_of_a_presentation_plays_again() {
+    let mut engine = engine().await;
+    let [item, other] = presentation(&engine).await;
+    crate::presentation::store::remove(&engine.pool, PLAYLIST, other)
+        .await
+        .unwrap();
+    let stored = PlayingPoint {
+        item: Some(item),
+        ..point(false)
+    };
+    started(&mut engine, &stored, Some(3)).await;
+    let again = PlayingPoint {
+        position_ms: 0,
+        ..stored
+    };
+    assert_eq!(engine.playing_point(), Some(again));
+}
+
+/// A point of an earlier run is not the crash's.
+#[tokio::test]
+async fn only_a_point_of_the_run_that_crashed_is_played_on() {
+    let pool = pool().await;
+    let on = Some(Claim::PlayOn(point(false)));
+    for (ago_ms, claim) in [(30_000, on), (30_001, None)] {
+        store(&pool, point(false), ago_ms).await;
+        assert_eq!(claim_after(&pool, Some(1), CRASH).await, claim, "{ago_ms}");
+    }
+    assert_eq!(claim_after(&pool, None, CRASH).await, None);
+    // A song that crashes as it opens may not be written: an older point
+    // names it.
+    let past = Some(Claim::StepPast(point(false)));
+    assert_eq!(claim_after(&pool, Some(2), CRASH).await, past);
+    store(&pool, point(false), 0).await;
+    assert_eq!(claim_after(&pool, Some(1), None).await, None, "no crash");
+}
+
+/// The program came back on something else (a camera): the operator's later
+/// cut to the playlist starts it as any cut does.
+#[tokio::test]
+async fn a_cut_after_the_program_s_first_value_plays_nothing_on() {
+    let mut engine = engine().await;
+    engine.on_air = Default::default();
+    engine.on_air.publish([].into(), None);
+    engine.on_air.publish([PLAYLIST].into(), Some(PLAYLIST));
+    started(&mut engine, &point(false), Some(1)).await;
+    assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
 }
 
 #[tokio::test]
@@ -141,18 +368,19 @@ async fn a_program_that_starts_on_another_playlist_ends_the_claim() {
     };
     started(&mut engine, &other, Some(1)).await;
     assert_eq!(engine.playing_point().unwrap().video_id, PICKED);
-    assert_eq!(engine.resume_point, None);
+    assert_eq!(engine.claim, None);
 }
 
 #[tokio::test]
 async fn an_unreadable_point_is_none() {
     let pool = pool().await;
-    assert_eq!(point_after(&pool, Some(1)).await, None);
+    assert_eq!(claim_after(&pool, Some(2), CRASH).await, None);
     for stored in ["null", "{"] {
         set_setting(&pool, SETTING_PLAYING_POINT, stored)
             .await
             .unwrap();
-        assert_eq!(point_after(&pool, Some(1)).await, None, "{stored}");
+        let claim = claim_after(&pool, Some(2), CRASH).await;
+        assert_eq!(claim, None, "{stored}");
     }
 }
 
@@ -179,22 +407,51 @@ async fn stored_becomes(pool: &SqlitePool, want: &str) {
 }
 
 #[tokio::test]
-async fn a_changed_point_is_stored_and_an_unchanged_one_is_not_written_again() {
+async fn the_point_is_stored_with_its_time_and_nothing_only_once() {
     let pool = pool().await;
     let (shutdown, _) = broadcast::channel(1);
     let mut keeper = start(&pool, &shutdown);
     keeper.due().await;
     let next = futures::poll!(std::pin::pin!(keeper.due()));
     assert!(next.is_pending(), "the next one is EVERY away");
-    keeper.tell(Some(point(false)));
-    let json = serde_json::to_string(&point(false)).unwrap();
-    stored_becomes(&pool, &json).await;
-
     let mut watched = keeper.tx.subscribe();
-    keeper.tell(Some(point(false)));
-    assert!(!watched.has_changed().unwrap());
-    keeper.tell(None);
-    assert!(watched.has_changed().unwrap());
+    keeper.tell(None, 1);
+    assert!(!watched.has_changed().unwrap(), "nothing played before");
+    // A paused song's point stays true: told again, with its time.
+    for at_ms in [2, 3] {
+        keeper.tell(Some(point(true)), at_ms);
+        assert!(watched.has_changed().unwrap());
+        let point = point(true);
+        assert_eq!(*watched.borrow_and_update(), Some(Stored { at_ms, point }));
+    }
+    let json = serde_json::to_string(&*keeper.tx.borrow()).unwrap();
+    stored_becomes(&pool, &json).await;
+    keeper.tell(None, 4);
     assert_eq!(*watched.borrow_and_update(), None);
     stored_becomes(&pool, "null").await;
+}
+
+#[tokio::test]
+async fn something_else_that_plays_is_told_at_once() {
+    let (shutdown, _) = broadcast::channel(1);
+    let keeper = start(&pool().await, &shutdown);
+    let told = || keeper.tx.borrow().map(|kept| (kept.at_ms, kept.point));
+    keeper.tell_new(None, 1);
+    assert_eq!(told(), None);
+    keeper.tell_new(Some(point(false)), 2);
+    assert_eq!(told(), Some((2, point(false))));
+    // The same song further on waits for the tick; so does "nothing plays".
+    let later = PlayingPoint {
+        position_ms: 70_000,
+        ..point(true)
+    };
+    keeper.tell_new(Some(later), 3);
+    keeper.tell_new(None, 3);
+    assert_eq!(told(), Some((2, point(false))));
+    let item = PlayingPoint {
+        item: Some(5),
+        ..later
+    };
+    keeper.tell_new(Some(item), 4);
+    assert_eq!(told(), Some((4, item)));
 }

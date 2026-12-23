@@ -68,6 +68,12 @@ fn row(end: &CrashEnd) -> FaultRow {
     }
 }
 
+/// When the last end came, UTC ms.
+pub fn last_ms(data_dir: &Path) -> Option<i64> {
+    let ends = sp_keeper::record::read(&sp_keeper::record::path_in(data_dir)).ok()?;
+    ends.last().map(|end| end.at_ms)
+}
+
 /// `GET /api/v1/crash-restarts`.
 pub async fn get(State(state): State<crate::AppState>) -> Json<CrashRestarts> {
     // The media cache is a folder of the data folder (`src-tauri`'s start).
