@@ -1,6 +1,6 @@
 //! A process that runs inside a Job object from its first instruction: it and
-//! everything it starts keep below-normal priority, share one memory limit,
-//! and end when the job is closed, however the starter ended. It never has admin
+//! everything it starts keep below-normal priority, share one memory and one
+//! processor limit, and end when the job is closed, however the starter ended. It never has admin
 //! rights ([`super::token`]), and what it prints goes to a file.
 
 use std::ffi::{OsStr, c_void};
@@ -16,10 +16,12 @@ use windows::Win32::Foundation::{
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+    JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_JOB_MEMORY,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOBOBJECTINFOCLASS, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOBOBJECTINFOCLASS, JobObjectBasicAccountingInformation,
+    JobObjectBasicProcessIdList, JobObjectCpuRateControlInformation,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
     TerminateJobObject,
 };
@@ -41,6 +43,8 @@ const MAX_PROCESSES: usize = 512;
 pub struct Limits {
     pub below_normal: bool,
     pub memory_mb: usize,
+    /// The most of the whole PC's processor time, 1 to 100.
+    pub processor_percent: Option<u8>,
 }
 
 /// Who is in a job; it does not keep the job alive.
@@ -237,6 +241,24 @@ fn new_job(limits: &Limits) -> Result<Owned, String> {
         )
     }
     .map_err(|e| format!("setting the host's job: {e}"))?;
+    if let Some(percent) = limits.processor_percent {
+        let mut rate = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+            ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
+            ..Default::default()
+        };
+        // In hundredths of a percent.
+        rate.Anonymous.CpuRate = u32::from(percent) * 100;
+        // SAFETY: the struct matches the information class and its own size.
+        unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectCpuRateControlInformation,
+                (&raw const rate).cast::<c_void>(),
+                size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+            )
+        }
+        .map_err(|e| format!("limiting the host's processor time: {e}"))?;
+    }
     Ok(job)
 }
 
@@ -359,6 +381,7 @@ mod tests {
     const LIMITS: Limits = Limits {
         below_normal: true,
         memory_mb: 512,
+        processor_percent: None,
     };
 
     fn cmd() -> std::path::PathBuf {
@@ -413,6 +436,31 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("the job left processes behind: {pids:?}");
+    }
+
+    #[test]
+    fn a_wild_process_gets_its_share_and_no_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let used = |percent| {
+            let limits = Limits {
+                processor_percent: percent,
+                ..LIMITS
+            };
+            let out = dir.path().join(format!("{percent:?}.txt"));
+            let wild = "/c for /l %i in (0,0,1) do @rem";
+            let c = start(&cmd(), wild, &limits, None, &out).unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+            c.processor_seconds().unwrap()
+        };
+        let cores = std::thread::available_parallelism().unwrap().get() as f64;
+        // One thread's whole core, and 2 % of the PC.
+        let (free, limited) = (used(None), used(Some(2)));
+        assert!(free > 1.5, "{free} s");
+        assert!(
+            limited < 3.0 * cores * 0.02 * 2.0,
+            "{limited} s of {free} s"
+        );
+        assert!(limited > 0.0);
     }
 
     #[test]

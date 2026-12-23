@@ -19,6 +19,9 @@ use sp_web::switches::Gpu;
 pub const BUNDLE_AGAIN: Duration = Duration::from_secs(600);
 /// What the host and all its children may commit together.
 pub const MEMORY_MB: usize = 4096;
+/// The most of this PC's processor the browser and everything it starts may
+/// take: a page gone wild stutters, the program does not.
+pub const PROCESSOR_PERCENT: u8 = 50;
 /// The host's own output (the text of a panic) in the folder of the logs.
 pub const HOST_LOG: &str = "host.log";
 

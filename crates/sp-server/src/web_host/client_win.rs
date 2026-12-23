@@ -23,7 +23,9 @@ use tracing::{info, warn};
 
 use super::client::{Launch, Process, Started};
 use super::feed::SharedTexture;
-use super::launch::{BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, Setup, argument, pipe_name};
+use super::launch::{
+    BUNDLE_AGAIN, Files, HOST_LOG, MEMORY_MB, PROCESSOR_PERCENT, Setup, argument, pipe_name,
+};
 use super::proxy::Guests;
 use crate::audio_host::launch::pipe_client_is_host;
 
@@ -99,6 +101,7 @@ fn process(files: &Files, cef: &Path, pipe: &str) -> Result<Contained, String> {
     let limits = Limits {
         below_normal: true,
         memory_mb: MEMORY_MB,
+        processor_percent: Some(PROCESSOR_PERCENT),
     };
     let log = files.logs.join(HOST_LOG);
     job::start(&exe, &argument(pipe), &limits, plain.as_ref(), &log)

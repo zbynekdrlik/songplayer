@@ -199,6 +199,7 @@ pub fn run(cfg: &TrialConfig, options: &Options) -> Result<TrialReport, String> 
         &Limits {
             below_normal: options.below_normal,
             memory_mb: options.memory_mb,
+            processor_percent: None,
         },
         plain.as_ref(),
         &output,
