@@ -239,7 +239,6 @@ async fn taken(
     match host.take(id, &page, click) {
         Ok(hand) => return Ok(hand),
         Err(NoHand::Full) => return Err(full),
-        Err(NoHand::Taken) if true => return Err(End::Closed(NoHand::Taken.text())),
         Err(NoHand::Taken) => {}
     }
     let mut last = Instant::now();

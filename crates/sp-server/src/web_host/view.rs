@@ -167,7 +167,7 @@ impl Room {
         self.columns.reserve(w);
         for bytes in [&mut self.rgb, &mut self.jpeg] {
             bytes.clear();
-            let _ = h;
+            bytes.reserve(w * h * 3);
         }
     }
 }

@@ -196,7 +196,9 @@ fn line_slots(late: f64, line: usize) -> usize {
     if (late - (line + READ_SLOTS) as f64).abs() <= 0.75 {
         return line;
     }
-    (late.round() as usize).min(LINE_MAX)
+    (late.round() as usize)
+        .saturating_sub(READ_SLOTS)
+        .min(LINE_MAX)
 }
 
 /// See the module doc.

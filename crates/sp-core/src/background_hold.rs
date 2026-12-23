@@ -151,6 +151,7 @@ fn job_sk(job: &str) -> &str {
         "play_history" => "mazanie starej histórie prehrávania",
         "peer_leftovers" => "mazanie záznamov výmeny bez skladby",
         "cache_sweep" => "čistenie cache",
+        "web_browser" => "prehliadač stránok",
         other => other,
     }
 }

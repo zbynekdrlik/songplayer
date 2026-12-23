@@ -49,7 +49,8 @@ already runs finishes ("blokne ďalšie spracovanie").
   retention (`Job::Retention`, its pass retried an hour later), #261's
   daily bounds (`Job::PlayHistory`, `Job::PeerLeftovers`, and lane 2's
   cache sweep `Job::CacheSweep` "čistenie cache", the same timer),
-  and the peer
+  the web pages' browser fetched ahead (`Job::WebBrowser`, not the one a
+  loaded page needs), and the peer
   exchange through `Exchange::transfers_paused` (= `peer_transfers_paused` OR
   the hold: no fetch, 503 on every peer route, no hashing). A NEW background
   job asks it too. Startup one-shots and the playback path never ask.

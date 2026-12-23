@@ -19,10 +19,10 @@ use tokio::time::Instant;
 /// The waits between the tries to get CEF; the last one repeats. Each try can
 /// download 352 MB.
 const CEF_AGAIN: [Duration; 4] = [
+    Duration::from_secs(60),
     Duration::from_secs(600),
-    Duration::from_secs(600),
-    Duration::from_secs(600),
-    Duration::from_secs(600),
+    Duration::from_secs(3_600),
+    Duration::from_secs(21_600),
 ];
 /// What the host and all its children may commit together.
 pub const MEMORY_MB: usize = 4096;
@@ -46,9 +46,8 @@ impl Tries {
     pub fn failed(&mut self, why: &NoBundle, now: Instant) {
         self.why = Some(why.to_string());
         self.again = match why {
-            NoBundle::WrongSum(_) | NoBundle::Failed(_) => {
-                Some(now + CEF_AGAIN[self.failed.min(CEF_AGAIN.len() - 1)])
-            }
+            NoBundle::WrongSum(_) => None,
+            NoBundle::Failed(_) => Some(now + CEF_AGAIN[self.failed.min(CEF_AGAIN.len() - 1)]),
         };
         self.failed += 1;
     }

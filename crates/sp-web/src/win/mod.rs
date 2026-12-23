@@ -35,8 +35,7 @@ thread_local! {
 /// hears of the thread's first failure only: it works on, many times a second.
 pub fn in_background<T>(work: impl FnOnce() -> T, failed: impl Fn(String)) -> T {
     let failed = |e| {
-        SAID.replace(true);
-        {
+        if !SAID.replace(true) {
             failed(e);
         }
     };

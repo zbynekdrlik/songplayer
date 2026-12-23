@@ -369,10 +369,10 @@ impl Pages {
             e.used_ms = now_ms;
         }
         if let Some((open, until)) = &mut self.clicked
+            && broken
             && *open == id
         {
-            let _ = (broken, REJOIN_MS);
-            *until = now_ms + CLICKED_MS;
+            *until = (*until).max(now_ms + REJOIN_MS);
         }
     }
 
@@ -615,7 +615,10 @@ impl Pages {
     /// The page that stands is whole. After a new address it can still be the
     /// one before: the new one was a file to save, or an empty answer.
     pub fn loaded(&mut self, page: Page, http_status: i32, now_ms: i64) {
-        if let Some(e) = self.current(page) {
+        self.given_up(page, now_ms);
+        if let Some(e) = self.current(page)
+            && (e.feed.is_open() || e.stands_ms.is_some())
+        {
             e.set(State::Ready { http_status }, now_ms);
             e.fails = 0;
             e.feed.open();
@@ -630,7 +633,7 @@ impl Pages {
             && !e.feed.is_open()
             && e.stands_ms.is_none()
         {
-            let _ = (Failure::NotAPage, now_ms);
+            e.fail(Failure::NotAPage, now_ms);
         }
     }
 

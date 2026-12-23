@@ -283,11 +283,18 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   `web_host::tests::SHOWS_PAGES` in its own thread.
 - A page plays through `playback::page_producer`, not a decoder: it never
   ends, has no place to seek to, and its pictures wait as long as its sound
-  is buffered (`SOUND_TARGET_S`, at most `SOUND_MOST_S` = the longest line of
-  pictures). Change one and the lip sync goes. `PlaybackEngine::seek` leaves
+  is buffered (`SOUND_TARGET_S`, at most `SOUND_MOST_S`): in the producer's
+  line, and one slot of it in `page_pictures`. Change one and the lip sync
+  goes. `PlaybackEngine::seek` leaves
   a playing page alone.
 - The producer never waits for the graphics card: `page_pictures` reads on a
-  thread of its own, or a stall of the card is a gap in the sound.
+  thread of its own, or a stall of the card is a gap in the sound. The
+  producer's ask starts each read. Give the reader no clock of its own: at
+  25 ms it beat with the page's 60 a second, and the motion was uneven while
+  no slot was late.
+- A download, a 204 or a navigation given up leaves the old page in the
+  browser, and CEF reports that one as loaded. `Loaded` without a `Committed`
+  since the address changed is `Failure::NotAPage`, never the program's page.
 - A page on the wall is taken off only by a failure, never for slowness: its
   60 s count only until its document came. `Event::Committed` (never for
   Chromium's error page) says that it did; `Feed::for_program` gives nothing
@@ -296,10 +303,13 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - A page is live per presentation, but in ONE hand, and an input to any other
   is refused. Only a person's click takes it from another page (the view's
   `?click=true`, the API's `open`); a view that follows the program or joins
-  again gets it when it is free. The view's socket keeps the hand while it
-  is open; the API's `open` for a minute.
+  again waits for it (`{"type":"waiting"}`). The page's open views keep the
+  hand (`InHand`); the last one's close frees it at once, its broken line
+  after `REJOIN_MS`. The API's `open` holds it for a minute.
 - CEF (352 MB) is fetched as soon as any item is a page, not at the first
-  play.
+  play. That is a background job (`Job::WebBrowser`); a page that is loaded
+  never asks the hold. After a wrong checksum nothing is fetched until
+  SongPlayer's next start.
 - The browser's one way to the network is `web_host/proxy.rs`: it looks a
   name up once per connection, judges it and dials that very address. Never
   give the browser another way (a bypass list, a check before its own lookup):

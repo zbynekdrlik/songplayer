@@ -160,7 +160,7 @@ fn read(shared: &Shared, feed: &Feed, place: Place, reader: impl ReadPage) {
         place,
         last: None,
     };
-    while shared.rest(Duration::from_millis(25)) {
+    while shared.asked() {
         for _ in 0..TRIES {
             match reading.newest(feed) {
                 Read::Nothing => break,

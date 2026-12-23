@@ -60,7 +60,7 @@ impl LoadWatch {
     pub fn error(&mut self, code: i32) -> Option<Load> {
         if code == ABORTED {
             let before = self.there.map(|status| Load::Loaded { status });
-            return before;
+            return before.or((!self.failed).then_some(Load::GivenUp));
         }
         self.failed = true;
         self.there = None;

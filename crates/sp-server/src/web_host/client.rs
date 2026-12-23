@@ -613,7 +613,7 @@ async fn prepared<L: Launch>(
             return Some(Instant::now() + PAGE_ITEMS_EVERY);
         }
     }
-    if false && background_hold::holds(pool, Job::WebBrowser).await {
+    if background_hold::holds(pool, Job::WebBrowser).await {
         return Some(Instant::now() + PAGE_ITEMS_EVERY);
     }
     host.set_host(HostState::Starting);
@@ -645,7 +645,7 @@ async fn started<L: Launch>(
 /// The state while no page is loaded: off, or why there is no browser.
 fn idle(has_cef: bool, tries: [&Tries; 2]) -> HostState {
     let why = tries.into_iter().find_map(Tries::why);
-    match why.filter(|_| !has_cef && false) {
+    match why.filter(|_| !has_cef) {
         Some(why) => HostState::Waiting {
             reason: why.to_string(),
         },

@@ -108,7 +108,7 @@ pub fn unpack(zip: &Path, want_sha256: &str, dir: &Path) -> Result<(), NoBundle>
     let got = sha256_of(zip)?;
     if got != want_sha256 {
         let why = format!("the CEF bundle's sha256 is {got}, not the pinned {want_sha256}");
-        return Err(NoBundle::Failed(why));
+        return Err(NoBundle::WrongSum(why));
     }
     unpack_checked(zip, dir)?;
     std::fs::write(dir.join(COMPLETE), want_sha256)

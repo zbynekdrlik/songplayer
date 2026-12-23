@@ -96,7 +96,7 @@ export class WebPageView {
       this.onState('closed', told.reason);
       return;
     }
-    this.waiting = false;
+    this.waiting = told.type === 'waiting';
     if (this.waiting) {
       this.onState('waiting', told.reason);
       this.say({ type: 'here' });

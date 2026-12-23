@@ -215,7 +215,7 @@ pub fn page_note(state: &str, reason: Option<&str>) -> Option<String> {
             reason.unwrap_or("Stránka sa nenačítala.")
         )),
         "crashed" => Some("Stránka spadla, načíta sa znova.".to_string()),
-        "closed" => reason.map(str::to_string),
+        "closed" | "waiting" => reason.map(str::to_string),
         "lost" => Some("Spojenie sa prerušilo, skúša sa znova…".to_string()),
         _ => None,
     }
