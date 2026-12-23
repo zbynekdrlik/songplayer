@@ -36,12 +36,19 @@ pub struct Browser {
 ///   every network adapter (mDNS and SSDP);
 /// - `WebRtcHideLocalIpsWithMdns`: its mDNS responder listens on every
 ///   adapter; with the default-route policy no local address is shown anyway;
-/// - `HardwareMediaKeyHandling`: a page would take the PC's media keys.
-pub const DISABLED_FEATURES: [&str; 4] = [
+/// - `HardwareMediaKeyHandling`: a page would take the PC's media keys;
+/// - the rest: what Chromium asks Google by itself at a start (form hints, the
+///   time, a connection to its search page). What a page asks Google goes on.
+pub const DISABLED_FEATURES: [&str; 9] = [
     "MediaRouter",
     "DialMediaRouteProvider",
     "WebRtcHideLocalIpsWithMdns",
     "HardwareMediaKeyHandling",
+    "AutofillServerCommunication",
+    "NetworkTimeServiceQuerying",
+    "PreconnectToSearch",
+    "SearchEnginePreconnect2",
+    "AimServerEligibilityEnabled",
 ];
 
 pub const DISABLE_FEATURES: &str = "disable-features";
@@ -72,6 +79,8 @@ pub fn switches(cfg: &Browser) -> Vec<Switch> {
         ),
         ("disable-background-networking", None),
         ("disable-component-update", None),
+        // The browser's own Google account, not the login on a page.
+        ("allow-browser-signin", Some("false".into())),
         ("noerrdialogs", None),
     ];
     if let Some(port) = cfg.proxy {
