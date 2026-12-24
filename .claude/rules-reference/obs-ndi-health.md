@@ -535,7 +535,11 @@ OBS takes part.
          Only `["video"]` is retaken.
        - An audio-step exception is `cannot_measure` with sides
          `["error"]`, and is never retaken.
-    4. |A/V| > 40 → `fail`, else `pass`.
+    4. |A/V − expected| > 20 → `fail`, else `pass`. `expected_av_ms` (#415) is
+       what the same song reads in perfect sync (`av_sync_expected.py` builds the
+       pictures the pacer shows and measures them the same way): about -17 ms at
+       30 fps, -23.5 at 25. Three songs on resolume-snv, 23.12.2026: error 0.0 ms.
+       A change of the pacer's pick or blend must be copied there.
   - **letterbox crop:** the original is cropped (`source_crop`) to exactly
     the grid cells the recording keeps before scaling. A letterbox edge
     inside a cell would otherwise skew the geometry by up to one cell.
@@ -555,8 +559,8 @@ OBS takes part.
   The script reads sample 0's time from `ashowinfo`, so both measure right.
   A fixed "subtract start_time" would be off by 21 ms on the box.
 - **Verdict / exit:**
-  - `pass` (0): |A/V| ≤ 40 ms and 0 dropouts.
-  - `fail` (1): |A/V| > 40 ms or any dropout.
+  - `pass` (0): |A/V − expected| ≤ 20 ms and 0 dropouts.
+  - `fail` (1): |A/V − expected| > 20 ms or any dropout.
   - `cannot_measure` (2): low corr, match or contrast, or an analysis error.
     It FAILS the job and is never a skip.
 - **Reading the output:** the CI log shows the full JSON and one line:

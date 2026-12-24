@@ -562,32 +562,32 @@ black. Design record: the `## Design (before code) — #266` comment.
   Edge every run), a failed install failing the step by name. Not covered:
   the public `sppp.newlevel.media` path (Cloudflare) the owner uses.
 
-## #279 P3a: a GPU-decoded song offers no preview (until P3b)
+## #279 P3b: the live preview of a GPU-decoded song
 
 A song decoded GPU-resident (`video-decode.md` "GPU-resident decode")
-hands the producer ring frames, not bytes:
+hands the producer ring frames, not bytes. While somebody watches, the
+ring's writer also makes each picture small:
 
-- `DecodeProducer::next_item` (and a held step past the video's end) gives
-  the taps its AUDIO only (`offer_gpu` → `DecodeTaps::offer_audio`), so
-  the stream keeps its sound;
-- a GPU picture while a viewer watches (`DecodeTaps::wants_picture`) is a
-  counted miss (`preview_misses`, the rate-limited WARN); with nobody
-  watching nothing is counted. `wants_picture` reads the live stream's
-  viewers only: the #15 JPEG thumbnail tap gets no picture of a GPU frame
-  either, and its polls are not counted as misses.
-
-The encoder would starve on such a song, so the Player does not offer a
-preview: `sp_core::player_view::gpu_preview(slot, gpu_decoded)` turns
-`Offered` into `GpuDecoded` ("Náhľad nedostupný pri GPU dekódovaní."),
-read from the health row's `gpu_decoded` (a `Memo` over the 1 Hz
-`store.ndi_health` poll). Every other slot is unchanged, so a running
-preview of a song that turns GPU-decoded unmounts, and the slot offers it
-again once the song decodes in CPU memory (a fall back, the next song).
-Spec: `e2e/player-gpu-preview.spec.ts` (chromium). P3b brings the preview
-back from the ring. Until then PP keeps `video_decode` = `software`: with
-`gpu` there, every `deploy-pp` run would fail
-`post-deploy-pp-preview.spec.ts` (its on-program card has no
-`preview-start`).
+- `SmallPicture::offer` (`paced_producer.rs`) tells the ring at every
+  picture whether a viewer or a thumbnail poll wants them
+  (`GpuFrame::want_small`). The first pictures after a viewer comes were
+  written before that: `SmallRead::NotAsked`, no miss.
+- The writer draws the slot into an NV12 of at most 640×360 and copies it
+  to a staging texture, both the slot's own, UNDER THE SLOT'S KEY
+  (`sp-gpu/src/win/small.rs`). Never read a slot outside it: a second
+  consumer holding the key makes the compositor's 0 ms acquire fail, which
+  is a black wall.
+- The draws go through a deferred context, executed with the state
+  restored: Media Foundation decodes through the same immediate context.
+- The taps are offered a picture right after the decoder wrote it, BEFORE
+  the 12-picture queue, so the graphics card has not drawn it yet. The
+  producer reads it `SMALL_LATER` (6) pictures later, its sound with it, and
+  maps with `DO_NOT_WAIT`. One that is not there is a counted miss (`preview_misses`, the
+  rate-limited WARN), its sound still offered. A failed draw never fails
+  the ring's copy; it is tried again when a preview is opened again.
+- The samples are the nearest ones with `letterbox_nv12_into`'s integer
+  arithmetic (`small::reference` is the exact model, compared byte for byte
+  on WARP in `sp-gpu/tests/ring.rs`).
 
 ## chrome-channel E2E note (#178 Round 2)
 

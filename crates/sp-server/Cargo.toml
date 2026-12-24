@@ -11,11 +11,14 @@ path = "src/main.rs"
 
 [dependencies]
 sp-core = { path = "../sp-core" }
+sp-keeper = { path = "../sp-keeper" }
 sp-ndi = { path = "../sp-ndi" }
 sp-decoder = { path = "../sp-decoder" }
 # #223 S2: the SP-program-MAX GPU compositor + its Spout sender (Windows; the
 # off-Windows stub reports `Unsupported`), driven by `playback/program_max*.rs`.
 sp-gpu = { path = "../sp-gpu" }
+# #415: the page host's protocol, its CEF bundle and its contained start.
+sp-web = { path = "../sp-web" }
 
 tokio = { workspace = true }
 axum = { workspace = true }
@@ -27,6 +30,10 @@ sqlx = { workspace = true }
 # while the root lock read 0.40.0. RUSTSEC-2026-0459 needs 0.39, so this
 # floor is the exe's guard; CI's Build Tauri reads the version back.
 libsqlite3-sys = { version = ">=0.39.0, <0.41.0", default-features = false }
+# #418: a floor only, nothing here calls it. Tokio's sockets are not inherited
+# by the app's children from mio 1.2.6 on; src-tauri picks its own version, as
+# for libsqlite3-sys above. Test: `tests/child_sockets.rs`.
+mio = { version = "1.2.6", default-features = false }
 reqwest = { workspace = true }
 serde = { workspace = true }
 # #184 round G: `raw_value` lets `api/preview.rs::pong_frame` echo the ping number
@@ -48,6 +55,11 @@ regex = { workspace = true }
 rand = { workspace = true }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 urlencoding = "2"
+# #415: the proxy the web pages' browser goes through (`web_host/proxy.rs`).
+# The HTTP that axum and reqwest are built on, already in the lock.
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 socket2 = "0.6.3"
 tempfile = "3.27.0"
 # #15 part 2 live video preview. Pure-Rust JPEG encoder for the low-res
@@ -78,9 +90,9 @@ rtrb = "=0.4.0"
 # and `asrc_servo.rs` are adapters over it). dstack by tag, no Dante code in
 # this repo. MIT OR Apache-2.0 since v0.6.12 (its MIT notice ships in
 # THIRD-PARTY-NOTICES.txt).
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
-dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.1" }
+dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.1" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.1" }
 # #228: the SP-program burn-id QR (911014, #151's payload). Pure-Rust
 # encoder; `default-features = false` drops the optional image / svg / pic
 # renderers (the module matrix needs none). MIT OR Apache-2.0 (its MIT notice
@@ -205,3 +217,11 @@ rcgen = { version = "0.14", default-features = false, features = ["pem", "ring",
 ring = "0.17"
 time = "0.3"
 sp-ndi = { path = "../sp-ndi", features = ["test-util"] }
+
+# #415: `examples/web_host_selftest` opens the page host's shared textures.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+] }

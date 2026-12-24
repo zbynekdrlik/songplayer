@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="sk">
+<meta charset="utf-8">
+<title>form</title>
+<style>
+  body { margin: 0; background: #2060c0; }
+  input, select { position: absolute; left: 100px; width: 300px; height: 40px; font-size: 24px; }
+  input { top: 100px; }
+  select { top: 200px; }
+  option { background: #ff00ff; color: #ff00ff; }
+</style>
+<input id="text">
+<select id="list">
+  <option>one</option><option>two</option><option>three</option><option>four</option><option>five</option>
+</select>
+<script>
+  // One after the other: requests sent side by side may arrive in any order.
+  let last = Promise.resolve();
+  const say = (kind, value) => {
+    const body = JSON.stringify({ kind, value });
+    last = last.then(() => fetch("/say", { method: "POST", body })).catch(() => {});
+  };
+  const size = () => say("size", [innerWidth, innerHeight, devicePixelRatio]);
+  addEventListener("resize", size);
+  addEventListener("click", (e) => say("click", [e.clientX, e.clientY]));
+  addEventListener("dblclick", (e) => say("double", [e.clientX, e.clientY]));
+  addEventListener("keydown", (e) => { if (e.target === document.body) say("key", e.key); });
+  document.getElementById("text").addEventListener("input", (e) => say("typed", e.target.value));
+  document.getElementById("list").addEventListener("change", (e) => say("chosen", e.target.value));
+  say("cookie", document.cookie);
+  document.cookie = "kept=yes; max-age=86400";
+  say("host", location.host);
+  size();
+</script>

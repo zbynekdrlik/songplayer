@@ -588,6 +588,7 @@ fn only_a_presentation_item_takes_the_bridge() {
     rig.play(&a, 8, 5);
     rig.pacer.bridge_to_next();
     rig.pacer.arm_switch(&Part::default());
+    assert!(rig.pacer.kept_picture().is_none(), "a song keeps nothing");
     let mark = rig.rec.out.len();
     rig.play(&c, 8, 5);
     assert!(
@@ -602,6 +603,9 @@ fn only_a_presentation_item_takes_the_bridge() {
         ..Part::default()
     };
     rig.pacer.arm_switch(&item);
+    let kept = rig.pacer.kept_picture().expect("a page keeps it up");
+    assert!(kept.video.ptr_eq(&c));
+    assert_eq!((kept.width, kept.height, kept.stride), (8, 2, 8));
     let mark = rig.rec.out.len();
     let d = picture(120, 8);
     rig.play(&d, 8, 5);

@@ -303,6 +303,12 @@ impl Vram {
             used_mb: used / MIB,
         }
     }
+
+    /// Whether `more_mb` still fits. Over the budget Windows moves textures
+    /// out of the card, and everything on it stutters.
+    pub fn has_room(self, more_mb: u64) -> bool {
+        self.used_mb + more_mb <= self.budget_mb
+    }
 }
 
 /// One probe run: the adapter both devices are on, every adapter DXGI

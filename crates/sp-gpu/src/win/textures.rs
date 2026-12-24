@@ -277,6 +277,7 @@ pub(super) fn read_back(
 const _: () = assert!(DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32 == readback::DXGI_B8G8R8A8_UNORM);
 const _: () = assert!(DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32 == readback::DXGI_R8G8B8A8_UNORM);
 const _: () = assert!(DXGI_FORMAT_R8G8_UNORM.0 as u32 == readback::DXGI_R8G8_UNORM);
+const _: () = assert!(DXGI_FORMAT_R8_UNORM.0 as u32 == readback::DXGI_R8_UNORM);
 
 /// Map `staging` (subresource 0, a texture of 4 bytes a texel: BGRA, or the
 /// UYVY pass's RGBA; #388: or 2, the UYVA pass's alpha pairs; any other

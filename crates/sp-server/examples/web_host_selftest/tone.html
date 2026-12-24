@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tone</title>
+<script>
+  const audio = new AudioContext();
+  const tone = new OscillatorNode(audio, { frequency: 1000 });
+  tone.connect(new GainNode(audio, { gain: 0.5 })).connect(audio.destination);
+  tone.start();
+</script>

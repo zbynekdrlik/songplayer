@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use sp_core::fit::Place;
 
-use super::{FAKE_HANDLE_BASE, FakeRing, GpuFrame, RingCore, RingStats, Taken, Written, hand_over};
+use super::{
+    FAKE_HANDLE_BASE, FAKE_SMALL, FakeRing, GpuFrame, RingCore, RingStats, Small, SmallRead, Taken,
+    Written, hand_over,
+};
 use crate::error::GpuError;
 use crate::ring_state::{KEY_CONSUMER, KEY_PRODUCER, RingFormat, SizeClass, SlotKey};
 
@@ -246,6 +249,7 @@ fn a_take_says_whether_to_make_the_texture_and_which_key_to_acquire() {
             size: (1920, 1080),
             handle: 0,
             keep: None,
+            small: Small::NotAsked,
         },
     );
     assert_eq!(
@@ -281,6 +285,7 @@ fn a_kept_value_lives_as_long_as_the_frame() {
             size: (1920, 1080),
             handle: 0x40,
             keep: Some(keep.clone()),
+            small: Small::NotAsked,
         },
     );
     assert_eq!(std::sync::Arc::strong_count(&keep), 2);
@@ -341,4 +346,29 @@ fn the_ring_counts_its_copies_and_its_vram() {
     );
     core.release(taken.slot, taken.alloc_gen);
     assert_eq!(core.stats().vram_bytes, 3_110_400, "a freed slot keeps it");
+}
+
+/// #279 P3b: a picture has its small one when it was asked for before it was
+/// written; the ones before say so, and one that cannot be read is missed.
+#[test]
+fn a_small_picture_comes_with_the_pictures_written_after_it_is_asked_for() {
+    let ring = FakeRing::new(8);
+    let picture = || ring.frame(1280, 720, Duration::ZERO).expect("a slot");
+    let mut bytes = vec![1];
+    let before = picture();
+    assert_eq!(before.read_small(&mut bytes), SmallRead::NotAsked);
+    before.want_small(true);
+    assert_eq!(before.read_small(&mut bytes), SmallRead::NotAsked);
+    let asked = picture();
+    assert_eq!(asked.read_small(&mut bytes), SmallRead::Read((640, 360)));
+    assert_eq!(bytes, vec![FAKE_SMALL; 640 * 360 * 3 / 2]);
+    ring.small_after(1);
+    let behind = picture();
+    assert_eq!(behind.read_small(&mut bytes), SmallRead::Missed);
+    picture();
+    assert_eq!(behind.read_small(&mut bytes), SmallRead::Read((640, 360)));
+    asked.want_small(false);
+    assert_eq!(picture().read_small(&mut bytes), SmallRead::NotAsked);
+    // A picture keeps its own.
+    assert_eq!(asked.read_small(&mut bytes), SmallRead::Read((640, 360)));
 }

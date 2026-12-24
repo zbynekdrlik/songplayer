@@ -305,7 +305,7 @@ fn nothing_read_is_every_fact_unread_for_one_reason() {
 
 #[test]
 fn nvapis_structures_are_decoded() {
-    let decoded = nvidia(&FakeReader::snv());
+    let decoded = nvidia_facts(Some(snv_nvidia_raw()));
     assert_eq!(decoded, snv_nvidia());
     let NvidiaFacts::Read {
         connected: Ok(connected),

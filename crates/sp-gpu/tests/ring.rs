@@ -31,11 +31,12 @@ mod common;
 
 use std::ffi::c_void;
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use common::{assert_matches_reference_in, pattern, picture, warp_fhd};
 use sp_gpu::{
     ComposeStats, Composition, Compositor, FHD_TARGET, GpuError, GpuFrame, PictureRing,
-    ProducerGpu, RING_WAIT, Side,
+    ProducerGpu, RING_WAIT, Side, SmallRead, small,
 };
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
@@ -555,4 +556,58 @@ fn an_odd_picture_takes_an_even_slot() {
     let mut compositor = warp_fhd();
     let (stats, _) = compose(&mut compositor, &Composition::Picture(Side::Gpu(&frame)));
     assert_eq!((stats.gpu_sides, stats.abandoned), (1, 0));
+}
+
+/// #279 P3b: with a preview watched, a copy also draws the picture small. Its
+/// bytes are exactly the model's, for a picture as large as the slot, an odd
+/// one (its slot is larger) and another size in the same slot; the
+/// compositor draws the slot as before, and a copy after nobody asks has none.
+#[test]
+fn a_watched_ring_gives_each_picture_small_too() {
+    let mut ring = ring(1);
+    let read = |frame: &GpuFrame| {
+        let mut bytes = Vec::new();
+        let start = Instant::now();
+        loop {
+            match frame.read_small(&mut bytes) {
+                SmallRead::Read(size) => return (size, bytes),
+                SmallRead::Missed if start.elapsed() < Duration::from_secs(10) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                other => panic!("no small picture: {other:?}"),
+            }
+        }
+    };
+    let (stride, data) = pattern(1280, 720, 3);
+    let source = nv12_source(&ring, (1280, 720), (stride, &data));
+    let first = ring.copy_from(&source, 0, (1280, 720)).expect("a copy");
+    assert_eq!(first.read_small(&mut Vec::new()), SmallRead::NotAsked);
+    first.want_small(true);
+    drop(first);
+    let mut compositor = warp_fhd();
+    for size in [(1280, 720), (1279, 719), (1280, 720), (320, 180)] {
+        let (stride, data) = pattern(size.0, size.1, 40);
+        let even = (size.0.next_multiple_of(2), size.1.next_multiple_of(2));
+        let bytes = surface(size, even, (stride, &data));
+        let source = texture(ring.device(), DXGI_FORMAT_NV12, even, &[bytes]);
+        let frame = ring.copy_from(&source, 0, size).expect("a copy");
+        let (small_size, bytes) = read(&frame);
+        assert_eq!(small_size, small::small_size(size));
+        let model = small::reference(size, stride as usize, &data);
+        assert!(bytes == model, "{size:?}: not the model's bytes");
+        let (_, bgra) = compose(&mut compositor, &Composition::Picture(Side::Gpu(&frame)));
+        // An odd one's colour lies half a point off the model's in its even
+        // slot (`an_odd_picture_takes_an_even_slot`).
+        if even == size {
+            let cpu = Composition::Picture(picture(1, size.0, size.1, stride, &data));
+            assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "drawn small, then on the wall");
+        }
+        assert!(read(&frame).1 == model, "read again");
+        frame.want_small(true);
+    }
+    let last = ring.copy_from(&source, 0, (1280, 720)).expect("a copy");
+    last.want_small(false);
+    drop(last);
+    let after = ring.copy_from(&source, 0, (1280, 720)).expect("a copy");
+    assert_eq!(after.read_small(&mut Vec::new()), SmallRead::NotAsked);
 }

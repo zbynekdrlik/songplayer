@@ -33,6 +33,7 @@
 //! (#391 review, `Pacer::anchor_seek`).
 
 use super::{FillFrame, StandbyBlack};
+use crate::playback::paced_producer::Held;
 use crate::playback::pacer::{FrameBlend, PacedFrame, PacedSink, Pacer, ServiceOutcome};
 
 /// How many boundaries the idle stretch after an item's end may still show
@@ -194,6 +195,19 @@ impl Pacer {
             .as_ref()
             .is_some_and(|fill| fill.cross.is_some());
         if from_picture { 0 } else { part.xfade_ms }
+    }
+
+    /// #415: the picture the item about to play crossfades from (armed by
+    /// [`arm_switch`](Pacer::arm_switch)): a web page that is not there yet
+    /// keeps it up.
+    pub fn kept_picture(&self) -> Option<Held> {
+        let from = from_picture(self.standby_fill.as_ref()?.cross.as_ref())?;
+        Some(Held {
+            width: from.width,
+            height: from.height,
+            stride: from.stride,
+            video: from.video,
+        })
     }
 
     /// #391 review: the picture across a scope's end: an item that ended,

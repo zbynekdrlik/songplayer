@@ -15,6 +15,7 @@ use serde::Serialize;
 use sp_core::playback::{PlaybackMode, TransportState};
 use sp_core::player_view::{self, NowPlayingView, PreviewView};
 use sp_core::preview_lag::preview_lag_display;
+use sp_core::web_page::page_note;
 
 use crate::api;
 use crate::components::live_mixer::LiveMixer;
@@ -22,6 +23,7 @@ use crate::components::lyrics_view::LyricsView;
 use crate::components::preview_video::PreviewVideo;
 use crate::components::scrub_picture::PausedPicture;
 use crate::components::seek_bar::{Seek, SeekRow};
+use crate::components::web_page_view::PageView;
 use crate::store::DashboardStore;
 
 #[derive(Serialize)]
@@ -49,24 +51,13 @@ pub(crate) fn now_ms() -> u64 {
 /// It read the scene-aware `state` (`Playing | WaitingForScene` + a song), so
 /// a PAUSED playlist off program offered a preview that could only stay
 /// black (the owner's ytslow at PP). A Memo (Rule 1): a position tick never
-/// re-runs the slot. #279 P3a: a song decoded GPU-resident (its health row's
-/// `gpu_decoded`, the 1 Hz poll) gives the preview taps no picture before
-/// P3b, so the slot says so (`player_view::gpu_preview`) instead of offering
-/// a preview that would stay black. Out of `Player` (review round 5), which
-/// is long.
+/// re-runs the slot. Out of `Player` (review round 5), which is long.
 fn preview_slot_memo(
     store: DashboardStore,
     pid: i64,
     state_known: Memo<bool>,
     has_content: Memo<bool>,
 ) -> Memo<player_view::PreviewSlot> {
-    let gpu_decoded = Memo::new(move |_| {
-        store
-            .ndi_health
-            .get()
-            .iter()
-            .any(|o| o.playlist_id == pid && o.gpu_decoded)
-    });
     Memo::new(move |_| {
         let (state, transport) = store
             .now_playing
@@ -74,9 +65,7 @@ fn preview_slot_memo(
             .get(&pid)
             .map(|i| (i.state, i.transport))
             .unwrap_or_default();
-        let slot =
-            player_view::preview_slot(state_known.get(), has_content.get(), state, transport);
-        player_view::gpu_preview(slot, gpu_decoded.get())
+        player_view::preview_slot(state_known.get(), has_content.get(), state, transport)
     })
 }
 
@@ -86,19 +75,35 @@ fn preview_slot_memo(
 /// playing item is a still (`Signal` true) no seek row, one line instead.
 /// `shown_ms` (#376) gets the position the seek row shows, and the children
 /// stand under the transport, next to the bar they are set by. `start_ms`
-/// (#380) is where "Na začiatok" goes (default 0:00).
+/// (#380) is where "Na začiatok" goes (default 0:00). `opened` (#415): the web
+/// page item the operator opened to prepare it; the Player empties it when
+/// that page plays or is closed.
 #[component]
 pub fn Player(
     playlist_id: i64,
     #[prop(optional)] presentation: Option<Signal<bool>>,
     #[prop(optional)] shown_ms: Option<RwSignal<u64>>,
     #[prop(optional)] start_ms: Option<Signal<u64>>,
+    #[prop(optional)] opened: Option<RwSignal<Option<i64>>>,
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     let is_presentation = presentation.is_some();
-    let still = move || presentation.is_some_and(|s| s.get());
     let store = use_context::<DashboardStore>().expect("DashboardStore in context");
     let pid = playlist_id;
+    // #415: the web page that plays (its health row, the 1 Hz poll). Pause,
+    // seek and the volume are the page's own.
+    let page = Memo::new(move |_| {
+        let rows = store.ndi_health.get().into_iter();
+        rows.filter(|o| o.playlist_id == pid).find_map(|o| o.web_page)
+    });
+    let page_item = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.item_id)));
+    // #415: the computer over NDI that plays: nothing to pause or seek.
+    let ndi = Memo::new(move |_| {
+        let rows = store.ndi_health.get().into_iter();
+        rows.filter(|o| o.playlist_id == pid).find_map(|o| o.ndi_input)
+    });
+    let live = Memo::new(move |_| page_item.get().is_some() || ndi.with(|n| n.is_some()));
+    let still = move || live.get() || presentation.is_some_and(|s| s.get());
 
     // --- now-playing derivations (each subscribes to store.now_playing) ---
     let np = move || store.now_playing.get().get(&pid).cloned();
@@ -253,7 +258,8 @@ pub fn Player(
     if let Some(shown_ms) = shown_ms {
         Effect::new(move |_| shown_ms.set(seek.shown()));
     }
-    let has_song = Memo::new(move |_| has_content.get() && state_known.get());
+    let has_song =
+        Memo::new(move |_| has_content.get() && state_known.get() && page_item.get().is_none());
     seek.listen(has_song, Callback::new(move |()| play_pause()));
 
     // --- preview (click-to-start; offered only while the pipeline decodes) ---
@@ -271,6 +277,29 @@ pub fn Player(
             matches!(shown, Some(PreviewView::Video)),
         )
     });
+    // #415: a web page is worked with in the slot itself. One opened to
+    // prepare it stays when it goes live, and from then on follows what plays.
+    let opened = opened.unwrap_or_else(|| RwSignal::new(None));
+    // ONE memo of both: a closure that read `preview_view` and a memo made of
+    // it missed its changes (the slot stayed empty).
+    let slot_shows = Memo::new(move |_| {
+        let view = preview_view.get();
+        match player_view::page_in_slot(view, opened.get(), page_item.get()) {
+            // One value for a page, or it were made anew when it goes live.
+            Some(item) => (Some(item), PreviewView::Video),
+            None => (None, view),
+        }
+    });
+    // A person asked for the view that is mounted next; one that follows the
+    // program takes no page out of another hand.
+    let by_click = StoredValue::new(false);
+    Effect::new(move |_| {
+        if opened.get().is_some() && opened.get() == page_item.get() {
+            by_click.set_value(slot_shows.get_untracked().0 != opened.get_untracked());
+            preview_on.set(true);
+            opened.set(None);
+        }
+    });
     // #184 round F/G: the latest picture lag (seconds behind the wall) the
     // preview shim reported (beacon lag or ping/pong transport lag, whichever is
     // worse); the readout shows only at ≥ 3 s.
@@ -280,7 +309,7 @@ pub fn Player(
     // changes, so the span re-renders on a real change, not on every tick — the
     // shared sp-ui rule that a slot closure reads a Memo, not a chatty signal.
     let preview_lag_readout = Memo::new(move |_| {
-        if preview_view.get() == PreviewView::Video {
+        if slot_shows.get() == (None, PreviewView::Video) {
             preview_lag_display(preview_lag.get())
         } else {
             None
@@ -354,7 +383,13 @@ pub fn Player(
             }}
 
             <div class="player-still" data-testid="player-still" class:player-hidden=move || !still()>
-                "Obrázok — drží sa, kým neťukneš na ďalšiu položku."
+                {move || match (page.get(), ndi.get()) {
+                    (None, Some(n)) => n.note()
+                        .unwrap_or_else(|| format!("Obraz a zvuk z „{}“.", n.source)),
+                    (None, None) => "Obrázok — drží sa, kým neťukneš na ďalšiu položku.".to_string(),
+                    (Some(p), _) => page_note(&p.state, p.reason.as_deref())
+                        .unwrap_or_else(|| "Webová stránka — ovláda sa v náhľade.".to_string()),
+                }}
             </div>
             // --- seek row (the range IS the progress; no second bar) ---
             <div class="player-seek-row" class:player-hidden=still>
@@ -378,7 +413,7 @@ pub fn Player(
                     class="player-btn player-btn-primary"
                     data-testid="player-playpause"
                     title=move || player_view::play_pause(state_known.get(), is_playing.get()).1
-                    prop:disabled=move || !state_known.get()
+                    prop:disabled=move || !state_known.get() || page_item.get().is_some()
                     on:click=move |_| play_pause()
                 >
                     // #225 review round 4: "⏯", disabled, until the state is
@@ -422,8 +457,26 @@ pub fn Player(
             // pipeline decodes, incl. an off-program dub on the Dabing page; a
             // paused or idle playlist's slot says why it offers none, #266) ---
             <div class="player-preview">
-                {move || match preview_view.get() {
-                    PreviewView::Video => {
+                {move || match slot_shows.get() {
+                    (Some(item), _) => {
+                        let clicked = by_click.get_value() || opened.get_untracked() == Some(item);
+                        by_click.set_value(false);
+                        view! {
+                            <PageView
+                                presentation=pid
+                                item=item
+                                clicked=clicked
+                                plays=Signal::derive(move || page_item.get() == Some(item))
+                                on_stop=Callback::new(move |_| {
+                                    opened.set(None);
+                                    preview_on.set(false);
+                                })
+                            />
+                        }
+                            .into_any()
+                    }
+                    (None, PreviewView::Video) => {
+                        by_click.set_value(false);
                         view! {
                             <PreviewVideo
                                 playlist_id=pid
@@ -433,7 +486,7 @@ pub fn Player(
                         }
                             .into_any()
                     }
-                    PreviewView::Start => {
+                    (None, PreviewView::Start) => {
                         view! {
                             <div class="preview-placeholder" data-testid="preview-placeholder">
                                 <button
@@ -442,6 +495,7 @@ pub fn Player(
                                     data-testid="preview-start"
                                     on:click=move |_| {
                                         preview_lag.set(0.0);
+                                        by_click.set_value(true);
                                         preview_on.set(true);
                                     }
                                 >
@@ -451,7 +505,7 @@ pub fn Player(
                         }
                             .into_any()
                     }
-                    PreviewView::Placeholder => {
+                    (None, PreviewView::Placeholder) => {
                         view! {
                             <div class="preview-placeholder" data-testid="preview-placeholder">
                                 {move || preview_slot.get().text()}

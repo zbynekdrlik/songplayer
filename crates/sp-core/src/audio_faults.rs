@@ -373,6 +373,8 @@ pub fn kind_sk(kind: &str) -> &str {
         "overflow" => "pretečenie",
         "host_down" => "hostiteľ ASIO nebeží",
         "no_return" => "slučka sa nevracia",
+        // #414: the app itself ended unplanned (path `app`).
+        "crash" => "pád aplikácie",
         "late_dropped" => "neskoro zahodené",
         "coalesced" => "zahodený blok programu",
         "interrupted" => "prerušenie",
@@ -402,6 +404,8 @@ pub enum Unit {
     Frames,
     /// Microseconds.
     Micros,
+    /// #414: a process's exit code.
+    ExitCode,
     /// A state or a start: no amount.
     Nothing,
 }
@@ -414,6 +418,7 @@ pub fn unit_of(path: &str, kind: &str) -> Unit {
         "overflow" if path.starts_with("pipeline:") => Unit::Count,
         "mismatch" | "dropout" | "slip" | "overflow" | "limited" => Unit::Frames,
         "late_packet" => Unit::Micros,
+        "crash" => Unit::ExitCode,
         "host_down" | "no_return" | "start" => Unit::Nothing,
         _ => Unit::Count,
     }
@@ -430,6 +435,9 @@ fn ms_sk(ms: f64) -> String {
 pub fn amount_sk(path: &str, kind: &str, amount: i64, rate_hz: Option<u32>) -> Option<String> {
     match unit_of(path, kind) {
         Unit::Nothing => None,
+        Unit::ExitCode => u32::try_from(amount)
+            .ok()
+            .map(|code| format!("kód {}", crate::crash_restarts::code_text(code))),
         Unit::Count => (amount != 1).then(|| format!("×{amount}")),
         Unit::Micros => Some(ms_sk(amount as f64 / 1000.0)),
         Unit::Frames => Some(match rate_hz.filter(|r| *r > 0) {

@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use tracing::debug;
+use tracing::{debug, warn};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
     D3D11_RESOURCE_MISC_SHARED_NTHANDLE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device,
@@ -26,9 +26,10 @@ use windows::core::{Interface, PCWSTR};
 use super::device::{self, DeviceUse};
 use super::failed;
 use super::probe::acquire;
+use super::small::{SmallPass, SmallSlot};
 use super::textures::{self, NtHandle};
 use crate::error::GpuError;
-use crate::ring::{GpuFrame, RingCore, RingStats, Taken, Written, hand_over};
+use crate::ring::{GpuFrame, ReadSmall, RingCore, RingStats, Small, Taken, Written, hand_over};
 use crate::ring_state::{
     Acquired, KEY_CONSUMER, RING_WAIT, RingFormat, SizeClass, WRITER_ACQUIRE_MS, copy_box,
     make_texture, missing_subresource, stale_texture, writer_step,
@@ -49,6 +50,8 @@ struct SlotTexture {
     texture: ID3D11Texture2D,
     mutex: IDXGIKeyedMutex,
     handle: Arc<NtHandle>,
+    /// #279 P3b: made when a preview is first watched.
+    small: Option<Arc<SmallSlot>>,
 }
 
 /// A pipeline's ring of shared NV12 textures on its producer device (#279
@@ -62,6 +65,17 @@ pub struct PictureRing {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     textures: Vec<Option<SlotTexture>>,
+    small: SmallState,
+}
+
+/// #279 P3b: what draws the small pictures.
+enum SmallState {
+    /// Nobody watched a preview yet.
+    NotYet,
+    Ready(SmallPass),
+    /// It could not be made or a draw failed: said once, the ring's copies go
+    /// on. Tried again when a preview is opened again.
+    Failed,
 }
 
 impl PictureRing {
@@ -76,6 +90,7 @@ impl PictureRing {
             device: device.clone(),
             context,
             textures: (0..capacity).map(|_| None).collect(),
+            small: SmallState::NotYet,
         })
     }
 
@@ -141,8 +156,8 @@ impl PictureRing {
         })?;
         let class = SizeClass::of(RingFormat::Nv12, visible.0, visible.1);
         let taken = self.core.take(class, RING_WAIT)?;
-        match self.write(source, subresource, copy, class, taken) {
-            Ok(handle) => Ok(hand_over(
+        match self.write(source, subresource, (visible, copy), class, taken) {
+            Ok((handle, small)) => Ok(hand_over(
                 &self.core,
                 Written {
                     slot: taken.slot,
@@ -151,6 +166,7 @@ impl PictureRing {
                     size: visible,
                     handle: handle.0,
                     keep: Some(handle),
+                    small,
                 },
             )),
             Err(error) => {
@@ -161,15 +177,16 @@ impl PictureRing {
     }
 
     /// The copy into the slot `taken` (its texture made first when the take
-    /// asks); the slot's NT handle.
+    /// asks), and with a preview watched its small picture (#279 P3b); the
+    /// slot's NT handle.
     fn write(
         &mut self,
         source: &ID3D11Texture2D,
         subresource: u32,
-        (width, height): (u32, u32),
+        (visible, (width, height)): ((u32, u32), (u32, u32)),
         class: SizeClass,
         taken: Taken,
-    ) -> Result<Arc<NtHandle>, GpuError> {
+    ) -> Result<(Arc<NtHandle>, Small), GpuError> {
         self.drop_stale_textures();
         let held_gen = self.textures[taken.slot]
             .as_ref()
@@ -177,7 +194,7 @@ impl PictureRing {
         if make_texture(taken.create, held_gen, taken.alloc_gen) {
             self.textures[taken.slot] = Some(self.make(class, taken.alloc_gen)?);
         }
-        let slot = self.textures[taken.slot].as_ref().ok_or(NO_SLOT_TEXTURE)?;
+        let slot = self.textures[taken.slot].as_mut().ok_or(NO_SLOT_TEXTURE)?;
         let answer = Acquired::of(acquire(&slot.mutex, taken.key, WRITER_ACQUIRE_MS));
         if let Err(why) = writer_step(answer) {
             self.core.kill(why, Some(answer.hresult()));
@@ -205,8 +222,16 @@ impl PictureRing {
                 subresource,
                 Some(&region),
             );
-            self.context.Flush();
         }
+        let small = if self.core.small_wanted() {
+            let device = (&self.device, &self.context);
+            self.small.draw(device, slot, visible)
+        } else {
+            self.small.nobody_asks();
+            Small::NotAsked
+        };
+        // SAFETY: a live object.
+        unsafe { self.context.Flush() };
         if let Err(e) = unsafe { slot.mutex.ReleaseSync(KEY_CONSUMER) } {
             self.core.kill(
                 "the writer's release of a slot failed",
@@ -217,7 +242,7 @@ impl PictureRing {
                 &e,
             ));
         }
-        Ok(Arc::clone(&slot.handle))
+        Ok((Arc::clone(&slot.handle), small))
     }
 
     /// A shared NV12 texture of `class` and its keyed mutex and NT handle.
@@ -254,6 +279,7 @@ impl PictureRing {
             texture,
             mutex,
             handle: Arc::new(NtHandle(handle.0 as isize)),
+            small: None,
         })
     }
 
@@ -270,5 +296,51 @@ impl PictureRing {
                 *texture = None;
             }
         }
+    }
+}
+
+impl SmallState {
+    fn nobody_asks(&mut self) {
+        if matches!(self, SmallState::Failed) {
+            *self = SmallState::NotYet;
+        }
+    }
+
+    /// The small picture of `slot`, whose key the caller holds.
+    fn draw(
+        &mut self,
+        (device, context): (&ID3D11Device, &ID3D11DeviceContext),
+        slot: &mut SlotTexture,
+        picture: (u32, u32),
+    ) -> Small {
+        match self.try_draw((device, context), slot, picture) {
+            Ok(small) => Small::Asked(small.map(|small| small as Arc<dyn ReadSmall>)),
+            Err(error) => {
+                warn!(%error, "sp-gpu: no live preview of this ring's pictures (#279)");
+                *self = SmallState::Failed;
+                Small::Asked(None)
+            }
+        }
+    }
+
+    fn try_draw(
+        &mut self,
+        (device, context): (&ID3D11Device, &ID3D11DeviceContext),
+        slot: &mut SlotTexture,
+        picture: (u32, u32),
+    ) -> Result<Option<Arc<SmallSlot>>, GpuError> {
+        if matches!(self, SmallState::NotYet) {
+            *self = SmallState::Ready(SmallPass::new(device, context)?);
+        }
+        let SmallState::Ready(pass) = self else {
+            return Ok(None);
+        };
+        let small = match slot.small.take() {
+            Some(small) if small.picture == picture => small,
+            _ => pass.slot(&slot.texture, picture)?,
+        };
+        pass.draw(&small)?;
+        slot.small = Some(Arc::clone(&small));
+        Ok(Some(small))
     }
 }

@@ -71,9 +71,9 @@ impl Process for Child {
 
 /// A helper just started.
 pub struct Started {
-    pub input: Box<dyn Write>,
+    pub input: Box<dyn Write + Send>,
     pub output: Box<dyn Read + Send>,
-    pub process: Box<dyn Process>,
+    pub process: Box<dyn Process + Send>,
 }
 
 /// Starts `command` as a helper: piped, with no window, at normal priority

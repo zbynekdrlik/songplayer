@@ -30,6 +30,7 @@ use super::ring::PictureRing;
 use super::video_device::VideoDevice;
 use crate::adapter::AdapterInfo;
 use crate::error::GpuError;
+use crate::probe::Vram;
 use crate::ring::{GpuFrame, RingCore, RingStats};
 use crate::ring_state::RING_CAPACITY;
 
@@ -95,6 +96,11 @@ impl ProducerGpu {
     /// delays a status read).
     pub fn stats(&self) -> RingStats {
         self.core.stats()
+    }
+
+    /// The card's memory now (`None`: Windows does not say).
+    pub fn vram(&self) -> Option<Vram> {
+        super::probe::vram_of(&self.device).ok()
     }
 
     /// Whether the ring is dead (a lost device, a slot's key abandoned):

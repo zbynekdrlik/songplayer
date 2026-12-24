@@ -179,6 +179,9 @@ impl PlaybackEngine {
                 if self.pause_if_held(playlist_id, "its song ended").await {
                     // #392 gap 5: an item that holds its end resumes at its start.
                     self.mark_held_end(playlist_id);
+                    if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
+                        pp.left_air = true; // #415: a live item goes on after it
+                    }
                     return;
                 }
                 // #378: a slideshow plays its next item by itself.
@@ -192,6 +195,7 @@ impl PlaybackEngine {
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     pp.cancel_title_timers();
                     pp.lyrics_state = None;
+                    pp.song_over = true;
                 }
                 self.clear_lyrics_display(playlist_id);
                 self.apply_event(playlist_id, PlayEvent::VideoEnded).await;
@@ -215,6 +219,7 @@ impl PlaybackEngine {
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     pp.cancel_title_timers();
                     pp.lyrics_state = None;
+                    pp.song_over = true;
                 }
                 self.clear_lyrics_display(playlist_id);
                 // #229: counted; from the 3rd failure in a row the next song waits.

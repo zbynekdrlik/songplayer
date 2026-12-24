@@ -74,6 +74,8 @@ pub struct OnAirPlaylists(Arc<Mutex<Diffed>>);
 struct Diffed {
     playlists: BTreeSet<i64>,
     owner: Option<i64>,
+    /// #414: the owner of the first value (the program restored at startup).
+    first: Option<Option<i64>>,
 }
 
 impl OnAirPlaylists {
@@ -84,7 +86,13 @@ impl OnAirPlaylists {
     /// The set and the wall owner of the value the task is about to send the
     /// events of.
     pub fn publish(&self, playlists: BTreeSet<i64>, owner: Option<i64>) {
-        *self.diffed() = Diffed { playlists, owner };
+        let mut diffed = self.diffed();
+        let first = diffed.first.or(Some(owner));
+        *diffed = Diffed {
+            playlists,
+            owner,
+            first,
+        };
     }
 
     /// Test-only: the diffed set alone, with no owner (so nobody writes the
@@ -104,6 +112,11 @@ impl OnAirPlaylists {
     /// value, or with nothing on air).
     pub fn owner(&self) -> Option<i64> {
         self.diffed().owner
+    }
+
+    /// #414: the owner of the task's first value.
+    pub fn first_owner(&self) -> Option<i64> {
+        self.diffed().first.flatten()
     }
 
     /// Whether `playlist_id` may write the shared wall outputs (the lines,
@@ -187,6 +200,8 @@ impl PlaybackEngine {
     /// while it is not. An ON for a playlist with no pipeline creates the
     /// pipeline, which then goes on program (`ensure_pipeline_for_playlist`).
     pub(super) async fn on_program(&mut self, playlist_id: i64, on: bool) {
+        // #414: only the first ON plays on, also when it came too late.
+        let claim = if on { self.claim.take() } else { None };
         if self.on_air_contains(playlist_id) != on {
             debug!(
                 playlist_id,
@@ -201,6 +216,9 @@ impl PlaybackEngine {
             );
             self.ensure_pipeline_for_playlist(playlist_id).await;
             return;
+        }
+        if self.resumed_silent(playlist_id, claim).await {
+            return; // #414: silent as it was before the crash
         }
         self.handle_scene_change(playlist_id, on).await;
     }

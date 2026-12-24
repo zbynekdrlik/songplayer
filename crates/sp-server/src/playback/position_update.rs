@@ -184,7 +184,8 @@ impl super::PlaybackEngine {
             Some(id) => id,
             None => return,
         };
-        let song = pp.cached_song.clone();
+        // One of the two is empty.
+        let song = pp.cached_song.clone() + &pp.cached_item_title;
         let artist = pp.cached_artist.clone();
         let dur = if duration_ms > 0 {
             duration_ms

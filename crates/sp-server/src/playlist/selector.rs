@@ -18,7 +18,8 @@ impl VideoSelector {
     /// (#229: the song just sent and the songs that failed to open since the
     /// last start, which are not recorded as played; the pure rule is
     /// `failure_backoff::pick_pool`). A custom playlist (by position) and Loop
-    /// mode pick as before.
+    /// mode look at `avoid` only with no current song: #414, a start after
+    /// crashes in a row leaves out the song that played then.
     pub async fn select_next(
         pool: &SqlitePool,
         playlist_id: i64,
@@ -34,7 +35,9 @@ impl VideoSelector {
         let Some(kind) = kind else { return Ok(None) };
 
         match kind.as_str() {
-            "custom" => Self::select_next_custom(pool, playlist_id, mode, current_video_id).await,
+            "custom" => {
+                Self::select_next_custom(pool, playlist_id, mode, current_video_id, avoid).await
+            }
             // #362: a presentation plays only what the operator taps (and ▶
             // resumes a paused item from its own point). A cut to its scene,
             // an item's end, a skip or a failed item never start one by
@@ -47,7 +50,8 @@ impl VideoSelector {
                         return Ok(Some(id));
                     }
                     // #229 follow-up: after a restart, the song it looped.
-                    if let Some(id) = super::loop_memory::remembered(pool, playlist_id).await? {
+                    let looped = super::loop_memory::remembered(pool, playlist_id).await?;
+                    if let Some(id) = looped.filter(|id| !avoid.contains(id)) {
                         return Ok(Some(id));
                     }
                     Self::select_random_unplayed(pool, playlist_id, avoid).await
@@ -65,28 +69,31 @@ impl VideoSelector {
         playlist_id: i64,
         mode: PlaybackMode,
         current_video_id: Option<i64>,
+        avoid: &[i64],
     ) -> Result<Option<i64>, sqlx::Error> {
         match mode {
             PlaybackMode::Loop => match current_video_id {
                 Some(id) => Ok(Some(id)),
-                // #229 follow-up: after a restart, the song it looped.
-                None => super::loop_memory::remembered(pool, playlist_id).await,
+                // #229 follow-up: after a restart, the song it looped; #414:
+                // or the item after it.
+                None => match super::loop_memory::remembered(pool, playlist_id).await? {
+                    Some(id) if avoid.contains(&id) => {
+                        Self::first_custom(pool, playlist_id, avoid).await
+                    }
+                    looped => Ok(looped),
+                },
             },
+            // #414: a program that would stay black goes on after crashes too.
+            PlaybackMode::Single if current_video_id.is_none() && !avoid.is_empty() => {
+                Self::first_custom(pool, playlist_id, avoid).await
+            }
             PlaybackMode::Single => Ok(None),
+            // After a restart nothing is current: its position plays first.
+            PlaybackMode::Continuous if current_video_id.is_none() => {
+                Self::first_custom(pool, playlist_id, avoid).await
+            }
             PlaybackMode::Continuous => {
-                let cur_pos: i64 =
-                    sqlx::query_scalar("SELECT current_position FROM playlists WHERE id = ?")
-                        .bind(playlist_id)
-                        .fetch_one(pool)
-                        .await?;
-
-                // First call after a restart has current_video_id = None;
-                // start from position 0 (cur_pos) instead of advancing past it.
-                let next_pos = if current_video_id.is_none() {
-                    cur_pos
-                } else {
-                    cur_pos + 1
-                };
+                let next_pos = Self::current_position(pool, playlist_id).await? + 1;
 
                 let next_vid: Option<i64> = sqlx::query_scalar(
                     "SELECT video_id FROM playlist_items
@@ -98,11 +105,7 @@ impl VideoSelector {
                 .await?;
 
                 if let Some(vid) = next_vid {
-                    sqlx::query("UPDATE playlists SET current_position = ? WHERE id = ?")
-                        .bind(next_pos)
-                        .bind(playlist_id)
-                        .execute(pool)
-                        .await?;
+                    Self::set_current_position(pool, playlist_id, next_pos).await?;
                     return Ok(Some(vid));
                 }
 
@@ -112,25 +115,64 @@ impl VideoSelector {
                 // at "no videos available for selection" — the user hit
                 // this on ytlive (scene detection found the playlist but
                 // selector returned None forever).
-                if next_pos > 0 {
-                    let first_vid: Option<i64> = sqlx::query_scalar(
-                        "SELECT video_id FROM playlist_items
-                         WHERE playlist_id = ? AND position = 0",
-                    )
-                    .bind(playlist_id)
-                    .fetch_optional(pool)
-                    .await?;
-                    if first_vid.is_some() {
-                        sqlx::query("UPDATE playlists SET current_position = 0 WHERE id = ?")
-                            .bind(playlist_id)
-                            .execute(pool)
-                            .await?;
-                    }
-                    return Ok(first_vid);
+                let first_vid: Option<i64> = sqlx::query_scalar(
+                    "SELECT video_id FROM playlist_items
+                     WHERE playlist_id = ? AND position = 0",
+                )
+                .bind(playlist_id)
+                .fetch_optional(pool)
+                .await?;
+                if first_vid.is_some() {
+                    Self::set_current_position(pool, playlist_id, 0).await?;
                 }
-                Ok(None)
+                Ok(first_vid)
             }
         }
+    }
+
+    /// The first item of a custom playlist after a restart: the one at
+    /// `current_position`, or, #414, the next one round the list that is not
+    /// in `avoid`. With all of them to avoid it is the current one again.
+    async fn first_custom(
+        pool: &SqlitePool,
+        playlist_id: i64,
+        avoid: &[i64],
+    ) -> Result<Option<i64>, sqlx::Error> {
+        let from = Self::current_position(pool, playlist_id).await?;
+        let round: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT position, video_id FROM playlist_items WHERE playlist_id = ? \
+             ORDER BY position < ?, position",
+        )
+        .bind(playlist_id)
+        .bind(from)
+        .fetch_all(pool)
+        .await?;
+        let wanted = round.iter().find(|(_, video)| !avoid.contains(video));
+        let Some((position, video)) = wanted.or(round.first()) else {
+            return Ok(None);
+        };
+        Self::set_current_position(pool, playlist_id, *position).await?;
+        Ok(Some(*video))
+    }
+
+    async fn current_position(pool: &SqlitePool, playlist_id: i64) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT current_position FROM playlists WHERE id = ?")
+            .bind(playlist_id)
+            .fetch_one(pool)
+            .await
+    }
+
+    async fn set_current_position(
+        pool: &SqlitePool,
+        playlist_id: i64,
+        position: i64,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE playlists SET current_position = ? WHERE id = ?")
+            .bind(position)
+            .bind(playlist_id)
+            .execute(pool)
+            .await?;
+        Ok(())
     }
 
     /// Pick a random normalized video that hasn't been played yet, leaving
@@ -523,5 +565,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(v, Some(20));
+    }
+
+    /// #414: a start after crashes in a row leaves out the song that played,
+    /// round the list from the item that was due; the only one plays again.
+    #[tokio::test]
+    async fn a_custom_playlist_starts_past_a_song_to_avoid() {
+        let (pool, id) = setup_custom_playlist_with_items(&[10, 20, 30]).await;
+        crate::playlist::loop_memory::remember(&pool, id, 30)
+            .await
+            .unwrap();
+        for mode in [
+            PlaybackMode::Continuous,
+            PlaybackMode::Loop,
+            PlaybackMode::Single,
+        ] {
+            for (avoid, position, video) in [
+                (&[30][..], 0, 10),
+                (&[30, 10], 1, 20),
+                (&[30, 10, 20], 2, 30),
+            ] {
+                VideoSelector::set_current_position(&pool, id, 2)
+                    .await
+                    .unwrap();
+                let pick = VideoSelector::select_next(&pool, id, mode, None, avoid).await;
+                assert_eq!(pick.unwrap(), Some(video), "{mode:?} {avoid:?}");
+                let at = VideoSelector::current_position(&pool, id).await.unwrap();
+                assert_eq!(at, position, "the next song follows it");
+            }
+        }
+        // Single still plays nothing by itself after a song of its own.
+        let pick = VideoSelector::select_next(&pool, id, PlaybackMode::Single, Some(10), &[10]);
+        assert_eq!(pick.await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn loop_leaves_out_a_song_to_avoid_unless_it_is_the_only_one() {
+        for (songs, same) in [(2, false), (1, true)] {
+            let (pool, id, ids) = setup_with_videos(songs).await;
+            crate::playlist::loop_memory::remember(&pool, id, ids[0])
+                .await
+                .unwrap();
+            let pick = VideoSelector::select_next(&pool, id, PlaybackMode::Loop, None, &ids[..1]);
+            assert_eq!(pick.await.unwrap() == Some(ids[0]), same, "{songs}");
+        }
     }
 }

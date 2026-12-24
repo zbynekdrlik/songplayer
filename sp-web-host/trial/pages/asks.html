@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>asks</title>
+<style>html,body{margin:0;height:100%;background:#602080}#file{display:none}</style></head><body><input id="file" type="file"><script>
+// Everything a page can ask for that would open a window on the PC.
+const say = (what, result) => console.log('SPTRIAL:' + JSON.stringify({kind: 'asked', what, result: String(result)}));
+setTimeout(async () => {
+  alert('a message');
+  say('confirm', confirm('a question'));
+  try { await navigator.mediaDevices.getUserMedia({audio: true, video: true}); say('camera', 'given'); }
+  catch (e) { say('camera', e.name); }
+  say('notification', await Notification.requestPermission());
+}, 200);
+let clicks = 0;
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'file') return;
+  clicks += 1;
+  if (clicks === 1) document.getElementById('file').click();
+  if (clicks === 2) { const a = document.createElement('a'); a.href = '/clip.mp4'; a.download = 'x.mp4'; a.click(); }
+  if (clicks === 3) window.open('/colour?from=popup', '_blank', 'width=300,height=200');
+});
+</script></body></html>

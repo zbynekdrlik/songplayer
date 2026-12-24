@@ -19,6 +19,7 @@ pub mod background_hold; // #230: a sp-90s press holds the background work 4 h /
 pub mod blend;
 pub mod clock_health;
 pub mod config;
+pub mod crash_restarts; // #414: the app's unplanned ends and the restart after them
 pub mod dante_status; // #285: a running Dante output's chips and reasons
 pub mod data_size; // #261: the data dir's size on the status, Nastavenia's line
 pub mod fit;
@@ -31,6 +32,7 @@ pub mod lyrics_view; // #248: Texty's one filtered table (state, filter, counts)
 pub mod metadata;
 pub mod mixer_model;
 pub mod models;
+pub mod ndi_item; // #415: an NDI input as an item of a presentation
 pub mod nv12;
 pub mod output_gain; // #403: a gain per program output + NDI SP-program
 pub mod playback;

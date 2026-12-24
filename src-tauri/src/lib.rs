@@ -24,16 +24,35 @@ pub fn run() {
 
     tracing::info!("SongPlayer v{} starting", env!("BUILD_VERSION"));
 
+    let data_dir = data_directory();
+    std::fs::create_dir_all(&data_dir).expect("Failed to create data directory");
+
+    // #414: the keeper first, so it covers the rest of the start too. A start
+    // by the keeper is watched by it already.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let restarted = sp_keeper::args::restarted(&args);
+    // A run lives through its crashes: the keeper tells a restart its id.
+    let run = sp_keeper::args::run(&args).unwrap_or_else(|| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.map_or(0, |since| since.as_millis() as i64)
+    });
+    if let Some(crashes) = restarted {
+        tracing::warn!(crashes, "started again by the keeper after a crash");
+    } else if let Err(e) = sp_keeper::start(&data_dir, run) {
+        tracing::error!("the keeper did not start: {e} - after a crash nothing starts this app");
+    }
+    // #418: after the keeper, which outlives this process, and before
+    // everything else this process starts.
+    if let Err(e) = sp_keeper::hold_children() {
+        tracing::error!("{e} - a download can outlive this app and hold its sound ports");
+    }
+
     // Create Tokio runtime for sp-server.
     let runtime = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
     // Clone the runtime handle BEFORE moving `runtime` into the background
     // thread — the tray Exit handler needs it to block on the server's
     // JoinHandle during graceful shutdown (#81).
     let runtime_handle = runtime.handle().clone();
-
-    // Determine data directory.
-    let data_dir = data_directory();
-    std::fs::create_dir_all(&data_dir).expect("Failed to create data directory");
 
     // Create shutdown channel.
     let (shutdown_tx, _) = tokio::sync::broadcast::channel::<()>(1);
@@ -57,6 +76,8 @@ pub fn run() {
             cache_dir: server_data_dir.join("cache"),
             port: sp_core::config::DEFAULT_API_PORT,
             dist_dir,
+            restarted,
+            run,
         };
         if let Err(e) = sp_server::start(config, server_shutdown).await {
             // #229: a server that failed must not leave the shell up without

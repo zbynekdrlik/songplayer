@@ -55,6 +55,9 @@ pub const DXGI_R8G8B8A8_UNORM: u32 = 28;
 /// `DXGI_FORMAT_R8G8_UNORM` (#388: the UYVA pass's alpha pairs).
 pub const DXGI_R8G8_UNORM: u32 = 49;
 
+/// `DXGI_FORMAT_R8_UNORM` (#415: a page's luma).
+pub const DXGI_R8_UNORM: u32 = 61;
+
 /// `DXGI_FORMAT_B8G8R8A8_UNORM` (the compositor's render targets).
 pub const DXGI_B8G8R8A8_UNORM: u32 = 87;
 
@@ -66,6 +69,7 @@ pub fn texel_bytes(format: u32) -> Option<usize> {
     match format {
         DXGI_B8G8R8A8_UNORM | DXGI_R8G8B8A8_UNORM => Some(4),
         DXGI_R8G8_UNORM => Some(2),
+        DXGI_R8_UNORM => Some(1),
         _ => None,
     }
 }

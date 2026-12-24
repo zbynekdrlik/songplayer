@@ -1243,7 +1243,7 @@ own callback thread and the ring holds two slots or more):
   entry's successor starts while its predecessor still releases the same
   driver (`apply` starts the new output before it discards the old), so it
   is refused `Reason::Held` (code `held`, "predchádzajúci výstup ešte
-  neuvoľnil ovládač") and opens after the 2 s backoff: never two
+  neuvoľnil ovládač") and asks again every 50 ms, for 2 s, then every 2 s (#289): never two
   instances of one driver in one process (review round 1; before, it
   waited only if the driver happened to refuse the second init).
 - the process exit does not wait for the release: the box stops SongPlayer
@@ -1614,8 +1614,8 @@ no ASIO entry never starts it): `sp-audio-host.exe` next to SongPlayer's
 own exe (missing → a waiting reason that names the path, never a crash), no
 window (`CREATE_NO_WINDOW`), null stdio, at once into a Job object with
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (it dies with SongPlayer, `taskkill /F`
-included; the deploy steps also kill `sp-audio-host.exe` by name before the
-installer runs), then its connect, bounded at 10 s, and the pipe's client
+included; the deploy steps wait for `sp-audio-host.exe` too, `app-gone.ps1`,
+before the installer runs), then its connect, bounded at 10 s, and the pipe's client
 checked to be that process (`GetNamedPipeClientProcessId`,
 `launch::pipe_client_is_host`: any other is refused). Ending a host is a
 kill and the job's close, never a wait on the link thread. A start that

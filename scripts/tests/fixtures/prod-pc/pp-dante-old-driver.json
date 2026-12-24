@@ -224,7 +224,7 @@
         "GigaLite": "0",
         "*SelectiveSuspend": "0",
         "PnPCapabilities": "24",
-        "PendingReceives": "6",
+        "PendingReceives": "64",
         "ReceiveBufferLen": "16",
         "*InterruptModeration": "0",
         "*LsoV2IPv4": "0",

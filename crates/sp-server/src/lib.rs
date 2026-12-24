@@ -7,6 +7,7 @@ pub mod audio_host; // #233: every ASIO output runs in the sp-audio-host process
 pub mod background_hold; // #230: a sp-90s press holds the background jobs
 pub mod cache_sweep; // #261: the daily cache sweep (files no row needs) + the data dir's size
 pub mod cache_sweep_plan; // #261: what the sweep deletes, decided with no I/O
+pub mod crash_restarts; // #414: the app's unplanned ends, told at the next start
 pub mod dabing;
 pub mod daily_pass; // the daily timer (#260 retention, #256 usage-log prune, #261 bounds)
 pub mod dante_guard; // #255 item C: refuse LAN-service connections that arrive on the Dante leg
@@ -52,6 +53,7 @@ mod tools_ready; // #144: publish the ready tools, then the slow follow-ups
 pub mod ui_usage; // #256: the dashboard's usage log - its 400-day prune
 pub mod video_upgrade; // #223 S11: a cached song's video upgraded in place
 pub mod wall; // #259: the LED wall report (Arena's own output setup vs the box; acts on nothing)
+pub mod web_host; // #415: the contained browser that shows web pages (hidden until step 3)
 pub mod web_tls; // #404: the same router over this node's own TLS on :443 (Let's Encrypt)
 
 pub use panic_hook::install_panic_hook;
@@ -91,6 +93,8 @@ pub struct AppState {
     /// Directory where cached media and lyrics JSON files are stored.
     pub cache_dir: PathBuf,
     pub ai_client: Arc<ai::client::AiClient>,
+    /// #415: the web pages the page host has loaded.
+    pub web_host: Arc<web_host::WebHost>,
     /// Presenter HTTP client; None = push disabled. See `presenter` module.
     pub presenter_client: Option<Arc<presenter::PresenterClient>>,
     /// Resolume registry exposing per-host health snapshots.
@@ -137,6 +141,10 @@ pub struct ServerConfig {
     pub port: u16,
     /// Directory containing the WASM frontend (`dist/`). If set, serves static files.
     pub dist_dir: Option<PathBuf>,
+    /// #414: the keeper started this process, after this many crashes in a row.
+    pub restarted: Option<u32>,
+    /// #414: the same at a restart by the keeper, new at any other start.
+    pub run: i64,
 }
 
 impl ServerConfig {
@@ -159,6 +167,8 @@ impl Default for ServerConfig {
             cache_dir: PathBuf::from("cache"),
             port: sp_core::config::DEFAULT_API_PORT,
             dist_dir: None,
+            restarted: None,
+            run: 0,
         }
     }
 }
@@ -229,6 +239,8 @@ pub async fn start(
     if let Err(e) = startup::requeue_unsupported_stems(&pool).await {
         tracing::warn!("stems re-queue within cap failed (non-fatal): {e}");
     }
+
+    crash_restarts::tell(&pool, &config.data_dir()).await; // #414
 
     // 2. Channels
     let (shutdown_tx, _) = broadcast::channel::<()>(1);
@@ -337,6 +349,7 @@ pub async fn start(
         decode_bench: Arc::new(diag::decode_bench::DecodeBench::new(
             config.data_dir().join("bench"),
         )),
+        web_host: Arc::default(),
     };
     // #229: this node in the exchange; its routes merge into the router below,
     // its hasher fills the catalog's sha256 cache while the node serves.
@@ -383,6 +396,14 @@ pub async fn start(
         pool.clone(),
         share,
         tools_dir.clone(),
+        shutdown_tx.subscribe(),
+    );
+
+    web_host::spawn(
+        state.web_host.clone(),
+        pool.clone(),
+        tools_dir.clone(),
+        config.data_dir(),
         shutdown_tx.subscribe(),
     );
 
@@ -723,6 +744,7 @@ pub async fn start(
     // #15 part 2: share the preview registry BEFORE pipelines spawn (each
     // pipeline registers a preview tap into it at spawn).
     engine.set_preview_registry(preview_registry.clone());
+    engine.set_web_host(state.web_host.clone()); // #415
 
     // A pipeline for every active playlist, in playlist.id order and its row's
     // mode (#225 unit 2), before `start_program` and the engine loop. #221 lane
@@ -746,6 +768,11 @@ pub async fn start(
     );
     tokio::spawn(fx_sync);
     engine.create_startup_pipelines(&active_playlists);
+    let crashed_at = crash_restarts::last_ms(&config.data_dir()); // #414: before the program starts
+    engine
+        .resume_after_crash(config.restarted, crashed_at, config.run)
+        .await;
+    let mut point = playback::playing_point::start(&pool, &shutdown_tx, config.run);
     let program_max = program_bus.max().clone(); // #243: waited for at shutdown
     engine.start_program(program_bus, &shutdown_tx).await;
 
@@ -778,11 +805,13 @@ pub async fn start(
                         engine.on_video_processed(youtube_id).await;
                     }
                 }
+                () = point.due() => point.tell(engine.playing_point(), audio_faults::utc_now_ms()),
                 _ = engine_shutdown.recv() => {
                     info!("engine command bridge shutting down");
                     break;
                 }
             }
+            point.tell_new(engine.playing_point(), audio_faults::utc_now_ms());
         }
     });
 

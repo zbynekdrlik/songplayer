@@ -106,13 +106,18 @@ jobs:
     needs: [resolve]
     runs-on: [self-hosted, windows, resolume-pp]
     timeout-minutes: 30
+    outputs:
+      # Issue 414: when the old app was gone (UTC ms): a crash after it is
+      # this build's.
+      stopped_at_ms: ${{ steps.stop.outputs.stopped_at_ms }}
+      crash_record: ${{ steps.stop.outputs.crash_record }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve.outputs.head_sha }}
 
-      # Issue 361: the two scripts that act on the app by its NAME (the
-      # Spout quiesce and the cut-over from SongPlayer to MediaPlayer) come
+      # Issue 361: the scripts that act on the app by its NAME (the Spout
+      # quiesce, the wait for its end, the cut-over to MediaPlayer) come
       # from THIS workflow's commit, not from the build's tree: a dispatched
       # rollback to a build from before the rename checks out a quiesce that
       # knows only SongPlayer.exe and no cut-over at all, and PP would then
@@ -123,6 +128,8 @@ jobs:
           ref: ${{ github.sha }}
           path: wf
           sparse-checkout: |
+            scripts/app-gone.ps1
+            scripts/crash-record-aside.mjs
             scripts/product-cutover.ps1
             scripts/spout-quiesce.ps1
           sparse-checkout-cone-mode: false
@@ -237,6 +244,7 @@ jobs:
       # always() Start step brings SongPlayer back, instead of PP waiting
       # dark for the job's timeout.
       - name: Stop SongPlayer
+        id: stop
         shell: powershell
         timeout-minutes: 5
         run: |
@@ -249,32 +257,38 @@ jobs:
           & "$env:GITHUB_WORKSPACE\wf\scripts\spout-quiesce.ps1"
           # Issue 361: the app is MediaPlayer (task + exe); PP not cut over
           # yet runs SongPlayer's. Both by their exact names, never a wildcard.
+          # Issue 414: the keeper first: it starts the app again after a kill.
+          taskkill /F /IM "sp-keeper.exe" 2>&1 | Out-Null
           Stop-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue
           Stop-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue
           taskkill /F /IM "MediaPlayer.exe" 2>&1 | Out-Null
           taskkill /F /IM "SongPlayer.exe" 2>&1 | Out-Null
-          # #233: the ASIO host dies with SongPlayer (its kill-on-close Job
-          # object); killed by name too, so the installer never meets it.
-          # #317: the GPU clock helper is the same exe (--gpu-clocks), in no
-          # job: it frees the clocks and ends once SongPlayer is gone.
-          taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null
           $deadline = (Get-Date).AddSeconds(20)
           while ((Get-Date) -lt $deadline) {
-            $proc = Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue
             $states = @(@(Get-ScheduledTask -TaskName "MediaPlayer" -ErrorAction SilentlyContinue) + @(Get-ScheduledTask -TaskName "SongPlayer" -ErrorAction SilentlyContinue) | ForEach-Object { $_.State })
-            if (-not $proc -and $states -notcontains "Running") { break }
+            if ($states -notcontains "Running") { break }
             Start-Sleep -Milliseconds 500
           }
+          # Issue 414: the app and its helper processes (the ASIO host, the web
+          # page host, AirPlay): one stuck in a driver keeps its exe locked.
+          & "$env:GITHUB_WORKSPACE\wf\scripts\app-gone.ps1"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "FAIL: a process of ours is still running (named above) - not installing over it"
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "stopped_at_ms=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+          # Issue 414: an unreadable record of crashes would fail the gate of every
+          # later deploy: put aside while the app is stopped, told to this one's.
+          $record = "not checked"
+          $record = node "$env:GITHUB_WORKSPACE\wf\scripts\crash-record-aside.mjs" "C:\ProgramData\SongPlayer"
+          if ($LASTEXITCODE -ne 0) { $record = "not put aside" }
+          if ($record) { Write-Host "::warning::the record of crashes cannot be read: $record" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "crash_record=$record"
           $deadline = (Get-Date).AddSeconds(30)
           while ((Get-Date) -lt $deadline) {
             $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
             if (-not $listening) { break }
             Start-Sleep -Seconds 1
-          }
-          $proc = @(Get-Process -Name "MediaPlayer", "SongPlayer" -ErrorAction SilentlyContinue)
-          if ($proc.Count -gt 0) {
-            Write-Error "FAIL: $($proc[0].ProcessName).exe (PID $($proc[0].Id)) is still running - not installing over it"
-            exit 1
           }
           $listening = netstat -an | Select-String ":8920 " | Select-String "LISTENING"
           if ($listening) {
@@ -481,6 +495,7 @@ jobs:
       # post-deploy-ui-usage.spec.ts (#256: PP's own usage log answers its
       # summary, and the gate's automated session adds nothing to it).
       - name: Post-deploy Playwright (PP subset)
+        id: suite
         shell: powershell
         env:
           SONGPLAYER_URL: http://localhost:8920
@@ -540,6 +555,27 @@ jobs:
             exit 1
           }
           Write-Host "OK: the PP post-deploy suite passed"
+
+      # Issue 414: the keeper starts a crashed app again within seconds, so
+      # the suite can pass over a build that crashes. After a failed suite too.
+      - name: No crash since the deploy, and a keeper watches the app (issue 414)
+        if: ${{ !cancelled() && steps.suite.outcome != 'skipped' }}
+        shell: powershell
+        env:
+          SONGPLAYER_URL: http://localhost:8920
+          STOPPED_AT_MS: ${{ needs.deploy-pp.outputs.stopped_at_ms }}
+          CRASH_RECORD: ${{ needs.deploy-pp.outputs.crash_record }}
+        run: |
+          # An older build dispatched on purpose (a rollback) has no keeper.
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs")) {
+            Write-Host "::warning::this build predates the keeper (issue 414) - its crashes are not checked"
+            exit 0
+          }
+          node "$env:GITHUB_WORKSPACE\e2e\no-crash.mjs" "$env:STOPPED_AT_MS"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "FAIL: the app crashed since the deploy, or nothing watches it (see above; C:\ProgramData\SongPlayer\sp-keeper.log)"
+            exit 1
+          }
 
       - name: Upload the PP post-deploy report on failure
         if: failure()

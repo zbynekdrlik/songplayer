@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>numbered</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block}</style></head><body><canvas id="c"></canvas><script>
+// The squares are read by frames.rs (`decode_code`): mark 1010, 16 bits of the
+// picture counter, 16 bits of the clock in 1/60 s, parity.
+const CELL = 24, TOP = 40;
+const canvas = document.getElementById('c');
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+const g = canvas.getContext('2d', {alpha: false});
+let counter = 0;
+function draw(now) {
+  const slot = Math.floor(now * 60 / 1000) & 0xffff;
+  const bits = [1, 0, 1, 0];
+  let parity = 0;
+  for (const word of [counter, slot]) {
+    for (let i = 15; i >= 0; i--) {
+      const bit = (word >> i) & 1;
+      bits.push(bit);
+      parity ^= bit;
+    }
+  }
+  bits.push(parity);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = '#fff';
+  bits.forEach((bit, i) => { if (bit) g.fillRect(i * CELL, TOP, CELL, CELL); });
+  g.fillStyle = '#e0a020';
+  g.fillRect((now * 0.48) % canvas.width, canvas.height / 2, 60, canvas.height / 4);
+  counter = (counter + 1) & 0xffff;
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script></body></html>

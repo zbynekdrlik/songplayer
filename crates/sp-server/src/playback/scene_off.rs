@@ -50,7 +50,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use super::PlaybackEngine;
 use super::fleet_shift::timeline_now_100ns;
@@ -159,7 +159,11 @@ impl PlaybackEngine {
     /// owner's scene-on already sent the `Resync`, `push_title_for_playing`;
     /// one that plays nothing takes the old title down), its line
     /// (`resync_wall_lines`) and the stage display (`resync_presenter`).
+    /// The ON of a playlist that does not own the wall changes nothing there.
     pub(super) async fn wall_after_owner_on(&mut self, playlist_id: i64, playing: bool) {
+        if !self.on_air.may_write_wall(playlist_id) {
+            return;
+        }
         if !playing {
             self.resync_wall_title().await;
         }
@@ -262,6 +266,9 @@ impl PlaybackEngine {
             .and_then(|bus| bus.hold_for(playlist_id));
         let Some(delay) = scene_off_delay(hold, now_100ns) else {
             self.apply_event(playlist_id, PlayEvent::SceneOff).await;
+            if let (true, Some(pp)) = (playing, self.pipelines.get_mut(&playlist_id)) {
+                pp.left_air = true;
+            }
             return;
         };
         info!(
@@ -280,6 +287,27 @@ impl PlaybackEngine {
         if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
             pp.end_hold(); // a re-check of an earlier hold is superseded
             pp.scene_off_due = Some((re_check, task));
+        }
+    }
+
+    /// #415: a web page or an NDI input whose presentation is back on program
+    /// goes on, as a browser source in OBS did: it has no place to start from
+    /// by hand. One paused by the operator, and a file, wait for ▶ (#378).
+    pub(super) async fn live_item_goes_on(&mut self, playlist_id: i64) {
+        let left = self.pipelines.get(&playlist_id).filter(|pp| pp.left_air);
+        let Some((video_id, _)) = left.and_then(|pp| pp.paused_at) else {
+            return;
+        };
+        match crate::presentation::store::is_live(&self.pool, video_id).await {
+            Ok(true) => {
+                info!(
+                    playlist_id,
+                    video_id, "back on program - the live item goes on"
+                );
+                self.handle_engine_play(playlist_id).await;
+            }
+            Ok(false) => {}
+            Err(e) => warn!(playlist_id, video_id, %e, "back on program - its kind is not known"),
         }
     }
 

@@ -14,7 +14,13 @@ paths:
   - "crates/sp-server/src/db/mod_tests_v52.rs"
   - "crates/sp-server/src/db/migration_v55.rs"
   - "crates/sp-core/src/web_page*.rs"
-  - "e2e/presentation-web.spec.ts"
+  - "e2e/presentation-web*.spec.ts"
+  - "crates/sp-server/src/web_host/**"
+  - "crates/sp-server/src/api/web_page*.rs"
+  - "crates/sp-server/src/playback/page_producer*.rs"
+  - "crates/sp-server/src/playback/media*.rs"
+  - "sp-ui/src/components/web_page_view.rs"
+  - "sp-ui/web_page_view.js"
   - "e2e/presentation-trim.spec.ts"
   - "crates/sp-server/src/playback/pacer_crossfade*.rs"
   - "crates/sp-server/src/playback/paced_producer_tests_from_black.rs"
@@ -269,15 +275,100 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 
 - An item with V55 `web_page_id` IS a page. Its `item_kind` column reads
   `image` (the CHECK has no `web`), so never read that column: splice
-  `store::item_kind!()`, and `store::not_web_page!("<videos id>")` (or
+  `store::item_kind!()`, and `store::is_a_file!("<videos id>")` (or
   `is_web_page`) into whatever opens, downloads or converts a file.
 - `web_host::available()` is the one switch for "this server can show
-  pages": the dashboard's add button and a page's `ready`. While it is
-  `false`, play-video answers 409 before the engine hears anything. The
-  slideshow's `next_after` passes over a page by its `normalized = 0`, not by
-  this switch: the step that plays pages changes `next_after`,
-  `post_play_video` and the switch together.
-- An address is checked at save only against the names of that moment: the
-  page host calls `web_address::check` again at each open.
+  pages": the dashboard's add button, a page's `ready`, play-video and the
+  slideshow's `next_after`. It is `cfg!(windows)`, so a test on Linux sets
+  `web_host::tests::SHOWS_PAGES` in its own thread.
+- A page plays through `playback::page_producer`, not a decoder: it never
+  ends, has no place to seek to, and its pictures wait as long as its sound
+  is buffered (`SOUND_TARGET_S`, at most `SOUND_MOST_S` = the longest line of
+  pictures), and one slot in `page_pictures`. That slot is not taken off the
+  line: measured on Windows, the sound then came 1 to 2 slots after its
+  picture. Change one and the lip sync goes. `PlaybackEngine::seek` leaves
+  a playing page alone.
+- The producer never waits for the graphics card: `page_pictures` reads on a
+  thread of its own, or a stall of the card is a gap in the sound. The
+  producer's ask starts each read. Give the reader no clock of its own: at
+  25 ms it beat with the page's 60 a second, and the motion was uneven while
+  no slot was late.
+- A download, a 204 or a navigation given up leaves the old page in the
+  browser, and CEF reports that one as loaded. `Loaded` without a `Committed`
+  since the address changed is `Failure::NotAPage`, never the program's page.
+- A page on the wall is taken off only by a failure, never for slowness: its
+  60 s count only until its document came. `Event::Committed` (never for
+  Chromium's error page) says that it did; `Feed::for_program` gives nothing
+  painted before it, since CEF paints white or the error page there. A view
+  of the page in the dashboard does show that (`Feed::shown`).
+- A page is live per presentation, but in ONE hand, and an input to any other
+  is refused. Only a person's click takes it from another page (the view's
+  `?click=true`, the API's `open`); a view that follows the program or joins
+  again waits for it (`{"type":"waiting"}`). The page's open views keep the
+  hand (`InHand`); the last one's close frees it at once, its broken line
+  after `REJOIN_MS`. The API's `open` holds it for a minute.
+- CEF (352 MB) is fetched as soon as any item is a page, not at the first
+  play. That is a background job (`Job::WebBrowser`); a page that is loaded
+  never asks the hold. After a wrong checksum nothing is fetched until
+  SongPlayer's next start.
+- The browser's one way to the network is `web_host/proxy.rs`: it looks a
+  name up once per connection, judges it and dials that very address. Never
+  give the browser another way (a bypass list, a check before its own lookup):
+  WebSockets pass every CEF request callback. WebRTC's UDP does not use it.
+  It serves only processes of the host's Job object.
+- `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
+  pin needs its own copy (`web-host.yml` compares them).
+- One plain letter or digit goes to the page as a key press, so its shortcuts
+  hear it; all other text is committed (`protocol::stroke`), because the PC's
+  keyboard layout has no say in it.
+- A cut away pauses a page and an NDI item like any other, but they go on by
+  themselves when their presentation is back (`live_item_goes_on`); one the
+  operator paused, and a file, wait for ▶ (#378). They have no `videos.song`
+  on purpose: the wall shows no title for them, the dashboard their item's.
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
+- The installer brings `sp-web-host.dll`, never a file of CEF.
+- SongPlayer runs in the HIGH class, where even `THREAD_PRIORITY_LOWEST` is
+  11, above Arena's 8. Only the background mode (`sp_web::win::in_background`)
+  goes below it, and only around the JPEG: never while the page's texture is
+  held, or the page host waits too. All views share one thread
+  (`WebHost::eyes`).
+- What the two do together on Windows is tried by
+  `examples/web_host_selftest` in `web-host.yml`, never by `Build (Windows)`.
+- A CEF handler method that is not written is not CEF's own default: the `cef`
+  crate answers with zero, which for `on_before_resource_load` cancels every
+  request.
+- A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
+  zoom, which all pages of one host name would share.
+- A page's own CSS is an adopted style sheet (`sp_web::css`), given at the
+  document's start and again at its end; a `<style>` element would need the
+  page's content policy to allow it.
+- An edit reaches a loaded page through the client's read of `web_pages` each
+  second, never through a call in a handler. A read that began before a page
+  was opened or changed says nothing about it (`Pages::read_begins`).
+
+## A computer over NDI is an item too (#415)
+
+- V56 `ndi_input_id`, kind `ndi`, the same rules as a page's: splice
+  `store::item_kind!()` / `is_a_file!`, never read the `item_kind` column.
+- It plays through the page's `PageProducer`; `playback/ndi_item.rs` only fills
+  its `Feed` and its picture slot, on a thread of its own that makes every
+  SDK call. Never call the SDK from the producer: a create or a destroy takes
+  ~0.5 s.
+- The sound is asked for by the time that passed, not by the ask: the producer
+  asks every 5 ms while it waits for the first picture.
+- The computer away = the last picture stands (no black), and the Player says
+  "Čaká sa na …". That is no fault and is retried by the SDK itself.
+- A source listed at a Dante address (`ndi_discover`) is not offered and not
+  received, also when it moves there while it plays: the SDK takes a source by
+  name alone, so the address cannot be chosen (owner, #357).
+- A paused item (also one that was cut away from) asks for nothing, so its
+  thread looks at the NDI runtime by itself (`REST`) and disconnects after
+  `LET_GO`. A receiver held there blocks the runtime's change to a new address,
+  and `SP-program` with it.
+- With `vban` its sound is a VBAN stream's (`playback/vban_in.rs`, UDP, 48 kHz
+  PCM only); without a source it is that sound over black. A port has ONE
+  socket for all its items: a paused item keeps its place there, and a socket
+  of its own would leave the item on program silent.
+- `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
+  an edit reaches it through the PUT handler at once.

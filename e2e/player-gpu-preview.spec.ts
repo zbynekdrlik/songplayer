@@ -1,12 +1,9 @@
 import { test, expect, APIRequestContext } from "@playwright/test";
 
-// #279 P3a: a playlist whose pipeline decodes its song GPU-resident (its
-// `/api/v1/ndi/health` row's `gpu_decoded`: the pictures stay in VRAM, in
-// its producer's ring) gives the live preview's taps no picture before P3b,
-// so a preview started there would stay black. The Player says so instead
-// of offering it (`sp_core::player_view::gpu_preview`), and offers it again
-// once the song decodes in CPU memory (a fall back to software, the next
-// song). Zero console errors, per browser-console-zero-errors.md.
+// #279 P3b: a playlist whose pipeline decodes its song GPU-resident (its
+// `/api/v1/ndi/health` row's `gpu_decoded`) offers its live preview like any
+// other: the pictures are made small on the graphics card for it. Zero
+// console errors, per browser-console-zero-errors.md.
 
 const ALLOWED_CONSOLE = [
   /WebSocket connection/,
@@ -15,8 +12,6 @@ const ALLOWED_CONSOLE = [
   /module specifier/,
   /integrity.*attribute.*ignored/,
 ];
-
-const PREVIEW_GPU = "Náhľad nedostupný pri GPU dekódovaní.";
 
 let consoleMessages: string[] = [];
 
@@ -49,7 +44,7 @@ async function worshipGpuDecoded(request: APIRequestContext, gpu: boolean) {
   expect(set.ok()).toBeTruthy();
 }
 
-test("a song decoded on the GPU offers no live preview, and says why (#279 P3a)", async ({
+test("a song decoded on the GPU offers its live preview (#279 P3b)", async ({
   page,
   request,
 }) => {
@@ -58,24 +53,9 @@ test("a song decoded on the GPU offers no live preview, and says why (#279 P3a)"
   await page.goto("/?playlist=1");
   const card = page.locator(".playlist-card");
   await expect(page.getByTestId("player-state")).toHaveText("Hrá", { timeout: 15000 });
-  await expect(card.getByTestId("preview-placeholder")).toHaveText(PREVIEW_GPU, {
-    timeout: 10000,
-  });
-  await expect(card.getByTestId("preview-start")).toHaveCount(0);
-  await expect(card.getByTestId("preview-video")).toHaveCount(0);
-
-  // The song decodes in CPU memory again (a fall back, the next song): the
-  // preview is offered once more, from the next health poll.
-  await worshipGpuDecoded(request, false);
+  // The page has read the health row (a 1 Hz poll).
+  const poll = await page.waitForResponse(/\/api\/v1\/ndi\/health/);
+  const rows = await poll.json();
+  expect(rows.find((r: { playlist_id: number }) => r.playlist_id === 1).gpu_decoded).toBe(true);
   await expect(card.getByTestId("preview-start")).toBeVisible({ timeout: 10000 });
-  await expect(card.getByTestId("preview-placeholder")).not.toHaveText(PREVIEW_GPU);
-});
-
-test("a song decoded in CPU memory keeps the live preview (#279 P3a)", async ({ page }) => {
-  // The default rows say `gpu_decoded: false`.
-  await page.goto("/?playlist=1");
-  const card = page.locator(".playlist-card");
-  await expect(page.getByTestId("player-state")).toHaveText("Hrá", { timeout: 15000 });
-  await expect(card.getByTestId("preview-start")).toBeVisible({ timeout: 10000 });
-  await expect(page.getByTestId("player")).not.toContainText(PREVIEW_GPU);
 });

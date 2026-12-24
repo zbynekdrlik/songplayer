@@ -32,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from av_sync_fakes import in_sync_video
 
 _SPEC = importlib.util.spec_from_file_location(
     "av_sync_check", Path(__file__).resolve().parents[1] / "av_sync_check.py"
@@ -556,12 +557,7 @@ def test_a_profile_error_never_changes_the_verdict(monkeypatch):
     rec_audio, _, _ = _recording(audio, frames, pts, _const(0.0))
 
     def video(_ffmpeg, _rec, _orig, center_s, _analysis_start_s=0.0):
-        return {
-            "frames": 600,
-            "_offset_exact": center_s,
-            "_match_exact": 0.99,
-            "_contrast_exact": 0.01,
-        }
+        return in_sync_video(avs, center_s, 0.0, 20.0)
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("profile bug")

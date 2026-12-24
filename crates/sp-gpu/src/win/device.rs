@@ -39,6 +39,8 @@ pub(super) enum DeviceUse {
     /// decoding needs; `windows-latest`'s WARP refuses these flags at
     /// `FEATURE_LEVELS` with DXGI_ERROR_UNSUPPORTED, `tests/video_device.rs`).
     VideoDecode,
+    /// #415: reading a web page's shared textures (`page.rs`).
+    Page,
     /// #279 P0: the capability probe's two devices (`probe.rs`): BGRA like
     /// the compositor, made per probe, so its adapter list logs at DEBUG.
     Probe,
@@ -47,7 +49,9 @@ pub(super) enum DeviceUse {
 impl DeviceUse {
     fn flags(self) -> D3D11_CREATE_DEVICE_FLAG {
         match self {
-            DeviceUse::Compose | DeviceUse::Probe => D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            DeviceUse::Compose | DeviceUse::Probe | DeviceUse::Page => {
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT
+            }
             DeviceUse::VideoDecode => {
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT
             }
@@ -131,6 +135,20 @@ pub(super) fn create_on_listed(
     usage: DeviceUse,
 ) -> Result<(Device, AdapterInfo), GpuError> {
     create_on(list()?, index, usage)
+}
+
+/// #415: the device on the adapter of `luid` (`HighPart << 32 | LowPart`), the
+/// one a page's shared textures are on.
+pub(super) fn create_on_luid(luid: i64, usage: DeviceUse) -> Result<Device, GpuError> {
+    for (adapter, _) in list()? {
+        let desc = unsafe { adapter.GetDesc1() }.map_err(|e| failed("GetDesc1", &e))?;
+        let id = desc.AdapterLuid;
+        if i64::from(id.HighPart) << 32 | i64::from(id.LowPart) == luid {
+            let adapter: &IDXGIAdapter = &adapter;
+            return create(Some(adapter), D3D_DRIVER_TYPE_UNKNOWN, usage);
+        }
+    }
+    Err(GpuError::NoAdapter)
 }
 
 /// The device on adapter `index` of `adapters` (`D3D_DRIVER_TYPE_UNKNOWN`:

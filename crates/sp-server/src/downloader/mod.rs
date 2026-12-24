@@ -534,8 +534,8 @@ pub(crate) const DOWNLOAD_DUE: &str = concat!(
     // `queue_row!`: a presentation's YouTube item is downloaded (#362).
     crate::test_item::not_test_item!(),
     " AND removed_at IS NULL AND ",
-    // #415: a presentation's web page has no file.
-    crate::presentation::store::not_web_page!("v.id"),
+    // #415: a presentation's web page or NDI input has no file.
+    crate::presentation::store::is_a_file!("v.id"),
 );
 
 /// Fetch the next video that needs processing ([`DOWNLOAD_DUE`]). Rows with

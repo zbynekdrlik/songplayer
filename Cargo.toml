@@ -4,17 +4,20 @@ members = [
     "crates/sp-ndi",
     "crates/sp-decoder",
     "crates/sp-gpu",
+    "crates/sp-keeper",
     "crates/sp-recorder",
     "crates/sp-server",
+    "crates/sp-web",
 ]
 exclude = [
     "sp-ui",
+    "sp-web-host",
     "src-tauri",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.120.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.94"

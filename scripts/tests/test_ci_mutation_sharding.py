@@ -11,6 +11,7 @@ shards took 0.8 min). Mutant i goes to shard i % k instead.
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -154,6 +155,17 @@ def test_a_moved_dependency_settles_nothing_and_a_version_bump_does(tmp_path):
     assert mutation_shards.rest([A, B], reports, repo, "HEAD") == [A, B]
 
 
+def test_the_dashboards_dependencies_do_not_count(tmp_path):
+    """It is no member of the workspace the mutants are tested in."""
+    repo, reports, commit = _crates(tmp_path)
+    _reported(reports, commit, "caught.txt", [A, B])
+    (repo / "sp-ui").mkdir()
+    (repo / "sp-ui" / "Cargo.toml").write_text('web-sys = "0.3"\n')
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "ui")
+    assert mutation_shards.rest([A, B], reports, repo, "HEAD") == []
+
+
 def test_the_newest_verdict_on_a_mutant_counts(tmp_path):
     repo, reports, first = _crates(tmp_path)
     commits = [first]
@@ -192,6 +204,55 @@ def test_a_shard_never_reports_the_others_mutants_as_caught(tmp_path):
     skipped = out / "mutants.out" / "previously_caught.txt"
     assert mutation_shards.lines(skipped) == [names[0], names[2]]
     assert mutation_shards.verdicts(out) == set()
+
+
+def test_a_mutants_own_tests_run_before_the_others():
+    """The sp-server suite is close to cargo-mutants' 300 s bound: in name
+    order the tests of `web_host` had not started when it hit."""
+    text = mutation_shards.own_tests_first(
+        [
+            "crates/sp-server/src/web_host/proxy.rs:45:33: replace * with /",
+            "crates/sp-server/src/web_host/mod.rs:9:1: replace f",
+            "crates/sp-core/src/wall.rs:1:1: replace g",
+            "crates/sp-core/src/lib.rs:1:1: replace h",
+        ]
+    )
+    rules = [
+        (x["filter"], x["priority"])
+        for x in tomllib.loads(text)["profile"]["default"]["overrides"]
+    ]
+    assert rules == [
+        ("test(/^wall::/)", 80),
+        ("test(/^web_host::/)", 80),
+        ("test(/^web_host::proxy::/)", 80),
+    ]
+    ci = _CI.read_text(encoding="utf-8")
+    order = "scripts/mutation_shards.py order --own own.list >> .config/nextest.toml"
+    run = ci.index("--baseline=skip --test-tool=nextest")
+    assert ci.index("--out own.list") < ci.index(order) < run
+
+
+def test_a_parent_module_comes_after_the_mutants_own():
+    text = mutation_shards.own_tests_first(
+        ["crates/sp-server/src/presentation/web_address.rs:121:40: replace x"]
+    )
+    rules = [
+        (x["filter"], x["priority"])
+        for x in tomllib.loads(text)["profile"]["default"]["overrides"]
+    ]
+    assert rules == [
+        ("test(/^presentation::web_address::/)", 80),
+        ("test(/^presentation::/)", 70),
+    ]
+
+
+def test_the_windows_only_files_are_left_out_by_path():
+    """`exclude_re` lets every "delete field" mutant through."""
+    config = tomllib.loads((_CI.parents[2] / ".cargo" / "mutants.toml").read_text())
+    globs = config["exclude_globs"]
+    assert "crates/sp-web/src/win/**" in globs
+    assert "crates/sp-keeper/src/win.rs" in globs
+    assert "crates/sp-keeper/src/children.rs" in globs
 
 
 def test_the_shard_count_keeps_about_four_mutants_a_shard_up_to_the_matrix_limit():
@@ -235,3 +296,13 @@ def test_a_range_with_a_slow_crates_mutant_gets_one_mutant_a_shard():
     )
     # the clamps still apply after the choice
     assert plan.index("N=$COUNT") < plan.index('if [ "$N" -gt 256 ]; then N=256; fi')
+
+
+def test_no_test_module_is_mutated():
+    """#417: cargo-mutants skips a module by a plain `#[cfg(test)]` alone."""
+    mutated = [
+        file.name
+        for file in sorted((_CI.parents[2] / "crates").rglob("*.rs"))
+        if re.search(r"^\s*#\[cfg\(all\([^\]]*\btest\b", file.read_text("utf-8"), re.M)
+    ]
+    assert mutated == []

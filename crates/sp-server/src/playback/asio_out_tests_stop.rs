@@ -204,7 +204,7 @@ fn a_stopped_output_fades_out_before_its_driver_closes() {
     }
 }
 
-/// The successor of the same device waits 2 s for it (`asio_state::BACKOFF_S`)
+/// The successor of the same device waits 2 s for it (`asio_state::HELD_TRIES`)
 /// and the ASIO host's exit 2 s: a long delay is cut after 1 s, a card that
 /// died or asks for a reset is not waited for.
 #[test]
@@ -234,4 +234,53 @@ fn a_dead_card_is_given_two_callbacks_and_five_polls() {
         let took = (scene.closed_at - scene.stopped_at) / MS;
         assert_eq!(took, 10 * polls, "{card:?}");
     }
+}
+
+/// The output that replaces one asks for the driver while the old one still
+/// fades out: it has it at most 50 ms after that one let go, not 2 s later.
+#[test]
+fn a_successor_opens_as_soon_as_the_driver_is_free() {
+    let out = AsioOut::for_entry(&entry(120.0)).unwrap();
+    // The tries of its first 2 s; then every 2 s: something keeps the driver.
+    let mut card = FakeDevice::answering(vec![Err(Reason::Held); 43]);
+    let mut worker = AsioWorker::new(T0);
+    let mut tries = Vec::new();
+    for k in 0..1_000 {
+        let before = card.opened.len();
+        worker.step(&out, &mut card, T0 + k * 10 * MS, None);
+        if card.opened.len() > before {
+            tries.push(k * 10);
+        }
+        let waiting = out.snapshot().status.reason_code;
+        let want = (card.starts == 0).then_some("held");
+        assert_eq!(waiting, want, "{k}");
+    }
+    let quick: Vec<i64> = (0..=40).map(|k| k * 50).collect();
+    assert_eq!(tries[..41], quick);
+    assert_eq!(tries[41..], [4_000, 6_000, 8_000]);
+    assert_eq!(card.starts, 1);
+}
+
+/// Waiting for the output before it is no failure of the driver, and each
+/// such wait has its own quick tries.
+#[test]
+fn a_held_driver_leaves_the_backoff_where_it_was() {
+    let out = AsioOut::for_entry(&entry(120.0)).unwrap();
+    let failed = || Err(Reason::Failed("x".into()));
+    let mut answers = vec![Err(Reason::Held); 39];
+    answers.push(failed());
+    answers.extend(vec![Err(Reason::Held); 3]);
+    answers.push(failed());
+    let mut card = FakeDevice::answering(answers);
+    let mut worker = AsioWorker::new(T0);
+    let mut tries = Vec::new();
+    for k in 0..1_700 {
+        let before = card.opened.len();
+        worker.step(&out, &mut card, T0 + k * 10 * MS, None);
+        if card.opened.len() > before {
+            tries.push(k * 10);
+        }
+    }
+    // Failed at 1950: 2 s, then three quick ones, failed again: 10 s.
+    assert_eq!(tries[39..], [1_950, 3_950, 4_000, 4_050, 4_100, 14_100]);
 }

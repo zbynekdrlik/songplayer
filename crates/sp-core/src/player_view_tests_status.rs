@@ -226,10 +226,6 @@ fn the_preview_slot_says_why_it_offers_no_preview() {
     );
     assert_eq!(PreviewSlot::Pending.text(), "Načítavam…");
     assert_eq!(PreviewSlot::Offered.text(), "");
-    assert_eq!(
-        PreviewSlot::GpuDecoded.text(),
-        "Náhľad nedostupný pri GPU dekódovaní."
-    );
 }
 
 /// The operator's preview ends only when nothing plays: never while the
@@ -241,28 +237,6 @@ fn only_an_idle_playlist_ends_the_operators_preview() {
     assert!(!PreviewSlot::Paused.ends_preview());
     assert!(!PreviewSlot::Pending.ends_preview());
     assert!(!PreviewSlot::Offered.ends_preview());
-    assert!(!PreviewSlot::GpuDecoded.ends_preview(), "#279 P3a");
-}
-
-/// #279 P3a: a playlist that decodes on the GPU offers no preview (its
-/// pictures reach no tap before P3b); every other slot is untouched.
-#[test]
-fn a_gpu_decoded_playlist_offers_no_preview_and_says_why() {
-    use super::PreviewSlot::{GpuDecoded, Idle as SlotIdle, Offered, Paused, Pending};
-    for slot in [Offered, Paused, Pending, SlotIdle] {
-        assert_eq!(gpu_preview(slot, false), slot, "{slot:?} on the CPU");
-    }
-    assert_eq!(gpu_preview(Offered, true), GpuDecoded);
-    for slot in [Paused, Pending, SlotIdle] {
-        assert_eq!(gpu_preview(slot, true), slot, "{slot:?} on the GPU");
-    }
-    for (on, showing) in [(false, false), (true, false), (true, true)] {
-        assert_eq!(
-            preview_view(GpuDecoded, on, showing),
-            PreviewView::Placeholder,
-            "started {on} / showing {showing}"
-        );
-    }
 }
 
 /// What the slot shows, for every slot, started or not, showing or not.
@@ -345,4 +319,16 @@ fn a_running_preview_holds_through_a_pause_and_a_reconnect_waits_for_the_resume(
             PreviewView::Video
         ]
     );
+}
+
+#[test]
+fn a_web_page_takes_the_slot_when_it_is_opened_or_plays_in_the_preview() {
+    use PreviewView::{Placeholder, Start, Video};
+    for view in [Video, Start, Placeholder] {
+        assert_eq!(page_in_slot(view, Some(1), Some(2)), Some(1));
+        assert_eq!(page_in_slot(view, None, None), None);
+    }
+    assert_eq!(page_in_slot(Video, None, Some(2)), Some(2));
+    assert_eq!(page_in_slot(Start, None, Some(2)), None);
+    assert_eq!(page_in_slot(Placeholder, None, Some(2)), None);
 }

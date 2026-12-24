@@ -200,8 +200,15 @@ struct StatusLine {
     clock: ClockLine,
     /// #357: `service` / `service_down` / `process` (dstack v0.6.299+).
     mdns_via: Option<String>,
+    /// #424: records under another name (dstack v1.0.1+).
+    mdns_renamed: Vec<RenamedLine>,
     tx: Vec<FlowLine>,
     engine: EngineLine,
+}
+
+#[derive(Debug, Deserialize)]
+struct RenamedLine {
+    now: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -280,6 +287,7 @@ pub fn figures_of(line: &str) -> Option<DanteFigures> {
             .collect(),
         threads: e.threads,
         mdns_via: line.mdns_via,
+        mdns_renamed: line.mdns_renamed.into_iter().map(|r| r.now).collect(),
         ..DanteFigures::default()
     };
     for flow in &line.tx {

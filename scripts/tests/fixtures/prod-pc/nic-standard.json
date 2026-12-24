@@ -1,7 +1,7 @@
 {
   "schema": "dstack-nic-standard/2",
-  "version": 14,
-  "updated": "2026-12-08",
+  "version": 16,
+  "updated": "2026-12-24",
   "issue": "https://github.com/zbynekdrlik/dstack/issues/465",
   "doc": "docs/nic-standard.md",
   "scope": "Every Realtek NIC that is up on a production PC with a Dante leg (docs/two-networks.md, scope). One entry per chip and OS; a Realtek adapter without an entry fails until it is measured and added. On Linux an entry may also match another vendor's NIC by its kernel driver (atlantic, ixgbe: the rig's 10G NICs, version 14); a non-Realtek NIC that no entry matches gets only the eee and every_nic rules. Read-only checkers: tools/windows/nic-standard-check.ps1, tools/linux/nic-standard-check.py.",
@@ -70,7 +70,7 @@
       "values": [
         {"key": "PendingTransmits", "name": "Transmit URBs", "expected": "8", "evidence": "3 -> 8 (with buffers 18 -> 64): receivers' reorders ~9/h -> ~3/h, the FOH card's peak 9.6 -> 4.7 ms (dstack receiver A/B 10.11.2026, songplayer#255/#285); inbox 3 -> 8 cut dsg's late packets ~100x (dstack #425). 8 against 32 decided (version 6): A-B-A on resolume-pp 28.11.2026 at 2.5 Gbps full duplex, two NDI receivers connected throughout, pktmon Dante TCPIP -> miniport p99 / max 0.120 / 1.35 ms at 8, 0.114 / 0.79 ms at 32, 0.121 / 3.06 ms at 8 again: 32 no better than 8 within the run-to-run spread, so 8 stays (dstack #465 issuecomment-7239847314). 20.11's p99 9.4 / max 18.4 ms at 8 did not reproduce at either value; it came with other conditions (a link problem on that NIC, #425, and the PP switch side re-patched since)."},
         {"key": "TransmitBufferLen", "name": "Transmit Buffers", "expected": "64", "evidence": "with PendingTransmits: the same A/B (songplayer#255/#285, dstack #425)"},
-        {"key": "PendingReceives", "name": "Receive URBs", "expected": "6", "evidence": "none yet: fleet value"},
+        {"key": "PendingReceives", "name": "Receive URBs", "expected": "64", "evidence": "6 -> 64 on mbc 22.12.2026 (driver 1156.22, ReceiveBufferLen 16; dasio #24, dstack #672): the same evening hours, moments where 3 or more incoming flows lost packets together 24 -> 1, single packets lost from the FOH card's flows 14 -> 0. 6 transfers end in about 0.3 ms, 64 in about 3 ms, and the PC stops for 1 to 2.3 ms at times. 64 is the driver's maximum (11.19 reads min 1, max 64, default 6 on resolume-snv 23.12.2026); it adds no delay and takes about 1 MB. One day on one PC; not measured on the two resolume PCs"},
         {"key": "ReceiveBufferLen", "name": "Receive Buffers", "expected": "16", "evidence": "none yet: fleet value"},
         {"key": "*FlowControl", "name": "Flow Control", "expected": "0", "evidence": "a PAUSE stops the NIC's whole send queue, Dante included (dstack #425); docs/two-networks.md"},
         {"key": "*EEE", "name": "Energy-Efficient Ethernet", "expected": "0", "evidence": "power saving off on every wired NIC (owner 7.11.2026, songplayer#285); docs/two-networks.md"},
@@ -254,7 +254,7 @@
     {
       "id": "rtl8153-windows",
       "chip": "RTL8153",
-      "covers": "Realtek USB 3 GbE (RTL8153 / RTL8153B, USB\\VID_0BDA&PID_8153; the one in use is REV_3100, Realtek's RTL8153BCx64 INF section). One PC in the fleet (25.11.2026): alex-nb, a notebook whose only Dante NIC it is; its values are that read. Known limit, on both drivers read: with only PTP inbound (no RX flow) the chip delivers sparse inbound frames ~1 ms late in runs of exactly 7 Syncs (1.75 s), so a PTP follower on it settles ~0.9 ms behind the network; no NIC, USB or PCIe power value removed it (dasio's A/B 26.11.2026, dstack #498). A PC whose Dante NIC is an RTL8153 needs inbound traffic on it: a silent RX flow. A Realtek driver install resets the advanced values to the INF defaults (*EEE 1, Green Ethernet 1, Idle Power Saving 1, URBs 3, buffers 37): set the profile again after every install",
+      "covers": "Realtek USB 3 GbE (RTL8153 / RTL8153B, USB\\VID_0BDA&PID_8153; the one in use is REV_3100, Realtek's RTL8153BCx64 INF section). One PC in the fleet (25.11.2026): alex-nb, a notebook whose only Dante NIC it is; its values are that read. With EnableRxAggregation at the driver's default the chip holds sparse inbound frames for about 1 ms (only PTP inbound, no RX flow; both drivers read), so a PTP follower on it settles about 1 ms behind the network; no NIC, USB or PCIe power value removed it (dasio's A/B 26.11.2026). Since version 16 the entry sets it to 0, which ends the wait (24.12.2026, dstack #498); a silent RX flow, the remedy until then, is not needed while the value is set. A Realtek driver install resets the advanced values to the INF defaults (*EEE 1, Green Ethernet 1, Idle Power Saving 1, URBs 3, buffers 37): set the profile again after every install",
       "os": "windows",
       "match": {"hardware_id": ["USB\\VID_0BDA&PID_8153"]},
       "driver": {
@@ -267,6 +267,7 @@
         {"key": "TransmitBufferLen", "name": "Transmit Buffers", "expected": "64", "evidence": "with PendingTransmits (32 -> 64 on alex-nb 25.11.2026, dasio#234)"},
         {"key": "PendingReceives", "name": "Receive URBs", "expected": "8", "evidence": "none yet: fleet value; alex-nb read 25.11.2026 (dasio peer, dasio#234, dstack #465)"},
         {"key": "ReceiveBufferLen", "name": "Receive Buffers", "expected": "34", "evidence": "none yet: fleet value; alex-nb read 25.11.2026 (dasio peer, dasio#234, dstack #465)"},
+        {"key": "EnableRxAggregation", "name": "Receive aggregation (hidden: the INF does not offer it)", "expected": "0", "evidence": "alex-nb 24.12.2026, driver 1153.22 (dstack #498): the worst packet of each second at iem-mixer after its stamp, p50, default -> 0: 1322 -> 270 us with only PTP inbound, 458 -> 281 us with one RX flow (another PC on the same clock: 197 us); dsync's phase error p90 160 -> 9 us with the flow. 16 minutes, no discarded packet. EnableRxLatencyFirst 1 and EnableU1U2 / EnableU1Initiate / EnableU2Initiate 0 changed nothing beyond noise. Each received frame is a USB transfer of its own: not measured with many inbound flows. Read at the adapter's start"},
         {"key": "*FlowControl", "name": "Flow Control", "expected": "0", "evidence": "a PAUSE stops the NIC's whole send queue, Dante included (dstack #425); alex-nb 3 -> 0 on 25.11.2026 23:51 CET (dasio#234)"},
         {"key": "*EEE", "name": "Energy-Efficient Ethernet", "expected": "0", "evidence": "power saving off on every wired NIC (owner 7.11.2026, songplayer#285); EEE off on every rig device (owner 20.11.2026)"},
         {"key": "EnableGreenEthernet", "name": "Green Ethernet", "expected": "0", "evidence": "songplayer#285; alex-nb read 25.11.2026 (dasio peer, dasio#234, dstack #465)"},

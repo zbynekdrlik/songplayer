@@ -80,14 +80,16 @@ Verdict, in order (see ``verdict``):
    itself errors.
 2. ``fail`` (exit 1) on any dropout, even when the picture is unmeasurable.
 3. ``cannot_measure`` when the PICTURE is unmeasurable.
-4. ``fail`` when |A/V| > ``--max-av-ms``, otherwise ``pass`` (exit 0).
+4. ``fail`` when |A/V - expected| > ``--max-av-ms``, otherwise ``pass`` (exit 0).
+   ``expected_av_ms`` is what the same song reads in perfect sync
+   (``av_sync_expected``, #415): about -17 ms at 30 fps, never 0.
 
 ``unmeasurable_sides`` tells a caller whether a retake on another song makes
 sense (only for ``["video"]``). Every number is always printed as JSON on
 stdout.
 
 The pure functions (``audio_offset``, ``analyze_audio``, ``content_box``, ``source_crop``,
-``video_offset``, ``dropout_blocks``, ``verdict``, ``exit_code``,
+``video_offset``, ``expected_av_ms``, ``dropout_blocks``, ``verdict``, ``exit_code``,
 ``segment_profile``, and the ``av_sync_drift`` fit) take numpy arrays and are
 covered by ``scripts/tests/test_av_sync_check.py`` and
 ``test_av_sync_profile.py``. The ffmpeg I/O layer
@@ -114,6 +116,7 @@ import traceback
 
 import numpy as np
 from av_sync_drift import drift_and_step
+from av_sync_expected import shown_pictures
 from av_sync_warp import MAX_FIT_RESIDUAL_MS, MAX_WARP_PPM, compensate, local_lags
 
 SR = 8000
@@ -132,7 +135,7 @@ LOUD_REL_MEDIAN = 0.1  # -20 dB below the take's median window RMS
 LOUD_ABS_FLOOR = 10 ** (-45 / 20)  # -45 dBFS; the sidecars are -14 LUFS
 LOUD_SUB_MS = 2  # the original must be loud in every 2 ms of a window
 GLITCH_REL_ERR = 0.8
-DEFAULT_MAX_AV_MS = 40.0
+DEFAULT_MAX_AV_MS = 20.0  # against the expected reading; one picture is 33
 MAX_REPORTED_TIMES = 20
 # Per-segment profile (diagnostics only, never part of the verdict). The
 # drift/step fit over it lives in av_sync_drift.py.
@@ -370,6 +373,17 @@ def video_offset(
     }
 
 
+def expected_av_ms(
+    rec_pts: np.ndarray, orig_frames: np.ndarray, orig_pts: np.ndarray, audio_s: float
+) -> float:
+    """The A/V ``video_offset`` reads for this song when picture and sound agree
+    (#415): the pictures the pacer shows at the sound's own media time, measured
+    as the recording is."""
+    in_sync = shown_pictures(orig_frames, orig_pts, np.asarray(rec_pts) + audio_s)
+    read = video_offset(in_sync, rec_pts, orig_frames, orig_pts, center_s=audio_s)
+    return (audio_s - read["offset_s"]) * 1000.0
+
+
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     """``(start, length)`` of every run of consecutive True values."""
     padded = np.concatenate(([False], mask, [False])).astype(np.int8)
@@ -532,7 +546,7 @@ def verdict(
     audio_corr: float,
     video_match: float,
     video_contrast: float,
-    av_ms: float,
+    av_error_ms: float,
     dropouts: int,
     max_av_ms: float = DEFAULT_MAX_AV_MS,
     video_error: str | None = None,
@@ -548,7 +562,8 @@ def verdict(
        unmeasurable. A still or overlaid video must never hide a lost buffer.
     3. PICTURE unmeasurable (match < 0.95 or contrast < 0.002) ->
        ``cannot_measure``, and A/V is not judged.
-    4. |A/V| > ``max_av_ms`` -> ``fail``, else ``pass``.
+    4. |``av_error_ms``| (A/V less the expected reading) > ``max_av_ms`` ->
+       ``fail``, else ``pass``.
     ``unmeasurable_sides`` (``"audio"`` / ``"video"`` / ``"video_error"``)
     lets the caller retake ONLY a ``["video"]`` cannot-measure (a still or
     overlaid picture that another song may not have). A ``video_error`` (the
@@ -586,8 +601,8 @@ def verdict(
         return "fail", drop_fail + video_bad, []
     if video_bad:
         return "cannot_measure", video_bad, [video_side]
-    if not abs(av_ms) <= max_av_ms:
-        return "fail", [f"|A/V| {abs(av_ms):.1f} ms > {max_av_ms:g} ms"], []
+    if not abs(av_error_ms) <= max_av_ms:
+        return "fail", [f"|A/V error| {abs(av_error_ms):.1f} ms > {max_av_ms:g} ms"], []
     return "pass", [], []
 
 
@@ -1065,18 +1080,23 @@ def measure(
         match, contrast = video.pop("_match_exact"), video.pop("_contrast_exact")
         video_off = video.pop("_offset_exact")
         av_ms: float | None = (aud["offset_s"] - video_off) * 1000.0
+        _, rec_pts, orig_f, orig_pts = frames
+        expected: float | None = expected_av_ms(
+            rec_pts, orig_f, orig_pts, aud["offset_s"]
+        )
     except Exception as exc:  # noqa: BLE001 - reported loudly as a video-side cannot_measure
         traceback.print_exc(file=sys.stderr)
         video_error = f"video analysis error: {type(exc).__name__}: {exc}"
         video = {"error": video_error}
         match = contrast = float("nan")
-        av_ms = None
+        av_ms = expected = None
+    error_ms = None if av_ms is None or expected is None else av_ms - expected
 
     status, reasons, sides = verdict(
         aud["corr"],
         match,
         contrast,
-        float("nan") if av_ms is None else av_ms,
+        float("nan") if error_ms is None else error_ms,
         drops["dropout_count"],
         max_av_ms,
         video_error,
@@ -1107,7 +1127,9 @@ def measure(
         "status": status,
         "reasons": reasons,
         "unmeasurable_sides": sides,
-        "av_ms": None if av_ms is None else round(av_ms, 1),
+        "av_ms": _round_or_none(av_ms, 1),
+        "expected_av_ms": _round_or_none(expected, 1),
+        "av_error_ms": _round_or_none(error_ms, 1),
         "max_av_ms": max_av_ms,
         "analysis_start_s": float(analysis_start_s),
         "recording_s": round(len(rec_whole) / SR, 2),
@@ -1153,6 +1175,8 @@ def summary_line(result: dict) -> str:
     return (
         f"AV-SYNC status={result['status']} "
         f"analysed_from_s={result.get('analysis_start_s')} av_ms={result.get('av_ms')} "
+        f"expected_av_ms={result.get('expected_av_ms')} "
+        f"av_error_ms={result.get('av_error_ms')} "
         f"audio_corr={audio.get('corr')} rate_ppm={audio.get('rate_ppm')} "
         f"fit_residual_ms={audio.get('fit_residual_ms')} warped={audio.get('warped')} "
         f"video_match={video.get('match')} "

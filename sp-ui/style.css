@@ -2515,9 +2515,12 @@ body {
 .pres-web .pres-web-wide { flex: 1 1 100%; }
 .pres-web .pres-web-wide .pres-input { flex: 1 1 auto; min-width: 0; }
 .pres-web .pres-web-n { width: 72px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.pres-web .pres-web-css { height: auto; min-height: 44px; resize: vertical; font-family: monospace; }
 .pres-web input[type="checkbox"] { width: 22px; height: 22px; }
 .pres-web .pres-btn { min-height: 44px; }
 .pres-web-title { flex: 1 1 100%; font-weight: 600; }
+.pres-ndi-seen { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; color: var(--text-muted, #9aa3c7); }
+.pres-ndi-seen .pres-btn { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .pres-web-note { flex: 1 1 100%; color: var(--warning); }
 .pres-web-note:empty { display: none; }
 .pres-player { display: flex; flex-direction: column; gap: 8px; }
@@ -2700,3 +2703,23 @@ body {
     .settings-cats { flex-direction: row; flex-wrap: wrap; position: static; }
     .settings-cat-btn { padding: 6px 8px; }
 }
+
+/* #415: a web page in the Player's preview slot. The box has the preview's
+   shape; a page of another one is centred in it. The whole view with its
+   buttons fits between the program bar and a phone's tab bar. */
+.page-view { scroll-margin-bottom: 8px; }
+@media (max-width: 900px) { .page-view { scroll-margin-bottom: 72px; } }
+.page-view-box { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - var(--program-bar-max) - 100px); background: #000; margin-bottom: 8px; }
+.page-view-box:focus-within { outline: 2px solid var(--accent, #2563eb); }
+.page-view-picture { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; cursor: crosshair; }
+.page-view-keys {
+    position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0;
+    /* 16 px: iOS zooms the page into a field with smaller letters. */
+    font-size: 16px; opacity: 0; resize: none; pointer-events: none;
+}
+.page-view-note {
+    position: absolute; left: 0; right: 0; top: 0; padding: 6px 10px; font-size: 0.85rem;
+    background: rgba(0, 0, 0, 0.75); color: #fff; pointer-events: none;
+}
+.page-view-hint { color: var(--text-dim); font-size: 0.8rem; margin-bottom: 6px; }
+.page-view .preview-controls { max-width: none; flex-wrap: wrap; }

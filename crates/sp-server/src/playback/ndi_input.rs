@@ -63,6 +63,7 @@ use crate::playback::ndi_runtime::follow::SpanFollow;
 use crate::playback::picture::Picture;
 use crate::playback::program_bus::ProgramBus;
 use crate::playback::submit_handoff::SubmitJob;
+use crate::playback::uyvy::uyvy_to_nv12;
 use crate::playback::vban_out::VbanClock;
 
 // The receiver lifecycle off the grid thread: connect, close, their timing.
@@ -348,64 +349,6 @@ impl NdiInputShared {
 // ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
-
-/// Convert one UYVY (4:2:2, `U0 Y0 V0 Y1` per two pixels) picture into NV12
-/// (4:2:0: the `width × height` luma plane, then `height / 2` rows of
-/// interleaved `U V`), written into `out` (cleared first, its capacity kept).
-/// Chroma is subsampled vertically by averaging each row pair, rounding half
-/// up. Rows are `stride` bytes apart (padding ignored). Returns `false` (with
-/// `out` cleared) for a zero or odd size, a stride under `2 × width`, or a
-/// `src` shorter than `stride × height`.
-pub fn uyvy_to_nv12(
-    src: &[u8],
-    width: usize,
-    height: usize,
-    stride: usize,
-    out: &mut Vec<u8>,
-) -> bool {
-    out.clear();
-    let row = width * 2;
-    if width == 0
-        || height == 0
-        || width % 2 == 1
-        || height % 2 == 1
-        || stride < row
-        || src.len() < stride * height
-    {
-        return false;
-    }
-    let luma_len = width * height;
-    out.resize(luma_len + luma_len / 2, 0);
-    let (luma, chroma) = out.split_at_mut(luma_len);
-    for (y, dst) in luma.chunks_exact_mut(width).enumerate() {
-        let line = &src[y * stride..y * stride + row];
-        for (d, px) in dst.iter_mut().zip(line.as_chunks::<2>().0.iter()) {
-            *d = px[1];
-        }
-    }
-    for (pair, dst) in chroma.chunks_exact_mut(width).enumerate() {
-        let top = &src[2 * pair * stride..2 * pair * stride + row];
-        let bottom = &src[(2 * pair + 1) * stride..(2 * pair + 1) * stride + row];
-        let pairs = top
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(bottom.as_chunks::<4>().0.iter());
-        for (d, (a, b)) in dst.as_chunks_mut::<2>().0.iter_mut().zip(pairs) {
-            d[0] = avg(a[0], b[0]);
-            d[1] = avg(a[2], b[2]);
-        }
-    }
-    true
-}
-
-/// Added before halving a chroma pair's sum: the mean rounds half UP.
-const CHROMA_ROUND: u16 = 1;
-
-/// The rounded mean of two chroma samples.
-fn avg(a: u8, b: u8) -> u8 {
-    ((u16::from(a) + u16::from(b) + CHROMA_ROUND) / 2) as u8
-}
 
 /// Source frames that were skipped between two received frames `prev_tc` and
 /// `tc` (100 ns) of a `n / d` fps source: the rounded frame distance minus one,

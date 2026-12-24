@@ -46,6 +46,7 @@ fn build_state(pool: SqlitePool, engine_tx: mpsc::Sender<crate::EngineCommand>) 
     let (sync_tx, _) = mpsc::channel(16);
     let (resolume_tx, _) = mpsc::channel(16);
     AppState {
+        web_host: Default::default(),
         pool: pool.clone(),
         event_tx,
         engine_tx,

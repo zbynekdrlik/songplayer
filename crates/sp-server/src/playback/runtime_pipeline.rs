@@ -122,6 +122,7 @@ impl PlaybackEngine {
         // #225 unit 2: a pipeline-less playlist has a record too once its
         // mode changed (`apply_mode`), and it must not outlive the playlist.
         super::dashboard_replay::global().forget(playlist_id);
+        self.leave_page(playlist_id);
         match self.pipelines.remove(&playlist_id) {
             Some(_pp) => {
                 self.lock_windows.remove(&playlist_id);
@@ -187,6 +188,7 @@ impl PlaybackEngine {
                 title_hide_abort: None,
                 scene_off_due: None,
                 cached_song: String::new(),
+                cached_item_title: String::new(),
                 cached_artist: String::new(),
                 cached_duration_ms: 0,
                 cached_suppress_en: false,
@@ -202,6 +204,8 @@ impl PlaybackEngine {
                 part: Default::default(),
                 paused_at: None,
                 held_end: Default::default(),
+                left_air: false,
+                song_over: false,
                 failures: Default::default(),
                 record_on_start: None,
                 pending_plays: Default::default(),

@@ -508,6 +508,32 @@ fn a_poll_reads_the_one_finder_and_judges_its_list() {
     );
 }
 
+/// #415: NDI is never received over the Dante network (the owner's ruling on
+/// #357), so a source there is not offered.
+#[test]
+fn a_source_on_the_dante_network_is_not_offered() {
+    let finder = MockNdiSourceFinder::default();
+    let discover = NdiDiscover::default();
+    assert!(!discover.is_own(""), "not begun");
+    discover.begin(NAME.into(), at(0));
+    finder.set_sources(vec![
+        src(NAME, "10.77.9.201:5961"),
+        src("A (x)", "10.77.7.30:5961"),
+        src("B (y)", "10.77.9.30:5961"),
+    ]);
+    discover.poll(&finder, &dante(), || at(1));
+    assert_eq!(discover.sources(), ["B (y)"]);
+    assert!(discover.is_on_dante(" a (X)"));
+    assert!(!discover.is_on_dante("B (y)") && !discover.is_on_dante("C (z)"));
+    assert!(discover.is_own(&format!(" {} ", NAME.to_lowercase())));
+    assert!(!discover.is_own("B (y)"));
+    // It is listed on the ordinary network now.
+    finder.set_sources(vec![src("A (x)", "10.77.9.31:5961")]);
+    discover.poll(&finder, &dante(), || at(2));
+    assert_eq!(discover.sources(), ["A (x)"]);
+    assert!(!discover.is_on_dante("A (x)"));
+}
+
 // --- #357: the finder lets a left span go within one epoch check ------------
 
 mod epoch_wait {

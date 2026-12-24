@@ -63,8 +63,6 @@ impl PlaybackEngine {
     /// [`handle_play_video`](Self::handle_play_video) of a presentation item
     /// with its points (#376): it starts at its start point, or at
     /// `position_ms` when one is given (a resume), and ends at its end point.
-    // mutants::skip: I/O-heavy orchestrator — covered by handle_play_video integration tests in playback/tests.rs.
-    #[cfg_attr(test, mutants::skip)]
     pub async fn handle_play_item(
         &mut self,
         playlist_id: i64,
@@ -72,20 +70,25 @@ impl PlaybackEngine {
         position_ms: Option<u64>,
         part: Part,
     ) {
-        // Resolve paths first — if the video row is unknown, no side-effects.
-        let paths = match crate::db::models::get_song_paths(&self.pool, video_id).await {
-            Ok(Some(p)) => p,
-            Ok(None) => {
-                warn!(
-                    playlist_id,
-                    video_id, "PlayVideo: no paths for video; ignoring"
-                );
-                return;
-            }
-            Err(e) => {
-                warn!(playlist_id, video_id, %e, "PlayVideo: DB lookup failed; ignoring");
-                return;
-            }
+        self.play_item(playlist_id, video_id, position_ms, part, false)
+            .await;
+    }
+
+    /// [`handle_play_item`](Self::handle_play_item); `start_paused` = the
+    /// pipeline opens it paused (#414), and the caller pauses the playlist.
+    // mutants::skip: I/O-heavy orchestrator — covered by handle_play_video integration tests in playback/tests.rs.
+    #[cfg_attr(test, mutants::skip)]
+    pub(super) async fn play_item(
+        &mut self,
+        playlist_id: i64,
+        video_id: i64,
+        position_ms: Option<u64>,
+        part: Part,
+        start_paused: bool,
+    ) {
+        // Look it up first: an unknown video has no side-effects.
+        let Some(media) = self.media(playlist_id, video_id, part.item).await else {
+            return;
         };
 
         // For custom playlists, bump current_position to the clicked item's
@@ -121,7 +124,6 @@ impl PlaybackEngine {
         self.clear_lyrics_display(playlist_id);
 
         // Send the pipeline command and update engine bookkeeping.
-        let (video_path, audio_path) = paths;
         if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
             if let Some(prev) = pp.current_video_id
                 && prev != video_id
@@ -142,17 +144,18 @@ impl PlaybackEngine {
             let (start_position_ms, part) = pp.begin_item(part, position_ms);
             info!(
                 playlist_id,
-                video_id, %video_path, %audio_path,
+                video_id,
+                ?media,
                 position_ms,
                 ?start_position_ms,
                 ?part,
                 "PlayVideo → jumping to clicked song"
             );
             pp.pipeline.send(PipelineCommand::Play {
-                video: video_path.into(),
-                audio: audio_path.into(),
+                media,
                 start_position_ms,
                 part,
+                start_paused,
             });
 
             // #134: a manually-picked song must count toward "already

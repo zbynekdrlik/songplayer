@@ -43,6 +43,7 @@ mod handle_pipeline_event;
 pub mod lock_state;
 pub mod loop_stats; // the per-minute `pipeline: loop-stats` line + the shared percentile rule (pure)
 mod lyrics_loader;
+pub mod media; // #415: what a Play plays: files or a web page
 mod mix; // #184 round G set_mix (impl PlaybackEngine, 1000-line cap split)
 pub mod mmcss; // #210 part 2: a real-time sender thread as an MMCSS "Pro Audio" thread
 pub mod ndi_discover; // #305 item 3: is SP-program discoverable on the network (one long-lived finder)
@@ -51,6 +52,7 @@ pub mod ndi_health;
 pub(crate) mod ndi_health_expect; // #221: SP-program's receiver (the program's degraded reason + log)
 mod ndi_health_transport; // #201 round 2: pure reported-label -> TransportState (Linux-tested)
 pub mod ndi_input; // #212: the NDI input "OBS manuál" on the genlock grid → the program bus
+pub mod ndi_item; // #415: a computer over NDI as an item: its receiver
 pub mod ndi_runtime; // #357: when NDI must bind the PC's addresses again (pure)
 pub mod nv12_fit; // #215: aspect-kept NV12 placement (preview letterbox + program fit)
 pub mod paced_grid; // #147 the paced output's own boundary clock (pure, Linux-tested)
@@ -61,6 +63,8 @@ pub mod pacer_queue; // #147 producer/consumer: pure bounded look-ahead frame qu
 pub mod pacer_sink; // #203 pacer scheduling + shared-frame standby submit helpers
 pub mod pacer_spin; // #147 the boundary wait's spin: yields once the wall stands still (pure, Linux-tested)
 pub mod pacing_stats; // #147 PacingStats (split out of ndi_health.rs, 1000-line cap)
+pub mod page_pictures; // #415: a page's pictures, read by a thread of their own
+pub mod page_producer; // #415: a web page as an item: its pictures and sound on the grid (cross-platform)
 pub mod picture; // #279 P2: a boundary's picture, CPU (SharedFrame) or GPU (a ring frame)
 pub mod pipeline;
 #[cfg(windows)]
@@ -71,6 +75,7 @@ pub(crate) mod pipeline_paced_idle;
 pub(crate) mod pipeline_paced_submit; // #168 the paced heartbeat over the output's snapshot
 #[cfg(not(windows))]
 pub(crate) mod pipeline_stub;
+pub mod playing_point; // #414: what plays on program, kept for a restart after a crash
 pub mod playlist_fx; // #242: every playlist's live sound + the stream wrapper
 pub mod playlist_fx_dsp; // #242: the volume ramp + biquad EQ on the samples
 pub mod playlist_fx_profile; // #355: the register plays the active set (SNV own / PP copy)
@@ -116,7 +121,9 @@ mod test_helpers;
 mod title;
 mod title_timers; // #217 addendum 3: title timers armed from the song's TitleClock
 mod transport_state; // #201 pure PlayState->TransportState mapping (Linux-tested)
+pub mod uyvy; // NDI's UYVY picture as NV12
 pub mod vban_clock; // #224 part 2: VBAN's + the NDI input's wall clock, VBAN's date-step slew
+pub mod vban_in; // #415: a VBAN stream as an item's sound
 pub mod vban_out; // #210: the program's VBAN audio output (queue, paced thread, socket, stats)
 pub mod vban_packet; // #210: the pure VBAN packet encoder (header, INT24, 8×200 split)
 pub mod vban_rate; // #233: a VBAN destination's fixed-ratio rate conversion (rubato Fft)
@@ -206,6 +213,8 @@ struct PlaylistPipeline {
     scene_off_due: Option<(u64, tokio::task::AbortHandle)>,
     /// Cached song/artist/duration: `Position` re-broadcasts `NowPlaying` with no DB read.
     cached_song: String,
+    /// #415: what the dashboard names an item without a song by; the wall never does.
+    cached_item_title: String,
     cached_artist: String,
     cached_duration_ms: u64,
     /// v0.22.0: skip EN Resolume when true (baked-in video lyrics).
@@ -252,6 +261,10 @@ struct PlaylistPipeline {
     paused_at: Option<(i64, u64)>,
     /// #392 gap 5: paused on the held last picture of its item (`mark_held_end`); every Play clears it.
     held_end: engine_play::HeldEnd,
+    /// #415: paused only because it left program (`live_item_goes_on`); every Play clears it.
+    left_air: bool,
+    /// #414: the current song ended or failed; every Play clears it.
+    song_over: bool,
     /// #229: the failed opens in a row and the pending retry
     /// (`failure_retry.rs`); a `Started` ends the run.
     failures: failure_retry::FailureState,
@@ -328,6 +341,10 @@ pub struct PlaybackEngine {
     /// #221 L4b: the playlists on air as the playback authority last diffed
     /// them, read by its stale check (`program_authority.rs`).
     on_air: program_authority::OnAirPlaylists,
+    /// #415: where web pages play from (`media.rs`).
+    web_host: Option<Arc<crate::web_host::WebHost>>,
+    /// #414: where the program's first ON plays on after a crash.
+    claim: Option<playing_point::Claim>,
 }
 
 /// Construction-time configuration for [`PlaybackEngine`]. Bundling these
@@ -386,6 +403,8 @@ impl PlaybackEngine {
             preview_registry: std::sync::Arc::new(crate::playback::preview::PreviewRegistry::new()),
             program: std::sync::OnceLock::new(),
             on_air: Default::default(),
+            web_host: None,
+            claim: None,
         }
     }
 
@@ -482,6 +501,7 @@ impl PlaybackEngine {
             self.apply_event(playlist_id, PlayEvent::VideosAvailable)
                 .await;
             self.apply_event(playlist_id, PlayEvent::SceneOn).await;
+            self.live_item_goes_on(playlist_id).await; // #415
             self.retry_came_on_program(playlist_id); // #229: an ON that sent no Play
 
             // #45 — re-push title for an already-Playing pipeline that
@@ -500,10 +520,8 @@ impl PlaybackEngine {
             }
             // #221 (review rounds 1-2): the wall owner's ON re-syncs the
             // whole wall (`scene_off::wall_after_owner_on`).
-            if self.on_air.owner() == Some(playlist_id) {
-                self.wall_after_owner_on(playlist_id, video_id.is_some())
-                    .await;
-            }
+            self.wall_after_owner_on(playlist_id, video_id.is_some())
+                .await;
         } else {
             self.scene_off(playlist_id).await; // #215: held through a transition
         }
@@ -616,54 +634,37 @@ impl PlaybackEngine {
         };
 
         let part = self.item_part(playlist_id, video_id).await;
-        match crate::db::models::get_song_paths(&self.pool, video_id).await {
-            Ok(Some((video_path, audio_path))) => {
-                if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
-                    pp.current_video_id = Some(video_id);
-                    pp.state = PlayState::Playing { video_id };
-                    pp.end_hold(); // #215: the operator's pick plays, off program too
-                    info!(
-                        playlist_id,
-                        video_id, %video_path, %audio_path,
-                        "Previous → replaying song from history"
-                    );
-                    let (start_position_ms, part) = pp.begin_item(part, None);
-                    pp.pipeline.send(PipelineCommand::Play {
-                        video: video_path.into(),
-                        audio: audio_path.into(),
-                        start_position_ms,
-                        part,
-                    });
+        let Some(media) = self.media(playlist_id, video_id, part.item).await else {
+            return;
+        };
+        if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
+            pp.current_video_id = Some(video_id);
+            pp.state = PlayState::Playing { video_id };
+            pp.end_hold(); // #215: the operator's pick plays, off program too
+            info!(
+                playlist_id,
+                video_id,
+                ?media,
+                "Previous → replaying song from history"
+            );
+            let (start_position_ms, part) = pp.begin_item(part, None);
+            pp.pipeline.send(PipelineCommand::Play {
+                media,
+                start_position_ms,
+                part,
+                start_paused: false,
+            });
 
-                    // #229 follow-up: Loop plays it after a restart too
-                    // (written after the Play went out: never on its way).
-                    crate::playlist::loop_memory::remember_logged(
-                        &self.pool,
-                        playlist_id,
-                        video_id,
-                    )
-                    .await;
-                    // Broadcast the state change so the dashboard updates: an
-                    // off-program Previous shows WaitingForScene (#170), with
-                    // the raw transport (#201).
-                    self.broadcast_state(playlist_id);
-                    self.publish_open_failures(playlist_id); // #229: the Play ended a retry
-                }
-                self.resync_after_play(playlist_id).await;
-            }
-            Ok(None) => {
-                warn!(
-                    playlist_id,
-                    video_id, "Previous: history entry has no paths"
-                );
-            }
-            Err(e) => {
-                warn!(
-                    playlist_id,
-                    video_id, %e, "Previous: failed to get paths"
-                );
-            }
+            // #229 follow-up: Loop plays it after a restart too
+            // (written after the Play went out: never on its way).
+            crate::playlist::loop_memory::remember_logged(&self.pool, playlist_id, video_id).await;
+            // Broadcast the state change so the dashboard updates: an
+            // off-program Previous shows WaitingForScene (#170), with
+            // the raw transport (#201).
+            self.broadcast_state(playlist_id);
+            self.publish_open_failures(playlist_id); // #229: the Play ended a retry
         }
+        self.resync_after_play(playlist_id).await;
     }
 
     /// Run the engine event loop until shutdown.
@@ -701,6 +702,7 @@ impl PlaybackEngine {
         // #229: off program, or paused: a failed open's retry waits no more.
         if matches!(event, PlayEvent::SceneOff) {
             pp.failures.cancel_retry();
+            pp.left_air = false; // `scene_off_step` sets it for a cut away
         }
         let mode = pp.mode;
         let old_state = pp.state.clone();
@@ -751,12 +753,18 @@ impl PlaybackEngine {
             Ok(Some(pair)) => pair,
             _ => (String::new(), String::new()),
         };
+        let item = self.pipelines.get(&playlist_id).and_then(|pp| pp.part.item);
+        let item_title = match item.filter(|_| song.is_empty()) {
+            Some(item) => title::item_title(&self.pool, item).await,
+            None => String::new(),
+        };
         let suppress_en = crate::db::models::get_video_suppress_resolume_en(&self.pool, video_id)
             .await
             .unwrap_or(false);
 
         if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
             pp.cached_song = song.clone();
+            pp.cached_item_title = item_title.clone();
             pp.cached_artist = artist.clone();
             pp.cached_duration_ms = duration_ms;
             pp.cached_suppress_en = suppress_en;
@@ -766,7 +774,7 @@ impl PlaybackEngine {
         self.send_dashboard(ServerMsg::NowPlaying {
             playlist_id,
             video_id,
-            song,
+            song: song + &item_title,
             artist,
             position_ms,
             duration_ms,
@@ -807,57 +815,44 @@ impl PlaybackEngine {
                 match pick.await {
                     Ok(Some(video_id)) => {
                         debug!(playlist_id, video_id, "selected video");
-                        match crate::db::models::get_song_paths(&self.pool, video_id).await {
-                            Ok(Some((video_path, audio_path))) => {
-                                if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
-                                    // Push the previous video to the
-                                    // per-playlist history stack before
-                                    // overwriting `current_video_id`.
-                                    if let Some(prev) = pp.current_video_id {
-                                        pp.history.push_back(prev);
-                                        while pp.history.len() > PREVIOUS_HISTORY_CAPACITY {
-                                            pp.history.pop_front();
-                                        }
-                                    }
-                                    pp.current_video_id = Some(video_id);
-                                    pp.state = PlayState::Playing { video_id };
-                                    info!(
-                                        playlist_id, video_id,
-                                        %video_path, %audio_path,
-                                        "sent Play command"
-                                    );
-                                    // #217 addendum 3: even the same video gets
-                                    // a new title clock, at its new Started.
-                                    pp.begin_play(0);
-                                    pp.pipeline.send(PipelineCommand::Play {
-                                        video: video_path.into(),
-                                        audio: audio_path.into(),
-                                        start_position_ms: None,
-                                        part: Default::default(),
-                                    });
-                                    // #229: played once it starts (`song_started`).
-                                    pp.record_on_start = Some(video_id);
-                                    // #229 follow-up: Loop's song after a restart,
-                                    // written after the Play went out.
-                                    crate::playlist::loop_memory::remember_logged(
-                                        &self.pool,
-                                        playlist_id,
-                                        video_id,
-                                    )
-                                    .await;
+                        // A presentation never selects: a song, never an item.
+                        let Some(media) = self.media(playlist_id, video_id, None).await else {
+                            return;
+                        };
+                        if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
+                            // Push the previous video to the per-playlist
+                            // history stack before overwriting
+                            // `current_video_id`.
+                            if let Some(prev) = pp.current_video_id {
+                                pp.history.push_back(prev);
+                                while pp.history.len() > PREVIOUS_HISTORY_CAPACITY {
+                                    pp.history.pop_front();
                                 }
-                                self.resync_after_play(playlist_id).await;
                             }
-                            Ok(None) => {
-                                warn!(
-                                    playlist_id,
-                                    video_id, "video has no sidecar paths (not normalized?)"
-                                );
-                            }
-                            Err(e) => {
-                                warn!(playlist_id, video_id, %e, "failed to get song paths");
-                            }
+                            pp.current_video_id = Some(video_id);
+                            pp.state = PlayState::Playing { video_id };
+                            info!(playlist_id, video_id, ?media, "sent Play command");
+                            // #217 addendum 3: even the same video gets a new
+                            // title clock, at its new Started.
+                            pp.begin_play(0);
+                            pp.pipeline.send(PipelineCommand::Play {
+                                media,
+                                start_position_ms: None,
+                                part: Default::default(),
+                                start_paused: false,
+                            });
+                            // #229: played once it starts (`song_started`).
+                            pp.record_on_start = Some(video_id);
+                            // #229 follow-up: Loop's song after a restart,
+                            // written after the Play went out.
+                            crate::playlist::loop_memory::remember_logged(
+                                &self.pool,
+                                playlist_id,
+                                video_id,
+                            )
+                            .await;
                         }
+                        self.resync_after_play(playlist_id).await;
                     }
                     Ok(None) => {
                         debug!(playlist_id, "no videos available for selection");
@@ -869,36 +864,29 @@ impl PlaybackEngine {
             }
 
             PlayAction::ReplayCurrent => {
-                let mut played = false;
-                if let Some(pp) = self.pipelines.get_mut(&playlist_id)
-                    && let Some(video_id) = pp.current_video_id
-                {
-                    debug!(playlist_id, "replaying current video");
-                    match crate::db::models::get_song_paths(&self.pool, video_id).await {
-                        Ok(Some((video_path, audio_path))) => {
-                            let (start_position_ms, part) = pp.begin_item(pp.part, None);
-                            pp.pipeline.send(PipelineCommand::Play {
-                                video: video_path.into(),
-                                audio: audio_path.into(),
-                                start_position_ms,
-                                part,
-                            });
-                            played = true;
-                        }
-                        Ok(None) => {
-                            warn!(playlist_id, video_id, "no song paths for replay");
-                        }
-                        Err(e) => {
-                            warn!(playlist_id, video_id, %e, "failed to get song paths for replay");
-                        }
-                    }
+                let pp = self.pipelines.get(&playlist_id);
+                let current = pp.and_then(|pp| Some((pp.current_video_id?, pp.part)));
+                let Some((video_id, part)) = current else {
+                    return;
+                };
+                debug!(playlist_id, "replaying current video");
+                let Some(media) = self.media(playlist_id, video_id, part.item).await else {
+                    return;
+                };
+                if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
+                    let (start_position_ms, part) = pp.begin_item(part, None);
+                    pp.pipeline.send(PipelineCommand::Play {
+                        media,
+                        start_position_ms,
+                        part,
+                        start_paused: false,
+                    });
                 }
-                if played {
-                    self.resync_after_play(playlist_id).await;
-                }
+                self.resync_after_play(playlist_id).await;
             }
 
             PlayAction::Pause => {
+                self.leave_page(playlist_id);
                 if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
                     pp.paused_at = pp.current_video_id.map(|v| (v, pp.cached_position_ms));
                     pp.pipeline.send(PipelineCommand::Pause);
@@ -925,6 +913,7 @@ impl PlaybackEngine {
             }
 
             PlayAction::SendBlack => {
+                self.leave_page(playlist_id);
                 if let Some(pp) = self.pipelines.get(&playlist_id) {
                     pp.pipeline.send(PipelineCommand::Stop);
                     debug!(playlist_id, "sent black / stopped pipeline");
@@ -932,6 +921,7 @@ impl PlaybackEngine {
             }
 
             PlayAction::Stop => {
+                self.leave_page(playlist_id);
                 crate::now_playing::global().clear(playlist_id); // #177
                 if let Some(pp) = self.pipelines.get(&playlist_id) {
                     pp.pipeline.send(PipelineCommand::Stop);

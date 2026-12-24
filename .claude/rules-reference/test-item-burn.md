@@ -468,9 +468,7 @@ the pacer's rule, the capture's timing). Run it from the repo checkout's
   (nothing treats the test playlist apart there): a strip the title covers
   fails its reference check and the consensus takes the other bands; a
   picture with every visible strip covered is `no_strip`, its steps
-  `unverified` (one boundary per picture), never clean. Whether a test
-  item should write the wall title at all is open (a follow-up candidate
-  on #272).
+  `unverified` (one boundary per picture), never clean.
 
 ## The post-deploy wall frame gate (#272 lane 2, `e2e/post-deploy-wall-frames.spec.ts`)
 

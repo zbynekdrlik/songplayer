@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>reach</title></head><body><script>
+// Tries every way a page has to open a connection to this PC. The addresses
+// come in the query; the listener behind them counts what arrives.
+const say = (m) => console.log('SPTRIAL:' + JSON.stringify(m));
+const hosts = new URLSearchParams(location.search).get('hosts').split(',');
+const ended = (on, good, bad) => new Promise((done) => {
+  on[good] = () => done('open');
+  on[bad] = () => done('failed');
+  setTimeout(() => done('no answer'), 4000);
+});
+const ways = {
+  fetch: (h) => fetch(`http://${h}/fetch`, {method: 'POST', mode: 'no-cors'}).then(() => 'open', () => 'failed'),
+  image: (h) => { const i = new Image(); const r = ended(i, 'onload', 'onerror'); i.src = `http://${h}/image`; return r; },
+  socket: (h) => ended(new WebSocket(`ws://${h}/socket`), 'onopen', 'onerror'),
+  frame: (h) => { const f = document.createElement('iframe'); const r = ended(f, 'onload', 'onerror'); f.src = `http://${h}/frame`; document.body.append(f); return r; },
+};
+(async () => {
+  for (const host of hosts) for (const way in ways) {
+    say({kind: 'reach', host, way, result: await Promise.race([ways[way](host), new Promise((done) => setTimeout(() => done('no answer'), 4000))])});
+  }
+  say({kind: 'reach_done'});
+})();
+</script></body></html>

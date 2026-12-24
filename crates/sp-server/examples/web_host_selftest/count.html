@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>count</title>
+<body style="margin: 0; background: #000">
+<script>
+  // Each picture is one step lighter than the one before, of eight.
+  let n = 0;
+  const draw = () => {
+    const light = (n % 8) * 36;
+    document.body.style.background = `rgb(${light}, ${light}, ${light})`;
+    n += 1;
+    requestAnimationFrame(draw);
+  };
+  draw();
+</script>

@@ -14,13 +14,9 @@
 
 use crossbeam_channel::Sender;
 use std::thread;
-// #196: PathBuf is referenced only by the cfg(windows) DecodeResult::NewPlay
-// AND by the `#[path]`-included test module (via `super::*`). Gate the import
-// to `any(windows, test)` so it is present in both, but not in the Linux
-// non-test lib build where it would be unused.
-#[cfg(any(windows, test))]
-use std::path::PathBuf;
 
+#[cfg(windows)]
+use crate::playback::media::Media;
 #[cfg(windows)]
 use crate::playback::paced_output::{InstalledBus, PipelineOutput};
 #[cfg(windows)]
@@ -231,43 +227,37 @@ fn run_loop_windows(
             }
 
             Ok(PipelineCommand::Play {
-                video,
-                audio,
+                media,
                 start_position_ms,
                 part,
+                start_paused,
             }) => {
                 info!(
                     playlist_id,
                     prev_paused = paused,
-                    ?video,
-                    ?audio,
+                    ?media,
                     start_position_ms,
                     ?part,
-                    "pipeline: Play received (paused -> false)"
+                    start_paused,
+                    "pipeline: Play received (paused -> start_paused)"
                 );
                 // Inner loop: decode current song; on NewPlay, restart decode
-                // with the new pair. Breaks out to outer loop on Ended/Stopped/
+                // with the new one. Breaks out to outer loop on Ended/Stopped/
                 // Error; returns true on Shutdown.
-                let mut current_video = video;
-                let mut current_audio = audio;
+                let mut current = media;
                 // `start_position_ms` and `part` only apply to the first song
                 // of this Play; a NewPlay brings its own.
                 let mut current_start = (start_position_ms, part);
+                let mut opens_paused = start_paused;
                 let shutdown_requested = loop {
-                    info!(
-                        ?current_video,
-                        ?current_audio,
-                        playlist_id,
-                        "starting playback"
-                    );
-                    paused = false;
+                    info!(?current, playlist_id, "starting playback");
+                    paused = opens_paused;
 
                     let decode_result = crate::playback::pipeline_paced::decode_and_send_paced(
                         &cmd_rx,
                         &mut output,
                         &mut pacer,
-                        &current_video,
-                        &current_audio,
+                        &current,
                         &event_tx,
                         playlist_id,
                         &mut paused,
@@ -299,18 +289,18 @@ fn run_loop_windows(
                             break true;
                         }
                         DecodeResult::NewPlay {
-                            video: new_v,
-                            audio: new_a,
+                            media: new_media,
                             start: new_start,
+                            start_paused: new_paused,
                         } => {
-                            info!(?new_v, ?new_a, playlist_id, "switching to new song");
+                            info!(?new_media, playlist_id, "switching to new song");
                             // #378: a tap during a slideshow crossfades too;
                             // #391: any switch between presentation items
                             // keeps the old picture up to the new one's first.
                             pacer.end_scope(ScopeEnd::Replaced(&new_start.1));
-                            current_video = new_v;
-                            current_audio = new_a;
+                            current = new_media;
                             current_start = new_start;
+                            opens_paused = new_paused;
                             continue;
                         }
                         DecodeResult::Error(msg) => {
@@ -376,10 +366,10 @@ pub(crate) enum DecodeResult {
     Shutdown,
     /// A new Play command arrived mid-playback.
     NewPlay {
-        video: PathBuf,
-        audio: PathBuf,
+        media: Media,
         /// Its start position and its item's points (#376).
         start: (Option<u64>, sp_core::presentation_trim::Part),
+        start_paused: bool,
     },
     /// Decoder error.
     Error(String),

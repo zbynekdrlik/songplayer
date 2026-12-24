@@ -155,6 +155,8 @@ pub struct AudioStage {
     /// The session's start target, the floor a grown target shrinks back to
     /// ([`SharePath::start_target_s`]).
     floor_target_s: f64,
+    /// The most it grows to: [`MAX_TARGET_S`], less for a web page.
+    most_target_s: f64,
     last_underrun_s: f64,
     last_shrink_s: f64,
     underruns: u64,
@@ -195,6 +197,7 @@ impl AudioStage {
             state: StageState::Idle,
             target_s: BASE_TARGET_S,
             floor_target_s: BASE_TARGET_S,
+            most_target_s: MAX_TARGET_S,
             last_underrun_s: 0.0,
             last_shrink_s: 0.0,
             underruns: 0,
@@ -225,6 +228,19 @@ impl AudioStage {
     /// counters are kept). `Err` when the converter refuses the rate (the
     /// stage stays as it was).
     pub fn start_on(&mut self, rate_hz: u32, epoch: u64, path: SharePath) -> Result<(), String> {
+        self.start_at(rate_hz, epoch, path.start_target_s(), MAX_TARGET_S)
+    }
+
+    /// [`AudioStage::start_on`] with the start target itself and the most it
+    /// may grow to, s (#415: a web page's sound comes from this PC, so its
+    /// buffer is short, and its pictures can wait only so long for it).
+    pub fn start_at(
+        &mut self,
+        rate_hz: u32,
+        epoch: u64,
+        target_s: f64,
+        most_s: f64,
+    ) -> Result<(), String> {
         let conv = Converter::drifting(
             rate_hz,
             PROGRAM_RATE,
@@ -239,8 +255,9 @@ impl AudioStage {
         self.epoch = epoch;
         self.controller = controller();
         self.state = StageState::Buffering;
-        self.floor_target_s = path.start_target_s();
+        self.floor_target_s = target_s;
         self.target_s = self.floor_target_s;
+        self.most_target_s = most_s;
         self.envelope = ArrivalClock::default();
         self.lag = LagFilter::default();
         Ok(())
@@ -433,7 +450,7 @@ impl AudioStage {
             && !resumed
             && playout.frames() >= need
         {
-            self.target_s = grown_target(self.target_s, now_s - since_s);
+            self.target_s = grown_target(self.target_s, now_s - since_s).min(self.most_target_s);
             self.state = StageState::Refilling {
                 since_s,
                 resumed: true,

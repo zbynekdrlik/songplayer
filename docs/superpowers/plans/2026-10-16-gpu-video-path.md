@@ -424,9 +424,9 @@ That is ≈ 240 MB of ring at 4K, plus MF's decoder pool (~9–17 surfaces). §8
 | Producer device lost | `DXGI_ERROR_DEVICE_REMOVED` at copy, or `WAIT_ABANDONED` | Ring dropped; reader reopens in software for the song; the next song rebuilds the device after a 30 s backoff | missing frames drawn as black, ≤ queue depth |
 | Compositor device lost | existing (`lose_device`) | Rebuild; ring slots reopened lazily; NDI repeats meanwhile | counted, as today |
 | Ring exhausted | `RING_WAIT` bound | Decode error → fallback gate | counted |
-| VRAM budget exceeded | `IDXGIAdapter3::QueryVideoMemoryInfo` | New GPU opens refused → software (P4) | counted |
+| VRAM budget exceeded | `IDXGIAdapter3::QueryVideoMemoryInfo` | Asked at each song's open; no room for the ring and a decoder → that song in software (P4) | counted (`vram_refusals`) |
 | No Store VP9/AV1 extension | the open fails in both modes | Existing open-failure handling (#229); the FFmpeg backend is the named remedy | — |
-| 10-bit | decoder format P010 | P010 ring slot + R16 views (P4) | none |
+| 10-bit | the ring refuses P010 (`RingSourceFormat`) | Software for the song. No file needs P010: downloads are SDR, uploads H.264 (#279, design of 24.12.2026) | as a decode error |
 
 ### 5.9 Settings and API
 
@@ -446,7 +446,6 @@ That is ≈ 240 MB of ring at 4K, plus MF's decoder pool (~9–17 surfaces). §8
 - **`GET /api/v1/program` → `ndi`:** `{source, delay_slots: 1, repeats, readback_late, fourcc: "UYVY"}`.
 - **`GET /api/v1/status.video_decode.pipelines[]`:** `{playlist_id, decoding, path: gpu|software|none, codec, width, height, ring{slots, in_use, waits, copy_us_p99, vram_mb}}`. It also exposes stray decoding pipelines (the 11-playlists finding, comment 6214465904).
 - **Logs:** one INFO per song (path, codec, size, ring); WARN on a fallback and on an abandoned slot.
-- **Health bar:** an amber `Video: CPU dekódovanie (<codec>)` while the on-program source decodes in software.
 - **The one number to read on the box:** `gpu.upload_mb_s` = 0 with a hardware-decodable song on program.
 
 ### 5.11 Invariants kept (R4)
@@ -653,13 +652,13 @@ Order: the NDI readback must exist before decode may stay on the GPU. Otherwise 
 
 ### P3b: preview from GPU frames
 
-- `PreviewStage` (640×360 aspect-fit, UYVY→NV12 or a UYVY encoder input), only when a tap wants a picture.
+- The ring's writer draws each picture small (at most 640×360, NV12) under the slot's key, only while a tap wants pictures (#279, the design comment of 24.12.2026; it replaces §5.7's `PreviewStage`).
 - The PP preview gate (`post-deploy-pp-preview.spec.ts`) passes with `gpu`.
 - **Wall:** no regression with the preview open (A/B viewer on and off).
 
 ### P4: robustness and rollout
 
-- Producer device loss (abandoned slots, rebuild backoff), the VRAM budget guard, P010 slots, the HDR flag, the health segment, the post-deploy gates (§6).
+- Producer device loss (abandoned slots, rebuild backoff), the VRAM budget guard, the post-deploy gates (§6).
 - The `video_decode` default becomes `gpu` on SNV, then on PP.
 - **Wall:** the 72 h monitor on both sites.
 

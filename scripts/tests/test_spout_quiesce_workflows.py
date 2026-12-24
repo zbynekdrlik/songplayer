@@ -126,6 +126,7 @@ def test_every_shape_of_a_kill_a_stop_and_a_start_is_read():
     ]
     others = [
         'taskkill /F /IM "sp-audio-host.exe" 2>&1 | Out-Null',
+        'taskkill /F /IM "sp-web-host.exe" 2>&1 | Out-Null',
         'taskkill /F /IM "CLIProxyAPI.exe" 2>&1 | Out-Null',
         "Stop-Process -Name sp-audio-host -Force",
         "Get-Process SongPlayer -ErrorAction SilentlyContinue",

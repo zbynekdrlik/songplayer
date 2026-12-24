@@ -2,9 +2,10 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 
 // #415: a web page as an item of a presentation: offered only when the
 // server says it can show one (`web_host`), added and changed in the editor
-// under the tiles, refused on the page with the reason. Until a page host
-// exists the operator sees no way to add one, and a page prepared through
-// the API reads that it cannot be played yet. Zero console errors is each
+// under the tiles, refused on the page with the reason. Without a page host
+// the operator sees no way to add one, and a page prepared through
+// the API reads that it cannot be played yet. A page played or opened is
+// worked with in the Player: `presentation-web-live.spec.ts`. Zero console errors is each
 // test's last assertion.
 
 const ALLOWED_CONSOLE = [
@@ -39,6 +40,7 @@ type WebPage = {
   zoom_percent: number;
   gain_db: number;
   keep_loaded: boolean;
+  css: string;
 };
 type Item = { id: number; video_id: number; kind: string; title: string; web_page?: WebPage };
 
@@ -49,6 +51,7 @@ const SLIDO: WebPage = {
   zoom_percent: 100,
   gain_db: 0,
   keep_loaded: false,
+  css: "",
 };
 
 async function stored(request: APIRequestContext): Promise<Item[]> {
@@ -162,9 +165,10 @@ for (const [label, size] of [
     await page.getByTestId("presentation-web-zoom").fill("150");
     await page.getByTestId("presentation-web-gain").fill("-4,5");
     await page.getByTestId("presentation-web-keep").check();
+    await page.getByTestId("presentation-web-css").fill("body {\n  zoom: 115%;\n}\n");
     await page.getByTestId("presentation-web-save").click();
     await expect(editor).toHaveCount(0);
-    const changed = { ...SLIDO, height: 700, zoom_percent: 150, gain_db: -4.5, keep_loaded: true };
+    const changed = { ...SLIDO, height: 700, zoom_percent: 150, gain_db: -4.5, keep_loaded: true, css: "body {\n  zoom: 115%;\n}" };
     expect((await stored(request))[0].web_page).toEqual(changed);
 
     // Opened again it shows what is stored; "Zrušiť" changes nothing.

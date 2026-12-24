@@ -12,6 +12,8 @@ use crate::audio_fx::{GAIN_MAX_DB, GAIN_MIN_DB};
 
 /// The longest address.
 pub const MAX_URL_CHARS: usize = 2_048;
+/// The longest CSS.
+pub const MAX_CSS_CHARS: usize = 8_000;
 /// The smallest page.
 pub const MIN_WIDTH: u32 = 320;
 pub const MIN_HEIGHT: u32 = 180;
@@ -38,6 +40,9 @@ pub struct WebPage {
     /// Never closed to make room for another page.
     #[serde(default)]
     pub keep_loaded: bool,
+    /// Rules over the page's own.
+    #[serde(default)]
+    pub css: String,
 }
 
 fn default_width() -> u32 {
@@ -62,6 +67,7 @@ impl Default for WebPage {
             zoom_percent: default_zoom(),
             gain_db: 0.0,
             keep_loaded: false,
+            css: String::new(),
         }
     }
 }
@@ -82,6 +88,7 @@ pub enum WebPageError {
     Size,
     Zoom,
     Gain,
+    Css,
 }
 
 impl WebPageError {
@@ -96,6 +103,7 @@ impl WebPageError {
             Self::Size => "Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.",
             Self::Zoom => "Zväčšenie je 25 až 500 %.",
             Self::Gain => "Hlasitosť je −30 až +12 dB.",
+            Self::Css => "CSS má najviac 8000 znakov a nesmie obsahovať @import.",
         }
     }
 }
@@ -116,7 +124,14 @@ impl WebPage {
         if !(GAIN_MIN_DB..=GAIN_MAX_DB).contains(&self.gain_db) {
             return Err(WebPageError::Gain);
         }
-        Ok(Self { url, ..self })
+        let css = self.css.trim().to_string();
+        let typed = |c: char| !c.is_control() || c.is_whitespace();
+        // A sheet that is made by a script leaves an import out without a word.
+        let imports = css.to_ascii_lowercase().contains("@import");
+        if css.chars().count() > MAX_CSS_CHARS || !css.chars().all(typed) || imports {
+            return Err(WebPageError::Css);
+        }
+        Ok(Self { url, css, ..self })
     }
 }
 
@@ -153,6 +168,7 @@ pub struct Typed {
     pub zoom: String,
     pub gain: String,
     pub keep_loaded: bool,
+    pub css: String,
 }
 
 impl From<&WebPage> for Typed {
@@ -164,6 +180,7 @@ impl From<&WebPage> for Typed {
             zoom: page.zoom_percent.to_string(),
             gain: page.gain_db.to_string(),
             keep_loaded: page.keep_loaded,
+            css: page.css.clone(),
         }
     }
 }
@@ -187,10 +204,38 @@ impl Typed {
                     .parse()
                     .map_err(|_| WebPageError::Gain)?,
                 keep_loaded: self.keep_loaded,
+                css: self.css.clone(),
             }
             .checked()
         };
         page().map_err(WebPageError::text)
+    }
+}
+
+/// #415: the page a presentation plays, on its row of `GET
+/// /api/v1/ndi/health` (`state`, `reason`: as on `GET /api/v1/web-pages`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayingPage {
+    pub item_id: i64,
+    pub state: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// What the dashboard says of a page that is not there; `None` once it is.
+/// `closed`, `waiting` and `lost` are the operator's view: its server closed it,
+/// another page is in the hand, or the line broke.
+pub fn page_note(state: &str, reason: Option<&str>) -> Option<String> {
+    match state {
+        "loading" => Some(reason.unwrap_or("Stránka sa načítava…").to_string()),
+        "failed" => Some(format!(
+            "{} Skúsi sa znova.",
+            reason.unwrap_or("Stránka sa nenačítala.")
+        )),
+        "crashed" => Some("Stránka spadla, načíta sa znova.".to_string()),
+        "closed" | "waiting" => reason.map(str::to_string),
+        "lost" => Some("Spojenie sa prerušilo, skúša sa znova…".to_string()),
+        _ => None,
     }
 }
 

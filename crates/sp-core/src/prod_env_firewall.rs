@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 pub const DANTE_LEG_GROUP: &str = "dstack Dante leg";
 
 /// The rules of [`DANTE_LEG_GROUP`] by `DisplayName`, as dstack v0.6.295+'s
-/// `dante-leg.ps1` (`Get-DanteLegRules`, read at v0.6.326) creates them, in
+/// `dante-leg.ps1` (`Get-DanteLegRules`, read at v1.0.1) creates them, in
 /// its order, every one an enabled Block rule bound to the Dante adapter
 /// alone (#401: v0.6.295 added `UDP out` and `UDP out, from Dante's ports`,
 /// dstack#609's allow list). The in-process check and

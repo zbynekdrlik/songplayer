@@ -372,7 +372,7 @@ fn uyvy_readback(b: &Device) -> ProbeStep {
 }
 
 /// The adapter's local video memory, from `device`'s adapter.
-fn vram_of(device: &ID3D11Device) -> Result<Vram, ProbeError> {
+pub(super) fn vram_of(device: &ID3D11Device) -> Result<Vram, ProbeError> {
     let dxgi: IDXGIDevice = device
         .cast()
         .map_err(|e| ProbeError::failed("IDXGIDevice", code(&e)))?;

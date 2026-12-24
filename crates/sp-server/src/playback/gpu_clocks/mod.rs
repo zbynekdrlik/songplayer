@@ -189,13 +189,20 @@ pub fn start(
 /// Starts the helper next to SongPlayer's exe.
 #[cfg_attr(test, mutants::skip)] // platform wiring; `link::start` is tested
 fn launch_helper(owed: bool) -> Result<Started, String> {
+    start_host(&wire::helper_args(owed))
+}
+
+/// Starts a helper of its own, `sp-audio-host.exe` with `args`, next to
+/// SongPlayer's exe (#414: the wall check's NVAPI helper too).
+#[cfg_attr(test, mutants::skip)] // platform wiring; `link::start` is tested
+pub(crate) fn start_host(args: &[&str]) -> Result<Started, String> {
     let exe = std::env::current_exe().map_err(|e| format!("SongPlayer's own exe path: {e}"))?;
     let host = host_exe_beside(&exe);
     if !host.is_file() {
         return Err(missing_exe(&host));
     }
     let mut command = std::process::Command::new(host);
-    command.args(wire::helper_args(owed));
+    command.args(args);
     link::start(command)
 }
 

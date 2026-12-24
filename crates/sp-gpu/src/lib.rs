@@ -99,11 +99,15 @@
 //! decoded picture into a slot of it (`ProducerGpu::copy_from`, Windows;
 //! off Windows it cannot be built). [`RingStats`] carries the copies'
 //! p99 and the slots' VRAM.
+//!
+//! #415: `PageReader` (Windows) reads a web page's shared texture as NV12
+//! ([`page`]).
 
 mod adapter;
 mod color;
 mod composition;
 mod error;
+pub mod page;
 mod picture;
 pub mod probe;
 mod quad;
@@ -112,6 +116,7 @@ pub mod reference;
 mod residency;
 mod ring;
 pub mod ring_state;
+pub mod small;
 mod spout;
 mod spout_lock;
 pub mod spout_state;
@@ -141,9 +146,9 @@ pub use picture::{MAX_PICTURE_SIDE, Nv12Picture, PictureError, Plane, Planes};
 pub use quad::{QUAD_CONSTANTS_BYTES, QuadConstants, ndc_rect, uv_in_texture, uv_rect};
 pub use readback::{mapped_len, texel_bytes, unpad_rows, unpad_rows_into};
 pub use residency::{Resident, Upload, swap_slots, upload_for};
+pub use ring::{COPY_WINDOW, FakeRing, GpuFrame, RingStats, SmallRead};
 #[doc(hidden)]
-pub use ring::FAKE_HANDLE_BASE;
-pub use ring::{COPY_WINDOW, FakeRing, GpuFrame, RingStats};
+pub use ring::{FAKE_HANDLE_BASE, FAKE_SMALL};
 pub use ring_state::{RING_CAPACITY, RING_WAIT, RingFormat, SizeClass, SlotKey};
 pub use spout::{
     NAME_SLOT_LEN, SENDER_NAMES_MAP, SHARED_TEXTURE_INFO_LEN, SPOUT_FHD_SENDER_NAME,
@@ -167,7 +172,7 @@ pub use stub::{
 };
 #[cfg(windows)]
 pub use win::{
-    Compositor, ListSentinel, PictureRing, ProducerGpu, SpoutSender, VblankTracker, VideoDevice,
-    adapters, mutex_holder, probe_gpu, probe_on_listed_adapter, probe_warp, read_shared_texture,
-    spout_list_holder, spout_sender_info, spout_sender_names,
+    Compositor, ListSentinel, PageReader, PictureRing, ProducerGpu, SpoutSender, VblankTracker,
+    VideoDevice, adapters, mutex_holder, probe_gpu, probe_on_listed_adapter, probe_warp,
+    read_shared_texture, spout_list_holder, spout_sender_info, spout_sender_names,
 };

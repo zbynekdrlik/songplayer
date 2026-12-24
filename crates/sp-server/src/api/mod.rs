@@ -34,6 +34,8 @@ pub mod test_item; // #228: /api/v1/test-item (camera-box's measurement clip as 
 pub mod ui_usage; // #256: POST /api/v1/ui-usage + GET /api/v1/ui-usage/summary (the usage log)
 pub mod video_upgrade; // #223 S11: POST /api/v1/video-upgrade (one song's in-place upgrade)
 pub mod videos;
+pub mod web_page_view; // #415: a page live in the operator's browser
+pub mod web_pages; // #415: the loaded web pages: status, open, input
 pub mod websocket;
 pub mod youtube_probe; // #232: POST /api/v1/youtube/probe (the live YouTube gate)
 
@@ -172,6 +174,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         )
         // #259: the LED wall report (Arena's own output setup vs the box)
         .route("/api/v1/wall", axum::routing::get(routes_status::wall))
+        .route(
+            "/api/v1/crash-restarts",
+            axum::routing::get(crate::crash_restarts::get),
+        )
         // #256: the dashboard's usage log (its batches, and their summary)
         .route(
             "/api/v1/blocked",
@@ -442,6 +448,32 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/presentations/{id}/items/{item}/web-page",
             axum::routing::put(presentations::set_web_page),
         )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/web-page/open",
+            axum::routing::post(web_pages::open),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/web-page/input",
+            axum::routing::post(web_pages::input),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/web-page/view.ws",
+            axum::routing::get(web_page_view::view),
+        )
+        .route(
+            // #415: a computer over NDI as an item
+            "/api/v1/presentations/{id}/ndi-inputs",
+            axum::routing::post(presentations::add_ndi_input),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/ndi-input",
+            axum::routing::put(presentations::set_ndi_input),
+        )
+        .route(
+            "/api/v1/ndi/sources",
+            axum::routing::get(presentations::ndi_sources),
+        )
+        .route("/api/v1/web-pages", axum::routing::get(web_pages::status))
         .route(
             "/api/v1/presentations/{id}/order",
             axum::routing::put(presentations::reorder),

@@ -13,16 +13,20 @@ pub fn thumb_url(presentation: i64, item: i64, video_id: i64) -> String {
 /// `presentation_items.item_kind`, `sp-server`'s `presentation::store`).
 pub const WEB: &str = "web";
 
+/// #415: the kind of an item that is a computer sending NDI (never stored
+/// there either).
+pub const NDI: &str = "ndi";
+
 /// Whether an item of `kind` stands until the next one: no length, no place
 /// to seek to, no start, end or fade of its own.
 pub fn stands(kind: &str) -> bool {
-    matches!(kind, "image" | WEB)
+    matches!(kind, "image" | WEB | NDI)
 }
 
 /// Whether an item of `kind` has a thumbnail: a sound's picture is black, a
-/// page has no file.
+/// page and an NDI input have no file.
 pub fn has_thumb(kind: &str) -> bool {
-    !matches!(kind, "audio" | WEB)
+    !matches!(kind, "audio" | WEB | NDI)
 }
 
 /// Why an item that cannot be played now waits.
@@ -41,6 +45,7 @@ pub fn kind_sk(kind: &str) -> &'static str {
         "audio" => "zvuk",
         "youtube" => "YouTube",
         WEB => "webová stránka",
+        NDI => "vstup NDI",
         _ => "",
     }
 }
@@ -53,6 +58,7 @@ pub fn kind_badge(kind: &str) -> &'static str {
         "audio" => "ZVUK",
         "youtube" => "YOUTUBE",
         WEB => "WEB",
+        NDI => "NDI",
         _ => "",
     }
 }
@@ -63,6 +69,7 @@ pub fn kind_sign(kind: &str) -> &'static str {
         "audio" => "♪",
         "image" => "▣",
         WEB => "www",
+        NDI => "ndi",
         _ => "▶",
     }
 }

@@ -34,16 +34,12 @@ fn run_loop_stub(
                 break;
             }
             Ok(PipelineCommand::Play {
-                video,
-                audio,
+                media,
                 start_position_ms: _,
                 part: _,
+                start_paused: _,
             }) => {
-                warn!(
-                    ?video,
-                    ?audio,
-                    "video decode not available on this platform"
-                );
+                warn!(?media, "video decode not available on this platform");
                 // #229: the Play's one answer, in order (`PlayAnswers`).
                 let _ = event_tx.send((
                     playlist_id,

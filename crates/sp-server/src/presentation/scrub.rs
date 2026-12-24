@@ -61,7 +61,7 @@ async fn files_of(pool: &SqlitePool, video_id: i64) -> Result<Option<Files>, Str
          AND NOT EXISTS (SELECT 1 FROM presentation_items i \
                          WHERE i.video_id = videos.id AND i.item_kind IN ('audio', 'image')) \
          AND ",
-        super::store::not_web_page!("videos.id"), // #415
+        super::store::is_a_file!("videos.id"), // #415
     ))
     .bind(video_id)
     .fetch_optional(pool)

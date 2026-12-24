@@ -6,44 +6,61 @@
 //! - Its items are V47 rows, numbered 0.. by `position` with no gap: an add
 //!   goes last, a move renumbers, a removal closes the gap.
 //! - #415: an item with a V55 `web_page_id` IS a web page (kind `web`),
-//!   whatever its `item_kind` column reads: [`is_web_page`] and the two SQL
-//!   fragments beside it are the only places that say so. Its `videos` row
-//!   names no file, so what opens a file refuses it.
+//!   whatever its `item_kind` column reads, and one with a V56 `ndi_input_id`
+//!   an NDI input (kind `ndi`, `ndi.rs`): [`is_web_page`] and the two SQL
+//!   fragments beside it are the only places that say so. Their `videos` rows
+//!   name no file, so what opens a file refuses them.
 
 use serde::Serialize;
 use sp_core::fit::Place;
+use sp_core::ndi_item::NdiItem;
 use sp_core::presentation_trim::{Part, Trim, place_name, place_of_name};
-use sp_core::presentation_view::WEB;
+use sp_core::presentation_view::{NDI, WEB};
 use sp_core::web_page::WebPage;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::PRESENTATION_KIND;
+use super::ndi::ndi_of;
 
 /// #415: SQL, true for a video row (its id column named) that is no web
-/// page: the ONE rule, spliced where a file is opened or downloaded.
-macro_rules! not_web_page {
+/// page and no NDI input: the ONE rule, spliced where a file is opened or downloaded.
+macro_rules! is_a_file {
     ($video_id:literal) => {
         concat!(
             "NOT EXISTS (SELECT 1 FROM presentation_items web WHERE web.video_id = ",
             $video_id,
-            " AND web.web_page_id IS NOT NULL)"
+            " AND (web.web_page_id IS NOT NULL OR web.ndi_input_id IS NOT NULL))"
         )
     };
 }
-pub(crate) use not_web_page;
+pub(crate) use is_a_file;
 
 /// #415: SQL, the kind of item `i` (`presentation_items i`); V47's CHECK
-/// keeps `web` out of the column.
+/// keeps `web` and `ndi` out of the column.
 macro_rules! item_kind {
     () => {
-        "CASE WHEN i.web_page_id IS NOT NULL THEN 'web' ELSE i.item_kind END"
+        "CASE WHEN i.web_page_id IS NOT NULL THEN 'web' \
+         WHEN i.ndi_input_id IS NOT NULL THEN 'ndi' ELSE i.item_kind END"
     };
 }
 pub(crate) use item_kind;
 
 /// #415: whether `video_id` is a web page: it has no file to open.
 pub async fn is_web_page(pool: &SqlitePool, video_id: i64) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(concat!("SELECT NOT ", not_web_page!("?")))
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM presentation_items \
+         WHERE video_id = ? AND web_page_id IS NOT NULL)",
+    )
+    .bind(video_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// #415: whether `video_id` is shown as it comes, with no file of its own: a
+/// web page or an NDI input.
+pub async fn is_live(pool: &SqlitePool, video_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(concat!("SELECT NOT ", is_a_file!("?")))
         .bind(video_id)
         .fetch_one(pool)
         .await
@@ -85,6 +102,8 @@ pub struct Item {
     pub fit: &'static str,
     /// #415: a web page's settings (`null` for every other item).
     pub web_page: Option<WebPage>,
+    /// #415: an NDI input's settings (`null` for every other item).
+    pub ndi_input: Option<NdiItem>,
 }
 
 /// #392 gap 3: a stored mode (V53 `presentation_items.fit`); a text the API
@@ -154,6 +173,19 @@ pub async fn is_presentation(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::E
     Ok(kind.as_deref() == Some(PRESENTATION_KIND))
 }
 
+/// #415: the settings in a row with the columns of `web_pages`.
+pub(crate) fn web_page_of(r: &SqliteRow, url: String) -> Result<WebPage, sqlx::Error> {
+    Ok(WebPage {
+        url,
+        width: r.try_get("width")?,
+        height: r.try_get("height")?,
+        zoom_percent: r.try_get("zoom_percent")?,
+        gain_db: r.try_get("gain_db")?,
+        keep_loaded: r.try_get("keep_loaded")?,
+        css: r.try_get("css")?,
+    })
+}
+
 /// Presentation `id`'s items, in order.
 pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error> {
     let rows = sqlx::query(concat!(
@@ -162,9 +194,12 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
         " AS kind, i.title, i.source_name, \
                 v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms, \
                 i.xfade_ms, i.end_hold, i.fit, \
-                w.url, w.width, w.height, w.zoom_percent, w.gain_db, w.keep_loaded \
+                w.url, w.width, w.height, w.zoom_percent, w.gain_db, w.keep_loaded, w.css, \
+                n.source, n.crop_left, n.crop_top, n.crop_right, n.crop_bottom, \
+                n.gain_db AS ndi_gain_db, n.vban_stream, n.vban_from, n.vban_port \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          LEFT JOIN web_pages w ON w.id = i.web_page_id \
+         LEFT JOIN ndi_inputs n ON n.id = i.ndi_input_id \
          WHERE i.playlist_id = ? ORDER BY i.position, i.id",
     ))
     .bind(id)
@@ -173,16 +208,10 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
     rows.iter()
         .map(|r| {
             let web_page = match r.try_get::<Option<String>, _>("url")? {
-                Some(url) => Some(WebPage {
-                    url,
-                    width: r.try_get("width")?,
-                    height: r.try_get("height")?,
-                    zoom_percent: r.try_get("zoom_percent")?,
-                    gain_db: r.try_get("gain_db")?,
-                    keep_loaded: r.try_get("keep_loaded")?,
-                }),
+                Some(url) => Some(web_page_of(r, url)?),
                 None => None,
             };
+            let ndi_input = ndi_of(r)?;
             Ok(Item {
                 id: r.try_get("id")?,
                 video_id: r.try_get("video_id")?,
@@ -191,9 +220,10 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
                 title: r.try_get("title")?,
                 source_name: r.try_get("source_name")?,
                 duration_ms: r.try_get("duration_ms")?,
-                ready: match web_page {
-                    Some(_) => super::web_host::available(),
-                    None => r.try_get("ready")?,
+                ready: match (&web_page, &ndi_input) {
+                    (Some(_), _) => crate::web_host::available(),
+                    (None, Some(_)) => true,
+                    (None, None) => r.try_get("ready")?,
                 },
                 trim: trim((r.try_get("start_ms")?, r.try_get("end_ms")?)),
                 fade_ms: r.try_get("fade_ms")?,
@@ -201,6 +231,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
                 end_hold: r.try_get("end_hold")?,
                 fit: place_name(stored_place(r.try_get("fit")?)),
                 web_page,
+                ndi_input,
             })
         })
         .collect()
@@ -246,8 +277,8 @@ pub async fn add_web_page(
 ) -> Result<(i64, i64), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let page_id: i64 = sqlx::query_scalar(
-        "INSERT INTO web_pages (url, width, height, zoom_percent, gain_db, keep_loaded) \
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO web_pages (url, width, height, zoom_percent, gain_db, keep_loaded, css) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&page.url)
     .bind(page.width)
@@ -255,6 +286,7 @@ pub async fn add_web_page(
     .bind(page.zoom_percent)
     .bind(page.gain_db)
     .bind(page.keep_loaded)
+    .bind(&page.css)
     .fetch_one(&mut *tx)
     .await?;
     let video_id: i64 = sqlx::query_scalar(
@@ -286,7 +318,7 @@ pub async fn set_web_page(
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE web_pages SET url = ?, width = ?, height = ?, zoom_percent = ?, gain_db = ?, \
-         keep_loaded = ? WHERE id = \
+         keep_loaded = ?, css = ? WHERE id = \
          (SELECT web_page_id FROM presentation_items WHERE id = ? AND playlist_id = ?)",
     )
     .bind(&page.url)
@@ -295,6 +327,7 @@ pub async fn set_web_page(
     .bind(page.zoom_percent)
     .bind(page.gain_db)
     .bind(page.keep_loaded)
+    .bind(&page.css)
     .bind(item)
     .bind(id)
     .execute(pool)
@@ -302,16 +335,16 @@ pub async fn set_web_page(
     Ok(done.rows_affected() == 1)
 }
 
-/// #415: delete the pages no item has any more (an item removed, or gone
+/// #415: delete the pages and the NDI inputs no item has any more (an item removed, or gone
 /// with its playlist).
-pub(crate) async fn drop_unused_web_pages(db: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+pub(crate) async fn drop_unused_settings(db: &mut SqliteConnection) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM web_pages WHERE NOT EXISTS \
          (SELECT 1 FROM presentation_items WHERE web_page_id = web_pages.id)",
     )
-    .execute(db)
+    .execute(&mut *db)
     .await?;
-    Ok(())
+    super::ndi::drop_unused(db).await
 }
 
 /// Number `order`'s items 0.. in that order (it must name every item of
@@ -404,8 +437,8 @@ pub async fn part_of(
     let show = super::slideshow::get(pool, id).await?.unwrap_or_default();
     let part = match kind.as_str() {
         // #378: a photo is one picture that stands for its hold; so does a
-        // web page (#415: it has no end of its own).
-        "image" | WEB => Part {
+        // web page or an NDI input (#415: neither has an end of its own).
+        "image" | WEB | NDI => Part {
             trim: Trim {
                 start_ms: None,
                 end_ms: Some(show.photo_ms(super::convert::STILL_MS)),
@@ -586,7 +619,7 @@ pub async fn remove(pool: &SqlitePool, id: i64, item: i64) -> Result<bool, sqlx:
     .bind(position)
     .execute(&mut *tx)
     .await?;
-    drop_unused_web_pages(&mut tx).await?;
+    drop_unused_settings(&mut tx).await?;
     tx.commit().await?;
     Ok(true)
 }
