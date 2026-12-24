@@ -1,38 +1,22 @@
-//! V57 (#415): the two settings leave the table; every other setting stays.
+//! V57 (#415): `ndi_inputs`' VBAN sound.
 
 use crate::db::create_memory_pool;
 use crate::db::test_helpers::{apply_first_n, apply_upto};
 
+/// An input made before V57 keeps NDI's own sound.
 #[tokio::test]
-async fn v57_deletes_the_ndi_input_settings_and_keeps_the_rest() {
+async fn v57_leaves_an_input_of_today_its_own_sound() {
     let pool = create_memory_pool().await.unwrap();
     apply_first_n(&pool, 56).await;
-    sqlx::query("DELETE FROM settings")
-        .execute(&pool)
-        .await
-        .unwrap();
-    for (key, value) in [
-        ("ndi_input_enabled", "true"),
-        ("ndi_input_source", "CG-OBS (manual)"),
-        ("ndi_input", "kept"),
-        ("program_source", "4"),
-    ] {
-        sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?)")
-            .bind(key)
-            .bind(value)
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
+    let sql = "INSERT INTO ndi_inputs (source, crop_left, crop_top, crop_right, crop_bottom, \
+               gain_db) VALUES ('A (b)', 0, 0, 0, 0, 0)";
+    sqlx::query(sql).execute(&pool).await.unwrap();
     apply_upto(&pool, 57).await;
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT key, value FROM settings ORDER BY key")
-            .fetch_all(&pool)
+    let row: (String, Option<String>, Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT source, vban_stream, vban_from, vban_port FROM ndi_inputs")
+            .fetch_one(&pool)
             .await
             .unwrap();
-    let kept = |key: &str, value: &str| (key.to_string(), value.to_string());
-    assert_eq!(
-        rows,
-        [kept("ndi_input", "kept"), kept("program_source", "4")]
-    );
+    assert_eq!(row, ("A (b)".to_string(), None, None, None));
+    assert!(crate::db::MIGRATIONS.last().unwrap().0 >= 57);
 }

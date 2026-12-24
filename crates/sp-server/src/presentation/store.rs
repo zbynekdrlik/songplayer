@@ -173,6 +173,7 @@ pub(crate) fn web_page_of(r: &SqliteRow, url: String) -> Result<WebPage, sqlx::E
         zoom_percent: r.try_get("zoom_percent")?,
         gain_db: r.try_get("gain_db")?,
         keep_loaded: r.try_get("keep_loaded")?,
+        css: r.try_get("css")?,
     })
 }
 
@@ -184,9 +185,9 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
         " AS kind, i.title, i.source_name, \
                 v.duration_ms, v.normalized = 1 AS ready, i.start_ms, i.end_ms, i.fade_ms, \
                 i.xfade_ms, i.end_hold, i.fit, \
-                w.url, w.width, w.height, w.zoom_percent, w.gain_db, w.keep_loaded, \
+                w.url, w.width, w.height, w.zoom_percent, w.gain_db, w.keep_loaded, w.css, \
                 n.source, n.crop_left, n.crop_top, n.crop_right, n.crop_bottom, \
-                n.gain_db AS ndi_gain_db \
+                n.gain_db AS ndi_gain_db, n.vban_stream, n.vban_from, n.vban_port \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          LEFT JOIN web_pages w ON w.id = i.web_page_id \
          LEFT JOIN ndi_inputs n ON n.id = i.ndi_input_id \
@@ -267,8 +268,8 @@ pub async fn add_web_page(
 ) -> Result<(i64, i64), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let page_id: i64 = sqlx::query_scalar(
-        "INSERT INTO web_pages (url, width, height, zoom_percent, gain_db, keep_loaded) \
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO web_pages (url, width, height, zoom_percent, gain_db, keep_loaded, css) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&page.url)
     .bind(page.width)
@@ -276,6 +277,7 @@ pub async fn add_web_page(
     .bind(page.zoom_percent)
     .bind(page.gain_db)
     .bind(page.keep_loaded)
+    .bind(&page.css)
     .fetch_one(&mut *tx)
     .await?;
     let video_id: i64 = sqlx::query_scalar(
@@ -307,7 +309,7 @@ pub async fn set_web_page(
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE web_pages SET url = ?, width = ?, height = ?, zoom_percent = ?, gain_db = ?, \
-         keep_loaded = ? WHERE id = \
+         keep_loaded = ?, css = ? WHERE id = \
          (SELECT web_page_id FROM presentation_items WHERE id = ? AND playlist_id = ?)",
     )
     .bind(&page.url)
@@ -316,6 +318,7 @@ pub async fn set_web_page(
     .bind(page.zoom_percent)
     .bind(page.gain_db)
     .bind(page.keep_loaded)
+    .bind(&page.css)
     .bind(item)
     .bind(id)
     .execute(pool)

@@ -101,6 +101,7 @@ mod tests {
         let page = |n: i64| WebPage {
             url: format!("https://p{n}.sk/"),
             keep_loaded: n == 2,
+            css: format!("p{n} {{}}"),
             ..WebPage::default()
         };
         let mut items = Vec::new();

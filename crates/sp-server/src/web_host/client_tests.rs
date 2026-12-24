@@ -121,7 +121,9 @@ impl Host {
 
     async fn opened(&mut self) -> (Page, String, View) {
         match self.next().await {
-            Command::Open { page, url, view } => (page, url, view),
+            Command::Open {
+                page, url, view, ..
+            } => (page, url, view),
             other => panic!("{other:?}"),
         }
     }

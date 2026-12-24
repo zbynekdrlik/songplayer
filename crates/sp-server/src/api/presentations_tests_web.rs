@@ -66,7 +66,7 @@ async fn a_page_is_the_last_item_with_its_settings() {
     assert_eq!(
         web["web_page"],
         json!({"url": ADDRESS, "width": 1920, "height": 700, "zoom_percent": 100,
-               "gain_db": 0.0, "keep_loaded": false})
+               "gain_db": 0.0, "keep_loaded": false, "css": ""})
     );
 }
 
@@ -157,7 +157,8 @@ async fn a_pages_settings_are_replaced_whole() {
         }
     };
     let new = json!({"url": "https://192.0.2.8/", "width": 1280, "height": 720,
-                     "zoom_percent": 150, "gain_db": -4.5, "keep_loaded": true});
+                     "zoom_percent": 150, "gain_db": -4.5, "keep_loaded": true,
+                     "css": "body { zoom: 115%; }"});
     assert_eq!(
         put(uri(id, item), new.clone()).await,
         StatusCode::NO_CONTENT

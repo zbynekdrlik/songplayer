@@ -408,6 +408,9 @@ fn it_fades_in_from_black() {
     assert_eq!(seen[31], 216);
 }
 
+/// A wait for the first picture that no slow machine reaches.
+const LONG_WAIT: Duration = Duration::from_secs(60);
+
 /// The body of the producer's thread, against the real queue.
 #[test]
 fn the_thread_fills_the_queue_until_it_is_stopped() {
@@ -419,7 +422,9 @@ fn the_thread_fills_the_queue_until_it_is_stopped() {
     let q = queue.clone();
     let page = rig.page;
     let thread = std::thread::spawn(move || {
-        run(page, &q, &open_tx, |ms| seek_tx.send(ms).unwrap());
+        run(page, &q, &open_tx, LONG_WAIT, |ms| {
+            seek_tx.send(ms).unwrap();
+        });
     });
     let wait = Duration::from_secs(5);
     assert_eq!(open_rx.recv_timeout(wait), Ok(Ok((200, 30.0, 0))));
@@ -462,8 +467,8 @@ fn the_sound_from_before_the_first_picture_is_left_out() {
     show(&feed, 9);
     feed.open();
     let (q, page) = (queue.clone(), rig.page);
-    let thread = std::thread::spawn(move || run(page, &q, &open_tx, |_| {}));
-    let end = Instant::now() + FIRST_WAIT - Duration::from_secs(1);
+    let thread = std::thread::spawn(move || run(page, &q, &open_tx, LONG_WAIT, |_| {}));
+    let end = Instant::now() + LONG_WAIT / 2;
     let mut peaks = Vec::new();
     while peaks.len() < 4 {
         peaks.extend(queue.consumer_pop().map(|item| peak(&item.0)));
@@ -476,14 +481,31 @@ fn the_sound_from_before_the_first_picture_is_left_out() {
 }
 
 #[test]
+fn a_page_without_a_picture_goes_on_after_the_wait() {
+    let rig = rig_of(feed(), |_| {});
+    let queue = Arc::new(SharedQueue::new(PAGE_QUEUE_BOUND));
+    let (open_tx, _open_rx) = crossbeam_channel::bounded(1);
+    let (q, page) = (queue.clone(), rig.page);
+    let wait = Duration::from_millis(20);
+    let thread = std::thread::spawn(move || run(page, &q, &open_tx, wait, |_| {}));
+    let end = Instant::now() + LONG_WAIT / 2;
+    while queue.consumer_pop().is_none() {
+        assert!(Instant::now() < end, "nothing came");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    queue.stop();
+    thread.join().unwrap();
+}
+
+#[test]
 fn a_stop_ends_the_wait_for_the_first_picture() {
     let rig = rig_of(feed(), |_| {});
     let queue = SharedQueue::new(PAGE_QUEUE_BOUND);
     let (open_tx, _open_rx) = crossbeam_channel::bounded(1);
     queue.stop();
     let start = Instant::now();
-    run(rig.page, &queue, &open_tx, |_| {});
-    assert!(start.elapsed() < FIRST_WAIT);
+    run(rig.page, &queue, &open_tx, LONG_WAIT, |_| {});
+    assert!(start.elapsed() < LONG_WAIT / 2);
 }
 
 #[derive(Default)]

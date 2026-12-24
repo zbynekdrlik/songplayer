@@ -17,9 +17,12 @@
 //!   and made again on the new span. A paused item asks for nothing, so the
 //!   thread looks by itself too ([`REST`]), or it would hold the old runtime
 //!   and `SP-program` with it. After [`LET_GO`] it disconnects.
+//! - An item that names a VBAN stream takes its sound from there (`vban_in`),
+//!   NDI's is not read. Without an NDI source it is that sound over black.
 //! - A change of the settings is taken at the next ask ([`LiveNdi::set`]).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use sp_core::fit::Place;
@@ -36,8 +39,10 @@ use crate::playback::ndi_runtime::holders::{self, InputFollow};
 use crate::playback::ndi_runtime::run::NdiShared;
 use crate::playback::paced_producer::Held;
 use crate::playback::page_pictures::{Ask, Pictures, Shared};
+use crate::playback::page_producer::black;
 use crate::playback::picture::Picture;
 use crate::playback::uyvy::uyvy_to_nv12;
+use crate::playback::vban_in::{Coming, VbanIn};
 use crate::playback::vban_packet::{VBAN_CHANNELS, VBAN_SAMPLE_RATE_HZ};
 use crate::web_host::feed::Feed;
 
@@ -58,6 +63,8 @@ pub struct LiveNdi {
     ndi: Option<Arc<NdiShared>>,
     feed: Arc<Feed>,
     now: Mutex<(NdiItem, Shows)>,
+    /// The VBAN sound that came.
+    vban: Mutex<Coming>,
 }
 
 impl LiveNdi {
@@ -72,6 +79,7 @@ impl LiveNdi {
             ndi,
             feed,
             now: Mutex::new((settings, Shows::Waiting)),
+            vban: Mutex::default(),
         }
     }
 
@@ -86,7 +94,13 @@ impl LiveNdi {
     /// The operator changed the item.
     pub fn set(&self, settings: NdiItem) {
         self.feed.set_gain(settings.gain_db);
-        self.with(|now| now.0 = settings);
+        let vban = settings.vban.clone();
+        let before = self
+            .with(|now| std::mem::replace(&mut now.0, settings))
+            .vban;
+        if before != vban {
+            *self.coming() = Coming::default();
+        }
     }
 
     pub fn settings(&self) -> NdiItem {
@@ -95,6 +109,24 @@ impl LiveNdi {
 
     pub fn shows(&self) -> Shows {
         self.with(|now| now.1)
+    }
+
+    fn coming(&self) -> MutexGuard<'_, Coming> {
+        self.vban.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A packet came on `port`.
+    pub fn packet(&self, port: u16, packet: &[u8], sender: Ipv4Addr, now: Instant) {
+        let vban = self.settings().vban.filter(|vban| vban.port == port);
+        let sound = vban.and_then(|vban| self.coming().take(&vban, packet, sender, now));
+        if let Some((at_100ns, samples)) = sound {
+            self.feed.heard(at_100ns, samples);
+        }
+    }
+
+    /// Its sound is a VBAN stream's, and none comes.
+    pub fn is_quiet(&self, now: Instant) -> bool {
+        self.settings().vban.is_some() && self.coming().is_quiet(now)
     }
 
     fn note(&self, shows: Shows) {
@@ -121,10 +153,13 @@ impl LiveNdi {
 }
 
 /// The thread's body.
-fn receive(shared: &Shared, live: &LiveNdi, place: Place, follow: Option<InputFollow>) {
+fn receive(shared: &Shared, live: &Arc<LiveNdi>, place: Place, follow: Option<InputFollow>) {
+    let mut vban = VbanIn::new(live.clone());
     let mut receiving = Receiving::new(live, place, follow);
     let mut asked = Instant::now();
     loop {
+        // Also while paused: the port is shared, so it is in nobody's way.
+        vban.follow();
         match shared.asked_within(REST) {
             Ask::Asked => asked = Instant::now(),
             Ask::None => {
@@ -157,6 +192,8 @@ struct Receiving<'a> {
     retry_at: Option<Instant>,
     /// The picture converted last: its time, its place in memory, its part.
     last: Option<(i64, usize, Window)>,
+    /// The black of an item that is sound alone was given.
+    black: bool,
     /// When the sound began, and the frames of it that passed.
     sound: Option<(Instant, i64)>,
 }
@@ -172,6 +209,7 @@ impl<'a> Receiving<'a> {
             source: String::new(),
             retry_at: None,
             last: None,
+            black: false,
             sound: None,
         }
     }
@@ -180,6 +218,13 @@ impl<'a> Receiving<'a> {
     fn answer(&mut self, now: Instant) -> (Option<Held>, Option<Heard>) {
         let settings = self.live.settings();
         self.follow_span();
+        if settings.source.is_empty() {
+            (self.sync, self.last) = (None, None);
+            self.live.note(Shows::Picture);
+            let given = std::mem::replace(&mut self.black, true);
+            return ((!given).then(black), None);
+        }
+        self.black = false;
         self.connect(&settings.source, now);
         let Some(sync) = self.sync.as_ref().filter(|sync| sync.connections() > 0) else {
             self.live.note(Shows::Waiting);
@@ -187,7 +232,10 @@ impl<'a> Receiving<'a> {
             return (None, None);
         };
         let video = sync.capture_video();
-        let sound = take_sound(sync, &mut self.sound, now);
+        let sound = match settings.vban {
+            None => take_sound(sync, &mut self.sound, now),
+            Some(_) => None,
+        };
         let picture = picture(&video, self.live, &settings, self.place, &mut self.last);
         (picture, sound)
     }

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use sp_core::presentation_trim::{Part, Trim};
 use sp_server::playback::pacer_queue::SharedQueue;
 use sp_server::playback::page_pictures::Pictures;
-use sp_server::playback::page_producer::{PAGE_QUEUE_BOUND, PageInput, PageProducer, run};
+use sp_server::playback::page_producer::{
+    FIRST_WAIT, PAGE_QUEUE_BOUND, PageInput, PageProducer, run,
+};
 use sp_server::playback::picture::Picture;
 use sp_server::playback::playlist_fx::FxRegister;
 use sp_server::playback::preview::PreviewTap;
@@ -55,7 +57,7 @@ pub fn play(feed: Arc<Feed>, slots: u32) -> Result<(Vec<Slot>, u32), String> {
             let slot = FxRegister::default().slot(1);
             let pictures = Pictures::of(page.feed.clone(), page.part.place, Reader::default);
             let page = PageProducer::new(page, pictures, slot, taps);
-            run(page, &queue, &open_tx, |_| {});
+            run(page, &queue, &open_tx, FIRST_WAIT, |_| {});
         })
     };
     let opened = open_rx.recv_timeout(Duration::from_secs(5));

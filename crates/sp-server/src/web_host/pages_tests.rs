@@ -75,7 +75,11 @@ fn ready(p: &mut Pages, n: i64, why: Why, now: i64) {
 fn a_page_goes_from_loading_to_ready() {
     let mut p = started();
     assert!(!p.wants_host());
-    p.load(1, &page(1), Why::Live(9), 5).unwrap();
+    let dressed = WebPage {
+        css: "a {}".into(),
+        ..page(1)
+    };
+    p.load(1, &dressed, Why::Live(9), 5).unwrap();
     assert!(p.wants_host());
     assert_eq!(state(&p, 1), Some(State::Loading));
     let sent = work(&mut p, 5);
@@ -88,6 +92,7 @@ fn a_page_goes_from_loading_to_ready() {
             height: 1080,
             zoom_percent: 100,
         },
+        css: "a {}".into(),
     };
     assert_eq!(sent, [open]);
     came(&mut p, at, 404, 9);
@@ -96,7 +101,7 @@ fn a_page_goes_from_loading_to_ready() {
     assert_eq!(state(&p, 1), Some(State::Loading));
     // Asked for again: nothing to do.
     came(&mut p, at, 200, 11);
-    p.load(1, &page(1), Why::Live(9), 12).unwrap();
+    p.load(1, &dressed, Why::Live(9), 12).unwrap();
     assert_eq!(work(&mut p, 12), []);
     let status = p.status(12);
     assert_eq!(
@@ -239,6 +244,10 @@ fn an_edit_reaches_the_loaded_page() {
         zoom_percent: 150,
     };
     assert_eq!(work(&mut p, 3), [Command::SetView { page: at, view }]);
+    new.css = "b {}".into();
+    p.edit(1, &new, 3);
+    let css = new.css.clone();
+    assert_eq!(work(&mut p, 3), [Command::SetCss { page: at, css }]);
     assert_eq!(state(&p, 1), Some(READY), "the page stays as it is");
     new.url = "https://other.sk/".into();
     p.edit(1, &new, 4);

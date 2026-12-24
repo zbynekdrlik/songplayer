@@ -86,6 +86,7 @@ fn a_body_with_only_the_address_gets_the_defaults() {
     assert_eq!((read.width, read.height), (1920, 1080));
     assert_eq!((read.zoom_percent, read.gain_db), (100, 0.0));
     assert!(!read.keep_loaded);
+    assert_eq!(read.css, "");
     assert!(serde_json::from_str::<WebPage>(r#"{"url":"https://a.sk","x":1}"#).is_err());
     assert!(serde_json::from_str::<WebPage>(r#"{"width":1920}"#).is_err());
 }
@@ -99,6 +100,7 @@ fn the_typed_fields_make_the_page_or_say_why_not() {
         zoom_percent: 150,
         gain_db: -4.5,
         keep_loaded: true,
+        css: "body { zoom: 115%; }".to_string(),
     };
     let typed = Typed::from(&saved);
     assert_eq!(typed.page(), Ok(saved.clone()));
@@ -131,9 +133,27 @@ fn the_typed_fields_make_the_page_or_say_why_not() {
 }
 
 #[test]
+fn the_css_is_trimmed_and_has_a_length() {
+    let of = |css: &str| {
+        let page = WebPage {
+            css: css.to_string(),
+            ..page("https://a.sk")
+        };
+        page.checked().map(|p| p.css)
+    };
+    assert_eq!(of(" a {\n\tb: c }\n"), Ok("a {\n\tb: c }".to_string()));
+    let longest = "ľ".repeat(MAX_CSS_CHARS);
+    assert_eq!(of(&longest), Ok(longest.clone()));
+    assert_eq!(of(&format!("{longest}b")), Err(WebPageError::Css));
+    assert_eq!(of("a\0b"), Err(WebPageError::Css));
+    assert_eq!(of("@Import url(x);"), Err(WebPageError::Css));
+}
+
+#[test]
 fn the_texts_name_the_limits() {
     let has = |e: WebPageError, n: &[String]| n.iter().all(|n| e.text().contains(n.as_str()));
     assert!(has(WebPageError::TooLong, &[MAX_URL_CHARS.to_string()]));
+    assert!(has(WebPageError::Css, &[MAX_CSS_CHARS.to_string()]));
     assert!(has(
         WebPageError::Size,
         &[MIN_WIDTH, MAX_WIDTH, MIN_HEIGHT, MAX_HEIGHT].map(|n| n.to_string())

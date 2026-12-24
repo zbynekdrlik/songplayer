@@ -333,6 +333,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   request.
 - A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
   zoom, which all pages of one host name would share.
+- A page's own CSS is an adopted style sheet (`sp_web::css`), given at the
+  document's start and again at its end; a `<style>` element would need the
+  page's content policy to allow it.
 - An edit reaches a loaded page through the client's read of `web_pages` each
   second, never through a call in a handler. A read that began before a page
   was opened or changed says nothing about it (`Pages::read_begins`).
@@ -353,5 +356,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   thread looks at the NDI runtime by itself (`REST`) and disconnects after
   `LET_GO`. A receiver held there blocks the runtime's change to a new address,
   and `SP-program` with it.
+- With `vban` its sound is a VBAN stream's (`playback/vban_in.rs`, UDP, 48 kHz
+  PCM only); without a source it is that sound over black. A port has ONE
+  socket for all its items: a paused item keeps its place there, and a socket
+  of its own would leave the item on program silent.
 - `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
   an edit reaches it through the PUT handler at once.

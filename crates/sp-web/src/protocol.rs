@@ -20,15 +20,15 @@ use crate::reach::Reach;
 use crate::switches::Gpu;
 
 /// Both sides must have the same: they are installed together.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 /// The host's command line switch that names the pipe.
 pub const PIPE_SWITCH: &str = "sp-pipe";
 /// The host says [`Event::Alive`] this often, from the thread that runs its
 /// browser.
 pub const ALIVE_EVERY_MS: u64 = 500;
 
-/// The largest JSON body. An address has at most 2048 characters, a text
-/// [`MAX_TEXT`].
+/// The largest JSON body. An address has at most 2048 characters, a CSS
+/// 8000, a text [`MAX_TEXT`].
 pub const MAX_JSON: usize = 65_536;
 /// The most characters one [`Input::Text`] holds.
 pub const MAX_TEXT: usize = 4_096;
@@ -82,6 +82,8 @@ pub enum Command {
         page: Page,
         url: String,
         view: View,
+        /// Rules over every document's own, empty = none.
+        css: String,
     },
     Close {
         page: Page,
@@ -93,6 +95,10 @@ pub enum Command {
     SetView {
         page: Page,
         view: View,
+    },
+    SetCss {
+        page: Page,
+        css: String,
     },
     Input {
         page: Page,

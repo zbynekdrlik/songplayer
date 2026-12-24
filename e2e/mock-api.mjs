@@ -1123,7 +1123,7 @@ function presWebRows() {
   return [...presPlaying].flatMap(([playlist_id, item]) => {
     if (item.kind === "web") return [row(playlist_id, { web_page: { item_id: item.id, ...webPage } })];
     if (item.kind !== "ndi") return [];
-    return [row(playlist_id, { ndi_input: { item_id: item.id, source: item.ndi_input.source, shows: ndiShows } })];
+    return [row(playlist_id, { ndi_input: { item_id: item.id, source: item.ndi_input.source || item.ndi_input.vban.stream, shows: ndiShows, quiet: ndiQuiet } })];
   });
 }
 // One page is in the hand, as in `web_host/pages.rs`: while a view of it is
@@ -1185,7 +1185,7 @@ function webServe(ws, item) {
     if (webViews.delete(ws) && code === 1006 && webHand?.item === item) webHand.until = Date.now() + WEB_REJOIN_MS;
   });
 }
-const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false };
+const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false, css: "" };
 /** The page as stored, or null when it was refused. */
 function presWebPage(body, res) {
   const refuse = (why) => (res.status(400).type("text/plain").send(why), null);
@@ -1208,7 +1208,8 @@ function presWebPage(body, res) {
   }
   if (!Number.isInteger(page.zoom_percent) || page.zoom_percent < 25 || page.zoom_percent > 500) return refuse("Zväčšenie je 25 až 500 %.");
   if (!(page.gain_db >= -30 && page.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
-  return { ...page, url: url.href };
+  if (page.css.trim().length > 8000 || /@import/i.test(page.css)) return refuse("CSS má najviac 8000 znakov a nesmie obsahovať @import.");
+  return { ...page, url: url.href, css: page.css.trim() };
 }
 app.post("/api/v1/presentations/:id/web-pages", (req, res) => {
   const p = presOf(req, res);
@@ -1232,23 +1233,33 @@ app.put("/api/v1/presentations/:id/items/:item/web-page", (req, res) => {
 });
 // #415: a computer over NDI as an item (`api/presentations_ndi.rs`), the
 // limits and texts of `sp_core::ndi_item`. `/__mock/ndi-sources {sources?,
-// shows?}` sets what the network has and what a playing one gives.
+// shows?, quiet?}` sets what the network has and what a playing one gives.
 let ndiSources = [];
 let ndiShows = "waiting";
+let ndiQuiet = false;
 app.get("/api/v1/ndi/sources", (_req, res) => res.json(ndiSources));
 app.post("/__mock/ndi-sources", (req, res) => {
   ndiSources = req.body?.sources ?? ndiSources;
   ndiShows = req.body?.shows ?? ndiShows;
+  ndiQuiet = req.body?.quiet ?? ndiQuiet;
   res.status(204).end();
 });
-const NDI_ITEM_DEFAULTS = { crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0 };
+const NDI_ITEM_DEFAULTS = { crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0, vban: null };
 /** The input as stored, or null when it was refused. */
 function presNdiInput(body, res) {
   const refuse = (why) => (res.status(400).type("text/plain").send(why), null);
   const known = ["source", ...Object.keys(NDI_ITEM_DEFAULTS)];
   if (typeof body?.source !== "string" || Object.keys(body).some((k) => !known.includes(k))) return refuse("body: bad input");
   const input = { ...NDI_ITEM_DEFAULTS, ...body, source: body.source.trim() };
-  if (!input.source || input.source.length > 200) return refuse("Zdroj je meno z NDI siete, najviac 200 znakov.");
+  if (input.vban) {
+    const { stream = "", from = "", port = 6980 } = input.vban;
+    input.vban = { stream: stream.trim(), from: from.trim(), port };
+    const named = /^[ -~]{1,16}$/.test(input.vban.stream) && /^(\d+\.\d+\.\d+\.\d+)?$/.test(input.vban.from);
+    if (!named || !(port >= 1024 && port <= 65535)) {
+      return refuse("VBAN: názov prúdu má 1 až 16 znakov bez diakritiky, adresa je ako 10.77.9.1 alebo prázdna, port je 1024 až 65535.");
+    }
+  }
+  if ((!input.source && !input.vban) || input.source.length > 200) return refuse("Zdroj je meno z NDI siete, najviac 200 znakov.");
   const cuts = [input.crop_left, input.crop_top, input.crop_right, input.crop_bottom];
   if (cuts.some((c) => !Number.isInteger(c) || c < 0 || c > 4096)) return refuse("Orezanie je 0 až 4096 bodov z každej strany.");
   if (!(input.gain_db >= -30 && input.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
@@ -1259,7 +1270,7 @@ app.post("/api/v1/presentations/:id/ndi-inputs", (req, res) => {
   if (!p) return;
   const input = presNdiInput(req.body?.input, res);
   if (!input) return;
-  const title = String(req.body.title ?? "").trim() || input.source;
+  const title = String(req.body.title ?? "").trim() || input.source || input.vban.stream;
   const item = { id: presNext++, video_id: presNext++, kind: "ndi", title, source_name: "", duration_ms: null, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit", ndi_input: input };
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title });
@@ -1374,6 +1385,7 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   presWebHost = false;
   ndiSources = [];
   ndiShows = "waiting";
+  ndiQuiet = false;
   webPage = { state: "ready", reason: null };
   webSaid = [];
   webOpens = 0;

@@ -1,6 +1,6 @@
 //! #415: an NDI input as an item in the store.
 
-use sp_core::ndi_item::NdiItem;
+use sp_core::ndi_item::{NdiItem, VbanSound};
 use sp_core::web_page::WebPage;
 use sqlx::SqlitePool;
 
@@ -25,6 +25,11 @@ fn alex() -> NdiItem {
         crop_right: 3,
         crop_bottom: 4,
         gain_db: -5.5,
+        vban: Some(VbanSound {
+            stream: "cg-resolume".to_string(),
+            from: "10.77.9.212".to_string(),
+            port: 6_982,
+        }),
     }
 }
 
@@ -60,12 +65,15 @@ async fn an_ndi_input_is_an_item_with_its_settings() {
         crop_right: 30,
         crop_bottom: 40,
         gain_db: 6.0,
+        vban: None,
     };
     assert!(!set_ndi(&pool, id, web, &other).await.unwrap());
     assert!(!set_ndi(&pool, id + 1, item, &other).await.unwrap());
     assert_eq!(ndi_input(&pool, video).await.unwrap(), Some(alex()));
     assert!(set_ndi(&pool, id, item, &other).await.unwrap());
     assert_eq!(ndi_input(&pool, video).await.unwrap(), Some(other));
+    assert!(set_ndi(&pool, id, item, &alex()).await.unwrap());
+    assert_eq!(ndi_input(&pool, video).await.unwrap(), Some(alex()));
 }
 
 #[tokio::test]

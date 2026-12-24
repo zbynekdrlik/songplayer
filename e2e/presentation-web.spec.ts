@@ -40,6 +40,7 @@ type WebPage = {
   zoom_percent: number;
   gain_db: number;
   keep_loaded: boolean;
+  css: string;
 };
 type Item = { id: number; video_id: number; kind: string; title: string; web_page?: WebPage };
 
@@ -50,6 +51,7 @@ const SLIDO: WebPage = {
   zoom_percent: 100,
   gain_db: 0,
   keep_loaded: false,
+  css: "",
 };
 
 async function stored(request: APIRequestContext): Promise<Item[]> {
@@ -163,9 +165,10 @@ for (const [label, size] of [
     await page.getByTestId("presentation-web-zoom").fill("150");
     await page.getByTestId("presentation-web-gain").fill("-4,5");
     await page.getByTestId("presentation-web-keep").check();
+    await page.getByTestId("presentation-web-css").fill("body {\n  zoom: 115%;\n}\n");
     await page.getByTestId("presentation-web-save").click();
     await expect(editor).toHaveCount(0);
-    const changed = { ...SLIDO, height: 700, zoom_percent: 150, gain_db: -4.5, keep_loaded: true };
+    const changed = { ...SLIDO, height: 700, zoom_percent: 150, gain_db: -4.5, keep_loaded: true, css: "body {\n  zoom: 115%;\n}" };
     expect((await stored(request))[0].web_page).toEqual(changed);
 
     // Opened again it shows what is stored; "Zrušiť" changes nothing.

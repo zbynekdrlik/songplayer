@@ -1,9 +1,10 @@
-//! V57 (#415): the settings of the one NDI input that was a program source of
-//! its own (`ndi_input_enabled`, `ndi_input_source`). A computer over NDI is
-//! an item of a presentation (V56); nothing reads them.
+//! V57 (#415): the VBAN stream an NDI input's sound comes from
+//! (`sp_core::ndi_item::VbanSound`); no `vban_stream` = NDI's own sound.
 
 pub(super) const MIGRATION_V57: &str = "
-DELETE FROM settings WHERE key IN ('ndi_input_enabled', 'ndi_input_source')
+ALTER TABLE ndi_inputs ADD COLUMN vban_stream TEXT;
+ALTER TABLE ndi_inputs ADD COLUMN vban_from TEXT;
+ALTER TABLE ndi_inputs ADD COLUMN vban_port INTEGER
 ";
 
 #[cfg(test)]

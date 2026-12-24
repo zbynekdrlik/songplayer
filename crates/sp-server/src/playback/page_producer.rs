@@ -198,6 +198,17 @@ fn line_slots(late: f64, line: usize) -> usize {
     (late.round() as usize).min(LINE_MAX)
 }
 
+/// A black picture.
+pub(super) fn black() -> Held {
+    let (width, height) = BLACK;
+    Held {
+        width,
+        height,
+        stride: width,
+        video: Picture::Cpu(BlackNv12::default().get(width, height)),
+    }
+}
+
 /// See the module doc.
 pub struct PageProducer<L> {
     input: PageInput,
@@ -257,18 +268,7 @@ impl<L: Look> PageProducer<L> {
             self.input.kept = None;
             return first.clone();
         }
-        self.input
-            .kept
-            .get_or_insert_with(|| {
-                let (width, height) = BLACK;
-                Held {
-                    width,
-                    height,
-                    stride: width,
-                    video: Picture::Cpu(BlackNv12::default().get(width, height)),
-                }
-            })
-            .clone()
+        self.input.kept.get_or_insert_with(black).clone()
     }
 
     /// Where the item is, ms.
@@ -365,7 +365,7 @@ pub(crate) fn spawn_page(
     spawn_decode_thread(format!("paced-page-{playlist_id}"), move || {
         let pictures = pictures(&page);
         let page = PageProducer::new(page, pictures, slot, taps);
-        run(page, &queue, &open_tx, |position_ms| {
+        run(page, &queue, &open_tx, FIRST_WAIT, |position_ms| {
             let _ = event_tx.send((playlist_id, PipelineEvent::Seeked { position_ms }));
         });
     })
@@ -373,11 +373,12 @@ pub(crate) fn spawn_page(
 }
 
 /// Fill `queue` with the page until it is stopped (the producer thread's
-/// body). `seeked` reports where a seek goes on from.
+/// body). It waits `first_wait` for the first picture. `seeked` reports where a seek goes on from.
 pub fn run<L: Look>(
     mut page: PageProducer<L>,
     queue: &SharedQueue<QueuedFrame>,
     open_tx: &crossbeam_channel::Sender<Opened>,
+    first_wait: Duration,
     mut seeked: impl FnMut(u64),
 ) {
     let duration_ms = reported_duration_ms(0, &page.input.part);
@@ -385,7 +386,7 @@ pub fn run<L: Look>(
     if open_tx.send(Ok(opened)).is_err() {
         return; // the emit thread is already gone
     }
-    let given_up = crossbeam_channel::after(FIRST_WAIT);
+    let given_up = crossbeam_channel::after(first_wait);
     while !page.look() && given_up.is_empty() {
         match queue.producer_look().action {
             ProducerAction::Continue => std::thread::sleep(POLL),

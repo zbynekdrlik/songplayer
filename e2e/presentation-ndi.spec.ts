@@ -28,7 +28,7 @@ test.afterEach(async ({ request }) => {
   expect(consoleMessages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
 });
 
-const ALEX = { source: "ALEX-NB (OBS)", crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0 };
+const ALEX = { source: "ALEX-NB (OBS)", crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0, vban: null };
 
 async function stored(request: APIRequestContext) {
   const m = await (await request.get("/__mock/presentations")).json();
@@ -110,8 +110,39 @@ for (const [label, size] of [
     await expect(editor).toHaveCount(0);
     expect((await stored(request))[0].ndi_input).toEqual(cut);
 
+    // Its sound from a VBAN stream; the Player says that none comes.
+    await tile.getByTestId("presentation-item-menu").click();
+    await tile.getByTestId("presentation-item-ndi").click();
+    await expect(field("port"), "only with a stream").toHaveCount(0);
+    await field("stream").fill("cg-resolume");
+    await expect(field("port")).toHaveValue("6980");
+    await field("from").fill("alex");
+    await field("save").click();
+    await expect(field("note")).toContainText("VBAN: názov prúdu má 1 až 16 znakov");
+    const editorBox = (await editor.boundingBox())!;
+    expect(editorBox.x + editorBox.width).toBeLessThanOrEqual(size.width);
+    await field("from").fill("10.77.9.212");
+    await field("port").fill("6982");
+    await field("save").click();
+    await expect(editor).toHaveCount(0);
+    const vban = { stream: "cg-resolume", from: "10.77.9.212", port: 6982 };
+    expect((await stored(request))[0].ndi_input).toEqual({ ...cut, vban });
+    await request.post("/__mock/ndi-sources", { data: { quiet: true } });
+    await expect(still).toHaveText(`Zvuk VBAN pre „${ALEX.source}“ neprichádza.`);
+
     await tile.getByTestId("presentation-item-menu").click();
     await tile.getByTestId("presentation-item-remove").click();
     await expect(tile).toHaveCount(0);
+
+    // Sound alone: no source, named after its stream.
+    await field("add").click();
+    await field("stream").fill("cg-resolume");
+    await field("save").click();
+    await expect(tile.getByTestId("presentation-item-title")).toHaveText("cg-resolume");
+    expect((await stored(request))[0].ndi_input).toEqual({
+      ...ALEX,
+      source: "",
+      vban: { stream: "cg-resolume", from: "", port: 6980 },
+    });
   });
 }
