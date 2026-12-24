@@ -134,7 +134,7 @@ impl PathAcc {
         // A first start older than the 90 days kept reads the ledger's edge:
         // "more than 90 d", never a time no loss row can still disprove.
         let first_start = self.first_start_ms.map(|s| s.max(kept_from_ms));
-        let loop_check = path.starts_with("loop:").then(|| LoopSeconds {
+        let loop_check = path.starts_with("loop:").then_some(LoopSeconds {
             checked_s: self.checked_ms as f64 / 1000.0,
             blind_s: self.blind_ms as f64 / 1000.0,
         });
