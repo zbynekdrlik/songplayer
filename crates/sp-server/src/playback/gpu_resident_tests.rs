@@ -5,13 +5,14 @@
 //! The table is process-wide: every test uses playlist ids of its own
 //! (27_9xx), never another test's.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sp_core::config::{NdiSource, VideoDecode};
 use sp_decoder::DecodeMode;
 use sp_gpu::RingStats;
+use sp_gpu::probe::Vram;
 
 use super::{
     BLOCKED_NDI_CPU, Lease, Leased, PRODUCER_IDLE_RELEASE, PRODUCER_REBUILD_BACKOFF, PipelineGpu,
@@ -28,6 +29,7 @@ struct Fake {
     lost: AtomicBool,
     retired: AtomicBool,
     stats: RingStats,
+    vram: Mutex<Option<Vram>>,
 }
 
 impl Producer for Fake {
@@ -37,6 +39,10 @@ impl Producer for Fake {
 
     fn ring(&self) -> RingStats {
         self.stats
+    }
+
+    fn vram(&self) -> Option<Vram> {
+        *self.vram.lock().unwrap()
     }
 
     fn retire(&self) {
@@ -536,6 +542,65 @@ fn a_producer_taken_while_gpu_holds_is_the_songs_and_a_later_scan_retires_it() {
         "the row held it"
     );
     assert!(producer.retired());
+}
+
+/// #279 P4: at each open, also of a producer kept, whose ring counts as had.
+#[test]
+fn a_song_the_card_has_no_memory_for_decodes_as_before() {
+    let song = |used_mb, ring_mb: u64| {
+        move || {
+            Ok(Fake {
+                stats: RingStats {
+                    vram_bytes: ring_mb * 1024 * 1024,
+                    ..RingStats::default()
+                },
+                vram: Mutex::new(Some(Vram {
+                    budget_mb: 7_000,
+                    used_mb,
+                })),
+                ..Fake::default()
+            })
+        }
+    };
+    let table = Pipelines::empty();
+    let mut lease = Lease::<Fake>::default();
+    let t0 = Instant::now();
+    let mut open = |make: Box<dyn FnOnce() -> Result<Fake, String>>| {
+        let leased = take_for_open(&mut lease, &table, 1, t0, make, || Resident::On);
+        let answer = match leased {
+            Leased::Made(_) => "made",
+            Leased::Kept(_) => "kept",
+            Leased::NoRoom(vram) => {
+                assert_eq!(vram.budget_mb, 7_000);
+                assert!(leased.producer().is_none());
+                assert!(lease.held().is_none(), "its memory is free again");
+                assert!(table.status().is_empty());
+                "no room"
+            }
+            _ => "?",
+        };
+        (answer, table.vram_refusals())
+    };
+    assert_eq!(open(Box::new(song(6_601, 0))), ("no room", 1));
+    assert_eq!(open(Box::new(song(6_851, 250))), ("no room", 2));
+    assert_eq!(open(Box::new(song(6_850, 250))), ("made", 2));
+    assert_eq!(open(Box::new(never)), ("kept", 2));
+}
+
+#[test]
+fn a_kept_producer_is_let_go_when_the_card_is_full() {
+    let table = Pipelines::empty();
+    let mut lease = Lease::<Fake>::default();
+    let t0 = Instant::now();
+    take_for_open(&mut lease, &table, 1, t0, made, || Resident::On);
+    let full = Vram {
+        budget_mb: 1,
+        used_mb: 1,
+    };
+    *lease.held().unwrap().vram.lock().unwrap() = Some(full);
+    let leased = take_for_open(&mut lease, &table, 1, t0, never, || Resident::On);
+    assert!(matches!(leased, Leased::NoRoom(vram) if vram == full));
+    assert!(lease.held().is_none());
 }
 
 /// Review round 7: a song opened while `gpu` does not take effect lets the

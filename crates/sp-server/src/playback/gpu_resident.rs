@@ -37,12 +37,14 @@
 //!   `gpu_decoded` (the Player's preview slot) read it.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sp_core::config::{NdiSource, VideoDecode};
 use sp_decoder::DecodeMode;
+use sp_gpu::probe::Vram;
 use sp_gpu::{ProducerGpu, RingStats};
 use tracing::{debug, info, warn};
 
@@ -59,6 +61,10 @@ pub const PRODUCER_IDLE_RELEASE: Duration = Duration::from_secs(600);
 /// After a lost producer device or a failed build, no new producer before
 /// this.
 pub const PRODUCER_REBUILD_BACKOFF: Duration = Duration::from_secs(30);
+
+/// What a 4K song takes of the card's memory, MiB: the whole ring (20 slots
+/// of 11.9), and the surfaces of its decoder.
+const SONG_VRAM_MB: u64 = 400;
 
 /// Whether a song opened now decodes GPU-resident.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +151,8 @@ pub trait Producer: Send + Sync + 'static {
     fn lost(&self) -> bool;
     /// Its ring's counters.
     fn ring(&self) -> RingStats;
+    /// The card's memory now, when Windows says it.
+    fn vram(&self) -> Option<Vram>;
     /// Stop its copies: its songs read their pictures back from their next
     /// one (`sp_gpu::ProducerGpu::retire`).
     fn retire(&self);
@@ -163,6 +171,12 @@ impl Producer for ProducerGpu {
     #[cfg_attr(test, mutants::skip)]
     fn ring(&self) -> RingStats {
         self.stats()
+    }
+
+    /// Glue, as `lost`.
+    #[cfg_attr(test, mutants::skip)]
+    fn vram(&self) -> Option<Vram> {
+        ProducerGpu::vram(self)
     }
 
     /// Glue, as `lost`.
@@ -233,6 +247,9 @@ pub enum Leased<T> {
     /// `gpu` stopped taking effect while the producer was taken: retired
     /// at once ([`take_for_open`]); the song opens in the base mode.
     Retired,
+    /// The card has no memory left for the song: the producer is let go,
+    /// and the next open asks again.
+    NoRoom(Vram),
 }
 
 impl<T> Leased<T> {
@@ -240,7 +257,11 @@ impl<T> Leased<T> {
     pub fn producer(&self) -> Option<&Arc<T>> {
         match self {
             Leased::Kept(producer) | Leased::Made(producer) => Some(producer),
-            Leased::Waiting { .. } | Leased::Lost | Leased::Failed(_) | Leased::Retired => None,
+            Leased::Waiting { .. }
+            | Leased::Lost
+            | Leased::Failed(_)
+            | Leased::Retired
+            | Leased::NoRoom(_) => None,
         }
     }
 }
@@ -343,6 +364,14 @@ impl<T: Producer> Lease<T> {
     }
 }
 
+/// The card's memory, when a song on `producer` does not fit there. What its
+/// ring holds from the songs before is in use already.
+fn no_room<T: Producer>(producer: &T) -> Option<Vram> {
+    let has = producer.ring().vram_bytes / (1024 * 1024);
+    let vram = producer.vram()?;
+    (!vram.has_room(SONG_VRAM_MB.saturating_sub(has))).then_some(vram)
+}
+
 /// The producer for playlist `playlist_id`'s GPU-resident open at `now`
 /// (review round 4): [`Lease::take`], the held producer written into
 /// `table`'s row, then the precondition asked again (`resident`). The
@@ -367,6 +396,11 @@ pub fn take_for_open<T: Producer>(
     {
         producer.retire();
         return Leased::Retired;
+    }
+    if let Some(vram) = leased.producer().and_then(|producer| no_room(&**producer)) {
+        release_at_open(lease, table, playlist_id);
+        table.vram_refusals.fetch_add(1, Ordering::Relaxed);
+        return Leased::NoRoom(vram);
     }
     leased
 }
@@ -530,6 +564,13 @@ fn log_leased<T: std::fmt::Debug>(playlist_id: i64, leased: &Leased<T>) {
             "gpu resident: video_decode=gpu stopped taking effect while the producer device \
              was taken - retired, this song decodes as before (#279 P3a)"
         ),
+        Leased::NoRoom(vram) => warn!(
+            playlist_id,
+            budget_mb = vram.budget_mb,
+            used_mb = vram.used_mb,
+            "gpu resident: the card has no memory left for this song - it decodes as before \
+             (#279 P4)"
+        ),
     }
 }
 
@@ -594,7 +635,11 @@ pub fn song_ended(playlist_id: i64) {
 }
 
 /// The pipelines that decode on the GPU or hold a producer, by playlist.
-pub struct Pipelines(Mutex<BTreeMap<i64, Row>>);
+pub struct Pipelines {
+    rows: Mutex<BTreeMap<i64, Row>>,
+    /// Songs the card had no memory for ([`Leased::NoRoom`]).
+    vram_refusals: AtomicU64,
+}
 
 static PIPELINES: Pipelines = Pipelines::empty();
 
@@ -607,11 +652,18 @@ impl Pipelines {
     /// An empty table (the process's [`pipelines`]; a test's own). Not
     /// `new`: a `Default` nobody calls would be dead weight.
     pub const fn empty() -> Self {
-        Self(Mutex::new(BTreeMap::new()))
+        Self {
+            rows: Mutex::new(BTreeMap::new()),
+            vram_refusals: AtomicU64::new(0),
+        }
+    }
+
+    pub fn vram_refusals(&self) -> u64 {
+        self.vram_refusals.load(Ordering::Relaxed)
     }
 
     fn rows(&self) -> MutexGuard<'_, BTreeMap<i64, Row>> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.rows.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Playlist `playlist_id`'s song now decodes on the GPU (`true`) or not.
