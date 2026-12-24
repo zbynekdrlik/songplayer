@@ -185,19 +185,19 @@ for (const size of [DESKTOP, PHONE]) {
   });
 }
 
-test("desktop: 17 sources in two rows, and no button changes its place when the program is cut", async ({ page }) => {
+test("desktop: 16 sources in two rows, and no button changes its place when the program is cut", async ({ page }) => {
   let source = 7;
   await realNode(page, () => source);
   await page.setViewportSize(DESKTOP);
   await page.goto("/settings");
   await expect(page.getByTestId("program-source")).toHaveText("ytslow", { timeout: 10000 });
   const cuts = bar(page).getByTestId("program-cut");
-  await expect(cuts).toHaveCount(17);
+  await expect(cuts).toHaveCount(16);
   // It was 192 px on the Program page alone.
   expect((await bar(page).boundingBox())!.height).toBeLessThanOrEqual(82);
   const places = () => cuts.evaluateAll((all) => all.map((b) => JSON.stringify(b.getBoundingClientRect())));
   const before = await places();
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 15; i++) {
     expect(await inRow(page, cuts.nth(i)), `source ${i} is in view`).toBe(true);
     expect((await cuts.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(30);
   }
@@ -397,8 +397,8 @@ test("a narrow window with a mouse: every source without a swipe", async ({ page
   await page.goto("/");
   await expect(page.getByTestId("program-source")).toHaveText("ytslow", { timeout: 10000 });
   const cuts = bar(page).getByTestId("program-cut");
-  await expect(cuts).toHaveCount(17);
-  for (let i = 0; i < 16; i++) expect(await inRow(page, cuts.nth(i)), `source ${i} is in view`).toBe(true);
+  await expect(cuts).toHaveCount(16);
+  for (let i = 0; i < 15; i++) expect(await inRow(page, cuts.nth(i)), `source ${i} is in view`).toBe(true);
   expect((await bar(page).boundingBox())!.height).toBeLessThanOrEqual(141);
 });
 

@@ -57,8 +57,7 @@ test("notebook: the rail navigates, the title follows, the pills open Stav", asy
 
   // The program bar's groups.
   await expect(page.getByTestId("program-group-music")).toContainText("Hudba");
-  // #379: Blank has its own place; "Ostatné" shows only with the
-  // share.
+  // #379: Blank has its own place; "Ostatné" shows only with the share.
   await expect(page.getByTestId("program-group-other")).toHaveCount(0);
   await expect(page.getByTestId("program-control").getByTestId("program-cut").last()).toHaveText("Blank");
   await expect(page.getByTestId("program-group-presentations")).toHaveCount(0);
