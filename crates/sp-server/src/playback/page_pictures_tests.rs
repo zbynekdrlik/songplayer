@@ -64,6 +64,22 @@ fn a_rest_lasts_unless_the_producer_goes() {
     assert!(start.elapsed() < WAIT);
 }
 
+#[test]
+fn a_wait_for_an_ask_ends_with_it_or_with_its_time() {
+    let shared = Shared::default();
+    let start = Instant::now();
+    let short = Duration::from_millis(50);
+    assert_eq!(shared.asked_within(short), Ask::None);
+    assert!(start.elapsed() >= short);
+    let long = Duration::from_secs(60);
+    shared.lock().asked = true;
+    assert_eq!(shared.asked_within(long), Ask::Asked);
+    assert_eq!(shared.asked_within(short), Ask::None, "one ask, once");
+    shared.lock().stop = true;
+    assert_eq!(shared.asked_within(long), Ask::Gone);
+    assert!(start.elapsed() < long);
+}
+
 fn number(held: Option<Held>) -> Option<u8> {
     held.map(|held| match &held.video {
         Picture::Cpu(nv12) => nv12[0],

@@ -99,6 +99,11 @@ impl LiveNdi {
 
     fn note(&self, shows: Shows) {
         let before = self.with(|now| std::mem::replace(&mut now.1, shows));
+        self.log(before, shows);
+    }
+
+    #[cfg_attr(test, mutants::skip)] // a log line only
+    fn log(&self, before: Shows, shows: Shows) {
         if before != shows {
             info!(item = self.item_id, source = %self.settings().source, ?shows, "ndi item");
         }

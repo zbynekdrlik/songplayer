@@ -37,13 +37,14 @@ fn uyvy_to_nv12_skips_row_padding_and_handles_two_row_pairs() {
 #[test]
 fn uyvy_to_nv12_rejects_what_it_cannot_convert() {
     let src = [0u8; 64];
-    let cases: [(usize, usize, usize, usize); 7] = [
+    let cases: [(usize, usize, usize, usize); 8] = [
         (0, 2, 8, 16),  // zero width
         (4, 0, 8, 16),  // zero height
         (3, 2, 8, 16),  // odd width
         (4, 3, 8, 24),  // odd height
         (4, 2, 7, 16),  // stride under 2 × width
         (4, 2, 8, 15),  // src one byte short
+        (4, 4, 8, 31),  // a taller one, one byte short
         (4, 2, 16, 23), // the last row of a padded picture is short
     ];
     for (w, h, stride, len) in cases {

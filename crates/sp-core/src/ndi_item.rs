@@ -318,6 +318,7 @@ mod tests {
             ),
         ] {
             assert_eq!(typed.item(), Err(why.text()));
+            assert!(why.text().ends_with('.') && why.text().len() > 20);
         }
     }
 }

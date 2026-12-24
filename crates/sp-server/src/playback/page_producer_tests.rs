@@ -463,7 +463,7 @@ fn the_sound_from_before_the_first_picture_is_left_out() {
     feed.open();
     let (q, page) = (queue.clone(), rig.page);
     let thread = std::thread::spawn(move || run(page, &q, &open_tx, |_| {}));
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + FIRST_WAIT - Duration::from_secs(1);
     let mut peaks = Vec::new();
     while peaks.len() < 4 {
         peaks.extend(queue.consumer_pop().map(|item| peak(&item.0)));

@@ -48,6 +48,7 @@ pub mod presentation_slideshow; // #378 a presentation's slideshow row
 pub mod presentation_trim; // #376 an item's start, end and fade
 pub mod presentation_upload; // #362 a file sent in parts
 pub mod presentation_ndi; // #415 the editor of an NDI input item
+pub mod presentation_view_data;
 pub mod presentation_web; // #415 the editor of a web page item
 pub mod uploads; // #377 the app's upload queue + its top-bar indicator
 pub mod task_queue; // #376 an item's changes in order, then its tap

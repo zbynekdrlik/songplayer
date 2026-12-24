@@ -350,6 +350,7 @@ type Opened = Result<(u64, f32, u64), String>;
 /// Start the producer thread of a page of `playlist_id`, as
 /// `pipeline_paced::spawn_producer` starts a song's.
 #[cfg(windows)]
+#[cfg_attr(test, mutants::skip)] // Windows only
 pub(crate) fn spawn_page(
     page: PageInput,
     queue: &Arc<SharedQueue<QueuedFrame>>,
@@ -384,8 +385,8 @@ pub fn run<L: Look>(
     if open_tx.send(Ok(opened)).is_err() {
         return; // the emit thread is already gone
     }
-    let wait_until = Instant::now() + FIRST_WAIT;
-    while !page.look() && Instant::now() < wait_until {
+    let given_up = crossbeam_channel::after(FIRST_WAIT);
+    while !page.look() && given_up.is_empty() {
         match queue.producer_look().action {
             ProducerAction::Continue => std::thread::sleep(POLL),
             ProducerAction::Seek { position_ms, epoch } => {

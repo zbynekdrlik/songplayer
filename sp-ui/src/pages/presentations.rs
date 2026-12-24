@@ -32,16 +32,16 @@
 //! - #415: a web page is an item too ("Webová stránka", only when the server
 //!   has a page host; `components/presentation_web.rs`); its ⋯ "Otvoriť" opens
 //!   it in the Player's preview to prepare it, the program does not change.
+//!   So is a computer over NDI ("Počítač cez NDI",
+//!   `components/presentation_ndi.rs`).
 //!
 //! The presentation is read again every 2 s while the page is open.
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use sp_core::fit::Place;
-use sp_core::presentation_trim::{Part, Trim, place_of_name, tile_length, tile_points};
+use sp_core::presentation_trim::{Part, place_of_name, tile_length, tile_points};
 use sp_core::presentation_view::{self, has_thumb, kind_badge, kind_sign, kind_sk, not_ready_sk};
-use sp_core::ndi_item::NdiItem;
-use sp_core::web_page::WebPage;
 use wasm_bindgen::JsCast;
 
 use crate::api;
@@ -50,6 +50,7 @@ use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::presentation_slideshow::PresentationSlideshow;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
 use crate::components::presentation_ndi::{EditedNdi, PresentationNdi};
+use crate::components::presentation_view_data::{Item, View};
 use crate::components::presentation_web::{Edited, PresentationWeb};
 use crate::components::program::{CutButton, Program};
 use crate::components::selection;
@@ -57,91 +58,6 @@ use crate::components::share_inbox::ShareInbox;
 use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
 use crate::components::uploads::Uploads;
 use crate::store::DashboardStore;
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct Item {
-    id: i64,
-    video_id: i64,
-    kind: String,
-    title: String,
-    duration_ms: Option<u64>,
-    ready: bool,
-    start_ms: Option<u64>,
-    end_ms: Option<u64>,
-    fade_ms: u64,
-    /// #392 gap 2: its own transition into it (absent / null = the
-    /// presentation's).
-    #[serde(default)]
-    xfade_ms: Option<u64>,
-    /// #392 gap 5: a video's end holds its last picture.
-    #[serde(default)]
-    end_hold: bool,
-    /// #392 gap 3: how its pictures are placed (`fit` | `fill` | `stretch`;
-    /// absent = the whole picture).
-    #[serde(default)]
-    fit: String,
-    /// #415: a web page's settings.
-    #[serde(default)]
-    web_page: Option<WebPage>,
-    /// #415: an NDI input's settings.
-    #[serde(default)]
-    ndi_input: Option<NdiItem>,
-}
-
-impl Item {
-    fn trim(&self) -> Trim {
-        Trim {
-            start_ms: self.start_ms,
-            end_ms: self.end_ms,
-        }
-    }
-
-    /// What its tile is built from. Its points, its fade and a page's
-    /// settings are not in it: a tile rebuilt by a save would lose the tap
-    /// that came right after it.
-    fn tile(&self) -> (i64, i64, String, String, Option<u64>, bool) {
-        let (kind, title) = (self.kind.clone(), self.title.clone());
-        (
-            self.id,
-            self.video_id,
-            kind,
-            title,
-            self.duration_ms,
-            self.ready,
-        )
-    }
-
-    /// Its length; 0 for a still, or not known yet.
-    fn length_ms(&self) -> u64 {
-        let ms = self
-            .duration_ms
-            .filter(|_| !presentation_view::stands(&self.kind));
-        ms.unwrap_or(0)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct ImportState {
-    upload_id: String,
-    name: String,
-    state: String,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct View {
-    name: String,
-    items: Vec<Item>,
-    imports: Vec<ImportState>,
-    /// #378: its slideshow (absent from an older server = off).
-    #[serde(default)]
-    slideshow: Option<sp_core::presentation_slideshow::Slideshow>,
-    /// #415: the server can show web pages (absent from an older one): only
-    /// then the page offers to add one.
-    #[serde(default)]
-    web_host: bool,
-}
 
 #[derive(Deserialize)]
 struct Created {

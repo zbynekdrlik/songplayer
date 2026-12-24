@@ -44,6 +44,7 @@ struct State {
 }
 
 /// What came of a wait for the producer.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     Asked,
     /// Nothing in that time: the item is paused.
@@ -115,6 +116,7 @@ impl Pictures {
 
     /// The page's, read off the graphics card.
     #[cfg(windows)]
+    #[cfg_attr(test, mutants::skip)] // Windows only
     pub(crate) fn of_page(feed: &Arc<Feed>, place: Place) -> Self {
         Self::of(
             feed.clone(),
