@@ -173,6 +173,9 @@ export function danteGateFailures(first: OutputStatus, second: OutputStatus): st
   if (!a.clock_ready || !b.clock_ready) {
     f.push(`${at}: clock_ready ${a.clock_ready} -> ${b.clock_ready}, want true at both reads`);
   }
+  // #424: receivers look for the device by its own name.
+  const renamed = b.mdns_renamed ?? [];
+  if (renamed.length > 0) f.push(`${at}: announced as ${renamed.join(", ")}, want its own name`);
   if (!(b.live_flows >= 1)) f.push(`${at}: live_flows ${a.live_flows} -> ${b.live_flows}, want at least 1`);
   const sum = (bins: number[]) => bins.reduce((s, n) => s + n, 0);
   if (!(sum(b.late_bins) > sum(a.late_bins))) {

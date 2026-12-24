@@ -70,6 +70,18 @@ pub struct DanteFigures {
     pub mdns_renamed: Vec<String>,
 }
 
+impl DanteFigures {
+    /// The name the device goes under while another holds its own
+    /// (`mdns_renamed`; `01@songplayer-snv (2)._netaudio-chan._udp.local.` is
+    /// one of its records).
+    pub fn other_name(&self) -> Option<&str> {
+        let record = self.mdns_renamed.first()?;
+        let name = record.split("._").next().unwrap_or(record);
+        let name = name.trim_end_matches(".local.");
+        name.rsplit('@').next()
+    }
+}
+
 /// One late wake of the Dante pump (`late_wakes_recent`).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
@@ -95,6 +107,7 @@ pub struct MediaThread {
 }
 
 const CLOCK_TIP: &str = "Hodiny siete Dante: MediaPlayer ich číta z dsync. Bez nich zariadenie ostáva ohlásené v sieti, ale neposiela zvuk.";
+const NAME_TIP: &str = "Meno tohto výstupu má v sieti Dante iné zariadenie, preto je ohlásený pod iným a príjemcovia ho nenájdu.";
 const FLOWS_TIP: &str =
     "Koľko prúdov zvuku odoberá zariadenie v sieti Dante (nastavuje sa v Dante Controlleri).";
 const LATE_TIP: &str = "Najväčšie oneskorenie paketu pri odchode a najdlhšie jedno odoslanie, odkedy výstup beží. Musí ostať hlboko pod latenciou zariadenia.";
@@ -168,6 +181,13 @@ pub fn dante_state_chips(state: &str, f: &AsioFigures, d: Option<&DanteFigures>)
         "čaká na hodiny Dante"
     };
     chips.push(chip("dante-clock", clock.to_string(), CLOCK_TIP));
+    if let Some(name) = d.other_name() {
+        chips.push(chip(
+            "dante-name",
+            format!("v sieti ako „{name}“"),
+            NAME_TIP,
+        ));
+    }
     chips.push(chip(
         "dante-flows",
         format!("prúdy {}", d.live_flows),
