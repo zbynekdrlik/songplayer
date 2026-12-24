@@ -208,7 +208,7 @@ async fn the_health_row_names_the_input_that_plays() {
         rows.clone().find(|r| r["playlist_id"] == id).unwrap()["ndi_input"].clone()
     };
     assert_eq!(of(3), Value::Null);
-    let told = json!({"item_id": 8, "source": "A (x)", "shows": "waiting"});
+    let told = json!({"item_id": 8, "source": "A (x)", "shows": "waiting", "quiet": false});
     assert_eq!(of(4), told);
     registry.set_ndi_item(4, None);
     assert!(registry.ndi_item(4).is_none());
