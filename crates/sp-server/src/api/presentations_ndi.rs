@@ -9,8 +9,9 @@
 //! - `PUT /api/v1/presentations/{id}/items/{item}/ndi-input` the same `input`
 //!   → 204: the whole settings replaced, on the program at once when it plays;
 //!   404 when the item is no NDI input.
-//! - `GET /api/v1/ndi/sources` → the names on the network now.
-//! - The limits: `sp_core::ndi_item`; a refusal is a 400 with its Slovak text.
+//! - `GET /api/v1/ndi/sources` → the names on the network now, without those on
+//!   the Dante network: nothing is received from there.
+//! - The limits: `sp_core::ndi_item`, and never this node's own `SP-program`; a refusal is a 400 with its Slovak text.
 //! - `GET /api/v1/presentations/{id}`: the item's `kind` is `ndi` and its
 //!   settings are `ndi_input`.
 
@@ -20,7 +21,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use sp_core::ndi_item::NdiItem;
+use sp_core::ndi_item::{NdiItem, NdiItemError};
 use tracing::info;
 
 use super::web::PageAdded;
@@ -36,11 +37,15 @@ pub struct NewInputBody {
     pub input: NdiItem,
 }
 
-fn checked(input: NdiItem) -> Result<NdiItem, Box<Response>> {
-    let refused = |why: sp_core::ndi_item::NdiItemError| {
-        Box::new((StatusCode::BAD_REQUEST, why.text()).into_response())
-    };
-    input.checked().map_err(refused)
+fn checked(state: &AppState, input: NdiItem) -> Result<NdiItem, Box<Response>> {
+    let refused =
+        |why: NdiItemError| Box::new((StatusCode::BAD_REQUEST, why.text()).into_response());
+    let input = input.checked().map_err(refused)?;
+    let discover = &state.program_bus.max().ndi.discover;
+    match discover.is_own(&input.source) {
+        true => Err(refused(NdiItemError::Own)),
+        false => Ok(input),
+    }
 }
 
 pub async fn add_ndi_input(
@@ -54,7 +59,7 @@ pub async fn add_ndi_input(
 async fn add(state: &AppState, id: i64, body: &Bytes) -> Result<Response, Box<Response>> {
     presentation(state, id).await?;
     let NewInputBody { title, input } = parse(body)?;
-    let input = checked(input)?;
+    let input = checked(state, input)?;
     let typed = title.unwrap_or_default().trim().to_string();
     let title = match typed.is_empty() {
         true => input.name().to_string(),
@@ -93,7 +98,7 @@ async fn set(
     (id, item): (i64, i64),
     body: &Bytes,
 ) -> Result<Response, Box<Response>> {
-    let input = checked(parse(body)?)?;
+    let input = checked(state, parse(body)?)?;
     match set_ndi(&state.pool, id, item, &input).await {
         Ok(true) => {
             info!(id, item, source = %input.source, "presentation: an NDI input's settings set");

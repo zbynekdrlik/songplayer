@@ -125,15 +125,14 @@ pub async fn get_video_title_info(
     }))
 }
 
-/// #415: the title of the presentation item `video_id` is of; empty when it
-/// is of none.
-pub async fn item_title(pool: &SqlitePool, video_id: i64) -> String {
-    sqlx::query_scalar("SELECT title FROM presentation_items WHERE video_id = ?")
-        .bind(video_id)
+/// #415: the title of presentation item `item`; empty when it is none.
+pub async fn item_title(pool: &SqlitePool, item: i64) -> String {
+    sqlx::query_scalar("SELECT title FROM presentation_items WHERE id = ?")
+        .bind(item)
         .fetch_optional(pool)
         .await
         .unwrap_or_else(|e| {
-            tracing::warn!(video_id, %e, "an item's title could not be read");
+            tracing::warn!(item, %e, "an item's title could not be read");
             None
         })
         .unwrap_or_default()

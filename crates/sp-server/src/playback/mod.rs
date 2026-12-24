@@ -753,10 +753,10 @@ impl PlaybackEngine {
             Ok(Some(pair)) => pair,
             _ => (String::new(), String::new()),
         };
-        let item_title = if song.is_empty() {
-            title::item_title(&self.pool, video_id).await
-        } else {
-            String::new()
+        let item = self.pipelines.get(&playlist_id).and_then(|pp| pp.part.item);
+        let item_title = match item.filter(|_| song.is_empty()) {
+            Some(item) => title::item_title(&self.pool, item).await,
+            None => String::new(),
         };
         let suppress_en = crate::db::models::get_video_suppress_resolume_en(&self.pool, video_id)
             .await

@@ -189,14 +189,32 @@ pub fn sighting(sources: &[FoundSource], expected: &str, dante: &[Cidr]) -> Opti
     Some(found.find(|s| s.on_dante).unwrap_or(first))
 }
 
-/// The names of `sources` but for `expected`, each once, in order.
-fn others(sources: &[FoundSource], expected: &str) -> Vec<String> {
-    let names = sources.iter().map(|s| s.name.trim().to_string());
-    let other = |name: &String| !name.is_empty() && !name.eq_ignore_ascii_case(expected);
-    let mut names: Vec<String> = names.filter(other).collect();
-    names.sort();
-    names.dedup();
-    names
+/// The other sources of a read, by name.
+#[derive(Default)]
+struct Others {
+    /// What an NDI item can show, each once, in order.
+    offered: Vec<String>,
+    /// Listed at a Dante address: never received (#357).
+    on_dante: Vec<String>,
+}
+
+/// The names of `sources` but for `expected`.
+fn others(sources: &[FoundSource], expected: &str, dante: &[Cidr]) -> Others {
+    let named = sources.iter().map(|s| (s.name.trim().to_string(), &s.url));
+    let other = |(name, _): &(String, _)| !name.is_empty() && !is_named(name, expected);
+    let (there, here): (Vec<_>, Vec<_>) = named
+        .filter(other)
+        .partition(|(_, url)| on_dante(url, dante));
+    let names = |list: Vec<(String, _)>| list.into_iter().map(|(name, _)| name).collect();
+    let (mut offered, on_dante): (Vec<String>, _) = (names(here), names(there));
+    offered.sort();
+    offered.dedup();
+    Others { offered, on_dante }
+}
+
+/// NDI names are compared without case.
+fn is_named(name: &str, other: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(other)
 }
 
 /// The state machine (see the module doc). `Default` = `starting`, not begun.
@@ -311,8 +329,8 @@ impl DiscoverStatus {
 #[derive(Default)]
 pub struct NdiDiscover {
     inner: Mutex<Discovery>,
-    /// #415: the other sources of the last read, by name.
-    names: Mutex<Vec<String>>,
+    /// #415: the other sources of the last read.
+    others: Mutex<Others>,
 }
 
 impl NdiDiscover {
@@ -320,24 +338,25 @@ impl NdiDiscover {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn names(&self) -> MutexGuard<'_, Vec<String>> {
-        self.names.lock().unwrap_or_else(|p| p.into_inner())
+    fn others(&self) -> MutexGuard<'_, Others> {
+        self.others.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// #415: the NDI sources on the network at the last read, without
-    /// `SP-program`: what an NDI item can show.
+    /// `SP-program` and those on the Dante network: what an NDI item can show.
     pub fn sources(&self) -> Vec<String> {
-        self.names().clone()
+        self.others().offered.clone()
     }
 
     /// `source` was listed at a Dante address at the last read.
-    pub fn is_on_dante(&self, _source: &str) -> bool {
-        false
+    pub fn is_on_dante(&self, source: &str) -> bool {
+        self.others().on_dante.iter().any(|on| is_named(source, on))
     }
 
     /// `source` is `SP-program` itself.
-    pub fn is_own(&self, _source: &str) -> bool {
-        false
+    pub fn is_own(&self, source: &str) -> bool {
+        let own = self.lock().expected();
+        own.is_some_and(|own| is_named(source, &own))
     }
 
     pub fn begin(&self, expected: String, at: At) {
@@ -374,7 +393,7 @@ impl NdiDiscover {
         };
         let sources = finder.current_sources(DISCOVER_WAIT_MS);
         let seen = sighting(&sources, &expected, dante);
-        *self.names() = others(&sources, &expected);
+        *self.others() = others(&sources, &expected, dante);
         let at = at();
         let mut d = self.lock();
         let log = d.observe(seen, at);

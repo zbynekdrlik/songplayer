@@ -11,6 +11,8 @@ use sp_web::protocol::{Picture, Pixels, Sound};
 
 /// Samples kept: one second of 48 kHz stereo.
 const MAX_SAMPLES: usize = 96_000;
+/// The loudest sample taken: 12 dB over full scale.
+const LOUDEST: f32 = 4.0;
 
 /// A texture of the host, opened for SongPlayer (an NT handle on Windows).
 #[cfg(windows)]
@@ -97,8 +99,16 @@ impl Feed {
         self.heard(sound.at_100ns, sound.samples);
     }
 
-    /// A block of sound that began at `at_100ns`.
-    pub fn heard(&self, at_100ns: i64, samples: Vec<f32>) {
+    /// A block of sound that began at `at_100ns`. A page and a computer on the
+    /// network may send anything, and the EQ after it would keep a NaN.
+    pub fn heard(&self, at_100ns: i64, mut samples: Vec<f32>) {
+        for s in &mut samples {
+            *s = if s.is_finite() {
+                s.clamp(-LOUDEST, LOUDEST)
+            } else {
+                0.0
+            };
+        }
         let mut inner = self.lock();
         inner.counts.sound_blocks += 1;
         inner.kept += samples.len();

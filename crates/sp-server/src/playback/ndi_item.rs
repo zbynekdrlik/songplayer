@@ -13,6 +13,9 @@
 //!   takes both at its next slot.
 //! - **The computer is away:** its last picture stays. The operator reads it in
 //!   the dashboard ([`LiveNdi::shows`]).
+//! - **The computer is listed on the Dante network:** nothing is received from
+//!   it while it is (the owner's ruling on #357; the SDK takes a source by its
+//!   name alone, so an address cannot be chosen).
 //! - **The NDI runtime moves** (#357): the receiver and its backend are let go
 //!   and made again on the new span. A paused item asks for nothing, so the
 //!   thread looks by itself too ([`REST`]), or it would hold the old runtime
@@ -95,6 +98,10 @@ impl LiveNdi {
 
     fn with<T>(&self, f: impl FnOnce(&mut (NdiItem, Shows)) -> T) -> T {
         f(&mut self.now.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn is_on_dante(&self, source: &str) -> bool {
+        self.listed.as_ref().is_some_and(|l| l.is_on_dante(source))
     }
 
     pub fn feed(&self) -> &Arc<Feed> {
@@ -235,6 +242,11 @@ impl<'a> Receiving<'a> {
             return ((!given).then(black), None);
         }
         self.black = false;
+        if self.live.is_on_dante(&settings.source) {
+            (self.sync, self.last) = (None, None);
+            self.live.note(Shows::Dante);
+            return (None, None);
+        }
         self.connect(&settings.source, now);
         let Some(sync) = self.sync.as_ref().filter(|sync| sync.connections() > 0) else {
             self.live.note(Shows::Waiting);

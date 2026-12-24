@@ -208,7 +208,10 @@ impl PlayingNdi {
             Shows::Picture => None,
             Shows::Waiting => Some(format!("Čaká sa na „{source}“ v sieti NDI.")),
             Shows::Unreadable => Some(format!("Obraz z „{source}“ sa nedá prečítať.")),
-            Shows::Dante => None,
+            Shows::Dante => Some(format!(
+                "„{source}“ vysiela do siete Dante, odtiaľ sa neprijíma. Na tom počítači zapni \
+                 NDI len do bežnej siete."
+            )),
         }
     }
 }
