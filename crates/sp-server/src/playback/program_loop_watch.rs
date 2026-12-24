@@ -1,0 +1,77 @@
+//! #425: the `SP-program` sender's thread stood still for 0.7 to 2 s a few
+//! times (its queue filled, the oldest boundaries went) and nothing said
+//! where. [`LoopWatch`] takes the time of every step of its loop; a step over
+//! [`SLOW`] is in the log with its name.
+
+use std::time::{Duration, Instant};
+
+use tracing::warn;
+
+use crate::playback::stat_window::WarnLimiter;
+
+/// A step longer than this is slow: over one boundary's time (33 ms).
+pub const SLOW: Duration = Duration::from_millis(50);
+/// At most one line in this time for each step, in 100 ns.
+const WARN_EVERY_100NS: i64 = 10 * 10_000_000;
+
+/// The steps of the loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// `follow_ndi`: the NDI span's change.
+    Follow,
+    /// The wait for a boundary, beyond the time asked for.
+    Take,
+    /// The boundary's picture and its NDI submit.
+    Serve,
+    /// `NDIlib_send_get_no_connections`, once a second.
+    Receivers,
+}
+
+/// A slow step to log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlowStep {
+    pub step: Step,
+    pub took: Duration,
+    /// Slow ones of this step held back since the line before.
+    pub suppressed: u64,
+}
+
+/// The loop's watch, one limiter for each step.
+#[derive(Debug, Default)]
+pub struct LoopWatch {
+    limiters: [WarnLimiter; 4],
+}
+
+impl LoopWatch {
+    /// `step` took `took`, ended at `at_100ns`: the line to log, if any.
+    pub fn observe(&mut self, step: Step, took: Duration, at_100ns: i64) -> Option<SlowStep> {
+        if took <= SLOW {
+            return None;
+        }
+        let suppressed = self.limiters[step as usize].admit(at_100ns, WARN_EVERY_100NS)?;
+        Some(SlowStep {
+            step,
+            took,
+            suppressed,
+        })
+    }
+
+    /// Run `f` as `step`, which may wait `asked` of its own; log it if slow.
+    pub fn time<R>(&mut self, step: Step, asked: Duration, now: i64, f: impl FnOnce() -> R) -> R {
+        let start = Instant::now();
+        let result = f();
+        if let Some(slow) = self.observe(step, start.elapsed().saturating_sub(asked), now) {
+            warn!(
+                step = ?slow.step,
+                took_ms = slow.took.as_millis() as u64,
+                suppressed = slow.suppressed,
+                "program output: the sender's thread stood still in one step (#425)"
+            );
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+#[path = "program_loop_watch_tests.rs"]
+mod tests;

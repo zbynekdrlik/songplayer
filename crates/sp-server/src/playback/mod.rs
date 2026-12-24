@@ -89,6 +89,7 @@ pub mod program_burn; // #228: SP-program's burn-id QR 911014 (payload, place, p
 pub mod program_bus; // #209: the program bus (SongPlayer = master switcher, NDI SP-program)
 pub mod program_canvas; // #223: SP-program's ONE picture layout (FHD) + the fit into it
 pub mod program_item; // #228: the item on air (marks, the sender's track) + the burn switch
+pub mod program_loop_watch; // #425: where the sender's thread stood still
 pub mod program_max; // #223 S2: SP-program-MAX hand-off, setting + telemetry
 pub mod program_max_gpu; // #251 step 2: the GPU traits (one compositor, a sender per target)
 pub mod program_max_ids; // #223 S2: the picture ids (an id never names other bytes)

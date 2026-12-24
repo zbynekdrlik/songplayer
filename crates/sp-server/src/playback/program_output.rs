@@ -118,6 +118,7 @@ use crate::playback::program_bus::{
 };
 use crate::playback::program_canvas::Canvas;
 use crate::playback::program_item::{ItemFrame, ItemTrack, ProgramItem};
+use crate::playback::program_loop_watch::{LoopWatch, Step};
 use crate::playback::program_max::{MaxJob, MaxOut, MaxPicture};
 use crate::playback::program_max_send::{NoWait, SendClock};
 use crate::playback::program_output_timing::{BoundaryMarks, warn_late_boundary};
@@ -615,16 +616,21 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
 ) {
     let mut since_conn_poll = CONN_POLL_EVERY; // poll on the first pair
     let mut ticker = BoundaryTicker::default();
+    let mut watch = LoopWatch::default(); // #425
+    let mut now = wall.now_100ns();
     loop {
-        out.follow_ndi(); // #357: never waits
-        let now = wall.now_100ns();
+        watch.time(Step::Follow, Duration::ZERO, now, || out.follow_ndi()); // #357: never waits
+        now = wall.now_100ns();
         for _ in 0..ticker.advance(now) {
             wall.tick(); // once per grid boundary, like the pacer walls
         }
         bus.release_due(now);
-        match bus.take_timeout(next_check_wait(now)) {
+        let wait = next_check_wait(now);
+        match watch.time(Step::Take, wait, now, || bus.take_timeout(wait)) {
             Take::Job(job, source) => {
-                let marks = out.serve(job, source, || wall.now_100ns());
+                let marks = watch.time(Step::Serve, Duration::ZERO, now, || {
+                    out.serve(job, source, || wall.now_100ns())
+                });
                 bus.record_submitted(marks.stamp_100ns);
                 if out.is_attached() {
                     bus.record_on_wire(marks.stamp_100ns);
@@ -634,7 +640,8 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
                 }
                 since_conn_poll += 1;
                 if since_conn_poll >= CONN_POLL_EVERY {
-                    bus.set_connections(out.connections());
+                    let count = || out.connections();
+                    bus.set_connections(watch.time(Step::Receivers, Duration::ZERO, now, count));
                     since_conn_poll = 0;
                 }
             }

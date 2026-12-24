@@ -1,0 +1,51 @@
+//! #425: the watch over the sender's loop.
+
+use super::*;
+
+const SECOND: i64 = 10_000_000;
+
+#[test]
+fn a_step_is_slow_past_50_ms_and_named() {
+    let mut watch = LoopWatch::default();
+    assert_eq!(watch.observe(Step::Serve, SLOW, 0), None);
+    let took = SLOW + Duration::from_micros(1);
+    let expected = SlowStep {
+        step: Step::Serve,
+        took,
+        suppressed: 0,
+    };
+    assert_eq!(watch.observe(Step::Serve, took, 0), Some(expected));
+}
+
+#[test]
+fn each_step_has_one_line_in_ten_seconds_of_its_own() {
+    let mut watch = LoopWatch::default();
+    let took = Duration::from_millis(700);
+    let steps = [Step::Follow, Step::Take, Step::Serve, Step::Receivers];
+    for step in steps {
+        assert!(watch.observe(step, took, 0).is_some(), "{step:?}");
+    }
+    for step in steps {
+        assert_eq!(watch.observe(step, took, 10 * SECOND - 1), None, "{step:?}");
+        let again = watch.observe(step, took, 10 * SECOND).unwrap();
+        assert_eq!((again.step, again.suppressed), (step, 1));
+    }
+}
+
+#[test]
+fn a_timed_step_is_logged_only_past_the_wait_it_asked_for() {
+    let cap = crate::test_log::Captured::default();
+    let slept = Duration::from_millis(60);
+    tracing::subscriber::with_default(crate::test_log::capturing(&cap), || {
+        let mut watch = LoopWatch::default();
+        // An hour asked: nothing a loaded computer does makes this one slow.
+        let hour = Duration::from_secs(3600);
+        assert_eq!(watch.time(Step::Take, hour, 0, || 7), 7);
+        watch.time(Step::Receivers, Duration::ZERO, 0, || {
+            std::thread::sleep(slept);
+        });
+    });
+    let lines = cap.lines_with("stood still");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("step=Receivers"), "{lines:?}");
+}
