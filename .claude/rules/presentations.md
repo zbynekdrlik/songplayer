@@ -275,7 +275,7 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 
 - An item with V55 `web_page_id` IS a page. Its `item_kind` column reads
   `image` (the CHECK has no `web`), so never read that column: splice
-  `store::item_kind!()`, and `store::not_web_page!("<videos id>")` (or
+  `store::item_kind!()`, and `store::is_a_file!("<videos id>")` (or
   `is_web_page`) into whatever opens, downloads or converts a file.
 - `web_host::available()` is the one switch for "this server can show
   pages": the dashboard's add button, a page's `ready`, play-video and the
@@ -336,3 +336,18 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - An edit reaches a loaded page through the client's read of `web_pages` each
   second, never through a call in a handler. A read that began before a page
   was opened or changed says nothing about it (`Pages::read_begins`).
+
+## A computer over NDI is an item too (#415)
+
+- V56 `ndi_input_id`, kind `ndi`, the same rules as a page's: splice
+  `store::item_kind!()` / `is_a_file!`, never read the `item_kind` column.
+- It plays through the page's `PageProducer`; `playback/ndi_item.rs` only fills
+  its `Feed` and its picture slot, on a thread of its own that makes every
+  SDK call. Never call the SDK from the producer: a create or a destroy takes
+  ~0.5 s.
+- The sound is asked for by the time that passed, not by the ask: the producer
+  asks every 5 ms while it waits for the first picture.
+- The computer away = the last picture stands (no black), and the Player says
+  "Čaká sa na …". That is no fault and is retried by the SDK itself.
+- `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
+  an edit reaches it through the PUT handler at once.

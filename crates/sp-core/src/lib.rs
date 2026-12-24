@@ -32,6 +32,7 @@ pub mod lyrics_view; // #248: Texty's one filtered table (state, filter, counts)
 pub mod metadata;
 pub mod mixer_model;
 pub mod models;
+pub mod ndi_item; // #415: an NDI input as an item of a presentation
 pub mod nv12;
 pub mod output_gain; // #403: a gain per program output + NDI SP-program
 pub mod playback;

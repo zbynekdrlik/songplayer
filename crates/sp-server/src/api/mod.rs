@@ -460,6 +460,19 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             "/api/v1/presentations/{id}/items/{item}/web-page/view.ws",
             axum::routing::get(web_page_view::view),
         )
+        .route(
+            // #415: a computer over NDI as an item
+            "/api/v1/presentations/{id}/ndi-inputs",
+            axum::routing::post(presentations::add_ndi_input),
+        )
+        .route(
+            "/api/v1/presentations/{id}/items/{item}/ndi-input",
+            axum::routing::put(presentations::set_ndi_input),
+        )
+        .route(
+            "/api/v1/ndi/sources",
+            axum::routing::get(presentations::ndi_sources),
+        )
         .route("/api/v1/web-pages", axum::routing::get(web_pages::status))
         .route(
             "/api/v1/presentations/{id}/order",

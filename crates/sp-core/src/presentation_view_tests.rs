@@ -104,4 +104,7 @@ fn a_web_page_stands_without_a_thumbnail_and_says_it_cannot_play_yet() {
     assert_eq!(of("youtube"), (false, true, "pripravuje sa"));
     let texts = (kind_sk("web"), kind_badge("web"), kind_sign("web"));
     assert_eq!(texts, ("webová stránka", "WEB", "www"));
+    let texts = (kind_sk("ndi"), kind_badge("ndi"), kind_sign("ndi"));
+    assert_eq!(texts, ("vstup NDI", "NDI", "ndi"));
+    assert!(stands("ndi") && !has_thumb("ndi"));
 }

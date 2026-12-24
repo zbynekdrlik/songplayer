@@ -94,10 +94,15 @@ impl Feed {
 
     /// A block of sound; beyond a second the oldest goes.
     pub fn sound(&self, sound: Sound) {
+        self.heard(sound.at_100ns, sound.samples);
+    }
+
+    /// A block of sound that began at `at_100ns`.
+    pub fn heard(&self, at_100ns: i64, samples: Vec<f32>) {
         let mut inner = self.lock();
         inner.counts.sound_blocks += 1;
-        inner.kept += sound.samples.len();
-        inner.sound.push_back((sound.at_100ns, sound.samples));
+        inner.kept += samples.len();
+        inner.sound.push_back((at_100ns, samples));
         while inner.kept > MAX_SAMPLES
             && let Some((_, old)) = inner.sound.pop_front()
         {

@@ -52,6 +52,7 @@ pub mod ndi_health;
 pub(crate) mod ndi_health_expect; // #221: SP-program's receiver (the program's degraded reason + log)
 mod ndi_health_transport; // #201 round 2: pure reported-label -> TransportState (Linux-tested)
 pub mod ndi_input; // #212: the NDI input "OBS manuál" on the genlock grid → the program bus
+pub mod ndi_item; // #415: a computer over NDI as an item: its receiver
 pub mod ndi_runtime; // #357: when NDI must bind the PC's addresses again (pure)
 pub mod nv12_fit; // #215: aspect-kept NV12 placement (preview letterbox + program fit)
 pub mod paced_grid; // #147 the paced output's own boundary clock (pure, Linux-tested)
@@ -120,6 +121,7 @@ mod test_helpers;
 mod title;
 mod title_timers; // #217 addendum 3: title timers armed from the song's TitleClock
 mod transport_state; // #201 pure PlayState->TransportState mapping (Linux-tested)
+pub mod uyvy; // NDI's UYVY picture as NV12
 pub mod vban_clock; // #224 part 2: VBAN's + the NDI input's wall clock, VBAN's date-step slew
 pub mod vban_out; // #210: the program's VBAN audio output (queue, paced thread, socket, stats)
 pub mod vban_packet; // #210: the pure VBAN packet encoder (header, INT24, 8×200 split)

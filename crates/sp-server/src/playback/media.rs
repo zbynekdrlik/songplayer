@@ -1,5 +1,5 @@
-//! What a Play plays: a song's two files, or a web page's pictures and sound
-//! (#415). The engine's one look-up of it, for every way a Play comes about.
+//! What a Play plays: a song's two files, or a web page's or an NDI input's
+//! pictures and sound (#415). The engine's one look-up of it, for every way a Play comes about.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,7 +8,9 @@ use sqlx::SqlitePool;
 use tracing::warn;
 
 use super::PlaybackEngine;
+use super::ndi_item::LiveNdi;
 use crate::db::models::get_song_paths;
+use crate::presentation::ndi::ndi_input;
 use crate::presentation::store::is_web_page;
 use crate::web_host::feed::Feed;
 use crate::web_host::{LiveError, WebHost};
@@ -21,6 +23,7 @@ pub enum Media {
         audio: PathBuf,
     },
     Page(Arc<Feed>),
+    Ndi(Arc<LiveNdi>),
 }
 
 impl std::fmt::Debug for Media {
@@ -28,6 +31,7 @@ impl std::fmt::Debug for Media {
         match self {
             Media::Files { video, audio } => write!(f, "{} + {}", video.display(), audio.display()),
             Media::Page(_) => f.write_str("a web page"),
+            Media::Ndi(live) => write!(f, "NDI {}", live.settings().source),
         }
     }
 }
@@ -41,10 +45,13 @@ impl Media {
     }
 }
 
-/// Whether `video_id` can play now: its files are there, or it is a web page
-/// and this server shows pages.
+/// Whether `video_id` can play now: its files are there, it is an NDI input,
+/// or it is a web page and this server shows pages.
 pub async fn can_play(pool: &SqlitePool, video_id: i64) -> Result<bool, sqlx::Error> {
     if crate::web_host::available() && is_web_page(pool, video_id).await? {
+        return Ok(true);
+    }
+    if ndi_input(pool, video_id).await?.is_some() {
         return Ok(true);
     }
     Ok(get_song_paths(pool, video_id).await?.is_some())
@@ -77,10 +84,16 @@ impl PlaybackEngine {
         video_id: i64,
         item: Option<i64>,
     ) -> Option<Media> {
-        self.look_up(playlist_id, video_id, item)
-            .await
+        let found = self.look_up(playlist_id, video_id, item).await;
+        let media = found
             .inspect_err(|e| warn!(playlist_id, video_id, ?item, %e, "nothing to play - ignored"))
-            .ok()
+            .ok()?;
+        let live = match &media {
+            Media::Ndi(live) => Some(live.clone()),
+            _ => None,
+        };
+        self.ndi_health_registry.set_ndi_item(playlist_id, live);
+        Some(media)
     }
 
     async fn look_up(
@@ -89,14 +102,23 @@ impl PlaybackEngine {
         video_id: i64,
         item: Option<i64>,
     ) -> Result<Media, NoMedia> {
-        let files = get_song_paths(&self.pool, video_id).await?;
         let of_page = self.web_host.as_ref().zip(item);
-        match (files, of_page) {
-            (Some((video, audio)), of_page) => {
+        let other = match get_song_paths(&self.pool, video_id).await? {
+            Some((video, audio)) => Some(Media::files(video, audio)),
+            None => match (ndi_input(&self.pool, video_id).await?, item) {
+                (Some(settings), Some(item)) => {
+                    let live = Arc::new(LiveNdi::new(item, settings, self.ndi.clone()));
+                    Some(Media::Ndi(live))
+                }
+                _ => None,
+            },
+        };
+        match (other, of_page) {
+            (Some(media), of_page) => {
                 if let Some((host, item)) = of_page {
                     host.item_live(&self.pool, playlist_id, item).await;
                 }
-                Ok(Media::files(video, audio))
+                Ok(media)
             }
             (None, Some((host, item))) if is_web_page(&self.pool, video_id).await? => {
                 let feed = host.page_live(&self.pool, playlist_id, item).await?;
@@ -106,8 +128,10 @@ impl PlaybackEngine {
         }
     }
 
-    /// `playlist_id` plays nothing now: its page stays loaded, muted.
+    /// `playlist_id` plays nothing now: its page stays loaded, muted; its NDI
+    /// input goes with its pipeline's item.
     pub(super) fn leave_page(&self, playlist_id: i64) {
+        self.ndi_health_registry.set_ndi_item(playlist_id, None);
         if let Some(host) = &self.web_host {
             host.leave_program(playlist_id);
         }

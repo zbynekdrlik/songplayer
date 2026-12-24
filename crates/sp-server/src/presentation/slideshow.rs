@@ -75,7 +75,8 @@ pub async fn item_after(
     // play now; the other items that cannot play are left out.
     let rows: Vec<(i64, i64, bool)> = sqlx::query_as(
         "SELECT i.id, i.video_id, \
-         CASE WHEN i.web_page_id IS NULL THEN v.normalized = 1 ELSE ? END \
+         CASE WHEN i.web_page_id IS NOT NULL THEN ? \
+              ELSE v.normalized = 1 OR i.ndi_input_id IS NOT NULL END \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          WHERE i.playlist_id = ? ORDER BY i.position, i.id",
     )

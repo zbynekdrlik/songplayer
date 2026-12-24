@@ -1,4 +1,4 @@
-//! #415: a playing page's pictures, read off the graphics card by a thread of
+//! #415: a playing page's (or an NDI input's, `ndi_item`) pictures, read off the graphics card by a thread of
 //! their own. A read waits for the page host's lock and for the card (stalls
 //! of 40 to 190 ms were measured), and the page's sound must not wait with it:
 //! the producer takes the newest finished picture and never waits.
@@ -44,7 +44,7 @@ struct State {
 }
 
 #[derive(Default)]
-struct Shared {
+pub(super) struct Shared {
     state: Mutex<State>,
     bell: Condvar,
 }
@@ -62,11 +62,17 @@ impl Shared {
     }
 
     /// Wait until a picture is asked for. `false`: the producer went.
-    fn asked(&self) -> bool {
+    pub(super) fn asked(&self) -> bool {
         let wait = self.bell.wait_while(self.lock(), |s| !s.stop && !s.asked);
         let mut state = wait.unwrap_or_else(PoisonError::into_inner);
         state.asked = false;
         !state.stop
+    }
+
+    /// The producer's next ask gets `held`.
+    pub(super) fn give(&self, held: Held) {
+        // The one before is dropped after the lock.
+        let _before = self.lock().newest.replace(held);
     }
 }
 
@@ -81,13 +87,27 @@ impl Pictures {
         place: Place,
         reader: impl FnOnce() -> R + Send + 'static,
     ) -> Self {
+        Self::by("paced-page-pictures", move |shared| {
+            read(shared, &feed, place, reader());
+        })
+    }
+
+    /// The page's, read off the graphics card.
+    #[cfg(windows)]
+    pub(crate) fn of_page(feed: &Arc<Feed>, place: Place) -> Self {
+        Self::of(
+            feed.clone(),
+            place,
+            crate::web_host::picture::Reader::default,
+        )
+    }
+
+    /// The pictures `body` gives, on a thread named `thread`.
+    pub(super) fn by(thread: &str, body: impl FnOnce(&Shared) + Send + 'static) -> Self {
         let shared = Arc::<Shared>::default();
         let ours = shared.clone();
-        let started = spawn_decode_thread("paced-page-pictures".into(), move || {
-            read(&ours, &feed, place, reader());
-        });
-        if let Err(e) = started {
-            warn!(%e, "web page: the thread that reads its pictures did not start");
+        if let Err(e) = spawn_decode_thread(thread.into(), move || body(&ours)) {
+            warn!(%e, thread, "the thread that gives an item's pictures did not start");
         }
         Self(shared)
     }
@@ -158,8 +178,7 @@ impl<R: ReadPage> Reading<R> {
             match self.newest(feed) {
                 Read::Nothing => break,
                 Read::New(held) => {
-                    // The one before is dropped after the lock.
-                    let _before = shared.lock().newest.replace(held);
+                    shared.give(held);
                     break;
                 }
                 Read::Failed => {

@@ -132,6 +132,43 @@ async fn a_tap_plays_a_page_and_the_next_one_is_loaded_ahead() {
 }
 
 #[tokio::test]
+async fn an_ndi_input_plays_until_another_item_or_a_stop() {
+    let mut rig = rig().await;
+    let settings = sp_core::ndi_item::NdiItem {
+        source: "A (x)".to_string(),
+        gain_db: -2.0,
+        ..Default::default()
+    };
+    let pool = rig.engine.pool.clone();
+    let added = crate::presentation::ndi::add_ndi(&pool, rig.id, "n", &settings, 1).await;
+    rig.items[2] = added.unwrap();
+    assert!(can_play(&pool, rig.items[2].1).await.unwrap());
+    rig.tap(1).await;
+    let registry = rig.engine.ndi_health_registry.clone();
+    let shown = |id| registry.ndi_item(id);
+    assert!(shown(rig.id).is_none());
+    rig.tap(2).await;
+    let (media, item) = rig.played().expect("a Play");
+    assert_eq!(format!("{media:?}"), "NDI A (x)");
+    let Media::Ndi(live) = media else {
+        panic!("no NDI input: {media:?}");
+    };
+    assert_eq!(item, Some(live.item_id));
+    assert_eq!(live.feed().gain_db(), -2.0);
+    assert!(Arc::ptr_eq(&live, &shown(rig.id).unwrap()));
+    assert_eq!(rig.pages(), [false, false], "the page is left");
+    rig.started().await;
+    rig.engine.seek(rig.id, 5_000);
+    assert_eq!(rig.commands.try_iter().count(), 0, "no place to seek to");
+    rig.engine.apply_event(rig.id, PlayEvent::SceneOff).await;
+    assert!(shown(rig.id).is_none());
+    rig.tap(2).await;
+    assert!(shown(rig.id).is_some());
+    rig.tap(0).await;
+    assert!(shown(rig.id).is_none());
+}
+
+#[tokio::test]
 async fn an_item_without_files_that_is_no_page_says_so() {
     let rig = rig().await;
     let video: i64 = sqlx::query_scalar(

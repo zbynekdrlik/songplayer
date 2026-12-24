@@ -97,7 +97,13 @@ pub fn Player(
         rows.filter(|o| o.playlist_id == pid).find_map(|o| o.web_page)
     });
     let page_item = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.item_id)));
-    let still = move || page_item.get().is_some() || presentation.is_some_and(|s| s.get());
+    // #415: the computer over NDI that plays: nothing to pause or seek.
+    let ndi = Memo::new(move |_| {
+        let rows = store.ndi_health.get().into_iter();
+        rows.filter(|o| o.playlist_id == pid).find_map(|o| o.ndi_input)
+    });
+    let live = Memo::new(move |_| page_item.get().is_some() || ndi.with(|n| n.is_some()));
+    let still = move || live.get() || presentation.is_some_and(|s| s.get());
 
     // --- now-playing derivations (each subscribes to store.now_playing) ---
     let np = move || store.now_playing.get().get(&pid).cloned();
@@ -377,9 +383,11 @@ pub fn Player(
             }}
 
             <div class="player-still" data-testid="player-still" class:player-hidden=move || !still()>
-                {move || match page.get() {
-                    None => "Obrázok — drží sa, kým neťukneš na ďalšiu položku.".to_string(),
-                    Some(p) => page_note(&p.state, p.reason.as_deref())
+                {move || match (page.get(), ndi.get()) {
+                    (None, Some(n)) => n.note()
+                        .unwrap_or_else(|| format!("Obraz a zvuk z „{}“.", n.source)),
+                    (None, None) => "Obrázok — drží sa, kým neťukneš na ďalšiu položku.".to_string(),
+                    (Some(p), _) => page_note(&p.state, p.reason.as_deref())
                         .unwrap_or_else(|| "Webová stránka — ovláda sa v náhľade.".to_string()),
                 }}
             </div>

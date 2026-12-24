@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use sp_core::fit::Place;
 use sp_core::presentation_trim::{Part, Trim, place_of_name, tile_length, tile_points};
 use sp_core::presentation_view::{self, has_thumb, kind_badge, kind_sign, kind_sk, not_ready_sk};
+use sp_core::ndi_item::NdiItem;
 use sp_core::web_page::WebPage;
 use wasm_bindgen::JsCast;
 
@@ -48,6 +49,7 @@ use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::presentation_slideshow::PresentationSlideshow;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
+use crate::components::presentation_ndi::{EditedNdi, PresentationNdi};
 use crate::components::presentation_web::{Edited, PresentationWeb};
 use crate::components::program::{CutButton, Program};
 use crate::components::selection;
@@ -81,6 +83,9 @@ struct Item {
     /// #415: a web page's settings.
     #[serde(default)]
     web_page: Option<WebPage>,
+    /// #415: an NDI input's settings.
+    #[serde(default)]
+    ndi_input: Option<NdiItem>,
 }
 
 impl Item {
@@ -202,6 +207,8 @@ pub fn PresentationsPage() -> impl IntoView {
     // #415: the web page being added or edited.
     let web_edit = RwSignal::new(None::<Edited>);
     let web_open = RwSignal::new(None::<i64>);
+    // #415: the NDI input being added or edited.
+    let ndi_edit = RwSignal::new(None::<EditedNdi>);
     // Another presentation picked: its tiles wait for its own view, so no
     // tile of the old one asks the new one for a thumbnail or plays.
     Effect::new(move |prev: Option<Option<i64>>| {
@@ -211,6 +218,7 @@ pub fn PresentationsPage() -> impl IntoView {
             last_item.set(None);
             trim_pick.set(None);
             web_edit.set(None);
+            ndi_edit.set(None);
             web_open.set(None);
         }
         reload();
@@ -618,6 +626,14 @@ pub fn PresentationsPage() -> impl IntoView {
         });
         web_edit.set(page.map(|page| Edited::Item(item, page)));
     };
+    let edit_ndi = move |item: i64| {
+        menu.set(None);
+        let input = view.with_untracked(|v| {
+            let item = v.as_ref()?.items.iter().find(|i| i.id == item)?;
+            item.ndi_input.clone()
+        });
+        ndi_edit.set(input.map(|input| EditedNdi::Item(item, input)));
+    };
     let pick_trim = move |item: i64| {
         menu.set(None);
         trim_pick.set(Some(item));
@@ -742,6 +758,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                         let ready = item.ready;
                                         let kind = item.kind.clone();
                                         let is_web = kind == presentation_view::WEB;
+                                        let is_ndi = kind == presentation_view::NDI;
                                         let not_ready = not_ready_sk(&kind);
                                         let title = item.title.clone();
                                         let thumb = (ready && has_thumb(&kind))
@@ -887,6 +904,10 @@ pub fn PresentationsPage() -> impl IntoView {
                                                                 <button class="pres-menu-item" data-testid="presentation-item-web"
                                                                     on:click=move |_| edit_web(item_id)>"Upraviť stránku"</button>
                                                             })}
+                                                            {is_ndi.then(|| view! {
+                                                                <button class="pres-menu-item" data-testid="presentation-item-ndi"
+                                                                    on:click=move |_| edit_ndi(item_id)>"Upraviť vstup"</button>
+                                                            })}
                                                             <button class="pres-menu-item danger" data-testid="presentation-item-remove"
                                                                 on:click=move |_| { menu.set(None); remove(item_id) }>"Odstrániť"</button>
                                                         </div>
@@ -970,9 +991,14 @@ pub fn PresentationsPage() -> impl IntoView {
                                             "Webová stránka"
                                         </button>
                                     })}
+                                    <button class="pres-btn" data-testid="presentation-ndi-add"
+                                        on:click=move |_| ndi_edit.set(Some(EditedNdi::New))>
+                                        "Počítač cez NDI"
+                                    </button>
                                 </li>
                             </ol>
                             <PresentationWeb presentation=id edited=web_edit on_saved=Callback::new(move |()| reload()) />
+                            <PresentationNdi presentation=id edited=ndi_edit on_saved=Callback::new(move |()| reload()) />
                             // #378: under the tiles (a phone sees the tiles first).
                             <PresentationSlideshow
                                 presentation=id

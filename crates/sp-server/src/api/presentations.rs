@@ -37,7 +37,8 @@
 //!   advance, Previous): a picture on the wall, a paused or a looping item
 //!   keeps its mode until then, as a trim does.
 //! - `POST …/{id}/web-pages`, `PUT …/{id}/items/{item}/web-page`: a web page
-//!   as an item (#415, `presentations_web.rs`).
+//!   as an item (#415, `presentations_web.rs`); `…/ndi-inputs`,
+//!   `…/ndi-input`: a computer over NDI (`presentations_ndi.rs`).
 //! - Playing an item is the existing `POST /api/v1/playlists/{id}/play-video`
 //!   (a presentation's video belongs to it and is normalized); pause and
 //!   seek are the Player's.
@@ -969,6 +970,10 @@ pub use slideshow::set_slideshow;
 #[path = "presentations_web.rs"]
 mod web;
 pub use web::{add_web_page, set_web_page};
+
+#[path = "presentations_ndi.rs"]
+mod ndi;
+pub use ndi::{add_ndi_input, ndi_sources, set_ndi_input};
 
 #[cfg(test)]
 #[path = "presentations_tests.rs"]

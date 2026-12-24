@@ -262,6 +262,9 @@ pub struct NdiOutputHealth {
     /// #415: the web page it plays, and why it is not there.
     #[serde(default)]
     pub web_page: Option<sp_core::web_page::PlayingPage>,
+    /// #415: the NDI input it plays, and whether its picture is there.
+    #[serde(default)]
+    pub ndi_input: Option<sp_core::ndi_item::PlayingNdi>,
 }
 
 impl NdiOutputHealth {

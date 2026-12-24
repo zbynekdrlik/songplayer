@@ -1120,9 +1120,12 @@ app.post("/__mock/web-page", (req, res) => {
   res.status(204).end();
 });
 function presWebRows() {
-  return [...presPlaying]
-    .filter(([, item]) => item.kind === "web")
-    .map(([playlist_id, item]) => ({ ...NDI_HEALTH_DEFAULT[2], playlist_id, web_page: { item_id: item.id, ...webPage } }));
+  const row = (playlist_id, playing) => ({ ...NDI_HEALTH_DEFAULT[2], playlist_id, ...playing });
+  return [...presPlaying].flatMap(([playlist_id, item]) => {
+    if (item.kind === "web") return [row(playlist_id, { web_page: { item_id: item.id, ...webPage } })];
+    if (item.kind !== "ndi") return [];
+    return [row(playlist_id, { ndi_input: { item_id: item.id, source: item.ndi_input.source, shows: ndiShows } })];
+  });
 }
 // One page is in the hand, as in `web_host/pages.rs`: while a view of it is
 // open, and 5 s after the last one's line broke, not after a clean close.
@@ -1228,6 +1231,50 @@ app.put("/api/v1/presentations/:id/items/:item/web-page", (req, res) => {
   it.web_page = page;
   res.status(204).end();
 });
+// #415: a computer over NDI as an item (`api/presentations_ndi.rs`), the
+// limits and texts of `sp_core::ndi_item`. `/__mock/ndi-sources {sources?,
+// shows?}` sets what the network has and what a playing one gives.
+let ndiSources = [];
+let ndiShows = "waiting";
+app.get("/api/v1/ndi/sources", (_req, res) => res.json(ndiSources));
+app.post("/__mock/ndi-sources", (req, res) => {
+  ndiSources = req.body?.sources ?? ndiSources;
+  ndiShows = req.body?.shows ?? ndiShows;
+  res.status(204).end();
+});
+const NDI_ITEM_DEFAULTS = { crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0 };
+/** The input as stored, or null when it was refused. */
+function presNdiInput(body, res) {
+  const refuse = (why) => (res.status(400).type("text/plain").send(why), null);
+  const known = ["source", ...Object.keys(NDI_ITEM_DEFAULTS)];
+  if (typeof body?.source !== "string" || Object.keys(body).some((k) => !known.includes(k))) return refuse("body: bad input");
+  const input = { ...NDI_ITEM_DEFAULTS, ...body, source: body.source.trim() };
+  if (!input.source || input.source.length > 200) return refuse("Zdroj je meno z NDI siete, najviac 200 znakov.");
+  const cuts = [input.crop_left, input.crop_top, input.crop_right, input.crop_bottom];
+  if (cuts.some((c) => !Number.isInteger(c) || c < 0 || c > 4096)) return refuse("Orezanie je 0 až 4096 bodov z každej strany.");
+  if (!(input.gain_db >= -30 && input.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
+  return input;
+}
+app.post("/api/v1/presentations/:id/ndi-inputs", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const input = presNdiInput(req.body?.input, res);
+  if (!input) return;
+  const title = String(req.body.title ?? "").trim() || input.source;
+  const item = { id: presNext++, video_id: presNext++, kind: "ndi", title, source_name: "", duration_ms: null, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit", ndi_input: input };
+  p.items.push(item);
+  res.status(201).json({ item_id: item.id, video_id: item.video_id, title });
+});
+app.put("/api/v1/presentations/:id/items/:item/ndi-input", (req, res) => {
+  const p = presOf(req, res);
+  if (!p) return;
+  const input = presNdiInput(req.body, res);
+  if (!input) return;
+  const it = p.items.find((i) => i.id === Number(req.params.item) && i.kind === "ndi");
+  if (!it) return res.status(404).type("text/plain").send("no such NDI input");
+  it.ndi_input = input;
+  res.status(204).end();
+});
 app.put("/api/v1/presentations/:id/order", (req, res) => {
   const p = presOf(req, res);
   if (!p) return;
@@ -1326,6 +1373,8 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   presThumbAsks = [];
   presPartDelay = null;
   presWebHost = false;
+  ndiSources = [];
+  ndiShows = "waiting";
   webPage = { state: "ready", reason: null };
   webSaid = [];
   webOpens = 0;

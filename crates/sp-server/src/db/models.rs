@@ -315,14 +315,15 @@ pub async fn mark_video_processed_pair(
 }
 
 /// Return both sidecar paths for a normalized video, or `None` (a web page
-/// of a presentation has none, #415: no pipeline ever opens it as a file).
+/// or an NDI input of a presentation has none, #415: no pipeline ever opens it
+/// as a file).
 pub async fn get_song_paths(
     pool: &SqlitePool,
     video_id: i64,
 ) -> Result<Option<(String, String)>, sqlx::Error> {
     let row = sqlx::query(concat!(
         "SELECT file_path, audio_file_path FROM videos WHERE id = ? AND normalized = 1 AND ",
-        crate::presentation::store::not_web_page!("videos.id"),
+        crate::presentation::store::is_a_file!("videos.id"),
     ))
     .bind(video_id)
     .fetch_optional(pool)

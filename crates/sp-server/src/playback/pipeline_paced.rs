@@ -30,6 +30,7 @@ use crate::playback::pacer::{
 };
 use crate::playback::pacer_queue::{ProducerAction, SharedQueue};
 use crate::playback::pacer_spin::spin_to_boundary;
+use crate::playback::page_pictures::Pictures;
 use crate::playback::page_producer::{PAGE_QUEUE_BOUND, PageInput, spawn_page};
 use crate::playback::pipeline::{
     DecodeResult, PipelineCommand, PipelineEvent, should_run_heartbeat,
@@ -37,6 +38,7 @@ use crate::playback::pipeline::{
 // The song-start pre-roll's standby black: the idle fill's 1080p size (#147).
 use crate::playback::pipeline_paced_idle::{IDLE_H as STANDBY_H, IDLE_W as STANDBY_W};
 use crate::playback::pipeline_paced_submit::{emit_heartbeat_paced, ended_early, log_song_summary};
+use crate::web_host::feed::Feed;
 
 /// Look-ahead depth of the decode queue (#147 box test 4 fix). ≥ 8 frames ≈
 /// 330 ms at 24 fps (> 3× the observed 93–111 ms decode p99), so a decode-tail
@@ -510,7 +512,7 @@ pub(crate) fn decode_and_send_paced(
     // fills the bounded look-ahead queue.
     let bound = match media {
         Media::Files { .. } => DECODE_QUEUE_BOUND,
-        Media::Page(_) => PAGE_QUEUE_BOUND,
+        Media::Page(_) | Media::Ndi(_) => PAGE_QUEUE_BOUND,
     };
     let shared: Arc<SharedQueue<QueuedFrame>> = Arc::new(SharedQueue::new(bound));
     let (open_tx, open_rx) = crossbeam_channel::bounded::<Result<(u64, f32, u64), String>>(1);
@@ -522,6 +524,13 @@ pub(crate) fn decode_and_send_paced(
     let from_black_ms = pacer.arm_switch(&start.1);
     // #279 P3a: GPU-resident when `video_decode` = gpu takes effect.
     // #376 / #392: an item whose pictures fade needs them in RAM.
+    let page = |feed: &Arc<Feed>| PageInput {
+        feed: feed.clone(),
+        start_ms: start.0.unwrap_or(0),
+        part: start.1.clone(),
+        from_black_ms,
+        kept: pacer.kept_picture(),
+    };
     let producer = match media {
         Media::Files { video, audio } => {
             let mode = if fades_its_picture(&start.1, from_black_ms) {
@@ -539,14 +548,30 @@ pub(crate) fn decode_and_send_paced(
             spawn_producer(&song, &shared, open_tx, taps, event_tx, mode)
         }
         Media::Page(feed) => {
-            let page = PageInput {
-                feed: feed.clone(),
-                start_ms: start.0.unwrap_or(0),
-                part: start.1,
-                from_black_ms,
-                kept: pacer.kept_picture(),
-            };
-            spawn_page(page, &shared, open_tx, taps, event_tx, playlist_id)
+            let pictures = |page: &PageInput| Pictures::of_page(&page.feed, page.part.place);
+            let page = page(feed);
+            spawn_page(
+                page,
+                &shared,
+                open_tx,
+                taps,
+                event_tx,
+                playlist_id,
+                pictures,
+            )
+        }
+        Media::Ndi(live) => {
+            let (page, live) = (page(live.feed()), live.clone());
+            let pictures = |page: &PageInput| live.pictures(page.part.place);
+            spawn_page(
+                page,
+                &shared,
+                open_tx,
+                taps,
+                event_tx,
+                playlist_id,
+                pictures,
+            )
         }
     };
 

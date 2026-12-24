@@ -12,6 +12,7 @@ use tracing::warn;
 
 use crate::AppState;
 use crate::db::models;
+use crate::presentation::ndi::ndi_input;
 use crate::presentation::store;
 use crate::web_host::LiveError;
 
@@ -216,6 +217,13 @@ pub async fn post_play_video(
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
     };
+    let ndi = match ndi_input(&state.pool, req.video_id).await {
+        Ok(input) => input.is_some(),
+        Err(e) => {
+            warn!(playlist_id, video_id = req.video_id, %e, "post_play_video: NDI input lookup failed");
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+    };
     match kind.as_deref() {
         Some("custom") => {
             // Verify the video is in the set list — prevents a client from
@@ -264,7 +272,7 @@ pub async fn post_play_video(
             // normalized (a cached-but-not-yet-processed video has no
             // sidecar files for the engine to play).
             match models::video_playlist_membership(&state.pool, playlist_id, req.video_id).await {
-                Ok(Some(ready)) if ready || page => {}
+                Ok(Some(ready)) if ready || page || ndi => {}
                 Ok(Some(_)) => {
                     return (StatusCode::CONFLICT, "video not normalized").into_response();
                 }

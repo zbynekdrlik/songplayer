@@ -187,3 +187,29 @@ async fn a_playlists_health_names_the_page_it_plays() {
     host.leave_program(id);
     assert_eq!(web_page().await, Value::Null);
 }
+
+#[tokio::test]
+async fn the_health_row_names_the_input_that_plays() {
+    use crate::rig::status::tests::row;
+    let state = test_state().await;
+    let registry = &state.ndi_health_registry;
+    registry.update(row(3));
+    registry.update(row(4));
+    let settings = sp_core::ndi_item::NdiItem {
+        source: "A (x)".to_string(),
+        ..Default::default()
+    };
+    let live = std::sync::Arc::new(crate::playback::ndi_item::LiveNdi::new(8, settings, None));
+    registry.set_ndi_item(4, Some(live));
+    let (_, body) = call(&state, "GET", "/api/v1/ndi/health", "").await;
+    let rows: Value = serde_json::from_str(&body).unwrap();
+    let of = |id: i64| {
+        let rows = rows.as_array().unwrap().iter();
+        rows.clone().find(|r| r["playlist_id"] == id).unwrap()["ndi_input"].clone()
+    };
+    assert_eq!(of(3), Value::Null);
+    let told = json!({"item_id": 8, "source": "A (x)", "shows": "waiting"});
+    assert_eq!(of(4), told);
+    registry.set_ndi_item(4, None);
+    assert!(registry.ndi_item(4).is_none());
+}

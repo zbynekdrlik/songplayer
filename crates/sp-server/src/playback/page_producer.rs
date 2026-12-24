@@ -1,4 +1,5 @@
-//! #415: a web page as an item of a presentation. In place of the decoder,
+//! #415: a web page as an item of a presentation, or a computer over NDI
+//! (`ndi_item`: "page" below is that too). In place of the decoder,
 //! this producer fills the paced loop's queue: one item per slot of the 30 fps
 //! grid, the page's newest picture and 1/30 s of its sound. The queue takes the
 //! next item only when the program took one, so the producer runs on the
@@ -356,12 +357,12 @@ pub(crate) fn spawn_page(
     taps: &DecodeTaps,
     event_tx: &tokio::sync::mpsc::UnboundedSender<(i64, PipelineEvent)>,
     playlist_id: i64,
+    pictures: impl FnOnce(&PageInput) -> Pictures + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     let (queue, taps, event_tx) = (queue.clone(), taps.clone(), event_tx.clone());
     let slot = playlist_fx::global().slot(playlist_id);
     spawn_decode_thread(format!("paced-page-{playlist_id}"), move || {
-        let reader = crate::web_host::picture::Reader::default;
-        let pictures = Pictures::of(page.feed.clone(), page.part.place, reader);
+        let pictures = pictures(&page);
         let page = PageProducer::new(page, pictures, slot, taps);
         run(page, &queue, &open_tx, |position_ms| {
             let _ = event_tx.send((playlist_id, PipelineEvent::Seeked { position_ms }));

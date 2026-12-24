@@ -97,7 +97,7 @@ pub async fn delete_playlist(pool: &SqlitePool, playlist_id: i64) -> Result<bool
     for holder in holders {
         compact(&mut tx, holder).await?;
     }
-    crate::presentation::store::drop_unused_web_pages(&mut tx).await?; // #415
+    crate::presentation::store::drop_unused_settings(&mut tx).await?; // #415
     tx.commit().await?;
     Ok(true)
 }

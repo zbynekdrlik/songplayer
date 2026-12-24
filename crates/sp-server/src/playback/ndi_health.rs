@@ -17,6 +17,7 @@
 use crate::playback::clock_health::ClockHealth;
 use crate::playback::gpu_resident;
 use crate::playback::ndi_health_transport::transport_from_reported;
+use crate::playback::ndi_item::LiveNdi;
 // `PacingStats` lives in its own file (1000-line cap); re-exported so every
 // `ndi_health::PacingStats` path stays valid.
 pub use crate::playback::pacing_stats::PacingStats;
@@ -24,7 +25,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{
-    RwLock,
+    Arc, Mutex, MutexGuard, PoisonError, RwLock,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -155,6 +156,8 @@ pub struct NdiHealthRegistry {
     /// heartbeat (`snapshots` len). The gap is the "not proven idle yet" window
     /// that must read as wall-in-use.
     expected_pipelines: AtomicUsize,
+    /// #415: the NDI input each presentation plays.
+    ndi_items: Mutex<HashMap<i64, Arc<LiveNdi>>>,
 }
 
 impl NdiHealthRegistry {
@@ -166,7 +169,27 @@ impl NdiHealthRegistry {
             snapshots: RwLock::new(HashMap::new()),
             created_at: Instant::now(),
             expected_pipelines: AtomicUsize::new(0),
+            ndi_items: Mutex::default(),
         }
+    }
+
+    fn ndi_items(&self) -> MutexGuard<'_, HashMap<i64, Arc<LiveNdi>>> {
+        self.ndi_items
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// #415: the NDI input `playlist_id` plays now (`None`: none).
+    pub fn set_ndi_item(&self, playlist_id: i64, live: Option<Arc<LiveNdi>>) {
+        let mut items = self.ndi_items();
+        match live {
+            Some(live) => items.insert(playlist_id, live),
+            None => items.remove(&playlist_id),
+        };
+    }
+
+    pub fn ndi_item(&self, playlist_id: i64) -> Option<Arc<LiveNdi>> {
+        self.ndi_items().get(&playlist_id).cloned()
     }
 
     /// #167: record that the engine created one more playback pipeline. Called

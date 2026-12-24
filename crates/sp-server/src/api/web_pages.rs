@@ -25,6 +25,7 @@ use axum::extract::{Path, State as Extract};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use sp_core::ndi_item::PlayingNdi;
 use sp_core::web_page::{NO_HOST_SK, PlayingPage};
 use sp_web::protocol::{Input, InputError};
 use tracing::{info, warn};
@@ -117,12 +118,14 @@ pub async fn status(Extract(state): Extract<AppState>) -> Response {
     .into_response()
 }
 
-/// A row of `GET /api/v1/ndi/health` and the page its presentation plays.
+/// A row of `GET /api/v1/ndi/health` and the page or the NDI input its
+/// presentation plays.
 #[derive(Serialize)]
 pub struct HealthRow {
     #[serde(flatten)]
     row: PipelineHealthSnapshot,
     web_page: Option<PlayingPage>,
+    ndi_input: Option<PlayingNdi>,
 }
 
 /// The playlists' health with the pages they play.
@@ -147,6 +150,14 @@ pub async fn with_pages(state: &AppState) -> Vec<HealthRow> {
                 reason: p.reason,
             })
         }),
+        ndi_input: state
+            .ndi_health_registry
+            .ndi_item(row.playlist_id)
+            .map(|live| PlayingNdi {
+                item_id: live.item_id,
+                source: live.settings().source,
+                shows: live.shows(),
+            }),
         row,
     })
     .collect()
