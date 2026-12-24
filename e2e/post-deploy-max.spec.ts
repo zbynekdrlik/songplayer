@@ -52,6 +52,7 @@ import {
 interface ProgramRead {
   max: MaxStatus;
   health: { coalesced: number; timing: { ready_late_us_max: number } };
+  gpu: { km_acquire_timeouts: number; abandoned: number };
 }
 
 async function readProgram(request: APIRequestContext): Promise<ProgramRead> {
@@ -166,5 +167,14 @@ test.describe("SP-program-MAX (#223 S2)", () => {
       fhdGateFailures(first.fhd, second.fhd),
       "the SP-program (1920x1080) Spout gate",
     ).toEqual([]);
+    // #279: a picture of a song's own device the compositor could not take is
+    // black on the wall.
+    expect(
+      {
+        timeouts: secondRead.gpu.km_acquire_timeouts - firstRead.gpu.km_acquire_timeouts,
+        abandoned: secondRead.gpu.abandoned - firstRead.gpu.abandoned,
+      },
+      "pictures the compositor could not take",
+    ).toEqual({ timeouts: 0, abandoned: 0 });
   });
 });

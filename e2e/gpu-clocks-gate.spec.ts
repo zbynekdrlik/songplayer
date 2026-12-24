@@ -21,6 +21,7 @@ import {
   mayPlayOn,
   newLateEvents,
   pickUhdSong,
+  residentFailures,
   roundFailures,
   roundStalls,
   shouldPause,
@@ -242,4 +243,18 @@ test("a 4K song is picked at random; none is a failure that says where it looked
   expect(none).toContain("no cached 3840x2160 song");
   expect(none).toContain("ytfast (1 songs)");
   expect(pickUhdSong([])).toContain("looked at none");
+});
+
+test("while video_decode is gpu, the round's song must stay on the card (#279)", () => {
+  const before = { ...DECODE, video_decode: "gpu", gpu_resident_opens: 3, vram_refusals: 1 };
+  const failures = (playing: object) => residentFailures(before, { ...before, ...playing });
+  expect(failures({ gpu_resident_opens: 4 })).toEqual([]);
+  expect(failures({})).toHaveLength(1);
+  expect(failures({ gpu_resident_opens: 4, vram_refusals: 2 })[0]).toContain("no memory");
+  expect(failures({ gpu_resident_opens: 4, gpu_resident_blocked: "ndi_source_cpu" })[0]).toContain(
+    "ndi_source_cpu",
+  );
+  expect(failures({ video_decode: "software" })).toEqual([]);
+  const playing = { ...before, hw_requested: DECODE.hw_requested + 1 };
+  expect(roundFailures(round({ decodeBefore: before, decodePlaying: playing }))).toHaveLength(1);
 });

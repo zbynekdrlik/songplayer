@@ -446,7 +446,6 @@ That is ≈ 240 MB of ring at 4K, plus MF's decoder pool (~9–17 surfaces). §8
 - **`GET /api/v1/program` → `ndi`:** `{source, delay_slots: 1, repeats, readback_late, fourcc: "UYVY"}`.
 - **`GET /api/v1/status.video_decode.pipelines[]`:** `{playlist_id, decoding, path: gpu|software|none, codec, width, height, ring{slots, in_use, waits, copy_us_p99, vram_mb}}`. It also exposes stray decoding pipelines (the 11-playlists finding, comment 6214465904).
 - **Logs:** one INFO per song (path, codec, size, ring); WARN on a fallback and on an abandoned slot.
-- **Health bar:** an amber `Video: CPU dekódovanie (<codec>)` while the on-program source decodes in software.
 - **The one number to read on the box:** `gpu.upload_mb_s` = 0 with a hardware-decodable song on program.
 
 ### 5.11 Invariants kept (R4)
@@ -659,7 +658,7 @@ Order: the NDI readback must exist before decode may stay on the GPU. Otherwise 
 
 ### P4: robustness and rollout
 
-- Producer device loss (abandoned slots, rebuild backoff), the VRAM budget guard, the health segment, the post-deploy gates (§6).
+- Producer device loss (abandoned slots, rebuild backoff), the VRAM budget guard, the post-deploy gates (§6).
 - The `video_decode` default becomes `gpu` on SNV, then on PP.
 - **Wall:** the 72 h monitor on both sites.
 
