@@ -349,5 +349,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   asks every 5 ms while it waits for the first picture.
 - The computer away = the last picture stands (no black), and the Player says
   "Čaká sa na …". That is no fault and is retried by the SDK itself.
+- A paused item (also one that was cut away from) asks for nothing, so its
+  thread looks at the NDI runtime by itself (`REST`) and disconnects after
+  `LET_GO`. A receiver held there blocks the runtime's change to a new address,
+  and `SP-program` with it.
 - `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
   an edit reaches it through the PUT handler at once.
