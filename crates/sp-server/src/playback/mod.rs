@@ -123,6 +123,7 @@ mod title_timers; // #217 addendum 3: title timers armed from the song's TitleCl
 mod transport_state; // #201 pure PlayState->TransportState mapping (Linux-tested)
 pub mod uyvy; // NDI's UYVY picture as NV12
 pub mod vban_clock; // #224 part 2: VBAN's + the NDI input's wall clock, VBAN's date-step slew
+pub mod vban_in; // #415: a VBAN stream as an item's sound
 pub mod vban_out; // #210: the program's VBAN audio output (queue, paced thread, socket, stats)
 pub mod vban_packet; // #210: the pure VBAN packet encoder (header, INT24, 8×200 split)
 pub mod vban_rate; // #233: a VBAN destination's fixed-ratio rate conversion (rubato Fft)

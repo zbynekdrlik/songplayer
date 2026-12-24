@@ -19,6 +19,8 @@
 //! - 404 when the item is no web page. While this server cannot show pages
 //!   (`web_host::available`), `open` and `input` answer 409.
 
+use std::time::Instant;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State as Extract};
@@ -155,8 +157,9 @@ pub async fn with_pages(state: &AppState) -> Vec<HealthRow> {
             .ndi_item(row.playlist_id)
             .map(|live| PlayingNdi {
                 item_id: live.item_id,
-                source: live.settings().source,
+                source: live.settings().name().to_string(),
                 shows: live.shows(),
+                quiet: live.is_quiet(Instant::now()),
             }),
         row,
     })

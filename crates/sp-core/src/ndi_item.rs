@@ -1,5 +1,5 @@
 //! #415: a computer's picture and sound over NDI as an item of a
-//! presentation, WASM-safe: its settings, their limits and the Slovak reasons
+//! presentation (or a VBAN stream's sound), WASM-safe: its settings, their limits and the Slovak reasons
 //! one is refused, shared by the server and the editor.
 
 use serde::{Deserialize, Serialize};
@@ -13,11 +13,51 @@ pub const MAX_CROP: u32 = 4_096;
 /// What a cut leaves at least, both ways; less, and the whole picture shows.
 pub const MIN_LEFT: u32 = 16;
 
+/// The longest name of a VBAN stream.
+pub const MAX_STREAM_CHARS: usize = 16;
+/// VBAN's own port.
+pub const VBAN_PORT: u16 = 6980;
+
+fn vban_port() -> u16 {
+    VBAN_PORT
+}
+
+/// The VBAN stream an item's sound comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VbanSound {
+    pub stream: String,
+    /// The sender's IPv4 address; empty = any.
+    #[serde(default)]
+    pub from: String,
+    /// The port it sends to.
+    #[serde(default = "vban_port")]
+    pub port: u16,
+}
+
+impl VbanSound {
+    fn checked(self) -> Result<Self, NdiItemError> {
+        let (stream, from) = (self.stream.trim(), self.from.trim());
+        let named = (1..=MAX_STREAM_CHARS).contains(&stream.len())
+            && stream.chars().all(|c| c.is_ascii_graphic() || c == ' ');
+        let sent = from.is_empty() || from.parse::<std::net::Ipv4Addr>().is_ok();
+        if !named || !sent || self.port < 1_024 {
+            return Err(NdiItemError::Vban);
+        }
+        Ok(Self {
+            stream: stream.to_string(),
+            from: from.to_string(),
+            port: self.port,
+        })
+    }
+}
+
 /// An NDI input's settings (V56 `ndi_inputs`); only the source has no default.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NdiItem {
-    /// The name as the network shows it, "COMPUTER (name)".
+    /// The name as the network shows it, "COMPUTER (name)"; empty = no
+    /// picture, only the VBAN sound.
     pub source: String,
     /// What is cut off each side, points of the source's picture.
     #[serde(default)]
@@ -30,6 +70,9 @@ pub struct NdiItem {
     pub crop_bottom: u32,
     #[serde(default)]
     pub gain_db: f64,
+    /// Its sound comes from here and not from NDI.
+    #[serde(default)]
+    pub vban: Option<VbanSound>,
 }
 
 /// Why the settings are refused.
@@ -38,6 +81,7 @@ pub enum NdiItemError {
     Source,
     Crop,
     Gain,
+    Vban,
 }
 
 impl NdiItemError {
@@ -47,6 +91,10 @@ impl NdiItemError {
             Self::Source => "Zdroj je meno z NDI siete, najviac 200 znakov.",
             Self::Crop => "Orezanie je 0 až 4096 bodov z každej strany.",
             Self::Gain => "Hlasitosť je −30 až +12 dB.",
+            Self::Vban => {
+                "VBAN: názov prúdu má 1 až 16 znakov bez diakritiky, adresa je ako 10.77.9.1 \
+                 alebo prázdna, port je 1024 až 65535."
+            }
         }
     }
 }
@@ -73,7 +121,11 @@ impl NdiItem {
     pub fn checked(self) -> Result<Self, NdiItemError> {
         let source = self.source.trim().to_string();
         let chars = source.chars().count();
-        if chars == 0 || chars > MAX_SOURCE_CHARS || source.chars().any(char::is_control) {
+        let vban = self.vban.map(VbanSound::checked).transpose()?;
+        if (chars == 0 && vban.is_none())
+            || chars > MAX_SOURCE_CHARS
+            || source.chars().any(char::is_control)
+        {
             return Err(NdiItemError::Source);
         }
         let cuts = [
@@ -88,7 +140,19 @@ impl NdiItem {
         if !(GAIN_MIN_DB..=GAIN_MAX_DB).contains(&self.gain_db) {
             return Err(NdiItemError::Gain);
         }
-        Ok(Self { source, ..self })
+        Ok(Self {
+            source,
+            vban,
+            ..self
+        })
+    }
+
+    /// What it is called: its source, else its sound's stream.
+    pub fn name(&self) -> &str {
+        match &self.vban {
+            Some(vban) if self.source.is_empty() => &vban.stream,
+            _ => &self.source,
+        }
     }
 
     /// What is shown of a `width`×`height` picture (both even): the cuts are
@@ -122,8 +186,12 @@ pub enum Shows {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayingNdi {
     pub item_id: i64,
+    /// [`NdiItem::name`].
     pub source: String,
     pub shows: Shows,
+    /// Its VBAN sound does not come.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 impl PlayingNdi {
@@ -131,6 +199,7 @@ impl PlayingNdi {
     pub fn note(&self) -> Option<String> {
         let source = &self.source;
         match self.shows {
+            Shows::Picture if self.quiet => Some(format!("Zvuk VBAN pre „{source}“ neprichádza.")),
             Shows::Picture => None,
             Shows::Waiting => Some(format!("Čaká sa na „{source}“ v sieti NDI.")),
             Shows::Unreadable => Some(format!("Obraz z „{source}“ sa nedá prečítať.")),
@@ -147,10 +216,15 @@ pub struct Typed {
     pub right: String,
     pub bottom: String,
     pub gain: String,
+    /// The VBAN stream; empty = NDI's own sound.
+    pub stream: String,
+    pub from: String,
+    pub port: String,
 }
 
 impl From<&NdiItem> for Typed {
     fn from(item: &NdiItem) -> Self {
+        let vban = item.vban.as_ref();
         Self {
             source: item.source.clone(),
             left: item.crop_left.to_string(),
@@ -158,6 +232,9 @@ impl From<&NdiItem> for Typed {
             right: item.crop_right.to_string(),
             bottom: item.crop_bottom.to_string(),
             gain: item.gain_db.to_string(),
+            stream: vban.map(|v| v.stream.clone()).unwrap_or_default(),
+            from: vban.map(|v| v.from.clone()).unwrap_or_default(),
+            port: vban.map_or(VBAN_PORT, |v| v.port).to_string(),
         }
     }
 }
@@ -168,7 +245,16 @@ impl Typed {
     pub fn item(&self) -> Result<NdiItem, &'static str> {
         let cut = |text: &str| text.trim().parse::<u32>().map_err(|_| NdiItemError::Crop);
         let gain = self.gain.trim().replace(',', ".").replace('−', "-");
+        let vban = || {
+            let port = self.port.trim().parse().map_err(|_| NdiItemError::Vban)?;
+            Ok(VbanSound {
+                stream: self.stream.clone(),
+                from: self.from.clone(),
+                port,
+            })
+        };
         let item = || {
+            let has_vban = !self.stream.trim().is_empty();
             NdiItem {
                 source: self.source.clone(),
                 crop_left: cut(&self.left)?,
@@ -176,6 +262,7 @@ impl Typed {
                 crop_right: cut(&self.right)?,
                 crop_bottom: cut(&self.bottom)?,
                 gain_db: gain.parse().map_err(|_| NdiItemError::Gain)?,
+                vban: has_vban.then(vban).transpose()?,
             }
             .checked()
         };
@@ -196,7 +283,67 @@ mod tests {
             crop_right: 250,
             crop_bottom: 155,
             gain_db: -3.5,
+            vban: None,
         }
+    }
+
+    fn cg() -> VbanSound {
+        VbanSound {
+            stream: "cg-resolume".to_string(),
+            from: "10.77.9.212".to_string(),
+            port: 6_982,
+        }
+    }
+
+    #[test]
+    fn a_vban_stream_is_named_as_vban_names_them() {
+        let with = |change: fn(&mut VbanSound)| {
+            let mut vban = cg();
+            change(&mut vban);
+            let item = NdiItem {
+                vban: Some(vban),
+                ..alex()
+            };
+            item.checked().map(|item| item.vban.unwrap())
+        };
+        assert_eq!(with(|v| v.stream = " cg-resolume ".into()), Ok(cg()));
+        assert_eq!(with(|v| v.from = " 10.77.9.212 ".into()), Ok(cg()));
+        for change in [
+            (|v| v.from = " ".into()) as fn(&mut VbanSound),
+            |v| v.stream = "Stream one six c".into(),
+            |v| v.port = 1_024,
+        ] {
+            assert!(with(change).is_ok());
+        }
+        for change in [
+            (|v| v.stream = " ".into()) as fn(&mut VbanSound),
+            |v| v.stream = "Stream one six ch".into(),
+            |v| v.stream = "hudobník".into(),
+            |v| v.stream = "a\tb".into(),
+            |v| v.from = "alex-nb".into(),
+            |v| v.port = 1_023,
+        ] {
+            assert_eq!(with(change), Err(NdiItemError::Vban));
+        }
+        let read: VbanSound = serde_json::from_str(r#"{"stream":"x"}"#).unwrap();
+        assert_eq!((read.from.as_str(), read.port), ("", 6_980));
+    }
+
+    #[test]
+    fn sound_alone_needs_no_source() {
+        let sound = NdiItem {
+            source: " ".to_string(),
+            vban: Some(cg()),
+            ..NdiItem::default()
+        };
+        let sound = sound.checked().unwrap();
+        assert_eq!((sound.source.as_str(), sound.name()), ("", "cg-resolume"));
+        let both = NdiItem {
+            source: "A (b)".to_string(),
+            ..sound
+        };
+        assert_eq!(both.name(), "A (b)");
+        assert_eq!(alex().name(), alex().source);
     }
 
     #[test]
@@ -251,13 +398,24 @@ mod tests {
                 item_id,
                 source,
                 shows,
+                quiet: false,
             }
         };
         assert_eq!(of(Shows::Picture).note(), None);
         let waits = of(Shows::Waiting);
         assert_eq!(waits.note().unwrap(), "Čaká sa na „A (b)“ v sieti NDI.");
         let told = serde_json::to_string(&waits).unwrap();
-        assert_eq!(told, r#"{"item_id":3,"source":"A (b)","shows":"waiting"}"#);
+        assert_eq!(
+            told,
+            r#"{"item_id":3,"source":"A (b)","shows":"waiting","quiet":false}"#
+        );
+        let quiet = |shows| PlayingNdi {
+            quiet: true,
+            ..of(shows)
+        };
+        let told = quiet(Shows::Picture).note().unwrap();
+        assert_eq!(told, "Zvuk VBAN pre „A (b)“ neprichádza.");
+        assert_eq!(quiet(Shows::Waiting).note(), waits.note());
         let bad = of(Shows::Unreadable).note().unwrap();
         assert_eq!(bad, "Obraz z „A (b)“ sa nedá prečítať.");
     }
@@ -272,7 +430,19 @@ mod tests {
             gain: " −3,5 ".to_string(),
             ..shown.clone()
         };
-        assert_eq!(comma.item(), Ok(item));
+        assert_eq!(comma.item(), Ok(item.clone()));
+        assert_eq!((shown.stream.as_str(), shown.port.as_str()), ("", "6980"));
+        let item = NdiItem {
+            vban: Some(cg()),
+            ..item
+        };
+        let sound = Typed::from(&item);
+        assert_eq!(sound.item(), Ok(item));
+        let port = Typed {
+            port: "x".into(),
+            ..sound
+        };
+        assert_eq!(port.item(), Err(NdiItemError::Vban.text()));
         for (typed, why) in [
             (
                 Typed {

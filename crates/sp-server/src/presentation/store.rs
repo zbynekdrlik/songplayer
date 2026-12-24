@@ -186,7 +186,7 @@ pub async fn items(pool: &SqlitePool, id: i64) -> Result<Vec<Item>, sqlx::Error>
                 i.xfade_ms, i.end_hold, i.fit, \
                 w.url, w.width, w.height, w.zoom_percent, w.gain_db, w.keep_loaded, \
                 n.source, n.crop_left, n.crop_top, n.crop_right, n.crop_bottom, \
-                n.gain_db AS ndi_gain_db \
+                n.gain_db AS ndi_gain_db, n.vban_stream, n.vban_from, n.vban_port \
          FROM presentation_items i JOIN videos v ON v.id = i.video_id \
          LEFT JOIN web_pages w ON w.id = i.web_page_id \
          LEFT JOIN ndi_inputs n ON n.id = i.ndi_input_id \

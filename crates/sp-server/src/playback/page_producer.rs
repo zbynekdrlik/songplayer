@@ -198,6 +198,17 @@ fn line_slots(late: f64, line: usize) -> usize {
     (late.round() as usize).min(LINE_MAX)
 }
 
+/// A black picture.
+pub(super) fn black() -> Held {
+    let (width, height) = BLACK;
+    Held {
+        width,
+        height,
+        stride: width,
+        video: Picture::Cpu(BlackNv12::default().get(width, height)),
+    }
+}
+
 /// See the module doc.
 pub struct PageProducer<L> {
     input: PageInput,
@@ -257,18 +268,7 @@ impl<L: Look> PageProducer<L> {
             self.input.kept = None;
             return first.clone();
         }
-        self.input
-            .kept
-            .get_or_insert_with(|| {
-                let (width, height) = BLACK;
-                Held {
-                    width,
-                    height,
-                    stride: width,
-                    video: Picture::Cpu(BlackNv12::default().get(width, height)),
-                }
-            })
-            .clone()
+        self.input.kept.get_or_insert_with(black).clone()
     }
 
     /// Where the item is, ms.

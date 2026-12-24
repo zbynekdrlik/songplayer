@@ -191,6 +191,51 @@ fn a_computer_that_is_away_gives_nothing() {
     assert_eq!(live.shows(), Shows::Waiting);
 }
 
+#[test]
+fn a_vban_stream_takes_the_place_of_ndis_sound() {
+    let mock = mock(vec![frame(1)], &[Some(0)]);
+    let live = live();
+    let vban = sp_core::ndi_item::VbanSound {
+        stream: "cg".to_string(),
+        from: String::new(),
+        port: 6_980,
+    };
+    live.set(NdiItem {
+        vban: Some(vban.clone()),
+        ..settings()
+    });
+    let mut receiving = receiving(&live, &mock);
+    let now = Instant::now();
+    let (picture, sound) = receiving.answer(now);
+    assert!(picture.is_some() && sound.is_none());
+    assert!(receiving.answer(now + SLOT).1.is_none());
+
+    // Without a source: one black picture, and no receiver.
+    let vbans = NdiItem {
+        source: String::new(),
+        vban: Some(vban),
+        ..settings()
+    };
+    live.set(vbans.clone());
+    let held = receiving.answer(now).0.expect("black");
+    let picture = bytes(&held);
+    assert_eq!((held.width, held.height, picture[0]), (1920, 1080, 16));
+    assert_eq!(live.shows(), Shows::Picture);
+    assert!(receiving.answer(now).0.is_none(), "it stands");
+    assert_eq!(made(&mock).last().unwrap(), "recv_destroy(1)");
+
+    live.set(settings());
+    receiving.answer(now);
+    let (picture, sound) = receiving.answer(now + SLOT);
+    assert!(picture.is_none() && sound.is_some(), "NDI's own again");
+    assert!(!live.is_quiet(now), "NDI's sound is not watched");
+    live.set(vbans);
+    assert!(live.is_quiet(now), "none came yet");
+    live.heard(0, vec![0.0; 2], now);
+    assert!(!live.is_quiet(now + QUIET));
+    assert!(live.is_quiet(now + QUIET + Duration::from_nanos(1)));
+}
+
 /// A sender of a still picture gives the same one when it is back.
 #[test]
 fn the_same_picture_after_a_break_is_shown_again() {
