@@ -191,6 +191,71 @@ fn a_computer_that_is_away_gives_nothing() {
     assert_eq!(live.shows(), Shows::Waiting);
 }
 
+/// A sender of a still picture gives the same one when it is back.
+#[test]
+fn the_same_picture_after_a_break_is_shown_again() {
+    let mock = mock(vec![frame(1)], &[Some(0)]);
+    let live = live();
+    let mut receiving = receiving(&live, &mock);
+    let now = Instant::now();
+    receiving.answer(now);
+    mock.set_connections(0);
+    receiving.answer(now);
+    mock.set_connections(1);
+    assert!(receiving.answer(now).0.is_some());
+    assert_eq!(live.shows(), Shows::Picture);
+}
+
+#[test]
+fn an_item_nobody_asks_for_lets_its_receiver_go() {
+    let mock = mock(vec![frame(1)], &[Some(0)]);
+    let live = live();
+    let mut receiving = receiving(&live, &mock);
+    let now = Instant::now();
+    receiving.answer(now);
+    receiving.rest(LET_GO - Duration::from_millis(1));
+    assert_eq!(made(&mock).len(), 1);
+    receiving.rest(LET_GO);
+    assert_eq!(made(&mock).last().unwrap(), "recv_destroy(1)");
+    assert!(receiving.answer(now).0.is_some(), "asked for again");
+}
+
+/// #357: a paused item asks for nothing, and its receiver must not keep the
+/// NDI runtime that is let go.
+#[test]
+fn a_paused_item_lets_the_ndi_runtime_go() {
+    let mock = mock(vec![frame(1)], &[Some(0)]);
+    let link = Arc::new(NdiLink::<()>::new());
+    let reader = link.clone();
+    let epoch: EpochNow = Arc::new(move || reader.epoch());
+    let (spans, backend) = (link.clone(), mock.clone());
+    let open: Open<Arc<dyn NdiReceiveBackend>> = Arc::new(move |after| {
+        let (epoch, _span) = spans.wait_runtime(after)?;
+        let backend: Arc<dyn NdiReceiveBackend> = backend.clone();
+        Some((epoch, backend))
+    });
+    let follow = SpanFollow::new(epoch, open, "ndi-item-open");
+    let live = Arc::new(live());
+    let mut pictures = Pictures::by("ndi-item-test", move |shared| {
+        receive(shared, &live, Place::Fit, Some(follow));
+    });
+    link.publish(Arc::new(()));
+    let end = Instant::now() + Duration::from_secs(10);
+    while pictures.newest().is_none() {
+        assert!(Instant::now() < end, "no picture");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The last ask is answered before the runtime goes.
+    std::thread::sleep(Duration::from_millis(100));
+    link.drain();
+    // This test's and the opener's stay.
+    while Arc::strong_count(&mock) > 2 {
+        assert!(Instant::now() < end, "the runtime is held");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(made(&mock).last().unwrap(), "recv_destroy(1)");
+}
+
 #[test]
 fn the_sound_goes_by_the_time_that_passed() {
     let mock = mock(vec![frame(1)], &[Some(0)]);

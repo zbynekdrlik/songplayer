@@ -14,7 +14,9 @@
 //! - **The computer is away:** its last picture stays. The operator reads it in
 //!   the dashboard ([`LiveNdi::shows`]).
 //! - **The NDI runtime moves** (#357): the receiver and its backend are let go
-//!   at the next ask and made again on the new span.
+//!   and made again on the new span. A paused item asks for nothing, so the
+//!   thread looks by itself too ([`REST`]), or it would hold the old runtime
+//!   and `SP-program` with it. After [`LET_GO`] it disconnects.
 //! - A change of the settings is taken at the next ask ([`LiveNdi::set`]).
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,7 +35,7 @@ use crate::playback::frame_buf::SharedFrame;
 use crate::playback::ndi_input::InputFollow;
 use crate::playback::ndi_runtime::run::NdiShared;
 use crate::playback::paced_producer::Held;
-use crate::playback::page_pictures::{Pictures, Shared};
+use crate::playback::page_pictures::{Ask, Pictures, Shared};
 use crate::playback::picture::Picture;
 use crate::playback::uyvy::uyvy_to_nv12;
 use crate::playback::vban_packet::{VBAN_CHANNELS, VBAN_SAMPLE_RATE_HZ};
@@ -43,6 +45,10 @@ use crate::web_host::feed::Feed;
 const RECV_NAME: &str = "SongPlayer";
 /// A receiver that could not be made is tried again after this.
 const RETRY: Duration = Duration::from_secs(5);
+/// So often the thread looks at the NDI runtime while nothing is asked.
+const REST: Duration = Duration::from_millis(250);
+/// An item nobody asked for so long is paused: its receiver goes.
+const LET_GO: Duration = Duration::from_secs(1);
 /// The most sound taken at once, frames (0.1 s); what is older is lost.
 const SOUND_MOST: i64 = VBAN_SAMPLE_RATE_HZ / 10;
 
@@ -112,8 +118,17 @@ impl LiveNdi {
 /// The thread's body.
 fn receive(shared: &Shared, live: &LiveNdi, place: Place, follow: Option<InputFollow>) {
     let mut receiving = Receiving::new(live, place, follow);
-    while shared.asked() {
-        let (picture, sound) = receiving.answer(Instant::now());
+    let mut asked = Instant::now();
+    loop {
+        match shared.asked_within(REST) {
+            Ask::Asked => asked = Instant::now(),
+            Ask::None => {
+                receiving.rest(asked.elapsed());
+                continue;
+            }
+            Ask::Gone => return,
+        }
+        let (picture, sound) = receiving.answer(asked);
         if let Some(held) = picture {
             shared.give(held);
         }
@@ -163,12 +178,21 @@ impl<'a> Receiving<'a> {
         self.connect(&settings.source, now);
         let Some(sync) = self.sync.as_ref().filter(|sync| sync.connections() > 0) else {
             self.live.note(Shows::Waiting);
+            self.last = None;
             return (None, None);
         };
         let video = sync.capture_video();
         let sound = take_sound(sync, &mut self.sound, now);
         let picture = picture(&video, self.live, &settings, self.place, &mut self.last);
         (picture, sound)
+    }
+
+    /// Nothing was asked for `idle`.
+    fn rest(&mut self, idle: Duration) {
+        self.follow_span();
+        if idle >= LET_GO {
+            self.sync = None;
+        }
     }
 
     fn follow_span(&mut self) {

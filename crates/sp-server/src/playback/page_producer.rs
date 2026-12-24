@@ -396,6 +396,8 @@ pub fn run<L: Look>(
             ProducerAction::Stop => return,
         }
     }
+    // It would start at once and run dry while the queue fills.
+    page.input.feed.take_sound();
     loop {
         let action = match page.next_item(Instant::now()) {
             Some(item) => queue.producer_push(item, page.epoch()),

@@ -1,5 +1,5 @@
-//! #415: a playing page's (or an NDI input's, `ndi_item`) pictures, read off the graphics card by a thread of
-//! their own. A read waits for the page host's lock and for the card (stalls
+//! #415: a playing page's pictures (or an NDI input's, `ndi_item`), read off the
+//! graphics card by a thread of their own. A read waits for the page host's lock and for the card (stalls
 //! of 40 to 190 ms were measured), and the page's sound must not wait with it:
 //! the producer takes the newest finished picture and never waits.
 //!
@@ -43,6 +43,15 @@ struct State {
     stop: bool,
 }
 
+/// What came of a wait for the producer.
+pub(super) enum Ask {
+    Asked,
+    /// Nothing in that time: the item is paused.
+    None,
+    /// The producer went.
+    Gone,
+}
+
 #[derive(Default)]
 pub(super) struct Shared {
     state: Mutex<State>,
@@ -67,6 +76,18 @@ impl Shared {
         let mut state = wait.unwrap_or_else(PoisonError::into_inner);
         state.asked = false;
         !state.stop
+    }
+
+    /// Wait until a picture is asked for, at most `time`.
+    pub(super) fn asked_within(&self, time: Duration) -> Ask {
+        let idle = |s: &mut State| !s.stop && !s.asked;
+        let wait = self.bell.wait_timeout_while(self.lock(), time, idle);
+        let mut state = wait.unwrap_or_else(PoisonError::into_inner).0;
+        match (state.stop, std::mem::take(&mut state.asked)) {
+            (true, _) => Ask::Gone,
+            (false, true) => Ask::Asked,
+            (false, false) => Ask::None,
+        }
     }
 
     /// The producer's next ask gets `held`.

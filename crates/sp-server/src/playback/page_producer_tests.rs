@@ -450,6 +450,31 @@ fn the_thread_fills_the_queue_until_it_is_stopped() {
     thread.join().unwrap();
 }
 
+/// Sound from before the first picture would start at once and run dry while
+/// the queue fills.
+#[test]
+fn the_sound_from_before_the_first_picture_is_left_out() {
+    let feed = feed();
+    let rig = rig_of(feed.clone(), |_| {});
+    let queue = Arc::new(SharedQueue::new(PAGE_QUEUE_BOUND));
+    let (open_tx, _open_rx) = crossbeam_channel::bounded(1);
+    sound(&feed, 120, 0.5);
+    show(&feed, 9);
+    feed.open();
+    let (q, page) = (queue.clone(), rig.page);
+    let thread = std::thread::spawn(move || run(page, &q, &open_tx, |_| {}));
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut peaks = Vec::new();
+    while peaks.len() < 4 {
+        peaks.extend(queue.consumer_pop().map(|item| peak(&item.0)));
+        assert!(Instant::now() < end, "nothing came");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    queue.stop();
+    thread.join().unwrap();
+    assert_eq!(peaks, [0.0; 4]);
+}
+
 #[test]
 fn a_stop_ends_the_wait_for_the_first_picture() {
     let rig = rig_of(feed(), |_| {});
