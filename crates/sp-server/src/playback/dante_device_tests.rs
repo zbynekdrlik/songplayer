@@ -924,3 +924,14 @@ mod adapter;
 
 #[path = "dante_device_tests_latency.rs"]
 mod latency;
+
+/// #424 (dstack v1.0.1): the names the device goes under while another holds
+/// its own; none in the line = none.
+#[test]
+fn the_stacks_line_names_a_changed_name() {
+    let line = r#"{"mdns_renamed":[{"record":"a.local.","now":"a (2).local.","by":"10.0.0.9 (A 10.0.0.9)"},
+                                   {"record":"b","now":"b (2)","by":"c"}]}"#;
+    let names = |line| figures_of(line).unwrap().mdns_renamed;
+    assert_eq!(names(line), ["a (2).local.", "b (2)"]);
+    assert!(names(r#"{"clock":{"ready":1}}"#).is_empty());
+}

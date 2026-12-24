@@ -1,9 +1,12 @@
 //! #415: an NDI item's receiver over the mock SDK: 24×20 pictures whose luma is
 //! their number, so 16×16 can be cut out of them.
 
-use sp_ndi::test_util::{MockNdiReceiveBackend, MockVideoFrame};
+use sp_ndi::FoundSource;
+use sp_ndi::test_util::{MockNdiReceiveBackend, MockNdiSourceFinder, MockVideoFrame};
 
 use super::*;
+use crate::dante_guard::Cidr;
+use crate::playback::ndi_discover::At;
 use crate::playback::ndi_runtime::follow::{EpochNow, Open, SpanFollow};
 use crate::playback::ndi_runtime::link::NdiLink;
 use crate::playback::page_pictures::Look;
@@ -123,6 +126,44 @@ fn a_change_of_the_cut_shows_at_once() {
     assert_eq!((cut[0], cut[16 * 15], cut.len()), (3, 18, 384));
     assert_eq!((cut[256], cut[257]), (100, 200));
     assert_eq!(made(&mock).len(), 1, "the receiver stays");
+}
+
+/// NDI is never received over the Dante network (the owner's ruling on #357).
+#[test]
+fn a_source_on_the_dante_network_is_not_received() {
+    let mock = mock(vec![frame(1)], &[Some(0)]);
+    let finder = MockNdiSourceFinder::default();
+    let listed = Arc::new(NdiDiscover::default());
+    let at = At {
+        mono_ms: 0,
+        utc_ms: 0,
+    };
+    listed.begin("PC (SP-program)".to_string(), at);
+    let dante = [Cidr::parse("10.77.7.0/24").unwrap()];
+    let list = |url: &str| {
+        finder.set_sources(vec![FoundSource {
+            name: "A (x)".to_string(),
+            url: url.to_string(),
+        }]);
+        listed.poll(&finder, &dante, || at);
+    };
+    let live = live().listed_by(Some(listed.clone()));
+    let mut receiving = receiving(&live, &mock);
+    let now = Instant::now();
+    list("10.77.7.5:5961");
+    assert!(receiving.answer(now).0.is_none());
+    assert_eq!((live.shows(), made(&mock).len()), (Shows::Dante, 0));
+    list("10.77.9.5:5961");
+    assert!(receiving.answer(now).0.is_some());
+    assert_eq!(live.shows(), Shows::Picture);
+    // It moves there while it is received.
+    list("10.77.7.5:5961");
+    assert!(receiving.answer(now).0.is_none());
+    assert_eq!(live.shows(), Shows::Dante);
+    assert_eq!(
+        made(&mock),
+        ["recv_create(A (x),SongPlayer)", "recv_destroy(1)"]
+    );
 }
 
 #[test]

@@ -483,6 +483,16 @@ test.describe("Dante gate (#285)", () => {
     );
   });
 
+  test("a device announced under another name fails (#424)", () => {
+    const sent = { late_bins: [2000, 20, 3, 1, 0, 0] };
+    // #424: under another name no receiver finds it.
+    const renamed = danteFigures({ ...sent, mdns_renamed: ["songplayer-snv (2).local."] });
+    expect(danteGateFailures(out4(100, danteFigures()), out4(1900, renamed))).toEqual([
+      "Dante output out-4: announced as songplayer-snv (2).local., want its own name",
+    ]);
+    expect(danteGateFailures(out4(100, renamed), out4(1900, danteFigures({ ...sent, mdns_renamed: [] })))).toEqual([]);
+  });
+
   test("packets the stack refused after their retries fail: they are lost (#411)", () => {
     const sent = { late_bins: [2000, 20, 3, 1, 0, 0] };
     const before = danteFigures({ tx_send_errors: 7 });

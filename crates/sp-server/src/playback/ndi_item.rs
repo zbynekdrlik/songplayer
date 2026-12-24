@@ -35,6 +35,7 @@ use sp_ndi::{CapturedVideo, NdiFrameSync, NdiReceiveBackend};
 use tracing::{info, warn};
 
 use crate::playback::frame_buf::SharedFrame;
+use crate::playback::ndi_discover::NdiDiscover;
 use crate::playback::ndi_input::InputFollow;
 use crate::playback::ndi_runtime::run::NdiShared;
 use crate::playback::paced_producer::Held;
@@ -65,6 +66,8 @@ pub struct LiveNdi {
     now: Mutex<(NdiItem, Shows)>,
     /// The VBAN sound that came.
     vban: Mutex<Coming>,
+    /// Where the sources are listed.
+    listed: Option<Arc<NdiDiscover>>,
 }
 
 impl LiveNdi {
@@ -80,7 +83,14 @@ impl LiveNdi {
             feed,
             now: Mutex::new((settings, Shows::Waiting)),
             vban: Mutex::default(),
+            listed: None,
         }
+    }
+
+    /// Nothing is received from a source `listed` on the Dante network.
+    pub fn listed_by(mut self, listed: Option<Arc<NdiDiscover>>) -> Self {
+        self.listed = listed;
+        self
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut (NdiItem, Shows)) -> T) -> T {

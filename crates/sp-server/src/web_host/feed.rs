@@ -252,6 +252,16 @@ mod tests {
         assert_eq!(feed.for_program().unwrap().slot, 1);
     }
 
+    /// The network or a page may send anything; the EQ after it would keep it.
+    #[test]
+    fn sound_that_is_none_is_silent_and_the_loudest_is_limited() {
+        let feed = Feed::default();
+        let wild = [f32::NAN, f32::INFINITY, 1e38, -9.0, 4.0, -0.5];
+        feed.heard(7, wild.to_vec());
+        let sound = feed.take_sound().pop_front().unwrap();
+        assert_eq!(sound, (7, vec![0.0, 0.0, 4.0, -4.0, 4.0, -0.5]));
+    }
+
     #[test]
     fn only_the_last_second_of_sound_is_kept() {
         let feed = Feed::default();

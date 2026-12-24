@@ -330,6 +330,16 @@ impl NdiDiscover {
         self.names().clone()
     }
 
+    /// `source` was listed at a Dante address at the last read.
+    pub fn is_on_dante(&self, _source: &str) -> bool {
+        false
+    }
+
+    /// `source` is `SP-program` itself.
+    pub fn is_own(&self, _source: &str) -> bool {
+        false
+    }
+
     pub fn begin(&self, expected: String, at: At) {
         self.lock().begin(expected, at);
     }

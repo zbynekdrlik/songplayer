@@ -65,6 +65,9 @@ pub struct DanteFigures {
     /// the Dante leg), `service_down` (a hub was linked and is gone) or
     /// `process` (its own daemon); `None` from a stack that does not say.
     pub mdns_via: Option<String>,
+    /// #424 (dstack v1.0.1): the names the device's records are announced
+    /// under because another device holds their own; empty while none is.
+    pub mdns_renamed: Vec<String>,
 }
 
 /// One late wake of the Dante pump (`late_wakes_recent`).

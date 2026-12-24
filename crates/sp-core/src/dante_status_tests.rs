@@ -143,6 +143,28 @@ fn the_state_line_adds_the_clock_the_flows_and_the_lateness() {
     assert_eq!(text_of(&chips, "dante-clock"), "čaká na hodiny Dante");
 }
 
+/// #424: a device announced as `… (2)` gets no sound to its receivers.
+#[test]
+fn a_changed_name_shows_once_for_all_its_records() {
+    let clean = dante_state_chips("beží", &figures(), Some(&dante()));
+    assert!(clean.iter().all(|c| c.key != "dante-name"));
+    let d = DanteFigures {
+        mdns_renamed: [
+            "songplayer-snv (2).local.",
+            "songplayer-snv (2)._netaudio-arc._udp.local.",
+            "01@songplayer-snv (2)._netaudio-chan._udp.local.",
+        ]
+        .map(String::from)
+        .to_vec(),
+        ..dante()
+    };
+    let chips = dante_state_chips("beží", &figures(), Some(&d));
+    assert_eq!(
+        text_of(&chips, "dante-name"),
+        "v sieti ako „songplayer-snv (2)“"
+    );
+}
+
 #[test]
 fn the_pump_shows_only_once_it_slipped() {
     let clean = dante_state_chips("beží", &figures(), Some(&dante()));

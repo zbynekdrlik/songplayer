@@ -1,5 +1,7 @@
 //! #415: the engine plays web pages beside a presentation's other items.
 
+use std::sync::atomic::Ordering;
+
 use crossbeam_channel::Receiver;
 use sp_core::playback::PlaybackMode;
 use sp_core::presentation_slideshow::Slideshow;
@@ -361,4 +363,36 @@ async fn an_item_without_a_song_is_named_by_its_title_on_the_dashboard_only() {
     }
     assert_eq!(names, ["w", "w"]);
     assert_eq!(rig.engine.pipelines[&rig.id].stage_title(), ("", ""));
+}
+
+/// A file that is two items has a title in each: the one that plays is named.
+#[tokio::test]
+async fn of_two_items_of_one_file_the_playing_one_is_named() {
+    let mut rig = rig().await;
+    let (_, photo) = rig.items[0];
+    let again = store::add_item(&rig.engine.pool, rig.id, photo, "image", "again", "f", 1);
+    rig.items[1] = (again.await.unwrap(), photo);
+    for (n, title) in [(0, "t"), (1, "again")] {
+        rig.tap(n).await;
+        rig.started().await;
+        assert_eq!(rig.engine.pipelines[&rig.id].cached_item_title, title);
+    }
+}
+
+/// Its time runs out while the program fades away from it: it pauses there,
+/// and goes on when the program comes back.
+#[tokio::test]
+async fn a_page_that_ends_in_the_fade_away_goes_on_when_the_program_comes_back() {
+    let mut rig = rig().await;
+    let id = rig.id;
+    rig.tap(1).await;
+    rig.started().await;
+    let pp = rig.engine.pipelines.get_mut(&id).unwrap();
+    pp.scene_active.store(false, Ordering::Release);
+    pp.scene_off_due = Some((1, tokio::spawn(async {}).abort_handle()));
+    rig.event(PipelineEvent::Ended).await;
+    rig.played();
+    assert!(rig.engine.pipelines[&id].paused_at.is_some());
+    rig.engine.handle_scene_change(id, true).await;
+    rig.page_played(1);
 }

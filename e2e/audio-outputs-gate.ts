@@ -63,6 +63,8 @@ export interface DanteTelemetry {
   pump_overruns: number;
   /** #411: packets dstack refused after their retries (lost); absent before 0.119.0. */
   tx_send_errors?: number;
+  /** #424: the names it is announced under while another device holds its own. */
+  mdns_renamed?: string[];
   /** #325 (dstack v0.6.127): the pump's re-bootstraps, all and by cause. */
   pump_rebootstraps?: number;
   pump_rebootstraps_late?: number;
