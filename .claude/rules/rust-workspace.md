@@ -153,7 +153,7 @@ The full text of this rule is in `.claude/rules-reference/rust-workspace.md`, wh
 - 1455: Which windows-sys feature a Win32 call needs: read the crate source (#210 part 2)
 - 1488: Scripted edits after `cargo fmt`: assert the anchor, never a silent `str.replace` (#212)
 - 1518: "Never blocks / never waits" tests: gates and thread names, never wall-time thresholds (#212 follow-up)
-  - 1525: **Prove WHERE a call ran.** Have the mock record `thread::current().name()` per call (`MockNdiReceiveBackend::calls_by_thread`) and assert…
+  - 1525: **Prove WHERE a call ran.** Have the mock record `thread::current().name()` per call and assert…
   - 1529: Prove the caller does not WAIT.
   - 1533: An awaited `mpsc` send to a queue that drains only while a peer is connected (cg OBS's command queue) is a stall
   - 1541: A held call proves only what happened BEFORE it

@@ -87,7 +87,7 @@ layout: every control gets a class by how often it is used). Design record:
   years ahead would otherwise sit in every window and never be pruned); a
   refusal is a 400 with the fixed text and nothing written, a stored batch
   a 204. Each row gets `ProgramBus::on_air_now().source` raw (a playlist
-  id, -1 the NDI input, -2 Blank, NULL before the first selection).
+  id, -2 Blank, -3 the screen share, NULL before the first selection).
 - `db::models_ui_usage` (V42 `ui_usage` + `idx_ui_usage_ts`): one
   transaction per batch; the summary is ONE GROUP BY over `from..=now` per
   (page, control, kind) with the count, `COUNT(DISTINCT date(ts_ms / 1000,

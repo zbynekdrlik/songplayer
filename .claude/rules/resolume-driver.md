@@ -142,7 +142,7 @@ are the recovery's `on_program_lines`.
 
 - **One candidate at most** (#221 lane 2): a re-sync's title candidate
   is the wall owner's alone (`recovery.rs::title_candidate`, an `Option`),
-  and with no owner ("OBS manuál" on program) there is none, so a Resync
+  and with no owner (Blank on program) there is none, so a Resync
   names no title. #221 lane 3 deleted the old highest-playlist-id
   tie-break: `due_title_video` takes that one candidate (main ROZHODNUTÉ
   6002459249 (4)). The "several due" residual of #217 — two SongPlayer

@@ -19,8 +19,6 @@ LED wall).
   `name`, `kind` (`youtube` | `custom` | `presentation` | `dabing` | `test`),
   `is_active` and `ndi_output_name` (its scene label, e.g. `SP-fast`). Skip
   `kind: test` (SongPlayer's measurement clip).
-- `-1` "OBS manuál": cg OBS's mix over NDI. A source only while the NDI input
-  is enabled with a source name (else a cut answers 404).
 - `-2` "Blank": SongPlayer's own black and silence. Always accepted.
 - `-3` "Zdieľanie NB": the notebook / iPhone screen share. A source only while
   someone shares (else 404).

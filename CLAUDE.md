@@ -131,7 +131,7 @@ Playback and program output
 - GPU compositor and Spout → `.claude/rules/gpu-max.md`
 - decode bench → `.claude/rules/diag-bench.md`
 - test item, frame burn, wall frame gate → `.claude/rules/test-item-burn.md`
-- NDI input "OBS manuál" → `.claude/rules/ndi-input.md`
+- receiving NDI, the SDK half → `.claude/rules/ndi-receive.md`
 - NDI health, OBS client, A/V gate → `.claude/rules/obs-ndi-health.md`
 - notebook and AirPlay screen share → `.claude/rules/screen-share.md`
 - Resolume Arena driver → `.claude/rules/resolume-driver.md`

@@ -1523,7 +1523,7 @@ real-time grid, a "this call took < N ms" budget, or a read of a value some
 other thread is still publishing can flake there. What held up across five review rounds:
 
 - **Prove WHERE a call ran.** Have the mock record `thread::current().name()`
-  per call (`MockNdiReceiveBackend::calls_by_thread`) and assert the helper's
+  per call and assert the helper's
   thread name. A regression that runs the call inline then fails
   deterministically.
 - **Prove the caller does not WAIT.** Hold the slow call in the mock behind a

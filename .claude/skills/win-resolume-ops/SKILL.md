@@ -454,7 +454,7 @@ graphics, 9501 MHz memory) are right.
 ## PP site — resolume-pp (#229 phase 0, 6.10.2026)
 
 SongPlayer's second node, in Poprad. Wired like SNV: SongPlayer is the program, the
-Arena "bridge" takes `SP-program-MAX`, and cg OBS is only the "OBS manuál" input.
+Arena "bridge" takes `SP-program-MAX`. PP still has a cg OBS; SongPlayer takes nothing from it.
 
 - **Reach it:**
   - The MCP server `win-resolume-pp`, from `.mcp.json`. When the session did not

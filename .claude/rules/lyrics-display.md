@@ -45,7 +45,7 @@ Presenter at once, or (#281) its song's title with no line when it has
 none, or clear it when it plays nothing (`scene_off::resync_presenter`,
 review rounds 2-3), so the old owner's last line never stays on the stage
 display. With NO owner (nothing on air, or
-"OBS manuál" on program) nobody writes them — a song played off program by
+Blank or the screen share on program) nobody writes them — a song played off program by
 hand feeds no Presenter — and the last owner's OFF blanks the stage display
 with the wall (ROZHODNUTÉ 6002459249, #221 lane 2).
 

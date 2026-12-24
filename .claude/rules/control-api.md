@@ -7,7 +7,6 @@ paths:
   - "crates/sp-server/src/playback/scene_catalog*.rs"
   - "crates/sp-server/src/api/program_tests_switch.rs"
   - "e2e/program-cut*.ts"
-  - "e2e/obs-driver*.ts"
   - "e2e/pp-scenes*.ts"
 ---
 
@@ -47,7 +46,7 @@ deleted). There is ONE way to switch the program: `POST /api/v1/program/cut
 ## The cut path (`playback/program_switch.rs`)
 
 `POST /api/v1/program/cut {source}` keeps its 404 checks (an unknown
-playlist; -1 while the NDI input is no source; -3 while nobody shares), then
+playlist or another id; -3 while nobody shares), then
 calls `program_switch::switch_source(pool, bus, source)` under the bus's
 `switch_order` (the catalog read, the persist and the cut as one, in arrival
 order). It never reaches cg OBS:
@@ -63,8 +62,7 @@ order). It never reaches cg OBS:
   so such a cut would black them all at once. The ONE rule is
   `program_switch::cut_scene(&catalog, pid)` (`Refusal::Inactive` /
   `Refusal::NoScene`; it reads `SceneCatalog::is_active`);
-- -1 ("OBS manuál") and -3 ("Zdieľanie NB"): a cut with no scene (the
-  resolver names them); -2 (Blank, #245): the scene `Blank`;
+- -3 ("Zdieľanie NB"): a cut with no scene (the resolver names it); -2 (Blank, #245): the scene `Blank`;
 - an unreadable catalog or a failed persist: nothing cut, HTTP 500.
 
 Both program answers carry `cut_refused: [{source, reason}]` in id order
@@ -76,9 +74,9 @@ black program).
 
 SongPlayer never tells cg OBS anything any more: #327's park of cg OBS on
 its "Blank" and a manual scene's forward to cg OBS went with the facade.
-Companion no longer drives cg OBS either (companion-updater issue 99: the
-owner said on 18.12.2026 that OBS is no longer used for this, and cg OBS at
-SNV did not answer on 4455), so a manual scene is only a cut to -1.
+Companion no longer drives cg OBS either (companion-updater issue 99). #415
+deleted the source -1 "OBS manuál" (cg OBS's mix over NDI): a cut to -1 is a
+404, and what a manual scene showed is an item of a presentation.
 
 ## Deleted by #410 — do not bring any of it back
 
@@ -106,7 +104,7 @@ SNV did not answer on 4455), so a manual scene is only a cut to -1.
 ## The post-deploy suites cut through the API (`e2e/program-cut.ts`)
 
 - `ProgramDriver.switchScene(scene)`: the scene's source
-  (`sourceForScene`: an active playlist's catalog scene, "OBS manuál" -1,
+  (`sourceForScene`: an active playlist's catalog scene,
   "Blank" -2 in any ASCII case, "Zdieľanie NB" -3), `POST
   /api/v1/program/cut`, then poll `GET /api/v1/program` until the source is
   on program with no transition window (`cutSettled`, 8 s), then 400 ms.
@@ -116,8 +114,8 @@ SNV did not answer on 4455), so a manual scene is only a cut to -1.
   resolver, `null` while nothing is on program); `listScenes()` = the
   catalog's scenes (`/api/v1/playlists` never lists the hidden test
   playlist), so a baseline always carries a playlist.
-- cg OBS (`obs-driver.ts`, `OBS_WS_URL` :4455) is driven only by PP's
-  manual-scene check (#415: resolume-snv has none). PP's restore (`pp-scenes.ts::programRestoreTarget`) compares the
+- No suite drives an OBS (`scripts/tests/test_no_obs_on_snv.py`). PP's
+  restore (`pp-scenes.ts::programRestoreTarget`) compares the
   program's `source` + `cut_boundary_100ns` with the gate's newest landed
   cut's answer (only a cut to ANOTHER source moves the boundary; a fleet
   date step in between relabels it, and the program then stays: the safe

@@ -541,7 +541,7 @@ wait for a peer that has the song", below).
     `sp-slow`, else an `sp-*` but `sp-fast` / `sp-warmup`, else a non-`sp-`
     one, else the first — `sp-fast` or `sp-warmup` when only they are
     left); PP's cg OBS has no `sp-*` scene;
-  - a manual scene set on cg OBS (its own websocket), then a cut to -1, as
+  - (DELETED by #415, with -1 and `PP_MANUAL_SCENE`:) a manual scene set on cg OBS (its own websocket), then a cut to -1, as
     Companion's manual keys do, lands as "OBS manuál" (cg OBS reads the
     scene back, `GET /api/v1/program` source -1, `/api/v1/status`
     `active_scene` "OBS manuál"). The

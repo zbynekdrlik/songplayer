@@ -6,7 +6,7 @@
 
 Every consumer takes SongPlayer's PROGRAM: the LED wall `SP-program-MAX`
 (Spout), the Presenter, strih and the stream `SP-program` (NDI), FOH its
-VBAN. cg OBS is only the NDI input "OBS manuál" (`ndi-input.md`). Lane 3
+VBAN. Lane 3
 (ROZHODNUTÉ 5877969167, plan 5999882988) retired the per-playlist NDI senders
 (`SP-slow`, `SP-fast`, …): a playlist pipeline feeds the program bus and
 nothing else (`pipeline-testability.md`). Deleted with them — do not bring any
@@ -59,7 +59,7 @@ a bad poll is classified by `pipeline::classify_bad_poll`). Pinned by
 `ndi_health_expect.rs::program_degraded_reason(source, the polled count)`,
 pure: served as the top-level `degraded_reason` on `GET /api/v1/program` —
 `"no NDI receiver on SP-program"` (`PROGRAM_NO_RECEIVER_REASON`) while a
-source (a playlist, or -1 "OBS manuál") is on program and
+source (a playlist, or -3 the screen share) is on program and
 `health.connections < 1`, else `null`. The `SP-program` thread polls the
 count about once a second (`ProgramBus::set_connections`); until its first
 poll the count reads 0 and is no reading (`health.receivers_polled`,
@@ -215,8 +215,8 @@ cutover" below.
 
 - **GOTCHA — `NDIlib_send_get_source_name().p_url_address` is EMPTY for a
   local sender** (#196): a sender's own `host:port` is not readable from the
-  sender side; read it on a receiver (or with `NDIlib_find`, which the NDI
-  input's source list uses, `ndi-input.md`).
+  sender side; read it on a receiver (or with `NDIlib_find`, which the
+  discover finder uses).
 - **The stored `ndi_source_name` host case MUST equal the advertised name**
   (#173): NDI advertises `"<HOST> (<stream>)"` with `<HOST>` = Windows
   `COMPUTERNAME` (`RESOLUME-SNV`), NOT `hostname` (lowercase). DistroAV's
@@ -271,8 +271,8 @@ else is asked (#415: the `obs_connected` condition went with cg OBS).
 cg OBS on that PC is off for good. Nothing in `ci.yml` or in a post-deploy
 suite that runs there may start OBS, wait for it or talk to it, and
 `scripts/tests/test_no_obs_on_snv.py` pins it. `obs_connected: false` is the
-normal state there. PP still has a cg OBS: `e2e/obs-driver.ts` serves only
-`post-deploy-pp.spec.ts`.
+normal state there. PP still has a cg OBS; no
+post-deploy suite drives it.
 
 ## #410 deleted the #213 remote control's path through the OBS client
 

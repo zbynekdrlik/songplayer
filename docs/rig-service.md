@@ -34,7 +34,7 @@ keep everything else.
 | `run_id` | A new one at every start of the process |
 | `contract` | `2` |
 | `health` | `bad`: `SP-program` is not going out (no boundary served with an NDI sender attached for 5 s). `warn`: any other problem. `ok`: none. |
-| `problems` | Slovak texts: the source on program cannot play (its videos do not open, its pipeline is degraded, or "OBS manuál" with its NDI input not connected), nobody receives NDI `SP-program` or it is not listed right, an enabled audio output waits, a stored output is unreadable, the PC's production environment, the GPU's clocks (refused, throttled, a driver call that hangs), an unnamed PC |
+| `problems` | Slovak texts: the source on program cannot play (its videos do not open or its pipeline is degraded), nobody receives NDI `SP-program` or it is not listed right, an enabled audio output waits, a stored output is unreadable, the PC's production environment, the GPU's clocks (refused, throttled, a driver call that hangs), an unnamed PC |
 | `machine` | `name`: the setting `rig_machine_name` (Nastavenia, "Počítač v rigu"), blank = the computer's name in lower case. `addresses`: the PC's IPv4 addresses on the rig's networks: in the subnet of its LAN address (`lan_ip` of `/api/v1/status`) or in a Dante subnet (the Dante guard's). Never a VPN's or a virtual switch's. `null` when nothing names the PC. |
 | `state` | `on`: SongPlayer is the hall's program source; its only "off" is stopping the app, and its API with it |
 | `switchable` | `false` |
