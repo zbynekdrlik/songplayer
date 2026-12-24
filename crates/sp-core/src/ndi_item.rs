@@ -82,6 +82,8 @@ pub enum NdiItemError {
     Crop,
     Gain,
     Vban,
+    /// It is `SP-program` itself.
+    Own,
 }
 
 impl NdiItemError {
@@ -90,6 +92,7 @@ impl NdiItemError {
         match self {
             Self::Source => "Zdroj je meno z NDI siete, najviac 200 znakov.",
             Self::Crop => "Orezanie je 0 až 4096 bodov z každej strany.",
+            Self::Own => "To je vlastný výstup MediaPlayera. Vyber iný zdroj.",
             Self::Gain => "Hlasitosť je −30 až +12 dB.",
             Self::Vban => {
                 "VBAN: názov prúdu má 1 až 16 znakov bez diakritiky, adresa je ako 10.77.9.1 \
@@ -179,6 +182,8 @@ pub enum Shows {
     Picture,
     /// A picture that is not read (a format of its own).
     Unreadable,
+    /// Its computer is there on the Dante network only: not received.
+    Dante,
 }
 
 /// The NDI input a presentation plays, on its row of `GET
@@ -203,6 +208,10 @@ impl PlayingNdi {
             Shows::Picture => None,
             Shows::Waiting => Some(format!("Čaká sa na „{source}“ v sieti NDI.")),
             Shows::Unreadable => Some(format!("Obraz z „{source}“ sa nedá prečítať.")),
+            Shows::Dante => Some(format!(
+                "„{source}“ vysiela do siete Dante, odtiaľ sa neprijíma. Na tom počítači zapni \
+                 NDI len do bežnej siete."
+            )),
         }
     }
 }
@@ -418,6 +427,12 @@ mod tests {
         assert_eq!(quiet(Shows::Waiting).note(), waits.note());
         let bad = of(Shows::Unreadable).note().unwrap();
         assert_eq!(bad, "Obraz z „A (b)“ sa nedá prečítať.");
+        let dante = of(Shows::Dante).note().unwrap();
+        assert_eq!(
+            dante,
+            "„A (b)“ vysiela do siete Dante, odtiaľ sa neprijíma. Na tom počítači zapni NDI len \
+             do bežnej siete."
+        );
     }
 
     #[test]

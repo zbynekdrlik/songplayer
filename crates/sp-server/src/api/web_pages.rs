@@ -11,7 +11,7 @@
 //!   the page for the operator's hand. The program does not change. 409 with
 //!   a Slovak text when three pages are loaded and none may be closed.
 //! - `POST …/web-page/input` `{type, …}` → 204 (`sp_web::protocol::Input`):
-//!   `move {x, y}`, `click {x, y}`, `scroll {x, y, dx?, dy?}`, `key {key}`, `text {text}`,
+//!   `move {x, y}`, `click {x, y, count?}`, `scroll {x, y, dx?, dy?}`, `key {key}`, `text {text}`,
 //!   `back`, `reload`; the points are page pixels. 409 while the page is not
 //!   loaded or not ready, 400 for a point outside it.
 //! - `GET …/web-page/view.ws`: the page's pictures and the hand on it, live
@@ -228,6 +228,9 @@ async fn given(state: &AppState, at: (i64, i64), body: &Bytes, can: bool) -> Res
         Err(Refused::NotReady) => conflict("Stránka ešte nie je pripravená."),
         Err(Refused::Input(InputError::Outside)) => {
             (StatusCode::BAD_REQUEST, "the point is not on the page").into_response()
+        }
+        Err(Refused::Input(InputError::Clicks)) => {
+            (StatusCode::BAD_REQUEST, "count: 1 to 3").into_response()
         }
         Err(Refused::Input(InputError::Text)) => {
             (StatusCode::BAD_REQUEST, "the text is empty or too long").into_response()

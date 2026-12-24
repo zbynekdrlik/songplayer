@@ -32,7 +32,7 @@ test.afterEach(async ({ request }) => {
   expect(consoleMessages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
 });
 
-type Said = { item: number; type: string; x?: number; y?: number; dx?: number; dy?: number; key?: string; text?: string };
+type Said = { item: number; type: string; x?: number; y?: number; count?: number; dx?: number; dy?: number; key?: string; text?: string };
 
 const mock = async (request: APIRequestContext): Promise<{ said: Said[]; opens: number; open: number[] }> =>
   (await request.get("/__mock/web-page")).json();
@@ -100,9 +100,14 @@ test("a page that plays is clicked, scrolled and typed into in the Player (#415)
   expect(click.item).toBe(items[0]);
   expect(Math.abs(click.x! - 480), `x ${click.x}`).toBeLessThanOrEqual(3);
   expect(Math.abs(click.y! - 350), `y ${click.y}`).toBeLessThanOrEqual(3);
+  // A double click is told as one: the page's second click has the count 2,
+  // and one elsewhere counts anew.
+  await page.mouse.dblclick(box.x + 960 * scale, top + 350 * scale);
+  await page.mouse.click(box.x + 480 * scale, top + 350 * scale);
+  await expect.poll(async () => (await said(request, "click")).map((s) => s.count)).toEqual([1, 1, 2, 1]);
   // Above the strip is no page.
   await page.mouse.click(box.x + 480 * scale, box.y + 4);
-  expect(await said(request, "click")).toHaveLength(1);
+  expect(await said(request, "click")).toHaveLength(4);
   // The mouse's way is told too, gathered.
   await page.mouse.move(box.x + 100 * scale, top + 100 * scale);
   await page.mouse.move(box.x + 960 * scale, top + 350 * scale, { steps: 40 });

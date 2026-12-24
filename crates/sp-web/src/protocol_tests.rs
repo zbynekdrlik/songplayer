@@ -172,7 +172,7 @@ fn a_broken_pipe_says_why() {
 
 #[test]
 fn an_input_stays_on_the_page() {
-    let on = |x, y| Input::Click { x, y }.check(1920, 700);
+    let on = |x, y| Input::Click { x, y, count: 1 }.check(1920, 700);
     assert_eq!(on(0, 0), Ok(()));
     assert_eq!(on(1919, 699), Ok(()));
     for (x, y) in [(1920, 0), (0, 700), (-1, 0), (0, -1)] {
@@ -200,8 +200,37 @@ fn an_input_stays_on_the_page() {
 }
 
 #[test]
+fn a_letter_is_a_key_and_any_other_text_is_finished_text() {
+    let key = |code, unit: char, shift| {
+        Some(Stroke {
+            code,
+            character: Some(unit as u16),
+            shift,
+        })
+    };
+    assert_eq!(stroke("f"), key(0x46, 'f', false));
+    assert_eq!(stroke("F"), key(0x46, 'F', true));
+    assert_eq!(stroke("0"), key(0x30, '0', false));
+    for text in ["", "fk", "ľ", ".", "😀"] {
+        assert_eq!(stroke(text), None, "{text}");
+    }
+    let space = Key::Space.stroke();
+    assert_eq!(Some(space), key(0x20, ' ', false));
+    let left = Key::Left.stroke();
+    assert_eq!((left.code, left.character), (0x25, None));
+}
+
+#[test]
 fn an_input_reads_as_the_dashboard_sends_it() {
     let read = |t: &str| serde_json::from_str::<Input>(t);
+    let clicks = |count| Input::Click { x: 1, y: 2, count };
+    let double = read(r#"{"type":"click","x":1,"y":2,"count":2}"#).unwrap();
+    assert_eq!(double, clicks(2));
+    let single = read(r#"{"type":"click","x":1,"y":2}"#).unwrap();
+    assert_eq!(single, clicks(1));
+    let row = [0, 1, 3, 4].map(|n| clicks(n).check(9, 9));
+    let no = Err(InputError::Clicks);
+    assert_eq!(row, [no, Ok(()), Ok(()), no]);
     assert_eq!(
         read(r#"{"type":"scroll","x":1,"y":2,"dy":-120}"#).unwrap(),
         Input::Scroll {

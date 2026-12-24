@@ -593,8 +593,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "0.6.332"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.332#d06c2f3ee0d4b3492ecf9a545fe5e7a7f05db73f"
+version = "1.0.1"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.1#5472990e5d4a415c0aae43276b557bf02b41ab8e"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -611,8 +611,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dstack"
-version = "0.6.332"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.332#d06c2f3ee0d4b3492ecf9a545fe5e7a7f05db73f"
+version = "1.0.1"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.1#5472990e5d4a415c0aae43276b557bf02b41ab8e"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -635,13 +635,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.332"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.332#d06c2f3ee0d4b3492ecf9a545fe5e7a7f05db73f"
+version = "1.0.1"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.1#5472990e5d4a415c0aae43276b557bf02b41ab8e"
 
 [[package]]
 name = "dstack-resample"
-version = "0.6.332"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.332#d06c2f3ee0d4b3492ecf9a545fe5e7a7f05db73f"
+version = "1.0.1"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.1#5472990e5d4a415c0aae43276b557bf02b41ab8e"
 dependencies = [
  "rubato",
 ]
@@ -1580,7 +1580,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.332#d06c2f3ee0d4b3492ecf9a545fe5e7a7f05db73f"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.1#5472990e5d4a415c0aae43276b557bf02b41ab8e"
 dependencies = [
  "fastrand",
  "flume",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "sp-core"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2676,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "sp-decoder"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "crossbeam-channel",
  "mutants",
@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "sp-gpu"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "cc",
  "mutants",
@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "sp-keeper"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "mutants",
  "serde",
@@ -2716,7 +2716,7 @@ dependencies = [
 
 [[package]]
 name = "sp-ndi"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "libloading",
  "mutants",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "sp-recorder"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "mutants",
  "serde",
@@ -2738,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "sp-server"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2806,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web"
-version = "0.121.0-dev.1"
+version = "1.0.0"
 dependencies = [
  "mutants",
  "reqwest",

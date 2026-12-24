@@ -14,7 +14,7 @@ use std::net::Ipv4Addr;
 use serde::Serialize;
 use sp_core::audio_outputs::asio_reason_sk;
 use sp_core::audio_outputs_save::vban_reason_sk;
-use sp_core::dante_status::dante_reason_sk;
+use sp_core::dante_status::{DanteFigures, dante_reason_sk};
 use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
 
 use crate::dante_guard::Cidr;
@@ -181,16 +181,19 @@ fn waiting_reason(o: &OutputStatus) -> String {
     }
 }
 
-/// An enabled output's problem; `None` while it runs or opens.
+/// An enabled output's problem; `None` while it runs under its own name or
+/// opens.
 fn output_problem(o: &OutputStatus) -> Option<String> {
-    (o.enabled && o.state == STATE_WAITING).then(|| {
-        format!(
-            "Zvukový výstup {} ({}): {}",
-            o.name,
-            o.id,
-            waiting_reason(o)
-        )
-    })
+    let other_name = o.dante.as_ref().and_then(DanteFigures::other_name);
+    let why = match (o.state, other_name) {
+        _ if !o.enabled => return None,
+        (STATE_WAITING, _) => waiting_reason(o),
+        (_, Some(name)) => {
+            format!("v sieti Dante je ako „{name}“, jeho meno má iné zariadenie")
+        }
+        (_, None) => return None,
+    };
+    Some(format!("Zvukový výstup {} ({}): {why}", o.name, o.id))
 }
 
 fn gpu_problem(clocks: &GpuClocksStatus, hung: Option<&str>) -> Option<String> {

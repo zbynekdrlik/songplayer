@@ -173,6 +173,7 @@ fn a_page_that_is_not_there_says_why() {
     let note = |state, reason| page_note(state, reason);
     assert_eq!(note("ready", None), None);
     assert_eq!(note("loading", None).unwrap(), "Stránka sa načítava…");
+    assert_eq!(note("loading", Some("Sťahuje sa.")).unwrap(), "Sťahuje sa.");
     let failed = note("failed", Some("Server neodpovedá.")).unwrap();
     assert_eq!(failed, "Server neodpovedá. Skúsi sa znova.");
     let unknown = note("failed", None).unwrap();

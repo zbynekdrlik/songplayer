@@ -258,6 +258,33 @@ fn an_enabled_output_that_waits_is_a_warn_and_names_why() {
     assert_eq!(s.links[1].problems, [s.problems[0].clone()]);
 }
 
+/// #424: it runs, and no receiver finds it by its own name.
+#[test]
+fn a_dante_output_under_another_name_is_a_warn() {
+    let named = |mdns_renamed: &[&str]| OutputStatus {
+        dante: Some(DanteFigures {
+            mdns_renamed: mdns_renamed.iter().map(|n| n.to_string()).collect(),
+            ..DanteFigures::default()
+        }),
+        ..output("out-4", "dante", "running")
+    };
+    let of = |o| {
+        status(Facts {
+            outputs: vec![o],
+            ..facts()
+        })
+    };
+    let s = of(named(&["01@snv (2)._netaudio-chan._udp.local."]));
+    assert_eq!((s.health, s.links[1].health), (Health::Warn, Health::Warn));
+    assert_eq!(
+        s.problems,
+        [
+            "Zvukový výstup name out-4 (out-4): v sieti Dante je ako „snv (2)“, jeho meno má iné zariadenie"
+        ]
+    );
+    assert_eq!(of(named(&[])).health, Health::Ok);
+}
+
 #[test]
 fn a_leg_names_where_it_leads_and_a_latency_only_when_measured() {
     let running = |kind| with_card(output("o", kind, STATE_RUNNING), None);

@@ -41,6 +41,8 @@ pub const REJOIN_MS: i64 = 5_000;
 /// A page of which nothing came in this time counts as failed (and may still
 /// come).
 pub const LOAD_LIMIT_MS: i64 = 60_000;
+/// What a page that waits for the first download of the browser says.
+pub const GETTING_SK: &str = "Sťahuje sa prehliadač, prvýkrát to trvá asi minútu…";
 /// A page whose document stands this long is shown as far as it is: some
 /// pages never stop loading.
 pub const SHOW_LOADING_MS: i64 = 5_000;
@@ -269,6 +271,8 @@ pub struct Pages {
     ahead: Option<i64>,
     /// The host runs and takes commands.
     up: bool,
+    /// The browser itself is being got (~70 s, once a version).
+    getting: bool,
     /// Why the last host is no more, until the next one runs.
     down: Option<String>,
     runs: u64,
@@ -575,6 +579,10 @@ impl Pages {
         }
     }
 
+    pub fn getting(&mut self, getting: bool) {
+        self.getting = getting;
+    }
+
     /// The host ended, or could not be started; `why`, unless it was meant.
     pub fn host_ended(&mut self, why: Option<String>, now_ms: i64) {
         self.up = false;
@@ -721,6 +729,7 @@ impl Pages {
                 let text = format!("{} ({why})", browser.text());
                 (State::Failed(browser), Some(text))
             }
+            (State::Loading, None) if self.getting => (state, Some(GETTING_SK.to_string())),
             (State::Failed(why), _) => (state, Some(why.text())),
             _ => (state, None),
         }

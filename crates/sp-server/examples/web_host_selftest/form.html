@@ -14,11 +14,17 @@
   <option>one</option><option>two</option><option>three</option><option>four</option><option>five</option>
 </select>
 <script>
-  const say = (kind, value) =>
-    fetch("/say", { method: "POST", body: JSON.stringify({ kind, value }) });
+  // One after the other: requests sent side by side may arrive in any order.
+  let last = Promise.resolve();
+  const say = (kind, value) => {
+    const body = JSON.stringify({ kind, value });
+    last = last.then(() => fetch("/say", { method: "POST", body })).catch(() => {});
+  };
   const size = () => say("size", [innerWidth, innerHeight, devicePixelRatio]);
   addEventListener("resize", size);
   addEventListener("click", (e) => say("click", [e.clientX, e.clientY]));
+  addEventListener("dblclick", (e) => say("double", [e.clientX, e.clientY]));
+  addEventListener("keydown", (e) => { if (e.target === document.body) say("key", e.key); });
   document.getElementById("text").addEventListener("input", (e) => say("typed", e.target.value));
   document.getElementById("list").addEventListener("change", (e) => say("chosen", e.target.value));
   say("cookie", document.cookie);

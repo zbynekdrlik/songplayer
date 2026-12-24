@@ -199,7 +199,7 @@ impl Test {
     }
 
     fn click(&mut self, id: i64, (x, y): (i32, i32)) {
-        self.input(id, Input::Click { x, y });
+        self.input(id, Input::Click { x, y, count: 1 });
     }
 
     fn input(&mut self, id: i64, input: Input) {
@@ -245,6 +245,17 @@ impl Test {
             .collect();
         self.check("none is elevated or loud", raised.is_empty(), raised);
 
+        let (x, y) = (BESIDE.0 as i32, BESIDE.1 as i32);
+        self.click(id, (x, y));
+        self.input(id, Input::Click { x, y, count: 2 });
+        self.said("a double click is one", "double", json!([x, y]))
+            .await;
+        for key in ["f", "K"] {
+            self.input(id, Input::Text { text: key.into() });
+            self.said("a letter is a key for the page", "key", json!(key))
+                .await;
+        }
+
         self.click(id, TEXT_AT);
         self.said("a click lands", "click", json!([TEXT_AT.0, TEXT_AT.1]))
             .await;
@@ -260,6 +271,14 @@ impl Test {
         );
         let shorter: String = TYPED.chars().take(TYPED.chars().count() - 1).collect();
         self.said("a key works", "typed", json!(shorter)).await;
+        // Letters go as keys, the rest as finished text: the order stays.
+        for letter in "aľBž1.x".chars() {
+            let text = letter.to_string();
+            self.input(id, Input::Text { text });
+        }
+        let whole = format!("{shorter}aľBž1.x");
+        self.said("typing one by one keeps the order", "typed", json!(whole))
+            .await;
 
         self.colour("under the closed list", &feed, UNDER_LIST, BLUE)
             .await;
@@ -431,9 +450,24 @@ impl Test {
     /// Each slot takes the page's newest picture: from slot to slot the program
     /// goes on by as many pictures as the page painted between two slots,
     /// however evenly the runner's processor paints them.
+    ///
+    /// That is told by the page's own count of what it drew, so it holds only
+    /// while Chromium hands over every picture drawn. A busy runner's does not
+    /// (487 drawn, 392 came): such a play says nothing, and there is another.
     async fn even(&mut self) -> Result<(), String> {
         let (.., feed) = self.open(&self.url("page.test", "/count")).await?;
         sleep(Duration::from_secs(3)).await;
+        for left in (0..3).rev() {
+            if self.even_play(feed.clone(), left == 0).await? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// One play of [`Self::even`]; `false` when it says nothing and is not
+    /// the `last`, which is judged as it is.
+    async fn even_play(&mut self, feed: Arc<Feed>, last: bool) -> Result<bool, String> {
         let slots = tokio::task::spawn_blocking(move || live::play(feed, 300)).await;
         let (slots, late) = slots.map_err(|e| e.to_string())??;
         self.check("no slot of a fast page is late", late == 0, late);
@@ -453,6 +487,11 @@ impl Test {
             count(&painted),
             count(&shown)
         );
+        let (drawn, came) = (shown.iter().sum::<u64>(), painted.iter().sum::<u64>());
+        if drawn.abs_diff(came) > 20 && !last {
+            println!("     {drawn} drawn, {came} came: played again");
+            return Ok(false);
+        }
         // A picture is shown as many slots later as the sound waits.
         let same = |wait: usize| {
             let pairs = shown[wait..].iter().zip(&painted);
@@ -465,7 +504,7 @@ impl Test {
             same >= 180,
             (same, wait),
         );
-        Ok(())
+        Ok(true)
     }
 
     /// An address that brings no page: said so, and never shown as one.

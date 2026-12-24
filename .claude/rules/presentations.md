@@ -318,6 +318,13 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   It serves only processes of the host's Job object.
 - `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
   pin needs its own copy (`web-host.yml` compares them).
+- One plain letter or digit goes to the page as a key press, so its shortcuts
+  hear it; all other text is committed (`protocol::stroke`), because the PC's
+  keyboard layout has no say in it.
+- A cut away pauses a page and an NDI item like any other, but they go on by
+  themselves when their presentation is back (`live_item_goes_on`); one the
+  operator paused, and a file, wait for ▶ (#378). They have no `videos.song`
+  on purpose: the wall shows no title for them, the dashboard their item's.
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
 - The installer brings `sp-web-host.dll`, never a file of CEF.
@@ -352,6 +359,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   asks every 5 ms while it waits for the first picture.
 - The computer away = the last picture stands (no black), and the Player says
   "Čaká sa na …". That is no fault and is retried by the SDK itself.
+- A source listed at a Dante address (`ndi_discover`) is not offered and not
+  received, also when it moves there while it plays: the SDK takes a source by
+  name alone, so the address cannot be chosen (owner, #357).
 - A paused item (also one that was cut away from) asks for nothing, so its
   thread looks at the NDI runtime by itself (`REST`) and disconnects after
   `LET_GO`. A receiver held there blocks the runtime's change to a new address,

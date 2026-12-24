@@ -125,6 +125,19 @@ pub async fn get_video_title_info(
     }))
 }
 
+/// #415: the title of presentation item `item`; empty when it is none.
+pub async fn item_title(pool: &SqlitePool, item: i64) -> String {
+    sqlx::query_scalar("SELECT title FROM presentation_items WHERE id = ?")
+        .bind(item)
+        .fetch_optional(pool)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(item, %e, "an item's title could not be read");
+            None
+        })
+        .unwrap_or_default()
+}
+
 /// Set OBS's `#sp-title` text source (`""` clears it), when cg OBS is
 /// configured. cg OBS's command queue drains only while it is connected, so
 /// the text (the fallback display) is dropped when the queue is full, never

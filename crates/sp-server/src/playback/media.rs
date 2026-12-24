@@ -107,8 +107,9 @@ impl PlaybackEngine {
             Some((video, audio)) => Some(Media::files(video, audio)),
             None => match (ndi_input(&self.pool, video_id).await?, item) {
                 (Some(settings), Some(item)) => {
-                    let live = Arc::new(LiveNdi::new(item, settings, self.ndi.clone()));
-                    Some(Media::Ndi(live))
+                    let listed = self.program.get().map(|bus| bus.max().ndi.discover.clone());
+                    let live = LiveNdi::new(item, settings, self.ndi.clone());
+                    Some(Media::Ndi(Arc::new(live.listed_by(listed))))
                 }
                 _ => None,
             },

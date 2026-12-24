@@ -418,8 +418,16 @@ fn a_new_host_opens_every_page_and_the_old_ones_words_are_dropped() {
 #[test]
 fn an_input_goes_only_to_a_page_that_can_take_it() {
     let mut p = started();
-    let click = Input::Click { x: 1, y: 2 };
-    let off = Input::Click { x: 1920, y: 2 };
+    let click = Input::Click {
+        x: 1,
+        y: 2,
+        count: 1,
+    };
+    let off = Input::Click {
+        x: 1920,
+        y: 2,
+        count: 1,
+    };
     let key = Input::Key { key: Key::Enter };
     assert_eq!(p.input(1, click.clone(), 0), Err(Refused::NotLoaded));
     p.load(1, &page(1), Why::Ahead, 0).unwrap();

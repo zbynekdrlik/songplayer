@@ -618,16 +618,25 @@ async fn prepared<L: Launch>(
         return later;
     }
     host.set_host(HostState::Starting);
-    if let Err(why) = launch.get_cef().await {
+    if let Err(why) = get_cef(host, launch).await {
         warn!(%why, "web host: CEF is not there yet");
         tries.failed(&why, Instant::now());
     }
     tries.again()
 }
 
+/// Get CEF; the pages that wait for it say so meanwhile.
+async fn get_cef<L: Launch>(host: &WebHost, launch: &mut L) -> Result<(), NoBundle> {
+    host.lock().pages.getting(true);
+    let got = launch.get_cef().await;
+    host.lock().pages.getting(false);
+    got
+}
+
 /// Start a host for a page that is wanted now. CEF is got at once when only
 /// the tries ahead failed; after an own one failed, `tries` waits.
 async fn started<L: Launch>(
+    host: &WebHost,
     launch: &mut L,
     tries: &mut Tries,
 ) -> Result<Started<L::Reader, L::Writer, L::Process>, String> {
@@ -635,7 +644,7 @@ async fn started<L: Launch>(
         if let Some(why) = tries.refused(Instant::now()) {
             return Err(why.to_string());
         }
-        if let Err(why) = launch.get_cef().await {
+        if let Err(why) = get_cef(host, launch).await {
             tries.failed(&why, Instant::now());
             return Err(why.to_string());
         }
@@ -685,7 +694,7 @@ pub async fn run<L: Launch>(
         host.set_host(HostState::Starting);
         let mut ran = Duration::ZERO;
         let started = tokio::select! {
-            started = started(&mut launch, &mut wanted) => started,
+            started = started(&host, &mut launch, &mut wanted) => started,
             _ = shutdown.recv() => return,
         };
         let end = match started {

@@ -179,3 +179,35 @@ async fn the_sources_are_the_network_s_without_our_own() {
     discover.poll(&finder, &[], || at);
     assert_eq!(sources().await, json!([SOURCE, "PPT (b)"]));
 }
+
+/// Its own program as an input would show itself in itself, louder each time.
+#[tokio::test]
+async fn our_own_program_is_no_input() {
+    let state = test_state().await;
+    let id = made(&state, "own").await;
+    let at = At {
+        mono_ms: 0,
+        utc_ms: 0,
+    };
+    let discover = &state.program_bus.max().ndi.discover;
+    discover.begin("PC (SP-program)".to_string(), at);
+    let uri = format!("/api/v1/presentations/{id}/ndi-inputs");
+    let post = |source: &str| {
+        let body = json!({"input": {"source": source}}).to_string();
+        send(&state, "POST", &uri, body.into_bytes())
+    };
+    let refused = (
+        StatusCode::BAD_REQUEST,
+        NdiItemError::Own.text().to_string(),
+    );
+    assert_eq!(post("pc (SP-program)").await, refused);
+    let (status, added) = post("PP (SP-program)").await;
+    assert_eq!(status, StatusCode::CREATED, "another PC's");
+    let added: Value = serde_json::from_str(&added).unwrap();
+    let uri = format!(
+        "/api/v1/presentations/{id}/items/{}/ndi-input",
+        added["item_id"]
+    );
+    let body = json!({"source": "PC (SP-program)"}).to_string();
+    assert_eq!(send(&state, "PUT", &uri, body.into_bytes()).await, refused);
+}
