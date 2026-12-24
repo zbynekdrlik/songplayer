@@ -266,6 +266,23 @@ fn after_a_pause_the_sound_of_the_meantime_is_not_played() {
 }
 
 #[test]
+fn only_a_gap_longer_than_its_bound_drops_the_sound() {
+    for (more, dropped) in [(Duration::ZERO, false), (Duration::from_nanos(1), true)] {
+        let feed = feed();
+        feed.open();
+        show(&feed, 1);
+        let mut rig = rig_of(feed.clone(), |_| {});
+        rig.step();
+        sound(&feed, 200, 0.25);
+        rig.at += GAP + more;
+        rig.page.next_item(rig.at).expect("an item");
+        let peaks: Vec<f32> = (0..20).map(|_| rig.step().1).collect();
+        let heard = peaks.iter().any(|p| *p > 0.1);
+        assert_eq!(heard, !dropped, "{more:?}: {peaks:?}");
+    }
+}
+
+#[test]
 fn a_sound_starts_anew_after_the_quiet_slots_and_keeps_its_time() {
     let feed = feed();
     feed.open();
