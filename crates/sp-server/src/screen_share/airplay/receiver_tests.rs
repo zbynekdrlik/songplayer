@@ -77,11 +77,17 @@ fn the_receiver_goes_on_through_its_idle_wakes() {
     std::thread::sleep(std::time::Duration::from_millis(350));
     assert!(!t.is_finished(), "an idle wake never ends the receiver");
     let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
-    tx.send_to(&rtp(1, 0, &[0x65, 0x88, 0x84]), addr).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // A sender goes on sending, as UxPlay does: one datagram that meets a wake
+    // may be lost (Winsock's SO_RCVTIMEO: "indeterminate" after a timeout; one
+    // never came in 5 s on CI run 51632719192).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut seq = 0;
     while shared.session().is_none() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        seq += 1;
+        tx.send_to(&rtp(seq, 0, &[0x65, 0x88, 0x84]), addr).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    assert!(!t.is_finished(), "the receiver still runs");
     assert!(shared.session().is_some());
     state.stop.store(true, Ordering::Relaxed);
     t.join().unwrap();
