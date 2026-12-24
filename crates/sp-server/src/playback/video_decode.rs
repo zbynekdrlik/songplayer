@@ -317,6 +317,9 @@ pub struct VideoDecodeStatus {
     /// (`ndi_source_cpu`: NDI comes from the CPU canvas); `null` when it
     /// does or is off.
     pub gpu_resident_blocked: Option<String>,
+    /// #279 P4: songs that decoded as before because the card had no memory
+    /// left for them.
+    pub vram_refusals: u64,
     /// #279 P3a: the pipelines that decode on the GPU or hold a producer,
     /// each with its ring.
     pub pipelines: Vec<PipelineDecode>,
@@ -335,6 +338,7 @@ pub fn status_of(
     setting: &HwDecodeSetting,
     stats: HwDecodeStats,
     pipelines: Vec<PipelineDecode>,
+    vram_refusals: u64,
     readers: DetachedCounts,
 ) -> VideoDecodeStatus {
     VideoDecodeStatus {
@@ -352,6 +356,7 @@ pub fn status_of(
         video_decode: setting.video_decode().as_str().to_string(),
         gpu_resident_opens: stats.resident_opens,
         gpu_resident_blocked: setting.resident().blocked().map(str::to_string),
+        vram_refusals,
         pipelines,
         stuck_video_readers: readers.stuck,
         stuck_video_readers_now: readers.stuck_now,
@@ -365,6 +370,7 @@ pub fn status() -> VideoDecodeStatus {
         &global(),
         sp_decoder::hw_counters().snapshot(),
         pipelines().status(),
+        pipelines().vram_refusals(),
         sp_decoder::detached_readers().snapshot(),
     )
 }

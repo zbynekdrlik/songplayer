@@ -230,6 +230,7 @@ fn the_status_carries_the_setting_and_the_counters() {
             &setting,
             stats,
             rows.clone(),
+            2,
             DetachedCounts {
                 stuck: 3,
                 stuck_now: 1,
@@ -250,6 +251,7 @@ fn the_status_carries_the_setting_and_the_counters() {
             video_decode: "software".into(),
             gpu_resident_opens: 4,
             gpu_resident_blocked: None,
+            vram_refusals: 2,
             pipelines: rows,
             stuck_video_readers: 3,
             stuck_video_readers_now: 1,
@@ -260,6 +262,7 @@ fn the_status_carries_the_setting_and_the_counters() {
         &setting,
         HwDecodeStats::default(),
         Vec::new(),
+        0,
         DetachedCounts::default(),
     );
     assert_eq!(blocked.video_decode, "gpu");
@@ -272,6 +275,7 @@ fn the_status_carries_the_setting_and_the_counters() {
         &setting,
         HwDecodeStats::default(),
         Vec::new(),
+        0,
         DetachedCounts::default(),
     );
     assert_eq!(on.gpu_resident_blocked, None, "it takes effect");
@@ -300,6 +304,7 @@ fn the_status_serializes_to_the_documented_json() {
         video_decode: "gpu".into(),
         gpu_resident_opens: 5,
         gpu_resident_blocked: Some("ndi_source_cpu".into()),
+        vram_refusals: 8,
         pipelines: vec![PipelineDecode {
             playlist_id: 7,
             gpu_decoding: true,
@@ -328,6 +333,7 @@ fn the_status_serializes_to_the_documented_json() {
     assert_eq!(json["max_height"], 1080);
     assert_eq!(json["scaled_opens"], 6);
     assert_eq!(json["scale_refusals"], 2);
+    assert_eq!(json["vram_refusals"], 8);
     // #279 P3a.
     assert_eq!(json["video_decode"], "gpu");
     assert_eq!(json["gpu_resident_opens"], 5);
@@ -498,6 +504,10 @@ impl Producer for Retirable {
 
     fn ring(&self) -> RingStats {
         RingStats::default()
+    }
+
+    fn vram(&self) -> Option<sp_gpu::probe::Vram> {
+        None
     }
 
     fn retire(&self) {

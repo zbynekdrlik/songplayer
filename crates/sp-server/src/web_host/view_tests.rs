@@ -262,3 +262,11 @@ fn the_packing_has_its_room_before_it_goes_to_the_background() {
     room.make(&nothing, LAN.max_width);
     assert!(!jpeg(&nothing, LAN, &mut room));
 }
+
+/// Its last line has no colours of its own.
+#[test]
+fn a_page_of_an_odd_height_has_a_picture() {
+    let (w, h, out) = made(&plain(8, 3, [128, 128, 128]), 8).unwrap();
+    assert_eq!((w, h), (8, 3));
+    assert_eq!(out, [130; 72]);
+}

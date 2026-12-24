@@ -332,7 +332,7 @@ fn picture(
     let from = window.y as usize * stride + window.x as usize * 2;
     let known = [FOURCC_UYVY, FOURCC_UYVA].contains(&frame.four_cc)
         && whole.contains(&frame.frame_format_type);
-    let mut nv12 = frame_pool::take(width * height * 3 / 2);
+    let mut nv12 = frame_pool::take(sp_core::nv12::nv12_len(window.width, window.height));
     if !known || !uyvy_to_nv12(&plane[from..], width, height, stride, &mut nv12) {
         frame_pool::recycle(nv12);
         live.note(Shows::Unreadable);

@@ -286,6 +286,16 @@ fn video_memory_is_floored_to_whole_mib() {
     );
 }
 
+#[test]
+fn what_fits_the_budget_to_its_last_mib_has_room() {
+    let vram = Vram {
+        budget_mb: 7_000,
+        used_mb: 6_600,
+    };
+    assert!(vram.has_room(400));
+    assert!(!vram.has_room(401));
+}
+
 /// A's picture: 256×144 NV12 packed (36 864 luma + 18 432 chroma bytes),
 /// byte `i` = `i mod 251`.
 #[test]

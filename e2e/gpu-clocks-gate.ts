@@ -33,6 +33,11 @@ export interface VideoDecode {
   open_fallbacks: number;
   mid_stream_fallbacks: number;
   mf_software: number;
+  /** #279: `gpu` = the pictures stay on the card. */
+  video_decode?: string;
+  gpu_resident_opens?: number;
+  gpu_resident_blocked?: string | null;
+  vram_refusals?: number;
 }
 
 /** The counters that rise when a song ended up decoded in software: its
@@ -125,6 +130,20 @@ export interface Round {
   pausedAtMs: number;
 }
 
+/** #279: what kept the round's pictures from staying on the card, while the
+ *  setting says they shall. */
+export function residentFailures(before: VideoDecode, playing: VideoDecode): string[] {
+  if (playing.video_decode !== "gpu") return [];
+  if (playing.gpu_resident_blocked) {
+    return [`video_decode = gpu does not take effect: ${playing.gpu_resident_blocked}`];
+  }
+  if ((playing.vram_refusals ?? 0) > (before.vram_refusals ?? 0)) {
+    return ["the card had no memory for the song (vram_refusals rose)"];
+  }
+  if ((playing.gpu_resident_opens ?? 0) > (before.gpu_resident_opens ?? 0)) return [];
+  return ["video_decode = gpu, but the song's pictures did not stay on the card"];
+}
+
 /** Why a round is no round (it proves nothing); empty when the clocks were
  *  held, a 4K song ended on the GPU path and MAX ran. The stalls are
  *  `roundStalls`'s. */
@@ -142,6 +161,7 @@ export function roundFailures(round: Round): string[] {
       failures.push(`the song ${what}: the round proves nothing (${counter} rose)`);
     }
   }
+  failures.push(...residentFailures(decodeBefore, decodePlaying));
   for (const [when, max] of [["before", maxBefore], ["after", maxAfter]] as const) {
     if (max.state !== "running") {
       failures.push(`SP-program-MAX is ${max.state} ${when} the pause, not running`);
