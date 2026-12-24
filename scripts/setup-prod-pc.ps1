@@ -325,7 +325,7 @@ function Get-ProdPcNicGroups {
 
 # The dstack tag the standard is read at (the same as the crates' pin).
 function Get-ProdPcDstackTag {
-    return 'v0.6.328'
+    return 'v0.6.332'
 }
 
 # The sha256 of that file at that tag (the fixture's: the gate's Rust test
@@ -335,7 +335,7 @@ function Get-ProdPcDstackTag {
 # hash is refused, so the script never sets a standard the gate does not
 # judge by.
 function Get-ProdPcNicStandardSha256 {
-    return '800e83bec011c7923e3f85966faba3f8e482a93400cd387086375d1b1b78f984'
+    return 'd908a88388b6e3f5f51aa708c50b28af1e2ef0559e892cf1d875f72496dcb738'
 }
 
 function Get-ProdPcNicStandardUrl {
@@ -885,7 +885,7 @@ function Get-ProdPcSideGroups {
 }
 
 # The generic group's rules by display name, as dstack v0.6.295+'s
-# dante-leg.ps1 (Get-DanteLegRules, read at v0.6.328) creates them, in its
+# dante-leg.ps1 (Get-DanteLegRules, read at v0.6.332) creates them, in its
 # order (issues 322, 401; Rust's
 # sp_core::prod_env::firewall::DANTE_LEG_RULE_NAMES, a test compares them).
 function Get-ProdPcDanteLegRuleNames {
