@@ -2282,10 +2282,10 @@ jobs:
           }
 
           # #221 lane 2 (release 0.71.0 review): only SP-program's playlist,
-          # the wall owner, writes the title and the lines; with "OBS manual"
-          # (-1) on program nobody does. A playlist played off program writes
+          # the wall owner, writes the title and the lines; with Blank
+          # (-2) on program nobody does. A playlist played off program writes
           # nothing, so the check would read whatever the owner shows, and
-          # fail with -1 on program. So the test playlist goes on SP-program
+          # fail with -2 on program. So the test playlist goes on SP-program
           # first, through the dashboard's own cut, and SP-program gets its old
           # source back once the composition is read (also on a failure; a
           # playlist then starts its next song, like the suite's afterAll).
@@ -2346,7 +2346,7 @@ jobs:
             }
           } finally {
             # Cleanup before the assertions. Cut away: give SP-program its old
-            # source back (a playlist, or -1 "OBS manual") with NO pause: the
+            # source back (a playlist, or Blank) with NO pause: the
             # test playlist leaves program and pauses itself after the fade
             # (scene_off.rs), so the program never carries a frozen, silent
             # picture of it (review round 4). No source to give back, or the
@@ -2358,8 +2358,8 @@ jobs:
                 Invoke-RestMethod -Uri "http://localhost:8920/api/v1/program/cut" -Method Post -ContentType "application/json" -Body $back | Out-Null
                 Write-Host "SP-program back on source $sourceBefore"
               } catch {
-                # The old source is refused now (404: the NDI input switched off
-                # or the playlist deleted; 409, #221: the playlist deactivated or
+                # The old source is refused now (404: the playlist deleted,
+                # nobody shares a screen; 409, #221: the playlist deactivated or
                 # left with no scene): never leave the test playlist playing on
                 # the wall. Pause it, then fail with the refusal.
                 Invoke-WebRequest -Uri "http://localhost:8920/api/v1/playback/$($testPl.id)/pause" -Method Post -UseBasicParsing | Out-Null

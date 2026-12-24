@@ -16,22 +16,15 @@
  *    own client and reads back its byte count and sha256
  *    (`POST /api/v1/exchange/probe/transfer`, `transferFailures`);
  *  - a playlist cut through SongPlayer's API (`POST /api/v1/program/cut`,
- *    the path Companion's module takes, #410) plays on SongPlayer's program;
- *  - a manual scene set on cg OBS, then a cut to "OBS manuál" (source -1),
- *    as Companion's manual keys do, reaches the program as "OBS manuál".
+ *    the path Companion's module takes, #410) plays on SongPlayer's program.
  * SP-program-MAX is gated by post-deploy-max.spec.ts in the same run. The A/V
  * gate comes later, once PP records.
  *
- * The scenes come from `pp-scenes.ts` (the playlist scene from SongPlayer's
- * own catalog; the manual scene = the repo variable PP_MANUAL_SCENE when cg
- * OBS has it, else cg OBS's own program scene when it is a manual one, else
- * the first manual scene in cg OBS's list, logged with why). `afterAll` puts SP-program back on its
- * start source with a cut (it never touches cg OBS) only while the program is
- * still the gate's own last cut (`programRestoreTarget`), and cg OBS back on
- * its own scene, on cg OBS, only when the gate moved it and it is still there
- * (`cgRestoreTarget`): an operator's switch meanwhile is kept. The tests are
- * not serial: a missing Cloudflare token must not hide the playback
- * results.
+ * The playlist scene comes from SongPlayer's own catalog (`pp-scenes.ts`).
+ * `afterAll` puts SP-program back on its start source with a cut, only while
+ * the program is still the gate's own last cut (`programRestoreTarget`): an
+ * operator's switch meanwhile is kept. The tests are not serial: a missing
+ * Cloudflare token must not hide the playback results.
  */
 import {
   test,
@@ -46,8 +39,7 @@ import {
   discoverableState,
   type ProgramReceiverView,
 } from "./ndi-health-gate";
-import { ObsDriver } from "./obs-driver";
-import { OBS_MANUAL, PROGRAM_INPUT_ID, cutFailure, type ProgramView } from "./program-cut";
+import { cutFailure, type ProgramView } from "./program-cut";
 import {
   fxPushFailures,
   type FxPushView,
@@ -59,11 +51,8 @@ import {
   type TransferProbe,
 } from "./peer-probe-gate";
 import {
-  cgRestoreTarget,
   lostCutLanded,
-  pickManualScene,
   pickPlaylistScene,
-  playlistNames,
   programRestoreTarget,
   type GateCut,
   type ProgramMark,
@@ -71,9 +60,7 @@ import {
 import { readEngineActiveScene, type PlaylistRow } from "./program-state";
 
 const SONGPLAYER_URL = process.env.SONGPLAYER_URL || "http://localhost:8920";
-const OBS_WS_URL = process.env.OBS_WS_URL || "ws://localhost:4455";
 const EXPECTED_VERSION = (process.env.SP_EXPECTED_VERSION || "").trim();
-const MANUAL_SCENE = (process.env.PP_MANUAL_SCENE || "").trim();
 const NODE = "pp";
 const PEER = "snv";
 const PEER_HOST = "sp.newlevel.media";
@@ -241,14 +228,11 @@ test.describe("PP post-deploy (#229)", () => {
 });
 
 test.describe("PP's program through SongPlayer's cut API (#229, #410)", () => {
-  let cg: ObsDriver | null = null;
   /** SP-program's source before the tests (`GET /api/v1/program` →
    *  `source`; null: nothing was on it, so there is nothing to put back). */
   let startSource: number | null = null;
   /** Every cut the gate sent, in order: afterAll may undo them. */
   const cuts: GateCut[] = [];
-  /** The manual check moved cg OBS (from → to): afterAll may put it back. */
-  let cgMoved: { from: string; to: string } | null = null;
 
   /** The program's source and cut boundary now; `null` when unreadable. */
   async function programMark(request: APIRequestContext): Promise<ProgramMark | null> {
@@ -280,7 +264,6 @@ test.describe("PP's program through SongPlayer's cut API (#229, #410)", () => {
   }
 
   test.beforeAll(async () => {
-    cg = await ObsDriver.connect(OBS_WS_URL);
     const ctx = await apiRequest.newContext({ baseURL: SONGPLAYER_URL });
     try {
       const program = await getJson<ProgramView>(ctx, "/api/v1/program");
@@ -289,8 +272,7 @@ test.describe("PP's program through SongPlayer's cut API (#229, #410)", () => {
     } finally {
       await ctx.dispose();
     }
-    const cgScene = await cg.currentProgramScene();
-    console.log(`[#229 pp] at the start: SP-program source ${startSource}, cg OBS "${cgScene}"`);
+    console.log(`[#229 pp] at the start: SP-program source ${startSource}`);
   });
 
   test.afterAll(async () => {
@@ -319,23 +301,8 @@ test.describe("PP's program through SongPlayer's cut API (#229, #410)", () => {
           problems.push(`putting SP-program back on source ${startSource} failed: ${e}`);
         }
       }
-      if (cg && cgMoved !== null) {
-        try {
-          const now = await cg.currentProgramScene();
-          const back = cgRestoreTarget(cgMoved, now);
-          if (back !== null) {
-            await cg.switchScene(back);
-            console.log(`[#229 pp] cg OBS back on "${back}" (the gate had moved it to "${now}")`);
-          } else {
-            console.log(`[#229 pp] cg OBS is on "${now}" (moved since the gate): left as it is`);
-          }
-        } catch (e) {
-          problems.push(`putting cg OBS back on "${cgMoved.from}" failed: ${e}`);
-        }
-      }
     } finally {
       await ctx.dispose();
-      await cg?.disconnect();
     }
     expect(problems, "afterAll restores PP's program").toEqual([]);
   });
@@ -396,45 +363,5 @@ test.describe("PP's program through SongPlayer's cut API (#229, #410)", () => {
         { message: "SP-program carries the playlist", timeout: 60_000 },
       )
       .toBe(playlistId);
-  });
-
-  test("a manual scene on cg OBS, then a cut to OBS manual, reaches the program as OBS manual", async ({
-    request,
-  }) => {
-    const rows = await readPlaylists(request);
-    const cgNow = await cg!.currentProgramScene();
-    const pick = pickManualScene({
-      configured: MANUAL_SCENE,
-      cgProgram: cgNow,
-      scenes: await cg!.listScenes(),
-      playlistNames: playlistNames(rows),
-    });
-    if ("error" in pick) throw new Error(pick.error);
-    console.log(`[#229 pp] manual scene: "${pick.scene}" — ${pick.why} (cg OBS on "${cgNow}")`);
-
-    // Companion's manual key: its OBS action sets the scene on cg OBS, then
-    // the same key cuts SongPlayer to "OBS manuál". Recorded before the
-    // switch, so a switch that fails half-way is still put back.
-    if (pick.scene !== cgNow) {
-      cgMoved = { from: cgNow, to: pick.scene };
-      await cg!.switchScene(pick.scene);
-    }
-    expect(await cg!.currentProgramScene(), `cg OBS shows "${pick.scene}"`).toBe(pick.scene);
-    await cut(request, PROGRAM_INPUT_ID);
-    await expect
-      .poll(
-        async () => {
-          const p = await getJson<{ source: number | null }>(request, "/api/v1/program");
-          return p ? p.source : null;
-        },
-        { message: `SP-program carries "${OBS_MANUAL}" (source ${PROGRAM_INPUT_ID})`, timeout: 15_000 },
-      )
-      .toBe(PROGRAM_INPUT_ID);
-    await expect
-      .poll(() => readEngineActiveScene(request), {
-        message: `SongPlayer names the program "${OBS_MANUAL}"`,
-        timeout: 15_000,
-      })
-      .toBe(OBS_MANUAL);
   });
 });
