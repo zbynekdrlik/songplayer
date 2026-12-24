@@ -232,7 +232,7 @@ pub fn open() -> Option<Arc<NdiShared>> {
             Some(shared)
         }
         Err(e) => {
-            warn!(%e, "NDI SDK not available — no SP-program, no NDI input");
+            warn!(%e, "NDI SDK not available — no SP-program, no NDI item");
             None
         }
     }

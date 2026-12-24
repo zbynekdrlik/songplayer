@@ -13,7 +13,7 @@
 //! round 2). Between two blocks the worker wakes as it asked to, up to 1 ms
 //! late, and puts silence behind a ring about to run dry
 //! (`asio_state::conceal_frames`, #289), unless the stall is its own. Here
-//! the blocks come at their boundary (a fill, the NDI input); a playlist's
+//! the blocks come at their boundary (a fill, the screen share); a playlist's
 //! come a slot ahead (`asrc_servo_sim_tests_ahead.rs`). A clock step shifts the program
 //! timeline against the card at `step_at_s` (forward = the program catches
 //! up, backward = it pauses); a dropped buffer is one callback the host
@@ -103,7 +103,7 @@ pub(super) struct Case {
     /// How long before its boundary a block is handed over (#289: a slot).
     pub(super) lead_s: f64,
     /// From / to these seconds the source hands its blocks at their
-    /// boundary (a cut to the NDI input, a pause's fills).
+    /// boundary (a cut to the screen share, a pause's fills).
     pub(super) at_boundary: Option<(f64, f64)>,
     pub(super) target_100ns: i64,
     /// From this second on the card calls back with this many frames.

@@ -29,7 +29,7 @@ type FnSendVideoAsyncV2 =
 type FnSendAudioV3 =
     unsafe extern "C" fn(*mut NDIlib_send_instance_t, *const NDIlib_audio_frame_v3_t);
 type FnSendGetNoConnections = unsafe extern "C" fn(*mut NDIlib_send_instance_t, u32) -> i32;
-// The NDI source finder: the NDI input "OBS manuál" lists its sources (#212).
+// The NDI source finder (`source_finder.rs`).
 type FnFindCreateV2 =
     unsafe extern "C" fn(*const NDIlib_find_create_t) -> *mut NDIlib_find_instance_t;
 type FnFindWaitForSources = unsafe extern "C" fn(*mut NDIlib_find_instance_t, u32) -> bool;
@@ -58,13 +58,13 @@ pub struct NdiLib {
     pub(crate) send_send_video_async_v2: FnSendVideoAsyncV2,
     pub(crate) send_send_audio_v3: FnSendAudioV3,
     pub(crate) send_get_no_connections: FnSendGetNoConnections,
-    // The source finder (#212's source list).
+    // The source finder (`source_finder.rs`).
     pub(crate) find_create_v2: FnFindCreateV2,
     pub(crate) find_wait_for_sources: FnFindWaitForSources,
     pub(crate) find_get_current_sources: FnFindGetCurrentSources,
     pub(crate) find_destroy: FnFindDestroy,
     /// #212: the receive + FrameSync entry points, or `None` when this runtime
-    /// lacks them (the senders keep working; there is just no NDI input).
+    /// lacks them (the senders keep working; nothing can be received).
     pub(crate) recv: Option<RecvFns>,
 }
 
@@ -106,7 +106,7 @@ impl NdiLib {
                 &library,
                 b"NDIlib_send_get_no_connections\0",
             )?;
-            // The source finder (#212's source list).
+            // The source finder (`source_finder.rs`).
             let find_create_v2 =
                 Self::resolve::<FnFindCreateV2>(&library, b"NDIlib_find_create_v2\0")?;
             let find_wait_for_sources =
@@ -121,7 +121,7 @@ impl NdiLib {
             let recv = match Self::resolve_recv(&library) {
                 Ok(fns) => Some(fns),
                 Err(e) => {
-                    warn!(%e, "NDI receive / FrameSync symbols missing — no NDI input");
+                    warn!(%e, "NDI receive / FrameSync symbols missing — nothing can be received");
                     None
                 }
             };
@@ -186,10 +186,6 @@ impl NdiLib {
                 framesync_free_audio: Self::resolve::<FnFramesyncFreeAudio>(
                     library,
                     b"NDIlib_framesync_free_audio\0",
-                )?,
-                framesync_audio_queue_depth: Self::resolve::<FnFramesyncAudioQueueDepth>(
-                    library,
-                    b"NDIlib_framesync_audio_queue_depth\0",
                 )?,
             })
         }

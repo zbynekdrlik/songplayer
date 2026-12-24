@@ -39,7 +39,7 @@ pub mod kinds {
     /// Program: a boundary of a real source filled with standby (or a
     /// fade's missing side): `health.filled_owned`.
     pub const FILLED: &str = "filled";
-    /// Program / ASIO output / NDI input / pipeline: a resync.
+    /// Program / ASIO output / screen share / pipeline: a resync.
     pub const RESYNC: &str = "resync";
     /// Program: an owned frame that came after its boundary went out.
     pub const LATE_DROPPED: &str = "late_dropped";
@@ -114,12 +114,6 @@ pub mod kinds {
     pub const BLIND: &str = "blind";
     /// Pipeline: grid slots nobody serviced between two scopes.
     pub const UNSERVICED: &str = "unserviced";
-    /// NDI input: a boundary offered as standby (silence) with no source:
-    /// no receiver, disconnected, no video yet.
-    pub const NO_SOURCE: &str = "no_source";
-    /// NDI input: a boundary offered as standby (silence), the source's
-    /// format unsupported.
-    pub const UNSUPPORTED: &str = "unsupported";
     /// #414: the app itself ended unplanned (path `app`, an event; its amount
     /// is the exit code).
     pub const CRASH: &str = "crash";
@@ -214,13 +208,13 @@ pub struct Meter {
 /// One audio path as a tick reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Probe {
-    /// `program`, `input`, `pipeline:<playlist id>`, `out:<output id>`,
+    /// `program`, `input:share`, `pipeline:<playlist id>`, `out:<output id>`,
     /// `loop:<output id>`.
     pub path: String,
     pub detail: String,
     /// Grows while the path runs: lower than at the last tick = rebuilt.
     pub run: u64,
-    /// Its faults count now (a pipeline or the NDI input on program, an
+    /// Its faults count now (a pipeline or the screen share on program, an
     /// output running). A tick records a step only when the path was gated
     /// in at the tick before (`ledger.rs`).
     pub gated_in: bool,

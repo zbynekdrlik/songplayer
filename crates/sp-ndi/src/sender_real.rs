@@ -62,7 +62,7 @@ impl RealNdiBackend {
         }
     }
 
-    /// #212 + #357: the runtime span, so the NDI input's receive backend
+    /// #212 + #357: the runtime span, so the NDI items' receive backends
     /// (`RealNdiReceiveBackend`) and the source finder share it — ONE
     /// `NDIlib_initialize` for all of them, never one per backend.
     /// mutants::skip: a span exists only with the real runtime (never on

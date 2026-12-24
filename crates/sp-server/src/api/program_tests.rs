@@ -94,9 +94,9 @@ async fn the_program_answer_has_no_follow_no_legacy_cg_and_expects_sp_program_s_
     let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
     assert_eq!(json["degraded_reason"], serde_json::Value::Null);
 
-    // "OBS manuál" on program expects a receiver on SP-program the same way.
+    // The screen share on program expects a receiver on SP-program the same way.
     state.program_bus.set_connections(0);
-    state.program_bus.select_initial(-1, None);
+    state.program_bus.select_initial(-3, None);
     let (_, json) = call(state, "GET", "/api/v1/program", None).await;
     assert_eq!(json["degraded_reason"], "no NDI receiver on SP-program");
 }
@@ -206,191 +206,29 @@ async fn cut_without_a_source_is_rejected() {
     assert_eq!(state.program_bus.status().health.cuts, 0);
 }
 
-// --- #212: the NDI input "OBS manuál" -----------------------------------------
-
-pub(super) async fn enable_input(state: &crate::AppState, source: &str) {
-    let (status, _) = call(
-        state.clone(),
-        "PATCH",
-        "/api/v1/settings",
-        Some(serde_json::json!({
-            "ndi_input_enabled": "true",
-            "ndi_input_source": source,
-        })),
-    )
-    .await;
-    assert!(status.is_success(), "got {status}");
-}
-
+/// #415: -1 was a program source of its own once; it is unknown like any
+/// other id that names none, and nothing of it is left on the answer.
 #[tokio::test]
-async fn get_program_reports_the_input_block_from_the_stored_settings() {
-    let state = test_state().await;
-    let (status, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let i = &json["input"];
-    assert_eq!(i["id"], -1);
-    assert_eq!(i["label"], "OBS manuál");
-    assert_eq!(i["enabled"], false);
-    assert_eq!(i["running"], false, "no input thread in a unit test");
-    assert_eq!(i["connected"], false);
-    assert_eq!(i["source"], "");
-    assert_eq!(i["stream"], "");
-    assert_eq!(i["frames_received"], 0);
-    assert_eq!(i["video_repeats"], 0);
-    assert_eq!(i["video_drops"], 0);
-    assert_eq!(i["no_source_boundaries"], 0);
-    assert_eq!(i["audio_queue_depth"], 0);
-    assert_eq!(i["connects_pending"], 0);
-    assert!(i["last_connect_ms"].is_null());
-    assert!(i["last_close_ms"].is_null());
-    assert!(i["last_frame_size"].is_null());
-    assert_eq!(i["visible_sources"], serde_json::json!([]));
-
-    enable_input(&state, " CG-OBS (manual) ").await;
-    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
-    let i = &json["input"];
-    assert_eq!(i["enabled"], true, "a save shows at once");
-    assert_eq!(i["source"], "CG-OBS (manual)", "trimmed");
-    assert_eq!(i["stream"], "manual");
-    assert_eq!(
-        json["ndi_name"], PROGRAM_NDI_NAME,
-        "the program fields stay flat"
-    );
-}
-
-#[tokio::test]
-async fn the_input_settings_save_through_the_settings_api_and_load_back() {
-    use crate::playback::ndi_input::{InputSettings, load_input_settings};
-    let state = test_state().await;
-    assert_eq!(
-        load_input_settings(&state.pool).await.unwrap(),
-        InputSettings::default(),
-        "default: off, no source"
-    );
-    enable_input(&state, "CG-OBS (manual)").await;
-    let s = load_input_settings(&state.pool).await.unwrap();
-    assert!(s.enabled);
-    assert_eq!(s.source, "CG-OBS (manual)");
-    let (_, json) = call(state.clone(), "GET", "/api/v1/settings", None).await;
-    assert_eq!(json["ndi_input_enabled"], "true");
-    assert_eq!(json["ndi_input_source"], "CG-OBS (manual)");
-    let (status, _) = call(
-        state.clone(),
-        "PATCH",
-        "/api/v1/settings",
-        Some(serde_json::json!({ "ndi_input_enabled": "false" })),
-    )
-    .await;
-    assert!(status.is_success());
-    let s = load_input_settings(&state.pool).await.unwrap();
-    assert!(!s.enabled);
-    assert_eq!(s.source, "CG-OBS (manual)", "the source is kept");
-}
-
-#[tokio::test]
-async fn cut_to_the_input_is_404_while_it_is_disabled_and_changes_nothing() {
-    let state = test_state().await;
-    let (status, _) = call(
-        state.clone(),
-        "POST",
-        "/api/v1/program/cut",
-        Some(serde_json::json!({ "source": -1 })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(state.program_bus.status().source, None);
-    assert_eq!(
-        crate::db::models::get_setting(&state.pool, SETTING_PROGRAM_SOURCE)
-            .await
-            .unwrap(),
-        None
-    );
-}
-
-#[tokio::test]
-async fn cut_to_an_enabled_input_without_a_source_is_404() {
-    let state = test_state().await;
-    enable_input(&state, "  ").await; // enabled, but nothing to receive
-    let (status, _) = call(
-        state.clone(),
-        "POST",
-        "/api/v1/program/cut",
-        Some(serde_json::json!({ "source": -1 })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "the input would never play");
-    assert_eq!(state.program_bus.status().source, None);
-}
-
-#[tokio::test]
-async fn cut_to_the_enabled_input_selects_it_and_persists_it() {
+async fn cut_to_minus_one_is_404_and_changes_nothing() {
     let state = test_state().await;
     let slow = add_playlist(&state.pool, "slow").await;
     state.program_bus.select_initial(slow, None);
-    enable_input(&state, "CG-OBS (manual)").await;
-    let (status, json) = call(
-        state.clone(),
-        "POST",
-        "/api/v1/program/cut",
-        Some(serde_json::json!({ "source": -1 })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(json["source"], -1);
-    assert_eq!(json["previous"], slow);
-    assert_eq!(json["input"]["enabled"], true, "the cut answer carries it");
-    assert_eq!(state.program_bus.status().source, Some(-1));
+    let cut = Some(serde_json::json!({ "source": -1 }));
+    let (status, _) = call(state.clone(), "POST", "/api/v1/program/cut", cut).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(state.program_bus.status().source, Some(slow));
     assert_eq!(
         crate::db::models::get_setting(&state.pool, SETTING_PROGRAM_SOURCE)
             .await
             .unwrap(),
-        Some("-1".to_string())
-    );
-    // And back to the playlist.
-    let (status, json) = call(
-        state.clone(),
-        "POST",
-        "/api/v1/program/cut",
-        Some(serde_json::json!({ "source": slow })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(json["source"], slow);
-    assert_eq!(state.program_bus.status().source, Some(slow));
-}
-
-#[tokio::test]
-async fn a_persisted_input_selection_restores_only_while_the_input_is_enabled() {
-    let state = test_state().await;
-    crate::db::models::set_setting(&state.pool, SETTING_PROGRAM_SOURCE, "-1")
-        .await
-        .unwrap();
-    let disabled = ProgramBus::new();
-    assert_eq!(restore_selected_source(&state.pool, &disabled).await, None);
-    assert_eq!(
-        disabled.status().source,
-        None,
-        "a disabled input is no source"
-    );
-
-    enable_input(&state, "").await; // enabled, but no source
-    let sourceless = ProgramBus::new();
-    assert_eq!(
-        restore_selected_source(&state.pool, &sourceless).await,
         None
     );
-
-    enable_input(&state, "CG-OBS (manual)").await;
-    let enabled = ProgramBus::new();
-    assert_eq!(
-        restore_selected_source(&state.pool, &enabled).await,
-        Some(-1)
-    );
-    assert_eq!(enabled.status().source, Some(-1));
+    let (_, json) = call(state, "GET", "/api/v1/program", None).await;
+    assert!(json.get("input").is_none(), "{json}");
 }
 
 #[tokio::test]
-async fn a_persisted_playlist_restores_whatever_the_input_setting() {
+async fn a_persisted_playlist_is_restored() {
     let state = test_state().await;
     crate::db::models::set_setting(&state.pool, SETTING_PROGRAM_SOURCE, "5")
         .await
@@ -474,7 +312,6 @@ async fn the_program_reports_the_transition() {
 
 #[tokio::test]
 async fn a_dashboard_cut_is_published_with_the_playlists_catalog_scene() {
-    use crate::playback::program_on_air::program_scene_name;
     let state = test_state().await;
     let fast = add_playlist(&state.pool, "fast").await; // ndi_output_name SP-fast
     let (status, _) = call(
@@ -490,22 +327,6 @@ async fn a_dashboard_cut_is_published_with_the_playlists_catalog_scene() {
         (on_air.seq, on_air.source, on_air.scene.as_deref()),
         (1, Some(fast), Some("sp-fast"))
     );
-    // The NDI input has no catalog scene: the resolver names it.
-    enable_input(&state, "CG-OBS (manual)").await;
-    let (status, _) = call(
-        state.clone(),
-        "POST",
-        "/api/v1/program/cut",
-        Some(serde_json::json!({ "source": -1 })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let on_air = state.program_bus.on_air_now();
-    assert_eq!(
-        (on_air.seq, on_air.source, on_air.scene.as_deref()),
-        (2, Some(-1), None)
-    );
-    assert_eq!(program_scene_name(&on_air).as_deref(), Some("OBS manuál"));
 }
 
 /// #221 L3: `/api/v1/status.active_scene` is SP-program's scene from the one
@@ -528,16 +349,6 @@ async fn the_status_names_sp_programs_scene_after_a_cut() {
     assert_eq!(status, StatusCode::OK);
     let (_, json) = call(state.clone(), "GET", "/api/v1/status", None).await;
     assert_eq!(json["active_scene"], "sp-fast");
-    enable_input(&state, "CG-OBS (manual)").await;
-    call(
-        state.clone(),
-        "POST",
-        "/api/v1/program/cut",
-        Some(serde_json::json!({ "source": -1 })),
-    )
-    .await;
-    let (_, json) = call(state, "GET", "/api/v1/status", None).await;
-    assert_eq!(json["active_scene"], "OBS manuál");
 }
 
 /// #210: `health.timing` carries the `SP-program` sender's per-boundary

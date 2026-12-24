@@ -125,7 +125,7 @@ unsafe impl Sync for NDIlib_send_create_t {}
 // ---------------------------------------------------------------------------
 
 /// Source descriptor: what the source finder lists, and what a receiver
-/// connects to (#212, the NDI input "OBS manuál").
+/// connects to.
 ///
 /// The NDI SDK declares `p_url_address` inside an anonymous union with the
 /// deprecated `p_ip_address`; both are a single `*const c_char`, so a single
@@ -147,7 +147,7 @@ unsafe impl Send for NDIlib_source_t {}
 unsafe impl Sync for NDIlib_source_t {}
 
 // ---------------------------------------------------------------------------
-// Source finder (#212's source list)
+// Source finder
 // ---------------------------------------------------------------------------
 
 /// Opaque handle returned by `NDIlib_find_create_v2`. One finder discovers

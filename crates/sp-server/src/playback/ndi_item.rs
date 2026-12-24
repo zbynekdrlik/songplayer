@@ -32,7 +32,7 @@ use sp_ndi::{CapturedVideo, NdiFrameSync, NdiReceiveBackend};
 use tracing::{info, warn};
 
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::ndi_input::InputFollow;
+use crate::playback::ndi_runtime::holders::{self, InputFollow};
 use crate::playback::ndi_runtime::run::NdiShared;
 use crate::playback::paced_producer::Held;
 use crate::playback::page_pictures::{Ask, Pictures, Shared};
@@ -113,7 +113,7 @@ impl LiveNdi {
     #[cfg_attr(test, mutants::skip)] // needs the NDI runtime
     pub fn pictures(self: Arc<Self>, place: Place) -> Pictures {
         let follow = self.ndi.as_ref();
-        let follow = follow.map(crate::playback::ndi_runtime::holders::input_follow);
+        let follow = follow.map(holders::input_follow);
         Pictures::by("paced-ndi-item", move |shared| {
             receive(shared, &self, place, follow);
         })

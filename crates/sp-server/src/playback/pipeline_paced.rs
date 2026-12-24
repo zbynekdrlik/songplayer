@@ -49,7 +49,7 @@ pub(crate) const DECODE_QUEUE_BOUND: usize = 12;
 
 /// Request a 1 ms Windows multimedia timer so the paced sleep granularity is
 /// ~1 ms rather than the default ~15.6 ms. Called at the start of every
-/// paced pipeline thread and of the program output, NDI input, VBAN and ASIO
+/// paced pipeline thread and of the program output, screen share, VBAN and ASIO
 /// output threads; a VBAN or ASIO output's thread is started anew at every
 /// rebuild of its entry (#233), so the request repeats with each rebuild.
 /// `timeBeginPeriod`/`timeEndPeriod` are ref-counted per process; the

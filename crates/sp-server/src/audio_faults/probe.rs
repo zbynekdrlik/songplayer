@@ -28,9 +28,6 @@
 //!   `dropout`, `slip` event (loss, its frames), `no_return` (a state, a
 //!   risk: the check cannot tell), and the `checked` / `blind` meters;
 //!   gated like its output.
-//! - `input` (the NDI input "OBS manuál", while its thread runs): `resync`,
-//!   `no_source` and `unsupported` (boundaries it offered as standby, i.e.
-//!   silence) are losses, gated in while it is on program.
 //! - `input:share` (#360, the notebook screen share, while its thread
 //!   runs): `underrun` (a faded gap), `hard_recentre` (a skipped backlog),
 //!   `overflow` (frames) and `resync` are losses, gated in while it is on
@@ -47,7 +44,7 @@
 
 use std::collections::BTreeSet;
 
-use sp_core::config::{PROGRAM_INPUT_ID, PROGRAM_SHARE_ID};
+use sp_core::config::PROGRAM_SHARE_ID;
 use sp_core::dante_status::DanteFigures;
 use sp_core::screen_share::ShareStatus;
 
@@ -56,16 +53,12 @@ use crate::playback::asio_loop::{LoopEventKind, LoopState, LoopStatus};
 use crate::playback::asio_out::AsioStatus;
 use crate::playback::audio_out::{OutputStatus, STATE_RUNNING};
 use crate::playback::ndi_health::{NdiHealthRegistry, PipelineHealthSnapshot};
-use crate::playback::ndi_input::{InputSettings, NdiInputStatus};
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
 use crate::playback::program_trace::{MinuteLog, ProgramTrace};
 use crate::playback::vban_out::VbanStatus;
 
 /// The program's path.
 pub const PROGRAM_PATH: &str = "program";
-
-/// The NDI input's path.
-pub const INPUT_PATH: &str = "input";
 
 /// The id prefix of the post-deploy probe's own throwaway outputs (the
 /// 96 kHz probe, `e2e-96k`): the ledger never watches them, so they are in
@@ -268,23 +261,6 @@ pub fn output_probes(outputs: &[OutputStatus]) -> Vec<Probe> {
     probes
 }
 
-/// The NDI input's probe (`input`) while its thread runs; `None` while it
-/// does not (off Windows, no NDI SDK). Gated in while it is on program.
-pub fn input_probe(input: &NdiInputStatus, on_program: &BTreeSet<i64>) -> Option<Probe> {
-    input.running.then(|| Probe {
-        path: INPUT_PATH.to_string(),
-        detail: input.label.to_string(),
-        run: input.boundaries,
-        gated_in: on_program.contains(&PROGRAM_INPUT_ID),
-        counters: vec![
-            Counter::loss(kinds::RESYNC, input.resyncs),
-            Counter::loss(kinds::NO_SOURCE, input.no_source_boundaries),
-            Counter::loss(kinds::UNSUPPORTED, input.unsupported_boundaries),
-        ],
-        ..Probe::default()
-    })
-}
-
 /// #360: the screen share's probe (`input:share`) while its thread runs.
 /// Gated in while it is on program with a sharer connected (the buffering
 /// at a session's start is no fault): each `underrun` (a faded gap, or the
@@ -353,13 +329,8 @@ impl TraceTally {
     }
 }
 
-/// The NDI input's counters (the settings `status` reports are not read).
-fn input_status(bus: &ProgramBus) -> NdiInputStatus {
-    bus.input().status(&InputSettings::default())
-}
-
 /// Every audio path now: the program, the outputs (and their loop checks),
-/// the NDI input, the playlist pipelines.
+/// the screen share, the playlist pipelines.
 pub fn read(bus: &ProgramBus, registry: &NdiHealthRegistry, tally: &mut TraceTally) -> Vec<Probe> {
     let ndi_late = tally.late(bus.trace());
     let status = bus.status();
@@ -367,7 +338,6 @@ pub fn read(bus: &ProgramBus, registry: &NdiHealthRegistry, tally: &mut TraceTal
     let program = program_probe(&status, bus.outputs().limiter_overs(), ndi_late);
     let mut probes = vec![program];
     probes.extend(output_probes(&bus.outputs().status()));
-    probes.extend(input_probe(&input_status(bus), &on_program));
     let share = bus.share();
     probes.extend(share_probe(
         &share.status(),
@@ -383,7 +353,6 @@ pub fn read(bus: &ProgramBus, registry: &NdiHealthRegistry, tally: &mut TraceTal
 pub fn live_paths(bus: &ProgramBus, registry: &NdiHealthRegistry) -> Vec<(String, String)> {
     let mut probes = vec![program_probe(&bus.status(), 0, 0)];
     probes.extend(output_probes(&bus.outputs().status()));
-    probes.extend(input_probe(&input_status(bus), &BTreeSet::new()));
     let share = bus.share();
     probes.extend(share_probe(
         &share.status(),

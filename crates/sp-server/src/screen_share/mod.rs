@@ -15,7 +15,7 @@
 //! - [`video`] + [`decode`]: the access units, decoded just ahead on the
 //!   `share-decode` thread (Media Foundation's H.264 decoder), placed
 //!   against the sound they were captured with;
-//! - [`input`]: the grid thread `share-input` (the NDI input's pattern)
+//! - [`input`]: the grid thread `share-input` (one pair per boundary)
 //!   that owns `-3`'s boundaries on the program bus — its standby black +
 //!   silence while nobody shares, so a cut never fills.
 //!

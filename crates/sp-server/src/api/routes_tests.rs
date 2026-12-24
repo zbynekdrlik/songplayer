@@ -563,8 +563,8 @@ async fn status_reports_songplayers_own_program() {
 }
 
 /// #221 B4 step 6: on air is SP-program's playlist ONLY. The program restored
-/// at startup is on air until a cut away from it; a cut to "OBS manuál"
-/// leaves no playlist on air (cg OBS shows a manual scene, not a playlist).
+/// at startup is on air until a cut away from it; a cut to the screen
+/// share leaves no playlist on air.
 #[tokio::test]
 async fn status_puts_only_sp_program_s_playlist_on_air() {
     use crate::playback::program_bus::{SETTING_PROGRAM_SOURCE, restore_selected_source};
@@ -577,12 +577,12 @@ async fn status_puts_only_sp_program_s_playlist_on_air() {
     assert_eq!(get_status(state.clone()).await.active_playlist_ids, [7]);
 
     let now = crate::playback::wallclock::utc_now_100ns();
-    bus.cut(sp_core::config::PROGRAM_INPUT_ID, now, None);
+    bus.cut(sp_core::config::PROGRAM_SHARE_ID, now, None);
     let json = get_status(state.clone()).await;
-    assert_eq!(json.active_scene.as_deref(), Some("OBS manuál"));
+    assert_eq!(json.active_scene.as_deref(), Some("Zdieľanie NB"));
     assert!(
         json.active_playlist_ids.is_empty(),
-        "no playlist is on air with \"OBS manuál\": {:?}",
+        "no playlist is on air with the screen share: {:?}",
         json.active_playlist_ids
     );
     bus.cut(4, now, Some("sp-slow"));

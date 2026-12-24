@@ -24,7 +24,7 @@ use crate::playback::asrc_servo::{BASE_LATENCY_100NS, HOLD_100NS, frames_to_100n
 use crate::playback::audio_out_queue::lock;
 
 /// How late a block may be handed over at the least delay: a block made at
-/// its boundary (an NDI input's, a fill's) and the worker's wake.
+/// its boundary (the screen share's, a fill's) and the worker's wake.
 pub const HAND_OFF_100NS: i64 = 100_000;
 
 /// What an output's delay counts from.

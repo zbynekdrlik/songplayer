@@ -32,12 +32,12 @@
 //!   (`Hold::Until`, `scene_off.rs`).
 //! - **One wall owner** (release 0.69.0 review 🟡 2): with each set the task
 //!   publishes its `program_on_air::wall_owner`, SP-program's playlist (none
-//!   while "OBS manuál" is on program). Only it writes the shared wall
+//!   while Blank is on program). Only it writes the shared wall
 //!   outputs ([`OnAirPlaylists::may_write_wall`]): the `ShowSubtitles`
 //!   dispatch and the Presenter push (`position_update.rs`), the song-end
 //!   clear (`clear_lyrics.rs`), the title timers (`title_timers.rs`) and a
 //!   re-sync's title and lines (`recovery.rs`). A playlist played off
-//!   program by hand writes none of them. With no owner ("OBS manuál" on
+//!   program by hand writes none of them. With no owner (Blank on
 //!   program, nothing on air, or before the task's first value) NOBODY
 //!   writes them (ROZHODNUTÉ 6002459249), and an OFF that leaves no owner
 //!   blanks the wall (`scene_off::wall_after_scene_off`) and the stage
@@ -97,7 +97,7 @@ impl OnAirPlaylists {
 
     /// Test-only: the diffed set alone, with no owner (so nobody writes the
     /// wall): for the tests of the stale check and the hold re-check, and
-    /// the no-owner wall tests (nothing on air, the cut to "OBS manuál").
+    /// the no-owner wall tests (nothing on air, the cut to Blank).
     #[cfg(test)]
     pub fn replace(&self, playlists: BTreeSet<i64>) {
         self.publish(playlists, None);

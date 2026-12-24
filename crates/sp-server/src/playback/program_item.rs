@@ -22,7 +22,7 @@
 //! media time` of the first frame after a mark, or after the pts went back (a
 //! loop, a restart the mark has not reached yet).
 //!
-//! A boundary of another source (a cut, Blank, "OBS manuál") ends the item;
+//! A boundary of another source (a cut, Blank, the screen share) ends the item;
 //! a boundary of the same source with no item frame (paused, a fill, the
 //! pre-roll) keeps it as it was: the frame last on the wire.
 

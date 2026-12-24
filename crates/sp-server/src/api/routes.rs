@@ -56,7 +56,7 @@ pub struct StatusResponse {
     pub obs_connected: bool,
     pub active_scene: Option<String>,
     /// #221 L4b: the playlists on air — SP-program's playlist alone (B4 step
-    /// 6), none for "OBS manuál" (`routes_status`). `active_scene` is
+    /// 6), none for Blank or the screen share (`routes_status`). `active_scene` is
     /// SongPlayer's own program scene name (the one resolver).
     pub active_playlist_ids: Vec<i64>,
     pub tools: ToolsStatusResponse,

@@ -418,9 +418,9 @@ fn the_remainder_slew_owes_a_jump_and_pays_it_back_at_40_ppm() {
 }
 
 #[test]
-fn the_ndi_input_clock_follows_the_wall_and_owes_nothing() {
-    // `WallVbanClock::new` (the NDI input's) keeps following its wall: at a
-    // step its reading jumps by r — the input's next boundary comes at most
+fn the_share_input_s_clock_follows_the_wall_and_owes_nothing() {
+    // `WallVbanClock::new` (the screen share's) keeps following its wall: at a
+    // step its reading jumps by r — the share's next boundary comes at most
     // one early — and it never slews.
     let clk = VirtualClock::new(0);
     let wall = WallClock::with_fleet(Box::new(clk.clone()), Arc::new(FleetShift::default()));

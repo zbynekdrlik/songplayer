@@ -2,7 +2,7 @@
 //! [`NdiShared`] and the holders' follows (design comment 7857136813). Each
 //! piece is a thin closure over the SDK; the follows themselves are tested
 //! over mocks (`ndi_runtime_follow_tests.rs`, `program_output_follow_tests.rs`,
-//! `ndi_input_tests_follow.rs`).
+//! `ndi_item_tests.rs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +16,6 @@ use tracing::warn;
 use super::follow::{EpochNow, Open, SpanFollow};
 use super::run::NdiShared;
 use crate::playback::ndi_discover::MakeFinder;
-use crate::playback::ndi_input::{INPUT_OPEN_THREAD, InputFollow};
 use crate::playback::program_bus::PROGRAM_NDI_NAME;
 use crate::playback::program_output::follow::{OPEN_THREAD, SenderFollow};
 
@@ -24,8 +23,10 @@ use crate::playback::program_output::follow::{OPEN_THREAD, SenderFollow};
 /// helper; the span is taken again, or a newer one).
 const SENDER_RETRY: Duration = Duration::from_secs(5);
 
-/// A receive backend on the span current NOW (the input's source list).
-pub type ReceiveNow = Arc<dyn Fn() -> Option<Arc<dyn NdiReceiveBackend>> + Send + Sync>;
+/// An NDI item's follow of the span: it builds the item's receive backend.
+pub type InputFollow = SpanFollow<Arc<dyn NdiReceiveBackend>>;
+/// The thread that builds it.
+const INPUT_OPEN_THREAD: &str = "ndi-input-open";
 
 fn epoch_of(ndi: &Arc<NdiShared>) -> EpochNow {
     let link = ndi.link.clone();
@@ -53,8 +54,8 @@ pub fn sender_follow(ndi: &Arc<NdiShared>) -> SenderFollow<RealNdiBackend> {
     SpanFollow::new(epoch_of(ndi), open, OPEN_THREAD)
 }
 
-/// The NDI input's receive backend, made on each new span (`None` = the
-/// runtime lacks the receive symbols: the input stays on its standby).
+/// An NDI item's receive backend, made on each new span (`None` = the
+/// runtime lacks the receive symbols: nothing comes).
 #[cfg_attr(test, mutants::skip)] // needs the NDI runtime
 pub fn input_follow(ndi: &Arc<NdiShared>) -> InputFollow {
     let link = ndi.link.clone();
@@ -64,17 +65,6 @@ pub fn input_follow(ndi: &Arc<NdiShared>) -> InputFollow {
         Some((epoch, Arc::new(backend) as Arc<dyn NdiReceiveBackend>))
     });
     SpanFollow::new(epoch_of(ndi), open, INPUT_OPEN_THREAD)
-}
-
-/// A receive backend on the span current now, for one source listing.
-#[cfg_attr(test, mutants::skip)] // needs the NDI runtime
-pub fn receive_now(ndi: &Arc<NdiShared>) -> ReceiveNow {
-    let link = ndi.link.clone();
-    Arc::new(move || {
-        let span = link.current().1?;
-        let backend = RealNdiReceiveBackend::new(span)?;
-        Some(Arc::new(backend) as Arc<dyn NdiReceiveBackend>)
-    })
 }
 
 /// The discover task's finder on the span current now.

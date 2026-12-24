@@ -4,11 +4,11 @@
 //!
 //! - `active_scene`: the one scene-name resolver
 //!   (`program_on_air::program_scene_name`: the scene the program was cut
-//!   for, else "OBS manuál" for the NDI input, else none);
+//!   for, else Blank's or the screen share's label, else none);
 //! - `active_playlist_ids`: the playlists on air
 //!   (`program_on_air::on_air_set`: SP-program's playlist alone, #221 B4
-//!   step 6; none while "OBS manuál" is on program) — the set the playback
-//!   authority plays.
+//!   step 6; none while Blank or the screen share is on program) — the set
+//!   the playback authority plays.
 //!
 //! #229 item C: the node's name (`node_name`) is read here too.
 //!

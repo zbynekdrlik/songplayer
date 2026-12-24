@@ -1,10 +1,10 @@
-//! The clocks the VBAN thread and the NDI input pace on (#210, #212), and
+//! The clocks the VBAN thread and the screen share pace on (#210), and
 //! VBAN's policy at a fleet date step (#224 part 2).
 //!
 //! Both are a [`WallClock`] ticked once per grid boundary passed
 //! ([`BoundaryTicker`], the program wall's cadence), so each follows a UTC
 //! step at the same time as the program and the source walls — one clock
-//! domain. [`WallVbanClock::new`] follows its wall (the NDI input: at a date
+//! domain. [`WallVbanClock::new`] follows its wall (the screen share: at a date
 //! step its boundaries come at most r, under one slot, early).
 //! [`WallVbanClock::slewing`] is VBAN's: VBAN has no timecode and its
 //! receiver (VB-Matrix at FOH) paces by arrival, so a jump of its clock would
@@ -98,7 +98,7 @@ impl RemainderSlew {
 }
 
 /// Production clock (module doc): a [`WallClock`] ticked once per grid
-/// boundary passed. [`new`](Self::new) follows the wall (the NDI input);
+/// boundary passed. [`new`](Self::new) follows the wall (the screen share);
 /// [`slewing`](Self::slewing) is VBAN's ([`RemainderSlew`]).
 pub struct WallVbanClock {
     wall: WallClock,

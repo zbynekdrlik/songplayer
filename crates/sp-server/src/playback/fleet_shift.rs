@@ -24,7 +24,7 @@
 //! wire stamp is never future-dated (camera-box contract §4, issue 1009).
 //!
 //! Every wall, the pacers', the submit consumers', `SP-program`'s, VBAN's
-//! and the NDI input's, must move by the SAME N, or two outputs' stamps would
+//! and the screen share's, must move by the SAME N, or two outputs' stamps would
 //! differ by a slot. [`FleetShift`] is that one process-wide registry: the
 //! first wall to confirm a step registers an EPOCH {S, N}; a later wall whose
 //! own reading of the step lies within [`STEP_RESIDUE_100NS`] (3 ms) of its

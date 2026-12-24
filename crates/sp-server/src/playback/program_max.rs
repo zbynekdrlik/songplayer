@@ -8,7 +8,7 @@
 //! of each boundary, never the 1920×1080 canvas:
 //!
 //! - a forwarded source boundary → its own picture, the one the decoder or
-//!   the NDI input produced, before `SP-program`'s canvas fit;
+//!   the screen share produced, before `SP-program`'s canvas fit;
 //! - a fade boundary → both native pictures and the boundary's Q8 weight;
 //! - the program's standby → black.
 //!

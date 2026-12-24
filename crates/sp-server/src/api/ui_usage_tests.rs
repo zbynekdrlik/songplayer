@@ -3,7 +3,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_SHARE_ID};
 use sp_core::ui_usage::{BATCH_REFUSAL, DAYS_REFUSAL, UsageEvent, UsageKind};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
@@ -123,13 +123,13 @@ async fn a_batch_before_any_program_source_stores_none() {
 #[tokio::test]
 async fn a_beacon_sent_as_plain_text_is_stored() {
     let state = test_state().await;
-    state.program_bus.select_initial(PROGRAM_INPUT_ID, None);
+    state.program_bus.select_initial(PROGRAM_SHARE_ID, None);
     let body = batch(&[(9, "/settings", "<form>", "submit")]);
     let (status, text) = post(&state, "text/plain;charset=UTF-8", body).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
     assert_eq!(
         rows(&state.pool).await,
-        [stored(9, "/settings", "<form>", "submit", Some(-1))]
+        [stored(9, "/settings", "<form>", "submit", Some(-3))]
     );
 }
 
@@ -176,7 +176,7 @@ async fn a_batch_out_of_bounds_is_refused_whole_and_nothing_is_written() {
 
 /// Per control on its page: the count, the distinct days with a use, the
 /// first and the last use and the uses while a PLAYLIST was on air — not
-/// before the first selection, not the NDI input, not Blank. Every stamp
+/// before the first selection, not the screen share, not Blank. Every stamp
 /// of one day sits in the first milliseconds after 12:00:00.000 UTC: time
 /// zones are whole quarter hours off UTC, so no local midnight falls
 /// inside such a block, and the days are the same at every fixed offset
@@ -200,7 +200,8 @@ async fn the_summary_counts_uses_days_and_playlist_on_air_per_control() {
         ]),
     )
     .await;
-    state.program_bus.select_initial(PROGRAM_INPUT_ID, None);
+    // An id that is no source any more (rows stored before #415).
+    state.program_bus.select_initial(-1, None);
     store(
         &state,
         batch(&[(base + 2 * DAY + 1, "/live", "nav-lyrics", "click")]),
@@ -213,9 +214,7 @@ async fn the_summary_counts_uses_days_and_playlist_on_air_per_control() {
     )
     .await;
     // #360: the screen share is no playlist on air either.
-    state
-        .program_bus
-        .select_initial(sp_core::config::PROGRAM_SHARE_ID, None);
+    state.program_bus.select_initial(PROGRAM_SHARE_ID, None);
     store(
         &state,
         batch(&[(base + 2 * DAY + 3, "/live", "nav-lyrics", "click")]),

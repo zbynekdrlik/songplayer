@@ -14,7 +14,6 @@ use std::net::Ipv4Addr;
 use serde::Serialize;
 use sp_core::audio_outputs::asio_reason_sk;
 use sp_core::audio_outputs_save::vban_reason_sk;
-use sp_core::config::PROGRAM_INPUT_ID;
 use sp_core::dante_status::dante_reason_sk;
 use sp_core::gpu_clocks::{GpuClocksState, GpuClocksStatus};
 
@@ -141,17 +140,9 @@ pub fn rig_addresses(
 /// Why the source on program cannot play: a playlist by its pipeline's
 /// health `row` (from the third video in a row that does not open the
 /// playlist waits between tries, `failure_backoff.rs`; else its
-/// `degraded_reason`), "OBS manuál" while its NDI input is not connected.
-pub fn source_problem(
-    source: Option<i64>,
-    row: Option<&PipelineHealthSnapshot>,
-    input_connected: bool,
-) -> Option<String> {
+/// `degraded_reason`).
+pub fn source_problem(source: Option<i64>, row: Option<&PipelineHealthSnapshot>) -> Option<String> {
     let source = source?;
-    if source == PROGRAM_INPUT_ID {
-        return (!input_connected)
-            .then(|| "Na programe je OBS manuál a jeho NDI vstup nie je pripojený".to_string());
-    }
     let row = row.filter(|row| row.playlist_id == source)?;
     if let Some(failed) = row
         .open_failures

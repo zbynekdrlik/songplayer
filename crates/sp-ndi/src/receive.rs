@@ -1,12 +1,11 @@
 //! #212 (B3 of EPIC #174): the RECEIVE half of the NDI SDK — a receiver bound
 //! to a FrameSync, so a received NDI source is pulled on SongPlayer's own
-//! genlock grid (time-base correction by the SDK, not a hand-rolled buffer).
+//! clock (time-base correction by the SDK, not a hand-rolled buffer).
 //!
 //! Layouts and signatures are copied from the official SDK headers
 //! (`Processing.NDI.Recv.h`, `Processing.NDI.FrameSync.h`,
-//! `Processing.NDI.Find.h`, `Processing.NDI.structs.h`; Vizrt NDI AB
-//! 2023-2026) — see the design record on #212 and the `Anchors-confirmed`
-//! comment:
+//! `Processing.NDI.structs.h`; Vizrt NDI AB
+//! 2023-2026); #212 has the design record and the `Anchors-confirmed` comment:
 //!
 //! - `NDIlib_framesync_capture_audio` fills an `NDIlib_audio_frame_v2_t`
 //!   (planar float + `channel_stride_in_bytes`, NO FourCC field), and
@@ -26,17 +25,17 @@
 //! `MockNdiReceiveBackend` (`receive_mock.rs`, `sp_ndi::test_util`) records the
 //! calls for Linux tests. The safe RAII wrapper is `receiver::NdiFrameSync`.
 
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CString, c_char};
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::error::NdiError;
 use crate::handle_table::HandleTable;
 use crate::runtime::NdiRuntime;
-use crate::types::{NDIlib_find_create_t, NDIlib_source_t};
+use crate::types::NDIlib_source_t;
 
 // ---------------------------------------------------------------------------
 // FFI constants (Processing.NDI.Recv.h / structs.h)
@@ -190,8 +189,6 @@ pub(crate) type FnFramesyncCaptureAudio = unsafe extern "C" fn(
 );
 pub(crate) type FnFramesyncFreeAudio =
     unsafe extern "C" fn(*mut NDIlib_framesync_instance_t, *mut NDIlib_audio_frame_v2_t);
-pub(crate) type FnFramesyncAudioQueueDepth =
-    unsafe extern "C" fn(*mut NDIlib_framesync_instance_t) -> i32;
 
 /// The receive + FrameSync entry points, resolved together (all or none).
 #[derive(Clone, Copy)]
@@ -205,7 +202,6 @@ pub(crate) struct RecvFns {
     pub framesync_free_video: FnFramesyncFreeVideo,
     pub framesync_capture_audio: FnFramesyncCaptureAudio,
     pub framesync_free_audio: FnFramesyncFreeAudio,
-    pub framesync_audio_queue_depth: FnFramesyncAudioQueueDepth,
 }
 
 // ---------------------------------------------------------------------------
@@ -218,14 +214,11 @@ pub(crate) struct RecvFns {
 /// Use it through `receiver::NdiFrameSync`, which owns the handles and frees
 /// every captured frame.
 ///
-/// Calls on DIFFERENT handles must never wait for each other: the NDI input
-/// creates and destroys its receivers on helper threads while its grid thread
-/// captures from the live one (#212 follow-up), so a slow destroy of the old
-/// pair must not hold up a capture of the new one.
+/// Calls on DIFFERENT handles must never wait for each other: every NDI item
+/// that plays has its own thread and receiver (`sp-server`
+/// `playback/ndi_item.rs`), so a slow destroy of the item that left must not
+/// hold up a capture of the one that plays.
 pub trait NdiReceiveBackend: Send + Sync {
-    /// The names (`"MACHINE (stream)"`) of the NDI sources visible now, after
-    /// waiting up to `wait_ms` for the network to be discovered.
-    fn find_source_names(&self, wait_ms: u32) -> Vec<String>;
     /// `NDIlib_recv_create_v3` for the source named `source_name` (UYVY-fastest,
     /// highest bandwidth, progressive), advertising itself as `recv_name`.
     fn recv_create(&self, source_name: &str, recv_name: &str) -> Result<usize, NdiError>;
@@ -254,8 +247,6 @@ pub trait NdiReceiveBackend: Send + Sync {
     ) -> NDIlib_audio_frame_v2_t;
     /// `NDIlib_framesync_free_audio` for a frame this FrameSync returned.
     fn framesync_free_audio(&self, fs: usize, frame: &mut NDIlib_audio_frame_v2_t);
-    /// `NDIlib_framesync_audio_queue_depth`: samples waiting in the FrameSync.
-    fn framesync_audio_queue_depth(&self, fs: usize) -> i32;
 }
 
 // ---------------------------------------------------------------------------
@@ -270,10 +261,9 @@ struct Raw(usize);
 /// The SDK's receiver + FrameSync calls, with ONE lock PER receiver and PER
 /// FrameSync (the #147 round 11 `HandleTable`). Every call holds its own
 /// instance's lock only: a destroy still waits for a call in flight on the
-/// SAME instance, while a slow create / destroy (~0.5 s on the box, run on the
-/// input's helper threads) never holds up a call on ANOTHER instance (#212
-/// follow-up — one lock across every SDK call made the grid thread's capture
-/// of the new pair wait for the old pair's destroy). Split from
+/// SAME instance, while a slow create / destroy (~0.5 s on the box) never
+/// holds up a call on ANOTHER instance (one lock across every SDK call would
+/// make one item's capture wait for another's destroy). Split from
 /// [`RealNdiReceiveBackend`] so the lock scope is tested over fake SDK
 /// functions (`tests::calls_on_one_instance_never_wait_for_a_slow_call_on_another`).
 struct RecvHandles {
@@ -289,9 +279,8 @@ struct RecvHandles {
 /// `NDIlib_initialize` for both; #357: the span ends once every holder is
 /// gone).
 pub struct RealNdiReceiveBackend {
-    /// Keeps the span (and the library the `fns` point into) and serves
-    /// `find`.
-    runtime: Arc<NdiRuntime>,
+    /// Keeps the span (and the library the `fns` point into).
+    _runtime: Arc<NdiRuntime>,
     handles: RecvHandles,
 }
 
@@ -302,60 +291,18 @@ impl RealNdiReceiveBackend {
     pub fn new(runtime: Arc<NdiRuntime>) -> Option<Self> {
         let fns = runtime.recv?;
         Some(Self {
-            runtime,
+            _runtime: runtime,
             handles: RecvHandles::new(fns),
         })
     }
 }
 
-/// Copy a possibly-null C string into an owned `String` (empty on null).
-#[cfg_attr(test, mutants::skip)]
-fn c_string(p: *const c_char) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    // SAFETY: the SDK hands out NUL-terminated UTF-8 strings valid until the
-    // next call on the same finder; we copy immediately.
-    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-}
-
-// mutants::skip on every method: `find_source_names` dereferences the loaded
-// library's find functions, and the rest delegate to `RecvHandles`. None is
+// mutants::skip on every method: they delegate to `RecvHandles`. None is
 // reachable without a loaded NDI runtime, because `RealNdiReceiveBackend::new`
 // needs one (never on the Linux mutation runner). The contract is exercised
 // through `MockNdiReceiveBackend` + `receiver::NdiFrameSync` tests; the box
 // acceptance exercises the real SDK.
 impl NdiReceiveBackend for RealNdiReceiveBackend {
-    #[cfg_attr(test, mutants::skip)]
-    fn find_source_names(&self, wait_ms: u32) -> Vec<String> {
-        let create = NDIlib_find_create_t {
-            show_local_sources: true,
-            p_groups: ptr::null(),
-            p_extra_ips: ptr::null(),
-        };
-        // SAFETY: `create` outlives the call; the finder is destroyed below.
-        let finder = unsafe { (self.runtime.find_create_v2)(&create) };
-        if finder.is_null() {
-            warn!("ndi input: NDIlib_find_create_v2 returned null — cannot list sources");
-            return Vec::new();
-        }
-        let mut names = Vec::new();
-        // SAFETY: valid finder; the returned array is owned by the finder and
-        // valid until the next find call / destroy — copied out at once.
-        unsafe {
-            (self.runtime.find_wait_for_sources)(finder, wait_ms);
-            let mut count: u32 = 0;
-            let arr = (self.runtime.find_get_current_sources)(finder, &mut count);
-            if !arr.is_null() {
-                for i in 0..count as usize {
-                    names.push(c_string((*arr.add(i)).p_ndi_name));
-                }
-            }
-            (self.runtime.find_destroy)(finder);
-        }
-        names
-    }
-
     #[cfg_attr(test, mutants::skip)]
     fn recv_create(&self, source_name: &str, recv_name: &str) -> Result<usize, NdiError> {
         self.handles.recv_create(source_name, recv_name)
@@ -407,11 +354,6 @@ impl NdiReceiveBackend for RealNdiReceiveBackend {
     fn framesync_free_audio(&self, fs: usize, frame: &mut NDIlib_audio_frame_v2_t) {
         self.handles.framesync_free_audio(fs, frame);
     }
-
-    #[cfg_attr(test, mutants::skip)]
-    fn framesync_audio_queue_depth(&self, fs: usize) -> i32 {
-        self.handles.framesync_audio_queue_depth(fs)
-    }
 }
 
 // mutants::skip on every method: they are thin pass-throughs to the SDK
@@ -458,11 +400,7 @@ impl RecvHandles {
         }
         let id = self.next_id();
         self.recv.insert(id, Raw(recv as usize));
-        info!(
-            source = source_name,
-            recv = id,
-            "ndi input: receiver created"
-        );
+        info!(source = source_name, recv = id, "ndi: receiver created");
         Ok(id)
     }
 
@@ -472,7 +410,7 @@ impl RecvHandles {
             // SAFETY: a live receiver, taken out of its slot (never reused)
             // under that slot's lock, which waits for a call in flight.
             unsafe { (self.fns.recv_destroy)(p as *mut NDIlib_recv_instance_t) };
-            debug!(recv, "ndi input: receiver destroyed");
+            debug!(recv, "ndi: receiver destroyed");
         });
     }
 
@@ -572,18 +510,6 @@ impl RecvHandles {
                 (self.fns.framesync_free_audio)(*p as *mut NDIlib_framesync_instance_t, frame)
             };
         });
-    }
-
-    #[cfg_attr(test, mutants::skip)]
-    fn framesync_audio_queue_depth(&self, fs: usize) -> i32 {
-        self.fs
-            .with(fs, |Raw(p)| {
-                // SAFETY: a live FrameSync (its slot lock keeps it alive).
-                unsafe {
-                    (self.fns.framesync_audio_queue_depth)(*p as *mut NDIlib_framesync_instance_t)
-                }
-            })
-            .unwrap_or(0)
     }
 }
 
@@ -779,10 +705,6 @@ mod tests {
     ) {
     }
 
-    unsafe extern "C" fn fake_queue_depth(_: *mut NDIlib_framesync_instance_t) -> i32 {
-        7
-    }
-
     fn fake_fns() -> RecvFns {
         RecvFns {
             recv_create_v3: fake_recv_create,
@@ -794,13 +716,12 @@ mod tests {
             framesync_free_video: fake_free_video,
             framesync_capture_audio: fake_capture_audio,
             framesync_free_audio: fake_free_audio,
-            framesync_audio_queue_depth: fake_queue_depth,
         }
     }
 
-    /// Run every call a grid boundary makes on the pair `(recv, fs)` on its
+    /// Run every call one ask of a picture makes on the pair `(recv, fs)` on its
     /// own thread; the answer arrives only once all of them returned.
-    fn boundary_calls(h: &Arc<RecvHandles>, recv: usize, fs: usize) -> mpsc::Receiver<(i32, i32)> {
+    fn ask_calls(h: &Arc<RecvHandles>, recv: usize, fs: usize) -> mpsc::Receiver<i32> {
         let (tx, rx) = mpsc::channel();
         let h = Arc::clone(h);
         thread::spawn(move || {
@@ -808,17 +729,16 @@ mod tests {
             h.framesync_free_video(fs, &mut video);
             let mut audio = h.framesync_capture_audio(fs, 48_000, 2, 1_600);
             h.framesync_free_audio(fs, &mut audio);
-            tx.send((h.recv_connections(recv), h.framesync_audio_queue_depth(fs)))
-                .unwrap();
+            tx.send(h.recv_connections(recv)).unwrap();
         });
         rx
     }
 
     #[test]
     fn calls_on_one_instance_never_wait_for_a_slow_call_on_another() {
-        // #212 follow-up (review round 2): the input's close helper destroys the
-        // old pair (~0.5 s on the box) while its grid thread captures from the
-        // new one. One lock across every SDK call made that capture wait.
+        // The thread of the item that left destroys its pair (~0.5 s on the
+        // box) while the next item's captures from the new one. One lock
+        // across every SDK call would make that capture wait.
         let h = Arc::new(RecvHandles::new(fake_fns()));
         let old = h.recv_create("A (a)", "SP-input").unwrap();
         let old_fs = h.framesync_create(old).unwrap();
@@ -829,7 +749,7 @@ mod tests {
         // A capture held on the old FrameSync: its destroy waits for it (the
         // SAME instance), the new pair's calls go straight through.
         set_gate(false, true);
-        let capture = boundary_calls(&h, old, old_fs);
+        let capture = ask_calls(&h, old, old_fs);
         wait_entered("capture_video");
         let (destroyed_tx, destroyed_rx) = mpsc::channel();
         let closer = Arc::clone(&h);
@@ -837,11 +757,11 @@ mod tests {
             closer.framesync_destroy(old_fs);
             destroyed_tx.send(()).unwrap();
         });
-        let live = boundary_calls(&h, new, new_fs);
+        let live = ask_calls(&h, new, new_fs);
         assert_eq!(
             live.recv_timeout(Duration::from_secs(10))
                 .expect("the new pair waited for the old FrameSync's capture"),
-            (1, 7)
+            1
         );
         assert!(
             destroyed_rx
@@ -867,11 +787,11 @@ mod tests {
             gone_tx.send(()).unwrap();
         });
         wait_entered("recv_destroy");
-        let live = boundary_calls(&h, new, new_fs);
+        let live = ask_calls(&h, new, new_fs);
         assert_eq!(
             live.recv_timeout(Duration::from_secs(10))
                 .expect("the new pair waited for the old receiver's destroy"),
-            (1, 7)
+            1
         );
         assert!(
             gone_rx.recv_timeout(Duration::from_millis(200)).is_err(),
@@ -883,6 +803,8 @@ mod tests {
             .expect("released");
         // The destroyed instances are gone: their calls are no-ops now.
         assert_eq!(h.recv_connections(old), 0);
-        assert_eq!(h.framesync_audio_queue_depth(old_fs), 0);
+        let entered = ENTERED.lock().unwrap().len();
+        h.framesync_capture_video(old_fs);
+        assert_eq!(ENTERED.lock().unwrap().len(), entered);
     }
 }

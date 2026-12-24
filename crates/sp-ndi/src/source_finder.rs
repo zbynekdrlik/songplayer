@@ -6,9 +6,7 @@
 //! (`show_local_sources = true`, the default groups) and destroys it on drop;
 //! every poll is `NDIlib_find_wait_for_sources` + `NDIlib_find_get_current_sources`
 //! on that same instance, never a new finder per poll (a new finder starts a
-//! fresh discovery round). The NDI input's own source list
-//! (`NdiReceiveBackend::find_source_names`, a short-lived finder every 30 s)
-//! is a different, unchanged path.
+//! fresh discovery round).
 //!
 //! [`NdiSourceFinder`] is the mockable seam; `MockNdiSourceFinder`
 //! (`source_finder_mock.rs`, `sp_ndi::test_util`) scripts the list.

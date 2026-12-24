@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL};
 use sqlx::SqlitePool;
 
 use super::*;
@@ -23,21 +23,21 @@ fn on_air(seq: u64, source: Option<i64>, scene: Option<&str>) -> OnAir {
 }
 
 #[test]
-fn the_resolver_names_the_scene_else_the_input_else_nothing() {
+fn the_resolver_names_the_scene_else_the_share_else_nothing() {
     assert_eq!(
         program_scene_name(&on_air(3, Some(7), Some("sp-fast"))).as_deref(),
         Some("sp-fast")
     );
     assert_eq!(
-        program_scene_name(&on_air(4, Some(PROGRAM_INPUT_ID), Some("Slido"))).as_deref(),
+        program_scene_name(&on_air(4, Some(PROGRAM_SHARE_ID), Some("Slido"))).as_deref(),
         Some("Slido"),
-        "a manual press names the cg OBS scene the input carries"
+        "the scene it was cut for comes first"
     );
     assert_eq!(
-        program_scene_name(&on_air(5, Some(PROGRAM_INPUT_ID), None)).as_deref(),
-        Some(PROGRAM_INPUT_LABEL)
+        program_scene_name(&on_air(5, Some(PROGRAM_SHARE_ID), None)).as_deref(),
+        Some(PROGRAM_SHARE_LABEL)
     );
-    assert_eq!(PROGRAM_INPUT_LABEL, "OBS manuál");
+    assert_eq!(PROGRAM_SHARE_LABEL, "Zdieľanie NB");
     assert_eq!(
         program_scene_name(&on_air(6, Some(7), None)),
         None,
@@ -59,8 +59,8 @@ fn the_resolver_names_the_scene_else_the_input_else_nothing() {
 fn every_publication_counts_up_and_carries_the_source_and_the_scene() {
     let first = OnAir::default().next(7, Some("sp-fast"));
     assert_eq!(first, on_air(1, Some(7), Some("sp-fast")));
-    let second = first.next(PROGRAM_INPUT_ID, None);
-    assert_eq!(second, on_air(2, Some(PROGRAM_INPUT_ID), None));
+    let second = first.next(PROGRAM_SHARE_ID, None);
+    assert_eq!(second, on_air(2, Some(PROGRAM_SHARE_ID), None));
     assert_eq!(second.next(7, Some("sp-fast")).seq, 3);
 }
 
@@ -108,14 +108,14 @@ fn every_cut_is_published_a_cut_to_the_source_on_air_too() {
 }
 
 #[test]
-fn a_manual_to_manual_cut_keeps_the_input_and_names_the_new_scene() {
+fn a_cut_to_the_source_on_air_keeps_it_and_names_the_new_scene() {
     let bus = ProgramBus::new();
-    bus.select_initial(PROGRAM_INPUT_ID, Some("Slido"));
-    let st = bus.cut(PROGRAM_INPUT_ID, utc_now_100ns(), Some("Trailer"));
-    assert_eq!(st.source, Some(PROGRAM_INPUT_ID));
-    assert_eq!(st.health.cuts, 0, "no mix: the input stays on air");
+    bus.select_initial(PROGRAM_SHARE_ID, Some("Slido"));
+    let st = bus.cut(PROGRAM_SHARE_ID, utc_now_100ns(), Some("Trailer"));
+    assert_eq!(st.source, Some(PROGRAM_SHARE_ID));
+    assert_eq!(st.health.cuts, 0, "no mix: the source stays on air");
     let now = bus.on_air_now();
-    assert_eq!(now, on_air(2, Some(PROGRAM_INPUT_ID), Some("Trailer")));
+    assert_eq!(now, on_air(2, Some(PROGRAM_SHARE_ID), Some("Trailer")));
     assert_eq!(program_scene_name(&now).as_deref(), Some("Trailer"));
 }
 
@@ -167,30 +167,24 @@ async fn the_restore_publishes_the_playlists_catalog_scene() {
     assert_eq!(bus.on_air_now(), on_air(1, Some(5), Some("sp-90s")));
 }
 
+/// #415: -1 was a program source of its own once: a start that finds it (or
+/// any other id that is no source) selects nothing.
 #[tokio::test]
-async fn a_restored_input_is_named_by_the_resolver() {
+async fn a_persisted_id_that_is_no_source_restores_nothing() {
     let pool = pool().await;
-    for (key, value) in [
-        ("ndi_input_enabled", "true"),
-        ("ndi_input_source", "CG-OBS (manual)"),
-        (SETTING_PROGRAM_SOURCE, "-1"),
-    ] {
-        crate::db::models::set_setting(&pool, key, value)
+    for id in ["-1", "-4"] {
+        crate::db::models::set_setting(&pool, SETTING_PROGRAM_SOURCE, id)
             .await
             .unwrap();
+        let bus = ProgramBus::new();
+        assert_eq!(restore_selected_source(&pool, &bus).await, None, "{id}");
+        assert_eq!(bus.on_air_now(), OnAir::default(), "{id}");
+        assert_eq!(bus.status().source, None, "{id}");
     }
-    let bus = ProgramBus::new();
-    assert_eq!(
-        restore_selected_source(&pool, &bus).await,
-        Some(PROGRAM_INPUT_ID)
-    );
-    let now = bus.on_air_now();
-    assert_eq!(now, on_air(1, Some(PROGRAM_INPUT_ID), None));
-    assert_eq!(program_scene_name(&now).as_deref(), Some("OBS manuál"));
 }
 
 /// #245: a persisted Blank is restored, published as `Blank`, with no
-/// playlist and no NDI input needed.
+/// playlist needed.
 #[tokio::test]
 async fn a_restored_blank_is_published_as_blank() {
     let pool = pool().await;
@@ -213,15 +207,15 @@ fn set(pids: &[i64]) -> BTreeSet<i64> {
 }
 
 /// #221 B4 step 6: on air = SP-program's playlist alone, which also owns the
-/// wall. "OBS manuál" (-1) is no playlist, and nothing selected is none.
+/// wall. The screen share (-3) is no playlist, and nothing selected is none.
 #[test]
 fn on_air_is_sp_program_s_playlist_alone_and_it_owns_the_wall() {
     let fast = on_air(2, Some(7), Some("sp-fast"));
     assert_eq!(on_air_set(&fast), set(&[7]));
     assert_eq!(wall_owner(&fast), Some(7));
-    let manual = on_air(3, Some(PROGRAM_INPUT_ID), Some("Slido"));
-    assert_eq!(on_air_set(&manual), set(&[]), "OBS manuál");
-    assert_eq!(wall_owner(&manual), None);
+    let named = on_air(3, Some(PROGRAM_SHARE_ID), Some("Slido"));
+    assert_eq!(on_air_set(&named), set(&[]), "the share");
+    assert_eq!(wall_owner(&named), None);
     // #245: Blank is no playlist either: nothing on air, nobody owns the
     // wall, and a cut from a playlist to it turns that playlist OFF.
     let blank = on_air(4, Some(PROGRAM_BLANK_ID), Some("Blank"));
@@ -235,8 +229,8 @@ fn on_air_is_sp_program_s_playlist_alone_and_it_owns_the_wall() {
         ),
         vec![(7, false)]
     );
-    let input = on_air(4, Some(PROGRAM_INPUT_ID), None);
-    assert_eq!((on_air_set(&input), wall_owner(&input)), (set(&[]), None));
+    let share = on_air(4, Some(PROGRAM_SHARE_ID), None);
+    assert_eq!((on_air_set(&share), wall_owner(&share)), (set(&[]), None));
     assert_eq!(on_air_set(&OnAir::default()), set(&[]), "nothing yet");
     assert_eq!(wall_owner(&OnAir::default()), None);
 }
@@ -287,8 +281,8 @@ fn a_change_is_off_for_what_left_then_on_for_what_entered_and_the_cut_source() {
         "no cut: nothing re-kicked"
     );
     assert!(
-        on_air_changes(&set(&[4]), &set(&[4]), Some(-1)).is_empty(),
-        "a cut source that is no member (OBS manuál) re-kicks nobody"
+        on_air_changes(&set(&[4]), &set(&[4]), Some(-3)).is_empty(),
+        "a cut source that is no member (the screen share) re-kicks nobody"
     );
     assert!(
         on_air_changes(&set(&[4]), &set(&[4]), Some(9)).is_empty(),

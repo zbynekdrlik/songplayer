@@ -21,6 +21,9 @@ use crate::screen_share::decode::{Decode, MakeDecoder};
 use crate::screen_share::tests::{hello, logged};
 use crate::screen_share::video::AccessUnit;
 
+#[path = "input_tests_regrid.rs"]
+mod regrid;
+
 const T0: i64 = 17_900_000_000_000_000;
 
 fn b(k: usize) -> i64 {
@@ -367,6 +370,16 @@ fn a_stall_of_more_than_eight_boundaries_is_one_resync() {
     assert_eq!(shared.status().resyncs, 1);
     // The jump is read before b(3) is serviced.
     assert_eq!(stamps, vec![b(1), b(2), b(20), b(21), b(22)]);
+}
+
+/// The clock steps back three boundaries: the grid is latched again, no
+/// boundary waits for the clock to catch up.
+#[test]
+fn a_backward_clock_step_latches_the_grid_again() {
+    let (_, shared) = run_loop(Some((b(5), b(2) + 5)), b(10));
+    // b(1)..=b(4), then b(3)..=b(9).
+    assert_eq!(shared.status().boundaries, 11);
+    assert_eq!(shared.status().resyncs, 0);
 }
 
 /// #360 (design 7565485943 b): a sound track that delivers nothing at all

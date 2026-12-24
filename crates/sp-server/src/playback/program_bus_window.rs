@@ -34,7 +34,7 @@ use super::{ProgramCore, ProgramJob};
 use crate::playback::program_transition::{CUE_WAIT_MAX_SLOTS, Cue, MixJob, Window};
 
 /// #257: whether a boundary that shows `source` carries a real source's
-/// audio: a playlist, or the NDI input (-1). Blank (-2) and nothing
+/// audio: a playlist, or the screen share (-3). Blank (-2) and nothing
 /// selected are silence by design, so their fills are no fault.
 pub(super) fn real_source(source: Option<i64>) -> bool {
     source.is_some_and(|s| s != PROGRAM_BLANK_ID)
@@ -42,8 +42,8 @@ pub(super) fn real_source(source: Option<i64>) -> bool {
 
 /// #257 review: how long a source that became the owner may deliver
 /// nothing before its misses count: 300 boundaries, 10 s (exact on the
-/// grid: 300 slots of 10⁷/30 × 100 ns). Every paced source and the NDI
-/// input touch the bus on every boundary, playing or not, so a source cut
+/// grid: 300 slots of 10⁷/30 × 100 ns). Every paced source and the
+/// screen share touch the bus on every boundary, playing or not, so a source cut
 /// to delivers within about one boundary, and the restored selection's
 /// pipeline within ~0.1 s of the start (SNV 12.10.2026: the restore at .768,
 /// its Play at .830). The grace only runs out for a source that does not

@@ -2,7 +2,7 @@
 //! of `program_output.rs`; design comment 7857136813).
 //!
 //! The `program-output` thread serves a boundary every slot and must never
-//! wait on the NDI SDK (#212's rule for the input, the same here). So, once
+//! wait on the NDI SDK (a create or a destroy blocks for about half a second). So, once
 //! per loop pass, [`ProgramOutput::follow_ndi`] asks its
 //! [`SpanFollow`](crate::playback::ndi_runtime::follow::SpanFollow):
 //!

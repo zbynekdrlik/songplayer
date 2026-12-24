@@ -191,8 +191,8 @@ pub fn join_pro_audio(thread: &str) -> MmcssTask {
 }
 
 /// Raise the calling thread to `THREAD_PRIORITY_TIME_CRITICAL` so a heavy
-/// child's CPU/memory burst cannot delay a grid slot: the NDI input's grid
-/// thread (`ndi-input`), and the #210 VBAN sender when MMCSS refuses it
+/// child's CPU/memory burst cannot delay a grid slot: the screen share's grid
+/// thread (`share-input`), and the #210 VBAN sender when MMCSS refuses it
 /// ([`join_pro_audio`]'s fallback). `thread` labels the log line. (#221
 /// lane 3 moved it here from `pipeline_audio.rs`, deleted with the
 /// per-playlist NDI senders' wall-clock audio emitter.)

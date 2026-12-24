@@ -1,22 +1,17 @@
-//! #224 part 2 (design record 5899388193): the NDI input "OBS manuál" at a
-//! fleet date step. Its grid wall (the program wall domain, a
-//! `WallVbanClock` that follows its wall) relabels the whole slots and moves
-//! its timeline by the remainder r only, so its next boundary comes at most
-//! ONE boundary early (r < one slot) — never a catch-up of the step's slots
-//! back to back. The loop runs `run_input_loop` on its own thread over a
-//! virtual clock: a sleep advances it, and each clock read takes the jobs the
-//! bus got since the last one, with the virtual instant they were serviced
-//! at. A child of `ndi_input_tests.rs`, sharing its rig.
+//! The share's grid loop at a fleet date step (#224 part 2). Its grid wall
+//! (the program wall domain, a `WallVbanClock` that follows its wall) relabels
+//! the whole slots and moves its timeline by the remainder r only, so the
+//! next boundary comes at most ONE boundary early (r < one slot), never a
+//! catch-up of the step's slots back to back. The clock is virtual: a sleep
+//! advances it, and each clock read takes the jobs the bus got since the last
+//! one, with the virtual instant they were serviced at. A child of
+//! `input_tests.rs`, sharing its rig.
 
-use std::sync::Arc;
-use std::thread;
 use std::time::Instant;
 
 use super::*;
 use crate::playback::fleet_shift::FleetShift;
-use crate::playback::ndi_input::{NdiInputShared, run_input_loop};
-use crate::playback::program_bus::ProgramBus;
-use crate::playback::vban_out::{VbanClock, WallVbanClock};
+use crate::playback::vban_out::WallVbanClock;
 use crate::playback::wallclock::{ClockSource, VirtualClock, WallClock};
 
 /// Far more clock reads than 40 boundaries take (about three each).
@@ -27,7 +22,7 @@ struct SteppedClock {
     clock: WallVbanClock,
     clk: Arc<VirtualClock>,
     bus: Arc<ProgramBus>,
-    shared: Arc<NdiInputShared>,
+    shared: Arc<ShareShared>,
     /// `(the true UTC it lands at, the step)`, once.
     step: Option<(i64, i64)>,
     /// Stop the loop once this many boundaries were serviced.
@@ -69,18 +64,18 @@ impl VbanClock for SteppedClock {
 }
 
 /// Run the loop over a +/− `step_100ns` landing on `b(20)`; the serviced
-/// boundaries and the input's status.
-fn run(step_100ns: i64) -> (Vec<(Instant, i64)>, NdiInputStatus) {
-    let rig = rig(source_frames(30, 30), (0..30).map(Some).collect());
+/// boundaries and the resyncs.
+fn run(step_100ns: i64) -> (Vec<(Instant, i64)>, u64) {
     let Rig {
-        shared, bus, input, ..
-    } = rig;
+        bus,
+        shared,
+        mut input,
+    } = rig(true);
     let clk = VirtualClock::new(0);
-    // Start the true UTC just after the rig's `b(0)` (the boundary it
-    // connected at), before the wall anchors: no step for the wall.
+    // Start the true UTC just after `b(0)`, before the wall anchors: no step for the wall.
     clk.step_utc(b(0) + 1_000 - clk.truth_100ns());
     let wall = WallClock::with_fleet(Box::new(clk.clone()), Arc::new(FleetShift::default()));
-    let clock = SteppedClock {
+    let mut clock = SteppedClock {
         clock: WallVbanClock::new(wall),
         clk,
         bus: bus.clone(),
@@ -90,23 +85,17 @@ fn run(step_100ns: i64) -> (Vec<(Instant, i64)>, NdiInputStatus) {
         reads: 0,
         services: Vec::new(),
     };
-    let loop_bus = bus.clone();
-    let handle = thread::spawn(move || {
-        let (mut input, mut clock) = (input, clock);
-        run_input_loop(&mut input, &loop_bus, &mut clock);
-        clock
-    });
-    let clock = handle.join().expect("the loop stops on the flag");
-    (clock.services, shared.status(&enabled()))
+    run_share_loop(&mut input, &bus, &mut clock);
+    (clock.services, shared.status().resyncs)
 }
 
 #[test]
-fn a_date_step_brings_the_inputs_next_boundary_at_most_one_early_never_a_burst() {
+fn a_date_step_brings_the_share_s_next_boundary_at_most_one_early_never_a_burst() {
     // (step, r): +260.3 ms → 7 slots + 26.97 ms; −19.8 ms → −1 slot +
     // 13.53 ms. The boundary after the step's comes r early; every other one
     // a slot after the one before.
     for (step, r) in [(2_603_000i64, 269_666u128), (-198_000, 135_333)] {
-        let (services, status) = run(step);
+        let (services, resyncs) = run(step);
         assert!(services.len() >= 40, "{step}");
         let stamps: Vec<i64> = services.iter().map(|s| s.1).collect();
         assert_eq!(
@@ -114,7 +103,7 @@ fn a_date_step_brings_the_inputs_next_boundary_at_most_one_early_never_a_burst()
             (1..=40).map(b).collect::<Vec<_>>(),
             "{step}: every boundary, contiguous"
         );
-        assert_eq!((status.resyncs, status.relatches), (0, 0), "{step}");
+        assert_eq!(resyncs, 0, "{step}");
         let gaps: Vec<u128> = services[..40]
             .windows(2)
             .map(|w| w[1].0.saturating_duration_since(w[0].0).as_nanos() / 100)

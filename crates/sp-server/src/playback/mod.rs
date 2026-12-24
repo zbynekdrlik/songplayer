@@ -40,6 +40,7 @@ pub mod frame_buf; // #203 shared-frame seam: Arc<Vec<u8>> holdover, no pixel co
 pub mod gpu_clocks; // #317: the NVIDIA GPU's clocks held while video plays
 pub mod gpu_resident; // #279 P3a: the precondition, the producer lease, the GPU pipelines' table
 mod handle_pipeline_event;
+pub mod input_grid; // the grid rule of an input thread (the screen share's)
 pub mod lock_state;
 pub mod loop_stats; // the per-minute `pipeline: loop-stats` line + the shared percentile rule (pure)
 mod lyrics_loader;
@@ -51,7 +52,6 @@ pub mod ndi_feed; // #279 P1b: NDI SP-program from the GPU readback (the feed + 
 pub mod ndi_health;
 pub(crate) mod ndi_health_expect; // #221: SP-program's receiver (the program's degraded reason + log)
 mod ndi_health_transport; // #201 round 2: pure reported-label -> TransportState (Linux-tested)
-pub mod ndi_input; // #212: the NDI input "OBS manuál" on the genlock grid → the program bus
 pub mod ndi_item; // #415: a computer over NDI as an item: its receiver
 pub mod ndi_runtime; // #357: when NDI must bind the PC's addresses again (pure)
 pub mod nv12_fit; // #215: aspect-kept NV12 placement (preview letterbox + program fit)
@@ -122,7 +122,7 @@ mod title;
 mod title_timers; // #217 addendum 3: title timers armed from the song's TitleClock
 mod transport_state; // #201 pure PlayState->TransportState mapping (Linux-tested)
 pub mod uyvy; // NDI's UYVY picture as NV12
-pub mod vban_clock; // #224 part 2: VBAN's + the NDI input's wall clock, VBAN's date-step slew
+pub mod vban_clock; // #224 part 2: VBAN's + the share's wall clock, VBAN's date-step slew
 pub mod vban_out; // #210: the program's VBAN audio output (queue, paced thread, socket, stats)
 pub mod vban_packet; // #210: the pure VBAN packet encoder (header, INT24, 8×200 split)
 pub mod vban_rate; // #233: a VBAN destination's fixed-ratio rate conversion (rubato Fft)
@@ -295,7 +295,7 @@ pub struct PlaybackEngine {
     event_rx: mpsc::UnboundedReceiver<(i64, PipelineEvent)>,
     event_tx: mpsc::UnboundedSender<(i64, PipelineEvent)>,
     /// #357: the NDI library + the span its holders follow (`SP-program`'s
-    /// sender, the NDI input, the discover finder; never a playlist
+    /// sender, the NDI items, the discover finder; never a playlist
     /// pipeline, #221 lane 3); `None` without the NDI SDK or off Windows.
     ndi: Option<Arc<ndi_runtime::run::NdiShared>>,
     /// For sending text source updates to OBS.
@@ -358,7 +358,7 @@ pub struct PlaybackEngineConfig {
 
 impl PlaybackEngine {
     /// Create a new playback engine. Loads the NDI SDK once on Windows (for
-    /// `SP-program` and the NDI input).
+    /// `SP-program` and the NDI items).
     pub fn new(cfg: PlaybackEngineConfig) -> Self {
         let PlaybackEngineConfig {
             pool,

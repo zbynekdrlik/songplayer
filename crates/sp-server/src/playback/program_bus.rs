@@ -78,7 +78,6 @@ use tracing::info;
 
 use crate::playback::audio_out::AudioOutputs;
 use crate::playback::fleet_shift::{self, FleetShift};
-use crate::playback::ndi_input::NdiInputShared;
 use crate::playback::program_max::MaxOut;
 use crate::playback::program_on_air::OnAir;
 use crate::playback::program_output_timing::{
@@ -95,7 +94,7 @@ use crate::playback::submit_handoff::{HandoffOutcome, SubmitJob, SubmitQueue};
 pub const PROGRAM_NDI_NAME: &str = "SP-program";
 
 /// DB setting that persists the selected program source (a playlist id, or
-/// `sp_core::config::PROGRAM_INPUT_ID` for the #212 NDI input).
+/// `sp_core::config::PROGRAM_BLANK_ID`).
 pub const SETTING_PROGRAM_SOURCE: &str = "program_source";
 
 /// A cut takes effect this many slots after the NEXT boundary (design: next
@@ -738,9 +737,6 @@ pub struct ProgramBus {
     /// #210 + #233: the program's audio outputs, fed by the `program-audio`
     /// thread (#289 step 2) and reported under `outputs` on `GET /api/v1/program`.
     outputs: Arc<AudioOutputs>,
-    /// #212: the NDI input "OBS manuál" (source id `PROGRAM_INPUT_ID`): its
-    /// settings, stop flag and telemetry (`input` on `GET /api/v1/program`).
-    input: Arc<NdiInputShared>,
     /// #360: the notebook screen share (source `-3`, `share` on the API).
     share: Arc<crate::screen_share::ShareShared>,
     /// #223 S2: the `SP-program-MAX` hand-off + telemetry (`max`).
@@ -778,7 +774,6 @@ impl ProgramBus {
             audio_ready: Condvar::new(),
             line: Arc::default(),
             outputs: Arc::new(AudioOutputs::new()),
-            input: Arc::new(NdiInputShared::default()),
             share: Arc::default(),
             max: Arc::new(MaxOut::new()),
             trace: Arc::new(ProgramTrace::new()),
@@ -792,11 +787,6 @@ impl ProgramBus {
     /// #233: the program's audio outputs.
     pub fn outputs(&self) -> &Arc<AudioOutputs> {
         &self.outputs
-    }
-
-    /// #212: the NDI input's shared state.
-    pub fn input(&self) -> &Arc<NdiInputShared> {
-        &self.input
     }
 
     /// #360: the notebook screen share.

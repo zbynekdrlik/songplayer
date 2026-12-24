@@ -38,8 +38,7 @@
 //! would clamp flat at FOH. SongPlayer's own playlists are at or under the
 //! ceiling, so once a fade's release tail has decayed (≤ ~24 boundaries)
 //! the limiter is at rest and their blocks pass bit for bit; a hotter block
-//! (the NDI input "OBS manuál" forwards cg OBS's audio as it comes) is
-//! limited too, where VBAN used to clamp it.
+//! (a computer's sound turned up on its item) is limited too.
 //!
 //! #289 step 2: in production that audio side (the crossfade, the limiter,
 //! the outputs' feed) runs on the `program-audio` thread
@@ -61,7 +60,7 @@
 //!
 //! #223: `SP-program` is ALWAYS 1920×1080 (the owner's rule). Every picture
 //! the sender submits is in its canvas (`program_canvas.rs`, the standby's own
-//! 1920×1080 in production): a forwarded source's (the NDI input's included)
+//! 1920×1080 in production): a forwarded source's (the screen share's included)
 //! is passed through when it already is one, else fitted into it; a fade's
 //! picture is painted in ONE pass from both sides (#223 follow-up, design
 //! record 5973498519), each fitted into the canvas as it is read when it is
@@ -136,7 +135,7 @@ mod ndi; // #357: the sender follows the NDI runtime span
 
 /// The program's picture size, 1080p (the paced idle size): #223, every
 /// picture `SP-program` sends is this canvas, its standby black included
-/// (`program_canvas.rs`). The NDI input's standby black is this size too.
+/// (`program_canvas.rs`). The screen share's standby black is this size too.
 pub const PROGRAM_STANDBY_W: u32 = 1920;
 pub const PROGRAM_STANDBY_H: u32 = 1080;
 
@@ -656,10 +655,9 @@ impl super::PlaybackEngine {
     /// thread (Windows, on the engine's NDI backend), and stop it on shutdown.
     /// #210 + #233: also start the audio outputs' task (the `vban_*`
     /// migration, the 5 s list re-read, one thread per output).
-    /// #212: also start the NDI input "OBS manuál" (its settings task, and on
-    /// Windows its grid thread on the engine's NDI SDK). #215: also keep the
-    /// bus for the deferred scene-go-off pause; #221 L5: start the
-    /// transition-settings task (the OBS follow is deleted).
+    /// #360: also start the screen share's threads. #215: also keep the bus for
+    /// the deferred scene-go-off pause; #221 L5: start the transition-settings task
+    /// (the OBS follow is deleted).
     /// #221 L4b: also start the playback authority (`program_authority.rs`),
     /// whose first value plays the restored program. #223 S2: also start
     /// `SP-program-MAX` (its setting, then its thread). Call once, after the
@@ -681,7 +679,7 @@ impl super::PlaybackEngine {
             warn!("program bus: a bus was already installed — keeping the first one");
         }
         // #357: the `ndi-runtime` supervisor starts the NDI span (and every
-        // re-init); the sender, the input and the finder follow it.
+        // re-init); the sender, the NDI items and the finder follow it.
         let ndi = self.ndi.clone();
         if let Some(ndi) = &ndi {
             super::ndi_runtime::run::spawn_supervisor(ndi.clone());
@@ -696,12 +694,6 @@ impl super::PlaybackEngine {
         // #305 item 3: is SP-program discoverable (one finder on the span).
         let finders = ndi.as_ref().map(super::ndi_runtime::holders::finders);
         super::ndi_discover::start(finders, bus.max().ndi.discover.clone(), shutdown);
-        crate::playback::ndi_input::start_ndi_input(
-            self.pool.clone(),
-            bus.clone(),
-            ndi.clone(),
-            shutdown,
-        );
         crate::screen_share::input::start_share(bus.clone()); // #360
         // #221 L4b: SP-program's playlist drives playback.
         tokio::spawn(super::program_authority::run_program_authority(
@@ -727,7 +719,6 @@ impl super::PlaybackEngine {
             }
             bus.stop();
             bus.outputs().stop_all();
-            bus.input().stop();
             bus.share().stop();
         });
     }

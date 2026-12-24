@@ -2,7 +2,7 @@
 //! 28.9.2026). Every picture the sender submits reaches the NDI backend as
 //! the canvas — 1920×1080, #388: as UYVA, stride 3840, the alpha plane
 //! after the UYVY plane — whatever its source's size: a forwarded pair (the
-//! NDI input's capture is one too, `ndi_input_tests_fhd.rs`), a fade's
+//! screen share's picture is one too), a fade's
 //! picture and the standby. A canvas picture is not fitted (a decoder
 //! buffer with slack past the picture is sent as it is); any other picture
 //! is fitted into the canvas, its aspect kept, with studio-black bars (Y 16,

@@ -206,8 +206,8 @@ impl VbanSender {
     /// out: under 10 ms. An output built in its place knows nothing of it.
     /// Normally that one's first packet comes later; it overlaps the tail, as
     /// it may the last block, when the new delay is much shorter and the
-    /// source hands its blocks over at their boundary, not a slot ahead (an
-    /// NDI input, 66.667 -> 20 ms). Nothing when nothing was sent, or when the
+    /// source hands its blocks over at their boundary, not a slot ahead (the
+    /// screen share, 66.667 -> 20 ms). Nothing when nothing was sent, or when the
     /// receiver ran dry already.
     pub(super) fn finish(
         &mut self,

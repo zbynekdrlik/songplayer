@@ -72,7 +72,7 @@ use crate::playback::vban_packet::{
 };
 use crate::playback::vban_rate::VbanRateConverter;
 use crate::playback::vban_stall::{VbanLateEvent, VbanStallLog, VbanStallWarn};
-// #224 part 2: VBAN's (and the NDI input's) wall clock and VBAN's slew live
+// #224 part 2: VBAN's (and the screen share's) wall clock and VBAN's slew live
 // in `vban_clock.rs` (review round 1: this file neared the 1000-line cap).
 pub use crate::playback::vban_clock::{RemainderSlew, VBAN_SLEW_PPM, WallVbanClock, sleep_until};
 

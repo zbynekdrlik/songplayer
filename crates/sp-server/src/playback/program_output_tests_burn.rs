@@ -165,7 +165,7 @@ fn with_the_burn_on_an_item_frame_carries_its_burn_in_a_copy() {
 }
 
 /// The program's standby, a standby pair of the source (a fill, a paused
-/// picture, the pre-roll) and an NDI input pair show no item frame: no burn.
+/// picture, the pre-roll) and a screen share pair show no item frame: no burn.
 #[test]
 fn a_boundary_with_no_item_frame_carries_no_burn() {
     let (_backend, mut out, item) = rig();

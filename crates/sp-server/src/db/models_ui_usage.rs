@@ -3,7 +3,6 @@
 //! after 400 days (`crate::ui_usage`). Every query reads by `ts_ms`, the
 //! table's one index.
 
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID, PROGRAM_SHARE_ID};
 use sp_core::ui_usage::{UsageEvent, UsageRow};
 use sqlx::SqlitePool;
 
@@ -38,8 +37,8 @@ type RowTuple = (String, String, String, i64, i64, i64, i64, i64);
 /// The window `from_ms..=to_ms`, one GROUP BY: per (page, control, kind)
 /// the count, the distinct days with a use by the node's local calendar
 /// (SQLite's `localtime`, the box's own time zone), the first and the last
-/// use, and the uses while a playlist was on air (a source that is neither
-/// none, the NDI input nor Blank: `program_on_air::wall_owner`'s rule).
+/// use, and the uses while a playlist was on air (a row id: every other
+/// source's id is negative, `program_on_air::wall_owner`'s rule).
 /// Most used first.
 pub async fn summary_rows(
     pool: &SqlitePool,
@@ -50,15 +49,11 @@ pub async fn summary_rows(
         "SELECT page, control, kind, COUNT(*), \
                 COUNT(DISTINCT date(ts_ms / 1000, 'unixepoch', 'localtime')), \
                 MIN(ts_ms), MAX(ts_ms), \
-                SUM(CASE WHEN on_air_source IS NOT NULL AND on_air_source NOT IN (?, ?, ?) \
-                    THEN 1 ELSE 0 END) \
+                SUM(CASE WHEN on_air_source > 0 THEN 1 ELSE 0 END) \
          FROM ui_usage WHERE ts_ms >= ? AND ts_ms <= ? \
          GROUP BY page, control, kind \
          ORDER BY COUNT(*) DESC, page, control, kind",
     )
-    .bind(PROGRAM_INPUT_ID)
-    .bind(PROGRAM_BLANK_ID)
-    .bind(PROGRAM_SHARE_ID)
     .bind(from_ms)
     .bind(to_ms)
     .fetch_all(pool)

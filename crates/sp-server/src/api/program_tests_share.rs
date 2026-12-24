@@ -14,7 +14,7 @@ use crate::api::routes::tests::test_state;
 use crate::playback::program_bus::{ProgramBus, SETTING_PROGRAM_SOURCE, restore_selected_source};
 use crate::playback::program_on_air::{OnAir, program_scene_name, wall_owner};
 
-fn hello() -> Hello {
+pub(super) fn hello() -> Hello {
     Hello {
         kind: "hello".into(),
         name: "Chrome macOS".into(),
