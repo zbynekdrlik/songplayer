@@ -20,7 +20,7 @@ use crate::reach::Reach;
 use crate::switches::Gpu;
 
 /// Both sides must have the same: they are installed together.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 /// The host's command line switch that names the pipe.
 pub const PIPE_SWITCH: &str = "sp-pipe";
 /// The host says [`Event::Alive`] this often, from the thread that runs its
@@ -117,10 +117,13 @@ pub enum Input {
         x: i32,
         y: i32,
     },
-    /// A left click.
+    /// A left click; `count`: which one of a fast row at that point, 2 = the
+    /// second of a double click.
     Click {
         x: i32,
         y: i32,
+        #[serde(default = "once")]
+        count: u8,
     },
     /// Turning the wheel; `dy` below zero goes down the page.
     Scroll {
@@ -140,6 +143,38 @@ pub enum Input {
     },
     Back,
     Reload,
+}
+
+fn once() -> u8 {
+    1
+}
+
+/// The most clicks that count as one row (a triple click marks a paragraph).
+pub const MAX_CLICKS: u8 = 3;
+
+/// One press of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stroke {
+    /// Its Windows virtual key code.
+    pub code: i32,
+    /// The character it also types.
+    pub character: Option<u16>,
+    pub shift: bool,
+}
+
+/// The key that types `text`, for one plain letter or digit: a page's
+/// shortcut hears only keys, and in a text field the key types the same.
+/// Everything else goes to the page as finished text, whatever the PC's
+/// keyboard layout has.
+pub fn stroke(text: &str) -> Option<Stroke> {
+    let &[letter] = text.as_bytes() else {
+        return None;
+    };
+    letter.is_ascii_alphanumeric().then(|| Stroke {
+        code: i32::from(letter.to_ascii_uppercase()),
+        character: Some(u16::from(letter)),
+        shift: letter.is_ascii_uppercase(),
+    })
 }
 
 /// The keys that are no text.
@@ -163,6 +198,14 @@ pub enum Key {
 }
 
 impl Key {
+    pub fn stroke(self) -> Stroke {
+        Stroke {
+            code: self.code(),
+            character: self.character(),
+            shift: false,
+        }
+    }
+
     /// Its Windows virtual key code.
     pub fn code(self) -> i32 {
         match self {
@@ -198,6 +241,8 @@ impl Key {
 pub enum InputError {
     /// The point is not on the page.
     Outside,
+    /// No click, or more than [`MAX_CLICKS`].
+    Clicks,
     /// No character, or more than [`MAX_TEXT`].
     Text,
 }
@@ -207,7 +252,10 @@ impl Input {
     pub fn check(&self, width: u32, height: u32) -> Result<(), InputError> {
         let on = |v: i32, size: u32| u32::try_from(v).is_ok_and(|v| v < size);
         match self {
-            Self::Move { x, y } | Self::Click { x, y } | Self::Scroll { x, y, .. } => {
+            Self::Click { count, .. } if !(1..=MAX_CLICKS).contains(count) => {
+                Err(InputError::Clicks)
+            }
+            Self::Move { x, y } | Self::Click { x, y, .. } | Self::Scroll { x, y, .. } => {
                 if on(*x, width) && on(*y, height) {
                     Ok(())
                 } else {

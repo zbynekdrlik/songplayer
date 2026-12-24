@@ -227,7 +227,7 @@ pub struct PlayingPage {
 /// another page is in the hand, or the line broke.
 pub fn page_note(state: &str, reason: Option<&str>) -> Option<String> {
     match state {
-        "loading" => Some("Stránka sa načítava…".to_string()),
+        "loading" => Some(reason.unwrap_or("Stránka sa načítava…").to_string()),
         "failed" => Some(format!(
             "{} Skúsi sa znova.",
             reason.unwrap_or("Stránka sa nenačítala.")

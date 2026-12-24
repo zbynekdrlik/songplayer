@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use cef::*;
-use sp_web::protocol::{ALIVE_EVERY_MS, Command, Event, Input, PROTOCOL, Page, View};
+use sp_web::protocol::{ALIVE_EVERY_MS, Command, Event, Input, PROTOCOL, Page, View, stroke};
 use sp_web::reach::Reach;
 use sp_web::switches::{self, Gpu};
 
@@ -261,23 +261,26 @@ fn do_input(tab: &Tab, input: &Input) {
     let at = |x: i32, y: i32| mouse(view.to_units(x), view.to_units(y));
     match input {
         Input::Move { x, y } => host.send_mouse_move_event(Some(&at(*x, *y)), 0),
-        Input::Click { x, y } => {
-            let event = at(*x, *y);
+        Input::Click { x, y, count } => {
+            let (event, count) = (at(*x, *y), i32::from(*count));
             host.set_focus(1);
             host.send_mouse_move_event(Some(&event), 0);
-            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
-            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
+            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, count);
+            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, count);
         }
         Input::Scroll { x, y, dx, dy } => {
             host.send_mouse_wheel_event(Some(&at(*x, *y)), *dx, *dy);
         }
         Input::Key { key } => {
             host.set_focus(1);
-            press(&host, key.code(), key.character());
+            press(&host, key.stroke());
         }
         Input::Text { text } => {
             host.set_focus(1);
-            type_text(&host, text, TextVia::Commit);
+            match stroke(text) {
+                Some(key) => press(&host, key),
+                None => type_text(&host, text, TextVia::Commit),
+            }
         }
         Input::Back => browser.go_back(),
         Input::Reload => browser.reload(),

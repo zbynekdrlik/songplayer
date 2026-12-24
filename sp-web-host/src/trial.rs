@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use cef::*;
 pub use sp_web_trial::config::TextVia;
+use sp_web::protocol::Stroke;
 use sp_web_trial::config::{Action, Clock, Picture};
 use sp_web_trial::events::Event;
 use sp_web_trial::frames::{analyse, spread};
@@ -219,7 +220,14 @@ fn act(shared: &Arc<Shared>, action: &Action, script: &mut Script) -> Result<(),
             script.clicks.push(click);
         }
         Action::Text { text, via } => type_text(&page(shared)?, text, *via),
-        Action::Key { code } => press(&page(shared)?, *code, None),
+        Action::Key { code } => press(
+            &page(shared)?,
+            Stroke {
+                code: *code,
+                character: None,
+                shift: false,
+            },
+        ),
         Action::Wheel { x, y, dy } => {
             page(shared)?.send_mouse_wheel_event(Some(&mouse(*x, *y)), 0, *dy);
         }
@@ -271,6 +279,9 @@ fn click(shared: &Shared, at: (i32, i32), watch: (i32, i32)) -> Result<Click, St
     })
 }
 
+/// `EVENTFLAG_SHIFT_DOWN`.
+const SHIFT_DOWN: u32 = 1 << 1;
+
 pub fn type_text(host: &BrowserHost, text: &str, via: TextVia) {
     match via {
         TextVia::Commit => {
@@ -295,15 +306,15 @@ pub fn type_text(host: &BrowserHost, text: &str, via: TextVia) {
     }
 }
 
-/// `character`: what the key also types.
-pub fn press(host: &BrowserHost, code: i32, character: Option<u16>) {
+pub fn press(host: &BrowserHost, stroke: Stroke) {
     let key = |type_| KeyEvent {
         type_,
-        windows_key_code: code,
+        modifiers: if stroke.shift { SHIFT_DOWN } else { 0 },
+        windows_key_code: stroke.code,
         ..KeyEvent::default()
     };
     host.send_key_event(Some(&key(KeyEventType::RAWKEYDOWN)));
-    if let Some(unit) = character {
+    if let Some(unit) = stroke.character {
         host.send_key_event(Some(&KeyEvent {
             character: unit,
             unmodified_character: unit,

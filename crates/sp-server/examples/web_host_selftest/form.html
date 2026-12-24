@@ -19,6 +19,8 @@
   const size = () => say("size", [innerWidth, innerHeight, devicePixelRatio]);
   addEventListener("resize", size);
   addEventListener("click", (e) => say("click", [e.clientX, e.clientY]));
+  addEventListener("dblclick", (e) => say("double", [e.clientX, e.clientY]));
+  addEventListener("keydown", (e) => { if (e.target === document.body) say("key", e.key); });
   document.getElementById("text").addEventListener("input", (e) => say("typed", e.target.value));
   document.getElementById("list").addEventListener("change", (e) => say("chosen", e.target.value));
   say("cookie", document.cookie);

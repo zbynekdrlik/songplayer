@@ -213,6 +213,8 @@ struct PlaylistPipeline {
     scene_off_due: Option<(u64, tokio::task::AbortHandle)>,
     /// Cached song/artist/duration: `Position` re-broadcasts `NowPlaying` with no DB read.
     cached_song: String,
+    /// #415: what the dashboard names an item without a song by; the wall never does.
+    cached_item_title: String,
     cached_artist: String,
     cached_duration_ms: u64,
     /// v0.22.0: skip EN Resolume when true (baked-in video lyrics).
@@ -259,6 +261,8 @@ struct PlaylistPipeline {
     paused_at: Option<(i64, u64)>,
     /// #392 gap 5: paused on the held last picture of its item (`mark_held_end`); every Play clears it.
     held_end: engine_play::HeldEnd,
+    /// #415: paused only because it left program (`live_item_goes_on`); every Play clears it.
+    left_air: bool,
     /// #414: the current song ended or failed; every Play clears it.
     song_over: bool,
     /// #229: the failed opens in a row and the pending retry
@@ -497,6 +501,7 @@ impl PlaybackEngine {
             self.apply_event(playlist_id, PlayEvent::VideosAvailable)
                 .await;
             self.apply_event(playlist_id, PlayEvent::SceneOn).await;
+            self.live_item_goes_on(playlist_id).await; // #415
             self.retry_came_on_program(playlist_id); // #229: an ON that sent no Play
 
             // #45 — re-push title for an already-Playing pipeline that
@@ -697,6 +702,7 @@ impl PlaybackEngine {
         // #229: off program, or paused: a failed open's retry waits no more.
         if matches!(event, PlayEvent::SceneOff) {
             pp.failures.cancel_retry();
+            pp.left_air = false; // `scene_off_step` sets it for a cut away
         }
         let mode = pp.mode;
         let old_state = pp.state.clone();
@@ -747,12 +753,18 @@ impl PlaybackEngine {
             Ok(Some(pair)) => pair,
             _ => (String::new(), String::new()),
         };
+        let item_title = if song.is_empty() {
+            title::item_title(&self.pool, video_id).await
+        } else {
+            String::new()
+        };
         let suppress_en = crate::db::models::get_video_suppress_resolume_en(&self.pool, video_id)
             .await
             .unwrap_or(false);
 
         if let Some(pp) = self.pipelines.get_mut(&playlist_id) {
             pp.cached_song = song.clone();
+            pp.cached_item_title = item_title.clone();
             pp.cached_artist = artist.clone();
             pp.cached_duration_ms = duration_ms;
             pp.cached_suppress_en = suppress_en;
@@ -762,7 +774,7 @@ impl PlaybackEngine {
         self.send_dashboard(ServerMsg::NowPlaying {
             playlist_id,
             video_id,
-            song,
+            song: song + &item_title,
             artist,
             position_ms,
             duration_ms,

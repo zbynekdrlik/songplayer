@@ -299,6 +299,28 @@ async fn a_page_goes_on_when_the_program_comes_back_to_it() {
     assert!(rig.played().is_none());
 }
 
+/// What the operator paused stays paused through a cut away and back, also
+/// when the pause came while it was off program.
+#[tokio::test]
+async fn a_page_the_operator_paused_waits_for_play() {
+    let mut rig = rig().await;
+    let id = rig.id;
+    rig.tap(1).await;
+    rig.started().await;
+    rig.engine.handle_command(id, PlayEvent::SceneOff).await;
+    rig.played();
+    rig.engine.handle_scene_change(id, false).await;
+    rig.engine.handle_scene_change(id, true).await;
+    assert!(rig.played().is_none());
+    rig.engine.handle_engine_play(id).await;
+    rig.page_played(1);
+    rig.started().await;
+    rig.engine.handle_scene_change(id, false).await;
+    rig.engine.handle_command(id, PlayEvent::SceneOff).await;
+    rig.engine.handle_scene_change(id, true).await;
+    assert!(rig.played().is_none());
+}
+
 /// A file keeps its place and waits for ▶ (#378).
 #[tokio::test]
 async fn a_file_stays_paused_when_the_program_comes_back_to_it() {

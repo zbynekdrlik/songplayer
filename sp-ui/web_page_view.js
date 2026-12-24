@@ -15,6 +15,8 @@ const RETRY_MS = 2000;
 const SILENT_MS = 8000;
 // A finger that moved further scrolls instead of clicking.
 const TAP_PX = 10;
+// Windows' own double click: its time and about its place. At most a triple.
+const [DOUBLE_MS, DOUBLE_PX, MAX_CLICKS] = [500, 4, 3];
 const LINE_PX = 40;
 const MAX_TEXT = 1000;
 // Kept in the field, so that a phone's Backspace has something to delete.
@@ -152,9 +154,16 @@ export class WebPageView {
     if (dx || dy) this.say({ type: 'scroll', x: turned.x, y: turned.y, dx, dy });
   }
 
-  _click(at) {
+  // `detail` of a `click` counts them too, but none comes after the
+  // `preventDefault` of `pointerdown`.
+  _click(at, ev) {
+    const last = this.clicks;
+    const again =
+      last && ev.timeStamp - last.time < DOUBLE_MS && Math.hypot(ev.clientX - last.x, ev.clientY - last.y) < DOUBLE_PX;
+    const count = again ? (last.count % MAX_CLICKS) + 1 : 1;
+    this.clicks = { x: ev.clientX, y: ev.clientY, time: ev.timeStamp, count };
     this._send_gathered(true);
-    this.say({ type: 'click', x: at.x, y: at.y });
+    this.say({ type: 'click', x: at.x, y: at.y, count });
   }
 
   _listen() {
@@ -170,7 +179,7 @@ export class WebPageView {
         canvas.setPointerCapture(ev.pointerId);
       } else {
         keys.focus({ preventScroll: true });
-        if (at) this._click(at);
+        if (at) this._click(at, ev);
       }
     });
     // Without it the canvas would take the focus the field just got.
@@ -189,8 +198,8 @@ export class WebPageView {
       [f.x, f.y] = [ev.clientX, ev.clientY];
       this._turn(f.at, dx / f.at.scale, dy / f.at.scale);
     });
-    on(canvas, 'pointerup', () => {
-      if (this.finger && !this.finger.scrolls) this._click(this.finger.at);
+    on(canvas, 'pointerup', (ev) => {
+      if (this.finger && !this.finger.scrolls) this._click(this.finger.at, ev);
       this.finger = null;
     });
     on(canvas, 'pointercancel', () => (this.finger = null));

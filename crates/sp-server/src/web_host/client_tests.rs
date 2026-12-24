@@ -138,6 +138,9 @@ struct FakeLaunch {
     /// How often CEF was got, and why that fails, the first one last.
     got: Arc<AtomicU64>,
     no_cef: Vec<NoBundle>,
+    web: Arc<WebHost>,
+    /// What the pages said while CEF was got.
+    said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 #[async_trait::async_trait]
@@ -160,6 +163,8 @@ impl Launch for FakeLaunch {
 
     async fn get_cef(&mut self) -> Result<(), NoBundle> {
         self.got.fetch_add(1, Ordering::Relaxed);
+        let pages = self.web.status().pages.into_iter();
+        self.said.lock().unwrap().extend(pages.map(|p| p.reason));
         if let Some(why) = self.no_cef.pop() {
             return Err(why);
         }
@@ -197,6 +202,7 @@ struct Rig {
     pages: Vec<(i64, WebPage)>,
     ended: Arc<AtomicU64>,
     got: Arc<AtomicU64>,
+    said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
@@ -232,7 +238,10 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
     let failing = failing.iter().rev().map(ToString::to_string).collect();
     let ended = Arc::<AtomicU64>::default();
     let got = Arc::<AtomicU64>::default();
+    let said = Arc::<std::sync::Mutex<Vec<Option<String>>>>::default();
     let launch = FakeLaunch {
+        web: web.clone(),
+        said: said.clone(),
         hosts: tell,
         failing,
         ended: ended.clone(),
@@ -250,6 +259,7 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
         pages,
         ended,
         got,
+        said,
     }
 }
 
@@ -428,7 +438,11 @@ async fn an_edit_in_the_store_reaches_the_loaded_page() {
         zoom_percent: 150,
     };
     assert_eq!(host.next().await, Command::SetView { page, view });
-    let input = Input::Click { x: 3, y: 4 };
+    let input = Input::Click {
+        x: 3,
+        y: 4,
+        count: 1,
+    };
     rig.web.input(page.id, input.clone()).unwrap();
     assert_eq!(host.next().await, Command::Input { page, input });
 }
@@ -465,6 +479,20 @@ async fn a_page_that_ended_is_loaded_again_and_a_closed_one_opened() {
     assert_eq!(host.opened().await.0, page);
     host.say(Event::OpenFailed { page }).await;
     rig.until(0, State::Failed(Failure::NotOpened)).await;
+}
+
+#[tokio::test]
+async fn a_page_says_that_the_browser_is_being_fetched() {
+    // Held background jobs: only the wanted page gets the browser.
+    let mut rig = rig_of(&["https://a.sk/"], &[], &[], true).await;
+    rig.load(0, Why::Live(9));
+    let mut host = rig.host().await;
+    host.hello().await;
+    host.opened().await;
+    let said = rig.said.lock().unwrap().clone();
+    assert_eq!(said, [Some(crate::web_host::pages::GETTING_SK.to_string())]);
+    let page = rig.web.status().pages.remove(0);
+    assert_eq!((page.state, page.reason), (State::Loading, None));
 }
 
 #[tokio::test]
@@ -563,6 +591,8 @@ async fn cef_is_looked_for_again_when_the_hold_is_over() {
     background_hold::hold_for_a_minute(&rig.pool).await;
     let (hosts, _) = mpsc::unbounded_channel();
     let mut launch = FakeLaunch {
+        web: Arc::default(),
+        said: Arc::default(),
         hosts,
         failing: Vec::new(),
         ended: Arc::default(),

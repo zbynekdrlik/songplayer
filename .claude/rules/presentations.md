@@ -318,6 +318,13 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   It serves only processes of the host's Job object.
 - `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
   pin needs its own copy (`web-host.yml` compares them).
+- One plain letter or digit goes to the page as a key press, so its shortcuts
+  hear it; all other text is committed (`protocol::stroke`), because the PC's
+  keyboard layout has no say in it.
+- A cut away pauses a page and an NDI item like any other, but they go on by
+  themselves when their presentation is back (`live_item_goes_on`); one the
+  operator paused, and a file, wait for ▶ (#378). They have no `videos.song`
+  on purpose: the wall shows no title for them, the dashboard their item's.
 - Log a page's host, never its address (vdo.ninja carries the room's
   password in it).
 - The installer brings `sp-web-host.dll`, never a file of CEF.

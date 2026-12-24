@@ -57,6 +57,15 @@ pub async fn is_web_page(pool: &SqlitePool, video_id: i64) -> Result<bool, sqlx:
     .await
 }
 
+/// #415: whether `video_id` is shown as it comes, with no file of its own: a
+/// web page or an NDI input.
+pub async fn is_live(pool: &SqlitePool, video_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(concat!("SELECT NOT ", is_a_file!("?")))
+        .bind(video_id)
+        .fetch_one(pool)
+        .await
+}
+
 /// A presentation in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Presentation {

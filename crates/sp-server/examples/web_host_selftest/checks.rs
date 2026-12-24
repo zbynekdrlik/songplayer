@@ -199,7 +199,7 @@ impl Test {
     }
 
     fn click(&mut self, id: i64, (x, y): (i32, i32)) {
-        self.input(id, Input::Click { x, y });
+        self.input(id, Input::Click { x, y, count: 1 });
     }
 
     fn input(&mut self, id: i64, input: Input) {
@@ -245,6 +245,17 @@ impl Test {
             .collect();
         self.check("none is elevated or loud", raised.is_empty(), raised);
 
+        let (x, y) = (BESIDE.0 as i32, BESIDE.1 as i32);
+        self.click(id, (x, y));
+        self.input(id, Input::Click { x, y, count: 2 });
+        self.said("a double click is one", "double", json!([x, y]))
+            .await;
+        for key in ["f", "K"] {
+            self.input(id, Input::Text { text: key.into() });
+            self.said("a letter is a key for the page", "key", json!(key))
+                .await;
+        }
+
         self.click(id, TEXT_AT);
         self.said("a click lands", "click", json!([TEXT_AT.0, TEXT_AT.1]))
             .await;
@@ -260,6 +271,14 @@ impl Test {
         );
         let shorter: String = TYPED.chars().take(TYPED.chars().count() - 1).collect();
         self.said("a key works", "typed", json!(shorter)).await;
+        // Letters go as keys, the rest as finished text: the order stays.
+        for letter in "aľBž1.x".chars() {
+            let text = letter.to_string();
+            self.input(id, Input::Text { text });
+        }
+        let whole = format!("{shorter}aľBž1.x");
+        self.said("typing one by one keeps the order", "typed", json!(whole))
+            .await;
 
         self.colour("under the closed list", &feed, UNDER_LIST, BLUE)
             .await;
