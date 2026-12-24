@@ -7,7 +7,7 @@ fn missing(what: &'static str) -> Result<&'static str, NdiError> {
 }
 
 fn version(lib: &&'static str) -> Option<String> {
-    Some(format!("{lib} 1"))
+    Some(format!("{lib} 0.4.0"))
 }
 
 #[test]
@@ -22,7 +22,7 @@ fn the_closed_library_is_opened_alone_unless_nstack_is_named() {
     assert_eq!(lib, "closed");
     let expected = LibraryStatus {
         name: "ndi",
-        version: Some("closed 1".into()),
+        version: Some("closed 0.4.0".into()),
         nstack_error: None,
     };
     assert_eq!(status, expected);
@@ -32,15 +32,15 @@ fn the_closed_library_is_opened_alone_unless_nstack_is_named() {
 fn nstack_is_opened_alone_when_named() {
     let (lib, status) = choose(
         NdiLibrary::Nstack,
-        || Ok("ours"),
+        || Ok("nstack"),
         || panic!("the closed one is not touched"),
         version,
     )
     .unwrap();
-    assert_eq!(lib, "ours");
+    assert_eq!(lib, "nstack");
     let expected = LibraryStatus {
         name: "nstack",
-        version: Some("ours 1".into()),
+        version: Some("nstack 0.4.0".into()),
         nstack_error: None,
     };
     assert_eq!(status, expected);
@@ -61,6 +61,24 @@ fn a_missing_nstack_leaves_the_program_on_the_closed_library_and_says_so() {
         status.nstack_error.as_deref(),
         Some("NDI library not found: no file")
     );
+}
+
+/// NDI must never appear on the Dante network: an nstack that does not keep
+/// the allowed networks, or does not say what it is, is not used.
+#[test]
+fn an_nstack_that_may_announce_on_dante_is_not_used() {
+    for said in [Some("nstack 0.3.0".to_string()), None] {
+        let (lib, status) = choose(
+            NdiLibrary::Nstack,
+            || Ok("nstack"),
+            || Ok("closed"),
+            |_| said.clone(),
+        )
+        .unwrap();
+        assert_eq!((lib, status.name), ("closed", "ndi"), "{said:?}");
+        let e = status.nstack_error.unwrap();
+        assert!(e.contains(&format!("{said:?}")), "{e}");
+    }
 }
 
 #[test]

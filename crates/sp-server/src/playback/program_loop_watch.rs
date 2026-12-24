@@ -23,6 +23,9 @@ pub enum Step {
     Take,
     /// The boundary's picture and its NDI submit.
     Serve,
+    /// Everything else of one pass: the clock's ticks, the bus's lock, the
+    /// marks.
+    Rest,
     /// `NDIlib_send_get_no_connections`, once a second.
     Receivers,
 }
@@ -39,7 +42,9 @@ pub struct SlowStep {
 /// The loop's watch, one limiter for each step.
 #[derive(Debug, Default)]
 pub struct LoopWatch {
-    limiters: [WarnLimiter; 4],
+    /// What the pass's steps took so far.
+    timed: Duration,
+    limiters: [WarnLimiter; 5],
 }
 
 impl LoopWatch {
@@ -60,7 +65,20 @@ impl LoopWatch {
     pub fn time<R>(&mut self, step: Step, asked: Duration, now: i64, f: impl FnOnce() -> R) -> R {
         let start = Instant::now();
         let result = f();
-        if let Some(slow) = self.observe(step, start.elapsed().saturating_sub(asked), now) {
+        let took = start.elapsed();
+        self.timed += took;
+        self.log(step, took.saturating_sub(asked), now);
+        result
+    }
+
+    /// One pass of the loop ended, `pass` long: what no step was timed for.
+    pub fn end_pass(&mut self, pass: Duration, now: i64) {
+        let timed = std::mem::take(&mut self.timed);
+        self.log(Step::Rest, pass.saturating_sub(timed), now);
+    }
+
+    fn log(&mut self, step: Step, took: Duration, now: i64) {
+        if let Some(slow) = self.observe(step, took, now) {
             warn!(
                 step = ?slow.step,
                 took_ms = slow.took.as_millis() as u64,
@@ -68,7 +86,6 @@ impl LoopWatch {
                 "program output: the sender's thread stood still in one step (#425)"
             );
         }
-        result
     }
 }
 

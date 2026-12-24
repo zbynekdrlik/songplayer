@@ -201,7 +201,7 @@ have is SP-program's:
   (review round 2), so the reason below is named instead of never;
 - `GET /api/v1/program` → top-level `degraded_reason` =
   `program_degraded_reason(source, polled count)`: `"no NDI receiver on
-  SP-program"` while a source (a playlist or -1) is on program and the
+  SP-program"` while a source is on program and the
   polled count is `< 1`, else `null` — also before the first poll (review
   round 1: it used to name the initial 0 for about a second after a start);
 - `ProgramCore::set_connections` logs `log_program_receivers`: a WARN when

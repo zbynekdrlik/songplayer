@@ -206,9 +206,11 @@ fn the_supervisor_counts_failed_starts_and_ends_on_a_stop_while_it_waits() {
             let _ = tx.send(());
         });
     }
-    // The failed start waits START_RETRY (5 s) in `sleep`: stop it there.
+    // The failed start waits START_RETRY (5 s) in `sleep`: stop it there. It
+    // is counted by then, not only once a start works.
     wait_for("the first start failed", || {
-        control.status().state == "starting" && link.epoch() == 1
+        let status = control.status();
+        status.state == "starting" && status.start_failures == 1 && link.epoch() == 1
     });
     control.stop();
     done.recv_timeout(BOUND)

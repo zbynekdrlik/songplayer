@@ -3,7 +3,9 @@
 //! library is used: a missing file must not take `SP-program` off the network.
 
 use serde::Serialize;
-use sp_core::ndi_library::{NSTACK_FILE, NdiLibrary, SETTING_NDI_LIBRARY, ndi_library};
+use sp_core::ndi_library::{
+    NSTACK_FILE, NdiLibrary, SETTING_NDI_LIBRARY, ndi_library, nstack_keeps_the_networks,
+};
 use sp_ndi::{NdiError, NdiLib};
 use tracing::{error, info, warn};
 
@@ -20,7 +22,8 @@ pub struct LibraryStatus {
     pub nstack_error: Option<String>,
 }
 
-/// Open the library `wanted` names; the closed one when nstack fails.
+/// Open the library `wanted` names; the closed one when nstack fails, or is
+/// one that would bring NDI onto the Dante network.
 pub fn choose<L>(
     wanted: NdiLibrary,
     nstack: impl FnOnce() -> Result<L, NdiError>,
@@ -31,12 +34,18 @@ pub fn choose<L>(
     if wanted == NdiLibrary::Nstack {
         match nstack() {
             Ok(lib) => {
-                let status = LibraryStatus {
-                    name: NdiLibrary::Nstack.as_str(),
-                    version: version(&lib),
-                    nstack_error,
-                };
-                return Ok((lib, status));
+                let version = version(&lib);
+                if nstack_keeps_the_networks(version.as_deref().unwrap_or_default()) {
+                    let status = LibraryStatus {
+                        name: NdiLibrary::Nstack.as_str(),
+                        version,
+                        nstack_error,
+                    };
+                    return Ok((lib, status));
+                }
+                nstack_error = Some(format!(
+                    "its version {version:?} does not keep NDI to the allowed networks (0.4.0 or newer does)"
+                ));
             }
             Err(e) => nstack_error = Some(e.to_string()),
         }
@@ -65,18 +74,15 @@ fn note(wrong: bool, text: &str) {
 fn open(wanted: NdiLibrary) -> Option<std::sync::Arc<NdiShared>> {
     let opened = choose(
         wanted,
-        || {
-            let lib = NdiLib::open_file(NSTACK_FILE)?;
-            lib.tell(note);
-            Ok(lib)
-        },
+        || NdiLib::open_file(NSTACK_FILE),
         NdiLib::open,
         NdiLib::version,
     );
     match opened {
         Ok((lib, status)) => {
+            lib.tell(note);
             if let Some(e) = &status.nstack_error {
-                error!(%e, "nstack could not be opened — the closed NDI library is used");
+                error!(%e, "nstack is not used — the closed NDI library is used");
             }
             info!(
                 library = status.name,

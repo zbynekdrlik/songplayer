@@ -21,7 +21,13 @@ fn a_step_is_slow_past_50_ms_and_named() {
 fn each_step_has_one_line_in_ten_seconds_of_its_own() {
     let mut watch = LoopWatch::default();
     let took = Duration::from_millis(700);
-    let steps = [Step::Follow, Step::Take, Step::Serve, Step::Receivers];
+    let steps = [
+        Step::Follow,
+        Step::Take,
+        Step::Serve,
+        Step::Rest,
+        Step::Receivers,
+    ];
     for step in steps {
         assert!(watch.observe(step, took, 0).is_some(), "{step:?}");
     }
@@ -30,6 +36,32 @@ fn each_step_has_one_line_in_ten_seconds_of_its_own() {
         let again = watch.observe(step, took, 10 * SECOND).unwrap();
         assert_eq!((again.step, again.suppressed), (step, 1));
     }
+}
+
+/// What a step was timed for is not told again as the rest, and the next
+/// pass starts from nothing.
+#[test]
+fn the_rest_of_a_pass_is_what_no_step_was_timed_for() {
+    let cap = crate::test_log::Captured::default();
+    let hour = Duration::from_secs(3600);
+    tracing::subscriber::with_default(crate::test_log::capturing(&cap), || {
+        let mut watch = LoopWatch {
+            timed: hour,
+            ..LoopWatch::default()
+        };
+        watch.end_pass(hour + SLOW, 0);
+        assert_eq!(cap.lines_with("stood still").len(), 0);
+        watch.time(Step::Take, hour, 0, || {
+            std::thread::sleep(Duration::from_millis(2));
+        });
+        assert!(watch.timed >= Duration::from_millis(2), "{watch:?}");
+        watch.timed = Duration::ZERO;
+        watch.end_pass(SLOW, 0);
+        watch.end_pass(SLOW + SLOW, 0);
+    });
+    let lines = cap.lines_with("stood still");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("step=Rest took_ms=100"), "{lines:?}");
 }
 
 #[test]

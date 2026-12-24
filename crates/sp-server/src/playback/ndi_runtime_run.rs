@@ -177,22 +177,17 @@ pub fn supervise<R>(
             // many, never one too few.
             let bound = read().unwrap_or_default();
             control.update(|s| s.bound = bound.into_iter().collect());
-            start()
+            // Counted as it happens: the status says why there is no span.
+            start().inspect_err(|_| control.update(|s| s.start_failures += 1))
         };
         let outcome = step::reinit(link, start_read, &mut ports_free, &mut sleep);
-        let Step::Published {
-            epoch,
-            start_failures,
-            ..
-        } = outcome
-        else {
+        let Step::Published { epoch, .. } = outcome else {
             break;
         };
         let gap_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         control.update(|s| {
             s.state = "running";
             s.epoch = epoch;
-            s.start_failures += u64::from(start_failures);
             if !first {
                 s.reinits += 1;
                 s.last_gap_ms = Some(gap_ms);

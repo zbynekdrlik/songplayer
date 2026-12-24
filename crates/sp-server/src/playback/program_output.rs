@@ -619,6 +619,7 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
     let mut watch = LoopWatch::default(); // #425
     let mut now = wall.now_100ns();
     loop {
+        let pass = std::time::Instant::now();
         watch.time(Step::Follow, Duration::ZERO, now, || out.follow_ndi()); // #357: never waits
         now = wall.now_100ns();
         for _ in 0..ticker.advance(now) {
@@ -648,6 +649,7 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
             Take::Idle => {}
             Take::Stopped => break,
         }
+        watch.end_pass(pass.elapsed(), now);
     }
     out.flush();
     info!(

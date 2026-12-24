@@ -40,7 +40,7 @@ VBAN receive side), box work.
 - ONE task (`audio_faults::run`, started in `start_program`, every
   `TICK` = 5 s, a tick at once) reads every path IN PROCESS
   (`probe::read`: `ProgramBus::status()`, `outputs().status()`,
-  `outputs().limiter_overs()`, the trace, `input().status(..)`, the NDI
+  `outputs().limiter_overs()`, the trace, the NDI
   health registry) — never HTTP, nothing on a real-time thread — and writes
   the ledger's rows in one transaction. Rows the store refuses are kept for
   the next tick (the newest `MAX_UNWRITTEN`), with a WARN.

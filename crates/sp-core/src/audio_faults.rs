@@ -371,6 +371,9 @@ pub fn kind_sk(kind: &str) -> &str {
         "overflow" => "pretečenie",
         "host_down" => "hostiteľ ASIO nebeží",
         "no_return" => "slučka sa nevracia",
+        // Kept for the rows of "OBS manuál" (deleted, #415) in the ledger.
+        "no_source" => "bez zdroja",
+        "unsupported" => "nepodporovaný formát",
         // #414: the app itself ended unplanned (path `app`).
         "crash" => "pád aplikácie",
         "late_dropped" => "neskoro zahodené",
