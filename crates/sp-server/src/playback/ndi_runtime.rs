@@ -158,6 +158,8 @@ pub mod follow;
 pub mod holders;
 #[path = "ndi_runtime_link.rs"]
 pub mod link;
+#[path = "ndi_runtime_open.rs"]
+pub mod open; // #423: which library
 #[path = "ndi_runtime_run.rs"]
 pub mod run;
 #[path = "ndi_runtime_step.rs"]

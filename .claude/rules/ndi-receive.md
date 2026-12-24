@@ -26,7 +26,16 @@ Its one user is the NDI item of a presentation (`playback/ndi_item.rs`,
     them.
 - The receive symbols are resolved OPTIONALLY (`NdiLib::recv: Option<RecvFns>`):
   a runtime without them keeps `SP-program` working, there is just no
-  receiving. `RealNdiReceiveBackend::new(runtime)` shares the sender's ONE
+  receiving.
+- **Which library** (#423): the setting `ndi_library` = `ndi` (default) or
+  `nstack` (`C:\ProgramData\nstack\current\nstack.dll`, never a path from the
+  settings: they are written over the LAN). Read at SongPlayer's start. An
+  nstack that does not open leaves the closed library in use;
+  `ndi.runtime.library` of `GET /api/v1/program` names the one in use, its
+  version and nstack's error. Its own notes come into the log as `nstack: …`.
+  Only a version that keeps `adapters.allowed` (0.4.0 or newer) may lie there:
+  NDI must never appear on the Dante network.
+- `RealNdiReceiveBackend::new(runtime)` shares the sender's ONE
   `NdiRuntime` span (#357, `sp-ndi/src/runtime.rs`): its last holder's drop is
   its `NDIlib_destroy`.
 - **`RealNdiReceiveBackend` locks PER receiver and PER FrameSync**

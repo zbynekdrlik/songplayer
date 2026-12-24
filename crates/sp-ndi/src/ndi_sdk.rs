@@ -3,6 +3,8 @@
 //! Uses `libloading` to open the NDI runtime at process start and resolve
 //! the sender function pointers we need. No link-time dependency on NDI.
 
+use std::ffi::{CStr, c_char, c_int, c_void};
+
 use libloading::{Library, Symbol};
 use tracing::{debug, info, warn};
 
@@ -35,7 +37,37 @@ type FnFindCreateV2 =
 type FnFindWaitForSources = unsafe extern "C" fn(*mut NDIlib_find_instance_t, u32) -> bool;
 type FnFindGetCurrentSources =
     unsafe extern "C" fn(*mut NDIlib_find_instance_t, *mut u32) -> *const NDIlib_source_t;
+type FnVersion = unsafe extern "C" fn() -> *const c_char;
+type FnTold = unsafe extern "C" fn(*mut c_void, c_int, *const c_char);
+type FnNstackLog = unsafe extern "C" fn(FnTold, *mut c_void);
 type FnFindDestroy = unsafe extern "C" fn(*mut NDIlib_find_instance_t);
+
+/// A C text as a string; `None` for no text.
+///
+/// # Safety
+/// `text` is null or a NUL-terminated text, valid during the call.
+unsafe fn text(text: *const c_char) -> Option<String> {
+    (!text.is_null()).then(|| {
+        // SAFETY: not null, and the caller's promise.
+        unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+/// [`NdiLib::tell`]'s end of `nstack_log`.
+///
+/// # Safety
+/// `context` is a `fn(bool, &str)` and `said` as for [`text`].
+unsafe extern "C" fn told(context: *mut c_void, wrong: c_int, said: *const c_char) {
+    // SAFETY: `tell` gave this very pointer; the text is valid for the call.
+    unsafe {
+        let note = std::mem::transmute::<*mut c_void, fn(bool, &str)>(context);
+        if let Some(said) = text(said) {
+            note(wrong != 0, &said);
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // NdiLib — owns the library handle and resolved function pointers
@@ -85,8 +117,22 @@ impl NdiLib {
     /// #357: no `NDIlib_initialize()` here — [`crate::NdiRuntime::start`]
     /// does it, as often as NDI must bind the PC's addresses again.
     pub fn open() -> Result<Self, NdiError> {
-        let library = Self::open_library()?;
+        Self::on(Self::open_library()?)
+    }
 
+    /// #423: the same functions of the library in the file `path`, and of
+    /// no other.
+    pub fn open_file(path: &str) -> Result<Self, NdiError> {
+        // SAFETY: loading a library runs its start code; the caller names
+        // nstack's own file.
+        let library = unsafe { Library::new(path) }
+            .map_err(|e| NdiError::LibraryNotFound(format!("{path}: {e}")))?;
+        info!("Loaded NDI library from: {path}");
+        Self::on(library)
+    }
+
+    /// Resolve the functions on an opened library.
+    fn on(library: Library) -> Result<Self, NdiError> {
         // SAFETY: we resolve well-known NDI SDK symbols whose signatures are
         // defined by the NDI SDK C headers.
         unsafe {
@@ -191,6 +237,31 @@ impl NdiLib {
         }
     }
 
+    /// #423: what the library calls itself (`NDIlib_version`).
+    #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime
+    pub fn version(&self) -> Option<String> {
+        // SAFETY: `const char* NDIlib_version(void)`; the text is the
+        // library's own, for as long as it is loaded.
+        unsafe {
+            let version = Self::resolve::<FnVersion>(&self._library, b"NDIlib_version\0").ok()?;
+            text(version())
+        }
+    }
+
+    /// #423: from now on `note` gets the library's own notes (nstack's
+    /// `nstack_log`: whether something is wrong, and the text), on the
+    /// library's threads. The closed library has none: nothing happens.
+    #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime
+    pub fn tell(&self, note: fn(bool, &str)) {
+        // SAFETY: nstack's signature (songplayer#423); `told` takes the
+        // context back as the function pointer it is.
+        unsafe {
+            if let Ok(log) = Self::resolve::<FnNstackLog>(&self._library, b"nstack_log\0") {
+                log(told, note as *mut c_void);
+            }
+        }
+    }
+
     /// #415: the raw capture entry points, resolved when a recorder asks for
     /// them (`capture.rs`): SongPlayer never does.
     #[cfg_attr(test, mutants::skip)] // needs a loaded NDI runtime
@@ -280,5 +351,38 @@ impl NdiLib {
                 .map_err(|_| NdiError::SymbolNotFound(symbol_name.to_string()))?
         };
         Ok(*sym)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    static NOTES: Mutex<Vec<(bool, String)>> = Mutex::new(Vec::new());
+
+    fn note(wrong: bool, text: &str) {
+        NOTES.lock().unwrap().push((wrong, text.to_string()));
+    }
+
+    /// #423: what nstack says reaches the note as it was said; a call with
+    /// no text is no note.
+    #[test]
+    fn a_libraries_note_comes_with_its_weight_and_its_text() {
+        let context = note as *mut c_void;
+        // SAFETY: the context is `note`, the texts are C texts or null.
+        unsafe {
+            told(context, 0, c"a receiver came".as_ptr());
+            told(context, 1, c"a receiver is slow".as_ptr());
+            told(context, 1, std::ptr::null());
+        }
+        assert_eq!(
+            *NOTES.lock().unwrap(),
+            [
+                (false, "a receiver came".to_string()),
+                (true, "a receiver is slow".to_string())
+            ]
+        );
     }
 }

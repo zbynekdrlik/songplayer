@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::{RuntimeControl, RuntimeStatus, supervise};
 use crate::playback::ndi_runtime::link::NdiLink;
+use crate::playback::ndi_runtime::open::LibraryStatus;
 
 /// Well under a mutant's timeout.
 const BOUND: Duration = Duration::from_secs(5);
@@ -148,6 +149,7 @@ fn the_supervisor_starts_the_first_span_at_once_then_one_per_request() {
             last_gap_ms: None,
             start_failures: 0,
             bound: vec![],
+            library: LibraryStatus::default(),
         },
         "the first span is no re-init"
     );

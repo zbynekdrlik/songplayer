@@ -376,11 +376,6 @@ impl PlaybackEngine {
         } = cfg;
         let (event_tx, event_rx) = mpsc::unbounded_channel();
 
-        #[cfg(windows)]
-        let ndi = ndi_runtime::run::open(); // #357: the span starts in start_program
-        #[cfg(not(windows))]
-        let ndi = None;
-
         let instant_origin = (std::time::Instant::now(), Utc::now());
 
         Self {
@@ -389,7 +384,7 @@ impl PlaybackEngine {
             pipelines: HashMap::new(),
             event_rx,
             event_tx,
-            ndi,
+            ndi: None, // #423: `open_ndi`; #357: the span starts in start_program
             obs_cmd_tx,
             resolume_tx,
             ws_event_tx,

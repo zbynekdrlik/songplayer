@@ -739,6 +739,7 @@ pub async fn start(
         presenter_client,
         ndi_health_registry,
     });
+    engine.open_ndi().await; // #423: the library the setting names
     // Inject the shared dantesync clock-health handle into every health snapshot (#146).
     engine.set_clock_health(clock_health);
     // #15 part 2: share the preview registry BEFORE pipelines spawn (each

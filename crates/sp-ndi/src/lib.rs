@@ -140,6 +140,13 @@ mod tests {
     }
 
     #[test]
+    fn a_named_file_is_the_only_one_tried() {
+        let e = NdiLib::open_file("/no/such/nstack.dll").err().unwrap();
+        assert!(matches!(e, NdiError::LibraryNotFound(_)));
+        assert!(e.to_string().contains("/no/such/nstack.dll"), "{e}");
+    }
+
+    #[test]
     fn ndi_error_display() {
         let e = NdiError::LibraryNotFound("test.so".into());
         assert!(format!("{e}").contains("test.so"));
