@@ -14,8 +14,12 @@
   <option>one</option><option>two</option><option>three</option><option>four</option><option>five</option>
 </select>
 <script>
-  const say = (kind, value) =>
-    fetch("/say", { method: "POST", body: JSON.stringify({ kind, value }) });
+  // One after the other: requests sent side by side may arrive in any order.
+  let last = Promise.resolve();
+  const say = (kind, value) => {
+    const body = JSON.stringify({ kind, value });
+    last = last.then(() => fetch("/say", { method: "POST", body })).catch(() => {});
+  };
   const size = () => say("size", [innerWidth, innerHeight, devicePixelRatio]);
   addEventListener("resize", size);
   addEventListener("click", (e) => say("click", [e.clientX, e.clientY]));

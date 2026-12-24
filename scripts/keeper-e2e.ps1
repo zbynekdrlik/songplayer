@@ -160,6 +160,8 @@ try {
     $tool = Wait-Tool $app.Id
     Stop-Process -Id $app.Id -Force
     Assert-That $tool.WaitForExit(5000) "the program of an app the keeper started ended with it"
+    # Stop-Process does not wait: the app itself may be listed a moment longer.
+    Assert-That $app.WaitForExit(5000) "the app ended"
     Assert-StaysDown "a planned end"
 
     Write-Host "=== 4. a deploy's stop ==="
