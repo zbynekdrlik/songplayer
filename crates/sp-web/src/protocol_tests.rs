@@ -202,6 +202,8 @@ fn an_input_stays_on_the_page() {
 #[test]
 fn an_input_reads_as_the_dashboard_sends_it() {
     let read = |t: &str| serde_json::from_str::<Input>(t);
+    let double = read(r#"{"type":"click","x":1,"y":2,"count":2}"#);
+    assert!(double.is_ok(), "{double:?}");
     assert_eq!(
         read(r#"{"type":"scroll","x":1,"y":2,"dy":-120}"#).unwrap(),
         Input::Scroll {

@@ -277,3 +277,66 @@ async fn without_a_page_host_a_page_does_not_play() {
     assert!(rig.played().is_some());
     assert!(rig.pages().is_empty());
 }
+
+/// Live on resolume-snv, 24.12.2026: a page cut away from stood still on its last
+/// picture when the program came back to it. A live item has no place to go on
+/// from by hand: it goes on by itself, as a browser source in OBS did.
+#[tokio::test]
+async fn a_page_goes_on_when_the_program_comes_back_to_it() {
+    let mut rig = rig().await;
+    let id = rig.id;
+    rig.tap(1).await;
+    rig.started().await;
+    rig.page_played(1);
+    rig.engine.handle_scene_change(id, false).await;
+    assert!(rig.engine.pipelines[&id].paused_at.is_some());
+    assert!(rig.played().is_none(), "off program nothing plays");
+    rig.engine.handle_scene_change(id, true).await;
+    rig.page_played(1);
+    // Already playing: another press of the scene plays nothing anew.
+    rig.started().await;
+    rig.engine.handle_scene_change(id, true).await;
+    assert!(rig.played().is_none());
+}
+
+/// A file keeps its place and waits for ▶ (#378).
+#[tokio::test]
+async fn a_file_stays_paused_when_the_program_comes_back_to_it() {
+    let mut rig = rig().await;
+    let id = rig.id;
+    rig.tap(0).await;
+    rig.started().await;
+    rig.engine.handle_scene_change(id, false).await;
+    rig.played();
+    rig.engine.handle_scene_change(id, true).await;
+    assert!(rig.played().is_none());
+    assert!(rig.engine.pipelines[&id].paused_at.is_some());
+}
+
+/// The Player names an item by its title; the wall gets no song title of it.
+#[tokio::test]
+async fn an_item_without_a_song_is_named_by_its_title_on_the_dashboard_only() {
+    let mut rig = rig().await;
+    let (events, mut told) = tokio::sync::broadcast::channel(64);
+    rig.engine.ws_event_tx = events;
+    rig.tap(1).await;
+    rig.started().await;
+    let playing = |position_ms| PipelineEvent::Position {
+        position_ms,
+        duration_ms: 1,
+    };
+    rig.engine
+        .pipelines
+        .get_mut(&rig.id)
+        .unwrap()
+        .last_now_playing_broadcast = None;
+    rig.event(playing(500)).await;
+    let mut names = Vec::new();
+    while let Ok(event) = told.try_recv() {
+        if let sp_core::ws::ServerMsg::NowPlaying { song, .. } = event {
+            names.push(song);
+        }
+    }
+    assert_eq!(names, ["w", "w"]);
+    assert_eq!(rig.engine.pipelines[&rig.id].stage_title(), ("", ""));
+}
