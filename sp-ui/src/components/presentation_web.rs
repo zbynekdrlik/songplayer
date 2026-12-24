@@ -165,6 +165,18 @@ fn Editor(
                 />
                 "nechať načítanú"
             </label>
+            <label class="pres-web-wide">
+                "Vlastné CSS"
+                <textarea
+                    class="pres-input pres-web-css"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="napr. body { background: black; }"
+                    data-testid="presentation-web-css"
+                    prop:value=move || typed.with(|t| t.css.clone())
+                    on:input=move |ev| typed.update(|t| t.css = event_target_value(&ev))
+                />
+            </label>
             <button type="submit" class="pres-btn pres-btn-primary" data-testid="presentation-web-save"
                 disabled=move || saving.get()>
                 "Uložiť"

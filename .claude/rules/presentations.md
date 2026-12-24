@@ -333,6 +333,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   request.
 - A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
   zoom, which all pages of one host name would share.
+- A page's own CSS is an adopted style sheet (`sp_web::css`), given at the
+  document's start and again at its end; a `<style>` element would need the
+  page's content policy to allow it.
 - An edit reaches a loaded page through the client's read of `web_pages` each
   second, never through a call in a handler. A read that began before a page
   was opened or changed says nothing about it (`Pages::read_begins`).

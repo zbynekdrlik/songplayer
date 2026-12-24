@@ -30,6 +30,12 @@ async fn a_command_comes_back_as_it_was_sent() {
                 height: 700,
                 zoom_percent: 100,
             },
+            // The longest there is, of the longest characters.
+            css: "\u{1f525}".repeat(8_000),
+        },
+        Command::SetCss {
+            page: PAGE,
+            css: "\"".repeat(8_000),
         },
         Command::Input {
             page: PAGE,

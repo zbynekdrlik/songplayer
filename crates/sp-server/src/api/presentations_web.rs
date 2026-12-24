@@ -1,7 +1,8 @@
 //! #415: a web page as an item of a presentation.
 //!
 //! - `POST /api/v1/presentations/{id}/web-pages` `{title?, page:
-//!   {url, width?, height?, zoom_percent?, gain_db?, keep_loaded?}}` → 201
+//!   {url, width?, height?, zoom_percent?, gain_db?, keep_loaded?,
+//!   css?}}` → 201
 //!   `{item_id, video_id, title}`: the page is the last item. Without a
 //!   title it takes the address's host name.
 //! - `PUT /api/v1/presentations/{id}/items/{item}/web-page` the same `page`

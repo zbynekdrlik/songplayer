@@ -1186,7 +1186,7 @@ function webServe(ws, item) {
     if (webViews.delete(ws) && code === 1006 && webHand?.item === item) webHand.until = Date.now() + WEB_REJOIN_MS;
   });
 }
-const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false };
+const WEB_DEFAULTS = { width: 1920, height: 1080, zoom_percent: 100, gain_db: 0, keep_loaded: false, css: "" };
 /** The page as stored, or null when it was refused. */
 function presWebPage(body, res) {
   const refuse = (why) => (res.status(400).type("text/plain").send(why), null);
@@ -1209,7 +1209,8 @@ function presWebPage(body, res) {
   }
   if (!Number.isInteger(page.zoom_percent) || page.zoom_percent < 25 || page.zoom_percent > 500) return refuse("Zväčšenie je 25 až 500 %.");
   if (!(page.gain_db >= -30 && page.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
-  return { ...page, url: url.href };
+  if (page.css.trim().length > 8000) return refuse("CSS má najviac 8000 znakov.");
+  return { ...page, url: url.href, css: page.css.trim() };
 }
 app.post("/api/v1/presentations/:id/web-pages", (req, res) => {
   const p = presOf(req, res);

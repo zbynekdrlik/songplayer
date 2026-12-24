@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cef::*;
+use sp_web::css;
 use sp_web::load_watch::{Load, LoadWatch};
 use sp_web::protocol::{Event, MAX_SOUND_FRAMES, Page, Sound, View};
 use sp_web::reach;
@@ -21,6 +22,7 @@ pub struct Tab {
     host: Arc<Host>,
     page: Page,
     view: Mutex<View>,
+    css: Mutex<String>,
     load: Mutex<LoadWatch>,
     /// Until CEF has closed it.
     browser: Mutex<Option<Browser>>,
@@ -31,11 +33,12 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub fn new(host: Arc<Host>, page: Page, view: View) -> Self {
+    pub fn new(host: Arc<Host>, page: Page, view: View, css: String) -> Self {
         Self {
             host,
             page,
             view: Mutex::new(view),
+            css: Mutex::new(css),
             load: Mutex::default(),
             browser: Mutex::default(),
             channels: AtomicUsize::new(0),
@@ -53,6 +56,29 @@ impl Tab {
 
     pub fn set_view(&self, view: View) {
         *lock(&self.view) = view;
+    }
+
+    /// New CSS, also for the document that is shown.
+    pub fn set_css(&self, css: String) {
+        *lock(&self.css) = css;
+        if let Some(main) = self.browser().and_then(|b| b.main_frame()) {
+            self.dress(&main);
+        }
+    }
+
+    /// Give the document its CSS, an empty one in place of an older one too.
+    fn dress(&self, main: &Frame) {
+        let script = css::script(&lock(&self.css));
+        main.execute_java_script(Some(&script.as_str().into()), None, 0);
+    }
+
+    /// The main document came; `frame` is any frame's.
+    fn dress_main(&self, frame: Option<&mut Frame>) {
+        if let Some(main) = frame.filter(|f| f.is_main() == 1)
+            && !lock(&self.css).is_empty()
+        {
+            self.dress(main);
+        }
     }
 
     /// `address`: what was loaded, for a failure.
@@ -230,10 +256,11 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            if frame.is_some_and(|f| f.is_main() == 1) {
+            if frame.as_ref().is_some_and(|f| f.is_main() == 1) {
                 let load = lock(&self.tab.load).committed();
                 self.tab.tell(load, "");
             }
+            self.tab.dress_main(frame);
         }
 
         fn on_load_end(
@@ -242,10 +269,12 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             http_status_code: c_int,
         ) {
-            if frame.is_some_and(|f| f.is_main() == 1) {
+            if frame.as_ref().is_some_and(|f| f.is_main() == 1) {
                 let load = lock(&self.tab.load).end(http_status_code);
                 self.tab.tell(load, "");
             }
+            // Again: the page's own script may have set the list anew.
+            self.tab.dress_main(frame);
         }
 
         fn on_load_error(

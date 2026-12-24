@@ -109,7 +109,12 @@ impl Host {
     fn run(self: &Arc<Self>, command: Command) {
         match command {
             Command::Start { .. } => eprintln!("a second start is ignored"),
-            Command::Open { page, url, view } => self.open(page, &url, view),
+            Command::Open {
+                page,
+                url,
+                view,
+                css,
+            } => self.open(page, &url, view, css),
             Command::Close { page } => {
                 if let Some(host) = self.browser(page).and_then(|b| b.host()) {
                     host.close_browser(1);
@@ -128,6 +133,11 @@ impl Host {
                     host.was_resized();
                 }
             }
+            Command::SetCss { page, css } => {
+                if let Some(tab) = self.tab(page) {
+                    tab.set_css(css);
+                }
+            }
             Command::Input { page, input } => {
                 if let Some(tab) = self.tab(page) {
                     do_input(&tab, &input);
@@ -137,8 +147,8 @@ impl Host {
         }
     }
 
-    fn open(self: &Arc<Self>, page: Page, url: &str, view: View) {
-        let tab = Arc::new(Tab::new(self.clone(), page, view));
+    fn open(self: &Arc<Self>, page: Page, url: &str, view: View, css: String) {
+        let tab = Arc::new(Tab::new(self.clone(), page, view, css));
         {
             let mut pages = lock(&self.pages);
             if pages.quitting {

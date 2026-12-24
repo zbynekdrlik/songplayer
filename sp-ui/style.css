@@ -2515,6 +2515,7 @@ body {
 .pres-web .pres-web-wide { flex: 1 1 100%; }
 .pres-web .pres-web-wide .pres-input { flex: 1 1 auto; min-width: 0; }
 .pres-web .pres-web-n { width: 72px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.pres-web .pres-web-css { height: auto; min-height: 44px; resize: vertical; font-family: monospace; }
 .pres-web input[type="checkbox"] { width: 22px; height: 22px; }
 .pres-web .pres-btn { min-height: 44px; }
 .pres-web-title { flex: 1 1 100%; font-weight: 600; }

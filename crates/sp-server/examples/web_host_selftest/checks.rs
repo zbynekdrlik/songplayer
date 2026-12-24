@@ -37,6 +37,7 @@ use crate::server::{Server, Trap};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const BLUE: [u8; 3] = [0x20, 0x60, 0xc0];
+const GREEN: [u8; 3] = [0x00, 0xa0, 0x40];
 const LIST: [u8; 3] = [0xff, 0x00, 0xff];
 /// On the form's text field, its list, under the list, and beside them.
 const TEXT_AT: (i32, i32) = (200, 120);
@@ -289,6 +290,24 @@ impl Test {
         )
         .await;
         self.colour("the zoomed page is drawn", &feed, (300, 600), BLUE)
+            .await;
+        // Weaker than the page's own rule but for its place after it.
+        let dressed = WebPage {
+            css: "body { background: #00a040; }".to_string(),
+            ..zoomed.clone()
+        };
+        let set = store::set_web_page(&self.pool, self.presentation, item, &dressed).await;
+        set.map_err(|e| e.to_string())?;
+        self.colour("the operator's CSS is applied", &feed, (300, 600), GREEN)
+            .await;
+        self.server.said.clear();
+        self.input(id, Input::Reload);
+        self.said("it is loaded again", "size", json!([960, 540, 2]))
+            .await;
+        self.colour("with its CSS", &feed, (300, 600), GREEN).await;
+        let set = store::set_web_page(&self.pool, self.presentation, item, &zoomed).await;
+        set.map_err(|e| e.to_string())?;
+        self.colour("the CSS is taken away", &feed, (300, 600), BLUE)
             .await;
         let size = feed.shown().map(|s| (s.textures.width, s.textures.height));
         self.check(

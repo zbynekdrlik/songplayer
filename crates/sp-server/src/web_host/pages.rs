@@ -466,8 +466,12 @@ impl Pages {
             Ok(url) if e.opened => Command::Navigate { page, url },
             Ok(url) => {
                 e.opened = true;
-                let view = view(&e.page);
-                Command::Open { page, url, view }
+                Command::Open {
+                    page,
+                    url,
+                    view: view(&e.page),
+                    css: e.page.css.clone(),
+                }
             }
             Err(why) => {
                 e.fail(why, now_ms);
@@ -496,6 +500,12 @@ impl Pages {
             self.todo.push_back(Do::Send(Command::SetView {
                 page: Page { id, run: e.run },
                 view: view(page),
+            }));
+        }
+        if e.opened && old.css != page.css {
+            self.todo.push_back(Do::Send(Command::SetCss {
+                page: Page { id, run: e.run },
+                css: page.css.clone(),
             }));
         }
         if old.url != page.url {
