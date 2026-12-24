@@ -490,7 +490,8 @@ test.describe("Dante gate (#285)", () => {
     expect(danteGateFailures(out4(100, danteFigures()), out4(1900, renamed))).toEqual([
       "Dante output out-4: announced as songplayer-snv (2).local., want its own name",
     ]);
-    expect(danteGateFailures(out4(100, renamed), out4(1900, danteFigures({ ...sent, mdns_renamed: [] })))).toEqual([]);
+    const before = danteFigures({ mdns_renamed: ["songplayer-snv (2).local."] });
+    expect(danteGateFailures(out4(100, before), out4(1900, danteFigures({ ...sent, mdns_renamed: [] })))).toEqual([]);
   });
 
   test("packets the stack refused after their retries fail: they are lost (#411)", () => {
