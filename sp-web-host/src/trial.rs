@@ -7,8 +7,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cef::*;
-pub use sp_web_trial::config::TextVia;
 use sp_web::protocol::Stroke;
+pub use sp_web_trial::config::TextVia;
 use sp_web_trial::config::{Action, Clock, Picture};
 use sp_web_trial::events::Event;
 use sp_web_trial::frames::{analyse, spread};
