@@ -21,7 +21,8 @@
 //!   NDI's is not read. Without an NDI source it is that sound over black.
 //! - A change of the settings is taken at the next ask ([`LiveNdi::set`]).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use sp_core::fit::Place;
@@ -41,7 +42,7 @@ use crate::playback::page_pictures::{Ask, Pictures, Shared};
 use crate::playback::page_producer::black;
 use crate::playback::picture::Picture;
 use crate::playback::uyvy::uyvy_to_nv12;
-use crate::playback::vban_in::VbanIn;
+use crate::playback::vban_in::{Coming, VbanIn};
 use crate::playback::vban_packet::{VBAN_CHANNELS, VBAN_SAMPLE_RATE_HZ};
 use crate::web_host::feed::Feed;
 
@@ -53,8 +54,6 @@ const RETRY: Duration = Duration::from_secs(5);
 const REST: Duration = Duration::from_millis(250);
 /// An item nobody asked for so long is paused: its receiver goes.
 const LET_GO: Duration = Duration::from_secs(1);
-/// So long without a packet and the VBAN sound does not come.
-const QUIET: Duration = Duration::from_secs(2);
 /// The most sound taken at once, frames (0.1 s); what is older is lost.
 const SOUND_MOST: i64 = VBAN_SAMPLE_RATE_HZ / 10;
 
@@ -64,8 +63,8 @@ pub struct LiveNdi {
     ndi: Option<Arc<NdiShared>>,
     feed: Arc<Feed>,
     now: Mutex<(NdiItem, Shows)>,
-    /// When VBAN sound came last.
-    heard: Mutex<Option<Instant>>,
+    /// The VBAN sound that came.
+    vban: Mutex<Coming>,
 }
 
 impl LiveNdi {
@@ -80,7 +79,7 @@ impl LiveNdi {
             ndi,
             feed,
             now: Mutex::new((settings, Shows::Waiting)),
-            heard: Mutex::default(),
+            vban: Mutex::default(),
         }
     }
 
@@ -95,7 +94,13 @@ impl LiveNdi {
     /// The operator changed the item.
     pub fn set(&self, settings: NdiItem) {
         self.feed.set_gain(settings.gain_db);
-        self.with(|now| now.0 = settings);
+        let vban = settings.vban.clone();
+        let before = self
+            .with(|now| std::mem::replace(&mut now.0, settings))
+            .vban;
+        if before != vban {
+            *self.coming() = Coming::default();
+        }
     }
 
     pub fn settings(&self) -> NdiItem {
@@ -106,17 +111,22 @@ impl LiveNdi {
         self.with(|now| now.1)
     }
 
-    /// VBAN sound that began at `at_100ns` came.
-    pub fn heard(&self, at_100ns: i64, samples: Vec<f32>, now: Instant) {
-        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
-        self.feed.heard(at_100ns, samples);
+    fn coming(&self) -> MutexGuard<'_, Coming> {
+        self.vban.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A packet came on `port`.
+    pub fn packet(&self, port: u16, packet: &[u8], sender: Ipv4Addr, now: Instant) {
+        let vban = self.settings().vban.filter(|vban| vban.port == port);
+        let sound = vban.and_then(|vban| self.coming().take(&vban, packet, sender, now));
+        if let Some((at_100ns, samples)) = sound {
+            self.feed.heard(at_100ns, samples);
+        }
     }
 
     /// Its sound is a VBAN stream's, and none comes.
     pub fn is_quiet(&self, now: Instant) -> bool {
-        let heard = *self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-        self.settings().vban.is_some()
-            && heard.is_none_or(|at| now.saturating_duration_since(at) > QUIET)
+        self.settings().vban.is_some() && self.coming().is_quiet(now)
     }
 
     fn note(&self, shows: Shows) {
@@ -137,17 +147,19 @@ impl LiveNdi {
         let follow = self.ndi.as_ref();
         let follow = follow.map(crate::playback::ndi_runtime::holders::input_follow);
         Pictures::by("paced-ndi-item", move |shared| {
-            let _vban = VbanIn::start(self.clone());
             receive(shared, &self, place, follow);
         })
     }
 }
 
 /// The thread's body.
-fn receive(shared: &Shared, live: &LiveNdi, place: Place, follow: Option<InputFollow>) {
+fn receive(shared: &Shared, live: &Arc<LiveNdi>, place: Place, follow: Option<InputFollow>) {
+    let mut vban = VbanIn::new(live.clone());
     let mut receiving = Receiving::new(live, place, follow);
     let mut asked = Instant::now();
     loop {
+        // Also while paused: the port is shared, so it is in nobody's way.
+        vban.follow();
         match shared.asked_within(REST) {
             Ask::Asked => asked = Instant::now(),
             Ask::None => {

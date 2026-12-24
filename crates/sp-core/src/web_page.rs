@@ -103,7 +103,7 @@ impl WebPageError {
             Self::Size => "Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.",
             Self::Zoom => "Zväčšenie je 25 až 500 %.",
             Self::Gain => "Hlasitosť je −30 až +12 dB.",
-            Self::Css => "CSS má najviac 8000 znakov.",
+            Self::Css => "CSS má najviac 8000 znakov a nesmie obsahovať @import.",
         }
     }
 }
@@ -126,7 +126,9 @@ impl WebPage {
         }
         let css = self.css.trim().to_string();
         let typed = |c: char| !c.is_control() || c.is_whitespace();
-        if css.chars().count() > MAX_CSS_CHARS || !css.chars().all(typed) {
+        // A sheet that is made by a script leaves an import out without a word.
+        let imports = css.to_ascii_lowercase().contains("@import");
+        if css.chars().count() > MAX_CSS_CHARS || !css.chars().all(typed) || imports {
             return Err(WebPageError::Css);
         }
         Ok(Self { url, css, ..self })

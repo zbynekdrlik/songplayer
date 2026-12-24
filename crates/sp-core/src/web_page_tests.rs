@@ -146,6 +146,7 @@ fn the_css_is_trimmed_and_has_a_length() {
     assert_eq!(of(&longest), Ok(longest.clone()));
     assert_eq!(of(&format!("{longest}b")), Err(WebPageError::Css));
     assert_eq!(of("a\0b"), Err(WebPageError::Css));
+    assert_eq!(of("@Import url(x);"), Err(WebPageError::Css));
 }
 
 #[test]

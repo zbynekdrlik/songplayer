@@ -1209,7 +1209,7 @@ function presWebPage(body, res) {
   }
   if (!Number.isInteger(page.zoom_percent) || page.zoom_percent < 25 || page.zoom_percent > 500) return refuse("Zväčšenie je 25 až 500 %.");
   if (!(page.gain_db >= -30 && page.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
-  if (page.css.trim().length > 8000) return refuse("CSS má najviac 8000 znakov.");
+  if (page.css.trim().length > 8000 || /@import/i.test(page.css)) return refuse("CSS má najviac 8000 znakov a nesmie obsahovať @import.");
   return { ...page, url: url.href, css: page.css.trim() };
 }
 app.post("/api/v1/presentations/:id/web-pages", (req, res) => {

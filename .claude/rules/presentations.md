@@ -357,7 +357,8 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   `LET_GO`. A receiver held there blocks the runtime's change to a new address,
   and `SP-program` with it.
 - With `vban` its sound is a VBAN stream's (`playback/vban_in.rs`, UDP, 48 kHz
-  PCM only); without a source it is that sound over black. Two items that
-  play at once cannot share a port: the second stays silent and tries again.
+  PCM only); without a source it is that sound over black. A port has ONE
+  socket for all its items: a paused item keeps its place there, and a socket
+  of its own would leave the item on program silent.
 - `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
   an edit reaches it through the PUT handler at once.

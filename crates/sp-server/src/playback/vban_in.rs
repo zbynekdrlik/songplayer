@@ -1,12 +1,13 @@
-//! #415: a VBAN stream as the sound of an NDI item (`ndi_item`). A thread of
-//! its own reads the packets into the item's `Feed`; the page producer's sound
-//! stage takes the sender's clock from there. The other direction is
-//! `vban_out`, the packet's layout is described in `vban_packet`.
+//! #415: a VBAN stream as the sound of an NDI item (`ndi_item`). One thread a
+//! port reads the packets into the `Feed` of each item that names the port;
+//! the page producer's sound stage takes the sender's clock from there. The
+//! other direction is `vban_out`, the packet's layout is described in
+//! `vban_packet`.
 
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use sp_core::ndi_item::VbanSound;
@@ -18,7 +19,7 @@ use crate::playback::vban_packet::{
     VBAN_STREAM_NAME_LEN,
 };
 
-/// So long a read waits; then the thread looks at the settings again.
+/// So long a read waits; then the thread looks who is there.
 const LOOK: Duration = Duration::from_millis(100);
 /// A port that could not be opened is tried again after this.
 const RETRY: Duration = Duration::from_millis(500);
@@ -81,26 +82,116 @@ pub fn read(packet: &[u8], stream: &str) -> Read {
     Read::Sound(sound.map(|s| if s.is_finite() { s } else { 0.0 }).collect())
 }
 
-/// The listener of one live item; it ends when this is dropped.
+/// So long without a packet and the sound does not come.
+const QUIET: Duration = Duration::from_secs(2);
+
+/// The sound of an item's stream, as it comes.
+#[derive(Default)]
+pub struct Coming {
+    /// Who sends it, and when last. Two senders of one name would be heard as
+    /// pieces of both.
+    from: Option<(Ipv4Addr, Instant)>,
+    frames: i64,
+    told: bool,
+}
+
+impl Coming {
+    /// The sound of `packet` and when it begins (100 ns), when it is `vban`'s.
+    pub fn take(
+        &mut self,
+        vban: &VbanSound,
+        packet: &[u8],
+        sender: Ipv4Addr,
+        now: Instant,
+    ) -> Option<(i64, Vec<f32>)> {
+        let named = vban.from.is_empty() || vban.from.parse() == Ok(sender);
+        let another = self.from.is_some_and(|(from, _)| from != sender) && !self.is_quiet(now);
+        if !named || another {
+            return None;
+        }
+        match read(packet, &vban.stream) {
+            Read::Other => None,
+            Read::Unreadable => {
+                once(&mut self.told, || {
+                    let format = &packet[4..8];
+                    warn!(?vban, ?format, "vban in: only 48 kHz PCM is read - silent");
+                });
+                None
+            }
+            Read::Sound(samples) => {
+                self.from = Some((sender, now));
+                let at_100ns = self.frames * 10_000_000 / VBAN_SAMPLE_RATE_HZ;
+                self.frames += (samples.len() / VBAN_CHANNELS) as i64;
+                Some((at_100ns, samples))
+            }
+        }
+    }
+
+    pub fn is_quiet(&self, now: Instant) -> bool {
+        let last = self.from.map(|(_, at)| at);
+        last.is_none_or(|at| now.saturating_duration_since(at) > QUIET)
+    }
+}
+
+/// Who listens on which port, and the ports that have their thread. A port
+/// has one socket for all its items: one that is paused, or that ends as the
+/// next one begins, takes the sound from no other.
+#[derive(Default)]
+struct Ports {
+    items: Vec<(u16, Arc<LiveNdi>)>,
+    open: BTreeSet<u16>,
+}
+
+static PORTS: Mutex<Ports> = Mutex::new(Ports {
+    items: Vec::new(),
+    open: BTreeSet::new(),
+});
+
+fn ports() -> MutexGuard<'static, Ports> {
+    PORTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One live item's place on the port it names; free when this is dropped.
 pub struct VbanIn {
-    stop: Arc<AtomicBool>,
+    live: Arc<LiveNdi>,
+    port: Option<u16>,
 }
 
 impl VbanIn {
-    pub fn start(live: Arc<LiveNdi>) -> Self {
-        let stop = Arc::<AtomicBool>::default();
-        let stopped = stop.clone();
-        let thread = std::thread::Builder::new().name("vban-in".to_string());
-        if let Err(e) = thread.spawn(move || listen(&live, &stopped)) {
-            warn!(%e, "vban in: no thread - the item stays silent");
+    pub fn new(live: Arc<LiveNdi>) -> Self {
+        Self { live, port: None }
+    }
+
+    /// Listen where the item's settings say now.
+    pub fn follow(&mut self) {
+        self.listen_on(self.live.settings().vban.map(|vban| vban.port));
+    }
+
+    fn listen_on(&mut self, port: Option<u16>) {
+        if self.port == port {
+            return;
         }
-        Self { stop }
+        let mut ports = ports();
+        let mine = |(_, live): &(u16, Arc<LiveNdi>)| Arc::ptr_eq(live, &self.live);
+        ports.items.retain(|item| !mine(item));
+        self.port = port;
+        let Some(port) = port else {
+            return;
+        };
+        ports.items.push((port, self.live.clone()));
+        if ports.open.insert(port) {
+            let thread = std::thread::Builder::new().name(format!("vban-in-{port}"));
+            if let Err(e) = thread.spawn(move || listen(port)) {
+                ports.open.remove(&port);
+                warn!(%e, port, "vban in: no thread - the item stays silent");
+            }
+        }
     }
 }
 
 impl Drop for VbanIn {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.listen_on(None);
     }
 }
 
@@ -118,71 +209,58 @@ fn once(told: &mut bool, log: impl FnOnce()) {
     }
 }
 
+/// The thread of `port`: it ends with the last item there.
+fn listen(port: u16) {
+    let mut socket = None;
+    let mut told = false;
+    // The longest there is: Windows fails a read that is too short.
+    let mut packet = vec![0u8; 65_535];
+    loop {
+        let items: Vec<_> = {
+            let mut ports = ports();
+            let here = ports.items.iter().filter(|(on, _)| *on == port);
+            let items: Vec<_> = here.map(|(_, live)| live.clone()).collect();
+            if items.is_empty() {
+                // Free before the next thread of the port may begin.
+                drop(socket.take());
+                ports.open.remove(&port);
+                return;
+            }
+            items
+        };
+        let Some(open) = &socket else {
+            match open(port) {
+                Ok(new) => {
+                    info!(port, "vban in: listening");
+                    socket = Some(new);
+                }
+                Err(e) => {
+                    once(&mut told, || {
+                        warn!(%e, port, "vban in: the port is not free - trying again");
+                    });
+                    std::thread::sleep(RETRY);
+                }
+            }
+            continue;
+        };
+        match open.recv_from(&mut packet) {
+            Ok((len, SocketAddr::V4(sender))) => {
+                for live in items {
+                    live.packet(port, &packet[..len], *sender.ip(), Instant::now());
+                }
+            }
+            Ok(_) => {}
+            Err(e) => nothing(&e),
+        }
+    }
+}
+
 /// No packet: none came in time, or the socket failed.
 #[cfg_attr(test, mutants::skip)] // a socket that fails cannot be made here
 fn nothing(e: &std::io::Error) {
     if ![ErrorKind::WouldBlock, ErrorKind::TimedOut].contains(&e.kind()) {
         warn!(%e, "vban in: a read failed");
         std::thread::sleep(LOOK);
-    }
-}
-
-/// The thread's body: whatever stream the item names now.
-fn listen(live: &LiveNdi, stop: &AtomicBool) {
-    let mut told = false;
-    while !stop.load(Ordering::Relaxed) {
-        let Some(vban) = live.settings().vban else {
-            std::thread::sleep(LOOK);
-            continue;
-        };
-        match open(vban.port) {
-            Ok(socket) => {
-                told = false;
-                info!(?vban, "vban in: listening");
-                hear(&socket, &vban, live, stop);
-            }
-            Err(e) => {
-                // The item before this one may hold it for a moment.
-                once(&mut told, || {
-                    warn!(%e, port = vban.port, "vban in: the port is not free - trying again");
-                });
-                std::thread::sleep(RETRY);
-            }
-        }
-    }
-}
-
-/// Take `vban`'s sound from `socket` until the item names another one.
-fn hear(socket: &UdpSocket, vban: &VbanSound, live: &LiveNdi, stop: &AtomicBool) {
-    let from: Option<Ipv4Addr> = vban.from.parse().ok();
-    let mut packet = [0u8; 2_048];
-    let (mut frames, mut told) = (0i64, false);
-    while !stop.load(Ordering::Relaxed) && live.settings().vban.as_ref() == Some(vban) {
-        let (len, sender) = match socket.recv_from(&mut packet) {
-            Ok((len, SocketAddr::V4(sender))) => (len, *sender.ip()),
-            Ok(_) => continue,
-            Err(e) => {
-                nothing(&e);
-                continue;
-            }
-        };
-        if from.is_some_and(|from| from != sender) {
-            continue;
-        }
-        match read(&packet[..len], &vban.stream) {
-            Read::Other => {}
-            Read::Unreadable => {
-                once(&mut told, || {
-                    let format = &packet[4..8];
-                    warn!(?vban, ?format, "vban in: only 48 kHz PCM is read - silent");
-                });
-            }
-            Read::Sound(samples) => {
-                let at_100ns = frames * 10_000_000 / VBAN_SAMPLE_RATE_HZ;
-                frames += (samples.len() / VBAN_CHANNELS) as i64;
-                live.heard(at_100ns, samples, Instant::now());
-            }
-        }
     }
 }
 

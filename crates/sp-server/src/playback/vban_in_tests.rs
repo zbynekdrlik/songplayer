@@ -89,22 +89,35 @@ fn free_port() -> u16 {
     socket.local_addr().unwrap().port()
 }
 
-struct Rig {
-    live: Arc<LiveNdi>,
+fn stream(stream: &str, from: &str, port: u16) -> VbanSound {
+    VbanSound {
+        stream: stream.to_string(),
+        from: from.to_string(),
+        port,
+    }
+}
+
+fn listener(vban: VbanSound) -> (Arc<LiveNdi>, VbanIn) {
+    let live = Arc::new(LiveNdi::new(1, item(Some(vban)), None));
+    let mut vban = VbanIn::new(live.clone());
+    vban.follow();
+    (live, vban)
+}
+
+/// Our own sender.
+struct Sender {
     out: UdpSocket,
     encoder: VbanEncoder,
 }
 
-impl Rig {
-    fn new(vban: VbanSound) -> (Self, VbanIn) {
-        let live = Arc::new(LiveNdi::new(1, item(Some(vban)), None));
-        let listener = VbanIn::start(live.clone());
+impl Sender {
+    fn new() -> Self {
         let out = UdpSocket::bind("127.0.0.1:0").unwrap();
         let encoder = VbanEncoder::default();
-        (Self { live, out, encoder }, listener)
+        Self { out, encoder }
     }
 
-    /// Our own sender's packets of one block at `level`.
+    /// One block at `level`.
     fn send(&mut self, stream: &str, port: u16, level: f32) {
         let fmt = VbanFormat::PROGRAM;
         let mut packets = crate::playback::vban_packet::empty_packets(fmt);
@@ -117,14 +130,20 @@ impl Rig {
         }
     }
 
-    /// Send until sound of `level` came.
-    fn until_heard(&mut self, stream: &str, port: u16, level: f32) -> Vec<(i64, Vec<f32>)> {
-        let end = Instant::now() + Duration::from_secs(10);
+    /// Send until `live` heard sound of `level`.
+    fn until_heard(
+        &mut self,
+        live: &LiveNdi,
+        stream: &str,
+        port: u16,
+        level: f32,
+    ) -> Vec<(i64, Vec<f32>)> {
+        let end = Instant::now() + Duration::from_secs(20);
         loop {
             assert!(Instant::now() < end, "{stream} was not heard");
             self.send(stream, port, level);
             std::thread::sleep(Duration::from_millis(5));
-            let mut came = self.live.feed().take_sound();
+            let mut came = live.feed().take_sound();
             came.retain(|(_, samples)| (samples[0] - level).abs() < 1e-4);
             if !came.is_empty() {
                 return came.into();
@@ -133,57 +152,83 @@ impl Rig {
     }
 }
 
-fn stream(stream: &str, from: &str, port: u16) -> VbanSound {
-    VbanSound {
-        stream: stream.to_string(),
-        from: from.to_string(),
-        port,
-    }
-}
-
-#[test]
-fn the_items_stream_is_heard_and_a_change_goes_to_another() {
-    let (first, second) = (free_port(), free_port());
-    let (mut rig, listener) = Rig::new(stream("cg", "127.0.0.1", first));
-    assert!(rig.live.is_quiet(Instant::now()), "nothing came yet");
-    let came = rig.until_heard("cg", first, 0.5);
-    assert_eq!(came[0].1.len(), 400, "200 frames a packet");
-    // The last packet of our block began 7 packets after its first.
-    let frame = |at_100ns: i64| (at_100ns * 48_000 + 5_000_000) / 10_000_000;
-    assert_eq!(frame(came[0].0) % 200, 0);
-    assert_eq!(frame(came[7].0) - frame(came[0].0), 1_400);
-    let now = Instant::now();
-    assert!(!rig.live.is_quiet(now));
-    assert!(rig.live.is_quiet(now + Duration::from_secs(3)));
-
-    rig.live.set(item(Some(stream("b", "", second))));
-    rig.until_heard("b", second, 0.25);
-
-    // Another sender's address: nothing.
-    rig.live.set(item(Some(stream("b", "10.9.8.7", second))));
-    std::thread::sleep(LOOK * 3);
-    rig.live.feed().take_sound();
-    for _ in 0..20 {
-        rig.send("b", second, 0.25);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(rig.live.feed().take_sound().is_empty());
-
-    // The end of the listener frees the port.
-    drop(listener);
-    let end = Instant::now() + Duration::from_secs(10);
-    while UdpSocket::bind(("0.0.0.0", second)).is_err() {
+fn until_free(port: u16) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while UdpSocket::bind(("0.0.0.0", port)).is_err() {
         assert!(Instant::now() < end, "the port stays taken");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
+fn the_items_stream_is_heard_and_a_change_goes_to_another() {
+    let (first, second) = (free_port(), free_port());
+    let mut sender = Sender::new();
+    let (live, mut vban) = listener(stream("cg", "127.0.0.1", first));
+    let came = sender.until_heard(&live, "cg", first, 0.5);
+    assert_eq!(came[0].1.len(), 400, "200 frames");
+
+    live.set(item(Some(stream("b", "", second))));
+    vban.follow();
+    sender.until_heard(&live, "b", second, 0.25);
+    until_free(first);
+    live.set(item(None));
+    vban.follow();
+    until_free(second);
+}
+
+/// A paused item, or the one before, takes the sound from no other.
+#[test]
+fn items_share_a_port() {
+    let port = free_port();
+    let mut sender = Sender::new();
+    let (paused, first) = listener(stream("cg", "", port));
+    sender.until_heard(&paused, "cg", port, 0.5);
+    let (live, second) = listener(stream("cg", "", port));
+    let (other, third) = listener(stream("b", "", port));
+    sender.until_heard(&live, "cg", port, 0.25);
+    sender.until_heard(&paused, "cg", port, 0.25);
+    assert!(other.feed().take_sound().is_empty(), "not its stream");
+    sender.until_heard(&other, "b", port, 0.75);
+    drop((first, third));
+    sender.until_heard(&live, "cg", port, 0.5);
+    drop(second);
+    until_free(port);
+}
+
+#[test]
 fn a_taken_port_is_tried_again() {
     let port = free_port();
     let taken = UdpSocket::bind(("0.0.0.0", port)).unwrap();
-    let (mut rig, _listener) = Rig::new(stream("cg", "", port));
+    let (live, _vban) = listener(stream("cg", "", port));
     std::thread::sleep(LOOK);
     drop(taken);
-    rig.until_heard("cg", port, 0.5);
+    Sender::new().until_heard(&live, "cg", port, 0.5);
+}
+
+#[test]
+fn one_sender_is_heard_until_it_is_quiet() {
+    let [a, b] = [1, 2].map(|n| Ipv4Addr::new(10, 0, 0, n));
+    let good = packet(3, 2, 2, 1, &[0, 0x40, 0, 0x40, 0, 0x40, 0, 0x40]);
+    let any = stream("cg", "", 1);
+    let start = Instant::now();
+    let mut coming = Coming::default();
+    assert!(coming.is_quiet(start));
+    // Another stream's sender is nobody.
+    assert_eq!(coming.take(&stream("x", "", 1), &good, b, start), None);
+    let mut at = |sender, ms: u64| {
+        let now = start + Duration::from_millis(ms);
+        let came = coming.take(&any, &good, sender, now);
+        (came.map(|(at, _)| at), coming.is_quiet(now + QUIET))
+    };
+    assert_eq!(at(a, 0), (Some(0), false));
+    assert_eq!(at(a, 10), (Some(416), false));
+    assert_eq!(at(b, 2_010), (None, true), "a is not quiet yet");
+    assert_eq!(at(b, 2_011), (Some(833), false));
+    assert_eq!(at(a, 2_012).0, None);
+
+    let mut coming = Coming::default();
+    let from_b = stream("cg", "10.0.0.2", 1);
+    assert_eq!(coming.take(&from_b, &good, a, start), None);
+    assert!(coming.take(&from_b, &good, b, start).is_some());
 }
