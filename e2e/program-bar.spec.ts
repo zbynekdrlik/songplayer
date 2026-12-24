@@ -43,7 +43,7 @@ const cut = (page: Page, id: number) => bar(page).locator(`[data-testid="program
 const background = (b: Locator) => b.evaluate((el) => getComputedStyle(el).backgroundColor);
 const lastCut = async (page: Page) => (await (await page.request.get("/__mock/program-last-cut")).json()).body;
 
-/** Serve the size of a real node: 11 playlists, 3 presentations, OBS manuál and
+/** Serve the size of a real node: 11 playlists, 3 presentations and
  *  the share, `source` on program. */
 async function realNode(page: Page, source: () => number) {
   const music = ["Dabing", "yt90s", "ytfast", "ytkids", "ytlive", "ytpresence", "ytslow", "ytvianoce", "ytwarmup"];
@@ -61,9 +61,8 @@ async function realNode(page: Page, source: () => number) {
   await page.route("**/api/v1/program", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    const input = { ...body.input, enabled: true, source: "CG-OBS (manual)" };
     const share = { ...body.share, connected: true, sharer: "Chrome" };
-    await route.fulfill({ response, json: { ...body, source: source(), cut_refused: [], input, share } });
+    await route.fulfill({ response, json: { ...body, source: source(), cut_refused: [], share } });
   });
 }
 

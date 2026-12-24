@@ -86,7 +86,7 @@ test("too few pictures fail, exactly the minimum passes", () => {
 
 test("the gate never starts while the program is on the share, or unknown", () => {
   for (const source of [-3, undefined, null, "-3"]) expect(() => assertOffProgram(source)).toThrow(/hall/);
-  for (const source of [-2, -1, 7]) assertOffProgram(source);
+  for (const source of [-2, 7]) assertOffProgram(source);
 });
 
 const never = () => new Promise<number>(() => {});

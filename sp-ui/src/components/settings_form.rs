@@ -1,8 +1,6 @@
-//! Settings form for OBS, Gemini, paid AI (#229 item C), dub, the NDI input
-//! "OBS manuál" (#212; #410 deleted the Companion remote control's
-//! fieldset with the facade), the program transition (#215; #221 L5
-//! deleted the OBS follow and the "podľa OBS" transition), the program's
-//! Spout outputs (#239: `SP-program-MAX` and `SP-program`), the downloads'
+//! Settings form for OBS, Gemini, paid AI (#229 item C), dub, the program
+//! transition (#215; #221 L5 deleted the OBS follow and the "podľa OBS"
+//! transition), the program's Spout outputs (#239: `SP-program-MAX` and `SP-program`), the downloads'
 //! cap, GPU decoding and the 4K upgrade (#223 S13, `video_settings.rs`; #317:
 //! the GPU's clocks held while video plays) and cache configuration. #233: #210's VBAN fieldset moved to "Zvukové výstupy"
 //! (`audio_outputs.rs`, the output list), which saves its own two settings;
@@ -113,9 +111,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     let cache_dir = RwSignal::new(String::new());
     let dub_voice = RwSignal::new(config::DEFAULT_DUB_VOICE.to_string());
     let dub_model = RwSignal::new(config::DEFAULT_DUB_MODEL.to_string());
-    // #212: the NDI input "OBS manuál" (off by default, no source).
-    let ndi_input_enabled = RwSignal::new(false);
-    let ndi_input_source = RwSignal::new(String::new());
     // #215: the program transition (a fade by default).
     let transition_mode = RwSignal::new("fade".to_string());
     let transition_ms = RwSignal::new(config::DEFAULT_PROGRAM_TRANSITION_MS.to_string());
@@ -180,13 +175,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             &settings,
             config::SETTING_DUB_MODEL,
             config::DEFAULT_DUB_MODEL,
-        ));
-        ndi_input_enabled
-            .set(setting_value(&settings, config::SETTING_NDI_INPUT_ENABLED, "false") == "true");
-        ndi_input_source.set(setting_value(
-            &settings,
-            config::SETTING_NDI_INPUT_SOURCE,
-            "",
         ));
         transition_mode.set(transition_choice(&setting_value(
             &settings,
@@ -277,14 +265,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         settings.insert(config::SETTING_CACHE_DIR.to_string(), cache_dir.get());
         settings.insert(config::SETTING_DUB_VOICE.to_string(), dub_voice.get());
         settings.insert(config::SETTING_DUB_MODEL.to_string(), dub_model.get());
-        settings.insert(
-            config::SETTING_NDI_INPUT_ENABLED.to_string(),
-            ndi_input_enabled.get().to_string(),
-        );
-        settings.insert(
-            config::SETTING_NDI_INPUT_SOURCE.to_string(),
-            ndi_input_source.get().trim().to_string(),
-        );
         // #405: dcontroller sets the transition too, so the kind and the
         // length each go only when changed here.
         let (loaded_kind, loaded_ms) = store.settings.with_untracked(|s| {
@@ -481,32 +461,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
                             data-testid="settings-dub-model"
                             prop:value=move || dub_model.get()
                             on:input=move |ev| dub_model.set(event_target_value(&ev))
-                        />
-                    </label>
-                </fieldset>
-            </SettingsCat>
-
-            <SettingsCat key="inputs">
-                <fieldset data-testid="settings-ndi-input">
-                    <legend>"Vstup NDI „OBS manuál“"</legend>
-                    <label>
-                        <input
-                            type="checkbox"
-                            data-testid="settings-ndi-input-enabled"
-                            prop:checked=move || ndi_input_enabled.get()
-                            on:change=move |ev| ndi_input_enabled.set(event_target_checked(&ev))
-                        />
-                        "Prijímať zdroj NDI a ponúknuť ho na program"
-                    </label>
-                    <label>
-                        "Zdroj NDI (STROJ (stream))"
-                        <input
-                            type="text"
-                            autocomplete="off"
-                            data-testid="settings-ndi-input-source"
-                            placeholder="CG-OBS (manual)"
-                            prop:value=move || ndi_input_source.get()
-                            on:input=move |ev| ndi_input_source.set(event_target_value(&ev))
                         />
                     </label>
                 </fieldset>

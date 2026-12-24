@@ -15,8 +15,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
 use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL, PROGRAM_SHARE_ID,
-    PROGRAM_SHARE_LABEL,
+    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL,
 };
 use sp_core::program_refusal::{cut_button_title, refusal_text};
 use wasm_bindgen::JsCast;
@@ -42,9 +41,6 @@ pub struct ProgramState {
     /// carries its standby black).
     #[serde(default)]
     pub source: Option<i64>,
-    /// #212: the NDI input's state.
-    #[serde(default)]
-    pub input: ProgramInput,
     /// #360: the screen share's state.
     #[serde(default)]
     pub share: ProgramShare,
@@ -129,17 +125,6 @@ impl ProgramTransition {
     }
 }
 
-/// The part of `GET /api/v1/program` → `input` the program bar renders.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct ProgramInput {
-    /// The input is enabled in Nastavenia.
-    #[serde(default)]
-    pub enabled: bool,
-    /// The configured NDI source name (empty = nothing to receive).
-    #[serde(default)]
-    pub source: String,
-}
-
 /// The part of `GET /api/v1/program` → `share` the program bar renders.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct ProgramShare {
@@ -153,19 +138,11 @@ pub struct ProgramShare {
     pub airplay: Option<sp_core::screen_share_airplay::AirplayStatus>,
 }
 
-impl ProgramInput {
-    /// A program source: enabled with a source name (the server's cut rule).
-    pub fn is_source(&self) -> bool {
-        self.enabled && !self.source.trim().is_empty()
-    }
-}
-
-/// The on-program source's name: a playlist's name, the NDI input's,
-/// Blank's or the share's label, `#<id>` for a playlist not listed, "nič"
+/// The on-program source's name: a playlist's name, Blank's or the
+/// share's label, `#<id>` for a playlist not listed, "nič"
 /// for nothing selected. One rule for the program bar and `/zdielat`.
 pub fn source_name(source: Option<i64>, playlists: &[sp_core::models::Playlist]) -> String {
     match source {
-        Some(PROGRAM_INPUT_ID) => PROGRAM_INPUT_LABEL.to_string(),
         Some(PROGRAM_BLANK_ID) => PROGRAM_BLANK_LABEL.to_string(),
         Some(PROGRAM_SHARE_ID) => PROGRAM_SHARE_LABEL.to_string(),
         Some(id) => playlists

@@ -45,10 +45,10 @@ test.describe("PP's preview gate opens the card on program (#266)", () => {
   });
 
   test("nothing on program is the operator's branch, never a failure — no scene is switched", () => {
-    const program = classifyProgram("OBS manuál", [], ROWS);
+    const program = classifyProgram("Zdieľanie NB", [], ROWS);
     const got = previewTarget(program, [health(7, "Paused", "Playing")]);
     expect("none" in got && got.none).toContain(
-      "nothing is on SongPlayer's program (scene OBS manuál)",
+      "nothing is on SongPlayer's program (scene Zdieľanie NB)",
     );
     expect("error" in got).toBe(false);
   });

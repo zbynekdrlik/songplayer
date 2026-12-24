@@ -49,7 +49,7 @@ test.describe("SP-program dark gate logic (#127, #221)", () => {
       degraded_reason: null,
       discoverable: "discoverable",
     });
-    expect(programReceiverVerdict(program(-1, 1)).ok, "OBS manuál on program").toBe(true);
+    expect(programReceiverVerdict(program(-3, 1)).ok, "the screen share on program").toBe(true);
   });
 
   test("fails a program with zero receivers (the #127 dark output)", () => {

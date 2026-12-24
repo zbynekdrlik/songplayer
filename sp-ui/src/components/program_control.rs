@@ -12,9 +12,8 @@
 //!
 //! The state, the cut and the button are `program.rs`'s.
 //!
-//! The sources: the playlists and the presentations by name; #212 the NDI
-//! input "OBS manuál" while it is enabled with a source name; #360 the screen
-//! share while a sharer is connected; #245 Blank, always, last.
+//! The sources: the playlists and the presentations by name; #360 the
+//! screen share while a sharer is connected; #245 Blank, always, last.
 //!
 //! #215: the "Prechod" line shows the transition every cut uses (a crossfade
 //! of N ms or a hard cut, from Nastavenia or the default) and a running
@@ -28,13 +27,12 @@
 //! (the on-program name), `program-warning`, `program-transition`,
 //! `program-scroll` (the sources but Blank), `program-group-{music,
 //! presentations,other}`, `program-cut` (one per source, `data-playlist-id`
-//! `-1` the input, `-2` Blank, `-3` the share), `program-error`.
+//! `-2` Blank, `-3` the share), `program-error`.
 
 use leptos::html::Div;
 use leptos::prelude::*;
 use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL, PROGRAM_SHARE_ID,
-    PROGRAM_SHARE_LABEL,
+    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL,
 };
 use sp_core::shell;
 use wasm_bindgen::JsCast;
@@ -70,7 +68,6 @@ pub fn ProgramControl() -> impl IntoView {
     };
     let known = told(|_| true);
     let on_air = told(|s| s.source.is_some());
-    let input_on = told(|s| s.input.is_source());
     let share_on = told(|s| s.share.connected);
     let share_title = Memo::new(move |_| {
         let who = program
@@ -167,20 +164,12 @@ pub fn ProgramControl() -> impl IntoView {
                         {cuts(|g: shell::CutGroups| g.presentations)}
                     </div>
                 </Show>
-                <Show when=move || { input_on.get() || share_on.get() }>
+                <Show when=move || share_on.get()>
                     <div class="program-group" data-testid="program-group-other">
                         <span class="program-group-label">"Ostatné"</span>
-                        <Show when=move || input_on.get()>
-                            <CutButton source=PROGRAM_INPUT_ID testid="program-cut" class="program-cut"
-                                title="Strih na program — vstup NDI z OBS">
-                                {PROGRAM_INPUT_LABEL}
-                            </CutButton>
-                        </Show>
-                        <Show when=move || share_on.get()>
-                            <CutButton source=PROGRAM_SHARE_ID testid="program-cut" class="program-cut" title=share_title>
-                                {PROGRAM_SHARE_LABEL}
-                            </CutButton>
-                        </Show>
+                        <CutButton source=PROGRAM_SHARE_ID testid="program-cut" class="program-cut" title=share_title>
+                            {PROGRAM_SHARE_LABEL}
+                        </CutButton>
                     </div>
                 </Show>
             </div>

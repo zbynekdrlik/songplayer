@@ -420,7 +420,6 @@ const settings = {
   dub_voice: "speaker",
   // #233: audio_outputs_stamp / audio_network_rate are absent (an empty list,
   // 48 kHz), as on a box that never had VBAN.
-  // #212: the ndi_input_* keys are absent too (the input is off, no source).
   // #215: the program_* transition keys are absent too (the default 300 ms fade).
   // #229 item C: node_name and paid_ai_enabled are absent too (no node
   // segment, paid AI on).
@@ -1845,8 +1844,8 @@ let audioFaultsFail = false;
 let audioFaultsNow = null;
 const AUDIO_LIVE = [
   ["program", "SP-program"],
-  // Lane 1's NDI input path ("OBS manuál"), which runs on every box with the SDK.
-  ["input", "OBS manuál"],
+  // The screen share's path: its thread runs on every box.
+  ["input:share", "Zdieľanie NB"],
   ["pipeline:1", "SP-worship"],
   ["out:out-1", "FOH"],
   ["out:out-2", "Waves SoundGrid"],
@@ -3672,47 +3671,6 @@ function mockOutputs() {
   });
 }
 
-// #212: the NDI input "OBS manuál" — `MACHINE (stream)` → `stream`, like
-// the server's `extract_ndi_stream_name`.
-function ndiStreamName(full) {
-  const open = full.indexOf(" (");
-  if (full.endsWith(")") && open >= 0 && full.length - 1 > open + 2) {
-    return full.slice(open + 2, full.length - 1);
-  }
-  return full;
-}
-function ndiInputEnabled() {
-  return settings.ndi_input_enabled === "true";
-}
-// Mirrors `NdiInputStatus`, from the stored settings like the real API.
-function inputBody() {
-  const source = (settings.ndi_input_source || "").trim();
-  return {
-    id: -1,
-    label: "OBS manuál",
-    enabled: ndiInputEnabled(),
-    running: false,
-    connected: false,
-    source,
-    stream: ndiStreamName(source),
-    frames_received: 0,
-    video_repeats: 0,
-    video_drops: 0,
-    no_source_boundaries: 0,
-    unsupported_boundaries: 0,
-    boundaries: 0,
-    resyncs: 0,
-    relatches: 0,
-    connects_pending: 0,
-    last_connect_ms: null,
-    last_close_ms: null,
-    audio_queue_depth: 0,
-    last_frame_size: null,
-    format: null,
-    frame_rate: null,
-    visible_sources: [],
-  };
-}
 // #360: the screen share — mirrors `ShareStatus` (`sp_core::screen_share`)
 // from the mock's one share socket: a hello starts the session, every binary
 // frame is counted by kind (`GET /__mock/share-stats`), a closed socket ends
@@ -3775,17 +3733,11 @@ app.post("/__mock/share-reset", (_req, res) => {
 });
 
 app.get("/api/v1/program", (_req, res) => {
-  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
+  res.json({ ...programBody(), share: shareBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
   const source = Number(req.body?.source);
-  if (source === -1) {
-    // #212: the NDI input is a source only while it is enabled with a source.
-    if (!ndiInputEnabled() || (settings.ndi_input_source || "").trim() === "") {
-      res.status(404).send("the NDI input is disabled or has no source");
-      return;
-    }
-  } else if (source === -3) {
+  if (source === -3) {
     // #360: the screen share is a source only while a sharer is connected.
     if (!shareSession) {
       res.status(404).send("nobody shares a screen");
@@ -3801,7 +3753,7 @@ app.post("/api/v1/program/cut", (req, res) => {
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
   // refused (409) and nothing changes.
-  const refusal = source === -1 || source === -2 || source === -3 ? null : cutRefusal(source);
+  const refusal = source === -2 || source === -3 ? null : cutRefusal(source);
   if (refusal !== null) {
     res.status(409).json({ reason: refusal, error: CUT_REFUSAL_TEXT[refusal] });
     return;
@@ -3816,7 +3768,7 @@ app.post("/api/v1/program/cut", (req, res) => {
     };
     if (playingOffAir.delete(source)) broadcastPlaybackState(source, "Playing", "Playing");
   }
-  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
+  res.json({ ...programBody(), share: shareBody() });
 });
 // #147: mirrors `GET /api/v1/program/trace` (`playback::program_trace::
 // TraceAnswer`): the mock runs no SP-program sender, so the trace holds no

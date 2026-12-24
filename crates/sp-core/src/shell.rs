@@ -80,14 +80,13 @@ pub fn song_matches(query: &str, title: &str, artist: &str) -> bool {
 
 /// #248 Nastavenia's categories (mockup v2), in the left column's order:
 /// the key (`/settings#<key>`, the `data-cat` of each block) and its label.
-pub const SETTINGS_CATEGORIES: [(&str, &str); 9] = [
+pub const SETTINGS_CATEGORIES: [(&str, &str); 8] = [
     ("program", "Program a prechody"),
     ("outputs", "Zvukové výstupy"),
     ("playlist-audio", "Zvuk playlistov"),
     ("video", "Video a výstupy Spout"),
     ("ai", "Texty a AI"),
     ("dabing", "Dabing"),
-    ("inputs", "Vstupy (NDI)"),
     ("connections", "Pripojenia (OBS, Resolume)"),
     ("system", "Systém a dáta"),
 ];
