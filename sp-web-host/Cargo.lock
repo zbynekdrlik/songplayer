@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web"
-version = "1.0.0"
+version = "1.1.0-dev.1"
 dependencies = [
  "reqwest",
  "serde",
@@ -1476,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web-host"
-version = "1.0.0"
+version = "1.1.0-dev.1"
 dependencies = [
  "cef",
  "serde_json",
@@ -1488,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web-trial"
-version = "1.0.0"
+version = "1.1.0-dev.1"
 dependencies = [
  "clap",
  "png",
