@@ -168,6 +168,7 @@ The full text of this rule is in `.claude/rules-reference/rust-workspace.md`, wh
 - 1604: A test that asks whether a process-wide wake-up was rung: count it per thread (#392 review)
 - 1614: A log-capture test: never the only registered dispatcher (#229 review round 14)
 - 1630: A paused-clock test that awaits SQLite: hold auto-advance off (#229)
+- 1664: Mutants of one sp-server area in minutes: a small crate of its own (#364)
 
 <!-- rules-split aad97afd 3d19003d 9ce6bc9e d48eb1f0 c5fc4aa7 447037a4 618a4a11 275cc0aa 773aa23c cc976d19 ace8df74 e115e6bb 7b97faa8 2d845f73 7c4ccec4 76a5c1f2 0ec8dc76 -->
 

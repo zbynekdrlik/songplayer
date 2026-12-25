@@ -1660,3 +1660,16 @@ as written (#322, CI 44472799589).** The Windows runner checks text files
 out with CRLF, so `script.contains("…{\n    return …")` passes on Linux and
 fails in Build (Windows). Normalise first
 (`include_str!(…).replace("\r\n", "\n")`) or match one line at a time.
+
+## Mutants of one sp-server area in minutes: a small crate of its own (#364)
+
+sp-server costs about 6 minutes a mutant in CI (256 shards, hours). An area
+that reaches little outside itself can be tried locally first: copy its
+directory into a scratch crate (`mini`) with stubs for the rest (`#[path]`-like
+copies of the two or three `playback/` files, no `sqlx` tasks), path
+dependencies on `sp-core` / `sp-decoder`, then
+`TMPDIR=<scratch> cargo mutants -d mini -j 4 --timeout 60 -- --lib -- <area>`.
+430 mutants took half an hour on 25.12.2026. Skip the area's slow tests in the
+filter, and check by hand a survivor that only a filtered-out test covers.
+A test must never `join()` a server thread without a bound: a mutant that never
+ends hangs the gate.
