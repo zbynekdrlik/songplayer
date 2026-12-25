@@ -406,6 +406,8 @@ async fn a_question_is_told_and_answered_over_the_view() {
     // The longest one passes.
     let most = "😀".repeat(sp_web::protocol::MAX_TEXT);
     say(&mut client, answer(2, json!({"ok": most}))).await;
+    // Refused before the view was told that it is over: it still is told.
+    say(&mut client, answer(2, json!("cancel"))).await;
     assert_eq!(news(&mut client).await, json!({"type": "ask_over"}));
     web.ask_for_test(page, 3, Question::alert("a"));
     assert_eq!(news(&mut client).await["ask"], 3);

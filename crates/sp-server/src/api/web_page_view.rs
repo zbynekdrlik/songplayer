@@ -62,6 +62,9 @@ const MAX_MESSAGE: usize = 32 * 1024;
 /// A hand that is just being given back is waited for without a word: the
 /// same dashboard closes one view and opens the next.
 const QUIET_WAIT: Duration = Duration::from_millis(1_500);
+/// The question told last, when the view may have hidden its box: no question
+/// has the number 0, so the next look tells what is open, or that nothing is.
+const TELL_AGAIN: Option<u64> = Some(0);
 const CLOSED: &str = "Stránka bola zatvorená.";
 
 /// How the view came to be open.
@@ -365,8 +368,7 @@ async fn serve(
                     Ok(Said::Mark(Mark::Answer { ask, answer })) => {
                         if !answer.to(hand, ask) {
                             info!(page = id, "web page: an answer to no open question");
-                            // The view hid its box: what is open is told again.
-                            asked = None;
+                            asked = asked.and(TELL_AGAIN); // the view hid its box
                         }
                     }
                     Ok(Said::Input(input)) => match hand.input(input) {
@@ -378,7 +380,7 @@ async fn serve(
                     // Never the text: it can be a password.
                     Err(_) => {
                         warn!(page = id, "web page: an unknown message was dropped");
-                        asked = None; // it can have been an answer
+                        asked = asked.and(TELL_AGAIN); // it can have been an answer
                     }
                 }
             }
