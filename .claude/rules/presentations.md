@@ -330,6 +330,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   It serves only processes of the host's Job object.
 - `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
   pin needs its own copy (`web-host.yml` compares them).
+  `cef-pin.yml` compares the pin with OBS's newest release every month and
+  opens an issue; a new branch needs its end of support in `SUPPORT_ENDS`
+  (`scripts/cef_pin_check.py`).
 - One plain letter or digit goes to the page as a key press, so its shortcuts
   hear it; all other text is committed (`protocol::stroke`), because the PC's
   keyboard layout has no say in it.
