@@ -2744,7 +2744,7 @@ dependencies = [
 
 [[package]]
 name = "sp-core"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "sp-decoder"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "crossbeam-channel",
  "mutants",
@@ -2767,7 +2767,7 @@ dependencies = [
 
 [[package]]
 name = "sp-gpu"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "cc",
  "mutants",
@@ -2781,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "sp-keeper"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "mutants",
  "serde",
@@ -2793,7 +2793,7 @@ dependencies = [
 
 [[package]]
 name = "sp-ndi"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "libloading",
  "mutants",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "sp-recorder"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "mutants",
  "serde",
@@ -2815,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "sp-server"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2886,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 dependencies = [
  "mutants",
  "reqwest",
