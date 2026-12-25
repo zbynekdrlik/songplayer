@@ -16,6 +16,7 @@ pub mod feed;
 pub mod h264_depay;
 pub mod receiver;
 pub mod rtp;
+pub mod tally;
 pub mod task;
 
 /// The real UxPlay launcher for `bundle` (`None` off Windows).

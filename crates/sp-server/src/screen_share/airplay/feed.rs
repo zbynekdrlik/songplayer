@@ -61,6 +61,7 @@ use tracing::{info, warn};
 
 use super::h264_depay::{Event, Events, H264Depay};
 use super::rtp;
+use super::tally::{CastTally, Losses};
 use crate::screen_share::ShareShared;
 use crate::screen_share::audio_stage::SharePath;
 use crate::screen_share::video::AccessUnit;
@@ -146,6 +147,12 @@ impl SessionTimeline {
     }
 }
 
+/// Sound stamped `ts_us` follows the frames before it, whose end is
+/// `next_us`, but for the stamps' own jitter.
+pub(super) fn follows(ts_us: i64, next_us: i64) -> bool {
+    (ts_us - next_us).abs() * i64::from(AUDIO_RATE) / 1_000_000 < SPLICE_MIN_FRAMES
+}
+
 /// Phone time in units → µs.
 fn to_us(units: i64) -> i64 {
     units * 1_000_000 / UNITS_PER_S
@@ -184,6 +191,8 @@ pub struct Feed {
     audio_ssrc: Option<u32>,
     events: Events,
     samples: Vec<f32>,
+    /// What this cast measured of itself, for the log.
+    tally: CastTally,
     pub counts: FeedCounts,
 }
 
@@ -202,6 +211,7 @@ impl Feed {
             audio_ssrc: None,
             events: Events::default(),
             samples: Vec::new(),
+            tally: CastTally::default(),
             counts: FeedCounts::default(),
         }
     }
@@ -214,6 +224,15 @@ impl Feed {
         self.depay.counts
     }
 
+    fn losses(&self) -> Losses {
+        Losses {
+            filled_frames: self.counts.filled_frames,
+            stale_frames: self.counts.stale_frames,
+            lost_packets: self.depay.counts.lost,
+            relays: self.counts.relays,
+        }
+    }
+
     /// The session, claimed now if there is none.
     fn session(&mut self, now_us: i64) -> Option<u64> {
         if let Some(g) = self.generation {
@@ -221,6 +240,7 @@ impl Feed {
                 return Some(g);
             }
             // Ended from outside (a stop): start afresh.
+            self.tally.end(now_us, self.losses());
             self.generation = None;
         }
         if self
@@ -258,6 +278,7 @@ impl Feed {
                 self.audio_dropped = false;
                 self.video_ssrc = None;
                 self.audio_ssrc = None;
+                self.tally = CastTally::start(now_us, self.losses());
                 Some(g)
             }
             Err(on) => {
@@ -290,6 +311,7 @@ impl Feed {
         self.depay.push(&p, &mut self.events);
         let (ts_us, laid) = self.timeline.stamp(VIDEO_UNITS, p.timestamp, now_us);
         self.note(laid, false);
+        self.tally.video(ts_us, now_us);
         for e in self.events.0.drain(..) {
             let u = match e {
                 Event::Gap => {
@@ -332,8 +354,12 @@ impl Feed {
         self.audio_ssrc = Some(p.ssrc);
         let (ts_us, laid) = self.timeline.stamp(AUDIO_UNITS, p.timestamp, now_us);
         self.note(laid, true);
+        self.tally.audio(ts_us, now_us);
         let frames = (p.payload.len() / FRAME_BYTES) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
+        let joined = self.audio_next.is_some_and(|next| follows(ts_us, next));
+        self.tally
+            .sound(ts_us, frames, i64::from(AUDIO_RATE), joined);
         let Some(next_us) = self.audio_next else {
             let next = ts_us + frame_us(frames);
             return self.push_pcm(g, ts_us, p.payload, next);
@@ -423,11 +449,13 @@ impl Feed {
         let Some(g) = self.generation else {
             return;
         };
+        self.tally.tick(now_us, self.losses());
         if now_us - self.last_packet_us >= IDLE_END_US {
             info!(
                 generation = g,
                 "airplay: no packets for 3 s — share session ended"
             );
+            self.tally.end(now_us, self.losses());
             self.shared.release(g);
             self.generation = None;
         }

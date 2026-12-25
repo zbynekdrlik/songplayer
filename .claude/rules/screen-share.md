@@ -465,6 +465,14 @@ the phone, asked again every 2 s, and the other way round).
   counters every read; `/__mock/settings-next-get {fail, delay_ms}` fails
   or holds the next settings GET (a read-back);
   spec `e2e/share-airplay.spec.ts`.
+- **A real cast measures itself** (`airplay/tally.rs`): guests bring the
+  iPhones, nobody stands by. The box log gets `airplay: measured, a minute of
+  the cast` every minute and `… the whole cast` at the end. `lead_ms` > 0 =
+  the sound arrives later than the picture; the change of the `*_ahead_ms`
+  means over the minutes = the phone's clock against the PC's; `sound_ppm` =
+  its sound clock against its own stamps; the losses count from the cast's
+  start. An end while the phone still mirrors (a new session right after) =
+  the 3 s idle rule met a still, silent screen.
 - **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
   off passes (logged); on needs `running` with a pid that listens on TCP
   7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s,
