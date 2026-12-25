@@ -16,11 +16,20 @@
 //!    sync point that releases the previous frame, after which the buffer may
 //!    be dropped.
 
+use std::time::Duration;
+
 use sp_ndi::{AudioFrame, NdiBackend, NdiSender, PixelFormat};
 
 use crate::playback::fleet_shift::wire_stamp_100ns as wire;
 use crate::playback::frame_buf::{BlackNv12, SharedFrame};
 use crate::playback::wallclock::WallClock;
+
+/// #425: how long the NDI library held the sender's thread, by call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NdiCalls {
+    pub audio: Duration,
+    pub video: Duration,
+}
 
 /// Owns an `NdiSender` plus the previous frame's buffer for the async
 /// double-buffer pattern.
@@ -52,6 +61,8 @@ pub struct FrameSubmitter<B: NdiBackend> {
     wall: WallClock,
     /// #357: pairs submitted with no sender attached (counted, never sent).
     skipped: u64,
+    /// #425: since [`Self::take_calls`].
+    calls: NdiCalls,
     /// #147 standby same-path: the program's NV12 standby black, built ONCE
     /// and handed out by `Arc` clone ([`standby_black_nv12`](Self::standby_black_nv12)).
     /// Declared after `sender`, so the SDK's pointer is released before this
@@ -96,6 +107,7 @@ impl<B: NdiBackend> FrameSubmitter<B> {
             frame_rate_d,
             wall,
             skipped: 0,
+            calls: NdiCalls::default(),
             black_nv12: BlackNv12::default(),
         }
     }
@@ -125,6 +137,11 @@ impl<B: NdiBackend> FrameSubmitter<B> {
     /// #357: the pairs submitted with no sender attached, since the start.
     pub fn skipped(&self) -> u64 {
         self.skipped
+    }
+
+    /// #425: what the library's calls took since the last call of this.
+    pub fn take_calls(&mut self) -> NdiCalls {
+        std::mem::take(&mut self.calls)
     }
 
     /// Release any pending async frame. Call this on the exit path before

@@ -81,3 +81,32 @@ fn a_timed_step_is_logged_only_past_the_wait_it_asked_for() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("step=Receivers"), "{lines:?}");
 }
+
+/// The line of a slow boundary says which call of the NDI library held it,
+/// and what of it was SongPlayer's own; it is told once, not as the rest too.
+#[test]
+fn a_slow_boundary_names_the_library_s_calls() {
+    let cap = crate::test_log::Captured::default();
+    let ms = Duration::from_millis;
+    tracing::subscriber::with_default(crate::test_log::capturing(&cap), || {
+        let mut watch = LoopWatch::default();
+        let calls = |audio, video| NdiCalls {
+            audio: ms(audio),
+            video: ms(video),
+        };
+        watch.served(SLOW, calls(20, 25), 0);
+        watch.served(ms(2504), calls(3, 2490), 0);
+        watch.end_pass(SLOW + ms(2504), 0);
+    });
+    let lines = cap.lines_with("stood still");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for part in [
+        "step=Serve",
+        "took_ms=2504",
+        "ndi_audio_ms=3",
+        "ndi_video_ms=2490",
+        "own_ms=11",
+    ] {
+        assert!(lines[0].contains(part), "{part} in {lines:?}");
+    }
+}

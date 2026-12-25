@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tracing::warn;
 
 use crate::playback::stat_window::WarnLimiter;
+use crate::playback::submitter::NdiCalls;
 
 /// A step longer than this is slow: over one boundary's time (33 ms).
 pub const SLOW: Duration = Duration::from_millis(50);
@@ -69,6 +70,13 @@ impl LoopWatch {
         self.timed += took;
         self.log(step, took.saturating_sub(asked), now);
         result
+    }
+
+    /// A boundary was served: `took` in all, `calls` of it in the NDI library.
+    pub fn served(&mut self, took: Duration, calls: NdiCalls, now: i64) {
+        let _ = calls;
+        self.timed += took;
+        self.log(Step::Serve, took, now);
     }
 
     /// One pass of the loop ended, `pass` long: what no step was timed for.
