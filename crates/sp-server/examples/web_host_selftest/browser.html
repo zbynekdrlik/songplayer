@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="sk">
+<meta charset="utf-8">
+<title>browser</title>
+<style>
+  body { margin: 0; background: #2060c0; color: #fff; }
+  body > * { position: absolute; left: 100px; margin: 0; box-sizing: border-box; }
+  #slider { top: 100px; width: 1000px; height: 40px; }
+</style>
+<input id="slider" type="range" min="0" max="100" value="0">
+<script>
+  let last = Promise.resolve();
+  const say = (kind, value) => {
+    const body = JSON.stringify({ kind, value });
+    last = last.then(() => fetch("/say", { method: "POST", body })).catch(() => {});
+  };
+  const at = (id) => document.getElementById(id);
+  // `change` comes only once the thumb is let go.
+  at("slider").addEventListener("change", (e) => say("slid", Number(e.target.value)));
+</script>

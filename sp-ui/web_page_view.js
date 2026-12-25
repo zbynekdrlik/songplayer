@@ -6,6 +6,9 @@
 //   is the newest, not one that waited.
 // - The mouse's moves and the wheel's turns are gathered and sent every
 //   50 ms, and only while the line takes them.
+// - The mouse button goes down and up in the page as it does here, so a text
+//   can be marked and a slider dragged; held, it may leave the page and stays
+//   at its edge. The server lets it go when the line is gone.
 // - The keyboard goes through a hidden text field: the browser's own layout,
 //   dead keys, an IME and a phone's keyboard make the text.
 
@@ -45,6 +48,8 @@ export class WebPageView {
     this.moved = null;
     this.turned = null;
     this.finger = null;
+    // Where the held mouse button is.
+    this.held = null;
     this.listeners = new AbortController();
     this._listen();
     this._clear();
@@ -73,6 +78,7 @@ export class WebPageView {
 
   _drop() {
     clearTimeout(this.retry);
+    this.held = null;
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -128,14 +134,16 @@ export class WebPageView {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(what));
   }
 
-  // The page's pixel under a pointer; null beside the page.
-  _at(ev) {
+  // The page's pixel under a pointer; null beside the page, or its nearest
+  // one with `edge`.
+  _at(ev, edge) {
     if (!this.size) return null;
     const [width, height] = this.size;
     const box = this.canvas.getBoundingClientRect();
     const scale = Math.min(box.width / width, box.height / height);
-    const x = Math.floor((ev.clientX - box.left - (box.width - width * scale) / 2) / scale);
-    const y = Math.floor((ev.clientY - box.top - (box.height - height * scale) / 2) / scale);
+    let x = Math.floor((ev.clientX - box.left - (box.width - width * scale) / 2) / scale);
+    let y = Math.floor((ev.clientY - box.top - (box.height - height * scale) / 2) / scale);
+    if (edge) [x, y] = [Math.min(Math.max(x, 0), width - 1), Math.min(Math.max(y, 0), height - 1)];
     return x >= 0 && y >= 0 && x < width && y < height ? { x, y, scale } : null;
   }
 
@@ -156,14 +164,22 @@ export class WebPageView {
 
   // `detail` of a `click` counts them too, but none comes after the
   // `preventDefault` of `pointerdown`.
-  _click(at, ev) {
+  _click(at, ev, type) {
     const last = this.clicks;
     const again =
       last && ev.timeStamp - last.time < DOUBLE_MS && Math.hypot(ev.clientX - last.x, ev.clientY - last.y) < DOUBLE_PX;
     const count = again ? (last.count % MAX_CLICKS) + 1 : 1;
     this.clicks = { x: ev.clientX, y: ev.clientY, time: ev.timeStamp, count };
     this._send_gathered(true);
-    this.say({ type: 'click', x: at.x, y: at.y, count });
+    this.say({ type, x: at.x, y: at.y, count });
+  }
+
+  _release() {
+    const at = this.held;
+    if (!at) return;
+    this.held = null;
+    this._send_gathered(true);
+    this.say({ type: 'release', x: at.x, y: at.y });
   }
 
   _listen() {
@@ -179,15 +195,19 @@ export class WebPageView {
         canvas.setPointerCapture(ev.pointerId);
       } else {
         keys.focus({ preventScroll: true });
-        if (at) this._click(at, ev);
+        if (!at) return;
+        this._click(at, ev, 'press');
+        this.held = at;
+        canvas.setPointerCapture(ev.pointerId);
       }
     });
     // Without it the canvas would take the focus the field just got.
     on(canvas, 'mousedown', (ev) => ev.preventDefault());
     on(canvas, 'pointermove', (ev) => {
       if (ev.pointerType !== 'touch') {
-        const at = this._at(ev);
+        const at = this._at(ev, !!this.held);
         if (at) this.moved = { x: at.x, y: at.y };
+        if (at && this.held) this.held = at;
         return;
       }
       const f = this.finger;
@@ -199,10 +219,15 @@ export class WebPageView {
       this._turn(f.at, dx / f.at.scale, dy / f.at.scale);
     });
     on(canvas, 'pointerup', (ev) => {
-      if (this.finger && !this.finger.scrolls) this._click(this.finger.at, ev);
+      if (this.finger && !this.finger.scrolls) this._click(this.finger.at, ev, 'click');
       this.finger = null;
+      if (ev.pointerType === 'touch' || ev.button !== 0) return;
+      if (this.held) this.held = this._at(ev, true);
+      this._release();
     });
     on(canvas, 'pointercancel', () => (this.finger = null));
+    // Comes after every end of a press, also one the browser took away.
+    on(canvas, 'lostpointercapture', () => this._release());
     on(canvas, 'wheel', (ev) => {
       ev.preventDefault();
       const at = this._at(ev);

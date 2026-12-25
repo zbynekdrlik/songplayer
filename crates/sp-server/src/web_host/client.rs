@@ -158,6 +158,7 @@ impl WebHost {
             host: self.clone(),
             page: id,
             broken: true,
+            pressed: false,
         })
     }
 
@@ -218,9 +219,22 @@ pub struct InHand {
     host: Arc<WebHost>,
     pub page: i64,
     broken: bool,
+    /// This view holds the mouse button down.
+    pressed: bool,
 }
 
 impl InHand {
+    /// As [`WebHost::input`]; a button it presses is let go when it ends.
+    pub fn input(&mut self, input: Input) -> Result<(), Refused> {
+        let (down, up) = (
+            matches!(input, Input::Press { .. }),
+            matches!(input, Input::Release { .. }),
+        );
+        let done = self.host.input(self.page, input);
+        self.pressed = (self.pressed || (down && done.is_ok())) && !(up && done.is_ok());
+        done
+    }
+
     /// The view was closed: nobody joins again.
     pub fn given_back(mut self) {
         self.broken = false;
@@ -229,8 +243,13 @@ impl InHand {
 
 impl Drop for InHand {
     fn drop(&mut self) {
-        let (page, broken) = (self.page, self.broken);
-        self.host.pages(|p, now| p.view_closed(page, broken, now));
+        let (page, broken, pressed) = (self.page, self.broken, self.pressed);
+        self.host.pages(|p, now| {
+            if pressed {
+                p.let_go(page);
+            }
+            p.view_closed(page, broken, now);
+        });
     }
 }
 
@@ -758,6 +777,9 @@ fn rest_after(failures: u32, ran: Duration) -> (u32, Duration) {
     (count, Duration::from_nanos(wait.max(0) as u64 * 100))
 }
 
+#[cfg(test)]
+#[path = "client_browser_tests.rs"]
+mod browser_tests;
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;

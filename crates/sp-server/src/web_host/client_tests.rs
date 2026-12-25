@@ -59,7 +59,7 @@ impl Process for FakeProcess {
 }
 
 /// The host's end of the pipe.
-struct Host {
+pub(super) struct Host {
     reader: ReadHalf<DuplexStream>,
     writer: WriteHalf<DuplexStream>,
     proxy: u16,
@@ -77,7 +77,7 @@ impl Host {
         String::from_utf8_lossy(&answer).to_string()
     }
 
-    async fn next(&mut self) -> Command {
+    pub(super) async fn next(&mut self) -> Command {
         let next = read_command(&mut self.reader);
         timeout(Duration::from_secs(60), next)
             .await
@@ -85,14 +85,14 @@ impl Host {
             .unwrap()
     }
 
-    async fn say(&mut self, event: Event) {
+    pub(super) async fn say(&mut self, event: Event) {
         write(&mut self.writer, &event.frame().unwrap())
             .await
             .unwrap();
     }
 
     /// The start until the browser runs.
-    async fn hello(&mut self) {
+    pub(super) async fn hello(&mut self) {
         let Command::Start {
             protocol,
             profile_dir,
@@ -119,7 +119,7 @@ impl Host {
         .await;
     }
 
-    async fn opened(&mut self) -> (Page, String, View) {
+    pub(super) async fn opened(&mut self) -> (Page, String, View) {
         match self.next().await {
             Command::Open {
                 page, url, view, ..
@@ -193,21 +193,21 @@ impl Launch for FakeLaunch {
     }
 }
 
-struct Rig {
-    web: Arc<WebHost>,
-    pool: SqlitePool,
-    hosts: mpsc::UnboundedReceiver<Host>,
-    end: broadcast::Sender<()>,
-    task: tokio::task::JoinHandle<()>,
-    pages: Vec<(i64, WebPage)>,
-    ended: Arc<AtomicU64>,
-    got: Arc<AtomicU64>,
-    said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+pub(super) struct Rig {
+    pub(super) web: Arc<WebHost>,
+    pub(super) pool: SqlitePool,
+    pub(super) hosts: mpsc::UnboundedReceiver<Host>,
+    pub(super) end: broadcast::Sender<()>,
+    pub(super) task: tokio::task::JoinHandle<()>,
+    pub(super) pages: Vec<(i64, WebPage)>,
+    pub(super) ended: Arc<AtomicU64>,
+    pub(super) got: Arc<AtomicU64>,
+    pub(super) said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
 /// first. The client runs on the real clock of a test that never waits long.
-async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
+pub(super) async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
     rig_of(urls, failing, &[], false).await
 }
 
@@ -264,12 +264,12 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
 }
 
 impl Rig {
-    fn load(&self, n: usize, why: Why) -> Arc<Feed> {
+    pub(super) fn load(&self, n: usize, why: Why) -> Arc<Feed> {
         let (id, page) = &self.pages[n];
         self.web.load(*id, page, why).unwrap()
     }
 
-    async fn host(&mut self) -> Host {
+    pub(super) async fn host(&mut self) -> Host {
         let next = timeout(Duration::from_secs(60), self.hosts.recv());
         next.await.expect("a host").unwrap()
     }
@@ -283,12 +283,12 @@ impl Rig {
     }
 
     /// Wait until page `n` is in `state`.
-    async fn until(&self, n: usize, state: State) {
+    pub(super) async fn until(&self, n: usize, state: State) {
         self.until_that(&format!("{state:?}"), || self.state(n) == Some(state))
             .await;
     }
 
-    async fn until_that(&self, what: &str, f: impl Fn() -> bool) {
+    pub(super) async fn until_that(&self, what: &str, f: impl Fn() -> bool) {
         for _ in 0..3_000 {
             if f() {
                 return;
@@ -299,7 +299,7 @@ impl Rig {
     }
 }
 
-const READY: State = State::Ready { http_status: 200 };
+pub(super) const READY: State = State::Ready { http_status: 200 };
 
 #[tokio::test]
 async fn a_page_is_opened_shown_and_closed_with_its_host() {

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::os::raw::c_int;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cef::*;
@@ -26,6 +26,8 @@ pub struct Tab {
     load: Mutex<LoadWatch>,
     /// Until CEF has closed it.
     browser: Mutex<Option<Browser>>,
+    /// Which click of a row holds the mouse button down, 0 = none does.
+    pub held: AtomicU8,
     /// The channels of its running sound.
     channels: AtomicUsize,
     /// What it was refused, each told once.
@@ -41,6 +43,7 @@ impl Tab {
             css: Mutex::new(css),
             load: Mutex::default(),
             browser: Mutex::default(),
+            held: AtomicU8::new(0),
             channels: AtomicUsize::new(0),
             refused: Mutex::default(),
         }

@@ -35,6 +35,9 @@ use crate::network::{Net, unasked};
 use crate::picture::Eye;
 use crate::server::{Server, Trap};
 
+#[path = "browser.rs"]
+mod browser;
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const BLUE: [u8; 3] = [0x20, 0x60, 0xc0];
 const GREEN: [u8; 3] = [0x00, 0xa0, 0x40];
@@ -810,6 +813,7 @@ pub async fn run() -> Result<(), String> {
     t.live().await?;
     t.hand().await?;
     t.even().await?;
+    t.whole_browser().await?;
     t.no_page().await?;
     t.slow_and_refused().await?;
     t.network().await?;

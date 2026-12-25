@@ -32,6 +32,9 @@ use sp_web::protocol::{Command, Input, InputError, Page, View};
 
 use super::feed::Feed;
 
+#[path = "pages_hand.rs"]
+mod hand;
+
 pub const MAX_LOADED: usize = 3;
 /// A page nobody has a view of counts as being clicked this long after it was
 /// opened and after each input.
@@ -196,6 +199,8 @@ struct Entry {
     reload_ms: Option<i64>,
     /// Loads in a row that failed.
     fails: u32,
+    /// Where the mouse is while its button is held.
+    held: Option<(i32, i32)>,
     feed: Arc<Feed>,
 }
 
@@ -323,6 +328,7 @@ impl Pages {
             used_ms: now_ms,
             crashes: 0,
             fails: 0,
+            held: None,
             reload_ms: None,
             feed: Arc::default(),
         };
@@ -470,6 +476,7 @@ impl Pages {
             Ok(url) if e.opened => Command::Navigate { page, url },
             Ok(url) => {
                 e.opened = true;
+                e.held = None;
                 Command::Open {
                     page,
                     url,
@@ -554,8 +561,12 @@ impl Pages {
             self.begin(id, now_ms);
             return Ok(());
         }
-        if !e.opened || (!there && input != Input::Back) {
+        let always = matches!(input, Input::Back | Input::Release { .. });
+        if !e.opened || !(there || always) {
             return Err(Refused::NotReady);
+        }
+        if !e.holds(&input) {
+            return Ok(());
         }
         let page = Page { id, run: e.run };
         self.todo
@@ -691,6 +702,7 @@ impl Pages {
         if !self.up {
             return;
         }
+        self.let_go_left(now_ms);
         let mut again = Vec::new();
         for (id, e) in &mut self.entries {
             if e.state == State::Loading && !e.feed.is_open() {

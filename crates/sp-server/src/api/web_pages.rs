@@ -11,9 +11,11 @@
 //!   the page for the operator's hand. The program does not change. 409 with
 //!   a Slovak text when three pages are loaded and none may be closed.
 //! - `POST …/web-page/input` `{type, …}` → 204 (`sp_web::protocol::Input`):
-//!   `move {x, y}`, `click {x, y, count?}`, `scroll {x, y, dx?, dy?}`, `key {key}`, `text {text}`,
-//!   `back`, `reload`; the points are page pixels. 409 while the page is not
-//!   loaded or not ready, 400 for a point outside it.
+//!   `move {x, y}`, `click {x, y, count?}`, `press {x, y, count?}` (the button
+//!   stays down over the moves until `release {x, y}`), `scroll {x, y, dx?,
+//!   dy?}`, `key {key}`, `text {text}`, `back`, `reload`; the points are page
+//!   pixels. 409 while the page is not loaded or not ready, 400 for a point
+//!   outside it.
 //! - `GET …/web-page/view.ws`: the page's pictures and the hand on it, live
 //!   (`web_page_view`).
 //! - 404 when the item is no web page. While this server cannot show pages

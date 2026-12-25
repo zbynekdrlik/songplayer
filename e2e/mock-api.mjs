@@ -1098,7 +1098,8 @@ app.post("/__mock/web-host", (req, res) => {
   res.status(204).end();
 });
 // #415: the pages in the operator's hand (`api/web_page_view.rs`). A page is
-// a plain picture that turns from red to green with a click. `state`/`reason`
+// a plain picture that turns from red to green with a click (or with the
+// mouse button going up). `state`/`reason`
 // are what the server tells of every page, in the views and in the health row
 // of the presentation that plays one: `/__mock/web-page {state, reason}` sets
 // them, with `{drop: true}` every view's line breaks, with `{broken: true}`
@@ -1175,7 +1176,7 @@ function webServe(ws, item) {
     if (said.type === "here") return;
     if (said.type === "shown") waits = false;
     else webSaid.push({ item, ...said });
-    if (said.type === "click") next = WEB_GREEN;
+    if (said.type === "click" || said.type === "release") next = WEB_GREEN;
     if (said.type === "reload") next = WEB_RED;
     push();
   });

@@ -171,8 +171,8 @@ async fn upgrade(
             );
             let mut line = Line(socket);
             let end = match taken(&mut line, &state, at, page, click).await {
-                Ok(hand) => {
-                    let end = serve(&mut line, &state, hand.page, quality, reader).await;
+                Ok(mut hand) => {
+                    let end = serve(&mut line, &state, &mut hand, quality, reader).await;
                     if end != End::Broken {
                         hand.given_back();
                     }
@@ -279,16 +279,16 @@ async fn taken(
     }
 }
 
-/// Page `id` is in the hand: until the browser goes or the page is no more in
+/// The page is in the hand: until the browser goes or the page is no more in
 /// this hand.
 async fn serve(
     line: &mut Line,
     state: &AppState,
-    id: i64,
+    hand: &mut InHand,
     quality: Quality,
     reader: fn() -> Box<dyn ReadPage>,
 ) -> End {
-    let host = &state.web_host;
+    let (host, id) = (&state.web_host, hand.page);
     let eyes = host.eyes(reader);
     let mut last_word = Instant::now();
     let mut told: Option<(Told, Instant)> = None;
@@ -310,7 +310,7 @@ async fn serve(
                 match serde_json::from_str(text.as_str()) {
                     Ok(Said::Mark(Mark::Shown)) => drawing = false,
                     Ok(Said::Mark(Mark::Here)) => {}
-                    Ok(Said::Input(input)) => match host.input(id, input) {
+                    Ok(Said::Input(input)) => match hand.input(input) {
                         Err(Refused::NotOpen) => return End::Closed(NoHand::Taken.text()),
                         Err(Refused::NotLoaded) => return End::Closed(CLOSED),
                         // It says itself that it is not ready.

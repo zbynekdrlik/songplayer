@@ -1,6 +1,7 @@
 //! The open pages and SongPlayer's commands on them.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use super::ring;
 use crate::app::Side;
 use crate::trial::{TextVia, cef_version, mouse, press, type_text};
 
+/// `EVENTFLAG_LEFT_MOUSE_BUTTON`: the button is held.
+const LEFT_DOWN: u32 = 1 << 4;
 /// Pictures a second, the most CEF gives.
 const FPS: i32 = 60;
 
@@ -259,8 +262,30 @@ fn do_input(tab: &Tab, input: &Input) {
     let Some(host) = browser.host() else { return };
     let view = tab.view();
     let at = |x: i32, y: i32| mouse(view.to_units(x), view.to_units(y));
+    let held = |x: i32, y: i32| MouseEvent {
+        modifiers: LEFT_DOWN,
+        ..at(x, y)
+    };
     match input {
-        Input::Move { x, y } => host.send_mouse_move_event(Some(&at(*x, *y)), 0),
+        Input::Move { x, y } => {
+            let down = tab.held.load(Ordering::Relaxed) > 0;
+            let event = if down { held(*x, *y) } else { at(*x, *y) };
+            host.send_mouse_move_event(Some(&event), 0);
+        }
+        Input::Press { x, y, count } => {
+            tab.held.store(*count, Ordering::Relaxed);
+            host.set_focus(1);
+            host.send_mouse_move_event(Some(&at(*x, *y)), 0);
+            let (event, count) = (held(*x, *y), i32::from(*count));
+            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, count);
+        }
+        Input::Release { x, y } => {
+            let count = i32::from(tab.held.swap(0, Ordering::Relaxed));
+            if count > 0 {
+                host.send_mouse_move_event(Some(&held(*x, *y)), 0);
+                host.send_mouse_click_event(Some(&at(*x, *y)), MouseButtonType::LEFT, 1, count);
+            }
+        }
         Input::Click { x, y, count } => {
             let (event, count) = (at(*x, *y), i32::from(*count));
             host.set_focus(1);
