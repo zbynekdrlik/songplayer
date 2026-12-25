@@ -196,6 +196,13 @@ fn a_connection_without_the_pin_is_closed_in_time() {
 }
 
 #[test]
+fn a_login_has_its_whole_time_and_all_its_bytes() {
+    assert!(!login_is_over(LOGIN_US - 1, MAX_LOGIN_BYTES));
+    assert!(login_is_over(LOGIN_US, 0));
+    assert!(login_is_over(0, MAX_LOGIN_BYTES + 1));
+}
+
+#[test]
 fn a_connection_without_the_pin_may_not_pile_up_bytes() {
     let mut rig = Rig::new();
     let head = "ANNOUNCE rtsp://h/tv RTSP/1.0\r\nContent-Length: 60000\r\n\r\n";

@@ -228,6 +228,11 @@ impl Phone {
     }
 }
 
+/// Whether a connection without the PIN had its time or its bytes.
+fn login_is_over(since_us: i64, waiting: usize) -> bool {
+    since_us >= LOGIN_US || waiting > MAX_LOGIN_BYTES
+}
+
 /// Serve `stream` until it is over (module doc).
 pub fn serve(
     mut stream: TcpStream,
@@ -277,13 +282,14 @@ pub fn serve(
                     break "an answer could not be sent";
                 }
             }
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
             Err(_) => break "the connection broke",
         }
-        if !phone.dialogue.admitted()
-            && (now - started_us >= LOGIN_US || buf.len() > MAX_LOGIN_BYTES)
-        {
+        if !phone.dialogue.admitted() && login_is_over(now - started_us, buf.len()) {
             break "no PIN was given";
         }
         if now - heard_us >= RTSP.idle_end_us {
