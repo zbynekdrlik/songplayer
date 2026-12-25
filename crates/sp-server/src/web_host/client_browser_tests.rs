@@ -27,7 +27,10 @@ async fn a_view_that_ends_lets_the_button_it_holds_go() {
     let press = Input::Press { x, y, count: 1 };
     // A second view of the page that holds nothing lets nothing go.
     let (id, settings) = &rig.pages[0];
-    let second = rig.web.take(*id, settings, true).unwrap();
+    let mut second = rig.web.take(*id, settings, true).unwrap();
+    let over = Input::Move { x: 1, y: 1 };
+    second.input(over.clone()).unwrap();
+    assert_eq!(host.next().await, input(over));
     hand.input(press.clone()).unwrap();
     assert_eq!(host.next().await, input(press.clone()));
     drop(second);
