@@ -276,6 +276,17 @@ impl Pair {
         }
     }
 
+    /// #425: a picture of it is on the graphics card, where the canvas cannot
+    /// read it.
+    fn on_the_card(&self) -> bool {
+        let card = |job: &SubmitJob| job.video.cpu().is_none();
+        match self {
+            Pair::Source(job) => card(job),
+            Pair::Standby => false,
+            Pair::Mix { mix, .. } => [&mix.from, &mix.to].into_iter().flatten().any(card),
+        }
+    }
+
     /// #223 S2: what `SP-program-MAX` shows for the boundary on
     /// `stamp_100ns`: the native picture(s) (`Arc` bumps), never the canvas.
     fn max_job(&self, stamp_100ns: i64) -> MaxJob {
@@ -629,9 +640,9 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
         let wait = next_check_wait(now);
         match watch.time(Step::Take, wait, now, || bus.take_timeout(wait)) {
             Take::Job(job, source) => {
-                let marks = watch.time(Step::Serve, Duration::ZERO, now, || {
-                    out.serve(job, source, || wall.now_100ns())
-                });
+                let start = std::time::Instant::now();
+                let marks = out.serve(job, source, || wall.now_100ns());
+                watch.served(start.elapsed(), out.submitter.take_calls(), now);
                 bus.record_submitted(marks.stamp_100ns);
                 if out.is_attached() {
                     bus.record_on_wire(marks.stamp_100ns);

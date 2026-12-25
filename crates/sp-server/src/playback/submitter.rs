@@ -16,7 +16,7 @@
 //!    sync point that releases the previous frame, after which the buffer may
 //!    be dropped.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sp_ndi::{AudioFrame, NdiBackend, NdiSender, PixelFormat};
 
@@ -226,12 +226,14 @@ impl<B: NdiBackend> FrameSubmitter<B> {
 
         // 1. Audio first — the boundary's chunks go into NDI's queue before
         //    the video frame (the audio-first invariant, module doc).
+        let start = Instant::now(); // #425
         for af in audio {
             let mut stamped = af.clone();
             stamped.timecode_100ns = Some(audio_tc_100ns);
             sender.send_audio(&stamped);
         }
 
+        let heard = Instant::now();
         // 2. Video async, stamped with the floored boundary.
         // SAFETY: `prev_frame` holds the previous async buffer's Arc until this
         // async call releases the SDK's pointer to it; the new SharedFrame is
@@ -248,6 +250,8 @@ impl<B: NdiBackend> FrameSubmitter<B> {
                 &video[..],
             );
         }
+        self.calls.audio += heard - start;
+        self.calls.video += heard.elapsed();
         self.prev_frame = Some(video);
     }
 

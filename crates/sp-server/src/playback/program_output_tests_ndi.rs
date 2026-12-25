@@ -871,7 +871,7 @@ fn each_call_s_time_is_kept_until_it_is_taken() {
     };
     let picture = [0u8; 12];
     for _ in 0..2 {
-        out.submit_frame_at_boundary(4, 2, 4, &picture, &[block.clone()], 0, 0);
+        out.submit_frame_at_boundary(4, 2, 4, &picture, std::slice::from_ref(&block), 0, 0);
     }
     let calls = out.take_calls();
     assert!(calls.audio >= held * 2, "{calls:?}");

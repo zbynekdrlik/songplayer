@@ -607,9 +607,9 @@ A GPU-decoded song has its live preview since P3b (`preview.md`).
   - an AUTOMATIC NDI fall back to the canvas (`ndi_source_for`'s rule: a
     readback none or over 30 slots stale; the way back to the GPU is P1b's
     `ReturnGate`, 30 on time in a row) changes no setting: a GPU-resident
-    song keeps decoding into its ring and NDI shows its pictures black
-    until the readback returns (the compositor that stopped reading back
-    is MAX's too);
+    song keeps decoding into its ring. Since #425 its boundaries never go
+    to the canvas: NDI repeats the last picture until the readback returns
+    (the compositor that stopped reading back is MAX's too);
   - `PipelineGpu`'s drop race (review round 3, left): a playlist
     re-created while its old pipeline still tears down. The old
     `PipelineGpu`'s drop forgets the playlist's row, now the NEW

@@ -74,9 +74,18 @@ impl LoopWatch {
 
     /// A boundary was served: `took` in all, `calls` of it in the NDI library.
     pub fn served(&mut self, took: Duration, calls: NdiCalls, now: i64) {
-        let _ = calls;
         self.timed += took;
-        self.log(Step::Serve, took, now);
+        if let Some(slow) = self.observe(Step::Serve, took, now) {
+            warn!(
+                step = ?slow.step,
+                took_ms = took.as_millis() as u64,
+                ndi_audio_ms = calls.audio.as_millis() as u64,
+                ndi_video_ms = calls.video.as_millis() as u64,
+                own_ms = took.saturating_sub(calls.audio + calls.video).as_millis() as u64,
+                suppressed = slow.suppressed,
+                "program output: the sender's thread stood still in one step (#425)"
+            );
+        }
     }
 
     /// One pass of the loop ended, `pass` long: what no step was timed for.

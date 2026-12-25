@@ -21,6 +21,9 @@
 //!   bring NDI back, so it never flaps boundary by boundary. A change
 //!   either way is logged once, rate-limited (a `StateLog`), and counted
 //!   (`ndi.switches`).
+//!   A boundary with a picture on the graphics card (`video_decode` = `gpu`)
+//!   stays on the GPU whatever the readback's age (#425): the canvas would
+//!   show it black.
 //! - From the CPU canvas: `submit_video`, as before (#223), stamped b.
 //! - From the GPU: the pair HELD at b − 1 goes out now, with its audio
 //!   after the limiter (moved in, no copy; the standby silence for a
@@ -164,10 +167,13 @@ impl<B: NdiBackend> ProgramOutput<B> {
             let came = self.take_on_time();
             self.ndi.rejoin.observe(came);
         }
-        let pick = self
-            .ndi
-            .rejoin
-            .admit(ndi_source_for(setting, newest, stamp_100ns));
+        // #425: the canvas would show a picture on the card as black.
+        let pick = if setting == NdiSource::Gpu && pair.on_the_card() {
+            NdiPick::Gpu
+        } else {
+            let pick = ndi_source_for(setting, newest, stamp_100ns);
+            self.ndi.rejoin.admit(pick)
+        };
         let previous = self.ndi.source;
         let switched = previous != pick.source();
         if switched && pick == NdiPick::Gpu {

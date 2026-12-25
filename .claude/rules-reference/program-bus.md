@@ -337,7 +337,9 @@ with `program_ndi_source=gpu`, default `cpu`; P5 deletes the canvas), so
 P3a must keep a ring frame off the canvas: whenever NDI sends the canvas
 (`CpuWhy` `setting` / `no_readback` / `stale` / `settling`), a
 GPU-decoded song would show black on NDI `SP-program` (#279 P3a
-precondition). Tests:
+precondition). Since #425 only `setting` is left of these: under `gpu` a
+boundary with a picture on the card stays on the GPU path, and a missing
+readback repeats the last picture. Tests:
 `program_bus_tests.rs::a_ring_frame_crosses_the_bus_by_arc_and_the_canvas_shows_black`,
 `program_output_tests_max.rs::a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss`.
 
