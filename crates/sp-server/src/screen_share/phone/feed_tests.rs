@@ -94,6 +94,31 @@ fn three_seconds_without_a_packet_end_the_session() {
     assert_eq!(f.counts.sessions, 2);
 }
 
+/// A still picture sends no packet for minutes, only signs of life.
+#[test]
+fn a_sign_of_life_counts_like_a_packet_for_the_idle_end() {
+    let (shared, mut f) = feed();
+    f.on_video(&rtp(96, 1, 0, true, IDR), 10_000_000);
+    f.alive(12_000_000);
+    f.tick(14_999_999);
+    assert!(shared.session().is_some(), "3 s from the sign of life");
+    f.tick(15_000_000);
+    assert!(shared.session().is_none());
+}
+
+#[test]
+fn a_session_begun_before_its_first_packet_holds_the_share_for_its_idle_time() {
+    let (shared, mut f) = feed();
+    assert!(f.begin(10_000_000));
+    f.tick(12_999_999);
+    assert_eq!(shared.session().map(|s| s.generation), f.generation());
+    assert!(f.generation().is_some());
+    let mut other = Feed::new(shared.clone(), RTSP);
+    assert!(!other.begin(12_999_999), "the share is taken");
+    f.tick(13_000_000);
+    assert!(shared.session().is_none());
+}
+
 #[test]
 fn a_session_stopped_from_outside_is_claimed_afresh() {
     let (shared, mut f) = feed();
