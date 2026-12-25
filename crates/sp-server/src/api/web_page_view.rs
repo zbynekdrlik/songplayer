@@ -365,6 +365,8 @@ async fn serve(
                     Ok(Said::Mark(Mark::Answer { ask, answer })) => {
                         if !answer.to(hand, ask) {
                             info!(page = id, "web page: an answer to no open question");
+                            // The view hid its box: what is open is told again.
+                            asked = None;
                         }
                     }
                     Ok(Said::Input(input)) => match hand.input(input) {
@@ -374,7 +376,10 @@ async fn serve(
                         Ok(()) | Err(Refused::NotReady | Refused::Input(_)) => {}
                     },
                     // Never the text: it can be a password.
-                    Err(_) => warn!(page = id, "web page: an unknown message was dropped"),
+                    Err(_) => {
+                        warn!(page = id, "web page: an unknown message was dropped");
+                        asked = None; // it can have been an answer
+                    }
                 }
             }
             _ = look.tick() => {

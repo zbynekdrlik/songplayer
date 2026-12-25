@@ -37,14 +37,14 @@ pub struct Files {
     sends: bool,
 }
 
-/// `on_answer` gets the question's number and the answer as JSON, `on_files`
-/// the number and the field in which files were chosen.
+/// `on_answer` gets the question's number and the answer as JSON; `on_choose`
+/// lets the person choose files: the number, whether many, and their kinds.
 #[component]
 pub fn PageAsk(
     asked: Asked,
     files: RwSignal<Files>,
     on_answer: Callback<(u64, String)>,
-    on_files: Callback<(u64, web_sys::HtmlInputElement)>,
+    on_choose: Callback<(u64, bool, String)>,
 ) -> impl IntoView {
     let ask = asked.ask;
     let who = if asked.server.is_empty() {
@@ -71,7 +71,6 @@ pub fn PageAsk(
     };
     let who_asks = title.clone();
     let field = NodeRef::<Input>::new();
-    let chosen = NodeRef::<Input>::new();
     let ok = NodeRef::<Button>::new();
     let writes = default.is_some();
     Effect::new(move |_| {
@@ -85,8 +84,8 @@ pub fn PageAsk(
     let cancel = move || on_answer.run((ask, json!("cancel").to_string()));
     let agree = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
-        if let Some(chosen) = chosen.get_untracked() {
-            return chosen.click(); // the browser's own window to choose in
+        if let Some((many, accept)) = &file {
+            return on_choose.run((ask, *many, accept.clone()));
         }
         let text = field.get_untracked().map(|f| f.value());
         on_answer.run((ask, json!({ "ok": text }).to_string()));
@@ -109,18 +108,7 @@ pub fn PageAsk(
                 {default.map(|default| view! {
                     <input type="text" class="page-ask-field" data-testid="page-ask-field" aria-label="Odpoveď" maxlength="4096" autocomplete="off" value=default node_ref=field />
                 })}
-                {file.map(|(many, accept)| view! {
-                    <input
-                        type="file"
-                        class="page-ask-files"
-                        data-testid="page-ask-files"
-                        multiple=many
-                        accept=accept
-                        node_ref=chosen
-                        on:change=move |_| if let Some(chosen) = chosen.get_untracked() {
-                            on_files.run((ask, chosen));
-                        }
-                    />
+                {is_file.then(|| view! {
                     <div class="page-ask-sent" role="status" data-testid="page-ask-sent">{move || files.with(|f| f.text.clone())}</div>
                 })}
                 <div class="page-ask-buttons">

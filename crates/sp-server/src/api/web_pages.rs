@@ -270,7 +270,7 @@ fn signed_out(done: Result<(), NotOut>) -> Result<(), (StatusCode, &'static str)
         ),
         NotOut::Later => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "Prehliadač ešte neskončil. Prihlásenia sa zmažú hneď, ako to bude možné.",
+            "Prehliadač ešte neskončil, prihlásenia možno zostali. Skús to o chvíľu znova.",
         ),
     })
 }

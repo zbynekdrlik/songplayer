@@ -389,12 +389,20 @@ async fn a_question_is_told_and_answered_over_the_view() {
     assert_eq!(news(&mut client).await, confirm);
     let answer = |ask: u64, answer: Value| json!({"type": "answer", "ask": ask, "answer": answer});
     // None of these answers it.
-    say(&mut client, answer(9, json!("cancel"))).await;
-    say(&mut client, answer(1, json!({"ok": "text"}))).await;
+    // The view hid its box, so the question is told again.
+    for no in [
+        answer(9, json!("cancel")),
+        answer(1, json!({"ok": "text"})),
+        json!({"type": "answer"}),
+    ] {
+        say(&mut client, no).await;
+        assert_eq!(news(&mut client).await, confirm);
+    }
     say(&mut client, answer(1, json!({"ok": null}))).await;
     let prompt = json!({"type": "ask", "ask": 2, "server": "a.sk", "kind": "prompt", "text": "Meno?", "default": "Eva"});
     assert_eq!(news(&mut client).await, prompt);
     say(&mut client, answer(1, json!({"ok": null}))).await;
+    assert_eq!(news(&mut client).await, prompt);
     // The longest one passes.
     let most = "😀".repeat(sp_web::protocol::MAX_TEXT);
     say(&mut client, answer(2, json!({"ok": most}))).await;

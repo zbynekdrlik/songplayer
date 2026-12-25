@@ -743,6 +743,9 @@ impl Pages {
         e.crashes = if ran { 1 } else { e.crashes + 1 };
         e.opened &= !gone;
         e.asks.clear();
+        if gone {
+            e.files.clear();
+        }
         e.set(State::Crashed, now_ms);
         e.hold();
         e.reload_ms = Some(now_ms + reload_wait(e.crashes as usize - 1));

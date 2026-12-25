@@ -168,7 +168,11 @@ test("the page gets the files it asks for (#415)", async ({ page, request }) => 
   const { items } = await pages(page, request);
   await open(page, 1);
   await expect.poll(async () => (await mock(request)).opens).toBe(1);
-  const field = page.getByTestId("page-ask-files");
+  const choose = async () => {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByTestId("page-ask-ok").click();
+    return chooser;
+  };
   const sent = page.getByTestId("page-ask-sent");
   const answers = async () => (await said(request, "answer")).map((s) => [s.ask, s.answer]);
   const file = (name: string, size: number) => ({ name, mimeType: "image/png", buffer: Buffer.alloc(size, 1) });
@@ -177,11 +181,10 @@ test("the page gets the files it asks for (#415)", async ({ page, request }) => 
 
   await asks(1);
   await expect(page.getByTestId("page-ask-title")).toHaveText("Stránka a.sk chce súbor:");
-  await expect(field).toHaveAttribute("accept", ".png,image/jpeg");
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("page-ask-ok").click();
-  expect((await chooser).isMultiple()).toBe(false);
-  await (await chooser).setFiles(file("Naša fotka & text.png", 70_000));
+  const one = await choose();
+  expect(one.isMultiple()).toBe(false);
+  expect(await one.element().getAttribute("accept")).toBe(".png,image/jpeg");
+  await one.setFiles(file("Naša fotka & text.png", 70_000));
   await expect(page.getByTestId("page-ask")).toHaveCount(0);
   await expect.poll(answers).toEqual([[1, { files: [1] }]]);
   const got = async () => (await said(request, "file")).map((s) => [s.item, s.text, s.count]);
@@ -189,24 +192,36 @@ test("the page gets the files it asks for (#415)", async ({ page, request }) => 
 
   await asks(2, { many: true });
   await expect(page.getByTestId("page-ask-title")).toHaveText("Stránka a.sk chce súbory:");
-  await field.setInputFiles([file("a.png", 10), file("b.png", 0)]);
+  await (await choose()).setFiles([file("a.png", 10), file("b.png", 0)]);
   await expect.poll(async () => (await answers()).at(-1)).toEqual([2, { files: [2, 3] }]);
 
   // Refused: it says why, and another one can be chosen.
   await asks(3, { refuse: "Súbor sa nepodarilo uložiť." });
   // A refused request is an error of the browser's own in the console.
   await page.route("**/web-page/files*", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "" }), { times: 1 });
-  await field.setInputFiles(file("a.png", 10));
+  await (await choose()).setFiles(file("a.png", 10));
   await expect(sent).toHaveText("Súbor sa nepodarilo poslať.");
   await expect(page.getByTestId("page-ask-ok")).toBeEnabled();
   // Too big: not a byte is sent.
-  await field.evaluate((input: HTMLInputElement) => {
-    const big = new File(["x"], "video.mp4");
-    Object.defineProperty(big, "size", { value: 90_000_001 });
-    Object.defineProperty(input, "files", { value: [big], configurable: true });
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  // In the page's own world: what `chooser.element()` sets is not seen there.
+  const pretend = async (files: { name: string; size: number }[]) => {
+    await page.evaluate((files) => {
+      const make = document.createElement.bind(document);
+      document.createElement = (tag: string) => {
+        document.createElement = make;
+        const input = make(tag);
+        const all = files.map(({ name, size }) => Object.defineProperty(new File(["x"], name), "size", { value: size }));
+        Object.defineProperty(input, "files", { value: all });
+        input.click = () => input.dispatchEvent(new Event("change"));
+        return input;
+      };
+    }, files);
+    await page.getByTestId("page-ask-ok").click();
+  };
+  await pretend([{ name: "video.mp4", size: 90_000_001 }]);
   await expect(sent).toHaveText("Súbor „video.mp4“ je väčší ako 90 MB.");
+  await pretend(Array(101).fill({ name: "a.png", size: 1 }));
+  await expect(sent).toHaveText("Naraz sa dá poslať najviac 100 súborov.");
   await page.getByTestId("page-ask-cancel").click();
   await expect.poll(async () => (await answers()).at(-1)).toEqual([3, "cancel"]);
 
@@ -218,7 +233,7 @@ test("the page gets the files it asks for (#415)", async ({ page, request }) => 
     await held;
     await route.abort().catch(() => {});
   });
-  await field.setInputFiles(file("a.png", 10));
+  await (await choose()).setFiles(file("a.png", 10));
   await expect(sent).toHaveText("Súbor sa posiela…");
   await expect(page.getByTestId("page-ask-ok")).toBeDisabled();
   await page.getByTestId("page-ask-cancel").click();
@@ -231,11 +246,25 @@ test("the page gets the files it asks for (#415)", async ({ page, request }) => 
   expect(await answers()).toHaveLength(4);
   expect((await got()).length).toBe(3);
 
+  // Chosen after the question is over: it says so.
+  await page.unroute("**/web-page/files*");
+  const late = await choose();
+  await pageDoes(request, { ask: null });
+  await expect(page.getByTestId("page-ask")).toHaveCount(0);
+  await late.setFiles(file("a.png", 10));
+  await expect(page.getByTestId("player-page-copied")).toHaveText("Stránka už na súbor nečaká.");
+  expect((await got()).length).toBe(3);
+
   // The view goes while the page still asks and has a text marked.
+  await asks(6);
+  const open_window = await choose();
   await pageDoes(request, { marked: "x" });
   await expect(page.getByTestId("player-page-copy")).toBeEnabled();
   await page.getByTestId("preview-stop").click();
   await expect(page.getByTestId("player-page")).toHaveCount(0);
+  await open_window.setFiles(file("a.png", 10));
+  await page.waitForTimeout(200);
+  expect((await got()).length).toBe(3);
 });
 
 test("signing out of all pages asks first (#415)", async ({ page, request }) => {

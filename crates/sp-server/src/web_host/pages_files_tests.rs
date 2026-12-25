@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use sp_web::ask::MAX_FILES;
 use sp_web::protocol::{Command, Page};
 
 use super::super::tests::{came, page, run_of, started, work};
@@ -72,7 +73,7 @@ fn a_question_for_one_file_takes_one() {
 }
 
 #[test]
-fn there_is_a_place_only_for_a_question_for_files_and_not_without_end() {
+fn there_is_a_place_only_for_a_question_for_files() {
     let (mut p, at) = asking(true);
     p.asked(at, 10, "a.sk".into(), Question::confirm("?"));
     let dir = PathBuf::from("x");
@@ -80,17 +81,26 @@ fn there_is_a_place_only_for_a_question_for_files_and_not_without_end() {
     assert_eq!(place(&mut p, 1, 2), Some(NoSlot::NotAsked));
     assert_eq!(place(&mut p, 1, 3), Some(NoSlot::NotAsked));
     assert_eq!(place(&mut p, 2, 1), Some(NoSlot::NotAsked));
-    for n in 0..MAX_FILES {
+    // Those of a choice that did not arrive whole do not use the answer up.
+    for n in 0..2 * MAX_FILES {
         assert_eq!(place(&mut p, 1, 1), None, "{n}");
     }
-    assert_eq!(place(&mut p, 1, 1), Some(NoSlot::TooMany));
+    let last = p.file_slot(1, 1, &dir, "a").unwrap();
+    assert!(p.file_came(1, 1, &last) && p.answer_files(1, 1, &[last.number]));
 }
 
 #[test]
 fn given_files_stay_until_the_page_is_closed_others_go_with_the_question() {
     let dir = tempfile::tempdir().unwrap();
     type Over = fn(&mut Pages);
-    let overs: [Over; 2] = [|p| p.close(1), |p| p.host_ended(None, 5)];
+    let overs: [Over; 3] = [
+        |p| p.close(1),
+        |p| p.host_ended(None, 5),
+        |p| {
+            let at = run_of(p, 1);
+            p.crashed(at, true, 5)
+        },
+    ];
     for over in overs {
         let (mut p, at) = asking(true);
         let slot = p.file_slot(1, 1, dir.path(), "a").unwrap();
@@ -110,6 +120,7 @@ fn given_files_stay_until_the_page_is_closed_others_go_with_the_question() {
         drop(slot);
         assert!(gone(not_given.parent().unwrap()));
         p.committed(at, 4);
+        p.crashed(at, false, 4);
         assert!(given.exists());
         over(&mut p);
         assert!(gone(given.parent().unwrap()));

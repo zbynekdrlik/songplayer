@@ -299,7 +299,7 @@ impl Test {
     async fn files(&mut self, item: i64, id: i64) -> Result<(), String> {
         let mut hand = self.view(item).await?;
         self.tap(&mut hand, ONE_AT);
-        let one = Question::file(false, [".txt", "image/png"]);
+        let one = Question::file(false, [".txt", ".png"]);
         let ask = self.asks(&hand, one.clone()).await;
         let numbers = self.upload(id, ask, &[("Môj text.TXT", "ahoj")]).await;
         let given = hand.answer_files(ask, &numbers);

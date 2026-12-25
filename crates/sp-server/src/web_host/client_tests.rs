@@ -140,6 +140,8 @@ struct FakeLaunch {
     /// How often CEF was got, and why that fails, the first one last.
     got: Arc<AtomicU64>,
     no_cef: Vec<NoBundle>,
+    /// Getting CEF does not end.
+    slow: bool,
     web: Arc<WebHost>,
     /// What the pages said while CEF was got.
     said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
@@ -167,6 +169,9 @@ impl Launch for FakeLaunch {
         self.got.fetch_add(1, Ordering::Relaxed);
         let pages = self.web.status().pages.into_iter();
         self.said.lock().unwrap().extend(pages.map(|p| p.reason));
+        if self.slow {
+            std::future::pending::<()>().await;
+        }
         if let Some(why) = self.no_cef.pop() {
             return Err(why);
         }
@@ -254,6 +259,7 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
         ended: ended.clone(),
         has_cef: false,
         got: got.clone(),
+        slow: false,
         no_cef: no_cef.iter().rev().cloned().collect(),
     };
     let task = tokio::spawn(run(web.clone(), pool.clone(), &Net, launch, shutdown));
@@ -581,6 +587,35 @@ async fn cef_that_could_not_be_got_ahead_is_got_for_the_page() {
     assert!(state.reason.as_ref().unwrap().contains("no internet"));
 }
 
+/// The download can take minutes, and the person waits for an answer.
+#[tokio::test]
+async fn logins_are_deleted_while_cef_is_being_got() {
+    let data = tempfile::tempdir().unwrap();
+    let profile = data.path().join("web-profile");
+    std::fs::create_dir(&profile).unwrap();
+    let web = Arc::<WebHost>::default();
+    let (hosts, _) = mpsc::unbounded_channel();
+    let mut launch = FakeLaunch {
+        profile: profile.clone(),
+        web: web.clone(),
+        said: Arc::default(),
+        hosts,
+        failing: Vec::new(),
+        ended: Arc::default(),
+        has_cef: false,
+        got: Arc::default(),
+        slow: true,
+        no_cef: Vec::new(),
+    };
+    tokio::select! {
+        _ = get_cef(&web, &mut launch) => panic!("it was got"),
+        out = timeout(Duration::from_secs(10), web.sign_out()) => {
+            assert_eq!(out.expect("an answer"), Ok(()));
+        }
+    }
+    assert!(!profile.exists());
+}
+
 #[tokio::test]
 async fn cef_is_not_got_ahead_while_background_jobs_are_held() {
     let mut rig = rig_of(&["https://a.sk/"], &[], &[], true).await;
@@ -607,6 +642,7 @@ async fn cef_is_looked_for_again_when_the_hold_is_over() {
         ended: Arc::default(),
         has_cef: false,
         got: Arc::default(),
+        slow: false,
         no_cef: vec![NoBundle::WrongSum("another file".into())],
     };
     let (mut tries, none) = (Tries::default(), Tries::default());

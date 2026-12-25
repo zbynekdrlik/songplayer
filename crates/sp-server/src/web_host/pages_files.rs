@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use sp_web::ask::{Answer, MAX_FILES, Question};
+use sp_web::ask::{Answer, Question};
 
 use super::Pages;
 use super::asks::Ask;
@@ -24,7 +24,8 @@ pub(super) struct Given {
 pub enum NoSlot {
     /// The question is over, or is none for a file.
     NotAsked,
-    TooMany,
+    /// The disk is nearly full.
+    NoRoom,
 }
 
 impl Pages {
@@ -44,9 +45,6 @@ impl Pages {
         name: &str,
     ) -> Result<Slot, NoSlot> {
         let ask = self.for_files(id, number).ok_or(NoSlot::NotAsked)?;
-        if ask.given.files.len() >= MAX_FILES {
-            return Err(NoSlot::TooMany);
-        }
         let make = || Folder::new(dir.join(number.to_string()));
         let folder = ask.given.folder.get_or_insert_with(make).clone();
         ask.given.files.push(None);

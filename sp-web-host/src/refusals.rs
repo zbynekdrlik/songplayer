@@ -102,6 +102,8 @@ wrap_jsdialog_handler! {
         }
 
         /// The page goes on without an answer: another one takes its place.
+        /// CEF calls it after each answered box too; a second one that is open
+        /// then (of another frame) is cancelled with it.
         fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {
             self.to.messages_over();
         }

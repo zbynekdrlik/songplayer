@@ -33,7 +33,7 @@ extern "C" {
     fn answer(this: &WebPageView, ask: f64, answer: &str);
 
     #[wasm_bindgen(method)]
-    fn give_files(this: &WebPageView, ask: f64, input: &web_sys::HtmlInputElement);
+    fn choose(this: &WebPageView, ask: f64, many: bool, accept: &str);
 
     #[wasm_bindgen(method)]
     fn back(this: &WebPageView);
@@ -67,6 +67,8 @@ enum News {
     Copied {
         ok: bool,
     },
+    /// Files were chosen for a question that is over.
+    Late,
     /// The files for the page: they go to the server, or did not.
     Files(Files),
     Ask(Asked),
@@ -93,6 +95,9 @@ pub fn PageView(
     let asked = RwSignal::new(None::<Asked>);
     let files = RwSignal::new(Files::default());
     let heard = move |news: News| match news {
+        News::Late => {
+            let _ = copied.try_set("Stránka už na súbor nečaká.");
+        }
         News::Files(now) => {
             let _ = files.try_set(now);
         }
@@ -161,10 +166,10 @@ pub fn PageView(
             }
         });
     });
-    let on_files = Callback::new(move |(ask, input): (u64, web_sys::HtmlInputElement)| {
+    let on_choose = Callback::new(move |(ask, many, accept): (u64, bool, String)| {
         shown.with_value(|s| {
             if let Some((view, ..)) = s {
-                view.give_files(ask as f64, &input);
+                view.choose(ask as f64, many, &accept);
             }
         });
     });
@@ -187,7 +192,7 @@ pub fn PageView(
                 {move || note.get().map(|text| view! {
                     <span class="page-view-note" data-testid="player-page-note">{text}</span>
                 })}
-                {move || asked.get().map(|asked| view! { <PageAsk asked files on_answer on_files /> })}
+                {move || asked.get().map(|asked| view! { <PageAsk asked files on_answer on_choose /> })}
             </div>
             <div class="page-view-hint" data-testid="player-page-hint">
                 {move || if plays.get() {

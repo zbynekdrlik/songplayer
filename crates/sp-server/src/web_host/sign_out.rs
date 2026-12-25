@@ -37,7 +37,8 @@ pub(super) type Waiting = Vec<oneshot::Sender<bool>>;
 pub enum NotOut {
     /// The folder could not be deleted; the log says why.
     Disk,
-    /// It is done as soon as the task gets to it (CEF is being got).
+    /// The browser is just being started or does not end; it is done after
+    /// that.
     Later,
 }
 

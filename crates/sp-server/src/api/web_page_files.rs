@@ -3,7 +3,7 @@
 //! `POST /api/v1/presentations/{id}/items/{item}/web-page/files?ask=N&name=…`,
 //! the file as the body → `{"file": <number>}`; the view's answer to question N
 //! then names the numbers (`web_page_view`). 409 when the page does not ask
-//! for a file (any more) or got too many, 413 over [`MAX_BYTES`]; all with a
+//! for a file (any more), 413 over [`MAX_BYTES`], 507 on a full disk; all with a
 //! Slovak text. The name gives only its extension and is never logged.
 
 use axum::Json;
@@ -95,7 +95,11 @@ async fn take(
     let slot = match state.web_host.file_slot(page, asked.ask, &asked.name) {
         Ok(slot) => slot,
         Err(NoSlot::NotAsked) => return conflict(OVER_SK),
-        Err(NoSlot::TooMany) => return conflict("Stránke sa posiela priveľa súborov."),
+        Err(NoSlot::NoRoom) => {
+            warn!(page, "web page: no file is taken, the disk is nearly full");
+            let why = "Na disku počítača so SongPlayerom je málo miesta.";
+            return (StatusCode::INSUFFICIENT_STORAGE, why).into_response();
+        }
     };
     let written = write(body, &slot, most).await;
     match written {

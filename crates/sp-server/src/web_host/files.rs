@@ -14,9 +14,17 @@ use tracing::{info, warn};
 
 /// The longest file: Cloudflare takes 100 MB in one request.
 pub const MAX_BYTES: u64 = 90_000_000;
+/// What stays free on the disk, which SongPlayer's own data is on too.
+const KEEP_FREE: u64 = 10_000_000_000;
 /// A closing page can have a file open for a moment.
 const TRIES: u32 = 60;
 const TRY_EVERY: Duration = Duration::from_secs(1);
+
+/// Whether one more file may come with `free` bytes on the disk (`None`: not
+/// known, which is no reason to refuse it).
+pub(super) fn has_room(free: Option<u64>) -> bool {
+    free.is_none_or(|free| free >= KEEP_FREE + MAX_BYTES)
+}
 
 pub struct Folder(PathBuf);
 
@@ -131,6 +139,13 @@ pub(crate) mod tests {
             );
             assert_eq!(slot.number, 3);
         }
+    }
+
+    #[test]
+    fn a_nearly_full_disk_takes_no_file() {
+        assert!(has_room(None));
+        assert!(has_room(Some(10_090_000_000)));
+        assert!(!has_room(Some(10_089_999_999)));
     }
 
     /// Wait until `path` is gone.

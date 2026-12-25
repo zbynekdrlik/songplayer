@@ -52,6 +52,7 @@ use super::view::Eyes;
 use crate::audio_host::restart::after_host_end;
 use crate::background_hold::{self, Job};
 use crate::presentation::web_address::{AddressError, Network, check};
+use crate::video_upgrade::disk::free_bytes;
 
 /// A host that says nothing for this long hangs.
 pub const SILENCE: Duration = Duration::from_secs(3);
@@ -247,6 +248,9 @@ impl WebHost {
     /// A place for a file that answers question `ask` of page `id`.
     pub fn file_slot(&self, id: i64, ask: u64, name: &str) -> Result<Slot, NoSlot> {
         let dir = self.files.get().ok_or(NoSlot::NotAsked)?;
+        if !files::has_room(free_bytes(dir)) {
+            return Err(NoSlot::NoRoom);
+        }
         self.lock().pages.file_slot(id, ask, dir, name)
     }
 
@@ -746,10 +750,22 @@ async fn prepared<L: Launch>(
     tries.again()
 }
 
-/// Get CEF; the pages that wait for it say so meanwhile.
+/// Get CEF; the pages that wait for it say so meanwhile. That can take
+/// minutes and no host runs, so logins are deleted meanwhile too.
 async fn get_cef<L: Launch>(host: &WebHost, launch: &mut L) -> Result<(), NoBundle> {
     host.lock().pages.getting(true);
-    let got = launch.get_cef().await;
+    let profile = launch.setup().profile;
+    let got = {
+        let mut got = pin!(launch.get_cef());
+        loop {
+            tokio::select! {
+                got = &mut got => break got,
+                _ = host.wake.notified() => host.delete_logins(&profile).await,
+            }
+        }
+    };
+    // It took wake-ups that were not for it.
+    host.wake.notify_one();
     host.lock().pages.getting(false);
     got
 }

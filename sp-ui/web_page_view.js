@@ -30,6 +30,8 @@ const [DOUBLE_MS, DOUBLE_PX, MAX_CLICKS] = [500, 4, 3];
 const LINE_PX = 40;
 // `MAX_BYTES` of the server's `web_host/files.rs`.
 const MAX_FILE = 90_000_000;
+// `MAX_FILES` of `sp_web::ask`.
+const MAX_FILES = 100;
 const MAX_TEXT = 1000;
 // Kept in the field, so that a phone's Backspace has something to delete.
 const FILL = '\u200b';
@@ -55,6 +57,7 @@ export class WebPageView {
     this.onState = onState;
     this.onNews = (news) => onNews(JSON.stringify(news));
     this.marked = '';
+    this.asked = null;
     this.over = false;
     this.waiting = false;
     this.moved = null;
@@ -121,7 +124,10 @@ export class WebPageView {
     if (told.type === 'marked') return this._mark(told.text, told.cut);
     if (told.type === 'ask' || told.type === 'ask_over') {
       this._ask_over();
-      if (told.type === 'ask') this.onNews(told);
+      if (told.type === 'ask') {
+        this.asked = told.ask;
+        this.onNews(told);
+      }
       return;
     }
     this.waiting = told.type === 'waiting';
@@ -324,18 +330,28 @@ export class WebPageView {
   _ask_over() {
     this.sending?.abort();
     this.sending = null;
+    this.asked = null;
     this.onNews({ type: 'ask_over' });
   }
 
-  // The files chosen in `input` as the answer to question `ask`.
-  async give_files(ask, input) {
-    const files = [...input.files];
-    input.value = ''; // so that the same one can be chosen again
+  // Let the person choose files for question `ask`, in the browser's own
+  // window. It can stay open longer than the question and the view, so its
+  // field is no part of the page.
+  choose(ask, many, accept) {
+    const input = (this.chooser = document.createElement('input'));
+    Object.assign(input, { type: 'file', multiple: many, accept });
+    input.addEventListener('change', () => this._give_files(ask, [...input.files]), { signal: this.listeners.signal });
+    input.click();
+  }
+
+  async _give_files(ask, files) {
     if (!files.length) return;
+    if (ask !== this.asked) return this.onNews({ type: 'late' });
     this.sending?.abort();
     const sending = (this.sending = new AbortController());
     const tell = (text, sends) => sending.signal.aborted || this.onNews({ type: 'files', text, sends });
     const big = files.find((f) => f.size > MAX_FILE);
+    if (files.length > MAX_FILES) return tell(`Naraz sa dá poslať najviac ${MAX_FILES} súborov.`, false);
     if (big) return tell(`Súbor „${big.name}“ je väčší ako 90 MB.`, false);
     const numbers = [];
     for (const [i, file] of files.entries()) {
