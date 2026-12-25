@@ -111,13 +111,20 @@ fn a_picture_prints_its_kind_and_size_never_its_pixels() {
     );
 }
 
-/// A pipeline's ring holds the decode queue's pictures and 8 more for the
-/// pacer, the handoff, MAX's queue and the compositor (plan §5.4).
-#[cfg(windows)]
+/// A pipeline's ring holds the decode queue's pictures, 8 more for the
+/// pacer, the handoff, MAX's queue and the compositor (plan §5.4), and the
+/// program's whole queue: a standing `SP-program` sender fills it (#425),
+/// and the decoder must still find a slot.
 #[test]
-fn a_pipeline_ring_holds_the_decode_queue_and_eight_more() {
+fn a_pipeline_ring_also_holds_the_programs_whole_queue() {
     assert_eq!(
         sp_gpu::RING_CAPACITY,
-        crate::playback::pipeline_paced::DECODE_QUEUE_BOUND + 8
+        12 + 8 + crate::playback::program_bus::PROGRAM_QUEUE_BOUND
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_rings_twelve_are_the_decode_queue() {
+    assert_eq!(crate::playback::pipeline_paced::DECODE_QUEUE_BOUND, 12);
 }
