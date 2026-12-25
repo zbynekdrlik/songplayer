@@ -94,6 +94,12 @@ impl Rig {
     }
 }
 
+/// The server let its phone go (bounded).
+fn ended(server: JoinHandle<Result<(), String>>) {
+    until(|| server.is_finished());
+    server.join().unwrap().unwrap();
+}
+
 /// Wait for what another thread does (bounded; the assertion follows).
 fn until(done: impl Fn() -> bool) {
     let from = std::time::Instant::now();
@@ -115,8 +121,9 @@ fn a_phones_picture_and_sound_reach_the_share_and_its_goodbye_frees_it() {
     }
     rig.packet(1, 5, 0, 0, b"rtcp"); // a sender report: nobody's packet
     rig.packet(2, 6, 10, 489_600, &[0x03, 0x00]); // no Opus
+    rig.phone.write_all(b"$\x02\x00\x03abc").unwrap(); // no RTP
     let counts = rig.phones.clone();
-    until(|| lock(&counts.counts).bad_sound == 1);
+    until(|| lock(&counts.counts).bad_sound == 2);
     let c = *lock(&rig.phones.counts);
     assert_eq!((c.cast.video_packets, c.cast.audio_packets), (1, 10));
     assert_eq!((c.cast.bad_packets, c.cast.relays), (0, 0));
@@ -126,7 +133,7 @@ fn a_phones_picture_and_sound_reach_the_share_and_its_goodbye_frees_it() {
 
     let url = "TEARDOWN rtsp://h/tv";
     assert_eq!(rig.ask(url, "", "4711", ""), "RTSP/1.0 200 OK");
-    rig.server.join().unwrap().unwrap();
+    ended(rig.server);
     assert!(rig.shared.session().is_none());
 }
 
@@ -141,7 +148,7 @@ fn a_second_cast_counts_on_from_the_first() {
         rig.packet(0, 5, 1, 900_000, IDR);
         rig.packet(0, 5, 2, 903_000, IDR);
         rig.ask("TEARDOWN rtsp://h/tv", "", "4711", "");
-        rig.server.join().unwrap().unwrap();
+        ended(rig.server);
         let c = lock(&phones.counts).cast;
         assert_eq!((c.video_packets, c.units), (2 * n, 2 * n));
     }
@@ -187,12 +194,14 @@ fn a_connection_without_the_pin_is_closed_in_time() {
     };
     // the first answer shows that the server read its start off the clock
     ask(&mut rig);
+    // reads that wait in vain change nothing
+    std::thread::sleep(3 * WAKE);
     rig.clock.fetch_add(LOGIN_US - 1, Ordering::SeqCst);
     // answered: the connection stood when its time was all but over
     ask(&mut rig);
     ask(&mut rig);
     rig.clock.fetch_add(1, Ordering::SeqCst);
-    rig.server.join().unwrap().unwrap();
+    ended(rig.server);
 }
 
 #[test]
@@ -209,7 +218,7 @@ fn a_connection_without_the_pin_may_not_pile_up_bytes() {
     let mut r = head.as_bytes().to_vec();
     r.resize(MAX_LOGIN_BYTES + 1, b'a');
     rig.phone.write_all(&r).unwrap();
-    rig.server.join().unwrap().unwrap();
+    ended(rig.server);
 }
 
 #[test]
@@ -217,7 +226,7 @@ fn a_wrong_pin_is_answered_counted_and_hung_up_on() {
     let mut rig = Rig::new();
     let line = rig.ask("OPTIONS rtsp://h/tv", "", "0000", "");
     assert_eq!(line, "RTSP/1.0 401 Unauthorized");
-    rig.server.join().unwrap().unwrap();
+    ended(rig.server);
     assert_eq!(lock(&rig.phones.counts).wrong_pins, 1);
     assert!(rig.shared.session().is_none());
 }
@@ -245,7 +254,7 @@ fn a_silent_phone_is_let_go_and_a_sign_of_life_keeps_it() {
     assert_eq!(line, "RTSP/1.0 200 OK");
     assert!(rig.shared.session().is_some());
     rig.clock.fetch_add(RTSP.idle_end_us, Ordering::SeqCst);
-    rig.server.join().unwrap().unwrap();
+    ended(rig.server);
     assert!(rig.shared.session().is_none());
 }
 
@@ -257,10 +266,10 @@ fn a_second_phone_is_told_that_somebody_shares() {
     let line = second.record();
     assert_eq!(line, "RTSP/1.0 503 Somebody else is sharing now");
     drop(second.phone);
-    second.server.join().unwrap().unwrap();
+    ended(second.server);
     assert!(first.shared.session().is_some(), "the first one goes on");
     first.phones.stop.store(true, Ordering::Relaxed);
-    first.server.join().unwrap().unwrap();
+    ended(first.server);
     assert!(first.shared.session().is_none());
 }
 
@@ -268,7 +277,7 @@ fn a_second_phone_is_told_that_somebody_shares() {
 fn bytes_that_are_neither_end_the_connection() {
     let mut rig = Rig::new();
     rig.phone.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
-    rig.server.join().unwrap().unwrap();
+    ended(rig.server);
 }
 
 #[test]

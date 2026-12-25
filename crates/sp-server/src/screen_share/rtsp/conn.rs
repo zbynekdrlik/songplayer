@@ -111,7 +111,6 @@ pub enum Piece {
 /// (RFC 2326 §4.1) and comes as a request of its own two bytes.
 pub fn piece(buf: &[u8]) -> Piece {
     match buf {
-        [] => Piece::Part,
         [b'$', channel, hi, lo, ..] => {
             let end = FRAME_HEAD + usize::from(u16::from_be_bytes([*hi, *lo]));
             if buf.len() < end {
@@ -122,7 +121,6 @@ pub fn piece(buf: &[u8]) -> Piece {
                 end,
             }
         }
-        [b'$', ..] => Piece::Part,
         [b'\r', b'\n', ..] => Piece::Request { end: 2 },
         _ => match Message::<Vec<u8>>::parse(buf) {
             Ok((_, end)) => Piece::Request { end },
@@ -282,12 +280,10 @@ pub fn serve(
                     break "an answer could not be sent";
                 }
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) => {}
-            Err(_) => break "the connection broke",
+            Err(e) => match e.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => {}
+                _ => break "the connection broke",
+            },
         }
         if !phone.dialogue.admitted() && login_is_over(now - started_us, buf.len()) {
             break "no PIN was given";

@@ -98,7 +98,7 @@ fn a_cast_writes_a_line_a_minute_and_one_at_its_end() {
     ] {
         assert!(minutes[0].contains(part), "{part}: {}", minutes[0]);
     }
-    let whole = cap.lines_with("measured, the whole cast");
+    let whole = cap.lines_with("airplay: measured, the whole cast");
     assert_eq!(whole.len(), 1, "{}", cap.text());
     for part in [
         "seconds=63",

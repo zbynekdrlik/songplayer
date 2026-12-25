@@ -108,3 +108,17 @@ fn with_no_picture_yet_there_is_nothing_to_compare() {
     p.cast(9_000, false, |_| 0);
     assert!(p.moved.is_empty(), "{:?}", p.moved);
 }
+
+/// A window is over at its whole length, and the packet then opens the next.
+#[test]
+fn a_window_ends_at_its_length() {
+    let mut l = Lipsync::default();
+    l.video(0);
+    let mut at = 0;
+    for ahead in [0, -300 * MS] {
+        assert_eq!(l.audio(ahead, at), None);
+        at += WINDOW_US;
+    }
+    assert_eq!(l.audio(-300 * MS, at), None);
+    assert_eq!(l.audio(-300 * MS, at + WINDOW_US), Some(300 * MS));
+}

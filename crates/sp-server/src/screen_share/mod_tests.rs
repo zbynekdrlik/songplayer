@@ -467,3 +467,16 @@ fn a_stale_unit_after_a_reclaim_leaves_the_new_queue_untouched() {
         s.push_video(g, au, 0)
     });
 }
+
+/// #364: what the Android phones' task made last stands in the status.
+#[test]
+fn the_android_phones_status_is_shown_as_set() {
+    let shared = ShareShared::default();
+    assert_eq!(shared.status().rtsp, None);
+    let set = sp_core::screen_share_rtsp::RtspStatus {
+        connections: 3,
+        ..Default::default()
+    };
+    shared.set_rtsp(set.clone());
+    assert_eq!(shared.status().rtsp, Some(set));
+}
