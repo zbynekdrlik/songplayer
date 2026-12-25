@@ -391,14 +391,8 @@ pub async fn start(
     // 5. Tools manager
     let tools_dir = config.cache_dir.join("tools");
     let tools_mgr = downloader::tools::ToolsManager::new(tools_dir.clone());
-    let share = program_bus.share().clone(); // #364: phones: Android, then AirPlay
-    screen_share::rtsp::task::spawn(pool.clone(), share.clone(), shutdown_tx.subscribe());
-    screen_share::airplay::task::spawn(
-        pool.clone(),
-        share,
-        tools_dir.clone(),
-        shutdown_tx.subscribe(),
-    );
+    let share = program_bus.share().clone(); // #364: phones cast to it
+    screen_share::phone::spawn(&pool, share, tools_dir.clone(), &shutdown_tx);
 
     web_host::spawn(
         state.web_host.clone(),

@@ -8,3 +8,23 @@ pub mod h264_depay;
 pub mod kind;
 pub mod rtp;
 pub mod tally;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sqlx::SqlitePool;
+use tokio::sync::broadcast;
+
+use super::ShareShared;
+
+/// Start the receivers of every kind of phone.
+#[cfg_attr(test, mutants::skip)] // two spawns of the receivers' own tasks
+pub fn spawn(
+    pool: &SqlitePool,
+    share: Arc<ShareShared>,
+    tools_dir: PathBuf,
+    shutdown: &broadcast::Sender<()>,
+) {
+    super::rtsp::task::spawn(pool.clone(), share.clone(), shutdown.subscribe());
+    super::airplay::task::spawn(pool.clone(), share, tools_dir, shutdown.subscribe());
+}
