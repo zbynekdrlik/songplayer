@@ -1243,8 +1243,8 @@ function presWebPage(body, res) {
     return refuse("Adresa vedie na tento počítač, takú stránku nemožno otvoriť.");
   }
   const size = (v, min, max) => Number.isInteger(v) && v >= min && v <= max && v % 2 === 0;
-  if (!size(page.width, 320, 1920) || !size(page.height, 180, 1080)) {
-    return refuse("Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.");
+  if (!size(page.width, 320, 2560) || !size(page.height, 180, 1440)) {
+    return refuse("Šírka je 320 až 2560 a výška 180 až 1440 bodov, obe párne.");
   }
   if (!Number.isInteger(page.zoom_percent) || page.zoom_percent < 25 || page.zoom_percent > 500) return refuse("Zväčšenie je 25 až 500 %.");
   if (!(page.gain_db >= -30 && page.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");

@@ -17,9 +17,10 @@ pub const MAX_CSS_CHARS: usize = 8_000;
 /// The smallest page.
 pub const MIN_WIDTH: u32 = 320;
 pub const MIN_HEIGHT: u32 = 180;
-/// The largest page of phase 1 (4K pages are phase 4).
-pub const MAX_WIDTH: u32 = 1_920;
-pub const MAX_HEIGHT: u32 = 1_080;
+/// The largest page: more points than Arena's compositions have across (2580
+/// at SNV, 1792 at PP) nobody would see.
+pub const MAX_WIDTH: u32 = 2_560;
+pub const MAX_HEIGHT: u32 = 1_440;
 /// The zoom a browser offers.
 pub const MIN_ZOOM_PERCENT: u32 = 25;
 pub const MAX_ZOOM_PERCENT: u32 = 500;
@@ -46,11 +47,11 @@ pub struct WebPage {
 }
 
 fn default_width() -> u32 {
-    MAX_WIDTH
+    1_920
 }
 
 fn default_height() -> u32 {
-    MAX_HEIGHT
+    1_080
 }
 
 fn default_zoom() -> u32 {
@@ -100,7 +101,7 @@ impl WebPageError {
             Self::TooLong => "Adresa je dlhšia ako 2048 znakov.",
             Self::ThisPc => "Adresa vedie na tento počítač, takú stránku nemožno otvoriť.",
             Self::NotFound => "Adresa sa v sieti nenašla.",
-            Self::Size => "Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.",
+            Self::Size => "Šírka je 320 až 2560 a výška 180 až 1440 bodov, obe párne.",
             Self::Zoom => "Zväčšenie je 25 až 500 %.",
             Self::Gain => "Hlasitosť je −30 až +12 dB.",
             Self::Css => "CSS má najviac 8000 znakov a nesmie obsahovať @import.",

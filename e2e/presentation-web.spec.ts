@@ -141,7 +141,7 @@ for (const [label, size] of [
     await page.getByTestId("presentation-web-url").fill(SLIDO.url);
     await page.getByTestId("presentation-web-height").fill("701");
     await page.getByTestId("presentation-web-save").click();
-    await expect(note).toHaveText("Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.");
+    await expect(note).toHaveText("Šírka je 320 až 2560 a výška 180 až 1440 bodov, obe párne.");
     await expect(page.getByTestId("presentation-web-url")).toHaveValue(SLIDO.url);
     expect(await stored(request)).toEqual([]);
 

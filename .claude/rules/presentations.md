@@ -353,6 +353,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - A CEF handler method that is not written is not CEF's own default: the `cef`
   crate answers with zero, which for `on_before_resource_load` cancels every
   request.
+- The largest page is 2560×1440 (#415): Arena's compositions are 2580 points
+  wide at SNV and 1792 at PP, so a 4K page would only cost memory traffic. A
+  new page is 1920×1080.
 - A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
   zoom, which all pages of one host name would share.
 - A page's own CSS is an adopted style sheet (`sp_web::css`), given at the
