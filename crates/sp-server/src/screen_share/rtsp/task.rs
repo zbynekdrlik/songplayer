@@ -11,7 +11,7 @@ use std::time::Duration;
 use sp_core::screen_share_rtsp::{RTSP_PORT, RtspStatus, address};
 use sqlx::SqlitePool;
 use tokio::sync::broadcast;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::conn::{Counts, Phones, serve};
 use crate::screen_share::ShareShared;
@@ -72,10 +72,10 @@ pub fn accept(
             continue;
         };
         let Some(seat) = Seat::take(&open) else {
-            warn!(%from, "rtsp: too many phones at once, one is turned away");
+            debug!(%from, "rtsp: too many phones at once, one is turned away");
             continue;
         };
-        info!(%from, "rtsp: a phone connected");
+        debug!(%from, "rtsp: a phone connected");
         let (shared, phones, pin) = (shared.clone(), phones.clone(), pin.clone());
         let started = std::thread::Builder::new()
             .name("rtsp-phone".into())
@@ -126,14 +126,15 @@ pub fn status_of(
         reason: error.map(str::to_string),
         connections: c.connections,
         wrong_pins: c.wrong_pins,
-        video_packets: c.feed.video_packets,
-        audio_packets: c.feed.audio_packets,
-        bad_packets: c.feed.bad_packets + c.bad_sound,
-        units: c.depay.units,
-        broken_units: c.depay.broken,
-        filled_frames: c.feed.filled_frames,
-        stale_frames: c.feed.stale_frames,
-        relays: c.feed.relays,
+        video_packets: c.cast.video_packets,
+        audio_packets: c.cast.audio_packets,
+        bad_packets: c.cast.bad_packets + c.bad_sound,
+        units: c.cast.units,
+        broken_units: c.cast.broken_units,
+        filled_frames: c.cast.filled_frames,
+        stale_frames: c.cast.stale_frames,
+        relays: c.cast.relays,
+        sound_moves: c.cast.sound_moves,
     }
 }
 
@@ -145,22 +146,35 @@ pub fn spawn(pool: SqlitePool, shared: Arc<ShareShared>, mut shutdown: broadcast
         let mut counts = Counts::default();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut lan = None;
+        let mut wanted = Wanted {
+            enabled: false,
+            name: String::new(),
+            pin: String::new(),
+        };
+        let mut error: Option<String> = None;
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
                 _ = shutdown.recv() => break,
             }
-            let wanted = read_stored(&pool).await;
+            // a read that failed changes nothing: a cast is never cut for it
+            match read_stored(&pool).await {
+                Ok(w) => wanted = w,
+                Err(e) => warn!(%e, "rtsp: the settings could not be read, the last ones stand"),
+            }
             lan = crate::mdns::lan_ipv4_or(lan).await;
             let door = wanted_door(&wanted, lan);
-            let mut error =
-                (wanted.enabled && lan.is_none()).then(|| "this PC has no LAN address".to_string());
+            let old = error.take();
+            if wanted.enabled && lan.is_none() {
+                error = Some("this PC has no LAN address".to_string());
+            }
             if open.as_ref().map(|(d, _)| d) != door.as_ref() {
                 if let Some((_, phones)) = open.take() {
+                    // the new door opens a second later: the old listener
+                    // holds the port until it saw this
                     phones.stop.store(true, Ordering::Relaxed);
                     info!("rtsp: phones are let in no more");
-                }
-                if let Some(door) = &door {
+                } else if let Some(door) = &door {
                     let phones = Arc::new(Phones {
                         counts: Mutex::new(counts),
                         ..Phones::default()
@@ -176,6 +190,9 @@ pub fn spawn(pool: SqlitePool, shared: Arc<ShareShared>, mut shutdown: broadcast
                         }
                     }
                 }
+            }
+            if let Some(e) = error.as_ref().filter(|e| old.as_ref() != Some(*e)) {
+                warn!(%e, "rtsp: phones cannot be let in");
             }
             if let Some((_, phones)) = &open {
                 counts = *phones.counts.lock().unwrap_or_else(|p| p.into_inner());

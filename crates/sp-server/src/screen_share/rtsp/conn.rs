@@ -2,7 +2,7 @@
 //! them, `$`-framed packets (RFC 2326 §10.12) into the phone's [`Feed`].
 //!
 //! It ends with the connection, the phone's goodbye, a wrong PIN, bytes that
-//! are neither, or [`FeedKind::idle_end_us`](crate::screen_share::phone::kind::FeedKind)
+//! are neither, no right PIN in [`LOGIN_US`], or [`FeedKind::idle_end_us`](crate::screen_share::phone::kind::FeedKind)
 //! without one: a phone that walked out of the Wi-Fi never says so.
 
 use std::io::{ErrorKind, Read, Write};
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rtsp_types::{Message, ParseError};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::dialogue::{Dialogue, PinGuard, Then};
 use super::sound::Sound;
@@ -26,6 +26,10 @@ use crate::screen_share::phone::rtp;
 pub const MAX_REQUEST_BYTES: usize = 65_536;
 /// A `$` frame's own bytes: the mark, the channel, the length.
 const FRAME_HEAD: usize = 4;
+/// A connection without the PIN is closed after this long, µs.
+pub const LOGIN_US: i64 = 10_000_000;
+/// The most bytes it may have waiting until then.
+pub const MAX_LOGIN_BYTES: usize = 8_192;
 const WAKE: Duration = Duration::from_millis(100);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -44,9 +48,50 @@ pub struct Counts {
     pub wrong_pins: u64,
     /// Sound packets that were no Opus.
     pub bad_sound: u64,
-    /// The last recording phone's streams.
-    pub feed: FeedCounts,
-    pub depay: DepayCounts,
+    pub cast: CastCounts,
+}
+
+/// The streams' numbers that `share.rtsp` shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CastCounts {
+    pub video_packets: u64,
+    pub audio_packets: u64,
+    pub bad_packets: u64,
+    pub filled_frames: u64,
+    pub stale_frames: u64,
+    pub relays: u64,
+    pub sound_moves: u64,
+    pub units: u64,
+    pub broken_units: u64,
+}
+
+impl CastCounts {
+    fn of(f: &FeedCounts, d: &DepayCounts) -> Self {
+        Self {
+            video_packets: f.video_packets,
+            audio_packets: f.audio_packets,
+            bad_packets: f.bad_packets,
+            filled_frames: f.filled_frames,
+            stale_frames: f.stale_frames,
+            relays: f.relays,
+            sound_moves: f.sound_moves,
+            units: d.units,
+            broken_units: d.broken,
+        }
+    }
+
+    /// Add what one phone counted between `before` and `now`.
+    fn add(&mut self, now: &Self, before: &Self) {
+        self.video_packets += now.video_packets - before.video_packets;
+        self.audio_packets += now.audio_packets - before.audio_packets;
+        self.bad_packets += now.bad_packets - before.bad_packets;
+        self.filled_frames += now.filled_frames - before.filled_frames;
+        self.stale_frames += now.stale_frames - before.stale_frames;
+        self.relays += now.relays - before.relays;
+        self.sound_moves += now.sound_moves - before.sound_moves;
+        self.units += now.units - before.units;
+        self.broken_units += now.broken_units - before.broken_units;
+    }
 }
 
 /// One whole piece at the start of `buf`.
@@ -94,6 +139,8 @@ struct Phone {
     sound: Sound,
     phones: Arc<Phones>,
     bad_sound: u64,
+    /// What of this phone's streams is in the shared counts already.
+    published: CastCounts,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -140,8 +187,10 @@ impl Phone {
                 .answer(&r, &mut lock(&self.phones.guard), now_us, || {
                     feed.begin(now_us)
                 });
-        info!(method = ?r.method(), status = ?answer.status(), "rtsp: a phone's request");
-        if answer.status() == rtsp_types::StatusCode::Unauthorized && then == Then::Close {
+        if self.dialogue.admitted() {
+            info!(method = ?r.method(), status = ?answer.status(), "rtsp: a phone's request");
+        } else if then == Then::Close {
+            warn!("rtsp: a phone gave a wrong PIN");
             lock(&self.phones.counts).wrong_pins += 1;
         }
         answer.write(out).is_ok() && then == Then::GoOn
@@ -173,8 +222,9 @@ impl Phone {
         }
         let mut c = lock(&self.phones.counts);
         c.bad_sound += std::mem::take(&mut self.bad_sound);
-        c.feed = self.feed.counts;
-        c.depay = self.feed.depay_counts();
+        let now = CastCounts::of(&self.feed.counts, &self.feed.depay_counts());
+        c.cast.add(&now, &self.published);
+        self.published = now;
     }
 }
 
@@ -197,12 +247,14 @@ pub fn serve(
         sound: Sound::new()?,
         phones: phones.clone(),
         bad_sound: 0,
+        published: CastCounts::default(),
     };
     lock(&phones.counts).connections += 1;
     let mut buf = Vec::new();
     let mut out = Vec::new();
     let mut chunk = vec![0u8; 65_536];
-    let mut heard_us = now_us();
+    let started_us = now_us();
+    let mut heard_us = started_us;
     let ended = loop {
         if phones.stop.load(Ordering::Relaxed) {
             break "SongPlayer lets no phones in any more";
@@ -229,6 +281,11 @@ pub fn serve(
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(_) => break "the connection broke",
         }
+        if !phone.dialogue.admitted()
+            && (now - started_us >= LOGIN_US || buf.len() > MAX_LOGIN_BYTES)
+        {
+            break "no PIN was given";
+        }
         if now - heard_us >= RTSP.idle_end_us {
             break "the phone has been silent too long";
         }
@@ -237,7 +294,11 @@ pub fn serve(
     };
     phone.feed.end(now_us());
     phone.publish();
-    info!(ended, "rtsp: a phone's connection ended");
+    if phone.dialogue.admitted() {
+        info!(ended, "rtsp: a phone's connection ended");
+    } else {
+        debug!(ended, "rtsp: a connection ended before its PIN");
+    }
     Ok(())
 }
 

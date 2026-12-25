@@ -33,6 +33,7 @@ pub struct RtspStatus {
     pub filled_frames: u64,
     pub stale_frames: u64,
     pub relays: u64,
+    pub sound_moves: u64,
 }
 
 /// The guest's steps, one line each, while phones are let in.
@@ -45,7 +46,7 @@ pub fn steps_sk(s: Option<&RtspStatus>) -> Vec<String> {
             .to_string(),
         "V nej zvoľte „RTSP“ a režim „Client“.".to_string(),
         format!("V „Client settings“ napíšte do „RTSP server address“: {address}"),
-        "V „Audio settings“ zapnite „Internal audio“, aby sa prenášal aj zvuk (Android 10 a novší)."
+        "V „Audio settings“ zapnite „Internal audio“ (Android 10 a novší) a „Audio encoder“ dajte na OPUS, inak sa zvuk neprenesie."
             .to_string(),
         "Stlačte „Start stream“ a povoľte zdieľanie celej obrazovky.".to_string(),
     ]

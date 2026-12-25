@@ -2,8 +2,7 @@ use std::io::Read as _;
 use std::net::TcpStream;
 
 use super::*;
-use crate::screen_share::phone::feed::FeedCounts;
-use crate::screen_share::phone::h264_depay::DepayCounts;
+use crate::screen_share::rtsp::conn::CastCounts;
 
 const LAN: Ipv4Addr = Ipv4Addr::new(10, 77, 9, 21);
 
@@ -76,19 +75,16 @@ fn the_status_names_every_count_and_the_address() {
         connections: 1,
         wrong_pins: 2,
         bad_sound: 3,
-        feed: FeedCounts {
+        cast: CastCounts {
             video_packets: 4,
             audio_packets: 5,
             bad_packets: 6,
             filled_frames: 7,
             stale_frames: 8,
             relays: 9,
-            ..FeedCounts::default()
-        },
-        depay: DepayCounts {
+            sound_moves: 12,
             units: 10,
-            broken: 11,
-            ..DepayCounts::default()
+            broken_units: 11,
         },
     };
     let door = Door {
@@ -110,6 +106,7 @@ fn the_status_names_every_count_and_the_address() {
         filled_frames: 7,
         stale_frames: 8,
         relays: 9,
+        sound_moves: 12,
     };
     assert_eq!(s, want);
     let s = status_of(true, None, Some("why"), &Counts::default());

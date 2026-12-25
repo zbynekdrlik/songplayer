@@ -94,6 +94,11 @@ impl Dialogue {
         }
     }
 
+    /// The right PIN was given.
+    pub fn admitted(&self) -> bool {
+        self.admitted
+    }
+
     /// The streams' channels once the phone records.
     pub fn recording(&self) -> Option<Channels> {
         self.recording.then_some(self.channels)

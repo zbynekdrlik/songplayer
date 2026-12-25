@@ -23,13 +23,16 @@ struct Rig {
 
 impl Rig {
     fn on(shared: Arc<ShareShared>) -> Rig {
+        Rig::with(shared, Arc::new(Phones::default()))
+    }
+
+    fn with(shared: Arc<ShareShared>, phones: Arc<Phones>) -> Rig {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let phone = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         phone
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
         let (stream, _) = listener.accept().unwrap();
-        let phones = Arc::new(Phones::default());
         let clock = Arc::new(AtomicI64::new(50_000_000));
         let (s, p, c) = (shared.clone(), phones.clone(), clock.clone());
         let server = std::thread::spawn(move || {
@@ -115,9 +118,9 @@ fn a_phones_picture_and_sound_reach_the_share_and_its_goodbye_frees_it() {
     let counts = rig.phones.clone();
     until(|| lock(&counts.counts).bad_sound == 1);
     let c = *lock(&rig.phones.counts);
-    assert_eq!((c.feed.video_packets, c.feed.audio_packets), (1, 10));
-    assert_eq!((c.feed.bad_packets, c.feed.relays), (0, 0));
-    assert_eq!((c.depay.units, c.connections), (1, 1));
+    assert_eq!((c.cast.video_packets, c.cast.audio_packets), (1, 10));
+    assert_eq!((c.cast.bad_packets, c.cast.relays), (0, 0));
+    assert_eq!((c.cast.units, c.connections), (1, 1));
     assert_eq!(rig.shared.video().received(), 1);
     assert_eq!(rig.shared.status().sound_frames, 9_600);
 
@@ -125,6 +128,81 @@ fn a_phones_picture_and_sound_reach_the_share_and_its_goodbye_frees_it() {
     assert_eq!(rig.ask(url, "", "4711", ""), "RTSP/1.0 200 OK");
     rig.server.join().unwrap().unwrap();
     assert!(rig.shared.session().is_none());
+}
+
+/// The status counts over every phone since the start, never over the last.
+#[test]
+fn a_second_cast_counts_on_from_the_first() {
+    let phones = Arc::new(Phones::default());
+    let shared = Arc::new(ShareShared::default());
+    for n in 1..=2 {
+        let mut rig = Rig::with(shared.clone(), phones.clone());
+        assert_eq!(rig.record(), "RTSP/1.0 200 OK");
+        rig.packet(0, 5, 1, 900_000, IDR);
+        rig.packet(0, 5, 2, 903_000, IDR);
+        rig.ask("TEARDOWN rtsp://h/tv", "", "4711", "");
+        rig.server.join().unwrap().unwrap();
+        let c = lock(&phones.counts).cast;
+        assert_eq!((c.video_packets, c.units), (2 * n, 2 * n));
+    }
+}
+
+#[test]
+fn every_number_of_a_cast_is_added_by_its_change() {
+    let f = |n: u64| FeedCounts {
+        video_packets: n,
+        audio_packets: 2 * n,
+        bad_packets: 3 * n,
+        filled_frames: 4 * n,
+        stale_frames: 5 * n,
+        relays: 6 * n,
+        sound_moves: 7 * n,
+        ..FeedCounts::default()
+    };
+    let d = |n: u64| DepayCounts {
+        units: 8 * n,
+        broken: 9 * n,
+        ..DepayCounts::default()
+    };
+    let of = |n| CastCounts::of(&f(n), &d(n));
+    let mut all = of(100);
+    all.add(&of(5), &of(3));
+    assert_eq!(all, of(102));
+}
+
+/// Whoever does not know the PIN holds no place for long.
+#[test]
+fn a_connection_without_the_pin_is_closed_in_time() {
+    let mut rig = Rig::new();
+    let ask = |rig: &mut Rig| {
+        let r = b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n";
+        rig.phone.write_all(r).unwrap();
+        let mut answer = Vec::new();
+        let mut byte = [0u8];
+        while !answer.ends_with(b"\r\n\r\n") {
+            rig.phone.read_exact(&mut byte).unwrap();
+            answer.push(byte[0]);
+        }
+        assert!(answer.starts_with(b"RTSP/1.0 401"));
+    };
+    // the first answer shows that the server read its start off the clock
+    ask(&mut rig);
+    rig.clock.fetch_add(LOGIN_US - 1, Ordering::SeqCst);
+    // answered: the connection stood when its time was all but over
+    ask(&mut rig);
+    ask(&mut rig);
+    rig.clock.fetch_add(1, Ordering::SeqCst);
+    rig.server.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_connection_without_the_pin_may_not_pile_up_bytes() {
+    let mut rig = Rig::new();
+    let head = "ANNOUNCE rtsp://h/tv RTSP/1.0\r\nContent-Length: 60000\r\n\r\n";
+    let mut r = head.as_bytes().to_vec();
+    r.resize(MAX_LOGIN_BYTES + 1, b'a');
+    rig.phone.write_all(&r).unwrap();
+    rig.server.join().unwrap().unwrap();
 }
 
 #[test]

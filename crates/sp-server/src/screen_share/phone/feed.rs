@@ -63,6 +63,7 @@ use tracing::{info, warn};
 
 use super::h264_depay::{Event, Events, H264Depay};
 use super::kind::FeedKind;
+use super::lipsync::Lipsync;
 use super::rtp;
 use super::tally::{CastTally, Losses};
 use crate::screen_share::ShareShared;
@@ -83,6 +84,10 @@ pub const FRAME_BYTES: usize = 4;
 pub const MAX_FILL_US: i64 = 1_000_000;
 /// A stamp further than this from its arrival re-lays the offset, µs.
 pub const RELAY_US: i64 = 1_000_000;
+/// Two streams whose first stamps lie further apart than this have offsets of
+/// their own, µs; closer ones share a clock and one of them came late (a
+/// random offset spans hours).
+pub const OWN_OFFSET_US: i64 = 30_000_000;
 /// A sound hole or overlap under this many frames is the stamps' own jitter
 /// (half an AAC-ELD frame of 480): the sound runs on continuous.
 pub const JITTER_FRAMES: i64 = 240;
@@ -134,6 +139,12 @@ impl SessionTimeline {
         }
     }
 
+    /// How far a `stamp` of this timeline was ahead of its `arrival`, but for
+    /// the offset: the same measure across a re-lay.
+    fn ahead(&self, stamp: i64, arrival: i64) -> i64 {
+        stamp - self.offset - arrival
+    }
+
     /// Phone time in units → µs.
     fn to_us(self, units: i64) -> i64 {
         units * 1_000_000 / self.units_per_s
@@ -141,14 +152,14 @@ impl SessionTimeline {
 
     /// What a stream whose first RTP time is `ts` needs added to its times to
     /// stand on this timeline: nothing when they fit it within
-    /// [`RELAY_US`] (one clock stamped both) or when it holds no stamp yet,
+    /// [`OWN_OFFSET_US`] (one clock stamped both) or when it holds no stamp yet,
     /// else what lays that first one on its arrival.
     pub fn shift_for(&self, units: i64, ts: u32, arrival: i64) -> u32 {
         let Some((newest, _)) = self.newest else {
             return 0;
         };
         let stamp = self.to_us(nearest(newest, i64::from(ts) * units)) + self.offset;
-        if (stamp - arrival).abs() <= RELAY_US {
+        if (stamp - arrival).abs() <= OWN_OFFSET_US {
             return 0;
         }
         let ticks = (arrival - self.offset) * (self.units_per_s / units) / 1_000_000;
@@ -202,6 +213,8 @@ pub struct FeedCounts {
     pub relays: u64,
     /// New RTP streams (a new SSRC) inside a session.
     pub new_streams: u64,
+    /// The sound was moved beside the picture ([`Lipsync`]).
+    pub sound_moves: u64,
 }
 
 /// See the module doc.
@@ -224,6 +237,8 @@ pub struct Feed {
     /// What each stream's RTP times get added ([`SessionTimeline::shift_for`]).
     video_shift: u32,
     audio_shift: u32,
+    /// Finds sound the phone lost without saying so.
+    lipsync: Lipsync,
     events: Events,
     samples: Vec<f32>,
     /// What this cast measured of itself, for the log.
@@ -247,6 +262,7 @@ impl Feed {
             audio_ssrc: None,
             video_shift: 0,
             audio_shift: 0,
+            lipsync: Lipsync::default(),
             events: Events::default(),
             samples: Vec::new(),
             tally: CastTally::default(),
@@ -319,6 +335,7 @@ impl Feed {
                 self.audio_ssrc = None;
                 self.video_shift = 0;
                 self.audio_shift = 0;
+                self.lipsync = Lipsync::default();
                 self.tally = CastTally::start(self.kind.tag, now_us, self.losses());
                 Some(g)
             }
@@ -356,6 +373,7 @@ impl Feed {
         self.depay.push(&p, &mut self.events);
         let ts = p.timestamp.wrapping_add(self.video_shift);
         let (ts_us, laid) = self.timeline.stamp(units, ts, now_us);
+        self.lipsync.video(self.timeline.ahead(ts_us, now_us));
         self.note(laid, false, now_us);
         self.tally.video(ts_us, now_us);
         for e in self.events.0.drain(..) {
@@ -419,6 +437,7 @@ impl Feed {
         self.audio_ssrc = Some(ssrc);
         let ts = timestamp.wrapping_add(self.audio_shift);
         let (ts_us, laid) = self.timeline.stamp(units, ts, now_us);
+        self.keep_beside(ts_us, now_us);
         self.note(laid, true, now_us);
         self.tally.audio(ts_us, now_us);
         let frames = (pcm.len() / AUDIO_CHANNELS) as i64;
@@ -474,6 +493,26 @@ impl Feed {
         };
         let rest = &pcm[skip as usize * AUDIO_CHANNELS..];
         self.push_pcm(g, at + frame_us(skip), rest, next);
+    }
+
+    /// Move the later sound stamps when they fell behind the picture's
+    /// ([`Lipsync`]); the hole this makes is filled like any other.
+    fn keep_beside(&mut self, ts_us: i64, now_us: i64) {
+        if self.kind.one_clock {
+            return;
+        }
+        let ahead = self.timeline.ahead(ts_us, now_us);
+        let Some(move_us) = self.lipsync.audio(ahead, now_us) else {
+            return;
+        };
+        warn!(
+            moved_ms = move_us / 1000,
+            "{}: the phone lost sound without a hole in its stamps — moved beside the picture",
+            self.kind.tag
+        );
+        self.counts.sound_moves += 1;
+        let ticks = move_us * i64::from(self.kind.audio_rate) / 1_000_000;
+        self.audio_shift = self.audio_shift.wrapping_add(ticks as u32);
     }
 
     /// What a stamp did: a re-lay is counted and forgets the next sound

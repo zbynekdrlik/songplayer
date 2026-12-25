@@ -13,6 +13,7 @@ export type RtspFigures = {
   filled_frames: number;
   stale_frames: number;
   relays: number;
+  sound_moves: number;
 };
 
 export const CAST_S = 8;
@@ -33,6 +34,11 @@ export function castArgs(address: string): string[] {
   ];
 }
 
+/** ffmpeg's own words, without the address: it carries the PIN. */
+export function withoutAddress(text: string, address: string): string {
+  return text.split(address).join("<address>").replace(/rtsp:\/\/\S+/g, "<address>");
+}
+
 /** Why phones cannot come in (empty = they can, or are switched off). */
 export function doorFailures(r: RtspFigures | null | undefined): string[] {
   if (!r) return ["GET /api/v1/program has no share.rtsp (a server before #364)"];
@@ -49,7 +55,7 @@ export function castFailures(before: RtspFigures, after: RtspFigures): string[] 
   if (more("units") < pictures) out.push(`${more("units")} pictures of ${pictures}`);
   const sound = CAST_S * SOUND_PER_S;
   if (more("audio_packets") < sound) out.push(`${more("audio_packets")} sound packets of ${sound}`);
-  for (const k of ["broken_units", "bad_packets", "filled_frames", "stale_frames", "relays"] as const) {
+  for (const k of ["broken_units", "bad_packets", "filled_frames", "stale_frames", "relays", "sound_moves"] as const) {
     if (after[k] !== before[k]) out.push(`${k} +${after[k] - before[k]}`);
   }
   return out;

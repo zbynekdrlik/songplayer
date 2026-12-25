@@ -6,6 +6,7 @@
 pub mod feed;
 pub mod h264_depay;
 pub mod kind;
+pub mod lipsync;
 pub mod rtp;
 pub mod tally;
 

@@ -2348,6 +2348,7 @@ function rtspBody() {
     filled_frames: 0,
     stale_frames: 0,
     relays: 0,
+    sound_moves: 0,
   };
 }
 

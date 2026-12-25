@@ -1,5 +1,8 @@
 use super::*;
-use crate::screen_share::phone::feed::{Laid, SessionTimeline};
+use std::sync::Arc;
+
+use crate::screen_share::ShareShared;
+use crate::screen_share::phone::feed::{Feed, Laid, OWN_OFFSET_US, SessionTimeline};
 
 #[test]
 fn every_kinds_clock_is_whole_ticks_of_both_rates() {
@@ -46,6 +49,46 @@ fn a_stream_with_an_offset_of_its_own_is_laid_on_its_arrival() {
         let (at, laid) = t.stamp(8, 900_009_000, 100 * S + 100_000);
         assert_eq!((at, laid), (100 * S + 100_000, Laid::Kept));
     }
+}
+
+/// One clock, but the sound's first packet stood in the Wi-Fi: it keeps its
+/// own time beside the picture.
+#[test]
+fn a_late_first_packet_is_no_offset_of_its_own() {
+    let mut t = SessionTimeline::new(RTSP.units_per_s);
+    t.stamp(8, 900_000, 100 * S);
+    let late = OWN_OFFSET_US;
+    assert_eq!(t.shift_for(15, 480_000, 100 * S + late), 0);
+    assert_ne!(t.shift_for(15, 480_000, 100 * S + late + 1), 0);
+}
+
+/// The app threw sound away and stamped on as if nothing were missing: the
+/// feed finds it and fills the hole, so picture and sound stay together.
+#[test]
+fn sound_the_phone_lost_silently_is_filled() {
+    let shared = Arc::new(ShareShared::default());
+    let mut f = Feed::new(shared, RTSP);
+    let mut seq = 0u16;
+    let mut sent = 0u32;
+    let pcm = [0.1f32; 1_920];
+    for i in 0..1_000u32 {
+        let now = 50 * S + i64::from(i) * 20_000;
+        seq += 1;
+        let mut d = vec![0x80, 0x80 | 96];
+        d.extend_from_slice(&seq.to_be_bytes());
+        d.extend_from_slice(&(i * 1_800).to_be_bytes());
+        d.extend_from_slice(&7u32.to_be_bytes());
+        d.extend_from_slice(&[0x65, 0x88, 0x84]);
+        f.on_video(&d, now);
+        if (400..425).contains(&i) {
+            continue; // half a second is thrown away
+        }
+        f.on_pcm(9, sent * 960, &pcm, now);
+        sent += 1;
+    }
+    let c = f.counts;
+    assert_eq!((c.sound_moves, c.relays), (1, 0));
+    assert_eq!((c.filled_frames, c.stale_frames), (24_000, 0));
 }
 
 #[test]
