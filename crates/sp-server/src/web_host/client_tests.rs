@@ -533,6 +533,7 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
     let (second, ..) = host.opened().await;
     assert_eq!(first.id, second.id);
     assert_ne!(first.run, second.run);
+    host.say(Event::Committed { page: second }).await;
     rig.until_that("hung", || waiting(&rig, "said nothing for 3 s"))
         .await;
     // It is from another build.
@@ -549,6 +550,22 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
         .await;
     assert_eq!(rig.web.status().starts, 2);
     assert_eq!(rig.ended.load(Ordering::Relaxed), 3);
+}
+
+/// Its first page can take the browser longer than a page that is there may be
+/// silent: seen on Windows with a new profile (the sign-out, 25.12.2026).
+#[tokio::test]
+async fn a_new_host_may_be_silent_longer_until_its_first_page_came() {
+    let mut rig = rig(&["https://a.sk/"], &[]).await;
+    rig.load(0, Why::Live(9));
+    let mut host = rig.host().await;
+    host.hello().await;
+    let (page, ..) = host.opened().await;
+    sleep(SILENCE + Duration::from_secs(1)).await;
+    host.say(Event::Committed { page }).await;
+    host.say(Event::Loaded { page, status: 200 }).await;
+    rig.until(0, READY).await;
+    assert_eq!(rig.web.status().starts, 1);
 }
 
 #[tokio::test]
