@@ -119,8 +119,8 @@ impl Host {
                 css,
             } => self.open(page, &url, view, css),
             Command::Close { page } => {
-                if let Some(host) = self.browser(page).and_then(|b| b.host()) {
-                    host.close_browser(1);
+                if let Some(tab) = self.tab(page) {
+                    close(&tab);
                 }
             }
             Command::Navigate { page, url } => {
@@ -144,6 +144,16 @@ impl Host {
             Command::Input { page, input } => {
                 if let Some(tab) = self.tab(page) {
                     do_input(&tab, &input);
+                }
+            }
+            Command::Watch { page, on } => {
+                if let Some(tab) = self.tab(page) {
+                    tab.watch(on);
+                }
+            }
+            Command::Answer { page, ask, answer } => {
+                if let Some(tab) = self.tab(page) {
+                    tab.answer(ask, answer);
                 }
             }
             Command::Quit => self.quit(),
@@ -216,9 +226,7 @@ impl Host {
             self.end();
         }
         for tab in open {
-            if let Some(host) = tab.browser().and_then(|b| b.host()) {
-                host.close_browser(1);
-            }
+            close(&tab);
         }
     }
 
@@ -253,6 +261,14 @@ impl Side for Host {
         self.out.event(&Event::Problem {
             text: "a second host was started on this profile".to_string(),
         });
+    }
+}
+
+/// Close the page, whatever it asks.
+fn close(tab: &Tab) {
+    tab.watch(false);
+    if let Some(host) = tab.browser().and_then(|b| b.host()) {
+        host.close_browser(1);
     }
 }
 

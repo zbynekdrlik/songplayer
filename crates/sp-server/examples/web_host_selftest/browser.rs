@@ -3,11 +3,14 @@
 
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use sp_core::web_page::WebPage;
 use sp_server::presentation::store;
 use sp_server::web_host::client::InHand;
+use sp_server::web_host::pages::Why;
 use sp_server::web_host::stored;
-use sp_web::protocol::Input;
+use sp_web::ask::{Answer, Question};
+use sp_web::protocol::{Input, Key};
 use tokio::time::sleep;
 
 use super::{BESIDE, Test};
@@ -21,6 +24,11 @@ const VERSE_FROM: (i32, i32) = (101, 230);
 const VERSE: &str = "Haleluja, ľúbezný deň";
 const BEHIND_VERSE: i32 = 900;
 
+/// The buttons that open a message box.
+const ALERT_AT: (i32, i32) = (200, 330);
+const CONFIRM_AT: (i32, i32) = (200, 430);
+const PROMPT_AT: (i32, i32) = (200, 530);
+
 fn press(at: (i32, i32)) -> Input {
     press_nth(at, 1)
 }
@@ -30,10 +38,14 @@ fn press_nth((x, y): (i32, i32), count: u8) -> Input {
 }
 
 impl Test {
-    /// A view of page `id` of item `item`, opened by a click.
-    async fn view(&self, item: i64) -> Result<InHand, String> {
+    async fn stored(&self, item: i64) -> Result<(i64, WebPage), String> {
         let found = stored::of_item(&self.pool, self.presentation, item).await;
-        let (id, page) = found.map_err(|e| e.to_string())?.ok_or("no page")?;
+        found.map_err(|e| e.to_string())?.ok_or("no page".into())
+    }
+
+    /// A view of item `item`'s page, opened by a click.
+    async fn view(&self, item: i64) -> Result<InHand, String> {
+        let (id, page) = self.stored(item).await?;
         let hand = self.web.take(id, &page, true);
         hand.map_err(|e| e.text().to_string())
     }
@@ -64,6 +76,7 @@ impl Test {
         sleep(Duration::from_secs(2)).await;
         self.dragging(item).await?;
         self.marking(item).await?;
+        self.message_boxes(item).await?;
         store::remove(&self.pool, self.presentation, item)
             .await
             .map_err(|e| e.to_string())?;
@@ -114,6 +127,114 @@ impl Test {
         self.marked("a double press marks a word", &hand, "Haleluja")
             .await;
         Ok(())
+    }
+
+    /// Wait until the page asks `want`; the question's number.
+    async fn asks(&mut self, hand: &InHand, want: Question) -> u64 {
+        let mut seen = None;
+        for _ in 0..200 {
+            seen = hand.question();
+            if seen.is_some() {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        let ok = seen.as_ref().is_some_and(|a| a.question == want);
+        let whose = seen
+            .as_ref()
+            .is_some_and(|a| a.server.starts_with("page.test"));
+        self.check(
+            &format!("the page asks {want:?}"),
+            ok && whose,
+            seen.is_some(),
+        );
+        seen.map_or(0, |a| a.number)
+    }
+
+    fn tap(&mut self, hand: &mut InHand, (x, y): (i32, i32)) {
+        self.give(hand, Input::Click { x, y, count: 1 });
+    }
+
+    async fn message_boxes(&mut self, item: i64) -> Result<(), String> {
+        let mut hand = self.view(item).await?;
+        let ok = |text: Option<&str>| Answer::Ok {
+            text: text.map(str::to_string),
+        };
+        let prompt = || Question::prompt("Meno?", "Ján");
+        self.tap(&mut hand, ALERT_AT);
+        let first = self.asks(&hand, Question::alert("Dobrý deň")).await;
+        let waits = self.server.said.all("read");
+        self.check("an alert waits for its reader", waits.is_empty(), waits);
+        // The page stands meanwhile, and what it is given does no harm.
+        self.give(&mut hand, Input::Key { key: Key::Tab });
+        self.check("an alert is read", hand.answer(first, ok(None)), first);
+        self.said_that("the page goes on after an alert", "read", |v| v == "read")
+            .await;
+        for (answer, want) in [(ok(None), true), (Answer::Cancel, false)] {
+            self.tap(&mut hand, CONFIRM_AT);
+            let ask = self.asks(&hand, Question::confirm("Naozaj?")).await;
+            let late = hand.answer(first, ok(None));
+            self.check("a late answer does nothing", !late, late);
+            hand.answer(ask, answer);
+            self.said_that("a confirm is answered", "sure", |v| *v == json!(want))
+                .await;
+        }
+        for (answer, want) in [
+            (ok(Some("Žofia")), json!("Žofia")),
+            (ok(Some("")), json!("")),
+            (Answer::Cancel, Value::Null),
+        ] {
+            self.tap(&mut hand, PROMPT_AT);
+            let ask = self.asks(&hand, prompt()).await;
+            hand.answer(ask, answer);
+            self.said_that("a prompt is answered", "name", |v| *v == want)
+                .await;
+        }
+        // The view goes away: the page does not wait for nobody.
+        self.tap(&mut hand, CONFIRM_AT);
+        self.asks(&hand, Question::confirm("Naozaj?")).await;
+        let before = self.server.said.all("sure").len();
+        hand.given_back();
+        self.count("sure", before + 1, "a closed view cancels the question")
+            .await;
+        // With no view nobody is asked.
+        let (id, page) = self.stored(item).await?;
+        self.web
+            .load(id, &page, Why::Clicked)
+            .map_err(|e| e.text())?;
+        let (x, y) = CONFIRM_AT;
+        let given = self.web.input(id, Input::Click { x, y, count: 1 });
+        self.check("a click with no view", given.is_ok(), given);
+        self.count("sure", before + 2, "with no view it is cancelled at once")
+            .await;
+        let last = self.server.said.all("sure").pop();
+        self.check("and that is a no", last == Some(json!(false)), last);
+        // A question open while the page is loaded again.
+        let mut hand = self.view(item).await?;
+        self.tap(&mut hand, CONFIRM_AT);
+        self.asks(&hand, Question::confirm("Naozaj?")).await;
+        self.give(&mut hand, Input::Reload);
+        let over = hand.question().is_none();
+        self.check("a reload ends the question", over, over);
+        sleep(Duration::from_secs(3)).await;
+        self.tap(&mut hand, ALERT_AT);
+        let ask = self.asks(&hand, Question::alert("Dobrý deň")).await;
+        self.check("the page asks after a reload", ask > 0, ask);
+        hand.answer(ask, ok(None));
+        Ok(())
+    }
+
+    /// Wait until the page said `kind` `want` times.
+    async fn count(&mut self, kind: &str, want: usize, what: &str) {
+        let mut seen = 0;
+        for _ in 0..200 {
+            seen = self.server.said.all(kind).len();
+            if seen >= want {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        self.check(what, seen == want, seen);
     }
 
     async fn dragging(&mut self, item: i64) -> Result<(), String> {

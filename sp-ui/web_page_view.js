@@ -14,6 +14,8 @@
 // - What is marked in the page comes from the server and goes to this
 //   computer's clipboard by Ctrl+C or `copy`. `navigator.clipboard` is there
 //   only over https; the field's own `copy` event works everywhere.
+// - What the page asks is shown over its picture (`web_page_ask.rs`). A
+//   question is gone with its line; the server says it again after a new one.
 
 const GATHER_MS = 50;
 const RETRY_MS = 2000;
@@ -86,6 +88,7 @@ export class WebPageView {
     clearTimeout(this.retry);
     this.held = null;
     if (this.marked) this._mark('', false);
+    this.onNews({ type: 'ask_over' });
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -112,6 +115,7 @@ export class WebPageView {
       return;
     }
     if (told.type === 'marked') return this._mark(told.text, told.cut);
+    if (told.type === 'ask' || told.type === 'ask_over') return this.onNews(told);
     this.waiting = told.type === 'waiting';
     if (this.waiting) {
       this.onState('waiting', told.reason);
@@ -306,6 +310,12 @@ export class WebPageView {
   _clear() {
     this.keys.value = FILL;
     this.keys.setSelectionRange(1, 1);
+  }
+
+  // `answer`: JSON, `Given` of the server. The keyboard goes back to the page.
+  answer(ask, answer) {
+    this.say({ type: 'answer', ask, answer: JSON.parse(answer) });
+    this.keys.focus({ preventScroll: true });
   }
 
   back() {

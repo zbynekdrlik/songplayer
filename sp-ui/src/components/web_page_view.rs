@@ -10,6 +10,8 @@ use sp_core::web_page::page_note;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
+use super::web_page_ask::{Asked, PageAsk};
+
 #[wasm_bindgen(module = "/web_page_view.js")]
 extern "C" {
     type WebPageView;
@@ -26,6 +28,9 @@ extern "C" {
 
     #[wasm_bindgen(method)]
     fn copy(this: &WebPageView);
+
+    #[wasm_bindgen(method)]
+    fn answer(this: &WebPageView, ask: f64, answer: &str);
 
     #[wasm_bindgen(method)]
     fn back(this: &WebPageView);
@@ -51,9 +56,16 @@ type OnNews = Closure<dyn Fn(String)>;
 #[serde(tag = "type", rename_all = "snake_case")]
 enum News {
     /// Whether a text is marked in the page; `cut`: only its start came.
-    Marked { any: bool, cut: bool },
+    Marked {
+        any: bool,
+        cut: bool,
+    },
     /// The marked text went to the clipboard, or did not.
-    Copied { ok: bool },
+    Copied {
+        ok: bool,
+    },
+    Ask(Asked),
+    AskOver,
 }
 
 /// `plays`: it is what the presentation plays now, else it is only prepared.
@@ -73,7 +85,14 @@ pub fn PageView(
     // A text is marked, and only its start came.
     let marked = RwSignal::new((false, false));
     let copied = RwSignal::new("");
+    let asked = RwSignal::new(None::<Asked>);
     let heard = move |news: News| match news {
+        News::Ask(ask) => {
+            let _ = asked.try_set(Some(ask));
+        }
+        News::AskOver => {
+            let _ = asked.try_set(None);
+        }
         News::Marked { any, cut } => {
             let _ = marked.try_set((any, cut));
             let _ = copied.try_set("");
@@ -125,6 +144,14 @@ pub fn PageView(
         state
             .with(|(name, reason)| page_note(name, Some(reason.as_str()).filter(|r| !r.is_empty())))
     });
+    let on_answer = Callback::new(move |(ask, answer): (u64, String)| {
+        asked.set(None);
+        shown.with_value(|s| {
+            if let Some((view, ..)) = s {
+                view.answer(ask as f64, &answer);
+            }
+        });
+    });
     // Not in this hand: a click takes it.
     let away = Memo::new(move |_| state.with(|s| matches!(s.0.as_str(), "closed" | "waiting")));
     view! {
@@ -144,6 +171,7 @@ pub fn PageView(
                 {move || note.get().map(|text| view! {
                     <span class="page-view-note" data-testid="player-page-note">{text}</span>
                 })}
+                {move || asked.get().map(|asked| view! { <PageAsk asked on_answer /> })}
             </div>
             <div class="page-view-hint" data-testid="player-page-hint">
                 {move || if plays.get() {

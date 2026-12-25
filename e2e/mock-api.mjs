@@ -1104,18 +1104,27 @@ app.post("/__mock/web-host", (req, res) => {
 // of the presentation that plays one: `/__mock/web-page {state, reason}` sets
 // them, with `{drop: true}` every view's line breaks, with `{broken: true}`
 // each gets a picture that is none, with `{marked, cut?}` that text is marked in
-// the page; a GET shows what the pages were given.
+// the page, with `{ask}` (null = over) the page asks that; a GET shows what the pages were given.
 const WEB_RED = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUG/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AhgJbeAAAAAAAAAAAAAAP/9k=", "base64");
 const WEB_GREEN = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAJ1KAAAAAAAAAAAAAAP/Z", "base64");
 let webPage = { state: "ready", reason: null };
 let webSaid = []; // {item, ...message}, without the confirmations
 let webOpens = 0;
+let webAsk = null; // what the page asks: {ask, server, kind, text, …}
 const webViews = new Set();
+const webAsks = () => {
+  for (const ws of webViews) ws.send(JSON.stringify(webAsk ? { type: "ask", ...webAsk } : { type: "ask_over" }));
+};
 const webTell = (ws) =>
   ws.send(JSON.stringify({ type: "page", width: ws.page.width, height: ws.page.height, ...webPage }));
 app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
 app.post("/__mock/web-page", (req, res) => {
-  const { state, reason, drop, broken, marked, cut } = req.body ?? {};
+  const { state, reason, drop, broken, marked, cut, ask } = req.body ?? {};
+  if (ask !== undefined) {
+    webAsk = ask;
+    webAsks();
+    return res.status(204).end();
+  }
   if (marked !== undefined) {
     for (const ws of webViews) ws.send(JSON.stringify({ type: "marked", text: marked, cut: !!cut }));
     return res.status(204).end();
@@ -1174,6 +1183,7 @@ function webServe(ws, item) {
     [waits, next] = [true, null];
   };
   webTell(ws);
+  if (webAsk) ws.send(JSON.stringify({ type: "ask", ...webAsk }));
   push();
   const tick = setInterval(() => webTell(ws), 2000);
   ws.on("message", (data) => {
@@ -1183,6 +1193,10 @@ function webServe(ws, item) {
     else webSaid.push({ item, ...said });
     if (said.type === "click" || said.type === "release") next = WEB_GREEN;
     if (said.type === "reload") next = WEB_RED;
+    if (said.type === "answer" && said.ask === webAsk?.ask) {
+      webAsk = null;
+      webAsks();
+    }
     push();
   });
   ws.on("close", (code) => {
@@ -1394,6 +1408,7 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   ndiQuiet = false;
   webPage = { state: "ready", reason: null };
   webSaid = [];
+  webAsk = null;
   webOpens = 0;
   for (const ws of webWss.clients) ws.terminate();
   webViews.clear();

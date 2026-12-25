@@ -35,6 +35,9 @@ use super::feed::Feed;
 #[path = "pages_hand.rs"]
 mod hand;
 pub use hand::Marked;
+#[path = "pages_asks.rs"]
+mod asks;
+pub use asks::Asked;
 
 pub const MAX_LOADED: usize = 3;
 /// A page nobody has a view of counts as being clicked this long after it was
@@ -204,6 +207,8 @@ struct Entry {
     held: Option<(i32, i32)>,
     marked: Marked,
     feed: Arc<Feed>,
+    /// Its questions that wait for an answer.
+    asks: VecDeque<asks::Ask>,
 }
 
 impl Entry {
@@ -283,6 +288,8 @@ pub struct Pages {
     /// Why the last host is no more, until the next one runs.
     down: Option<String>,
     runs: u64,
+    /// Counts the questions of all pages.
+    questions: u64,
     /// Counts the loads: a read of the store that began before one knows less
     /// than it.
     changes: u64,
@@ -332,6 +339,7 @@ impl Pages {
             fails: 0,
             held: None,
             marked: Marked::default(),
+            asks: VecDeque::new(),
             reload_ms: None,
             feed: Arc::default(),
         };
@@ -361,6 +369,9 @@ impl Pages {
         // The view holds it, no time does.
         self.clicked = Some((id, until));
         *self.views.entry(id).or_default() += 1;
+        if self.views[&id] == 1 {
+            self.watch(id, true);
+        }
         Ok(())
     }
 
@@ -378,6 +389,7 @@ impl Pages {
             return;
         }
         self.views.remove(&id);
+        self.watch(id, false);
         if let Some(e) = self.entries.get_mut(&id) {
             e.used_ms = now_ms;
         }
@@ -454,6 +466,7 @@ impl Pages {
     /// Load the page's address from the start. Without a host it waits for
     /// [`Self::host_started`].
     fn begin(&mut self, id: i64, now_ms: i64) {
+        self.cancel_asks(id);
         if let Some(e) = self.entries.get_mut(&id) {
             e.set(State::Loading, now_ms);
             e.hold();
@@ -469,6 +482,7 @@ impl Pages {
     /// The address of [`Do::Check`] was judged.
     pub fn checked(&mut self, page: Page, url: &str, result: Result<String, Failure>, now_ms: i64) {
         let next_run = self.runs + 1;
+        let watched = self.views.contains_key(&page.id);
         let Some(e) = self.current(page) else {
             return;
         };
@@ -495,12 +509,17 @@ impl Pages {
                 // The page of the old address must not stand for the new one,
                 // and what it still says is of another opening.
                 e.run = next_run;
+                e.asks.clear();
                 e.feed.end();
                 self.runs = next_run;
                 Command::Close { page }
             }
         };
+        let opens = matches!(command, Command::Open { .. });
         self.todo.push_back(Do::Send(command));
+        if opens && watched {
+            self.watch(page.id, true);
+        }
     }
 
     /// New settings of a page; nothing happens when it is not loaded.
@@ -572,6 +591,10 @@ impl Pages {
             return Ok(());
         }
         let page = Page { id, run: e.run };
+        // The page waits for an answer and would not go.
+        if matches!(input, Input::Back | Input::Reload) {
+            self.cancel_asks(id);
+        }
         self.todo
             .push_back(Do::Send(Command::Input { page, input }));
         Ok(())
@@ -588,6 +611,7 @@ impl Pages {
             if let Some(e) = self.entries.get_mut(&id) {
                 e.run = self.runs;
                 e.opened = false;
+                e.asks.clear();
                 e.mark("", false);
             }
             self.begin(id, now_ms);
@@ -609,6 +633,7 @@ impl Pages {
                 e.set(State::Crashed, now_ms);
             }
             e.stands_ms = None;
+            e.asks.clear();
             e.feed.end();
         }
     }
@@ -636,6 +661,9 @@ impl Pages {
 
     /// A document of the page took its place.
     pub fn committed(&mut self, page: Page, now_ms: i64) {
+        if self.current(page).is_some() {
+            self.cancel_asks(page.id);
+        }
         if let Some(e) = self.current(page) {
             if e.state != State::Loading {
                 e.set(State::Loading, now_ms);
@@ -697,6 +725,7 @@ impl Pages {
         let ran = matches!(e.state, State::Ready { .. }) && now_ms - e.since_ms >= STEADY_MS;
         e.crashes = if ran { 1 } else { e.crashes + 1 };
         e.opened &= !gone;
+        e.asks.clear();
         e.set(State::Crashed, now_ms);
         e.hold();
         e.reload_ms = Some(now_ms + reload_wait(e.crashes as usize - 1));

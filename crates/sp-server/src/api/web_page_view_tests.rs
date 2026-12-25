@@ -85,6 +85,16 @@ async fn told(client: &mut Client) -> Value {
     }
 }
 
+/// The next text that is not the page's state.
+async fn news(client: &mut Client) -> Value {
+    loop {
+        let told = told(client).await;
+        if told["type"] != "page" {
+            return told;
+        }
+    }
+}
+
 async fn say(client: &mut Client, what: Value) {
     client
         .send(Msg::Text(what.to_string().into()))
@@ -357,15 +367,44 @@ async fn the_marked_text_is_told_to_the_open_view_once() {
     let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     assert_eq!(told(&mut client).await["type"], "page");
     let page = state.web_host.status().pages[0].id;
-    let next = async |client: &mut Client| loop {
-        let told = told(client).await;
-        if told["type"] != "page" {
-            break told;
-        }
-    };
     state.web_host.mark_for_test(page, "Amen");
     let marked = |text: &str| json!({"type": "marked", "text": text, "cut": false});
-    assert_eq!(next(&mut client).await, marked("Amen"));
+    assert_eq!(news(&mut client).await, marked("Amen"));
     state.web_host.mark_for_test(page, "");
-    assert_eq!(next(&mut client).await, marked(""));
+    assert_eq!(news(&mut client).await, marked(""));
+}
+
+#[tokio::test]
+async fn a_question_is_told_and_answered_over_the_view() {
+    let (state, at, id, items) = server().await;
+    let url = format!("ws://{at}/{id}/{}", items[0]);
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(told(&mut client).await["type"], "page");
+    let web = &state.web_host;
+    let page = web.status().pages[0].id;
+    web.ask_for_test(page, 1, Question::confirm("Naozaj?"));
+    web.ask_for_test(page, 2, Question::prompt("Meno?", "Eva"));
+    let confirm =
+        json!({"type": "ask", "ask": 1, "server": "a.sk", "kind": "confirm", "text": "Naozaj?"});
+    assert_eq!(news(&mut client).await, confirm);
+    let answer = |ask: u64, answer: Value| json!({"type": "answer", "ask": ask, "answer": answer});
+    // None of these answers it.
+    say(&mut client, answer(9, json!("cancel"))).await;
+    say(&mut client, answer(1, json!({"ok": "text"}))).await;
+    say(&mut client, answer(1, json!({"ok": null}))).await;
+    let prompt = json!({"type": "ask", "ask": 2, "server": "a.sk", "kind": "prompt", "text": "Meno?", "default": "Eva"});
+    assert_eq!(news(&mut client).await, prompt);
+    say(&mut client, answer(1, json!({"ok": null}))).await;
+    // The longest one passes.
+    let most = "😀".repeat(sp_web::protocol::MAX_TEXT);
+    say(&mut client, answer(2, json!({"ok": most}))).await;
+    assert_eq!(news(&mut client).await, json!({"type": "ask_over"}));
+    web.ask_for_test(page, 3, Question::alert("a"));
+    assert_eq!(news(&mut client).await["ask"], 3);
+    drop(client);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while web.question_for_test(page).is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "still asked");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

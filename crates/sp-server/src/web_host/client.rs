@@ -24,6 +24,9 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::stream::{self, FuturesUnordered, StreamExt};
 use sp_core::web_page::WebPage;
+use sp_web::ask::Answer;
+#[cfg(test)]
+use sp_web::ask::Question;
 use sp_web::bundle::NoBundle;
 use sp_web::protocol::{
     Command, Event, FromHost, Input, PROTOCOL, Page, WireError, read_from_host, write,
@@ -37,7 +40,7 @@ use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
 use super::launch::{Setup, Tries};
-use super::pages::{Do, Failure, Full, Marked, NoHand, PageStatus, Pages, Refused, Why};
+use super::pages::{Asked, Do, Failure, Full, Marked, NoHand, PageStatus, Pages, Refused, Why};
 use super::proxy::{Guests, Proxy};
 use super::stored;
 use super::view::Eyes;
@@ -191,6 +194,18 @@ impl WebHost {
         self.pages(|p, _| p.marked(page, text, false));
     }
 
+    /// Page `id`, whose opening is the first one, asks its question `ask`.
+    #[cfg(test)]
+    pub(crate) fn ask_for_test(&self, id: i64, ask: u64, question: Question) {
+        let page = Page { id, run: 1 };
+        self.pages(|p, _| p.asked(page, ask, "a.sk".to_string(), question));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn question_for_test(&self, id: i64) -> Option<Arc<Asked>> {
+        self.lock().pages.question(id)
+    }
+
     /// The feed of a loaded page.
     pub fn feed(&self, id: i64) -> Option<Arc<Feed>> {
         self.lock().pages.feed(id)
@@ -240,6 +255,16 @@ impl InHand {
         let done = self.host.input(self.page, input);
         self.pressed = (self.pressed || (down && done.is_ok())) && !(up && done.is_ok());
         done
+    }
+
+    /// What the page asks now.
+    pub fn question(&self) -> Option<Arc<Asked>> {
+        self.host.lock().pages.question(self.page)
+    }
+
+    /// Answer question `number`; `false` when it is over or not answered so.
+    pub fn answer(&self, number: u64, answer: Answer) -> bool {
+        self.host.pages(|p, _| p.answer(self.page, number, answer))
     }
 
     /// The page's marked text, when it changed since `number`.
@@ -489,6 +514,18 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
             Event::Marked { page, text, cut } => {
                 self.host.lock().pages.marked(page, &text, cut);
             }
+            Event::Asked {
+                page,
+                ask,
+                server,
+                question,
+            } => {
+                let kind = question.kind();
+                if self.host.pages(|p, _| p.asked(page, ask, server, question)) {
+                    info!(page = page.id, kind, "web host: a page asks its view");
+                }
+            }
+            Event::AskOver { page, ask } => pages(&mut |p, _| p.ask_over(page, ask)),
             Event::Refused { page, what } => {
                 info!(page = page.id, what, "web host: a page did not get this");
             }

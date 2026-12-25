@@ -14,10 +14,15 @@
 //!   "reason"}` (Slovak) before the server closes: another page was opened, or
 //!   there is no room for this one. `{"type":"marked","text","cut"}`: the text
 //!   marked in the page, empty = none, `cut` = only its start.
+//!   `{"type":"ask","ask","server","kind",…}` (`sp_web::ask::Question`): the page
+//!   asks and waits, in place of an older question; `{"type":"ask_over"}`:
+//!   nothing is asked any more.
 //! - Browser → server: `{"type":"shown"}` after each picture (the next one is
 //!   sent only then, so a slow line gets fewer pictures, never old ones: all
 //!   views of a page share the packed ones),
-//!   `{"type":"here"}` after each text, and the inputs of
+//!   `{"type":"here"}` after each text,
+//!   `{"type":"answer","ask":<number>,"answer":"cancel" | {"ok":<text or
+//!   null>}}` (one to an older question does nothing), and the inputs of
 //!   `…/web-page/input`. An input that does not fit is dropped.
 //! - A browser that says nothing for [`IDLE`] is gone. A page of another host
 //!   is refused (`403`), like the screen share's.
@@ -31,6 +36,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sp_core::screen_share::origin_allowed;
 use sp_core::web_page::WebPage;
+use sp_web::ask::{Answer, Question};
 use sp_web::protocol::Input;
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use tracing::{info, warn};
@@ -51,8 +57,8 @@ const TELL_EVERY: Duration = Duration::from_secs(2);
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// A send to a half-open socket is given up after this.
 const SEND_WAIT: Duration = Duration::from_secs(5);
-/// The longest message is a text of 1000 characters.
-const MAX_MESSAGE: usize = 16 * 1024;
+/// The longest message is an answer of `protocol::MAX_TEXT` characters.
+const MAX_MESSAGE: usize = 32 * 1024;
 /// A hand that is just being given back is waited for without a word: the
 /// same dashboard closes one view and opens the next.
 const QUIET_WAIT: Duration = Duration::from_millis(1_500);
@@ -78,6 +84,24 @@ enum Said {
 enum Mark {
     Shown,
     Here,
+    Answer { ask: u64, answer: Given },
+}
+
+/// The person's answer to a page's question.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Given {
+    Cancel,
+    Ok(Option<String>),
+}
+
+impl From<Given> for Answer {
+    fn from(given: Given) -> Self {
+        match given {
+            Given::Cancel => Self::Cancel,
+            Given::Ok(text) => Self::Ok { text },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -93,6 +117,13 @@ enum Told {
         text: String,
         cut: bool,
     },
+    Ask {
+        ask: u64,
+        server: String,
+        #[serde(flatten)]
+        question: Question,
+    },
+    AskOver,
     Waiting {
         reason: String,
     },
@@ -299,6 +330,7 @@ async fn serve(
     let mut last_word = Instant::now();
     let mut told: Option<(Told, Instant)> = None;
     let mut marked = 0;
+    let mut asked = None;
     let mut look = interval(LOOK_EVERY);
     let mut frame = interval(Duration::from_secs(1) / quality.per_second);
     frame.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -317,6 +349,11 @@ async fn serve(
                 match serde_json::from_str(text.as_str()) {
                     Ok(Said::Mark(Mark::Shown)) => drawing = false,
                     Ok(Said::Mark(Mark::Here)) => {}
+                    Ok(Said::Mark(Mark::Answer { ask, answer })) => {
+                        if !hand.answer(ask, answer.into()) {
+                            info!(page = id, "web page: an answer to no open question");
+                        }
+                    }
                     Ok(Said::Input(input)) => match hand.input(input) {
                         Err(Refused::NotOpen) => return End::Closed(NoHand::Taken.text()),
                         Err(Refused::NotLoaded) => return End::Closed(CLOSED),
@@ -350,6 +387,19 @@ async fn serve(
                         return End::Broken;
                     }
                     told = Some((now, Instant::now()));
+                }
+                let question = hand.question();
+                let number = question.as_ref().map(|q| q.number);
+                if number != asked {
+                    asked = number;
+                    let now = question.map_or(Told::AskOver, |q| Told::Ask {
+                        ask: q.number,
+                        server: q.server.clone(),
+                        question: q.question.clone(),
+                    });
+                    if !line.tell(&now).await {
+                        return End::Broken;
+                    }
                 }
                 if let Some(new) = hand.mark_since(marked) {
                     marked = new.number;

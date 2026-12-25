@@ -12,6 +12,7 @@ async fn in_hand() -> (Rig, Host, Page, InHand) {
     let mut host = rig.host().await;
     host.hello().await;
     let (page, ..) = host.opened().await;
+    assert_eq!(host.next().await, Command::Watch { page, on: true });
     host.say(Event::Committed { page }).await;
     host.say(Event::Loaded { page, status: 200 }).await;
     rig.until(0, READY).await;
@@ -49,4 +50,34 @@ async fn the_marked_text_reaches_the_view_of_its_page() {
     rig.until_that("a marked text", || hand.mark_since(0).is_some())
         .await;
     assert_eq!(&*hand.mark_since(0).unwrap().text, "Amen");
+}
+
+#[tokio::test]
+async fn a_view_answers_the_question_of_its_page() {
+    let (rig, mut host, page, hand) = in_hand().await;
+    let ask = 4;
+    let asked = |question| Event::Asked {
+        page,
+        ask,
+        server: "a.sk".into(),
+        question,
+    };
+    host.say(asked(Question::prompt("Meno?", "Ján"))).await;
+    rig.until_that("a question", || hand.question().is_some())
+        .await;
+    let question = hand.question().unwrap();
+    assert_eq!(question.question, Question::prompt("Meno?", "Ján"));
+    let text = Some("Eva".to_string());
+    let answer = Answer::Ok { text };
+    assert!(!hand.answer(question.number + 1, answer.clone()));
+    assert!(hand.answer(question.number, answer.clone()));
+    assert_eq!(host.next().await, Command::Answer { page, ask, answer });
+    host.say(asked(Question::alert("a"))).await;
+    rig.until_that("a question", || hand.question().is_some())
+        .await;
+    host.say(Event::AskOver { page, ask }).await;
+    rig.until_that("no question", || hand.question().is_none())
+        .await;
+    drop(hand);
+    assert_eq!(host.next().await, Command::Watch { page, on: false });
 }

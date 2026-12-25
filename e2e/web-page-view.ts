@@ -31,10 +31,13 @@ export function webPageTests() {
   });
 }
 
-export type Said = { item: number; type: string; x?: number; y?: number; count?: number; dx?: number; dy?: number; key?: string; text?: string };
+export type Said = { item: number; type: string; x?: number; y?: number; count?: number; dx?: number; dy?: number; key?: string; text?: string; ask?: number; answer?: unknown };
 
 export const mock = async (request: APIRequestContext): Promise<{ said: Said[]; opens: number; open: number[] }> =>
   (await request.get("/__mock/web-page")).json();
+
+/** Let the mock's pages do `what` (`/__mock/web-page`). */
+export const pageDoes = (request: APIRequestContext, what: object) => request.post("/__mock/web-page", { data: what });
 
 export const said = async (request: APIRequestContext, type: string) =>
   (await mock(request)).said.filter((s) => s.type === type);

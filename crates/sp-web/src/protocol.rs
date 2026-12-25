@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::ask::{Answer, Question};
 use crate::reach::Reach;
 use crate::short::shorten;
 use crate::switches::Gpu;
@@ -106,6 +107,18 @@ pub enum Command {
     Input {
         page: Page,
         input: Input,
+    },
+    /// Whether somebody looks at the page: only then it may ask. `on: false`
+    /// also cancels what it asked.
+    Watch {
+        page: Page,
+        on: bool,
+    },
+    /// To its question `ask`; nothing happens when that is over.
+    Answer {
+        page: Page,
+        ask: u64,
+        answer: Answer,
     },
     /// Close every page, write the logins to the disk and end.
     Quit,
@@ -389,6 +402,20 @@ pub enum Event {
         page: Page,
         text: String,
         cut: bool,
+    },
+    /// The page asks the person who looks at it, and waits for
+    /// [`Command::Answer`]. `ask` counts the page's questions.
+    Asked {
+        page: Page,
+        ask: u64,
+        /// Whose question it is, for a person.
+        server: String,
+        question: Question,
+    },
+    /// The page took its question back.
+    AskOver {
+        page: Page,
+        ask: u64,
     },
     /// Something the page asked for and did not get (camera, download, …).
     Refused {

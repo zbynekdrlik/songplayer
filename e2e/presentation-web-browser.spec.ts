@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mock, open, pages, said, webPageTests } from "./web-page-view";
+import { mock, open, pageDoes, pages, said, webPageTests } from "./web-page-view";
 
 // #415 phase 3: what a whole browser does beyond clicking and typing: marking
 // and dragging, copying out, the page's own questions, giving it a file, and
@@ -74,14 +74,14 @@ for (const secure of [true, false]) {
     expect(await clipboard()).toBe("before");
 
     const verse = "Ľúbezný verš:\n\"Haleluja\" 😀";
-    await request.post("/__mock/web-page", { data: { marked: verse } });
+    await pageDoes(request, { marked: verse });
     await expect(copy).toBeEnabled();
     await page.getByTestId("player-page-picture").click();
     await page.keyboard.press("Control+c");
     await expect(copied).toHaveText("Skopírované.");
     expect(await clipboard()).toBe(verse);
     // Another text: the word about the last one is gone.
-    await request.post("/__mock/web-page", { data: { marked: "začiatok", cut: true } });
+    await pageDoes(request, { marked: "začiatok", cut: true });
     await expect(copied).toHaveText("");
     await copy.click();
     await expect(copied).toHaveText("Text je pridlhý, skopíroval sa jeho začiatok.");
@@ -89,12 +89,76 @@ for (const secure of [true, false]) {
     await expect(page.getByTestId("player-page-keys")).toHaveValue("\u200b");
     expect(await said(request, "text"), "nothing was typed into the page").toEqual([]);
 
-    await request.post("/__mock/web-page", { data: { marked: "" } });
+    await pageDoes(request, { marked: "" });
     await expect(copy).toBeDisabled();
-    await request.post("/__mock/web-page", { data: { marked: "x" } });
+    await pageDoes(request, { marked: "x" });
     await expect(copy).toBeEnabled();
-    await request.post("/__mock/web-page", { data: { drop: true } });
+    await pageDoes(request, { drop: true });
     await expect(copy, "a page that is not there has nothing marked").toBeDisabled();
     await other.close();
   });
 }
+
+test("the page's message boxes are answered over its picture (#415)", async ({ page, request }) => {
+  await pages(page, request);
+  await open(page, 1);
+  await expect.poll(async () => (await mock(request)).opens).toBe(1);
+  const box = page.getByTestId("page-ask");
+  const text = page.getByTestId("page-ask-text");
+  const title = page.getByTestId("page-ask-title");
+  const field = page.getByTestId("page-ask-field");
+  const answers = async () => (await said(request, "answer")).map((s) => [s.ask, s.answer]);
+  const asks = (ask: number, kind: string, text: string, more = {}) =>
+    pageDoes(request, { ask: { ask, kind, server: "a.sk", text, ...more } });
+
+  await asks(1, "alert", "Prvý riadok\n<b>druhý</b>");
+  await expect(title).toHaveText("Stránka a.sk hovorí:");
+  await expect(text).toHaveText("Prvý riadok\n<b>druhý</b>", { useInnerText: true });
+  await expect(page.getByTestId("page-ask-cancel")).toHaveCount(0);
+  await expect(page.getByTestId("page-ask-ok")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveCount(0);
+  await expect.poll(answers).toEqual([[1, { ok: null }]]);
+  await expect(page.getByTestId("player-page-keys"), "the keyboard is the page's again").toBeFocused();
+
+  await asks(2, "confirm", "Naozaj?");
+  await expect(title).toHaveText("Stránka a.sk sa pýta:");
+  await page.getByTestId("page-ask-ok").click();
+  await expect(box).toHaveCount(0);
+  await asks(3, "confirm", "Naozaj?");
+  await page.getByTestId("page-ask-cancel").click();
+  await expect.poll(answers).toEqual([[1, { ok: null }], [2, { ok: null }], [3, "cancel"]]);
+
+  await asks(4, "prompt", "Meno?", { default: "Ján" });
+  await expect(title).toHaveText("Stránka a.sk chce text:");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Ján");
+  await page.keyboard.type("Žofia");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await answers()).at(-1)).toEqual([4, { ok: "Žofia" }]);
+  await asks(5, "prompt", "Meno?", { default: "Ján" });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await answers()).at(-1)).toEqual([5, "cancel"]);
+  expect(await said(request, "text"), "nothing went into the page").toEqual([]);
+
+  // A long one scrolls inside the picture, its buttons can be reached.
+  await asks(6, "confirm", "Dlhý text. ".repeat(1500));
+  const picture = (await page.getByTestId("player-page-picture").boundingBox())!;
+  const ok = (await page.getByTestId("page-ask-ok").boundingBox())!;
+  expect(ok.y + ok.height).toBeLessThanOrEqual(picture.y + picture.height);
+  // The next one takes its place, and the page can take one back.
+  await asks(7, "alert", "Iná otázka");
+  await expect(text).toHaveText("Iná otázka");
+  await pageDoes(request, { ask: null });
+  await expect(box).toHaveCount(0);
+  // Lost with the line, and told again after it is joined again.
+  await asks(8, "alert", "Po výpadku");
+  await expect(text).toHaveText("Po výpadku");
+  await pageDoes(request, { drop: true });
+  await expect(box).toHaveCount(0);
+  await expect(text).toHaveText("Po výpadku");
+  await page.getByTestId("page-ask-ok").click();
+  await expect.poll(async () => (await answers()).at(-1)).toEqual([8, { ok: null }]);
+  expect(await answers()).toHaveLength(6);
+});

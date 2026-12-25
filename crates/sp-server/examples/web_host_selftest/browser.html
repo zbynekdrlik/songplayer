@@ -6,10 +6,17 @@
   body { margin: 0; background: #2060c0; color: #fff; }
   body > * { position: absolute; left: 100px; margin: 0; box-sizing: border-box; }
   #slider { top: 100px; width: 1000px; height: 40px; }
+  button { width: 200px; height: 60px; font: 30px sans-serif; }
+  #alert { top: 300px; }
+  #confirm { top: 400px; }
+  #prompt { top: 500px; }
   #verse { top: 200px; width: 1000px; font: 40px/60px sans-serif; white-space: nowrap; }
 </style>
 <input id="slider" type="range" min="0" max="100" value="0">
 <p id="verse">Haleluja, ľúbezný deň</p>
+<button id="alert">alert</button>
+<button id="confirm">confirm</button>
+<button id="prompt">prompt</button>
 <script>
   let last = Promise.resolve();
   const say = (kind, value) => {
@@ -19,4 +26,8 @@
   const at = (id) => document.getElementById(id);
   // `change` comes only once the thumb is let go.
   at("slider").addEventListener("change", (e) => say("slid", Number(e.target.value)));
+  // Said once the box is closed.
+  at("alert").addEventListener("click", () => say("read", alert("Dobrý deň") ?? "read"));
+  at("confirm").addEventListener("click", () => say("sure", confirm("Naozaj?")));
+  at("prompt").addEventListener("click", () => say("name", prompt("Meno?", "Ján")));
 </script>
