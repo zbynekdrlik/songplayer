@@ -581,9 +581,9 @@ fn a_song_the_card_has_no_memory_for_decodes_as_before() {
         };
         (answer, table.vram_refusals())
     };
-    assert_eq!(open(Box::new(song(6_601, 0))), ("no room", 1));
-    assert_eq!(open(Box::new(song(6_851, 250))), ("no room", 2));
-    assert_eq!(open(Box::new(song(6_850, 250))), ("made", 2));
+    assert_eq!(open(Box::new(song(6_481, 0))), ("no room", 1));
+    assert_eq!(open(Box::new(song(6_731, 250))), ("no room", 2));
+    assert_eq!(open(Box::new(song(6_730, 250))), ("made", 2));
     assert_eq!(open(Box::new(never)), ("kept", 2));
 }
 
