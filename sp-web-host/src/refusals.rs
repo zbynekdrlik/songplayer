@@ -26,6 +26,7 @@ pub trait Refusals: Send + Sync {
 /// How the browser is told the answer. Dropped, the question is cancelled.
 pub enum Pending {
     Message(JsdialogCallback),
+    File(FileDialogCallback),
 }
 
 impl Pending {
@@ -35,7 +36,15 @@ impl Pending {
                 let text = text.as_deref().map(CefString::from);
                 callback.cont(1, text.as_ref());
             }
-            (Self::Message(callback), Answer::Cancel) => callback.cont(0, None),
+            (Self::Message(callback), _) => callback.cont(0, None),
+            (Self::File(callback), Answer::Files { paths }) => {
+                let mut list = CefStringList::new();
+                for path in &paths {
+                    list.append(path);
+                }
+                callback.cont(Some(&mut list));
+            }
+            (Self::File(callback), _) => callback.cancel(),
         }
     }
 }
@@ -107,15 +116,29 @@ wrap_dialog_handler! {
     impl DialogHandler {
         fn on_file_dialog(
             &self,
-            _browser: Option<&mut Browser>,
-            _mode: FileDialogMode,
+            browser: Option<&mut Browser>,
+            mode: FileDialogMode,
             _title: Option<&CefString>,
             _default_file_path: Option<&CefString>,
-            _accept_filters: Option<&mut CefStringList>,
+            accept_filters: Option<&mut CefStringList>,
             _accept_extensions: Option<&mut CefStringList>,
             _accept_descriptions: Option<&mut CefStringList>,
             callback: Option<&mut FileDialogCallback>,
         ) -> c_int {
+            let many = mode == FileDialogMode::OPEN_MULTIPLE;
+            // A folder and a place to save are for this PC only.
+            if (many || mode == FileDialogMode::OPEN)
+                && let Some(callback) = callback.as_deref().cloned()
+            {
+                let kinds = accept_filters.map(std::mem::take).unwrap_or_default();
+                let main = browser.and_then(|b| b.main_frame());
+                let address = main.map(|f| CefString::from(&f.url()).to_string());
+                let server = reach::server_name(&address.unwrap_or_default());
+                let question = Question::file(many, kinds);
+                if self.to.ask(ask::name(&server), question, Pending::File(callback)) {
+                    return 1;
+                }
+            }
             self.to.refused("file dialog");
             if let Some(callback) = callback {
                 callback.cancel();

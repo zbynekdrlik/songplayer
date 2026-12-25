@@ -162,3 +162,77 @@ test("the page's message boxes are answered over its picture (#415)", async ({ p
   await expect.poll(async () => (await answers()).at(-1)).toEqual([8, { ok: null }]);
   expect(await answers()).toHaveLength(6);
 });
+
+test("the page gets the files it asks for (#415)", async ({ page, request }) => {
+  const { items } = await pages(page, request);
+  await open(page, 1);
+  await expect.poll(async () => (await mock(request)).opens).toBe(1);
+  const field = page.getByTestId("page-ask-files");
+  const sent = page.getByTestId("page-ask-sent");
+  const answers = async () => (await said(request, "answer")).map((s) => [s.ask, s.answer]);
+  const file = (name: string, size: number) => ({ name, mimeType: "image/png", buffer: Buffer.alloc(size, 1) });
+  const asks = (ask: number, more = {}) =>
+    pageDoes(request, { ask: { ask, kind: "file", server: "a.sk", many: false, accept: ".png,image/jpeg", ...more } });
+
+  await asks(1);
+  await expect(page.getByTestId("page-ask-title")).toHaveText("Stránka a.sk chce súbor:");
+  await expect(field).toHaveAttribute("accept", ".png,image/jpeg");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("page-ask-ok").click();
+  expect((await chooser).isMultiple()).toBe(false);
+  await (await chooser).setFiles(file("Naša fotka & text.png", 70_000));
+  await expect(page.getByTestId("page-ask")).toHaveCount(0);
+  await expect.poll(answers).toEqual([[1, { files: [1] }]]);
+  const got = async () => (await said(request, "file")).map((s) => [s.item, s.text, s.count]);
+  expect(await got()).toEqual([[items[1], "Naša fotka & text.png", 70_000]]);
+
+  await asks(2, { many: true });
+  await expect(page.getByTestId("page-ask-title")).toHaveText("Stránka a.sk chce súbory:");
+  await field.setInputFiles([file("a.png", 10), file("b.png", 0)]);
+  await expect.poll(async () => (await answers()).at(-1)).toEqual([2, { files: [2, 3] }]);
+
+  // Refused: it says why, and another one can be chosen.
+  await asks(3, { refuse: "Súbor sa nepodarilo uložiť." });
+  // A refused request is an error of the browser's own in the console.
+  await page.route("**/web-page/files*", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "" }), { times: 1 });
+  await field.setInputFiles(file("a.png", 10));
+  await expect(sent).toHaveText("Súbor sa nepodarilo poslať.");
+  await expect(page.getByTestId("page-ask-ok")).toBeEnabled();
+  // Too big: not a byte is sent.
+  await field.evaluate((input: HTMLInputElement) => {
+    const big = new File(["x"], "video.mp4");
+    Object.defineProperty(big, "size", { value: 90_000_001 });
+    Object.defineProperty(input, "files", { value: [big], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(sent).toHaveText("Súbor „video.mp4“ je väčší ako 90 MB.");
+  await page.getByTestId("page-ask-cancel").click();
+  await expect.poll(async () => (await answers()).at(-1)).toEqual([3, "cancel"]);
+
+  // Cancelled while it is sent: it is no answer to the next question.
+  await asks(4);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/web-page/files*", async (route) => {
+    await held;
+    await route.abort().catch(() => {});
+  });
+  await field.setInputFiles(file("a.png", 10));
+  await expect(sent).toHaveText("Súbor sa posiela…");
+  await expect(page.getByTestId("page-ask-ok")).toBeDisabled();
+  await page.getByTestId("page-ask-cancel").click();
+  await expect.poll(async () => (await answers()).at(-1)).toEqual([4, "cancel"]);
+  await asks(5);
+  await expect(sent).toHaveText("");
+  release();
+  await page.waitForTimeout(300);
+  await expect(sent).toHaveText("");
+  expect(await answers()).toHaveLength(4);
+  expect((await got()).length).toBe(3);
+
+  // The view goes while the page still asks and has a text marked.
+  await pageDoes(request, { marked: "x" });
+  await expect(page.getByTestId("player-page-copy")).toBeEnabled();
+  await page.getByTestId("preview-stop").click();
+  await expect(page.getByTestId("player-page")).toHaveCount(0);
+});

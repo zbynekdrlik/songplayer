@@ -17,8 +17,9 @@
 //!   of the ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
 //! - An address is never logged: it can hold a room's password.
 
+use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -39,8 +40,11 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, tim
 use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
+use super::files::{self, Slot};
 use super::launch::{Setup, Tries};
-use super::pages::{Asked, Do, Failure, Full, Marked, NoHand, PageStatus, Pages, Refused, Why};
+use super::pages::{
+    Asked, Do, Failure, Full, Marked, NoHand, NoSlot, PageStatus, Pages, Refused, Why,
+};
 use super::proxy::{Guests, Proxy};
 use super::stored;
 use super::view::Eyes;
@@ -98,6 +102,8 @@ pub struct WebHost {
     origin: Instant,
     /// The thread of the operator's views ([`WebHost::eyes`]).
     eyes: Mutex<Weak<Eyes>>,
+    /// Where the files for the pages are; the host may read them there.
+    files: OnceLock<PathBuf>,
 }
 
 impl Default for WebHost {
@@ -111,6 +117,7 @@ impl Default for WebHost {
             wake: Notify::new(),
             origin: Instant::now(),
             eyes: Mutex::default(),
+            files: OnceLock::new(),
         }
     }
 }
@@ -216,6 +223,24 @@ impl WebHost {
         self.pages(|p, now| p.input(id, input, now))
     }
 
+    /// The files for the pages go to `dir`; what is there is deleted. Before
+    /// the first page is loaded.
+    pub fn files_in(&self, dir: PathBuf) {
+        files::empty(&dir);
+        let _ = self.files.set(dir);
+    }
+
+    /// A place for a file that answers question `ask` of page `id`.
+    pub fn file_slot(&self, id: i64, ask: u64, name: &str) -> Result<Slot, NoSlot> {
+        let dir = self.files.get().ok_or(NoSlot::NotAsked)?;
+        self.lock().pages.file_slot(id, ask, dir, name)
+    }
+
+    /// The file is written. `false`: its question is over meanwhile.
+    pub fn file_came(&self, id: i64, ask: u64, slot: &Slot) -> bool {
+        self.lock().pages.file_came(id, ask, slot)
+    }
+
     pub fn status(&self) -> Status {
         let now = self.now_ms();
         let inner = self.lock();
@@ -265,6 +290,12 @@ impl InHand {
     /// Answer question `number`; `false` when it is over or not answered so.
     pub fn answer(&self, number: u64, answer: Answer) -> bool {
         self.host.pages(|p, _| p.answer(self.page, number, answer))
+    }
+
+    /// Answer question `number` with the files that came for it.
+    pub fn answer_files(&self, number: u64, files: &[u32]) -> bool {
+        let answer = |p: &mut Pages, _| p.answer_files(self.page, number, files);
+        self.host.pages(answer)
     }
 
     /// The page's marked text, when it changed since `number`.

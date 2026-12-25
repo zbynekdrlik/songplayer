@@ -10,7 +10,7 @@ use sp_core::web_page::page_note;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
-use super::web_page_ask::{Asked, PageAsk};
+use super::web_page_ask::{Asked, Files, PageAsk};
 
 #[wasm_bindgen(module = "/web_page_view.js")]
 extern "C" {
@@ -31,6 +31,9 @@ extern "C" {
 
     #[wasm_bindgen(method)]
     fn answer(this: &WebPageView, ask: f64, answer: &str);
+
+    #[wasm_bindgen(method)]
+    fn give_files(this: &WebPageView, ask: f64, input: &web_sys::HtmlInputElement);
 
     #[wasm_bindgen(method)]
     fn back(this: &WebPageView);
@@ -64,6 +67,8 @@ enum News {
     Copied {
         ok: bool,
     },
+    /// The files for the page: they go to the server, or did not.
+    Files(Files),
     Ask(Asked),
     AskOver,
 }
@@ -86,8 +91,13 @@ pub fn PageView(
     let marked = RwSignal::new((false, false));
     let copied = RwSignal::new("");
     let asked = RwSignal::new(None::<Asked>);
+    let files = RwSignal::new(Files::default());
     let heard = move |news: News| match news {
+        News::Files(now) => {
+            let _ = files.try_set(now);
+        }
         News::Ask(ask) => {
+            let _ = files.try_set(Files::default());
             let _ = asked.try_set(Some(ask));
         }
         News::AskOver => {
@@ -145,10 +155,16 @@ pub fn PageView(
             .with(|(name, reason)| page_note(name, Some(reason.as_str()).filter(|r| !r.is_empty())))
     });
     let on_answer = Callback::new(move |(ask, answer): (u64, String)| {
-        asked.set(None);
         shown.with_value(|s| {
             if let Some((view, ..)) = s {
                 view.answer(ask as f64, &answer);
+            }
+        });
+    });
+    let on_files = Callback::new(move |(ask, input): (u64, web_sys::HtmlInputElement)| {
+        shown.with_value(|s| {
+            if let Some((view, ..)) = s {
+                view.give_files(ask as f64, &input);
             }
         });
     });
@@ -171,7 +187,7 @@ pub fn PageView(
                 {move || note.get().map(|text| view! {
                     <span class="page-view-note" data-testid="player-page-note">{text}</span>
                 })}
-                {move || asked.get().map(|asked| view! { <PageAsk asked on_answer /> })}
+                {move || asked.get().map(|asked| view! { <PageAsk asked files on_answer on_files /> })}
             </div>
             <div class="page-view-hint" data-testid="player-page-hint">
                 {move || if plays.get() {

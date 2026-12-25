@@ -1133,6 +1133,20 @@ app.post("/__mock/web-page", (req, res) => {
   for (const ws of [...webViews]) drop ? ws.terminate() : broken ? ws.send(Buffer.from("no picture")) : webTell(ws);
   res.status(204).end();
 });
+// A file for the page's question (`api/web_page_files.rs`); `/__mock/web-page
+// {ask: {…, refuse}}` refuses it with that text.
+let webFiles = 0;
+app.post("/api/v1/presentations/:id/items/:item/web-page/files", (req, res) => {
+  let bytes = 0;
+  req.on("data", (part) => (bytes += part.length));
+  req.on("end", () => {
+    const refuse = webAsk?.kind !== "file" || Number(req.query.ask) !== webAsk.ask ? "Stránka už na súbor nečaká." : webAsk.refuse;
+    if (refuse) return res.status(409).type("text/plain").send(refuse);
+    webFiles += 1;
+    webSaid.push({ item: Number(req.params.item), type: "file", text: String(req.query.name), count: bytes });
+    res.json({ file: webFiles });
+  });
+});
 function presWebRows() {
   const row = (playlist_id, playing) => ({ ...NDI_HEALTH_DEFAULT[2], playlist_id, ...playing });
   return [...presPlaying].flatMap(([playlist_id, item]) => {
@@ -1409,6 +1423,7 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   webPage = { state: "ready", reason: null };
   webSaid = [];
   webAsk = null;
+  webFiles = 0;
   webOpens = 0;
   for (const ws of webWss.clients) ws.terminate();
   webViews.clear();

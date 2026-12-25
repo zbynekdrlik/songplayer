@@ -2732,6 +2732,9 @@ body {
 .page-ask-title { font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
 .page-ask-text { min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
 .page-ask-field { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; }
+.page-ask-files { display: none; }
+.page-ask-sent { font-size: 0.85rem; overflow-wrap: anywhere; }
+.page-ask-sent:empty { display: none; }
 .page-ask-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .page-view-hint { color: var(--text-dim); font-size: 0.8rem; margin-bottom: 6px; }
 .page-view .preview-controls { max-width: none; flex-wrap: wrap; }

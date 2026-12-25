@@ -16,6 +16,8 @@
 //!   dy?}`, `key {key}`, `text {text}`, `back`, `reload`; the points are page
 //!   pixels. 409 while the page is not loaded or not ready, 400 for a point
 //!   outside it.
+//! - `POST …/web-page/files`: a file for a page that asks for one
+//!   (`web_page_files`).
 //! - `GET …/web-page/view.ws`: the page's pictures and the hand on it, live
 //!   (`web_page_view`).
 //! - 404 when the item is no web page. While this server cannot show pages
@@ -168,7 +170,7 @@ pub async fn with_pages(state: &AppState) -> Vec<HealthRow> {
     .collect()
 }
 
-fn conflict(text: &str) -> Response {
+pub(super) fn conflict(text: &str) -> Response {
     (StatusCode::CONFLICT, text.to_string()).into_response()
 }
 

@@ -22,7 +22,7 @@
 //!   views of a page share the packed ones),
 //!   `{"type":"here"}` after each text,
 //!   `{"type":"answer","ask":<number>,"answer":"cancel" | {"ok":<text or
-//!   null>}}` (one to an older question does nothing), and the inputs of
+//!   null>} | {"files":[<numbers of `web_page_files`>]}}` (one to an older question does nothing), and the inputs of
 //!   `…/web-page/input`. An input that does not fit is dropped.
 //! - A browser that says nothing for [`IDLE`] is gone. A page of another host
 //!   is refused (`403`), like the screen share's.
@@ -93,13 +93,16 @@ enum Mark {
 enum Given {
     Cancel,
     Ok(Option<String>),
+    /// The numbers `…/web-page/files` gave them.
+    Files(Vec<u32>),
 }
 
-impl From<Given> for Answer {
-    fn from(given: Given) -> Self {
-        match given {
-            Given::Cancel => Self::Cancel,
-            Given::Ok(text) => Self::Ok { text },
+impl Given {
+    fn to(self, hand: &InHand, ask: u64) -> bool {
+        match self {
+            Self::Cancel => hand.answer(ask, Answer::Cancel),
+            Self::Ok(text) => hand.answer(ask, Answer::Ok { text }),
+            Self::Files(files) => hand.answer_files(ask, &files),
         }
     }
 }
@@ -175,6 +178,18 @@ pub async fn view(
     upgrade(state, at, &opened, &headers, ws, reader).await
 }
 
+/// Only the dashboard's own pages may: what they ask for works on a page that
+/// can be logged in somewhere.
+pub(super) fn own_page(headers: &HeaderMap) -> Result<(), Box<Response>> {
+    let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+    if origin_allowed(text(header::ORIGIN), text(header::HOST)) {
+        return Ok(());
+    }
+    warn!("web page: a request was refused - a page of another host");
+    let why = (StatusCode::FORBIDDEN, "a page of another host");
+    Err(Box::new(why.into_response()))
+}
+
 async fn upgrade(
     state: AppState,
     at: (i64, i64),
@@ -183,10 +198,8 @@ async fn upgrade(
     ws: WebSocketUpgrade,
     reader: fn() -> Box<dyn ReadPage>,
 ) -> Response {
-    let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
-    if !origin_allowed(text(header::ORIGIN), text(header::HOST)) {
-        warn!("web page: the view was refused - a page of another host");
-        return (StatusCode::FORBIDDEN, "a page of another host").into_response();
+    if let Err(r) = own_page(headers) {
+        return *r;
     }
     let page = match found(&state, at, available()).await {
         Ok(page) => page,
@@ -350,7 +363,7 @@ async fn serve(
                     Ok(Said::Mark(Mark::Shown)) => drawing = false,
                     Ok(Said::Mark(Mark::Here)) => {}
                     Ok(Said::Mark(Mark::Answer { ask, answer })) => {
-                        if !hand.answer(ask, answer.into()) {
+                        if !answer.to(hand, ask) {
                             info!(page = id, "web page: an answer to no open question");
                         }
                     }

@@ -1,6 +1,7 @@
 //! What a whole browser does beyond clicking and typing (#415 phase 3), with
 //! `browser.html`.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -28,6 +29,10 @@ const BEHIND_VERSE: i32 = 900;
 const ALERT_AT: (i32, i32) = (200, 330);
 const CONFIRM_AT: (i32, i32) = (200, 430);
 const PROMPT_AT: (i32, i32) = (200, 530);
+
+/// The buttons of the fields for files.
+const ONE_AT: (i32, i32) = (150, 620);
+const MANY_AT: (i32, i32) = (150, 720);
 
 fn press(at: (i32, i32)) -> Input {
     press_nth(at, 1)
@@ -77,6 +82,7 @@ impl Test {
         self.dragging(item).await?;
         self.marking(item).await?;
         self.message_boxes(item).await?;
+        self.files(item, id).await?;
         store::remove(&self.pool, self.presentation, item)
             .await
             .map_err(|e| e.to_string())?;
@@ -88,6 +94,15 @@ impl Test {
         }
         let gone = self.page(id).is_none();
         self.check("a removed page is closed", gone, gone);
+        let mut left = self.given();
+        for _ in 0..200 {
+            if left.is_empty() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            left = self.given();
+        }
+        self.check("its files are deleted", left.is_empty(), left);
         Ok(())
     }
 
@@ -221,6 +236,72 @@ impl Test {
         let ask = self.asks(&hand, Question::alert("Dobrý deň")).await;
         self.check("the page asks after a reload", ask > 0, ask);
         hand.answer(ask, ok(None));
+        Ok(())
+    }
+
+    /// What is in the folder of the given files.
+    fn given(&self) -> Vec<PathBuf> {
+        let all = std::fs::read_dir(&self.uploads).into_iter().flatten();
+        all.flatten().map(|f| f.path()).collect()
+    }
+
+    /// Give the page's question `ask` these files, as the dashboard does.
+    async fn upload(&mut self, id: i64, ask: u64, files: &[(&str, &str)]) -> Vec<u32> {
+        let mut numbers = Vec::new();
+        for (name, text) in files {
+            let slot = match self.web.file_slot(id, ask, name) {
+                Ok(slot) => slot,
+                Err(e) => {
+                    self.check("a place for a file", false, e);
+                    break;
+                }
+            };
+            let made = slot.create().await.map(drop);
+            let made = made.and_then(|()| std::fs::write(&slot.path, text));
+            self.check("a file is written", made.is_ok(), made);
+            let came = self.web.file_came(id, ask, &slot);
+            self.check("a file came", came, came);
+            numbers.push(slot.number);
+        }
+        numbers
+    }
+
+    async fn files(&mut self, item: i64, id: i64) -> Result<(), String> {
+        let mut hand = self.view(item).await?;
+        self.tap(&mut hand, ONE_AT);
+        let one = Question::file(false, [".txt", "image/png"]);
+        let ask = self.asks(&hand, one.clone()).await;
+        let numbers = self.upload(id, ask, &[("Môj text.TXT", "ahoj")]).await;
+        let given = hand.answer_files(ask, &numbers);
+        self.check("a file is given", given, given);
+        let want = json!([["subor-1.txt", 4, "ahoj"]]);
+        self.said_that("the page reads its file", "one", |v| *v == want)
+            .await;
+        self.tap(&mut hand, MANY_AT);
+        let any = || Question::file(true, Vec::<String>::new());
+        let ask = self.asks(&hand, any()).await;
+        let numbers = self.upload(id, ask, &[("a.txt", "a"), ("b", "bb")]).await;
+        hand.answer_files(ask, &numbers);
+        let want = json!([["subor-1.txt", 1, "a"], ["subor-2", 2, "bb"]]);
+        self.said_that("the page reads two files", "many", |v| *v == want)
+            .await;
+        // Closed with none, by hand and with the view; the field opens again.
+        self.tap(&mut hand, MANY_AT);
+        let ask = self.asks(&hand, any()).await;
+        hand.answer(ask, Answer::Cancel);
+        self.said_that("no file is chosen", "many", |v| v == "cancel")
+            .await;
+        self.tap(&mut hand, ONE_AT);
+        self.asks(&hand, one).await;
+        hand.given_back();
+        self.said_that("a closed view gives no file", "one", |v| v == "cancel")
+            .await;
+        let kept = self.given().len();
+        self.check(
+            "the given files stay while the page is open",
+            kept == 2,
+            kept,
+        );
         Ok(())
     }
 

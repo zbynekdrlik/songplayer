@@ -6,6 +6,7 @@
 //!   again;
 //! - `proxy`: the pages' only way to the network, never to this PC;
 //! - [`feed`]: a page's pictures and sound, for the pipeline;
+//! - [`files`]: what a person gives a page;
 //! - [`stored`]: what is read from the store;
 //! - [`launch`]: where the host's files are; `client_win`: the contained start.
 //!
@@ -19,6 +20,7 @@ pub mod client;
 #[cfg(windows)]
 pub mod client_win;
 pub mod feed;
+pub mod files;
 pub mod launch;
 pub mod pages;
 pub mod picture;
@@ -119,6 +121,7 @@ pub fn spawn(
             return;
         }
     };
+    host.files_in(files.uploads.clone());
     #[cfg(windows)]
     tokio::spawn(async move {
         client::run(

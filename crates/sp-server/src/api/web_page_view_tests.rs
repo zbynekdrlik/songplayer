@@ -408,3 +408,26 @@ async fn a_question_is_told_and_answered_over_the_view() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+#[tokio::test]
+async fn files_are_given_by_their_numbers() {
+    let (state, at, id, items) = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let web = &state.web_host;
+    web.files_in(dir.path().join("f"));
+    let url = format!("ws://{at}/{id}/{}", items[0]);
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(told(&mut client).await["type"], "page");
+    let page = web.status().pages[0].id;
+    web.ask_for_test(page, 1, Question::file(true, [".png"]));
+    let asked = json!({"type": "ask", "ask": 1, "server": "a.sk", "kind": "file", "many": true, "accept": ".png"});
+    assert_eq!(news(&mut client).await, asked);
+    let slot = web.file_slot(page, 1, "a.png").unwrap();
+    assert!(web.file_came(page, 1, &slot));
+    say(
+        &mut client,
+        json!({"type": "answer", "ask": 1, "answer": {"files": [1]}}),
+    )
+    .await;
+    assert_eq!(news(&mut client).await, json!({"type": "ask_over"}));
+}

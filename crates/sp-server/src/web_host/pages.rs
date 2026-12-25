@@ -31,6 +31,7 @@ use sp_core::web_page::{WebPage, WebPageError};
 use sp_web::protocol::{Command, Input, InputError, Page, View};
 
 use super::feed::Feed;
+use super::files::Folder;
 
 #[path = "pages_hand.rs"]
 mod hand;
@@ -38,6 +39,9 @@ pub use hand::Marked;
 #[path = "pages_asks.rs"]
 mod asks;
 pub use asks::Asked;
+#[path = "pages_files.rs"]
+mod files;
+pub use files::NoSlot;
 
 pub const MAX_LOADED: usize = 3;
 /// A page nobody has a view of counts as being clicked this long after it was
@@ -209,6 +213,8 @@ struct Entry {
     feed: Arc<Feed>,
     /// Its questions that wait for an answer.
     asks: VecDeque<asks::Ask>,
+    /// What it was given, until it is closed.
+    files: Vec<Arc<Folder>>,
 }
 
 impl Entry {
@@ -340,6 +346,7 @@ impl Pages {
             held: None,
             marked: Marked::default(),
             asks: VecDeque::new(),
+            files: Vec::new(),
             reload_ms: None,
             feed: Arc::default(),
         };
@@ -628,6 +635,7 @@ impl Pages {
         self.down = why;
         self.todo.clear();
         for e in self.entries.values_mut() {
+            e.files.clear();
             // One that never got into a host still waits for its first.
             if std::mem::take(&mut e.opened) {
                 e.set(State::Crashed, now_ms);

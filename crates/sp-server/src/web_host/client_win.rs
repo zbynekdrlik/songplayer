@@ -71,7 +71,7 @@ fn process(files: &Files, cef: &Path, pipe: &str) -> Result<Contained, String> {
     }
     let exe = bundle::assemble(cef, &files.dll)?;
     let plain = token::plain()?;
-    for folder in [&files.profile, &files.logs] {
+    for folder in [&files.profile, &files.logs, &files.uploads] {
         std::fs::create_dir_all(folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
         if let Some(plain) = &plain {
             plain.allow(folder)?;

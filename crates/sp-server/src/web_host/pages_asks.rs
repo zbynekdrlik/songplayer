@@ -6,6 +6,7 @@
 //!   away from its question: another document, a reload, a crash.
 //! - The numbers a view sees are SongPlayer's own, counted over all pages and
 //!   hosts: the answer to an older question does nothing.
+//! - A file comes over HTTP before its answer: `pages_files.rs`.
 //! - Views see the oldest question; the first answer counts.
 
 use std::sync::Arc;
@@ -27,7 +28,8 @@ pub struct Asked {
 pub(super) struct Ask {
     /// The host's number of it.
     theirs: u64,
-    asked: Arc<Asked>,
+    pub(super) asked: Arc<Asked>,
+    pub(super) given: super::files::Given,
 }
 
 impl Entry {
@@ -58,6 +60,7 @@ impl Pages {
                 server,
                 question,
             }),
+            given: Default::default(),
         });
         self.questions = number;
         true

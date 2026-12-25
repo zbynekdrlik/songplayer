@@ -79,6 +79,8 @@ struct Test {
     /// The host was seen to wait after a failure.
     waited: Cell<bool>,
     eye: Eye,
+    /// Where the files given to pages are.
+    uploads: PathBuf,
 }
 
 fn close(a: [u8; 3], b: [u8; 3]) -> bool {
@@ -757,6 +759,8 @@ async fn started(
         ..Files::new(Path::new("MediaPlayer.exe"), args.tools.clone(), &args.out)
     };
     let web = Arc::<WebHost>::default();
+    let uploads = std::path::absolute(&files.uploads).map_err(|e| e.to_string())?;
+    web.files_in(uploads.clone());
     let (end, shutdown) = broadcast::channel(1);
     let task = tokio::spawn(client::run(
         web.clone(),
@@ -774,6 +778,7 @@ async fn started(
         failed: Vec::new(),
         waited: Cell::new(false),
         eye: Eye::default(),
+        uploads,
     };
     Ok((test, end, task))
 }

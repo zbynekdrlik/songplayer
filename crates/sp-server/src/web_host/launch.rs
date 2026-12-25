@@ -6,7 +6,8 @@
 //!   installer, copied next to CEF's files at every start, because CEF's
 //!   `bootstrap.exe` (there named `sp-web-host.exe`) loads it from its folder.
 //! - `<data>\web-profile\`: the one profile of the browser, the logins of all
-//!   pages. `<data>\web-host\`: its logs.
+//!   pages. `<data>\web-host\`: its logs. `<data>\web-uploads\`: the files a
+//!   person gave a page (`files.rs`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -74,6 +75,7 @@ pub struct Files {
     pub tools: PathBuf,
     pub profile: PathBuf,
     pub logs: PathBuf,
+    pub uploads: PathBuf,
     /// How the browser draws. SongPlayer leaves it to Chromium; the selftest
     /// runs on a PC with no graphics card.
     pub gpu: Gpu,
@@ -95,6 +97,7 @@ impl Files {
             tools,
             profile: data_dir.join("web-profile"),
             logs: data_dir.join("web-host"),
+            uploads: data_dir.join("web-uploads"),
             gpu: Gpu::Auto,
         }
     }
@@ -124,6 +127,7 @@ mod tests {
         assert_eq!(f.tools, data.join("t"));
         assert_eq!(f.profile, data.join("web-profile"));
         assert_eq!(f.logs, data.join("web-host"));
+        assert_eq!(f.uploads, data.join("web-uploads"));
     }
 
     #[test]

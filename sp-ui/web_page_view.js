@@ -16,6 +16,8 @@
 //   only over https; the field's own `copy` event works everywhere.
 // - What the page asks is shown over its picture (`web_page_ask.rs`). A
 //   question is gone with its line; the server says it again after a new one.
+//   A file goes to the server first (`web_page_files.rs`), its number is the
+//   answer.
 
 const GATHER_MS = 50;
 const RETRY_MS = 2000;
@@ -26,6 +28,8 @@ const TAP_PX = 10;
 // Windows' own double click: its time and about its place. At most a triple.
 const [DOUBLE_MS, DOUBLE_PX, MAX_CLICKS] = [500, 4, 3];
 const LINE_PX = 40;
+// `MAX_BYTES` of the server's `web_host/files.rs`.
+const MAX_FILE = 90_000_000;
 const MAX_TEXT = 1000;
 // Kept in the field, so that a phone's Backspace has something to delete.
 const FILL = '\u200b';
@@ -88,7 +92,7 @@ export class WebPageView {
     clearTimeout(this.retry);
     this.held = null;
     if (this.marked) this._mark('', false);
-    this.onNews({ type: 'ask_over' });
+    this._ask_over();
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -115,7 +119,11 @@ export class WebPageView {
       return;
     }
     if (told.type === 'marked') return this._mark(told.text, told.cut);
-    if (told.type === 'ask' || told.type === 'ask_over') return this.onNews(told);
+    if (told.type === 'ask' || told.type === 'ask_over') {
+      this._ask_over();
+      if (told.type === 'ask') this.onNews(told);
+      return;
+    }
     this.waiting = told.type === 'waiting';
     if (this.waiting) {
       this.onState('waiting', told.reason);
@@ -312,9 +320,48 @@ export class WebPageView {
     this.keys.setSelectionRange(1, 1);
   }
 
+  // Nothing is asked, so nothing is sent for it any more.
+  _ask_over() {
+    this.sending?.abort();
+    this.sending = null;
+    this.onNews({ type: 'ask_over' });
+  }
+
+  // The files chosen in `input` as the answer to question `ask`.
+  async give_files(ask, input) {
+    const files = [...input.files];
+    input.value = ''; // so that the same one can be chosen again
+    if (!files.length) return;
+    this.sending?.abort();
+    const sending = (this.sending = new AbortController());
+    const tell = (text, sends) => sending.signal.aborted || this.onNews({ type: 'files', text, sends });
+    const big = files.find((f) => f.size > MAX_FILE);
+    if (big) return tell(`Súbor „${big.name}“ je väčší ako 90 MB.`, false);
+    const numbers = [];
+    for (const [i, file] of files.entries()) {
+      tell(files.length > 1 ? `Posiela sa ${i + 1}. z ${files.length} súborov…` : 'Súbor sa posiela…', true);
+      const path = `${this.path.replace(/view\.ws$/, 'files')}?ask=${ask}&name=${encodeURIComponent(file.name)}`;
+      let why = 'Súbor sa nepodarilo poslať.';
+      try {
+        const got = await fetch(path, { method: 'POST', body: file, signal: sending.signal });
+        const said = got.headers.get('content-type') || '';
+        if (got.ok) {
+          numbers.push((await got.json()).file);
+          continue;
+        }
+        if (said.startsWith('text/plain')) why = await got.text();
+      } catch (e) {
+        console.info('web page: a file was not sent:', e.message);
+      }
+      return tell(why, false);
+    }
+    if (!sending.signal.aborted) this.answer(ask, JSON.stringify({ files: numbers }));
+  }
+
   // `answer`: JSON, `Given` of the server. The keyboard goes back to the page.
   answer(ask, answer) {
     this.say({ type: 'answer', ask, answer: JSON.parse(answer) });
+    this._ask_over();
     this.keys.focus({ preventScroll: true });
   }
 
@@ -341,6 +388,7 @@ export class WebPageView {
 
   destroy() {
     this.over = true;
+    this.onNews = () => {}; // its hearer is being taken down
     this.listeners.abort();
     clearInterval(this.gather);
     clearInterval(this.watch);

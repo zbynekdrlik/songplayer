@@ -189,7 +189,9 @@ impl Refusals for Tab {
     }
 
     fn messages_over(&self) {
-        let over: Vec<u64> = lock(&self.asks).open.keys().copied().collect();
+        let message =
+            |(ask, how): (&u64, &Pending)| matches!(how, Pending::Message(_)).then_some(*ask);
+        let over: Vec<u64> = lock(&self.asks).open.iter().filter_map(message).collect();
         for ask in over {
             let page = self.page;
             self.host.out.event(&Event::AskOver { page, ask });
