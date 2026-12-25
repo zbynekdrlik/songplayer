@@ -89,15 +89,91 @@ fn lost_sound_shows_under_a_still_screen_too() {
 }
 
 #[test]
-fn one_odd_window_moves_nothing_and_a_change_undone_is_moved_back() {
+fn one_odd_window_moves_nothing() {
     let mut p = Phone::new();
     p.cast(6_000, true, |_| 0);
     p.cast(4_000, false, |ms| if ms < 2_100 { 900 } else { 0 });
     p.cast(6_000, true, |_| 0);
     assert!(p.moved.is_empty(), "{:?}", p.moved);
-    p.lost = -400 * MS;
+}
+
+/// Under a still screen a long delay looks like lost sound; once it is over
+/// the move is taken back, and no more than that.
+#[test]
+fn a_move_for_a_delay_is_taken_back() {
+    let mut p = Phone::new();
+    p.cast(6_000, true, |_| 0);
+    p.cast(9_000, false, |_| 400);
+    assert_eq!(p.moved, [400 * MS]);
     p.cast(9_000, true, |_| 0);
-    assert_eq!((p.moved, p.lost), (vec![-400 * MS], 0));
+    assert_eq!((p.moved, p.lost), (vec![400 * MS, -400 * MS], 0));
+}
+
+/// A slide changes on a still screen and its one picture comes late: the
+/// sound is as it was.
+#[test]
+fn a_late_picture_on_a_still_screen_moves_no_sound() {
+    for late in [150, 300, 3_000] {
+        let mut p = Phone::new();
+        p.cast(6_000, true, |_| 0);
+        p.cast(6_000, false, |_| 0);
+        p.l.video(-(30 + late) * MS);
+        p.cast(12_000, false, |_| 0);
+        p.cast(12_000, true, |_| 0);
+        assert!(p.moved.is_empty(), "{late}: {:?}", p.moved);
+    }
+}
+
+/// The cast's first picture is late, and nothing moves before the screen
+/// does: neither then nor under a later delay of both streams.
+#[test]
+fn a_late_first_picture_is_no_measure() {
+    let mut p = Phone::new();
+    p.l.video(-330 * MS);
+    p.cast(9_000, false, |_| 0);
+    p.cast(9_000, true, |_| 0);
+    p.cast(9_000, true, |_| 250);
+    p.cast(9_000, true, |_| 0);
+    assert!(p.moved.is_empty(), "{:?}", p.moved);
+    p.lost = 500 * MS;
+    p.cast(9_000, true, |_| 0);
+    assert_eq!((p.moved, p.lost), (vec![500 * MS], 0));
+}
+
+/// The cast begins in a queue, both streams late alike.
+#[test]
+fn a_cast_begun_late_is_not_moved_when_it_catches_up() {
+    let mut p = Phone::new();
+    p.cast(6_000, true, |_| 600);
+    p.cast(9_000, true, |_| 0);
+    assert!(p.moved.is_empty(), "{:?}", p.moved);
+}
+
+/// The phone's clock runs fast against ours, for hours, after a real move:
+/// both streams' stamps come ever earlier, and that is nothing to take back.
+#[test]
+fn a_fast_clock_takes_no_move_back() {
+    let mut p = Phone::new();
+    p.cast(6_000, true, |_| 0);
+    p.lost = 700 * MS;
+    p.cast(9_000, true, |_| 0);
+    p.cast(600_000, true, |ms| -ms / 1_000);
+    assert_eq!((p.moved, p.lost), (vec![700 * MS], 0));
+}
+
+/// Sound is lost while the last picture was a late one: what is sure is
+/// added at once, the rest with the next picture.
+#[test]
+fn lost_sound_beside_a_late_picture_is_added_in_two_steps() {
+    let mut p = Phone::new();
+    p.cast(6_000, true, |_| 0);
+    p.l.video(-330 * MS);
+    p.cast(3_000, false, |_| 0);
+    p.lost = 1_500 * MS;
+    p.cast(9_000, false, |_| 0);
+    assert_eq!(p.moved, [1_200 * MS]);
+    p.cast(9_000, true, |_| 0);
+    assert_eq!((p.moved, p.lost), (vec![1_200 * MS, 300 * MS], 0));
 }
 
 #[test]
