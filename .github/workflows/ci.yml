@@ -2832,15 +2832,11 @@ jobs:
           # It includes the #147 gate: a recording of SP-program compared
           # with the original sidecars (|A/V| <= 40 ms, zero dropouts).
           Set-Location $env:GITHUB_WORKSPACE\e2e
-          npm ci 2>&1 | Select-Object -Last 5
+          & "$env:GITHUB_WORKSPACE\scripts\prepare-e2e.ps1"
           if ($LASTEXITCODE -ne 0) {
-            Write-Error "FAIL: npm ci failed"
+            Write-Error "FAIL: the suite could not be prepared (scripts/prepare-e2e.ps1 names the step above)"
             exit 1
           }
-          npx playwright install chromium 2>&1 | Select-Object -Last 3
-          # #178: the preview <video> spec runs under the msedge channel (Edge
-          # carries H.264/AAC, which bundled Chromium lacks). Register system Edge.
-          npx playwright install msedge 2>&1 | Select-Object -Last 3
           npx playwright test --config=post-deploy.config.ts --reporter=list 2>&1
           if ($LASTEXITCODE -ne 0) {
             Write-Error "FAIL: post-deploy Playwright suite failed"
