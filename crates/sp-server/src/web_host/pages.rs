@@ -34,6 +34,7 @@ use super::feed::Feed;
 
 #[path = "pages_hand.rs"]
 mod hand;
+pub use hand::Marked;
 
 pub const MAX_LOADED: usize = 3;
 /// A page nobody has a view of counts as being clicked this long after it was
@@ -201,6 +202,7 @@ struct Entry {
     fails: u32,
     /// Where the mouse is while its button is held.
     held: Option<(i32, i32)>,
+    marked: Marked,
     feed: Arc<Feed>,
 }
 
@@ -329,6 +331,7 @@ impl Pages {
             crashes: 0,
             fails: 0,
             held: None,
+            marked: Marked::default(),
             reload_ms: None,
             feed: Arc::default(),
         };
@@ -585,6 +588,7 @@ impl Pages {
             if let Some(e) = self.entries.get_mut(&id) {
                 e.run = self.runs;
                 e.opened = false;
+                e.mark("", false);
             }
             self.begin(id, now_ms);
         }
@@ -637,6 +641,7 @@ impl Pages {
                 e.set(State::Loading, now_ms);
             }
             e.stands_ms = Some(now_ms);
+            e.mark("", false);
             e.feed.committed();
         }
     }

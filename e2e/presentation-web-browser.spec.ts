@@ -46,3 +46,55 @@ test("the mouse button goes down and up as it does here, held it drags (#415)", 
   await page.waitForTimeout(200);
   expect(await said(request, "move")).toHaveLength(moves);
 });
+
+for (const secure of [true, false]) {
+  test(`the marked text is copied ${secure ? "over https" : "without navigator.clipboard"} (#415)`, async ({ page, context, request }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    // What this computer's clipboard holds, read and set by another tab.
+    const other = await context.newPage();
+    await other.goto("/share");
+    const clipboard = async () => {
+      await other.bringToFront();
+      const text = await other.evaluate(() => navigator.clipboard.readText());
+      await page.bringToFront();
+      return text;
+    };
+    await other.evaluate(() => navigator.clipboard.writeText("before"));
+    // As on http://resolume-snv:8920.
+    if (!secure) await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+    await pages(page, request);
+    await open(page, 1);
+    const copy = page.getByTestId("player-page-copy");
+    const copied = page.getByTestId("player-page-copied");
+    await expect.poll(async () => (await mock(request)).opens).toBe(1);
+    await expect(copy).toBeDisabled();
+    // With nothing marked Ctrl+C leaves the clipboard as it is.
+    await page.getByTestId("player-page-picture").click();
+    await page.keyboard.press("Control+c");
+    expect(await clipboard()).toBe("before");
+
+    const verse = "Ľúbezný verš:\n\"Haleluja\" 😀";
+    await request.post("/__mock/web-page", { data: { marked: verse } });
+    await expect(copy).toBeEnabled();
+    await page.getByTestId("player-page-picture").click();
+    await page.keyboard.press("Control+c");
+    await expect(copied).toHaveText("Skopírované.");
+    expect(await clipboard()).toBe(verse);
+    // Another text: the word about the last one is gone.
+    await request.post("/__mock/web-page", { data: { marked: "začiatok", cut: true } });
+    await expect(copied).toHaveText("");
+    await copy.click();
+    await expect(copied).toHaveText("Text je pridlhý, skopíroval sa jeho začiatok.");
+    expect(await clipboard()).toBe("začiatok");
+    await expect(page.getByTestId("player-page-keys")).toHaveValue("\u200b");
+    expect(await said(request, "text"), "nothing was typed into the page").toEqual([]);
+
+    await request.post("/__mock/web-page", { data: { marked: "" } });
+    await expect(copy).toBeDisabled();
+    await request.post("/__mock/web-page", { data: { marked: "x" } });
+    await expect(copy).toBeEnabled();
+    await request.post("/__mock/web-page", { data: { drop: true } });
+    await expect(copy, "a page that is not there has nothing marked").toBeDisabled();
+    await other.close();
+  });
+}

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::reach::Reach;
+use crate::short::shorten;
 use crate::switches::Gpu;
 
 /// Both sides must have the same: they are installed together.
@@ -32,6 +33,8 @@ pub const ALIVE_EVERY_MS: u64 = 500;
 pub const MAX_JSON: usize = 65_536;
 /// The most characters one [`Input::Text`] holds.
 pub const MAX_TEXT: usize = 4_096;
+/// What a marked text may take of a message, in JSON; the rest is the names.
+const MAX_MARKED: usize = MAX_JSON - 256;
 /// The longest sound block: 100 ms at 48 kHz.
 pub const MAX_SOUND_FRAMES: usize = 4_800;
 /// The most textures one [`Textures`] names.
@@ -380,6 +383,13 @@ pub enum Event {
         page: Page,
         picture: Picture,
     },
+    /// The text that is marked in the page now, empty = none. A longer one than
+    /// a message takes is `cut` to its start. Never logged.
+    Marked {
+        page: Page,
+        text: String,
+        cut: bool,
+    },
     /// Something the page asked for and did not get (camera, download, …).
     Refused {
         page: Page,
@@ -451,6 +461,12 @@ impl Command {
 }
 
 impl Event {
+    pub fn marked(page: Page, text: &str) -> Self {
+        let (text, cut) = shorten(text, MAX_MARKED);
+        let text = text.to_string();
+        Self::Marked { page, text, cut }
+    }
+
     /// Its whole frame.
     pub fn frame(&self) -> Result<Vec<u8>, String> {
         json(self)

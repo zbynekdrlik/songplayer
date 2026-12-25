@@ -1103,7 +1103,8 @@ app.post("/__mock/web-host", (req, res) => {
 // are what the server tells of every page, in the views and in the health row
 // of the presentation that plays one: `/__mock/web-page {state, reason}` sets
 // them, with `{drop: true}` every view's line breaks, with `{broken: true}`
-// each gets a picture that is none; a GET shows what the pages were given.
+// each gets a picture that is none, with `{marked, cut?}` that text is marked in
+// the page; a GET shows what the pages were given.
 const WEB_RED = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUG/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AhgJbeAAAAAAAAAAAAAAP/9k=", "base64");
 const WEB_GREEN = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAJ1KAAAAAAAAAAAAAAP/Z", "base64");
 let webPage = { state: "ready", reason: null };
@@ -1114,7 +1115,11 @@ const webTell = (ws) =>
   ws.send(JSON.stringify({ type: "page", width: ws.page.width, height: ws.page.height, ...webPage }));
 app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
 app.post("/__mock/web-page", (req, res) => {
-  const { state, reason, drop, broken } = req.body ?? {};
+  const { state, reason, drop, broken, marked, cut } = req.body ?? {};
+  if (marked !== undefined) {
+    for (const ws of webViews) ws.send(JSON.stringify({ type: "marked", text: marked, cut: !!cut }));
+    return res.status(204).end();
+  }
   if (state) webPage = { state, reason: reason ?? null };
   for (const ws of [...webViews]) drop ? ws.terminate() : broken ? ws.send(Buffer.from("no picture")) : webTell(ws);
   res.status(204).end();

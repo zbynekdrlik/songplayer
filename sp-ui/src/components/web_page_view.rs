@@ -5,6 +5,7 @@
 
 use leptos::html::{Canvas, Textarea};
 use leptos::prelude::*;
+use serde::Deserialize;
 use sp_core::web_page::page_note;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -20,7 +21,11 @@ extern "C" {
         path: String,
         clicked: bool,
         on_state: &JsValue,
+        on_news: &JsValue,
     ) -> WebPageView;
+
+    #[wasm_bindgen(method)]
+    fn copy(this: &WebPageView);
 
     #[wasm_bindgen(method)]
     fn back(this: &WebPageView);
@@ -39,6 +44,17 @@ extern "C" {
 }
 
 type OnState = Closure<dyn Fn(String, String)>;
+type OnNews = Closure<dyn Fn(String)>;
+
+/// What `web_page_view.js` tells beside the page's state.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum News {
+    /// Whether a text is marked in the page; `cut`: only its start came.
+    Marked { any: bool, cut: bool },
+    /// The marked text went to the clipboard, or did not.
+    Copied { ok: bool },
+}
 
 /// `plays`: it is what the presentation plays now, else it is only prepared.
 /// `clicked`: a person opened it, it did not only follow the program.
@@ -53,36 +69,61 @@ pub fn PageView(
     let canvas = NodeRef::<Canvas>::new();
     let keys = NodeRef::<Textarea>::new();
     let state = RwSignal::new(("loading".to_string(), String::new()));
-    let shown = StoredValue::new_local(None::<(WebPageView, OnState)>);
+    let shown = StoredValue::new_local(None::<(WebPageView, OnState, OnNews)>);
+    // A text is marked, and only its start came.
+    let marked = RwSignal::new((false, false));
+    let copied = RwSignal::new("");
+    let heard = move |news: News| match news {
+        News::Marked { any, cut } => {
+            let _ = marked.try_set((any, cut));
+            let _ = copied.try_set("");
+        }
+        News::Copied { ok } => {
+            let cut = marked.try_get_untracked().is_some_and(|m| m.1);
+            let _ = copied.try_set(match (ok, cut) {
+                (true, false) => "Skopírované.",
+                (true, true) => "Text je pridlhý, skopíroval sa jeho začiatok.",
+                (false, _) => "Kopírovanie sa nepodarilo.",
+            });
+        }
+    };
     Effect::new(move |_| {
         if shown.with_value(|s| s.is_some()) {
             return;
         }
         if let (Some(canvas), Some(keys)) = (canvas.get(), keys.get()) {
-            let path = format!("/api/v1/presentations/{presentation}/items/{item}/web-page/view.ws");
+            let path =
+                format!("/api/v1/presentations/{presentation}/items/{item}/web-page/view.ws");
             let told: OnState = Closure::new(move |name: String, reason: String| {
                 let _ = state.try_set((name, reason));
             });
-            let view = WebPageView::new(&canvas, &keys, path, clicked, told.as_ref());
-            shown.set_value(Some((view, told)));
+            let news: OnNews = Closure::new(move |news: String| {
+                if let Ok(news) = serde_json::from_str(&news) {
+                    heard(news);
+                }
+            });
+            let view =
+                WebPageView::new(&canvas, &keys, path, clicked, told.as_ref(), news.as_ref());
+            shown.set_value(Some((view, told, news)));
         }
     });
     on_cleanup(move || {
         shown.update_value(|s| {
-            if let Some((view, _told)) = s.take() {
+            if let Some((view, ..)) = s.take() {
                 view.destroy();
             }
         });
     });
     let tell = move |what: fn(&WebPageView)| {
         shown.with_value(|s| {
-            if let Some((view, _)) = s {
+            if let Some((view, ..)) = s {
                 what(view);
             }
         });
     };
     let note = Memo::new(move |_| {
-        state.with(|(name, reason)| page_note(name, Some(reason.as_str()).filter(|r| !r.is_empty())))
+        state
+            .with(|(name, reason)| page_note(name, Some(reason.as_str()).filter(|r| !r.is_empty())))
     });
     // Not in this hand: a click takes it.
     let away = Memo::new(move |_| state.with(|s| matches!(s.0.as_str(), "closed" | "waiting")));
@@ -131,6 +172,17 @@ pub fn PageView(
                 >
                     "⌨ Písať"
                 </button>
+                <button
+                    type="button"
+                    class="preview-btn"
+                    data-testid="player-page-copy"
+                    title="Skopíruje text označený na stránke (aj Ctrl+C)"
+                    disabled=move || !marked.get().0
+                    on:click=move |_| tell(WebPageView::copy)
+                >
+                    "⧉ Kopírovať označené"
+                </button>
+                <span class="page-view-copied" role="status" data-testid="player-page-copied">{move || copied.get()}</span>
                 <button type="button" class="preview-btn" data-testid="preview-fullscreen" on:click=move |_| tell(WebPageView::fullscreen)>
                     "⛶ Celá obrazovka"
                 </button>

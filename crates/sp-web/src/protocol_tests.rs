@@ -164,6 +164,26 @@ fn a_message_too_long_is_not_sent() {
 }
 
 #[test]
+fn a_marked_text_always_fits() {
+    let page = Page {
+        id: i64::MIN,
+        run: u64::MAX,
+    };
+    for letter in ["a", "\"", "\u{1}", "😀"] {
+        let event = Event::marked(page, &letter.repeat(MAX_JSON));
+        let frame = event.frame().unwrap();
+        assert!(frame.len() > MAX_JSON - 300, "{letter:?}: {}", frame.len());
+        assert!(matches!(event, Event::Marked { cut: true, .. }));
+    }
+    let short = Event::Marked {
+        page,
+        text: "ľ".into(),
+        cut: false,
+    };
+    assert_eq!(Event::marked(page, "ľ"), short);
+}
+
+#[test]
 fn a_broken_pipe_says_why() {
     assert_eq!(WireError::End.to_string(), "the pipe was closed");
     let bad = WireError::Bad("the kind 9".into());

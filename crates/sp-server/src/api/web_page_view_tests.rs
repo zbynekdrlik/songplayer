@@ -349,3 +349,23 @@ fn a_silent_browser_is_gone_and_a_state_is_told_when_it_is_news() {
     assert!(is_news(&ready, Some((&state("loading"), just))));
     assert!(is_news(&ready, Some((&ready, TELL_EVERY))));
 }
+
+#[tokio::test]
+async fn the_marked_text_is_told_to_the_open_view_once() {
+    let (state, at, id, items) = server().await;
+    let url = format!("ws://{at}/{id}/{}", items[0]);
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(told(&mut client).await["type"], "page");
+    let page = state.web_host.status().pages[0].id;
+    let next = async |client: &mut Client| loop {
+        let told = told(client).await;
+        if told["type"] != "page" {
+            break told;
+        }
+    };
+    state.web_host.mark_for_test(page, "Amen");
+    let marked = |text: &str| json!({"type": "marked", "text": text, "cut": false});
+    assert_eq!(next(&mut client).await, marked("Amen"));
+    state.web_host.mark_for_test(page, "");
+    assert_eq!(next(&mut client).await, marked(""));
+}

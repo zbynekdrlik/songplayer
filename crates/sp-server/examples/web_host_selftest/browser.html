@@ -6,8 +6,10 @@
   body { margin: 0; background: #2060c0; color: #fff; }
   body > * { position: absolute; left: 100px; margin: 0; box-sizing: border-box; }
   #slider { top: 100px; width: 1000px; height: 40px; }
+  #verse { top: 200px; width: 1000px; font: 40px/60px sans-serif; white-space: nowrap; }
 </style>
 <input id="slider" type="range" min="0" max="100" value="0">
+<p id="verse">Haleluja, ľúbezný deň</p>
 <script>
   let last = Promise.resolve();
   const say = (kind, value) => {

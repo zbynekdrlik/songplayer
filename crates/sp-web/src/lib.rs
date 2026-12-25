@@ -6,6 +6,7 @@
 //! - `reach`: which addresses of this PC no page may open;
 //! - `roles`: what a process of the browser is;
 //! - `protocol`: what SongPlayer and the host say to each other over the pipe;
+//! - `short`: a page's text made to fit one message;
 //! - `css`: the operator's CSS over a page's own;
 //! - `load_watch`, `slots`: the host's decisions that need no CEF;
 //! - `zoom`: a page's size and points under its own zoom;
@@ -17,6 +18,7 @@ pub mod load_watch;
 pub mod protocol;
 pub mod reach;
 pub mod roles;
+pub mod short;
 pub mod slots;
 pub mod switches;
 pub mod zoom;

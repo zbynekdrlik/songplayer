@@ -1,11 +1,33 @@
 //! What the operator's hand does with a page beyond one input (#415): the
-//! mouse button it holds.
+//! mouse button it holds, and the text it marked.
+
+use std::sync::Arc;
 
 use sp_web::protocol::{Command, Input, Page};
 
 use super::{Do, Entry, Pages};
 
+/// The text marked in a page, for its open view only. Never logged.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Marked {
+    /// Counts the changes; 0: nothing was marked yet.
+    pub number: u64,
+    pub text: Arc<str>,
+    /// It is only the start of what is marked.
+    pub cut: bool,
+}
+
 impl Entry {
+    pub(super) fn mark(&mut self, text: &str, cut: bool) {
+        if *self.marked.text != *text || self.marked.cut != cut {
+            self.marked = Marked {
+                number: self.marked.number + 1,
+                text: text.into(),
+                cut,
+            };
+        }
+    }
+
     /// Keep where the held button is; `false`: `input` lets go of a button
     /// that is not held, so there is nothing to do.
     pub(super) fn holds(&mut self, input: &Input) -> bool {
@@ -20,6 +42,18 @@ impl Entry {
 }
 
 impl Pages {
+    pub fn marked(&mut self, page: Page, text: &str, cut: bool) {
+        if let Some(e) = self.current(page) {
+            e.mark(text, cut);
+        }
+    }
+
+    /// The marked text of page `id`, when it changed since `number`.
+    pub fn mark_since(&self, id: i64, number: u64) -> Option<Marked> {
+        let e = self.entries.get(&id)?;
+        (e.marked.number != number).then(|| e.marked.clone())
+    }
+
     /// The view that held the button on page `id` is gone: it goes up where
     /// the mouse was.
     pub fn let_go(&mut self, id: i64) {

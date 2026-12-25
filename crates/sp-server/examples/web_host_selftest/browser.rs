@@ -10,14 +10,23 @@ use sp_server::web_host::stored;
 use sp_web::protocol::Input;
 use tokio::time::sleep;
 
-use super::Test;
+use super::{BESIDE, Test};
 
 /// On the page's slider: its left end and its middle.
 const SLIDER_AT: (i32, i32) = (110, 120);
 const SLIDER_MIDDLE: i32 = 600;
 
-fn press((x, y): (i32, i32)) -> Input {
-    Input::Press { x, y, count: 1 }
+/// Left of the page's verse, on it, and right of its end.
+const VERSE_FROM: (i32, i32) = (101, 230);
+const VERSE: &str = "Haleluja, ľúbezný deň";
+const BEHIND_VERSE: i32 = 900;
+
+fn press(at: (i32, i32)) -> Input {
+    press_nth(at, 1)
+}
+
+fn press_nth((x, y): (i32, i32), count: u8) -> Input {
+    Input::Press { x, y, count }
 }
 
 impl Test {
@@ -54,6 +63,7 @@ impl Test {
         // The browser drops what comes before the page's first picture.
         sleep(Duration::from_secs(2)).await;
         self.dragging(item).await?;
+        self.marking(item).await?;
         store::remove(&self.pool, self.presentation, item)
             .await
             .map_err(|e| e.to_string())?;
@@ -65,6 +75,44 @@ impl Test {
         }
         let gone = self.page(id).is_none();
         self.check("a removed page is closed", gone, gone);
+        Ok(())
+    }
+
+    /// Wait until the text marked in the page is `want`.
+    async fn marked(&mut self, what: &str, hand: &InHand, want: &str) {
+        let mut seen = None;
+        for _ in 0..200 {
+            seen = hand.mark_since(0).map(|m| m.text.to_string());
+            if seen.as_deref() == Some(want) {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        self.check(what, seen.as_deref() == Some(want), seen);
+    }
+
+    async fn marking(&mut self, item: i64) -> Result<(), String> {
+        let mut hand = self.view(item).await?;
+        self.give(&mut hand, press(VERSE_FROM));
+        let y = VERSE_FROM.1;
+        for x in (VERSE_FROM.0..=BEHIND_VERSE).step_by(100) {
+            self.give(&mut hand, Input::Move { x, y });
+        }
+        let x = BEHIND_VERSE;
+        self.give(&mut hand, Input::Release { x, y });
+        self.marked("a text is marked by dragging", &hand, VERSE)
+            .await;
+        // A click beside it takes the mark away; a double one marks a word.
+        let (x, y) = (BESIDE.0 as i32, BESIDE.1 as i32);
+        self.give(&mut hand, Input::Click { x, y, count: 1 });
+        self.marked("a click takes the mark away", &hand, "").await;
+        let (x, y) = (VERSE_FROM.0 + 40, VERSE_FROM.1);
+        for count in [1, 2] {
+            self.give(&mut hand, press_nth((x, y), count));
+            self.give(&mut hand, Input::Release { x, y });
+        }
+        self.marked("a double press marks a word", &hand, "Haleluja")
+            .await;
         Ok(())
     }
 

@@ -12,7 +12,8 @@
 //!   "reason"}` (Slovak, every 2 s) while another page is in the hand;
 //!   `{"type":"closed",
 //!   "reason"}` (Slovak) before the server closes: another page was opened, or
-//!   there is no room for this one.
+//!   there is no room for this one. `{"type":"marked","text","cut"}`: the text
+//!   marked in the page, empty = none, `cut` = only its start.
 //! - Browser → server: `{"type":"shown"}` after each picture (the next one is
 //!   sent only then, so a slow line gets fewer pictures, never old ones: all
 //!   views of a page share the packed ones),
@@ -46,7 +47,8 @@ use crate::web_host::view::{LAN, Quality, TUNNEL, Which, newest};
 
 pub const IDLE: Duration = Duration::from_secs(15);
 const TELL_EVERY: Duration = Duration::from_secs(2);
-const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// Below the time a hand needs from marking a text to Ctrl+C.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// A send to a half-open socket is given up after this.
 const SEND_WAIT: Duration = Duration::from_secs(5);
 /// The longest message is a text of 1000 characters.
@@ -86,6 +88,10 @@ enum Told {
         height: u32,
         state: &'static str,
         reason: Option<String>,
+    },
+    Marked {
+        text: String,
+        cut: bool,
     },
     Waiting {
         reason: String,
@@ -292,6 +298,7 @@ async fn serve(
     let eyes = host.eyes(reader);
     let mut last_word = Instant::now();
     let mut told: Option<(Told, Instant)> = None;
+    let mut marked = 0;
     let mut look = interval(LOOK_EVERY);
     let mut frame = interval(Duration::from_secs(1) / quality.per_second);
     frame.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -343,6 +350,13 @@ async fn serve(
                         return End::Broken;
                     }
                     told = Some((now, Instant::now()));
+                }
+                if let Some(new) = hand.mark_since(marked) {
+                    marked = new.number;
+                    let (text, cut) = (new.text.to_string(), new.cut);
+                    if !line.tell(&Told::Marked { text, cut }).await {
+                        return End::Broken;
+                    }
                 }
             }
             _ = frame.tick(), if !drawing => {

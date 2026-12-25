@@ -41,3 +41,12 @@ async fn a_view_that_ends_lets_the_button_it_holds_go() {
     hand.given_back();
     assert_eq!(host.next().await, input(Input::Release { x, y }));
 }
+
+#[tokio::test]
+async fn the_marked_text_reaches_the_view_of_its_page() {
+    let (rig, mut host, page, hand) = in_hand().await;
+    host.say(Event::marked(page, "Amen")).await;
+    rig.until_that("a marked text", || hand.mark_since(0).is_some())
+        .await;
+    assert_eq!(&*hand.mark_since(0).unwrap().text, "Amen");
+}

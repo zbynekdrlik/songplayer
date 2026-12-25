@@ -37,7 +37,7 @@ use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
 use super::launch::{Setup, Tries};
-use super::pages::{Do, Failure, Full, NoHand, PageStatus, Pages, Refused, Why};
+use super::pages::{Do, Failure, Full, Marked, NoHand, PageStatus, Pages, Refused, Why};
 use super::proxy::{Guests, Proxy};
 use super::stored;
 use super::view::Eyes;
@@ -184,6 +184,13 @@ impl WebHost {
         self.pages(|p, _| p.close(id));
     }
 
+    /// What a host says of page `id`, whose opening is the first one.
+    #[cfg(test)]
+    pub(crate) fn mark_for_test(&self, id: i64, text: &str) {
+        let page = Page { id, run: 1 };
+        self.pages(|p, _| p.marked(page, text, false));
+    }
+
     /// The feed of a loaded page.
     pub fn feed(&self, id: i64) -> Option<Arc<Feed>> {
         self.lock().pages.feed(id)
@@ -233,6 +240,11 @@ impl InHand {
         let done = self.host.input(self.page, input);
         self.pressed = (self.pressed || (down && done.is_ok())) && !(up && done.is_ok());
         done
+    }
+
+    /// The page's marked text, when it changed since `number`.
+    pub fn mark_since(&self, number: u64) -> Option<Marked> {
+        self.host.lock().pages.mark_since(self.page, number)
     }
 
     /// The view was closed: nobody joins again.
@@ -473,6 +485,9 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
                     // Without its textures (said above) it is not shown.
                     feed.picture(picture);
                 }
+            }
+            Event::Marked { page, text, cut } => {
+                self.host.lock().pages.marked(page, &text, cut);
             }
             Event::Refused { page, what } => {
                 info!(page = page.id, what, "web host: a page did not get this");

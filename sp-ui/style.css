@@ -2723,3 +2723,5 @@ body {
 }
 .page-view-hint { color: var(--text-dim); font-size: 0.8rem; margin-bottom: 6px; }
 .page-view .preview-controls { max-width: none; flex-wrap: wrap; }
+.page-view-copied { align-self: center; font-size: 0.8rem; color: var(--text-dim); }
+.page-view-copied:empty { display: none; }

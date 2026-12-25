@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::os::raw::c_int;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cef::*;
@@ -28,6 +28,8 @@ pub struct Tab {
     browser: Mutex<Option<Browser>>,
     /// Which click of a row holds the mouse button down, 0 = none does.
     pub held: AtomicU8,
+    /// A text is marked in it.
+    marked: AtomicBool,
     /// The channels of its running sound.
     channels: AtomicUsize,
     /// What it was refused, each told once.
@@ -44,6 +46,7 @@ impl Tab {
             load: Mutex::default(),
             browser: Mutex::default(),
             held: AtomicU8::new(0),
+            marked: AtomicBool::new(false),
             channels: AtomicUsize::new(0),
             refused: Mutex::default(),
         }
@@ -459,6 +462,21 @@ wrap_render_handler! {
         ) {
             if let Some(info) = info {
                 self.tab.picture(type_, &Source::Texture(info.shared_texture_handle));
+            }
+        }
+
+        /// Also with every move of the cursor, then with no text: that is told
+        /// once.
+        fn on_text_selection_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            selected_text: Option<&CefString>,
+            _selected_range: Option<&Range>,
+        ) {
+            let text = selected_text.map(CefString::to_string).unwrap_or_default();
+            let was = self.tab.marked.swap(!text.is_empty(), Ordering::Relaxed);
+            if was || !text.is_empty() {
+                self.tab.host.out.event(&Event::marked(self.tab.page, &text));
             }
         }
     }

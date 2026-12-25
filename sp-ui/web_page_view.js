@@ -11,6 +11,9 @@
 //   at its edge. The server lets it go when the line is gone.
 // - The keyboard goes through a hidden text field: the browser's own layout,
 //   dead keys, an IME and a phone's keyboard make the text.
+// - What is marked in the page comes from the server and goes to this
+//   computer's clipboard by Ctrl+C or `copy`. `navigator.clipboard` is there
+//   only over https; the field's own `copy` event works everywhere.
 
 const GATHER_MS = 50;
 const RETRY_MS = 2000;
@@ -37,12 +40,15 @@ export class WebPageView {
   // `onState(state, reason)`: the page's state as the server names it,
   // `waiting` (another page is in the hand), `closed` (both with the reason)
   // or `lost` (the line; it is tried again).
-  constructor(canvas, keys, path, clicked, onState) {
+  // `onNews(json)`: `News` of `components/web_page_view.rs`.
+  constructor(canvas, keys, path, clicked, onState, onNews) {
     this.canvas = canvas;
     this.keys = keys;
     this.path = path;
     this.clicked = clicked;
     this.onState = onState;
+    this.onNews = (news) => onNews(JSON.stringify(news));
+    this.marked = '';
     this.over = false;
     this.waiting = false;
     this.moved = null;
@@ -79,6 +85,7 @@ export class WebPageView {
   _drop() {
     clearTimeout(this.retry);
     this.held = null;
+    if (this.marked) this._mark('', false);
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -104,6 +111,7 @@ export class WebPageView {
       this.onState('closed', told.reason);
       return;
     }
+    if (told.type === 'marked') return this._mark(told.text, told.cut);
     this.waiting = told.type === 'waiting';
     if (this.waiting) {
       this.onState('waiting', told.reason);
@@ -128,6 +136,35 @@ export class WebPageView {
     } finally {
       if (ws === this.ws) this.say({ type: 'shown' });
     }
+  }
+
+  _mark(text, cut) {
+    this.marked = text;
+    this.onNews({ type: 'marked', any: !!text, cut });
+  }
+
+  // The marked text into this computer's clipboard, from a person's click.
+  async copy() {
+    const text = this.marked;
+    if (!text) return;
+    let done = false;
+    if (navigator.clipboard) {
+      done = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    }
+    this.onNews({ type: 'copied', ok: done || this._copy_by_field(text) });
+  }
+
+  // The browser copies out of a field only what is selected in it.
+  _copy_by_field(text) {
+    const { keys } = this;
+    const focused = document.activeElement;
+    keys.value = text;
+    keys.focus({ preventScroll: true });
+    keys.select();
+    const done = document.execCommand('copy');
+    this._clear();
+    if (focused !== keys) focused?.focus?.({ preventScroll: true });
+    return done;
   }
 
   say(what) {
@@ -246,6 +283,12 @@ export class WebPageView {
       if (ev.inputType?.startsWith('deleteContent')) this.say({ type: 'key', key: 'backspace' });
       else this._type(keys.value);
       this._clear();
+    });
+    on(keys, 'copy', (ev) => {
+      if (!this.marked) return;
+      ev.preventDefault();
+      ev.clipboardData.setData('text/plain', this.marked);
+      this.onNews({ type: 'copied', ok: true });
     });
     on(keys, 'compositionend', (ev) => {
       this._type(ev.data);

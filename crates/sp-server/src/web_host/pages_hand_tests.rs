@@ -96,3 +96,27 @@ fn a_button_goes_up_on_a_page_that_failed_but_not_in_another_host() {
     p.let_go(1);
     assert_eq!(work(&mut p, 3), [], "the new page was never pressed");
 }
+
+#[test]
+fn a_marked_text_is_told_once_and_goes_with_its_document() {
+    let mut p = held();
+    let at = run_of(&p, 1);
+    assert!(p.mark_since(1, 0).is_none(), "nothing was marked");
+    p.marked(at, "Amen", true);
+    let mark = p.mark_since(1, 0).unwrap();
+    assert_eq!((mark.number, &*mark.text, mark.cut), (1, "Amen", true));
+    assert!(p.mark_since(1, 1).is_none());
+    p.marked(at, "Amen", true);
+    assert!(p.mark_since(1, 1).is_none(), "the same one");
+    p.marked(at, "Amen", false);
+    assert!(p.mark_since(1, 1).is_some_and(|m| !m.cut));
+    let old = Page { run: 0, ..at };
+    p.marked(old, "of another opening", false);
+    assert!(p.mark_since(1, 2).is_none());
+    assert!(p.mark_since(77, 0).is_none());
+    p.committed(at, 9);
+    assert!(p.mark_since(1, 2).is_some_and(|m| m.text.is_empty()));
+    p.marked(at, "Amen", false);
+    p.host_started(10);
+    assert!(p.mark_since(1, 4).is_some_and(|m| m.text.is_empty()));
+}
