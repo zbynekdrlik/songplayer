@@ -50,7 +50,7 @@ pub async fn restore_selected_source(pool: &SqlitePool, bus: &ProgramBus) -> Opt
             return None;
         }
     };
-    if pid < 0 && pid != sp_core::config::PROGRAM_BLANK_ID {
+    if pid <= 0 && pid != sp_core::config::PROGRAM_BLANK_ID {
         warn!(
             source = pid,
             "program bus: the persisted source is not one a start can show — not restored"
