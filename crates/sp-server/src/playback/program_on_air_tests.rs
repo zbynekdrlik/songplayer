@@ -172,7 +172,7 @@ async fn the_restore_publishes_the_playlists_catalog_scene() {
 #[tokio::test]
 async fn a_persisted_id_that_is_no_source_restores_nothing() {
     let pool = pool().await;
-    for id in ["-1", "-4"] {
+    for id in ["-1", "-4", "0"] {
         crate::db::models::set_setting(&pool, SETTING_PROGRAM_SOURCE, id)
             .await
             .unwrap();
