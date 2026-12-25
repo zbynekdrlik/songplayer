@@ -62,9 +62,9 @@ pub const PRODUCER_IDLE_RELEASE: Duration = Duration::from_secs(600);
 /// this.
 pub const PRODUCER_REBUILD_BACKOFF: Duration = Duration::from_secs(30);
 
-/// What a 4K song takes of the card's memory, MiB: the whole ring (20 slots
+/// What a 4K song takes of the card's memory, MiB: the whole ring (30 slots
 /// of 11.9), and the surfaces of its decoder.
-const SONG_VRAM_MB: u64 = 400;
+const SONG_VRAM_MB: u64 = 520;
 
 /// Whether a song opened now decodes GPU-resident.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -15,7 +15,9 @@
 //!
 //! - **Slots.** A ring holds at most `capacity` slots
 //!   ([`RING_CAPACITY`] in production: the decode queue's 12 pictures + 8
-//!   for the pacer, the handoff, MAX's queue and the compositor). A slot is
+//!   for the pacer, the handoff, MAX's queue and the compositor + the
+//!   program's queue of 10). A slot is made when a write finds no free one,
+//!   so a song that never meets a full queue does not hold them all. It is
 //!   one texture of one [`SizeClass`] (format and even size); it is in use
 //!   while a frame refers to it and free once the last one dropped, and only
 //!   a free slot is written again.
@@ -74,15 +76,17 @@ pub const RING_WAIT: Duration = Duration::from_millis(100);
 
 /// A pipeline ring's slots: the decode queue's 12 pictures (sp-server's
 /// `DECODE_QUEUE_BOUND`) + 8 for the pacer (2), the handoff (≤ 3), MAX's
-/// queue (2) and the compositor (plan §5.4): ≈ 240 MB of VRAM at 4K.
-pub const RING_CAPACITY: usize = 20;
+/// queue (2) and the compositor (plan §5.4), and the 10 of the program's
+/// queue (`PROGRAM_QUEUE_BOUND`), which a standing `SP-program` sender fills
+/// (#425). ≈ 240 MB of VRAM at 4K without that, 360 MB with all of it.
+pub const RING_CAPACITY: usize = 30;
 
 /// The size classes a ring keeps slots of.
 pub const MAX_SIZE_CLASSES: usize = 2;
 
 /// How many ring slots the compositor keeps open at most: both sides of a
 /// fade between two rings (2 × [`RING_CAPACITY`]).
-pub const OPENED_MAX: usize = 40;
+pub const OPENED_MAX: usize = 60;
 
 /// A slot the compositor opened and no compose drew for this many composes
 /// (3 s at one compose a boundary) is closed.

@@ -718,8 +718,8 @@ A GPU-decoded song has its live preview since P3b (`preview.md`).
     {slots, in_use, waits, full, dead, copy_us_p99, vram_mb}}]`;
   - the `/api/v1/ndi/health` row's `gpu_decoded` feeds the Player's
     preview slot (`preview.md`).
-- **The ring's 20 slots** (`RING_CAPACITY`, P2's sizing kept by P3a's
-  design) hold, from ONE pipeline: the 12 queued frames, the producer's
+- **The ring's 30 slots** (`RING_CAPACITY`: 12 + 8 of P2's sizing + the
+  program's queue of 10, made only when needed) hold, from ONE pipeline: the 12 queued frames, the producer's
   frame waiting to be pushed, #318: the video reader thread's one picture
   read ahead (waiting in its rendezvous hand-off, `sp_decoder::
   video_thread`), the decoder's `frame_before_end`, the held
@@ -727,12 +727,13 @@ A GPU-decoded song has its live preview since P3b (`preview.md`).
   pending reorder entries and submit queue (`PROGRAM_PENDING_BOUND` 16,
   `PROGRAM_QUEUE_BOUND` 10, normally 1-3), MAX's queue and the
   compositor's open slots. The steady state is ~17-19 (#318 added the
-  reader's one); a catch-up or a bus stall can reach 21 (and a reader
-  stuck in a read past its song's end keeps its slot while the next
-  song's reader runs, `genlock.md` #318), and a copy then waits `RING_WAIT` (100 ms,
-  counted in `waits`) and, past it, is a decode error: the song goes on in
-  software (`full` +1). The box gate reads `ring.full` (+0 required) and
-  reports `waits`.
+  reader's one). While `SP-program`'s sender stands still (#425) the
+  program's queue fills up (+10); with 20 slots that ended GPU decoding for
+  the rest of the song (24.12.2026 23:39 CET), which is why they are counted. Past the 30
+  a copy waits `RING_WAIT` (100 ms, counted in `waits`) and, past it, is a
+  decode error: the song goes on in software (`full` +1). A longer wait
+  would stop the song's sound. The box gate reads `ring.full` (+0 required)
+  and reports `waits`.
 - **A ring killed while its producer's device is healthy** (review round
   3): the COMPOSITOR losing its own device mid-compose leaves the slot
   keys it held abandoned, and the producer's next write (or the rebuilt
@@ -832,7 +833,7 @@ A GPU-decoded song has its live preview since P3b (`preview.md`).
        "BLENDED"), and `max.upload_mb_s` 0 (the design and plan
        call it `gpu.upload_mb_s`; this build has it on `max`),
        `status.video_decode.pipelines[].ring.full` +0 (`waits` reported:
-       20 slots against the holds above), and the sum of every
+       30 slots against the holds above), and the sum of every
        `pipelines[].ring.vram_mb` (one producer per GPU-resident
        pipeline, ≤ 249 MB at 4K each, until 10 min idle; P4 adds the VRAM
        guard);
