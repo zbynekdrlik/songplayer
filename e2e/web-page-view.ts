@@ -12,11 +12,16 @@ const ALLOWED_CONSOLE = [
 ];
 
 let consoleMessages: string[] = [];
+let allowed: RegExp[] = [];
+
+/** In this test the browser itself writes `line`: a request is refused on purpose. */
+export const allowConsole = (line: RegExp) => allowed.push(line);
 
 /** Call it once at the top of a spec. */
 export function webPageTests() {
   test.beforeEach(async ({ page, request }) => {
     consoleMessages = [];
+    allowed = [];
     page.on("console", (msg) => {
       if (msg.type() === "error" || msg.type() === "warning") consoleMessages.push(`[${msg.type()}] ${msg.text()}`);
     });
@@ -27,13 +32,13 @@ export function webPageTests() {
 
   test.afterEach(async ({ request }) => {
     await request.post("/__mock/presentations-reset");
-    expect(consoleMessages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
+    expect(consoleMessages.filter((m) => ![...ALLOWED_CONSOLE, ...allowed].some((r) => r.test(m)))).toEqual([]);
   });
 }
 
 export type Said = { item: number; type: string; x?: number; y?: number; count?: number; dx?: number; dy?: number; key?: string; text?: string; ask?: number; answer?: unknown };
 
-export const mock = async (request: APIRequestContext): Promise<{ said: Said[]; opens: number; open: number[] }> =>
+export const mock = async (request: APIRequestContext): Promise<{ said: Said[]; logouts: number; opens: number; open: number[] }> =>
   (await request.get("/__mock/web-page")).json();
 
 /** Let the mock's pages do `what` (`/__mock/web-page`). */

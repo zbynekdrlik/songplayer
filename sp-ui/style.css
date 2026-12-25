@@ -901,6 +901,8 @@ body {
 .form-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
 .save-status { color: var(--text-dim); font-size: 0.85rem; }
 /* #239: a note under the Spout outputs (the FHD sender needs MAX on). */
+.web-logout { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.web-logout p { flex-basis: 100%; margin: 0; }
 .settings-hint { color: var(--text-dim); font-size: 0.85rem; }
 .settings-error { color: var(--error); font-size: 0.85rem; }
 /* #256: Nastavenia's line about the usage log. */
@@ -2731,7 +2733,8 @@ body {
 }
 .page-ask-title { font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
 .page-ask-text { min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
-.page-ask-field { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; }
+.page-ask-field { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; }
+.page-ask .preview-btn, .web-logout .preview-btn { min-height: 36px; padding: 6px 14px; font-size: 0.9rem; }
 .page-ask-files { display: none; }
 .page-ask-sent { font-size: 0.85rem; overflow-wrap: anywhere; }
 .page-ask-sent:empty { display: none; }

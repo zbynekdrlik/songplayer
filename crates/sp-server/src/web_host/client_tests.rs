@@ -59,9 +59,10 @@ impl Process for FakeProcess {
 }
 
 /// The host's end of the pipe.
-pub(super) struct Host {
+pub(in crate::web_host) struct Host {
     reader: ReadHalf<DuplexStream>,
     writer: WriteHalf<DuplexStream>,
+    profile: PathBuf,
     proxy: u16,
 }
 
@@ -77,7 +78,7 @@ impl Host {
         String::from_utf8_lossy(&answer).to_string()
     }
 
-    pub(super) async fn next(&mut self) -> Command {
+    pub(in crate::web_host) async fn next(&mut self) -> Command {
         let next = read_command(&mut self.reader);
         timeout(Duration::from_secs(60), next)
             .await
@@ -85,14 +86,14 @@ impl Host {
             .unwrap()
     }
 
-    pub(super) async fn say(&mut self, event: Event) {
+    pub(in crate::web_host) async fn say(&mut self, event: Event) {
         write(&mut self.writer, &event.frame().unwrap())
             .await
             .unwrap();
     }
 
     /// The start until the browser runs.
-    pub(super) async fn hello(&mut self) {
+    pub(in crate::web_host) async fn hello(&mut self) {
         let Command::Start {
             protocol,
             profile_dir,
@@ -105,7 +106,7 @@ impl Host {
             panic!("no start");
         };
         assert_eq!(protocol, PROTOCOL);
-        assert_eq!(profile_dir, std::path::Path::new("/profile"));
+        assert_eq!(profile_dir, self.profile);
         assert_eq!(log_dir, std::path::Path::new("/logs"));
         assert_eq!(gpu, Gpu::Warp);
         assert_eq!(reach.own, ["10.77.9.21".parse::<IpAddr>().unwrap()]);
@@ -119,7 +120,7 @@ impl Host {
         .await;
     }
 
-    pub(super) async fn opened(&mut self) -> (Page, String, View) {
+    pub(in crate::web_host) async fn opened(&mut self) -> (Page, String, View) {
         match self.next().await {
             Command::Open {
                 page, url, view, ..
@@ -130,6 +131,7 @@ impl Host {
 }
 
 struct FakeLaunch {
+    profile: PathBuf,
     hosts: mpsc::UnboundedSender<Host>,
     /// Why the first starts fail, the first one last.
     failing: Vec<String>,
@@ -151,7 +153,7 @@ impl Launch for FakeLaunch {
 
     fn setup(&self) -> Setup {
         Setup {
-            profile: "/profile".into(),
+            profile: self.profile.clone(),
             logs: "/logs".into(),
             gpu: Gpu::Warp,
         }
@@ -182,6 +184,7 @@ impl Launch for FakeLaunch {
         let _ = self.hosts.send(Host {
             reader,
             writer,
+            profile: self.profile.clone(),
             proxy: 0,
         });
         let (reader, writer) = tokio::io::split(ours);
@@ -193,21 +196,23 @@ impl Launch for FakeLaunch {
     }
 }
 
-pub(super) struct Rig {
-    pub(super) web: Arc<WebHost>,
-    pub(super) pool: SqlitePool,
-    pub(super) hosts: mpsc::UnboundedReceiver<Host>,
-    pub(super) end: broadcast::Sender<()>,
-    pub(super) task: tokio::task::JoinHandle<()>,
-    pub(super) pages: Vec<(i64, WebPage)>,
-    pub(super) ended: Arc<AtomicU64>,
-    pub(super) got: Arc<AtomicU64>,
-    pub(super) said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+pub(in crate::web_host) struct Rig {
+    /// The browser's folder is `web-profile` in it.
+    pub(in crate::web_host) data: tempfile::TempDir,
+    pub(in crate::web_host) web: Arc<WebHost>,
+    pub(in crate::web_host) pool: SqlitePool,
+    pub(in crate::web_host) hosts: mpsc::UnboundedReceiver<Host>,
+    pub(in crate::web_host) end: broadcast::Sender<()>,
+    pub(in crate::web_host) task: tokio::task::JoinHandle<()>,
+    pub(in crate::web_host) pages: Vec<(i64, WebPage)>,
+    pub(in crate::web_host) ended: Arc<AtomicU64>,
+    pub(in crate::web_host) got: Arc<AtomicU64>,
+    pub(in crate::web_host) said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
 /// first. The client runs on the real clock of a test that never waits long.
-pub(super) async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
+pub(in crate::web_host) async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
     rig_of(urls, failing, &[], false).await
 }
 
@@ -239,7 +244,9 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
     let ended = Arc::<AtomicU64>::default();
     let got = Arc::<AtomicU64>::default();
     let said = Arc::<std::sync::Mutex<Vec<Option<String>>>>::default();
+    let data = tempfile::tempdir().unwrap();
     let launch = FakeLaunch {
+        profile: data.path().join("web-profile"),
         web: web.clone(),
         said: said.clone(),
         hosts: tell,
@@ -251,6 +258,7 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
     };
     let task = tokio::spawn(run(web.clone(), pool.clone(), &Net, launch, shutdown));
     Rig {
+        data,
         web,
         pool,
         hosts,
@@ -264,12 +272,12 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
 }
 
 impl Rig {
-    pub(super) fn load(&self, n: usize, why: Why) -> Arc<Feed> {
+    pub(in crate::web_host) fn load(&self, n: usize, why: Why) -> Arc<Feed> {
         let (id, page) = &self.pages[n];
         self.web.load(*id, page, why).unwrap()
     }
 
-    pub(super) async fn host(&mut self) -> Host {
+    pub(in crate::web_host) async fn host(&mut self) -> Host {
         let next = timeout(Duration::from_secs(60), self.hosts.recv());
         next.await.expect("a host").unwrap()
     }
@@ -283,12 +291,12 @@ impl Rig {
     }
 
     /// Wait until page `n` is in `state`.
-    pub(super) async fn until(&self, n: usize, state: State) {
+    pub(in crate::web_host) async fn until(&self, n: usize, state: State) {
         self.until_that(&format!("{state:?}"), || self.state(n) == Some(state))
             .await;
     }
 
-    pub(super) async fn until_that(&self, what: &str, f: impl Fn() -> bool) {
+    pub(in crate::web_host) async fn until_that(&self, what: &str, f: impl Fn() -> bool) {
         for _ in 0..3_000 {
             if f() {
                 return;
@@ -299,7 +307,7 @@ impl Rig {
     }
 }
 
-pub(super) const READY: State = State::Ready { http_status: 200 };
+pub(in crate::web_host) const READY: State = State::Ready { http_status: 200 };
 
 #[tokio::test]
 async fn a_page_is_opened_shown_and_closed_with_its_host() {
@@ -591,6 +599,7 @@ async fn cef_is_looked_for_again_when_the_hold_is_over() {
     background_hold::hold_for_a_minute(&rig.pool).await;
     let (hosts, _) = mpsc::unbounded_channel();
     let mut launch = FakeLaunch {
+        profile: PathBuf::new(),
         web: Arc::default(),
         said: Arc::default(),
         hosts,

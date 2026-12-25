@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::api;
 use crate::components::settings_cat::{SettingsCat, SettingsCatChoice};
 use crate::components::{
-    audio_outputs, data_size_line, resolume_hosts, settings_form, ui_usage_line,
+    audio_outputs, data_size_line, resolume_hosts, settings_form, ui_usage_line, web_logout,
 };
 use crate::store::DashboardStore;
 
@@ -81,6 +81,7 @@ pub fn SettingsPage() -> impl IntoView {
                 <SettingsCat key="connections">
                     <h2>"Hostitelia Resolume"</h2>
                     <resolume_hosts::ResolumeHosts />
+                    <web_logout::WebLogout />
                 </SettingsCat>
                 <SettingsCat key="system">
                     <ui_usage_line::UiUsageLine />

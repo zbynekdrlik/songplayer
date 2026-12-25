@@ -7,6 +7,7 @@
 //! - `proxy`: the pages' only way to the network, never to this PC;
 //! - [`feed`]: a page's pictures and sound, for the pipeline;
 //! - [`files`]: what a person gives a page;
+//! - [`sign_out`]: the end of all logins;
 //! - [`stored`]: what is read from the store;
 //! - [`launch`]: where the host's files are; `client_win`: the contained start.
 //!
@@ -27,6 +28,7 @@ pub mod picture;
 #[cfg(windows)]
 mod picture_win;
 mod proxy;
+pub mod sign_out;
 pub mod stored;
 pub mod view;
 

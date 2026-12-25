@@ -46,6 +46,7 @@ use super::pages::{
     Asked, Do, Failure, Full, Marked, NoHand, NoSlot, PageStatus, Pages, Refused, Why,
 };
 use super::proxy::{Guests, Proxy};
+use super::sign_out::Waiting;
 use super::stored;
 use super::view::Eyes;
 use crate::audio_host::restart::after_host_end;
@@ -104,6 +105,7 @@ pub struct WebHost {
     eyes: Mutex<Weak<Eyes>>,
     /// Where the files for the pages are; the host may read them there.
     files: OnceLock<PathBuf>,
+    signing_out: Mutex<Waiting>,
 }
 
 impl Default for WebHost {
@@ -118,6 +120,7 @@ impl Default for WebHost {
             origin: Instant::now(),
             eyes: Mutex::default(),
             files: OnceLock::new(),
+            signing_out: Mutex::default(),
         }
     }
 }
@@ -129,6 +132,17 @@ impl WebHost {
 
     pub(super) fn views(&self) -> MutexGuard<'_, Weak<Eyes>> {
         self.eyes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn signing_out(&self) -> MutexGuard<'_, Waiting> {
+        self.signing_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Let the task look what there is to do.
+    pub(super) fn wake(&self) {
+        self.wake.notify_one();
     }
 
     /// Whether a page plays in this presentation.
@@ -363,6 +377,8 @@ enum End {
     Idle,
     /// SongPlayer ends.
     Shutdown,
+    /// To delete the logins ([`super::sign_out`]).
+    SignOut,
     Failed(String),
 }
 
@@ -668,6 +684,9 @@ where
         if let Err(e) = step {
             return End::Failed(e);
         }
+        if host.wants_sign_out() {
+            break End::SignOut;
+        }
         if !host.wants_host() {
             break End::Idle;
         }
@@ -778,6 +797,7 @@ pub async fn run<L: Launch>(
     let mut prepare = Some(Instant::now());
     let (mut ahead, mut wanted) = (Tries::default(), Tries::default());
     loop {
+        host.delete_logins(&launch.setup().profile).await;
         while !host.wants_host() {
             if prepare.is_some_and(|at| Instant::now() >= at) {
                 prepare = tokio::select! {
@@ -787,7 +807,9 @@ pub async fn run<L: Launch>(
             }
             host.set_host(idle(launch.has_cef(), [&wanted, &ahead]));
             tokio::select! {
-                _ = host.wake.notified() => {}
+                _ = host.wake.notified() => {
+                    host.delete_logins(&launch.setup().profile).await;
+                }
                 () = async { sleep_until(prepare.unwrap_or_else(Instant::now)).await },
                     if prepare.is_some() => {}
                 _ = shutdown.recv() => return,
@@ -819,7 +841,7 @@ pub async fn run<L: Launch>(
         };
         let why = match &end {
             End::Failed(reason) => Some(reason.clone()),
-            End::Idle | End::Shutdown => None,
+            End::Idle | End::Shutdown | End::SignOut => None,
         };
         let now = host.now_ms();
         host.lock().pages.host_ended(why, now);
@@ -828,6 +850,10 @@ pub async fn run<L: Launch>(
             End::Idle => {
                 info!("web host: no page is loaded - ended");
                 failures = 0;
+                continue;
+            }
+            End::SignOut => {
+                host.lock().pages.signed_out(now);
                 continue;
             }
             End::Failed(reason) => reason,
@@ -841,8 +867,14 @@ pub async fn run<L: Launch>(
             "web host: it is started again"
         );
         host.set_host(HostState::Waiting { reason });
+        let rested = async {
+            while !host.wants_sign_out() {
+                host.wake.notified().await;
+            }
+        };
         tokio::select! {
             () = sleep(wait) => {}
+            () = rested => {}
             _ = shutdown.recv() => return,
         }
     }
@@ -865,4 +897,4 @@ fn rest_after(failures: u32, ran: Duration) -> (u32, Duration) {
 mod browser_tests;
 #[cfg(test)]
 #[path = "client_tests.rs"]
-mod tests;
+pub(super) mod tests;

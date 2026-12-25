@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-import { mock, open, pageDoes, pages, said, webPageTests } from "./web-page-view";
+import { openCategory } from "./settings-save";
+import { allowConsole, mock, open, pageDoes, pages, said, webPageTests } from "./web-page-view";
 
 // #415 phase 3: what a whole browser does beyond clicking and typing: marking
 // and dragging, copying out, the page's own questions, giving it a file, and
@@ -235,4 +236,36 @@ test("the page gets the files it asks for (#415)", async ({ page, request }) => 
   await expect(page.getByTestId("player-page-copy")).toBeEnabled();
   await page.getByTestId("preview-stop").click();
   await expect(page.getByTestId("player-page")).toHaveCount(0);
+});
+
+test("signing out of all pages asks first (#415)", async ({ page, request }) => {
+  const logouts = async () => (await mock(request)).logouts;
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  await openCategory(page, "connections");
+  const start = page.getByTestId("web-logout");
+  const question = page.getByTestId("web-logout-question");
+  const told = page.getByTestId("web-logout-told");
+  await expect(start).toHaveText("Odhlásiť zo všetkých stránok");
+  await start.click();
+  await expect(question).toContainText("Naozaj odhlásiť?");
+  await page.getByTestId("web-logout-no").click();
+  await expect(question).toHaveCount(0);
+  await start.click();
+  await expect(question).toBeVisible();
+  expect(await logouts(), "nothing before the answer").toBe(0);
+  await page.getByTestId("web-logout-yes").click();
+  await expect(told).toHaveText("Odhlásené zo všetkých stránok.");
+  expect(await logouts()).toBe(1);
+
+  // It says why it did not work. The browser itself writes a 500 to the
+  // console.
+  allowConsole(/the server responded with a status of 500/);
+  const why = "Prihlásenia sa nepodarilo zmazať.";
+  await page.route("**/web-pages/logout", (route) => route.fulfill({ status: 500, contentType: "text/plain; charset=utf-8", body: why }));
+  await start.click();
+  await expect(told).toHaveText("");
+  await page.getByTestId("web-logout-yes").click();
+  await expect(told).toHaveText(why);
+  await expect(start).toBeEnabled();
 });

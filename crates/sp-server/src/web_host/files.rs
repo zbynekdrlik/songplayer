@@ -46,7 +46,7 @@ impl Drop for Folder {
 }
 
 /// Delete a folder with what is in it; `false`: there is none.
-fn remove(path: &Path, tries: u32, every: Duration) -> std::io::Result<bool> {
+pub(super) fn remove(path: &Path, tries: u32, every: Duration) -> std::io::Result<bool> {
     let mut left = tries;
     loop {
         left = left.saturating_sub(1);

@@ -30,6 +30,8 @@ pub const MEMORY_MB: usize = 4096;
 /// The most of this PC's processor the browser and everything it starts may
 /// take: a page gone wild stutters, the program does not.
 pub const PROCESSOR_PERCENT: u8 = 50;
+/// The folder of the browser's one profile; signing out deletes it.
+pub const PROFILE: &str = "web-profile";
 /// The host's own output (the text of a panic) in the folder of the logs.
 pub const HOST_LOG: &str = "host.log";
 
@@ -95,7 +97,7 @@ impl Files {
         Self {
             dll: exe.with_file_name(HOST_DLL),
             tools,
-            profile: data_dir.join("web-profile"),
+            profile: data_dir.join(PROFILE),
             logs: data_dir.join("web-host"),
             uploads: data_dir.join("web-uploads"),
             gpu: Gpu::Auto,

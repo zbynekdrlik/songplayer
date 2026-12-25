@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sp_core::web_page::WebPage;
 use sp_server::presentation::store;
 use sp_server::web_host::client::InHand;
-use sp_server::web_host::pages::Why;
+use sp_server::web_host::pages::{PageStatus, State, Why};
 use sp_server::web_host::stored;
 use sp_web::ask::{Answer, Question};
 use sp_web::protocol::{Input, Key};
@@ -83,6 +83,20 @@ impl Test {
         self.marking(item).await?;
         self.message_boxes(item).await?;
         self.files(item, id).await?;
+        self.remove(item, id).await?;
+        let mut left = self.given();
+        for _ in 0..200 {
+            if left.is_empty() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            left = self.given();
+        }
+        self.check("its files are deleted", left.is_empty(), left);
+        self.signing_out().await
+    }
+
+    async fn remove(&mut self, item: i64, id: i64) -> Result<(), String> {
         store::remove(&self.pool, self.presentation, item)
             .await
             .map_err(|e| e.to_string())?;
@@ -94,16 +108,32 @@ impl Test {
         }
         let gone = self.page(id).is_none();
         self.check("a removed page is closed", gone, gone);
-        let mut left = self.given();
-        for _ in 0..200 {
-            if left.is_empty() {
-                break;
-            }
-            sleep(Duration::from_millis(100)).await;
-            left = self.given();
-        }
-        self.check("its files are deleted", left.is_empty(), left);
         Ok(())
+    }
+
+    async fn signing_out(&mut self) -> Result<(), String> {
+        self.server.said.clear();
+        let (item, id, _) = self.open(&self.url("page.test", "/browser")).await?;
+        self.said_that("a login is there", "logins", |v| {
+            *v == json!(["kept=yes", "yes"])
+        })
+        .await;
+        // Written to the disk, which Chromium does after a while.
+        sleep(Duration::from_secs(2)).await;
+        let starts = self.web.status().starts;
+        self.server.said.clear();
+        let done = self.web.sign_out().await;
+        self.check("signing out of every page", done.is_ok(), done);
+        self.said_that("the page is loaded with no login", "logins", |v| {
+            *v == json!(["", null])
+        })
+        .await;
+        let now = self.web.status().starts;
+        self.check("by a new host", now == starts + 1, (starts, now));
+        let ready = |p: &PageStatus| matches!(p.state, State::Ready { .. });
+        let (ok, state) = self.state(id, ready).await;
+        self.check("it is there again", ok, state);
+        self.remove(item, id).await
     }
 
     /// Wait until the text marked in the page is `want`.

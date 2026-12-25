@@ -1117,7 +1117,7 @@ const webAsks = () => {
 };
 const webTell = (ws) =>
   ws.send(JSON.stringify({ type: "page", width: ws.page.width, height: ws.page.height, ...webPage }));
-app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
+app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, logouts: webLogouts, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
 app.post("/__mock/web-page", (req, res) => {
   const { state, reason, drop, broken, marked, cut, ask } = req.body ?? {};
   if (ask !== undefined) {
@@ -1146,6 +1146,12 @@ app.post("/api/v1/presentations/:id/items/:item/web-page/files", (req, res) => {
     webSaid.push({ item: Number(req.params.item), type: "file", text: String(req.query.name), count: bytes });
     res.json({ file: webFiles });
   });
+});
+// Signing out of every page; the GET above counts them.
+let webLogouts = 0;
+app.post("/api/v1/web-pages/logout", (_req, res) => {
+  webLogouts += 1;
+  res.status(204).end();
 });
 function presWebRows() {
   const row = (playlist_id, playing) => ({ ...NDI_HEALTH_DEFAULT[2], playlist_id, ...playing });
@@ -1424,6 +1430,7 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   webSaid = [];
   webAsk = null;
   webFiles = 0;
+  webLogouts = 0;
   webOpens = 0;
   for (const ws of webWss.clients) ws.terminate();
   webViews.clear();

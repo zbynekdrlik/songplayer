@@ -646,6 +646,15 @@ impl Pages {
         }
     }
 
+    /// The host was ended to sign out of every page: nothing crashed.
+    pub fn signed_out(&mut self, now_ms: i64) {
+        for e in self.entries.values_mut() {
+            if e.state == State::Crashed {
+                e.set(State::Loading, now_ms);
+            }
+        }
+    }
+
     /// The entry of this very opening.
     fn current(&mut self, page: Page) -> Option<&mut Entry> {
         self.entries.get_mut(&page.id).filter(|e| e.run == page.run)

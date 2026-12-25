@@ -20,6 +20,10 @@
 //!   (`web_page_files`).
 //! - `GET …/web-page/view.ws`: the page's pictures and the hand on it, live
 //!   (`web_page_view`).
+//! - `POST /api/v1/web-pages/logout` → 204: every page is signed out, its
+//!   logins are deleted (`web_host::sign_out`); loaded pages load again. 500
+//!   when they could not be, 503 while it takes longer; both with a Slovak
+//!   text. 403 for a page of another host.
 //! - 404 when the item is no web page. While this server cannot show pages
 //!   (`web_host::available`), `open` and `input` answer 409.
 
@@ -28,7 +32,7 @@ use std::time::Instant;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State as Extract};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use sp_core::ndi_item::PlayingNdi;
@@ -37,10 +41,12 @@ use sp_web::protocol::{Input, InputError};
 use tracing::{info, warn};
 
 use super::presentations::{parse, store_error};
+use super::web_page_view::own_page;
 use crate::AppState;
 use crate::playback::ndi_health::PipelineHealthSnapshot;
 use crate::web_host::client::HostState;
 use crate::web_host::pages::{MAX_LOADED, NoHand, PageStatus, Refused, State, Why};
+use crate::web_host::sign_out::NotOut;
 use crate::web_host::{available, stored};
 
 #[derive(Serialize)]
@@ -240,6 +246,33 @@ async fn given(state: &AppState, at: (i64, i64), body: &Bytes, can: bool) -> Res
             (StatusCode::BAD_REQUEST, "the text is empty or too long").into_response()
         }
     }
+}
+
+pub async fn logout(Extract(state): Extract<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = own_page(&headers) {
+        return *r;
+    }
+    if !available() {
+        return conflict(NO_HOST_SK);
+    }
+    info!("web page: signing out of every page");
+    match signed_out(state.web_host.sign_out().await) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(why) => why.into_response(),
+    }
+}
+
+fn signed_out(done: Result<(), NotOut>) -> Result<(), (StatusCode, &'static str)> {
+    done.map_err(|why| match why {
+        NotOut::Disk => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Prihlásenia sa nepodarilo zmazať.",
+        ),
+        NotOut::Later => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Prehliadač ešte neskončil. Prihlásenia sa zmažú hneď, ako to bude možné.",
+        ),
+    })
 }
 
 #[cfg(test)]

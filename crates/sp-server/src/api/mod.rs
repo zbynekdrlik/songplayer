@@ -480,6 +480,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         )
         .route("/api/v1/web-pages", axum::routing::get(web_pages::status))
         .route(
+            "/api/v1/web-pages/logout",
+            axum::routing::post(web_pages::logout),
+        )
+        .route(
             "/api/v1/presentations/{id}/order",
             axum::routing::put(presentations::reorder),
         )
