@@ -153,12 +153,15 @@ fn a_cast_begun_late_is_not_moved_when_it_catches_up() {
 /// both streams' stamps come ever earlier, and that is nothing to take back.
 #[test]
 fn a_fast_clock_takes_no_move_back() {
-    let mut p = Phone::new();
-    p.cast(6_000, true, |_| 0);
-    p.lost = 700 * MS;
-    p.cast(9_000, true, |_| 0);
-    p.cast(600_000, true, |ms| -ms / 1_000);
-    assert_eq!((p.moved, p.lost), (vec![700 * MS], 0));
+    // the stamps ahead of the arrivals, and behind them all the time
+    for start in [0, 900] {
+        let mut p = Phone::new();
+        p.cast(6_000, true, |_| start);
+        p.lost = 700 * MS;
+        p.cast(9_000, true, |_| start);
+        p.cast(600_000, true, |ms| start - ms / 1_000);
+        assert_eq!((p.moved, p.lost), (vec![700 * MS], 0), "{start}");
+    }
 }
 
 /// Sound is lost while the last picture was a late one: what is sure is
@@ -167,6 +170,7 @@ fn a_fast_clock_takes_no_move_back() {
 fn lost_sound_beside_a_late_picture_is_added_in_two_steps() {
     let mut p = Phone::new();
     p.cast(6_000, true, |_| 0);
+    p.cast(3_000, false, |_| 0);
     p.l.video(-330 * MS);
     p.cast(3_000, false, |_| 0);
     p.lost = 1_500 * MS;

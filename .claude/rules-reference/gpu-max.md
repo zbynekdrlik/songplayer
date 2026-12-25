@@ -2092,7 +2092,7 @@ plumbing; NOTHING writes a ring in production until P3a (no runtime
 behaviour change).
 
 - **The decisions are pure (`ring_state.rs`, Linux-tested, gated):**
-  - slots: `RING_CAPACITY` = 20 (the decode queue's 12 + 8); a slot is in
+  - slots: `RING_CAPACITY` = 30 (the decode queue's 12 + the program's queue 10 + 8); a slot is in
     use while a frame refers to it, written again only once free;
   - size classes (`SizeClass::of`: the format and the picture's sides
     rounded up to even): at most `MAX_SIZE_CLASSES` = 2 kept, the most
@@ -2130,7 +2130,7 @@ behaviour change).
     failed open WARNs its error first); and `OpenedKeys` (a slot opened once per
     `SlotKey {ring, slot, alloc_gen}`, an older allocation of the same
     slot closed the moment the new one is drawn, at most `OPENED_MAX` =
-    40 = 2 × `RING_CAPACITY` open, the least recently drawn closed first,
+    60 = 2 × `RING_CAPACITY` open, the least recently drawn closed first,
     and `begin_compose` closes every slot no compose drew for
     `OPENED_IDLE_COMPOSES` = 90: the compositor keeps no texture alive that
     its ring let go — a dead or dropped ring, a slot made again; an
@@ -2204,7 +2204,7 @@ behaviour change).
 - #279 P3a puts the slots' counts on `GET /api/v1/program` `gpu` and
   each pipeline's `RingStats` on `status.video_decode.pipelines` (the
   next section); the CPU misses stay WARNs (rate-limited) and the ring's
-  death a WARN. `RING_CAPACITY` = `pipeline_paced::DECODE_QUEUE_BOUND` + 8 is pinned by
+  death a WARN. `RING_CAPACITY`'s sum (30) is pinned by
   a Windows test (`picture_tests.rs`).
 - **Tests.** sp-gpu: `ring_state_tests.rs`, `ring_tests.rs` (a write
   waits for a drop, threads with a safe-direction window), the `Side` /

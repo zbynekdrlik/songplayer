@@ -3,14 +3,18 @@
 //!
 //! - **The PIN** is the password of HTTP's Basic scheme; the user name is
 //!   not looked at. The whole dialogue needs it, OPTIONS too (the phone's app
-//!   asks for its password there first). [`PinGuard`] slows guessing down
-//!   over all connections: four digits are quickly tried otherwise.
+//!   asks for its password there first). [`PinGuards`] slow guessing down
+//!   over all connections of one address: four digits are quickly tried
+//!   otherwise. Another phone's right PIN counts meanwhile.
 //! - **TCP only:** a SETUP is answered with its interleaved channels, and one
 //!   that offers UDP alone is refused (461). The hall's Wi-Fi loses packets,
 //!   and the share holds its sound back 400 ms anyway.
 //! - **The keeping alive:** the answers name a timeout of
 //!   [`SESSION_TIMEOUT_S`], and ScreenStream then sends GET_PARAMETER 5 s
 //!   before it is over.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
 
 use base64::Engine as _;
 use rtsp_types::headers::{
@@ -27,7 +31,24 @@ pub const WRONG_PINS: u32 = 10;
 /// How long that while is, µs.
 pub const LOCKED_US: i64 = 60_000_000;
 
-/// The wrong PINs of every connection together.
+/// Addresses kept before the ones that are not locked are forgotten.
+pub const GUARDED: usize = 64;
+
+/// A guard for each address that gave a wrong PIN.
+#[derive(Debug, Default)]
+pub struct PinGuards(HashMap<IpAddr, PinGuard>);
+
+impl PinGuards {
+    /// The guard of `from`, at `now_us`.
+    pub fn of(&mut self, from: IpAddr, now_us: i64) -> &mut PinGuard {
+        if self.0.len() >= GUARDED && !self.0.contains_key(&from) {
+            self.0.retain(|_, g| g.locked(now_us));
+        }
+        self.0.entry(from).or_default()
+    }
+}
+
+/// The wrong PINs of one address, all its connections together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PinGuard {
     wrong: u32,
@@ -35,10 +56,14 @@ pub struct PinGuard {
 }
 
 impl PinGuard {
+    fn locked(&self, now_us: i64) -> bool {
+        self.locked_until.is_some_and(|t| now_us < t)
+    }
+
     /// Whether `given` is the `pin`, asked at `now_us`. While the guard is
     /// locked nothing is.
     fn admits(&mut self, given: &str, pin: &str, now_us: i64) -> bool {
-        if self.locked_until.is_some_and(|t| now_us < t) {
+        if self.locked(now_us) {
             return false;
         }
         if given == pin {

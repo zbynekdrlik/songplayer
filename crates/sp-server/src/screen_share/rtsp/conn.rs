@@ -6,7 +6,7 @@
 //! without one: a phone that walked out of the Wi-Fi never says so.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use rtsp_types::{Message, ParseError};
 use tracing::{debug, info, warn};
 
-use super::dialogue::{Dialogue, PinGuard, Then};
+use super::dialogue::{Dialogue, PinGuards, Then};
 use super::sound::Sound;
 use crate::screen_share::ShareShared;
 use crate::screen_share::phone::feed::{Feed, FeedCounts};
@@ -37,7 +37,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub struct Phones {
     pub stop: AtomicBool,
-    pub guard: Mutex<PinGuard>,
+    pub guards: Mutex<PinGuards>,
     pub counts: Mutex<Counts>,
 }
 
@@ -132,6 +132,7 @@ pub fn piece(buf: &[u8]) -> Piece {
 
 /// One phone.
 struct Phone {
+    from: IpAddr,
     dialogue: Dialogue,
     feed: Feed,
     sound: Sound,
@@ -180,15 +181,16 @@ impl Phone {
             return true;
         };
         let feed = &mut self.feed;
-        let (answer, then) =
+        let (answer, then) = {
+            let mut guards = lock(&self.phones.guards);
+            let guard = guards.of(self.from, now_us);
             self.dialogue
-                .answer(&r, &mut lock(&self.phones.guard), now_us, || {
-                    feed.begin(now_us)
-                });
+                .answer(&r, guard, now_us, || feed.begin(now_us))
+        };
         if self.dialogue.admitted() {
             info!(method = ?r.method(), status = ?answer.status(), "rtsp: a phone's request");
         } else if then == Then::Close {
-            warn!("rtsp: a phone gave a wrong PIN");
+            warn!(from = %self.from, "rtsp: a phone gave a wrong PIN, or gives any while it is locked out");
             lock(&self.phones.counts).wrong_pins += 1;
         }
         answer.write(out).is_ok() && then == Then::GoOn
@@ -245,6 +247,7 @@ pub fn serve(
         .set_write_timeout(Some(WRITE_TIMEOUT))
         .map_err(fail)?;
     let mut phone = Phone {
+        from: stream.peer_addr().map_err(fail)?.ip(),
         dialogue: Dialogue::new(pin, format!("{:08x}", rand::random::<u32>())),
         feed: Feed::new(shared, RTSP),
         sound: Sound::new()?,

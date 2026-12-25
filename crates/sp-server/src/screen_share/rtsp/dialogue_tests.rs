@@ -154,7 +154,7 @@ fn every_request_needs_the_pin() {
 }
 
 #[test]
-fn ten_wrong_pins_shut_everybody_out_for_a_minute() {
+fn ten_wrong_pins_shut_their_address_out_for_a_minute() {
     let mut g = PinGuard::default();
     for _ in 0..WRONG_PINS - 1 {
         assert!(!g.admits("0000", "4711", 5 * S));
@@ -169,6 +169,36 @@ fn ten_wrong_pins_shut_everybody_out_for_a_minute() {
     assert!(!g.admits("4711", "4711", 5 * S));
     assert!(!g.admits("4711", "4711", 5 * S + LOCKED_US - 1));
     assert!(g.admits("4711", "4711", 5 * S + LOCKED_US));
+}
+
+#[test]
+fn one_who_guesses_shuts_no_other_phone_out() {
+    let ip = |n: u8| IpAddr::from([10, 77, 9, n]);
+    let mut g = PinGuards::default();
+    for _ in 0..WRONG_PINS {
+        assert!(!g.of(ip(1), 0).admits("0000", "4711", 0));
+    }
+    assert!(!g.of(ip(1), 1).admits("4711", "4711", 1));
+    assert!(g.of(ip(2), 1).admits("4711", "4711", 1));
+}
+
+/// Many addresses are no way to fill the memory, nor out of a lock.
+#[test]
+fn only_locked_addresses_are_kept_when_many_come() {
+    let ip = |n: usize| IpAddr::from([10, 77, 9, n as u8]);
+    let mut g = PinGuards::default();
+    for _ in 0..WRONG_PINS {
+        g.of(ip(0), 0).admits("0000", "4711", 0);
+    }
+    for n in 1..GUARDED {
+        g.of(ip(n), 1).admits("0000", "4711", 1);
+    }
+    assert_eq!(g.0.len(), GUARDED);
+    g.of(ip(1), 1);
+    assert_eq!(g.0.len(), GUARDED, "one already known pushes nobody out");
+    g.of(ip(200), 1);
+    assert_eq!(g.0.len(), 2);
+    assert!(!g.of(ip(0), 1).admits("4711", "4711", 1));
 }
 
 #[test]

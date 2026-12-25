@@ -5,15 +5,25 @@
 //! by packet; frames it threw away while the Wi-Fi stood never show as a hole
 //! in the stamps, so every later sound stamp is too old by what was lost. Its
 //! pictures are stamped by the clock each. Both streams run through one TCP
-//! connection, so a delay on the way holds up both alike: the least delayed
-//! packet of each stream over a [`WINDOW_US`] shows how far apart their
-//! stamps are, and a change of that against the cast's first window is sound
-//! that was lost (or, going back, a change that was undone).
+//! connection, so a delay on the way holds up both alike.
+//!
+//! The least delayed packet of each stream over a [`WINDOW_US`] is held
+//! against the least delayed one of the whole cast. Sound that was lost shows
+//! twice: the two streams' difference changed, and the sound itself came
+//! later. A picture that was late (one slide on a still screen, the cast's
+//! first one) changes only the difference, and moves nothing.
 
 /// The time one comparison looks at, µs.
 pub const WINDOW_US: i64 = 2_000_000;
 /// A change up to this is left alone, µs: a picture's encoding time varies.
 pub const TOLERANCE_US: i64 = 100_000;
+
+/// A stream's stamps against their arrivals, µs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Best {
+    video: i64,
+    audio: i64,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lipsync {
@@ -24,9 +34,11 @@ pub struct Lipsync {
     /// The picture's of the last window that had one: a still screen sends
     /// none.
     last_video: Option<i64>,
-    /// The picture's less the sound's in the first window with both.
-    first: Option<i64>,
-    /// The change the window before this one showed.
+    /// The most of the whole cast, the sound's without our own moves.
+    best: Option<Best>,
+    /// What the sound was moved in all, never under 0.
+    moved: i64,
+    /// What the window before this one asked for.
     before: Option<i64>,
 }
 
@@ -48,25 +60,42 @@ impl Lipsync {
         self.audio = Some(ahead_us);
         // two windows in a row, and only what both of them show: one alone
         // may have stood in a queue
-        let (now, before) = (change?, std::mem::replace(&mut self.before, change)?);
-        let both = if now.signum() == before.signum() {
-            now.signum() * now.abs().min(before.abs())
-        } else {
-            0
-        };
+        let both = shared(change?, std::mem::replace(&mut self.before, change)?);
         if both.abs() <= TOLERANCE_US {
             return None;
         }
         // measured afresh, on the moved stamps
         self.before = None;
+        self.moved += both;
         Some(both)
     }
 
-    /// The change this window shows against the first one.
+    /// What this window asks to add to the sound's stamps.
     fn close(&mut self) -> Option<i64> {
         self.last_video = self.video.take().or(self.last_video);
-        let lead = self.last_video? - self.audio.take()?;
-        Some(lead - *self.first.get_or_insert(lead))
+        let audio = self.audio.take()?;
+        let video = self.last_video?;
+        let best = self.best.get_or_insert(Best { video, audio });
+        // both streams better than ever: the phone's clock runs fast, or the
+        // cast began in a queue
+        let rise = (video - best.video).max(0);
+        best.video += rise;
+        best.audio += rise.min((audio - best.audio).max(0));
+        // the sound's stamps ahead of its best are a move of ours to take
+        // back, and beyond that a better best
+        best.audio = best.audio.max(audio - self.moved);
+        let late = best.audio - audio;
+        Some(shared(late, late - (best.video - video)))
+    }
+}
+
+/// What `a` and `b` both show: the smaller of the two, 0 when they disagree
+/// on the direction.
+fn shared(a: i64, b: i64) -> i64 {
+    if a.signum() == b.signum() {
+        a.signum() * a.abs().min(b.abs())
+    } else {
+        0
     }
 }
 

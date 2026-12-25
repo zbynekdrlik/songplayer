@@ -499,13 +499,15 @@ RTSP → Client. What it sends was read from its source, 4.5.5.
 - **The app loses sound silently**: when the Wi-Fi stands it throws sound frames
   away, and it stamps by counting packets, so later sound stamps are too old
   with no hole to see. `phone/lipsync.rs` compares the least delayed packet of
-  both streams per 2 s window and moves the sound (`sound_moves`).
+  both streams per 2 s window with the cast's best and moves the sound
+  (`sound_moves`). Only what the sound itself shows counts: a still screen sends
+  one late picture per slide, and that must never move healthy sound.
 - **The server** (`screen_share/rtsp/`): port 8554 on the LAN address alone
   (`mdns::lan_ipv4_or`: never the Dante leg), open only while
   `airplay_enabled` is on: ONE switch and ONE PIN for all phones, the PIN being
   the password in the address. Only the AirPlay task makes a missing PIN.
   Basic only: offered Digest, the app would use that. Ten wrong PINs shut
-  everybody out for 60 s; a connection without the PIN is closed after 10 s.
+  their address out for 60 s; a connection without the PIN is closed after 10 s.
 - **TCP only.** The app in "Auto" offers UDP and TCP in one header and takes
   the TCP answer; "UDP" alone gets 461.
 - **A still screen sends nothing**, so silence of a stream ends no session: the

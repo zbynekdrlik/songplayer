@@ -828,6 +828,28 @@ fn a_picture_on_the_card_never_goes_to_the_canvas() {
     );
 }
 
+/// A picture that stands is said once, and its end too; the start, with
+/// nothing read back yet, is not one.
+#[test]
+fn a_standing_picture_is_a_warn_and_its_end_an_info() {
+    let cap = crate::test_log::Captured::default();
+    tracing::subscriber::with_default(crate::test_log::capturing(&cap), || {
+        let ring = sp_gpu::FakeRing::new(8);
+        let mut rig = rig(NdiSource::Gpu);
+        rig.out.submit(on_the_card(&ring, 0));
+        rig.max.ndi.push(at(0), uyvy(1));
+        for k in [1, 600, 601, 602] {
+            rig.out.submit(on_the_card(&ring, k));
+        }
+        rig.max.ndi.push(at(1_200), uyvy(2));
+        rig.out.submit(on_the_card(&ring, 1_201));
+    });
+    let warns = cap.lines_with("stands on its last one");
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains(" WARN "));
+    assert_eq!(cap.lines_with("no longer stands").len(), 1);
+}
+
 /// The canvas took over from a song in software; the next one is on the card.
 #[test]
 fn a_song_on_the_card_ends_a_fallback_at_once() {

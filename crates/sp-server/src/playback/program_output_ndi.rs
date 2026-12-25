@@ -138,6 +138,8 @@ pub(super) struct NdiLine {
     /// What the switch lines last said of the source (the canvas at the
     /// start), rate-limited; every switch is counted all the same.
     switch_log: StateLog<NdiSource>,
+    /// The same for the last picture standing under a song on the card.
+    stands_log: StateLog<bool>,
     /// The way back to the GPU after an automatic fallback.
     rejoin: ReturnGate,
     /// The stamp of the boundary before (what the gate takes from the
@@ -168,12 +170,14 @@ impl<B: NdiBackend> ProgramOutput<B> {
             self.ndi.rejoin.observe(came);
         }
         // #425: the canvas would show a picture on the card as black.
-        let pick = if setting == NdiSource::Gpu && pair.on_the_card() {
+        let on_the_card = setting == NdiSource::Gpu && pair.on_the_card();
+        let wanted = ndi_source_for(setting, newest, stamp_100ns);
+        let pick = if on_the_card {
             NdiPick::Gpu
         } else {
-            let pick = ndi_source_for(setting, newest, stamp_100ns);
-            self.ndi.rejoin.admit(pick)
+            self.ndi.rejoin.admit(wanted)
         };
+        let stands = on_the_card && wanted == NdiPick::Cpu(CpuWhy::Stale);
         let previous = self.ndi.source;
         let switched = previous != pick.source();
         if switched && pick == NdiPick::Gpu {
@@ -187,6 +191,17 @@ impl<B: NdiBackend> ProgramOutput<B> {
             .switch_log
             .observe(stamp_100ns, every, pick.source());
         log_switch(line.map(|held_back| (pick, held_back)));
+        match self.ndi.stands_log.observe(stamp_100ns, every, stands) {
+            Some(held_back) if stands => warn!(
+                held_back,
+                "program output: no picture comes back from the graphics card - NDI SP-program stands on its last one"
+            ),
+            Some(held_back) => info!(
+                held_back,
+                "program output: NDI SP-program no longer stands on its last picture"
+            ),
+            None => {}
+        }
         self.ndi.rejoin.after(previous, pick);
         self.ndi.source = pick.source();
         self.ndi.prev = Some(stamp_100ns);

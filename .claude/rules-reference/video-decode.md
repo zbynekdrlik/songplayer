@@ -835,7 +835,7 @@ A GPU-decoded song has its live preview since P3b (`preview.md`).
        `status.video_decode.pipelines[].ring.full` +0 (`waits` reported:
        30 slots against the holds above), and the sum of every
        `pipelines[].ring.vram_mb` (one producer per GPU-resident
-       pipeline, ≤ 249 MB at 4K each, until 10 min idle; P4 adds the VRAM
+       pipeline, ≤ 357 MB at 4K each, until 10 min idle; P4 adds the VRAM
        guard);
      - over that whole window and over the A/B, each of these stays +0:
        `gpu.km_acquire_timeouts`, `gpu.abandoned`, `gpu.open_failures`
