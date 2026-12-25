@@ -325,8 +325,8 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
     # wall report (#259: fails only when SongPlayer cannot read PP's box),
     # the live preview gate (#266), the usage log's gate (#256) and the
     # read-only song block page gate (#265), the Resolume reach gate (#343),
-    # the HTTPS gate (#404: read-only, passes with no name set), and never the
-    # SNV suite.
+    # the HTTPS gate (#404: read-only, passes with no name set), the phone
+    # cast gate (#364: passes with phones off), and never the SNV suite.
     assert specs == [
         "**/post-deploy-pp.spec.ts",
         "**/post-deploy-max.spec.ts",
@@ -340,6 +340,7 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
         "**/post-deploy-block-songs.spec.ts",
         "**/post-deploy-resolume-reach.spec.ts",
         "**/post-deploy-web-tls.spec.ts",
+        "**/post-deploy-rtsp.spec.ts",
     ]
 
 
