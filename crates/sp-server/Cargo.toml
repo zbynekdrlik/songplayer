@@ -90,9 +90,9 @@ rtrb = "=0.4.0"
 # and `asrc_servo.rs` are adapters over it). dstack by tag, no Dante code in
 # this repo. MIT OR Apache-2.0 since v0.6.12 (its MIT notice ships in
 # THIRD-PARTY-NOTICES.txt).
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
-dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.7" }
+dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.7" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.7" }
 # #364: an Android phone casting over RTSP: the messages, the description, the
 # Opus sound (libopus, built from the crate's own bundled source by cmake).
 rtsp-types = "0.2"
