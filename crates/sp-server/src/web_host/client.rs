@@ -12,9 +12,10 @@
 //! - CEF's files are got as soon as an item is a page ([`prepared`]): on the
 //!   first load the program would wait for 352 MB. That is a background job
 //!   and waits while those are held; a page that is loaded waits for nothing.
-//! - Nothing waits for a hanging host: no word for [`SILENCE`], or a write it
-//!   does not take in that time, ends it. The next one starts after the wait
-//!   of the ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
+//! - Nothing waits for a hanging host: no word for [`SILENCE`]
+//!   ([`FIRST_PAGE_WAIT`] before its first page came), or a write it does not
+//!   take in that time, ends it. The next one starts after the wait of the
+//!   ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
 //! - An address is never logged: it can hold a room's password.
 
 use std::path::PathBuf;
@@ -58,6 +59,10 @@ use crate::video_upgrade::disk::free_bytes;
 pub const SILENCE: Duration = Duration::from_secs(3);
 /// From the start of its process to the running browser.
 pub const HELLO_WAIT: Duration = Duration::from_secs(60);
+/// The same for a running browser whose first page did not come yet: a new
+/// profile kept one silent for over 3 s on a busy PC, nothing of it is on the
+/// program, and a new start only takes longer.
+pub const FIRST_PAGE_WAIT: Duration = Duration::from_secs(15);
 /// How long a host may take to close its pages (it gives them 3 s), write the
 /// logins and end.
 const QUIT_WAIT: Duration = Duration::from_secs(6);
@@ -431,6 +436,8 @@ struct Session<'a, W, P> {
     proxy: Proxy,
     reading_store: bool,
     hello: bool,
+    /// Whether a page of this host came.
+    page_came: bool,
 }
 
 impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
@@ -514,7 +521,10 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
             }
             Event::Alive => {}
             Event::Loading { page } => pages(&mut |p, now| p.loading(page, now)),
-            Event::Committed { page } => pages(&mut |p, now| p.committed(page, now)),
+            Event::Committed { page } => {
+                pages(&mut |p, now| p.committed(page, now));
+                self.page_came = true;
+            }
             Event::Loaded { page, status } => {
                 info!(page = page.id, status, "web host: a page is there");
                 pages(&mut |p, now| p.loaded(page, status, now));
@@ -629,6 +639,7 @@ where
         proxy,
         reading_store: false,
         hello: false,
+        page_came: false,
     };
     let own = match network.own() {
         Ok(own) => own,
@@ -675,7 +686,11 @@ where
                 Ok(())
             }
             _ = tick.tick() => {
-                let most = if session.hello { SILENCE } else { HELLO_WAIT };
+                let most = match (session.hello, session.page_came) {
+                    (false, _) => HELLO_WAIT,
+                    (true, false) => FIRST_PAGE_WAIT,
+                    (true, true) => SILENCE,
+                };
                 if heard.elapsed() >= most {
                     Err(format!("the host said nothing for {} s", most.as_secs()))
                 } else {
