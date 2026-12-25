@@ -101,7 +101,7 @@ While `web_tls_name` is set, SongPlayer itself listens on :443 with its own Let'
 Encrypt certificate, and the church LAN's DNS leads that name straight to the PC
 (no tunnel, no Access). From outside, the same name still goes through the
 tunnel above. What it does now: `GET /api/v1/status` `web_tls` (`state`,
-`last_error`, `next_attempt`), or Nastavenia "Pripojenia". The certificate and
+`last_error`), or Nastavenia "Pripojenia". The certificate and
 its key are in `C:\ProgramData\SongPlayer\tls\<name>\`: never print them. How it
 works, how to switch it on and the LAN DNS rule: `.claude/rules/web-tls.md`.
 

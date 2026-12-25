@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 
 use super::*;
 use crate::dante_guard::{Cidr, DanteGuard, DanteRefusals, Side};
-use crate::web_tls::cert::{ServedCert, server_config};
+use crate::web_tls::cert::{Slot, store};
 use crate::web_tls::test_certs::{TestCa, connect, handshake};
 
 const NAME: &str = "sp.example.org";
@@ -34,10 +34,33 @@ fn router() -> Router {
         .route("/ws", get(echo))
 }
 
+/// Keeps what is stored in `dir`, once it is there to be served; with no
+/// token nobody is asked for more.
+async fn keep(dir: &tempfile::TempDir) -> wstack_https::Kept {
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let store = store(dir.path(), NAME);
+    let kept = wstack_https::keep(
+        NAME.into(),
+        "test",
+        "no token".into(),
+        store,
+        move |https| {
+            let _ = tell.send(https.until);
+        },
+    );
+    while told.recv().await.unwrap().is_none() {}
+    kept
+}
+
+fn acceptor(slot: &Arc<Slot>) -> TlsAcceptor {
+    TlsAcceptor::from(Arc::new(wstack_https::config(slot.clone()).unwrap()))
+}
+
 struct Server {
     addr: SocketAddr,
     ca: TestCa,
-    served: Arc<ServedCert>,
+    slot: Arc<Slot>,
+    dir: tempfile::TempDir,
     guard: Arc<DanteGuard>,
 }
 
@@ -45,15 +68,17 @@ struct Server {
 /// handshake bounds, serving a certificate of `ca`.
 async fn server(refused: &[&str], limit: Duration, most: usize) -> Server {
     let ca = TestCa::make();
-    let served = Arc::new(ServedCert::default());
-    served.set(&ca.pair(NAME, 90)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    ca.stored(dir.path(), NAME, 90);
+    let slot = Arc::new(Slot::default());
+    slot.set(Some(keep(&dir).await));
     let nets = refused.iter().map(|s| Cidr::parse(s).unwrap()).collect();
     let guard = Arc::new(DanteGuard::new(nets));
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = tcp.local_addr().unwrap();
     let listener = TlsListener::with_limits(
         GuardedListener::new(tcp, guard.clone(), Side::Https),
-        TlsAcceptor::from(server_config(served.clone())),
+        acceptor(&slot),
         limit,
         most,
     );
@@ -62,7 +87,8 @@ async fn server(refused: &[&str], limit: Duration, most: usize) -> Server {
     Server {
         addr,
         ca,
-        served,
+        slot,
+        dir,
         guard,
     }
 }
@@ -118,11 +144,11 @@ async fn a_new_certificate_is_served_to_the_next_connection() {
     let open = connect(server.addr, NAME, &server.ca.pem).await.unwrap();
     // Another CA's certificate: only a client that trusts that CA can tell.
     let other = TestCa::make();
-    let pem = other.pair(NAME, 60);
-    server.served.set(&pem).unwrap();
+    let pair = other.stored(server.dir.path(), NAME, 60);
+    server.slot.set(Some(keep(&server.dir).await));
     let second = handshake(server.addr, NAME, &other.pem).await.unwrap();
-    assert_eq!(second, pem.info);
-    assert_ne!(second.not_after, first.not_after);
+    assert_eq!(second, pair.der);
+    assert_ne!(second, first);
     assert!(
         handshake(server.addr, NAME, &server.ca.pem).await.is_err(),
         "the old one is served no more"
@@ -143,7 +169,7 @@ async fn before_the_first_certificate_a_handshake_is_refused_at_once() {
     let addr = tcp.local_addr().unwrap();
     let listener = TlsListener::new(
         GuardedListener::new(tcp, Arc::default(), Side::Https),
-        TlsAcceptor::from(server_config(Arc::default())),
+        acceptor(&Arc::default()),
     );
     tokio::spawn(async move { axum::serve(listener, router()).await.unwrap() });
     let ca = TestCa::make();
