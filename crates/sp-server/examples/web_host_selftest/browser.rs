@@ -124,15 +124,17 @@ impl Test {
         self.server.said.clear();
         let done = self.web.sign_out().await;
         self.check("signing out of every page", done.is_ok(), done);
+        // First: a new host with a new profile can be slow on a loaded runner,
+        // and one that says nothing for `SILENCE` is started again.
+        let ready = |p: &PageStatus| matches!(p.state, State::Ready { .. });
+        let (ok, state) = self.state(id, ready).await;
+        self.check("it is there again", ok, state);
         self.said_that("the page is loaded with no login", "logins", |v| {
             *v == json!(["", null])
         })
         .await;
         let now = self.web.status().starts;
-        self.check("by a new host", now == starts + 1, (starts, now));
-        let ready = |p: &PageStatus| matches!(p.state, State::Ready { .. });
-        let (ok, state) = self.state(id, ready).await;
-        self.check("it is there again", ok, state);
+        self.check("by a new host", now > starts, (starts, now));
         self.remove(item, id).await
     }
 

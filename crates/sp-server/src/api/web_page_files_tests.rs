@@ -135,7 +135,9 @@ async fn a_file_that_is_too_big_or_broken_off_leaves_nothing() {
         ask: 1,
         name: "a.bin".into(),
     };
-    let headers = HeaderMap::new();
+    // A browser says the length too: just what may come is taken.
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_LENGTH, "5000".parse().unwrap());
     let take = |body| take(&rig.state, rig.at, &asked, &headers, body, 5000);
     assert_eq!(take(parts(5)).await.status(), StatusCode::OK);
     let big = take(parts(6)).await;
