@@ -901,6 +901,8 @@ body {
 .form-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
 .save-status { color: var(--text-dim); font-size: 0.85rem; }
 /* #239: a note under the Spout outputs (the FHD sender needs MAX on). */
+.web-logout { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.web-logout p { flex-basis: 100%; margin: 0; }
 .settings-hint { color: var(--text-dim); font-size: 0.85rem; }
 .settings-error { color: var(--error); font-size: 0.85rem; }
 /* #256: Nastavenia's line about the usage log. */
@@ -2721,5 +2723,22 @@ body {
     position: absolute; left: 0; right: 0; top: 0; padding: 6px 10px; font-size: 0.85rem;
     background: rgba(0, 0, 0, 0.75); color: #fff; pointer-events: none;
 }
+.page-ask {
+    position: absolute; inset: 0; z-index: 2; display: flex; padding: 8px; background: rgba(0, 0, 0, 0.6);
+}
+/* The page's own text can be as long as it likes: it scrolls, the buttons stay. */
+.page-ask-box {
+    display: flex; flex-direction: column; gap: 8px; margin: auto; width: 420px; max-width: 100%; max-height: 100%;
+    padding: 12px; border-radius: 8px; background: var(--bg-card, #1f2937); color: var(--text, #fff);
+}
+.page-ask-title { font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
+.page-ask-text { min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
+.page-ask-field { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; }
+.page-ask .preview-btn, .web-logout .preview-btn { min-height: 36px; padding: 6px 14px; font-size: 0.9rem; }
+.page-ask-sent { font-size: 0.85rem; overflow-wrap: anywhere; }
+.page-ask-sent:empty { display: none; }
+.page-ask-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .page-view-hint { color: var(--text-dim); font-size: 0.8rem; margin-bottom: 6px; }
 .page-view .preview-controls { max-width: none; flex-wrap: wrap; }
+.page-view-copied { align-self: center; font-size: 0.8rem; color: var(--text-dim); }
+.page-view-copied:empty { display: none; }

@@ -53,6 +53,8 @@ pub mod presentation_web; // #415 the editor of a web page item
 pub mod uploads; // #377 the app's upload queue + its top-bar indicator
 pub mod task_queue; // #376 an item's changes in order, then its tap
 pub mod video_list_stems;
+pub mod web_logout; // #415 Nastavenia: sign out of every web page
+pub mod web_page_ask; // #415 what a page asks, over its picture
 pub mod video_settings; // #223 S13 Nastavenia "Video: sťahovanie a 4K"
 pub mod rig_machine_field; // #405 Nastavenia: this PC's name on the rig
 pub mod web_tls_fields; // #404 Nastavenia: the node's own HTTPS (name, token, state)

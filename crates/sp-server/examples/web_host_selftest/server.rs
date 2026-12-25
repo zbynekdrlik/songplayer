@@ -108,6 +108,10 @@ impl Server {
         let app =
             Router::new()
                 .route("/form", get(|| async { Html(include_str!("form.html")) }))
+                .route(
+                    "/browser",
+                    get(|| async { Html(include_str!("browser.html")) }),
+                )
                 .route("/tone", get(|| async { Html(include_str!("tone.html")) }))
                 .route("/beat", get(|| async { Html(include_str!("beat.html")) }))
                 .route("/count", get(|| async { Html(include_str!("count.html")) }))

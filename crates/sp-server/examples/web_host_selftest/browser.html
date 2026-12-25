@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="sk">
+<meta charset="utf-8">
+<title>browser</title>
+<style>
+  body { margin: 0; background: #2060c0; color: #fff; }
+  body > * { position: absolute; left: 100px; margin: 0; box-sizing: border-box; }
+  #slider { top: 100px; width: 1000px; height: 40px; }
+  button { width: 200px; height: 60px; font: 30px sans-serif; }
+  #alert { top: 300px; }
+  #confirm { top: 400px; }
+  #prompt { top: 500px; }
+  #one { top: 600px; font-size: 30px; }
+  #many { top: 700px; font-size: 30px; }
+  #verse { top: 200px; width: 1000px; font: 40px/60px sans-serif; white-space: nowrap; }
+</style>
+<input id="slider" type="range" min="0" max="100" value="0">
+<p id="verse">Haleluja, ľúbezný deň</p>
+<button id="alert">alert</button>
+<button id="confirm">confirm</button>
+<button id="prompt">prompt</button>
+<input id="one" type="file" accept=".txt,.png">
+<input id="many" type="file" multiple>
+<script>
+  let last = Promise.resolve();
+  const say = (kind, value) => {
+    const body = JSON.stringify({ kind, value });
+    last = last.then(() => fetch("/say", { method: "POST", body })).catch(() => {});
+  };
+  const at = (id) => document.getElementById(id);
+  // `change` comes only once the thumb is let go.
+  at("slider").addEventListener("change", (e) => say("slid", Number(e.target.value)));
+  // What a login lives in, as this document found it.
+  say("logins", [document.cookie, localStorage.getItem("kept")]);
+  document.cookie = "kept=yes; max-age=86400";
+  localStorage.setItem("kept", "yes");
+  for (const id of ["one", "many"]) {
+    at(id).addEventListener("change", async (e) => {
+      const files = [...e.target.files].map(async (f) => [f.name, f.size, await f.text()]);
+      say(id, await Promise.all(files));
+    });
+    at(id).addEventListener("cancel", () => say(id, "cancel"));
+  }
+  // Said once the box is closed.
+  at("alert").addEventListener("click", () => say("read", alert("Dobrý deň") ?? "read"));
+  at("confirm").addEventListener("click", () => say("sure", confirm("Naozaj?")));
+  at("prompt").addEventListener("click", () => say("name", prompt("Meno?", "Ján")));
+</script>

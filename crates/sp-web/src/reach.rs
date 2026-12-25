@@ -100,9 +100,31 @@ pub fn server(address: &str) -> String {
     server.unwrap_or_default()
 }
 
+/// The server of a web address for a person: without the port that goes
+/// without saying.
+pub fn server_name(address: &str) -> String {
+    let url = Url::parse(address).ok();
+    let name = url.and_then(|u| {
+        let host = u.host_str()?;
+        Some(match u.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_string(),
+        })
+    });
+    name.unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_is_named_without_the_usual_port() {
+        assert_eq!(server_name("https://a.sk:443/x?pw=1"), "a.sk");
+        assert_eq!(server_name("http://a.sk:8080"), "a.sk:8080");
+        assert_eq!(server_name("data:,x"), "");
+        assert_eq!(server_name(""), "");
+    }
 
     #[test]
     fn a_page_leads_to_the_web_or_nowhere() {

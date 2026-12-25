@@ -31,6 +31,17 @@ use sp_core::web_page::{WebPage, WebPageError};
 use sp_web::protocol::{Command, Input, InputError, Page, View};
 
 use super::feed::Feed;
+use super::files::Folder;
+
+#[path = "pages_hand.rs"]
+mod hand;
+pub use hand::Marked;
+#[path = "pages_asks.rs"]
+mod asks;
+pub use asks::Asked;
+#[path = "pages_files.rs"]
+mod files;
+pub use files::NoSlot;
 
 pub const MAX_LOADED: usize = 3;
 /// A page nobody has a view of counts as being clicked this long after it was
@@ -196,7 +207,14 @@ struct Entry {
     reload_ms: Option<i64>,
     /// Loads in a row that failed.
     fails: u32,
+    /// Where the mouse is while its button is held.
+    held: Option<(i32, i32)>,
+    marked: Marked,
     feed: Arc<Feed>,
+    /// Its questions that wait for an answer.
+    asks: VecDeque<asks::Ask>,
+    /// What it was given, until it is closed.
+    files: Vec<Arc<Folder>>,
 }
 
 impl Entry {
@@ -276,6 +294,8 @@ pub struct Pages {
     /// Why the last host is no more, until the next one runs.
     down: Option<String>,
     runs: u64,
+    /// Counts the questions of all pages.
+    questions: u64,
     /// Counts the loads: a read of the store that began before one knows less
     /// than it.
     changes: u64,
@@ -323,6 +343,10 @@ impl Pages {
             used_ms: now_ms,
             crashes: 0,
             fails: 0,
+            held: None,
+            marked: Marked::default(),
+            asks: VecDeque::new(),
+            files: Vec::new(),
             reload_ms: None,
             feed: Arc::default(),
         };
@@ -352,6 +376,9 @@ impl Pages {
         // The view holds it, no time does.
         self.clicked = Some((id, until));
         *self.views.entry(id).or_default() += 1;
+        if self.views[&id] == 1 {
+            self.watch(id, true);
+        }
         Ok(())
     }
 
@@ -369,6 +396,7 @@ impl Pages {
             return;
         }
         self.views.remove(&id);
+        self.watch(id, false);
         if let Some(e) = self.entries.get_mut(&id) {
             e.used_ms = now_ms;
         }
@@ -445,6 +473,7 @@ impl Pages {
     /// Load the page's address from the start. Without a host it waits for
     /// [`Self::host_started`].
     fn begin(&mut self, id: i64, now_ms: i64) {
+        self.cancel_asks(id);
         if let Some(e) = self.entries.get_mut(&id) {
             e.set(State::Loading, now_ms);
             e.hold();
@@ -460,6 +489,7 @@ impl Pages {
     /// The address of [`Do::Check`] was judged.
     pub fn checked(&mut self, page: Page, url: &str, result: Result<String, Failure>, now_ms: i64) {
         let next_run = self.runs + 1;
+        let watched = self.views.contains_key(&page.id);
         let Some(e) = self.current(page) else {
             return;
         };
@@ -470,6 +500,7 @@ impl Pages {
             Ok(url) if e.opened => Command::Navigate { page, url },
             Ok(url) => {
                 e.opened = true;
+                e.held = None;
                 Command::Open {
                     page,
                     url,
@@ -485,12 +516,17 @@ impl Pages {
                 // The page of the old address must not stand for the new one,
                 // and what it still says is of another opening.
                 e.run = next_run;
+                e.asks.clear();
                 e.feed.end();
                 self.runs = next_run;
                 Command::Close { page }
             }
         };
+        let opens = matches!(command, Command::Open { .. });
         self.todo.push_back(Do::Send(command));
+        if opens && watched {
+            self.watch(page.id, true);
+        }
     }
 
     /// New settings of a page; nothing happens when it is not loaded.
@@ -554,10 +590,18 @@ impl Pages {
             self.begin(id, now_ms);
             return Ok(());
         }
-        if !e.opened || (!there && input != Input::Back) {
+        let always = matches!(input, Input::Back | Input::Release { .. });
+        if !e.opened || !(there || always) {
             return Err(Refused::NotReady);
         }
+        if !e.holds(&input) {
+            return Ok(());
+        }
         let page = Page { id, run: e.run };
+        // The page waits for an answer and would not go.
+        if matches!(input, Input::Back | Input::Reload) {
+            self.cancel_asks(id);
+        }
         self.todo
             .push_back(Do::Send(Command::Input { page, input }));
         Ok(())
@@ -574,6 +618,8 @@ impl Pages {
             if let Some(e) = self.entries.get_mut(&id) {
                 e.run = self.runs;
                 e.opened = false;
+                e.asks.clear();
+                e.mark("", false);
             }
             self.begin(id, now_ms);
         }
@@ -589,12 +635,23 @@ impl Pages {
         self.down = why;
         self.todo.clear();
         for e in self.entries.values_mut() {
+            e.files.clear();
             // One that never got into a host still waits for its first.
             if std::mem::take(&mut e.opened) {
                 e.set(State::Crashed, now_ms);
             }
             e.stands_ms = None;
+            e.asks.clear();
             e.feed.end();
+        }
+    }
+
+    /// The host was ended to sign out of every page: nothing crashed.
+    pub fn signed_out(&mut self, now_ms: i64) {
+        for e in self.entries.values_mut() {
+            if e.state == State::Crashed {
+                e.set(State::Loading, now_ms);
+            }
         }
     }
 
@@ -621,11 +678,15 @@ impl Pages {
 
     /// A document of the page took its place.
     pub fn committed(&mut self, page: Page, now_ms: i64) {
+        if self.current(page).is_some() {
+            self.cancel_asks(page.id);
+        }
         if let Some(e) = self.current(page) {
             if e.state != State::Loading {
                 e.set(State::Loading, now_ms);
             }
             e.stands_ms = Some(now_ms);
+            e.mark("", false);
             e.feed.committed();
         }
     }
@@ -681,6 +742,10 @@ impl Pages {
         let ran = matches!(e.state, State::Ready { .. }) && now_ms - e.since_ms >= STEADY_MS;
         e.crashes = if ran { 1 } else { e.crashes + 1 };
         e.opened &= !gone;
+        e.asks.clear();
+        if gone {
+            e.files.clear();
+        }
         e.set(State::Crashed, now_ms);
         e.hold();
         e.reload_ms = Some(now_ms + reload_wait(e.crashes as usize - 1));
@@ -691,6 +756,7 @@ impl Pages {
         if !self.up {
             return;
         }
+        self.let_go_left(now_ms);
         let mut again = Vec::new();
         for (id, e) in &mut self.entries {
             if e.state == State::Loading && !e.feed.is_open() {

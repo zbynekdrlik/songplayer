@@ -1,11 +1,12 @@
 //! What CEF tells about one page, and what the page asks for.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::os::raw::c_int;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cef::*;
+use sp_web::ask::{Answer, Question};
 use sp_web::css;
 use sp_web::load_watch::{Load, LoadWatch};
 use sp_web::protocol::{Event, MAX_SOUND_FRAMES, Page, Sound, View};
@@ -15,7 +16,19 @@ use sp_web::win::clock::now_100ns;
 use super::host::{Host, lock};
 use super::ring::{self, Source};
 use crate::client::{SOUND_BLOCK, SOUND_RATE};
-use crate::refusals::{Downloads, FileDialogs, Menus, MessageBoxes, Permissions, Refusals};
+use crate::refusals::{
+    Downloads, FileDialogs, Menus, MessageBoxes, Pending, Permissions, Refusals,
+};
+
+/// The page's questions; on CEF's UI thread only.
+#[derive(Default)]
+struct Asks {
+    /// Somebody looks at the page.
+    watched: bool,
+    count: u64,
+    /// Those that wait for an answer.
+    open: BTreeMap<u64, Pending>,
+}
 
 /// One open page.
 pub struct Tab {
@@ -26,10 +39,15 @@ pub struct Tab {
     load: Mutex<LoadWatch>,
     /// Until CEF has closed it.
     browser: Mutex<Option<Browser>>,
+    /// Which click of a row holds the mouse button down, 0 = none does.
+    pub held: AtomicU8,
+    /// A text is marked in it.
+    marked: AtomicBool,
     /// The channels of its running sound.
     channels: AtomicUsize,
     /// What it was refused, each told once.
     refused: Mutex<HashSet<&'static str>>,
+    asks: Mutex<Asks>,
 }
 
 impl Tab {
@@ -41,8 +59,11 @@ impl Tab {
             css: Mutex::new(css),
             load: Mutex::default(),
             browser: Mutex::default(),
+            held: AtomicU8::new(0),
+            marked: AtomicBool::new(false),
             channels: AtomicUsize::new(0),
             refused: Mutex::default(),
+            asks: Mutex::default(),
         }
     }
 
@@ -56,6 +77,30 @@ impl Tab {
 
     pub fn set_view(&self, view: View) {
         *lock(&self.view) = view;
+    }
+
+    /// Whether somebody looks at the page; nobody's questions are cancelled.
+    pub fn watch(&self, on: bool) {
+        lock(&self.asks).watched = on;
+        if !on {
+            self.cancel_all();
+        }
+    }
+
+    /// CEF may ask or close at once when it is answered, so the lock is free
+    /// then.
+    pub fn answer(&self, ask: u64, answer: Answer) {
+        let pending = lock(&self.asks).open.remove(&ask);
+        if let Some(pending) = pending {
+            pending.answer(answer);
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        let open = std::mem::take(&mut lock(&self.asks).open);
+        for pending in open.into_values() {
+            pending.answer(Answer::Cancel);
+        }
     }
 
     /// New CSS, also for the document that is shown.
@@ -120,6 +165,37 @@ impl Refusals for Tab {
                 page: self.page,
                 what: what.to_string(),
             });
+        }
+    }
+
+    fn ask(&self, server: String, question: Question, how: Pending) -> bool {
+        let ask = {
+            let mut asks = lock(&self.asks);
+            if !asks.watched {
+                return false;
+            }
+            asks.count += 1;
+            let ask = asks.count;
+            asks.open.insert(ask, how);
+            ask
+        };
+        self.host.out.event(&Event::Asked {
+            page: self.page,
+            ask,
+            server,
+            question,
+        });
+        true
+    }
+
+    fn messages_over(&self) {
+        let message =
+            |(ask, how): (&u64, &Pending)| matches!(how, Pending::Message(_)).then_some(*ask);
+        let over: Vec<u64> = lock(&self.asks).open.iter().filter_map(message).collect();
+        for ask in over {
+            let page = self.page;
+            self.host.out.event(&Event::AskOver { page, ask });
+            self.answer(ask, Answer::Cancel);
         }
     }
 }
@@ -237,6 +313,7 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            self.tab.cancel_all();
             let gone = lock(&self.tab.browser).take();
             drop(gone);
             self.tab.host.closed(self.tab.page);
@@ -341,6 +418,7 @@ wrap_request_handler! {
             _error_string: Option<&CefString>,
         ) {
             lock(&self.tab.load).crashed();
+            self.tab.cancel_all();
             self.tab.host.out.event(&Event::Crashed {
                 page: self.tab.page,
                 code: error_code,
@@ -456,6 +534,21 @@ wrap_render_handler! {
         ) {
             if let Some(info) = info {
                 self.tab.picture(type_, &Source::Texture(info.shared_texture_handle));
+            }
+        }
+
+        /// Also with every move of the cursor, then with no text: that is told
+        /// once.
+        fn on_text_selection_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            selected_text: Option<&CefString>,
+            _selected_range: Option<&Range>,
+        ) {
+            let text = selected_text.map(CefString::to_string).unwrap_or_default();
+            let was = self.tab.marked.swap(!text.is_empty(), Ordering::Relaxed);
+            if was || !text.is_empty() {
+                self.tab.host.out.event(&Event::marked(self.tab.page, &text));
             }
         }
     }
