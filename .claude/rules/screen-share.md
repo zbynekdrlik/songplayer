@@ -14,6 +14,7 @@ paths:
   - ".github/workflows/uxplay-build.yml"
   - "sp-ui/src/components/share_airplay.rs"
   - "e2e/*airplay*.ts"
+  - "e2e/*rtsp*.ts"
 ---
 
 # The notebook screen share, program source `-3` "Zdieľanie NB" (#360)
@@ -465,7 +466,7 @@ the phone, asked again every 2 s, and the other way round).
   counters every read; `/__mock/settings-next-get {fail, delay_ms}` fails
   or holds the next settings GET (a read-back);
   spec `e2e/share-airplay.spec.ts`.
-- **A real cast measures itself** (`airplay/tally.rs`): guests bring the
+- **A real cast measures itself** (`phone/tally.rs`): guests bring the
   iPhones, nobody stands by. The box log gets `airplay: measured, a minute of
   the cast` every minute and `… the whole cast` at the end. `lead_ms` > 0 =
   the sound arrives later than the picture; the change of the `*_ahead_ms`
@@ -481,3 +482,35 @@ the phone, asked again every 2 s, and the other way round).
   7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s,
   and its `_airplay._tcp` entry (`airplay-advert.ts`, multicast DNS asked from
   `lan_ip`) names the LAN address alone.
+
+## An Android phone over RTSP, a third way onto `-3` (#364)
+
+Design: #364 comment 25.12.2026. Android has no built-in cast a free server
+can take (Miracast and Google Cast are closed), so the guest installs
+ScreenStream (MIT; the store version has ads) and publishes to us: its mode
+RTSP → Client. What it sends was read from its source, 4.5.5.
+
+- **Shared with AirPlay** (`screen_share/phone/`): RTP, the H.264
+  depacketizer, `Feed` and the tally. What differs is a `FeedKind`
+  (`AIRPLAY`, `RTSP`): name, log tag, sound rate, idle end, the common clock's
+  units. ScreenStream stamps both streams by one clock with no offset; other
+  senders (ffmpeg) give each stream a random one, so a second stream that is
+  over 1 s off is laid on its arrival once (`shift_for`).
+- **The server** (`screen_share/rtsp/`): port 8554 on the LAN address alone
+  (`mdns::lan_ipv4_or`: never the Dante leg), open only while
+  `airplay_enabled` is on: ONE switch and ONE PIN for all phones, the PIN being
+  the password in the address. Only the AirPlay task makes a missing PIN.
+  Basic only: offered Digest, the app would use that. Ten wrong PINs shut
+  everybody out for 60 s.
+- **TCP only.** The app in "Auto" offers UDP and TCP in one header and takes
+  the TCP answer; "UDP" alone gets 461.
+- **A still screen sends nothing**, so silence of a stream ends no session: the
+  app's own sign of life (`Session: …;timeout=15` → every 10 s) keeps it, and
+  20 s without a byte ends it.
+- **libopus, not `opus-decoder`**: the pure-Rust one decodes music at only 1 to
+  3 times real time.
+- The guest's steps on `/zdielat` (`steps_sk`) quote the app's own English
+  labels: check them against its `strings.xml` when the app changes.
+- **Gate**: `e2e/post-deploy-rtsp.spec.ts`: ffmpeg casts 8 s to the shown
+  address; every picture and sound packet must arrive. The share is not put
+  on program. A real phone's numbers stand in the box log as `rtsp: measured`.

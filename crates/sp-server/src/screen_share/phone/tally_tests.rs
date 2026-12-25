@@ -6,13 +6,14 @@ use std::sync::Arc;
 use super::super::feed::{AUDIO_RATE, Feed, follows};
 use super::*;
 use crate::screen_share::ShareShared;
+use crate::screen_share::phone::kind::AIRPLAY;
 use crate::test_log::{Captured, capturing};
 
 const S: i64 = 1_000_000;
 
 #[test]
 fn a_stream_keeps_its_least_mean_and_most_and_its_longest_silence() {
-    let mut t = CastTally::start(0, Losses::default());
+    let mut t = CastTally::start("airplay", 0, Losses::default());
     assert_eq!(t.cast.video.mean_us(), None);
     assert_eq!(t.cast.lead_us(), None);
     for (ahead, at) in [(-30, 100), (-10, 200), (-50, 900), (-50, 950)] {
@@ -78,7 +79,7 @@ fn cast(f: &mut Feed) {
 fn a_cast_writes_a_line_a_minute_and_one_at_its_end() {
     let cap = Captured::default();
     let shared = Arc::new(ShareShared::default());
-    let mut f = Feed::new(shared.clone());
+    let mut f = Feed::new(shared.clone(), AIRPLAY);
     tracing::subscriber::with_default(capturing(&cap), || {
         cast(&mut f);
         f.tick(60_970_000 + 2_999_999);
@@ -116,7 +117,7 @@ fn a_cast_writes_a_line_a_minute_and_one_at_its_end() {
 #[test]
 fn a_line_names_only_what_its_own_cast_lost() {
     let cap = Captured::default();
-    let mut f = Feed::new(Arc::new(ShareShared::default()));
+    let mut f = Feed::new(Arc::new(ShareShared::default()), AIRPLAY);
     let sound = vec![0u8; 441 * 4];
     let unit = [0x65, 0x88, 0x84];
     tracing::subscriber::with_default(capturing(&cap), || {
@@ -149,7 +150,7 @@ fn a_line_names_only_what_its_own_cast_lost() {
 #[test]
 fn a_line_comes_at_the_full_minute_and_the_next_one_counts_from_there() {
     let cap = Captured::default();
-    let mut t = CastTally::start(5 * S, Losses::default());
+    let mut t = CastTally::start("airplay", 5 * S, Losses::default());
     tracing::subscriber::with_default(capturing(&cap), || {
         t.video(5 * S, 5 * S);
         t.tick(65 * S - 1, Losses::default());
@@ -172,13 +173,13 @@ fn a_line_comes_at_the_full_minute_and_the_next_one_counts_from_there() {
 #[test]
 fn sound_follows_within_the_stamps_jitter() {
     // 8 frames = 181.4 µs
-    assert!(follows(1_000_181, 1_000_000) && follows(999_819, 1_000_000));
-    assert!(!follows(1_000_182, 1_000_000) && !follows(999_818, 1_000_000));
+    assert!(follows(1_000_181, 1_000_000, AUDIO_RATE) && follows(999_819, 1_000_000, AUDIO_RATE));
+    assert!(!follows(1_000_182, 1_000_000, AUDIO_RATE) && !follows(999_818, 1_000_000, AUDIO_RATE));
 }
 
 #[test]
 fn a_stream_that_sends_nothing_reads_as_silent_from_the_start() {
-    let mut t = CastTally::start(10 * S, Losses::default());
+    let mut t = CastTally::start("airplay", 10 * S, Losses::default());
     assert_eq!(t.cast.audio.quiet_us_at(14 * S), 4 * S);
     t.audio(15 * S, 15 * S);
     assert_eq!(t.cast.audio.quiet_us, 5 * S);
@@ -187,7 +188,7 @@ fn a_stream_that_sends_nothing_reads_as_silent_from_the_start() {
 #[test]
 fn a_hole_ends_the_sounds_run_in_the_feed() {
     let cap = Captured::default();
-    let mut f = Feed::new(Arc::new(ShareShared::default()));
+    let mut f = Feed::new(Arc::new(ShareShared::default()), AIRPLAY);
     let sound = vec![0u8; 4_410 * 4];
     tracing::subscriber::with_default(capturing(&cap), || {
         // 20 s of sound, 100 ms of it missing after 12 s
@@ -207,7 +208,7 @@ fn a_hole_ends_the_sounds_run_in_the_feed() {
 #[test]
 fn a_re_laid_stamp_starts_the_counting_afresh() {
     let cap = Captured::default();
-    let mut f = Feed::new(Arc::new(ShareShared::default()));
+    let mut f = Feed::new(Arc::new(ShareShared::default()), AIRPLAY);
     let unit = [0x65, 0x88, 0x84];
     tracing::subscriber::with_default(capturing(&cap), || {
         // a picture a second, each 0.4 s later against its stamp than the

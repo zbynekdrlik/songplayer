@@ -439,6 +439,9 @@ pub struct ShareStatus {
     /// #364: the AirPlay receiver (`None` before its task ran once).
     #[serde(default)]
     pub airplay: Option<crate::screen_share_airplay::AirplayStatus>,
+    /// #364: Android phones (`None` before their task ran once).
+    #[serde(default)]
+    pub rtsp: Option<crate::screen_share_rtsp::RtspStatus>,
 }
 
 impl ShareStatus {

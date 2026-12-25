@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sp_core::screen_share::{AudioHello, Hello, VideoHello};
 
 use super::*;
+use crate::screen_share::phone::kind::AIRPLAY;
 
 fn rtp(pt: u8, seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     rtp_of(7, pt, seq, ts, marker, payload)
@@ -29,7 +30,7 @@ const P_SLICE: &[u8] = &[0x41, 0x9a, 0x02];
 
 fn feed() -> (Arc<ShareShared>, Feed) {
     let shared = Arc::new(ShareShared::default());
-    (shared.clone(), Feed::new(shared))
+    (shared.clone(), Feed::new(shared, AIRPLAY))
 }
 
 #[test]
@@ -37,7 +38,7 @@ fn the_first_packet_claims_the_share_and_its_units_reach_the_queue() {
     let (shared, mut f) = feed();
     f.on_video(&rtp(96, 1, 9000, true, IDR), 1_000_000);
     let s = shared.session().expect("a session");
-    assert_eq!(s.name, SHARER_NAME);
+    assert_eq!(s.name, AIRPLAY.name);
     assert_eq!(s.audio_rate, Some(AUDIO_RATE));
     assert_eq!(f.generation(), Some(s.generation));
     f.on_video(&rtp(96, 2, 12000, true, P_SLICE), 1_033_000);
@@ -73,7 +74,7 @@ fn a_notebook_sharing_refuses_the_phone_and_it_asks_again_after_2_s() {
     assert_eq!(f.generation(), None, "not before 2 s");
     f.on_video(&rtp(96, 4, 9000, true, IDR), 2_000_000);
     assert!(f.generation().is_some());
-    assert_eq!(shared.session().unwrap().name, SHARER_NAME);
+    assert_eq!(shared.session().unwrap().name, AIRPLAY.name);
 }
 
 #[test]
@@ -398,7 +399,7 @@ fn both_streams_pausing_together_stay_in_step() {
 
 #[test]
 fn the_first_stamp_anchors_the_offset_at_its_arrival() {
-    let mut t = SessionTimeline::default();
+    let mut t = SessionTimeline::new(UNITS_PER_S);
     assert_eq!(t.stamp(VIDEO_UNITS, 0, 5_000), (5_000, Laid::Anchored));
     // 1 s of the 90 kHz clock later, 0.3 s late: placed by the offset
     assert_eq!(
@@ -423,7 +424,7 @@ fn a_stamp_exactly_1_s_off_its_arrival_is_kept_and_one_more_re_lays() {
         (0, 1_000_000, (0, Laid::Kept)),
         (0, 1_000_001, (1_000_001, Laid::Relaid)),
     ] {
-        let mut t = SessionTimeline::default();
+        let mut t = SessionTimeline::new(UNITS_PER_S);
         t.stamp(VIDEO_UNITS, 0, 0);
         assert_eq!(t.stamp(VIDEO_UNITS, ts, arrival), want, "{ts} at {arrival}");
     }
@@ -431,7 +432,7 @@ fn a_stamp_exactly_1_s_off_its_arrival_is_kept_and_one_more_re_lays() {
 
 #[test]
 fn a_re_lay_moves_the_offset_for_both_streams() {
-    let mut t = SessionTimeline::default();
+    let mut t = SessionTimeline::new(UNITS_PER_S);
     t.stamp(VIDEO_UNITS, 0, 0);
     // the picture's stamps jumped 5 s on: laid afresh on its arrival
     assert_eq!(
@@ -447,7 +448,7 @@ fn a_re_lay_moves_the_offset_for_both_streams() {
 
 #[test]
 fn a_stamp_unwraps_nearest_the_newest_one_across_either_clock_s_wrap() {
-    let mut t = SessionTimeline::default();
+    let mut t = SessionTimeline::new(UNITS_PER_S);
     // the picture just before its 32-bit wrap, the sound far from its own
     t.stamp(VIDEO_UNITS, u32::MAX - 8_999, 0);
     // 0.2 s later the picture's clock has wrapped
@@ -550,14 +551,14 @@ fn an_older_stamp_is_late_data_until_nothing_reached_the_newest_for_over_1_s() {
         (2_000_000, (500_000, Laid::Late)),
         (2_000_001, (2_000_001, Laid::Relaid)),
     ] {
-        let mut t = SessionTimeline::default();
+        let mut t = SessionTimeline::new(UNITS_PER_S);
         t.stamp(VIDEO_UNITS, 0, 0);
         t.stamp(VIDEO_UNITS, 90_000, 1_000_000);
         assert_eq!(t.stamp(VIDEO_UNITS, 45_000, arrival), want, "{arrival}");
     }
     // a late packet leaves the newest as it was: the next one on time is
     // judged against it
-    let mut t = SessionTimeline::default();
+    let mut t = SessionTimeline::new(UNITS_PER_S);
     t.stamp(VIDEO_UNITS, 0, 0);
     t.stamp(VIDEO_UNITS, 90_000, 1_000_000);
     t.stamp(VIDEO_UNITS, 0, 1_500_000);

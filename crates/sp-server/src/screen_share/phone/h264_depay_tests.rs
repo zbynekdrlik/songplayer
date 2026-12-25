@@ -1,7 +1,7 @@
 //! #364: RFC 6184 depacketization into Annex B access units.
 
 use super::*;
-use crate::screen_share::airplay::rtp::Packet;
+use crate::screen_share::phone::rtp::Packet;
 
 fn pkt(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Packet<'_> {
     Packet {

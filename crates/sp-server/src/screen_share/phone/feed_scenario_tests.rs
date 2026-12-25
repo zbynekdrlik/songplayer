@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::screen_share::phone::kind::AIRPLAY;
 
 /// The phone clock at a scenario's start, µs: UxPlay's NTP-based time, so
 /// the two streams' 32-bit RTP times are unrelated numbers.
@@ -113,7 +114,7 @@ impl End {
 fn run(phone0: i64, mut ev: Vec<Ev>) -> End {
     ev.sort_by_key(|e| (e.at, !e.video));
     let shared = Arc::new(ShareShared::default());
-    let mut f = Feed::new(shared.clone());
+    let mut f = Feed::new(shared.clone(), AIRPLAY);
     let (mut vseq, mut aseq) = (1u16, 1u16);
     let (mut vssrc, mut assrc) = (0u32, 0u32);
     let mut picture = (0, 0);

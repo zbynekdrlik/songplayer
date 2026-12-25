@@ -93,6 +93,11 @@ rtrb = "=0.4.0"
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.5" }
 dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.5" }
 dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.5" }
+# #364: an Android phone casting over RTSP: the messages, the description, the
+# Opus sound (libopus, built from the crate's own bundled source by cmake).
+rtsp-types = "0.2"
+sdp-types = "0.3"
+opus = "0.4"
 # #228: the SP-program burn-id QR (911014, #151's payload). Pure-Rust
 # encoder; `default-features = false` drops the optional image / svg / pic
 # renderers (the module matrix needs none). MIT OR Apache-2.0 (its MIT notice

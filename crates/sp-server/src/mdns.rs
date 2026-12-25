@@ -168,6 +168,12 @@ fn current_lan_ipv4() -> Option<Ipv4Addr> {
     lan_ipv4(&crate::dante_guard::current()?, default_route_ipv4())
 }
 
+/// The LAN address now, `last` while the PC does not answer.
+#[cfg_attr(test, mutants::skip)] // `lan_ipv4_now` on the OS's own reading
+pub(crate) async fn lan_ipv4_or(last: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
+    lan_ipv4_now(last, current_lan_ipv4).await
+}
+
 /// `read` (the PC's addresses: a system call that can hang) off the async
 /// threads; `last` when it gives no answer in [`LAN_READ_WAIT`].
 async fn lan_ipv4_now(

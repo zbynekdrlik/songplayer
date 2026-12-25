@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::screen_share::ShareShared;
+use crate::screen_share::phone::kind::AIRPLAY;
 
 fn rtp(seq: u16, ts: u32, payload: &[u8]) -> Vec<u8> {
     let mut d = vec![0x80, 0x80 | 96];
@@ -19,7 +20,7 @@ fn rtp(seq: u16, ts: u32, payload: &[u8]) -> Vec<u8> {
 #[test]
 fn a_video_datagram_on_loopback_starts_the_share_and_stop_ends_the_thread() {
     let shared = Arc::new(ShareShared::default());
-    let feed = Arc::new(Mutex::new(Feed::new(shared.clone())));
+    let feed = Arc::new(Mutex::new(Feed::new(shared.clone(), AIRPLAY)));
     let state = Arc::new(ReceiverState::default());
     let socket = bind(0).unwrap();
     let addr = socket.local_addr().unwrap();
@@ -67,7 +68,7 @@ fn only_the_wake_and_an_icmp_report_leave_the_socket_usable() {
 #[test]
 fn the_receiver_goes_on_through_its_idle_wakes() {
     let shared = Arc::new(ShareShared::default());
-    let feed = Arc::new(Mutex::new(Feed::new(shared.clone())));
+    let feed = Arc::new(Mutex::new(Feed::new(shared.clone(), AIRPLAY)));
     let state = Arc::new(ReceiverState::default());
     let socket = bind(0).unwrap();
     let addr = socket.local_addr().unwrap();

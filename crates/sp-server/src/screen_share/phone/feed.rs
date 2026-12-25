@@ -1,7 +1,9 @@
-//! #364: UxPlay's two RTP streams → one share session (`ShareShared`).
+//! #364: a phone's two RTP streams → one share session (`ShareShared`).
+//! Written for UxPlay's; what an Android phone's app does otherwise is its
+//! [`FeedKind`] (a rate, how long a silence lasts, whose clock).
 //!
 //! - **The session:** the first packet while nobody shares claims the share
-//!   for [`SHARER_NAME`] on the LAN path; 3 s with no packet
+//!   for [`FeedKind::name`] on the LAN path; 3 s with no packet
 //!   ([`IDLE_END_US`]) releases it. While a notebook shares, the phone is
 //!   refused (counted by the share), and asked again at most every 2 s.
 //! - **Stamps — the phone's own clock** (ROZHODNUTÉ #364 round 8, which
@@ -60,14 +62,13 @@ use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
 use tracing::{info, warn};
 
 use super::h264_depay::{Event, Events, H264Depay};
+use super::kind::FeedKind;
 use super::rtp;
 use super::tally::{CastTally, Losses};
 use crate::screen_share::ShareShared;
 use crate::screen_share::audio_stage::SharePath;
 use crate::screen_share::video::AccessUnit;
 
-/// The sharer's name on the share's status and log.
-pub const SHARER_NAME: &str = "iPhone / iPad (AirPlay)";
 /// The RTP clock of `rtph264pay`.
 pub const VIDEO_CLOCK: i64 = 90_000;
 /// UxPlay's L16 sound (`-artp`: S16BE, 44.1 kHz, stereo).
@@ -113,8 +114,9 @@ pub enum Laid {
 }
 
 /// The session's ONE timeline: local time = phone time + offset (module doc).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct SessionTimeline {
+    units_per_s: i64,
     /// Local µs − phone µs.
     offset: i64,
     /// The newest phone time (units; each stamp unwraps nearest it) and
@@ -123,39 +125,68 @@ pub struct SessionTimeline {
 }
 
 impl SessionTimeline {
+    /// A timeline in units of 1 / `units_per_s` s.
+    pub fn new(units_per_s: i64) -> Self {
+        Self {
+            units_per_s,
+            offset: 0,
+            newest: None,
+        }
+    }
+
+    /// Phone time in units → µs.
+    fn to_us(self, units: i64) -> i64 {
+        units * 1_000_000 / self.units_per_s
+    }
+
+    /// What a stream whose first RTP time is `ts` needs added to its times to
+    /// stand on this timeline: nothing when they fit it within
+    /// [`RELAY_US`] (one clock stamped both) or when it holds no stamp yet,
+    /// else what lays that first one on its arrival.
+    pub fn shift_for(&self, units: i64, ts: u32, arrival: i64) -> u32 {
+        let Some((newest, _)) = self.newest else {
+            return 0;
+        };
+        let stamp = self.to_us(nearest(newest, i64::from(ts) * units)) + self.offset;
+        if (stamp - arrival).abs() <= RELAY_US {
+            return 0;
+        }
+        let ticks = (arrival - self.offset) * (self.units_per_s / units) / 1_000_000;
+        (ticks as u32).wrapping_sub(ts)
+    }
+
     /// The stamp of an RTP time `ts` whose tick is `units` units long
     /// ([`VIDEO_UNITS`] / [`AUDIO_UNITS`]), arrived at `arrival` µs.
     pub fn stamp(&mut self, units: i64, ts: u32, arrival: i64) -> (i64, Laid) {
         let raw = i64::from(ts) * units;
         let Some((newest, newest_at)) = self.newest else {
             self.newest = Some((raw, arrival));
-            self.offset = arrival - to_us(raw);
+            self.offset = arrival - self.to_us(raw);
             return (arrival, Laid::Anchored);
         };
-        // the value ≡ raw (mod 2^32 units) nearest the newest stamp
-        let phone = newest + i64::from((raw - newest) as u32 as i32);
-        let stamp = to_us(phone) + self.offset;
+        let phone = nearest(newest, raw);
+        let stamp = self.to_us(phone) + self.offset;
         if phone < newest && arrival - newest_at <= RELAY_US {
             return (stamp, Laid::Late);
         }
         self.newest = Some((phone, arrival));
         if (stamp - arrival).abs() > RELAY_US {
-            self.offset = arrival - to_us(phone);
+            self.offset = arrival - self.to_us(phone);
             return (arrival, Laid::Relaid);
         }
         (stamp, Laid::Kept)
     }
 }
 
-/// Sound stamped `ts_us` follows the frames before it, whose end is
-/// `next_us`, but for the stamps' own jitter.
-pub(super) fn follows(ts_us: i64, next_us: i64) -> bool {
-    (ts_us - next_us).abs() * i64::from(AUDIO_RATE) / 1_000_000 < SPLICE_MIN_FRAMES
+/// The phone time ≡ `raw` (mod 2^32 units) nearest the `newest` one.
+fn nearest(newest: i64, raw: i64) -> i64 {
+    newest + i64::from((raw - newest) as u32 as i32)
 }
 
-/// Phone time in units → µs.
-fn to_us(units: i64) -> i64 {
-    units * 1_000_000 / UNITS_PER_S
+/// Sound of `rate` stamped `ts_us` follows the frames before it, whose end
+/// is `next_us`, but for the stamps' own jitter.
+pub(super) fn follows(ts_us: i64, next_us: i64, rate: u32) -> bool {
+    (ts_us - next_us).abs() * i64::from(rate) / 1_000_000 < SPLICE_MIN_FRAMES
 }
 
 /// What the feed counted (`status.share.airplay`).
@@ -175,6 +206,7 @@ pub struct FeedCounts {
 
 /// See the module doc.
 pub struct Feed {
+    kind: FeedKind,
     shared: Arc<ShareShared>,
     generation: Option<u64>,
     last_packet_us: i64,
@@ -189,6 +221,9 @@ pub struct Feed {
     /// Each stream's SSRC: a new one is a new stream on its own clock.
     video_ssrc: Option<u32>,
     audio_ssrc: Option<u32>,
+    /// What each stream's RTP times get added ([`SessionTimeline::shift_for`]).
+    video_shift: u32,
+    audio_shift: u32,
     events: Events,
     samples: Vec<f32>,
     /// What this cast measured of itself, for the log.
@@ -197,18 +232,21 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn new(shared: Arc<ShareShared>) -> Self {
+    pub fn new(shared: Arc<ShareShared>, kind: FeedKind) -> Self {
         Self {
+            kind,
             shared,
             generation: None,
             last_packet_us: 0,
             refused_at: None,
             depay: H264Depay::default(),
-            timeline: SessionTimeline::default(),
+            timeline: SessionTimeline::new(kind.units_per_s),
             audio_next: None,
             audio_dropped: false,
             video_ssrc: None,
             audio_ssrc: None,
+            video_shift: 0,
+            audio_shift: 0,
             events: Events::default(),
             samples: Vec::new(),
             tally: CastTally::default(),
@@ -251,14 +289,14 @@ impl Feed {
         }
         let hello = Hello {
             kind: "hello".to_string(),
-            name: SHARER_NAME.to_string(),
+            name: self.kind.name.to_string(),
             video: VideoHello {
                 codec: "avc1".to_string(),
                 width: 0,
                 height: 0,
             },
             audio: Some(AudioHello {
-                rate: AUDIO_RATE,
+                rate: self.kind.audio_rate,
                 channels: AUDIO_CHANNELS as u32,
             }),
         };
@@ -266,24 +304,27 @@ impl Feed {
             Ok(g) => {
                 info!(
                     generation = g,
-                    sharer = SHARER_NAME,
-                    "airplay: share session started"
+                    sharer = self.kind.name,
+                    "{}: share session started",
+                    self.kind.tag
                 );
                 self.counts.sessions += 1;
                 self.refused_at = None;
                 self.generation = Some(g);
                 self.depay.new_session();
-                self.timeline = SessionTimeline::default();
+                self.timeline = SessionTimeline::new(self.kind.units_per_s);
                 self.audio_next = None;
                 self.audio_dropped = false;
                 self.video_ssrc = None;
                 self.audio_ssrc = None;
-                self.tally = CastTally::start(now_us, self.losses());
+                self.video_shift = 0;
+                self.audio_shift = 0;
+                self.tally = CastTally::start(self.kind.tag, now_us, self.losses());
                 Some(g)
             }
             Err(on) => {
                 if self.refused_at.is_none() {
-                    warn!(sharing = %on, "airplay: refused — another sharer is on the share");
+                    warn!(sharing = %on, "{}: refused — another sharer is on the share", self.kind.tag);
                 }
                 self.counts.refused += 1;
                 self.refused_at = Some(now_us);
@@ -307,9 +348,14 @@ impl Feed {
             // the depacketizer restarts on it; the timeline stays
             self.counts.new_streams += 1;
         }
+        let units = self.kind.video_units();
+        if self.video_ssrc.is_none() && !self.kind.one_clock {
+            self.video_shift = self.timeline.shift_for(units, p.timestamp, now_us);
+        }
         self.video_ssrc = Some(p.ssrc);
         self.depay.push(&p, &mut self.events);
-        let (ts_us, laid) = self.timeline.stamp(VIDEO_UNITS, p.timestamp, now_us);
+        let ts = p.timestamp.wrapping_add(self.video_shift);
+        let (ts_us, laid) = self.timeline.stamp(units, ts, now_us);
         self.note(laid, false, now_us);
         self.tally.video(ts_us, now_us);
         for e in self.events.0.drain(..) {
@@ -341,28 +387,50 @@ impl Feed {
             self.counts.bad_packets += 1;
             return;
         }
+        let mut pcm = std::mem::take(&mut self.samples);
+        pcm.clear();
+        pcm.extend(
+            p.payload
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f32::from(i16::from_be_bytes(*b)) / 32_768.0),
+        );
+        self.on_pcm(p.ssrc, p.timestamp, &pcm, now_us);
+        self.samples = pcm;
+    }
+
+    /// One packet's decoded sound (stereo `f32` at the kind's rate).
+    pub fn on_pcm(&mut self, ssrc: u32, timestamp: u32, pcm: &[f32], now_us: i64) {
         self.counts.audio_packets += 1;
         self.last_packet_us = now_us;
         let Some(g) = self.session(now_us) else {
             return;
         };
-        if self.audio_ssrc.is_some_and(|s| s != p.ssrc) {
+        if self.audio_ssrc.is_some_and(|s| s != ssrc) {
             self.counts.new_streams += 1;
             self.audio_next = None;
             self.audio_dropped = true;
         }
-        self.audio_ssrc = Some(p.ssrc);
-        let (ts_us, laid) = self.timeline.stamp(AUDIO_UNITS, p.timestamp, now_us);
+        let units = self.kind.audio_units();
+        if self.audio_ssrc.is_none() && !self.kind.one_clock {
+            self.audio_shift = self.timeline.shift_for(units, timestamp, now_us);
+        }
+        self.audio_ssrc = Some(ssrc);
+        let ts = timestamp.wrapping_add(self.audio_shift);
+        let (ts_us, laid) = self.timeline.stamp(units, ts, now_us);
         self.note(laid, true, now_us);
         self.tally.audio(ts_us, now_us);
-        let frames = (p.payload.len() / FRAME_BYTES) as i64;
-        let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
-        let joined = self.audio_next.is_some_and(|next| follows(ts_us, next));
-        self.tally
-            .sound(ts_us, frames, i64::from(AUDIO_RATE), joined);
+        let frames = (pcm.len() / AUDIO_CHANNELS) as i64;
+        let rate = i64::from(self.kind.audio_rate);
+        let frame_us = |n: i64| n * 1_000_000 / rate;
+        let joined = self
+            .audio_next
+            .is_some_and(|next| follows(ts_us, next, self.kind.audio_rate));
+        self.tally.sound(ts_us, frames, rate, joined);
         let Some(next_us) = self.audio_next else {
             let next = ts_us + frame_us(frames);
-            return self.push_pcm(g, ts_us, p.payload, next);
+            return self.push_pcm(g, ts_us, pcm, next);
         };
         let ahead = ts_us - next_us;
         if !(-MAX_FILL_US..=MAX_FILL_US).contains(&ahead) {
@@ -370,13 +438,13 @@ impl Feed {
             // timeline moves
             warn!(
                 jump_ms = ahead / 1000,
-                "airplay: a sound hole over 1 s — not filled"
+                "{}: a sound hole over 1 s — not filled", self.kind.tag
             );
             self.audio_dropped = true;
             let next = ts_us + frame_us(frames);
-            return self.push_pcm(g, ts_us, p.payload, next);
+            return self.push_pcm(g, ts_us, pcm, next);
         }
-        let hole = ahead * i64::from(AUDIO_RATE) / 1_000_000;
+        let hole = ahead * rate / 1_000_000;
         let own_end = ts_us + frame_us(frames);
         let (at, skip, next) = if hole.abs() < JITTER_FRAMES {
             // the stamps' own jitter: the sound runs on continuous, and the
@@ -404,7 +472,7 @@ impl Feed {
             // dropped until the stamps are new again
             (ts_us, skip, own_end.max(next_us))
         };
-        let rest = &p.payload[skip as usize * FRAME_BYTES..];
+        let rest = &pcm[skip as usize * AUDIO_CHANNELS..];
         self.push_pcm(g, at + frame_us(skip), rest, next);
     }
 
@@ -416,7 +484,8 @@ impl Feed {
         }
         warn!(
             sound,
-            "airplay: a stamp over 1 s off its arrival — the session's offset is laid afresh (both streams)"
+            "{}: a stamp over 1 s off its arrival — the session's offset is laid afresh (both streams)",
+            self.kind.tag
         );
         self.counts.relays += 1;
         self.tally.relaid(now_us, self.losses());
@@ -424,41 +493,52 @@ impl Feed {
         self.audio_dropped = true;
     }
 
-    /// Push `payload`'s frames from `at_us` (none left when an overlap took
+    /// Push `pcm`'s frames from `at_us` (none left when an overlap took
     /// the whole packet); the next frame's stamp is `next`.
-    fn push_pcm(&mut self, g: u64, at_us: i64, payload: &[u8], next: i64) {
+    fn push_pcm(&mut self, g: u64, at_us: i64, pcm: &[f32], next: i64) {
         self.audio_next = Some(next);
-        if payload.is_empty() {
+        if pcm.is_empty() {
             return;
         }
         if std::mem::take(&mut self.audio_dropped) {
             self.shared.splice_audio(g);
         }
-        self.samples.clear();
-        self.samples.extend(
-            payload
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| f32::from(i16::from_be_bytes(*b)) / 32_768.0),
-        );
-        self.shared.push_audio(g, at_us, &self.samples);
+        self.shared.push_audio(g, at_us, pcm);
+    }
+
+    /// The phone gave a sign of life that is no picture and no sound.
+    pub fn alive(&mut self, now_us: i64) {
+        self.last_packet_us = now_us;
+    }
+
+    /// Start the session before its first packet: `false` while another
+    /// sharer is on the share.
+    pub fn begin(&mut self, now_us: i64) -> bool {
+        self.last_packet_us = now_us;
+        self.session(now_us).is_some()
+    }
+
+    /// The cast is over.
+    pub fn end(&mut self, now_us: i64) {
+        if let Some(g) = self.generation.take() {
+            info!(generation = g, "{}: share session ended", self.kind.tag);
+            self.tally.end(now_us, self.losses());
+            self.shared.release(g);
+        }
     }
 
     /// Called at least every 100 ms: an idle session ends.
     pub fn tick(&mut self, now_us: i64) {
-        let Some(g) = self.generation else {
+        if self.generation.is_none() {
             return;
-        };
+        }
         self.tally.tick(now_us, self.losses());
-        if now_us - self.last_packet_us >= IDLE_END_US {
+        if now_us - self.last_packet_us >= self.kind.idle_end_us {
             info!(
-                generation = g,
-                "airplay: no packets for 3 s — share session ended"
+                quiet_s = self.kind.idle_end_us / 1_000_000,
+                "{}: nothing came for too long", self.kind.tag
             );
-            self.tally.end(now_us, self.losses());
-            self.shared.release(g);
-            self.generation = None;
+            self.end(now_us);
         }
     }
 }

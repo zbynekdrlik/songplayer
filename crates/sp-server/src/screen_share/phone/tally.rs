@@ -104,6 +104,8 @@ pub struct Losses {
 /// One cast.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CastTally {
+    /// The first word of its lines.
+    tag: &'static str,
     pub cast: Span,
     pub line: Span,
     before: Losses,
@@ -114,13 +116,14 @@ pub struct CastTally {
 }
 
 impl CastTally {
-    pub fn start(now_us: i64, before: Losses) -> Self {
+    pub fn start(tag: &'static str, now_us: i64, before: Losses) -> Self {
         let span = Span {
             from_us: now_us,
             video: StreamTally::from(now_us),
             audio: StreamTally::from(now_us),
         };
         Self {
+            tag,
             cast: span,
             line: span,
             before,
@@ -201,7 +204,8 @@ impl CastTally {
             stale_frames = losses.stale_frames - self.before.stale_frames,
             video_lost_packets = losses.video_lost_packets - self.before.video_lost_packets,
             relays = losses.relays - self.before.relays,
-            "airplay: measured, {what}"
+            "{}: measured, {what}",
+            self.tag
         );
     }
 }

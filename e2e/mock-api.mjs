@@ -2331,6 +2331,26 @@ function airplayBody() {
   };
 }
 
+// #364: `share.rtsp`: Android phones are let in with AirPlay's switch and PIN.
+function rtspBody() {
+  const { enabled, pin, video_packets } = airplayBody();
+  return {
+    enabled,
+    address: enabled ? `rtsp://tv:${pin}@10.77.9.21:8554/tv` : null,
+    reason: null,
+    connections: 0,
+    wrong_pins: 0,
+    video_packets,
+    audio_packets: 0,
+    bad_packets: 0,
+    units: 0,
+    broken_units: 0,
+    filled_frames: 0,
+    stale_frames: 0,
+    relays: 0,
+  };
+}
+
 // #229: as the server — a value exactly the mask for a secret setting keeps
 // the stored one (nothing written), any other value replaces it (`""` clears
 // it), and the answer is 204 with NO body.
@@ -3775,6 +3795,7 @@ function shareBody() {
     boundaries: 0,
     resyncs: 0,
     airplay: airplayBody(),
+    rtsp: rtspBody(),
   };
 }
 app.get("/__mock/share-stats", (_req, res) => {
