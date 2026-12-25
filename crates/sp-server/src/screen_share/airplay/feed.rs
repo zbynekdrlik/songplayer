@@ -228,7 +228,7 @@ impl Feed {
         Losses {
             filled_frames: self.counts.filled_frames,
             stale_frames: self.counts.stale_frames,
-            lost_packets: self.depay.counts.lost,
+            video_lost_packets: self.depay.counts.lost,
             relays: self.counts.relays,
         }
     }
@@ -310,7 +310,7 @@ impl Feed {
         self.video_ssrc = Some(p.ssrc);
         self.depay.push(&p, &mut self.events);
         let (ts_us, laid) = self.timeline.stamp(VIDEO_UNITS, p.timestamp, now_us);
-        self.note(laid, false);
+        self.note(laid, false, now_us);
         self.tally.video(ts_us, now_us);
         for e in self.events.0.drain(..) {
             let u = match e {
@@ -353,7 +353,7 @@ impl Feed {
         }
         self.audio_ssrc = Some(p.ssrc);
         let (ts_us, laid) = self.timeline.stamp(AUDIO_UNITS, p.timestamp, now_us);
-        self.note(laid, true);
+        self.note(laid, true, now_us);
         self.tally.audio(ts_us, now_us);
         let frames = (p.payload.len() / FRAME_BYTES) as i64;
         let frame_us = |n: i64| n * 1_000_000 / i64::from(AUDIO_RATE);
@@ -410,7 +410,7 @@ impl Feed {
 
     /// What a stamp did: a re-lay is counted and forgets the next sound
     /// frame's stamp (no fill or drop across the move).
-    fn note(&mut self, laid: Laid, sound: bool) {
+    fn note(&mut self, laid: Laid, sound: bool, now_us: i64) {
         if laid != Laid::Relaid {
             return;
         }
@@ -419,6 +419,7 @@ impl Feed {
             "airplay: a stamp over 1 s off its arrival — the session's offset is laid afresh (both streams)"
         );
         self.counts.relays += 1;
+        self.tally.relaid(now_us, self.losses());
         self.audio_next = None;
         self.audio_dropped = true;
     }

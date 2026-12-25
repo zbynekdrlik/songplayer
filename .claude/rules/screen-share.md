@@ -470,9 +470,12 @@ the phone, asked again every 2 s, and the other way round).
   the cast` every minute and `… the whole cast` at the end. `lead_ms` > 0 =
   the sound arrives later than the picture; the change of the `*_ahead_ms`
   means over the minutes = the phone's clock against the PC's; `sound_ppm` =
-  its sound clock against its own stamps; the losses count from the cast's
-  start. An end while the phone still mirrors (a new session right after) =
-  the 3 s idle rule met a still, silent screen.
+  its sound clock against its own stamps over the longest sound without a hole
+  (`sound_run_s`: trust it from 10 minutes on); the losses count from the
+  cast's start, `video_lost_packets` the pictures' only (lost sound = filled
+  frames). A re-laid stamp ends the counting with its own line. An end and a
+  new session right after may be the 3 s idle rule meeting a still, silent
+  screen, a Wi-Fi hole or a guest who started again: ask what was on the phone.
 - **Gate**: `e2e/post-deploy-airplay.spec.ts` (+ pure `airplay-gate.ts`):
   off passes (logged); on needs `running` with a pid that listens on TCP
   7000 (`Get-NetTCPConnection` on the runner's box), bounded 120 s,

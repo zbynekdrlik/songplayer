@@ -6,8 +6,10 @@
 //!   over the minutes is the phone's clock against this PC's; the picture's
 //!   mean less the sound's (`lead_ms`) is how much later the sound arrives.
 //! - `*_quiet_ms`: the longest time without a packet.
-//! - `sound_ppm`: the phone's sound clock against its own stamps, over a
-//!   stretch of sound with no hole.
+//! - `sound_ppm`: the phone's sound clock against its own stamps, over the
+//!   cast's longest stretch of sound with no hole, `sound_run_s` long.
+//! - A re-laid stamp moves both streams' offset, so it ends the counting with
+//!   a line of its own and starts it afresh: no mean mixes two offsets.
 
 use tracing::info;
 
@@ -26,6 +28,14 @@ pub struct StreamTally {
 }
 
 impl StreamTally {
+    /// Counted from `now_us` on: a stream that sends nothing is silent.
+    fn from(now_us: i64) -> Self {
+        Self {
+            last_at: Some(now_us),
+            ..Self::default()
+        }
+    }
+
     fn note(&mut self, ahead_us: i64, now_us: i64) {
         if self.packets == 0 {
             (self.least_us, self.most_us) = (ahead_us, ahead_us);
@@ -66,6 +76,14 @@ pub struct Span {
 }
 
 impl Span {
+    fn next_line(&self, now_us: i64) -> Self {
+        Self {
+            from_us: now_us,
+            video: self.video.next_line(),
+            audio: self.audio.next_line(),
+        }
+    }
+
     /// How much later than the picture the sound arrives, µs.
     pub fn lead_us(&self) -> Option<i64> {
         Some(self.video.mean_us()? - self.audio.mean_us()?)
@@ -78,7 +96,8 @@ impl Span {
 pub struct Losses {
     pub filled_frames: u64,
     pub stale_frames: u64,
-    pub lost_packets: u64,
+    /// Pictures' packets only: the sound's sequence is not counted.
+    pub video_lost_packets: u64,
     pub relays: u64,
 }
 
@@ -90,15 +109,16 @@ pub struct CastTally {
     before: Losses,
     /// The unbroken sound: its first stamp, µs, and the frames since it.
     run: Option<(i64, i64)>,
-    /// `(sound − stamps, length)` of the unbroken sound, µs.
-    drift: (i64, i64),
+    /// `(sound − stamps, length)` of the longest unbroken sound, µs.
+    longest: (i64, i64),
 }
 
 impl CastTally {
     pub fn start(now_us: i64, before: Losses) -> Self {
         let span = Span {
             from_us: now_us,
-            ..Span::default()
+            video: StreamTally::from(now_us),
+            audio: StreamTally::from(now_us),
         };
         Self {
             cast: span,
@@ -119,14 +139,18 @@ impl CastTally {
     }
 
     /// `frames` of sound stamped `stamp_us`; `joined`: they follow the
-    /// frames before them.
+    /// frames before them. Ones that do not (a hole, a late packet) only end
+    /// the run: the next that follow start a new one.
     pub fn sound(&mut self, stamp_us: i64, frames: i64, rate: i64, joined: bool) {
-        let (first, before) = match self.run {
-            Some(run) if joined => run,
-            _ => (stamp_us, 0),
-        };
+        if !joined {
+            self.run = None;
+            return;
+        }
+        let (first, before) = self.run.unwrap_or((stamp_us, 0));
         let length = stamp_us - first;
-        self.drift = (before * 1_000_000 / rate - length, length);
+        if length >= self.longest.1 {
+            self.longest = (before * 1_000_000 / rate - length, length);
+        }
         self.run = Some((first, before + frames));
     }
 
@@ -134,7 +158,7 @@ impl CastTally {
     /// makes more frames than the stamps say. `None` under 10 s of unbroken
     /// sound, where one tick of a stamp would read as a drift.
     pub fn sound_ppm(&self) -> Option<i64> {
-        let (ahead, length) = self.drift;
+        let (ahead, length) = self.longest;
         (length >= 10_000_000).then(|| ahead * 1_000_000 / length)
     }
 
@@ -144,14 +168,17 @@ impl CastTally {
             return;
         }
         self.log("a minute of the cast", &self.line, now_us, losses);
-        self.line = Span {
-            from_us: now_us,
-            video: self.line.video.next_line(),
-            audio: self.line.audio.next_line(),
-        };
+        self.line = self.line.next_line(now_us);
     }
 
-    /// The whole cast's line.
+    /// A stamp re-laid both streams' offset: what was counted ends here.
+    pub fn relaid(&mut self, now_us: i64, losses: Losses) {
+        self.log("the cast up to a re-laid stamp", &self.cast, now_us, losses);
+        self.cast = self.cast.next_line(now_us);
+        self.line = self.line.next_line(now_us);
+    }
+
+    /// The whole cast's line (since its last re-laid stamp).
     pub fn end(&self, now_us: i64, losses: Losses) {
         self.log("the whole cast", &self.cast, now_us, losses);
     }
@@ -169,9 +196,10 @@ impl CastTally {
             video_quiet_ms = ms(s.video.quiet_us_at(now_us)),
             audio_quiet_ms = ms(s.audio.quiet_us_at(now_us)),
             sound_ppm = ?self.sound_ppm(),
+            sound_run_s = self.longest.1 / 1_000_000,
             filled_frames = losses.filled_frames - self.before.filled_frames,
             stale_frames = losses.stale_frames - self.before.stale_frames,
-            lost_packets = losses.lost_packets - self.before.lost_packets,
+            video_lost_packets = losses.video_lost_packets - self.before.video_lost_packets,
             relays = losses.relays - self.before.relays,
             "airplay: measured, {what}"
         );
