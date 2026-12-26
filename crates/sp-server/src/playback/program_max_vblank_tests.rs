@@ -36,8 +36,8 @@ fn ns(n: u64) -> Duration {
 /// #251: the compose runs at least 14 ms before its send; the window's
 /// top is K + one period + 3 ms.
 #[test]
-fn the_compose_budget_is_fourteen_ms_and_the_hysteresis_three() {
-    assert_eq!((COMPOSE_BUDGET, LEAD_HYSTERESIS), (ms(14), ms(3)));
+fn the_compose_budget_is_fourteen_ms_and_the_hysteresis_seven() {
+    assert_eq!((COMPOSE_BUDGET, LEAD_HYSTERESIS), (ms(14), ms(7)));
 }
 
 /// #251: K runs from the compose phase FORWARD to the send phase, plus
@@ -240,6 +240,26 @@ fn jitter_at_the_windows_edge_picks_a_new_slot_once() {
     }
     assert_eq!(repicks, 1, "{leads:?}");
     assert_eq!(&leads[..4], [28_966, 45_233, 45_633, 45_233]);
+}
+
+/// #272: Arena's clock steps by several ms, there and back (resolume-snv,
+/// 26.12.2026). Wherever the lead lies, that costs one new slot at most; with
+/// 3 ms each step there and back held a picture long and the next one out short.
+#[test]
+fn a_clock_that_steps_there_and_back_keeps_the_slot() {
+    let b = base();
+    let period = ns(16_666_667);
+    for from in 0..17u64 {
+        let mut pacer = VblankPacer::default();
+        let mut repicks = 0;
+        for i in 0..40u32 {
+            let step = if (i / 4) % 2 == 1 { ms(6) } else { ms(0) };
+            let g = grid(b + ms(from) + step, period);
+            let offered = b + ms(100) + period * 2 * i;
+            repicks += u32::from(pacer.due(offered, Some(g), ms(19), ms(13)).repicked);
+        }
+        assert!(repicks <= 1, "from {from} ms: {repicks} new slots");
+    }
 }
 
 /// A boundary with no grid forgets the lead: the next grid starts afresh
