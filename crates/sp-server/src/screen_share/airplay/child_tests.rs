@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -331,4 +332,41 @@ fn the_shutdown_kills_a_stopped_uxplay_that_has_not_exited_yet() {
     s.stop();
     assert_eq!(log.lock().unwrap().stops, 2);
     assert_eq!(s.status.state, "off");
+}
+
+/// UxPlay's own lines (commit 90adc43) of the first real cast, 26.12.2026.
+#[test]
+fn the_mirroring_runs_from_its_start_to_its_end() {
+    let runs = Arc::new(AtomicBool::new(false));
+    let mut watch = MirrorWatch::new(runs.clone());
+    let mut after = |line: &str| {
+        watch.line(line);
+        runs.load(Ordering::Relaxed)
+    };
+    // The connection that only asked for the PIN.
+    assert!(!after("Accepted IPv4 client on socket 6484, port 7000"));
+    assert!(!after("Connection closed on socket 6484"));
+    assert!(!after("Accepted IPv4 client on socket 6720, port 7000"));
+    assert!(after("raop_rtp_mirror starting mirroring"));
+    assert!(after("Begin streaming to GStreamer video pipeline"));
+    // Another phone asks meanwhile.
+    assert!(after("Accepted IPv4 client on socket 672, port 7000"));
+    assert!(after("Connection closed on socket 672"));
+    assert!(!after("raop_rtp_mirror->running is no longer true"));
+    assert!(after("raop_rtp_mirror starting mirroring"));
+}
+
+/// A mirroring that broke off prints no end of its own.
+#[test]
+fn the_end_of_its_connection_or_of_uxplay_ends_the_mirroring() {
+    let runs = Arc::new(AtomicBool::new(false));
+    let mut watch = MirrorWatch::new(runs.clone());
+    watch.line("Accepted IPv6 client on socket 6720, port 7000");
+    watch.line("raop_rtp_mirror starting mirroring");
+    watch.line("Connection closed on socket 6720");
+    assert!(!runs.load(Ordering::Relaxed));
+    watch.line("raop_rtp_mirror starting mirroring");
+    assert!(runs.load(Ordering::Relaxed));
+    drop(watch);
+    assert!(!runs.load(Ordering::Relaxed));
 }

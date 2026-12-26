@@ -1,6 +1,7 @@
 //! #364: UxPlay's RTP streams through a real share (`ShareShared`).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sp_core::screen_share::{AudioHello, Hello, VideoHello};
 
@@ -92,6 +93,29 @@ fn three_seconds_without_a_packet_end_the_session() {
         "a new packet starts a new session"
     );
     assert_eq!(f.counts.sessions, 2);
+}
+
+/// #364, the first real iPhone (26.12.2026): 5 s of pictures, 3 s of a still,
+/// silent screen, and pictures again, with no key picture among them.
+#[test]
+fn a_mirroring_that_runs_keeps_its_session_through_a_still_silent_screen() {
+    let (shared, mut f) = feed();
+    let runs = Arc::new(AtomicBool::new(true));
+    f.hold_while(runs.clone());
+    f.on_video(&rtp(96, 1, 0, true, IDR), 10_000_000);
+    let first = f.generation();
+    f.tick(70_000_000);
+    assert_eq!(f.generation(), first);
+    f.on_video(&rtp(96, 2, 5_400_000, true, P_SLICE), 70_000_000);
+    assert_eq!(f.generation(), first);
+    assert_eq!(shared.video().dropped(), 0, "the picture goes on");
+    assert_eq!(queued(&shared).len(), 2);
+    // The phone ended it: then silence does end the session.
+    runs.store(false, Ordering::Relaxed);
+    f.tick(72_999_999);
+    assert!(shared.session().is_some());
+    f.tick(73_000_000);
+    assert!(shared.session().is_none());
 }
 
 /// A still picture sends no packet for minutes, only signs of life.
