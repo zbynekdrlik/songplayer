@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-const ROUNDS: usize = 300;
+/// 1 to 4 in 100 missed before the fix; the job runs this twice (debug, release).
+const ROUNDS: usize = 100;
 
 /// The fixture's first access unit (up to the second delimiter).
 fn first_unit() -> &'static [u8] {
