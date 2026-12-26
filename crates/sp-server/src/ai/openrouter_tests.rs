@@ -314,3 +314,27 @@ async fn every_answered_call_logs_what_it_cost_and_what_for() {
     assert!(!lines[2].contains("cost_usd"), "{}", lines[2]);
     assert!(!cap.text().contains(KEY) && !cap.text().contains("ahoj"));
 }
+
+/// One field OpenRouter leaves empty costs only itself; and what was asked is
+/// never in the log.
+#[tokio::test]
+async fn an_empty_count_leaves_the_price_and_the_question_stays_out_of_the_log() {
+    let mut body = answer("ahoj");
+    body["usage"] =
+        serde_json::json!({"prompt_tokens": 210, "completion_tokens": null, "cost": 0.0005});
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let cap = crate::test_log::Captured::default();
+    let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
+    let asked = ask("tajny pokyn", "tajna piesen");
+    client(&server).complete(&asked).await.unwrap();
+    let lines = cap.lines_with("openrouter: paid call");
+    assert_eq!(lines.len(), 1);
+    for part in ["cost_usd=0.0005", "prompt_tokens=210"] {
+        assert!(lines[0].contains(part), "{part}: {}", lines[0]);
+    }
+    assert!(!cap.text().contains("tajn"), "{}", cap.text());
+}
