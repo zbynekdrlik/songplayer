@@ -34,14 +34,22 @@ fn a_part_is_the_files_bytes_from_its_start() {
     files.add(vec![file(dir.path(), "a.bin", b"0123456789")]);
     assert_eq!(files.part(0, 0, 4).unwrap(), b"0123");
     assert_eq!(files.part(0, 4, 4).unwrap(), b"4567");
-    assert_eq!(files.part(0, 8, 4).unwrap(), b"89", "the last one is shorter");
+    assert_eq!(
+        files.part(0, 8, 4).unwrap(),
+        b"89",
+        "the last one is shorter"
+    );
 }
 
 #[test]
 fn a_part_is_never_longer_than_an_upload_part() {
     let dir = tempfile::tempdir().unwrap();
     let files = PickedFiles::default();
-    files.add(vec![file(dir.path(), "a.bin", &vec![7; CHUNK as usize + 9])]);
+    files.add(vec![file(
+        dir.path(),
+        "a.bin",
+        &vec![7; CHUNK as usize + 9],
+    )]);
     assert_eq!(files.part(0, 0, u64::MAX).unwrap().len() as u64, CHUNK);
 }
 
