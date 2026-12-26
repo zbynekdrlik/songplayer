@@ -769,6 +769,18 @@ def nearest_hold(n: int, runs: list[Boundary], timing: Timing) -> int | None:
     return round(held / timing.period)
 
 
+def late_by(n: int, runs: list[Boundary], timing: Timing) -> float:
+    """How much of ``nearest_hold``'s span the polls leave open (s): what the
+    capture was blind before the boundary's first picture and before the
+    next one's; ``inf`` with an unreadable picture beside it."""
+    if not 0 < n < len(runs) - 1 or timing.blind is None:
+        return math.inf
+    pairs = ((runs[n - 1], runs[n]), (runs[n], runs[n + 1]))
+    if any(b.first_sample != a.last_sample + 1 for a, b in pairs):
+        return math.inf
+    return sum(timing.lag(b.first_sample) for _, b in pairs)
+
+
 def refresh_report(
     runs: list[Boundary],
     steps: list[Step],
@@ -792,7 +804,10 @@ def refresh_report(
     fewest refreshes it surely held and the sample it began at (#330: the
     reader puts a UTC on it). On a ``moving`` clock a contradictory boundary is
     judged by its ``nearest_hold``: ``clock_moves`` counts those held as
-    expected, any other is uneven. ``None`` without a refresh rate."""
+    expected, any other is uneven. So is an open one there whose polls came
+    under half a refresh late (``late_by``): a 5 ms poll and the instants'
+    error together leave 2 counts possible (2 of 6 takes, 26.12.2026).
+    ``None`` without a refresh rate."""
     if not timing.period:
         return None
     allowance = round(SEAM_HOLD_S / timing.period)
@@ -810,6 +825,18 @@ def refresh_report(
             if nearest is None:
                 inconsistent += 1
                 continue
+            if nearest in expected:
+                judged += 1
+                clock_moves += 1
+                continue
+            lo = hi = nearest
+        elif (
+            lo < hi
+            and timing.moving
+            and n not in held
+            and late_by(n, runs, timing) < timing.period / 2
+        ):
+            nearest = nearest_hold(n, runs, timing)
             if nearest in expected:
                 judged += 1
                 clock_moves += 1

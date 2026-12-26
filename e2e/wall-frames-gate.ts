@@ -42,7 +42,8 @@ export interface WallFramesReport {
     /** Boundaries whose timing contradicts itself: the capture's fault. */
     inconsistent?: number;
     /** #272: steps of the clock the pictures are sent on (`--moving-clock`),
-     *  each over a boundary held the right number of refreshes. */
+     *  each over a boundary held the right number of refreshes, and the
+     *  boundaries beside a late poll that were held it to the nearest one. */
     clock_moves?: number;
     /** The capture samples the uneven boundaries start at. */
     uneven_samples?: number[];
