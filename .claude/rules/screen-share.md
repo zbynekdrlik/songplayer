@@ -432,7 +432,7 @@ the phone, asked again every 2 s, and the other way round).
   MEASURED on the hall Wi-Fi with a real phone, never assumed.
 - **Settings** (`sp_core::screen_share_airplay`): `airplay_enabled` (only
   `true` is on; OFF by default on every node), `airplay_name` (blank =
-  SongPlayer, ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
+  "SongPlayer" + the node's name, "SongPlayer SNV", ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
   would read it as an option), `airplay_pin` (4 digits), all checked in
   the settings PATCH. A PATCH that sends the AirPlay switch or the PIN
   (a name-only PATCH makes none) and leaves AirPlay on with no PIN gets

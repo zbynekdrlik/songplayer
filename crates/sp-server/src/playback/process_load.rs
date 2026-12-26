@@ -4,7 +4,7 @@
 //! Poprad (20.12.2026), and nothing on the PC said by what. A thread of its
 //! own ([`run`]) keeps the last [`KEPT`] samples of Windows' process list and
 //! core times, one a [`EVERY`]. A program boundary [`HELD_UP_US`] or more late
-//! asks it ([`held_up`]) for the difference to the newest sample taken before
+//! ([`HoldUps`]) asks it ([`held_up`]) for the difference to the newest sample taken before
 //! the boundary was due, and one line names it:
 //!
 //! - threads above ours took the CPUs: a process with much time, high `busy_pct`
@@ -34,6 +34,35 @@ const UNITS_PER_MS: i64 = 10_000;
 pub fn held_up_us(sample: &BoundarySample) -> Option<u64> {
     let late = sample.ready_late_us.max(sample.vban_feed_late_us);
     (late >= HELD_UP_US).then_some(late)
+}
+
+/// At most one question per this much timeline (100 ns; 5 s), unless a longer
+/// hold-up comes.
+const ASK_EVERY_100NS: i64 = 50_000_000;
+
+/// Which late boundaries are asked about. It sees every boundary, apart from
+/// the late hand-off's WARN: that one looks at the sound's figure alone, and
+/// a small lateness can use its limit up just before a hold-up.
+#[derive(Debug, Default)]
+pub struct HoldUps {
+    /// The boundary and the lateness (µs) last asked about.
+    last: Option<(i64, u64)>,
+}
+
+impl HoldUps {
+    /// The boundary at `stamp_100ns`: how late (µs) when it is to be asked
+    /// about. The boundaries a hold-up left waiting are no later than it.
+    pub fn observe(&mut self, stamp_100ns: i64, sample: &BoundarySample) -> Option<u64> {
+        let late = held_up_us(sample)?;
+        if let Some((at, told)) = self.last
+            && stamp_100ns < at + ASK_EVERY_100NS
+            && late <= told
+        {
+            return None;
+        }
+        self.last = Some((stamp_100ns, late));
+        Some(late)
+    }
 }
 
 /// One process's CPU time since its start, 100 ns.
@@ -169,6 +198,11 @@ pub struct Load {
     pub worst_interrupt_pct: f64,
     /// The processes that used at least 1 ms, the most first.
     pub used: Vec<Used>,
+    /// Busy time no process of the reading used: of those that ended before
+    /// it, and the cores' DPCs and interrupts.
+    pub unnamed_ms: i64,
+    /// The processes of the sample before that are gone.
+    pub ended: Vec<String>,
 }
 
 impl Load {
@@ -182,15 +216,15 @@ impl Load {
                 .map(|(b, a)| pct(of(a) - of(b), total(b, a)))
                 .fold(0.0, f64::max)
         };
+        let same = |a: &Process, b: &Process| a.pid == b.pid && a.created == b.created;
+        let mut of_processes = 0;
         let mut used: Vec<Used> = after
             .processes
             .iter()
             .map(|now| {
-                let was = before
-                    .processes
-                    .iter()
-                    .find(|p| p.pid == now.pid && p.created == now.created);
+                let was = before.processes.iter().find(|p| same(p, now));
                 let (user, kernel) = was.map_or((0, 0), |p| (p.user, p.kernel));
+                of_processes += (now.user - user) + (now.kernel - kernel);
                 Used {
                     name: now.name.clone(),
                     pid: now.pid,
@@ -208,6 +242,13 @@ impl Load {
             worst_dpc_pct: worst(|c| c.dpc),
             worst_interrupt_pct: worst(|c| c.interrupt),
             used,
+            unnamed_ms: ((all - idle - of_processes) / UNITS_PER_MS).max(0),
+            ended: before
+                .processes
+                .iter()
+                .filter(|was| !after.processes.iter().any(|now| same(was, now)))
+                .map(|was| was.name.clone())
+                .collect(),
         }
     }
 
@@ -269,11 +310,11 @@ pub fn run(
 /// The running sampler's queue; empty off Windows and until it started.
 static ASK: OnceLock<SyncSender<u64>> = OnceLock::new();
 
-/// The program's sender served a boundary late: asks for the CPU's use when
-/// it was a hold-up. Never waits.
+/// The program's sender was held up ([`HoldUps::observe`]): asks for the
+/// CPU's use. Never waits.
 #[cfg_attr(test, mutants::skip)]
-pub fn held_up(sample: &BoundarySample) {
-    let (Some(late_us), Some(ask)) = (held_up_us(sample), ASK.get()) else {
+pub fn held_up(late_us: u64) {
+    let Some(ask) = ASK.get() else {
         return;
     };
     match ask.try_send(late_us) {
@@ -315,6 +356,8 @@ pub fn warn_held_up(answer: &Answer) {
         worst_dpc_pct = load.worst_dpc_pct,
         worst_interrupt_pct = load.worst_interrupt_pct,
         read_us,
+        unnamed_ms = load.unnamed_ms,
+        ended = %load.ended.join(", "),
         processes = %load.named(),
         "held up: the CPU's use since the sample before the late boundary (per process user+kernel)"
     );

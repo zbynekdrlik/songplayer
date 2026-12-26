@@ -106,7 +106,7 @@ pub struct MediaThread {
     pub mmcss_task: Option<u32>,
 }
 
-const CLOCK_TIP: &str = "Hodiny siete Dante: MediaPlayer ich číta z dsync. Bez nich zariadenie ostáva ohlásené v sieti, ale neposiela zvuk.";
+const CLOCK_TIP: &str = "Hodiny siete Dante: MediaPlayer ich sleduje priamo v sieti, pri štarte mu ich môže dať dsync. Bez nich zariadenie ostáva ohlásené v sieti, ale neposiela zvuk.";
 const NAME_TIP: &str = "Meno tohto výstupu má v sieti Dante iné zariadenie, preto je ohlásený pod iným a príjemcovia ho nenájdu.";
 const FLOWS_TIP: &str =
     "Koľko prúdov zvuku odoberá zariadenie v sieti Dante (nastavuje sa v Dante Controlleri).";
@@ -274,7 +274,9 @@ pub fn dante_reason_sk(code: &str) -> &'static str {
         "address_changed" => "sieťový adaptér Dante dostal inú adresu IP — výstup sa spúšťa na nej",
         "held" => "predchádzajúci výstup ešte neuvoľnil zariadenie Dante",
         "parked" => "zariadenie Dante zamrzlo — pomôže len reštart MediaPlayera",
-        "no_clock" => "zariadenie Dante nemá hodiny — dsync nebeží alebo v sieti nie je PTP",
+        "no_clock" => {
+            "zariadenie Dante nemá hodiny — v sieti Dante nebežia hodiny PTP, alebo na tomto počítači chýba Npcap"
+        }
         "clock_off_rate" => {
             "zariadenie Dante neberie zvuk svojou frekvenciou — hodiny sa nedajú použiť"
         }

@@ -64,18 +64,19 @@ pub fn uxplay_args(name: &str, pin: &str) -> Vec<String> {
 /// UxPlay after 15 s), or with UxPlay.
 pub struct MirrorWatch {
     runs: Arc<AtomicBool>,
-    /// The newest connection's socket.
-    newest: Option<String>,
-    /// The mirroring one's.
-    mirrors: Option<String>,
+    /// The sockets of the open connections.
+    open: Vec<String>,
+    /// Those of them that were open when the mirroring started: UxPlay does
+    /// not say which one it is.
+    mirrors: Vec<String>,
 }
 
 impl MirrorWatch {
     pub fn new(runs: Arc<AtomicBool>) -> Self {
         Self {
             runs,
-            newest: None,
-            mirrors: None,
+            open: Vec::new(),
+            mirrors: Vec::new(),
         }
     }
 
@@ -83,16 +84,19 @@ impl MirrorWatch {
     pub fn line(&mut self, line: &str) {
         if line.starts_with("Accepted IPv") {
             let socket = line.split_once("socket ").map(|(_, rest)| rest);
-            self.newest = socket.and_then(|s| Some(s.split_once(',')?.0.to_string()));
+            self.open
+                .extend(socket.and_then(|s| Some(s.split_once(',')?.0.to_string())));
         } else if line == "raop_rtp_mirror starting mirroring" {
-            self.mirrors = self.newest.clone();
+            self.mirrors = self.open.clone();
             self.runs.store(true, Ordering::Relaxed);
-        } else if line == "raop_rtp_mirror->running is no longer true"
-            || line
-                .strip_prefix("Connection closed on socket ")
-                .is_some_and(|s| self.mirrors.as_deref() == Some(s))
-        {
+        } else if line == "raop_rtp_mirror->running is no longer true" {
             self.runs.store(false, Ordering::Relaxed);
+        } else if let Some(closed) = line.strip_prefix("Connection closed on socket ") {
+            self.open.retain(|s| s != closed);
+            self.mirrors.retain(|s| s != closed);
+            if self.mirrors.is_empty() {
+                self.runs.store(false, Ordering::Relaxed);
+            }
         }
     }
 }

@@ -257,7 +257,10 @@ impl H264Decoder for MftDecoder {
                 Ok(()) => {
                     let given = Instant::now();
                     self.drain(&mut out)?;
-                    while out.is_empty() && given.elapsed() < PICTURE_WAIT {
+                    // Its own picture: one a slow unit before it left inside
+                    // comes out first.
+                    let came = |out: &[DecodedPicture]| out.iter().any(|p| p.ts_100ns == ts_100ns);
+                    while !came(&out) && given.elapsed() < PICTURE_WAIT {
                         std::thread::sleep(PICTURE_POLL);
                         self.drain(&mut out)?;
                     }
