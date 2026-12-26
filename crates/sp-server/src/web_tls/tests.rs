@@ -282,16 +282,35 @@ async fn an_older_certificate_that_cannot_be_stored_yet_is_waited_for() {
 
 /// An older certificate that can never be used holds nothing up.
 #[tokio::test]
-async fn an_older_certificate_of_another_name_is_not_waited_for() {
+async fn an_older_certificate_that_cannot_be_used_is_not_waited_for() {
+    let foreign = TestCa::make().pair(OTHER, 80).text;
+    for older in [foreign.as_bytes(), b"damaged \xff\xfe"] {
+        let mut rig = rig("127.0.0.1:0").await;
+        let folder = rig.dir.path().join("tls").join(NAME);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("certificate.pem"), older).unwrap();
+        rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+        rig.start();
+        assert_eq!(rig.kept(1).await, [None]);
+        rig.until_state(WebTlsState::NoToken).await;
+        rig.end().await;
+    }
+}
+
+/// Once it is stored it is served, also when an older file cannot be deleted.
+#[tokio::test]
+async fn an_older_file_that_cannot_be_deleted_holds_nothing_up() {
     let mut rig = rig("127.0.0.1:0").await;
-    let foreign = TestCa::make().pair(OTHER, 80);
+    let ca = TestCa::make();
+    let pair = ca.pair(NAME, 80);
     let folder = rig.dir.path().join("tls").join(NAME);
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("certificate.pem"), &foreign.text).unwrap();
+    // A folder in the account's place cannot be deleted as a file.
+    std::fs::create_dir_all(folder.join("account.json")).unwrap();
+    std::fs::write(folder.join("certificate.pem"), &pair.text).unwrap();
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
-    assert_eq!(rig.kept(1).await, [None]);
-    rig.until_state(WebTlsState::NoToken).await;
+    rig.until_state(WebTlsState::Serving).await;
+    assert_eq!(presented(rig.addr(), NAME, &ca).await, pair.der);
     rig.end().await;
 }
 

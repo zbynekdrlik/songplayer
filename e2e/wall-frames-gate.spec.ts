@@ -548,7 +548,11 @@ test.describe("the window in front of the PC (#272)", () => {
   });
 
   test("a window that could not be read is said too", () => {
-    expect(inFrontNotes(["a stall"], ["not read: exit 1"])[0]).toContain("not read: exit 1");
+    const notes = inFrontNotes(["a stall"], ["not read: exit 1", TASKBAR]);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain(TASKBAR);
+    expect(notes[0]).not.toContain("not read");
+    expect(notes[1]).toBe("the window in front of the PC is not known (not read: exit 1)");
   });
 
   test("it never makes a clean gate fail", () => {

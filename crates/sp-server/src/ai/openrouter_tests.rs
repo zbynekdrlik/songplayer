@@ -153,7 +153,7 @@ async fn a_moderation_refusal_is_a_content_filter_refusal() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(403).set_body_string(format!(
-            "{{\"error\":{{\"code\":403,\"message\":\"flagged {KEY}\",\"metadata\":{{\"reasons\":[\"x\"],\"flagged_input\":\"q\"}}}}}}"
+            "{{\"error\":{{\"code\":403,\"message\":\"flagged {KEY}\",\"metadata\":{{\"reasons\":[\"x\"],\"flagged_input\":\"what was asked\"}}}}}}"
         )))
         .expect(1)
         .mount(&server)
@@ -163,6 +163,7 @@ async fn a_moderation_refusal_is_a_content_filter_refusal() {
     let text = format!("{err:#}");
     assert!(!text.contains(KEY));
     assert!(text.contains("HTTP 403"), "{text}");
+    assert!(!text.contains("what was asked"), "{text}");
 
     assert!(super::is_moderation_refusal(
         403,
