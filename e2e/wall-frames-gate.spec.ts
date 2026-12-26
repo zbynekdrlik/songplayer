@@ -17,6 +17,7 @@ import {
   ArenaLayer,
   WallFramesReport,
   coveringLayers,
+  inFrontNotes,
   arenaLostRefreshes,
   refreshRateFailures,
   wallFramesFailures,
@@ -528,5 +529,29 @@ test.describe("the refreshes Arena lost in a take", () => {
 
   test("lost refreshes excuse no stall", () => {
     expect(verdict(lone(4, ...short(5)))).toHaveLength(1);
+  });
+});
+
+test.describe("the window in front of the PC (#272)", () => {
+  const ARENA = "Arena.exe (JUCE_1a2aa454478)";
+  const TASKBAR = "explorer.exe (Shell_TrayWnd)";
+
+  test("a failure names another window than Arena's, once", () => {
+    const notes = inFrontNotes(["a stall"], [TASKBAR, ARENA, TASKBAR]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].split(TASKBAR)).toHaveLength(2);
+    expect(notes[0]).not.toContain(ARENA);
+  });
+
+  test("with Arena in front there is nothing to say", () => {
+    expect(inFrontNotes(["a stall"], [ARENA, ARENA])).toEqual([]);
+  });
+
+  test("a window that could not be read is said too", () => {
+    expect(inFrontNotes(["a stall"], ["not read: exit 1"])[0]).toContain("not read: exit 1");
+  });
+
+  test("it never makes a clean gate fail", () => {
+    expect(inFrontNotes([], [TASKBAR])).toEqual([]);
   });
 });

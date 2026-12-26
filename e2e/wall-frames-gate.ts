@@ -372,3 +372,18 @@ export function refreshRateFailures(
     ? [`${onArena ? "Arena" : "the primary display"} refreshes at ${measured.toFixed(3)} Hz, the reader is told ${refreshHz} Hz`]
     : [];
 }
+
+/** What a failed gate says about the window in front of the PC (#272,
+ *  26.12.2026, measured twice each way: Arena lost 2-8 refreshes a minute with
+ *  its own window in front, 37-49 with the taskbar). `inFront` is the line of
+ *  `scripts/window_in_front.py`, one per clip. It adds to a failure and never
+ *  makes one. */
+export function inFrontNotes(failures: string[], inFront: string[]): string[] {
+  const others = [...new Set(inFront.filter((w) => !/^Arena\.exe \(/i.test(w)))];
+  if (failures.length === 0 || others.length === 0) {
+    return [];
+  }
+  return [
+    `the window in front of the PC was not Arena's but: ${others.join(", ")}; Arena loses about ten times more refreshes then: bring Arena to the front, wait a minute, run again`,
+  ];
+}
