@@ -13,17 +13,13 @@
 //!   opens the port and asks for its certificate, a cleared one closes it, a
 //!   new token is used at once.
 //!
-//! The parts: `cert.rs` (the store, the served certificate), `cloudflare.rs`
-//! and `acme.rs` (one attempt at a certificate), `keeper.rs` (when one is
-//! made), `listener.rs` (the TLS listener over the Dante guard's),
-//! `state.rs` (the status). This file reads the settings and starts and stops
-//! the two tasks of a name: its listener and its keeper.
+//! The certificate itself is `wstack-https`'s (#427): it asks Let's Encrypt,
+//! renews and stores. The parts here: `cert.rs` (its store and its token),
+//! `listener.rs` (the TLS listener over the Dante guard's), `state.rs` (the
+//! status). This file reads the settings and starts and stops a name's port
+//! and its `keep`.
 
-mod acme;
 mod cert;
-mod cloudflare;
-mod http;
-mod keeper;
 pub(crate) mod listener;
 mod state;
 #[cfg(test)]
@@ -32,7 +28,7 @@ pub(crate) mod test_certs;
 pub use state::{WebTls, global};
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,32 +43,33 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, info, warn};
+use wstack_https::{Https, Kept, Store};
 
 use crate::dante_guard::{DanteGuard, GuardedListener, Side};
-use acme::{Acme, stopped};
-use cert::{CertStore, ServedCert};
-use keeper::{Keeper, system_clock};
+use cert::Slot;
 use listener::TlsListener;
 
 /// How often the two settings are read again.
 pub const SETTINGS_EVERY: Duration = Duration::from_secs(5);
 /// How long after a failed bind the port is tried again.
 pub const BIND_RETRY: Duration = Duration::from_secs(60);
-/// The longest a stopped name's keeper is waited for: an attempt it cut off
-/// removes its challenge record first (two short Cloudflare calls).
-const CLEAN_UP_WAIT: Duration = Duration::from_secs(5);
 /// The longest a stopped name's open requests are waited for (its port is
 /// closed at once).
 const DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// The longest the app's exit waits for the task's end
-/// (`exit_wait::wait_ended`), when a cut-off attempt's challenge record is
-/// gone from the DNS: its own waits above, and a little.
-pub const EXIT_WAIT: Duration = Duration::from_secs(6);
+/// (`exit_wait::wait_ended`): its own wait above, and a little.
+pub const EXIT_WAIT: Duration = Duration::from_secs(3);
 /// The connections the system queues before they are accepted (as `:8920`).
 const BACKLOG: i32 = 128;
 
-/// Makes a name's ACME client.
-type MakeAcme = dyn Fn(&str, CertStore) -> Acme + Send + Sync;
+/// What wstack is told as the application: the challenge records an attempt
+/// left at Cloudflare are known by it.
+const APP: &str = "songplayer";
+
+/// Whom a `keep` tells how it stands.
+type Tell = Box<dyn Fn(Https) + Send + Sync>;
+/// Keeps a name's certificate out of its store: wstack's `keep`.
+type Keep = dyn Fn(&str, Store, Tell) -> Kept + Send + Sync;
 
 /// What the node serves and where; the tests point it at their doubles.
 pub struct Node {
@@ -84,12 +81,12 @@ pub struct Node {
     pub addr: SocketAddr,
     pub settings_every: Duration,
     pub bind_retry: Duration,
-    pub acme: Box<MakeAcme>,
+    pub keep: Arc<Keep>,
 }
 
 /// Starts the node's HTTPS on `router` (module doc) until `shutdown`; the
-/// task ends once its port is closed and its keeper has cleaned up.
-#[cfg_attr(test, mutants::skip)] // glue: the real port, guard, CA and API around the tested `run`
+/// task ends once its port is closed.
+#[cfg_attr(test, mutants::skip)] // glue: the real port, guard and `keep` around the tested `run`
 pub fn start(
     pool: SqlitePool,
     data_dir: PathBuf,
@@ -105,7 +102,9 @@ pub fn start(
         addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, HTTPS_PORT)),
         settings_every: SETTINGS_EVERY,
         bind_retry: BIND_RETRY,
-        acme: Box::new(|name, store| Acme::new(name, store, http::HttpClient::new())),
+        keep: Arc::new(|name, store, tell| {
+            wstack_https::keep(name.into(), APP, state::NO_TOKEN.into(), store, tell)
+        }),
     };
     tokio::spawn(run(node, shutdown))
 }
@@ -133,10 +132,10 @@ pub async fn run(node: Node, mut shutdown: broadcast::Receiver<()>) {
                         old.stop().await;
                     }
                     node.state.begin(name.as_deref());
-                    serving = name.map(|name| Serving::start(&node, name, token.clone()));
+                    serving = name.map(|name| Serving::start(&node, name));
                 }
-                if let Some(serving) = &serving {
-                    serving.set_token(token);
+                if let Some(serving) = &mut serving {
+                    serving.follow(token).await;
                 }
             }
             // What runs is kept: an unreadable database never closes the port.
@@ -159,70 +158,107 @@ pub async fn run(node: Node, mut shutdown: broadcast::Receiver<()>) {
     }
 }
 
-/// One name's running HTTPS: its listener and its certificate's keeper.
+/// One name's running HTTPS: its port and its certificate.
 struct Serving {
     name: String,
-    token: watch::Sender<Option<String>>,
+    data_dir: PathBuf,
+    store: Store,
+    slot: Arc<Slot>,
+    state: Arc<WebTls>,
+    keep: Arc<Keep>,
+    /// The token the present `keep` has; `None` before the first one.
+    token: Option<Option<String>>,
     stop: watch::Sender<bool>,
     port: JoinHandle<()>,
-    keeper: JoinHandle<()>,
 }
 
-/// Waits for `task` at most `bound`, then cuts it off.
-async fn end(mut task: JoinHandle<()>, bound: Duration) {
-    if tokio::time::timeout(bound, &mut task).await.is_err() {
-        task.abort();
+/// Waits until the node's HTTPS is told to stop (or its owner is gone).
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stop| *stop).await;
+}
+
+/// Runs `work` on a blocking thread: flushing a file to the disk can take
+/// long, and the async threads also serve the playback's API.
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|e| Err(e.to_string()))
+}
+
+/// Takes over what an older SongPlayer stored for `name`.
+async fn take_over(data_dir: &Path, name: &str, store: &Store) {
+    let (dir, named, to) = (data_dir.to_path_buf(), name.to_string(), store.clone());
+    match on_disk(move || cert::carry_over(&dir, &named, &to)).await {
+        Ok(true) => info!(%name, "https: the stored certificate was taken over"),
+        Ok(false) => {}
+        Err(why) => warn!(%name, "https: the older certificate is not taken over: {why}"),
     }
 }
 
 impl Serving {
-    fn start(node: &Node, name: String, token: Option<String>) -> Self {
-        let served = Arc::new(ServedCert::default());
-        let acceptor = TlsAcceptor::from(cert::server_config(served.clone()));
-        let acme = (node.acme)(&name, CertStore::new(&node.data_dir, &name));
+    fn start(node: &Node, name: String) -> Self {
+        let slot = Arc::new(Slot::default());
+        let config =
+            wstack_https::config(slot.clone()).expect("ring offers the default protocol versions");
         info!(%name, addr = %node.addr, "https: starting");
-        let (token, token_rx) = watch::channel(token);
         let (stop, stop_rx) = watch::channel(false);
-        let keeper = Keeper {
-            acme,
-            served,
-            state: node.state.clone(),
-            token: token_rx,
-            stop: stop_rx.clone(),
-            clock: system_clock(),
-        };
         let port = Port {
             addr: node.addr,
             guard: node.guard.clone(),
-            acceptor,
+            acceptor: TlsAcceptor::from(Arc::new(config)),
             router: node.router.clone(),
             state: node.state.clone(),
             retry: node.bind_retry,
             stop: stop_rx,
         };
         Self {
+            store: cert::store(&node.data_dir, &name),
             name,
-            token,
+            data_dir: node.data_dir.clone(),
+            slot,
+            state: node.state.clone(),
+            keep: node.keep.clone(),
+            token: None,
             stop,
             port: tokio::spawn(port.serve()),
-            keeper: tokio::spawn(keeper.run()),
         }
     }
 
-    /// The token as stored now; a changed one wakes the keeper.
-    fn set_token(&self, token: Option<String>) {
-        self.token.send_if_modified(|current| {
-            let changed = *current != token;
-            *current = token;
-            changed
-        });
+    /// The token as stored now: with another one the certificate is kept anew
+    /// (wstack uses a changed token at once only then), on the same open port.
+    async fn follow(&mut self, token: Option<String>) {
+        if self.token.as_ref() == Some(&token) {
+            return;
+        }
+        if self.token.is_none() {
+            take_over(&self.data_dir, &self.name, &self.store).await;
+        }
+        let (store, new) = (self.store.clone(), token.clone());
+        let put = on_disk(move || cert::put_token(&store, new.as_deref())).await;
+        // The stored certificate is served all the same.
+        if let Err(why) = put {
+            warn!(name = %self.name, "https: the token cannot be stored: {why}");
+        }
+        self.token = Some(token);
+        let (state, number) = (self.state.clone(), self.state.keeping());
+        let tell = Box::new(move |https| state.told(number, https));
+        self.slot
+            .set(Some((self.keep)(&self.name, self.store.clone(), tell)));
     }
 
-    /// Closes the port and ends both tasks, waiting at most [`DRAIN_WAIT`] for
-    /// the open requests and [`CLEAN_UP_WAIT`] for the keeper.
-    async fn stop(self) {
+    /// Closes the port, waiting at most [`DRAIN_WAIT`] for the open requests,
+    /// and ends the `keep`.
+    async fn stop(mut self) {
         let _ = self.stop.send(true);
-        tokio::join!(end(self.port, DRAIN_WAIT), end(self.keeper, CLEAN_UP_WAIT));
+        if tokio::time::timeout(DRAIN_WAIT, &mut self.port)
+            .await
+            .is_err()
+        {
+            self.port.abort();
+        }
+        // An open connection can hold the slot longer than this.
+        self.slot.set(None);
         info!(name = %self.name, "https: stopped");
     }
 }

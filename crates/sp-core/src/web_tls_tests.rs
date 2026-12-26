@@ -170,7 +170,6 @@ fn the_status_goes_over_the_wire_by_name() {
         listening: true,
         not_after: Some(1_800_000_000),
         last_error: Some("HTTP 500".into()),
-        next_attempt: Some(1_790_000_000),
     };
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(
@@ -181,7 +180,6 @@ fn the_status_goes_over_the_wire_by_name() {
             "listening": true,
             "not_after": 1_800_000_000,
             "last_error": "HTTP 500",
-            "next_attempt": 1_790_000_000,
         })
     );
     assert_eq!(
@@ -225,8 +223,7 @@ fn the_state_line_reads_in_slovak() {
     let now = 1_000;
     let line = |status: WebTlsStatus| {
         let end = status.not_after.and(at(19, 3, 1, 0));
-        let next = status.next_attempt.and(at(19, 12, 14, 5));
-        line_sk(&status, now, end, next)
+        line_sk(&status, now, end)
     };
     let base = WebTlsStatus {
         name: Some("spsnv.example.org".into()),
@@ -241,7 +238,6 @@ fn the_state_line_reads_in_slovak() {
             state: WebTlsState::NoToken,
             listening: true,
             last_error: Some("no token".into()),
-            next_attempt: Some(now + 300),
             ..base.clone()
         }),
         "HTTPS: https://spsnv.example.org čaká — chýba token Cloudflare pre certifikát"
@@ -265,10 +261,9 @@ fn the_state_line_reads_in_slovak() {
         line(WebTlsStatus {
             listening: true,
             last_error: Some("HTTP 500".into()),
-            next_attempt: Some(now + 60),
             ..waiting
         }),
-        "HTTPS: https://spsnv.example.org čaká — certifikát sa nepodarilo získať, ďalší pokus 19.12. 14:05"
+        "HTTPS: https://spsnv.example.org čaká — certifikát sa nepodarilo získať"
     );
     let serving = WebTlsStatus {
         state: WebTlsState::Serving,
@@ -280,28 +275,20 @@ fn the_state_line_reads_in_slovak() {
         line(serving.clone()),
         "HTTPS: https://spsnv.example.org beží, certifikát platí do 19.3."
     );
-    assert_eq!(
-        line(WebTlsStatus {
-            last_error: Some("disk full".into()),
-            ..serving.clone()
-        }),
-        "HTTPS: https://spsnv.example.org beží, certifikát platí do 19.3., ale nepodarilo sa ho uložiť na disk"
-    );
     let failed = WebTlsStatus {
         state: WebTlsState::ServingRenewalFailed,
         last_error: Some("HTTP 500".into()),
-        next_attempt: Some(now + 60),
         ..serving
     };
     assert_eq!(
         line(failed.clone()),
-        "HTTPS: https://spsnv.example.org beží, certifikát platí do 19.3., ale obnova zlyhala, ďalší pokus 19.12. 14:05"
+        "HTTPS: https://spsnv.example.org beží, certifikát platí do 19.3., ale obnova zlyhala"
     );
     assert_eq!(
         line(WebTlsStatus {
             not_after: Some(now),
             ..failed
         }),
-        "HTTPS: https://spsnv.example.org beží, certifikát vypršal 19.3., ale obnova zlyhala, ďalší pokus 19.12. 14:05"
+        "HTTPS: https://spsnv.example.org beží, certifikát vypršal 19.3., ale obnova zlyhala"
     );
 }

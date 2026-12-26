@@ -93,7 +93,6 @@ async fn the_status_says_https_is_off_with_no_name() {
             "listening": false,
             "not_after": null,
             "last_error": null,
-            "next_attempt": null,
         })
     );
 }

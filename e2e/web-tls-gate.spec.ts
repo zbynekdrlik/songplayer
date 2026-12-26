@@ -21,7 +21,6 @@ const OFF: WebTlsStatus = {
   listening: false,
   not_after: null,
   last_error: null,
-  next_attempt: null,
 };
 
 const CERT: PresentedCert = {

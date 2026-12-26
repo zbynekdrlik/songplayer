@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio_faults::{LocalTime, dm_hm_sk, dm_sk};
+use crate::audio_faults::{LocalTime, dm_sk};
 use crate::config::SECRET_MASK;
 
 /// The setting holding the node's public name.
@@ -111,11 +111,11 @@ pub enum WebTlsState {
     Waiting,
     /// It serves the certificate.
     Serving,
-    /// It serves the old certificate; its renewal failed.
+    /// It serves a certificate; a newer one could not be had or stored.
     ServingRenewalFailed,
 }
 
-/// `web_tls` on `GET /api/v1/status`. Both instants are Unix seconds.
+/// `web_tls` on `GET /api/v1/status`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebTlsStatus {
     /// The name served (`null` while off).
@@ -126,16 +126,13 @@ pub struct WebTlsStatus {
     /// Whether port 443 is open.
     #[serde(default)]
     pub listening: bool,
-    /// The end of the served certificate's validity.
+    /// The end of the served certificate's validity (Unix seconds).
     #[serde(default)]
     pub not_after: Option<i64>,
-    /// Why it does not serve, why the renewal failed, or why the served
+    /// Why it does not serve, why the renewal failed, or why a new
     /// certificate is not stored. Never a secret.
     #[serde(default)]
     pub last_error: Option<String>,
-    /// When the certificate is asked for again after a failure.
-    #[serde(default)]
-    pub next_attempt: Option<i64>,
 }
 
 /// The https address of `path` (`/zdielat`) on the node's name.
@@ -149,18 +146,10 @@ pub const LINE_LOADING_SK: &str = "HTTPS: načítavam…";
 pub const LINE_UNAVAILABLE_SK: &str = "HTTPS: stav je nedostupný";
 
 /// Nastavenia's state line. `now` is the browser's clock (Unix seconds);
-/// `not_after` / `next_attempt` the status's two instants in its local time.
-pub fn line_sk(
-    status: &WebTlsStatus,
-    now: i64,
-    not_after: Option<LocalTime>,
-    next_attempt: Option<LocalTime>,
-) -> String {
+/// `not_after` the status's instant in its local time.
+pub fn line_sk(status: &WebTlsStatus, now: i64, not_after: Option<LocalTime>) -> String {
     let name = status.name.as_deref().unwrap_or("?");
     let address = https_url(name, "");
-    let retry = next_attempt
-        .map(|t| format!(", ďalší pokus {}", dm_hm_sk(t)))
-        .unwrap_or_default();
     let until = not_after
         .map(|t| {
             let verb = if status.not_after.is_some_and(|end| end <= now) {
@@ -180,16 +169,12 @@ pub fn line_sk(
             format!("HTTPS: {address} nebeží — port 443 sa nedá otvoriť, skúša sa každú minútu")
         }
         WebTlsState::Waiting if status.last_error.is_some() => {
-            format!("HTTPS: {address} čaká — certifikát sa nepodarilo získať{retry}")
+            format!("HTTPS: {address} čaká — certifikát sa nepodarilo získať")
         }
         WebTlsState::Waiting => format!("HTTPS: {address} čaká — získava sa certifikát…"),
-        // Served with an error: the certificate is not stored (yet).
-        WebTlsState::Serving if status.last_error.is_some() => {
-            format!("HTTPS: {address} beží, {until}, ale nepodarilo sa ho uložiť na disk")
-        }
         WebTlsState::Serving => format!("HTTPS: {address} beží, {until}"),
         WebTlsState::ServingRenewalFailed => {
-            format!("HTTPS: {address} beží, {until}, ale obnova zlyhala{retry}")
+            format!("HTTPS: {address} beží, {until}, ale obnova zlyhala")
         }
     }
 }

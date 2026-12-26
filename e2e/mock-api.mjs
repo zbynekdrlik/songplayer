@@ -2254,7 +2254,6 @@ function webTlsStatus() {
     listening: false,
     not_after: null,
     last_error: null,
-    next_attempt: null,
   };
   if (name === "") return off;
   const now = Math.floor(Date.now() / 1000);
@@ -2266,7 +2265,6 @@ function webTlsStatus() {
           state: "no_token",
           listening: true,
           last_error: "no Cloudflare token (acme_cf_token) to get a certificate with",
-          next_attempt: now + 300,
         }
       : { ...off, name, state: "serving", listening: true, not_after: now + 60 * 86_400 };
   return { ...status, ...webTlsOverride };

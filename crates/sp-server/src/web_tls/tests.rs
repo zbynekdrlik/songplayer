@@ -1,15 +1,16 @@
-//! The node's HTTPS as a whole: the settings in a real database, the two
-//! listeners over real sockets, the certificate from the ACME and Cloudflare
-//! doubles. Which certificate is served is proven by a TLS handshake with a
-//! client that trusts one CA only.
+//! The node's HTTPS as a whole: the settings in a real database, the listener
+//! over real sockets, the certificate out of a real store. Nobody outside is
+//! ever asked: a token stands only beside a certificate that is not due (the
+//! rig's `keep` checks it). Which certificate is served is proven by a TLS
+//! handshake with a client that trusts one CA only.
+
+use std::sync::Mutex;
 
 use axum::routing::get;
 use sp_core::web_tls::{WebTlsState, WebTlsStatus};
+use wstack_https::Token;
 
-use super::acme::double::SharedCa;
-use super::acme::tests::{cf_token, doubles};
-use super::cloudflare::double::Shared as CfApi;
-use super::test_certs::{DAY, TestCa, connect, handshake, now};
+use super::test_certs::{TestCa, connect, handshake};
 use super::*;
 use crate::db::models::set_setting;
 use crate::exit_wait::wait_ended;
@@ -17,12 +18,14 @@ use crate::exit_wait::wait_ended;
 const NAME: &str = "sp.example.org";
 const OTHER: &str = "other.example.org";
 
+/// The token each `keep` found in its store.
+type Kepts = Arc<Mutex<Vec<Option<Token>>>>;
+
 struct Rig {
     pool: SqlitePool,
     dir: tempfile::TempDir,
     state: Arc<WebTls>,
-    cf_api: CfApi,
-    ca: SharedCa,
+    kepts: Kepts,
     shutdown: broadcast::Sender<()>,
     task: Option<JoinHandle<()>>,
     node: Option<Node>,
@@ -37,9 +40,9 @@ async fn rig(addr: &str) -> Rig {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (pattern, cf_api, ca) = doubles(dir.path(), NAME).await;
     let state = Arc::new(WebTls::default());
-    let (directory, api) = (pattern.directory.clone(), pattern.cloudflare_api.clone());
+    let kepts = Kepts::default();
+    let seen = kepts.clone();
     let node = Node {
         pool: pool.clone(),
         data_dir: dir.path().to_path_buf(),
@@ -49,20 +52,21 @@ async fn rig(addr: &str) -> Rig {
         addr: addr.parse().unwrap(),
         settings_every: Duration::from_millis(20),
         bind_retry: Duration::from_millis(50),
-        acme: Box::new(move |name, store| Acme {
-            directory: directory.clone(),
-            cloudflare_api: api.clone(),
-            propagation: Duration::ZERO,
-            retry: pattern.retry,
-            ..Acme::new(name, store, http::HttpClient::new())
+        keep: Arc::new(move |name, store, tell| {
+            let found = store.token().unwrap();
+            assert!(
+                found.is_none() || store.certificate(name).unwrap().is_some(),
+                "this would ask Let's Encrypt"
+            );
+            seen.lock().unwrap().push(found);
+            wstack_https::keep(name.into(), "test", state::NO_TOKEN.into(), store, tell)
         }),
     };
     Rig {
         pool,
         dir,
         state,
-        cf_api,
-        ca,
+        kepts,
         shutdown: broadcast::channel(1).0,
         task: None,
         node: Some(node),
@@ -94,12 +98,20 @@ impl Rig {
         self.until("in that state", |s| s.state == state).await
     }
 
-    fn addr(&self) -> SocketAddr {
-        self.state.bound_addr().expect("listening")
+    /// The tokens of the `keep`s so far, once there are `count`.
+    async fn kept(&self, count: usize) -> Vec<Option<Token>> {
+        for _ in 0..1000 {
+            let kepts = self.kepts.lock().unwrap().clone();
+            if kepts.len() >= count {
+                return kepts;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never {count} times kept");
     }
 
-    fn ca_pem(&self) -> String {
-        self.ca.lock().unwrap().test_ca.pem.clone()
+    fn addr(&self) -> SocketAddr {
+        self.state.bound_addr().expect("listening")
     }
 
     /// The app's exit: the shutdown, then its own wait for the task.
@@ -113,22 +125,33 @@ impl Rig {
     }
 }
 
+/// What is presented for `name` once the certificate is there: a `keep` that
+/// just began reads it from the disk first.
+async fn presented(addr: SocketAddr, name: &str, ca: &TestCa) -> Vec<u8> {
+    for _ in 0..1000 {
+        if let Ok(der) = handshake(addr, name, &ca.pem).await {
+            return der;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never served");
+}
+
 async fn refused(addr: SocketAddr) -> bool {
     tokio::net::TcpStream::connect(addr).await.is_err()
 }
 
 #[tokio::test]
-async fn without_a_name_nothing_is_bound_and_nobody_is_asked() {
+async fn without_a_name_nothing_is_bound_and_nothing_is_kept() {
     let mut rig = rig("127.0.0.1:0").await;
-    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
+    rig.set(SETTING_ACME_CF_TOKEN, &"t".repeat(24)).await;
     // A name written past the checked PATCH counts as none.
     rig.set(SETTING_WEB_TLS_NAME, "../evil.example.org").await;
     rig.start();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.state.status(), WebTlsStatus::default());
     assert_eq!(rig.state.bound_addr(), None);
-    assert!(rig.cf_api.lock().unwrap().calls.is_empty());
-    assert!(rig.ca.lock().unwrap().requests.is_empty());
+    assert!(rig.kepts.lock().unwrap().is_empty());
     assert!(!rig.dir.path().join("tls").exists());
     rig.end().await;
 }
@@ -136,125 +159,133 @@ async fn without_a_name_nothing_is_bound_and_nobody_is_asked() {
 #[tokio::test]
 async fn a_name_set_while_running_is_served_and_a_cleared_one_closes_the_port() {
     let mut rig = rig("127.0.0.1:0").await;
-    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
+    let ca = TestCa::make();
+    let pair = ca.stored(rig.dir.path(), NAME, 90);
     rig.start();
     tokio::time::sleep(Duration::from_millis(60)).await;
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     let status = rig.until_state(WebTlsState::Serving).await;
     assert_eq!(status.name.as_deref(), Some(NAME));
     assert!(status.listening);
-    let (addr, ca_pem) = (rig.addr(), rig.ca_pem());
-    let served = handshake(addr, NAME, &ca_pem).await.unwrap();
-    assert_eq!(Some(served.not_after), status.not_after);
-    let stored = CertStore::new(rig.dir.path(), NAME).load(NAME).await;
-    assert_eq!(
-        stored.unwrap().unwrap().info,
-        served,
-        "kept for the next start"
-    );
+    assert_eq!(status.not_after, Some(pair.not_after));
+    let addr = rig.addr();
+    assert_eq!(presented(addr, NAME, &ca).await, pair.der);
 
     rig.set(SETTING_WEB_TLS_NAME, "").await;
     rig.until("closed", |s| !s.listening).await;
     let status = rig.until_state(WebTlsState::Off).await;
     assert_eq!(status, WebTlsStatus::default());
     assert!(refused(addr).await);
-    // Back again: the stored certificate, with no new order.
+    // Back again.
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.until_state(WebTlsState::Serving).await;
-    assert_eq!(handshake(rig.addr(), NAME, &ca_pem).await.unwrap(), served);
-    let requests = rig.ca.lock().unwrap().requests.clone();
-    let orders = requests.iter().filter(|r| *r == "POST /new-order").count();
-    assert_eq!(orders, 1);
+    let served = presented(rig.addr(), NAME, &ca).await;
+    assert_eq!(served, pair.der);
     rig.end().await;
 }
 
 #[tokio::test]
-async fn a_token_set_while_running_is_used_at_once() {
+async fn a_changed_token_is_used_at_once_on_the_same_open_port() {
     let mut rig = rig("127.0.0.1:0").await;
+    let ca = TestCa::make();
+    ca.stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
-    let status = rig.until_state(WebTlsState::NoToken).await;
-    let wait = status.next_attempt.unwrap() - now();
-    assert!((290..=300).contains(&wait), "{wait}");
-    assert!(rig.cf_api.lock().unwrap().calls.is_empty());
-    // A wrong one fails; the right one is then tried at once too, not after
-    // the failure's minute.
-    rig.set(SETTING_ACME_CF_TOKEN, &"w".repeat(24)).await;
-    let status = rig
-        .until("refused", |s| {
-            s.last_error.as_deref().is_some_and(|e| e.contains("403"))
-        })
-        .await;
-    assert_eq!(status.state, WebTlsState::Waiting);
-    assert!(
-        !status.last_error.unwrap().contains(&"w".repeat(24)),
-        "never the token"
-    );
-    // The same token read again and again wakes nobody: one attempt, then
-    // its minute.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(rig.cf_api.lock().unwrap().calls.len(), 1);
-    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
     rig.until_state(WebTlsState::Serving).await;
-    handshake(rig.addr(), NAME, &rig.ca_pem()).await.unwrap();
-    rig.end().await;
-}
-
-#[tokio::test]
-async fn a_failed_renewal_keeps_the_old_certificate_serving_until_one_works() {
-    let mut rig = rig("127.0.0.1:0").await;
-    // The stored certificate, of a CA of its own, has 10 days left.
-    let old_ca = TestCa::make();
-    let old = old_ca.pair(NAME, 10);
-    let store = CertStore::new(rig.dir.path(), NAME);
-    store.save(&old).await.unwrap();
-    rig.ca.lock().unwrap().refuse_challenges = true;
-    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
-    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
-    rig.start();
-    let status = rig.until_state(WebTlsState::ServingRenewalFailed).await;
-    assert_eq!(status.not_after, Some(old.info.not_after));
-    let error = status.last_error.unwrap();
-    assert!(error.starts_with("ACME challenge: "), "{error}");
-    let served = handshake(rig.addr(), NAME, &old_ca.pem).await.unwrap();
-    assert_eq!(served, old.info);
-    assert_eq!(store.load(NAME).await.unwrap(), Some(old));
-    assert!(rig.cf_api.lock().unwrap().records.is_empty());
-
-    // The next attempt works (a token stored again wakes it): the new
-    // certificate is served on the same open port, with no restart.
     let addr = rig.addr();
-    rig.ca.lock().unwrap().refuse_challenges = false;
-    let other_token = "d".repeat(24);
-    rig.cf_api.lock().unwrap().token = other_token.clone();
-    rig.set(SETTING_ACME_CF_TOKEN, &other_token).await;
+    assert_eq!(rig.kept(1).await, [None]);
+    let (first, second) = ("a".repeat(24), "b".repeat(24));
+    rig.set(SETTING_ACME_CF_TOKEN, &first).await;
+    rig.kept(2).await;
+    // The same token read again and again changes nothing.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    rig.set(SETTING_ACME_CF_TOKEN, &second).await;
+    rig.kept(3).await;
+    rig.set(SETTING_ACME_CF_TOKEN, "").await;
+    let parsed = |text: &str| Some(Token::parse(text).unwrap());
+    let expected = [None, parsed(&first), parsed(&second), None];
+    assert_eq!(rig.kept(4).await, expected);
     rig.until_state(WebTlsState::Serving).await;
     assert_eq!(rig.addr(), addr);
-    let served = handshake(addr, NAME, &rig.ca_pem()).await.unwrap();
-    assert!(served.not_after > now() + 80 * DAY, "{served:?}");
-    assert!(handshake(addr, NAME, &old_ca.pem).await.is_err());
+    presented(addr, NAME, &ca).await;
     rig.end().await;
 }
 
 #[tokio::test]
-async fn another_name_gets_a_certificate_of_its_own() {
+async fn without_a_token_it_says_so_and_refuses_a_handshake_at_once() {
     let mut rig = rig("127.0.0.1:0").await;
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
-    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
+    rig.start();
+    let status = rig
+        .until("without a token", |s| {
+            s.state == WebTlsState::NoToken && s.listening
+        })
+        .await;
+    assert_eq!(status.last_error.as_deref(), Some(state::NO_TOKEN));
+    let ca = TestCa::make();
+    let tried = handshake(rig.addr(), NAME, &ca.pem);
+    let tried = tokio::time::timeout(Duration::from_secs(5), tried).await;
+    assert!(tried.expect("not left hanging").is_err());
+    rig.end().await;
+}
+
+/// The certificate SongPlayer 1.1 and older stored is served by the first
+/// start after it, with the same end: none is asked for.
+#[tokio::test]
+async fn the_certificate_of_an_older_songplayer_is_served() {
+    let mut rig = rig("127.0.0.1:0").await;
+    let ca = TestCa::make();
+    let pair = ca.pair(NAME, 80);
+    let folder = rig.dir.path().join("tls").join(NAME);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("certificate.pem"), &pair.text).unwrap();
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.set(SETTING_ACME_CF_TOKEN, &"t".repeat(24)).await;
+    rig.start();
+    let status = rig.until_state(WebTlsState::Serving).await;
+    assert_eq!(status.not_after, Some(pair.not_after));
+    assert_eq!(status.last_error, None);
+    let served = presented(rig.addr(), NAME, &ca).await;
+    assert_eq!(served, pair.der);
+    assert!(!folder.join("certificate.pem").exists());
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_due_certificate_is_served_with_the_reason_it_is_not_renewed() {
+    let mut rig = rig("127.0.0.1:0").await;
+    let ca = TestCa::make();
+    let pair = ca.stored(rig.dir.path(), NAME, 10);
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.start();
+    let status = rig.until_state(WebTlsState::ServingRenewalFailed).await;
+    assert_eq!(status.not_after, Some(pair.not_after));
+    assert_eq!(status.last_error.as_deref(), Some(state::NO_TOKEN));
+    let served = presented(rig.addr(), NAME, &ca).await;
+    assert_eq!(served, pair.der);
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn another_name_has_a_certificate_of_its_own() {
+    let mut rig = rig("127.0.0.1:0").await;
+    let ca = TestCa::make();
+    let first = ca.stored(rig.dir.path(), NAME, 90);
+    let second = ca.stored(rig.dir.path(), OTHER, 80);
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
     rig.until_state(WebTlsState::Serving).await;
+    let served = presented(rig.addr(), NAME, &ca).await;
+    assert_eq!(served, first.der);
     rig.set(SETTING_WEB_TLS_NAME, OTHER).await;
-    rig.until("the other name served", |s| {
-        s.name.as_deref() == Some(OTHER) && s.state == WebTlsState::Serving
-    })
-    .await;
-    let served = handshake(rig.addr(), OTHER, &rig.ca_pem()).await.unwrap();
-    assert_eq!(served.names, vec![OTHER]);
-    for name in [NAME, OTHER] {
-        let store = CertStore::new(rig.dir.path(), name);
-        let stored = store.load(name).await.unwrap().unwrap();
-        assert_eq!(stored.info.names, vec![name]);
-    }
+    let status = rig
+        .until("the other name served", |s| {
+            s.name.as_deref() == Some(OTHER) && s.state == WebTlsState::Serving
+        })
+        .await;
+    assert_eq!(status.not_after, Some(second.not_after));
+    let served = presented(rig.addr(), OTHER, &ca).await;
+    assert_eq!(served, second.der);
     rig.end().await;
 }
 
@@ -263,10 +294,7 @@ async fn a_taken_port_costs_https_only_and_is_tried_again() {
     let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = holder.local_addr().unwrap();
     let mut rig = rig(&taken.to_string()).await;
-    CertStore::new(rig.dir.path(), NAME)
-        .save(&TestCa::make().pair(NAME, 90))
-        .await
-        .unwrap();
+    TestCa::make().stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     // The plain listener, as `lib.rs` serves it beside this one.
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -296,10 +324,7 @@ async fn a_taken_port_costs_https_only_and_is_tried_again() {
 async fn an_unreadable_database_changes_nothing_and_the_shutdown_closes_the_port() {
     let mut rig = rig("127.0.0.1:0").await;
     let ca = TestCa::make();
-    CertStore::new(rig.dir.path(), NAME)
-        .save(&ca.pair(NAME, 90))
-        .await
-        .unwrap();
+    ca.stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
     rig.until_state(WebTlsState::Serving).await;
@@ -313,32 +338,10 @@ async fn an_unreadable_database_changes_nothing_and_the_shutdown_closes_the_port
     drop(open);
 }
 
-/// The app's exit in the middle of an attempt: its challenge record is gone
-/// from the DNS before the process ends.
-#[tokio::test]
-async fn the_exit_waits_until_the_challenge_record_is_gone() {
-    let mut rig = rig("127.0.0.1:0").await;
-    rig.ca.lock().unwrap().hang_at = Some("chall");
-    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
-    rig.set(SETTING_ACME_CF_TOKEN, &cf_token()).await;
-    rig.start();
-    let cf_api = rig.cf_api.clone();
-    for _ in 0..1000 {
-        if cf_api.lock().unwrap().records.len() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(cf_api.lock().unwrap().records.len(), 1, "written");
-    rig.end().await;
-    assert!(cf_api.lock().unwrap().records.is_empty());
-}
-
 /// The wait itself is `exit_wait`'s.
 #[test]
-fn the_exit_waits_longer_than_the_task_s_own_waits() {
-    let longest = CLEAN_UP_WAIT.max(DRAIN_WAIT);
-    assert!(longest < EXIT_WAIT && EXIT_WAIT <= Duration::from_secs(6));
+fn the_exit_waits_longer_than_the_task_s_own_wait() {
+    assert!(DRAIN_WAIT < EXIT_WAIT && EXIT_WAIT <= Duration::from_secs(6));
 }
 
 /// Children inherit what is inheritable: an inheritable listening socket would

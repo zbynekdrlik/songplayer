@@ -94,7 +94,6 @@ fn line_of(read: Option<&WebTlsRead>) -> String {
             s,
             (date_now() / 1000.0) as i64,
             s.not_after.map(|at| local(at * 1000)),
-            s.next_attempt.map(|at| local(at * 1000)),
         ),
     }
 }
