@@ -325,8 +325,8 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
     # wall report (#259: fails only when SongPlayer cannot read PP's box),
     # the live preview gate (#266), the usage log's gate (#256) and the
     # read-only song block page gate (#265), the Resolume reach gate (#343),
-    # the HTTPS gate (#404: read-only, passes with no name set), and never the
-    # SNV suite.
+    # the HTTPS gate (#404: read-only, passes with no name set), the phone
+    # cast gate (#364: passes with phones off), and never the SNV suite.
     assert specs == [
         "**/post-deploy-pp.spec.ts",
         "**/post-deploy-max.spec.ts",
@@ -340,6 +340,7 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
         "**/post-deploy-block-songs.spec.ts",
         "**/post-deploy-resolume-reach.spec.ts",
         "**/post-deploy-web-tls.spec.ts",
+        "**/post-deploy-rtsp.spec.ts",
     ]
 
 
@@ -360,16 +361,26 @@ def test_pp_runs_its_preview_gate_in_edge_and_never_reinstalls_edge():
     # and its edge project names only SNV's two preview specs.
     snv = (_REPO / "e2e" / "post-deploy.config.ts").read_text(encoding="utf-8")
     assert "post-deploy-pp-preview" not in snv
-    # PP's step uses the Edge PP has and installs it only when it is
-    # missing (with CI=true an unconditional `playwright install msedge`
-    # re-installs Edge every run), a failed install failing the step by
-    # name before the suite runs.
-    step = _step(_deploy_pp(), "Post-deploy Playwright (PP subset)")
-    install = step.index("npx playwright install msedge")
-    assert step.index("Test-Path -LiteralPath") < install, step
-    assert "} else {" in step[step.index("Test-Path -LiteralPath") : install], step
-    failed = step.index("msedge failed - the preview gate needs it")
-    assert install < failed < step.index("npx playwright test"), step
+    # Both suites are prepared by one script, PP's from the workflow's commit.
+    ci = (_REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    for text, name, script in (
+        (ci, "Feature-level Playwright (post-deploy spec)", "scripts"),
+        (_deploy_pp(), "Post-deploy Playwright (PP subset)", "wf\\scripts"),
+    ):
+        step = _step(text, name)
+        call = step.index(f"$env:GITHUB_WORKSPACE\\{script}\\prepare-e2e.ps1")
+        assert call < step.index("npx playwright test"), step
+        assert "playwright install" not in step, step
+    assert "            scripts/prepare-e2e.ps1\n" in _deploy_pp()
+    # It takes the Edge the PC has and installs it only when it is missing:
+    # with CI=true `playwright install msedge` re-installs Edge every run
+    # (25.12.2026: its download failed at SNV, and no spec ran).
+    script = (_REPO / "scripts" / "prepare-e2e.ps1").read_text(encoding="utf-8")
+    code = "\n".join(x for x in script.splitlines() if not x.startswith("#"))
+    install = code.index("playwright install msedge")
+    looked = code.index("Test-Path -LiteralPath")
+    assert looked < code.index("} else {") < install, code
+    assert code.count("playwright install msedge }") == 1, code
 
 
 def test_pp_expects_its_one_native_dante_output():

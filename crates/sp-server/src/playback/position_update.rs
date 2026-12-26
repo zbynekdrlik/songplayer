@@ -32,7 +32,7 @@ impl super::PlaybackEngine {
     /// dropped its lyrics (design record 5863318980 item 2); a scene back on
     /// program resumes at once. #221 (release 0.69.0 review 🟡 2): only the
     /// wall owner (`OnAirPlaylists::may_write_wall`) dispatches Resolume +
-    /// Presenter, and with no owner ("OBS manuál" on program) nobody does,
+    /// Presenter, and with no owner (Blank on program) nobody does,
     /// so a song played off program by hand feeds no Presenter; the ws
     /// karaoke update is per playlist and always goes.
     #[cfg_attr(test, mutants::skip)] // Resolume + Presenter dispatch with signature-based dedup; ShowSubtitles / HideSubtitles call shape is asserted by 6 unit tests in dispatch_lyrics_tests. The `!=` dedup check on the hide signature is a Resolume traffic optimization; flipping it produces extra HideSubtitles calls without changing wall behavior — the dedup is best-effort.

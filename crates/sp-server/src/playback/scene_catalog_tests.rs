@@ -156,9 +156,9 @@ async fn the_stored_catalog_holds_only_the_active_playlists() {
     assert_eq!(scene_of_source(&pool, 4).await.as_deref(), Some("sp-slow"));
     assert_eq!(scene_of_source(&pool, 9).await, None, "inactive");
     assert_eq!(
-        scene_of_source(&pool, sp_core::config::PROGRAM_INPUT_ID).await,
+        scene_of_source(&pool, sp_core::config::PROGRAM_SHARE_ID).await,
         None,
-        "the NDI input is named by the resolver, not the catalog"
+        "the screen share is named by the resolver, not the catalog"
     );
     // #245: Blank is published with its own scene, even with no store.
     let blank = sp_core::config::PROGRAM_BLANK_ID;

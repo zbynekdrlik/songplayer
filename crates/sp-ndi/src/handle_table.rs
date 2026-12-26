@@ -7,8 +7,8 @@
 //! blocks until the SDK has finished with the previous frame of THAT sender,
 //! so with genlock pacing (every output emits on the same 33.3 ms boundary)
 //! one slow sender delayed the video AND audio sends of every other output.
-//! The receive backend had the same shape: a close helper's ~0.5 s receiver
-//! destroy held up the input grid thread's capture of the new receiver.
+//! The receive backend had the same shape: one receiver's ~0.5 s destroy held up
+//! every other receiver's capture.
 //!
 //! `HandleTable` splits that lock in two:
 //! - the map sits behind an `RwLock` that is held only to insert, remove, or

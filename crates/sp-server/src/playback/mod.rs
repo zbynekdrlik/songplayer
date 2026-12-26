@@ -40,6 +40,7 @@ pub mod frame_buf; // #203 shared-frame seam: Arc<Vec<u8>> holdover, no pixel co
 pub mod gpu_clocks; // #317: the NVIDIA GPU's clocks held while video plays
 pub mod gpu_resident; // #279 P3a: the precondition, the producer lease, the GPU pipelines' table
 mod handle_pipeline_event;
+pub mod input_grid; // the grid rule of an input thread (the screen share's)
 pub mod lock_state;
 pub mod loop_stats; // the per-minute `pipeline: loop-stats` line + the shared percentile rule (pure)
 mod lyrics_loader;
@@ -51,7 +52,6 @@ pub mod ndi_feed; // #279 P1b: NDI SP-program from the GPU readback (the feed + 
 pub mod ndi_health;
 pub(crate) mod ndi_health_expect; // #221: SP-program's receiver (the program's degraded reason + log)
 mod ndi_health_transport; // #201 round 2: pure reported-label -> TransportState (Linux-tested)
-pub mod ndi_input; // #212: the NDI input "OBS manuál" on the genlock grid → the program bus
 pub mod ndi_item; // #415: a computer over NDI as an item: its receiver
 pub mod ndi_runtime; // #357: when NDI must bind the PC's addresses again (pure)
 pub mod nv12_fit; // #215: aspect-kept NV12 placement (preview letterbox + program fit)
@@ -89,6 +89,7 @@ pub mod program_burn; // #228: SP-program's burn-id QR 911014 (payload, place, p
 pub mod program_bus; // #209: the program bus (SongPlayer = master switcher, NDI SP-program)
 pub mod program_canvas; // #223: SP-program's ONE picture layout (FHD) + the fit into it
 pub mod program_item; // #228: the item on air (marks, the sender's track) + the burn switch
+pub mod program_loop_watch; // #425: where the sender's thread stood still
 pub mod program_max; // #223 S2: SP-program-MAX hand-off, setting + telemetry
 pub mod program_max_gpu; // #251 step 2: the GPU traits (one compositor, a sender per target)
 pub mod program_max_ids; // #223 S2: the picture ids (an id never names other bytes)
@@ -122,7 +123,7 @@ mod title;
 mod title_timers; // #217 addendum 3: title timers armed from the song's TitleClock
 mod transport_state; // #201 pure PlayState->TransportState mapping (Linux-tested)
 pub mod uyvy; // NDI's UYVY picture as NV12
-pub mod vban_clock; // #224 part 2: VBAN's + the NDI input's wall clock, VBAN's date-step slew
+pub mod vban_clock; // #224 part 2: VBAN's + the share's wall clock, VBAN's date-step slew
 pub mod vban_in; // #415: a VBAN stream as an item's sound
 pub mod vban_out; // #210: the program's VBAN audio output (queue, paced thread, socket, stats)
 pub mod vban_packet; // #210: the pure VBAN packet encoder (header, INT24, 8×200 split)
@@ -300,7 +301,7 @@ pub struct PlaybackEngine {
     event_rx: mpsc::UnboundedReceiver<(i64, PipelineEvent)>,
     event_tx: mpsc::UnboundedSender<(i64, PipelineEvent)>,
     /// #357: the NDI library + the span its holders follow (`SP-program`'s
-    /// sender, the NDI input, the discover finder; never a playlist
+    /// sender, the NDI items, the discover finder; never a playlist
     /// pipeline, #221 lane 3); `None` without the NDI SDK or off Windows.
     ndi: Option<Arc<ndi_runtime::run::NdiShared>>,
     /// For sending text source updates to OBS.
@@ -363,7 +364,7 @@ pub struct PlaybackEngineConfig {
 
 impl PlaybackEngine {
     /// Create a new playback engine. Loads the NDI SDK once on Windows (for
-    /// `SP-program` and the NDI input).
+    /// `SP-program` and the NDI items).
     pub fn new(cfg: PlaybackEngineConfig) -> Self {
         let PlaybackEngineConfig {
             pool,
@@ -376,11 +377,6 @@ impl PlaybackEngine {
         } = cfg;
         let (event_tx, event_rx) = mpsc::unbounded_channel();
 
-        #[cfg(windows)]
-        let ndi = ndi_runtime::run::open(); // #357: the span starts in start_program
-        #[cfg(not(windows))]
-        let ndi = None;
-
         let instant_origin = (std::time::Instant::now(), Utc::now());
 
         Self {
@@ -389,7 +385,7 @@ impl PlaybackEngine {
             pipelines: HashMap::new(),
             event_rx,
             event_tx,
-            ndi,
+            ndi: None, // #423: `open_ndi`; #357: the span starts in start_program
             obs_cmd_tx,
             resolume_tx,
             ws_event_tx,

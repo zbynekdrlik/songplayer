@@ -420,7 +420,6 @@ const settings = {
   dub_voice: "speaker",
   // #233: audio_outputs_stamp / audio_network_rate are absent (an empty list,
   // 48 kHz), as on a box that never had VBAN.
-  // #212: the ndi_input_* keys are absent too (the input is off, no source).
   // #215: the program_* transition keys are absent too (the default 300 ms fade).
   // #229 item C: node_name and paid_ai_enabled are absent too (no node
   // segment, paid AI on).
@@ -1099,24 +1098,59 @@ app.post("/__mock/web-host", (req, res) => {
   res.status(204).end();
 });
 // #415: the pages in the operator's hand (`api/web_page_view.rs`). A page is
-// a plain picture that turns from red to green with a click. `state`/`reason`
+// a plain picture that turns from red to green with a click (or with the
+// mouse button going up). `state`/`reason`
 // are what the server tells of every page, in the views and in the health row
 // of the presentation that plays one: `/__mock/web-page {state, reason}` sets
 // them, with `{drop: true}` every view's line breaks, with `{broken: true}`
-// each gets a picture that is none; a GET shows what the pages were given.
+// each gets a picture that is none, with `{marked, cut?}` that text is marked in
+// the page, with `{ask}` (null = over) the page asks that; a GET shows what the pages were given.
 const WEB_RED = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUG/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AhgJbeAAAAAAAAAAAAAAP/9k=", "base64");
 const WEB_GREEN = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAJ1KAAAAAAAAAAAAAAP/Z", "base64");
 let webPage = { state: "ready", reason: null };
 let webSaid = []; // {item, ...message}, without the confirmations
 let webOpens = 0;
+let webAsk = null; // what the page asks: {ask, server, kind, text, …}
 const webViews = new Set();
+const webAsks = () => {
+  for (const ws of webViews) ws.send(JSON.stringify(webAsk ? { type: "ask", ...webAsk } : { type: "ask_over" }));
+};
 const webTell = (ws) =>
   ws.send(JSON.stringify({ type: "page", width: ws.page.width, height: ws.page.height, ...webPage }));
-app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
+app.get("/__mock/web-page", (_req, res) => res.json({ said: webSaid, logouts: webLogouts, opens: webOpens, open: [...webViews].map((ws) => ws.item) }));
 app.post("/__mock/web-page", (req, res) => {
-  const { state, reason, drop, broken } = req.body ?? {};
+  const { state, reason, drop, broken, marked, cut, ask } = req.body ?? {};
+  if (ask !== undefined) {
+    webAsk = ask;
+    webAsks();
+    return res.status(204).end();
+  }
+  if (marked !== undefined) {
+    for (const ws of webViews) ws.send(JSON.stringify({ type: "marked", text: marked, cut: !!cut }));
+    return res.status(204).end();
+  }
   if (state) webPage = { state, reason: reason ?? null };
   for (const ws of [...webViews]) drop ? ws.terminate() : broken ? ws.send(Buffer.from("no picture")) : webTell(ws);
+  res.status(204).end();
+});
+// A file for the page's question (`api/web_page_files.rs`); `/__mock/web-page
+// {ask: {…, refuse}}` refuses it with that text.
+let webFiles = 0;
+app.post("/api/v1/presentations/:id/items/:item/web-page/files", (req, res) => {
+  let bytes = 0;
+  req.on("data", (part) => (bytes += part.length));
+  req.on("end", () => {
+    const refuse = webAsk?.kind !== "file" || Number(req.query.ask) !== webAsk.ask ? "Stránka už na súbor nečaká." : webAsk.refuse;
+    if (refuse) return res.status(409).type("text/plain").send(refuse);
+    webFiles += 1;
+    webSaid.push({ item: Number(req.params.item), type: "file", text: String(req.query.name), count: bytes });
+    res.json({ file: webFiles });
+  });
+});
+// Signing out of every page; the GET above counts them.
+let webLogouts = 0;
+app.post("/api/v1/web-pages/logout", (_req, res) => {
+  webLogouts += 1;
   res.status(204).end();
 });
 function presWebRows() {
@@ -1169,6 +1203,7 @@ function webServe(ws, item) {
     [waits, next] = [true, null];
   };
   webTell(ws);
+  if (webAsk) ws.send(JSON.stringify({ type: "ask", ...webAsk }));
   push();
   const tick = setInterval(() => webTell(ws), 2000);
   ws.on("message", (data) => {
@@ -1176,8 +1211,12 @@ function webServe(ws, item) {
     if (said.type === "here") return;
     if (said.type === "shown") waits = false;
     else webSaid.push({ item, ...said });
-    if (said.type === "click") next = WEB_GREEN;
+    if (said.type === "click" || said.type === "release") next = WEB_GREEN;
     if (said.type === "reload") next = WEB_RED;
+    if (said.type === "answer" && said.ask === webAsk?.ask) {
+      webAsk = null;
+      webAsks();
+    }
     push();
   });
   ws.on("close", (code) => {
@@ -1204,8 +1243,8 @@ function presWebPage(body, res) {
     return refuse("Adresa vedie na tento počítač, takú stránku nemožno otvoriť.");
   }
   const size = (v, min, max) => Number.isInteger(v) && v >= min && v <= max && v % 2 === 0;
-  if (!size(page.width, 320, 1920) || !size(page.height, 180, 1080)) {
-    return refuse("Šírka je 320 až 1920 a výška 180 až 1080 bodov, obe párne.");
+  if (!size(page.width, 320, 2560) || !size(page.height, 180, 1440)) {
+    return refuse("Šírka je 320 až 2560 a výška 180 až 1440 bodov, obe párne.");
   }
   if (!Number.isInteger(page.zoom_percent) || page.zoom_percent < 25 || page.zoom_percent > 500) return refuse("Zväčšenie je 25 až 500 %.");
   if (!(page.gain_db >= -30 && page.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
@@ -1389,6 +1428,9 @@ app.post("/__mock/presentations-reset", (_req, res) => {
   ndiQuiet = false;
   webPage = { state: "ready", reason: null };
   webSaid = [];
+  webAsk = null;
+  webFiles = 0;
+  webLogouts = 0;
   webOpens = 0;
   for (const ws of webWss.clients) ws.terminate();
   webViews.clear();
@@ -1857,8 +1899,8 @@ let audioFaultsFail = false;
 let audioFaultsNow = null;
 const AUDIO_LIVE = [
   ["program", "SP-program"],
-  // Lane 1's NDI input path ("OBS manuál"), which runs on every box with the SDK.
-  ["input", "OBS manuál"],
+  // The screen share's path: its thread runs on every box.
+  ["input:share", "Zdieľanie NB"],
   ["pipeline:1", "SP-worship"],
   ["out:out-1", "FOH"],
   ["out:out-2", "Waves SoundGrid"],
@@ -2286,6 +2328,27 @@ function airplayBody() {
     refused: 0,
     new_streams: 0,
     video_restarts: 0,
+  };
+}
+
+// #364: `share.rtsp`: Android phones are let in with AirPlay's switch and PIN.
+function rtspBody() {
+  const { enabled, pin, video_packets } = airplayBody();
+  return {
+    enabled,
+    address: enabled ? `rtsp://tv:${pin}@10.77.9.21:8554/tv` : null,
+    reason: null,
+    connections: 0,
+    wrong_pins: 0,
+    video_packets,
+    audio_packets: 0,
+    bad_packets: 0,
+    units: 0,
+    broken_units: 0,
+    filled_frames: 0,
+    stale_frames: 0,
+    relays: 0,
+    sound_moves: 0,
   };
 }
 
@@ -3684,47 +3747,6 @@ function mockOutputs() {
   });
 }
 
-// #212: the NDI input "OBS manuál" — `MACHINE (stream)` → `stream`, like
-// the server's `extract_ndi_stream_name`.
-function ndiStreamName(full) {
-  const open = full.indexOf(" (");
-  if (full.endsWith(")") && open >= 0 && full.length - 1 > open + 2) {
-    return full.slice(open + 2, full.length - 1);
-  }
-  return full;
-}
-function ndiInputEnabled() {
-  return settings.ndi_input_enabled === "true";
-}
-// Mirrors `NdiInputStatus`, from the stored settings like the real API.
-function inputBody() {
-  const source = (settings.ndi_input_source || "").trim();
-  return {
-    id: -1,
-    label: "OBS manuál",
-    enabled: ndiInputEnabled(),
-    running: false,
-    connected: false,
-    source,
-    stream: ndiStreamName(source),
-    frames_received: 0,
-    video_repeats: 0,
-    video_drops: 0,
-    no_source_boundaries: 0,
-    unsupported_boundaries: 0,
-    boundaries: 0,
-    resyncs: 0,
-    relatches: 0,
-    connects_pending: 0,
-    last_connect_ms: null,
-    last_close_ms: null,
-    audio_queue_depth: 0,
-    last_frame_size: null,
-    format: null,
-    frame_rate: null,
-    visible_sources: [],
-  };
-}
 // #360: the screen share — mirrors `ShareStatus` (`sp_core::screen_share`)
 // from the mock's one share socket: a hello starts the session, every binary
 // frame is counted by kind (`GET /__mock/share-stats`), a closed socket ends
@@ -3774,6 +3796,7 @@ function shareBody() {
     boundaries: 0,
     resyncs: 0,
     airplay: airplayBody(),
+    rtsp: rtspBody(),
   };
 }
 app.get("/__mock/share-stats", (_req, res) => {
@@ -3787,17 +3810,11 @@ app.post("/__mock/share-reset", (_req, res) => {
 });
 
 app.get("/api/v1/program", (_req, res) => {
-  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
+  res.json({ ...programBody(), share: shareBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
   const source = Number(req.body?.source);
-  if (source === -1) {
-    // #212: the NDI input is a source only while it is enabled with a source.
-    if (!ndiInputEnabled() || (settings.ndi_input_source || "").trim() === "") {
-      res.status(404).send("the NDI input is disabled or has no source");
-      return;
-    }
-  } else if (source === -3) {
+  if (source === -3) {
     // #360: the screen share is a source only while a sharer is connected.
     if (!shareSession) {
       res.status(404).send("nobody shares a screen");
@@ -3813,7 +3830,7 @@ app.post("/api/v1/program/cut", (req, res) => {
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
   // refused (409) and nothing changes.
-  const refusal = source === -1 || source === -2 || source === -3 ? null : cutRefusal(source);
+  const refusal = source === -2 || source === -3 ? null : cutRefusal(source);
   if (refusal !== null) {
     res.status(409).json({ reason: refusal, error: CUT_REFUSAL_TEXT[refusal] });
     return;
@@ -3828,7 +3845,7 @@ app.post("/api/v1/program/cut", (req, res) => {
     };
     if (playingOffAir.delete(source)) broadcastPlaybackState(source, "Playing", "Playing");
   }
-  res.json({ ...programBody(), input: inputBody(), share: shareBody() });
+  res.json({ ...programBody(), share: shareBody() });
 });
 // #147: mirrors `GET /api/v1/program/trace` (`playback::program_trace::
 // TraceAnswer`): the mock runs no SP-program sender, so the trace holds no

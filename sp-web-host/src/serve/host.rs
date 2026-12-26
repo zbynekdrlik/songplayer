@@ -1,6 +1,7 @@
 //! The open pages and SongPlayer's commands on them.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use super::ring;
 use crate::app::Side;
 use crate::trial::{TextVia, cef_version, mouse, press, type_text};
 
+/// `EVENTFLAG_LEFT_MOUSE_BUTTON`: the button is held.
+const LEFT_DOWN: u32 = 1 << 4;
 /// Pictures a second, the most CEF gives.
 const FPS: i32 = 60;
 
@@ -116,8 +119,8 @@ impl Host {
                 css,
             } => self.open(page, &url, view, css),
             Command::Close { page } => {
-                if let Some(host) = self.browser(page).and_then(|b| b.host()) {
-                    host.close_browser(1);
+                if let Some(tab) = self.tab(page) {
+                    close(&tab);
                 }
             }
             Command::Navigate { page, url } => {
@@ -141,6 +144,16 @@ impl Host {
             Command::Input { page, input } => {
                 if let Some(tab) = self.tab(page) {
                     do_input(&tab, &input);
+                }
+            }
+            Command::Watch { page, on } => {
+                if let Some(tab) = self.tab(page) {
+                    tab.watch(on);
+                }
+            }
+            Command::Answer { page, ask, answer } => {
+                if let Some(tab) = self.tab(page) {
+                    tab.answer(ask, answer);
                 }
             }
             Command::Quit => self.quit(),
@@ -213,9 +226,7 @@ impl Host {
             self.end();
         }
         for tab in open {
-            if let Some(host) = tab.browser().and_then(|b| b.host()) {
-                host.close_browser(1);
-            }
+            close(&tab);
         }
     }
 
@@ -253,14 +264,44 @@ impl Side for Host {
     }
 }
 
+/// Close the page, whatever it asks.
+fn close(tab: &Tab) {
+    tab.watch(false);
+    if let Some(host) = tab.browser().and_then(|b| b.host()) {
+        host.close_browser(1);
+    }
+}
+
 /// On CEF's UI thread. SongPlayer has checked the input.
 fn do_input(tab: &Tab, input: &Input) {
     let Some(browser) = tab.browser() else { return };
     let Some(host) = browser.host() else { return };
     let view = tab.view();
     let at = |x: i32, y: i32| mouse(view.to_units(x), view.to_units(y));
+    let held = |x: i32, y: i32| MouseEvent {
+        modifiers: LEFT_DOWN,
+        ..at(x, y)
+    };
     match input {
-        Input::Move { x, y } => host.send_mouse_move_event(Some(&at(*x, *y)), 0),
+        Input::Move { x, y } => {
+            let down = tab.held.load(Ordering::Relaxed) > 0;
+            let event = if down { held(*x, *y) } else { at(*x, *y) };
+            host.send_mouse_move_event(Some(&event), 0);
+        }
+        Input::Press { x, y, count } => {
+            tab.held.store(*count, Ordering::Relaxed);
+            host.set_focus(1);
+            host.send_mouse_move_event(Some(&at(*x, *y)), 0);
+            let (event, count) = (held(*x, *y), i32::from(*count));
+            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, count);
+        }
+        Input::Release { x, y } => {
+            let count = i32::from(tab.held.swap(0, Ordering::Relaxed));
+            if count > 0 {
+                host.send_mouse_move_event(Some(&held(*x, *y)), 0);
+                host.send_mouse_click_event(Some(&at(*x, *y)), MouseButtonType::LEFT, 1, count);
+            }
+        }
         Input::Click { x, y, count } => {
             let (event, count) = (at(*x, *y), i32::from(*count));
             host.set_focus(1);

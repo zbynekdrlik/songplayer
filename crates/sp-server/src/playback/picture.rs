@@ -38,7 +38,7 @@ pub const CPU_MISS_WARN_EVERY_100NS: i64 = 600_000_000;
 /// in a ring slot on the GPU.
 #[derive(Clone)]
 pub enum Picture {
-    /// NV12 in CPU memory (a software decode, the NDI input, a standby
+    /// NV12 in CPU memory (a software decode, the screen share, a standby
     /// black), shared by `Arc` and recycled to the frame pool on its last
     /// drop.
     Cpu(SharedFrame),

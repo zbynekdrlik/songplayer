@@ -78,7 +78,30 @@ $login = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\$user"
 Start-Process $ps -Credential $login -WorkingDirectory $Folder -ArgumentList (Get-Arguments 'raise')
 
 $until = (Get-Date).AddMinutes($(if ($SongPlayer) { 12 } else { 4 }))
-while (-not (Test-Path -LiteralPath $done) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
+# What else the runner did: Windows works for a new account after its first
+# login, and a start of the browser then takes seconds.
+$busy = @()
+$cores = [Environment]::ProcessorCount
+$used = @{}
+$at = [Diagnostics.Stopwatch]::StartNew()
+while (-not (Test-Path -LiteralPath $done) -and (Get-Date) -lt $until) {
+    Start-Sleep -Seconds 1
+    $now = @{}
+    foreach ($p in [Diagnostics.Process]::GetProcesses()) {
+        try { $now["$($p.ProcessName) $($p.Id)"] = $p.TotalProcessorTime.TotalSeconds } catch { continue }
+    }
+    $took = $at.Elapsed.TotalSeconds; $at.Restart()
+    $most = $now.Keys | ForEach-Object { [pscustomobject]@{ Name = $_; Cores = ($now[$_] - [double]$used[$_]) / $took } } |
+        Where-Object { $_.Name -notlike 'Idle *' } | Sort-Object Cores -Descending
+    $all = ($most | Measure-Object Cores -Sum).Sum
+    if ($used.Count -and ($all -gt 0.8 * $cores -or $took -gt 2)) {
+        $names = ($most | Select-Object -First 5 | ForEach-Object { '{0} {1:n1}' -f $_.Name, $_.Cores }) -join ', '
+        $busy += '{0:HH:mm:ss} {1:n1} of {2} cores, {3:n1} s: {4}' -f (Get-Date).ToUniversalTime(), $all, $cores, $took, $names
+    }
+    $used = $now
+}
+Write-Host "seconds in which the runner was busy: $($busy.Count)"
+$busy | Write-Host
 if (Test-Path -LiteralPath $screen) { Get-Content -LiteralPath $screen | Write-Host }
 if (-not (Test-Path -LiteralPath $done)) { throw 'the elevated trial did not end in time' }
 $code = Get-Content -LiteralPath $done

@@ -373,7 +373,7 @@ fn a_source_on_program_that_cannot_play_is_a_problem() {
     };
     let mut slow = row(7);
     slow.degraded_reason = Some("no frames in 10s".to_string());
-    let of = |source, row: &PipelineHealthSnapshot| source_problem(source, Some(row), false);
+    let of = |source, row: &PipelineHealthSnapshot| source_problem(source, Some(row));
     assert_eq!(of(Some(7), &row(7)), None);
     assert_eq!(
         of(Some(7), &failed(2)),
@@ -390,19 +390,16 @@ fn a_source_on_program_that_cannot_play_is_a_problem() {
     );
     assert_eq!(of(Some(8), &slow), None, "another playlist's row");
     assert_eq!(of(None, &slow), None, "nothing on program");
-    assert_eq!(source_problem(Some(7), None, false), None);
+    assert_eq!(source_problem(Some(7), None), None);
 
-    let obs = "Na programe je OBS manuál a jeho NDI vstup nie je pripojený";
-    assert_eq!(source_problem(Some(-1), None, false).as_deref(), Some(obs));
-    assert_eq!(source_problem(Some(-1), None, true), None);
-
+    let lost = "Playlist na programe (SP-7) nedodáva obraz: no frames in 10s";
     let s = status(Facts {
-        source_problem: Some(obs.to_string()),
+        source_problem: Some(lost.to_string()),
         ..facts()
     });
     assert_eq!(
         (s.health, s.problems),
-        (Health::Warn, vec![obs.to_string()])
+        (Health::Warn, vec![lost.to_string()])
     );
 }
 

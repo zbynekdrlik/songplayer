@@ -337,7 +337,9 @@ with `program_ndi_source=gpu`, default `cpu`; P5 deletes the canvas), so
 P3a must keep a ring frame off the canvas: whenever NDI sends the canvas
 (`CpuWhy` `setting` / `no_readback` / `stale` / `settling`), a
 GPU-decoded song would show black on NDI `SP-program` (#279 P3a
-precondition). Tests:
+precondition). Since #425 only `setting` is left of these: under `gpu` a
+boundary with a picture on the card stays on the GPU path, and a missing
+readback repeats the last picture. Tests:
 `program_bus_tests.rs::a_ring_frame_crosses_the_bus_by_arc_and_the_canvas_shows_black`,
 `program_output_tests_max.rs::a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss`.
 
@@ -512,8 +514,8 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   catalog names no scene (#221 ROZHODNUTÉ 6022247729: every consumer takes
   SP-program, so the cut would black them all; `control-api.md` "The cut
   path"). #410 deleted the #213 `remote{…}` block with the facade. Source
-  `-1` is the #212 NDI input "OBS
-  manuál" (404 unless it is enabled with a source) — see `ndi-input.md`.
+  `-1` was the #212 NDI input "OBS
+  manuál"; #415 deleted it (404 like any unknown id).
 - #228: both answers also carry `burn_on`, `burned_boundaries` and
   `on_air_item` (the item the sender last put on the wire); `POST
   /api/v1/program/burn {"on"}` switches the 911014 burn —
@@ -597,7 +599,7 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   the facade's presses, the only publisher of a manual cg OBS scene's
   name.) Tests that do not care pass `None`.
 - `program_on_air::program_scene_name(&OnAir)` is the ONE name resolver:
-  the scene, else "OBS manuál" (`PROGRAM_INPUT_LABEL`) for -1, else none.
+  the scene, else the label of Blank or the screen share, else none.
   It never asks cg OBS.
 - The scene catalog (`playback/scene_catalog.rs`): a scene is a PLAYLIST
   scene when exactly one ACTIVE playlist's `ndi_output_name` equals it,

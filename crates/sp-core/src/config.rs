@@ -34,14 +34,6 @@ pub const SETTING_MIX_SONG_PODKLAD: &str = "mix_song_podklad";
 pub const SETTING_MIX_DUB_VOKALY: &str = "mix_dub_vokaly";
 pub const SETTING_MIX_DUB_PODKLAD: &str = "mix_dub_podklad";
 pub const SETTING_MIX_DUB_DABING: &str = "mix_dub_dabing";
-/// #212 (B3 of EPIC #174): the NDI input "OBS manuál" — one received NDI
-/// source offered to the program bus. `"true"` receives; anything else (or
-/// absent) = off, the default.
-pub const SETTING_NDI_INPUT_ENABLED: &str = "ndi_input_enabled";
-/// #212: the full NDI name of the received source, `"MACHINE (stream)"` (e.g.
-/// cg OBS's manual-scene NDI output). Empty = nothing to receive.
-pub const SETTING_NDI_INPUT_SOURCE: &str = "ndi_input_source";
-
 /// #410: the settings of the deleted #213 remote control (an obs-websocket
 /// 5 subset SongPlayer served on :4456; Companion now uses SongPlayer's HTTP
 /// API, `docs/control-api.md`). V54 deleted their rows; a settings PATCH
@@ -454,12 +446,8 @@ pub fn is_secret_setting(key: &str) -> bool {
     SECRET_SETTINGS.contains(&key) || SECRET_SETTING_SUFFIXES.iter().any(|s| key.ends_with(s))
 }
 
-/// #212: the program-bus source id of the NDI input (playlists are positive
-/// row ids, so a negative id can never collide with one).
-pub const PROGRAM_INPUT_ID: i64 = -1;
-/// #212: the NDI input's label on the dashboard Program control.
-pub const PROGRAM_INPUT_LABEL: &str = "OBS manuál";
-/// #245: the program-bus source id of Blank, SongPlayer's own black: no
+/// #245: the program-bus source id of Blank, SongPlayer's own black
+/// (playlists are positive row ids, so a negative id never meets one): no
 /// source ever offers under it, so the bus fills every boundary with its
 /// standby pair (black + silence).
 pub const PROGRAM_BLANK_ID: i64 = -2;
@@ -535,14 +523,6 @@ mod tests {
         assert_eq!(DEFAULT_VBAN_STREAM_NAME, "sp-program");
     }
 
-    #[test]
-    fn ndi_input_setting_keys_and_program_id() {
-        assert_eq!(SETTING_NDI_INPUT_ENABLED, "ndi_input_enabled");
-        assert_eq!(SETTING_NDI_INPUT_SOURCE, "ndi_input_source");
-        assert_eq!(PROGRAM_INPUT_ID, -1);
-        assert_eq!(PROGRAM_INPUT_LABEL, "OBS manuál");
-    }
-
     /// #245: Blank's id, label and scene match.
     #[test]
     fn blank_is_its_own_source_and_scene() {
@@ -553,7 +533,7 @@ mod tests {
         for scene in ["Blank", "blank", "BLANK"] {
             assert!(is_blank_scene(scene), "{scene}");
         }
-        for scene in ["Blank ", "Blanks", "sp-blank", "", "OBS manuál"] {
+        for scene in ["Blank ", "Blanks", "sp-blank", "", "Zdieľanie NB"] {
             assert!(!is_blank_scene(scene), "{scene:?}");
         }
     }

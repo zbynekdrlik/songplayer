@@ -47,8 +47,8 @@ pub struct ControlFrame {
     pub kind: &'static str,
     /// [`CONTROL_VERSION`].
     pub v: u32,
-    /// The source on program: a playlist id, `-1` OBS manuál, `-2` Blank,
-    /// `-3` Zdieľanie NB; `null` before any.
+    /// The source on program: a playlist id, `-2` Blank, `-3`
+    /// Zdieľanie NB; `null` before any.
     pub source: Option<i64>,
     /// A transition window is running.
     pub fading: bool,

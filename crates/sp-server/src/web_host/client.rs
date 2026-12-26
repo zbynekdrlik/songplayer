@@ -12,18 +12,23 @@
 //! - CEF's files are got as soon as an item is a page ([`prepared`]): on the
 //!   first load the program would wait for 352 MB. That is a background job
 //!   and waits while those are held; a page that is loaded waits for nothing.
-//! - Nothing waits for a hanging host: no word for [`SILENCE`], or a write it
-//!   does not take in that time, ends it. The next one starts after the wait
-//!   of the ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
+//! - Nothing waits for a hanging host: no word for [`SILENCE`]
+//!   ([`FIRST_PAGE_WAIT`] before its first page came), or a write it does not
+//!   take in that time, ends it. The next one starts after the wait of the
+//!   ASIO host (`audio_host::restart`: 2, 10, 30, 60 s).
 //! - An address is never logged: it can hold a room's password.
 
+use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::stream::{self, FuturesUnordered, StreamExt};
 use sp_core::web_page::WebPage;
+use sp_web::ask::Answer;
+#[cfg(test)]
+use sp_web::ask::Question;
 use sp_web::bundle::NoBundle;
 use sp_web::protocol::{
     Command, Event, FromHost, Input, PROTOCOL, Page, WireError, read_from_host, write,
@@ -36,19 +41,28 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, tim
 use tracing::{info, warn};
 
 use super::feed::{Feed, SharedTexture, TextureSet};
+use super::files::{self, Slot};
 use super::launch::{Setup, Tries};
-use super::pages::{Do, Failure, Full, NoHand, PageStatus, Pages, Refused, Why};
+use super::pages::{
+    Asked, Do, Failure, Full, Marked, NoHand, NoSlot, PageStatus, Pages, Refused, Why,
+};
 use super::proxy::{Guests, Proxy};
+use super::sign_out::Waiting;
 use super::stored;
 use super::view::Eyes;
 use crate::audio_host::restart::after_host_end;
 use crate::background_hold::{self, Job};
 use crate::presentation::web_address::{AddressError, Network, check};
+use crate::video_upgrade::disk::free_bytes;
 
 /// A host that says nothing for this long hangs.
 pub const SILENCE: Duration = Duration::from_secs(3);
 /// From the start of its process to the running browser.
 pub const HELLO_WAIT: Duration = Duration::from_secs(60);
+/// The same for a running browser whose first page did not come yet: a new
+/// profile kept one silent for over 3 s on a busy PC, nothing of it is on the
+/// program, and a new start only takes longer.
+pub const FIRST_PAGE_WAIT: Duration = Duration::from_secs(15);
 /// How long a host may take to close its pages (it gives them 3 s), write the
 /// logins and end.
 const QUIT_WAIT: Duration = Duration::from_secs(6);
@@ -95,6 +109,9 @@ pub struct WebHost {
     origin: Instant,
     /// The thread of the operator's views ([`WebHost::eyes`]).
     eyes: Mutex<Weak<Eyes>>,
+    /// Where the files for the pages are; the host may read them there.
+    files: OnceLock<PathBuf>,
+    signing_out: Mutex<Waiting>,
 }
 
 impl Default for WebHost {
@@ -108,6 +125,8 @@ impl Default for WebHost {
             wake: Notify::new(),
             origin: Instant::now(),
             eyes: Mutex::default(),
+            files: OnceLock::new(),
+            signing_out: Mutex::default(),
         }
     }
 }
@@ -119,6 +138,17 @@ impl WebHost {
 
     pub(super) fn views(&self) -> MutexGuard<'_, Weak<Eyes>> {
         self.eyes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn signing_out(&self) -> MutexGuard<'_, Waiting> {
+        self.signing_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Let the task look what there is to do.
+    pub(super) fn wake(&self) {
+        self.wake.notify_one();
     }
 
     /// Whether a page plays in this presentation.
@@ -158,6 +188,7 @@ impl WebHost {
             host: self.clone(),
             page: id,
             broken: true,
+            pressed: false,
         })
     }
 
@@ -183,6 +214,25 @@ impl WebHost {
         self.pages(|p, _| p.close(id));
     }
 
+    /// What a host says of page `id`, whose opening is the first one.
+    #[cfg(test)]
+    pub(crate) fn mark_for_test(&self, id: i64, text: &str) {
+        let page = Page { id, run: 1 };
+        self.pages(|p, _| p.marked(page, text, false));
+    }
+
+    /// Page `id`, whose opening is the first one, asks its question `ask`.
+    #[cfg(test)]
+    pub(crate) fn ask_for_test(&self, id: i64, ask: u64, question: Question) {
+        let page = Page { id, run: 1 };
+        self.pages(|p, _| p.asked(page, ask, "a.sk".to_string(), question));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn question_for_test(&self, id: i64) -> Option<Arc<Asked>> {
+        self.lock().pages.question(id)
+    }
+
     /// The feed of a loaded page.
     pub fn feed(&self, id: i64) -> Option<Arc<Feed>> {
         self.lock().pages.feed(id)
@@ -191,6 +241,27 @@ impl WebHost {
     /// Click, scroll, type, go back or load again.
     pub fn input(&self, id: i64, input: Input) -> Result<(), Refused> {
         self.pages(|p, now| p.input(id, input, now))
+    }
+
+    /// The files for the pages go to `dir`; what is there is deleted. Before
+    /// the first page is loaded.
+    pub fn files_in(&self, dir: PathBuf) {
+        files::empty(&dir);
+        let _ = self.files.set(dir);
+    }
+
+    /// A place for a file that answers question `ask` of page `id`.
+    pub fn file_slot(&self, id: i64, ask: u64, name: &str) -> Result<Slot, NoSlot> {
+        let dir = self.files.get().ok_or(NoSlot::NotAsked)?;
+        if !files::has_room(free_bytes(dir)) {
+            return Err(NoSlot::NoRoom);
+        }
+        self.lock().pages.file_slot(id, ask, dir, name)
+    }
+
+    /// The file is written. `false`: its question is over meanwhile.
+    pub fn file_came(&self, id: i64, ask: u64, slot: &Slot) -> bool {
+        self.lock().pages.file_came(id, ask, slot)
     }
 
     pub fn status(&self) -> Status {
@@ -218,9 +289,43 @@ pub struct InHand {
     host: Arc<WebHost>,
     pub page: i64,
     broken: bool,
+    /// This view holds the mouse button down.
+    pressed: bool,
 }
 
 impl InHand {
+    /// As [`WebHost::input`]; a button it presses is let go when it ends.
+    pub fn input(&mut self, input: Input) -> Result<(), Refused> {
+        let (down, up) = (
+            matches!(input, Input::Press { .. }),
+            matches!(input, Input::Release { .. }),
+        );
+        let done = self.host.input(self.page, input);
+        self.pressed = (self.pressed || (down && done.is_ok())) && !(up && done.is_ok());
+        done
+    }
+
+    /// What the page asks now.
+    pub fn question(&self) -> Option<Arc<Asked>> {
+        self.host.lock().pages.question(self.page)
+    }
+
+    /// Answer question `number`; `false` when it is over or not answered so.
+    pub fn answer(&self, number: u64, answer: Answer) -> bool {
+        self.host.pages(|p, _| p.answer(self.page, number, answer))
+    }
+
+    /// Answer question `number` with the files that came for it.
+    pub fn answer_files(&self, number: u64, files: &[u32]) -> bool {
+        let answer = |p: &mut Pages, _| p.answer_files(self.page, number, files);
+        self.host.pages(answer)
+    }
+
+    /// The page's marked text, when it changed since `number`.
+    pub fn mark_since(&self, number: u64) -> Option<Marked> {
+        self.host.lock().pages.mark_since(self.page, number)
+    }
+
     /// The view was closed: nobody joins again.
     pub fn given_back(mut self) {
         self.broken = false;
@@ -229,8 +334,13 @@ impl InHand {
 
 impl Drop for InHand {
     fn drop(&mut self) {
-        let (page, broken) = (self.page, self.broken);
-        self.host.pages(|p, now| p.view_closed(page, broken, now));
+        let (page, broken, pressed) = (self.page, self.broken, self.pressed);
+        self.host.pages(|p, now| {
+            if pressed {
+                p.let_go(page);
+            }
+            p.view_closed(page, broken, now);
+        });
     }
 }
 
@@ -276,6 +386,8 @@ enum End {
     Idle,
     /// SongPlayer ends.
     Shutdown,
+    /// To delete the logins ([`super::sign_out`]).
+    SignOut,
     Failed(String),
 }
 
@@ -324,6 +436,8 @@ struct Session<'a, W, P> {
     proxy: Proxy,
     reading_store: bool,
     hello: bool,
+    /// Whether a page of this host came.
+    page_came: bool,
 }
 
 impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
@@ -407,7 +521,10 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
             }
             Event::Alive => {}
             Event::Loading { page } => pages(&mut |p, now| p.loading(page, now)),
-            Event::Committed { page } => pages(&mut |p, now| p.committed(page, now)),
+            Event::Committed { page } => {
+                pages(&mut |p, now| p.committed(page, now));
+                self.page_came = true;
+            }
             Event::Loaded { page, status } => {
                 info!(page = page.id, status, "web host: a page is there");
                 pages(&mut |p, now| p.loaded(page, status, now));
@@ -455,6 +572,21 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
                     feed.picture(picture);
                 }
             }
+            Event::Marked { page, text, cut } => {
+                self.host.lock().pages.marked(page, &text, cut);
+            }
+            Event::Asked {
+                page,
+                ask,
+                server,
+                question,
+            } => {
+                let kind = question.kind();
+                if self.host.pages(|p, _| p.asked(page, ask, server, question)) {
+                    info!(page = page.id, kind, "web host: a page asks its view");
+                }
+            }
+            Event::AskOver { page, ask } => pages(&mut |p, _| p.ask_over(page, ask)),
             Event::Refused { page, what } => {
                 info!(page = page.id, what, "web host: a page did not get this");
             }
@@ -507,6 +639,7 @@ where
         proxy,
         reading_store: false,
         hello: false,
+        page_came: false,
     };
     let own = match network.own() {
         Ok(own) => own,
@@ -553,7 +686,11 @@ where
                 Ok(())
             }
             _ = tick.tick() => {
-                let most = if session.hello { SILENCE } else { HELLO_WAIT };
+                let most = match (session.hello, session.page_came) {
+                    (false, _) => HELLO_WAIT,
+                    (true, false) => FIRST_PAGE_WAIT,
+                    (true, true) => SILENCE,
+                };
                 if heard.elapsed() >= most {
                     Err(format!("the host said nothing for {} s", most.as_secs()))
                 } else {
@@ -565,6 +702,9 @@ where
         };
         if let Err(e) = step {
             return End::Failed(e);
+        }
+        if host.wants_sign_out() {
+            break End::SignOut;
         }
         if !host.wants_host() {
             break End::Idle;
@@ -625,10 +765,22 @@ async fn prepared<L: Launch>(
     tries.again()
 }
 
-/// Get CEF; the pages that wait for it say so meanwhile.
+/// Get CEF; the pages that wait for it say so meanwhile. That can take
+/// minutes and no host runs, so logins are deleted meanwhile too.
 async fn get_cef<L: Launch>(host: &WebHost, launch: &mut L) -> Result<(), NoBundle> {
     host.lock().pages.getting(true);
-    let got = launch.get_cef().await;
+    let profile = launch.setup().profile;
+    let got = {
+        let mut got = pin!(launch.get_cef());
+        loop {
+            tokio::select! {
+                got = &mut got => break got,
+                _ = host.wake.notified() => host.delete_logins(&profile).await,
+            }
+        }
+    };
+    // It took wake-ups that were not for it.
+    host.wake.notify_one();
     host.lock().pages.getting(false);
     got
 }
@@ -676,6 +828,7 @@ pub async fn run<L: Launch>(
     let mut prepare = Some(Instant::now());
     let (mut ahead, mut wanted) = (Tries::default(), Tries::default());
     loop {
+        host.delete_logins(&launch.setup().profile).await;
         while !host.wants_host() {
             if prepare.is_some_and(|at| Instant::now() >= at) {
                 prepare = tokio::select! {
@@ -685,7 +838,9 @@ pub async fn run<L: Launch>(
             }
             host.set_host(idle(launch.has_cef(), [&wanted, &ahead]));
             tokio::select! {
-                _ = host.wake.notified() => {}
+                _ = host.wake.notified() => {
+                    host.delete_logins(&launch.setup().profile).await;
+                }
                 () = async { sleep_until(prepare.unwrap_or_else(Instant::now)).await },
                     if prepare.is_some() => {}
                 _ = shutdown.recv() => return,
@@ -717,7 +872,7 @@ pub async fn run<L: Launch>(
         };
         let why = match &end {
             End::Failed(reason) => Some(reason.clone()),
-            End::Idle | End::Shutdown => None,
+            End::Idle | End::Shutdown | End::SignOut => None,
         };
         let now = host.now_ms();
         host.lock().pages.host_ended(why, now);
@@ -726,6 +881,10 @@ pub async fn run<L: Launch>(
             End::Idle => {
                 info!("web host: no page is loaded - ended");
                 failures = 0;
+                continue;
+            }
+            End::SignOut => {
+                host.lock().pages.signed_out(now);
                 continue;
             }
             End::Failed(reason) => reason,
@@ -739,8 +898,14 @@ pub async fn run<L: Launch>(
             "web host: it is started again"
         );
         host.set_host(HostState::Waiting { reason });
+        let rested = async {
+            while !host.wants_sign_out() {
+                host.wake.notified().await;
+            }
+        };
         tokio::select! {
             () = sleep(wait) => {}
+            () = rested => {}
             _ = shutdown.recv() => return,
         }
     }
@@ -759,5 +924,8 @@ fn rest_after(failures: u32, ran: Duration) -> (u32, Duration) {
 }
 
 #[cfg(test)]
+#[path = "client_browser_tests.rs"]
+mod browser_tests;
+#[cfg(test)]
 #[path = "client_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -35,6 +35,9 @@ use crate::network::{Net, unasked};
 use crate::picture::Eye;
 use crate::server::{Server, Trap};
 
+#[path = "browser.rs"]
+mod browser;
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const BLUE: [u8; 3] = [0x20, 0x60, 0xc0];
 const GREEN: [u8; 3] = [0x00, 0xa0, 0x40];
@@ -76,6 +79,8 @@ struct Test {
     /// The host was seen to wait after a failure.
     waited: Cell<bool>,
     eye: Eye,
+    /// Where the files given to pages are.
+    uploads: PathBuf,
 }
 
 fn close(a: [u8; 3], b: [u8; 3]) -> bool {
@@ -754,6 +759,8 @@ async fn started(
         ..Files::new(Path::new("MediaPlayer.exe"), args.tools.clone(), &args.out)
     };
     let web = Arc::<WebHost>::default();
+    let uploads = std::path::absolute(&files.uploads).map_err(|e| e.to_string())?;
+    web.files_in(uploads.clone());
     let (end, shutdown) = broadcast::channel(1);
     let task = tokio::spawn(client::run(
         web.clone(),
@@ -771,6 +778,7 @@ async fn started(
         failed: Vec::new(),
         waited: Cell::new(false),
         eye: Eye::default(),
+        uploads,
     };
     Ok((test, end, task))
 }
@@ -810,6 +818,7 @@ pub async fn run() -> Result<(), String> {
     t.live().await?;
     t.hand().await?;
     t.even().await?;
+    t.whole_browser().await?;
     t.no_page().await?;
     t.slow_and_refused().await?;
     t.network().await?;

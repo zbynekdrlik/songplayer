@@ -1,7 +1,7 @@
 //! #357: the process's NDI handles and the `ndi-runtime` supervisor thread
 //! (design comment 7857136813).
 //!
-//! [`open`] opens the NDI library once ([`NdiShared`]: the library, the
+//! [`super::open`] opens the NDI library once ([`NdiShared`]: the library, the
 //! [`NdiLink`] every holder follows, and the supervisor's
 //! [`RuntimeControl`]). [`spawn_supervisor`] starts the `ndi-runtime`
 //! thread: its first step starts the process's first span at once, on
@@ -25,6 +25,7 @@ use sp_ndi::{NdiLib, NdiRuntime};
 use tracing::{info, warn};
 
 use super::link::NdiLink;
+use super::open::LibraryStatus;
 use super::step::{self, Step};
 
 /// The supervisor's state, served by the route (and `ndi.runtime`).
@@ -45,6 +46,8 @@ pub struct RuntimeStatus {
     /// The PC's IPv4 addresses read right before the current span started:
     /// what the runtime could bind.
     pub bound: Vec<Ipv4Addr>,
+    /// #423: the library in use.
+    pub library: LibraryStatus,
 }
 
 struct Control {
@@ -174,22 +177,17 @@ pub fn supervise<R>(
             // many, never one too few.
             let bound = read().unwrap_or_default();
             control.update(|s| s.bound = bound.into_iter().collect());
-            start()
+            // Counted as it happens: the status says why there is no span.
+            start().inspect_err(|_| control.update(|s| s.start_failures += 1))
         };
         let outcome = step::reinit(link, start_read, &mut ports_free, &mut sleep);
-        let Step::Published {
-            epoch,
-            start_failures,
-            ..
-        } = outcome
-        else {
+        let Step::Published { epoch, .. } = outcome else {
             break;
         };
         let gap_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         control.update(|s| {
             s.state = "running";
             s.epoch = epoch;
-            s.start_failures += u64::from(start_failures);
             if !first {
                 s.reinits += 1;
                 s.last_gap_ms = Some(gap_ms);
@@ -215,30 +213,24 @@ pub struct NdiShared {
 
 static INSTALLED: OnceLock<Arc<NdiShared>> = OnceLock::new();
 
-/// Open the NDI library (no span yet: [`spawn_supervisor`] starts it);
-/// `None` without the NDI runtime. The first one opened is the process's
-/// ([`installed`], the route's way to the supervisor).
-#[cfg_attr(test, mutants::skip)] // needs the NDI runtime (never on Linux CI)
-pub fn open() -> Option<Arc<NdiShared>> {
-    match NdiLib::open() {
-        Ok(lib) => {
-            info!("NDI library opened — the ndi-runtime supervisor starts its span (#357)");
-            let shared = Arc::new(NdiShared {
-                link: Arc::new(NdiLink::new()),
-                control: RuntimeControl::new(),
-                lib: Arc::new(lib),
-            });
-            let _ = INSTALLED.set(shared.clone());
-            Some(shared)
-        }
-        Err(e) => {
-            warn!(%e, "NDI SDK not available — no SP-program, no NDI input");
-            None
-        }
+impl NdiShared {
+    /// The opened library as the process's one ([`installed`], the route's way
+    /// to the supervisor); no span yet: [`spawn_supervisor`] starts it.
+    #[cfg_attr(test, mutants::skip)] // needs the NDI runtime (never on Linux CI)
+    pub fn install(lib: NdiLib, library: LibraryStatus) -> Arc<Self> {
+        let control = RuntimeControl::new();
+        control.update(|s| s.library = library);
+        let shared = Arc::new(NdiShared {
+            link: Arc::new(NdiLink::new()),
+            control,
+            lib: Arc::new(lib),
+        });
+        let _ = INSTALLED.set(shared.clone());
+        shared
     }
 }
 
-/// The process's NDI, once [`open`]ed.
+/// The process's NDI, once [`NdiShared::install`]ed.
 #[cfg_attr(test, mutants::skip)] // set only with the NDI runtime: `None` in every test
 pub fn installed() -> Option<&'static Arc<NdiShared>> {
     INSTALLED.get()

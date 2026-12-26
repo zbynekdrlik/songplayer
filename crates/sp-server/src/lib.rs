@@ -391,13 +391,8 @@ pub async fn start(
     // 5. Tools manager
     let tools_dir = config.cache_dir.join("tools");
     let tools_mgr = downloader::tools::ToolsManager::new(tools_dir.clone());
-    let share = program_bus.share().clone(); // #364: the AirPlay receiver
-    screen_share::airplay::task::spawn(
-        pool.clone(),
-        share,
-        tools_dir.clone(),
-        shutdown_tx.subscribe(),
-    );
+    let share = program_bus.share().clone(); // #364: phones cast to it
+    screen_share::phone::spawn(&pool, share, tools_dir.clone(), &shutdown_tx);
 
     web_host::spawn(
         state.web_host.clone(),
@@ -739,6 +734,7 @@ pub async fn start(
         presenter_client,
         ndi_health_registry,
     });
+    engine.open_ndi().await; // #423: the library the setting names
     // Inject the shared dantesync clock-health handle into every health snapshot (#146).
     engine.set_clock_health(clock_health);
     // #15 part 2: share the preview registry BEFORE pipelines spawn (each

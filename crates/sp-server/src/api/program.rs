@@ -6,11 +6,8 @@
 //!   that playlist's output on the boundary after next (frame-accurate, see
 //!   `playback::program_bus`). `404` for an unknown playlist. The selection is
 //!   persisted first (setting `program_source`) and restored at startup.
-//!   `{"source": -1}` (`PROGRAM_INPUT_ID`) cuts to the #212 NDI input "OBS
-//!   manuál" — accepted only while it is a source (`ndi_input_enabled` with a
-//!   non-empty `ndi_input_source`), else `404`. `{"source": -2}`
-//!   (`PROGRAM_BLANK_ID`, #245) cuts to Blank, SongPlayer's own black:
-//!   always accepted. `{"source": -3}` (`PROGRAM_SHARE_ID`, #360) cuts to
+//!   `{"source": -2}` (`PROGRAM_BLANK_ID`, #245) cuts to Blank, SongPlayer's
+//!   own black: always accepted. `{"source": -3}` (`PROGRAM_SHARE_ID`, #360) cuts to
 //!   the notebook screen share "Zdieľanie NB" — only while a sharer is
 //!   connected (`share.connected`), else `404`.
 //!   #221 L4a: the cut goes through the ONE switch path
@@ -28,9 +25,7 @@
 //! blocks sent / dropped, and a VBAN entry's #210 telemetry under `vban` —
 //! the top-level `vban` block is gone), `audio_network_rate` and
 //! `outputs_problems` (stored entries this version could not run);
-//! `input`,
-//! the #212 NDI input's (`playback::ndi_input::NdiInputStatus`; #410 deleted
-//! the #213 remote control's `remote` block), and `degraded_reason` (#221
+//! `share`, the screen share's (#360), and `degraded_reason` (#221
 //! B4 step 6: "no NDI receiver on SP-program" while a source is on program
 //! and nothing receives `SP-program`, `ndi_health_expect`). The program
 //! state itself carries `transition` (#215): the transition the next cut
@@ -78,14 +73,13 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID, PROGRAM_SHARE_ID};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_SHARE_ID};
 use sp_core::screen_share::ShareStatus;
 
 use crate::AppState;
 use crate::playback::audio_out::OutputStatus;
 use crate::playback::ndi_feed::{self, NdiStatus};
 use crate::playback::ndi_health_expect::program_degraded_reason;
-use crate::playback::ndi_input::{InputSettings, NdiInputStatus, load_input_settings};
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
 use crate::playback::program_item::ItemStatus;
 use crate::playback::program_max::{GpuStatus, MaxStatus};
@@ -96,7 +90,8 @@ use crate::playback::wallclock::utc_now_100ns;
 /// Body of `POST /api/v1/program/cut`.
 #[derive(Debug, Deserialize)]
 pub struct CutRequest {
-    /// The playlist whose output goes on program, or `-1` for the NDI input.
+    /// The playlist whose output goes on program, `-2` Blank or `-3` the
+    /// screen share.
     pub source: i64,
 }
 
@@ -109,8 +104,8 @@ pub struct CutRefusedBody {
     pub error: &'static str,
 }
 
-/// The body of both program routes: the program state + the audio outputs
-/// and NDI input telemetry, and SP-program's receiver expectation.
+/// The body of both program routes: the program state + the audio outputs'
+/// and the screen share's telemetry, and SP-program's receiver expectation.
 #[derive(Debug, Serialize)]
 pub struct ProgramResponse {
     #[serde(flatten)]
@@ -127,7 +122,6 @@ pub struct ProgramResponse {
     pub audio_network_rate: u32,
     /// #233: stored entries this version could not run (named, skipped).
     pub outputs_problems: Vec<String>,
-    pub input: NdiInputStatus,
     /// #360: the notebook screen share (source `-3`).
     pub share: ShareStatus,
     pub max: MaxStatus,
@@ -205,16 +199,10 @@ pub struct QuiesceAnswer {
     pub state: String,
 }
 
-/// The STORED settings the telemetry blocks report next to their live state.
-struct StoredSettings {
-    input: InputSettings,
-}
-
 impl ProgramResponse {
     fn new(
         bus: &ProgramBus,
         program: ProgramStatus,
-        stored: &StoredSettings,
         cut_refused: Option<Vec<RefusedSource>>,
         on_air_item: Option<OnAirItem>,
     ) -> Self {
@@ -228,7 +216,6 @@ impl ProgramResponse {
             outputs: bus.outputs().status(),
             audio_network_rate: bus.outputs().network_rate(),
             outputs_problems: bus.outputs().problems(),
-            input: bus.input().status(&stored.input),
             share: bus.share().status(),
             max: bus.max().status(),
             ndi: NdiAnswer {
@@ -287,30 +274,12 @@ async fn cut_refused(state: &AppState) -> Option<Vec<RefusedSource>> {
         .ok()
 }
 
-/// The STORED input settings (a save shows at once; the settings task
-/// applies them within its 5 s poll). An unreadable setting reads as
-/// disabled.
-async fn stored_settings(state: &AppState) -> StoredSettings {
-    let input = load_input_settings(&state.pool).await.unwrap_or_else(|e| {
-        warn!(%e, "program: reading the NDI input settings failed");
-        InputSettings::default()
-    });
-    StoredSettings { input }
-}
-
 /// `GET /api/v1/program`.
 pub async fn get_program(State(state): State<AppState>) -> Json<ProgramResponse> {
-    let stored = stored_settings(&state).await;
     let refused = cut_refused(&state).await;
     let item = on_air_item(&state).await;
     let bus = &state.program_bus;
-    Json(ProgramResponse::new(
-        bus,
-        bus.status(),
-        &stored,
-        refused,
-        item,
-    ))
+    Json(ProgramResponse::new(bus, bus.status(), refused, item))
 }
 
 /// `POST /api/v1/program/burn {"on": bool}` (#228): turn the 911014 burn on
@@ -381,7 +350,7 @@ pub async fn post_spout_quiesce(
 }
 
 /// `POST /api/v1/program/cut` — `200` + the new program state, `404` for an
-/// unknown playlist or an NDI input that is disabled or has no source, `409`
+/// unknown source or a screen share nobody is connected to, `409`
 /// for a playlist that is inactive or whose catalog names no scene (#221
 /// ROZHODNUTÉ 6022247729), `500` when the playlists cannot be read or the
 /// selection cannot be persisted (then nothing is cut). #221 L4a: through
@@ -390,16 +359,7 @@ pub async fn post_program_cut(
     State(state): State<AppState>,
     Json(body): Json<CutRequest>,
 ) -> Response {
-    let stored = stored_settings(&state).await;
-    if body.source == PROGRAM_INPUT_ID {
-        if !stored.input.active() {
-            return (
-                StatusCode::NOT_FOUND,
-                "the NDI input is disabled or has no source",
-            )
-                .into_response();
-        }
-    } else if body.source == PROGRAM_SHARE_ID {
+    if body.source == PROGRAM_SHARE_ID {
         // #360: only while a sharer is connected.
         if !state.program_bus.share().status().is_source() {
             return (StatusCode::NOT_FOUND, "nobody shares a screen").into_response();
@@ -438,7 +398,7 @@ pub async fn post_program_cut(
     );
     let refused = cut_refused(&state).await;
     let item = on_air_item(&state).await;
-    Json(ProgramResponse::new(bus, status, &stored, refused, item)).into_response()
+    Json(ProgramResponse::new(bus, status, refused, item)).into_response()
 }
 
 /// The query of `GET /api/v1/program/trace` (#147), as text: parsed by

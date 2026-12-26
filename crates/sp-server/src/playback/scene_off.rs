@@ -200,7 +200,7 @@ impl PlaybackEngine {
 
     /// The scene-go-off half of `handle_scene_change` (the authority's OFF):
     /// pause, unless the program bus holds the playlist through a
-    /// transition. An OFF that leaves NO wall owner ("OBS manuál" on
+    /// transition. An OFF that leaves NO wall owner (Blank on
     /// program) first blanks the stage display: nobody writes it any more
     /// (ROZHODNUTÉ 6002459249), so the last owner's line would stay — also
     /// when this playlist's scene was never on program (a press and a cut

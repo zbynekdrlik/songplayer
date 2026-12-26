@@ -13,7 +13,7 @@
 //!   UxPlay stamps each buffer with its phone-clock time
 //!   (`scripts/uxplay/patches/0001-…`), and both payloaders send that time
 //!   as it is (`timestamp-offset=0 perfect-rtptime=false`: RTP time = phone
-//!   time × rate mod 2^32), the one clock [`Feed`](super::feed::Feed) puts
+//!   time × rate mod 2^32), the one clock [`Feed`](crate::screen_share::phone::feed::Feed) puts
 //!   picture and sound on.
 //! - **Environment** ([`uxplay_env`]): the bundle's own `bin` first on
 //!   `PATH`, GStreamer's plugin dir, scanner and registry inside the bundle

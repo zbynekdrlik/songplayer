@@ -1,6 +1,6 @@
 //! OBS WebSocket v5 client: SongPlayer's ONE connection to cg OBS.
 //!
-//! #221 L6: cg OBS is only the NDI input "OBS manuál" now, so this client
+//! #221 L6: cg OBS carries no program any more, so this client
 //! no longer tracks its program scene or its transition (the scene
 //! detection, the ~2 s scene poll, the published `ObsSnapshot` and the
 //! transition reader are deleted). It carries:

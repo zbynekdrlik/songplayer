@@ -598,7 +598,7 @@ first capped job, and logs
   sender per playlist) emitted on the same 33.3 ms boundary, so one slow
   sender delayed every other output's video and audio send. Since #221 lane
   3 `SP-program` is the only sender; the per-handle locks still keep its
-  calls independent of the NDI input's receive handles (`ndi-input.md`).
+  calls independent of an NDI item's receive handles (`ndi-receive.md`).
 - **Map lock.** The map is now `HandleTable<RealHandleState>`: an `RwLock`
   over `usize → Arc<Mutex<Option<T>>>`. The map lock is held ONLY to insert,
   remove, or clone one handle's `Arc`, never across an SDK call.

@@ -198,7 +198,7 @@ test.describe("program transition post-deploy verification (#347)", () => {
       expect([...d.failures, ...transitionFailures(d.samples, read)], "the cut's crossfade").toEqual([]);
     } finally {
       recording = false;
-      // The program back where it was (a playlist, OBS manuál or Blank).
+      // The program back where it was (a playlist or Blank).
       let restoreError: unknown = null;
       if (original !== null) {
         try {

@@ -101,7 +101,7 @@ async fn a_refused_page_stores_nothing() {
             json!({"url": "http://127.0.0.1:8920/"}),
             WebPageError::ThisPc,
         ),
-        (json!({"url": ADDRESS, "width": 1922}), WebPageError::Size),
+        (json!({"url": ADDRESS, "width": 2562}), WebPageError::Size),
         (
             json!({"url": ADDRESS, "zoom_percent": 501}),
             WebPageError::Zoom,

@@ -61,7 +61,8 @@ const READER = path.resolve(__dirname, "..", "scripts", "wall_frames.py");
 const WALL_BRIDGE = process.env.SP_WALL_BRIDGE_URL || "http://127.0.0.1:8930";
 /** SongPlayer's own sender, the picture Arena reads. */
 const INPUT_SENDER = "SP-program-MAX";
-/** Arena renders on the primary display's 60.000 Hz (`gpu-max.md`). */
+/** The primary display's 60.000 Hz, Arena's own rate too when it loses no
+ *  refresh (`gpu-max.md`). */
 const REFRESH_HZ = "60";
 /** Seconds captured per clip: ~1200 boundaries, 4× the reader's floor. */
 const TAKE_S = 40;
@@ -333,8 +334,14 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       const onArenasClock = (await program(request)).max?.arena?.grid === "arena";
       const senderFrom = Date.now();
       const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
+      const arena = (await program(request)).max?.arena;
+      const arenaPeriodNs =
+        onArenasClock && arena?.grid === "arena" ? arena.period_ns : null;
+      console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns`);
       logTake(`${clip.name} sender`, input);
-      failures.push(...wallFramesFailures(`${clip.name} sender`, input.code, input.report));
+      failures.push(
+        ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, arenaPeriodNs),
+      );
       const senderTo = Date.now();
       const during = await takeWindows(senderFrom, senderTo);
       if (typeof during !== "string") {

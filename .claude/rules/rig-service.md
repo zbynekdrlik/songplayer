@@ -59,8 +59,7 @@ does not cover goes to dcontroller as a ticket, never a shape of our own.
   `bad` is judged from it.
 - A program that goes out can still be black: `source_problem` reads the
   on-air playlist's own health row (`open_failures.count` from
-  `failure_backoff::FIRST_PAUSED`, so a try under way does not hide it) and
-  the NDI input.
+  `failure_backoff::FIRST_PAUSED`, so a try under way does not hide it).
 - `machine.addresses` come from the LAN leg's and the Dante guard's subnets,
   never "all but loopback": dcontroller joins to the machine whatever it
   reads at one of them.

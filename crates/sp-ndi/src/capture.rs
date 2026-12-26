@@ -4,7 +4,7 @@
 //!
 //! `receive.rs` pulls through the SDK's FrameSync, which resamples the sound
 //! and repeats or drops pictures to fit the caller's clock. That is right for
-//! the NDI input and wrong for a measurement, so nothing here uses it.
+//! an item that plays and wrong for a measurement, so nothing here uses it.
 //!
 //! The entry points are resolved only when [`NdiCapture::connect`] is called:
 //! SongPlayer itself never needs them. Signatures and enum values are from the

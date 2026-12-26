@@ -80,11 +80,10 @@ sender, and its 48 kHz INT24 bytes are #210's.
     first (`program_output_tests_order.rs` unchanged);
   - outside a fade SongPlayer's own playlists are at or under the ceiling,
     so it is at rest and their blocks pass bit for bit. A hotter block IS
-    limited outside a fade too: the NDI input "OBS manuál" forwards cg
-    OBS's audio as it comes, so a feed peaking over 0.98 now goes out at
-    the ceiling (0.98–1.0 used to pass, over 1.0 VBAN clamped it). That
+    limited outside a fade too: the sound of a computer over NDI (an item's
+    gain can raise it) that peaks over 0.98 goes out at the ceiling. That
     engagement shows on no counter (`MixRun::limited` outside a fade run is
-    dropped); read cg OBS's own meters;
+    dropped);
   - the fade's INFO line (`program transition: the fade's mixed boundaries
     went out`) carries `limited_frames` (`MixRun::limited`): the frames it
     scaled while the run went out, the boundary that ended it included.
@@ -124,10 +123,10 @@ sender, and its 48 kHz INT24 bytes are #210's.
   whole life (#210 part 2, `mmcss::join_pro_audio`; below), with the 1 ms
   multimedia timer. When MMCSS refuses it, it falls back to
   `THREAD_PRIORITY_TIME_CRITICAL` (`mmcss::raise_thread_priority`, shared
-  with the NDI input; #221 lane 3 moved it out of the deleted
+  with the screen share; #221 lane 3 moved it out of the deleted
   `pipeline_audio.rs`).
 - Clock: its own `WallClock`, ticked through `program_output::BoundaryTicker`
-  once per boundary passed (`WallVbanClock::slewing`; the NDI input uses
+  once per boundary passed (`WallVbanClock::slewing`; the screen share uses
   `WallVbanClock::new`, which follows its wall). `run_vban_loop` reads the clock on
   EVERY pass, also for a block it does not send (disabled, no target) and on an
   idle wake every 100 ms (`VBAN_IDLE_WAIT`, under the 8-tick cap). If it did

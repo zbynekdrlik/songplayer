@@ -31,10 +31,10 @@ pub async fn persist_and_cut(
 
 /// Restore the persisted program source into `bus` (startup). Returns the
 /// restored source id; a missing or unreadable setting leaves the program on
-/// its standby pair. The #212 NDI input (`PROGRAM_INPUT_ID`) is restored only
-/// while it is active (enabled with a source) — otherwise it is not a source.
-/// #221: published as on air with the playlist's catalog scene
-/// (`scene_catalog::scene_of_source`; none for the input).
+/// its standby pair, and so does an id that is neither a playlist's nor
+/// Blank's: the screen share (#360: nobody shares at a start) or no source at
+/// all. #221: published as on air with the playlist's catalog scene
+/// (`scene_catalog::scene_of_source`).
 pub async fn restore_selected_source(pool: &SqlitePool, bus: &ProgramBus) -> Option<i64> {
     let raw = match crate::db::models::get_setting(pool, SETTING_PROGRAM_SOURCE).await {
         Ok(v) => v?,
@@ -50,18 +50,10 @@ pub async fn restore_selected_source(pool: &SqlitePool, bus: &ProgramBus) -> Opt
             return None;
         }
     };
-    if pid == sp_core::config::PROGRAM_SHARE_ID {
-        // #360: no screen is shared at a start.
+    if pid <= 0 && pid != sp_core::config::PROGRAM_BLANK_ID {
         warn!(
             source = pid,
-            "program bus: the persisted source is the screen share — not restored"
-        );
-        return None;
-    }
-    if pid == sp_core::config::PROGRAM_INPUT_ID && !input_active(pool).await {
-        warn!(
-            source = pid,
-            "program bus: the persisted source is the NDI input, which is disabled or has no source — not restored"
+            "program bus: the persisted source is not one a start can show — not restored"
         );
         return None;
     }
@@ -69,12 +61,4 @@ pub async fn restore_selected_source(pool: &SqlitePool, bus: &ProgramBus) -> Opt
     bus.select_initial(pid, scene.as_deref());
     info!(source = pid, scene = ?scene, "program bus: restored the selected source");
     Some(pid)
-}
-
-/// #212: whether the stored settings make the NDI input a source (enabled
-/// with a source name; an unreadable setting counts as not).
-async fn input_active(pool: &SqlitePool) -> bool {
-    crate::playback::ndi_input::load_input_settings(pool)
-        .await
-        .is_ok_and(|s| s.active())
 }

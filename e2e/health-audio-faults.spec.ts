@@ -147,7 +147,7 @@ test("a loss 3 minutes ago: red, every path's row with its counts, timeline and 
   await expect(rows).toHaveCount(6);
   expect(await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-path")))).toEqual([
     "program",
-    "input",
+    "input:share",
     "out:out-1",
     "out:out-2",
     "loop:out-2",
@@ -156,7 +156,7 @@ test("a loss 3 minutes ago: red, every path's row with its counts, timeline and 
   // name, losses, risks, the "bez chyby" span in brackets, bars.
   const expected: Array<[string, string, string, string, string, number]> = [
     ["program", "Program", "1 chyba", "0 rizík", "5 h", 1],
-    ["input", "Vstup OBS manuál", "0 chýb", "0 rizík", "2 h 14 min", 0],
+    ["input:share", "Zdieľanie NB", "0 chýb", "0 rizík", "2 h 14 min", 0],
     ["out:out-1", "FOH", "0 chýb", "2 riziká", "2 h 14 min", 2],
     ["out:out-2", "Waves SoundGrid", "1 chyba", "0 rizík", "3 min", 1],
     ["loop:out-2", "Slučka – Waves SoundGrid", "1 chyba", "0 rizík", "40 min", 1],
@@ -259,7 +259,7 @@ test("the window selector re-reads the history over 1 h and 7 d", async ({ page 
   await expect(row(panel, "out:out-1").getByTestId("audio-path-risks")).toHaveText("1 riziko");
   for (const [path, bars] of [
     ["program", 0],
-    ["input", 0],
+    ["input:share", 0],
     ["out:out-1", 1],
     ["out:out-2", 1],
     ["loop:out-2", 1],
@@ -325,8 +325,8 @@ test("a chain clean across a restart reads since its last loss, never since the 
   await expect(row(panel, "program").getByTestId("audio-path-clean")).toHaveText(cleanSince("3 d 4 h"));
   await expect(row(panel, "out:out-1").getByTestId("audio-path-clean")).toHaveText(cleanSince("10 d"));
   await expect(row(panel, "loop:out-2").getByTestId("audio-path-clean")).toHaveText(cleanSince("10 d"));
-  await expect(row(panel, "input").getByTestId("audio-path-name")).toHaveText("Vstup OBS manuál");
-  await expect(row(panel, "input").getByTestId("audio-path-clean")).toHaveText(cleanSince("10 d"));
+  await expect(row(panel, "input:share").getByTestId("audio-path-name")).toHaveText("Zdieľanie NB");
+  await expect(row(panel, "input:share").getByTestId("audio-path-clean")).toHaveText(cleanSince("10 d"));
   await expect(panel.getByTestId("audio-faults-no-events")).toHaveText(
     "V tomto období žiadna chyba ani riziko.",
   );
@@ -436,8 +436,8 @@ test("a poll keeps every row whose content did not change, so its tooltips survi
   await expect(page.getByTestId("health-audio")).toHaveAttribute("data-level", "risk", { timeout: 15000 });
   const panel = await openPanel(page);
   await expect(row(panel, "out:out-1").getByTestId("audio-path-risks")).toHaveText("1 riziko");
-  const input = await row(panel, "input").elementHandle();
-  const mark = await row(panel, "input").getByTestId("audio-start-mark").elementHandle();
+  const input = await row(panel, "input:share").elementHandle();
+  const mark = await row(panel, "input:share").getByTestId("audio-start-mark").elementHandle();
   const foh = await row(panel, "out:out-1").elementHandle();
   expect(input && mark && foh).toBeTruthy();
 

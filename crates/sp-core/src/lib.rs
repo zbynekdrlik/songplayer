@@ -33,6 +33,7 @@ pub mod metadata;
 pub mod mixer_model;
 pub mod models;
 pub mod ndi_item; // #415: an NDI input as an item of a presentation
+pub mod ndi_library; // #423: the closed NDI library or nstack
 pub mod nv12;
 pub mod output_gain; // #403: a gain per program output + NDI SP-program
 pub mod playback;
@@ -50,6 +51,7 @@ pub mod query_param; // #256: the one whole-count query parse (hours, days)
 pub mod rig; // #405: this PC's name on the rig (dcontroller's Map)
 pub mod screen_share; // #360: the notebook screen share (wire, status, texts)
 pub mod screen_share_airplay; // #364: the AirPlay receiver's settings
+pub mod screen_share_rtsp; // #364: Android phones on the share
 pub mod scrub; // #380: scrubbing in the shared Player (pictures, pointer, keys)
 pub mod seek_model;
 pub mod shell; // #248: the shared shell (cut groups, health short names)

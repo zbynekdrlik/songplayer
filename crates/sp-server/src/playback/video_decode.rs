@@ -53,8 +53,8 @@ use crate::playback::gpu_resident::{
 };
 
 /// How often the settings task re-reads `video_hw_decode` and
-/// `max_resolution` (the cadence of the other settings tasks: MAX, VBAN,
-/// the NDI input).
+/// `max_resolution` (the cadence of the other settings tasks: MAX,
+/// VBAN).
 pub const VIDEO_DECODE_SETTINGS_POLL: Duration = Duration::from_secs(5);
 
 /// The process's `video_hw_decode`, decode cap and (#279 P3a)

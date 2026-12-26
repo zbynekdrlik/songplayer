@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::{RuntimeControl, RuntimeStatus, supervise};
 use crate::playback::ndi_runtime::link::NdiLink;
+use crate::playback::ndi_runtime::open::LibraryStatus;
 
 /// Well under a mutant's timeout.
 const BOUND: Duration = Duration::from_secs(5);
@@ -148,6 +149,7 @@ fn the_supervisor_starts_the_first_span_at_once_then_one_per_request() {
             last_gap_ms: None,
             start_failures: 0,
             bound: vec![],
+            library: LibraryStatus::default(),
         },
         "the first span is no re-init"
     );
@@ -204,9 +206,11 @@ fn the_supervisor_counts_failed_starts_and_ends_on_a_stop_while_it_waits() {
             let _ = tx.send(());
         });
     }
-    // The failed start waits START_RETRY (5 s) in `sleep`: stop it there.
+    // The failed start waits START_RETRY (5 s) in `sleep`: stop it there. It
+    // is counted by then, not only once a start works.
     wait_for("the first start failed", || {
-        control.status().state == "starting" && link.epoch() == 1
+        let status = control.status();
+        status.state == "starting" && status.start_failures == 1 && link.epoch() == 1
     });
     control.stop();
     done.recv_timeout(BOUND)

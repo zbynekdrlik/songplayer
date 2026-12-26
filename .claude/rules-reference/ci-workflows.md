@@ -690,7 +690,7 @@ line with camera-box first.
 
 **The E2E job's "Verify Resolume title delivery" cuts SP-program** (release
 0.71.0 review). Since #221 lane 2 only SP-program's playlist writes the
-title and the lines (`may_write_wall`), and with "OBS manuál" (-1) on
+title and the lines (`may_write_wall`), and with Blank (-2) on
 program nobody does, so playing a playlist off program proves nothing. The
 step picks the test playlist by the baseline discipline
 (`e2e/obs-baseline-scene.ts`: an active `sp-slow` playlist with videos, else

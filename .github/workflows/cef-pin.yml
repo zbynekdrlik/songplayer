@@ -1,0 +1,42 @@
+name: Browser version (monthly)
+
+# #415: is the web pages' browser still the build OBS ships, and is its branch
+# still supported? Something to do becomes one issue; a check that cannot read
+# its sources fails.
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    name: CEF pin against OBS
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: "The web pages' browser (CEF) needs a new version"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the pin and file an issue
+        run: |
+          set -euo pipefail
+          code=0
+          python3 scripts/cef_pin_check.py > found.txt || code=$?
+          cat found.txt
+          if [ "$code" -eq 0 ]; then exit 0; fi
+          if [ "$code" -ne 3 ]; then exit "$code"; fi
+          open=$(gh issue list --state open --limit 500 --json title --jq "[.[] | select(.title == env.TITLE)] | length")
+          if [ "$open" -ne 0 ]; then echo "an issue is open already"; exit 0; fi
+          {
+            cat found.txt
+            echo
+            echo "The pin: \`crates/sp-web/src/bundle.rs\`; what belongs to it (the \`cef\` crate's interface hash, \`sp-web-host/lib/libcef.lib\`): \`.claude/rules/presentations.md\`."
+            echo
+            echo "Impact: the pages in presentations run in a browser with known security holes."
+          } > body.md
+          gh issue create --title "$TITLE" --body-file body.md

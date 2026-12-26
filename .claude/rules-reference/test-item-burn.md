@@ -353,7 +353,7 @@ the pacer's rule, the capture's timing). Run it from the repo checkout's
   never excused.
 - **The gate's rate:** it checks its `--refresh-hz` against the primary display's refresh
   SongPlayer measures (`refreshRateFailures`, `max.vblank_period_ns`): under Spout's jitter
-  the reader's own rate check (`rate_noise`) cannot catch a wrong rate, measured.
+  the reader's own rate check (`rate_noise`) cannot catch a wrong rate, measured. Arena may be slower, down to 59.5 Hz (`ARENA_SLOWEST` = the reader's `MOVING_CLOCK_SLOWEST`).
 - **Judder**: every boundary must be on screen for the refreshes the
   WALL's rate gives on the grid (`refreshes`: 60 Hz on 30 = 2; a rate the
   grid does not divide allows the two around it). `--refresh-hz` = the
@@ -556,8 +556,8 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
     never a slip (`maxSlipRefreshes`: wall-30 3, wall-25 and wall-24 4;
     `uneven_boundaries`: a 15 s freeze reads 1
     uneven boundary, no loss; the reader keeps `UNEVEN_BOUNDARIES_MAX` = 64 of
-    them, more than the budget's 40). Their cause is not
-    proven, and whether a slip shows on the wall is not verified.
+    them, more than the budget's 40). Beside the 3, the refreshes Arena lost are taken off (`arenaLostRefreshes`, owner 26.12.2026):
+    lone short holds with no long one to match them, at most 20 and at most what Arena's rate over 120 s (`max.arena.period_ns`) bears out. A long and a short, together or apart, are SongPlayer's (CI 51855372808: wall-25 5 short; wall-30 3 long + 3 short).
   - `defects` names every counter: judder (`refreshes.uneven` of `judged`),
     jumps back, lost frames and boundaries, cadence, weights, frozen.
   - Each lost boundary is located (#272, 6.11.2026): the report's
@@ -573,7 +573,7 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
     reader's stderr says `no copy of the clip's strip found`).
   - Exit 5 = the capture failed.
 - **It is RED while the wall judders.** That is the point; never loosen it
-  to make a deploy green.
+  to make a deploy green. The limits are the owner's: change one only on their word.
 - **Arena's output is wall-bridge's to read (owner, #272, 30.10.2026:
   the reference is Arena's output, before wall-bridge).** Since 29.10. the
   wall is a specialized display off the Windows desktop, so dxcam cannot

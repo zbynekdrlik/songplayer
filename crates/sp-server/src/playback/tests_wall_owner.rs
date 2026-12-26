@@ -408,7 +408,7 @@ async fn a_recovery_resyncs_only_the_wall_owner_s_title_and_line() {
 
 // -- ROZHODNUTÉ 6002459249 (3): no wall owner = nobody writes ---------------
 
-/// 7 plays its line ("gamma.") with nothing on air: "OBS manuál" is on
+/// 7 plays its line ("gamma.") with nothing on air: Blank is on
 /// program, so the authority published no playlist and no wall owner.
 async fn nothing_on_air() -> (PlaybackEngine, mpsc::Receiver<ResolumeCommand>) {
     let (mut engine, mut rx) = test_engine(&SONGS).await;
@@ -419,7 +419,7 @@ async fn nothing_on_air() -> (PlaybackEngine, mpsc::Receiver<ResolumeCommand>) {
     (engine, rx)
 }
 
-/// With "OBS manuál" on program no playlist owns the wall, and nobody
+/// With Blank on program no playlist owns the wall, and nobody
 /// writes it. A playlist played off program by hand (a ▶,
 /// `PlayEvent::Start`) feeds its own karaoke WS only: no Presenter push.
 #[tokio::test]
@@ -452,7 +452,7 @@ async fn with_no_wall_owner_a_playlist_played_off_program_feeds_no_presenter() {
 }
 
 /// The same with its scene still on program: the authority took it off the
-/// air (a cut to "OBS manuál") and its OFF is still queued. Its line, its
+/// air (a cut to Blank) and its OFF is still queued. Its line, its
 /// song-end clear and its title timers write nothing, and a recovery names
 /// no title and clears the lines.
 #[tokio::test]
@@ -475,7 +475,7 @@ async fn with_no_wall_owner_a_playlist_still_on_program_writes_nothing() {
     assert_eq!(count(&cmds, is_hide_subtitles), 1, "{cmds:?}");
 }
 
-/// The owner's OFF with no owner left (a cut to "OBS manuál") blanks the
+/// The owner's OFF with no owner left (a cut to Blank) blanks the
 /// stage display like the wall's line and title: nobody writes it any
 /// more, so the old owner's last line would stay there for good.
 #[tokio::test]
@@ -486,7 +486,7 @@ async fn the_last_owner_s_off_blanks_the_stage_display() {
     let stage = presenter(&mut engine).await;
     engine.dispatch_lyrics_if_changed(7, 60_000);
     assert!(pushes(&stage, 1).await[0].contains("gamma"));
-    engine.on_air.publish(on_air(&[]), None); // the cut to "OBS manuál"
+    engine.on_air.publish(on_air(&[]), None); // the cut to Blank
     sent(&mut rx);
 
     engine.handle_scene_change(7, false).await;
@@ -523,7 +523,7 @@ async fn an_off_with_the_next_owner_on_its_way_leaves_the_stage_display() {
     assert_eq!(got.len(), 1, "no stage push at 7's OFF");
 }
 
-/// Review round 2: a press from 7 to 9, then a cut to "OBS manuál" before
+/// Review round 2: a press from 7 to 9, then a cut to Blank before
 /// 9's ON was handled (dropped as stale). 7's OFF came while 9 owned the
 /// wall, so it left the stage display to 9's ON; 9's OFF then finds 9's
 /// scene never on program. The stage display still goes blank: every OFF
@@ -538,7 +538,7 @@ async fn an_off_that_leaves_no_owner_blanks_the_stage_display_even_unflagged() {
     assert!(pushes(&stage, 1).await[0].contains("gamma"));
     engine.put_on_air_for_test(9); // the press: 9 owns the wall, its ON queued
     engine.handle_scene_change(7, false).await;
-    engine.on_air.publish(on_air(&[]), None); // the cut to "OBS manuál"
+    engine.on_air.publish(on_air(&[]), None); // the cut to Blank
     sent(&mut rx);
 
     engine.handle_scene_change(9, false).await; // 9's OFF (its ON was stale)

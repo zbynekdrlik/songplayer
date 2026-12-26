@@ -21,7 +21,7 @@
 //!   delay. Since #289 step 2 a playlist's block is handled a slot BEFORE
 //!   its boundary (handled − boundary ≈ −33 ms), so the ring holds the
 //!   target + a slot; the reading, and so the output's instant, is the same
-//!   as for a block handled at its boundary (a fill, the NDI input);
+//!   as for a block handled at its boundary (a fill, the screen share);
 //! - "our" clock = handled − the first block's handled, s; the other clock =
 //!   consumed / rate (the rate point per 1 s window, the card's ppm);
 //! - the calm zone [`calm_zone_ms`] of the driver's callback, the floor

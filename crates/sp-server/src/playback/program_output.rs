@@ -38,8 +38,7 @@
 //! would clamp flat at FOH. SongPlayer's own playlists are at or under the
 //! ceiling, so once a fade's release tail has decayed (≤ ~24 boundaries)
 //! the limiter is at rest and their blocks pass bit for bit; a hotter block
-//! (the NDI input "OBS manuál" forwards cg OBS's audio as it comes) is
-//! limited too, where VBAN used to clamp it.
+//! (a computer's sound turned up on its item) is limited too.
 //!
 //! #289 step 2: in production that audio side (the crossfade, the limiter,
 //! the outputs' feed) runs on the `program-audio` thread
@@ -61,7 +60,7 @@
 //!
 //! #223: `SP-program` is ALWAYS 1920×1080 (the owner's rule). Every picture
 //! the sender submits is in its canvas (`program_canvas.rs`, the standby's own
-//! 1920×1080 in production): a forwarded source's (the NDI input's included)
+//! 1920×1080 in production): a forwarded source's (the screen share's included)
 //! is passed through when it already is one, else fitted into it; a fade's
 //! picture is painted in ONE pass from both sides (#223 follow-up, design
 //! record 5973498519), each fitted into the canvas as it is read when it is
@@ -119,6 +118,7 @@ use crate::playback::program_bus::{
 };
 use crate::playback::program_canvas::Canvas;
 use crate::playback::program_item::{ItemFrame, ItemTrack, ProgramItem};
+use crate::playback::program_loop_watch::{LoopWatch, Step};
 use crate::playback::program_max::{MaxJob, MaxOut, MaxPicture};
 use crate::playback::program_max_send::{NoWait, SendClock};
 use crate::playback::program_output_timing::{BoundaryMarks, warn_late_boundary};
@@ -136,7 +136,7 @@ mod ndi; // #357: the sender follows the NDI runtime span
 
 /// The program's picture size, 1080p (the paced idle size): #223, every
 /// picture `SP-program` sends is this canvas, its standby black included
-/// (`program_canvas.rs`). The NDI input's standby black is this size too.
+/// (`program_canvas.rs`). The screen share's standby black is this size too.
 pub const PROGRAM_STANDBY_W: u32 = 1920;
 pub const PROGRAM_STANDBY_H: u32 = 1080;
 
@@ -273,6 +273,17 @@ impl Pair {
                 mix,
                 audio: audio(),
             },
+        }
+    }
+
+    /// #425: a picture of it is on the graphics card, where the canvas cannot
+    /// read it.
+    fn on_the_card(&self) -> bool {
+        let card = |job: &SubmitJob| job.video.cpu().is_none();
+        match self {
+            Pair::Source(job) => card(job),
+            Pair::Standby => false,
+            Pair::Mix { mix, .. } => [&mix.from, &mix.to].into_iter().flatten().any(card),
         }
     }
 
@@ -616,16 +627,22 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
 ) {
     let mut since_conn_poll = CONN_POLL_EVERY; // poll on the first pair
     let mut ticker = BoundaryTicker::default();
+    let mut watch = LoopWatch::default(); // #425
+    let mut now = wall.now_100ns();
     loop {
-        out.follow_ndi(); // #357: never waits
-        let now = wall.now_100ns();
+        let pass = std::time::Instant::now();
+        watch.time(Step::Follow, Duration::ZERO, now, || out.follow_ndi()); // #357: never waits
+        now = wall.now_100ns();
         for _ in 0..ticker.advance(now) {
             wall.tick(); // once per grid boundary, like the pacer walls
         }
         bus.release_due(now);
-        match bus.take_timeout(next_check_wait(now)) {
+        let wait = next_check_wait(now);
+        match watch.time(Step::Take, wait, now, || bus.take_timeout(wait)) {
             Take::Job(job, source) => {
+                let start = std::time::Instant::now();
                 let marks = out.serve(job, source, || wall.now_100ns());
+                watch.served(start.elapsed(), out.submitter.take_calls(), now);
                 bus.record_submitted(marks.stamp_100ns);
                 if out.is_attached() {
                     bus.record_on_wire(marks.stamp_100ns);
@@ -635,13 +652,15 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
                 }
                 since_conn_poll += 1;
                 if since_conn_poll >= CONN_POLL_EVERY {
-                    bus.set_connections(out.connections());
+                    let count = || out.connections();
+                    bus.set_connections(watch.time(Step::Receivers, Duration::ZERO, now, count));
                     since_conn_poll = 0;
                 }
             }
             Take::Idle => {}
             Take::Stopped => break,
         }
+        watch.end_pass(pass.elapsed(), now);
     }
     out.flush();
     info!(
@@ -656,10 +675,9 @@ impl super::PlaybackEngine {
     /// thread (Windows, on the engine's NDI backend), and stop it on shutdown.
     /// #210 + #233: also start the audio outputs' task (the `vban_*`
     /// migration, the 5 s list re-read, one thread per output).
-    /// #212: also start the NDI input "OBS manuál" (its settings task, and on
-    /// Windows its grid thread on the engine's NDI SDK). #215: also keep the
-    /// bus for the deferred scene-go-off pause; #221 L5: start the
-    /// transition-settings task (the OBS follow is deleted).
+    /// #360: also start the screen share's threads. #215: also keep the bus for
+    /// the deferred scene-go-off pause; #221 L5: start the transition-settings task
+    /// (the OBS follow is deleted).
     /// #221 L4b: also start the playback authority (`program_authority.rs`),
     /// whose first value plays the restored program. #223 S2: also start
     /// `SP-program-MAX` (its setting, then its thread). Call once, after the
@@ -681,7 +699,7 @@ impl super::PlaybackEngine {
             warn!("program bus: a bus was already installed — keeping the first one");
         }
         // #357: the `ndi-runtime` supervisor starts the NDI span (and every
-        // re-init); the sender, the input and the finder follow it.
+        // re-init); the sender, the NDI items and the finder follow it.
         let ndi = self.ndi.clone();
         if let Some(ndi) = &ndi {
             super::ndi_runtime::run::spawn_supervisor(ndi.clone());
@@ -696,12 +714,6 @@ impl super::PlaybackEngine {
         // #305 item 3: is SP-program discoverable (one finder on the span).
         let finders = ndi.as_ref().map(super::ndi_runtime::holders::finders);
         super::ndi_discover::start(finders, bus.max().ndi.discover.clone(), shutdown);
-        crate::playback::ndi_input::start_ndi_input(
-            self.pool.clone(),
-            bus.clone(),
-            ndi.clone(),
-            shutdown,
-        );
         crate::screen_share::input::start_share(bus.clone()); // #360
         // #221 L4b: SP-program's playlist drives playback.
         tokio::spawn(super::program_authority::run_program_authority(
@@ -727,7 +739,6 @@ impl super::PlaybackEngine {
             }
             bus.stop();
             bus.outputs().stop_all();
-            bus.input().stop();
             bus.share().stop();
         });
     }

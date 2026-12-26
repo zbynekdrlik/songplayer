@@ -153,7 +153,7 @@ The full text of this rule is in `.claude/rules-reference/rust-workspace.md`, wh
 - 1455: Which windows-sys feature a Win32 call needs: read the crate source (#210 part 2)
 - 1488: Scripted edits after `cargo fmt`: assert the anchor, never a silent `str.replace` (#212)
 - 1518: "Never blocks / never waits" tests: gates and thread names, never wall-time thresholds (#212 follow-up)
-  - 1525: **Prove WHERE a call ran.** Have the mock record `thread::current().name()` per call (`MockNdiReceiveBackend::calls_by_thread`) and assert…
+  - 1525: **Prove WHERE a call ran.** Have the mock record `thread::current().name()` per call and assert…
   - 1529: Prove the caller does not WAIT.
   - 1533: An awaited `mpsc` send to a queue that drains only while a peer is connected (cg OBS's command queue) is a stall
   - 1541: A held call proves only what happened BEFORE it
@@ -168,6 +168,7 @@ The full text of this rule is in `.claude/rules-reference/rust-workspace.md`, wh
 - 1604: A test that asks whether a process-wide wake-up was rung: count it per thread (#392 review)
 - 1614: A log-capture test: never the only registered dispatcher (#229 review round 14)
 - 1630: A paused-clock test that awaits SQLite: hold auto-advance off (#229)
+- 1664: Mutants of one sp-server area in minutes: a small crate of its own (#364)
 
 <!-- rules-split aad97afd 3d19003d 9ce6bc9e d48eb1f0 c5fc4aa7 447037a4 618a4a11 275cc0aa 773aa23c cc976d19 ace8df74 e115e6bb 7b97faa8 2d845f73 7c4ccec4 76a5c1f2 0ec8dc76 -->
 

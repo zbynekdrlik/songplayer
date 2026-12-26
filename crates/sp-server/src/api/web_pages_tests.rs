@@ -213,3 +213,53 @@ async fn the_health_row_names_the_input_that_plays() {
     registry.set_ndi_item(4, None);
     assert!(registry.ndi_item(4).is_none());
 }
+
+#[tokio::test]
+async fn signing_out_is_for_the_dashboard_of_a_server_with_pages() {
+    use crate::web_host::tests::SHOWS_PAGES;
+    let state = test_state().await;
+    let logout = async |origin: &str| {
+        let request = axum::http::Request::post("/api/v1/web-pages/logout")
+            .header("host", "box:8920")
+            .header("origin", origin)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let app = crate::api::router(state.clone(), None);
+        tower::ServiceExt::oneshot(app, request)
+            .await
+            .unwrap()
+            .status()
+    };
+    let own = "http://box:8920";
+    assert_eq!(logout(own).await, StatusCode::CONFLICT);
+    SHOWS_PAGES.set(true);
+    assert_eq!(logout("https://evil.sk").await, StatusCode::FORBIDDEN);
+    let web = &state.web_host;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("web-profile");
+    let answer = async {
+        while !web.wants_sign_out() {
+            tokio::task::yield_now().await;
+        }
+        web.delete_logins(&profile).await;
+    };
+    let (code, ()) = tokio::join!(logout(own), answer);
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    std::fs::write(&profile, "no folder").unwrap();
+    let answer = async {
+        while !web.wants_sign_out() {
+            tokio::task::yield_now().await;
+        }
+        web.delete_logins(&profile).await;
+    };
+    let (code, ()) = tokio::join!(logout(own), answer);
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_out_that_takes_longer_says_so() {
+    let web = crate::web_host::WebHost::default();
+    let (code, text) = signed_out(web.sign_out().await).unwrap_err();
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(text.contains("ešte neskončil"));
+}

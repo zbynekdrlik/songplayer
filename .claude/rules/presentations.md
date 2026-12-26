@@ -307,6 +307,18 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   again waits for it (`{"type":"waiting"}`). The page's open views keep the
   hand (`InHand`); the last one's close frees it at once, its broken line
   after `REJOIN_MS`. The API's `open` holds it for a minute.
+- A page is allowed to ask (a message box, a file) only while a view of it is
+  open: a page on the program must never stand still for a question nobody
+  sees. So every end of a view, also a broken line, cancels what is open. The
+  numbers a view gets are SongPlayer's own; the host's start again with each
+  host, and a late answer would hit another question.
+- CEF calls that end a question (`Pending::answer`) can bring the next one or
+  the page's end on the same stack: never call one with a lock held.
+- HTML5 drag and drop inside a page does not work: `start_dragging` is not
+  written, so CEF gives it up. Marking a text and dragging a slider are plain
+  mouse input and do work.
+- `web-profile` holds every login of every page and has no part per page, so
+  signing out is all or nothing: the host ends, exactly that folder goes.
 - CEF (352 MB) is fetched as soon as any item is a page, not at the first
   play. That is a background job (`Job::WebBrowser`); a page that is loaded
   never asks the hold. After a wrong checksum nothing is fetched until
@@ -318,6 +330,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   It serves only processes of the host's Job object.
 - `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
   pin needs its own copy (`web-host.yml` compares them).
+  `cef-pin.yml` compares the pin with OBS's newest release every month and
+  opens an issue; a new branch needs its end of support in `SUPPORT_ENDS`
+  (`scripts/cef_pin_check.py`).
 - One plain letter or digit goes to the page as a key press, so its shortcuts
   hear it; all other text is committed (`protocol::stroke`), because the PC's
   keyboard layout has no say in it.
@@ -338,6 +353,9 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - A CEF handler method that is not written is not CEF's own default: the `cef`
   crate answers with zero, which for `on_before_resource_load` cancels every
   request.
+- The largest page is 2560×1440 (#415): Arena's compositions are 2580 points
+  wide at SNV and 1792 at PP, so a 4K page would only cost memory traffic. A
+  new page is 1920×1080.
 - A page's zoom is its device scale factor (`sp_web::zoom`), not Chromium's
   zoom, which all pages of one host name would share.
 - A page's own CSS is an adopted style sheet (`sp_web::css`), given at the

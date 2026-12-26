@@ -573,7 +573,9 @@ def capture(args: argparse.Namespace) -> dict:
         blind = poll_blind(times, polls)
         late = [max(0.0, e - t) for t, e in zip(times, ended)]
         spout = args.spout is not None
-        check_present_rate(times, args.refresh_hz, blind, late)
+        check_present_rate(
+            times, args.refresh_hz, blind, late, moving_clock=args.moving_clock
+        )
         span = (polls[0], polls[-1]) if polls else None
     report = analyse(
         readings,

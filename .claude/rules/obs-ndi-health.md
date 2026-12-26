@@ -23,7 +23,6 @@ paths:
   - "e2e/av-sync-gate.ts"
   - "e2e/av-sync-recorder*.ts"
   - "e2e/av-sync-evidence.ts"
-  - "e2e/obs-driver.ts"
   - "crates/sp-recorder/**"
   - "crates/sp-ndi/src/capture.rs"
   - "scripts/av_sync_check.py"

@@ -59,9 +59,10 @@ impl Process for FakeProcess {
 }
 
 /// The host's end of the pipe.
-struct Host {
+pub(in crate::web_host) struct Host {
     reader: ReadHalf<DuplexStream>,
     writer: WriteHalf<DuplexStream>,
+    profile: PathBuf,
     proxy: u16,
 }
 
@@ -77,7 +78,7 @@ impl Host {
         String::from_utf8_lossy(&answer).to_string()
     }
 
-    async fn next(&mut self) -> Command {
+    pub(in crate::web_host) async fn next(&mut self) -> Command {
         let next = read_command(&mut self.reader);
         timeout(Duration::from_secs(60), next)
             .await
@@ -85,14 +86,14 @@ impl Host {
             .unwrap()
     }
 
-    async fn say(&mut self, event: Event) {
+    pub(in crate::web_host) async fn say(&mut self, event: Event) {
         write(&mut self.writer, &event.frame().unwrap())
             .await
             .unwrap();
     }
 
     /// The start until the browser runs.
-    async fn hello(&mut self) {
+    pub(in crate::web_host) async fn hello(&mut self) {
         let Command::Start {
             protocol,
             profile_dir,
@@ -105,7 +106,7 @@ impl Host {
             panic!("no start");
         };
         assert_eq!(protocol, PROTOCOL);
-        assert_eq!(profile_dir, std::path::Path::new("/profile"));
+        assert_eq!(profile_dir, self.profile);
         assert_eq!(log_dir, std::path::Path::new("/logs"));
         assert_eq!(gpu, Gpu::Warp);
         assert_eq!(reach.own, ["10.77.9.21".parse::<IpAddr>().unwrap()]);
@@ -119,7 +120,7 @@ impl Host {
         .await;
     }
 
-    async fn opened(&mut self) -> (Page, String, View) {
+    pub(in crate::web_host) async fn opened(&mut self) -> (Page, String, View) {
         match self.next().await {
             Command::Open {
                 page, url, view, ..
@@ -130,6 +131,7 @@ impl Host {
 }
 
 struct FakeLaunch {
+    profile: PathBuf,
     hosts: mpsc::UnboundedSender<Host>,
     /// Why the first starts fail, the first one last.
     failing: Vec<String>,
@@ -138,6 +140,8 @@ struct FakeLaunch {
     /// How often CEF was got, and why that fails, the first one last.
     got: Arc<AtomicU64>,
     no_cef: Vec<NoBundle>,
+    /// Getting CEF does not end.
+    slow: bool,
     web: Arc<WebHost>,
     /// What the pages said while CEF was got.
     said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
@@ -151,7 +155,7 @@ impl Launch for FakeLaunch {
 
     fn setup(&self) -> Setup {
         Setup {
-            profile: "/profile".into(),
+            profile: self.profile.clone(),
             logs: "/logs".into(),
             gpu: Gpu::Warp,
         }
@@ -165,6 +169,9 @@ impl Launch for FakeLaunch {
         self.got.fetch_add(1, Ordering::Relaxed);
         let pages = self.web.status().pages.into_iter();
         self.said.lock().unwrap().extend(pages.map(|p| p.reason));
+        if self.slow {
+            std::future::pending::<()>().await;
+        }
         if let Some(why) = self.no_cef.pop() {
             return Err(why);
         }
@@ -182,6 +189,7 @@ impl Launch for FakeLaunch {
         let _ = self.hosts.send(Host {
             reader,
             writer,
+            profile: self.profile.clone(),
             proxy: 0,
         });
         let (reader, writer) = tokio::io::split(ours);
@@ -193,21 +201,23 @@ impl Launch for FakeLaunch {
     }
 }
 
-struct Rig {
-    web: Arc<WebHost>,
-    pool: SqlitePool,
-    hosts: mpsc::UnboundedReceiver<Host>,
-    end: broadcast::Sender<()>,
-    task: tokio::task::JoinHandle<()>,
-    pages: Vec<(i64, WebPage)>,
-    ended: Arc<AtomicU64>,
-    got: Arc<AtomicU64>,
-    said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+pub(in crate::web_host) struct Rig {
+    /// The browser's folder is `web-profile` in it.
+    pub(in crate::web_host) data: tempfile::TempDir,
+    pub(in crate::web_host) web: Arc<WebHost>,
+    pub(in crate::web_host) pool: SqlitePool,
+    pub(in crate::web_host) hosts: mpsc::UnboundedReceiver<Host>,
+    pub(in crate::web_host) end: broadcast::Sender<()>,
+    pub(in crate::web_host) task: tokio::task::JoinHandle<()>,
+    pub(in crate::web_host) pages: Vec<(i64, WebPage)>,
+    pub(in crate::web_host) ended: Arc<AtomicU64>,
+    pub(in crate::web_host) got: Arc<AtomicU64>,
+    pub(in crate::web_host) said: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 /// SongPlayer with the pages `urls` in its store; `failing` starts fail
 /// first. The client runs on the real clock of a test that never waits long.
-async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
+pub(in crate::web_host) async fn rig(urls: &[&str], failing: &[&str]) -> Rig {
     rig_of(urls, failing, &[], false).await
 }
 
@@ -239,7 +249,9 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
     let ended = Arc::<AtomicU64>::default();
     let got = Arc::<AtomicU64>::default();
     let said = Arc::<std::sync::Mutex<Vec<Option<String>>>>::default();
+    let data = tempfile::tempdir().unwrap();
     let launch = FakeLaunch {
+        profile: data.path().join("web-profile"),
         web: web.clone(),
         said: said.clone(),
         hosts: tell,
@@ -247,10 +259,12 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
         ended: ended.clone(),
         has_cef: false,
         got: got.clone(),
+        slow: false,
         no_cef: no_cef.iter().rev().cloned().collect(),
     };
     let task = tokio::spawn(run(web.clone(), pool.clone(), &Net, launch, shutdown));
     Rig {
+        data,
         web,
         pool,
         hosts,
@@ -264,12 +278,12 @@ async fn rig_of(urls: &[&str], failing: &[&str], no_cef: &[NoBundle], held: bool
 }
 
 impl Rig {
-    fn load(&self, n: usize, why: Why) -> Arc<Feed> {
+    pub(in crate::web_host) fn load(&self, n: usize, why: Why) -> Arc<Feed> {
         let (id, page) = &self.pages[n];
         self.web.load(*id, page, why).unwrap()
     }
 
-    async fn host(&mut self) -> Host {
+    pub(in crate::web_host) async fn host(&mut self) -> Host {
         let next = timeout(Duration::from_secs(60), self.hosts.recv());
         next.await.expect("a host").unwrap()
     }
@@ -283,12 +297,12 @@ impl Rig {
     }
 
     /// Wait until page `n` is in `state`.
-    async fn until(&self, n: usize, state: State) {
+    pub(in crate::web_host) async fn until(&self, n: usize, state: State) {
         self.until_that(&format!("{state:?}"), || self.state(n) == Some(state))
             .await;
     }
 
-    async fn until_that(&self, what: &str, f: impl Fn() -> bool) {
+    pub(in crate::web_host) async fn until_that(&self, what: &str, f: impl Fn() -> bool) {
         for _ in 0..3_000 {
             if f() {
                 return;
@@ -299,7 +313,7 @@ impl Rig {
     }
 }
 
-const READY: State = State::Ready { http_status: 200 };
+pub(in crate::web_host) const READY: State = State::Ready { http_status: 200 };
 
 #[tokio::test]
 async fn a_page_is_opened_shown_and_closed_with_its_host() {
@@ -519,6 +533,7 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
     let (second, ..) = host.opened().await;
     assert_eq!(first.id, second.id);
     assert_ne!(first.run, second.run);
+    host.say(Event::Committed { page: second }).await;
     rig.until_that("hung", || waiting(&rig, "said nothing for 3 s"))
         .await;
     // It is from another build.
@@ -535,6 +550,22 @@ async fn a_host_that_ends_hangs_or_speaks_another_protocol_is_replaced() {
         .await;
     assert_eq!(rig.web.status().starts, 2);
     assert_eq!(rig.ended.load(Ordering::Relaxed), 3);
+}
+
+/// Its first page can take the browser longer than a page that is there may be
+/// silent: seen on Windows with a new profile (the sign-out, 25.12.2026).
+#[tokio::test]
+async fn a_new_host_may_be_silent_longer_until_its_first_page_came() {
+    let mut rig = rig(&["https://a.sk/"], &[]).await;
+    rig.load(0, Why::Live(9));
+    let mut host = rig.host().await;
+    host.hello().await;
+    let (page, ..) = host.opened().await;
+    sleep(SILENCE + Duration::from_secs(1)).await;
+    host.say(Event::Committed { page }).await;
+    host.say(Event::Loaded { page, status: 200 }).await;
+    rig.until(0, READY).await;
+    assert_eq!(rig.web.status().starts, 1);
 }
 
 #[tokio::test]
@@ -573,6 +604,35 @@ async fn cef_that_could_not_be_got_ahead_is_got_for_the_page() {
     assert!(state.reason.as_ref().unwrap().contains("no internet"));
 }
 
+/// The download can take minutes, and the person waits for an answer.
+#[tokio::test]
+async fn logins_are_deleted_while_cef_is_being_got() {
+    let data = tempfile::tempdir().unwrap();
+    let profile = data.path().join("web-profile");
+    std::fs::create_dir(&profile).unwrap();
+    let web = Arc::<WebHost>::default();
+    let (hosts, _) = mpsc::unbounded_channel();
+    let mut launch = FakeLaunch {
+        profile: profile.clone(),
+        web: web.clone(),
+        said: Arc::default(),
+        hosts,
+        failing: Vec::new(),
+        ended: Arc::default(),
+        has_cef: false,
+        got: Arc::default(),
+        slow: true,
+        no_cef: Vec::new(),
+    };
+    tokio::select! {
+        _ = get_cef(&web, &mut launch) => panic!("it was got"),
+        out = timeout(Duration::from_secs(10), web.sign_out()) => {
+            assert_eq!(out.expect("an answer"), Ok(()));
+        }
+    }
+    assert!(!profile.exists());
+}
+
 #[tokio::test]
 async fn cef_is_not_got_ahead_while_background_jobs_are_held() {
     let mut rig = rig_of(&["https://a.sk/"], &[], &[], true).await;
@@ -591,6 +651,7 @@ async fn cef_is_looked_for_again_when_the_hold_is_over() {
     background_hold::hold_for_a_minute(&rig.pool).await;
     let (hosts, _) = mpsc::unbounded_channel();
     let mut launch = FakeLaunch {
+        profile: PathBuf::new(),
         web: Arc::default(),
         said: Arc::default(),
         hosts,
@@ -598,6 +659,7 @@ async fn cef_is_looked_for_again_when_the_hold_is_over() {
         ended: Arc::default(),
         has_cef: false,
         got: Arc::default(),
+        slow: false,
         no_cef: vec![NoBundle::WrongSum("another file".into())],
     };
     let (mut tries, none) = (Tries::default(), Tries::default());

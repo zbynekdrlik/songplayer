@@ -107,7 +107,7 @@ fn a_start_pair_handed_together_is_unheard() {
     assert_unheard("start", c);
 }
 
-/// A cut to the NDI input, a pause or a seek the program fills: 10 s of
+/// A cut to the screen share, a pause or a seek the program fills: 10 s of
 /// blocks handed at their boundary, then a slot ahead again (the last of
 /// the one and the first of the other at one instant). The output's instant
 /// does not move.

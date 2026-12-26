@@ -95,7 +95,7 @@ fn a_record_reads_back_whole() {
             fed_us: 1_234,
             submit_start_us: 2_345,
             submitted_us: 98_765,
-            source: Some(-1),
+            source: Some(-3),
             kind: TraceKind::Cut,
             live: true,
             song: Some(4_242),

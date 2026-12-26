@@ -1,6 +1,6 @@
 //! #221 L4a: `POST /api/v1/program/cut` goes through the ONE switch path
 //! (`program_switch::switch_source`), through the real axum router: a
-//! playlist is cut with its catalog scene, -1 with none, the switch waits for
+//! playlist is cut with its catalog scene, -3 with none, the switch waits for
 //! the `switch_order`, and (B4 step 6) cg OBS is told nothing — the API has no
 //! way to cg OBS at all. ROZHODNUTÉ 6022247729: a cut to an inactive playlist
 //! or one whose catalog names no scene is refused (409, nothing changes), and
@@ -16,7 +16,8 @@ use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::tests::{add_playlist, call, enable_input};
+use super::tests::{add_playlist, call};
+use super::tests_share::hello;
 use crate::AppState;
 use crate::api::routes::tests::{app, test_state};
 use crate::db::models::get_setting;
@@ -69,10 +70,10 @@ async fn a_dashboard_playlist_cut_is_published_and_persisted_with_its_catalog_sc
 }
 
 /// #245: `{"source": -2}` cuts to Blank, SongPlayer's own black — with no
-/// playlist row and no NDI input needed — persisted and published as
+/// playlist row needed — persisted and published as
 /// `Blank`.
 #[tokio::test]
-async fn a_dashboard_cut_to_blank_needs_no_playlist_and_no_input() {
+async fn a_dashboard_cut_to_blank_needs_no_playlist() {
     let state = test_state().await;
     let fast = add_playlist(&state.pool, "fast").await;
     assert_eq!(cut(&state, fast).await.0, StatusCode::OK);
@@ -88,19 +89,6 @@ async fn a_dashboard_cut_to_blank_needs_no_playlist_and_no_input() {
     assert_eq!(persisted(&state).await.as_deref(), Some("-2"));
     // Another negative id is no source.
     assert_eq!(cut(&state, -4).await.0, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn a_dashboard_cut_to_the_input_is_a_cut_only() {
-    let state = test_state().await;
-    let fast = add_playlist(&state.pool, "fast").await;
-    cut(&state, fast).await;
-    enable_input(&state, "CG-OBS (manual)").await;
-    let (status, json) = cut(&state, -1).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(json["source"], -1);
-    assert_eq!(state.program_bus.on_air_now().scene, None);
-    assert_eq!(persisted(&state).await.as_deref(), Some("-1"));
 }
 
 /// An active playlist with this NDI output name (`add_playlist` always names
@@ -202,9 +190,9 @@ async fn a_dashboard_cut_to_a_playlist_that_names_no_scene_is_refused_and_change
 }
 
 /// After a refusal the rest cuts as before: an active playlist with a scene,
-/// and -1 ("OBS manuál") while the NDI input is a source.
+/// and -3 (the screen share) while somebody shares.
 #[tokio::test]
-async fn after_a_refusal_a_playlist_with_a_scene_and_the_input_still_cut() {
+async fn after_a_refusal_a_playlist_with_a_scene_and_the_share_still_cut() {
     let state = test_state().await;
     let fast = add_playlist(&state.pool, "fast").await;
     let slow = add_playlist(&state.pool, "slow").await;
@@ -221,11 +209,11 @@ async fn after_a_refusal_a_playlist_with_a_scene_and_the_input_still_cut() {
         Some("sp-worship")
     );
     assert_eq!(persisted(&state).await, Some(worship.to_string()));
-    enable_input(&state, "CG-OBS (manual)").await;
-    let (status, json) = cut(&state, -1).await;
+    state.program_bus.share().claim(&hello()).unwrap();
+    let (status, json) = cut(&state, -3).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(json["source"], -1);
-    assert_eq!(persisted(&state).await.as_deref(), Some("-1"));
+    assert_eq!(json["source"], -3);
+    assert_eq!(persisted(&state).await.as_deref(), Some("-3"));
 }
 
 /// Both program answers list the playlists a cut refuses, with the reason,

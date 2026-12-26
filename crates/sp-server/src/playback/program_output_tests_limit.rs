@@ -354,8 +354,8 @@ fn outside_a_fade_a_block_at_or_under_the_ceiling_passes_bit_for_bit() {
 }
 
 /// Outside a fade a block OVER the ceiling is limited too. SongPlayer's own
-/// playlists never carry one, but the NDI input "OBS manuál" forwards cg
-/// OBS's audio as it comes: a hot feed now goes out at the ceiling, VBAN and
+/// playlists never carry one, but a computer's sound can be turned up on
+/// its item (`ndi_item`): a hot feed goes out at the ceiling, VBAN and
 /// NDI alike, where VBAN used to clamp everything from 1.0 on flat.
 #[test]
 fn a_hot_block_outside_a_fade_is_limited_too() {

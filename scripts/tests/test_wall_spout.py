@@ -7,6 +7,7 @@ real ``find_clip``, ``capture_region`` and ``cell_sums``.
 from __future__ import annotations
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -132,6 +133,28 @@ def test_a_moving_clock_hides_no_slip():
         assert [b["refreshes"] for b in held] == [refreshes], held_ms
         assert report["refreshes"]["clock_moves"] == 0
         assert report["verdict"] == "defects"
+
+
+def on_a_slow_arena(hz: float, seconds: float = 40.0) -> list[float]:
+    """The instants of a 30 fps clip sent on Arena's own frames while Arena
+    runs at ``hz``: each picture on the first frame after its boundary."""
+    period = 1 / hz
+    return [
+        math.ceil((n / 30 + 0.004) / period) * period for n in range(int(seconds * 30))
+    ]
+
+
+@pytest.mark.parametrize("hz", [59.854, 59.7, 59.55])
+def test_a_slow_arena_makes_one_short_hold_for_each_refresh_it_loses(hz):
+    # #272, CI 51855372808: Arena at 59.854 Hz, 6 and 5 pictures held short.
+    # The gate takes off exactly these (`arenaLostRefreshes`).
+    times = on_a_slow_arena(hz)
+    wa.check_present_rate(times, 60, [0.0005] * len(times), moving_clock=True)
+    steps = [(b - a) * 1000 for a, b in zip(times, times[1:])]
+    held = spout_take(steps, moving_clock=True)["refreshes"]
+    assert held["uneven"] == pytest.approx(40 * (60 - hz), abs=1)
+    assert {b["refreshes"] for b in held["uneven_boundaries"]} == {1}
+    assert (held["inconsistent"], held["unresolved"]) == (0, 0)
 
 
 def test_the_list_holds_every_boundary_of_arena_s_budget():

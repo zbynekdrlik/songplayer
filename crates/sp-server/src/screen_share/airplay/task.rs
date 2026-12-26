@@ -13,27 +13,38 @@ use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 use super::child::{Bundle, ChildStatus, Launcher, Supervisor, Wanted};
-use super::feed::{Feed, FeedCounts};
-use super::h264_depay::DepayCounts;
 use super::receiver::ReceiverState;
 use crate::screen_share::ShareShared;
+use crate::screen_share::phone::feed::{Feed, FeedCounts};
+use crate::screen_share::phone::h264_depay::DepayCounts;
+use crate::screen_share::phone::kind::AIRPLAY;
 
-/// What the settings ask for now; a switched-on receiver with no valid PIN
-/// gets `fresh_pin` stored.
-pub async fn read_wanted(pool: &SqlitePool, fresh_pin: impl FnOnce() -> String) -> Wanted {
-    use crate::db::models::{get_setting, set_setting};
-    let get = |k| async move { get_setting(pool, k).await.ok().flatten() };
-    let enabled = cfg::enabled(get(cfg::SETTING_AIRPLAY_ENABLED).await.as_deref());
-    let name = cfg::name(get(cfg::SETTING_AIRPLAY_NAME).await.as_deref());
-    let mut pin = cfg::pin(get(cfg::SETTING_AIRPLAY_PIN).await.as_deref()).unwrap_or_default();
-    if enabled && pin.is_empty() {
-        pin = fresh_pin();
-        match set_setting(pool, cfg::SETTING_AIRPLAY_PIN, &pin).await {
+/// What the settings ask for now, the PIN empty while none is stored.
+pub async fn read_stored(pool: &SqlitePool) -> Result<Wanted, sqlx::Error> {
+    use crate::db::models::get_setting;
+    let get = |k| get_setting(pool, k);
+    let enabled = cfg::enabled(get(cfg::SETTING_AIRPLAY_ENABLED).await?.as_deref());
+    let name = cfg::name(get(cfg::SETTING_AIRPLAY_NAME).await?.as_deref());
+    let pin = cfg::pin(get(cfg::SETTING_AIRPLAY_PIN).await?.as_deref()).unwrap_or_default();
+    Ok(Wanted { enabled, name, pin })
+}
+
+/// [`read_stored`]; a switched-on receiver with no valid PIN gets
+/// `fresh_pin` stored. Only this task makes one: two makers would race.
+pub async fn read_wanted(
+    pool: &SqlitePool,
+    fresh_pin: impl FnOnce() -> String,
+) -> Result<Wanted, sqlx::Error> {
+    use crate::db::models::set_setting;
+    let mut wanted = read_stored(pool).await?;
+    if wanted.enabled && wanted.pin.is_empty() {
+        wanted.pin = fresh_pin();
+        match set_setting(pool, cfg::SETTING_AIRPLAY_PIN, &wanted.pin).await {
             Ok(()) => info!("airplay: a PIN was made and stored"),
             Err(e) => warn!(%e, "airplay: storing the made PIN failed"),
         }
     }
-    Wanted { enabled, name, pin }
+    Ok(wanted)
 }
 
 /// `share.airplay` from its parts.
@@ -86,7 +97,7 @@ pub fn spawn(
     mut shutdown: broadcast::Receiver<()>,
 ) {
     tokio::spawn(async move {
-        let feed = Arc::new(Mutex::new(Feed::new(shared.clone())));
+        let feed = Arc::new(Mutex::new(Feed::new(shared.clone(), AIRPLAY)));
         let state = Arc::new(ReceiverState::default());
         let mut receiving = false;
         let mut supervisor = Supervisor::default();
@@ -103,7 +114,14 @@ pub fn spawn(
                 _ = tick.tick() => {}
                 _ = shutdown.recv() => break,
             }
-            let wanted = read_wanted(&pool, || cfg::pin_from(rand::random())).await;
+            // a read that failed changes nothing: UxPlay runs on as it is
+            let wanted = match read_wanted(&pool, || cfg::pin_from(rand::random())).await {
+                Ok(w) => w,
+                Err(e) => {
+                    warn!(%e, "airplay: the settings could not be read, the last ones stand");
+                    continue;
+                }
+            };
             let now = crate::playback::fleet_shift::timeline_now_100ns();
             if wanted.enabled && !receiving {
                 match super::receiver::start(feed.clone(), state.clone(), now_us) {

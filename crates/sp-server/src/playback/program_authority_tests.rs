@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use sp_core::config::PROGRAM_INPUT_ID;
+use sp_core::config::PROGRAM_SHARE_ID;
 use sp_core::ws::ServerMsg;
 use tokio::sync::{broadcast, mpsc};
 
@@ -121,7 +121,7 @@ async fn the_authority_plays_the_program_and_follows_every_change() {
 /// #221 B4 step 6: on air is SP-program's playlist ONLY, and it alone owns
 /// the wall. The program restored at startup leaves the air at the cut away
 /// from it — OFF at once, then ON for the new playlist, with no cg OBS answer
-/// to wait for — and a cut to "OBS manuál" leaves nothing on air and nobody
+/// to wait for — and a cut to the screen share leaves nothing on air and nobody
 /// owning, nor writing, the wall.
 #[tokio::test]
 async fn on_air_is_sp_program_s_playlist_only() {
@@ -152,10 +152,10 @@ async fn on_air_is_sp_program_s_playlist_only() {
     assert!(!a.diffed.may_write_wall(7), "7 is off air");
     nothing_more(&mut a.events).await;
 
-    bus.cut(PROGRAM_INPUT_ID, utc_now_100ns(), None);
+    bus.cut(PROGRAM_SHARE_ID, utc_now_100ns(), None);
     assert_eq!(next(&mut a.events, 1).await, [(4, false)]);
     assert_eq!(members(&a.diffed, &[4, 7]), [false, false]);
-    assert_eq!(a.diffed.owner(), None, "\"OBS manuál\" names no playlist");
+    assert_eq!(a.diffed.owner(), None, "the share is no playlist");
     assert!(
         !a.diffed.may_write_wall(4) && !a.diffed.may_write_wall(7),
         "no owner: nobody writes the wall"
@@ -402,8 +402,8 @@ async fn a_paused_playlist_stays_paused_through_cuts_that_did_not_press_it() {
     assert_eq!(resume_point(&engine), Some((SONG, 60_000)), "(a) kept");
     assert_eq!(state(&engine, OUT), PlayState::WaitingForScene);
 
-    // (b) A dashboard cut to "OBS manuál": IN leaves; OUT is not re-kicked.
-    bus.cut(PROGRAM_INPUT_ID, utc_now_100ns(), None);
+    // (b) A dashboard cut to the screen share: IN leaves; OUT is not re-kicked.
+    bus.cut(PROGRAM_SHARE_ID, utc_now_100ns(), None);
     pump(&mut engine).await;
     assert!(!on_program(&engine, IN), "IN left program");
     assert_eq!(resume_point(&engine), Some((SONG, 60_000)), "(b) kept");

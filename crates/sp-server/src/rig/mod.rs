@@ -123,12 +123,11 @@ pub async fn get_status(State(state): State<AppState>) -> Response {
         .snapshots()
         .into_iter()
         .find(|row| Some(row.playlist_id) == program.source);
-    let input = bus.input().is_connected();
     let facts = status::Facts {
         run_id: run_id().to_string(),
         now_100ns: crate::playback::wallclock::utc_now_100ns(),
         last_wire_stamp_100ns: program.health.last_wire_stamp_100ns,
-        source_problem: status::source_problem(program.source, row.as_ref(), input),
+        source_problem: status::source_problem(program.source, row.as_ref()),
         receivers: program.health.connections,
         degraded_reason: crate::api::program::degraded_reason(bus, &program),
         outputs: bus.outputs().status(),

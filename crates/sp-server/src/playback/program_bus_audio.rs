@@ -44,7 +44,7 @@ impl AudioAhead {
     }
 
     /// The slots source `pid` commits ahead: a playlist's paced pipeline
-    /// the lead; the NDI input "OBS manuál" (-1, stamped on its capture)
+    /// the lead; the screen share (-3, stamped on its boundary)
     /// and Blank (-2, nobody offers it) none.
     pub(super) fn lead_of(&self, pid: i64) -> i64 {
         if pid >= 0 { self.lead_slots } else { 0 }

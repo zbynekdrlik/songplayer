@@ -6,7 +6,7 @@
 use super::{PROGRAM_NO_RECEIVER_REASON, program_degraded_reason, receiver_log};
 
 /// SP-program expects a receiver while any source is on program (a
-/// playlist, or -1 "OBS manuál"): 0 or fewer receivers is the degraded
+/// playlist, or -3 the screen share): 0 or fewer receivers is the degraded
 /// reason, one or more is none, nothing on program is none, and so is a
 /// count the sender never polled (review round 1).
 #[test]
@@ -15,9 +15,9 @@ fn sp_program_expects_a_receiver_while_a_source_is_on_program() {
     let dark = Some(PROGRAM_NO_RECEIVER_REASON);
     assert_eq!(program_degraded_reason(Some(7), Some(0)), dark);
     assert_eq!(
-        program_degraded_reason(Some(-1), Some(0)),
+        program_degraded_reason(Some(-3), Some(0)),
         dark,
-        "OBS manuál"
+        "the screen share"
     );
     assert_eq!(
         program_degraded_reason(Some(7), Some(-1)),

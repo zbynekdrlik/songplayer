@@ -40,7 +40,7 @@ VBAN receive side), box work.
 - ONE task (`audio_faults::run`, started in `start_program`, every
   `TICK` = 5 s, a tick at once) reads every path IN PROCESS
   (`probe::read`: `ProgramBus::status()`, `outputs().status()`,
-  `outputs().limiter_overs()`, the trace, `input().status(..)`, the NDI
+  `outputs().limiter_overs()`, the trace, the NDI
   health registry) — never HTTP, nothing on a real-time thread — and writes
   the ledger's rows in one transaction. Rows the store refuses are kept for
   the next tick (the newest `MAX_UNWRITTEN`), with a WARN.
@@ -83,7 +83,6 @@ VBAN receive side), box work.
 | `program` (`SP-program`) | `filled` (= `health.filled_owned`), `resync` (= `health.resyncs_owned`), `coalesced` (a boundary the sender's full queue dropped: never served, each VBAN output counts it as a `gap` since #289 step 4) | `late_dropped`, `vban_feed_late` (`health.timing.vban_feed_late_over_budget`), `limited` (`outputs().limiter_overs()`), `ndi_late` (trace records taken over a slot late) | never gated; run = `health.submitted` |
 | `out:<id>` (enabled outputs, never the post-deploy probe's `e2e-…`) | `blocks_dropped`, `late_blocks` (#289 step 3: a block that did not come in time: one silence under fades on an ASIO / Dante output, a gap at a VBAN receiver); VBAN `blocks_substituted`, `send_error`, `gap` (#289 step 4: a hole in the program's boundaries, faded over); ASIO `underrun`, `hard_recentre`, `reset`, `resync`, `overflow` (frames), `host_down` (state: `asio.reason_code == "host_down"`); Dante `pump_missed`, `tx_send_error` (#411: dstack's `tx[].send_errors` summed over every TX slot, an ended flow's included = packets refused after their retries, e.g. Dante70 with no address; the post-deploy Dante gate fails on its growth too) | `thin_margin` (#289: a block with under 5 ms left); VBAN `late_packet` (each `late_events` entry over 10 ms, amount µs); ASIO `late_callback`, `fast_callback`, `overload`; Dante `pump_overrun` (#285, never a wake inside dlink's 5 ms margin: 38 % of its blocks wake one 0.33 ms block behind and FOH reads late 0; a Dante output also carries the ASIO counters of its seam, except `overload`: the same count as `pump_overrun`) | gated in while `state == "running"`; run = `blocks_sent` |
 | `loop:<id>` (an ASIO output whose loop check ran: not `off`, or it has time) | each recent `mismatch` / `dropout` / `slip` event (amount = frames, a slip signed) | `no_return` (state: the check cannot tell) | gated like its output; meters `checked`, `blind`; run = checked + blind ms |
-| `input` (the NDI input "OBS manuál", while its thread runs) | `resync`, `no_source` (standby boundaries: no receiver, disconnected, no video yet), `unsupported` (standby: the format) — each a silent block | — | gated in while -1 is on program; run = `boundaries` |
 | `pipeline:<playlist id>` | `underrun_start` (`audio.underruns_start`: a song's, seek's or resume's audio cut short before its first full block), `underrun` (`audio.underruns_mid`: cut short mid-song, the decode behind the cushion), `underrun_end` (`audio.underruns_end`: a song that ended before the decoder reached its audio's end — since #257 step 2 only audio more than 15 s past the picture, a decode error or a dead producer: a shorter tail plays on the held last frame), `resync` (`pacing.resyncs`), `unserviced` (`pacing.song_change_unserviced_slots`), `overflow` (`audio.overflows`: times its audio grid dropped its oldest samples over the 2 s cap) | — | gated in while on program; run = `pacing.seq` |
 
 **On program** (`probe::on_program`, from the bus's status, no longer the
@@ -123,7 +122,7 @@ ONE predicate, `ProgramCore::owned(stamp, shows)`: inside an OPEN window
 either side's source DELIVERS, so a fade INTO Blank whose playlist missed a
 boundary is an owned fill (review round 1, 🟡 2: the fill shows Blank);
 anywhere else the source the boundary shows. `delivering(source, stamp)` =
-a REAL source (`real_source`: a playlist or the NDI input -1; never Blank
+a REAL source (`real_source`: a playlist or the screen share -3; never Blank
 -2 or none) that owes the boundary (`program_bus_window::Delivery::owes`):
 
 - it touched or offered a boundary since it became the owner (`Delivery`'s
@@ -170,7 +169,7 @@ Rules:
 - A source that delivered and then missed a boundary (its pipeline fell
   behind, a coalesce gap) still counts at once: `filled_owned`,
   `resyncs_owned`, a fade's missing side.
-- In practice every paced source (and the NDI input) touches on every
+- In practice every paced source (and the screen share) touches on every
   boundary, playing or not, so a source cut to is delivering again within
   about one boundary; only one that stopped reaching the bus reads as a
   wait, and only for 10 s.
@@ -327,8 +326,8 @@ every service, so it is at first glance; the details are one click away.
   flex item), windows `audio-window` `data-hours` 1 / 24 / 168 / 720 (24 h
   = the segment's own answer, no second request):
   - a row per path (`audio-path-row`, `data-path`) in `row_order`
-    (program, the NDI input, each output then its loop, pipelines by id,
-    the rest): its name (`Program`, `Vstup OBS manuál`, the output's
+    (program, the screen share, each output then its loop, pipelines by id,
+    the rest): its name (`Program`, `Zdieľanie NB`, the output's
     configured name, `Slučka – <output>`, the playlist's name or
     `Playlist <id>`, ` (nebeží)` when not live), losses / risks in Slovak
     plural (`has-loss` / `has-risk`), `bez chyby od 9.10. 14:05 (3 d 4 h)`
@@ -465,6 +464,3 @@ every service, so it is at first glance; the details are one click away.
 - A rebuilt path is only seen when a counter goes down; a rebuild whose
   counters all overtake their old values within one tick is missed (the run
   counter makes that near impossible).
-- The NDI input path exists while its thread runs (Windows with the NDI
-  SDK), on program or not; an input switched off while on program offers
-  standby with no counters (by design: the operator's choice).

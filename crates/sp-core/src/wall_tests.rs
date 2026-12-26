@@ -814,7 +814,7 @@ fn a_song_on_program_with_no_songplayer_clip_reads_an_amber_note() {
             format!("{wanted} {NONE_TIP}"),
         ))
     );
-    // No song on program (a sermon on "OBS manuál"): the wall's own words,
+    // No song on program (a shared screen): the wall's own words,
     // the fact in the tooltip only.
     assert!(!clip_note(&black, false));
     assert_eq!(

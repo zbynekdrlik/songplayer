@@ -85,6 +85,16 @@ async fn told(client: &mut Client) -> Value {
     }
 }
 
+/// The next text that is not the page's state.
+async fn news(client: &mut Client) -> Value {
+    loop {
+        let told = told(client).await;
+        if told["type"] != "page" {
+            return told;
+        }
+    }
+}
+
 async fn say(client: &mut Client, what: Value) {
     client
         .send(Msg::Text(what.to_string().into()))
@@ -348,4 +358,86 @@ fn a_silent_browser_is_gone_and_a_state_is_told_when_it_is_news() {
     assert!(!is_news(&ready, Some((&ready, just))));
     assert!(is_news(&ready, Some((&state("loading"), just))));
     assert!(is_news(&ready, Some((&ready, TELL_EVERY))));
+}
+
+#[tokio::test]
+async fn the_marked_text_is_told_to_the_open_view_once() {
+    let (state, at, id, items) = server().await;
+    let url = format!("ws://{at}/{id}/{}", items[0]);
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(told(&mut client).await["type"], "page");
+    let page = state.web_host.status().pages[0].id;
+    state.web_host.mark_for_test(page, "Amen");
+    let marked = |text: &str| json!({"type": "marked", "text": text, "cut": false});
+    assert_eq!(news(&mut client).await, marked("Amen"));
+    state.web_host.mark_for_test(page, "");
+    assert_eq!(news(&mut client).await, marked(""));
+}
+
+#[tokio::test]
+async fn a_question_is_told_and_answered_over_the_view() {
+    let (state, at, id, items) = server().await;
+    let url = format!("ws://{at}/{id}/{}", items[0]);
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(told(&mut client).await["type"], "page");
+    let web = &state.web_host;
+    let page = web.status().pages[0].id;
+    web.ask_for_test(page, 1, Question::confirm("Naozaj?"));
+    web.ask_for_test(page, 2, Question::prompt("Meno?", "Eva"));
+    let confirm =
+        json!({"type": "ask", "ask": 1, "server": "a.sk", "kind": "confirm", "text": "Naozaj?"});
+    assert_eq!(news(&mut client).await, confirm);
+    let answer = |ask: u64, answer: Value| json!({"type": "answer", "ask": ask, "answer": answer});
+    // None of these answers it.
+    // The view hid its box, so the question is told again.
+    for no in [
+        answer(9, json!("cancel")),
+        answer(1, json!({"ok": "text"})),
+        json!({"type": "answer"}),
+    ] {
+        say(&mut client, no).await;
+        assert_eq!(news(&mut client).await, confirm);
+    }
+    say(&mut client, answer(1, json!({"ok": null}))).await;
+    let prompt = json!({"type": "ask", "ask": 2, "server": "a.sk", "kind": "prompt", "text": "Meno?", "default": "Eva"});
+    assert_eq!(news(&mut client).await, prompt);
+    say(&mut client, answer(1, json!({"ok": null}))).await;
+    assert_eq!(news(&mut client).await, prompt);
+    // The longest one passes.
+    let most = "😀".repeat(sp_web::protocol::MAX_TEXT);
+    say(&mut client, answer(2, json!({"ok": most}))).await;
+    // Refused before the view was told that it is over: it still is told.
+    say(&mut client, answer(2, json!("cancel"))).await;
+    assert_eq!(news(&mut client).await, json!({"type": "ask_over"}));
+    web.ask_for_test(page, 3, Question::alert("a"));
+    assert_eq!(news(&mut client).await["ask"], 3);
+    drop(client);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while web.question_for_test(page).is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "still asked");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn files_are_given_by_their_numbers() {
+    let (state, at, id, items) = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let web = &state.web_host;
+    web.files_in(dir.path().join("f"));
+    let url = format!("ws://{at}/{id}/{}", items[0]);
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(told(&mut client).await["type"], "page");
+    let page = web.status().pages[0].id;
+    web.ask_for_test(page, 1, Question::file(true, [".png"]));
+    let asked = json!({"type": "ask", "ask": 1, "server": "a.sk", "kind": "file", "many": true, "accept": ".png"});
+    assert_eq!(news(&mut client).await, asked);
+    let slot = web.file_slot(page, 1, "a.png").unwrap();
+    assert!(web.file_came(page, 1, &slot));
+    say(
+        &mut client,
+        json!({"type": "answer", "ask": 1, "answer": {"files": [1]}}),
+    )
+    .await;
+    assert_eq!(news(&mut client).await, json!({"type": "ask_over"}));
 }

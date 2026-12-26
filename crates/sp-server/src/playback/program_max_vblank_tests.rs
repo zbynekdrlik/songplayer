@@ -34,10 +34,10 @@ fn ns(n: u64) -> Duration {
 }
 
 /// #251: the compose runs at least 14 ms before its send; the window's
-/// top is K + one period + 3 ms.
+/// top is K + one period + 7 ms.
 #[test]
-fn the_compose_budget_is_fourteen_ms_and_the_hysteresis_three() {
-    assert_eq!((COMPOSE_BUDGET, LEAD_HYSTERESIS), (ms(14), ms(3)));
+fn the_compose_budget_is_fourteen_ms_and_the_hysteresis_seven() {
+    assert_eq!((COMPOSE_BUDGET, LEAD_HYSTERESIS), (ms(14), ms(7)));
 }
 
 /// #251: K runs from the compose phase FORWARD to the send phase, plus
@@ -167,9 +167,9 @@ fn the_slot_is_kept_while_its_lead_stays_in_the_window_then_picked_anew() {
 }
 
 /// Both edges of the window keep the slot (16 ms slots 12 ms after the
-/// vblank, compose phase 0: K = 12 + 16 = 28 ms, the window 28 … 47 ms).
-/// Boundaries every 31 ms grow the lead 1 ms a boundary: 47 ms is kept, at
-/// 48 ms the first slot from 28 ms on (32 ms) is picked. Boundaries every
+/// vblank, compose phase 0: K = 12 + 16 = 28 ms, the window 28 … 51 ms).
+/// Boundaries every 31 ms grow the lead 1 ms a boundary: 51 ms is kept, at
+/// 52 ms the first slot from 28 ms on (36 ms) is picked. Boundaries every
 /// 33 ms shrink it: 28 ms is kept, at 27 ms the first slot from 28 ms on
 /// (43 ms) is picked.
 #[test]
@@ -183,16 +183,16 @@ fn both_edges_of_the_lead_window_keep_the_slot() {
         (b + ms(28), Some(b), false)
     );
     let mut leads = Vec::new();
-    for i in 1..=20u32 {
+    for i in 1..=24u32 {
         let offered = b + ms(31) * i;
         let due = pacer.due(offered, Some(g), ms(12), ms(0));
         leads.push(((due.at - offered).as_millis(), due.repicked));
     }
-    let expected: Vec<(u128, bool)> = (29..=47)
+    let expected: Vec<(u128, bool)> = (29..=51)
         .map(|lead| (lead, false))
-        .chain([(32, true)])
+        .chain([(36, true)])
         .collect();
-    assert_eq!(leads, expected, "the top edge, 47 ms, is kept");
+    assert_eq!(leads, expected, "the top edge, 51 ms, is kept");
 
     let mut pacer = VblankPacer::default();
     let mut leads = Vec::new();
@@ -240,6 +240,26 @@ fn jitter_at_the_windows_edge_picks_a_new_slot_once() {
     }
     assert_eq!(repicks, 1, "{leads:?}");
     assert_eq!(&leads[..4], [28_966, 45_233, 45_633, 45_233]);
+}
+
+/// #272: Arena's clock steps by several ms, there and back (resolume-snv,
+/// 26.12.2026). Wherever the lead lies, that costs one new slot at most; with
+/// 3 ms each step there and back held a picture long and the next one out short.
+#[test]
+fn a_clock_that_steps_there_and_back_keeps_the_slot() {
+    let b = base();
+    let period = ns(16_666_667);
+    for from in 0..17u64 {
+        let mut pacer = VblankPacer::default();
+        let mut repicks = 0;
+        for i in 0..40u32 {
+            let step = if (i / 4) % 2 == 1 { ms(6) } else { ms(0) };
+            let g = grid(b + ms(from) + step, period);
+            let offered = b + ms(100) + period * 2 * i;
+            repicks += u32::from(pacer.due(offered, Some(g), ms(19), ms(13)).repicked);
+        }
+        assert!(repicks <= 1, "from {from} ms: {repicks} new slots");
+    }
 }
 
 /// A boundary with no grid forgets the lead: the next grid starts afresh

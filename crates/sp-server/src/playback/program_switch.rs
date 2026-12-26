@@ -15,8 +15,8 @@
 //!   409): every consumer takes `SP-program`, so such a cut would black them
 //!   all at once. [`refused_sources`] lists those playlists by the same rule
 //!   for the dashboard, which disables their buttons.
-//! - -1 ("OBS manuál") and -3 ("Zdieľanie NB") are cut with no scene (the
-//!   resolver names them); -2 (Blank, #245) with the scene `Blank`.
+//! - -3 ("Zdieľanie NB") is cut with no scene (the resolver names it); -2
+//!   (Blank, #245) with the scene `Blank`.
 //!
 //! None tells cg OBS anything (#221 B4 step 6: no mirror). #410 deleted the
 //! #213 obs-websocket facade's scene presses (`switch_scene`, the manual
@@ -25,8 +25,7 @@
 
 use serde::Serialize;
 use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_INPUT_ID, PROGRAM_INPUT_LABEL, PROGRAM_SHARE_ID,
-    PROGRAM_SHARE_LABEL,
+    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL,
 };
 use sqlx::SqlitePool;
 use tracing::{info, warn};
@@ -122,14 +121,12 @@ pub async fn refused_sources(pool: &SqlitePool) -> Result<Vec<RefusedSource>, sq
 }
 
 /// Switch `SP-program` to a SOURCE (`POST /api/v1/program/cut`, which
-/// validated it: a known playlist, the NDI input while it is a source, the
-/// share while a sharer is connected, or Blank), under the bus's
-/// `switch_order`:
+/// validated it: a known playlist, the share while a sharer is connected, or
+/// Blank), under the bus's `switch_order`:
 /// - a playlist is cut, published with its catalog scene;
 /// - one whose catalog names no scene is REFUSED ([`cut_scene`]: inactive,
 ///   or no / a shared NDI output name; #221 ROZHODNUTÉ 6022247729);
-/// - -1 ("OBS manuál") and -3 ("Zdieľanie NB") are cut with no scene, which
-///   the resolver names;
+/// - -3 ("Zdieľanie NB") is cut with no scene, which the resolver names;
 /// - -2 (Blank, #245) is cut with the scene `Blank`.
 ///
 /// cg OBS is told nothing. Returns the program state of THIS cut (a later
@@ -143,8 +140,7 @@ pub async fn switch_source(
 ) -> Result<ProgramStatus, SourceError> {
     let _order = bus.switch_order().lock().await;
     let label = match source {
-        PROGRAM_INPUT_ID => Some((PROGRAM_INPUT_LABEL, None)),
-        // #360: the screen share, like the NDI input: no catalog scene.
+        // #360: the screen share has no catalog scene.
         PROGRAM_SHARE_ID => Some((PROGRAM_SHARE_LABEL, None)),
         PROGRAM_BLANK_ID => Some((PROGRAM_BLANK_LABEL, Some(PROGRAM_BLANK_LABEL))),
         _ => None,

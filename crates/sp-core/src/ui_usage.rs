@@ -262,8 +262,8 @@ pub struct UsageRow {
     pub days_used: i64,
     pub first_ms: i64,
     pub last_ms: i64,
-    /// The uses while a playlist was on SP-program (not the NDI input
-    /// "OBS manuál", not Blank, not before the first selection).
+    /// The uses while a playlist was on SP-program (not the screen
+    /// share, not Blank, not before the first selection).
     pub on_air: i64,
 }
 

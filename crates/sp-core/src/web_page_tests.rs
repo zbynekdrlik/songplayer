@@ -51,14 +51,14 @@ fn size_zoom_and_gain_have_limits() {
         change(&mut p);
         p.checked().map(|_| ())
     };
-    for (w, h) in [(320, 180), (1920, 700), (1920, 1080)] {
+    for (w, h) in [(320, 180), (1920, 700), (1920, 1080), (2560, 1440)] {
         assert_eq!(with(&|p| (p.width, p.height) = (w, h)), Ok(()), "{w}x{h}");
     }
     for (w, h) in [
         (318, 180),
         (320, 178),
-        (1922, 1080),
-        (1920, 1082),
+        (2562, 1440),
+        (2560, 1442),
         (1919, 1080),
         (1920, 701),
     ] {
@@ -183,4 +183,15 @@ fn a_page_that_is_not_there_says_why() {
     assert_eq!(closed.unwrap(), "Otvorená je iná stránka.");
     assert_eq!(note("waiting", Some("Iná.")).unwrap(), "Iná.");
     assert!(note("lost", None).unwrap().contains("prerušilo"));
+}
+
+/// #415 phase 4: the wall at SNV is 2580 points wide, a page may be nearly
+/// that; a new one stays the size most pages are laid out for.
+#[test]
+fn a_new_page_is_1080p_whatever_the_largest_is() {
+    let new = WebPage::default();
+    assert_eq!((new.width, new.height), (1920, 1080));
+    let read: WebPage = serde_json::from_str(r#"{"url":"https://a.sk"}"#).unwrap();
+    assert_eq!((read.width, read.height), (1920, 1080));
+    assert_eq!((MAX_WIDTH, MAX_HEIGHT), (2560, 1440));
 }

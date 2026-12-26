@@ -151,9 +151,9 @@ jobs:
       - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile + pyyaml)
         run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1 pyyaml==6.0.2
       - name: Lint with ruff
-        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py
+        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
       - name: Format check with ruff
-        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py
+        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
       - name: Run pytest
         run: pytest eval/lyrics/tests -v
       - name: Run scripts pytest (#171 segment stitch / additivity, #156 minidump helpers)
@@ -2282,10 +2282,10 @@ jobs:
           }
 
           # #221 lane 2 (release 0.71.0 review): only SP-program's playlist,
-          # the wall owner, writes the title and the lines; with "OBS manual"
-          # (-1) on program nobody does. A playlist played off program writes
+          # the wall owner, writes the title and the lines; with Blank
+          # (-2) on program nobody does. A playlist played off program writes
           # nothing, so the check would read whatever the owner shows, and
-          # fail with -1 on program. So the test playlist goes on SP-program
+          # fail with -2 on program. So the test playlist goes on SP-program
           # first, through the dashboard's own cut, and SP-program gets its old
           # source back once the composition is read (also on a failure; a
           # playlist then starts its next song, like the suite's afterAll).
@@ -2346,7 +2346,7 @@ jobs:
             }
           } finally {
             # Cleanup before the assertions. Cut away: give SP-program its old
-            # source back (a playlist, or -1 "OBS manual") with NO pause: the
+            # source back (a playlist, or Blank) with NO pause: the
             # test playlist leaves program and pauses itself after the fade
             # (scene_off.rs), so the program never carries a frozen, silent
             # picture of it (review round 4). No source to give back, or the
@@ -2358,8 +2358,8 @@ jobs:
                 Invoke-RestMethod -Uri "http://localhost:8920/api/v1/program/cut" -Method Post -ContentType "application/json" -Body $back | Out-Null
                 Write-Host "SP-program back on source $sourceBefore"
               } catch {
-                # The old source is refused now (404: the NDI input switched off
-                # or the playlist deleted; 409, #221: the playlist deactivated or
+                # The old source is refused now (404: the playlist deleted,
+                # nobody shares a screen; 409, #221: the playlist deactivated or
                 # left with no scene): never leave the test playlist playing on
                 # the wall. Pause it, then fail with the refusal.
                 Invoke-WebRequest -Uri "http://localhost:8920/api/v1/playback/$($testPl.id)/pause" -Method Post -UseBasicParsing | Out-Null
@@ -2832,15 +2832,11 @@ jobs:
           # It includes the #147 gate: a recording of SP-program compared
           # with the original sidecars (|A/V| <= 40 ms, zero dropouts).
           Set-Location $env:GITHUB_WORKSPACE\e2e
-          npm ci 2>&1 | Select-Object -Last 5
+          & "$env:GITHUB_WORKSPACE\scripts\prepare-e2e.ps1"
           if ($LASTEXITCODE -ne 0) {
-            Write-Error "FAIL: npm ci failed"
+            Write-Error "FAIL: the suite could not be prepared (scripts/prepare-e2e.ps1 names the step above)"
             exit 1
           }
-          npx playwright install chromium 2>&1 | Select-Object -Last 3
-          # #178: the preview <video> spec runs under the msedge channel (Edge
-          # carries H.264/AAC, which bundled Chromium lacks). Register system Edge.
-          npx playwright install msedge 2>&1 | Select-Object -Last 3
           npx playwright test --config=post-deploy.config.ts --reporter=list 2>&1
           if ($LASTEXITCODE -ne 0) {
             Write-Error "FAIL: post-deploy Playwright suite failed"

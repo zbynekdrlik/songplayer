@@ -16,11 +16,13 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::ask::{Answer, Question};
 use crate::reach::Reach;
+use crate::short::shorten;
 use crate::switches::Gpu;
 
 /// Both sides must have the same: they are installed together.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 /// The host's command line switch that names the pipe.
 pub const PIPE_SWITCH: &str = "sp-pipe";
 /// The host says [`Event::Alive`] this often, from the thread that runs its
@@ -32,6 +34,8 @@ pub const ALIVE_EVERY_MS: u64 = 500;
 pub const MAX_JSON: usize = 65_536;
 /// The most characters one [`Input::Text`] holds.
 pub const MAX_TEXT: usize = 4_096;
+/// What a marked text may take of a message, in JSON; the rest is the names.
+const MAX_MARKED: usize = MAX_JSON - 256;
 /// The longest sound block: 100 ms at 48 kHz.
 pub const MAX_SOUND_FRAMES: usize = 4_800;
 /// The most textures one [`Textures`] names.
@@ -104,6 +108,18 @@ pub enum Command {
         page: Page,
         input: Input,
     },
+    /// Whether somebody looks at the page: only then it may ask. `on: false`
+    /// also cancels what it asked.
+    Watch {
+        page: Page,
+        on: bool,
+    },
+    /// To its question `ask`; nothing happens when that is over.
+    Answer {
+        page: Page,
+        ask: u64,
+        answer: Answer,
+    },
     /// Close every page, write the logins to the disk and end.
     Quit,
 }
@@ -112,7 +128,7 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
-    /// The mouse goes there with no button held.
+    /// The mouse goes there; after a [`Self::Press`] with the button held.
     Move {
         x: i32,
         y: i32,
@@ -124,6 +140,19 @@ pub enum Input {
         y: i32,
         #[serde(default = "once")]
         count: u8,
+    },
+    /// The left button goes down there and stays down, to mark or to drag;
+    /// `count` as in [`Self::Click`].
+    Press {
+        x: i32,
+        y: i32,
+        #[serde(default = "once")]
+        count: u8,
+    },
+    /// The held button goes up there.
+    Release {
+        x: i32,
+        y: i32,
     },
     /// Turning the wheel; `dy` below zero goes down the page.
     Scroll {
@@ -252,10 +281,16 @@ impl Input {
     pub fn check(&self, width: u32, height: u32) -> Result<(), InputError> {
         let on = |v: i32, size: u32| u32::try_from(v).is_ok_and(|v| v < size);
         match self {
-            Self::Click { count, .. } if !(1..=MAX_CLICKS).contains(count) => {
+            Self::Click { count, .. } | Self::Press { count, .. }
+                if !(1..=MAX_CLICKS).contains(count) =>
+            {
                 Err(InputError::Clicks)
             }
-            Self::Move { x, y } | Self::Click { x, y, .. } | Self::Scroll { x, y, .. } => {
+            Self::Move { x, y }
+            | Self::Click { x, y, .. }
+            | Self::Press { x, y, .. }
+            | Self::Release { x, y }
+            | Self::Scroll { x, y, .. } => {
                 if on(*x, width) && on(*y, height) {
                     Ok(())
                 } else {
@@ -361,6 +396,27 @@ pub enum Event {
         page: Page,
         picture: Picture,
     },
+    /// The text that is marked in the page now, empty = none. A longer one than
+    /// a message takes is `cut` to its start. Never logged.
+    Marked {
+        page: Page,
+        text: String,
+        cut: bool,
+    },
+    /// The page asks the person who looks at it, and waits for
+    /// [`Command::Answer`]. `ask` counts the page's questions.
+    Asked {
+        page: Page,
+        ask: u64,
+        /// Whose question it is, for a person.
+        server: String,
+        question: Question,
+    },
+    /// The page took its question back.
+    AskOver {
+        page: Page,
+        ask: u64,
+    },
     /// Something the page asked for and did not get (camera, download, …).
     Refused {
         page: Page,
@@ -432,6 +488,12 @@ impl Command {
 }
 
 impl Event {
+    pub fn marked(page: Page, text: &str) -> Self {
+        let (text, cut) = shorten(text, MAX_MARKED);
+        let text = text.to_string();
+        Self::Marked { page, text, cut }
+    }
+
     /// Its whole frame.
     pub fn frame(&self) -> Result<Vec<u8>, String> {
         json(self)

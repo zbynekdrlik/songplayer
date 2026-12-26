@@ -430,6 +430,18 @@ def test_a_dxcam_present_rate_must_be_whole_refreshes():
         wa.check_present_rate([n / 59.88 for n in range(300)], 60, [0.0005] * 300)
     wa.check_present_rate([n / 59.94 for n in range(300)], 60, [0.0005] * 300)
 
+    # #272: sends on Arena's own frames have Arena's rate, down to the gate's
+    # floor; a faster or a slower one is a wrong rate there too.
+    def moving(hz: float) -> None:
+        presents = [n / hz for n in range(300)]
+        wa.check_present_rate(presents, 60, [0.0005] * 300, moving_clock=True)
+
+    for hz in (59.94, 59.88, 59.51):
+        moving(hz)
+    for hz in (59.3, 60.2):
+        with pytest.raises(ValueError, match="not in whole 60 Hz"):
+            moving(hz)
+
     # Only pictures timed within TIMED_SHARE of a refresh count (successive
     # ones, untimed between), the acquire window included; too few cannot
     # check the rate, and an unchecked rate is refused too (review round 7).

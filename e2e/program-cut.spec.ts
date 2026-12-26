@@ -6,9 +6,7 @@
 import { test, expect } from "@playwright/test";
 import {
   BLANK_SCENE,
-  OBS_MANUAL,
   PROGRAM_BLANK_ID,
-  PROGRAM_INPUT_ID,
   PROGRAM_SHARE_ID,
   SHARE_SCENE,
   catalogScenes,
@@ -56,7 +54,6 @@ test.describe("the scene catalog (#410)", () => {
 
 test.describe("a scene's program source (#410)", () => {
   test("SongPlayer's own sources by their resolver names", () => {
-    expect(sourceForScene(OBS_MANUAL, ROWS)).toBe(PROGRAM_INPUT_ID);
     expect(sourceForScene(SHARE_SCENE, ROWS)).toBe(PROGRAM_SHARE_ID);
     for (const blank of [BLANK_SCENE, "blank", "BLANK"]) {
       expect(sourceForScene(blank, ROWS), blank).toBe(PROGRAM_BLANK_ID);
@@ -69,8 +66,8 @@ test.describe("a scene's program source (#410)", () => {
     expect(sourceForScene("SP-FAST", ROWS)).toBe(1);
   });
 
-  test("an inactive or shared name, or a cg OBS scene, names no source", () => {
-    for (const scene of ["sp-worship", "sp-x", "INTRO", "obs manuál", ""]) {
+  test("an inactive or shared name, or an unknown scene, names no source", () => {
+    for (const scene of ["sp-worship", "sp-x", "INTRO", "OBS manuál", ""]) {
       expect(sourceForScene(scene, ROWS), scene).toBeNull();
     }
   });
@@ -95,8 +92,8 @@ test.describe("a cut's landing (#410)", () => {
     expect(cutFailure(9, 409, '{"reason":"no_scene"}')).toBe(
       'POST /api/v1/program/cut {"source": 9} refused: HTTP 409 {"reason":"no_scene"}',
     );
-    expect(cutFailure(-1, 404, "the NDI input is disabled or has no source")).toBe(
-      'POST /api/v1/program/cut {"source": -1} unknown source: HTTP 404 the NDI input is disabled or has no source',
+    expect(cutFailure(-3, 404, "nobody shares a screen")).toBe(
+      'POST /api/v1/program/cut {"source": -3} unknown source: HTTP 404 nobody shares a screen',
     );
     expect(cutFailure(3, 500, "db")).toBe('POST /api/v1/program/cut {"source": 3} failed: HTTP 500 db');
   });

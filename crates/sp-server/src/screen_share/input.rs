@@ -1,6 +1,6 @@
 //! #360: the `share-input` grid thread — the share as program source `-3`
-//! "Zdieľanie NB", one pair per boundary, on the NDI input's pattern
-//! (`playback/ndi_input.rs`: its `grid_step`, `touch`, `offer`).
+//! "Zdieľanie NB", one pair per boundary (`playback/input_grid.rs`
+//! `grid_step`, then the bus's `touch` and `offer`).
 //!
 //! Every boundary, whether the source is on program or not (the share plays
 //! on in real time, so a cut to it is at once in step):
@@ -29,7 +29,7 @@ use super::audio_stage::{AudioStage, StageState};
 use super::video::Picture as SharePicture;
 use super::{InputFigures, ShareShared};
 use crate::playback::frame_buf::SharedFrame;
-use crate::playback::ndi_input::{InputGridStep, grid_step};
+use crate::playback::input_grid::{InputGridStep, grid_step};
 use crate::playback::picture::Picture;
 use crate::playback::program_bus::ProgramBus;
 use crate::playback::submit_handoff::SubmitJob;

@@ -18,7 +18,6 @@ pub struct NdiFrameSync {
     backend: Arc<dyn NdiReceiveBackend>,
     recv: usize,
     fs: usize,
-    source: String,
 }
 
 impl NdiFrameSync {
@@ -32,12 +31,7 @@ impl NdiFrameSync {
     ) -> Result<Self, NdiError> {
         let recv = backend.recv_create(source, recv_name)?;
         match backend.framesync_create(recv) {
-            Ok(fs) => Ok(Self {
-                backend,
-                recv,
-                fs,
-                source: source.to_string(),
-            }),
+            Ok(fs) => Ok(Self { backend, recv, fs }),
             Err(e) => {
                 backend.recv_destroy(recv);
                 Err(e)
@@ -45,19 +39,9 @@ impl NdiFrameSync {
         }
     }
 
-    /// The source this pair receives.
-    pub fn source(&self) -> &str {
-        &self.source
-    }
-
     /// Receiver connections (1 while the source is connected).
     pub fn connections(&self) -> i32 {
         self.backend.recv_connections(self.recv)
-    }
-
-    /// Audio samples waiting in the FrameSync.
-    pub fn audio_queue_depth(&self) -> i32 {
-        self.backend.framesync_audio_queue_depth(self.fs)
     }
 
     /// The FrameSync's current video frame (progressive), freed when the

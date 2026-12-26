@@ -130,6 +130,7 @@ jobs:
           sparse-checkout: |
             scripts/app-gone.ps1
             scripts/crash-record-aside.mjs
+            scripts/prepare-e2e.ps1
             scripts/product-cutover.ps1
             scripts/spout-quiesce.ps1
           sparse-checkout-cone-mode: false
@@ -485,9 +486,8 @@ jobs:
 
       # e2e/post-deploy-pp.config.ts: e2e/post-deploy-pp.spec.ts (the version
       # in the DOM, PP's identity and its peer snv with a Cloudflare token, a
-      # playlist on program with an SP-program receiver, a manual scene as
-      # OBS manual, the live read of SNV's catalog, a real transfer of SNV's
-      # smallest file artifact with its sha and size checked) +
+      # playlist on program, the live read of SNV's catalog, a real transfer of
+      # SNV's smallest file artifact with its sha and size checked) +
       # post-deploy-max.spec.ts + post-deploy-audio-asio.spec.ts (#233: DVS
       # registered, the ASIO outputs SP_ASIO_OUTPUTS_EXPECTED names run) +
       # post-deploy-pp-preview.spec.ts (#266: the on-program card's live
@@ -499,8 +499,6 @@ jobs:
         shell: powershell
         env:
           SONGPLAYER_URL: http://localhost:8920
-          OBS_WS_URL: ws://localhost:4455
-          PP_MANUAL_SCENE: ${{ vars.PP_MANUAL_SCENE }}
           # #233 lane 3: how many enabled ASIO-worker outputs PP must run
           # (e2e/post-deploy-audio-asio.spec.ts): since 18.11.2026 (#332,
           # the owner: PP like SNV) one, the native Dante output out-4;
@@ -518,36 +516,10 @@ jobs:
           }
           $env:SP_EXPECTED_VERSION = (Get-Content "VERSION" -Raw).Trim()
           Set-Location $env:GITHUB_WORKSPACE\e2e
-          npm ci 2>&1 | Select-Object -Last 5
+          & "$env:GITHUB_WORKSPACE\wf\scripts\prepare-e2e.ps1"
           if ($LASTEXITCODE -ne 0) {
-            Write-Error "FAIL: npm ci failed"
+            Write-Error "FAIL: the suite could not be prepared (scripts/prepare-e2e.ps1 names the step above)"
             exit 1
-          }
-          npx playwright install chromium 2>&1 | Select-Object -Last 3
-          if ($LASTEXITCODE -ne 0) {
-            Write-Error "FAIL: npx playwright install chromium failed"
-            exit 1
-          }
-          # Issue 266: the live preview gate (post-deploy-pp-preview.spec.ts)
-          # decodes H.264/AAC in Microsoft Edge (bundled Chromium lacks them).
-          # Use PP's installed Edge; install it only when it is missing: with
-          # CI=true, "playwright install msedge" re-installs Edge every run.
-          # The places Playwright's msedge channel looks for msedge.exe.
-          $edgeCandidates = @(
-            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-            "${env:ProgramFiles}\Microsoft\Edge\Application\msedge.exe",
-            "${env:LOCALAPPDATA}\Microsoft\Edge\Application\msedge.exe"
-          )
-          $edge = @($edgeCandidates | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
-          if ($edge) {
-            Write-Host "Microsoft Edge for the preview gate: $edge"
-          } else {
-            Write-Host "Microsoft Edge is missing at PP - installing it for the preview gate"
-            npx playwright install msedge 2>&1 | Select-Object -Last 3
-            if ($LASTEXITCODE -ne 0) {
-              Write-Error "FAIL: Microsoft Edge is missing at PP and npx playwright install msedge failed - the preview gate needs it"
-              exit 1
-            }
           }
           npx playwright test --config=post-deploy-pp.config.ts --reporter=list 2>&1
           if ($LASTEXITCODE -ne 0) {

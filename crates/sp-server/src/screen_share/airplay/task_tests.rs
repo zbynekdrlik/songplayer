@@ -14,7 +14,9 @@ async fn pool() -> SqlitePool {
 #[tokio::test]
 async fn off_reads_the_defaults_and_makes_no_pin() {
     let pool = pool().await;
-    let w = read_wanted(&pool, || unreachable!("no PIN is made while off")).await;
+    let w = read_wanted(&pool, || unreachable!("no PIN is made while off"))
+        .await
+        .unwrap();
     assert_eq!(
         w,
         Wanted {
@@ -38,7 +40,7 @@ async fn switched_on_with_no_pin_makes_one_and_stores_it() {
     set_setting(&pool, cfg::SETTING_AIRPLAY_NAME, "Sála")
         .await
         .unwrap();
-    let w = read_wanted(&pool, || "0719".to_string()).await;
+    let w = read_wanted(&pool, || "0719".to_string()).await.unwrap();
     assert!(w.enabled);
     assert_eq!(w.name, "Sála");
     assert_eq!(w.pin, "0719");
@@ -50,7 +52,9 @@ async fn switched_on_with_no_pin_makes_one_and_stores_it() {
         Some("0719")
     );
     // the stored one is kept from then on
-    let again = read_wanted(&pool, || unreachable!("the stored PIN stands")).await;
+    let again = read_wanted(&pool, || unreachable!("the stored PIN stands"))
+        .await
+        .unwrap();
     assert_eq!(again.pin, "0719");
 }
 
@@ -63,7 +67,7 @@ async fn a_stored_pin_that_is_no_pin_is_replaced() {
     set_setting(&pool, cfg::SETTING_AIRPLAY_PIN, "12")
         .await
         .unwrap();
-    let w = read_wanted(&pool, || "4444".to_string()).await;
+    let w = read_wanted(&pool, || "4444".to_string()).await.unwrap();
     assert_eq!(w.pin, "4444");
 }
 
@@ -91,6 +95,7 @@ fn the_status_carries_every_part() {
         stale_frames: 6,
         relays: 7,
         new_streams: 1,
+        sound_moves: 0,
     };
     let depay = DepayCounts {
         units: 8,
@@ -140,4 +145,13 @@ fn the_refusing_launcher_names_why() {
         r.launch(&[]).err().as_deref(),
         Some("the bundle is not installed")
     );
+}
+
+/// A database that does not answer is no "switched off".
+#[tokio::test]
+async fn a_failed_read_is_an_error_not_off() {
+    let pool = crate::db::create_memory_pool().await.unwrap();
+    // no migrations: the settings table is not there
+    assert!(read_stored(&pool).await.is_err());
+    assert!(read_wanted(&pool, || unreachable!("no PIN")).await.is_err());
 }

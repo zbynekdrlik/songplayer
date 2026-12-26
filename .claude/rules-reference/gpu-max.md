@@ -958,13 +958,13 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   boundary in a slot `vblank + phase` (setting
   `program_max_vblank_phase_ms`, default 14 ms: measured, see below) and KEEPS its lead (due −
   offer) from one boundary to the next while it stays in
-  [K, K + one period + `LEAD_HYSTERESIS` 3 ms] (#251: K =
+  [K, K + one period + `LEAD_HYSTERESIS` 7 ms] (#251: K =
   `compose_offset`, "The compose phase" below; it was a constant
   `LEAD_MIN` 12 ms floor before): the
   30 fps boundaries then sit on every second refresh, and only the slow
   drift carrying the lead out of the window picks a new slot (one
   `slot_repick` = one picture held one refresh more or less, hours apart;
-  the 3 ms hysteresis keeps a ±0.2 ms offer jitter at the edge from
+  the 7 ms hysteresis (#272: Arena's clock steps by several ms) keeps the edge from
   flapping). No grid (no tracker, its output stalled) = the constant
   `MAX_SEND_LEAD` (`send_due`), and the next grid starts afresh. The slot
   maths is branch-free on purpose (`signed_ns` from the earlier instant,
@@ -1018,7 +1018,7 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
     0.5 ms over its own definition; with them the compose would start at
     12.5 ms, comment 6181128848);
   - the lead window's floor is K, so the compose instant is never before
-    the offer; the top is K + one period + 3 ms; `LEAD_MIN` is deleted;
+    the offer; the top is K + one period + 7 ms; `LEAD_MIN` is deleted;
   - the worker paces FIRST, waits on its `SendClock` until `compose_at`
     (`program_max_send::wait_for`, the wait `send_at` shares: a job taken
     after that instant composes at once and counts `compose_late`),
@@ -1059,7 +1059,7 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
     back (`schtasks /query /tn X /v /fo list` → "Next Run Time"), or end
     the script with its own `schtasks /delete /tn X /f`.
   - The cost: the picture leaves later (mean lead ~K + 10 ms, up from
-    ~22 ms) and the thread waits up to one period + 3 ms after the offer
+    ~22 ms) and the thread waits up to one period + 7 ms after the offer
     before it composes. Two outstanding jobs never coalesce: a lead under
     ~50 ms leaves at most one job queued.
   - A lead at the window's floor makes `compose_at` the offer itself, so
@@ -2092,7 +2092,7 @@ plumbing; NOTHING writes a ring in production until P3a (no runtime
 behaviour change).
 
 - **The decisions are pure (`ring_state.rs`, Linux-tested, gated):**
-  - slots: `RING_CAPACITY` = 20 (the decode queue's 12 + 8); a slot is in
+  - slots: `RING_CAPACITY` = 30 (the decode queue's 12 + the program's queue 10 + 8); a slot is in
     use while a frame refers to it, written again only once free;
   - size classes (`SizeClass::of`: the format and the picture's sides
     rounded up to even): at most `MAX_SIZE_CLASSES` = 2 kept, the most
@@ -2130,7 +2130,7 @@ behaviour change).
     failed open WARNs its error first); and `OpenedKeys` (a slot opened once per
     `SlotKey {ring, slot, alloc_gen}`, an older allocation of the same
     slot closed the moment the new one is drawn, at most `OPENED_MAX` =
-    40 = 2 × `RING_CAPACITY` open, the least recently drawn closed first,
+    60 = 2 × `RING_CAPACITY` open, the least recently drawn closed first,
     and `begin_compose` closes every slot no compose drew for
     `OPENED_IDLE_COMPOSES` = 90: the compositor keeps no texture alive that
     its ring let go — a dead or dropped ring, a slot made again; an
@@ -2204,7 +2204,7 @@ behaviour change).
 - #279 P3a puts the slots' counts on `GET /api/v1/program` `gpu` and
   each pipeline's `RingStats` on `status.video_decode.pipelines` (the
   next section); the CPU misses stay WARNs (rate-limited) and the ring's
-  death a WARN. `RING_CAPACITY` = `pipeline_paced::DECODE_QUEUE_BOUND` + 8 is pinned by
+  death a WARN. `RING_CAPACITY`'s sum (30) is pinned by
   a Windows test (`picture_tests.rs`).
 - **Tests.** sp-gpu: `ring_state_tests.rs`, `ring_tests.rs` (a write
   waits for a drop, threads with a safe-direction window), the `Side` /

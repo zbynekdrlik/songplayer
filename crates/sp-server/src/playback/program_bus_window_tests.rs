@@ -1,5 +1,5 @@
 //! #257: `health.filled_owned` — a fill of a REAL source's boundary (a
-//! playlist or the NDI input), and a fade's missing real side: the audio
+//! playlist or the screen share), and a fade's missing real side: the audio
 //! that source should have had went missing, which the audio fault ledger
 //! records as a loss; likewise `health.resyncs_owned`, a resync over a real
 //! source's boundaries. Blank's fills and those of nothing selected are
@@ -13,7 +13,7 @@
 
 use std::ops::RangeInclusive;
 
-use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_INPUT_ID};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_SHARE_ID};
 
 use super::super::tests::{MS, SRC_A, SRC_B, b, frame, grace, job};
 use super::super::tests_transition::{fade_300, fade_core, offer_both};
@@ -22,9 +22,9 @@ use super::real_source;
 use crate::playback::program_transition::{SpecSource, TransitionSpec};
 
 #[test]
-fn a_real_source_is_a_playlist_or_the_ndi_input_never_blank_or_nothing() {
+fn a_real_source_is_a_playlist_or_the_share_never_blank_or_nothing() {
     assert!(real_source(Some(SRC_A)));
-    assert!(real_source(Some(PROGRAM_INPUT_ID)));
+    assert!(real_source(Some(PROGRAM_SHARE_ID)));
     assert!(!real_source(Some(PROGRAM_BLANK_ID)));
     assert!(!real_source(None));
 }
@@ -49,7 +49,7 @@ fn one_fill(selected: Option<i64>) -> ProgramHealth {
 fn a_fill_is_owned_only_on_a_real_sources_boundary() {
     let cases = [
         (Some(SRC_A), 1),
-        (Some(PROGRAM_INPUT_ID), 1),
+        (Some(PROGRAM_SHARE_ID), 1),
         (Some(PROGRAM_BLANK_ID), 0),
         (None, 0),
     ];
@@ -182,7 +182,7 @@ fn one_resync(selected: Option<i64>) -> ProgramHealth {
 fn a_resync_is_owned_only_over_a_real_sources_boundaries() {
     let cases = [
         (Some(SRC_A), 1),
-        (Some(PROGRAM_INPUT_ID), 1),
+        (Some(PROGRAM_SHARE_ID), 1),
         (Some(PROGRAM_BLANK_ID), 0),
         (None, 0),
     ];

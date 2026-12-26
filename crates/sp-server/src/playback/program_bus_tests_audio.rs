@@ -186,41 +186,41 @@ fn the_clock_fallback_adds_exactly_one_slot() {
     assert_eq!(core.status().cut_boundary_100ns, Some(b(7)));
 }
 
-/// A source that does NOT commit ahead (the NDI input "OBS manuál", the
+/// A source that does NOT commit ahead (the screen share, the
 /// program's own fills) keeps the whole cut lead: a click in (B, B + 1)
 /// lands on B + 2 there too, never a slot early.
 #[test]
 fn a_cut_between_sources_not_ahead_keeps_the_whole_lead() {
-    let input = sp_core::config::PROGRAM_INPUT_ID;
+    let share = sp_core::config::PROGRAM_SHARE_ID;
     let blank = sp_core::config::PROGRAM_BLANK_ID;
     let fa = frame(4, 2);
-    // The input on program, offering its capture boundary b(5).
+    // The share on program, offering its boundary b(5).
     let mut core = ProgramCore::new().with_audio_ahead(1);
-    core.select_initial(input);
-    core.offer(input, job(4, &fa, b(5), 0.1));
+    core.select_initial(share);
+    core.offer(share, job(4, &fa, b(5), 0.1));
     assert!(core.cut(blank, b(5) + 5 * MS));
     assert_eq!(
         core.status().cut_boundary_100ns,
         Some(b(7)),
-        "input -> Blank"
+        "share -> Blank"
     );
     // Blank on program: only the program's fills, committed at b(5).
     let mut core = ProgramCore::new().with_audio_ahead(1);
     core.select_initial(blank);
     core.release(b(5) + MS);
-    assert!(core.cut(input, b(5) + 5 * MS));
+    assert!(core.cut(share, b(5) + 5 * MS));
     assert_eq!(
         core.status().cut_boundary_100ns,
         Some(b(7)),
-        "Blank -> input"
+        "Blank -> share"
     );
-    // A playlist a slot ahead (b(6)) and the input at b(5): still b(7).
+    // A playlist a slot ahead (b(6)) and the share at b(5): still b(7).
     let mut core = ProgramCore::new().with_audio_ahead(1);
-    core.select_initial(input);
-    core.offer(input, job(4, &fa, b(5), 0.1));
+    core.select_initial(share);
+    core.offer(share, job(4, &fa, b(5), 0.1));
     core.touch(SRC_A, b(6));
     assert!(core.cut(SRC_A, b(5) + 5 * MS));
-    assert_eq!(core.status().cut_boundary_100ns, Some(b(7)), "input -> A");
+    assert_eq!(core.status().cut_boundary_100ns, Some(b(7)), "share -> A");
 }
 
 /// The program's last committed boundary counts with its source's lead:

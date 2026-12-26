@@ -12,11 +12,17 @@
 //!   "reason"}` (Slovak, every 2 s) while another page is in the hand;
 //!   `{"type":"closed",
 //!   "reason"}` (Slovak) before the server closes: another page was opened, or
-//!   there is no room for this one.
+//!   there is no room for this one. `{"type":"marked","text","cut"}`: the text
+//!   marked in the page, empty = none, `cut` = only its start.
+//!   `{"type":"ask","ask","server","kind",…}` (`sp_web::ask::Question`): the page
+//!   asks and waits, in place of an older question; `{"type":"ask_over"}`:
+//!   nothing is asked any more.
 //! - Browser → server: `{"type":"shown"}` after each picture (the next one is
 //!   sent only then, so a slow line gets fewer pictures, never old ones: all
 //!   views of a page share the packed ones),
-//!   `{"type":"here"}` after each text, and the inputs of
+//!   `{"type":"here"}` after each text,
+//!   `{"type":"answer","ask":<number>,"answer":"cancel" | {"ok":<text or
+//!   null>} | {"files":[<numbers of `web_page_files`>]}}` (one to an older question does nothing), and the inputs of
 //!   `…/web-page/input`. An input that does not fit is dropped.
 //! - A browser that says nothing for [`IDLE`] is gone. A page of another host
 //!   is refused (`403`), like the screen share's.
@@ -30,6 +36,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sp_core::screen_share::origin_allowed;
 use sp_core::web_page::WebPage;
+use sp_web::ask::{Answer, Question};
 use sp_web::protocol::Input;
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use tracing::{info, warn};
@@ -46,14 +53,18 @@ use crate::web_host::view::{LAN, Quality, TUNNEL, Which, newest};
 
 pub const IDLE: Duration = Duration::from_secs(15);
 const TELL_EVERY: Duration = Duration::from_secs(2);
-const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// Below the time a hand needs from marking a text to Ctrl+C.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// A send to a half-open socket is given up after this.
 const SEND_WAIT: Duration = Duration::from_secs(5);
-/// The longest message is a text of 1000 characters.
-const MAX_MESSAGE: usize = 16 * 1024;
+/// The longest message is an answer of `protocol::MAX_TEXT` characters.
+const MAX_MESSAGE: usize = 32 * 1024;
 /// A hand that is just being given back is waited for without a word: the
 /// same dashboard closes one view and opens the next.
 const QUIET_WAIT: Duration = Duration::from_millis(1_500);
+/// The question told last, when the view may have hidden its box: no question
+/// has the number 0, so the next look tells what is open, or that nothing is.
+const TELL_AGAIN: Option<u64> = Some(0);
 const CLOSED: &str = "Stránka bola zatvorená.";
 
 /// How the view came to be open.
@@ -76,6 +87,27 @@ enum Said {
 enum Mark {
     Shown,
     Here,
+    Answer { ask: u64, answer: Given },
+}
+
+/// The person's answer to a page's question.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Given {
+    Cancel,
+    Ok(Option<String>),
+    /// The numbers `…/web-page/files` gave them.
+    Files(Vec<u32>),
+}
+
+impl Given {
+    fn to(self, hand: &InHand, ask: u64) -> bool {
+        match self {
+            Self::Cancel => hand.answer(ask, Answer::Cancel),
+            Self::Ok(text) => hand.answer(ask, Answer::Ok { text }),
+            Self::Files(files) => hand.answer_files(ask, &files),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,6 +119,17 @@ enum Told {
         state: &'static str,
         reason: Option<String>,
     },
+    Marked {
+        text: String,
+        cut: bool,
+    },
+    Ask {
+        ask: u64,
+        server: String,
+        #[serde(flatten)]
+        question: Question,
+    },
+    AskOver,
     Waiting {
         reason: String,
     },
@@ -138,6 +181,18 @@ pub async fn view(
     upgrade(state, at, &opened, &headers, ws, reader).await
 }
 
+/// Only the dashboard's own pages may: what they ask for works on a page that
+/// can be logged in somewhere.
+pub(super) fn own_page(headers: &HeaderMap) -> Result<(), Box<Response>> {
+    let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+    if origin_allowed(text(header::ORIGIN), text(header::HOST)) {
+        return Ok(());
+    }
+    warn!("web page: a request was refused - a page of another host");
+    let why = (StatusCode::FORBIDDEN, "a page of another host");
+    Err(Box::new(why.into_response()))
+}
+
 async fn upgrade(
     state: AppState,
     at: (i64, i64),
@@ -146,10 +201,8 @@ async fn upgrade(
     ws: WebSocketUpgrade,
     reader: fn() -> Box<dyn ReadPage>,
 ) -> Response {
-    let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
-    if !origin_allowed(text(header::ORIGIN), text(header::HOST)) {
-        warn!("web page: the view was refused - a page of another host");
-        return (StatusCode::FORBIDDEN, "a page of another host").into_response();
+    if let Err(r) = own_page(headers) {
+        return *r;
     }
     let page = match found(&state, at, available()).await {
         Ok(page) => page,
@@ -171,8 +224,8 @@ async fn upgrade(
             );
             let mut line = Line(socket);
             let end = match taken(&mut line, &state, at, page, click).await {
-                Ok(hand) => {
-                    let end = serve(&mut line, &state, hand.page, quality, reader).await;
+                Ok(mut hand) => {
+                    let end = serve(&mut line, &state, &mut hand, quality, reader).await;
                     if end != End::Broken {
                         hand.given_back();
                     }
@@ -279,19 +332,21 @@ async fn taken(
     }
 }
 
-/// Page `id` is in the hand: until the browser goes or the page is no more in
+/// The page is in the hand: until the browser goes or the page is no more in
 /// this hand.
 async fn serve(
     line: &mut Line,
     state: &AppState,
-    id: i64,
+    hand: &mut InHand,
     quality: Quality,
     reader: fn() -> Box<dyn ReadPage>,
 ) -> End {
-    let host = &state.web_host;
+    let (host, id) = (&state.web_host, hand.page);
     let eyes = host.eyes(reader);
     let mut last_word = Instant::now();
     let mut told: Option<(Told, Instant)> = None;
+    let mut marked = 0;
+    let mut asked = None;
     let mut look = interval(LOOK_EVERY);
     let mut frame = interval(Duration::from_secs(1) / quality.per_second);
     frame.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -310,14 +365,23 @@ async fn serve(
                 match serde_json::from_str(text.as_str()) {
                     Ok(Said::Mark(Mark::Shown)) => drawing = false,
                     Ok(Said::Mark(Mark::Here)) => {}
-                    Ok(Said::Input(input)) => match host.input(id, input) {
+                    Ok(Said::Mark(Mark::Answer { ask, answer })) => {
+                        if !answer.to(hand, ask) {
+                            info!(page = id, "web page: an answer to no open question");
+                            asked = asked.and(TELL_AGAIN); // the view hid its box
+                        }
+                    }
+                    Ok(Said::Input(input)) => match hand.input(input) {
                         Err(Refused::NotOpen) => return End::Closed(NoHand::Taken.text()),
                         Err(Refused::NotLoaded) => return End::Closed(CLOSED),
                         // It says itself that it is not ready.
                         Ok(()) | Err(Refused::NotReady | Refused::Input(_)) => {}
                     },
                     // Never the text: it can be a password.
-                    Err(_) => warn!(page = id, "web page: an unknown message was dropped"),
+                    Err(_) => {
+                        warn!(page = id, "web page: an unknown message was dropped");
+                        asked = asked.and(TELL_AGAIN); // it can have been an answer
+                    }
                 }
             }
             _ = look.tick() => {
@@ -343,6 +407,26 @@ async fn serve(
                         return End::Broken;
                     }
                     told = Some((now, Instant::now()));
+                }
+                let question = hand.question();
+                let number = question.as_ref().map(|q| q.number);
+                if number != asked {
+                    asked = number;
+                    let now = question.map_or(Told::AskOver, |q| Told::Ask {
+                        ask: q.number,
+                        server: q.server.clone(),
+                        question: q.question.clone(),
+                    });
+                    if !line.tell(&now).await {
+                        return End::Broken;
+                    }
+                }
+                if let Some(new) = hand.mark_since(marked) {
+                    marked = new.number;
+                    let (text, cut) = (new.text.to_string(), new.cut);
+                    if !line.tell(&Told::Marked { text, cut }).await {
+                        return End::Broken;
+                    }
                 }
             }
             _ = frame.tick(), if !drawing => {

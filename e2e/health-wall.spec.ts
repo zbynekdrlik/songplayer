@@ -379,7 +379,7 @@ test("the note follows the program: no song on program, no note, the fact in the
   const segment = page.getByTestId("health-wall");
   await expect(segment).toHaveText(NOTE, { timeout: 15000 });
 
-  // The song leaves the program (a cut to "OBS manuál" for the sermon): the
+  // The song leaves the program (a cut to a shared screen): the
   // operator may show anything then.
   await request.post("/__mock/set-playing", {
     data: { playlist_id: 1, state: "WaitingForScene", transport: "Paused" },

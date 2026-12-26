@@ -279,8 +279,8 @@ pub fn risks_sk(n: i64) -> String {
 /// #360: the notebook screen share's path in the ledger.
 pub const SHARE_PATH: &str = "input:share";
 
-/// A path's name for the operator: `Program`, `Vstup OBS manuál` (the NDI
-/// input), an output's configured name, `Slučka – <output name>`, a
+/// A path's name for the operator: `Program`, `Zdieľanie NB` (the
+/// screen share), an output's configured name, `Slučka – <output name>`, a
 /// playlist's name (`playlist`, when the dashboard knows it) or `Playlist
 /// <id>`; an unknown path its `detail`.
 pub fn path_name(path: &str, detail: &str, playlist: Option<&str>) -> String {
@@ -293,8 +293,6 @@ pub fn path_name(path: &str, detail: &str, playlist: Option<&str>) -> String {
     };
     if path == "program" {
         "Program".to_string()
-    } else if path == "input" {
-        "Vstup OBS manuál".to_string()
     } else if path == SHARE_PATH {
         crate::config::PROGRAM_SHARE_LABEL.to_string()
     } else if let Some(id) = path.strip_prefix("loop:") {
@@ -373,6 +371,9 @@ pub fn kind_sk(kind: &str) -> &str {
         "overflow" => "pretečenie",
         "host_down" => "hostiteľ ASIO nebeží",
         "no_return" => "slučka sa nevracia",
+        // Kept for the rows of "OBS manuál" (deleted, #415) in the ledger.
+        "no_source" => "bez zdroja",
+        "unsupported" => "nepodporovaný formát",
         // #414: the app itself ended unplanned (path `app`).
         "crash" => "pád aplikácie",
         "late_dropped" => "neskoro zahodené",
@@ -380,8 +381,6 @@ pub fn kind_sk(kind: &str) -> &str {
         "interrupted" => "prerušenie",
         "fast_callback" => "predčasné volanie",
         "overload" => "preťaženie",
-        "no_source" => "bez zdroja",
-        "unsupported" => "nepodporovaný formát",
         "vban_feed_late" => "VBAN dodaný neskoro",
         "limited" => "limiter",
         "ndi_late" => "NDI neskoro",
@@ -590,16 +589,14 @@ pub fn loop_sk(l: &LoopSeconds) -> String {
     )
 }
 
-/// The order of the panel's rows: the program, the NDI input, each output
+/// The order of the panel's rows: the program, the screen share, each output
 /// followed by its loop (by id), the pipelines (by playlist id), then
 /// anything else.
 pub fn row_order(path: &str) -> (u8, i64, String, u8) {
     if path == "program" {
         (0, 0, String::new(), 0)
-    } else if path == "input" {
-        (0, 1, String::new(), 0)
     } else if path == SHARE_PATH {
-        (0, 2, String::new(), 0)
+        (0, 1, String::new(), 0)
     } else if let Some(id) = path.strip_prefix("out:") {
         (1, 0, id.to_string(), 0)
     } else if let Some(id) = path.strip_prefix("loop:") {

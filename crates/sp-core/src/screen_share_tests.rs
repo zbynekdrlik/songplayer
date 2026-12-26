@@ -332,15 +332,14 @@ fn the_page_remembers_the_last_source_that_was_not_the_share() {
     assert_eq!(remember_back(Some(4), Some(-3)), Some(4));
     assert_eq!(remember_back(Some(4), None), Some(4));
     assert_eq!(remember_back(None, Some(-3)), None);
-    // The NDI input and Blank are sources to go back to.
-    assert_eq!(remember_back(Some(4), Some(-1)), Some(-1));
+    // Blank is a source to go back to.
     assert_eq!(remember_back(Some(4), Some(-2)), Some(-2));
 }
 
 #[test]
 fn back_cuts_to_the_remembered_source_else_blank() {
     assert_eq!(cut_back_target(Some(4)), 4);
-    assert_eq!(cut_back_target(Some(-1)), -1);
+    assert_eq!(cut_back_target(Some(-2)), -2);
     assert_eq!(cut_back_target(None), -2);
     assert_eq!(cut_back_target(Some(-3)), -2);
 }

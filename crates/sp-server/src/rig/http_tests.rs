@@ -370,8 +370,4 @@ async fn the_status_names_a_source_on_program_that_cannot_play() {
         on_air.contains("reason 7") && !on_air.contains("reason 8"),
         "{on_air}"
     );
-    let input = seeded().await;
-    input.program_bus.select_initial(-1, None);
-    let lost = problems(get(&input, "/api/status").await.body);
-    assert!(lost.contains("OBS manuál"), "{lost}");
 }

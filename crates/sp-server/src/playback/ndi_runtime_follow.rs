@@ -1,6 +1,6 @@
 //! #357: how a holder of NDI objects follows the runtime span without ever
 //! waiting on it (design comment 7857136813). Generic over what the holder
-//! builds on a span (`SP-program`'s sender, the input's receive backend), so
+//! builds on a span (`SP-program`'s sender, an NDI item's receive backend), so
 //! the machinery is one and is tested once.
 //!
 //! Once per pass of its own loop a holder asks:

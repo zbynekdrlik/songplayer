@@ -164,6 +164,26 @@ fn a_message_too_long_is_not_sent() {
 }
 
 #[test]
+fn a_marked_text_always_fits() {
+    let page = Page {
+        id: i64::MIN,
+        run: u64::MAX,
+    };
+    for letter in ["a", "\"", "\u{1}", "😀"] {
+        let event = Event::marked(page, &letter.repeat(MAX_JSON));
+        let frame = event.frame().unwrap();
+        assert!(frame.len() > MAX_JSON - 300, "{letter:?}: {}", frame.len());
+        assert!(matches!(event, Event::Marked { cut: true, .. }));
+    }
+    let short = Event::Marked {
+        page,
+        text: "ľ".into(),
+        cut: false,
+    };
+    assert_eq!(Event::marked(page, "ľ"), short);
+}
+
+#[test]
 fn a_broken_pipe_says_why() {
     assert_eq!(WireError::End.to_string(), "the pipe was closed");
     let bad = WireError::Bad("the kind 9".into());
@@ -187,6 +207,11 @@ fn an_input_stays_on_the_page() {
     assert_eq!(scroll.check(1920, 700), Err(InputError::Outside));
     let moved = Input::Move { x: 0, y: 700 };
     assert_eq!(moved.check(1920, 700), Err(InputError::Outside));
+    for (x, on) in [(1919, Ok(())), (1920, Err(InputError::Outside))] {
+        let press = Input::Press { x, y: 0, count: 1 };
+        assert_eq!(press.check(1920, 700), on);
+        assert_eq!(Input::Release { x, y: 0 }.check(1920, 700), on);
+    }
     let text = |n| {
         Input::Text {
             text: "ľ".repeat(n),
@@ -231,6 +256,12 @@ fn an_input_reads_as_the_dashboard_sends_it() {
     let row = [0, 1, 3, 4].map(|n| clicks(n).check(9, 9));
     let no = Err(InputError::Clicks);
     assert_eq!(row, [no, Ok(()), Ok(()), no]);
+    let press = |count| Input::Press { x: 1, y: 2, count };
+    assert_eq!(read(r#"{"type":"press","x":1,"y":2}"#).unwrap(), press(1));
+    let row = [0, 1, 3, 4].map(|n| press(n).check(9, 9));
+    assert_eq!(row, [no, Ok(()), Ok(()), no]);
+    let up = read(r#"{"type":"release","x":1,"y":2}"#).unwrap();
+    assert_eq!(up, Input::Release { x: 1, y: 2 });
     assert_eq!(
         read(r#"{"type":"scroll","x":1,"y":2,"dy":-120}"#).unwrap(),
         Input::Scroll {

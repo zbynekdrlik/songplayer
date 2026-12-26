@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tracing::{error, info};
 
-use super::feed::Feed;
+use crate::screen_share::phone::feed::Feed;
 
 /// UxPlay's `-vrtp` destination port.
 pub const VIDEO_PORT: u16 = 5600;

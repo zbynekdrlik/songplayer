@@ -2,7 +2,7 @@
 
 Nothing CI runs on that PC may start OBS, wait for it or talk to it, and the
 post-deploy A/V gate gets its own recorder of SP-program from the same run.
-PP's workflow (`deploy-pp.yml`) still has a cg OBS and is not covered here.
+No post-deploy suite drives an OBS, PP's included.
 """
 
 import re
@@ -50,8 +50,7 @@ def _with_imports(spec: Path) -> set[Path]:
 
 def _drives_obs(spec: Path) -> bool:
     return any(
-        file.name == "obs-driver.ts"
-        or _DRIVES_OBS.search(file.read_text(encoding="utf-8"))
+        _DRIVES_OBS.search(file.read_text(encoding="utf-8"))
         for file in _with_imports(spec)
     )
 
@@ -70,22 +69,22 @@ def test_ci_never_starts_or_needs_obs():
     assert lines == []
 
 
-def test_only_pps_suite_drives_an_obs():
+def test_no_post_deploy_suite_drives_an_obs():
     specs = sorted(_E2E.glob("post-deploy*.spec.ts"))
-    users = [spec.name for spec in specs if _drives_obs(spec)]
-    assert users == ["post-deploy-pp.spec.ts"]
+    assert specs
+    assert [spec.name for spec in specs if _drives_obs(spec)] == []
 
 
 def test_an_obs_behind_another_file_is_found(tmp_path):
-    (tmp_path / "obs-driver.ts").write_text("export const a = 1;\n")
+    (tmp_path / "driver.ts").write_text('import OBS from "obs-websocket-js";\n')
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "mid.ts").write_text(
-        'import {\n  a,\n} from "../obs-driver";\nimport "../spec";\n'
+        'import {\n  a,\n} from "../driver";\nimport "../spec";\n'
     )
     spec = tmp_path / "spec.ts"
     spec.write_text('const m = await import("./lib/mid");\n')
     assert _drives_obs(spec)
-    spec.write_text("// obs-driver is PP's\nimport fs from 'fs';\n")
+    spec.write_text("// no driver here\nimport fs from 'fs';\n")
     assert not _drives_obs(spec)
 
 

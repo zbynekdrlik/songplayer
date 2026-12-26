@@ -3,7 +3,7 @@
 //!
 //! Every consumer takes SongPlayer's PROGRAM: the LED wall `SP-program-MAX`
 //! (Spout), the Presenter, strih and the stream `SP-program` (NDI), FOH its
-//! VBAN. cg OBS is only the NDI input "OBS manuál". #221 lane 3 retired the
+//! VBAN. #221 lane 3 retired the
 //! per-playlist NDI senders (a playlist feeds the program bus only), so
 //! `SP-program` is the one NDI sender, and it expects a receiver while a
 //! source is on program ([`program_degraded_reason`]): served as
@@ -18,7 +18,7 @@ use tracing::{info, warn};
 pub(crate) const PROGRAM_NO_RECEIVER_REASON: &str = "no NDI receiver on SP-program";
 
 /// `SP-program`'s degraded reason: [`PROGRAM_NO_RECEIVER_REASON`] while a
-/// `source` is on program (a playlist, or -1 "OBS manuál": the consumers take
+/// `source` is on program (a playlist, the screen share or Blank: the consumers take
 /// the program whatever it carries) and it has no receiver; none otherwise,
 /// and none before the sender polled its receivers (`connections` `None`:
 /// the count's initial 0 is no reading).

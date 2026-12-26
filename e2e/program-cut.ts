@@ -3,13 +3,13 @@
  * HTTP API — `POST /api/v1/program/cut {"source"}`, the path Companion's
  * `songplayer-simple` module takes (companion-updater#99) — never through an
  * emulated OBS. The obs-websocket facade on :4456 the suites drove until #410
- * is deleted; only PP's suite drives a cg OBS (`obs-driver.ts`).
+ * is deleted.
  *
  * - A SCENE is SongPlayer's name of a program source, the one resolver
  *   (`/api/v1/status.active_scene`): a playlist's catalog scene (the
  *   lowercased `ndi_output_name` of an ACTIVE playlist that no other active
  *   playlist shares and that is not "Blank", `playback/scene_catalog.rs`),
- *   "OBS manuál" (-1, the NDI input), "Blank" (-2, any ASCII case,
+ *   "Blank" (-2, any ASCII case,
  *   SongPlayer's own black) or "Zdieľanie NB" (-3, the screen share).
  *   `sourceForScene` maps a scene back to its source.
  * - A press is a cut to that source (`ProgramDriver.switchScene`), then a
@@ -19,8 +19,8 @@
  *   authority plays a playlist paused out of band (`program-bus.md` "What is
  *   on air").
  * - A refused cut (409 `{reason, error}`: a playlist that is inactive or
- *   names no scene) or an unknown one (404: no such playlist, -1 while the
- *   NDI input is no source, -3 while nobody shares) throws, naming the
+ *   names no scene) or an unknown one (404: no such playlist, -3 while
+ *   nobody shares) throws, naming the
  *   answer (`cutFailure`).
  *
  * The decisions are pure and unit-tested in the ubuntu mock suite
@@ -29,10 +29,6 @@
 
 import { request as apiRequest, type APIRequestContext } from "@playwright/test";
 import type { PlaylistRow } from "./program-state";
-
-/** sp-core `PROGRAM_INPUT_ID` / `PROGRAM_INPUT_LABEL`: the NDI input. */
-export const PROGRAM_INPUT_ID = -1;
-export const OBS_MANUAL = "OBS manuál";
 
 /** sp-core `PROGRAM_BLANK_ID` / `PROGRAM_BLANK_LABEL` (#245). */
 export const PROGRAM_BLANK_ID = -2;
@@ -74,10 +70,9 @@ export function catalogScenes(rows: PlaylistRow[]): Map<string, number> {
   return new Map(scenes);
 }
 
-/** The program source `scene` names, or `null` when it names none (a cg OBS
- *  scene SongPlayer does not know, a playlist that names no scene). */
+/** The program source `scene` names, or `null` when it names none (a scene
+ *  SongPlayer does not know, a playlist that names no scene). */
 export function sourceForScene(scene: string, rows: PlaylistRow[]): number | null {
-  if (scene === OBS_MANUAL) return PROGRAM_INPUT_ID;
   if (isBlankScene(scene)) return PROGRAM_BLANK_ID;
   if (scene === SHARE_SCENE) return PROGRAM_SHARE_ID;
   return catalogScenes(rows).get(asciiLower(scene)) ?? null;
@@ -141,7 +136,7 @@ export class ProgramDriver {
   }
 
   /** The playlist scenes a suite may park on (`pickBaselineScene`'s
-   *  list): the catalog's, never "Blank", "OBS manuál" or the share — a
+   *  list): the catalog's, never "Blank" or the share — a
    *  baseline must carry a playlist. (`/api/v1/playlists` never lists the
    *  hidden test playlist, #228.) */
   async listScenes(): Promise<string[]> {
@@ -179,7 +174,7 @@ export class ProgramDriver {
     if (source === null) {
       throw new Error(
         `"${scene}" names no program source of SongPlayer's (not a playlist's catalog scene, ` +
-          `"${OBS_MANUAL}", "${BLANK_SCENE}" or "${SHARE_SCENE}")`,
+          `"${BLANK_SCENE}" or "${SHARE_SCENE}")`,
       );
     }
     await this.cut(source);

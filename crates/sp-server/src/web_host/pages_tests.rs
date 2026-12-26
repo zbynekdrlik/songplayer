@@ -3,7 +3,7 @@
 use super::*;
 use sp_web::protocol::Key;
 
-fn page(n: i64) -> WebPage {
+pub(super) fn page(n: i64) -> WebPage {
     WebPage {
         url: format!("https://p{n}.sk/"),
         ..WebPage::default()
@@ -17,14 +17,14 @@ fn kept(n: i64) -> WebPage {
     }
 }
 
-fn started() -> Pages {
+pub(super) fn started() -> Pages {
     let mut p = Pages::default();
     p.host_started(0);
     p
 }
 
 /// Do what a client does with a good network; the commands that were sent.
-fn work(p: &mut Pages, now: i64) -> Vec<Command> {
+pub(super) fn work(p: &mut Pages, now: i64) -> Vec<Command> {
     let mut sent = Vec::new();
     loop {
         let todo = p.take_todo();
@@ -40,7 +40,7 @@ fn work(p: &mut Pages, now: i64) -> Vec<Command> {
     }
 }
 
-fn run_of(p: &Pages, id: i64) -> Page {
+pub(super) fn run_of(p: &Pages, id: i64) -> Page {
     Page {
         id,
         run: p.entries[&id].run,
@@ -58,13 +58,13 @@ fn ids(p: &Pages) -> Vec<i64> {
 const READY: State = State::Ready { http_status: 200 };
 
 /// The page's document and its end.
-fn came(p: &mut Pages, at: Page, status: i32, now: i64) {
+pub(super) fn came(p: &mut Pages, at: Page, status: i32, now: i64) {
     p.committed(at, now);
     p.loaded(at, status, now);
 }
 
 /// Load page `n` and let it get ready.
-fn ready(p: &mut Pages, n: i64, why: Why, now: i64) {
+pub(super) fn ready(p: &mut Pages, n: i64, why: Why, now: i64) {
     p.load(n, &page(n), why, now).unwrap();
     work(p, now);
     let at = run_of(p, n);

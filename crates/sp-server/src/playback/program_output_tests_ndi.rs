@@ -790,3 +790,152 @@ fn the_trace_names_the_stamp_that_went_out() {
         "b0 sent nothing (its own stamp), b1 sent b0's"
     );
 }
+
+/// A forwarded pair on boundary `k` whose picture is on the graphics card.
+fn on_the_card(ring: &sp_gpu::FakeRing, k: usize) -> ProgramJob {
+    let ProgramJob::Source(mut job) = source(k, 0.25) else {
+        unreachable!("a source's pair");
+    };
+    let frame = ring.frame(W, H, Duration::ZERO).expect("a free slot");
+    job.video = crate::playback::picture::Picture::Gpu(frame);
+    ProgramJob::Source(job)
+}
+
+/// #425: the sender stood for 2.5 s, so the readback is old. The canvas
+/// cannot read a picture on the card and would send black: the last picture
+/// stands until the readback goes on, and there is no way back to wait for.
+#[test]
+fn a_picture_on_the_card_never_goes_to_the_canvas() {
+    let ring = sp_gpu::FakeRing::new(8);
+    let mut rig = rig(NdiSource::Gpu);
+    let (p0, p101) = (uyvy(1), uyvy(2));
+    rig.max.ndi.push(at(0), p0.clone());
+    rig.out.submit(on_the_card(&ring, 0));
+    rig.out.submit(on_the_card(&ring, 1));
+    assert!(wire(&rig).ptr_eq(&p0));
+    for k in [100, 101] {
+        rig.out.submit(on_the_card(&ring, k));
+        assert!(wire(&rig).ptr_eq(&p0), "b{k}: the last picture stands");
+    }
+    rig.max.ndi.push(at(101), p101.clone());
+    rig.out.submit(on_the_card(&ring, 102));
+    assert!(wire(&rig).ptr_eq(&p101), "at once on the first new one");
+    let status = rig.max.ndi_status();
+    assert_eq!((status.source, status.switches), ("gpu", 1), "{status:?}");
+    assert_eq!(
+        rig.backend.video_timecodes(),
+        [at(0), at(1), at(100), at(101)]
+    );
+}
+
+/// A picture that stands is said once, and its end too; the start, with
+/// nothing read back yet, is not one.
+#[test]
+fn a_standing_picture_is_a_warn_and_its_end_an_info() {
+    let cap = crate::test_log::Captured::default();
+    tracing::subscriber::with_default(crate::test_log::capturing(&cap), || {
+        let ring = sp_gpu::FakeRing::new(8);
+        let mut rig = rig(NdiSource::Gpu);
+        rig.out.submit(on_the_card(&ring, 0));
+        rig.max.ndi.push(at(0), uyvy(1));
+        for k in [1, 600, 601, 602] {
+            rig.out.submit(on_the_card(&ring, k));
+        }
+        rig.max.ndi.push(at(1_200), uyvy(2));
+        rig.out.submit(on_the_card(&ring, 1_201));
+    });
+    let warns = cap.lines_with("stands on its last one");
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains(" WARN "));
+    assert_eq!(cap.lines_with("no longer stands").len(), 1);
+}
+
+/// The canvas took over from a song in software; the next one is on the card.
+#[test]
+fn a_song_on_the_card_ends_a_fallback_at_once() {
+    let ring = sp_gpu::FakeRing::new(8);
+    let mut rig = rig(NdiSource::Gpu);
+    rig.max.ndi.push(at(0), uyvy(1));
+    rig.out.submit(source(0, 0.25));
+    rig.out.submit(source(40, 0.25));
+    assert_eq!(
+        rig.max.ndi_status().source,
+        "cpu",
+        "no readback for 40 slots"
+    );
+    rig.out.submit(on_the_card(&ring, 41));
+    assert_eq!(rig.max.ndi_status().source, "gpu");
+    // The setting's canvas stays the setting's.
+    rig.max.set_ndi_source(NdiSource::Cpu);
+    rig.out.submit(on_the_card(&ring, 42));
+    assert_eq!(rig.max.ndi_status().source, "cpu");
+}
+
+/// #425: the time of the library's two calls, one apart from the other.
+#[test]
+fn each_call_s_time_is_kept_until_it_is_taken() {
+    let held = Duration::from_millis(20);
+    let backend = Arc::new(HookedNdi {
+        inner: MockNdiBackend::new(),
+        on_audio: Box::new(move |_: &MockNdiBackend| std::thread::sleep(held)),
+    });
+    let sender = NdiSender::new_with_clocking(backend, "x", false, false).expect("mock sender");
+    let mut out = crate::playback::submitter::FrameSubmitter::new(sender, 30, 1);
+    assert_eq!(
+        out.take_calls(),
+        crate::playback::submitter::NdiCalls::default()
+    );
+    let block = sp_ndi::AudioFrame {
+        data: vec![0.0; 8],
+        channels: 2,
+        sample_rate: 48_000,
+        timecode_100ns: None,
+    };
+    let picture = [0u8; 12];
+    for _ in 0..2 {
+        out.submit_frame_at_boundary(4, 2, 4, &picture, std::slice::from_ref(&block), 0, 0);
+    }
+    let calls = out.take_calls();
+    assert!(calls.audio >= held * 2, "{calls:?}");
+    assert!(calls.video > Duration::ZERO, "{calls:?}");
+    assert_eq!(
+        out.take_calls(),
+        crate::playback::submitter::NdiCalls::default()
+    );
+}
+
+/// The same for a fade: one of its sides on the card is enough.
+#[test]
+fn a_fade_with_one_side_on_the_card_is_not_the_canvas_s() {
+    let ring = sp_gpu::FakeRing::new(8);
+    let side = |job| match job {
+        ProgramJob::Source(job) => Some(job),
+        _ => None,
+    };
+    for (from_card, to_card, expected) in [
+        (true, false, "gpu"),
+        (false, true, "gpu"),
+        (false, false, "cpu"),
+    ] {
+        let mut rig = rig(NdiSource::Gpu);
+        let of = |card| {
+            if card {
+                on_the_card(&ring, 40)
+            } else {
+                source(40, 0.25)
+            }
+        };
+        rig.out.submit(ProgramJob::Mix(MixJob {
+            stamp_100ns: at(40),
+            from: side(of(from_card)),
+            to: side(of(to_card)),
+            slot: 1,
+            n_slots: 4,
+        }));
+        assert_eq!(
+            rig.max.ndi_status().source,
+            expected,
+            "{from_card} {to_card}"
+        );
+    }
+}

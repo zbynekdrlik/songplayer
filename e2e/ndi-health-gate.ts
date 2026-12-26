@@ -4,7 +4,7 @@
  *
  * Every consumer takes SongPlayer's PROGRAM now: the Presenter, strih and the
  * stream receive `SP-program` over NDI, the LED wall `SP-program-MAX` over
- * Spout, FOH its VBAN. cg OBS is only the NDI input "OBS manuál", and a
+ * Spout, FOH its VBAN. A
  * playlist has no NDI output of its own (#221 lane 3). The receiver that
  * must exist is
  * `SP-program`'s: `GET /api/v1/program` → `health.connections`, and the
@@ -62,7 +62,7 @@ export function emitLateHistFailures(rows: PacingHistRow[]): string[] {
 
 /** Subset of `GET /api/v1/program` this gate reads. */
 export interface ProgramReceiverView {
-  /** The source on program: a playlist id, `-1` for "OBS manuál", `null`
+  /** The source on program: a playlist id, `-3` for the screen share, `null`
    *  before anything was selected. */
   source: number | null;
   health: { connections: number };

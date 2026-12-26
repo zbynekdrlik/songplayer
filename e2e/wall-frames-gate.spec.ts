@@ -17,6 +17,7 @@ import {
   ArenaLayer,
   WallFramesReport,
   coveringLayers,
+  arenaLostRefreshes,
   refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
@@ -389,6 +390,11 @@ test.describe("refreshRateFailures", () => {
     expect(on(16_668_611)).toEqual([]);
     expect(on(0)[0]).toContain("cannot be checked");
     expect(on(20_000_000)[0]).toContain("50.000 Hz");
+    // Arena may lose refreshes, down to the rate that costs 20 a take.
+    expect(on(16_707_321)).toEqual([]); // 59.854 Hz, CI 51855372808
+    expect(on(16_806_000)).toEqual([]); // 59.503 Hz
+    expect(on(16_807_500)[0]).toContain("59.497 Hz");
+    expect(on(16_611_000)[0]).toContain("60.201 Hz"); // never faster
     const display = { grid: "display", period_ns: 0 };
     expect(refreshRateFailures(60, nominal, display)).toEqual([]);
   });
@@ -421,4 +427,106 @@ test("sends that move again and again fail, clean verdict or not (#272)", () => 
     const failures = wallFramesFailures("wall-25", code, report);
     expect(failures.join()).toContain("moved 5 times");
   }
+});
+
+/** #272 (the owner, 26.12.2026): the slips Arena's lost refreshes make are taken
+ *  off; SongPlayer keeps its three. */
+test.describe("the refreshes Arena lost in a take", () => {
+  /** Arena's period at 59.854 Hz, CI 51855372808. */
+  const SLOW = 16_707_321;
+  /** Boundaries far apart, held as `refreshes` says. */
+  const lone = (...refreshes: number[]): WallFramesReport => {
+    const report = oneSlip();
+    report.refreshes!.uneven = refreshes.length;
+    report.refreshes!.uneven_boundaries = refreshes.map((r, i) => ({
+      boundary: 100 + 50 * i,
+      refreshes: r,
+    }));
+    return report;
+  };
+  const verdict = (report: WallFramesReport) =>
+    wallFramesFailures("wall-30", EXIT_DEFECTS, report, SLOW);
+  const short = (n: number): number[] => Array(n).fill(1);
+
+  test("each makes one lone short hold, taken off beside SongPlayer's three", () => {
+    expect(arenaLostRefreshes(lone(...short(5)))).toBe(5); // wall-25, CI 51855372808
+    expect(verdict(lone(...short(5)))).toEqual([]);
+    expect(verdict(lone(...short(16)))).toEqual([]);
+  });
+
+  test("a long hold for a short one is no lost refresh: wall-30 of CI 51855372808 fails", () => {
+    const take = lone(3, 1, 3, 1, 3, 1);
+    expect(arenaLostRefreshes(take)).toBe(0);
+    expect(verdict(take)).toEqual([
+      "wall-30: JUDDER: 6 of 1166 judged boundaries were held the wrong number of refreshes",
+    ]);
+  });
+
+  test("SongPlayer's own slips still count beside Arena's", () => {
+    // Five of Arena's and one long with one short of SongPlayer's: two slips.
+    expect(verdict(lone(3, ...short(6)))).toEqual([]);
+    // Two pairs: four slips, one too many.
+    expect(verdict(lone(3, 3, ...short(7)))).toEqual([
+      "wall-30: JUDDER: 9 of 1166 judged boundaries were held the wrong number of refreshes (9 slips, 5 of them Arena's lost refreshes, at most 3 of SongPlayer's)",
+    ]);
+  });
+
+  test("pairs of neighbours are SongPlayer's, however slow Arena is", () => {
+    const report = oneSlip();
+    report.refreshes!.uneven = 13;
+    report.refreshes!.uneven_boundaries = [
+      ...held(700, 701, 750, 751, 800, 801, 850, 851),
+      ...short(5).map((refreshes, i) => ({ boundary: 900 + 50 * i, refreshes })),
+    ];
+    expect(arenaLostRefreshes(report)).toBe(5);
+    expect(verdict(report)).toHaveLength(1);
+  });
+
+  test("two short holds side by side are not taken off", () => {
+    const report = oneSlip();
+    report.refreshes!.uneven = 8;
+    report.refreshes!.uneven_boundaries = [100, 101, 200, 201, 300, 301, 400, 401].map(
+      (boundary) => ({ boundary, refreshes: 1 }),
+    );
+    expect(arenaLostRefreshes(report)).toBe(0);
+    expect(verdict(report)).toHaveLength(1);
+  });
+
+  test("on the display's grid nothing is taken off", () => {
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(4)))).toHaveLength(1);
+  });
+
+  test("no more than Arena's own rate over two minutes can explain", () => {
+    const at = (hz: number, n: number) =>
+      wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(n)), 1e9 / hz);
+    // An Arena that loses nothing explains one at most (the rounding).
+    expect(at(60, 4)).toEqual([]);
+    expect(at(60, 5)).toHaveLength(1);
+    // 59.98 Hz: 2.4 in the 120 s of the fit, so 3 in the take.
+    expect(at(59.98, 6)).toEqual([]);
+    expect(at(59.98, 7)).toHaveLength(1);
+  });
+
+  test("no more than Arena's own output may hold", () => {
+    const at = (n: number) =>
+      wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(n)), 1e9 / 59.5);
+    expect(at(23)).toEqual([]);
+    expect(at(24)).toHaveLength(1);
+  });
+
+  test("a boundary nobody could resolve may be the long one to a short", () => {
+    const report = lone(...short(3));
+    report.refreshes!.unresolved = 3;
+    expect(arenaLostRefreshes(report)).toBe(0);
+    expect(verdict(report)).toHaveLength(1);
+  });
+
+  test("a picture replaced at once was never shown: SongPlayer's", () => {
+    expect(arenaLostRefreshes(lone(0, 0, 0, 0))).toBe(0);
+    expect(verdict(lone(0, 0, 0, 0))).toHaveLength(1);
+  });
+
+  test("lost refreshes excuse no stall", () => {
+    expect(verdict(lone(4, ...short(5)))).toHaveLength(1);
+  });
 });

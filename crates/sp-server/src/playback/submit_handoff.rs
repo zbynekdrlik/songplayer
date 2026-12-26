@@ -73,15 +73,15 @@ pub struct SubmitJob {
     /// Raw wall-clock audio timecode (100 ns since epoch) at the boundary.
     pub audio_tc_100ns: i64,
     /// #215: the pair is the source's own decoded content — a paced decoder
-    /// frame with its song audio, or an NDI input capture — never a standby
+    /// frame with its song audio, or a screen share picture — never a standby
     /// pair (a paced-output fill, the idle / pre-roll black, a paused frozen
-    /// picture, a held seek frame, the input's standby). The program bus's
+    /// picture, a held seek frame, the share's standby). The program bus's
     /// cue gate starts a fade on the incoming source's first live pair.
     pub live: bool,
     /// #228: the picture's media time, 100 ns from where its play started
     /// (the pacer's 0-based pts) — on a live paced pair only (a decoded
     /// frame of the item, a starvation repeat included); `None` on every
-    /// standby, fill and NDI input pair. `SP-program` turns it into the
+    /// standby, fill and screen share pair. `SP-program` turns it into the
     /// item's frame index (`program_item.rs`, the 911014 burn).
     pub media_pts_100ns: Option<i64>,
     /// #251: the next decoded frame this boundary's picture is blended toward

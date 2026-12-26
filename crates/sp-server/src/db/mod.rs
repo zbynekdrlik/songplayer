@@ -647,9 +647,9 @@ WHERE lyrics_source = 'no_source' AND COALESCE(has_lyrics, 0) = 0
 /// recorded use — `ts_ms` by the browser's clock, the dashboard `page`, the
 /// `control` (its `data-testid`, else `<tag>`; empty for a page view), the
 /// `kind` (`click` / `change` / `submit` / `page`) and `on_air_source`, the
-/// program's source when the batch arrived (a playlist id, -1 the NDI input,
-/// -2 Blank, NULL before the first selection). Kept 400 days, read and
-/// pruned by time.
+/// program's source when the batch arrived (a playlist id, a negative
+/// id for a source that is no playlist, NULL before the first selection).
+/// Kept 400 days, read and pruned by time.
 const MIGRATION_V42: &str = "
 CREATE TABLE IF NOT EXISTS ui_usage (
     ts_ms INTEGER NOT NULL,
