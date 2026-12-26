@@ -95,24 +95,44 @@ function slipCount(at: number[]): number {
 
 /** The refreshes a picture of the clips is held on the 60 Hz wall. */
 const EVEN_HOLD = 2;
+/** The most refreshes taken off: what Arena's own output may hold in a take
+ *  (`ARENA_MAX_SLIPS`), its rate at `ARENA_SLOWEST`. */
+const MAX_LOST = 20;
+/** SongPlayer fits Arena's period over this long (`FIT_SPAN_NS`,
+ *  `program_max_arena_grid.rs`), the 40 s take in it. */
+const ARENA_FIT_S = 120;
 
 /**
  * The refreshes Arena lost in a sender take (#272, the owner, 26.12.2026: taken
  * off, SongPlayer keeps `MAX_SLIPS`). The sends follow Arena's own frames and
  * the pictures come at 30 a second, so what the holds lack in all is what Arena
  * lost: each lost refresh leaves one picture a refresh short, with no long one
- * to match. A long and a short are SongPlayer's (CI 51855372808: wall-25 held 5
+ * to match (an unresolved boundary may be that long one). A long and a short are SongPlayer's (CI 51855372808: wall-25 held 5
  * short, all Arena's; wall-30 held 3 long and 3 short, none Arena's). At most
  * the lone short holds: neighbours are a slip's two halves.
  */
 export function arenaLostRefreshes(report: WallFramesReport): number {
   const uneven = report.refreshes?.uneven_boundaries ?? [];
-  const lacking = uneven.reduce((sum, b) => sum + EVEN_HOLD - b.refreshes, 0);
+  const lacking =
+    uneven.reduce((sum, b) => sum + EVEN_HOLD - b.refreshes, 0) -
+    (report.refreshes?.unresolved ?? 0);
   const at = new Set(uneven.map((b) => b.boundary));
   const lone = uneven.filter(
-    (b) => b.refreshes < EVEN_HOLD && !at.has(b.boundary - 1) && !at.has(b.boundary + 1),
+    (b) => b.refreshes === EVEN_HOLD - 1 && !at.has(b.boundary - 1) && !at.has(b.boundary + 1),
   );
   return Math.max(0, Math.min(lacking, lone.length));
+}
+
+/** What is taken off a take: `arenaLostRefreshes`, as far as Arena's own rate
+ *  bears it out. `periodNs` = `max.arena.period_ns` read right after the take,
+ *  from wall-bridge's record of Arena's pictures: over the fit's 120 s Arena
+ *  lost at least what it lost in the take (and one for the rounding). */
+function takenOff(report: WallFramesReport, periodNs: number | null): number {
+  if (!periodNs) {
+    return 0;
+  }
+  const inTheFit = Math.floor(Math.max(0, ARENA_FIT_S * (60 - 1e9 / periodNs)) + 1e-6);
+  return Math.min(arenaLostRefreshes(report), inTheFit + 1, MAX_LOST);
 }
 
 /** Whether the take's only defect is at most `limit` slips, with
@@ -137,14 +157,15 @@ function slipsOnly(report: WallFramesReport, limit: number): boolean {
 
 /**
  * The gate's failures for one clip's take: `exitCode` and `report` (null
- * when stdout held no report). Empty = the take passed. `onArena`:
- * the sends followed Arena's frames, so the refreshes it lost are taken off.
+ * when stdout held no report). Empty = the take passed. `arenaPeriodNs`:
+ * Arena's period where the sends followed its frames (null: they did not), so the
+ * refreshes it lost are taken off (`takenOff`).
  */
 export function wallFramesFailures(
   clip: string,
   exitCode: number | null,
   report: WallFramesReport | null,
-  onArena = false,
+  arenaPeriodNs: number | null = null,
 ): string[] {
   const where = `${clip}:`;
   if (exitCode === EXIT_NOTHING_DECODED) {
@@ -163,7 +184,7 @@ export function wallFramesFailures(
   if (report === null) {
     return [`${where} the reader exited ${exitCode} with no report`];
   }
-  const arenaSlips = onArena ? arenaLostRefreshes(report) : 0;
+  const arenaSlips = takenOff(report, arenaPeriodNs);
   const judged = exitCode === EXIT_DEFECTS && report.verdict === "defects";
   const unresolved = exitCode === EXIT_INCOMPLETE && report.verdict === "incomplete";
   if ((judged || unresolved) && slipsOnly(report, MAX_SLIPS + arenaSlips)) {

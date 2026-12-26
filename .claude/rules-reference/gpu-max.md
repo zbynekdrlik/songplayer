@@ -1018,7 +1018,7 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
     0.5 ms over its own definition; with them the compose would start at
     12.5 ms, comment 6181128848);
   - the lead window's floor is K, so the compose instant is never before
-    the offer; the top is K + one period + 3 ms; `LEAD_MIN` is deleted;
+    the offer; the top is K + one period + 7 ms; `LEAD_MIN` is deleted;
   - the worker paces FIRST, waits on its `SendClock` until `compose_at`
     (`program_max_send::wait_for`, the wait `send_at` shares: a job taken
     after that instant composes at once and counts `compose_late`),
@@ -1059,7 +1059,7 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
     back (`schtasks /query /tn X /v /fo list` → "Next Run Time"), or end
     the script with its own `schtasks /delete /tn X /f`.
   - The cost: the picture leaves later (mean lead ~K + 10 ms, up from
-    ~22 ms) and the thread waits up to one period + 3 ms after the offer
+    ~22 ms) and the thread waits up to one period + 7 ms after the offer
     before it composes. Two outstanding jobs never coalesce: a lead under
     ~50 ms leaves at most one job queued.
   - A lead at the window's floor makes `compose_at` the offer itself, so

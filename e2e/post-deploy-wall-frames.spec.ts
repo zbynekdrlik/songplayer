@@ -44,7 +44,6 @@ import * as path from "path";
 import {
   ArenaLayer,
   WallFramesReport,
-  arenaLostRefreshes,
   coveringLayers,
   refreshRateFailures,
   wallFramesFailures,
@@ -335,13 +334,13 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       const onArenasClock = (await program(request)).max?.arena?.grid === "arena";
       const senderFrom = Date.now();
       const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
-      if (onArenasClock && input.report) {
-        const lost = arenaLostRefreshes(input.report);
-        console.log(`wall frames ${clip.name} sender: Arena lost ${lost} refreshes in the take`);
-      }
+      const arena = (await program(request)).max?.arena;
+      const arenaPeriodNs =
+        onArenasClock && arena?.grid === "arena" ? arena.period_ns : null;
+      console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns`);
       logTake(`${clip.name} sender`, input);
       failures.push(
-        ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, onArenasClock),
+        ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, arenaPeriodNs),
       );
       const senderTo = Date.now();
       const during = await takeWindows(senderFrom, senderTo);

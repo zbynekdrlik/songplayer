@@ -397,7 +397,7 @@ That is ≈ 240 MB of ring at 4K, plus MF's decoder pool (~9–17 surfaces). §8
   2. offer `MaxJob`(b);
   3. NDI submit of boundary **b−1**: audio block (b−1), kept in the delay line with its `shown` item frame, plus the UYVY picture stamped b−1;
   4. stamps unchanged (`video_tc` = b−1's floored boundary, `audio_tc` as served).
-- **Why one slot.** `compose_at − offer` ∈ [0, period + 3 ms] ≈ [0, 19.7] ms (§3.4, `program_max_vblank.rs`). Compose + map ≈ 2–3 ms with no uploads. The readback is therefore ready ≤ ~23 ms after the offer, under the 33.3 ms to the next serve.
+- **Why one slot.** `compose_at − offer` ∈ [0, period + 7 ms] ≈ [0, 23.7] ms (§3.4, `program_max_vblank.rs`). Compose + map ≈ 2–3 ms with no uploads. The readback is therefore ready ≤ ~27 ms after the offer, under the 33.3 ms to the next serve.
 - **A late or missing readback** (coalesced MAX job, device loss) sends the audio with the previous picture: `ndi.repeats` +1, never a wait.
 - **The burn** paints into the read-back buffer in place (it is exclusively ours): Y 16/235, U = V = 128 in UYVY. The rqrr tests are re-pinned on UYVY.
 - **sp-ndi** gains `PixelFormat::Uyvy` (FourCC `'U','Y','V','Y'`).

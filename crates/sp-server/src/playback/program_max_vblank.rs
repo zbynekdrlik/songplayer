@@ -52,7 +52,7 @@ use crate::playback::program_max_send::send_due;
 pub const COMPOSE_BUDGET: Duration = Duration::from_millis(14);
 
 /// How far past one period the lead may grow before a new slot is picked:
-/// above the steps of Arena's clock (#272), so a step there and back picks no
+/// above most steps of Arena's clock (#272), so a step there and back picks no
 /// slot twice (one picture held long, one short). Replayed on Arena's times of
 /// 26.12.2026: over 3 such slips in 14 of 168 takes with 3 ms, in 1 with 7.
 pub const LEAD_HYSTERESIS: Duration = Duration::from_millis(7);

@@ -34,7 +34,7 @@ fn ns(n: u64) -> Duration {
 }
 
 /// #251: the compose runs at least 14 ms before its send; the window's
-/// top is K + one period + 3 ms.
+/// top is K + one period + 7 ms.
 #[test]
 fn the_compose_budget_is_fourteen_ms_and_the_hysteresis_seven() {
     assert_eq!((COMPOSE_BUDGET, LEAD_HYSTERESIS), (ms(14), ms(7)));
