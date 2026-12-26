@@ -158,6 +158,7 @@ Lyrics, dubbing and AI
 
 Dashboard, CI and tests
 - dashboard UI and the e2e mock → `.claude/rules/sp-ui-frontend.md`
+- the app's own window, its file dialog → `.claude/rules/app-window.md`
 - dashboard WebSocket → `.claude/rules/dashboard-ws.md`
 - dashboard preview → `.claude/rules/preview.md`
 - usage log → `.claude/rules/ui-usage.md`

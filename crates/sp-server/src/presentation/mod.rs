@@ -11,6 +11,7 @@ pub mod convert; // the ffmpeg runs into the split video + FLAC layout
 pub mod import; // a finished upload becomes an item
 pub mod ndi; // #415: the NDI inputs among the items
 pub mod pending; // #384: a finished upload waits for its import on disk
+pub mod picked; // #430: the files picked in the app window's own dialog
 pub mod probe; // what an upload is, from ffmpeg's description of it
 pub mod scrub; // #380: the seek bar's pictures, of any video
 pub mod slideshow; // #378: the slideshow's settings and its next item

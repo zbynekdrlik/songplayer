@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
+mod picker;
 mod tray;
 mod tray_icons;
 
@@ -111,6 +112,11 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(sp_server::presentation::picked::PickedFiles::default())
+        .invoke_handler(tauri::generate_handler![
+            picker::pick_files,
+            picker::picked_part
+        ])
         .setup(move |app| {
             // Setup tray icon.
             tray::setup_tray(

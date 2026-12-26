@@ -6,7 +6,11 @@ fn main() {
     );
     println!("cargo:rustc-env=BUILD_TIMESTAMP={}", chrono_lite_now());
 
-    tauri_build::build();
+    // #430: the page is a remote origin to Tauri, so its commands are named
+    // here and allowed to it in `capabilities/dashboard.json`.
+    let commands = tauri_build::AppManifest::new().commands(&["pick_files", "picked_part"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
+        .expect("the Tauri build failed");
 }
 
 fn chrono_lite_now() -> String {

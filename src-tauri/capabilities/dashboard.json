@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dashboard",
+  "description": "#430: the dashboard in the app's window may open the file dialog and read the files picked in it",
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:8920"] },
+  "permissions": ["allow-pick-files", "allow-picked-part"]
+}

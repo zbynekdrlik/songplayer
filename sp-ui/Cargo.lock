@@ -1394,6 +1394,7 @@ dependencies = [
  "serde_json",
  "sp-core",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

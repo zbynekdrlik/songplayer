@@ -1,4 +1,5 @@
 pub mod ai_task_settings; // #321 Nastavenia "Textové AI (OpenRouter)"
+pub mod app_window; // #430 the file dialog of the app's own window
 pub mod audio_faults; // #257 the audio fault history (HealthBar segment + panel)
 pub mod audio_outputs; // #233 Nastavenia "Zvukové výstupy" (the output list)
 pub mod dabing_list;
