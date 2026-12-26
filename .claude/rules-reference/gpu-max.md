@@ -958,13 +958,13 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   boundary in a slot `vblank + phase` (setting
   `program_max_vblank_phase_ms`, default 14 ms: measured, see below) and KEEPS its lead (due −
   offer) from one boundary to the next while it stays in
-  [K, K + one period + `LEAD_HYSTERESIS` 3 ms] (#251: K =
+  [K, K + one period + `LEAD_HYSTERESIS` 7 ms] (#251: K =
   `compose_offset`, "The compose phase" below; it was a constant
   `LEAD_MIN` 12 ms floor before): the
   30 fps boundaries then sit on every second refresh, and only the slow
   drift carrying the lead out of the window picks a new slot (one
   `slot_repick` = one picture held one refresh more or less, hours apart;
-  the 3 ms hysteresis keeps a ±0.2 ms offer jitter at the edge from
+  the 7 ms hysteresis (#272: Arena's clock steps by several ms) keeps the edge from
   flapping). No grid (no tracker, its output stalled) = the constant
   `MAX_SEND_LEAD` (`send_due`), and the next grid starts afresh. The slot
   maths is branch-free on purpose (`signed_ns` from the earlier instant,

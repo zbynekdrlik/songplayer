@@ -32,7 +32,7 @@
 //!   30 fps boundaries land on every second refresh. Only when the slow drift between the two
 //!   clocks carries the lead out of the window is a new slot picked (a
 //!   `slot_repick`: one picture held one refresh more or less, about once
-//!   per drift cycle); the hysteresis keeps an offer's jitter at the
+//!   per drift cycle); the hysteresis keeps a step of Arena's clock at the
 //!   window's edge from picking back and forth.
 //!
 //! No grid (no tracker, or its output stalled) → the constant lead
@@ -52,8 +52,10 @@ use crate::playback::program_max_send::send_due;
 pub const COMPOSE_BUDGET: Duration = Duration::from_millis(14);
 
 /// How far past one period the lead may grow before a new slot is picked:
-/// above an offer's jitter (p99 0.19 ms on SNV), so the pick never flaps.
-pub const LEAD_HYSTERESIS: Duration = Duration::from_millis(3);
+/// above the steps of Arena's clock (#272), so a step there and back picks no
+/// slot twice (one picture held long, one short). Replayed on Arena's times of
+/// 26.12.2026: over 3 such slips in 14 of 168 takes with 3 ms, in 1 with 7.
+pub const LEAD_HYSTERESIS: Duration = Duration::from_millis(7);
 
 /// #251: K, how long before its send slot (phase `send_phase` after a
 /// vblank) a boundary is composed (at phase `compose_phase`): from the
