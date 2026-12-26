@@ -65,15 +65,13 @@ struct ChatAnswer {
     model: Option<String>,
 }
 
-/// What an answer cost (#352): OpenRouter puts it beside every answer.
+/// What an answer cost (#352): OpenRouter puts it beside every answer. What it
+/// does not say is not logged.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 struct Usage {
-    #[serde(default)]
-    prompt_tokens: u64,
-    #[serde(default)]
-    completion_tokens: u64,
-    /// US dollars; none when OpenRouter does not say.
-    #[serde(default)]
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    /// US dollars.
     cost: Option<f64>,
 }
 
@@ -82,7 +80,7 @@ struct Priced {
     usage: Option<Usage>,
 }
 
-/// The price in an answered body; zeros when it names none.
+/// The price in an answered body, as far as it names one.
 fn usage_of(body: &str) -> Usage {
     let priced = serde_json::from_str::<Priced>(body).ok();
     priced.and_then(|p| p.usage).unwrap_or_default()
