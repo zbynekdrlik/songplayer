@@ -139,7 +139,7 @@ impl DanteParams {
             rate: PROGRAM_RATE,
             network_rate: effective_rate(entry.rate, network_rate),
             dir: base.join("dante"),
-            clock: ClockSource::Dsync,
+            clock: ClockSource::Linked,
             ports: None,
         })
     }
