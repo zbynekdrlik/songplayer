@@ -419,7 +419,9 @@ the phone, asked again every 2 s, and the other way round).
   still, silent screen sends nothing (first real iPhone, 26.12.2026), so 3 s of
   silence (`IDLE_END_US`) end a session only once UxPlay's output says the
   mirroring is over (`child.rs` `MirrorWatch`): a new session would wait for a
-  key picture, which an iPhone sends only when its mirroring starts. Each unit stamped at its OWN RTP time, also one a later packet
+  key picture, which an iPhone sends only when its mirroring starts.A shared picture is
+  always placed `Place::Fit` (`decode.rs`): MAX's own rule cut a phone held
+  upright. Each unit stamped at its OWN RTP time, also one a later packet
   closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
   streams' stamps from one phone clock far into the day) through a late
   first IDR with its backlog, one stream late at start, a stall of both /

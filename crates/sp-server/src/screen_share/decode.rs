@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use sp_core::fit::Place;
 use sp_core::screen_share::MAX_VIDEO_SIDE;
 use sp_decoder::h264::{DecodedPicture, H264Decoder};
 use tracing::{info, warn};
@@ -112,7 +113,8 @@ impl<'a> Decode<'a> {
 impl Decode<'_> {
     /// One decoded picture of session `generation` into its queue; a size
     /// the hello would be refused for is refused here too (the hello's size
-    /// binds no stream).
+    /// binds no stream). A shared screen is always shown whole ([`Place::Fit`]):
+    /// the wall's own rule fills the width and cut a phone held upright.
     fn take(&self, generation: u64, p: DecodedPicture) {
         if p.width.max(p.height) > MAX_VIDEO_SIDE {
             self.shared.decode_figures().decode_errors += 1;
@@ -123,7 +125,7 @@ impl Decode<'_> {
             ts_us: p.ts_100ns / 10,
             width: p.width,
             height: p.height,
-            nv12: SharedFrame::new(p.nv12),
+            nv12: SharedFrame::placed(p.nv12, Place::Fit),
         };
         if self.shared.video().push_picture(generation, picture) {
             let mut f = self.shared.decode_figures();

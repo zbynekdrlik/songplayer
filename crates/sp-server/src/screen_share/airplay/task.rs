@@ -25,7 +25,10 @@ pub async fn read_stored(pool: &SqlitePool) -> Result<Wanted, sqlx::Error> {
     use crate::db::models::get_setting;
     let get = |k| get_setting(pool, k);
     let enabled = cfg::enabled(get(cfg::SETTING_AIRPLAY_ENABLED).await?.as_deref());
-    let name = cfg::name(get(cfg::SETTING_AIRPLAY_NAME).await?.as_deref());
+    let name = cfg::name(
+        get(cfg::SETTING_AIRPLAY_NAME).await?.as_deref(),
+        get(sp_core::config::SETTING_NODE_NAME).await?.as_deref(),
+    );
     let pin = cfg::pin(get(cfg::SETTING_AIRPLAY_PIN).await?.as_deref()).unwrap_or_default();
     Ok(Wanted { enabled, name, pin })
 }
