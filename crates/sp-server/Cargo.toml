@@ -176,6 +176,9 @@ windows-sys = { version = "0.59", features = [
     # #259 review: those reads run with the thread per-monitor DPI aware
     # (SetThreadDpiAwarenessContext), its previous awareness restored after.
     "Win32_UI_HiDpi",
+    # #432: the process list and the cores' times of a hold-up
+    # (NtQuerySystemInformation, `playback/process_load_win.rs`).
+    "Wdk_System_SystemInformation",
 ] }
 # #259: the wall report loads NVIDIA's System32\nvapi64.dll by its full path
 # at run time (no NVIDIA SDK at build time; a box without the driver reads

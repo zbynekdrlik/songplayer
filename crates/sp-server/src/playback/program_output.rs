@@ -649,6 +649,7 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
                 }
                 if let Some(late) = bus.record_timing(&marks) {
                     warn_late_boundary(&late);
+                    crate::playback::process_load::held_up(&late.sample);
                 }
                 since_conn_poll += 1;
                 if since_conn_poll >= CONN_POLL_EVERY {
@@ -760,6 +761,7 @@ fn spawn_program_thread(
     }
     bus.set_connections(0);
     let no_thread = bus.clone();
+    crate::playback::process_load::start(); // #432
     let spawned = std::thread::Builder::new()
         .name("program-output".into())
         .spawn(move || {
