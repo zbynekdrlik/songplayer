@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::retry::{ContentFiltered, RetryPolicy, body_excerpt, is_retried};
 
@@ -33,6 +33,8 @@ pub struct Completion {
 /// What one call asks for.
 #[derive(Debug, Clone)]
 pub struct Ask<'a> {
+    /// What it is for, in the log line of its price (#352).
+    pub purpose: &'a str,
     pub key: &'a str,
     pub model: &'a str,
     pub system: &'a str,
@@ -61,6 +63,29 @@ struct ChatAnswer {
     choices: Vec<Choice>,
     #[serde(default)]
     model: Option<String>,
+}
+
+/// What an answer cost (#352): OpenRouter puts it beside every answer.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct Usage {
+    #[serde(default)]
+    prompt_tokens: u64,
+    #[serde(default)]
+    completion_tokens: u64,
+    /// US dollars; none when OpenRouter does not say.
+    #[serde(default)]
+    cost: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Priced {
+    usage: Option<Usage>,
+}
+
+/// The price in an answered body; zeros when it names none.
+fn usage_of(body: &str) -> Usage {
+    let priced = serde_json::from_str::<Priced>(body).ok();
+    priced.and_then(|p| p.usage).unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -213,6 +238,16 @@ impl OpenRouterClient {
                 .await
                 .context("openrouter: the answer was not read")?;
             if status.is_success() {
+                // An answer with no text is paid too.
+                let usage = usage_of(&text);
+                info!(
+                    purpose = ask.purpose,
+                    model = ask.model,
+                    prompt_tokens = usage.prompt_tokens,
+                    completion_tokens = usage.completion_tokens,
+                    cost_usd = usage.cost,
+                    "openrouter: paid call"
+                );
                 match read_answer(&text) {
                     Err(e) if e.is::<NoText>() => {
                         let Some(delay) = self.retry.fallback_delay(attempt + 1) else {
