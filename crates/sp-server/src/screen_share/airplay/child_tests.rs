@@ -378,6 +378,9 @@ fn a_phone_that_connected_just_before_the_mirroring_ends_nothing_when_it_leaves(
 fn the_end_of_its_connection_or_of_uxplay_ends_the_mirroring() {
     let runs = Arc::new(AtomicBool::new(false));
     let mut watch = MirrorWatch::new(runs.clone());
+    // The connection that only asked for the PIN is gone before it.
+    watch.line("Accepted IPv6 client on socket 6484, port 7000");
+    watch.line("Connection closed on socket 6484");
     watch.line("Accepted IPv6 client on socket 6720, port 7000");
     watch.line("raop_rtp_mirror starting mirroring");
     watch.line("Connection closed on socket 6720");
