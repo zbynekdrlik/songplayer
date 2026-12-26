@@ -372,7 +372,7 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
         )} Hz, slips it makes ${arenaSlips}`,
       );
       logTake(`${clip.name} sender`, input);
-      failures.push(...
+      failures.push(
         ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, arenaSlips),
       );
       const senderTo = Date.now();
