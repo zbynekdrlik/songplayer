@@ -356,6 +356,23 @@ fn the_mirroring_runs_from_its_start_to_its_end() {
     assert!(after("raop_rtp_mirror starting mirroring"));
 }
 
+/// Two phones are connected when the mirroring starts: which one mirrors is
+/// not said, so either leaving alone ends nothing.
+#[test]
+fn a_phone_that_connected_just_before_the_mirroring_ends_nothing_when_it_leaves() {
+    for (first, second) in [("6720", "672"), ("672", "6720")] {
+        let runs = Arc::new(AtomicBool::new(false));
+        let mut watch = MirrorWatch::new(runs.clone());
+        watch.line("Accepted IPv4 client on socket 6720, port 7000");
+        watch.line("Accepted IPv4 client on socket 672, port 7000");
+        watch.line("raop_rtp_mirror starting mirroring");
+        watch.line(&format!("Connection closed on socket {first}"));
+        assert!(runs.load(Ordering::Relaxed), "{first} left");
+        watch.line(&format!("Connection closed on socket {second}"));
+        assert!(!runs.load(Ordering::Relaxed), "both left");
+    }
+}
+
 /// A mirroring that broke off prints no end of its own.
 #[test]
 fn the_end_of_its_connection_or_of_uxplay_ends_the_mirroring() {

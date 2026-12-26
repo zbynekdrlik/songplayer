@@ -66,6 +66,31 @@ fn a_boundary_is_a_hold_up_from_100_ms_on_by_either_figure() {
     assert_eq!(late(10, 235_000), Some(235_000));
 }
 
+/// Asked on every boundary, beside the late hand-off's WARN and its limit: a
+/// boundary held 216 ms with its sound handed over in time wrote no line, and
+/// a small lateness before it could use the limit up (review of 27.12.2026).
+#[test]
+fn a_hold_up_is_asked_for_once_and_again_when_a_longer_one_comes() {
+    let mut hold_ups = HoldUps::default();
+    let mut asks = |at_ms: i64, ready_late_ms: u64| {
+        let sample = BoundarySample {
+            ready_late_us: ready_late_ms * 1_000,
+            vban_feed_late_us: 60_000,
+            submit_us: 0,
+        };
+        hold_ups.observe(at_ms * 10_000, &sample)
+    };
+    assert_eq!(asks(0, 70), None);
+    assert_eq!(asks(1_000, 216), Some(216_000));
+    // Its backlog is served late too: the same hold-up.
+    assert_eq!(asks(1_033, 183), None);
+    assert_eq!(asks(1_066, 216), None);
+    // A longer one is another.
+    assert_eq!(asks(3_000, 235), Some(235_000));
+    assert_eq!(asks(7_999, 235), None);
+    assert_eq!(asks(8_000, 120), Some(120_000));
+}
+
 #[test]
 fn every_process_but_the_idle_one_is_read_with_its_name() {
     let buf = answer(&[
@@ -187,6 +212,38 @@ fn the_load_is_the_difference_and_the_busiest_comes_first() {
         load.named(),
         "Arena.exe(10) 100+30 ms, System(4) 0+40 ms, new.exe(12) 5+30 ms"
     );
+}
+
+/// A process that ended before the reading is in no list of Windows: the time
+/// nobody in the line used says so, with the names of those that are gone.
+#[test]
+fn the_time_of_processes_that_ended_is_told() {
+    let core = |idle_ms: i64, kernel_ms: i64, user_ms: i64| Core {
+        idle: idle_ms * UNITS_PER_MS,
+        kernel: kernel_ms * UNITS_PER_MS,
+        user: user_ms * UNITS_PER_MS,
+        ..Core::default()
+    };
+    let mut before = sample(1_000);
+    before.cores = vec![core(5, 9, 3), core(5, 9, 3)];
+    before.processes = vec![
+        process(10, 1, "Arena.exe", 1_000, 200),
+        process(12, 1, "old.exe", 900, 900),
+        process(13, 1, "ffmpeg.exe", 3, 4),
+    ];
+    let mut after = sample(1_250);
+    // 200 + 180 ms busy.
+    after.cores = vec![core(55, 109, 153), core(75, 109, 153)];
+    after.processes = vec![
+        process(10, 1, "Arena.exe", 1_100, 230),
+        process(12, 7, "new.exe", 5, 5),
+    ];
+    let load = Load::between(&before, &after);
+    assert_eq!(load.unnamed_ms, 240);
+    assert_eq!(load.ended, ["old.exe", "ffmpeg.exe"]);
+    // The cores' and the processes' times are not read at one instant.
+    after.processes[0].user += 900 * UNITS_PER_MS;
+    assert_eq!(Load::between(&before, &after).unnamed_ms, 0);
 }
 
 #[test]
