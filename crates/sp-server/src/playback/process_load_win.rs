@@ -19,9 +19,15 @@ const TOO_SHORT: i32 = 0xC000_0004_u32 as i32;
 
 /// The answer to `class` in `buf` (u64s: the entries are 8-byte aligned), its
 /// length in bytes. The buffer grows until the answer fits and is kept.
-fn query(class: SYSTEM_INFORMATION_CLASS, buf: &mut Vec<u64>) -> Result<usize, String> {
+/// Windows refuses the cores' times as too short in a buffer that is not a
+/// whole number of entries, however large: the room is cut to `unit` bytes.
+fn query(
+    class: SYSTEM_INFORMATION_CLASS,
+    unit: usize,
+    buf: &mut Vec<u64>,
+) -> Result<usize, String> {
     for _ in 0..8 {
-        let room = u32::try_from(buf.len() * 8).unwrap_or(u32::MAX);
+        let room = u32::try_from(buf.len() * 8 / unit * unit).unwrap_or(0);
         let mut len = 0u32;
         // SAFETY: the buffer is `room` bytes and writable for the call.
         let status =
@@ -46,9 +52,13 @@ fn filled(buf: &[u64], len: usize) -> &[u8] {
 /// Reads one sample; `start` is the clock's zero.
 pub(super) fn read(start: Instant, buf: &mut Vec<u64>) -> Result<Sample, String> {
     let began = start.elapsed();
-    let len = query(SystemProcessInformation, buf)?;
+    let len = query(SystemProcessInformation, 8, buf)?;
     let processes = process_load::parse_processes(filled(buf, len), buf.as_ptr() as u64);
-    let len = query(SystemProcessorPerformanceInformation, buf)?;
+    let len = query(
+        SystemProcessorPerformanceInformation,
+        process_load::CORE_BYTES,
+        buf,
+    )?;
     let cores = process_load::parse_cores(filled(buf, len));
     let at = start.elapsed();
     Ok(Sample {

@@ -122,7 +122,10 @@ fn parse_process(buf: &[u8], base: u64, entry: usize) -> Option<Process> {
     })
 }
 
-/// The entries of `SystemProcessorPerformanceInformation`: 48 bytes a core.
+/// One core in `SystemProcessorPerformanceInformation`, bytes.
+pub const CORE_BYTES: usize = 48;
+
+/// The entries of `SystemProcessorPerformanceInformation`.
 pub fn parse_cores(buf: &[u8]) -> Vec<Core> {
     let core = |b: &[u8]| {
         Some(Core {
@@ -133,7 +136,7 @@ pub fn parse_cores(buf: &[u8]) -> Vec<Core> {
             interrupt: long(b, 32)?,
         })
     };
-    buf.as_chunks::<48>()
+    buf.as_chunks::<CORE_BYTES>()
         .0
         .iter()
         .filter_map(|b| core(b))
