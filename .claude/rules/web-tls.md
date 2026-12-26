@@ -69,8 +69,8 @@ notebook could share its screen only through the Cloudflare tunnel.
   `http/1.1` only: a WebSocket is an HTTP/1.1 upgrade.
 - `cert.rs`: the store (`<data dir>/tls/<name>/{certificate,account}.sealed`,
   on Windows sealed for the user SongPlayer runs as: another user or PC cannot
-  read them), the one-time move of `certificate.pem` of 1.1 and older (a good one the disk does
-  not take yet is waited for: nothing is asked for in its place), and
+  read them), the one-time move of `certificate.pem` of 1.1 and older (when it can be the only good one and
+  the disk does not give or take it yet, it is waited for: nothing is asked for in its place), and
   `Slot`, which hands each handshake to the present `Kept`.
 - `state.rs`: joins the port's side with what wstack tells. An ended `keep` can
   still tell something, so each has a number and only the present one counts.

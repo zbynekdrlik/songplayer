@@ -380,11 +380,18 @@ export function refreshRateFailures(
  *  `scripts/window_in_front.py`, one per clip. It adds to a failure and never
  *  makes one. */
 export function inFrontNotes(failures: string[], inFront: string[]): string[] {
-  const others = [...new Set(inFront.filter((w) => !/^Arena\.exe \(/i.test(w)))];
-  if (failures.length === 0 || others.length === 0) {
+  if (failures.length === 0) {
     return [];
+  }
+  const seen = [...new Set(inFront.filter((w) => !/^Arena\.exe \(/i.test(w)))];
+  const unread = seen.filter((w) => w.startsWith("not read"));
+  const others = seen.filter((w) => !w.startsWith("not read"));
+  const unknown = unread.map((w) => `the window in front of the PC is not known (${w})`);
+  if (others.length === 0) {
+    return unknown;
   }
   return [
     `the window in front of the PC was not Arena's but: ${others.join(", ")}; Arena loses about ten times more refreshes then: bring Arena to the front, wait a minute, run again`,
+    ...unknown,
   ];
 }

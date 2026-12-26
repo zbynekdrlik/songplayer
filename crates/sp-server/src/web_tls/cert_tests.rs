@@ -85,8 +85,57 @@ fn an_older_account_may_be_missing_but_one_that_stays_is_told() {
     older(dir.path(), &pair.text);
     std::fs::remove_file(folder.join("account.json")).unwrap();
     std::fs::create_dir(folder.join("account.json")).unwrap();
-    let why = carry_over(dir.path(), NAME, &store).unwrap_err();
+    let why = carry_over(dir.path(), NAME, &store).unwrap_err().why;
     assert!(why.contains("account.json: "), "{why}");
+}
+
+/// A stored one that cannot be opened never costs the only good one.
+#[test]
+fn a_later_certificate_that_cannot_be_opened_does_not_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = older(dir.path(), &TestCa::make().pair(NAME, 80).text);
+    std::fs::write(folder.join("certificate.sealed"), "damaged").unwrap();
+    let store = store(dir.path(), NAME);
+    assert_eq!(carry_over(dir.path(), NAME, &store), Ok(true));
+    assert!(store.certificate(NAME).unwrap().is_some());
+}
+
+/// Whether an older one that stays is waited for: only while nothing else can
+/// be served.
+#[cfg(unix)]
+#[test]
+fn an_older_certificate_is_waited_for_only_with_none_stored() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let may = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let ca = TestCa::make();
+    let folder = older(dir.path(), &ca.pair(NAME, 80).text);
+    let file = folder.join("certificate.pem");
+    let store = store(dir.path(), NAME);
+    let waits = || carry_over(dir.path(), NAME, &store).unwrap_err().waits;
+    // It cannot be read now.
+    may(&file, 0o000);
+    assert!(waits());
+    // It can be, but the new one cannot be written.
+    may(&file, 0o600);
+    may(&folder, 0o500);
+    assert!(waits());
+    // The same two with a good one stored before it.
+    may(&folder, 0o700);
+    ca.stored(dir.path(), NAME, 20);
+    older(dir.path(), &ca.pair(NAME, 80).text);
+    let stored = std::fs::File::options()
+        .write(true)
+        .open(folder.join("certificate.sealed"));
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
+    stored.unwrap().set_modified(before).unwrap();
+    may(&folder, 0o500);
+    assert!(!waits());
+    may(&file, 0o000);
+    assert!(!waits());
+    may(&folder, 0o700);
 }
 
 #[test]
@@ -95,7 +144,7 @@ fn an_older_certificate_that_cannot_be_used_is_told_and_stays() {
     let foreign = TestCa::make().pair("other.example.org", 80);
     let folder = older(dir.path(), &foreign.text);
     let store = store(dir.path(), NAME);
-    let why = carry_over(dir.path(), NAME, &store).unwrap_err();
+    let why = carry_over(dir.path(), NAME, &store).unwrap_err().why;
     assert!(why.contains("certificate.pem: "), "{why}");
     assert!(why.ends_with(&format!("not for {NAME}")), "{why}");
     assert!(folder.join("certificate.pem").exists());
@@ -104,7 +153,7 @@ fn an_older_certificate_that_cannot_be_used_is_told_and_stays() {
     // Not even a file.
     std::fs::remove_file(folder.join("certificate.pem")).unwrap();
     std::fs::create_dir(folder.join("certificate.pem")).unwrap();
-    let why = carry_over(dir.path(), NAME, &store).unwrap_err();
+    let why = carry_over(dir.path(), NAME, &store).unwrap_err().why;
     assert!(why.contains("certificate.pem: "), "{why}");
 }
 

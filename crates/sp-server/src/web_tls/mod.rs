@@ -206,21 +206,19 @@ async fn on_disk<T: Send + 'static>(
     done.unwrap_or_else(|e| Err(e.to_string()))
 }
 
-/// Takes over what an older SongPlayer stored for `name`; the error when a good
-/// certificate still waits there, so that none is asked for in its place.
+/// Takes over what an older SongPlayer stored for `name`; the error when the
+/// only good certificate can still be there, so that none is asked for in its
+/// place.
 async fn take_over(data_dir: &Path, name: &str, store: &Store) -> Result<(), String> {
     let (dir, named, to) = (data_dir.to_path_buf(), name.to_string(), store.clone());
-    let (moved, waits) = on_disk(move || {
-        let moved = cert::carry_over(&dir, &named, &to);
-        let waits = moved.is_err() && cert::older_waits(&dir, &named);
-        Ok((moved, waits))
-    })
-    .await?;
-    match moved {
+    match on_disk(move || Ok(cert::carry_over(&dir, &named, &to))).await? {
         Ok(true) => info!(%name, "https: the stored certificate was taken over"),
         Ok(false) => {}
-        Err(why) if waits => return Err(why),
-        Err(why) => warn!(%name, "https: the older certificate is not taken over: {why}"),
+        Err(cert::Stays { why, waits: true }) => return Err(why),
+        // Tried again at the next start.
+        Err(cert::Stays { why, .. }) => {
+            warn!(%name, "https: an older SongPlayer's file stays on the disk: {why}");
+        }
     }
     Ok(())
 }

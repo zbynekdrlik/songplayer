@@ -73,6 +73,10 @@ EPS = 1e-6
 # At a loop seam a boundary may be held this long (the new play's open)
 # before the hold is a stall; the report gives the longest seam hold.
 SEAM_HOLD_S = 1.0
+# The polls and receives beside a boundary may be this late together and its
+# nearest count still counts (``late_by``). Measured 26.12.2026: the late polls
+# are 5 ms; at half a refresh the instants' own error hid 1 real slip in 30.
+LATE_MAX_S = 0.0067
 # dxcam: a picture whose poll came within this share of a refresh after the
 # poll before it is timed to its present (check_present_rate).
 TIMED_SHARE = 0.1
@@ -772,13 +776,15 @@ def nearest_hold(n: int, runs: list[Boundary], timing: Timing) -> int | None:
 def late_by(n: int, runs: list[Boundary], timing: Timing) -> float:
     """How much of ``nearest_hold``'s span the polls leave open (s): what the
     capture was blind before the boundary's first picture and before the
-    next one's; ``inf`` with an unreadable picture beside it."""
+    next one's, and how long the two receives took; ``inf`` with an
+    unreadable picture beside it."""
     if not 0 < n < len(runs) - 1 or timing.blind is None:
         return math.inf
     pairs = ((runs[n - 1], runs[n]), (runs[n], runs[n + 1]))
     if any(b.first_sample != a.last_sample + 1 for a, b in pairs):
         return math.inf
-    return sum(timing.lag(b.first_sample) for _, b in pairs)
+    firsts = [b.first_sample for _, b in pairs]
+    return sum(timing.lag(k) + timing.by(k) - timing.times[k] for k in firsts)
 
 
 def refresh_report(
@@ -805,7 +811,7 @@ def refresh_report(
     reader puts a UTC on it). On a ``moving`` clock a contradictory boundary is
     judged by its ``nearest_hold``: ``clock_moves`` counts those held as
     expected, any other is uneven. So is an open one there whose polls came
-    under half a refresh late (``late_by``): a 5 ms poll and the instants'
+    under ``LATE_MAX_S`` late (``late_by``): a 5 ms poll and the instants'
     error together leave 2 counts possible (2 of 6 takes, 26.12.2026).
     ``None`` without a refresh rate."""
     if not timing.period:
@@ -832,9 +838,10 @@ def refresh_report(
             lo = hi = nearest
         elif (
             lo < hi
+            and lo <= max(expected)
             and timing.moving
             and n not in held
-            and late_by(n, runs, timing) < timing.period / 2
+            and late_by(n, runs, timing) < LATE_MAX_S
         ):
             nearest = nearest_hold(n, runs, timing)
             if nearest in expected:

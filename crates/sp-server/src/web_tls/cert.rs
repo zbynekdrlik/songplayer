@@ -53,25 +53,50 @@ fn remove(file: &Path) -> Result<(), String> {
     }
 }
 
+/// Why something of an older SongPlayer stays on the disk.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Stays {
+    pub why: String,
+    /// It can be the only good certificate: none is to be asked for in its
+    /// place.
+    pub waits: bool,
+}
+
+/// Something stays that nothing waits for.
+fn stays(why: String) -> Stays {
+    Stays { why, waits: false }
+}
+
 /// Moves the certificate an older SongPlayer stored for `name` into `store`;
 /// whether it did. Its files go only once it is stored; one that cannot be
-/// used is an error and stays. One stored since then (it could not be deleted
-/// the last time) is the newer one: only the older files go.
-pub fn carry_over(data_dir: &Path, name: &str, store: &Store) -> Result<bool, String> {
+/// used is an error and stays. A good one stored since then (the older could
+/// not be deleted the last time) is the newer one: only the older files go.
+pub fn carry_over(data_dir: &Path, name: &str, store: &Store) -> Result<bool, Stays> {
     let folder = data_dir.join(TLS_DIR).join(name);
     let file = folder.join(OLD_CERT_FILE);
+    let told = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let stored = || matches!(store.certificate(name), Ok(Some(_)));
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", file.display())),
+        // Bytes that are no text never become a certificate.
+        Err(e) => {
+            return Err(Stays {
+                why: told(&e),
+                waits: e.kind() != ErrorKind::InvalidData && file.is_file() && !stored(),
+            });
+        }
     };
-    let old = Certificate::read(text, name).map_err(|e| format!("{}: {e}", file.display()))?;
-    let moves = !written_later(&folder.join(STORED_CERT_FILE), &file);
+    let old = Certificate::read(text, name).map_err(|e| stays(told(&e)))?;
+    let moves = !(written_later(&folder.join(STORED_CERT_FILE), &file) && stored());
     if moves {
-        store.keep_certificate(&old)?;
+        store.keep_certificate(&old).map_err(|why| Stays {
+            why,
+            waits: !stored(),
+        })?;
     }
-    remove(&file)?;
-    remove(&folder.join(OLD_ACCOUNT_FILE))?;
+    remove(&file).map_err(stays)?;
+    remove(&folder.join(OLD_ACCOUNT_FILE)).map_err(stays)?;
     Ok(moves)
 }
 
@@ -82,16 +107,6 @@ fn written_later(a: &Path, b: &Path) -> bool {
         about.modified().ok()
     };
     written(a).is_some_and(|a| written(b).is_none_or(|b| a > b))
-}
-
-/// Whether an older certificate for `name` that can be used is still on the
-/// disk (one that cannot be read now counts as such).
-pub fn older_waits(data_dir: &Path, name: &str) -> bool {
-    let file = data_dir.join(TLS_DIR).join(name).join(OLD_CERT_FILE);
-    match std::fs::read_to_string(&file) {
-        Ok(text) => Certificate::read(text, name).is_ok(),
-        Err(_) => file.is_file(),
-    }
 }
 
 /// The certificate new connections get. The present `keep` can be replaced

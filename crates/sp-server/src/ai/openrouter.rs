@@ -169,6 +169,19 @@ pub fn redacted_excerpt(body: &str, key: &str) -> String {
     body_excerpt(&body).replace('\n', " ")
 }
 
+/// `body` without the piece of the request a moderation refusal repeats
+/// (`error.metadata.flagged_input`): what was asked is never logged.
+fn without_input(body: &str) -> String {
+    let read = serde_json::from_str::<serde_json::Value>(body);
+    if let Ok(mut answer) = read
+        && let Some(input) = answer.pointer_mut("/error/metadata/flagged_input")
+    {
+        *input = "[REDACTED]".into();
+        return answer.to_string();
+    }
+    body.to_string()
+}
+
 /// Whether a refused call is OpenRouter's moderation refusal: a 403 whose
 /// error carries the moderation's `reasons` / `flagged_input` (OpenRouter's
 /// documented moderation error) or names moderation. It is typed
@@ -263,7 +276,7 @@ impl OpenRouterClient {
                     answer => return answer,
                 }
             }
-            let excerpt = redacted_excerpt(&text, ask.key);
+            let excerpt = redacted_excerpt(&without_input(&text), ask.key);
             if is_moderation_refusal(status.as_u16(), &text) {
                 warn!(status = %status, body = %excerpt, model = ask.model, "openrouter: refused by moderation");
                 return Err(anyhow::Error::new(ContentFiltered {
