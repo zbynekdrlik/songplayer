@@ -52,7 +52,7 @@ notebook could share its screen only through the Cloudflare tunnel.
 - `acme_cf_token`: secret (`SECRET_SETTINGS`, the two JS copies). Zone > DNS >
   Edit on the name's zone. The setting is its source; `mod.rs` `follow` puts a
   changed one into wstack's store (`tls/cloudflare-token.sealed`) or takes it
-  away, then keeps the certificate anew behind the same open port, because
+  away (`run` does with no name), then keeps the certificate anew behind the same open port, because
   wstack itself looks for a token only every 5 min.
 
 ## Parts (`crates/sp-server/src/web_tls/`)
@@ -69,7 +69,8 @@ notebook could share its screen only through the Cloudflare tunnel.
   `http/1.1` only: a WebSocket is an HTTP/1.1 upgrade.
 - `cert.rs`: the store (`<data dir>/tls/<name>/{certificate,account}.sealed`,
   on Windows sealed for the user SongPlayer runs as: another user or PC cannot
-  read them), the one-time move of `certificate.pem` of 1.1 and older, and
+  read them), the one-time move of `certificate.pem` of 1.1 and older (a good one the disk does
+  not take yet is waited for: nothing is asked for in its place), and
   `Slot`, which hands each handshake to the present `Kept`.
 - `state.rs`: joins the port's side with what wstack tells. An ended `keep` can
   still tell something, so each has a number and only the present one counts.

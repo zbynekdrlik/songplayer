@@ -223,7 +223,7 @@ SOFTWARE.
 The node's own HTTPS (#404, #427) brings five crates, each used under the
 license below it.
 
-MediaPlayer.exe contains wstack-https 0.2.0,
+MediaPlayer.exe contains wstack-https 0.5.0,
 https://github.com/zbynekdrlik/wstack, which asks for the certificate, renews
 and stores it. wstack is dual-licensed MIT OR Apache-2.0; MediaPlayer uses it
 under the MIT license (its LICENSE-MIT, verbatim):

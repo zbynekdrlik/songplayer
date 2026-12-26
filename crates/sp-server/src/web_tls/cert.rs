@@ -21,6 +21,8 @@ use wstack_https::{Certificate, Kept, Store, Token};
 
 /// The store's folder inside the data folder.
 const TLS_DIR: &str = "tls";
+/// The certificate's file in wstack's store.
+const STORED_CERT_FILE: &str = "certificate.sealed";
 /// The files of SongPlayer 1.1 and older in a name's folder.
 const OLD_CERT_FILE: &str = "certificate.pem";
 const OLD_ACCOUNT_FILE: &str = "account.json";
@@ -39,6 +41,11 @@ pub fn put_token(store: &Store, token: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Takes the token off the disk, whatever the name is.
+pub fn forget_token(data_dir: &Path) -> Result<(), String> {
+    Store::new(&data_dir.join(TLS_DIR)).forget_token()
+}
+
 fn remove(file: &Path) -> Result<(), String> {
     match std::fs::remove_file(file) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("{}: {e}", file.display())),
@@ -47,8 +54,9 @@ fn remove(file: &Path) -> Result<(), String> {
 }
 
 /// Moves the certificate an older SongPlayer stored for `name` into `store`;
-/// whether there was one. Its files go only once it is stored; one that
-/// cannot be used is an error and stays.
+/// whether it did. Its files go only once it is stored; one that cannot be
+/// used is an error and stays. One stored since then (it could not be deleted
+/// the last time) is the newer one: only the older files go.
 pub fn carry_over(data_dir: &Path, name: &str, store: &Store) -> Result<bool, String> {
     let folder = data_dir.join(TLS_DIR).join(name);
     let file = folder.join(OLD_CERT_FILE);
@@ -58,10 +66,32 @@ pub fn carry_over(data_dir: &Path, name: &str, store: &Store) -> Result<bool, St
         Err(e) => return Err(format!("{}: {e}", file.display())),
     };
     let old = Certificate::read(text, name).map_err(|e| format!("{}: {e}", file.display()))?;
-    store.keep_certificate(&old)?;
+    let moves = !written_later(&folder.join(STORED_CERT_FILE), &file);
+    if moves {
+        store.keep_certificate(&old)?;
+    }
     remove(&file)?;
     remove(&folder.join(OLD_ACCOUNT_FILE))?;
-    Ok(true)
+    Ok(moves)
+}
+
+/// Whether the file `a` is there and was written after `b`.
+fn written_later(a: &Path, b: &Path) -> bool {
+    let written = |file: &Path| {
+        let about = std::fs::metadata(file).ok().filter(|m| m.is_file())?;
+        about.modified().ok()
+    };
+    written(a).is_some_and(|a| written(b).is_none_or(|b| a > b))
+}
+
+/// Whether an older certificate for `name` that can be used is still on the
+/// disk (one that cannot be read now counts as such).
+pub fn older_waits(data_dir: &Path, name: &str) -> bool {
+    let file = data_dir.join(TLS_DIR).join(name).join(OLD_CERT_FILE);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => Certificate::read(text, name).is_ok(),
+        Err(_) => file.is_file(),
+    }
 }
 
 /// The certificate new connections get. The present `keep` can be replaced

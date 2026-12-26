@@ -123,10 +123,24 @@ async fn read_settings(pool: &SqlitePool) -> Result<(Option<String>, Option<Stri
 pub async fn run(node: Node, mut shutdown: broadcast::Receiver<()>) {
     let mut serving: Option<Serving> = None;
     let mut unread = false;
+    // The token is off the disk, or why it is not.
+    let (mut cleared, mut told) = (false, None);
     loop {
         match read_settings(&node.pool).await {
             Ok((name, token)) => {
                 unread = false;
+                // With a name its `Serving` does it.
+                if name.is_some() || token.is_some() {
+                    cleared = false;
+                } else if !cleared {
+                    let dir = node.data_dir.clone();
+                    match on_disk(move || cert::forget_token(&dir)).await {
+                        Ok(()) => (cleared, told) = (true, None),
+                        Err(why) => {
+                            tell_once(&mut told, format!("the token cannot be deleted: {why}"));
+                        }
+                    }
+                }
                 if serving.as_ref().map(|s| &s.name) != name.as_ref() {
                     if let Some(old) = serving.take() {
                         old.stop().await;
@@ -166,8 +180,14 @@ struct Serving {
     slot: Arc<Slot>,
     state: Arc<WebTls>,
     keep: Arc<Keep>,
-    /// The token the present `keep` has; `None` before the first one.
+    /// The token as last stored; `None` before the first one.
     token: Option<Option<String>>,
+    /// The older SongPlayer's certificate is no matter any more.
+    taken_over: bool,
+    /// A `keep` runs.
+    keeping: bool,
+    /// Why the disk did not take something, as logged.
+    told: Option<String>,
     stop: watch::Sender<bool>,
     port: JoinHandle<()>,
 }
@@ -186,13 +206,31 @@ async fn on_disk<T: Send + 'static>(
     done.unwrap_or_else(|e| Err(e.to_string()))
 }
 
-/// Takes over what an older SongPlayer stored for `name`.
-async fn take_over(data_dir: &Path, name: &str, store: &Store) {
+/// Takes over what an older SongPlayer stored for `name`; the error when a good
+/// certificate still waits there, so that none is asked for in its place.
+async fn take_over(data_dir: &Path, name: &str, store: &Store) -> Result<(), String> {
     let (dir, named, to) = (data_dir.to_path_buf(), name.to_string(), store.clone());
-    match on_disk(move || cert::carry_over(&dir, &named, &to)).await {
+    let (moved, waits) = on_disk(move || {
+        let moved = cert::carry_over(&dir, &named, &to);
+        let waits = moved.is_err() && cert::older_waits(&dir, &named);
+        Ok((moved, waits))
+    })
+    .await?;
+    match moved {
         Ok(true) => info!(%name, "https: the stored certificate was taken over"),
         Ok(false) => {}
+        Err(why) if waits => return Err(why),
         Err(why) => warn!(%name, "https: the older certificate is not taken over: {why}"),
+    }
+    Ok(())
+}
+
+/// Logs why something on the disk did not work, once for each reason; it is
+/// tried again at the next look at the settings.
+fn tell_once(told: &mut Option<String>, why: String) {
+    if told.as_ref() != Some(&why) {
+        warn!("https: {why}");
+        *told = Some(why);
     }
 }
 
@@ -220,6 +258,9 @@ impl Serving {
             state: node.state.clone(),
             keep: node.keep.clone(),
             token: None,
+            taken_over: false,
+            keeping: false,
+            told: None,
             stop,
             port: tokio::spawn(port.serve()),
         }
@@ -227,20 +268,35 @@ impl Serving {
 
     /// The token as stored now: with another one the certificate is kept anew
     /// (wstack uses a changed token at once only then), on the same open port.
+    /// What the disk does not take is tried again at the next call.
     async fn follow(&mut self, token: Option<String>) {
         if self.token.as_ref() == Some(&token) {
             return;
         }
-        if self.token.is_none() {
-            take_over(&self.data_dir, &self.name, &self.store).await;
+        if !self.taken_over {
+            if let Err(why) = take_over(&self.data_dir, &self.name, &self.store).await {
+                let why = format!("the older certificate cannot be stored: {why}");
+                self.state.not_kept(why.clone());
+                tell_once(&mut self.told, why);
+                return;
+            }
+            self.taken_over = true;
         }
         let (store, new) = (self.store.clone(), token.clone());
-        let put = on_disk(move || cert::put_token(&store, new.as_deref())).await;
-        // The stored certificate is served all the same.
-        if let Err(why) = put {
-            warn!(name = %self.name, "https: the token cannot be stored: {why}");
+        match on_disk(move || cert::put_token(&store, new.as_deref())).await {
+            Ok(()) => {
+                self.token = Some(token);
+                self.told = None;
+            }
+            Err(why) => {
+                tell_once(&mut self.told, format!("the token cannot be stored: {why}"));
+                // The stored certificate is served all the same.
+                if self.keeping {
+                    return;
+                }
+            }
         }
-        self.token = Some(token);
+        self.keeping = true;
         let (state, number) = (self.state.clone(), self.state.keeping());
         let tell = Box::new(move |https| state.told(number, https));
         self.slot

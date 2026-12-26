@@ -76,6 +76,11 @@ impl WebTls {
         inner.error = https.error;
     }
 
+    /// Why no certificate is kept yet.
+    pub fn not_kept(&self, why: String) {
+        self.inner().error = Some(why);
+    }
+
     /// The port is open at `addr`.
     pub fn bound(&self, addr: SocketAddr) {
         let mut inner = self.inner();
