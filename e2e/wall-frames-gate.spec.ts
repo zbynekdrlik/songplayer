@@ -17,6 +17,7 @@ import {
   ArenaLayer,
   WallFramesReport,
   coveringLayers,
+  arenaSlipsDue,
   refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
@@ -389,6 +390,11 @@ test.describe("refreshRateFailures", () => {
     expect(on(16_668_611)).toEqual([]);
     expect(on(0)[0]).toContain("cannot be checked");
     expect(on(20_000_000)[0]).toContain("50.000 Hz");
+    // Arena may lose refreshes, down to the rate that costs 20 a take.
+    expect(on(16_707_321)).toEqual([]); // 59.854 Hz, CI 51855372808
+    expect(on(16_806_000)).toEqual([]); // 59.503 Hz
+    expect(on(16_807_500)[0]).toContain("59.497 Hz");
+    expect(on(16_611_000)[0]).toContain("60.201 Hz"); // never faster
     const display = { grid: "display", period_ns: 0 };
     expect(refreshRateFailures(60, nominal, display)).toEqual([]);
   });
@@ -421,4 +427,53 @@ test("sends that move again and again fail, clean verdict or not (#272)", () => 
     const failures = wallFramesFailures("wall-25", code, report);
     expect(failures.join()).toContain("moved 5 times");
   }
+});
+
+/** #272 (the owner, 26.12.2026): the slips Arena's lost refreshes cause are
+ *  taken off; SongPlayer keeps its three. */
+test.describe("arenaSlipsDue", () => {
+  const SLOW = 16_707_321; // 59.854 Hz, CI 51855372808
+
+  test("one slip for each refresh Arena loses in the take, rounded down", () => {
+    expect(arenaSlipsDue([SLOW], 60, 40)).toBe(5);
+    expect(arenaSlipsDue([16_666_667, 16_750_419], 60, 40)).toBe(5); // 60 and 59.7 Hz
+    expect(arenaSlipsDue([16_666_667], 60, 40)).toBe(0);
+    expect(arenaSlipsDue([16_600_000], 60, 40)).toBe(0); // faster gives nothing
+  });
+
+  test("a rate nobody measured, or one that was not measured all along, gives nothing", () => {
+    expect(arenaSlipsDue([], 60, 40)).toBe(0);
+    expect(arenaSlipsDue([SLOW, 0], 60, 40)).toBe(0);
+    expect(arenaSlipsDue([SLOW, null], 60, 40)).toBe(0);
+  });
+
+  test("never more than Arena's own output may hold", () => {
+    expect(arenaSlipsDue([17_500_000], 60, 40)).toBe(20);
+  });
+
+  test("the take of CI 51855372808 passes with them, and three more slips too", () => {
+    const lone = (n: number): WallFramesReport => {
+      const report = oneSlip();
+      report.refreshes!.uneven = n;
+      report.refreshes!.uneven_boundaries = Array.from({ length: n }, (_, i) => ({
+        boundary: 100 + 50 * i,
+        refreshes: 1,
+      }));
+      return report;
+    };
+    const due = arenaSlipsDue([SLOW], 60, 40);
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(6), due)).toEqual([]);
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(8), due)).toEqual([]);
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(9), due)).toEqual([
+      "wall-30: JUDDER: 9 of 1166 judged boundaries were held the wrong number of refreshes (9 slips, at most 8: 3 of SongPlayer's and 5 that Arena's lost refreshes make)",
+    ]);
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(6))).toHaveLength(1);
+  });
+
+  test("a stall is never taken off", () => {
+    const report = oneSlip();
+    report.refreshes!.uneven = 1;
+    report.refreshes!.uneven_boundaries = [{ boundary: 708, refreshes: 4 }];
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, report, 5)).toHaveLength(1);
+  });
 });
