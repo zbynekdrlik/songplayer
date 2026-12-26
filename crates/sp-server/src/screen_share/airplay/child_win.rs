@@ -7,8 +7,10 @@ use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use super::child::{Bundle, Launcher, Running, uxplay_env};
+use super::child::{Bundle, Launcher, MirrorWatch, Running, uxplay_env};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// A logged line is cut to this many characters.
@@ -17,12 +19,15 @@ const MAX_LINE: usize = 400;
 pub struct WinLauncher {
     bundle: Bundle,
     registry: PathBuf,
+    /// Set while a phone mirrors.
+    mirrors: Arc<AtomicBool>,
 }
 
 impl WinLauncher {
-    pub fn new(bundle: Bundle, tools_dir: &Path) -> Self {
+    pub fn new(bundle: Bundle, tools_dir: &Path, mirrors: Arc<AtomicBool>) -> Self {
         Self {
             bundle,
+            mirrors,
             registry: tools_dir.join("uxplay").join("gst-registry.bin"),
         }
     }
@@ -55,21 +60,25 @@ impl Launcher for WinLauncher {
             }
         };
         if let Some(out) = child.stdout.take() {
-            relog(out, false);
+            relog(out, false, Some(MirrorWatch::new(self.mirrors.clone())));
         }
         if let Some(err) = child.stderr.take() {
-            relog(err, true);
+            relog(err, true, None);
         }
         Ok(Box::new(WinChild { child, job }))
     }
 }
 
-/// Re-log each line UxPlay writes (a thread per pipe, ends at its close).
-fn relog(pipe: impl std::io::Read + Send + 'static, is_err: bool) {
+/// Re-log each line UxPlay writes (a thread per pipe, ends at its close),
+/// `watch` following them.
+fn relog(pipe: impl std::io::Read + Send + 'static, is_err: bool, mut watch: Option<MirrorWatch>) {
     let _ = std::thread::Builder::new()
         .name("uxplay-log".into())
         .spawn(move || {
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                if let Some(watch) = &mut watch {
+                    watch.line(line.trim_end());
+                }
                 let line: String = line.chars().take(MAX_LINE).collect();
                 if is_err {
                     tracing::warn!(target: "uxplay", "{line}");

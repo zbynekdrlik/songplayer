@@ -27,6 +27,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracing::{info, warn};
 
@@ -54,6 +56,51 @@ pub fn uxplay_args(name: &str, pin: &str) -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// Follows UxPlay's output (the pinned commit's own lines): whether a phone's
+/// mirroring runs. It ends with its own line, with the phone's connection (a
+/// mirroring that broke off prints no line; a phone out of reach is let go by
+/// UxPlay after 15 s), or with UxPlay.
+pub struct MirrorWatch {
+    runs: Arc<AtomicBool>,
+    /// The newest connection's socket.
+    newest: Option<String>,
+    /// The mirroring one's.
+    mirrors: Option<String>,
+}
+
+impl MirrorWatch {
+    pub fn new(runs: Arc<AtomicBool>) -> Self {
+        Self {
+            runs,
+            newest: None,
+            mirrors: None,
+        }
+    }
+
+    /// One line of UxPlay's output.
+    pub fn line(&mut self, line: &str) {
+        if line.starts_with("Accepted IPv") {
+            let socket = line.split_once("socket ").map(|(_, rest)| rest);
+            self.newest = socket.and_then(|s| Some(s.split_once(',')?.0.to_string()));
+        } else if line == "raop_rtp_mirror starting mirroring" {
+            self.mirrors = self.newest.clone();
+            self.runs.store(true, Ordering::Relaxed);
+        } else if line == "raop_rtp_mirror->running is no longer true"
+            || line
+                .strip_prefix("Connection closed on socket ")
+                .is_some_and(|s| self.mirrors.as_deref() == Some(s))
+        {
+            self.runs.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for MirrorWatch {
+    fn drop(&mut self) {
+        self.runs.store(false, Ordering::Relaxed);
+    }
 }
 
 /// The unpacked bundle (`uxplay/` of the release zip).

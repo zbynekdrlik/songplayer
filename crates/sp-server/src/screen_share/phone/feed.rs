@@ -4,7 +4,10 @@
 //!
 //! - **The session:** the first packet while nobody shares claims the share
 //!   for [`FeedKind::name`] on the LAN path; 3 s with no packet
-//!   ([`IDLE_END_US`]) releases it. While a notebook shares, the phone is
+//!   ([`IDLE_END_US`]) releases it, but never while the phone's mirroring
+//!   runs ([`Feed::hold_while`]): a still, silent screen sends nothing, and
+//!   the next session would wait for a key picture an iPhone sends only at
+//!   the start of its mirroring. While a notebook shares, the phone is
 //!   refused (counted by the share), and asked again at most every 2 s.
 //! - **Stamps — the phone's own clock** (ROZHODNUTÉ #364 round 8, which
 //!   replaced every rule that inferred timing from ARRIVAL): the patched
@@ -57,6 +60,7 @@
 //!   makes the share's queue wait for a key unit (`ShareShared::video_gap`).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sp_core::screen_share::{AUDIO_CHANNELS, AudioHello, Hello, VideoHello};
 use tracing::{info, warn};
@@ -223,6 +227,8 @@ pub struct Feed {
     shared: Arc<ShareShared>,
     generation: Option<u64>,
     last_packet_us: i64,
+    /// While set, the phone is connected: silence ends nothing.
+    held: Arc<AtomicBool>,
     refused_at: Option<i64>,
     depay: H264Depay,
     timeline: SessionTimeline,
@@ -253,6 +259,7 @@ impl Feed {
             shared,
             generation: None,
             last_packet_us: 0,
+            held: Arc::default(),
             refused_at: None,
             depay: H264Depay::default(),
             timeline: SessionTimeline::new(kind.units_per_s),
@@ -268,6 +275,12 @@ impl Feed {
             tally: CastTally::default(),
             counts: FeedCounts::default(),
         }
+    }
+
+    /// Silence ends no session while `held` is set (the phone's connection is
+    /// known to stand).
+    pub fn hold_while(&mut self, held: Arc<AtomicBool>) {
+        self.held = held;
     }
 
     pub fn generation(&self) -> Option<u64> {
@@ -572,6 +585,9 @@ impl Feed {
             return;
         }
         self.tally.tick(now_us, self.losses());
+        if self.held.load(Ordering::Relaxed) {
+            return;
+        }
         if now_us - self.last_packet_us >= self.kind.idle_end_us {
             info!(
                 quiet_s = self.kind.idle_end_us / 1_000_000,

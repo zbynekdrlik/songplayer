@@ -415,9 +415,11 @@ the phone, asked again every 2 s, and the other way round).
   the picture; here both carry the phone's own times, so any lead the
   phone stamps in stays); a lost localhost packet under 240 frames (an
   L16 packet is ~133–350 frames) is spliced by the jitter rule, not filled
-  (the sound jumps that many frames, faded across); `IDLE_END_US` ends the
-  session after 3 s with no packet, which a static, silent screen may reach
-  if the phone then sends nothing. Each unit stamped at its OWN RTP time, also one a later packet
+  (the sound jumps that many frames, faded across); a
+  still, silent screen sends nothing (first real iPhone, 26.12.2026), so 3 s of
+  silence (`IDLE_END_US`) end a session only once UxPlay's output says the
+  mirroring is over (`child.rs` `MirrorWatch`): a new session would wait for a
+  key picture, which an iPhone sends only when its mirroring starts. Each unit stamped at its OWN RTP time, also one a later packet
   closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
   streams' stamps from one phone clock far into the day) through a late
   first IDR with its backlog, one stream late at start, a stall of both /

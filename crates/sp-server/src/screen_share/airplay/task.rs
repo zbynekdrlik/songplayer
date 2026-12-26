@@ -4,6 +4,7 @@
 //! `share.airplay`. A switched-on receiver with no PIN gets one made and
 //! stored (four random digits).
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -97,7 +98,11 @@ pub fn spawn(
     mut shutdown: broadcast::Receiver<()>,
 ) {
     tokio::spawn(async move {
-        let feed = Arc::new(Mutex::new(Feed::new(shared.clone(), AIRPLAY)));
+        // Set by UxPlay's output while a phone mirrors.
+        let mirrors = Arc::new(AtomicBool::new(false));
+        let mut feed = Feed::new(shared.clone(), AIRPLAY);
+        feed.hold_while(mirrors.clone());
+        let feed = Arc::new(Mutex::new(feed));
         let state = Arc::new(ReceiverState::default());
         let mut receiving = false;
         let mut supervisor = Supervisor::default();
@@ -151,7 +156,7 @@ pub fn spawn(
                     .unwrap_or_else(|e| Err(format!("the install task failed: {e}")))
                 {
                     Ok(bundle) => {
-                        launcher = super::child_launcher(bundle, &tools_dir);
+                        launcher = super::child_launcher(bundle, &tools_dir, mirrors.clone());
                         bundle_error = launcher
                             .is_none()
                             .then(|| "AirPlay runs on Windows only".to_string());
