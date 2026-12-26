@@ -4499,8 +4499,8 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 
 [[package]]
 name = "wstack-https"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.2.0#50785baa0939833473344470e3f0d6a43fd64c71"
+version = "0.5.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.5.0#89efb4af5784ff6385b1ca0a59fc97656d9c18f6"
 dependencies = [
  "axum",
  "axum-server",
@@ -4509,6 +4509,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "instant-acme",
+ "rcgen",
  "rustls",
  "serde",
  "serde_json",

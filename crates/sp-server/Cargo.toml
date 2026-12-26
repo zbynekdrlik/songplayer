@@ -116,7 +116,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 # #427: the certificate of that name: asked for at Let's Encrypt (DNS-01 through
 # Cloudflare), renewed and stored; shared with fohmixer, iemmixer and smixer.
 # On `ring` too. MIT OR Apache-2.0, ours.
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.2.0", features = ["serve"] }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["serve"] }
 
 # #162: the box-overload guard's Windows OS calls — GlobalMemoryStatusEx for the
 # pre-spawn memory-headroom read + a per-child Job Object (JOB_OBJECT_LIMIT_
