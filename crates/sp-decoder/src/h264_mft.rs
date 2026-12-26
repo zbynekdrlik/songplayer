@@ -254,3 +254,7 @@ impl H264Decoder for MftDecoder {
         Err("the decoder kept refusing input".to_string())
     }
 }
+
+#[cfg(test)]
+#[path = "h264_mft_tests.rs"]
+mod tests;
