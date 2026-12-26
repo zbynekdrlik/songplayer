@@ -556,8 +556,8 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
     never a slip (`maxSlipRefreshes`: wall-30 3, wall-25 and wall-24 4;
     `uneven_boundaries`: a 15 s freeze reads 1
     uneven boundary, no loss; the reader keeps `UNEVEN_BOUNDARIES_MAX` = 64 of
-    them, more than the budget's 40). Beside the 3, the slips that Arena's lost refreshes make are taken off (`arenaSlipsDue`, owner 26.12.2026):
-    40 s x (60 - Arena's rate), read all along the take; proven to the picture by CI 51855372808 (59.854 Hz: 6 and 5). wall-bridge 1.0.1 evens them out, so the wall hardly shows them.
+    them, more than the budget's 40). Beside the 3, the refreshes Arena lost are taken off (`arenaLostRefreshes`, owner 26.12.2026):
+    lone short holds with no long one to match them. A long and a short, together or apart, are SongPlayer's (CI 51855372808: wall-25 5 short; wall-30 3 long + 3 short).
   - `defects` names every counter: judder (`refreshes.uneven` of `judged`),
     jumps back, lost frames and boundaries, cadence, weights, frozen.
   - Each lost boundary is located (#272, 6.11.2026): the report's

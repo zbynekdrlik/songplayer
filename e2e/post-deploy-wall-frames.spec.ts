@@ -44,7 +44,7 @@ import * as path from "path";
 import {
   ArenaLayer,
   WallFramesReport,
-  arenaSlipsDue,
+  arenaLostRefreshes,
   coveringLayers,
   refreshRateFailures,
   wallFramesFailures,
@@ -62,7 +62,8 @@ const READER = path.resolve(__dirname, "..", "scripts", "wall_frames.py");
 const WALL_BRIDGE = process.env.SP_WALL_BRIDGE_URL || "http://127.0.0.1:8930";
 /** SongPlayer's own sender, the picture Arena reads. */
 const INPUT_SENDER = "SP-program-MAX";
-/** Arena renders on the primary display's 60.000 Hz (`gpu-max.md`). */
+/** The primary display's 60.000 Hz, Arena's own rate too when it loses no
+ *  refresh (`gpu-max.md`). */
 const REFRESH_HZ = "60";
 /** Seconds captured per clip: ~1200 boundaries, 4× the reader's floor. */
 const TAKE_S = 40;
@@ -170,34 +171,6 @@ function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take
       resolve({ code, report, stderr });
     });
   });
-}
-
-/** How often Arena's rate is read during a sender take. */
-const RATE_EVERY_MS = 5_000;
-
-/** `running`'s result, and Arena's period read all along it (null: the sends
- *  were not on Arena's grid, it was not measured, or the read failed). */
-async function withArenasPeriods(
-  request: APIRequestContext,
-  running: Promise<Take>,
-): Promise<{ input: Take; periods: Array<number | null> }> {
-  const periods: Array<number | null> = [];
-  let done = false;
-  const ended = running.then((input) => {
-    done = true;
-    return input;
-  });
-  while (!done) {
-    try {
-      const arena = (await program(request)).max?.arena;
-      periods.push(arena?.grid === "arena" ? arena.period_ns : null);
-    } catch (err) {
-      console.log(`wall frames: Arena's rate was not read: ${err}`);
-      periods.push(null);
-    }
-    await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, RATE_EVERY_MS))]);
-  }
-  return { input: await ended, periods };
 }
 
 /** The one log line of a take. */
@@ -361,19 +334,14 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       await waitOnAir(request, clip.row);
       const onArenasClock = (await program(request)).max?.arena?.grid === "arena";
       const senderFrom = Date.now();
-      const { input, periods } = await withArenasPeriods(
-        request,
-        take(INPUT_SENDER, clip.fps, onArenasClock),
-      );
-      const arenaSlips = arenaSlipsDue(periods, Number(REFRESH_HZ), TAKE_S);
-      console.log(
-        `wall frames ${clip.name} sender: Arena's rate ${JSON.stringify(
-          periods.map((ns) => (ns ? Number((1e9 / ns).toFixed(3)) : null)),
-        )} Hz, slips it makes ${arenaSlips}`,
-      );
+      const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
+      if (onArenasClock && input.report) {
+        const lost = arenaLostRefreshes(input.report);
+        console.log(`wall frames ${clip.name} sender: Arena lost ${lost} refreshes in the take`);
+      }
       logTake(`${clip.name} sender`, input);
       failures.push(
-        ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, arenaSlips),
+        ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, onArenasClock),
       );
       const senderTo = Date.now();
       const during = await takeWindows(senderFrom, senderTo);

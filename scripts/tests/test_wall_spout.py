@@ -147,7 +147,7 @@ def on_a_slow_arena(hz: float, seconds: float = 40.0) -> list[float]:
 @pytest.mark.parametrize("hz", [59.854, 59.7, 59.55])
 def test_a_slow_arena_makes_one_short_hold_for_each_refresh_it_loses(hz):
     # #272, CI 51855372808: Arena at 59.854 Hz, 6 and 5 pictures held short.
-    # The gate takes off exactly these (`arenaSlipsDue`).
+    # The gate takes off exactly these (`arenaLostRefreshes`).
     times = on_a_slow_arena(hz)
     wa.check_present_rate(times, 60, [0.0005] * len(times), moving_clock=True)
     steps = [(b - a) * 1000 for a, b in zip(times, times[1:])]

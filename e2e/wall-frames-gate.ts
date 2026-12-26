@@ -10,7 +10,8 @@
  * never passes without positive evidence: only exit 0 with the verdict
  * `clean` passes, or a take whose ONE defect is slips (the owner, #272,
  * 31.10.2026: at most `MAX_SLIPS` per 40 s take; a slip is one picture held a
- * refresh long, the next a refresh short). An incomplete or failed capture
+ * refresh long, the next a refresh short), beside the refreshes Arena lost
+ * (`arenaLostRefreshes`, 26.12.2026). An incomplete or failed capture
  * fails too, named as what it is, never as judder.
  *
  * #272, 18.12.2026: Arena's own output is judged from wall-bridge's engine
@@ -65,7 +66,7 @@ export const EXIT_CAPTURE_FAILED = 5;
 /** The reader's own floors for a clean take (`MIN_COVERAGE`, `MIN_BOUNDARIES`). */
 const MIN_COVERAGE = 0.95;
 const MIN_JUDGED = 300;
-/** The slips a take may hold (the owner, #272, 31.10.2026). */
+/** SongPlayer's own slips a take may hold (the owner, #272, 31.10.2026). */
 const MAX_SLIPS = 3;
 /** #272: the steps of Arena's clock a take may show in the sends that follow
  *  it: twice the most seen in 40 s (2; resolume-snv, 23.12.2026, 9 takes). */
@@ -92,6 +93,28 @@ function slipCount(at: number[]): number {
   return slips;
 }
 
+/** The refreshes a picture of the clips is held on the 60 Hz wall. */
+const EVEN_HOLD = 2;
+
+/**
+ * The refreshes Arena lost in a sender take (#272, the owner, 26.12.2026: taken
+ * off, SongPlayer keeps `MAX_SLIPS`). The sends follow Arena's own frames and
+ * the pictures come at 30 a second, so what the holds lack in all is what Arena
+ * lost: each lost refresh leaves one picture a refresh short, with no long one
+ * to match. A long and a short are SongPlayer's (CI 51855372808: wall-25 held 5
+ * short, all Arena's; wall-30 held 3 long and 3 short, none Arena's). At most
+ * the lone short holds: neighbours are a slip's two halves.
+ */
+export function arenaLostRefreshes(report: WallFramesReport): number {
+  const uneven = report.refreshes?.uneven_boundaries ?? [];
+  const lacking = uneven.reduce((sum, b) => sum + EVEN_HOLD - b.refreshes, 0);
+  const at = new Set(uneven.map((b) => b.boundary));
+  const lone = uneven.filter(
+    (b) => b.refreshes < EVEN_HOLD && !at.has(b.boundary - 1) && !at.has(b.boundary + 1),
+  );
+  return Math.max(0, Math.min(lacking, lone.length));
+}
+
 /** Whether the take's only defect is at most `limit` slips, with
  *  everything a clean verdict needs besides. A boundary the capture left
  *  unresolved may be a slip, so it counts as one. */
@@ -114,15 +137,14 @@ function slipsOnly(report: WallFramesReport, limit: number): boolean {
 
 /**
  * The gate's failures for one clip's take: `exitCode` and `report` (null
- * when stdout held no report). Empty = the take passed. `arenaSlips`: the
- * slips Arena's lost refreshes make in this take (`arenaSlipsDue`), beside
- * SongPlayer's own `MAX_SLIPS`.
+ * when stdout held no report). Empty = the take passed. `onArena`:
+ * the sends followed Arena's frames, so the refreshes it lost are taken off.
  */
 export function wallFramesFailures(
   clip: string,
   exitCode: number | null,
   report: WallFramesReport | null,
-  arenaSlips = 0,
+  onArena = false,
 ): string[] {
   const where = `${clip}:`;
   if (exitCode === EXIT_NOTHING_DECODED) {
@@ -141,6 +163,7 @@ export function wallFramesFailures(
   if (report === null) {
     return [`${where} the reader exited ${exitCode} with no report`];
   }
+  const arenaSlips = onArena ? arenaLostRefreshes(report) : 0;
   const judged = exitCode === EXIT_DEFECTS && report.verdict === "defects";
   const unresolved = exitCode === EXIT_INCOMPLETE && report.verdict === "incomplete";
   if ((judged || unresolved) && slipsOnly(report, MAX_SLIPS + arenaSlips)) {
@@ -171,7 +194,7 @@ function defects(where: string, report: WallFramesReport, arenaSlips = 0): strin
     const slips = slipCount((report.refreshes?.uneven_boundaries ?? []).map((b) => b.boundary));
     const limit =
       arenaSlips > 0
-        ? ` (${slips} slips, at most ${MAX_SLIPS + arenaSlips}: ${MAX_SLIPS} of SongPlayer's and ${arenaSlips} that Arena's lost refreshes make)`
+        ? ` (${slips} slips, ${arenaSlips} of them Arena's lost refreshes, at most ${MAX_SLIPS} of SongPlayer's)`
         : "";
     out.push(
       `${where} JUDDER: ${uneven} of ${judged} judged boundaries were held the wrong number of refreshes${limit}`,
@@ -295,37 +318,12 @@ const REFRESH_TOLERANCE = 0.0015;
 const ARENA_SLOWEST = 59.5 / 60;
 
 /**
- * The slips Arena makes in a sender take (#272, the owner, 26.12.2026: they are
- * taken off, SongPlayer keeps `MAX_SLIPS`). The sends follow Arena's own frames,
- * so each refresh Arena loses against the wall holds one picture a refresh
- * short: at 59.854 Hz 5.8 in 40 s, and CI 51855372808 read 6 and 5. `periodsNs`
- * = `max.arena.period_ns` through the take, which SongPlayer fits on
- * wall-bridge's record of Arena's pictures. One reading without a rate (the
- * sends on the display's grid, Arena not measured) takes nothing off.
- */
-export function arenaSlipsDue(
-  periodsNs: Array<number | null>,
-  refreshHz: number,
-  seconds: number,
-): number {
-  const rates = periodsNs.map((ns) => (ns ? 1e9 / ns : null));
-  const known = rates.filter((hz): hz is number => hz !== null);
-  if (known.length === 0 || known.length < rates.length) {
-    return 0;
-  }
-  const mean = known.reduce((sum, hz) => sum + hz, 0) / known.length;
-  const slowest = refreshHz * ARENA_SLOWEST;
-  // 1e-6: 20 refreshes at exactly the floor are 20, not 19.
-  return Math.floor(Math.max(0, seconds * (refreshHz - Math.max(mean, slowest))) + 1e-6);
-}
-
-/**
  * The reader cannot prove its `--refresh-hz` under Spout's jitter (`rate_noise`,
  * measured), so the gate compares it with the primary display's refresh SongPlayer
  * measures (`max.vblank_period_ns` on `GET /api/v1/program`; #272: Arena's own period
  * while the sends follow its frames). A wrong rate would read as slips, inside the
  * gate's allowance. Arena itself may be slower, down to `ARENA_SLOWEST`: it loses
- * refreshes under load, and `arenaSlipsDue` takes off what that costs.
+ * refreshes under load, and `arenaLostRefreshes` takes off what that costs.
  */
 export function refreshRateFailures(
   refreshHz: number,
