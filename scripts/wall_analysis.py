@@ -80,6 +80,10 @@ TIMED_SHARE = 0.1
 # its nominal rate (60 for a 60/1.001 wall, 0.1 %); dxcam's measured
 # present rate must agree to it (check_present_rate).
 RATE_TOLERANCE = 0.0015
+# A moving clock (sends on Arena's own frames, #272) may run this share slower
+# than --refresh-hz: 59.5 of 60 Hz, where Arena loses 20 refreshes in the gate's
+# 40 s take. The same floor is ARENA_SLOWEST in e2e/wall-frames-gate.ts.
+MOVING_CLOCK_SLOWEST = 0.5 / 60
 # How far a dxcam stamp may be off. A picture's poll is stamped before its
 # grab and its acquire window closed after it (``Timing.late``): the frame
 # was on screen inside that window, never assumed at the stamp (review round
@@ -1019,6 +1023,7 @@ def check_present_rate(
     refresh_hz: float,
     blind: list[float],
     late: list[float] | None = None,
+    moving_clock: bool = False,
 ) -> None:
     """A dxcam capture's pictures are the wall's presents: the intervals
     between successive pictures it timed (each known within ``TIMED_SHARE``
@@ -1028,7 +1033,8 @@ def check_present_rate(
     ``RATE_TOLERANCE``, or to its own noise (``rate_noise``). Else ``--refresh-hz`` is not the wall's
     (``ValueError``). Fewer than ``MIN_TIMED`` such intervals: the rate
     cannot be checked, and an unchecked rate would read as judder or losses
-    (review round 7), so that is a ``ValueError`` too."""
+    (review round 7), so that is a ``ValueError`` too. On a ``moving_clock`` the
+    rate is Arena's own, which may be slower down to ``MOVING_CLOCK_SLOWEST``."""
     near = TIMED_SHARE / refresh_hz
     windows = late or [0.0] * len(times)
     timed_at = [t for t, x, w in zip(times, blind, windows) if x + w <= near]
@@ -1043,9 +1049,10 @@ def check_present_rate(
     # measured rate up, one-sidedly, when a sender updates on every refresh.
     whole = [round(d * refresh_hz) for d in timed]
     measured = sum(whole) / sum(timed)
-    if abs(measured / refresh_hz - 1) > max(
-        RATE_TOLERANCE, rate_noise(timed, whole, refresh_hz)
-    ):
+    off = measured / refresh_hz - 1
+    allowed = max(RATE_TOLERANCE, rate_noise(timed, whole, refresh_hz))
+    slowest = max(allowed, MOVING_CLOCK_SLOWEST) if moving_clock else allowed
+    if not -slowest <= off <= allowed:
         raise ValueError(
             f"the wall presents at {measured:.3f} Hz, not in whole {refresh_hz:g} Hz"
             " refreshes: give the wall's own --refresh-hz"
