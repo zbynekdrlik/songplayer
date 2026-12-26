@@ -130,6 +130,16 @@ fn only_the_present_keep_is_heard() {
 }
 
 #[test]
+fn a_keep_of_the_name_before_is_not_heard_for_the_next_one() {
+    let (web_tls, first) = begun();
+    web_tls.begin(Some("other.example.org"));
+    web_tls.keeping();
+    web_tls.told(first, https(Some(5_000), Some("HTTP 403")));
+    let status = web_tls.status();
+    assert_eq!((status.not_after, status.last_error), (None, None));
+}
+
+#[test]
 fn the_process_has_one_state() {
     assert!(Arc::ptr_eq(global(), global()));
 }

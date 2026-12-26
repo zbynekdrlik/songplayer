@@ -280,6 +280,62 @@ async fn an_older_certificate_that_cannot_be_stored_yet_is_waited_for() {
     rig.end().await;
 }
 
+/// An older certificate that can never be used holds nothing up.
+#[tokio::test]
+async fn an_older_certificate_of_another_name_is_not_waited_for() {
+    let mut rig = rig("127.0.0.1:0").await;
+    let foreign = TestCa::make().pair(OTHER, 80);
+    let folder = rig.dir.path().join("tls").join(NAME);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("certificate.pem"), &foreign.text).unwrap();
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.start();
+    assert_eq!(rig.kept(1).await, [None]);
+    rig.until_state(WebTlsState::NoToken).await;
+    rig.end().await;
+}
+
+#[test]
+fn a_reason_is_logged_once_and_a_new_one_again() {
+    let cap = crate::test_log::Captured::default();
+    let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
+    let mut told = None;
+    for why in ["disk full", "disk full", "denied"] {
+        tell_once(&mut told, why.into());
+    }
+    assert_eq!(told.as_deref(), Some("denied"));
+    assert_eq!(cap.lines_with("https: disk full").len(), 1);
+    assert_eq!(cap.lines_with("https: denied").len(), 1);
+}
+
+/// The exit waits for a request that is being answered.
+#[tokio::test]
+async fn an_open_request_is_answered_before_the_end() {
+    use tokio::io::AsyncWriteExt as _;
+    let mut rig = rig("127.0.0.1:0").await;
+    let ca = TestCa::make();
+    ca.stored(rig.dir.path(), NAME, 90);
+    let (asked, answered) = (watch::channel(false).0, watch::channel(false).0);
+    let (began, ended) = (asked.clone(), answered.clone());
+    let slow = move || async move {
+        began.send_replace(true);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        ended.send_replace(true);
+        "ok"
+    };
+    rig.node.as_mut().unwrap().router = Router::new().route("/", get(slow));
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.start();
+    rig.until_state(WebTlsState::Serving).await;
+    presented(rig.addr(), NAME, &ca).await;
+    let mut open = connect(rig.addr(), NAME, &ca.pem).await.unwrap();
+    let request = "GET / HTTP/1.1\r\nHost: sp\r\nConnection: close\r\n\r\n";
+    open.write_all(request.as_bytes()).await.unwrap();
+    asked.subscribe().wait_for(|asked| *asked).await.unwrap();
+    rig.end().await;
+    assert!(*answered.borrow());
+}
+
 #[tokio::test]
 async fn a_token_that_cannot_be_stored_is_tried_again() {
     let mut rig = rig("127.0.0.1:0").await;

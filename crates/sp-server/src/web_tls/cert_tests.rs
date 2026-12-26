@@ -56,6 +56,39 @@ fn of_two_certificates_the_one_written_last_counts() {
     assert!(end(&store).contains(&later.not_after.to_string()));
 }
 
+/// Written in the same instant, neither is the later one: the older
+/// SongPlayer's is moved.
+#[test]
+fn a_certificate_stored_in_the_same_instant_is_no_later_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ca = TestCa::make();
+    let folder = older(dir.path(), &ca.pair(NAME, 80).text);
+    ca.stored(dir.path(), NAME, 20);
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    for file in ["certificate.pem", "certificate.sealed"] {
+        let open = std::fs::File::options().write(true).open(folder.join(file));
+        open.unwrap().set_modified(at).unwrap();
+    }
+    let store = store(dir.path(), NAME);
+    assert_eq!(carry_over(dir.path(), NAME, &store), Ok(true));
+}
+
+#[test]
+fn an_older_account_may_be_missing_but_one_that_stays_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let pair = TestCa::make().pair(NAME, 80);
+    let folder = older(dir.path(), &pair.text);
+    std::fs::remove_file(folder.join("account.json")).unwrap();
+    let store = store(dir.path(), NAME);
+    assert_eq!(carry_over(dir.path(), NAME, &store), Ok(true));
+    // A folder in its place cannot be deleted as a file.
+    older(dir.path(), &pair.text);
+    std::fs::remove_file(folder.join("account.json")).unwrap();
+    std::fs::create_dir(folder.join("account.json")).unwrap();
+    let why = carry_over(dir.path(), NAME, &store).unwrap_err();
+    assert!(why.contains("account.json: "), "{why}");
+}
+
 #[test]
 fn an_older_certificate_that_cannot_be_used_is_told_and_stays() {
     let dir = tempfile::tempdir().unwrap();
