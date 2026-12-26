@@ -17,7 +17,7 @@ import {
   ArenaLayer,
   WallFramesReport,
   coveringLayers,
-  arenaSlipsDue,
+  arenaLostRefreshes,
   refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
@@ -429,51 +429,72 @@ test("sends that move again and again fail, clean verdict or not (#272)", () => 
   }
 });
 
-/** #272 (the owner, 26.12.2026): the slips Arena's lost refreshes cause are
- *  taken off; SongPlayer keeps its three. */
-test.describe("arenaSlipsDue", () => {
-  const SLOW = 16_707_321; // 59.854 Hz, CI 51855372808
-
-  test("one slip for each refresh Arena loses in the take, rounded down", () => {
-    expect(arenaSlipsDue([SLOW], 60, 40)).toBe(5);
-    expect(arenaSlipsDue([16_666_667, 16_750_419], 60, 40)).toBe(6); // 60 and 59.7 Hz
-    expect(arenaSlipsDue([16_666_667], 60, 40)).toBe(0);
-    expect(arenaSlipsDue([16_600_000], 60, 40)).toBe(0); // faster gives nothing
-  });
-
-  test("a rate nobody measured, or one that was not measured all along, gives nothing", () => {
-    expect(arenaSlipsDue([], 60, 40)).toBe(0);
-    expect(arenaSlipsDue([SLOW, 0], 60, 40)).toBe(0);
-    expect(arenaSlipsDue([SLOW, null], 60, 40)).toBe(0);
-  });
-
-  test("never more than Arena's own output may hold", () => {
-    expect(arenaSlipsDue([17_500_000], 60, 40)).toBe(20);
-  });
-
-  test("the take of CI 51855372808 passes with them, and three more slips too", () => {
-    const lone = (n: number): WallFramesReport => {
-      const report = oneSlip();
-      report.refreshes!.uneven = n;
-      report.refreshes!.uneven_boundaries = Array.from({ length: n }, (_, i) => ({
-        boundary: 100 + 50 * i,
-        refreshes: 1,
-      }));
-      return report;
-    };
-    const due = arenaSlipsDue([SLOW], 60, 40);
-    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(6), due)).toEqual([]);
-    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(8), due)).toEqual([]);
-    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(9), due)).toEqual([
-      "wall-30: JUDDER: 9 of 1166 judged boundaries were held the wrong number of refreshes (9 slips, at most 8: 3 of SongPlayer's and 5 that Arena's lost refreshes make)",
-    ]);
-    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(6))).toHaveLength(1);
-  });
-
-  test("a stall is never taken off", () => {
+/** #272 (the owner, 26.12.2026): the slips Arena's lost refreshes make are taken
+ *  off; SongPlayer keeps its three. */
+test.describe("the refreshes Arena lost in a take", () => {
+  /** Boundaries far apart, held as `refreshes` says. */
+  const lone = (...refreshes: number[]): WallFramesReport => {
     const report = oneSlip();
-    report.refreshes!.uneven = 1;
-    report.refreshes!.uneven_boundaries = [{ boundary: 708, refreshes: 4 }];
-    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, report, 5)).toHaveLength(1);
+    report.refreshes!.uneven = refreshes.length;
+    report.refreshes!.uneven_boundaries = refreshes.map((r, i) => ({
+      boundary: 100 + 50 * i,
+      refreshes: r,
+    }));
+    return report;
+  };
+  const verdict = (report: WallFramesReport) =>
+    wallFramesFailures("wall-30", EXIT_DEFECTS, report, true);
+  const short = (n: number): number[] => Array(n).fill(1);
+
+  test("each makes one lone short hold, taken off beside SongPlayer's three", () => {
+    expect(arenaLostRefreshes(lone(...short(5)))).toBe(5); // wall-25, CI 51855372808
+    expect(verdict(lone(...short(5)))).toEqual([]);
+    expect(verdict(lone(...short(16)))).toEqual([]);
+  });
+
+  test("a long hold for a short one is no lost refresh: wall-30 of CI 51855372808 fails", () => {
+    const take = lone(3, 1, 3, 1, 3, 1);
+    expect(arenaLostRefreshes(take)).toBe(0);
+    expect(verdict(take)).toEqual([
+      "wall-30: JUDDER: 6 of 1166 judged boundaries were held the wrong number of refreshes",
+    ]);
+  });
+
+  test("SongPlayer's own slips still count beside Arena's", () => {
+    // Five of Arena's and one long with one short of SongPlayer's: two slips.
+    expect(verdict(lone(3, ...short(6)))).toEqual([]);
+    // Two pairs: four slips, one too many.
+    expect(verdict(lone(3, 3, ...short(7)))).toEqual([
+      "wall-30: JUDDER: 9 of 1166 judged boundaries were held the wrong number of refreshes (9 slips, 5 of them Arena's lost refreshes, at most 3 of SongPlayer's)",
+    ]);
+  });
+
+  test("pairs of neighbours are SongPlayer's, however slow Arena is", () => {
+    const report = oneSlip();
+    report.refreshes!.uneven = 13;
+    report.refreshes!.uneven_boundaries = [
+      ...held(700, 701, 750, 751, 800, 801, 850, 851),
+      ...short(5).map((refreshes, i) => ({ boundary: 900 + 50 * i, refreshes })),
+    ];
+    expect(arenaLostRefreshes(report)).toBe(5);
+    expect(verdict(report)).toHaveLength(1);
+  });
+
+  test("two short holds side by side are not taken off", () => {
+    const report = oneSlip();
+    report.refreshes!.uneven = 8;
+    report.refreshes!.uneven_boundaries = [100, 101, 200, 201, 300, 301, 400, 401].map(
+      (boundary) => ({ boundary, refreshes: 1 }),
+    );
+    expect(arenaLostRefreshes(report)).toBe(0);
+    expect(verdict(report)).toHaveLength(1);
+  });
+
+  test("on the display's grid nothing is taken off", () => {
+    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(4)))).toHaveLength(1);
+  });
+
+  test("lost refreshes excuse no stall", () => {
+    expect(verdict(lone(4, ...short(5)))).toHaveLength(1);
   });
 });
