@@ -251,6 +251,80 @@ async fn the_certificate_of_an_older_songplayer_is_served() {
     rig.end().await;
 }
 
+/// While the older certificate is good but cannot be stored, nothing is asked
+/// for in its place: it waits on the disk, the status says why, and it is
+/// tried again without a restart.
+#[tokio::test]
+async fn an_older_certificate_that_cannot_be_stored_yet_is_waited_for() {
+    let mut rig = rig("127.0.0.1:0").await;
+    let ca = TestCa::make();
+    let pair = ca.pair(NAME, 80);
+    let folder = rig.dir.path().join("tls").join(NAME);
+    // A folder in the file's place: it cannot be written.
+    let blocked = folder.join("certificate.sealed");
+    std::fs::create_dir_all(blocked.join("x")).unwrap();
+    std::fs::write(folder.join("certificate.pem"), &pair.text).unwrap();
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.set(SETTING_ACME_CF_TOKEN, &"t".repeat(24)).await;
+    rig.start();
+    let status = rig.until("told why", |s| s.last_error.is_some()).await;
+    let error = status.last_error.unwrap();
+    assert!(error.contains("certificate.sealed"), "{error}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(rig.kepts.lock().unwrap().is_empty(), "nothing is asked for");
+    assert!(folder.join("certificate.pem").exists());
+    std::fs::remove_dir_all(&blocked).unwrap();
+    let status = rig.until_state(WebTlsState::Serving).await;
+    assert_eq!(status.not_after, Some(pair.not_after));
+    assert_eq!(presented(rig.addr(), NAME, &ca).await, pair.der);
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_be_stored_is_tried_again() {
+    let mut rig = rig("127.0.0.1:0").await;
+    TestCa::make().stored(rig.dir.path(), NAME, 90);
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.start();
+    rig.kept(1).await;
+    let blocked = rig.dir.path().join("tls").join("cloudflare-token.sealed");
+    std::fs::create_dir_all(blocked.join("x")).unwrap();
+    let token = "a".repeat(24);
+    rig.set(SETTING_ACME_CF_TOKEN, &token).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(rig.kept(1).await, [None], "kept as before meanwhile");
+    std::fs::remove_dir_all(&blocked).unwrap();
+    let expected = [None, Some(Token::parse(&token).unwrap())];
+    assert_eq!(rig.kept(2).await, expected);
+    rig.end().await;
+}
+
+/// A cleared token leaves the disk also when no name is set any more.
+#[tokio::test]
+async fn a_token_cleared_after_the_name_is_taken_off_the_disk() {
+    let mut rig = rig("127.0.0.1:0").await;
+    TestCa::make().stored(rig.dir.path(), NAME, 90);
+    rig.set(SETTING_WEB_TLS_NAME, NAME).await;
+    rig.set(SETTING_ACME_CF_TOKEN, &"a".repeat(24)).await;
+    rig.start();
+    rig.until_state(WebTlsState::Serving).await;
+    let file = rig.dir.path().join("tls").join("cloudflare-token.sealed");
+    assert!(file.exists());
+    rig.set(SETTING_WEB_TLS_NAME, "").await;
+    rig.until_state(WebTlsState::Off).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(file.exists(), "a cleared name alone keeps the token");
+    rig.set(SETTING_ACME_CF_TOKEN, "").await;
+    for _ in 0..500 {
+        if !file.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!file.exists());
+    rig.end().await;
+}
+
 #[tokio::test]
 async fn a_due_certificate_is_served_with_the_reason_it_is_not_renewed() {
     let mut rig = rig("127.0.0.1:0").await;

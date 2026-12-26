@@ -27,6 +27,35 @@ fn the_older_certificate_is_moved_and_its_open_files_are_gone() {
     assert!(store.certificate(NAME).unwrap().is_some());
 }
 
+/// An older file that could not be deleted never puts back what was renewed
+/// since; one written later (SongPlayer 1.1 ran again) is the newer one.
+#[test]
+fn of_two_certificates_the_one_written_last_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let ca = TestCa::make();
+    let folder = older(dir.path(), &ca.pair(NAME, 20).text);
+    let renewed = ca.stored(dir.path(), NAME, 80);
+    let store = store(dir.path(), NAME);
+    let end = |store: &Store| format!("{:?}", store.certificate(NAME).unwrap().unwrap());
+    let written = |file: &str, ago: u64| {
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+        let open = std::fs::File::options().write(true).open(folder.join(file));
+        open.unwrap().set_modified(at).unwrap();
+    };
+    written("certificate.pem", 900);
+    written("certificate.sealed", 60);
+    assert_eq!(carry_over(dir.path(), NAME, &store), Ok(false));
+    let until = renewed.not_after.to_string();
+    assert!(end(&store).contains(&until), "{}", end(&store));
+    assert!(!folder.join("certificate.pem").exists(), "its key is in it");
+    // SongPlayer 1.1 asked for one of its own in the meantime.
+    let later = ca.pair(NAME, 85);
+    older(dir.path(), &later.text);
+    written("certificate.pem", 5);
+    assert_eq!(carry_over(dir.path(), NAME, &store), Ok(true));
+    assert!(end(&store).contains(&later.not_after.to_string()));
+}
+
 #[test]
 fn an_older_certificate_that_cannot_be_used_is_told_and_stays() {
     let dir = tempfile::tempdir().unwrap();
