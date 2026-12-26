@@ -432,6 +432,8 @@ test("sends that move again and again fail, clean verdict or not (#272)", () => 
 /** #272 (the owner, 26.12.2026): the slips Arena's lost refreshes make are taken
  *  off; SongPlayer keeps its three. */
 test.describe("the refreshes Arena lost in a take", () => {
+  /** Arena's period at 59.854 Hz, CI 51855372808. */
+  const SLOW = 16_707_321;
   /** Boundaries far apart, held as `refreshes` says. */
   const lone = (...refreshes: number[]): WallFramesReport => {
     const report = oneSlip();
@@ -443,7 +445,7 @@ test.describe("the refreshes Arena lost in a take", () => {
     return report;
   };
   const verdict = (report: WallFramesReport) =>
-    wallFramesFailures("wall-30", EXIT_DEFECTS, report, true);
+    wallFramesFailures("wall-30", EXIT_DEFECTS, report, SLOW);
   const short = (n: number): number[] => Array(n).fill(1);
 
   test("each makes one lone short hold, taken off beside SongPlayer's three", () => {
@@ -492,6 +494,36 @@ test.describe("the refreshes Arena lost in a take", () => {
 
   test("on the display's grid nothing is taken off", () => {
     expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(4)))).toHaveLength(1);
+  });
+
+  test("no more than Arena's own rate over two minutes can explain", () => {
+    const at = (hz: number, n: number) =>
+      wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(n)), 1e9 / hz);
+    // An Arena that loses nothing explains one at most (the rounding).
+    expect(at(60, 4)).toEqual([]);
+    expect(at(60, 5)).toHaveLength(1);
+    // 59.98 Hz: 2.4 in the 120 s of the fit, so 3 in the take.
+    expect(at(59.98, 6)).toEqual([]);
+    expect(at(59.98, 7)).toHaveLength(1);
+  });
+
+  test("no more than Arena's own output may hold", () => {
+    const at = (n: number) =>
+      wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(n)), 1e9 / 59.5);
+    expect(at(23)).toEqual([]);
+    expect(at(24)).toHaveLength(1);
+  });
+
+  test("a boundary nobody could resolve may be the long one to a short", () => {
+    const report = lone(...short(3));
+    report.refreshes!.unresolved = 3;
+    expect(arenaLostRefreshes(report)).toBe(0);
+    expect(verdict(report)).toHaveLength(1);
+  });
+
+  test("a picture replaced at once was never shown: SongPlayer's", () => {
+    expect(arenaLostRefreshes(lone(0, 0, 0, 0))).toBe(0);
+    expect(verdict(lone(0, 0, 0, 0))).toHaveLength(1);
   });
 
   test("lost refreshes excuse no stall", () => {
