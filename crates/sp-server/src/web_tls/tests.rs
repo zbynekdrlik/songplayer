@@ -297,20 +297,32 @@ async fn an_older_certificate_that_cannot_be_used_is_not_waited_for() {
     }
 }
 
-/// Once it is stored it is served, also when an older file cannot be deleted.
+/// What is stored is served, also when the older file cannot be deleted.
+#[cfg(unix)]
 #[tokio::test]
-async fn an_older_file_that_cannot_be_deleted_holds_nothing_up() {
+async fn an_older_certificate_that_cannot_be_deleted_holds_nothing_up() {
+    use std::os::unix::fs::PermissionsExt as _;
     let mut rig = rig("127.0.0.1:0").await;
     let ca = TestCa::make();
-    let pair = ca.pair(NAME, 80);
     let folder = rig.dir.path().join("tls").join(NAME);
-    // A folder in the account's place cannot be deleted as a file.
-    std::fs::create_dir_all(folder.join("account.json")).unwrap();
-    std::fs::write(folder.join("certificate.pem"), &pair.text).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("certificate.pem"), &ca.pair(NAME, 20).text).unwrap();
+    let old = std::fs::File::options()
+        .write(true)
+        .open(folder.join("certificate.pem"));
+    let before = std::time::SystemTime::now() - Duration::from_secs(900);
+    old.unwrap().set_modified(before).unwrap();
+    let pair = ca.stored(rig.dir.path(), NAME, 80);
+    let may = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(0o500);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
-    rig.until_state(WebTlsState::Serving).await;
+    let status = rig.until_state(WebTlsState::Serving).await;
+    assert_eq!(status.not_after, Some(pair.not_after));
     assert_eq!(presented(rig.addr(), NAME, &ca).await, pair.der);
+    may(0o700);
     rig.end().await;
 }
 
