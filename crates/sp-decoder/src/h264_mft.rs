@@ -9,6 +9,8 @@
 //! test decodes a real fixture on the Windows CI job
 //! (`tests/h264_mft.rs`).
 
+use std::time::{Duration, Instant};
+
 use windows::Win32::Media::MediaFoundation::{
     CLSID_MSH264DecoderMFT, CODECAPI_AVLowLatencyMode, IMFMediaType, IMFSample, IMFTransform,
     MF_API_VERSION, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
@@ -31,6 +33,15 @@ const MAX_INPUT_TRIES: usize = 4;
 /// One unit gives at most this many pictures (a bound, never reached in
 /// low-latency mode).
 const MAX_OUTPUTS: usize = 16;
+
+/// #364: the MFT decodes on threads of its own and can answer "need more
+/// input" while they still work on the picture, in low-latency mode too: on a
+/// busy PC 1 to 4 % of the first units, the picture 1-2 ms later. A phone that
+/// stands still sends no further unit, so [`MftDecoder::decode`] asks again
+/// for this long (one picture's time at 30 fps); a unit that holds no picture
+/// costs it.
+const PICTURE_WAIT: Duration = Duration::from_millis(33);
+const PICTURE_POLL: Duration = Duration::from_millis(1);
 
 /// See the module doc.
 pub struct MftDecoder {
@@ -244,7 +255,12 @@ impl H264Decoder for MftDecoder {
         for _ in 0..MAX_INPUT_TRIES {
             match unsafe { self.mft.ProcessInput(0, &sample, 0) } {
                 Ok(()) => {
+                    let given = Instant::now();
                     self.drain(&mut out)?;
+                    while out.is_empty() && given.elapsed() < PICTURE_WAIT {
+                        std::thread::sleep(PICTURE_POLL);
+                        self.drain(&mut out)?;
+                    }
                     return Ok(out);
                 }
                 Err(e) if e.code() == MF_E_NOTACCEPTING => self.drain(&mut out)?,
