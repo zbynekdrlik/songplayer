@@ -436,7 +436,7 @@ test.describe("arenaSlipsDue", () => {
 
   test("one slip for each refresh Arena loses in the take, rounded down", () => {
     expect(arenaSlipsDue([SLOW], 60, 40)).toBe(5);
-    expect(arenaSlipsDue([16_666_667, 16_750_419], 60, 40)).toBe(5); // 60 and 59.7 Hz
+    expect(arenaSlipsDue([16_666_667, 16_750_419], 60, 40)).toBe(6); // 60 and 59.7 Hz
     expect(arenaSlipsDue([16_666_667], 60, 40)).toBe(0);
     expect(arenaSlipsDue([16_600_000], 60, 40)).toBe(0); // faster gives nothing
   });

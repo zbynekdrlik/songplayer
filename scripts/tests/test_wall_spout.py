@@ -7,6 +7,7 @@ real ``find_clip``, ``capture_region`` and ``cell_sums``.
 from __future__ import annotations
 
 import json
+import math
 
 import numpy as np
 import pytest
