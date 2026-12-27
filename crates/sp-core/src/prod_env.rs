@@ -132,9 +132,9 @@ pub enum EnvProblem {
     /// #255: enabled Block rules outside dstack's groups (their names; a
     /// leftover rule of the old group `dstack155` is one, #322).
     FirewallBlockOutsideGroup(Vec<String>),
-    /// #255, #401: the group's enabled Block rules are, by name, no set of
-    /// `firewall::DANTE_LEG_RULE_SETS`: the names missing from the closest
-    /// set and the rules it does not hold (a second rule of one name too).
+    /// #255, #401: the group's enabled Block rules are, by name, not
+    /// `firewall::DANTE_LEG_RULE_NAMES`: the names missing and the rules the
+    /// set does not hold (a second rule of one name too).
     FirewallGroupIncomplete {
         missing: Vec<String>,
         unexpected: Vec<String>,

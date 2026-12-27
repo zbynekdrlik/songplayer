@@ -264,7 +264,7 @@ fn the_group_holds_exactly_dstacks_rules_by_name() {
 /// (`UDP out`, `UDP out, from Dante's ports` added): that group holds, in
 /// any order, alone and with a Dante leg.
 #[test]
-fn dstack_v0_6_295s_twelve_rules_hold() {
+fn dstacks_twelve_rules_hold() {
     let twelve = facts(
         [Some(true); 3],
         [Some(ALLOW); 3],

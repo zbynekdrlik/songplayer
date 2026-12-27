@@ -892,14 +892,6 @@ function Get-ProdPcDanteLegRuleNames {
     return @('dstack Dante leg: TCP in', 'dstack Dante leg: TCP out', 'dstack Dante leg: UDP in', 'dstack Dante leg: UDP in, ephemeral ports', 'dstack Dante leg: UDP out', 'dstack Dante leg: UDP out, from Dante''s ports', 'dstack Dante leg: svchost.exe UDP inbound', 'dstack Dante leg: svchost.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe UDP inbound', 'dstack Dante leg: mDNSResponder.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP inbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP outbound')
 }
 
-# The group's rules as dante-leg.ps1 made them before dstack v0.6.295 (no
-# UDP out rule). Accepted only until dstack re-applies its v0.6.295+ script
-# on every PC; then this list is deleted (issue 401; Rust's
-# DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, a test compares them).
-function Get-ProdPcDanteLegRuleNamesBefore0_6_295 {
-    return @('dstack Dante leg: TCP in', 'dstack Dante leg: TCP out', 'dstack Dante leg: UDP in', 'dstack Dante leg: UDP in, ephemeral ports', 'dstack Dante leg: svchost.exe UDP inbound', 'dstack Dante leg: svchost.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe UDP inbound', 'dstack Dante leg: mDNSResponder.exe UDP outbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP inbound', 'dstack Dante leg: mDNSResponder.exe (x86) UDP outbound')
-}
-
 # Issue 401: how the group's rule names differ from one of dstack's sets:
 # the set's names no rule has (Missing) and the rules no name of the set is
 # left for (Unexpected: a foreign name, or a second rule of one name).
@@ -1023,25 +1015,16 @@ function Add-ProdPcFirewallReview {
     }
     $blocks = @($newRules | Where-Object { $true -eq (Get-ProdPcField $_ 'enabled') -and [string](Get-ProdPcField $_ 'action') -eq 'Block' })
     $names = @($newRules | ForEach-Object { [string](Get-ProdPcField $_ 'display_name') })
-    # Issue 401: judged against the closest of dstack's rule sets (the
-    # fewest differences; the first, the current one, on a tie).
-    $closest = $null
-    $wanted = @()
-    foreach ($set in @((Get-ProdPcDanteLegRuleNames), (Get-ProdPcDanteLegRuleNamesBefore0_6_295))) {
-        $difference = Get-ProdPcRuleSetDifference -Wanted $set -Names $names
-        $count = $difference.Missing.Count + $difference.Unexpected.Count
-        if ($null -eq $closest -or $count -lt ($closest.Missing.Count + $closest.Unexpected.Count)) {
-            $closest = $difference
-            $wanted = @($set)
-        }
-    }
-    $missing = @($closest.Missing)
-    $unexpected = @($closest.Unexpected)
+    # Issue 401: judged by the rules' names.
+    $wanted = @(Get-ProdPcDanteLegRuleNames)
+    $difference = Get-ProdPcRuleSetDifference -Wanted $wanted -Names $names
+    $missing = @($difference.Missing)
+    $unexpected = @($difference.Unexpected)
     if ($blocks.Count -ne $newRules.Count -or $missing.Count -gt 0 -or $unexpected.Count -gt 0) {
         $detail = ''
         if ($missing.Count -gt 0) { $detail += "; missing: $($missing -join ', ')" }
         if ($unexpected.Count -gt 0) { $detail += "; not dstack's: $($unexpected -join ', ')" }
-        $Blockers.Add((New-ProdPcBlocker 'firewall_group_incomplete' "the group dstack Dante leg holds $($newRules.Count) rule(s), $($blocks.Count) of them enabled Block: dstack's generic filter (the closest of dante-leg.ps1's rule sets) wants exactly its $($wanted.Count), all enabled Block$detail"))
+        $Blockers.Add((New-ProdPcBlocker 'firewall_group_incomplete' "the group dstack Dante leg holds $($newRules.Count) rule(s), $($blocks.Count) of them enabled Block: dstack's generic filter (dante-leg.ps1) wants exactly its $($wanted.Count), all enabled Block$detail"))
     }
     $unbound = @($groupRules | Where-Object {
             $aliases = @(Get-ProdPcList $_ 'interface_alias')

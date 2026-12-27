@@ -197,9 +197,9 @@ export interface FirewallStatus {
   block_rules_outside_group?: string[] | null;
 }
 
-/** #401: the sizes of dstack's Dante-leg rule sets
- * (`sp_core::prod_env::firewall::DANTE_LEG_RULE_SETS`). */
-export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [12, 10];
+/** #401: how many rules dstack's Dante-leg group holds
+ * (`sp_core::prod_env::firewall::DANTE_LEG_RULE_NAMES`). */
+export const DANTE_LEG_GROUP_COUNT = 12;
 
 /** #255 (dstack#155, the owner's ruling of 10.11.2026): the firewall is in
  * one of two states. "off": every profile off, accepted only on a PC with
@@ -209,8 +209,8 @@ export const DANTE_LEG_GROUP_COUNTS: readonly number[] = [12, 10];
  * profile on, each default action Allow (2), every enabled Block rule in
  * one of dstack's side groups (#409: none or all of each one's rules, else the
  * server's problem `firewall_side_group_incomplete`) or in its generic group
- * "dstack Dante leg", which holds as many rules as one
- * of dstack's rule sets (`DANTE_LEG_GROUP_COUNTS`; #401: the server judges
+ * "dstack Dante leg", which holds as many rules as
+ * dstack's script makes (`DANTE_LEG_GROUP_COUNT`; #401: the server judges
  * the names, `firewall_group_incomplete`, a problem this gate fails on). The old
  * per-box mode "dstack155" is no longer accepted (#322: every PC moved); its
  * rules read as Block rules outside the group. Each fact by name, whatever
@@ -242,8 +242,8 @@ function firewallFailures(
       }
     });
     const count = fw?.dante_leg_group_rules;
-    if (typeof count !== "number" || !DANTE_LEG_GROUP_COUNTS.includes(count)) {
-      f.push(`firewall.dante_leg_group_rules is ${shown(count)}, not ${DANTE_LEG_GROUP_COUNTS.join(" or ")}`);
+    if (count !== DANTE_LEG_GROUP_COUNT) {
+      f.push(`firewall.dante_leg_group_rules is ${shown(count)}, not ${DANTE_LEG_GROUP_COUNT}`);
     }
     const outside = fw?.block_rules_outside_group;
     if (!Array.isArray(outside) || outside.length > 0) {
