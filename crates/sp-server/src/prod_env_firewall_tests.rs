@@ -2,8 +2,7 @@
 //! states and every way a box misses them.
 
 use sp_core::prod_env::firewall::{
-    DANTE_LEG_RULE_NAMES, DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode,
-    MDNS_HUB, NDI_OFF_LEG,
+    DANTE_LEG_RULE_NAMES, FirewallDefaults, FirewallMode, MDNS_HUB, NDI_OFF_LEG,
 };
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -22,10 +21,9 @@ const WINDOWS: FirewallDefaults = FirewallDefaults {
 };
 
 /// The first `group` rules of the group `dstack Dante leg` as dstack's
-/// script made them before v0.6.295 (resolume-snv's set on 16.12.2026), and
-/// the named rules outside it.
+/// script makes them, and the named rules outside it.
 fn rules(group: usize, outside: &[&str]) -> Option<BlockRules> {
-    named(&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295[..group], outside)
+    named(&DANTE_LEG_RULE_NAMES[..group], outside)
 }
 
 /// #401: the group's rules by name, and the named rules outside it.
@@ -58,11 +56,10 @@ fn facts(
 }
 
 /// #322 (dstack#264): dstack's generic Dante-leg filter as `dante-leg.ps1`
-/// before v0.6.295 leaves resolume-snv and resolume-pp (both read
-/// 19.11.2026): every profile on with Allow both ways, the group's 10
-/// rules, nothing else.
+/// leaves resolume-snv and resolume-pp: every profile on with Allow both
+/// ways, the group's 12 rules, nothing else.
 fn standard() -> EnvFacts {
-    facts([Some(true); 3], [Some(ALLOW); 3], rules(10, &[]))
+    facts([Some(true); 3], [Some(ALLOW); 3], rules(12, &[]))
 }
 
 use FirewallProfile::{Domain, Private, Public};
@@ -188,7 +185,7 @@ fn a_block_rule_outside_the_group_is_named() {
     let f = facts(
         [Some(true); 3],
         [Some(ALLOW); 3],
-        rules(10, &["Block X", "Block Y"]),
+        rules(12, &["Block X", "Block Y"]),
     );
     assert_eq!(
         problems(&f),
@@ -201,11 +198,11 @@ fn a_block_rule_outside_the_group_is_named() {
 }
 
 /// #401: the group is judged by its rules' names. A group short of rules of
-/// the set it is closest to names them, a group with rules no set holds (a
+/// dstack's set names them, a group with rules the set does not hold (a
 /// foreign name, a second rule of one name) names those.
 #[test]
 fn the_group_holds_exactly_dstacks_rules_by_name() {
-    let old = DANTE_LEG_RULE_NAMES_BEFORE_0_6_295;
+    let old = DANTE_LEG_RULE_NAMES;
     let incomplete = |missing: &[&str], unexpected: &[&str]| {
         vec![EnvProblem::FirewallGroupIncomplete {
             missing: owned(missing),
@@ -214,7 +211,7 @@ fn the_group_holds_exactly_dstacks_rules_by_name() {
     };
     let cases = [
         (rules(1, &[]), incomplete(&old[1..], &[])),
-        (rules(9, &[]), incomplete(&old[9..], &[])),
+        (rules(11, &[]), incomplete(&old[11..], &[])),
         (
             named(&[&old[..], &["dstack Dante leg: Block Z"]].concat(), &[]),
             incomplete(&[], &["dstack Dante leg: Block Z"]),
@@ -293,22 +290,32 @@ fn dstack_v0_6_295s_twelve_rules_hold() {
     );
 }
 
-/// #401: the 10 rules `dante-leg.ps1` made before v0.6.295 (resolume-snv on
-/// 16.12.2026) still hold until dstack re-applies its script everywhere.
+/// #409: the 10 rules `dante-leg.ps1` made before v0.6.295 left the leg's
+/// UDP out open. Both PCs hold the 12 since 27.12.2026: the 10 are a
+/// problem that names the two missing rules.
 #[test]
-fn the_ten_rules_before_v0_6_295_still_hold() {
-    let f = facts(
-        [Some(true); 3],
-        [Some(ALLOW); 3],
-        named(&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, &[]),
+fn the_ten_rules_before_v0_6_295_no_longer_hold() {
+    let added = [
+        "dstack Dante leg: UDP out",
+        "dstack Dante leg: UDP out, from Dante's ports",
+    ];
+    let ten: Vec<&str> = DANTE_LEG_RULE_NAMES
+        .into_iter()
+        .filter(|n| !added.contains(n))
+        .collect();
+    assert_eq!(ten.len(), 10);
+    let f = facts([Some(true); 3], [Some(ALLOW); 3], named(&ten, &[]));
+    assert_eq!(
+        problems(&f),
+        [EnvProblem::FirewallGroupIncomplete {
+            missing: owned(&added),
+            unexpected: Vec::new(),
+        }]
     );
-    assert_eq!(problems(&f), []);
-    assert_eq!(mode(&f, &problems(&f)), Some(FirewallMode::DanteLeg));
+    assert_eq!(mode(&f, &problems(&f)), Some(FirewallMode::Other));
 }
 
-/// #401: 11 rules, the 12 short of `UDP out`, are as close to the 12 as to
-/// the 10 (one rule apart): the current set decides, so the problem names
-/// the missing rule.
+/// #401: 11 rules, the 12 short of `UDP out`: the problem names it.
 #[test]
 fn an_eleven_rule_group_names_its_missing_udp_out() {
     let eleven: Vec<&str> = DANTE_LEG_RULE_NAMES
@@ -326,8 +333,7 @@ fn an_eleven_rule_group_names_its_missing_udp_out() {
     assert_eq!(mode(&f, &problems(&f)), Some(FirewallMode::Other));
 }
 
-/// #401: a rule in the group whose name no set of dstack's holds is named
-/// against the 12 it is closest to.
+/// #401: a rule in the group whose name no set of dstack's holds is named.
 #[test]
 fn an_unknown_rule_in_the_group_is_named() {
     let f = facts(
@@ -356,10 +362,10 @@ fn an_unknown_rule_in_the_group_is_named() {
 /// the group's own name does.
 #[test]
 fn a_rule_name_matches_with_padding_and_case_ignored() {
-    let old = DANTE_LEG_RULE_NAMES_BEFORE_0_6_295;
+    let old = DANTE_LEG_RULE_NAMES;
     let mut names: Vec<String> = owned(&old);
     names[0] = format!(" {} ", old[0].to_ascii_uppercase());
-    names[9] = old[9].to_ascii_lowercase();
+    names[11] = old[11].to_ascii_lowercase();
     let f = facts(
         [Some(true); 3],
         [Some(ALLOW); 3],
@@ -390,7 +396,7 @@ fn the_whole_group_alone_is_an_attempt() {
     let f = facts(
         [Some(true), Some(true), Some(false)],
         [Some(WINDOWS); 3],
-        rules(10, &[]),
+        rules(12, &[]),
     );
     assert_eq!(
         problems(&f),
@@ -429,7 +435,7 @@ fn rules_of_the_old_group_are_block_rules_outside_the_group() {
         [
             EnvProblem::FirewallBlockOutsideGroup(old),
             EnvProblem::FirewallGroupIncomplete {
-                missing: owned(&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295),
+                missing: owned(&DANTE_LEG_RULE_NAMES),
                 unexpected: Vec::new(),
             },
         ]
@@ -443,7 +449,7 @@ fn rules_of_the_old_group_are_block_rules_outside_the_group() {
     let leftover = facts(
         [Some(true); 3],
         [Some(ALLOW); 3],
-        rules(10, &["dstack155 obs64.exe in"]),
+        rules(12, &["dstack155 obs64.exe in"]),
     );
     assert_eq!(
         problems(&leftover),
@@ -522,7 +528,7 @@ fn an_unread_profile_is_named_and_nothing_else_is_judged() {
 /// nothing); the mode still names the state the profiles are in.
 #[test]
 fn every_profile_off_with_a_dante_leg_is_one_problem() {
-    for block in [rules(0, &[]), rules(10, &[]), rules(3, &["Block X"]), None] {
+    for block in [rules(0, &[]), rules(12, &[]), rules(3, &["Block X"]), None] {
         for defaults in [[Some(WINDOWS); 3], [Some(ALLOW); 3], [None; 3]] {
             let f = with_leg(facts([Some(false); 3], defaults, block.clone()));
             assert_eq!(
@@ -534,7 +540,7 @@ fn every_profile_off_with_a_dante_leg_is_one_problem() {
         }
     }
     // Through the whole verdict: exactly that one, and the box fails.
-    let f = with_leg(facts([Some(false); 3], [Some(ALLOW); 3], rules(10, &[])));
+    let f = with_leg(facts([Some(false); 3], [Some(ALLOW); 3], rules(12, &[])));
     assert_eq!(firewall_codes(&f), ["firewall_off_with_dante_leg"]);
     assert!(!verdict(&f).ok);
 }
@@ -598,9 +604,9 @@ fn a_dante_leg_changes_no_other_firewall_verdict() {
         // The standard with a profile off, a default that blocks, a rule
         // outside the group, a group that is short.
         one_off,
-        facts([Some(true); 3], [Some(WINDOWS); 3], rules(10, &[])),
-        facts([Some(true); 3], [Some(ALLOW); 3], rules(10, &["Block X"])),
-        facts([Some(true); 3], [Some(ALLOW); 3], rules(9, &[])),
+        facts([Some(true); 3], [Some(WINDOWS); 3], rules(12, &[])),
+        facts([Some(true); 3], [Some(ALLOW); 3], rules(12, &["Block X"])),
+        facts([Some(true); 3], [Some(ALLOW); 3], rules(11, &[])),
         facts([Some(true); 3], [Some(ALLOW); 3], None),
         // A profile unread, the others off.
         facts([None, Some(false), Some(false)], [None; 3], rules(0, &[])),
@@ -807,7 +813,7 @@ fn an_mdns_hub_group_that_is_not_all_four_rules_is_named() {
 }
 
 /// #322, #401: `scripts/setup-prod-pc.ps1` judges the same rules by name
-/// (both sets) and the same group.
+/// and the same group.
 #[test]
 fn the_setup_script_knows_dstacks_generic_rules() {
     use sp_core::prod_env::firewall::DANTE_LEG_GROUP;
@@ -815,10 +821,6 @@ fn the_setup_script_knows_dstacks_generic_rules() {
     let script = include_str!("../../../scripts/setup-prod-pc.ps1").replace("\r\n", "\n");
     for (function, set) in [
         ("Get-ProdPcDanteLegRuleNames", &DANTE_LEG_RULE_NAMES[..]),
-        (
-            "Get-ProdPcDanteLegRuleNamesBefore0_6_295",
-            &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295[..],
-        ),
         ("Get-ProdPcNdiRuleNames", NDI_OFF_LEG.rules),
         ("Get-ProdPcHubRuleNames", MDNS_HUB.rules),
     ] {
@@ -843,4 +845,8 @@ fn the_setup_script_knows_dstacks_generic_rules() {
         assert!(script.contains(&group), "{group}");
     }
     assert!(script.contains("New-ProdPcBlocker 'firewall_side_group_incomplete' "));
+    assert!(
+        !script.contains("Before0_6_295"),
+        "the older set is gone (#409)"
+    );
 }

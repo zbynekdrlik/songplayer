@@ -1039,47 +1039,35 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
             $facts.firewall_standard.group_rules = @()
             return $facts
         }
-        # Issue 401: SNV with the two UDP out rules dstack v0.6.295's
-        # dante-leg.ps1 added: the group as the script makes it now (12).
-        function Get-TwelveRuleFacts {
-            $facts = Read-Fixture 'snv'
-            $added = @(
-                @{ id = '{d4e1e600-0000-4000-8000-000000000011}'; display = 'dstack Dante leg: UDP out' },
-                @{ id = '{d4e1e600-0000-4000-8000-000000000012}'; display = "dstack Dante leg: UDP out, from Dante's ports" }
-            )
-            foreach ($rule in $added) {
-                $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules) + @([pscustomobject]@{ name = $rule.id; display_name = $rule.display; group = 'dstack Dante leg'; enabled = $true; action = 'Block'; interface_alias = @('Dante70'); programs = @('Any') })
-                $facts.firewall_standard.block_rules = @($facts.firewall_standard.block_rules) + @([pscustomobject]@{ name = $rule.id; display_name = $rule.display; group = 'dstack Dante leg'; display_group = 'dstack Dante leg' })
-            }
-            return $facts
-        }
     }
 
-    It "holds dstack v0.6.295's 12 rules in any order, and still the 10 before it (issue 401)" {
-        $facts = Get-TwelveRuleFacts
+    It "holds dstack's 12 rules in any order, and no longer the 10 before v0.6.295 (issues 401, 409)" {
+        $facts = Read-Fixture 'snv'
         @($facts.firewall_standard.group_rules | ForEach-Object { $_.display_name } | Sort-Object) | Should -Be @(Get-ProdPcDanteLegRuleNames | Sort-Object)
         Get-BlockerCodes $facts | Should -HaveCount 0
         Get-BlockerCodes (Copy-Facts $facts) | Should -HaveCount 0
         $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules | Sort-Object { $_.display_name } -Descending)
         Get-BlockerCodes $facts | Should -HaveCount 0
-        # The 10 of dante-leg.ps1 before v0.6.295 (resolume-snv on 16.12.2026).
-        Get-BlockerCodes (Read-Fixture 'snv') | Should -HaveCount 0
+        # The 10 of dante-leg.ps1 before v0.6.295: no UDP out rule.
+        $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules | Where-Object { $_.display_name -notlike 'dstack Dante leg: UDP out*' })
+        $facts.firewall_standard.group_rules | Should -HaveCount 10
+        Get-BlockerCodes $facts | Should -Be @('firewall_group_incomplete')
         # A name with other padding or case is the same name.
         $facts = Read-Fixture 'snv'
         @($facts.firewall_standard.group_rules)[0].display_name = ' DSTACK Dante LEG: tcp in '
         Get-BlockerCodes $facts | Should -HaveCount 0
     }
 
-    It 'names the UDP out rule an 11-rule group misses, against the 12 (issue 401)' {
-        $facts = Get-TwelveRuleFacts
+    It 'names the UDP out rule an 11-rule group misses (issue 401)' {
+        $facts = Read-Fixture 'snv'
         $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules | Where-Object { $_.display_name -ne 'dstack Dante leg: UDP out' })
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_incomplete')
         $blockers[0].Text | Should -Match 'holds 11 rule\(s\), 11 of them enabled Block: .*its 12, all enabled Block; missing: dstack Dante leg: UDP out$'
     }
 
-    It 'names a rule of the group no set of dstack''s holds (issue 401)' {
-        $facts = Get-TwelveRuleFacts
+    It 'names a rule of the group dstack''s set does not hold (issue 401)' {
+        $facts = Read-Fixture 'snv'
         $extra = [pscustomobject]@{ name = '{x}'; display_name = 'dstack Dante leg: UDP out, test'; group = 'dstack Dante leg'; enabled = $true; action = 'Block'; interface_alias = @('Dante70'); programs = @('Any') }
         $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules) + @($extra)
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
@@ -1344,10 +1332,8 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         $facts = Read-Fixture 'snv'
         Get-BlockerCodes $facts | Should -HaveCount 0
         Get-PlanLines $facts | Should -Be @('windows_update ExcludeWUDriversInQualityUpdate')
-        # The fixture holds exactly the script's list of dstack's names
-        # before v0.6.295 (issue 401: resolume-snv's set on 16.12.2026).
-        @($facts.firewall_standard.group_rules | ForEach-Object { $_.display_name }) | Should -Be @(Get-ProdPcDanteLegRuleNamesBefore0_6_295)
-        @(Get-ProdPcDanteLegRuleNamesBefore0_6_295) | Should -HaveCount 10
+        # The fixture holds exactly the script's list of dstack's names.
+        @($facts.firewall_standard.group_rules | ForEach-Object { $_.display_name }) | Should -Be @(Get-ProdPcDanteLegRuleNames)
         @(Get-ProdPcDanteLegRuleNames) | Should -HaveCount 12
         # Through the JSON round trip of a live read.
         Get-BlockerCodes (Copy-Facts $facts) | Should -HaveCount 0
@@ -1367,26 +1353,26 @@ Describe 'Get-ProdPcBlockers: the firewall (issue 255, dstack#155)' {
         Get-ProdPcFirewallGroup | Should -BeExactly 'dstack Dante leg'
     }
 
-    It 'blocks a generic group that is not exactly its 10 rules, naming what differs' {
+    It 'blocks a generic group that is not exactly its 12 rules, naming what differs' {
         $facts = Read-Fixture 'snv'
-        $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules | Select-Object -First 9)
+        $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules | Select-Object -First 11)
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_incomplete')
-        $blockers[0].Text | Should -Match 'dstack Dante leg holds 9 rule\(s\), 9 of them enabled Block: .*its 10, all enabled Block; missing: dstack Dante leg: mDNSResponder\.exe \(x86\) UDP outbound$'
+        $blockers[0].Text | Should -Match 'dstack Dante leg holds 11 rule\(s\), 11 of them enabled Block: .*its 12, all enabled Block; missing: dstack Dante leg: mDNSResponder\.exe \(x86\) UDP outbound$'
         # A rule disabled, or not a Block rule.
         $facts = Read-Fixture 'snv'
         @($facts.firewall_standard.group_rules)[3].enabled = $false
-        @(Get-ProdPcBlockers -Facts $facts)[0].Text | Should -Match 'holds 10 rule\(s\), 9 of them enabled Block'
+        @(Get-ProdPcBlockers -Facts $facts)[0].Text | Should -Match 'holds 12 rule\(s\), 11 of them enabled Block'
         $facts = Read-Fixture 'snv'
         @($facts.firewall_standard.group_rules)[7].action = 'Allow'
         Get-BlockerCodes $facts | Should -Be @('firewall_group_incomplete')
-        # Ten rules, one of them not dstack's (another version's name).
+        # Twelve rules, one of them not dstack's (another version's name).
         $facts = Read-Fixture 'snv'
         @($facts.firewall_standard.group_rules)[0].display_name = 'dstack Dante leg: TCP'
         $blockers = @(Get-ProdPcBlockers -Facts $facts)
         @($blockers | ForEach-Object { $_.Code }) | Should -Be @('firewall_group_incomplete')
         $blockers[0].Text | Should -Match "missing: dstack Dante leg: TCP in; not dstack's: dstack Dante leg: TCP$"
-        # Eleven: one too many.
+        # Thirteen: one too many.
         $facts = Read-Fixture 'snv'
         $extra = [pscustomobject]@{ name = '{x}'; display_name = 'dstack Dante leg: TCP in'; group = 'dstack Dante leg'; enabled = $true; action = 'Block'; interface_alias = @('Dante70'); programs = @('Any') }
         $facts.firewall_standard.group_rules = @($facts.firewall_standard.group_rules) + @($extra)

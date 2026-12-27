@@ -5,7 +5,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults};
+use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES, FirewallDefaults};
 use sp_core::prod_env::network::NetProblem;
 use sp_core::prod_env::{
     EnvProblem, EnvironmentStatus, FirewallProfile, FirewallState, Unreadable,
@@ -32,9 +32,7 @@ fn production() -> EnvFacts {
         firewall: [Some(true); 3],
         firewall_defaults: [Some(ALLOW_DEFAULTS); 3],
         firewall_rules: Some(firewall::BlockRules {
-            dante_leg: DANTE_LEG_RULE_NAMES_BEFORE_0_6_295
-                .map(str::to_string)
-                .to_vec(),
+            dante_leg: DANTE_LEG_RULE_NAMES.map(str::to_string).to_vec(),
             ..firewall::BlockRules::default()
         }),
         audio: audio::production_example(),

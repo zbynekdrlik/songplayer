@@ -318,7 +318,7 @@ fn the_status_serializes_every_field_by_name() {
                     outbound: 2,
                 }),
             ],
-            dante_leg_group_rules: Some(10),
+            dante_leg_group_rules: Some(12),
             block_rules_outside_group: Some(vec!["Block X".to_string()]),
         },
         audio: AudioProfile {

@@ -111,7 +111,7 @@ const FIREWALL_DANTE_LEG = {
     { inbound: 2, outbound: 2 },
     { inbound: 2, outbound: 2 },
   ],
-  dante_leg_group_rules: 10,
+  dante_leg_group_rules: 12,
   block_rules_outside_group: [],
 };
 
@@ -262,17 +262,16 @@ test.describe("production environment gate (#233)", () => {
       'firewall.defaults.private is null, not {"inbound":2,"outbound":2}',
       'firewall.defaults.public is null, not {"inbound":2,"outbound":2}',
     ]);
-    // #401: dstack v0.6.295's 12 rules hold, as the 10 before it.
-    expect(environmentFailures(holds({ firewall: { ...FIREWALL_DANTE_LEG, dante_leg_group_rules: 12 } }))).toEqual([]);
+    // #401, #409: dstack's 12 rules, no longer the 10 before v0.6.295.
     for (const [count, shown] of [
-      [9, "9"],
+      [10, "10"],
       [11, "11"],
       [0, "0"],
       [null, "null"],
     ] as const) {
       expect(
         environmentFailures(holds({ firewall: { ...FIREWALL_DANTE_LEG, dante_leg_group_rules: count } })),
-      ).toEqual([`firewall.dante_leg_group_rules is ${shown}, not 12 or 10`]);
+      ).toEqual([`firewall.dante_leg_group_rules is ${shown}, not 12`]);
     }
     expect(
       environmentFailures(holds({ firewall: { ...FIREWALL_DANTE_LEG, block_rules_outside_group: ["Block X"] } })),
