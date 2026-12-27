@@ -173,7 +173,7 @@ test("a name or a token the server would refuse is refused in Slovak, nothing is
   expect(realConsoleErrors()).toEqual([]);
 });
 
-test("the line says why it does not serve and when it is tried again (#404)", async ({
+test("the line says why it does not serve (#404)", async ({
   page,
   request,
 }) => {
@@ -182,22 +182,19 @@ test("the line says why it does not serve and when it is tried again (#404)", as
   });
   expect(seeded.status()).toBe(204);
   const now = Math.floor(Date.now() / 1000);
-  const next = now + 3600;
   const end = now + 10 * 86_400;
   await request.post("/__mock/web-tls", {
     data: {
       state: "serving_renewal_failed",
       not_after: end,
       last_error: "ACME order: API error: rate limited",
-      next_attempt: next,
     },
   });
   await openConnections(page);
   const state = page.getByTestId("settings-web-tls-state");
-  const at = await local(page, next);
   const until = await local(page, end);
   await expect(state).toHaveText(
-    `HTTPS: https://${NAME} beží, certifikát platí do ${until.day}, ale obnova zlyhala, ďalší pokus ${at.day} ${at.time}`,
+    `HTTPS: https://${NAME} beží, certifikát platí do ${until.day}, ale obnova zlyhala`,
     { timeout: 10_000 },
   );
   await expect(state).toHaveAttribute("title", "ACME order: API error: rate limited");

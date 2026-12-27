@@ -153,7 +153,7 @@ pub fn AirplayPanel() -> impl IntoView {
                 <input
                     type="text"
                     autocomplete="off"
-                    placeholder=cfg::DEFAULT_AIRPLAY_NAME
+                    placeholder="prázdne = SongPlayer a meno sály"
                     data-testid="share-airplay-name"
                     prop:disabled=move || busy.get()
                     prop:value=move || name.get()

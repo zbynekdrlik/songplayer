@@ -72,7 +72,7 @@ impl AiClient {
         user: &str,
         timeout_secs: u64,
     ) -> Result<String> {
-        self.openrouter_chat(model, system, user, timeout_secs, MAX_TOKENS)
+        self.openrouter_chat(task.as_str(), model, system, user, timeout_secs, MAX_TOKENS)
             .await
             .map(|c| c.text)
             .with_context(|| format!("{} via OpenRouter ({model})", task.as_str()))
@@ -92,9 +92,11 @@ impl AiClient {
     }
 
     /// One OpenRouter completion with `model`: refused (nothing sent) while
-    /// paid AI is off or with no key.
+    /// paid AI is off or with no key. `purpose` names it in the log line of
+    /// its price (#352).
     pub async fn openrouter_chat(
         &self,
+        purpose: &str,
         model: &str,
         system: &str,
         user: &str,
@@ -113,6 +115,7 @@ impl AiClient {
             anyhow::bail!("{SETTING_OPENROUTER_API_KEY} is not set: nothing was sent");
         }
         let ask = Ask {
+            purpose,
             key,
             model,
             system,

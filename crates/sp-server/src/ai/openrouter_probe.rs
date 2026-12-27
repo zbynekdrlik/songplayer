@@ -80,7 +80,14 @@ pub async fn run_probe(client: &AiClient, model: Option<&str>) -> ProbeReport {
     let model = sp_core::ai_tasks::openrouter_model(model);
     let started = Instant::now();
     let outcome = client
-        .openrouter_chat(&model, "", PROBE_PROMPT, PROBE_TIMEOUT_S, PROBE_MAX_TOKENS)
+        .openrouter_chat(
+            "probe",
+            &model,
+            "",
+            PROBE_PROMPT,
+            PROBE_TIMEOUT_S,
+            PROBE_MAX_TOKENS,
+        )
         .await;
     report(model, outcome, started.elapsed().as_millis() as u64)
 }

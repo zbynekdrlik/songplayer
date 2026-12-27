@@ -134,7 +134,15 @@ jobs:
         run: |
           set -euo pipefail
           (cd src-tauri && cargo generate-lockfile)
-          cargo audit -f src-tauri/Cargo.lock
+          # Judged by hand on 27.12.2026: RUSTSEC-2026-0724 is in zbus < 6.9
+          # (D-Bus), which only tauri-plugin-single-instance brings, for Linux
+          # alone and still as ^5.9. The exe is Windows only. The check below
+          # holds that true: zbus in the exe's own tree fails this step. Take
+          # both out once the plugin asks for a fixed zbus.
+          exe_tree=$(cd src-tauri && cargo tree --locked --target x86_64-pc-windows-msvc -e normal,build --prefix none)
+          grep -q '^tauri-plugin-single-instance v' <<<"$exe_tree" || { echo "::error::the exe's dependency tree was not read"; exit 1; }
+          if grep '^zbus v' <<<"$exe_tree"; then echo "::error::zbus is in the exe now: RUSTSEC-2026-0724 counts"; exit 1; fi
+          cargo audit -f src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
           cargo audit -f sp-ui/Cargo.lock
           # #415: sp-web-host.dll, which the installer brings, has its own.
           cargo audit -f sp-web-host/Cargo.lock
@@ -151,9 +159,9 @@ jobs:
       - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile + pyyaml)
         run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1 pyyaml==6.0.2
       - name: Lint with ruff
-        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
+        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/window_in_front.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
       - name: Format check with ruff
-        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
+        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/window_in_front.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
       - name: Run pytest
         run: pytest eval/lyrics/tests -v
       - name: Run scripts pytest (#171 segment stitch / additivity, #156 minidump helpers)

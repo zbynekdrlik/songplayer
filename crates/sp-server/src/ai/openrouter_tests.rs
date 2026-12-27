@@ -10,6 +10,7 @@ const KEY: &str = "example-openrouter-key-for-tests";
 
 fn ask<'a>(system: &'a str, user: &'a str) -> Ask<'a> {
     Ask {
+        purpose: "translate",
         key: KEY,
         model: "google/gemini-4-hydrogen",
         system,
@@ -152,7 +153,7 @@ async fn a_moderation_refusal_is_a_content_filter_refusal() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(403).set_body_string(format!(
-            "{{\"error\":{{\"code\":403,\"message\":\"flagged {KEY}\",\"metadata\":{{\"reasons\":[\"x\"],\"flagged_input\":\"q\"}}}}}}"
+            "{{\"error\":{{\"code\":403,\"message\":\"flagged {KEY}\",\"metadata\":{{\"reasons\":[\"x\"],\"flagged_input\":\"what was asked\"}}}}}}"
         )))
         .expect(1)
         .mount(&server)
@@ -162,6 +163,7 @@ async fn a_moderation_refusal_is_a_content_filter_refusal() {
     let text = format!("{err:#}");
     assert!(!text.contains(KEY));
     assert!(text.contains("HTTP 403"), "{text}");
+    assert!(!text.contains("what was asked"), "{text}");
 
     assert!(super::is_moderation_refusal(
         403,
@@ -268,4 +270,72 @@ async fn an_answer_with_no_text_every_time_fails_naming_the_model_not_the_key() 
     assert!(err.contains("google/gemini-4-hydrogen"), "{err}");
     assert!(err.contains("no text"), "{err}");
     assert!(!err.contains(KEY), "{err}");
+}
+
+/// #352: each paid answer leaves its price in the log, the empty one too, and
+/// neither the key nor the text. An answer that names no price is logged as
+/// such, never as free.
+#[tokio::test]
+async fn every_answered_call_logs_what_it_cost_and_what_for() {
+    let priced = |text: &str, cost: f64| {
+        let mut body = answer(text);
+        body["usage"] =
+            serde_json::json!({"prompt_tokens": 210, "completion_tokens": 35, "cost": cost});
+        ResponseTemplate::new(200).set_body_json(body)
+    };
+    let server = MockServer::start().await;
+    for reply in [priced("", 0.00025), priced("ahoj", 0.0005)] {
+        Mock::given(method("POST"))
+            .respond_with(reply)
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer("free?")))
+        .mount(&server)
+        .await;
+    let cap = crate::test_log::Captured::default();
+    let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
+    let client = client(&server);
+    client.complete(&ask("", "q")).await.unwrap();
+    client.complete(&ask("", "q")).await.unwrap();
+    let lines = cap.lines_with("openrouter: paid call");
+    assert_eq!(lines.iter().filter(|l| l.contains("INFO")).count(), 3);
+    for (line, cost) in lines.iter().zip(["cost_usd=0.00025", "cost_usd=0.0005"]) {
+        for part in [
+            cost,
+            "translate",
+            "prompt_tokens=210",
+            "completion_tokens=35",
+        ] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+    }
+    assert!(!lines[2].contains("cost_usd"), "{}", lines[2]);
+    assert!(!cap.text().contains(KEY) && !cap.text().contains("ahoj"));
+}
+
+/// One field OpenRouter leaves empty costs only itself; and what was asked is
+/// never in the log.
+#[tokio::test]
+async fn an_empty_count_leaves_the_price_and_the_question_stays_out_of_the_log() {
+    let mut body = answer("ahoj");
+    body["usage"] =
+        serde_json::json!({"prompt_tokens": 210, "completion_tokens": null, "cost": 0.0005});
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let cap = crate::test_log::Captured::default();
+    let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
+    let asked = ask("tajny pokyn", "tajna piesen");
+    client(&server).complete(&asked).await.unwrap();
+    let lines = cap.lines_with("openrouter: paid call");
+    assert_eq!(lines.len(), 1);
+    for part in ["cost_usd=0.0005", "prompt_tokens=210"] {
+        assert!(lines[0].contains(part), "{part}: {}", lines[0]);
+    }
+    assert!(!cap.text().contains("tajn"), "{}", cap.text());
 }

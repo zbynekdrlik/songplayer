@@ -110,6 +110,7 @@ use tracing::{info, warn};
 use crate::playback::audio_out::AudioOutputs;
 use crate::playback::band_pool::BandPool;
 use crate::playback::picture::CpuMisses;
+use crate::playback::process_load;
 use crate::playback::program_audio::{
     AudioLine, AudioSide, LINE_WAIT, Limited, hold_to_stamp, silent_block, take_audio,
 };
@@ -121,7 +122,7 @@ use crate::playback::program_item::{ItemFrame, ItemTrack, ProgramItem};
 use crate::playback::program_loop_watch::{LoopWatch, Step};
 use crate::playback::program_max::{MaxJob, MaxOut, MaxPicture};
 use crate::playback::program_max_send::{NoWait, SendClock};
-use crate::playback::program_output_timing::{BoundaryMarks, warn_late_boundary};
+use crate::playback::program_output_timing::{BoundaryMarks, BoundarySample, warn_late_boundary};
 use crate::playback::program_trace::{JobShape, ProgramTrace, TraceWriter};
 use crate::playback::program_transition::{MIX_THREAD_NAME, MixJob, mix_bands};
 use crate::playback::submit_handoff::SubmitJob;
@@ -628,6 +629,7 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
     let mut since_conn_poll = CONN_POLL_EVERY; // poll on the first pair
     let mut ticker = BoundaryTicker::default();
     let mut watch = LoopWatch::default(); // #425
+    let mut hold_ups = process_load::HoldUps::default(); // #432
     let mut now = wall.now_100ns();
     loop {
         let pass = std::time::Instant::now();
@@ -649,6 +651,10 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
                 }
                 if let Some(late) = bus.record_timing(&marks) {
                     warn_late_boundary(&late);
+                }
+                let sample = BoundarySample::of(&marks);
+                if let Some(late_us) = hold_ups.observe(marks.stamp_100ns, &sample) {
+                    process_load::held_up(late_us); // #432
                 }
                 since_conn_poll += 1;
                 if since_conn_poll >= CONN_POLL_EVERY {
@@ -760,6 +766,7 @@ fn spawn_program_thread(
     }
     bus.set_connections(0);
     let no_thread = bus.clone();
+    process_load::start(); // #432
     let spawned = std::thread::Builder::new()
         .name("program-output".into())
         .spawn(move || {

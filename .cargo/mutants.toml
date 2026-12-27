@@ -29,6 +29,7 @@ exclude_globs = [
   "crates/sp-keeper/src/children.rs",
   "crates/sp-decoder/src/h264_mft.rs",
   "crates/sp-server/src/playback/asio_win*.rs",
+  "crates/sp-server/src/playback/process_load_win.rs",
   "crates/sp-server/src/audio_host/client_win.rs",
   "crates/sp-server/src/audio_host/host_win.rs",
   "crates/sp-server/src/screen_share/airplay/child_win.rs",

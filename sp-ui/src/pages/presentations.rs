@@ -45,6 +45,7 @@ use sp_core::presentation_view::{self, has_thumb, kind_badge, kind_sign, kind_sk
 use wasm_bindgen::JsCast;
 
 use crate::api;
+use crate::components::app_window;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
 use crate::components::presentation_slideshow::PresentationSlideshow;
@@ -56,6 +57,7 @@ use crate::components::program::{CutButton, Program};
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
 use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
+use crate::components::presentation_upload::Source;
 use crate::components::uploads::Uploads;
 use crate::store::DashboardStore;
 
@@ -177,7 +179,9 @@ pub fn PresentationsPage() -> impl IntoView {
     // #372: the files go one after another, in the order picked or shared,
     // through the app's ONE queue (#377: `components/uploads.rs`). A file
     // sent whole becomes an item: read the view again at once.
-    let send_files = move |id: i64, files: Vec<web_sys::File>| uploads.send(id, files);
+    let send_files = move |id: i64, files: Vec<web_sys::File>| {
+        uploads.send(id, files.into_iter().map(Source::Browser).collect());
+    };
     Effect::new(move |prev: Option<u64>| {
         let now = uploads.landed();
         if prev.is_some_and(|p| p != now) {
@@ -200,6 +204,22 @@ pub fn PresentationsPage() -> impl IntoView {
         let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
         input.set_value("");
         send_files(id, files);
+    };
+    // #430: the app's window opens no dialog for the input: ask the app.
+    let on_pick = move |ev: leptos::ev::MouseEvent| {
+        if !app_window::here() {
+            return;
+        }
+        ev.prevent_default();
+        let Some(id) = pid.get_untracked() else {
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            match app_window::pick_files().await {
+                Ok(files) => uploads.send(id, files.into_iter().map(Source::App).collect()),
+                Err(e) => status.set(format!("Súbory sa nedajú vybrať: {e}")),
+            }
+        });
     };
     // #362: files a share left (Android "Zdieľať → SongPlayer") go the same way.
     let on_shared = Callback::new(move |files: Vec<web_sys::File>| {
@@ -883,6 +903,7 @@ pub fn PresentationsPage() -> impl IntoView {
                                             multiple=true
                                             accept="image/*,video/*,audio/*"
                                             data-testid="presentation-files"
+                                            on:click=on_pick
                                             on:change=on_files
                                         />
                                     </label>

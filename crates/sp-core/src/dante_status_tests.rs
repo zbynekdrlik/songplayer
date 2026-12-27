@@ -225,6 +225,15 @@ fn every_reason_says_dante_and_an_unknown_code_reads_as_such() {
     assert_eq!(dante_reason_sk("later_version"), "neznámy dôvod");
 }
 
+/// #431: the output follows the network's clock itself, so a stopped dsync is
+/// not why it has none.
+#[test]
+fn a_missing_clock_is_looked_for_in_the_network() {
+    let text = dante_reason_sk("no_clock");
+    assert!(text.contains("PTP"), "{text}");
+    assert!(!text.contains("dsync"), "{text}");
+}
+
 #[test]
 fn a_waiting_output_reads_its_reason_and_next_try() {
     assert_eq!(

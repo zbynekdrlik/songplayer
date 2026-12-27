@@ -39,12 +39,13 @@
  */
 
 import { test, expect, APIRequestContext } from "@playwright/test";
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import * as path from "path";
 import {
   ArenaLayer,
   WallFramesReport,
   coveringLayers,
+  inFrontNotes,
   refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
@@ -57,6 +58,8 @@ const PYTHON =
   "C:\\ProgramData\\SongPlayer\\e2e\\avsync_venv\\Scripts\\python.exe";
 /** The runner's checkout of the reader. */
 const READER = path.resolve(__dirname, "..", "scripts", "wall_frames.py");
+/** Names the window in front of the PC. */
+const IN_FRONT = path.resolve(__dirname, "..", "scripts", "window_in_front.py");
 /** wall-bridge's engine on the box (#272: wall-bridge#36). */
 const WALL_BRIDGE = process.env.SP_WALL_BRIDGE_URL || "http://127.0.0.1:8930";
 /** SongPlayer's own sender, the picture Arena reads. */
@@ -170,6 +173,15 @@ function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take
       resolve({ code, report, stderr });
     });
   });
+}
+
+/** The window in front of the PC now, or why it was not read. */
+function windowInFront(): string {
+  const read = spawnSync(PYTHON, [IN_FRONT], { timeout: 20_000, windowsHide: true, encoding: "utf8" });
+  const line = (read.stdout ?? "").trim();
+  return read.status === 0 && line !== ""
+    ? line
+    : `not read: exit ${read.status} ${(read.stderr ?? "").trim() || (read.error ?? "")}`;
 }
 
 /** The one log line of a take. */
@@ -296,7 +308,11 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       on.max?.vblank_period_ns,
       on.max?.arena,
     );
+    const inFront: string[] = [];
     for (const clip of CLIPS) {
+      // Before the clip starts, so the read lies in no take.
+      inFront.push(windowInFront());
+      console.log(`wall frames ${clip.name}: in front of the PC ${inFront.at(-1)}`);
       const start = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
       // The route answers 204 No Content (`api/test_item.rs::post_start`).
       expect(start.status(), `POST /api/v1/test-item/start ${clip.name}`).toBe(204);
@@ -351,6 +367,7 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
         );
       }
     }
+    failures.push(...inFrontNotes(failures, inFront));
     expect(failures, "Arena's wall output must show every clip frame, in order, on its cadence").toEqual(
       [],
     );

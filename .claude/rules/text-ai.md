@@ -55,6 +55,9 @@ setting, the `claude_proxy` provider choice, CI's proxy gate,
   typed structs (never `serde_json::Value`'s own Deserialize), an error
   naming the status + `redacted_excerpt` (the key cut out BEFORE the
   300-char cut), never the key.
+- What was spent (#352): every answered call logs one INFO line `openrouter:
+  paid call` with `purpose` (the task's name, `probe`, `comparison`), the model,
+  the tokens and `cost_usd`. A new caller names its purpose.
 - Tests: `crate::ai::test_support::{ai_client_at, ai_client_on,
   ai_client_unused}` — a client on a mock server root (`{uri}/v1`) with
   its own in-memory DB holding a test key (paid AI on) and no real waits;

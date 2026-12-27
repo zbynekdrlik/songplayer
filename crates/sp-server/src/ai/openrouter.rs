@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::retry::{ContentFiltered, RetryPolicy, body_excerpt, is_retried};
 
@@ -33,6 +33,8 @@ pub struct Completion {
 /// What one call asks for.
 #[derive(Debug, Clone)]
 pub struct Ask<'a> {
+    /// What it is for, in the log line of its price (#352).
+    pub purpose: &'a str,
     pub key: &'a str,
     pub model: &'a str,
     pub system: &'a str,
@@ -61,6 +63,27 @@ struct ChatAnswer {
     choices: Vec<Choice>,
     #[serde(default)]
     model: Option<String>,
+}
+
+/// What an answer cost (#352): OpenRouter puts it beside every answer. What it
+/// does not say is not logged.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct Usage {
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    /// US dollars.
+    cost: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Priced {
+    usage: Option<Usage>,
+}
+
+/// The price in an answered body, as far as it names one.
+fn usage_of(body: &str) -> Usage {
+    let priced = serde_json::from_str::<Priced>(body).ok();
+    priced.and_then(|p| p.usage).unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -146,6 +169,19 @@ pub fn redacted_excerpt(body: &str, key: &str) -> String {
     body_excerpt(&body).replace('\n', " ")
 }
 
+/// `body` without the piece of the request a moderation refusal repeats
+/// (`error.metadata.flagged_input`): what was asked is never logged.
+fn without_input(body: &str) -> String {
+    let read = serde_json::from_str::<serde_json::Value>(body);
+    if let Ok(mut answer) = read
+        && let Some(input) = answer.pointer_mut("/error/metadata/flagged_input")
+    {
+        *input = "[REDACTED]".into();
+        return answer.to_string();
+    }
+    body.to_string()
+}
+
 /// Whether a refused call is OpenRouter's moderation refusal: a 403 whose
 /// error carries the moderation's `reasons` / `flagged_input` (OpenRouter's
 /// documented moderation error) or names moderation. It is typed
@@ -213,6 +249,16 @@ impl OpenRouterClient {
                 .await
                 .context("openrouter: the answer was not read")?;
             if status.is_success() {
+                // An answer with no text is paid too.
+                let usage = usage_of(&text);
+                info!(
+                    purpose = ask.purpose,
+                    model = ask.model,
+                    prompt_tokens = usage.prompt_tokens,
+                    completion_tokens = usage.completion_tokens,
+                    cost_usd = usage.cost,
+                    "openrouter: paid call"
+                );
                 match read_answer(&text) {
                     Err(e) if e.is::<NoText>() => {
                         let Some(delay) = self.retry.fallback_delay(attempt + 1) else {
@@ -230,7 +276,7 @@ impl OpenRouterClient {
                     answer => return answer,
                 }
             }
-            let excerpt = redacted_excerpt(&text, ask.key);
+            let excerpt = redacted_excerpt(&without_input(&text), ask.key);
             if is_moderation_refusal(status.as_u16(), &text) {
                 warn!(status = %status, body = %excerpt, model = ask.model, "openrouter: refused by moderation");
                 return Err(anyhow::Error::new(ContentFiltered {

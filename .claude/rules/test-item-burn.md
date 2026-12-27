@@ -11,6 +11,7 @@ paths:
   - "e2e/post-deploy-test-item.spec.ts"
   - "scripts/wall_clip.py"
   - "scripts/wall_frames.py"
+  - "scripts/window_in_front.py"
   - "scripts/wall_locate.py"
   - "scripts/wall_analysis.py"
   - "scripts/wall_spout.py"
@@ -243,7 +244,8 @@ a 12 ms lag, a wall that stopped, a wrong or missing `--refresh-hz`, a bad
 the pacer's readings, the wall's refreshes as a camera samples them, a
 simulated dxcam capture), all numpy-only for CI's Eval Checks job, whose
 ruff lists name the wall scripts (`wall_clip.py`, `wall_frames.py`,
-`wall_locate.py`, `wall_analysis.py`, `wall_spans.py`). Hand mutants of `wall_frames.py` / `wall_analysis.py` (every
+`wall_locate.py`, `wall_analysis.py`, `wall_spans.py`, and `window_in_front.py`, whose
+line a failed gate adds: with another window in front Arena loses ~10× more refreshes, #272). Hand mutants of `wall_frames.py` / `wall_analysis.py` (every
 threshold, guard, bound and exit code; a scratch harness on dev1, not CI)
 were run after each review round and the tests extended until none
 survived; an equivalent one is removed from the code instead.

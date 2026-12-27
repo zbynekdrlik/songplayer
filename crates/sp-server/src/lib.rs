@@ -847,8 +847,7 @@ pub async fn start(
     let _ = shutdown_tx.send(());
     playback::program_max::stop_and_wait(program_max, playback::program_max::MAX_STOP_WAIT).await;
     exit_wait::wait_ended("gpu clocks", clocks, playback::gpu_clocks::EXIT_WAIT).await;
-    // #404: it was told to stop with :8920; a certificate attempt it cut off
-    // still removes its DNS record.
+    // #404: it was told to stop with :8920; its open requests end first.
     exit_wait::wait_ended("https", https, web_tls::EXIT_WAIT).await;
     info!("server stopped");
 

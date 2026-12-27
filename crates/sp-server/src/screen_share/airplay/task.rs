@@ -4,6 +4,7 @@
 //! `share.airplay`. A switched-on receiver with no PIN gets one made and
 //! stored (four random digits).
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,7 +25,10 @@ pub async fn read_stored(pool: &SqlitePool) -> Result<Wanted, sqlx::Error> {
     use crate::db::models::get_setting;
     let get = |k| get_setting(pool, k);
     let enabled = cfg::enabled(get(cfg::SETTING_AIRPLAY_ENABLED).await?.as_deref());
-    let name = cfg::name(get(cfg::SETTING_AIRPLAY_NAME).await?.as_deref());
+    let name = cfg::name(
+        get(cfg::SETTING_AIRPLAY_NAME).await?.as_deref(),
+        get(sp_core::config::SETTING_NODE_NAME).await?.as_deref(),
+    );
     let pin = cfg::pin(get(cfg::SETTING_AIRPLAY_PIN).await?.as_deref()).unwrap_or_default();
     Ok(Wanted { enabled, name, pin })
 }
@@ -97,7 +101,11 @@ pub fn spawn(
     mut shutdown: broadcast::Receiver<()>,
 ) {
     tokio::spawn(async move {
-        let feed = Arc::new(Mutex::new(Feed::new(shared.clone(), AIRPLAY)));
+        // Set by UxPlay's output while a phone mirrors.
+        let mirrors = Arc::new(AtomicBool::new(false));
+        let mut feed = Feed::new(shared.clone(), AIRPLAY);
+        feed.hold_while(mirrors.clone());
+        let feed = Arc::new(Mutex::new(feed));
         let state = Arc::new(ReceiverState::default());
         let mut receiving = false;
         let mut supervisor = Supervisor::default();
@@ -151,7 +159,7 @@ pub fn spawn(
                     .unwrap_or_else(|e| Err(format!("the install task failed: {e}")))
                 {
                     Ok(bundle) => {
-                        launcher = super::child_launcher(bundle, &tools_dir);
+                        launcher = super::child_launcher(bundle, &tools_dir, mirrors.clone());
                         bundle_error = launcher
                             .is_none()
                             .then(|| "AirPlay runs on Windows only".to_string());

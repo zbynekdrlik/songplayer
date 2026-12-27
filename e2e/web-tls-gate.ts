@@ -25,7 +25,6 @@ export interface WebTlsStatus {
   /** Unix seconds. */
   not_after: number | null;
   last_error: string | null;
-  next_attempt: number | null;
 }
 
 /** What the box's :443 presented for the name. */

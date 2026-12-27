@@ -1,1 +1,1 @@
-{}
+{"dashboard":{"identifier":"dashboard","description":"#430: the dashboard in the app's window may open the file dialog and read the files picked in it","remote":{"urls":["http://127.0.0.1:8920"]},"local":false,"windows":["main"],"permissions":["allow-pick-files","allow-picked-part"]}}

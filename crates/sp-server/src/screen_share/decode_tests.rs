@@ -61,6 +61,9 @@ fn units_decode_into_pictures_stamped_in_microseconds() {
     let p = shared.video().take_due(1_000).unwrap();
     assert_eq!((p.ts_us, p.width, p.height), (1_000, 4, 2));
     assert_eq!(p.nv12[0], 7);
+    // #364: a phone held upright is shown whole on the wall too, not cut to
+    // its width like a song's picture.
+    assert_eq!(p.nv12.place(), sp_core::fit::Place::Fit);
     let p = shared.video().take_due(34_333).unwrap();
     assert_eq!(p.nv12[0], 8);
     let f = shared.decode_figures().clone();

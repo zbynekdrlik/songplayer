@@ -15,7 +15,7 @@ use leptos::prelude::*;
 use sp_core::upload_queue::{UploadEntry, UploadQueue};
 
 use crate::app::{Page, open_page};
-use crate::components::presentation_upload::send_file;
+use crate::components::presentation_upload::{Source, send_file};
 use crate::components::selection;
 use crate::store::DashboardStore;
 
@@ -23,8 +23,8 @@ use crate::store::DashboardStore;
 #[derive(Clone, Copy)]
 pub struct Uploads {
     queue: RwSignal<UploadQueue>,
-    /// The files not yet sent, by key (a `File` is no `Send` value).
-    files: StoredValue<HashMap<u64, web_sys::File>, LocalStorage>,
+    /// The files not yet sent, by key (a browser's `File` is no `Send` value).
+    files: StoredValue<HashMap<u64, Source>, LocalStorage>,
     running: StoredValue<bool>,
     /// Counts the files sent whole, so the page reads its items again.
     landed: RwSignal<u64>,
@@ -76,7 +76,7 @@ impl Uploads {
 
     /// Put files at the back of the queue for presentation `id` and send
     /// them, one after another (#372).
-    pub fn send(self, id: i64, files: Vec<web_sys::File>) {
+    pub fn send(self, id: i64, files: Vec<Source>) {
         for file in files {
             let Some(key) = self.queue.try_update(|q| q.add(id, file.name())) else {
                 return;

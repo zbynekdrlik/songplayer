@@ -292,7 +292,9 @@ fn an_entry_builds_at_the_network_rate_or_its_own() {
     // to the network's 96 kHz on the device's clock.
     assert_eq!((p.rate, p.network_rate), (48_000, 96_000));
     assert_eq!(p.place, DantePlace::Ip(Ipv4Addr::new(10, 77, 9, 210)));
-    assert_eq!(p.clock, ClockSource::Dsync);
+    // #431: its own PTP follower, never the PC's dsync service alone, which
+    // has no time while the PC that gives it the date is off.
+    assert_eq!(p.clock, ClockSource::Linked);
     // dlink's whole TX path is its 15 ms budget: 720 frames at 48 kHz,
     // the converter's delay included.
     let lat = p.latency_frames(None);

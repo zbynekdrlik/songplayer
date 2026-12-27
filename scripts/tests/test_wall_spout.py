@@ -61,20 +61,33 @@ def test_the_acquire_window_ends_at_the_receive_not_at_a_slow_read(monkeypatch):
     assert clock[0] == pytest.approx(0.0043)
 
 
-def spout_take(steps_ms: list[float], moving_clock: bool = False) -> dict:
+def spout_take(
+    steps_ms: list[float],
+    moving_clock: bool = False,
+    slow: dict[int, float] | None = None,
+    received: dict[int, float] | None = None,
+) -> dict:
     """A 30 fps take from Arena's sender: one picture per boundary after
-    each interval, read by polls 0.6 ms apart."""
+    each interval, read by polls 0.6 ms apart; ``slow``: the pictures whose
+    poll came later than that after the one before it (ms); ``received``:
+    those whose receive took longer than 0.4 ms."""
     times = [0.0]
     for step in steps_ms:
         times.append(times[-1] + step / 1000)
+    blind = [0.0006] * len(times)
+    for picture, ms in (slow or {}).items():
+        blind[picture] = ms / 1000
+    late = [0.0004] * len(times)
+    for picture, ms in (received or {}).items():
+        late[picture] = ms / 1000
     readings = [wa.Reading("ok", 100 + n, None, 0, 1) for n in range(len(times))]
     return wa.analyse(
         readings,
         30,
         times=times,
         refresh_hz=60.0,
-        blind=[0.0006] * len(times),
-        late=[0.0004] * len(times),
+        blind=blind,
+        late=late,
         span=(times[0] - 0.02, times[-1] + 0.02),
         time_error=wf.SPOUT_TIME_ERROR,
         moving_clock=moving_clock,
@@ -133,6 +146,67 @@ def test_a_moving_clock_hides_no_slip():
         assert [b["refreshes"] for b in held] == [refreshes], held_ms
         assert report["refreshes"]["clock_moves"] == 0
         assert report["verdict"] == "defects"
+
+
+# #272, resolume-snv 26.12.2026: 2 of 6 takes had one such boundary, and the
+# release run 51940740562 failed on one. (held ms, slow poll's picture, ms)
+STEADY = [33.33] * 200
+
+
+@pytest.mark.parametrize(
+    ("held_ms", "slow"),
+    [(39.6, {200: 5.0}), (27.4, {200: 1.2, 201: 4.5})],
+)
+def test_a_poll_a_few_ms_late_leaves_no_boundary_open_on_a_moving_clock(held_ms, slow):
+    steps = STEADY + [held_ms] + STEADY
+    fixed = spout_take(steps, slow=slow)["refreshes"]
+    assert (fixed["unresolved"], fixed["clock_moves"]) == (1, 0)
+    report = spout_take(steps, moving_clock=True, slow=slow)
+    held = report["refreshes"]
+    assert (held["unresolved"], held["uneven"], held["clock_moves"]) == (0, 0, 1)
+    assert held["judged"] == fixed["judged"] + 1
+    assert report["verdict"] == "clean"
+
+
+def test_a_slip_beside_a_late_poll_is_a_slip():
+    # Nearest to 3 refreshes, though 2 is possible too.
+    steps = STEADY + [43.5] + STEADY
+    slow = {200: 0.8, 201: 4.5}
+    assert spout_take(steps, slow=slow)["refreshes"]["unresolved"] == 1
+    held = spout_take(steps, moving_clock=True, slow=slow)["refreshes"]
+    assert [b["refreshes"] for b in held["uneven_boundaries"]] == [3]
+    assert (held["unresolved"], held["clock_moves"]) == (0, 0)
+
+
+def test_a_poll_7_ms_late_leaves_the_boundary_open():
+    # Held 3 refreshes; its first poll 7.27 ms late and the instants off by
+    # 2.23 and -2.07 ms make it look like 2 (review of 26.12.2026).
+    steps = STEADY + [50.0 - 7.27 - 4.3] + STEADY
+    report = spout_take(steps, moving_clock=True, slow={200: 7.27})
+    assert report["refreshes"]["clock_moves"] == 0
+    assert report["verdict"] == "incomplete"
+
+
+def test_a_slow_receive_turns_no_proven_slip_into_a_move_of_the_clock():
+    steps = STEADY + [41.0] + STEADY
+    report = spout_take(steps, moving_clock=True, received={201: 25.0})
+    held = report["refreshes"]
+    assert [b["refreshes"] for b in held["uneven_boundaries"]][:1] == [3]
+    assert held["clock_moves"] == 0
+
+
+def test_a_poll_half_a_refresh_late_leaves_the_boundary_open():
+    # Its instant says too little for a nearest count.
+    for held_ms, slow in (
+        (39.6, {200: 9.0}),
+        (27.4, {201: 9.0}),
+        (39.6, {200: 5.0, 201: 5.0}),
+        (39.6, {200: 40.0}),
+    ):
+        steps = STEADY + [held_ms] + STEADY
+        report = spout_take(steps, moving_clock=True, slow=slow)
+        assert report["refreshes"]["unresolved"] >= 1, slow
+        assert report["verdict"] == "incomplete", slow
 
 
 def on_a_slow_arena(hz: float, seconds: float = 40.0) -> list[float]:

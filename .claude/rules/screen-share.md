@@ -415,9 +415,13 @@ the phone, asked again every 2 s, and the other way round).
   the picture; here both carry the phone's own times, so any lead the
   phone stamps in stays); a lost localhost packet under 240 frames (an
   L16 packet is ~133–350 frames) is spliced by the jitter rule, not filled
-  (the sound jumps that many frames, faded across); `IDLE_END_US` ends the
-  session after 3 s with no packet, which a static, silent screen may reach
-  if the phone then sends nothing. Each unit stamped at its OWN RTP time, also one a later packet
+  (the sound jumps that many frames, faded across); a
+  still, silent screen sends nothing (first real iPhone, 26.12.2026), so 3 s of
+  silence (`IDLE_END_US`) end a session only once UxPlay's output says the
+  mirroring is over (`child.rs` `MirrorWatch`): a new session would wait for a
+  key picture, which an iPhone sends only when its mirroring starts.A shared picture is
+  always placed `Place::Fit` (`decode.rs`): MAX's own rule cut a phone held
+  upright. Each unit stamped at its OWN RTP time, also one a later packet
   closed. Tests: `feed_scenario_tests.rs` drives the real shape (both
   streams' stamps from one phone clock far into the day) through a late
   first IDR with its backlog, one stream late at start, a stall of both /
@@ -428,7 +432,7 @@ the phone, asked again every 2 s, and the other way round).
   MEASURED on the hall Wi-Fi with a real phone, never assumed.
 - **Settings** (`sp_core::screen_share_airplay`): `airplay_enabled` (only
   `true` is on; OFF by default on every node), `airplay_name` (blank =
-  SongPlayer, ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
+  "SongPlayer" + the node's name, "SongPlayer SNV", ≤ 40 printable, no `"` / `\`, not starting with `-`: UxPlay
   would read it as an option), `airplay_pin` (4 digits), all checked in
   the settings PATCH. A PATCH that sends the AirPlay switch or the PIN
   (a name-only PATCH makes none) and leaves AirPlay on with no PIN gets

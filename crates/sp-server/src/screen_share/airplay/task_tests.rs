@@ -59,6 +59,15 @@ async fn switched_on_with_no_pin_makes_one_and_stores_it() {
 }
 
 #[tokio::test]
+async fn a_receiver_with_no_name_is_listed_by_the_nodes() {
+    let pool = pool().await;
+    set_setting(&pool, sp_core::config::SETTING_NODE_NAME, "snv")
+        .await
+        .unwrap();
+    assert_eq!(read_stored(&pool).await.unwrap().name, "SongPlayer SNV");
+}
+
+#[tokio::test]
 async fn a_stored_pin_that_is_no_pin_is_replaced() {
     let pool = pool().await;
     set_setting(&pool, cfg::SETTING_AIRPLAY_ENABLED, "true")

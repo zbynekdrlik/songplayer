@@ -303,7 +303,14 @@ pub async fn translate(
     let n = song.track.lines.len();
     let prompt = build_prompt(n, &numbered, song.gender);
     client
-        .openrouter_chat(c.model.trim(), "", &prompt, CALL_TIMEOUT_S, CALL_MAX_TOKENS)
+        .openrouter_chat(
+            "comparison",
+            c.model.trim(),
+            "",
+            &prompt,
+            CALL_TIMEOUT_S,
+            CALL_MAX_TOKENS,
+        )
         .await
         .map(|c| c.text)
         .map(|text| parse_translation_response(&text, n))

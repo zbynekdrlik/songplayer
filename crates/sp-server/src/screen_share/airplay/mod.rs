@@ -20,14 +20,17 @@ pub mod task;
 pub fn child_launcher(
     bundle: child::Bundle,
     tools_dir: &std::path::Path,
+    mirrors: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Option<Box<dyn child::Launcher>> {
     #[cfg(windows)]
     {
-        Some(Box::new(child_win::WinLauncher::new(bundle, tools_dir)))
+        Some(Box::new(child_win::WinLauncher::new(
+            bundle, tools_dir, mirrors,
+        )))
     }
     #[cfg(not(windows))]
     {
-        let _ = (bundle, tools_dir);
+        let _ = (bundle, tools_dir, mirrors);
         None
     }
 }

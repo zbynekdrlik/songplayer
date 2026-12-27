@@ -2238,9 +2238,11 @@ function rigMachineRefusal(body) {
 }
 
 // #404: `web_tls` on the status: off with no name, no_token with no token,
-// else serving for 60 more days. `/__mock/web-tls {…}` sets fields over it
+// else serving until one fixed end, as a real certificate (an end counted
+// anew at each poll changed its day at midnight, CI run 52026654588). `/__mock/web-tls {…}` sets fields over it
 // (a failed renewal, a taken port); `{}` or `/__mock/settings-reset` clears
 // them.
+const webTlsEnd = Math.floor(Date.now() / 1000) + 60 * 86_400;
 let webTlsOverride = {};
 app.post("/__mock/web-tls", (req, res) => {
   webTlsOverride = req.body ?? {};
@@ -2254,10 +2256,8 @@ function webTlsStatus() {
     listening: false,
     not_after: null,
     last_error: null,
-    next_attempt: null,
   };
   if (name === "") return off;
-  const now = Math.floor(Date.now() / 1000);
   const status =
     String(settings.acme_cf_token ?? "").trim() === ""
       ? {
@@ -2266,9 +2266,8 @@ function webTlsStatus() {
           state: "no_token",
           listening: true,
           last_error: "no Cloudflare token (acme_cf_token) to get a certificate with",
-          next_attempt: now + 300,
         }
-      : { ...off, name, state: "serving", listening: true, not_after: now + 60 * 86_400 };
+      : { ...off, name, state: "serving", listening: true, not_after: webTlsEnd };
   return { ...status, ...webTlsOverride };
 }
 

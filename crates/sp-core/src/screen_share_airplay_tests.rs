@@ -14,9 +14,19 @@ fn only_true_switches_it_on() {
 
 #[test]
 fn a_blank_name_is_the_default() {
-    assert_eq!(name(None), "SongPlayer");
-    assert_eq!(name(Some("  ")), "SongPlayer");
-    assert_eq!(name(Some(" Sála SNV ")), "Sála SNV");
+    assert_eq!(name(None, None), "SongPlayer");
+    assert_eq!(name(Some("  "), Some(" ")), "SongPlayer");
+    assert_eq!(name(Some(" Sála SNV "), Some("pp")), "Sála SNV");
+}
+
+/// Two halls, two receivers a phone can tell apart.
+#[test]
+fn a_node_with_a_name_is_listed_by_it() {
+    assert_eq!(name(None, Some("snv")), "SongPlayer SNV");
+    assert_eq!(name(Some(""), Some(" pp ")), "SongPlayer PP");
+    // A node name that makes no valid receiver name is left out.
+    assert_eq!(name(None, Some("a\"b")), "SongPlayer");
+    assert_eq!(name(None, Some(&"x".repeat(MAX_NAME_CHARS))), "SongPlayer");
 }
 
 #[test]

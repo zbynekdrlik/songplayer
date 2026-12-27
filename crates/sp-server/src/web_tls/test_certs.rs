@@ -1,25 +1,33 @@
-//! Test certificates (fohmixer's `tls::test_certs`): a test CA, the leaf
-//! certificates and CSRs it signs, and a TLS client that trusts only it, so
-//! a finished handshake proves which certificate was served.
+//! Test certificates: a test CA, the certificates it signs, and a TLS client
+//! that trusts only it, so a finished handshake proves which certificate was
+//! served.
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls;
+use wstack_https::Certificate;
 
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
-
-use super::cert::{CertInfo, Pem, checked};
 
 pub const DAY: i64 = 86_400;
 
 /// Unix seconds.
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+/// A certificate for one name: the text with its key, and what tells it from
+/// any other.
+pub struct Pair {
+    pub text: String,
+    pub der: Vec<u8>,
+    pub not_after: i64,
 }
 
 /// A test CA.
@@ -44,46 +52,30 @@ impl TestCa {
         }
     }
 
-    /// A leaf for `names` valid until `not_after` (Unix seconds): its chain
-    /// PEM and its key PEM.
-    pub fn leaf(&self, names: &[&str], not_after: i64) -> (String, String) {
-        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-        let mut params = CertificateParams::new(names).unwrap();
+    /// A certificate for `name` with `days` left.
+    pub fn pair(&self, name: &str, days: i64) -> Pair {
+        let not_after = now() + days * DAY;
+        let mut params = CertificateParams::new(vec![name.to_string()]).unwrap();
         let at = |secs| time::OffsetDateTime::from_unix_timestamp(secs).unwrap();
         params.not_before = at(not_after.min(now()) - 100 * DAY);
         params.not_after = at(not_after);
         let key = KeyPair::generate().unwrap();
         let cert = params.signed_by(&key, &self.issuer).unwrap();
-        (cert.pem(), key.serialize_pem())
-    }
-
-    /// A checked pair for `name` with `days` left.
-    pub fn pair(&self, name: &str, days: i64) -> Pem {
-        let (chain, key) = self.leaf(&[name], now() + days * DAY);
-        checked(format!("{chain}\n{key}"), name).unwrap()
-    }
-
-    /// Signs a CSR (DER) as a CA would: a certificate of `days`, when the CSR
-    /// is well formed and asks for exactly `name`.
-    pub fn sign_csr(&self, der: &[u8], name: &str, days: i64) -> Result<String, String> {
-        let mut csr = rcgen::CertificateSigningRequestParams::from_der(&der.into())
-            .map_err(|e| format!("bad CSR: {e}"))?;
-        let names: Vec<String> = csr
-            .params
-            .subject_alt_names
-            .iter()
-            .map(|san| match san {
-                rcgen::SanType::DnsName(dns) => dns.as_str().to_string(),
-                other => format!("{other:?}"),
-            })
-            .collect();
-        if names != [name] {
-            return Err(format!("the CSR asks for {names:?}, not {name}"));
+        Pair {
+            text: format!("{}\n{}", cert.pem(), key.serialize_pem()),
+            der: cert.der().to_vec(),
+            not_after,
         }
-        csr.params.not_after =
-            time::OffsetDateTime::from_unix_timestamp(now() + days * DAY).unwrap();
-        let cert = csr.signed_by(&self.issuer).map_err(|e| e.to_string())?;
-        Ok(cert.pem())
+    }
+
+    /// The same, stored in the data folder as wstack stores it.
+    pub fn stored(&self, data_dir: &Path, name: &str, days: i64) -> Pair {
+        let pair = self.pair(name, days);
+        let read = Certificate::read(pair.text.clone(), name).unwrap();
+        super::cert::store(data_dir, name)
+            .keep_certificate(&read)
+            .unwrap();
+        pair
     }
 }
 
@@ -112,15 +104,9 @@ pub async fn connect(
         .map_err(|e| e.to_string())
 }
 
-/// What the certificate the server at `addr` presents for `name` covers and
-/// until when, or why the handshake failed (a certificate of another CA or
-/// another name, none).
-pub async fn handshake(addr: SocketAddr, name: &str, ca_pem: &str) -> Result<CertInfo, String> {
+/// The certificate the server at `addr` presents for `name`, or why the
+/// handshake failed (a certificate of another CA or another name, none).
+pub async fn handshake(addr: SocketAddr, name: &str, ca_pem: &str) -> Result<Vec<u8>, String> {
     let stream = connect(addr, name, ca_pem).await?;
-    let leaf = stream.get_ref().1.peer_certificates().unwrap()[0].clone();
-    let pem = format!(
-        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &leaf)
-    );
-    super::cert::cert_info(&pem)
+    Ok(stream.get_ref().1.peer_certificates().unwrap()[0].to_vec())
 }

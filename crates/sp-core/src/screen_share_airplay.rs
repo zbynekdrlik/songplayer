@@ -3,8 +3,8 @@
 //!
 //! - `airplay_enabled`: only `"true"` (trimmed, any case) is ON; unset,
 //!   blank or anything else OFF. Stored lower case.
-//! - `airplay_name`: the name the phone lists ("SongPlayer" when blank),
-//!   1..=40 characters, printable, no `"` or `\`, not starting with `-`
+//! - `airplay_name`: the name the phone lists (blank: "SongPlayer" and the
+//!   node's name, "SongPlayer SNV"), 1..=40 characters, printable, no `"` or `\`, not starting with `-`
 //!   (it is one argument of the receiver's command line, which reads a
 //!   leading `-` as its next option, and a DNS-SD instance name).
 //! - `airplay_pin`: the four digits the phone asks for at its first
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 pub const SETTING_AIRPLAY_ENABLED: &str = "airplay_enabled";
 pub const SETTING_AIRPLAY_NAME: &str = "airplay_name";
 pub const SETTING_AIRPLAY_PIN: &str = "airplay_pin";
-/// The name when none is set.
+/// The name when neither it nor the node's is set.
 pub const DEFAULT_AIRPLAY_NAME: &str = "SongPlayer";
 /// The longest name, characters.
 pub const MAX_NAME_CHARS: usize = 40;
@@ -30,12 +30,16 @@ pub fn enabled(stored: Option<&str>) -> bool {
     stored.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
-/// The name the receiver announces.
-pub fn name(stored: Option<&str>) -> String {
-    match stored.map(str::trim) {
-        Some(n) if !n.is_empty() => n.to_string(),
-        _ => DEFAULT_AIRPLAY_NAME.to_string(),
-    }
+/// The name the receiver announces: the stored one, else "SongPlayer" and the
+/// node's own name (`node_name`) in capitals.
+pub fn name(stored: Option<&str>, node: Option<&str>) -> String {
+    let given = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+    given(stored)
+        .or_else(|| {
+            let named = format!("{DEFAULT_AIRPLAY_NAME} {}", given(node)?.to_uppercase());
+            valid_name(&named).then_some(named)
+        })
+        .unwrap_or_else(|| DEFAULT_AIRPLAY_NAME.to_string())
 }
 
 /// A stored PIN that is four digits, else `None` (the server makes one).
