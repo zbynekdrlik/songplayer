@@ -824,9 +824,8 @@ function Add-ProdPcLegEntryReview {
 # 409, dstack#609: none or exactly its two rules for Arena's mDNS) or
 # "dstack Dante leg" (issue 322, dstack#264, dstack's
 # tools/windows/dante-leg.ps1: the generic filter, the same on every PC),
-# which holds by display name exactly one of dstack's rule sets (issue 401:
-# the 12 of v0.6.295+, or the 10 made before it until dstack re-applies its
-# script on every PC), every one enabled Block, each bound to the Dante leg
+# which holds by display name exactly its 12 rules (issues 401, 409), every
+# one enabled Block, each bound to the Dante leg
 # (InterfaceAlias Dante70) alone, none naming the app's exe (MediaPlayer.exe,
 # or SongPlayer.exe before issue 361). The per-box group of dstack#155 is no
 # longer accepted (issue 322: every PC moved): an enabled Block rule of it is

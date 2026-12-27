@@ -17,7 +17,7 @@ use super::*;
 /// A production box: IoT Enterprise LTSC, Defender real-time off,
 /// resolume-snv's two networks as dstack set them up (#255 item D) and,
 /// since it has a Dante leg (#340), the firewall on dstack's standard
-/// (every profile on, Allow both ways, the group's 10 rules).
+/// (every profile on, Allow both ways, the group's 12 rules).
 fn production() -> EnvFacts {
     EnvFacts {
         edition_id: Some("IoTEnterpriseS".to_string()),
