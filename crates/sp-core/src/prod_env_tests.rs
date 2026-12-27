@@ -359,7 +359,7 @@ fn the_status_serializes_every_field_by_name() {
                     null,
                     {"inbound": 4, "outbound": 2},
                 ],
-                "dante_leg_group_rules": 10,
+                "dante_leg_group_rules": 12,
                 "block_rules_outside_group": ["Block X"],
             },
             "audio": {
