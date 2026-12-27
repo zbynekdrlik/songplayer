@@ -389,3 +389,20 @@ def test_pp_expects_its_one_native_dante_output():
     # output, so its post-deploy ASIO gate must expect 1.
     step = _step(_deploy_pp(), "Post-deploy Playwright (PP subset)")
     assert re.search(r'SP_ASIO_OUTPUTS_EXPECTED:\s*"1"', step), step
+
+
+def test_every_job_that_runs_a_script_from_wf_checks_wf_out_itself():
+    # 27.12.2026, run 52137785806: actions/checkout cleans the workspace, so
+    # the E2E job's own checkout removed the wf\\ folder that the deploy job
+    # had made, and no spec ran at PP.
+    jobs = re.split(r"(?m)^  (?=[a-z0-9-]+:\n    name: )", _deploy_pp())[1:]
+    users = [job for job in jobs if "GITHUB_WORKSPACE\\wf\\scripts" in job]
+    assert len(users) == 2, [job.split(":", 1)[0] for job in jobs]
+    for job in users:
+        name = job.split(":", 1)[0]
+        assert "          path: wf\n" in job, name
+        checkout = job.index("          path: wf\n")
+        assert job.rindex("actions/checkout@v4") < checkout, name
+        assert checkout < job.index("GITHUB_WORKSPACE\\wf\\scripts"), name
+        for script in set(re.findall(r"wf\\scripts\\([\w-]+\.\w+)", job)):
+            assert f"            scripts/{script}\n" in job[checkout:], (name, script)
