@@ -1,4 +1,4 @@
-# Cloudflare Access — `sp.newlevel.media` (public SongPlayer dashboard)
+# Cloudflare Access — `spsnv.newlevel.media`, `sppp.newlevel.media` (public SongPlayer dashboard)
 
 The public dashboard is published through a Cloudflare Tunnel from `win-resolume`
 (see the `win-resolume-ops` skill's tunnel section). The tunnel does **no
@@ -9,7 +9,10 @@ any request reaches the origin. The LAN path (`http://10.77.9.21:8920`,
 
 Issue: zbynekdrlik/songplayer#155.
 
-## What exists (created 2026-09-14, idempotent)
+## The old name `sp.newlevel.media` (created 2026-09-14)
+
+Nothing uses it since the node exchange moved to `spsnv` (#404); airuleset takes
+it away (airuleset#1489). The policy below was the model for the two names after it.
 
 | Object | Value |
 |---|---|
@@ -31,12 +34,14 @@ the GET call in "Add or remove an allowed e-mail" below).
 
 ## spsnv / sppp — the per-site names (9.10.2026, songplayer #229)
 
-The owner's naming, like `streamsnv` / `streampp`. `sp.newlevel.media` stays: PP's
-peer exchange reaches SNV through it with a service token.
+The owner's naming, like `streamsnv` / `streampp`. PP's peer exchange reaches SNV
+through `spsnv.newlevel.media/api/v1/peer`: an Access app of its own
+(`cd587758-951a-4923-b51f-4de2fc7dace9`) that takes the service token
+`songplayer-pp-peer · claude`, and nothing outside that path.
 
 | Hostname | Tunnel | Connector | Origin | Access app |
 |---|---|---|---|---|
-| `spsnv.newlevel.media` | `sp-player` `0242c8d3-aa90-43e9-bbe3-897f53f86d03` (the one `sp.newlevel.media` uses) | win-resolume service `Cloudflared` | `http://localhost:8920` | `f60304f6-ccc1-440b-9330-78a23314b493` |
+| `spsnv.newlevel.media` | `sp-player` `0242c8d3-aa90-43e9-bbe3-897f53f86d03` (the one the old name uses) | win-resolume service `Cloudflared` | `http://localhost:8920` | `f60304f6-ccc1-440b-9330-78a23314b493` |
 | `sppp.newlevel.media` | `sp-player-pp` `72c060fd-bff8-4470-90cc-d55be2296f83` (created 9.10.2026) | resolume-pp service `Cloudflared` (winget `Cloudflare.cloudflared`, `C:\Program Files (x86)\cloudflared`; token in `C:\ProgramData\cloudflared_tunnel_token.txt`, `--protocol http2` like SNV) | `http://localhost:8920` | `d8ca9d07-a044-4167-9e2a-7862f45aeb82` |
 
 Both Access apps copy `sp.newlevel.media`'s settings and its policy's
@@ -59,7 +64,7 @@ into a shell variable and trim whitespace:
 ```bash
 CF=$(tr -d '[:space:]' < ~/.secrets/cloudflare-newlevel-access)
 ACC=8f3efbc0edbe05bd6fdcab10cd63876a
-APP=0561e037-7321-4347-8930-e7b0cfeed7eb
+APP=f60304f6-ccc1-440b-9330-78a23314b493   # spsnv; sppp: d8ca9d07-a044-4167-9e2a-7862f45aeb82
 ```
 
 Verify the token works with the capability probe (never `/user/tokens/verify` —
@@ -76,9 +81,12 @@ The policy's `include` list is the allowlist. To change who can log in, read the
 current policy, edit the `include` array, and PUT it back:
 
 ```bash
-# Read the current policy
+# The app's one policy, and its current content
+POLICY=$(curl -s -H "Authorization: Bearer $CF" \
+  "https://api.cloudflare.com/client/v4/accounts/$ACC/access/apps/$APP/policies" \
+  | jq -r '.result[0].id')
 curl -s -H "Authorization: Bearer $CF" \
-  "https://api.cloudflare.com/client/v4/accounts/$ACC/access/apps/$APP/policies/131644e6-20a5-4917-a465-8f5774491692" \
+  "https://api.cloudflare.com/client/v4/accounts/$ACC/access/apps/$APP/policies/$POLICY" \
   | jq '.result'
 
 # PUT the updated policy (keep name/decision/precedence; replace the include list)
@@ -93,7 +101,7 @@ curl -s -X PUT -H "Authorization: Bearer $CF" -H "Content-Type: application/json
       { "email": { "email": "owner-3@example.com" } }
     ]
   }' \
-  "https://api.cloudflare.com/client/v4/accounts/$ACC/access/apps/$APP/policies/131644e6-20a5-4917-a465-8f5774491692" \
+  "https://api.cloudflare.com/client/v4/accounts/$ACC/access/apps/$APP/policies/$POLICY" \
   | jq '{success, errors}'
 ```
 
@@ -109,9 +117,11 @@ per-e-mail entries here — the point of the ticket is per-person control.
 ## Verify
 
 ```bash
-# Public hostname must 302 to the Access login (no dashboard bytes):
-curl -sI https://sp.newlevel.media/            | grep -iE '^HTTP|^location'
-curl -sI https://sp.newlevel.media/api/v1/status | grep -iE '^HTTP|^location'
+# Through a Cloudflare address: 302 to the Access login (no dashboard bytes).
+# Without --resolve the church LAN's DNS leads the name to the box: 200.
+CFIP=$(dig +short A spsnv.newlevel.media @1.1.1.1 | head -1)
+curl -sI --resolve "spsnv.newlevel.media:443:$CFIP" https://spsnv.newlevel.media/ | grep -iE '^HTTP|^location'
+curl -sI --resolve "spsnv.newlevel.media:443:$CFIP" https://spsnv.newlevel.media/api/v1/status | grep -iE '^HTTP|^location'
 
 # LAN path must still be 200 (run on win-resolume, read-only):
 #   Invoke-WebRequest http://127.0.0.1:8920/api/v1/status  -> 200
@@ -123,30 +133,11 @@ live WebSocket (`/api/v1/ws`) both work.
 
 ## Rollback — remove Access, reopen the hostname
 
-Deleting the application removes its policy too and returns `sp.newlevel.media`
+Deleting the application removes its policy too and returns its name
 to its previous open state:
 
 ```bash
 curl -s -X DELETE -H "Authorization: Bearer $CF" \
   "https://api.cloudflare.com/client/v4/accounts/$ACC/access/apps/$APP" \
   | jq '{success, errors}'
-```
-
-## Future: service token for automated public-hostname checks (NOT created now)
-
-E2E / monitoring that must hit the **public** hostname through Access needs a
-Cloudflare Access **service token** (a client-id/secret pair sent as
-`CF-Access-Client-Id` / `CF-Access-Client-Secret` headers), plus a second policy
-with `decision: non_identity` (or `service_auth`) that includes that service
-token. This is intentionally **not created yet** — current CI/monitoring hits the
-box over the LAN (`http://127.0.0.1:8920` / `10.77.9.21:8920`), which bypasses
-Access entirely, so no public-hostname machine credential is needed. Create one
-only if a future check must go through the public URL:
-
-```bash
-# 1. Mint a service token (secret shown ONCE — persist it via the secret channel,
-#    never commit it):
-#    POST /accounts/$ACC/access/service_tokens  { "name": "songplayer-monitor · claude" }
-# 2. Add a second policy to the app that includes it:
-#    include: [ { "service_token": { "token_id": "<id>" } } ], decision: non_identity
 ```

@@ -52,7 +52,7 @@ use super::stored;
 use super::view::Eyes;
 use crate::audio_host::restart::after_host_end;
 use crate::background_hold::{self, Job};
-use crate::presentation::web_address::{AddressError, Network, check};
+use crate::presentation::web_address::{AddressError, Network, check, local_program};
 use crate::video_upgrade::disk::free_bytes;
 
 /// A host that says nothing for this long hangs.
@@ -397,21 +397,32 @@ enum Done {
         page: Page,
         url: String,
         result: Result<String, Failure>,
+        /// The port of the program on this PC that `url` names.
+        local: Option<u16>,
     },
     /// With [`Pages::read_begins`].
     Stored(u64, Option<std::collections::BTreeMap<i64, WebPage>>),
 }
 
 async fn checked(page: Page, url: String, network: &dyn Network) -> Done {
+    let mut local = None;
     let result = match check(&url, network).await {
-        Ok(url) => Ok(url.to_string()),
+        Ok(url) => {
+            local = local_program(&url);
+            Ok(url.to_string())
+        }
         Err(AddressError::Refused(why)) => Err(Failure::Address(why)),
         Err(e @ AddressError::Own(_)) => {
             warn!(page = page.id, %e, "web host: an address could not be checked - not opened");
             Err(Failure::Unchecked)
         }
     };
-    Done::Checked { page, url, result }
+    Done::Checked {
+        page,
+        url,
+        result,
+        local,
+    }
 }
 
 async fn stored_pages(pool: &SqlitePool, began: u64) -> Done {
@@ -477,7 +488,16 @@ impl<W: AsyncWrite + Unpin, P: Process> Session<'_, W, P> {
 
     async fn done(&mut self, done: Done) -> Result<(), String> {
         match done {
-            Done::Checked { page, url, result } => {
+            Done::Checked {
+                page,
+                url,
+                result,
+                local,
+            } => {
+                if let Some(port) = local {
+                    info!(page = page.id, port, "web host: a page of a program here");
+                    self.proxy.let_in(port);
+                }
                 if let Err(why) = &result {
                     warn!(
                         page = page.id,

@@ -3,14 +3,18 @@
 //! PC's own addresses, not through a name that resolves to one of them.
 //! Link-local addresses are refused too.
 //!
+//! One exception: a program of the crew on this PC (a quiz, a timer), when the
+//! page's own address names it outright ([`local_program`]).
+//!
 //! Asked when a page is saved and each time it is opened. A name can lead
 //! elsewhere later, so the page host's proxy (`web_host::proxy`) asks [`find`]
 //! at every connection and dials only the addresses that were judged.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use reqwest::Url;
+use sp_core::config::DEFAULT_API_PORT;
 use sp_core::web_page::WebPageError;
 use tokio::net::TcpStream;
 
@@ -56,8 +60,27 @@ pub enum AddressError {
     Own(std::io::Error),
 }
 
+/// This PC, where `host` says so outright: `127.0.0.1` or `localhost`, no
+/// other spelling and no name that only leads here.
+pub fn outright(host: &str) -> Option<Vec<IpAddr>> {
+    let v4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    match host.to_ascii_lowercase().as_str() {
+        "127.0.0.1" => Some(vec![v4]),
+        "localhost" => Some(vec![v4, IpAddr::V6(Ipv6Addr::LOCALHOST)]),
+        _ => None,
+    }
+}
+
+/// The port of a program on this PC that `url` names outright. Never a
+/// service's port (below 1024, or none written) nor SongPlayer's.
+pub fn local_program(url: &Url) -> Option<u16> {
+    outright(url.host_str()?)?;
+    url.port()
+        .filter(|port| *port >= 1024 && *port != DEFAULT_API_PORT)
+}
+
 /// `address` as a browser reads it, when it leads to a web server that is
-/// not this PC.
+/// not this PC, or to a [`local_program`].
 pub async fn check(address: &str, network: &dyn Network) -> Result<Url, AddressError> {
     let refused = |why| Err(AddressError::Refused(why));
     let Ok(url) = Url::parse(address) else {
@@ -71,7 +94,9 @@ pub async fn check(address: &str, network: &dyn Network) -> Result<Url, AddressE
     };
     // The parser has already written every spelling of an IPv4 address
     // (0x7f.1, 2130706433) as four numbers, and IPv6 in brackets.
-    find(host, network).await?;
+    if local_program(&url).is_none() {
+        find(host, network).await?;
+    }
     Ok(url)
 }
 

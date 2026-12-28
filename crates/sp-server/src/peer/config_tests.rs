@@ -17,7 +17,7 @@ const CF_SECRET: &str = "cf-secret-example";
 fn peer(name: &str) -> PeerConfig {
     PeerConfig {
         name: name.into(),
-        base_url: "https://sp.newlevel.media".into(),
+        base_url: "https://spsnv.newlevel.media".into(),
         key: KEY.into(),
         cf_client_id: Some("client-id.access".into()),
         cf_client_secret: Some(CF_SECRET.into()),
@@ -121,7 +121,7 @@ fn a_serving_key_has_at_least_32_characters() {
 
 #[test]
 fn a_base_url_is_http_or_https_with_a_host() {
-    assert!(valid_base_url("https://sp.newlevel.media"));
+    assert!(valid_base_url("https://spsnv.newlevel.media"));
     assert!(valid_base_url("http://10.77.9.201:8920"));
     assert!(valid_base_url("https://host/sub/"));
     assert!(!valid_base_url("ftp://host"));
@@ -138,7 +138,7 @@ fn a_base_url_is_http_or_https_with_a_host() {
 fn a_base_url_never_carries_a_password() {
     assert!(!valid_base_url("https://u:p@host"));
     assert!(!valid_base_url("http://user@10.77.9.201:8920"));
-    assert!(valid_base_url("https://sp.newlevel.media"));
+    assert!(valid_base_url("https://spsnv.newlevel.media"));
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn every_peer_list_rule_is_enforced() {
         ..peer("snv")
     };
     let bad_url = PeerConfig {
-        base_url: "sp.newlevel.media".into(),
+        base_url: "spsnv.newlevel.media".into(),
         ..peer("snv")
     };
     let short_key = PeerConfig {
@@ -260,7 +260,7 @@ fn shown_peers_masks_each_peers_secrets() {
         "snv's cf secret reads as the mask"
     );
     assert_eq!(back[0].cf_client_id.as_deref(), Some("client-id.access"));
-    assert_eq!(back[0].base_url, "https://sp.newlevel.media");
+    assert_eq!(back[0].base_url, "https://spsnv.newlevel.media");
     assert!(back[1].key == MASK, "rig's key reads as the mask");
     assert_eq!(back[1].cf_client_secret, None);
     assert_eq!(back[2].key, "", "an empty key stays empty");

@@ -9,11 +9,14 @@
 //! the check. What the browser sends is not kept or logged but for the names
 //! of refused servers.
 //!
+//! A program on this PC is reached only where a page's own address named it
+//! ([`Proxy::let_in`]), by that spelling and that port.
+//!
 //! It listens on loopback, only while a host runs, and serves only the
 //! processes of that host ([`Guests`]). WebRTC's own media
 //! (UDP) does not go through a proxy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -36,7 +39,7 @@ use tokio::time::{sleep, timeout};
 use tracing::{debug, warn};
 
 use super::pages::Failure;
-use crate::presentation::web_address::{AddressError, Network, find};
+use crate::presentation::web_address::{AddressError, Network, find, outright};
 
 /// How long a server may take to answer the first call.
 const DIAL_WAITS: Duration = Duration::from_secs(10);
@@ -78,6 +81,8 @@ struct Way {
     stranger: AtomicBool,
     /// Why a server (`name:port`) could not be reached the last time.
     failed: Mutex<HashMap<String, Failure>>,
+    /// Ports of this PC that a page's own address named.
+    local: Mutex<HashSet<u16>>,
     /// Closed when the proxy is gone.
     gone: watch::Receiver<()>,
 }
@@ -99,6 +104,7 @@ impl Proxy {
             guests,
             stranger: AtomicBool::new(false),
             failed: Mutex::default(),
+            local: Mutex::default(),
             gone,
         });
         way.spawn(listen(listener, way.clone()));
@@ -111,6 +117,11 @@ impl Proxy {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// From now on the browser reaches the program on this PC's `port`.
+    pub fn let_in(&self, port: u16) {
+        self.way.local().insert(port);
     }
 
     /// Why a page of `server` (`name:port`) did not load, when the browser
@@ -377,9 +388,23 @@ impl Way {
         self.failed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A connection to `host`, unless it is this PC.
+    fn local(&self) -> std::sync::MutexGuard<'_, HashSet<u16>> {
+        self.local.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where `host` is: not this PC, but for a port that was let in.
+    async fn find(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, AddressError> {
+        if let Some(here) = outright(host)
+            && self.local().contains(&port)
+        {
+            return Ok(here);
+        }
+        find(host, self.network).await
+    }
+
+    /// A connection to `host`, unless it may not be reached.
     async fn reach(&self, host: &str, port: u16) -> Option<TcpStream> {
-        let result = match find(host, self.network).await {
+        let result = match self.find(host, port).await {
             Ok(found) => self.dial(&found, port).await,
             Err(AddressError::Refused(why)) => Err(Failure::Address(why)),
             Err(e @ AddressError::Own(_)) => {

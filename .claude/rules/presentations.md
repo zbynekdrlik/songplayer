@@ -266,7 +266,7 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
 - `manifest.webmanifest` is linked `crossorigin="use-credentials"`: behind
   Cloudflare Access a cookie-less manifest fetch gets the login page.
 - A service worker needs a secure context: it registers on https
-  (sp.newlevel.media) and on localhost (the app window, the mock E2E),
+  (spsnv.newlevel.media) and on localhost (the app window, the mock E2E),
   never on `http://resolume-snv:8920`. The registration failure is caught.
 - `e2e/presentations.spec.ts`: a page `fetch` POST to `/share-target`
   answered by the worker (`opaqueredirect`), then the banner.
@@ -328,6 +328,11 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   give the browser another way (a bypass list, a check before its own lookup):
   WebSockets pass every CEF request callback. WebRTC's UDP does not use it.
   It serves only processes of the host's Job object.
+- A page of a program on the same PC (PP's quiz, `http://127.0.0.1:8777/live`)
+  is taken only when its own address says `127.0.0.1` or `localhost` with a port
+  from 1024, never 8920 (`web_address::local_program`). The proxy then lets
+  exactly that port in until the host ends. Never widen it to names or to the
+  PC's LAN addresses: a foreign page could lead there.
 - `sp-web-host/lib/libcef.lib` belongs to the pin in `sp_web::bundle`: a new
   pin needs its own copy (`web-host.yml` compares them).
   `cef-pin.yml` compares the pin with OBS's newest release every month and

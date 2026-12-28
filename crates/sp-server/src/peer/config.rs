@@ -32,7 +32,7 @@ pub const MAX_NAME_LEN: usize = 32;
 pub struct PeerConfig {
     /// The peer's `node_name` (`snv`).
     pub name: String,
-    /// The peer's SongPlayer, e.g. `https://sp.newlevel.media`.
+    /// The peer's SongPlayer, e.g. `https://spsnv.newlevel.media`.
     pub base_url: String,
     /// The peer's `peer_api_key`, sent as `X-SP-Peer-Key`.
     #[serde(default)]

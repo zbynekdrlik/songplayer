@@ -652,7 +652,7 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
 - `manifest.webmanifest` is linked `crossorigin="use-credentials"`: behind
   Cloudflare Access a cookie-less manifest fetch gets the login page.
 - A service worker needs a secure context: it registers on https
-  (sp.newlevel.media) and on localhost (the app window, the mock E2E),
+  (spsnv.newlevel.media) and on localhost (the app window, the mock E2E),
   never on `http://resolume-snv:8920`. The registration failure is caught.
 - `e2e/presentations.spec.ts`: a page `fetch` POST to `/share-target`
   answered by the worker (`opaqueredirect`), then the banner.

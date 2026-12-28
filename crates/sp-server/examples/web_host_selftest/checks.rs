@@ -136,11 +136,15 @@ impl Test {
 
     /// Add a page to the presentation: its item and its id.
     async fn add(&self, url: &str) -> Result<(i64, i64), String> {
-        let page = WebPage {
+        self.add_page(&WebPage {
             url: url.to_string(),
             ..WebPage::default()
-        };
-        let added = store::add_web_page(&self.pool, self.presentation, "t", &page, 0).await;
+        })
+        .await
+    }
+
+    async fn add_page(&self, page: &WebPage) -> Result<(i64, i64), String> {
+        let added = store::add_web_page(&self.pool, self.presentation, "t", page, 0).await;
         let (item, _) = added.map_err(|e| e.to_string())?;
         let found = stored::of_item(&self.pool, self.presentation, item).await;
         let (id, _) = found.map_err(|e| e.to_string())?.ok_or("no page")?;
@@ -160,11 +164,19 @@ impl Test {
 
     /// Show a page and wait until it is there.
     async fn open(&mut self, url: &str) -> Result<(i64, i64, Arc<Feed>), String> {
-        let (item, id) = self.add(url).await?;
+        self.open_page(&WebPage {
+            url: url.to_string(),
+            ..WebPage::default()
+        })
+        .await
+    }
+
+    async fn open_page(&mut self, page: &WebPage) -> Result<(i64, i64, Arc<Feed>), String> {
+        let (item, id) = self.add_page(page).await?;
         let feed = self.show(item).await?;
         let ready = |p: &PageStatus| matches!(p.state, State::Ready { .. });
         let (ok, state) = self.state(id, ready).await;
-        self.check(&format!("a page is there: {url}"), ok, state);
+        self.check(&format!("a page is there: {}", page.url), ok, state);
         if !ok {
             return Err(self.failed.join("; "));
         }
@@ -459,8 +471,16 @@ impl Test {
     /// That is told by the page's own count of what it drew, so it holds only
     /// while Chromium hands over every picture drawn. A busy runner's does not
     /// (487 drawn, 392 came): such a play says nothing, and there is another.
+    /// The page is small, so that a runner without a graphics card keeps up: at
+    /// 1920x1080 two runs in a row had no play that said anything (28.12.2026).
     async fn even(&mut self) -> Result<(), String> {
-        let (.., feed) = self.open(&self.url("page.test", "/count")).await?;
+        let page = WebPage {
+            url: self.url("page.test", "/count"),
+            width: 640,
+            height: 360,
+            ..WebPage::default()
+        };
+        let (.., feed) = self.open_page(&page).await?;
         sleep(Duration::from_secs(3)).await;
         for left in (0..3).rev() {
             if self.even_play(feed.clone(), left == 0).await? {
@@ -683,6 +703,16 @@ impl Test {
             self.refused(&format!("a redirect to {host} is refused"), &url, this_pc)
                 .await?;
         }
+        // A program on this PC, named outright by a page's own address.
+        self.server.said.clear();
+        self.open(&self.url("127.0.0.1", "/form")).await?;
+        let host = json!(format!("127.0.0.1:{}", self.server.port));
+        self.said("a program on this PC is shown", "host", host)
+            .await;
+        let url = self.url("127.0.0.1", &to("127.0.0.1"));
+        self.refused("its redirect to another port is refused", &url, this_pc)
+            .await?;
+
         // The name leads to this PC only when the browser looks.
         let url = format!("http://rebind.test:{trap}/");
         self.refused("a name that changes its mind is refused", &url, |_| true)

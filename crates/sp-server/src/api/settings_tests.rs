@@ -45,7 +45,7 @@ const SECRETS: &[(&str, &str)] = &[
 fn snv() -> PeerConfig {
     PeerConfig {
         name: "snv".into(),
-        base_url: "https://sp.newlevel.media".into(),
+        base_url: "https://spsnv.newlevel.media".into(),
         key: KEY.into(),
         cf_client_id: Some("client-id.access".into()),
         cf_client_secret: Some(CF_SECRET.into()),
@@ -159,7 +159,7 @@ async fn the_peers_list_shows_each_peers_secrets_masked() {
     let peers: Vec<PeerConfig> = serde_json::from_str(&all[SETTING_PEERS]).unwrap();
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0].name, "snv");
-    assert_eq!(peers[0].base_url, "https://sp.newlevel.media");
+    assert_eq!(peers[0].base_url, "https://spsnv.newlevel.media");
     assert!(
         peers[0].key == SECRET_MASK,
         "the peer key reads as the mask"

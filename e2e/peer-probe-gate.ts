@@ -5,7 +5,7 @@
  *
  * - `peerSetupFailures`: PP's own identity (`node_name` `pp`, read from PP's
  *   own DB, which no deploy writes) and its peer `snv`, read through
- *   `https://sp.newlevel.media` with a Cloudflare Access service token
+ *   `https://spsnv.newlevel.media` with a Cloudflare Access service token
  *   (`GET /api/v1/exchange/status`).
  * - `probeFailures`: PP's live read of that peer's catalog
  *   (`POST /api/v1/exchange/probe`).
