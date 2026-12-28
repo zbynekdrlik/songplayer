@@ -113,8 +113,8 @@ pub struct ProgramResponse {
     /// program and nothing receives `SP-program` (`null` otherwise, and
     /// before the sender polled its receivers); #279: else that NDI's
     /// picture does not come back from the graphics card (`ndi.stale`);
-    /// #305 item 3: else `ndi.discoverable`'s: "SP-program not discoverable on the network",
-    /// or (#357) "SP-program listed on the Dante network".
+    /// #305 item 3: else `ndi.discoverable`'s: "SP-program not discoverable
+    /// on the network", or (#357) "SP-program listed on the Dante network".
     pub degraded_reason: Option<&'static str>,
     /// #233: every audio output, in list order.
     pub outputs: Vec<OutputStatus>,

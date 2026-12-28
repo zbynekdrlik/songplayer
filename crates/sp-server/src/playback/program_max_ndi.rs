@@ -131,11 +131,11 @@ impl<G: MaxGpu> MaxWorker<'_, G> {
     /// it is on or its backoff runs. Nothing without a compositor. A device
     /// lost at the enable is lost here (`lose_device`: the compositor goes):
     /// `building` (the compositor was built for this boundary) as a loss
-    /// while building, which waits the backoff; else as a loss a compose finds, rebuilt at the next job
-    /// unless nothing went out since the last loss (review round 6). Returns
-    /// that loss and the line the pass's log wrote (its state and the
-    /// boundaries held back): the log is observed at every boundary that
-    /// holds a compositor.
+    /// while building, which waits the backoff; else as a loss a compose
+    /// finds, rebuilt at the next job unless nothing went out since the last
+    /// loss (review round 6). Returns that loss and the line the pass's log
+    /// wrote (its state and the boundaries held back): the log is observed at
+    /// every boundary that holds a compositor.
     fn ndi_pass(
         &mut self,
         building: bool,

@@ -28,8 +28,8 @@
 //! width (`sp_core::fit::fill_width`; a 4:3 picture is cropped top and
 //! bottom, never pillarboxed — Arena's Fill would carry the bars onto the
 //! wall). The `SP-program` sender and NDI `SP-program` carry the FHD
-//! program: [`FHD_FIT`] keeps `sp_core::fit::aspect_fit`. A cropped picture's quad covers
-//! the part of the target inside it, and its texture coordinates
+//! program: [`FHD_FIT`] keeps `sp_core::fit::aspect_fit`. A cropped picture's
+//! quad covers the part of the target inside it, and its texture coordinates
 //! ([`Layer::uv_rect`]) show the part of the picture that lands there.
 //!
 //! #392 gap 3: a presentation item's picture carries its own mode

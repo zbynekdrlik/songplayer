@@ -25,7 +25,8 @@
 //! 400.
 //!
 //! axum answers a body that is not JSON (400), a field of the wrong type
-//! (`seconds` not a whole number, `resident` or `probe` not a bool: 422), or not `application/json` (415) before this handler runs.
+//! (`seconds` not a whole number, `resident` or `probe` not a bool: 422), or
+//! not `application/json` (415) before this handler runs.
 
 use axum::Json;
 use axum::extract::State;

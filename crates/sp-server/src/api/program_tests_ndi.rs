@@ -51,7 +51,8 @@ async fn get_program_reports_the_ndi_block() {
         "the start: nothing read back"
     );
 
-    // The readback, as the threads report it: a repeat, a readback with its pass, a picture past the depth and a late one.
+    // The readback, as the threads report it: a repeat, a readback with its
+    // pass, a picture past the depth and a late one.
     let max = state.program_bus.max().clone();
     max.ndi.record_boundary(1, true);
     max.ndi.record_readback(1_700, Some(450));

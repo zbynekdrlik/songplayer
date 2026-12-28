@@ -241,8 +241,9 @@ fn serve_waits_after_the_vban_hand_off_and_before_the_ndi_submit() {
     assert_eq!(max.video.status(v).waits, 1);
 }
 
-/// #279 P1b: with MAX off the compositor still paces (a fresh grid), but no Spout output goes out for Arena to read: the
-/// video side never waits. With MAX on it waits as before.
+/// #279 P1b: with MAX off the compositor still paces (a fresh grid), but no
+/// Spout output goes out for Arena to read: the video side never waits. With
+/// MAX on it waits as before.
 #[test]
 fn with_max_off_the_video_side_never_waits_for_arena() {
     let backend = Arc::new(MockNdiBackend::new());

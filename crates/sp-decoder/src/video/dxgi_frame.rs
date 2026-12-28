@@ -102,8 +102,8 @@ fn surface_texture(
 /// `producer`'s ring as a `width`×`height` picture, wrapped the way a DXVA
 /// decoder wraps its output (`MFCreateDXGISurfaceBuffer` of that
 /// subresource in an `MFCreateSample` sample): the same `DxgiSurface::of` +
-/// `DxgiSurface::copy_into` a GPU-resident reader's picture takes. For the Windows CI test of the path (no GPU decoder there); not for
-/// production.
+/// `DxgiSurface::copy_into` a GPU-resident reader's picture takes. For the
+/// Windows CI test of the path (no GPU decoder there); not for production.
 #[doc(hidden)]
 pub fn copy_texture_as_decoded_sample(
     producer: &ProducerGpu,

@@ -1962,10 +1962,10 @@ juddered on the LED wall): a boundary between two source frames shows both.
   DEFAULT is `emit` (a sink that only shows frames sees what it always
   saw). `HandoffSink` puts the blend on `SubmitJob::blend` (an `Arc` bump of
   the next frame, live like any decoder pair).
-- The PROGRAM paints it (`program-transition.md`'s fade machinery, no new
-  kernel): `ProgramOutput::source_picture` = `Canvas::fade(shown, next, w)`
-  (one fused pass on the band pool), MAX = `MaxJob::Fade { from: shown, to:
-  next }` (the GPU's two quads). A transition window ignores the partners.
+- The COMPOSITOR draws it, as it draws a program fade (no new
+  machinery): the boundary's job is `MaxJob::Fade { from: shown, to:
+  next }` (the GPU's two quads, on every target), and NDI reads it
+  back. A transition window ignores the partners.
 - `repeats` still counts the boundaries with no fresh frame (the lock
   rule's 25/30 conversion allowance is unchanged); a blended repeat is no
   longer a frozen picture.

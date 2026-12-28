@@ -562,8 +562,7 @@ failed on them (`36438006665`):
   `MaxWorker::new(&max, gpu)` (it owns a fake compositor that implements
   `Drop`) cannot return `max` in its tail expression while the worker
   is still in scope (it is dropped after the tail is evaluated). Write
-  `drop(worker);` before the tail
-  (`program_output_tests_ndi_switch.rs::switch_with_the_thread_first`).
+  `drop(worker);` before the tail.
 - **A closure that returns an async method's future borrowing the
   closure's own argument is E0515** (#229 follow-up lane, caught by
   reading): `let wait = |why: PeerError| self.after_failed_fetch(.., &why);`
@@ -883,7 +882,7 @@ old real-loop pin that expected `warned: 1`).
 
 **A fix that replaces a field the tests read (#223).** The RED tests must
 compile against both trees, but GREEN deletes the field (`out.fit_plans`
-moved into the new `Canvas`). Add a `#[cfg(test)]` seam METHOD with the
+moved into another struct; both left with #279 P5). Add a `#[cfg(test)]` seam METHOD with the
 GREEN name in RED, returning the old field (`fn fit_plans(&self) -> u64 {
 self.fit_plans }`; a field and a method may share a name), write every test
 against the method, and let GREEN change only its body (`self.canvas.built()`).
@@ -1541,10 +1540,10 @@ other thread is still publishing can flake there. What held up across five revie
 - **A held call proves only what happened BEFORE it** (#210 review round
   1). Holding one call (the NDI send) and reading state while it waits
   shows that step X already ran; it cannot order two steps that BOTH run
-  before the held call (the mix picture was painted before the NDI submit
+  before the held call (the mix picture, then made on the CPU, was painted before the NDI submit
   in either order, so "VBAN before the picture" was an unfalsifiable
   claim). Make such an order structural instead (`serve` = `split` → feed
-  → `submit_video`: the early function cannot reach the later work) and
+  → `submit_ndi`: the early function cannot reach the later work) and
   let the test's name and messages claim only the held point.
 - **Use "must NOT happen yet" windows only in the safe direction.** For
   example, `recv_timeout(200 ms).is_err()` while the gate is held. Correct

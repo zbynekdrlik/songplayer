@@ -193,8 +193,8 @@ pre-roll standby pairs (black + silence) — none of them live, so the cue gate
 HOLDS those boundaries (the outgoing song on program at full level) and the
 fade starts on the first live pair. The wait shows up as
 `cue_wait_boundaries` (~10–11, see B1) and must stay under the 15-boundary
-bound (`cue_timeouts` +0). During the fade `max.compose_us_p99` stays inside
-the slot and `health.coalesced`, `ndi.repeats` and `max.coalesced` do not
+bound (`cue_timeouts` +0). During the fade `max.upload_us_p99` +
+`max.draw_us_p99` stays inside the slot and `health.coalesced`, `ndi.repeats` and `max.coalesced` do not
 rise, for a 300 ms AND a 1 s fade, with 0 late drops.
 
 ## What the operator sees at a cut, and the gate that listens to it (#347)

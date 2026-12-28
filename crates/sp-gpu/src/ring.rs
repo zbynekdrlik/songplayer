@@ -423,9 +423,10 @@ impl GpuFrame {
     }
 
     /// #388 / #392 gap 3: this frame placed by `place` on every target: a
-    /// presentation item's picture decoded GPU-resident, which every target must place as it does the CPU picture of the
-    /// same item (a photo whole, never MAX's fill of its width, #267). The
-    /// same slot and id: a clone, not another picture.
+    /// presentation item's picture decoded GPU-resident, which every target
+    /// must place as it does the CPU picture of the same item (a photo whole,
+    /// never MAX's fill of its width, #267). The same slot and id: a clone,
+    /// not another picture.
     pub fn into_placed(self, place: Place) -> Self {
         GpuFrame(self.0, place, self.2)
     }

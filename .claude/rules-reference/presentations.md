@@ -454,12 +454,9 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   pts (an old 2 h photo has one picture a second). A picture of another
   size or stride crossfades too (#392, SNV walk 15.12.2026: a 1920×1080
   photo into a 1280×720 video cut to the video's dark first picture):
-  `FrameBlend` carries the blended picture's own layout and the compositor draws each side at
-  its own place
-  (`pacer_crossfade_tests.rs`
+  `FrameBlend` carries the blended picture's own layout and the
+  compositor draws each side at its own place (`pacer_crossfade_tests.rs`
   `no_slideshow_and_a_seek_cut_and_another_size_crossfades`,
-  `program_output_tests_fhd.rs`
-  `a_pair_blended_toward_a_picture_of_another_size_fits_it_on_its_own`,
   `program_output_tests_max.rs`
   `a_blend_toward_a_picture_of_another_size_offers_it_in_its_own_layout`;
   #251's next-frame blend keeps its same-size rule); a seek forgets both; `arm_crossfade(0)` holds a bridge and

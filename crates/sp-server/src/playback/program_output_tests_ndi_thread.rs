@@ -3,7 +3,8 @@
 //! goes out with the picture the thread read back for it, whatever MAX's
 //! switch says, and the lines a standing picture logs (#425).
 //!
-//! Wired via `#[cfg(test)] #[path = "program_output_tests_ndi_thread.rs"] mod tests_ndi_thread;`.
+//! Wired via `#[cfg(test)] #[path = "program_output_tests_ndi_thread.rs"] mod
+//! tests_ndi_thread;`.
 
 use std::sync::Arc;
 use std::time::Instant;

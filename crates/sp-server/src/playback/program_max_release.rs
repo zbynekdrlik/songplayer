@@ -11,9 +11,9 @@ use tracing::{info, warn};
 use super::{MaxGpu, MaxWorker};
 
 impl<G: MaxGpu> MaxWorker<'_, G> {
-    /// The thread stops or quiesces: drop both senders (Spout unregisters the names), then
-    /// the compositor, and forget every backoff; the UYVY pass's log says
-    /// off at `now`. The read-back pictures stay in the feed: the
+    /// The thread stops or quiesces: drop both senders (Spout unregisters the
+    /// names), then the compositor, and forget every backoff; the UYVY pass's
+    /// log says off at `now`. The read-back pictures stay in the feed: the
     /// `SP-program` sender may still send the held pair's.
     pub fn release(&mut self, now: Instant) {
         if self.holds_gpu() {

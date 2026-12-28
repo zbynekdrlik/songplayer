@@ -226,7 +226,7 @@ fn a_fade_crossfades_its_audio_and_sends_the_compositor_s_picture() {
 /// the alpha switch is off: the same buffer (its first plane), no copy;
 /// switched on again, UYVA.
 #[test]
-fn with_the_alpha_off_the_readback_goes_out_as_uyva() {
+fn with_the_alpha_off_the_readback_goes_out_as_uyvy() {
     let mut rig = rig();
     let item = Arc::new(ProgramItem::default());
     item.set_ndi_alpha(false);

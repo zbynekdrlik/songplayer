@@ -653,6 +653,9 @@ abandoned 41 ms later and released it). A receiver cannot be fixed, so:
    runs `scripts/spout-quiesce.ps1` first (`ci-workflows.md`). Not limited
    to loopback callers: no route of this API checks its caller, and the
    box's cloudflared tunnel connects from 127.0.0.1 anyway.
+   - NDI stands still too (#279 P5): nothing is composed, so nothing is
+     read back, and `SP-program` keeps its last picture (its audio goes on)
+     until the kill or the resume; `degraded_reason` names it after 1 s.
    - **It expires** (review round 1 of the follow-up;
      `program_max_quiesce.rs`, a child of `program_max.rs`). It holds
      `QUIESCE_EXPIRY` = 60 s from its LAST ask (`Queue::quiesced_until`;
@@ -1823,8 +1826,8 @@ fallback between the two (V60 deletes the row).
   black) with its audio going on. It shows as `ndi.stale`, as
   `degraded_reason` (`READBACK_STALE_REASON`) on `GET /api/v1/program` and
   as one WARN (a `StateLog`, at most one line per 5 s of the timeline), an
-  INFO when it is over. Off Windows and on the CI box no compositor runs, so
-  `stale` is `true` there.
+  INFO when it is over. Off Windows no boundary is served, so
+  `stale` stays `false` there.
 - The p99s are MAX's `Window` (`program_max::Window`, the last 900); a
   Black boundary's constant black is no readback and adds to neither.
 - `NdiFeed` = the core + NDI's telemetry under ONE short lock per call:

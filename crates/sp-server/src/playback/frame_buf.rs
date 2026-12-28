@@ -68,10 +68,11 @@ impl SharedFrame {
     }
 
     /// #392 gap 3: a presentation item's picture (`Part::place`), placed by
-    /// its mode on every target (`Nv12Picture::place`): whole (#388: a photo, whose import no longer pads it to 16:9,
-    /// stays pillarboxed on the wall, never cropped by MAX's fill of its
-    /// width, #267), covering the target cut to it, or stretched over it.
-    /// `Place::Target` is [`Self::new`]'s: each target's own rule.
+    /// its mode on every target (`Nv12Picture::place`): whole (#388: a photo,
+    /// whose import no longer pads it to 16:9, stays pillarboxed on the wall,
+    /// never cropped by MAX's fill of its width, #267), covering the target
+    /// cut to it, or stretched over it. `Place::Target` is [`Self::new`]'s:
+    /// each target's own rule.
     pub fn placed(data: Vec<u8>, place: Place) -> Self {
         Self::wrap(PooledBuf::from(data), false, place)
     }

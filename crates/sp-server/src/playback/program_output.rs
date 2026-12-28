@@ -752,7 +752,6 @@ mod tests_audio;
 #[path = "program_output_tests_burn.rs"]
 mod tests_burn;
 #[cfg(test)]
-#[cfg(test)]
 #[path = "program_output_tests_limit.rs"]
 mod tests_limit;
 #[cfg(test)]

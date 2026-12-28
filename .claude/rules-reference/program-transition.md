@@ -134,7 +134,7 @@ cut boundary mixed the outgoing song against silence.
   cut froze the fade still waiting for its cue`, and from the sender one INFO
   `the fade's mixed boundaries went out` per run of mixed boundaries
   (`boundaries`, `limited_frames`). What a fade's picture costs is the
-  compositor's `max.compose_us_p99`.
+  compositor's `max.upload_us_p99` and `max.draw_us_p99`.
   The dashboard "Prechod" line shows no counters, so it is unchanged; a
   waiting window shows as `active` with 0 %.
 - `hold_for` reports a waiting window's LATEST end, so `scene_off.rs` keeps
@@ -491,8 +491,8 @@ pre-roll standby pairs (black + silence) — none of them live, so the cue gate
 HOLDS those boundaries (the outgoing song on program at full level) and the
 fade starts on the first live pair. The wait shows up as
 `cue_wait_boundaries` (~10–11, see B1) and must stay under the 15-boundary
-bound (`cue_timeouts` +0). During the fade `max.compose_us_p99` stays inside
-the slot and `health.coalesced`, `ndi.repeats` and `max.coalesced` do not
+bound (`cue_timeouts` +0). During the fade `max.upload_us_p99` +
+`max.draw_us_p99` stays inside the slot and `health.coalesced`, `ndi.repeats` and `max.coalesced` do not
 rise, for a 300 ms AND a 1 s fade, with 0 late drops.
 
 ## What the operator sees at a cut, and the gate that listens to it (#347)

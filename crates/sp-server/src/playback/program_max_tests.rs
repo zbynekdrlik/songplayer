@@ -822,13 +822,9 @@ fn a_quiesce_is_the_next_step_once_and_nothing_is_offered_while_it_holds() {
     max.set_enabled(false);
     assert!(
         matches!(max.try_next_at(t0), Some(MaxNext::Quiesce)),
-        "over a release while off"
+        "with MAX off too"
     );
     assert!(max.try_next_at(t0).is_none(), "quiesced: the thread waits");
-    assert!(
-        max.try_next_at(t0).is_none(),
-        "no release while quiesced either"
-    );
     max.stop();
     assert!(matches!(max.try_next_at(t0), Some(MaxNext::Stop)));
 }

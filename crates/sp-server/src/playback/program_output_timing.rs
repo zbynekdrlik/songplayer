@@ -4,8 +4,8 @@
 //! The sender (`program_output::ProgramOutput::serve`) reads four instants
 //! per boundary off its own wall, the stamps' timeline ([`BoundaryMarks`]):
 //! the job taken from the bus, its audio block handed to VBAN, and its video
-//! side started (#279: the NDI submit of the boundary before) and returned. [`BoundarySample::of`] turns them into three µs
-//! figures:
+//! side started (#279: the NDI submit of the boundary before) and returned.
+//! [`BoundarySample::of`] turns them into three µs figures:
 //!
 //! - `ready_late_us`: the job taken vs the boundary instant (a late source, a
 //!   late release, or the sender still busy with the boundary before);

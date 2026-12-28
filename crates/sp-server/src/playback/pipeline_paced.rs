@@ -175,7 +175,8 @@ fn run_decode_producer(
 ) {
     use sp_decoder::MediaFoundationVideoReader;
 
-    // #282: a change of the decode cap applies from the next song (a refused scaled open plays unscaled, WARN).
+    // #282: a change of the decode cap applies from the next song (a refused
+    // scaled open plays unscaled, WARN).
     let decode = crate::playback::video_decode::global();
     let cap = Some(decode.max_height());
     // #279 P3a: the producer's ring, for the song's INFO line.

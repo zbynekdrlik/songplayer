@@ -284,10 +284,10 @@ impl MediaFoundationVideoReader {
     }
 
     /// A source reader on `path` with NV12 output, on `hw`'s device when
-    /// given (the D3D path), else in software. #282: a picture larger than `max_height`'s box
-    /// is opened scaled ([`Self::open_scaled`]); a refused scaled open, and
-    /// every file inside the box, take the reader made first, configured
-    /// exactly as before.
+    /// given (the D3D path), else in software. #282: a picture larger than
+    /// `max_height`'s box is opened scaled ([`Self::open_scaled`]); a refused
+    /// scaled open, and every file inside the box, take the reader made
+    /// first, configured exactly as before.
     fn create(
         path: &Path,
         hw: Option<&HwSession>,
@@ -665,9 +665,10 @@ impl MediaFoundationVideoReader {
     }
 
     /// The next decoded picture the caller does not have yet, from a DXGI
-    /// surface on the D3D path (copied into the producer's ring: `gpu`) or from a system-memory buffer (software).
-    /// After a software reopen, the pictures `Resume` drops are dropped
-    /// before any copy (each still costs its decode).
+    /// surface on the D3D path (copied into the producer's ring: `gpu`) or
+    /// from a system-memory buffer (software). After a software reopen, the
+    /// pictures `Resume` drops are dropped before any copy (each still costs
+    /// its decode).
     fn read_picture(&mut self) -> Result<Option<DecodedVideoFrame>, DecoderError> {
         let (sample, timestamp_ms) = loop {
             let Some((sample, timestamp_100ns)) = self.read_sample()? else {

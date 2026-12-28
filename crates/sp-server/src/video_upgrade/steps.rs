@@ -196,9 +196,9 @@ fn mode() -> sp_decoder::DecodeMode {
 }
 
 /// [`super::facts_of`] through Media Foundation, opened as playback opens it
-/// ([`mode`]) on a decode thread (COM's STA rule: the thread that opens a reader decodes
-/// and drops it). With no decode cap (#282): the facts are the FILE's, so a
-/// 4K file never reads as the cap's size (the worker would download it
+/// ([`mode`]) on a decode thread (COM's STA rule: the thread that opens a
+/// reader decodes and drops it). With no decode cap (#282): the facts are the
+/// FILE's, so a 4K file never reads as the cap's size (the worker would download it
 /// again).
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)] // the real reader; the facts are `facts_of`, tested

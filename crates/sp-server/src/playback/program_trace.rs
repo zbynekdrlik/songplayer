@@ -424,7 +424,8 @@ impl TraceWriter {
 
     /// [`record`](Self::record) a boundary whose NDI submit carried the
     /// stamp `sent_100ns` (#279 P1b: the boundary before's goes out;
-    /// the first boundary sends nothing, and its own stamp is written): the record's `wire_100ns` is that stamp's.
+    /// the first boundary sends nothing, and its own stamp is written): the
+    /// record's `wire_100ns` is that stamp's.
     pub fn record_sent(
         &mut self,
         marks: &BoundaryMarks,
