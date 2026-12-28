@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sp_decoder::{DecodeMode, MediaStream};
+use sp_decoder::MediaStream;
 
 use super::{Steps, VideoFacts};
 use crate::downloader::format::{self, DownloadedFormat};
@@ -36,13 +36,12 @@ pub(crate) struct Real {
     pub ffmpeg: PathBuf,
     pub ffmpeg_dir: PathBuf,
     pub cookies: Option<PathBuf>,
-    pub mode: DecodeMode,
 }
 
 impl Real {
     /// The box's steps: its tools, the cookie file in the data dir
     /// (`cache_dir`'s parent, as the probe and the download find it) when
-    /// present, and the mode playback decodes in now.
+    /// present.
     pub(crate) fn new(tools: &ToolPaths, cache_dir: &Path) -> Self {
         let cookies = cache_dir.parent().unwrap_or(cache_dir).join("cookies.txt");
         Self {
@@ -54,7 +53,6 @@ impl Real {
                 .unwrap_or(Path::new("."))
                 .to_path_buf(),
             cookies: cookies.exists().then_some(cookies),
-            mode: crate::playback::video_decode::global().mode(),
         }
     }
 }
@@ -70,7 +68,7 @@ impl Steps for Real {
 
     #[cfg_attr(test, mutants::skip)] // the real reader on a decode thread
     async fn facts(&self, path: &Path) -> Result<VideoFacts, String> {
-        facts_on_decode_thread(path.to_path_buf(), self.mode.clone()).await
+        facts_on_decode_thread(path.to_path_buf()).await
     }
 
     #[cfg_attr(test, mutants::skip)] // spawns yt-dlp
@@ -141,7 +139,7 @@ impl Steps for Real {
 
     #[cfg_attr(test, mutants::skip)] // the real reader
     async fn codec(&self, path: &Path) -> Result<String, String> {
-        codec_on_decode_thread(path.to_path_buf(), self.mode.clone()).await
+        codec_on_decode_thread(path.to_path_buf()).await
     }
 
     #[cfg_attr(test, mutants::skip)] // spawns ffmpeg; its args are `repair::remux_args`, tested
@@ -182,18 +180,33 @@ impl Steps for Real {
     }
 }
 
-/// [`super::facts_of`] through Media Foundation, opened in `mode` on a
-/// decode thread (COM's STA rule: the thread that opens a reader decodes
-/// and drops it). With no decode cap (#282): the facts are the FILE's, so a
-/// 4K file never reads as the cap's size (the worker would download it
+/// The mode a check opens its file in, playback's: GPU-resident on a
+/// producer device of its own (let go with the reader), software without
+/// one.
+#[cfg(windows)]
+#[cfg_attr(test, mutants::skip)] // the real device
+fn mode() -> sp_decoder::DecodeMode {
+    match sp_gpu::ProducerGpu::new() {
+        Ok(producer) => sp_decoder::DecodeMode::GpuResident(std::sync::Arc::new(producer)),
+        Err(e) => {
+            tracing::info!(error = %e, "video upgrade: no producer device, the check decodes in software");
+            sp_decoder::DecodeMode::Software
+        }
+    }
+}
+
+/// [`super::facts_of`] through Media Foundation, opened as playback opens it
+/// ([`mode`]) on a decode thread (COM's STA rule: the thread that opens a
+/// reader decodes and drops it). With no decode cap (#282): the facts are the
+/// FILE's, so a 4K file never reads as the cap's size (the worker would download it
 /// again).
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)] // the real reader; the facts are `facts_of`, tested
-async fn facts_on_decode_thread(path: PathBuf, mode: DecodeMode) -> Result<VideoFacts, String> {
+async fn facts_on_decode_thread(path: PathBuf) -> Result<VideoFacts, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     crate::playback::decode_thread::spawn_decode_thread("video-upgrade".to_string(), move || {
         let facts = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut reader = sp_decoder::MediaFoundationVideoReader::open_with(&path, mode, None)
+            let mut reader = sp_decoder::MediaFoundationVideoReader::open_with(&path, mode(), None)
                 .map_err(|e| format!("the open: {e}"))?;
             super::facts_of(&mut reader)
         }))
@@ -208,19 +221,20 @@ async fn facts_on_decode_thread(path: PathBuf, mode: DecodeMode) -> Result<Video
 /// Without Media Foundation there is no reader to read the video with.
 #[cfg(not(windows))]
 #[cfg_attr(test, mutants::skip)] // a constant refusal
-async fn facts_on_decode_thread(_path: PathBuf, _mode: DecodeMode) -> Result<VideoFacts, String> {
+async fn facts_on_decode_thread(_path: PathBuf) -> Result<VideoFacts, String> {
     Err("the video reader is Windows only".to_string())
 }
 
 /// #277: the codec Media Foundation names the file's video (`H264`),
-/// opened in `mode` on a decode thread (COM's STA rule, as the facts).
+/// opened on a decode thread (COM's STA rule, as the facts), in software:
+/// nothing is decoded.
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)] // the real reader
-async fn codec_on_decode_thread(path: PathBuf, mode: DecodeMode) -> Result<String, String> {
+async fn codec_on_decode_thread(path: PathBuf) -> Result<String, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     crate::playback::decode_thread::spawn_decode_thread("video-repair".to_string(), move || {
         let codec = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let reader = sp_decoder::MediaFoundationVideoReader::open_with(&path, mode, None)
+            let reader = sp_decoder::MediaFoundationVideoReader::open(&path)
                 .map_err(|e| format!("the open: {e}"))?;
             reader.codec().ok_or_else(|| "no codec".to_string())
         }))
@@ -235,6 +249,6 @@ async fn codec_on_decode_thread(path: PathBuf, mode: DecodeMode) -> Result<Strin
 /// Without Media Foundation there is no reader to name the codec.
 #[cfg(not(windows))]
 #[cfg_attr(test, mutants::skip)] // a constant refusal
-async fn codec_on_decode_thread(_path: PathBuf, _mode: DecodeMode) -> Result<String, String> {
+async fn codec_on_decode_thread(_path: PathBuf) -> Result<String, String> {
     Err("the video reader is Windows only".to_string())
 }

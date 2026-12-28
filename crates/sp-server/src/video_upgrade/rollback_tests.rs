@@ -57,13 +57,16 @@ async fn a_failed_open_of_an_upgraded_song_puts_the_old_video_back() {
     std::fs::write(prev_path(&video), "old").unwrap();
     let pool = new_pool().await;
     upgraded(&pool, &video, "upgraded").await;
+    crate::db::models::set_setting(&pool, "max_resolution", "1440")
+        .await
+        .unwrap();
     assert_eq!(
         after_failed_open(&pool, 11, NOW).await,
         RolledBack::Restored
     );
     assert_eq!(std::fs::read_to_string(&video).unwrap(), "old");
     assert!(!prev_path(&video).exists());
-    // Settled at the live cap (1440 here: no hardware decode), every row,
+    // Settled at the live cap (`max_resolution`, 1440 here), every row,
     // the format unknown again.
     let row = (Some(1440), Some("rolled_back".to_string()), Some(NOW), None);
     assert_eq!(rows(&pool).await, [row.clone(), row]);

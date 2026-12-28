@@ -5,15 +5,14 @@
 //! of the primary display, and memory-bus load around that instant makes it
 //! show its OLDER buffer for a refresh: a burst at +6 ms raised the wall's
 //! jumps back 15–50× (SNV 16.10.2026, comment 6206181014). The
-//! `SP-program` thread's video side — the 1920×1080 canvas fit (for a
-//! 24/25 fps source the CPU blend of two native pictures), the NDI submit,
-//! and the SDK's encode and cg OBS's decode right after it — starts at the
-//! program's boundary, which drifts against the vblank. So a boundary whose
-//! video side would start inside the quiet window `[from, to)` after the
-//! vblank waits until `to` ([`video_start`]); VBAN already has its block
-//! (`ProgramOutput::serve`), MAX its job. The window's settings are
-//! `program_video_quiet_from_ms` / `_to_ms` (3–10.5 ms): at most 7.5 ms of
-//! delay keeps camera-box's arrival-latched FIFO on cg OBS in its budget.
+//! `SP-program` thread's video side — the NDI submit and the SDK's encode and
+//! cg OBS's decode right after it — starts at the program's boundary, which
+//! drifts against the vblank. So a boundary whose video side would start
+//! inside the quiet window `[from, to)` after the vblank waits until `to`
+//! ([`video_start`]); VBAN already has its block (`ProgramOutput::serve`),
+//! MAX its job. The window's settings are `program_video_quiet_from_ms` /
+//! `_to_ms` (3–10.5 ms): at most 7.5 ms of delay keeps camera-box's
+//! arrival-latched FIFO on cg OBS in its budget.
 //!
 //! The grid is the `program-max` thread's: it publishes the one it paced
 //! MAX on at every boundary ([`VideoQuiet::publish_grid`]); a grid not read

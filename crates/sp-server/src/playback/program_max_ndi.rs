@@ -2,30 +2,24 @@
 //! child module of `program_max_worker.rs`, for the 1000-line cap; it
 //! reads the worker's private state). Design: #279 comment 6218637444.
 //!
-//! - While `program_ndi_source` = `gpu` (`Wants::ndi`) P1a's UYVY pass is
-//!   enabled on the compositor's PRIMARY target, the FHD program
-//!   (`MaxWorker::ndi_pass`); otherwise it is disabled, so the CPU mode
-//!   pays no readback. A failed enable is tried again only after
-//!   [`MAX_RETRY_BACKOFF`] (it makes textures and compiles a shader). A
-//!   device lost at the enable is lost there ([`MaxWorker::device_ready`],
-//!   review round 5 B5-1: with MAX off nothing else composes to find it,
-//!   and the removed compositor was kept, its enable failing every backoff
-//!   for good): like one lost while building when the compositor was built
-//!   for this boundary (the backoff), else like one a compose finds (round
-//!   6: rebuilt at the next job if a boundary went out since the last
-//!   loss).
+//! - P1a's UYVY pass is enabled on the compositor's PRIMARY target, the FHD
+//!   program (`MaxWorker::ndi_pass`), and goes with the compositor. A failed
+//!   enable is tried again only after [`MAX_RETRY_BACKOFF`] (it makes
+//!   textures and compiles a shader). A device lost at the enable is lost
+//!   there ([`MaxWorker::device_ready`], review round 5 B5-1: with MAX off
+//!   nothing else composes to find it, and the removed compositor was kept,
+//!   its enable failing every backoff for good): like one lost while
+//!   building when the compositor was built for this boundary (the backoff),
+//!   else like one a compose finds (round 6: rebuilt at the next job if a
+//!   boundary went out since the last loss).
 //! - The pass has ONE log, a `StateLog` of its state ([`PassLine`]: off,
 //!   on, failing), observed at every boundary that holds a compositor and
-//!   at each release (review round 5 F2: with MAX off nothing observed it
-//!   after NDI's switch to the canvas, and its last line stayed "on"): one
-//!   INFO when it goes on or off, one WARN per failing spell, a change
-//!   inside the log's window said after it, as the state is then, and no
-//!   line outside it (review rounds 3-4). Like `LogGate`, it can stay one
-//!   change behind: a release inside the window, or a pass gone with the
-//!   device while the rebuild waits its backoff (nothing observes it then).
-//! - The thread never lets the feed's pictures go: the `SP-program` sender
-//!   does, after the held pair's flush (review round 5 F1: the thread
-//!   usually saw the setting first, and the held pair repeated a picture).
+//!   at each release: one INFO when it goes on or off, one WARN per failing
+//!   spell, a change inside the log's window said after it, as the state is
+//!   then, and no line outside it (review rounds 3-4). Like `LogGate`, it
+//!   can stay one change behind: a release inside the window, or a pass gone
+//!   with the device while the rebuild waits its backoff (nothing observes
+//!   it then).
 //! - After each compose, at the compose instant and BEFORE the Spout sends
 //!   (a 67 ms Spout lock wait never delays NDI), [`read_back`] maps the
 //!   staging copy (`read_uyvy`, never a wait) into a `frame_pool` buffer
@@ -58,7 +52,7 @@ use crate::playback::stat_window::{StateLog, WarnLimiter};
 /// What the UYVY pass's log says of it (`pass_line`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PassLine {
-    /// NDI comes from the canvas: no pass (also the start).
+    /// No compositor, no pass (the start, a release).
     #[default]
     Off,
     /// NDI's picture is read back.
@@ -67,14 +61,14 @@ pub enum PassLine {
     Failing(Arc<str>),
 }
 
-/// The pass's state for its log (pure): off while NDI is not wanted, on
-/// while the pass is enabled, else failing with the last enable error (a
-/// pass wanted, not on and never refused is off: it is enabled at once).
-fn pass_line(wanted: bool, on: bool, failing: Option<&Arc<str>>) -> PassLine {
-    match (wanted, on, failing) {
-        (true, true, _) => PassLine::On,
-        (true, false, Some(why)) => PassLine::Failing(Arc::clone(why)),
-        _ => PassLine::Off,
+/// The pass's state for its log (pure), while a compositor is held: on, else
+/// failing with the last enable error (a pass not on and never refused is
+/// off: it is enabled at once).
+fn pass_line(on: bool, failing: Option<&Arc<str>>) -> PassLine {
+    match (on, failing) {
+        (true, _) => PassLine::On,
+        (false, Some(why)) => PassLine::Failing(Arc::clone(why)),
+        (false, None) => PassLine::Off,
     }
 }
 
@@ -95,7 +89,7 @@ pub(super) struct NdiPass {
     failing: Option<String>,
     log: LogGate,
     /// Why the last enable failed (`None`: none failed yet): read only while
-    /// the pass is wanted and not on, which is right after a failed enable
+    /// the pass is not on, which is right after a failed enable
     /// or during its backoff, so it is never an older spell's error; it and
     /// the pass's ONE log outlive a compositor.
     enable_failing: Option<Arc<str>>,
@@ -111,14 +105,13 @@ impl NdiPass {
 }
 
 impl<G: MaxGpu> MaxWorker<'_, G> {
-    /// The compositor built (`build_device`) and its UYVY pass as NDI
-    /// `wanted`s it (`ndi_pass`): a device lost at the pass's enable fails
+    /// The compositor built (`build_device`) and its UYVY pass enabled
+    /// (`ndi_pass`): a device lost at the pass's enable fails
     /// the build (review round 5 B5-1), so the boundary goes on as after a
     /// failed build. Returns the pass log's line too (none when the build
     /// failed: nothing observes the pass then).
     pub(super) fn device_ready(
         &mut self,
-        wanted: bool,
         now: Instant,
     ) -> (Result<(), Skip>, Option<(PassLine, u64)>) {
         // The enable of a compositor built for this boundary is part of its
@@ -127,27 +120,24 @@ impl<G: MaxGpu> MaxWorker<'_, G> {
         if let Err(skip) = self.build_device(now) {
             return (Err(skip), None);
         }
-        let (lost, line) = self.ndi_pass(wanted, building, now);
+        let (lost, line) = self.ndi_pass(building, now);
         match lost {
             Some(error) => (Err(Skip::Failed(error)), line),
             None => (Ok(()), line),
         }
     }
 
-    /// The UYVY pass on the compositor's primary (FHD) target while NDI is
-    /// `wanted`, off otherwise (a backoff forgotten). Nothing without a
-    /// compositor. The feed is left alone: the `SP-program` sender lets its
-    /// pictures go (review round 5 F1). A device lost at the enable is lost
-    /// here (`lose_device`: the compositor goes): `building` (the compositor
-    /// was built for this boundary) as a loss while building, which waits
-    /// the backoff; else as a loss a compose finds, rebuilt at the next job
-    /// unless nothing went out since the last loss (review round 6). Returns
-    /// that loss and the line the pass's log wrote (its state and the
-    /// boundaries held back): the log is observed at every boundary that
-    /// holds a compositor.
+    /// The UYVY pass on the compositor's primary (FHD) target, enabled unless
+    /// it is on or its backoff runs. Nothing without a compositor. A device
+    /// lost at the enable is lost here (`lose_device`: the compositor goes):
+    /// `building` (the compositor was built for this boundary) as a loss
+    /// while building, which waits the backoff; else as a loss a compose
+    /// finds, rebuilt at the next job unless nothing went out since the last
+    /// loss (review round 6). Returns that loss and the line the pass's log
+    /// wrote (its state and the boundaries held back): the log is observed at
+    /// every boundary that holds a compositor.
     fn ndi_pass(
         &mut self,
-        wanted: bool,
         building: bool,
         now: Instant,
     ) -> (Option<GpuError>, Option<(PassLine, u64)>) {
@@ -155,12 +145,7 @@ impl<G: MaxGpu> MaxWorker<'_, G> {
             return (None, None);
         };
         let mut lost = None;
-        if !wanted {
-            if self.ndi.on {
-                compositor.disable_uyvy();
-            }
-            self.ndi.forget();
-        } else if !self.ndi.on && self.ndi.retry_at.is_none_or(|retry| now >= retry) {
+        if !self.ndi.on && self.ndi.retry_at.is_none_or(|retry| now >= retry) {
             match compositor.enable_uyvy(TargetId::PRIMARY) {
                 Ok(()) => self.ndi.on = true,
                 Err(error) => {
@@ -170,7 +155,7 @@ impl<G: MaxGpu> MaxWorker<'_, G> {
                 }
             }
         }
-        let state = pass_line(wanted, self.ndi.on, self.ndi.enable_failing.as_ref());
+        let state = pass_line(self.ndi.on, self.ndi.enable_failing.as_ref());
         let line = self.say_pass(state, now);
         if lost.is_some() {
             self.lose_device(now, building);
@@ -179,9 +164,7 @@ impl<G: MaxGpu> MaxWorker<'_, G> {
     }
 
     /// The thread let the GPU go (`release`): the pass went with the
-    /// compositor, and its log says "off" (review round 5 F2: with MAX off
-    /// nothing observed it after NDI's switch to the canvas, and its last
-    /// line stayed "on").
+    /// compositor, and its log says "off".
     pub(super) fn pass_released(&mut self, now: Instant) {
         self.say_pass(PassLine::Off, now);
     }
@@ -199,16 +182,16 @@ impl<G: MaxGpu> MaxWorker<'_, G> {
     }
 }
 
-/// What the compose for NDI alone reports (`Went::ndi`): only while NDI
-/// is wanted and MAX is not (MAX's own report covers the device otherwise),
-/// and only when something was attempted — `drawn` = the build's error or
-/// the compose's outcome; `None` (no compose: the pass is not on, its
-/// enable already WARNed) says nothing.
+/// What the compose for NDI alone reports (`Went::ndi`): only while MAX is
+/// not wanted (MAX's own report covers the device otherwise), and only when
+/// something was attempted — `drawn` = the build's error or the compose's
+/// outcome; `None` (no compose: the pass is not on, its enable already
+/// WARNed) says nothing.
 pub(super) fn ndi_report(
     wants: Wants,
     drawn: Option<Result<(), Skip>>,
 ) -> Option<Result<(), Skip>> {
-    if wants.ndi && !wants.max { drawn } else { None }
+    if wants.max { None } else { drawn }
 }
 
 impl<G: MaxGpu> MaxWorker<'_, G> {
@@ -264,7 +247,7 @@ fn log_ndi_line(line: Option<&LogLine>, failing: Option<&str>, stamp_100ns: i64)
             error = failing.unwrap_or_default(),
             held_back = *held_back,
             stamp_100ns,
-            "program max: the compositor does not compose for NDI (MAX off) - SP-program falls back to the CPU canvas"
+            "program max: the compositor does not compose for NDI (MAX off) - SP-program stands on its last picture"
         ),
         Some(LogLine::Recovered { held_back }) => info!(
             held_back = *held_back,

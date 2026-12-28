@@ -1,26 +1,18 @@
 //! #279 P3a: the GPU-resident reader's copy path, on WARP.
 //!
 //! A DXVA decoder hands each picture over as a sample with one
-//! `MFCreateDXGISurfaceBuffer` buffer over a SLICE of its texture array. A
-//! `GpuResident` reader whose producer is not retired does not read that
-//! slice back: `DxgiSurface::copy_into` copies it (`GetResource` +
+//! `MFCreateDXGISurfaceBuffer` buffer over a SLICE of its texture array.
+//! `DxgiSurface::copy_into` copies it (`GetResource` +
 //! `GetSubresourceIndex`) into a slot of the pipeline's ring
-//! (`sp_gpu::ProducerGpu::copy_from`); a retired producer's slice is read
-//! back (`DxgiSurface::picture`, `SurfaceUse::of`). CI has no GPU decoder
-//! and its WARP refuses the video device (`video-decode.md`), so
+//! (`sp_gpu::ProducerGpu::copy_from`). CI has no GPU decoder and its WARP
+//! refuses the video device (`video-decode.md`), so
 //! `copy_texture_as_decoded_sample` (doc-hidden) wraps a slice of an array
 //! the test made on the producer's own device exactly as a decoder wraps its
-//! output, and runs the reader's own choice. The ring frame is then drawn in
+//! output, and runs the reader's own copy. The ring frame is then drawn in
 //! place by a compositor on ANOTHER WARP device and must equal the same
 //! picture uploaded (and differ from the other slice's). WARP makes an NV12
 //! texture ARRAY of at most 2 slices (`gpu-max.md`), so the array has 2. A
 //! refusal fails the test; nothing is skipped.
-//!
-//! The retired test reads back slice 1 of that 2-slice SRV-bound array
-//! through Media Foundation's staging copy, which no CI run has proven on
-//! WARP yet (the single-texture readback in `mf_hw_decode.rs` reads
-//! subresource 0). If WARP refuses it, read the HRESULT in the panic; never
-//! switch the test to slice 0, which would lose the which-slice proof.
 
 #![cfg(windows)]
 
@@ -29,8 +21,8 @@ use std::io::Write;
 use sp_decoder::{DecodePath, copy_texture_as_decoded_sample};
 use sp_gpu::{Composition, Compositor, FHD_FIT, Nv12Picture, ProducerGpu, Side};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
-    ID3D11Device, ID3D11Texture2D,
+    D3D11_BIND_DECODER, D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 
@@ -138,16 +130,17 @@ fn a_decoders_slice_is_copied_into_the_ring_and_draws_as_its_picture() {
     let slices: Vec<Vec<u8>> = pictures.iter().map(|p| slice(p.as_slice())).collect();
     let array = texture_array(producer.device(), &slices);
 
-    let surfaced = copy_texture_as_decoded_sample(&producer, &array, 1, PICTURE.0, PICTURE.1)
+    let (frame, path) = copy_texture_as_decoded_sample(&producer, &array, 1, PICTURE.0, PICTURE.1)
         .unwrap_or_else(|e| panic!("the copy of slice 1 into the ring: {e}"));
-    assert!(surfaced.data.is_empty(), "no bytes read back");
-    assert_eq!(surfaced.stride, PICTURE.0, "one chroma row");
-    let path = surfaced.path;
-    let frame = surfaced.gpu.expect("a live producer copies into its ring");
     assert_eq!(
         (frame.width(), frame.height(), frame.texture_size()),
         (PICTURE.0, PICTURE.1, PICTURE),
         "the visible box only, never the surface's padding"
+    );
+    // The pure crate's constant is the SDK's.
+    assert_eq!(
+        sp_decoder::hw_decode::D3D11_BIND_DECODER,
+        D3D11_BIND_DECODER.0 as u32
     );
     assert_eq!(
         path,
@@ -190,42 +183,9 @@ fn a_picture_larger_than_its_surface_is_refused_before_any_slot() {
     let array = texture_array(producer.device(), &slices);
     let refused = copy_texture_as_decoded_sample(&producer, &array, 0, PICTURE.0, SURFACE.1 + 2);
     let error = match refused {
-        Ok(surfaced) => panic!("a picture over its surface was copied: {surfaced:?}"),
+        Ok(copied) => panic!("a picture over its surface was copied: {copied:?}"),
         Err(error) => error.to_string(),
     };
     assert!(error.contains("GPU ring"), "{error}");
     assert_eq!(producer.stats().slots, 0, "no slot taken");
-}
-
-/// #279 P3a review round 3: a retired producer's surface is read back, not
-/// copied: the reader's own choice (`DxgiSurface::picture`,
-/// `SurfaceUse::of`) on the path a GPU-resident reader's picture takes. Its
-/// bytes are the slice's picture, and no ring slot is taken.
-#[test]
-fn a_retired_producers_surface_is_read_back_not_copied() {
-    let producer =
-        ProducerGpu::new_warp().unwrap_or_else(|e| panic!("WARP must make the producer: {e}"));
-    let pictures = [picture_bytes(11), picture_bytes(77)];
-    let slices: Vec<Vec<u8>> = pictures.iter().map(|p| slice(p.as_slice())).collect();
-    let array = texture_array(producer.device(), &slices);
-    producer.retire();
-    let surfaced = copy_texture_as_decoded_sample(&producer, &array, 1, PICTURE.0, PICTURE.1)
-        .unwrap_or_else(|e| panic!("the readback of slice 1: {e}"));
-    assert!(
-        surfaced.gpu.is_none(),
-        "a retired producer takes no ring slot"
-    );
-    assert_eq!(producer.stats().slots, 0, "no slot made");
-    assert_eq!(surfaced.stride, PICTURE.0);
-    assert_eq!(surfaced.path, DecodePath::Software, "no decoder texture");
-    assert_eq!(surfaced.data.len(), pictures[1].len());
-    let first_off = surfaced
-        .data
-        .iter()
-        .zip(&pictures[1])
-        .position(|(got, want)| got != want);
-    assert_eq!(
-        first_off, None,
-        "slice 1's picture, read back byte for byte"
-    );
 }

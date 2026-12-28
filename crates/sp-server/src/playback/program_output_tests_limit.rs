@@ -77,7 +77,7 @@ fn block(data: Vec<f32>) -> AudioFrame {
     }
 }
 
-/// A source's boundary pair on `stamp`: a 2×2 picture (the test canvas) and
+/// A source's boundary pair on `stamp`: a 2×2 picture and
 /// the block `data`.
 fn pair(stamp: i64, data: Vec<f32>) -> SubmitJob {
     SubmitJob {
@@ -157,6 +157,7 @@ fn serve(
     job: ProgramJob,
 ) -> (Vec<f32>, Vec<f32>) {
     out.submit(job);
+    out.send_held_now();
     let samples = vban_block(vban).samples.expect("an audio block").to_vec();
     (samples, ndi_interleaved(backend))
 }
@@ -345,6 +346,7 @@ fn outside_a_fade_a_block_at_or_under_the_ceiling_passes_bit_for_bit() {
     assert_eq!(bits(&limited), bits(&at_ceiling), "a block AT the ceiling");
 
     out.submit(ProgramJob::Standby { stamp_100ns: at(4) });
+    out.send_held_now();
     assert_eq!(vban_block(&vban), ProgramBlock::silence(at(4)));
     assert_eq!(
         bits(&backend.last_audio_planar()),
@@ -384,6 +386,7 @@ fn the_release_tail_decays_through_the_standby_boundaries() {
     }
     for k in 9..39 {
         out.submit(ProgramJob::Standby { stamp_100ns: at(k) });
+        out.send_held_now();
         assert_eq!(vban_block(&vban), ProgramBlock::silence(at(k)));
         assert_eq!(
             bits(&backend.last_audio_planar()),
@@ -415,6 +418,7 @@ fn a_block_that_is_not_one_program_block_passes_as_it_came() {
         timecode_100ns: None,
     }];
     out.submit(ProgramJob::Source(job));
+    out.send_held_now();
     let block = vban_block(&vban);
     assert!(block.substituted, "VBAN sends silence for it");
     assert_eq!(backend.last_audio_planar(), vec![1.5; FRAMES]);

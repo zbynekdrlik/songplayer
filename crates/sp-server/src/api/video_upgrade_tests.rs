@@ -51,18 +51,18 @@ async fn the_status_reads_the_switch_the_cap_and_the_counts() {
     };
     let body = get(state.clone()).await;
     assert_eq!(body["enabled"], false);
-    assert_eq!(body["cap"], 1440);
+    assert_eq!(body["cap"], 2160);
     assert_eq!(body["pending"], 0);
     assert_eq!(body["upgraded"], 0);
     crate::db::models::set_setting(&pool, "video_upgrade_enabled", "true")
         .await
         .unwrap();
-    crate::db::models::set_setting(&pool, "video_hw_decode", "true")
+    crate::db::models::set_setting(&pool, "max_resolution", "1080")
         .await
         .unwrap();
     let body = get(state).await;
     assert_eq!(body["enabled"], true);
-    assert_eq!(body["cap"], 2160);
+    assert_eq!(body["cap"], 1080);
 }
 
 #[tokio::test]

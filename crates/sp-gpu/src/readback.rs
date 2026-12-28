@@ -4,8 +4,6 @@
 //! driver may pad them past the pixels. The readback (`win/textures.rs`)
 //! builds a slice of exactly [`mapped_len`] bytes over the mapping, which
 //! needs a pitch of at least a row, and [`unpad_rows`] packs the rows.
-//! #223 S3b: sp-decoder's GPU-decoded pictures are packed by the same rows
-//! ([`unpad_rows_into`], into a recycled `frame_pool` buffer).
 
 /// The bytes a mapping of `rows` rows `pitch` bytes apart holds up to the
 /// end of its last row of `row` bytes: `pitch·(rows − 1) + row`. `None` when

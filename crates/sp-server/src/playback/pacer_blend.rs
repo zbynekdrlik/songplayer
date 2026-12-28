@@ -7,10 +7,9 @@
 //! owner's ROZHODNUTÉ on #251: blend). Now a boundary that falls BETWEEN
 //! two source frames shows both: the frame due at it, blended toward the
 //! next decoded one by how far the boundary lies between them
-//! ([`blend_weight_q8`]). The pacer only decides it; the `SP-program`
-//! sender paints the blend in its canvas (one pass, `Canvas::fade`) and
-//! `SP-program-MAX` draws it on the GPU (two quads), exactly as a scene
-//! fade's two sources.
+//! ([`blend_weight_q8`]). The pacer only decides it; the compositor
+//! draws the blend on the GPU (two quads), exactly as a scene fade's two
+//! sources.
 //!
 //! Only a source SLOWER than the grid and faster than half of it (20–25
 //! fps on 30) is blended: its gap between frames lies between one slot and
@@ -31,8 +30,8 @@ use crate::playback::picture::Picture;
 pub const BLEND_DEAD_BAND_100NS: i64 = 20_000;
 
 /// The picture a boundary's picture is blended toward, its layout and its
-/// Q8 weight (1..=255): the incoming side of `Canvas::fade` and of
-/// `SP-program-MAX`'s fade. #251's next decoded frame has the shown frame's
+/// Q8 weight (1..=255): the incoming side of the compositor's
+/// fade. #251's next decoded frame has the shown frame's
 /// size and stride (the pacer checks it); #392: an item's crossfade carries
 /// the OLD picture, of any size, so every consumer takes this layout for it.
 #[derive(Clone, Debug)]

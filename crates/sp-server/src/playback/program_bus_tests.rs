@@ -4,16 +4,14 @@
 //! actually sent. Source A's frames are 4×2 NV12, source B's 8×2, and the
 //! program's own standby black is 2×2, so the size a boundary showed names
 //! who owned it (`shown_dims`). The rig reads it from the job it handed the
-//! sender (`Program::submit`), not from the wire: #223 puts every picture
-//! the sender sends in its 2×2 canvas, which `shown_dims` also checks.
+//! sender (`Program::submit`), not from the wire: #223: every picture
+//! the sender sends is the program's 2×2, which `shown_dims` also checks.
 //! Wired via `#[cfg(test)] #[path = "program_bus_tests.rs"] mod tests;`.
 
 use super::*;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::paced_output::offer_to_bus;
-use crate::playback::program_canvas::uyva::{Cover, uyva_of};
 use crate::playback::program_output::ProgramOutput;
-use crate::playback::program_transition::Layout;
 use crate::playback::submit_handoff::SubmitJob;
 use sp_core::genlock::{
     GENLOCK_GRID_FPS, floor_boundary_100ns, interval_100ns, strict_next_boundary_100ns,
@@ -77,7 +75,7 @@ pub(super) fn job(w: u32, video: &SharedFrame, stamp: i64, level: f32) -> Submit
 }
 
 /// The program's own standby black in this rig: `ProgramOutput::new(_, 2, 2)`,
-/// the canvas every picture the sender sends is in (#223).
+/// the size of every picture the sender sends (#223).
 pub(super) const STANDBY: &str = "2x2";
 
 /// The `SP-program` sender as the bus tests drive it: the real
@@ -90,11 +88,14 @@ pub(super) struct Program {
 }
 
 impl Program {
-    /// Hand one queued boundary to the sender (`ProgramOutput::submit`),
+    /// Hand one queued boundary to the sender (`ProgramOutput::submit`) and
+    /// send it at once (#279: not held for the next boundary's submit),
     /// recording what it shows; the stamp it went out on.
     pub(super) fn submit(&mut self, job: ProgramJob) -> i64 {
         self.shown.push(shown(&job));
-        self.out.submit(job)
+        let stamp = self.out.submit(job);
+        self.out.send_held_now();
+        stamp
     }
 }
 
@@ -140,7 +141,7 @@ pub(super) fn drain(core: &mut ProgramCore, out: &mut Program) {
 
 /// The `WxH` each boundary the program sent showed ([`shown`]), in order,
 /// once the wire is checked: one picture per boundary handed to the sender,
-/// each its 2×2 canvas (#223).
+/// each the program's 2×2 (#223).
 pub(super) fn shown_dims(out: &Program) -> Vec<String> {
     let wire: Vec<String> = out
         .backend
@@ -156,7 +157,7 @@ pub(super) fn shown_dims(out: &Program) -> Vec<String> {
     assert!(
         wire.iter()
             .all(|c| c == "send_video_async(42,UYVA,2x2,stride=4,30/1)"),
-        "#223: every picture on the wire is the 2×2 canvas: {wire:?}"
+        "#223: every picture on the wire is 2×2: {wire:?}"
     );
     out.shown.clone()
 }
@@ -254,12 +255,10 @@ fn a_cut_is_contiguous_with_one_pair_per_boundary() {
 }
 
 #[test]
-fn a_ring_frame_crosses_the_bus_by_arc_and_the_canvas_shows_black() {
-    // #279 P2: a source whose pictures are ring frames (P3a's hardware
-    // decode). The bus forwards each boundary like a CPU one, the job's
-    // picture the source's own ring frame (an `Arc` bump); `SP-program`'s
-    // CPU canvas cannot read it, so it sends its black with the source's
-    // own audio, one counted miss a boundary, never a hole.
+fn a_ring_frame_crosses_the_bus_by_arc() {
+    // #279: a source whose pictures are ring frames. The bus forwards each
+    // boundary like a CPU one, the job's picture the source's own ring frame
+    // (an `Arc` bump), and lets it go with the boundary.
     let ring = FakeRing::new(3);
     let mut core = ProgramCore::new();
     core.select_initial(SRC_A);
@@ -284,10 +283,6 @@ fn a_ring_frame_crosses_the_bus_by_arc_and_the_canvas_shows_black() {
     }
     assert_eq!(backend.video_timecodes(), stamps(1..=3));
     assert_eq!(shown_dims(&out), dims(&[("4x2", 3)]));
-    assert_eq!(out.out.canvas_misses(), 3, "the canvas missed each one");
-    let black = out.out.wire_frame().map(|f| f[..].to_vec());
-    let uyva_black = vec![128, 16, 128, 16, 128, 16, 128, 16, 255, 255, 255, 255];
-    assert_eq!(black, Some(uyva_black), "its black (#388: opaque UYVA)");
     let audio: Vec<i64> = (1..=3).map(|k| b(k) + 2 * MS).collect();
     assert_eq!(backend.audio_timecodes(), audio, "the source's own audio");
     assert_eq!(core.status().health.forwarded, 3);
@@ -334,8 +329,6 @@ fn a_cut_to_an_idle_source_carries_its_standby_pair() {
     // B is idle: its paced output emits its own #147 standby pair (B's NV12
     // black + one silent block) every boundary. After the cut the program
     // carries exactly that pair — B's own allocation, not the program's fill.
-    // #223: B's black is a canvas picture (the paced idle black is 1920×1080,
-    // the canvas, in production), so it goes out as it is.
     let mut core = ProgramCore::new();
     core.select_initial(SRC_A);
     let (backend, mut out) = program();
@@ -352,19 +345,6 @@ fn a_cut_to_an_idle_source_carries_its_standby_pair() {
     }
     assert_eq!(backend.video_timecodes(), stamps(1..=10));
     assert_eq!(shown_dims(&out), dims(&[("4x2", 6), ("2x2", 4)]));
-    // #388: B's own standby black, as UYVA (converted: a copy, opaque).
-    let canvas = Layout {
-        width: 2,
-        height: 2,
-        stride: 2,
-        len: 6,
-    };
-    let wire = out.out.wire_frame().expect("a video was sent");
-    assert_eq!(
-        wire[..],
-        uyva_of(canvas, &b_black, &Cover::opaque())[..],
-        "the program sends B's own standby black"
-    );
     assert!(
         backend.last_audio_planar().iter().all(|&s| s == 0.0),
         "and B's silent block"

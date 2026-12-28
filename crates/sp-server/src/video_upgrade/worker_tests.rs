@@ -376,14 +376,9 @@ async fn the_counts_are_per_video() {
 // ---- one tick ---------------------------------------------------------------
 
 async fn switch_on(rig: &Rig) {
-    for (key, value) in [
-        ("video_upgrade_enabled", "true"),
-        ("video_hw_decode", "true"),
-    ] {
-        crate::db::models::set_setting(&rig.pool, key, value)
-            .await
-            .unwrap();
-    }
+    crate::db::models::set_setting(&rig.pool, "video_upgrade_enabled", "true")
+        .await
+        .unwrap();
 }
 
 const FREE: Option<u64> = Some(MIN_FREE_BYTES);

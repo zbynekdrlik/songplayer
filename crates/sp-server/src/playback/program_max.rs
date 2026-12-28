@@ -5,20 +5,20 @@
 //! composed on the GPU (`sp-gpu`'s `Compositor`) and shared with Resolume
 //! Arena over Spout (`sp-gpu`'s `SpoutSender`, `SP-program-MAX`; Arena lists
 //! it as `SPOUT_SP-program-MAX`). What it shows (R3-1) is the NATIVE picture
-//! of each boundary, never the 1920×1080 canvas:
+//! of each boundary:
 //!
 //! - a forwarded source boundary → its own picture, the one the decoder or
-//!   the screen share produced, before `SP-program`'s canvas fit;
+//!   the screen share produced;
 //! - a fade boundary → both native pictures and the boundary's Q8 weight;
 //! - the program's standby → black.
 //!
 //! The `SP-program` sender (`program_output.rs`) offers each boundary as a
 //! [`MaxJob`] right AFTER it handed the boundary's audio to the outputs and BEFORE
-//! its own canvas fit and NDI submit: `serve` = the audio side
-//! (`program_audio.rs`, #289 step 2) → the MAX offer → `submit_video`. The offer is `Arc` bumps
-//! under one short lock ([`MaxOut::offer_with`]) into a 2-deep queue that
-//! drops the OLDEST job when it is full and counts it (the `SubmitQueue`
-//! hand-off of #168/#209). Nothing on the program thread, VBAN or the
+//! its own NDI submit: `serve` = the audio side (`program_audio.rs`, #289
+//! step 2) → the MAX offer → `submit_ndi`. The offer is `Arc` bumps under one
+//! short lock ([`MaxOut::offer_with`]) into a 2-deep queue that drops the
+//! OLDEST job when it is full and counts it (the `SubmitQueue` hand-off of
+//! #168/#209). Nothing on the program thread, VBAN or the
 //! genlock timing ever waits for MAX: a stalled MAX consumer only coalesces.
 //!
 //! The consumer is the `program-max` thread (`program_max_worker.rs`): it
@@ -29,8 +29,8 @@
 //! The setting `program_max_enabled` (`sp_core::config`, ON unless it says
 //! `"false"`) is read before the thread starts ([`start_max`]) and every
 //! [`MAX_SETTINGS_POLL`] after ([`run_max_settings_task`]). While it is off
-//! the program offers nothing and the thread holds no compositor and no
-//! sender (the Spout name is unregistered). The settings
+//! the thread holds no MAX target and no Spout sender (the names are
+//! unregistered); the compositor runs on for NDI (#279, below). The settings
 //! `program_max_vblank_phase_ms` (where after each vblank of the primary
 //! display, DWM's clock, a send starts, `program_max_vblank.rs`) and (#251)
 //! `program_max_compose_phase_ms` (where its compose starts) are read with
@@ -53,11 +53,11 @@
 //! to (Arena) keeps Spout's sender list for good (PP, 12.10.2026). The
 //! child module `program_max_quiesce.rs`.
 //!
-//! #279 P1b: the same compositor draws NDI `SP-program`'s picture. While
-//! `program_ndi_source` = `gpu` the thread takes jobs whatever MAX's
-//! setting (MAX off: the FHD target alone is composed and read back, `max`
-//! reads `off`), and [`MaxOut::ndi`] hands the read-back pictures to the
-//! `SP-program` sender (`ndi_feed.rs`).
+//! #279: the same compositor draws NDI `SP-program`'s picture, its only
+//! source, so the thread takes every boundary whatever the two Spout
+//! switches say (MAX off: the FHD target alone is composed and read back,
+//! `max` reads `off`), and [`MaxOut::ndi`] hands the read-back pictures to
+//! the `SP-program` sender (`ndi_feed.rs`).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -65,7 +65,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sp_core::config::{
-    DEFAULT_PROGRAM_MAX_COMPOSE_PHASE_US, DEFAULT_PROGRAM_MAX_VBLANK_PHASE_US, NdiSource,
+    DEFAULT_PROGRAM_MAX_COMPOSE_PHASE_US, DEFAULT_PROGRAM_MAX_VBLANK_PHASE_US,
     SETTING_PROGRAM_MAX_ENABLED, SpoutSend, program_max_enabled,
 };
 use sp_gpu::{ComposeStats, SPOUT_SENDER_NAME, SpoutSendStats, VblankState};
@@ -92,10 +92,7 @@ mod quiesce;
 pub use quiesce::{MAX_STOP_WAIT, QUIESCE_EXPIRY, stop_and_wait};
 #[path = "program_max_phase.rs"]
 mod phase;
-pub use phase::{
-    Wants, load_max_compose_phase_us, load_max_vblank_phase_us, load_ndi_source,
-    load_video_quiet_us,
-};
+pub use phase::{Wants, load_max_compose_phase_us, load_max_vblank_phase_us, load_video_quiet_us};
 #[path = "program_max_upload.rs"]
 mod upload;
 pub use upload::{GpuStatus, UPLOAD_RATE_SPAN};
@@ -170,8 +167,6 @@ pub enum MaxNext {
     /// Compose and send this boundary, offered at this instant (its Spout
     /// send is due from it: `program_max_vblank::VblankPacer`).
     Job(MaxJob, Instant),
-    /// MAX was switched off: drop the sender and the compositor.
-    Release,
     /// #243 follow-up: the process is about to be killed: drop both
     /// senders, stop the list sentinel, report `quiesced`; no Spout call
     /// while the quiesce holds.
@@ -338,8 +333,6 @@ struct Queue {
     compose_phase_us: u64,
     /// #239: the setting `program_spout_fhd_enabled`, as last applied.
     fhd_enabled: bool,
-    /// #279 P1b: the setting `program_ndi_source`, as last applied.
-    ndi: NdiSource,
     /// #251: the setting `program_max_spout_send`, as last applied.
     spout_send: SpoutSend,
     /// #251: the setting `program_max_size`, as last applied.
@@ -357,24 +350,20 @@ struct Queue {
 }
 
 impl Queue {
-    /// Whether an offered job would be taken (#279 P1b: while anything
-    /// wants the compositor, `Queue::wants`).
+    /// Whether an offered job would be taken: a thread takes jobs, it is
+    /// not stopped, no quiesce holds.
     fn accepting(&self) -> bool {
-        self.wants().any() && self.consumer && !self.stop && self.quiesced_until.is_none()
+        self.consumer && !self.stop && self.quiesced_until.is_none()
     }
 
     /// The thread's next step at `now`, if one is ready: a stop wins, then
-    /// a quiesce's (`Queue::quiesce_step`); while nothing wants the
-    /// compositor, `Release` when it holds GPU objects; else the oldest job.
-    fn step(&mut self, holding: bool, now: Instant) -> Option<MaxNext> {
+    /// a quiesce's (`Queue::quiesce_step`), else the oldest job.
+    fn step(&mut self, now: Instant) -> Option<MaxNext> {
         if self.stop {
             return Some(MaxNext::Stop);
         }
         if let Some(until) = self.quiesced_until {
             return self.quiesce_step(until, now);
-        }
-        if !self.wants().any() {
-            return holding.then_some(MaxNext::Release);
         }
         self.jobs
             .take()
@@ -503,7 +492,6 @@ impl MaxOut {
                 vblank_phase_us: DEFAULT_PROGRAM_MAX_VBLANK_PHASE_US,
                 compose_phase_us: DEFAULT_PROGRAM_MAX_COMPOSE_PHASE_US,
                 fhd_enabled: false,
-                ndi: NdiSource::Cpu,
                 spout_send: SpoutSend::Synced,
                 max_size: phase::DEFAULT_MAX_SIZE,
                 consumer: false,
@@ -572,20 +560,12 @@ impl MaxOut {
         }
     }
 
-    /// Apply the setting; returns whether it changed. Off drops the queued
-    /// jobs unless NDI still wants the compositor (#279 P1b); the thread
-    /// is woken either way (off: it releases what nothing wants).
+    /// Apply the setting; returns whether it changed. The thread takes MAX's
+    /// target and sender off at its next boundary once it is off.
     pub fn set_enabled(&self, on: bool) -> bool {
-        let changed = {
-            let mut queue = self.lock_queue();
-            let changed = queue.enabled != on;
-            queue.enabled = on;
-            if !queue.wants().any() {
-                while queue.jobs.take().is_some() {}
-            }
-            changed
-        };
-        self.ready.notify_all();
+        let mut queue = self.lock_queue();
+        let changed = queue.enabled != on;
+        queue.enabled = on;
         changed
     }
 
@@ -594,8 +574,8 @@ impl MaxOut {
         self.lock_queue().enabled
     }
 
-    /// Whether an offer now would be taken: on, a thread takes jobs, not
-    /// stopped.
+    /// Whether an offer now would be taken: a thread takes jobs, not stopped,
+    /// not quiesced.
     pub fn accepting(&self) -> bool {
         self.lock_queue().accepting()
     }
@@ -606,7 +586,7 @@ impl MaxOut {
     }
 
     /// The `SP-program` sender: offer the boundary `make` builds (called
-    /// only when it would be taken: no `Arc` bump while MAX is off). Never
+    /// only when it would be taken). Never
     /// waits for the thread: a full queue drops its OLDEST job and counts it.
     /// Returns whether the job was queued.
     pub fn offer_with(&self, make: impl FnOnce() -> MaxJob) -> bool {
@@ -626,15 +606,13 @@ impl MaxOut {
         true
     }
 
-    /// The `program-max` thread: wait for its next step. `holding` = it
-    /// holds a compositor or a sender, which an off setting makes it drop
-    /// ([`MaxNext::Release`]); a stop wins over everything. While a
-    /// quiesce holds it wakes by itself at its end.
-    pub fn next(&self, holding: bool) -> MaxNext {
+    /// The `program-max` thread: wait for its next step; a stop wins over
+    /// everything. While a quiesce holds it wakes by itself at its end.
+    pub fn next(&self) -> MaxNext {
         let mut queue = self.lock_queue();
         loop {
             let now = Instant::now();
-            if let Some(step) = queue.step(holding, now) {
+            if let Some(step) = queue.step(now) {
                 return step;
             }
             let quiesced_until = queue.quiesced_until;
@@ -651,13 +629,13 @@ impl MaxOut {
 
     /// The step [`next`](Self::next) would return now, without waiting
     /// (`None`: it would wait).
-    pub fn try_next(&self, holding: bool) -> Option<MaxNext> {
-        self.try_next_at(holding, Instant::now())
+    pub fn try_next(&self) -> Option<MaxNext> {
+        self.try_next_at(Instant::now())
     }
 
     /// The step at `now`, without waiting (the tests' clock).
-    pub fn try_next_at(&self, holding: bool, now: Instant) -> Option<MaxNext> {
-        self.lock_queue().step(holding, now)
+    pub fn try_next_at(&self, now: Instant) -> Option<MaxNext> {
+        self.lock_queue().step(now)
     }
 
     /// The `program-max` thread starts taking jobs (until the returned

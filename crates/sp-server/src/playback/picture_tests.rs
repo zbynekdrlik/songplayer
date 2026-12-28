@@ -1,11 +1,11 @@
 //! Tests for a boundary's picture (#279 P2): either kind, compared by
-//! identity, and a GPU picture at a CPU consumer counted, never a panic.
+//! identity, and the preview's misses counted and WARNed.
 
 use std::time::Duration;
 
 use sp_gpu::{FakeRing, GpuFrame};
 
-use super::{CPU_MISS_WARN_EVERY_100NS, CpuMisses, CpuUse, Picture};
+use super::{PREVIEW_MISS_WARN_EVERY_100NS, Picture, PreviewMisses};
 use crate::playback::frame_buf::SharedFrame;
 
 /// A ring frame of a `width`×`height` picture in `ring`.
@@ -53,50 +53,18 @@ fn the_same_picture_is_a_clone_of_the_same_allocation_or_frame() {
 }
 
 #[test]
-fn a_gpu_picture_at_a_cpu_consumer_is_a_counted_miss() {
-    let ring = FakeRing::new(1);
-    let gpu = Picture::Gpu(frame(&ring, 1280, 720));
-    let cpu = Picture::Cpu(SharedFrame::new(vec![3u8; 12]));
-    let mut misses = CpuMisses::default();
-    assert!(
-        cpu.cpu_for(CpuUse::Canvas, &mut misses)
-            .is_some_and(|f| f.len() == 12)
-    );
-    assert_eq!(misses.count(), 0, "a CPU picture is no miss");
-    assert!(gpu.cpu_for(CpuUse::Canvas, &mut misses).is_none());
-    assert!(gpu.cpu_for(CpuUse::Canvas, &mut misses).is_none());
-    assert_eq!(misses.count(), 2);
-}
-
-#[test]
-fn a_consumer_s_misses_are_warned_at_most_once_a_minute() {
+fn the_preview_s_misses_are_warned_at_most_once_a_minute() {
     let ring = FakeRing::new(1);
     let frame = frame(&ring, 64, 64);
-    let minute = CPU_MISS_WARN_EVERY_100NS;
+    let minute = PREVIEW_MISS_WARN_EVERY_100NS;
     assert_eq!(minute, 600_000_000, "60 s");
-    let mut misses = CpuMisses::default();
-    assert!(misses.note(CpuUse::Preview, &frame, 0), "the first: warned");
-    assert!(!misses.note(CpuUse::Preview, &frame, 1));
-    assert!(!misses.note(CpuUse::Preview, &frame, minute - 1));
-    assert!(
-        misses.note(CpuUse::Preview, &frame, minute),
-        "a minute after the last WARN"
-    );
-    assert!(!misses.note(CpuUse::Preview, &frame, minute + 1));
+    let mut misses = PreviewMisses::default();
+    assert!(misses.note(&frame, 0), "the first: warned");
+    assert!(!misses.note(&frame, 1));
+    assert!(!misses.note(&frame, minute - 1));
+    assert!(misses.note(&frame, minute), "a minute after the last WARN");
+    assert!(!misses.note(&frame, minute + 1));
     assert_eq!(misses.count(), 5);
-    let mut other = CpuMisses::default();
-    assert!(
-        other.note(CpuUse::Canvas, &frame, 1),
-        "each consumer warns on its own"
-    );
-}
-
-#[test]
-fn each_consumer_says_what_it_shows_of_a_gpu_picture() {
-    let (canvas, preview) = (CpuUse::Canvas.shows(), CpuUse::Preview.shows());
-    assert!(canvas.contains("black"), "{canvas}");
-    assert!(preview.contains("audio"), "{preview}");
-    assert_ne!(canvas, preview);
 }
 
 #[test]

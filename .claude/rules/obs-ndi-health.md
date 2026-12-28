@@ -50,40 +50,40 @@ The full text of this rule is in `.claude/rules-reference/obs-ndi-health.md`, wh
     - 119: `playback/ndi_discover.rs` (pure, mutation-gated; the task and the log lines `mutants::skip`; #357: its finder follows the NDI span, and…
     - 135: #357: a listing in a Dante subnet (`dante_guard::global().subnets()`) is a FAULT, never `discoverable`
     - 152: Served as `ndi.discoverable {state, since_ms, seen_at_ms, read_at_ms, address, on_dante, reads, misses, expected, reason}` on `GET…
-    - 160: The dashboard (#357): the HealthBar's red `health-ndi` segment while `ndi.discoverable.state` is `on_dante_network` ("NDI: SP-program na…
-    - 168: The post-deploy gate's `programReceiverVerdict` requires `ndi.discoverable.state === "discoverable"` (`on_dante_network`, `starting`…
-    - 178: `degraded_reason` can now be non-null with `source: null` (nothing on program, the source still not findable): a reader of the program API…
-    - 181: Known limit, for the box acceptance: an in-process finder may be answered from the runtime's own registry rather than the OS mDNS view.
-    - 185: Tests: `ndi_discover_tests.rs` (name, Dante, the listing chosen — any Dante entry —, the grace and the 3-read loss on the monotonic clock…
-- 193: `SP-program`'s port is pinned across a restart (#196)
-- 227: The cutover (0.71.0-dev.16) — what a deploy of lane 3 changes outside SongPlayer
-- 259: One restart per push (#196 round 2)
-- 269: No OBS on resolume-snv (#415, the owner 22.12.2026)
-- 277: #410 deleted the #213 remote control's path through the OBS client
-- 285: Mutation gate: `obs/**` is EXCLUDED
-- 293: E2E dark gate (post-deploy suite) — on `SP-program` (#127, #221 B4 step 6)
-- 298: cg OBS's program is NOT read any more (#221 L6)
-- 324: Reading the health snapshot's `state` — `Playing` already means "on program" (#154)
-- 335: Post-deploy A/V gate (#147) — lipsync + audio dropouts on the REAL output
-  - 337: Rule: no change to decode, pacing, the mixer, NDI or the audio path merges unless this gate is green.
-    - 345: **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's "Feature-level Playwright (post-deploy spec)" step…
-    - 356: The recorder (#415): `sp_program_recorder`, crate `crates/sp-recorder` (placement by stamp, the counts, Dante, what it cannot see, why a true zero reads −17 to −24 ms)
-    - 415: Takes (max 3): what is repeated and what never
-    - 430: Evidence of a take that did not pass (a public artifact)
-    - 437: `afterAll`
-    - 442: **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
-    - 447: **Analysis:** `scripts/av_sync_check.py` runs under the gate's OWN venv (`SP_AVSYNC_PYTHON` =…
-    - 542: ffmpeg window decode: `-copyts` with `-ss`/`-t` as INPUT options (before `-i`).
-    - 552: Never hardcode the AAC priming subtraction.
-    - 557: **Verdict / exit:** - `pass` (0): |A/V − expected| ≤ 20 ms and 0 dropouts. - `fail` (1): over 20 ms or any dropout. - `cannot_measure` (2): low…
-    - 562: **Reading the output:** the CI log shows the full JSON and one line: `AV-SYNC status=… analysed_from_s=… av_ms=… audio_corr=… rate_ppm=……
-    - 603: Clock-rate drift is COMPENSATED before the audio verdict (#147, `av_sync_warp.py`).
-    - 636: Per-segment profile — drift vs jump (diagnostics only, #147).
-    - 734: **Tested:** the pure functions are covered by pytest on synthetic click-train plus flash-frame fixtures in Eval Checks (numpy only). - The…
-    - 777: **Blind spot:** the reference is the sidecar pair itself.
-    - 779: Unverified until the first box run:
-    - 784: **Do not "fix" a red gate** by raising 40 ms, lowering 0.9/0.95, or skipping on exit 2.
-- 787: The A/V gate's playlist (#285, 1.11.2026)
+    - 161: The dashboard (#357): the HealthBar's red `health-ndi` segment while `ndi.discoverable.state` is `on_dante_network` ("NDI: SP-program na…
+    - 169: The post-deploy gate's `programReceiverVerdict` requires `ndi.discoverable.state === "discoverable"` (`on_dante_network`, `starting`…
+    - 179: `degraded_reason` can now be non-null with `source: null` (nothing on program, the source still not findable): a reader of the program API…
+    - 182: Known limit, for the box acceptance: an in-process finder may be answered from the runtime's own registry rather than the OS mDNS view.
+    - 186: Tests: `ndi_discover_tests.rs` (name, Dante, the listing chosen — any Dante entry —, the grace and the 3-read loss on the monotonic clock…
+- 194: `SP-program`'s port is pinned across a restart (#196)
+- 228: The cutover (0.71.0-dev.16) — what a deploy of lane 3 changes outside SongPlayer
+- 260: One restart per push (#196 round 2)
+- 270: No OBS on resolume-snv (#415, the owner 22.12.2026)
+- 278: #410 deleted the #213 remote control's path through the OBS client
+- 286: Mutation gate: `obs/**` is EXCLUDED
+- 294: E2E dark gate (post-deploy suite) — on `SP-program` (#127, #221 B4 step 6)
+- 299: cg OBS's program is NOT read any more (#221 L6)
+- 325: Reading the health snapshot's `state` — `Playing` already means "on program" (#154)
+- 336: Post-deploy A/V gate (#147) — lipsync + audio dropouts on the REAL output
+  - 338: Rule: no change to decode, pacing, the mixer, NDI or the audio path merges unless this gate is green.
+    - 346: **Where it runs:** `e2e/post-deploy-av-sync.spec.ts`, inside the E2E job's "Feature-level Playwright (post-deploy spec)" step…
+    - 357: The recorder (#415): `sp_program_recorder`, crate `crates/sp-recorder` (placement by stamp, the counts, Dante, what it cannot see, why a true zero reads −17 to −24 ms)
+    - 416: Takes (max 3): what is repeated and what never
+    - 431: Evidence of a take that did not pass (a public artifact)
+    - 438: `afterAll`
+    - 443: **Original sidecars:** `/api/v1/playlists/{id}/videos` has NO `file_path`.
+    - 448: **Analysis:** `scripts/av_sync_check.py` runs under the gate's OWN venv (`SP_AVSYNC_PYTHON` =…
+    - 547: ffmpeg window decode: `-copyts` with `-ss`/`-t` as INPUT options (before `-i`).
+    - 557: Never hardcode the AAC priming subtraction.
+    - 562: **Verdict / exit:** - `pass` (0): |A/V − expected| ≤ 20 ms and 0 dropouts. - `fail` (1): over 20 ms or any dropout. - `cannot_measure` (2): low…
+    - 567: **Reading the output:** the CI log shows the full JSON and one line: `AV-SYNC status=… analysed_from_s=… av_ms=… audio_corr=… rate_ppm=……
+    - 608: Clock-rate drift is COMPENSATED before the audio verdict (#147, `av_sync_warp.py`).
+    - 641: Per-segment profile — drift vs jump (diagnostics only, #147).
+    - 739: **Tested:** the pure functions are covered by pytest on synthetic click-train plus flash-frame fixtures in Eval Checks (numpy only). - The…
+    - 782: **Blind spot:** the reference is the sidecar pair itself.
+    - 784: Unverified until the first box run:
+    - 789: **Do not "fix" a red gate** by raising 40 ms, lowering 0.9/0.95, or skipping on exit 2.
+- 792: The A/V gate's playlist (#285, 1.11.2026)
 
 <!-- rules-split 593c5245 17bfae39 5edf5b42 9ce6bc9e a2f2de0c 9b212fd3 82bfb0f7 ed83a008 c394a9a8 932870e4 8c236950 21f37679 -->
 

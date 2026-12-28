@@ -1,14 +1,13 @@
 //! Aspect-kept placement of one picture inside another (pure, WASM-safe).
 //!
-//! Three paths place a picture the same way and differ only in how they scale
+//! Two paths place a picture the same way and differ only in how they scale
 //! its pixels:
 //!
 //! - the #178 preview letterbox (`sp-server` `preview_stream::placement_for`):
 //!   nearest-neighbour into its fixed 640×360 canvas;
-//! - the #215 program fit (`sp-server` `program_transition::FitPlan`):
-//!   bilinear into the 1920×1080 `SP-program` canvas, on the CPU;
-//! - the #239 `SP-program` Spout sender (`sp-gpu`): bilinear into its fixed
-//!   1920×1080 render target, on the GPU.
+//! - the #239 FHD program (`sp-gpu`; the `SP-program` Spout sender's and,
+//!   #279, NDI `SP-program`'s): bilinear into its fixed 1920×1080 render
+//!   target, on the GPU.
 //!
 //! One placement for all of them keeps a picture where the owner expects it
 //! on every surface ("one app, one behaviour"). `sp-server` re-exports it as

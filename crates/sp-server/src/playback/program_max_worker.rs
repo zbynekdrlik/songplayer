@@ -37,10 +37,9 @@
 //! drawn at all (then it is built first and goes out alone, at the due
 //! instant). A device the FHD side loses after MAX's boundary went out is
 //! MAX's too: the boundary stays sent, MAX's state and log name the loss.
-//! #279 P1b: while NDI `SP-program` comes from the GPU (`Wants::ndi`)
-//! the primary is read back as UYVY after each compose, before the sends
-//! (`program_max_ndi.rs`); with MAX off the compositor keeps composing for
-//! NDI alone.
+//! #279: the primary is NDI `SP-program`'s picture: it is read back as UYVY
+//! after each compose, before the sends (`program_max_ndi.rs`); with MAX off
+//! the compositor keeps composing for NDI alone.
 //!
 //! Failures never panic the thread and never reach the program:
 //!
@@ -322,8 +321,7 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
         self
     }
 
-    /// Whether it holds the compositor (the senders live only with it): an
-    /// off setting makes it drop them all.
+    /// Whether it holds the compositor (the senders live only with it).
     pub fn holds_gpu(&self) -> bool {
         self.device.compositor.is_some()
     }
@@ -347,10 +345,9 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
 
     /// Compose and send one boundary the program offered at `offered`, at
     /// `now`, on MAX while it is wanted and (#239) on the FHD sender while
-    /// it is wanted, and (#279 P1b) read it back for NDI while that is
-    /// wanted; report each and log what changed on each ([`LogGate`]);
-    /// returns the lines logged. An output no longer wanted is dropped first
-    /// (MAX's with its target).
+    /// it is wanted, and (#279) read it back for NDI; report each and log
+    /// what changed on each ([`LogGate`]); returns the lines logged. An
+    /// output no longer wanted is dropped first (MAX's with its target).
     pub fn serve_lines(&mut self, job: &MaxJob, offered: Instant, now: Instant) -> Lines {
         let wants = self.out.wants();
         if !wants.fhd && (self.fhd.sender.is_some() || self.fhd.retry_at.is_some()) {
@@ -360,11 +357,6 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
             self.release_max();
         }
         self.resize_max();
-        if !wants.any() {
-            // Taken just before a setting left nothing wanting the
-            // compositor: nothing built for it, the next step releases.
-            return Lines::default();
-        }
         let went = self.attempt(job, offered, now, wants);
         // #251 step 2: the device the FHD side lost after MAX's boundary went
         // out (its send, or its build after MAX's send) was MAX's too.
@@ -499,7 +491,7 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
                 ndi_pass: None,
             };
         }
-        let (built, ndi_pass) = self.device_ready(wants.ndi, now);
+        let (built, ndi_pass) = self.device_ready(now);
         if let Err(skip) = built {
             let unsupported = matches!(skip, Skip::Unsupported);
             let fhd = (wants.fhd && !unsupported).then(|| Err(skip.clone()));
@@ -900,8 +892,7 @@ fn log_vblank(log: Option<VblankLog>, source: &dyn VblankSource) {
 
 /// The `program-max` thread: take each job from `out` and serve it on
 /// `gpu`, each sent at its due instant on the real clock ([`SpinClock`]) —
-/// on `vblank`'s refresh grid when one is given —, release the GPU while
-/// nothing wants it (MAX off, NDI on the CPU), quiesce and resume (#243
+/// on `vblank`'s refresh grid when one is given —, quiesce and resume (#243
 /// follow-up), exit on stop; `list` = Spout's sender list to watch
 /// ([`MaxWorker::with_list`]).
 pub fn run_max_loop<G: MaxGpu>(
@@ -919,11 +910,10 @@ pub fn run_max_loop<G: MaxGpu>(
         worker = worker.with_list(list);
     }
     loop {
-        match out.next(worker.holds_gpu()) {
+        match out.next() {
             MaxNext::Job(job, offered) => {
                 worker.serve_offered(&job, offered, Instant::now());
             }
-            MaxNext::Release => worker.release(Instant::now()),
             MaxNext::Quiesce => worker.quiesce(),
             MaxNext::Resume => worker.resume(),
             MaxNext::Stop => break,

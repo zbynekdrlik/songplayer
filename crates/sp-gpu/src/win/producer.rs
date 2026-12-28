@@ -19,7 +19,6 @@
 //! is `crate::ring_state`'s; this module only calls Direct3D.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -46,9 +45,6 @@ pub struct ProducerGpu {
     adapter: AdapterInfo,
     core: Arc<RingCore>,
     ring: Mutex<PictureRing>,
-    /// [`retire`](Self::retire)d: its songs read their pictures back from
-    /// their next one.
-    retired: AtomicBool,
 }
 
 impl ProducerGpu {
@@ -77,7 +73,6 @@ impl ProducerGpu {
             adapter,
             core: ring.core(),
             ring: Mutex::new(ring),
-            retired: AtomicBool::new(false),
         })
     }
 
@@ -124,20 +119,12 @@ impl ProducerGpu {
         }
     }
 
-    /// #279 P3a: stop its copies: the songs decoding on it read their
-    /// pictures back from their next one, the GPU decoder going on (the
-    /// reader asks [`retired`](Self::retired) before each copy: no reopen,
-    /// no gap). Its ring and the frames in it stay valid: the compositor
-    /// draws them to their last drop. sp-server retires every producer when
-    /// `video_decode` = `gpu` stops taking effect, and replaces a retired
-    /// one at the pipeline's next GPU-resident song.
-    pub fn retire(&self) {
-        self.retired.store(true, Ordering::Relaxed);
-    }
-
-    /// Whether it was [`retire`](Self::retire)d.
-    pub fn retired(&self) -> bool {
-        self.retired.load(Ordering::Relaxed)
+    /// Kill the ring as a lost device does: the only way CI (no GPU, so no
+    /// decoder on a producer) runs a reader's refused GPU open. For tests,
+    /// not production.
+    #[doc(hidden)]
+    pub fn kill_ring_for_test(&self) {
+        self.core.kill("killed by a test", None);
     }
 
     /// Copy the top-left `visible` picture of subresource `subresource` of
@@ -181,7 +168,6 @@ impl fmt::Debug for ProducerGpu {
             .field("adapter", &self.adapter.name)
             .field("ring", &self.core.id())
             .field("dead", &self.core.is_dead())
-            .field("retired", &self.retired())
             .finish()
     }
 }

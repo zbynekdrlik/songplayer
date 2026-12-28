@@ -4,7 +4,7 @@
 //! The canvas is fixed: 3840×2160, the owner's rule (#223 revision 3: "4k",
 //! "both outputs static"). #239: the same boundary also goes out as the
 //! `SP-program` Spout sender, drawn into a fixed 1920×1080 target
-//! ([`FHD_WIDTH`] × [`FHD_HEIGHT`], `SP-program`'s NDI canvas), so the
+//! ([`FHD_WIDTH`] × [`FHD_HEIGHT`], NDI `SP-program`'s size), so the
 //! layers take their target's size ([`Composition::layers_in`]). A boundary
 //! is the black (a genuine standby), one picture, or a fade of two. Each
 //! picture is placed into the target by the target's [`Fit`] and drawn as
@@ -12,7 +12,7 @@
 //! outgoing side at 1 − w first, then the incoming one at w, with w the
 //! boundary's Q8 weight from `SP-program` (`program_transition::weight_q8`).
 //! Where a side's quad does not reach (its bars), it adds nothing, so the
-//! result is the CPU fade's `from·(1 − w) + to·w` with each side's bars
+//! result is `from·(1 − w) + to·w` with each side's bars
 //! black.
 //!
 //! #251 step 2: both targets are drawn by ONE compositor from ONE upload of
@@ -27,10 +27,9 @@
 //! here. MAX is the LED wall's feed: [`MAX_FIT`] fills the canvas's whole
 //! width (`sp_core::fit::fill_width`; a 4:3 picture is cropped top and
 //! bottom, never pillarboxed — Arena's Fill would carry the bars onto the
-//! wall). The `SP-program` sender carries the FHD program the NDI
-//! `SP-program` carries: [`FHD_FIT`] keeps `sp_core::fit::aspect_fit`, the
-//! rule of `SP-program`'s 1920×1080 canvas. A cropped picture's quad covers
-//! the part of the target inside it, and its texture coordinates
+//! wall). The `SP-program` sender and NDI `SP-program` carry the FHD
+//! program: [`FHD_FIT`] keeps `sp_core::fit::aspect_fit`. A cropped picture's
+//! quad covers the part of the target inside it, and its texture coordinates
 //! ([`Layer::uv_rect`]) show the part of the picture that lands there.
 //!
 //! #392 gap 3: a presentation item's picture carries its own mode
@@ -59,8 +58,7 @@ pub const CANVAS_WIDTH: u32 = 3840;
 pub const CANVAS_HEIGHT: u32 = 2160;
 
 /// #239: the target width of the `SP-program` Spout sender: the FHD
-/// program's fixed canvas (sp-server's `program_canvas.rs`, the picture the
-/// NDI `SP-program` carries).
+/// program's fixed size (#279: NDI `SP-program` is this target read back).
 pub const FHD_WIDTH: u32 = 1920;
 
 /// #239: the target height of the `SP-program` Spout sender.
@@ -178,12 +176,24 @@ impl<'a> Side<'a> {
     }
 
     /// #388 review: its own fade over black, Q8 (256 = none): an uploaded
-    /// picture's [`Nv12Picture::gain_q8`] (capped at 256), a ring frame's
-    /// 256 (an item that fades decodes into RAM).
+    /// picture's [`Nv12Picture::gain_q8`] (capped at 256), #279 P5: a ring
+    /// frame's [`GpuFrame::gain_q8`].
     pub fn gain_q8(&self) -> u32 {
         match self {
             Side::Cpu(picture) => picture.gain_q8.min(Q8_ONE),
-            Side::Gpu(_) => Q8_ONE,
+            Side::Gpu(frame) => frame.gain_q8(),
+        }
+    }
+
+    /// The Q8 share of its weight its COLOUR is drawn at: 256 for a picture
+    /// in CPU memory, whose bytes the producer darkened; #279 P5: a ring
+    /// frame's [`gain_q8`](Self::gain_q8), whose slot nobody darkens. The
+    /// target is cleared to black, so that is the same picture faded towards
+    /// black.
+    fn colour_q8(&self) -> u32 {
+        match self {
+            Side::Cpu(_) => Q8_ONE,
+            Side::Gpu(frame) => frame.gain_q8(),
         }
     }
 
@@ -282,13 +292,19 @@ pub struct Layer<'a> {
     /// picture). The shader and the CPU reference both read it.
     pub uv_rect: [f32; 4],
     /// Its blend weight: the shader's RGB is multiplied by it and ADDED to
-    /// the target.
+    /// the target. #279 P5: times its side's own gain for a ring frame, whose
+    /// pixels are not darkened (`Side::colour_q8`).
     pub weight: f32,
     /// #388: the alpha its quad ADDS where it reaches: its weight times its
     /// side's own gain ([`Side::gain_q8`]); the rest of its weight is black
     /// over the whole target, in [`Composition::clear_alpha`]. The weight
     /// itself for a picture that is not faded.
     pub alpha: f32,
+}
+
+/// The product of two Q8 weights, as a fraction.
+fn weighted(a_q8: u32, b_q8: u32) -> f32 {
+    (a_q8 * b_q8) as f32 / (Q8_ONE * Q8_ONE) as f32
 }
 
 impl<'a> Composition<'a> {
@@ -325,8 +341,8 @@ impl<'a> Composition<'a> {
                     side,
                     place: fill.place,
                     uv_rect: uv_in_texture(uv_rect(fill), picture, side.texture_size()),
-                    weight: q8 as f32 / Q8_ONE as f32,
-                    alpha: (q8 * side.gain_q8()) as f32 / (Q8_ONE * Q8_ONE) as f32,
+                    weight: weighted(q8, side.colour_q8()),
+                    alpha: weighted(q8, side.gain_q8()),
                 }
             })
             .collect()

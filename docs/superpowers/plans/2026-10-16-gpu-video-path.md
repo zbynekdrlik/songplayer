@@ -2,7 +2,7 @@
 
 - **Issue:** #251 (PP: 25 fps songs judder on the 30 fps program). Owner ruling 16.10.2026 (comment 6214891622), verbatim: "Riesenie ma byt sota … Ma to byt robene od zaciatku poriadne".
 - **Tree read:** `dev` at `07a5f674` (`0.84.0-dev.2`, the slot trade is back in: each picture is uploaded once).
-- **Status:** a design only. No code was changed, and no box was touched while writing it.
+- **Status:** implemented up to and including P5 (12.2026, #279 comments 8142563232 and 8142935009); P6 was dropped. The text below is the design as it was written; `.claude/rules-reference/gpu-max.md` and `video-decode.md` describe what runs.
 - **Method:** the repo's framework-first / investigate-existing-first rule. Every candidate below was read at its source: the repo, the `windows` 0.58 crate, Microsoft Learn, NVIDIA, NDI, and the source of FFmpeg, mpv, Chromium, OBS, CasparCG, VLC, GStreamer, Wine and makepad.
 
 ---

@@ -57,7 +57,7 @@ const POOL_MAX: usize = 6;
 
 /// Placement of the scaled image inside the fixed 640×360 canvas: scaled size +
 /// centred, even-aligned offsets (so the 2×2-subsampled chroma stays aligned).
-/// The ONE placement the #215 program fit uses too (`nv12_fit`).
+/// The rule is `sp_core::fit::aspect_fit`, the compositor's own (`nv12_fit`).
 pub use crate::playback::nv12_fit::Placement;
 
 /// Compute the letterboxed placement of a `sw×sh` source inside the 640×360

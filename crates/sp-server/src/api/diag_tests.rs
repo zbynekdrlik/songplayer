@@ -119,37 +119,10 @@ async fn without_media_foundation_the_run_is_501_and_frees_the_bench() {
     assert!(state.decode_bench.try_start().is_some());
 }
 
-/// #223 S3b: `hw` is an optional bool; anything else is axum's 422 before
-/// the handler runs (the bench stays free).
+/// #279 P3a: `resident` is an optional bool; anything else is axum's 422
+/// before the handler runs (the bench stays free).
 #[tokio::test]
-async fn hw_must_be_a_bool() {
-    let (state, _tmp, dir) = bench_state().await;
-    std::fs::write(dir.join("x.mp4"), b"x").unwrap();
-    for hw in [r#""yes""#, "1", "null"] {
-        let body = format!(r#"{{"file":"x.mp4","seconds":1,"hw":{hw}}}"#);
-        let (status, text) = post_bench(&state, &body).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "hw {hw}: {text}");
-    }
-    assert!(state.decode_bench.try_start().is_some());
-}
-
-/// #223 S3b: a `"hw": true` request reaches the run like any other (on
-/// Linux: no Media Foundation, 501).
-#[cfg(not(windows))]
-#[tokio::test]
-async fn a_hardware_request_without_media_foundation_is_501() {
-    let (state, _tmp, dir) = bench_state().await;
-    std::fs::write(dir.join("x.mp4"), b"x").unwrap();
-    let body = serde_json::json!({ "file": "x.mp4", "seconds": 1, "hw": true }).to_string();
-    let (status, text) = post_bench(&state, &body).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
-    assert!(state.decode_bench.try_start().is_some());
-}
-
-/// #279 P3a: `resident` is an optional bool too (axum's 422), and it is
-/// never sent with `hw` (the handler's 400, before any file is looked up).
-#[tokio::test]
-async fn resident_is_a_bool_and_never_comes_with_hw() {
+async fn resident_must_be_a_bool() {
     let (state, _tmp, dir) = bench_state().await;
     std::fs::write(dir.join("x.mp4"), b"x").unwrap();
     for resident in [r#""yes""#, "1", "null"] {
@@ -158,13 +131,6 @@ async fn resident_is_a_bool_and_never_comes_with_hw() {
         let why = format!("resident {resident}: {text}");
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
     }
-    let both = serde_json::json!({
-        "file": "missing.mp4", "seconds": 1, "hw": true, "resident": true
-    })
-    .to_string();
-    let (status, text) = post_bench(&state, &both).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-    assert_eq!(text, "hw and resident are two modes: send one of them");
     assert!(state.decode_bench.try_start().is_some());
 }
 
@@ -224,31 +190,7 @@ async fn the_real_decoder_measures_the_fixture() {
     );
 }
 
-/// #223 S3b: `"hw": true` on the fixture. `windows-latest` has no GPU, so
-/// the reader falls back to software at open (or Media Foundation decodes in
-/// software); the report says which, and the run is the software run's.
-#[cfg(windows)]
-#[tokio::test]
-async fn a_hardware_request_measures_the_fixture_and_names_its_path() {
-    let (state, _tmp, dir) = bench_state().await;
-    std::fs::copy(decoder_fixture(), dir.join("h264.mp4")).unwrap();
-    let body = serde_json::json!({ "file": "h264.mp4", "seconds": 15, "hw": true }).to_string();
-    let (status, text) = post_bench(&state, &body).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(report["hw_requested"], true, "{text}");
-    assert_eq!(report["codec"], "H264", "{text}");
-    assert_eq!(report["ended"], "end_of_stream", "{text}");
-    assert!(report["frames"].as_u64().unwrap() > 0, "{text}");
-    match report["decode_path"].as_str() {
-        Some("hardware") => assert!(report["adapter"].is_string(), "{text}"),
-        Some("software") => assert!(report["adapter"].is_null(), "{text}"),
-        other => panic!("decode_path {other:?}: {text}"),
-    }
-    assert!(state.decode_bench.try_start().is_some());
-}
-
-/// The software run (no `hw`) says so.
+/// The software run (no `resident`) says so.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_software_request_reports_the_software_path() {
@@ -257,7 +199,7 @@ async fn a_software_request_reports_the_software_path() {
     let (status, text) = post_bench(&state, &body("h264.mp4", 15)).await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(report["hw_requested"], false, "{text}");
+    assert_eq!(report["gpu_resident"], false, "{text}");
     assert_eq!(report["decode_path"], "software", "{text}");
     assert!(report["adapter"].is_null(), "{text}");
     assert!(report["hw_fallback"].is_null(), "{text}");
@@ -289,7 +231,6 @@ async fn a_resident_request_reports_its_producer_or_why_there_is_none() {
     let (status, text) = post_bench(&state, &body.to_string()).await;
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(report["gpu_resident"], true, "{text}");
-    assert_eq!(report["hw_requested"], true, "{text}");
     match status {
         StatusCode::INTERNAL_SERVER_ERROR => {
             let error = report["error"].as_str().unwrap_or_default();

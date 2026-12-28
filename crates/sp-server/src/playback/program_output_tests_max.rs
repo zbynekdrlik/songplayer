@@ -1,5 +1,5 @@
 //! #223 S2: the `SP-program` sender offers every boundary to
-//! `SP-program-MAX` — its NATIVE picture(s), never the canvas — after VBAN's
+//! `SP-program-MAX` — its NATIVE picture(s) — after VBAN's
 //! block and before its own NDI submit, and a stalled `program-max` thread
 //! never delays VBAN or the NDI submit (it only coalesces).
 //! Wired via `#[cfg(test)] #[path = "program_output_tests_max.rs"] mod tests_max;`.
@@ -58,7 +58,7 @@ fn source(width: u32, stamp: i64) -> SubmitJob {
     }
 }
 
-/// A 2×2-canvas program output on a mock NDI sender, feeding `vban` and
+/// A 2×2 program output on a mock NDI sender, feeding `vban` and
 /// offering to `max`.
 fn output(
     backend: &Arc<MockNdiBackend>,
@@ -84,7 +84,7 @@ fn taking() -> Arc<MaxOut> {
 /// The job `max` holds next (it must hold one; `try_next` never waits).
 fn next_job(max: &MaxOut) -> MaxJob {
     assert_eq!(max.queued(), 1, "one job offered");
-    match max.try_next(false) {
+    match max.try_next() {
         Some(MaxNext::Job(job, _)) => job,
         other => panic!("expected a job, got {other:?}"),
     }
@@ -96,7 +96,7 @@ fn same_picture(got: &MaxPicture, job: &SubmitJob) -> bool {
 }
 
 #[test]
-fn a_forwarded_boundary_offers_its_native_picture_and_ndi_gets_the_canvas() {
+fn a_forwarded_boundary_offers_its_native_picture() {
     let backend = Arc::new(MockNdiBackend::new());
     let (vban, max) = (Arc::new(VbanOut::new()), taking());
     let mut out = output(&backend, &vban, &max);
@@ -112,28 +112,14 @@ fn a_forwarded_boundary_offers_its_native_picture_and_ndi_gets_the_canvas() {
     assert_eq!(stamp_100ns, at(0), "SP-program's stamp");
     assert!(
         same_picture(&picture, &job),
-        "the source's own 4x2 frame (an Arc bump), never the canvas"
-    );
-    let sends: Vec<String> = backend
-        .calls()
-        .into_iter()
-        .filter(|c| c.starts_with("send_video_async("))
-        .collect();
-    assert_eq!(
-        sends,
-        ["send_video_async(42,UYVA,2x2,stride=4,30/1)"],
-        "NDI got the 2x2 canvas, not the 4x2 native picture"
+        "the source's own 4x2 frame (an Arc bump)"
     );
 }
 
+/// #279: a source pair whose picture is a ring frame: the compositor gets
+/// the frame itself (an `Arc` bump, sampled in place), a blend's side too.
 #[test]
-fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
-    // #279 P2: a source pair whose picture is a ring frame (P3a's hardware
-    // decode). MAX gets the frame itself (an `Arc` bump, sampled in place);
-    // `SP-program`'s CPU canvas cannot read it, so NDI sends the canvas
-    // black and the miss is counted, never a panic, never a skipped
-    // boundary. A CPU frame blended toward a ring frame shows its own side
-    // faded toward black (the ring side) and counts that miss too.
+fn a_ring_frame_goes_to_the_compositor_itself() {
     let backend = Arc::new(MockNdiBackend::new());
     let (vban, max) = (Arc::new(VbanOut::new()), taking());
     let mut out = output(&backend, &vban, &max);
@@ -152,48 +138,21 @@ fn a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss() {
         picture.video.gpu().is_some_and(|f| f.ptr_eq(&frame)),
         "the ring frame itself"
     );
-    assert_eq!(out.canvas_misses(), 1, "the canvas could not fit it");
-    let wire = out.wire_frame().map(|f| f[..].to_vec());
-    let uyva_black = vec![128, 16, 128, 16, 128, 16, 128, 16, 255, 255, 255, 255];
-    assert_eq!(
-        wire,
-        Some(uyva_black),
-        "the canvas black (#388: opaque UYVA)"
-    );
     let partner = ring.frame(2, 2, Duration::ZERO).expect("a free slot");
-    let blended = SubmitJob {
-        blend: Some(FrameBlend {
-            video: partner.clone().into(),
-            weight_q8: 64,
-            width: 2,
-            height: 2,
-            stride: 2,
-        }),
-        ..source(2, at(1))
-    };
+    let mut blended = source(2, at(1));
+    blended.blend = Some(FrameBlend {
+        video: partner.clone().into(),
+        weight_q8: 64,
+        width: 2,
+        height: 2,
+        stride: 2,
+    });
     out.submit(ProgramJob::Source(blended));
-    assert_eq!(out.canvas_misses(), 2, "the blend's ring side");
-    // The 2x2 canvas picture (every byte 90) a quarter of the way to the
-    // black: (90 * 192 + 16 * 64 + 128) >> 8 = 72, (90 * 192 + 128 * 64 +
-    // 128) >> 8 = 100 (the sides swapped would read 35 / 119).
-    let wire = out.wire_frame().map(|f| f[..].to_vec());
-    // #388: as UYVA, opaque (the black is the missing side's weight).
-    assert_eq!(
-        wire,
-        Some(vec![100, 72, 100, 72, 100, 72, 100, 72, 255, 255, 255, 255]),
-        "the CPU side faded toward the ring side's black"
-    );
     let MaxJob::Fade { to, .. } = next_job(&max) else {
         panic!("a blended boundary is a fade on MAX");
     };
     let to = to.expect("the blend's next frame");
     assert!(to.video.gpu().is_some_and(|f| f.ptr_eq(&partner)));
-    let sends = backend
-        .calls()
-        .into_iter()
-        .filter(|c| c.starts_with("send_video_async("))
-        .count();
-    assert_eq!(sends, 2, "both boundaries went out");
 }
 
 #[test]
@@ -257,18 +216,19 @@ fn a_fade_boundary_offers_both_native_pictures_and_its_weight() {
     ));
 }
 
+/// #279 P5: with MAX off every boundary is still offered (NDI's picture is
+/// that compose's readback), and the program goes out.
 #[test]
-fn nothing_is_offered_while_max_is_off_and_the_program_still_goes_out() {
+fn every_boundary_is_offered_while_max_is_off() {
     let backend = Arc::new(MockNdiBackend::new());
     let (vban, max) = (Arc::new(VbanOut::new()), taking());
     max.set_enabled(false);
     let mut out = output(&backend, &vban, &max);
     out.submit(ProgramJob::Source(source(4, at(0))));
     out.submit(ProgramJob::Standby { stamp_100ns: at(1) });
-    assert_eq!(max.queued(), 0, "MAX is off: nothing offered");
-    assert_eq!(max.status().coalesced, 0);
-    assert_eq!(backend.video_timecodes(), [at(0), at(1)], "NDI unchanged");
-    assert_eq!(vban.queued(), 2, "VBAN unchanged");
+    assert_eq!(max.queued(), 2);
+    assert_eq!(backend.video_timecodes(), [at(0)]);
+    assert_eq!(vban.queued(), 2);
 }
 
 /// What VBAN, NDI and MAX had when the program thread was inside its MAX
@@ -280,10 +240,14 @@ struct AtOffer {
     ndi_audio: usize,
 }
 
-/// Serve `job` and record what was done by the time of its MAX offer.
+/// Serve a boundary, then `job`, and record what was done by the time of
+/// `job`'s MAX offer (its serve sends the first boundary's NDI pair).
 fn at_the_offer(job: ProgramJob) -> Vec<AtOffer> {
     let backend = Arc::new(MockNdiBackend::new());
     let (vban, max) = (Arc::new(VbanOut::new()), taking());
+    let mut out = output(&backend, &vban, &max);
+    out.submit(ProgramJob::Standby { stamp_100ns: at(0) });
+    next_job(&max);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {
         let (backend, vban, seen) = (backend.clone(), vban.clone(), seen.clone());
@@ -295,7 +259,6 @@ fn at_the_offer(job: ProgramJob) -> Vec<AtOffer> {
             });
         });
     }
-    let mut out = output(&backend, &vban, &max);
     out.submit(job);
     assert_eq!(max.queued(), 1, "the boundary reached MAX");
     assert_eq!(backend.video_timecodes().len(), 1, "and NDI after it");
@@ -312,7 +275,7 @@ fn a_boundary_reaches_vban_before_its_max_offer_and_max_before_its_ndi_submit() 
         n_slots: 9,
     };
     let jobs = [
-        ("a forwarded pair", ProgramJob::Source(source(4, at(0)))),
+        ("a forwarded pair", ProgramJob::Source(source(4, at(1)))),
         ("the standby", ProgramJob::Standby { stamp_100ns: at(1) }),
         ("a fade boundary", ProgramJob::Mix(mix)),
     ];
@@ -320,7 +283,7 @@ fn a_boundary_reaches_vban_before_its_max_offer_and_max_before_its_ndi_submit() 
         assert_eq!(
             at_the_offer(job),
             [AtOffer {
-                vban_blocks: 1,
+                vban_blocks: 2,
                 ndi_video: 0,
                 ndi_audio: 0,
             }],
@@ -376,8 +339,8 @@ fn a_stalled_max_thread_never_delays_vban_or_the_ndi_submit() {
     let _out = program.join().expect("the program thread");
     assert_eq!(
         backend.video_timecodes(),
-        (0..=6).map(at).collect::<Vec<_>>(),
-        "every NDI submit went out"
+        (0..6).map(at).collect::<Vec<_>>(),
+        "every NDI submit went out, the last pair held"
     );
     assert_eq!(vban.queued(), 7, "VBAN got every block");
     assert_eq!(max.queued(), 2, "two boundaries wait for MAX");
@@ -400,8 +363,7 @@ fn a_stalled_max_thread_never_delays_vban_or_the_ndi_submit() {
     consumer.join().expect("the program-max thread");
 }
 
-/// #251: a pair the pacer blended toward the next frame — a 2×2 canvas
-/// picture, so the canvas reads both frames as they are.
+/// #251: a pair the pacer blended toward the next frame .
 fn blended(stamp: i64, next: &SharedFrame, weight_q8: u32) -> SubmitJob {
     let mut job = source(2, stamp);
     job.blend = Some(FrameBlend {
@@ -478,29 +440,4 @@ fn a_blended_pair_offers_its_two_frames_as_a_fade_on_max() {
         "the next frame in the shown frame's layout"
     );
     assert_eq!(weight_q8, 85, "the pacer's weight");
-}
-
-#[test]
-fn a_blended_pair_goes_out_on_ndi_as_one_mixed_canvas_picture() {
-    let backend = Arc::new(MockNdiBackend::new());
-    let (vban, max) = (Arc::new(VbanOut::new()), taking());
-    let mut out = output(&backend, &vban, &max);
-    let next = SharedFrame::new(vec![200u8; 6]);
-    out.submit(ProgramJob::Source(blended(at(0), &next, 128)));
-    let held = out.submitter.held_frame().expect("a picture was sent");
-    assert_eq!(
-        held[..8],
-        [145u8; 8],
-        "(90·128 + 200·128 + 128) >> 8 on every byte (#388: as UYVY)"
-    );
-    assert_eq!(held[8..], [255u8; 4], "both sides cover it: opaque");
-
-    let plain = source(2, at(1));
-    out.submit(ProgramJob::Source(plain.clone()));
-    let held = out.submitter.held_frame().expect("a picture was sent");
-    assert_eq!(
-        held[..],
-        [[90u8; 8].as_slice(), &[255; 4]].concat()[..],
-        "an unblended canvas picture goes out as it is (#388: as UYVA)"
-    );
 }

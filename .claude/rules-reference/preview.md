@@ -585,6 +585,9 @@ ring's writer also makes each picture small:
   maps with `DO_NOT_WAIT`. One that is not there is a counted miss (`preview_misses`, the
   rate-limited WARN), its sound still offered. A failed draw never fails
   the ring's copy; it is tried again when a preview is opened again.
+- A picture that fades on its own (a presentation item, #376, #392) is
+  darkened here, on its small bytes: the slot holds it at full level and the
+  frame carries the gain (`SmallPictures::hand_on`, #279 P5).
 - The samples are the nearest ones with `letterbox_nv12_into`'s integer
   arithmetic (`small::reference` is the exact model, compared byte for byte
   on WARP in `sp-gpu/tests/ring.rs`).

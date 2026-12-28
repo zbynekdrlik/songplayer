@@ -33,16 +33,15 @@ sender, and its 48 kHz INT24 bytes are #210's.
     NDI submit still borrows the pair after the push;
   - a standby pair becomes `ProgramBlock::silence`;
   - a mixed boundary computes its crossfaded block and pushes it FIRST, then
-    paints the picture (`paint_mix`) and submits.
+    submits.
 
-  The order is structural: `serve` = `split` (the audio side, no video work)
-  → `feed_outputs` → `submit_video` (#289 step 2: the first three are
-  `AudioSide::process`, on the `program-audio` thread in production;
-  #223: a source picture's canvas fit, a
-  mix's picture, the standby black, then the NDI submit), and the run of
+  The order is structural: `serve` = the audio side (`AudioSide::process`,
+  no video work; #289 step 2: on the `program-audio` thread in production)
+  → `submit_ndi` (#279: the picture of the boundary before, read back from
+  the graphics card), and the run of
   mixed boundaries ends only after the unmixed
-  boundary went out. So no video-side cost of a boundary — a slow NDI send,
-  a mixed picture — delays that boundary's FOH block. The sender is one
+  boundary went out. So no video-side cost of a boundary — a slow NDI send
+  — delays that boundary's FOH block. The sender is one
   thread: a video side longer than a slot still delays the NEXT boundary's
   take, which shows as `ready_late_us` (below). Before the fix the push came
   after the NDI submit, and a late submit showed on dev1 as a 20–35 ms gap
@@ -215,13 +214,11 @@ What makes a FOH block late is named on the box, per boundary, by the
 
 - `ProgramOutput::serve(job, source, now)` returns `BoundaryMarks`, four instants
   off the sender's own wall (the stamps' timeline): the job taken, the VBAN
-  hand-off, the video side started (#223: the canvas fit or a fade's
-  picture, then the NDI submit) and the NDI submit returned.
+  hand-off, the video side started and the NDI submit returned.
   `BoundarySample::of` →
   `ready_late_us` (taken − boundary), `vban_feed_late_us` (hand-off −
-  boundary) and `submit_us` (the video side after the hand-off: since #223
-  the picture made a 1920×1080 canvas picture — a fit, or a fade's picture —
-  then the NDI call; before, the NDI call alone); an instant before its
+  boundary) and `submit_us` (the video side after the hand-off: the NDI
+  call; no picture is made on the CPU, #279 P5); an instant before its
   reference is 0 late.
 - `BoundaryTiming` (in `ProgramCore`, fed through
   `ProgramBus::record_timing` by `run_program_loop`) keeps each figure's
@@ -256,14 +253,11 @@ What makes a FOH block late is named on the box, per boundary, by the
   counts only grow: read them twice and diff over the capture window.
 - Reading it: a late `vban_feed` with a late `ready_late` is upstream of the
   sender (a late source or release, or the sender still busy with the
-  boundary before); `submit_us` alone high is the video side — the canvas
-  fit of a source that is not 1920×1080 (#223), a fade's picture, the NDI
-  SDK — and, since the fix, no longer delays its own boundary's FOH block. The sender is one thread,
+  boundary before); `submit_us` alone high is the video side — the NDI
+  SDK — and does not delay its own boundary's FOH block. The sender is one thread,
   so the next boundary's take (its `ready_late_us`) still slips whenever the
   boundary before ends past that job's arrival: a late take plus its video
-  side, which `submit_us` times whole since #223: the canvas fit or a
-  fade's mixed picture (the fade's INFO line also has it as
-  `max_picture_us`), then the NDI submit.
+  side, which `submit_us` times.
 - A fleet date step is not a stall. The figures compare the sender's wall
   with the sources' stamps, and at a step the two walls can sit up to r
   (< one slot) apart for about one boundary (`program-bus.md`, "One clock

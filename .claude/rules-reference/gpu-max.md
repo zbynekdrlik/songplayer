@@ -55,7 +55,7 @@ below).
   - **`SP-program` (FHD, #239) keeps `sp_core::fit::aspect_fit`.** It
     carries the NDI `SP-program`'s picture, bars included, so a local Spout
     consumer gets the same program. `aspect_fit` is also the function
-    `SP-program`'s CPU canvas fit and the preview use; #223 S1a moved it
+    the preview uses; #223 S1a moved it
     from sp-server, and `playback::nv12_fit` re-exports it. Never copy the
     math, and never change `aspect_fit` for MAX's sake.
   - **A crop lives in the texture coordinates, never in a quad past the
@@ -140,22 +140,31 @@ below).
   - where a quad does not reach (its bars), it adds nothing.
   - **#388 review item 2 (ROZHODNUTÉ on #388, comment 7745585817): a
     picture FADED over black on its own** (a presentation item's fade,
-    #376, or its fade in from black, #392: the producer darkens its bytes,
-    `nv12_fade`) carries its gain (`Nv12Picture::gain_q8`, Q8, 256 = none;
-    `Side::gain_q8`, a ring frame 256: an item that fades decodes into RAM).
+    #376, or its fade in from black, #392) carries its gain
+    (`Side::gain_q8`, Q8, 256 = none). An uploaded picture's bytes the
+    producer darkened already (`nv12_fade`, `Nv12Picture::gain_q8`); a ring
+    frame's (#279 P5, comment 8142935009) nobody touched: the frame carries
+    the gain (`GpuFrame::into_faded`) and the compositor weights its colour
+    by it (`Side::colour_q8`, below).
     It is the picture at g over the black at 1 − g across the WHOLE target,
     bars included, like a program fade to Blank: the clear adds each
     side's weight × (1 − g) (`clear_alpha`), its quad adds weight × g
     (`Layer::alpha`). Its picture stays opaque, its bars go from
     transparent to opaque black as it fades out, at gain 0 the frame is the
-    standby black. Its colour weight is unchanged (its bytes are already
-    darkened), so the RGB is as before. sp-server passes the gain
+    standby black. An uploaded picture's colour weight is unchanged (its
+    bytes are already darkened), so the RGB is as before; a ring frame's is
+    weight × g. Both show the same picture to a code or two, except where
+    the video's YUV lies outside RGB: the shader clips it before the gain,
+    the RAM fade darkens the bytes first. sp-server passes the gain
     (`SharedFrame::faded` → `MaxPicture::side`, `program_max_picture.rs`).
     Pins: `composition_tests.rs::a_faded_picture_s_black_covers_the_whole_target`,
     `reference_tests.rs::a_faded_layer_adds_its_colour_and_only_its_own_alpha`,
-    WARP `tests/uyvy.rs::a_faded_4_by_3_picture_fades_its_bars_in_black`.
+    WARP `tests/uyvy.rs::a_faded_4_by_3_picture_fades_its_bars_in_black`;
+    the ring frame's: `composition_tests.rs::a_faded_ring_frame_is_weighted_by_its_gain`,
+    `ring_tests.rs::a_faded_frame_is_the_same_slot_with_its_gain`, WARP
+    `tests/ring.rs::a_faded_ring_slot_reads_like_the_picture_darkened_in_ram`.
 
-  So a fade is `from·(1 − w) + to·w` with black bars, like the CPU fade,
+  So a fade is `from·(1 − w) + to·w` with black bars,
   and alpha is COVERAGE, premultiplied like the colour: a picture's bars
   `[0, 0, 0, 0]`, a picture opaque, a pixel both sides of a fade cover
   opaque, one only one side covers that side's weight; Blank / the standby
@@ -216,7 +225,7 @@ below).
   ⌈w/2⌉×⌈h/2⌉) on its own, both at every output pixel.
 - `reference.rs` is the CPU model of exactly that. It quantizes the render
   target between draws, `c = unorm8(c/255 + rgb·w)`. The WARP pins compare
-  with it, not with `nv12_mix` (which outputs NV12 at canvas resolution).
+  with it.
   #388: `reference::pixel(layers, clear_alpha, x, y)` models alpha the same
   way: the clear's (`Composition::clear_alpha`) stored, then each covering
   layer's alpha added, `a = unorm8(a/255 + α)` (`Layer::alpha`: its weight,
@@ -256,9 +265,7 @@ below).
   would be shown).
 - `compose` checks every picture (`Nv12Picture::planes`) BEFORE any upload.
   A refused picture leaves the last frame. "Whole NV12" is
-  `sp_core::nv12::{nv12_chroma_row, nv12_len}`, the two sizes sp-server's
-  `program_transition::nv12_whole` checks too: one rule for the CPU and the
-  GPU path. Both saturate at `usize::MAX`, so the check that guards the
+  `sp_core::nv12::{nv12_chroma_row, nv12_len}`. Both saturate at `usize::MAX`, so the check that guards the
   `unsafe` upload reads can never pass on a wrapped product.
 - The slot is per side, as dispatched. Before its uploads `compose` lets the
   two slots TRADE PLACES when that saves uploads (#251, pure
@@ -646,6 +653,9 @@ abandoned 41 ms later and released it). A receiver cannot be fixed, so:
    runs `scripts/spout-quiesce.ps1` first (`ci-workflows.md`). Not limited
    to loopback callers: no route of this API checks its caller, and the
    box's cloudflared tunnel connects from 127.0.0.1 anyway.
+   - NDI stands still too (#279 P5): nothing is composed, so nothing is
+     read back, and `SP-program` keeps its last picture (its audio goes on)
+     until the kill or the resume; `degraded_reason` names it after 1 s.
    - **It expires** (review round 1 of the follow-up;
      `program_max_quiesce.rs`, a child of `program_max.rs`). It holds
      `QUIESCE_EXPIRY` = 60 s from its LAST ask (`Queue::quiesced_until`;
@@ -784,12 +794,12 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
 
 - `ProgramOutput::serve` = the audio side (`AudioSide::process`, #289 step 2:
   on the `program-audio` thread, the block taken from the line) → **`offer_max`**
-  → `submit_video`. VBAN has the boundary's block before ANY MAX work, and
-  MAX has its job before the canvas fit and the NDI submit
+  → `submit_ndi`. VBAN has the boundary's block before ANY MAX work, and
+  MAX has its job before the NDI submit
   (`program_output_tests_max.rs`: a hook inside the offer sees VBAN's block
   and no NDI send, for all three job kinds).
 - The job (`Pair::max_job`, `program_max::MaxJob`) is the NATIVE picture,
-  never the 1920×1080 canvas (R3-1): a forwarded source pair → `Picture`
+  never a scaled one (R3-1): a forwarded source pair → `Picture`
   (its own `SharedFrame`, an `Arc` bump, its own width/height/stride); a
   fade boundary → `Fade { from, to, weight_q8 }` (both native pictures, a
   missing side `None` = black, the weight `MixJob::weight_q8`); the
@@ -804,18 +814,17 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
 ### The hand-off (`program_max.rs`, `MaxOut`, one per process on `ProgramBus::max`)
 
 - `offer_with(make)`: one short lock; `make` (the `Arc` bumps) runs only
-  when the job would be taken (on, a `program-max` thread attached, not
-  stopped). The queue is the `SubmitQueue` (`MAX_HANDOFF_BOUND` = 2): a full
+  when the job would be taken (a `program-max` thread attached, not
+  stopped or quiesced; MAX's switch does not matter: NDI always needs the
+  compose). The queue is the `SubmitQueue` (`MAX_HANDOFF_BOUND` = 2): a full
   queue drops its OLDEST job and counts it (`coalesced`). The program thread
   never waits for the consumer: a stalled consumer only coalesces
   (`a_stalled_max_thread_never_delays_vban_or_the_ndi_submit`: the fake
   GPU's compose held behind a gate, six more boundaries reach NDI and VBAN
   within the bound, `coalesced` 4, MAX then draws boundary 0 and the newest
   two).
-- The consumer's `next(holding)`: `Stop` wins; while nothing wants the
-  compositor (#279 P1b: MAX off AND NDI on the canvas), `Release` when it
-  holds GPU objects; else the next job. `set_enabled(false)` drops the
-  queued jobs (unless NDI still wants the compositor) and wakes it;
+- The consumer's `next()`: `Stop` wins, else the next job. It never lets
+  the compositor go for a setting (#279 P5): NDI reads every boundary back.
   `attach()` returns the guard whose drop stops the offers (a dead thread
   never leaves a stale "running").
 - The queue and the stats are two locks: an API read takes the queue lock
@@ -824,10 +833,10 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
 
 ### The `program-max` thread (`program_max_worker.rs`)
 
-- `run_max_loop(out, gpu)`: `attach`, then `next` → `serve` / `release` /
+- `run_max_loop(out, gpu)`: `attach`, then `next` → `serve` /
   exit. The GPU is the `MaxGpu` trait (`compositor()`, `sender(&c,
   target)`, `fhd_sender(&c, target)`; `MaxCompositor::{compose, adapter,
-  add_target, remove_target, draw_us, enable_uyvy, disable_uyvy,
+  add_target, remove_target, draw_us, enable_uyvy,
   read_uyvy}`, `MaxSender::{send, listed_size}`; since #251 step 2 in
   `program_max_gpu.rs`, re-exported by the worker), so every decision is
   Linux-tested on a fake (`program_max_worker_tests.rs`: ONE
@@ -909,9 +918,9 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   the telemetry's `state` is always current), and a failure that
   alternates with sent boundaries never floods it. `serve` returns the line it logged, which
   the tests read.
-- Dropping the GPU objects (a lost device, MAX off) also drops the held
+- Dropping the GPU objects (a lost device, a quiesce) also drops the held
   pictures (`PictureIds::forget`): no decoded frame stays pinned out of
-  `frame_pool` while MAX is off.
+  `frame_pool` meanwhile.
 - **The send leaves at a constant phase** (#223 follow-up, 9.10.2026,
   `program_max_send.rs`). Arena renders at 60 Hz and reads Spout's shared
   texture at its own instant; a send made the moment the compose was done
@@ -1192,10 +1201,11 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
 - `program_max_enabled` (`sp_core::config::program_max_enabled`): ON unless
   it says exactly `"false"` (the owner decided MAX exists). `start_max`
   (`start_program`, before the `SP-program` thread) applies it FIRST, so an
-  off setting never builds a sender; `run_max_settings_task` re-reads it
+  off setting never builds MAX's sender; `run_max_settings_task` re-reads it
   every 5 s (`MAX_SETTINGS_POLL`; the poll is a parameter, the test uses
-  5 ms) and, on shutdown, stops the thread. Off = no offers, the thread
-  drops the sender (Spout unregisters `SP-program-MAX`) and the compositor.
+  5 ms) and, on shutdown, stops the thread. Off = the thread drops
+  both Spout senders (they unregister) and MAX's target; the compositor
+  goes on for NDI (#279 P5: it always runs).
   Toggle it with `PATCH /api/v1/settings {"program_max_enabled": "false"}`
   (a flat body; `api/program_tests_max.rs` saves it through the router and
   reads it back); no restart.
@@ -1318,11 +1328,11 @@ and 1680. The FHD sender is `for_target` of the WARP compositor's primary
 (#279 P1b; MAX's target is the one the worker adds, the production
 `add_target` of `sp_gpu::Compositor`), so both read-backs come from one
 compose. #279 P1b: then NDI `SP-program` from the GPU readback
-(`check_ndi_from_the_readback`): a 1920×1080 `ProgramOutput` in gpu mode
+(`check_ndi_from_the_readback`): a 1920×1080 `ProgramOutput`
 on the same thread sends each boundary one boundary late as UYVY 1920×1080
 stride 3840, and every byte is within `UYVY_TOLERANCE` of
 `sp_gpu::uyvy::reference` of the FHD sender's texture (the same picture),
-for a Source boundary and a fade; `ndi` reads `gpu`, one switch, 0
+for a Source boundary and a fade; `ndi` reads not stale, 0
 repeats / late / coalesced.
 
 ### The FHD Spout sender `SP-program` (#239)
@@ -1343,9 +1353,7 @@ Spout too, so a local consumer (Arena, OBS with the Spout plugin) takes the
 - #267: its target places by `FHD_FIT` (`aspect_fit`, bars included),
   never MAX's fill. It is the same program as the NDI `SP-program`, which
   OBS, the Presenter and the stream take; the wall's Spout feed is MAX.
-  Making the FHD feeds fill too would be one constant, but the NDI canvas
-  (`program_canvas.rs`, CPU) would then have to follow, to stay one
-  program.
+  NDI is a readback of this target, so the two are one picture.
 - The `program-max` thread (`program_max_worker.rs`): while
   `Wants::fhd` (the setting AND MAX on), the FHD OUTPUT (its
   sender of the compositor's primary, `Output`, built on the thread:
@@ -1374,10 +1382,8 @@ Spout too, so a local consumer (Arena, OBS with the Spout plugin) takes the
   A refused or failed FHD sender drops that sender only (`drop_fhd`); a
   refused or failed MAX sender never stops the FHD output, and the other
   way round. Switched off (`Wants::fhd` false), the FHD sender goes at the
-  next boundary and its backoff is forgotten (`release_fhd`); MAX off with
-  NDI on the canvas releases everything (MAX's sender, the FHD sender, then
-  the compositor), MAX off with NDI from the GPU only MAX's sender and
-  target (`release_max`).
+  next boundary and its backoff is forgotten (`release_fhd`); MAX off
+  lets MAX's sender and target go too (`release_max`).
 - After its first good boundary the thread reads Spout's registry entry of
   the FHD sender once (`MaxSender::listed_size` →
   `spout_sender_info(name)`, a receiver's read; `None` = read again next
@@ -1500,9 +1506,8 @@ Spout too, so a local consumer (Arena, OBS with the Spout plugin) takes the
   (10^6 bytes) and `max.uploads_per_s` = everything after the oldest of
   the last 900 composes, at most `UPLOAD_RATE_SPAN` (30 s) before the
   newest, over the time since it, to a tenth. While the compositor
-  composes nothing (MAX off with NDI on the canvas, quiesced, a backoff)
-  they keep their last value: read them with `max.state` `running`. #279
-  P1b: with MAX off and NDI from the GPU the FHD composes still upload, so
+  composes nothing (quiesced, a backoff)
+  they keep their last value. With MAX off the FHD composes still upload, so
   they move while `max.state` reads `off`. One upload serves both targets: the FHD sender
   adds none (`max.fhd` has no upload figure). The GPU-resident path's
   number: `upload_mb_s` = 0 with a hardware-decodable song on program.
@@ -1576,8 +1581,7 @@ the report's JSON to stderr: read WARP's answer in the CI log.
 Design: #279 comment 6216639388; plan
 `docs/superpowers/plans/2026-10-16-gpu-video-path.md` §4.4, §5.5. #279
 P1b wires it: NDI `SP-program` from the readback, one slot late, the burn on
-it (next section), switched by `program_ndi_source` (default: the CPU
-canvas, `program_canvas.rs`, `nv12_mix.rs`).
+it (next section).
 
 **#388: the pass writes UYVA** (the NDI SDK's 4:2:2:4, "Frame types": the
 UYVY plane, then at `p_data + stride · height` the alpha plane of
@@ -1619,7 +1623,7 @@ names stay `enable_uyvy` / `read_uyvy`:
   (`uyvy::constants_bytes`), its own event query, and `UYVY_STAGING` = 3
   staging textures (`CPU_ACCESS_READ`). One pass per compositor: enabling
   again replaces it (a new ring: nothing to read before the next compose),
-  `disable_uyvy` drops it, and `remove_target` of its target drops it too.
+  `remove_target` of its target drops it.
   A refused or failed enable leaves the compositor as it was.
 - **The pass.** One full-target triangle (`SV_VertexID`, no vertex buffer,
   `pipeline::raster`: no culling). The pixel shader at texel (x, y)
@@ -1697,22 +1701,19 @@ names stay `enable_uyvy` / `read_uyvy`:
   target keeps the pass and its newest copy; disable and re-enable start
   afresh. The worst difference goes to stderr: read it in the Build
   (Windows) log.
-- **For P1b (review round 1, a property, not a defect).** The NDI picture
-  then goes NV12 limited → full-range 8-bit BGRA (saturated) → limited
-  UYVY. Sub-black, super-white and out-of-gamut values clip where today's
-  CPU NV12 canvas passes them through, and the two roundings cost about
-  ±1 code against today: P1b's colour and A/V gates must expect it.
+- **The colour (a property, not a defect).** The NDI picture goes NV12
+  limited → full-range 8-bit BGRA (saturated) → limited UYVY: sub-black,
+  super-white and out-of-gamut values clip, and the two roundings cost
+  about ±1 code.
 
-## NDI `SP-program` from the GPU readback (#279 P1b)
+## NDI `SP-program` from the GPU readback (#279 P1b, P5)
 
-Design: #279 comment 6218637444; plan
-`docs/superpowers/plans/2026-10-16-gpu-video-path.md` §4.4, §5.1, §5.5,
-§5.6, §5.8, §5.9, §8 R2, §9 P1b. The NDI picture was a CPU canvas picture
-(a fit, or a fused fade on the band pool: ~6 MB of RAM traffic per
-boundary, at the drifting offer phase). The compositor already draws the
-same FHD program, so NDI takes ONE 4 MB UYVY readback of it, made at the
-fixed compose phase. Switched by `program_ndi_source`; a deploy changes
-nothing on air (default `cpu`).
+Design: #279 comments 6218637444 and 8142563232; plan
+`docs/superpowers/plans/2026-10-16-gpu-video-path.md` §5.6. The compositor
+draws the FHD program anyway, so NDI takes ONE readback of it per boundary,
+made at the fixed compose phase. It is NDI's ONLY source: #279 P5 deleted
+the picture made on the CPU, the setting `program_ndi_source` and the
+fallback between the two (V60 deletes the row).
 
 ### Topology
 
@@ -1725,110 +1726,66 @@ nothing on air (default `cpu`).
   SPOUT_SENDER_NAME)`, and taken off with it (`drop_max`: the sender
   first, then `remove_target`). The FHD Spout sender is `new_fhd(&c,
   TargetId::PRIMARY)`.
-- The thread takes jobs while ANYTHING wants the compositor. Who wants
-  it is ONE rule, `program_max::Wants` from one read of the queue
-  (`Queue::wants`, `MaxOut::wants`): MAX's own output by its setting
-  alone, the FHD Spout sender by its setting AND MAX on
-  (`fhd_off_reason`), NDI's readback by `program_ndi_source` = `gpu`.
-  `Wants::any` is what the queue's acceptance, its release and the setting
-  changes read (`set_enabled(false)` / `set_ndi_source(cpu)` drop the
-  queue only when nothing wants it, and wake the thread; with nothing
-  wanted it releases everything as before), and the worker reads the same
-  snapshot per job (`serve_lines`). Review rounds 3-4: the worker used to
-  restate it from three reads under three locks, and `fhd_wanted` /
-  `ndi_wanted` (test-only wrappers then) are gone. A job served
-  while NOTHING wants the compositor (MAX off and NDI on the canvas: the
-  setting changed after the thread took the job) builds and composes
-  nothing, and the next step releases. The lane's first cut inferred MAX
-  from the job (`max_wanted` = enabled OR NDI not on the GPU, "a job
-  means MAX on"); that inference is exact only under the dequeue's lock,
-  and read later it built MAX's 4K target and the `SP-program-MAX` Spout
-  sender for one stray boundary with MAX off (resume lane,
-  `a_job_served_when_nothing_wants_the_compositor_builds_nothing`). A
-  worker test that serves a job switches MAX on itself
-  (`max.set_enabled(true)`).
-- MAX off with NDI on the GPU: MAX's sender and target go (`release_max`),
-  the compositor keeps composing the FHD target for NDI, `max.state` reads
+- **The compositor always runs**, both Spout switches off included (#279
+  P5): a job is taken whatever the settings say, and only a stop, a quiesce
+  or a lost device lets the compositor go. The SENDERS follow
+  `program_max::Wants`, one read per job (`MaxOut::wants`): MAX's by its
+  setting, the FHD one by its setting AND MAX on (`fhd_off_reason`).
+- MAX off: both senders and MAX's target go (`release_max`,
+  `release_fhd`), the FHD target is composed on for NDI, `max.state` reads
   `off` and MAX counts nothing.
 - MAX's order (built first, sent first, whole, #239), its phases, its
-  backoffs and its telemetry are unchanged.
+  backoffs and its telemetry do not know of NDI.
 
 ### The readback (`program_max_ndi.rs`, a child of the worker)
 
-- `MaxWorker::ndi_pass(wanted)`: P1a's UYVY pass is enabled on the PRIMARY
-  while NDI is wanted, disabled otherwise (the canvas mode pays no
-  readback). A failed enable is tried again only after
+- `MaxWorker::ndi_pass`: the UYVY pass is enabled on the PRIMARY
+  of every compositor. A failed enable is tried again only after
   `MAX_RETRY_BACKOFF` (it makes textures and compiles a shader).
 - **A device lost at the pass's enable is lost there** (review round 5
   B5-1): `ndi_pass` calls `lose_device` (the compositor goes,
   `device_resets` +1), and `MaxWorker::device_ready` (= `build_device` +
   `ndi_pass`, the first step of `attempt`) fails the boundary as after a
   failed build: MAX's build never runs on the gone compositor, which
-  would arm a spurious MAX backoff. Before, with MAX off nothing composed
-  until the pass was on, so nothing reached the compose's own device
-  check: the removed compositor was kept and its enable failed every 3 s,
-  NDI on the canvas for good. With MAX on the compose caught it one call
-  later. Round 6: the loss's kind follows the compositor's age
+  would arm a spurious MAX backoff. With MAX off nothing is composed
+  until the pass is on, so nothing else would find the loss: the removed
+  compositor was once kept, its enable failing every 3 s for good.
+  Round 6: the loss's kind follows the compositor's age
   (`building` = `device_ready` built it for this boundary). The enable of
   a fresh compositor is part of its build and waits the backoff. A
-  compositor that was up (NDI flipped to the GPU while MAX runs) is lost
+  compositor that was up is lost
   like one a compose finds: rebuilt at the next job unless nothing went
-  out since the last loss. Round 5's fix first made every such loss wait
-  3 s (about 90 MAX boundaries), where the compose had rebuilt at once
+  out since the last loss
   (`with_max_off_a_device_lost_at_the_pass_s_enable_is_rebuilt_after_the_backoff`,
   `a_device_lost_at_the_enable_of_a_running_compositor_is_rebuilt_at_once`).
   Lesson: catch a device loss at a call after which nothing on the same
-  path would see it. With MAX off that is the enable, since nothing
-  composes until the pass is on. A READBACK's loss is left to the next
+  path would see it. A READBACK's loss is left to the next
   compose, which always runs while the pass is on (`read_back` only WARNs,
   `a_failed_readback_pushes_nothing_and_costs_max_nothing`): never "fix"
   that one too.
 - The pass has ONE log: a `StateLog<PassLine>` of its state (`pass_line`:
-  `Off` while NDI is not wanted, `On` while the pass is enabled, else
+  `On` while the pass is enabled, else
   `Failing(why)` with the last enable error, an `Arc<str>` so a failing
   boundary compares and stores it with no allocation), observed at every
   boundary the thread holds a compositor; the line reaches
   `Lines::ndi_pass`. An INFO when it goes on or off, a WARN per failing
   spell, a change inside the 5 s window said after it as the state is
   then, and no line outside it. Review rounds 3-4: an enable gate
-  observed only at an attempt never said a recovery inside its window
-  and stayed on the old failure, so a later spell with the same error was
-  never WARNed; and INFO lines written at every enable and disable,
-  outside the gate, could leave the log's last line contradicting the
-  pass ("on" while it failed) and flooded it under device churn.
-  Round 5 F2: every release (`release(now)`: nothing wants the
-  compositor, a quiesce, the thread's end) observes `Off` too
-  (`pass_released`, the one `say_pass`): with MAX off `serve_lines`
-  returns before the pass once NDI is on the canvas, so the log's last
-  line stayed "on" (`with_max_off_the_release_says_the_pass_is_off`).
+  observed only at an attempt never said a recovery inside its window;
+  INFO lines written outside the gate could contradict the pass and
+  flooded the log under device churn.
+  Every release (`release(now)`: a quiesce, the thread's end) observes
+  `Off` (`pass_released`, the one `say_pass`).
   Like `LogGate` it can stay one change behind: a release inside the
   5 s window, or a pass gone with the device while the rebuild waits its
   backoff (nothing observes it then).
   The pass goes with the compositor (`NdiPass::forget` in `drop_gpu`): a
   rebuilt compositor enables it again.
-- **The thread never lets the feed's pictures go** (review round 5 F1):
-  neither when its pass goes off nor at a release. It usually reads the
-  setting's switch to the canvas BEFORE the `SP-program` sender serves
-  the next boundary (with MAX off the switch wakes it at once to
-  release), so its clear took the held pair's picture and the flush
-  repeated the one before: review A's timing model put it at 99.6 % of
-  switches with MAX off, ~34 % with MAX on. The sender alone clears
-  (the delay line below). Lesson: when two threads share a hand-off and
+- **The thread never lets the feed's pictures go** (review round 5 F1),
+  not at a release either: the sender may still send the held pair's.
+  Lesson: when two threads share a hand-off and
   a state change ends it, ONE side owns the cleanup, the consumer, which
-  alone knows when it no longer needs the last item; a producer-side
-  clear races the consumer's last take whichever thread reads the
-  change first (`program_output_tests_ndi_switch.rs`: the worker on the
-  fake GPU and the sender on one hand-off, the thread first, MAX on and
-  off). A residual repeat stays (review round 6, both passes, ~0.1-0.2 %
-  of switches with MAX off, ~5 % with MAX on in their models): the
-  thread reads `wants()` when it TAKES a job, the sender reads the
-  setting after the offer and the quiet wait, so a flip between the two
-  reads holds b as a GPU boundary that the thread never reads back, and
-  the flush at b + 1 repeats one picture (no audio lost; ROZHODNUTÉ
-  6232669201 item 1 counts it as a repeat). The structural fix, if a
-  manual flip's one repeat ever matters: the sender decides the
-  boundary's NDI source once, before `offer_max`, and the `MaxJob`
-  carries "read me back".
+  alone knows when it no longer needs the last item.
 - After each compose, at the compose instant and BEFORE the Spout sends
   (a 67 ms Spout lock wait never delays NDI): `read_back` maps the newest
   staging copy (`read_uyvy`, never a wait) into a `frame_pool` buffer of
@@ -1843,9 +1800,8 @@ nothing on air (default `cpu`).
   failed compose, a lost device, a backoff) or whose readback fails (one
   WARN per `MAX_LOG_EVERY_100NS`): the `SP-program` sender repeats.
 - The compose runs with no Spout output to go out while the pass is ON
-  (`attempt`: `max_ok || fhd_ready || self.ndi.on`). The design said
-  `|| ndi_wanted`: a pass that could not be enabled reads nothing back, so
-  that compose would draw for nobody.
+  (`attempt`: `max_ok || fhd_ready || self.ndi.on`): with a pass that could
+  not be enabled that compose would draw for nobody.
 - A readback that came proves the device like a sent boundary: it clears
   `lost_unsent` (with MAX off nothing else goes out), so a later loss
   rebuilds at once; a failed readback proves nothing.
@@ -1862,9 +1818,16 @@ nothing on air (default `cpu`).
   stamp's picture and drops every older one; a push at or before the last
   stamp served is dropped (`readback_late`); `newest()` = the stamp of the
   last picture KEPT (the readback's freshness). A late picture never
-  entered the feed, so a readback that only ever arrives late leaves it
-  behind and NDI falls back to the canvas after 30 slots (review round 1:
-  counting late pushes kept a frozen NDI "fresh" for good).
+  entered the feed, so a readback that only ever arrives late goes stale
+  (review round 1: counting late pushes kept a frozen NDI "fresh").
+- **A stale readback** (#279 P5, `readback_stale`, pure): no picture kept
+  for more than `NDI_FEED_STALE_SLOTS` = 30 grid slots (1 s). There is no
+  second source, so NDI stands on its last picture (#425: a freeze, never a
+  black) with its audio going on. It shows as `ndi.stale`, as
+  `degraded_reason` (`READBACK_STALE_REASON`) on `GET /api/v1/program` and
+  as one WARN (a `StateLog`, at most one line per 5 s of the timeline), an
+  INFO when it is over. Off Windows no boundary is served, so
+  `stale` stays `false` there.
 - The p99s are MAX's `Window` (`program_max::Window`, the last 900); a
   Black boundary's constant black is no readback and adds to neither.
 - `NdiFeed` = the core + NDI's telemetry under ONE short lock per call:
@@ -1872,135 +1835,45 @@ nothing on air (default `cpu`).
 
 ### The delay line (`program_output_ndi.rs`, an impl split of `ProgramOutput`)
 
-- `serve` = `split` → `limit` → `feed_outputs` (VBAN, b) → `offer_max`
+- `serve` = the audio side's block (VBAN has b) → `offer_max`
   (b) → the quiet wait → `submit_ndi`.
-- `ndi_source_for(setting, newest, b)` (pure): `gpu` while the setting
-  says `gpu` AND the feed's newest picture is at most
-  `NDI_FEED_STALE_SLOTS` = 30 grid slots (1 s) behind b; else `cpu` with
-  its why (`setting`, `no_readback`, `stale`). A compositor that cannot
-  run (off Windows — every Linux test and the CI box —, no adapter, a 3 s
-  device backoff) never freezes NDI. A readback that keeps arriving late
-  goes `stale` too: a late picture never enters the feed.
-- **The way back after a fallback** (ROZHODNUTÉ 6232669201 item 3,
-  `ndi_feed::ReturnGate`, `NDI_RETURN_ON_TIME` = 30). A fallback from the
-  GPU for any reason but the setting arms it. While armed, every boundary
-  on the canvas takes the boundary before's readback from the feed exactly
-  as the GPU path would (`take_on_time`: whole UYVA for the canvas; the
-  take at the returning boundary is the last picture there), and counts
-  the on-time ones in a row; a late or a
-  missing one starts the count again. A GPU pick before 30 in a row stays
-  on the canvas (`CpuWhy::Settling`). So a fallback never flaps boundary
-  by boundary: before the gate, the readback's first kept push after a
-  `stale` fallback brought NDI back at once (nobody took pictures on the
-  canvas, so every push was "fresh"), and a readback that stayed late
-  fell back again 30 slots later, round after round. The return to the
-  GPU and the setting's canvas disarm it; the setting's flip to `gpu` is a
-  first entry, not a return: it goes to the GPU as soon as the newest
-  picture read back is fresh, as designed. A quick gpu → cpu → gpu flip
-  within 1 s enters at once on the freshness of the pictures from before
-  (every canvas boundary under the setting let them go, `newest` stays), so
-  its switch's take finds nothing and a missing picture is the black
-  until the readback comes back (or the stale fallback after 30 slots).
-  On the canvas after a fallback `readback_late`
-  keeps counting the late pictures and `feed_coalesced` no longer climbs
-  (the canvas takes them).
-- cpu: `submit_video` (#388: the canvas picture as UYVA,
-  `program_output_canvas.rs`, `program-bus.md`), stamped b.
-- gpu: the pair held at b − 1 goes out: its audio after the limiter
+- The pair held at b − 1 goes out: its audio after the limiter
   (moved in, no copy; the standby silence for a standby pair), its stamps
   (a forwarded pair's audio stamp; the program's own block on its
   boundary), its item frame (the burn), and `feed.take(b − 1)` as UYVA
-  (#388), the canvas's size, stride `width · 2` (`PixelFormat::Uyva`,
-  the one `program_output_canvas::send`). Then b is held. A picture that
-  did not come, or is not whole UYVA for the canvas,
+  (#388), 1920×1080, stride `width · 2` (or UYVY while #407's alpha switch
+  is off, `wire_format`). Then b is held; the first boundary only holds. A
+  picture that did not come, or is not whole UYVA,
   repeats the last one sent (`ndi.repeats`), the constant black before
-  any: never a wait. No canvas fit, no fade picture, no band-pool work: a
-  fade's audio is crossfaded in `split`, its picture is the compositor's
-  fade; a mixed boundary joins `MixRun.boundaries` when it goes out
-  (`fitted` and `max_picture_us` stay 0).
-- A switch to the GPU holds b and sends nothing (one missing frame).
-- **A switch to the canvas never drops an audio block** (ROZHODNUTÉ
-  6232669201 item 1; the owner's rule: popping audio is the worst
-  failure). The held pair goes out FIRST through `send_held` (its
-  readback, else the last picture, else the black: a repeat), then b on
-  the canvas: two submits back to back, contiguous stamps. The lane's
-  first cut dropped the held pair, which lost b − 1's limited 33 ms block
-  on `SP-program` (cg OBS, the stream) at every setting flip and every
-  automatic fallback; VBAN / FOH never lost it.
-- **The feed's pictures are let go by the sender alone** (review rounds
-  4-5): at EVERY canvas boundary under the setting (`CpuWhy::Setting`),
-  right after the held pair's flush took its picture (`NdiFeed::clear`;
-  pinned with `repeats == 0` in
-  `the_setting_s_switch_lets_the_feed_s_pictures_go`). Every boundary,
-  not only the switch: the thread can push one more picture after the
-  switch (it read the setting late), and nothing else would let it go.
-  An ARMED fallback (from the GPU) does not clear: the gate takes the
-  boundary before's picture at every canvas boundary, and every older one
-  goes with it. A first entry's `stale` / `no_readback` canvas neither
-  clears nor takes: a picture kept there is fresh, and moves NDI to the
-  GPU at the next boundary.
-- The last picture (what a missing one repeats): every boundary on the
-  canvas forgets it (after the held pair's flush; no 4 MB picture stays
-  pinned while NDI is on the canvas). A switch to the GPU takes the
-  boundary before's readback as the last picture (`take_on_time`; after a
-  fallback the gate already took it at that boundary), so a picture
-  missing right after any switch to the GPU repeats the boundary before,
-  the black only when the boundary before was not read back (an older
-  picture the take dropped is not kept), or was let go by a canvas
-  boundary between (a gpu → cpu → gpu flip within one boundary, which the
-  5 s settings poll never makes; review round 5 B5-4). Review round 3: a first entry
-  sent the black there, and round 2's "an automatic fallback keeps it"
-  had no effect left once the gate's takes set it before every return.
-- The lines (a `stat_window::StateLog<NdiSource>`, pure, the same
-  mechanism as the worker's `LogGate`, which keeps a
-  `StateLog<Option<String>>`; review round 3 deleted a second copy,
-  `SwitchLog`): a change of source is said at
-  most once per `NDI_SWITCH_LOG_EVERY_100NS` (5 s) of the timeline, and a
-  change held back is said by the first boundary after the window, as the
-  source is then (`held_back`), so the log never ends on a source NDI
-  left. An INFO to the GPU or for the setting; a WARN for an automatic
-  fallback (`reason`, `on_time_needed`): ROZHODNUTÉ 6233825414 (the
-  fallback is a fault the operator should see), pinned by a log capture
-  (`the_fallback_is_a_warn_and_the_way_back_an_info`, its lines spaced
-  past the 5 s window). A fallback that heals inside the window after
-  the last line is never WARNed (the log says only the state at the
-  window's end): read `ndi.switches` and `repeats`, which count every
-  switch, the setting flip included.
-- `health.timing.submit_us` is the NDI submit alone from the GPU (at a
-  switch to the canvas, the held pair's submit and b's canvas picture).
+  any: never a wait. A
+  fade's audio is crossfaded by the audio side, its picture is the
+  compositor's
+  fade; a mixed boundary joins `MixRun.boundaries` when it goes out.
+- `health.timing.submit_us` is the NDI submit alone.
   The trace's `wire_100ns` is the wire stamp of the stamp NDI got
-  (`TraceWriter::record_sent`; b's own when nothing went out, and b's own
-  at a switch to the canvas, where b − 1 went out just before it).
+  (`TraceWriter::record_sent`; b's own when nothing went out).
 - The quiet wait (`program_video_quiet.rs`) runs only while MAX is on
   (`MaxOut::enabled`): with MAX off nothing goes out over Spout for Arena,
   though the compositor still paces for NDI (round 2).
-- The canvas is `FHD_TARGET`'s size in production (a const assert in
-  `program_output_ndi.rs`); the tests use small canvases and fill the feed
+- The readback is `FHD_TARGET`'s size (a const assert in
+  `program_output_ndi.rs`); the tests use small programs and fill the feed
   themselves.
 
-### sp-ndi, the setting, the API
+### sp-ndi, the API
 
 - `FourCCVideoType::UYVA` = `0x4156_5955` (= `receive::FOURCC_UYVA`),
   `PixelFormat::Uyva` (#388; #407 brought `PixelFormat::Uyvy` back for
   the in-memory alpha switch only: the same UYVA buffer sent as its first
   plane, `program-bus.md` "Transparent bars on NDI"),
   `PixelFormat::four_cc` (one mapping for the sync and the async sends),
-  `FrameSubmitter::submit_frame_at_boundary_owned(.., format)` (`SP-program`
-  passes `Uyva` from both sources);
+  `FrameSubmitter::submit_frame_at_boundary_owned(.., format)`;
   `MockNdiBackend::last_async_video_fourcc` (asserted in sp-ndi too: the
   per-package mutation gate).
-- `program_ndi_source` (`sp_core::config::program_ndi_source`): exactly
-  `gpu` (trimmed) is the GPU, anything else the canvas; read with MAX's
-  settings every 5 s (`program_max_phase.rs`, `load_ndi_source`), no
-  restart. Temporary: deleted in P5.
-- `GET /api/v1/program` (and the cut answer) → `ndi {setting, source,
-  delay_slots, fourcc, repeats, readback_late, readback_late_events,
-  feed_coalesced, switches, readback_us_p99, uyvy_us_p99}` (`NdiStatus`; `source` = the last
-  boundary's, `delay_slots` 1 from the GPU, `fourcc` `UYVA` from both
-  (#388; it was `UYVY` / `NV12`, so the tests tell the paths apart by the
-  picture and the stamp, never the FourCC); the
-  p99s over the last 900 readbacks). The mock serves `setting` from its
-  store and `source: "cpu"` (no GPU).
+- `GET /api/v1/program` (and the cut answer) → `ndi {delay_slots, fourcc,
+  stale, repeats, readback_late, readback_late_events,
+  feed_coalesced, readback_us_p99, uyvy_us_p99, discoverable, runtime}`
+  (`NdiStatus`; `delay_slots` 1; the
+  p99s over the last 900 readbacks).
 - `readback_late_events` (#279 gate 2, 6.11.2026): the last
   `NDI_LATE_EVENTS` (32) late pictures, oldest first, `{utc_ms,
   behind_slots, late_us}` — the late boundary's stamp on the fleet line in ms (the
@@ -2008,88 +1881,49 @@ nothing on air (default `cpu`).
   the boundary served (0 = it lost the race to its own boundary's take)
   and µs from that take to its push on the box's monotonic clock
   (`FeedCore::push_at` / `take_at`, `NdiFeed`'s `now_us` =
-  `mono_100ns / 10`; 9.11.2026: a gpu run repeated ~2 pictures/s, all
-  `behind_slots` 0, so the next run tells "a few hundred µs late" from a
-  stall).
-  Kept by `FeedCore::push`'s `Late` branch under the feed's one lock. It
-  times each miss to its boundary so a gpu run can match it against
-  `program/trace` and `max.compose_*` (the 10 s samples only bracketed
-  them). The mock serves `[]`.
+  `mono_100ns / 10`).
+  Kept by `FeedCore::push`'s `Late` branch under the feed's one lock, so a
+  miss can be matched against
+  `program/trace` and `max.compose_*`. The mock serves `[]`.
 - The burn on UYVA: `program_burn::burned_uyva`, its square opaque
   (`test-item-burn.md`).
 
 ### Tests
 
 `ndi_feed_tests.rs` (the depth, take and drop-older, late, coalesce,
-freshness, the 30-slot edge both ways, the gate's arming / count /
-restart / disarming, the switch lines, the status and its 900-window),
+freshness, the 30-slot edge, the status and its 900-window),
 `program_output_tests_ndi.rs` (over the mock NDI with a feed the test
 fills: b's audio to VBAN at b and to NDI at b + 1 with b's stamps, the
-repeat and the black, a short picture never sent, both switches with the
-held pair sent first and contiguous audio stamps, stale, a readback that
-stays late never flapping back, the 30-in-a-row return and its restart,
-the first entry at once, a fade, the trace's stamp,
-the first switch repeating the boundary before, the held pair sent
-before the setting's switch forgets the last picture — read inside a
-later submit through `HookedNdi`, whose hook sees the mock —, the switch's
-`submit_start`, the feed let go at the setting's switch and at every
-canvas boundary under it, the last picture back in the frame pool after a
-fallback),
-`program_output_tests_ndi_switch.rs` (round 5: the worker on the fake
-GPU and the sender on ONE hand-off, the thread reading the setting's
-switch first, MAX on and off — no repeat; the switch lines' levels by a
-log capture), `program_output_tests_order.rs` (VBAN before any NDI call
-from the GPU; `HookedNdi`), `program_max_tests_ndi.rs` (the queue's
-rules, the setting), `program_max_worker_tests_ndi.rs` (the fake's
+repeat and the black, a short picture never sent, a readback that stays
+away leaves the last picture standing, a fade, the trace's stamp),
+`program_output_tests_ndi_thread.rs` (the worker on the fake
+GPU and the sender on ONE hand-off; the stale line's levels by a
+log capture), `program_output_tests_order.rs` (VBAN before any NDI call;
+`HookedNdi`), `program_max_tests_ndi.rs`,
+`program_max_worker_tests_ndi.rs` (the fake's
 `order`: the readback after the compose and before MAX's send, Black,
-MAX off, the pass off, the enable's backoff, a device lost at the
+MAX off, both switches off, the enable's backoff, a device lost at the
 enable (a fresh compositor waits the backoff, a running one is rebuilt
-at once), the pass log's on / off / failing lines, a quick recovery and
-the release's "off", a failed readback, a lost device, `lost_unsent`, a
-coalesce's gap, a job with nothing wanted, the feed left to the sender),
+at once), the pass log's lines, a failed readback, a lost device,
+`lost_unsent`, a coalesce's gap, the feed left to the sender),
 `stat_window_tests.rs` (`StateLog`),
 `api/program_tests_ndi.rs`,
 `program_burn_tests_uyvy.rs`, sp-ndi's FourCC tests, and the WARP proof
 above.
 
-### The gates on the box (the main session)
-
-1. Deploy in cpu mode: every existing gate holds; the wall measured
-   before and after.
-2. Tell camera-box what changes on `SP-program` (plan §8 R2): the FourCC
-   NV12 → UYVY, a constant +33.3 ms arrival lag, its genlock FIFO
-   `shallow_depth` +1 expected and stable.
-3. The delay's measurement (ROZHODNUTÉ 6232669201 item 2: the one-slot
-   delay stays, and only a measured miss justifies a bounded wait or a
-   2-slot delay; ROZHODNUTÉ 6233825414: NO `shadow` value). In `cpu`
-   mode nothing reads back and nothing is taken, so `ndi.repeats` /
-   `readback_late` stay 0: they say nothing before the flip. So the box
-   check flips SNV to `program_ndi_source=gpu` for its measurement
-   window, outside events, with the automatic fallback and its
-   30-readback hysteresis as the safety net, and reads `ndi.repeats` /
-   `readback_late` against `health.timing.ready_late_us_*` over a whole
-   ~45 min drift cycle, binned by offer phase. In it: an NDI receiver
-   reads 1920×1080 UYVY; `ndi.repeats` and `readback_late` +0 over songs
-   and fades; the A/V gate (`post-deploy-av-sync.spec.ts`), `max-gate`
-   and cg OBS's `genlock-fifo audit` hold. A miss flips it back to `cpu`.
-4. The plan's §7 A/B: `program_ndi_source` gpu vs cpu, ≥ 46 one-minute
-   blocks, binned by offer phase.
-
-The colour (P1a review round 1): NV12 limited → full-range BGRA (clipped)
-→ limited UYVY, about ±1 code against the canvas; sub-black and
-super-white clip. The A/V and colour gates must expect it.
+On the box: `ndi.repeats` and `ndi.readback_late` +0 over songs and fades,
+`ndi.stale` `false`, the A/V gate (`post-deploy-av-sync.spec.ts`) and
+`max-gate`.
 
 ## The picture ring, `GpuFrame` and `Side::Gpu` (#279 P2)
 
 Design: #279 comment 6237269720; plan
 `docs/superpowers/plans/2026-10-16-gpu-video-path.md` §5.3, §5.4, §9 P2.
-Each playlist will decode on its own producer device and copy every
+Each playlist decodes on its own producer device and copies every
 picture into one slot of its pipeline's RING: an NV12 texture shared with
 the compositor's device by an NT handle and a keyed mutex (the P0 probe
-proved it). The picture then travels as a `GpuFrame` and MAX samples the
-slot in place: no readback, no upload. P2 builds the ring and the
-plumbing; NOTHING writes a ring in production until P3a (no runtime
-behaviour change).
+proved it). The picture then travels as a `GpuFrame` and the compositor
+samples the slot in place: no readback, no upload.
 
 - **The decisions are pure (`ring_state.rs`, Linux-tested, gated):**
   - slots: `RING_CAPACITY` = 30 (the decode queue's 12 + the program's queue 10 + 8); a slot is in
@@ -2143,7 +1977,8 @@ behaviour change).
   waiter; its first kill WARNs once with why and the HRESULT that told it
   (`RingCore::kill`, from the writer or `GpuFrame::kill_ring`;
   `ring_state::hresult_text`). `hand_over` marks the slot written and
-  makes the `GpuFrame(Arc<FrameInner>)`: a process-wide id (never reused: MAX's
+  makes the `GpuFrame` (an `Arc<FrameInner>`, and per clone its `Place` and
+  its fade gain): a process-wide id (never reused: MAX's
   label), the picture's size, its slot texture's even size, `key()`, a
   doc-hidden `shared_handle()`; the LAST clone's drop frees the slot;
   `keep` (Windows: the NT handle) lives exactly as long. `FakeRing`
@@ -2192,19 +2027,26 @@ behaviour change).
   kind (never across kinds). `MaxPicture::side(id)` = an upload or the
   frame itself; `PictureIds` labels a ring frame by `GpuFrame::id` and
   spends no counter id on it (only CPU pictures are held by allocation).
-  The CPU-only consumers read through `Picture::cpu_for(CpuUse, &mut
-  CpuMisses)`: `SP-program`'s canvas shows black (a blend partner's side
-  black), a held step's preview tap gets no picture but its audio
-  (`DecodeTaps::offer_audio`); each miss is counted per consumer and
-  WARNed at most once a minute of the timeline with the count
-  (`stat_window::WarnLimiter`, `CPU_MISS_WARN_EVERY_100NS`), never a
-  panic (`ProgramOutput::canvas_misses` is the tests' view,
-  `DecodeProducer::preview_misses`). The standby blacks stay
+  The preview alone reads a picture's bytes in RAM: of a ring frame the
+  small one the card makes for it (`preview.md`), darkened by the frame's
+  gain (`SmallPictures::hand_on`). One it asked for and cannot read is a
+  miss (`PreviewMisses`): counted, WARNed at most once a minute of the
+  timeline (`PREVIEW_MISS_WARN_EVERY_100NS`), its audio still offered. The
+  standby blacks stay
   CPU. Tests read CPU bytes through the test-only `Picture::expect_cpu`.
+- **A ring frame that fades on its own** (#279 P5, comment 8142935009: an
+  item's fade in / out, #376, #392): `GpuFrame::into_faded(gain_q8)` is the
+  same slot with a gain, as `into_placed` is with a place; the producer's
+  held step sets it (`Held::at_gain`, the curve the RAM pictures have), so
+  its held tail, a standing slide's end and a web page's kept picture
+  carry it too. The pacer, the bus and a program fade only clone it. The
+  compositor applies it (`Side::gain_q8` / `colour_q8`, "The draw" above),
+  so MAX, Spout `SP-program` and NDI follow; the preview darkens its small
+  picture. A consumer that samples a ring slot must read `gain_q8()`.
 - #279 P3a puts the slots' counts on `GET /api/v1/program` `gpu` and
   each pipeline's `RingStats` on `status.video_decode.pipelines` (the
-  next section); the CPU misses stay WARNs (rate-limited) and the ring's
-  death a WARN. `RING_CAPACITY`'s sum (30) is pinned by
+  next section); the ring's
+  death is a WARN. `RING_CAPACITY`'s sum (30) is pinned by
   a Windows test (`picture_tests.rs`).
 - **Tests.** sp-gpu: `ring_state_tests.rs`, `ring_tests.rs` (a write
   waits for a drop, threads with a safe-direction window), the `Side` /
@@ -2223,13 +2065,13 @@ behaviour change).
   picture's even texture. sp-server (`FakeRing`): `picture_tests.rs`,
   `pacer_tests_gpu.rs` (emit / repeat / blend / frozen / seek hold carry
   the same frame, every slot free after), the consumer's fill, the bus,
-  `ProgramOutput`'s MAX offer and canvas miss, `PictureIds` and the
+  `ProgramOutput`'s MAX offer, `PictureIds` and the
   worker (`program_max_worker_tests_gpu.rs`), a held ring frame's
   preview.
 
 ## The producer device, the GPU sides on the API, the standby black (#279 P3a)
 
-Design: #279 comment 6244390810. The decode side (the setting, the lease,
+Design: #279 comment 6244390810. The decode side (the lease,
 the copy) is `video-decode.md` "GPU-resident decode".
 
 - **`ProducerGpu`** (`win/producer.rs`; off Windows an uninhabited struct
@@ -2248,13 +2090,6 @@ the copy) is `video-decode.md` "GPU-resident decode".
     decoder can meet a removed device first (its read fails, the reader
     reopens in software and no copy runs), and the ring dies there then, so
     the pipeline's next song still builds a new producer;
-  - `retire()` / `retired()` (review rounds 1-2): the reader asks
-    `retired()` before each copy, so a retired producer's songs read their
-    pictures back from their next one (the GPU decoder goes on: no reopen,
-    no gap); its ring and the frames in it stay valid (the compositor draws
-    them to their last drop). sp-server retires every producer when
-    `video_decode` = `gpu` stops taking effect and replaces a retired one
-    at the pipeline's next GPU-resident song (`video-decode.md`);
   - `stats()` reads the ring's core without the ring's lock; `adapter()`,
     `device()`.
 - **`RingStats`** adds `copy_us_p99` (`ring::p99`, nearest rank, over the
@@ -2551,7 +2386,7 @@ build step, and WARP and the RTX run the same source. A compile error is
   `remove_target` / `draw_us` are glue too (`mutants::skip`; the WARP
   real-loop test drives them on Windows); `SpoutGpu::fhd_compositor` is
   gone (no second compositor). #279 P1b: its `enable_uyvy` /
-  `disable_uyvy` / `read_uyvy` are glue too (the decisions are
+  `read_uyvy` are glue too (the decisions are
   `program_max_ndi.rs`'s, over the fake), and `SpoutGpu::sender` takes
   the MAX target. #243
   follow-up: `SpoutListLock`'s `holder`, `sentinel_ended` and

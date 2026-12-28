@@ -8,9 +8,7 @@
 //! (`apply_phase_settings`), and take effect at the next boundary. #251
 //! step 4: so is the `SP-program` video side's quiet window
 //! (`program_video_quiet_from_ms` / `_to_ms`, `program_video_quiet.rs`).
-//! #279 P1b: so is `program_ndi_source` (NDI `SP-program` from the GPU
-//! readback, `ndi_feed.rs`), with the queue's rules it drives. #251
-//! (19.10.2026): so is `program_max_spout_send`, how both senders hand each
+//! #251 (19.10.2026): so is `program_max_spout_send`, how both senders hand each
 //! frame to Spout (the worker gives it to them before every send), and
 //! `program_max_size`, the size of MAX's target (the worker makes the
 //! target and its sender anew at a changed size).
@@ -19,17 +17,17 @@ use std::time::Duration;
 
 use sp_core::arena_offset::{SETTING_PROGRAM_MAX_ARENA_OFFSET_MS, program_max_arena_offset_us};
 use sp_core::config::{
-    NdiSource, SETTING_PROGRAM_MAX_COMPOSE_PHASE_MS, SETTING_PROGRAM_MAX_SPOUT_SEND,
-    SETTING_PROGRAM_MAX_VBLANK_PHASE_MS, SETTING_PROGRAM_NDI_SOURCE,
-    SETTING_PROGRAM_VIDEO_QUIET_FROM_MS, SETTING_PROGRAM_VIDEO_QUIET_TO_MS, SpoutSend,
-    program_max_compose_phase_us, program_max_spout_send, program_max_vblank_phase_us,
-    program_ndi_source, program_video_quiet_from_us, program_video_quiet_to_us,
+    SETTING_PROGRAM_MAX_COMPOSE_PHASE_MS, SETTING_PROGRAM_MAX_SPOUT_SEND,
+    SETTING_PROGRAM_MAX_VBLANK_PHASE_MS, SETTING_PROGRAM_VIDEO_QUIET_FROM_MS,
+    SETTING_PROGRAM_VIDEO_QUIET_TO_MS, SpoutSend, program_max_compose_phase_us,
+    program_max_spout_send, program_max_vblank_phase_us, program_video_quiet_from_us,
+    program_video_quiet_to_us,
 };
 use sp_gpu::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use super::{MaxOut, Queue, fhd_off_reason};
+use super::{MaxOut, fhd_off_reason};
 use crate::playback::ndi_feed::NdiStatus;
 
 /// #251 (19.10.2026): the size of `SP-program-MAX`'s target, `WxH`.
@@ -62,35 +60,13 @@ pub fn program_max_size(raw: Option<&str>) -> (u32, u32) {
     }
 }
 
-/// #279 P1b: who wants the compositor, from ONE read of the queue
-/// (`MaxOut::wants`): MAX's output (its setting), the FHD Spout sender (its
-/// setting AND MAX on, `fhd_off_reason`), NDI's readback
-/// (`program_ndi_source` = `gpu`). The queue's acceptance, its release and
-/// the worker read this one rule.
+/// #279: which Spout outputs are wanted, from ONE read of the queue
+/// (`MaxOut::wants`): MAX's (its setting) and the FHD sender (its setting
+/// AND MAX on, `fhd_off_reason`). NDI's readback is always wanted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wants {
     pub max: bool,
     pub fhd: bool,
-    pub ndi: bool,
-}
-
-impl Wants {
-    /// Whether anything wants the compositor: the thread takes jobs; with
-    /// nothing, it releases the GPU.
-    pub fn any(self) -> bool {
-        self.max || self.fhd || self.ndi
-    }
-}
-
-impl Queue {
-    /// Who wants the compositor now ([`Wants`]).
-    pub(super) fn wants(&self) -> Wants {
-        Wants {
-            max: self.enabled,
-            fhd: fhd_off_reason(self.fhd_enabled, self.enabled).is_none(),
-            ndi: self.ndi == NdiSource::Gpu,
-        }
-    }
 }
 
 impl MaxOut {
@@ -121,28 +97,6 @@ impl MaxOut {
         Duration::from_micros(self.lock_queue().compose_phase_us)
     }
 
-    /// #279 P1b: apply `program_ndi_source`; returns whether it changed.
-    /// When nothing wants the compositor any more the queued jobs go, and
-    /// the thread is woken either way (it releases what nothing wants).
-    pub fn set_ndi_source(&self, source: NdiSource) -> bool {
-        let changed = {
-            let mut queue = self.lock_queue();
-            let changed = queue.ndi != source;
-            queue.ndi = source;
-            if !queue.wants().any() {
-                while queue.jobs.take().is_some() {}
-            }
-            changed
-        };
-        self.ready.notify_all();
-        changed
-    }
-
-    /// #279 P1b: `program_ndi_source`, as last applied.
-    pub fn ndi_source(&self) -> NdiSource {
-        self.lock_queue().ndi
-    }
-
     /// #251: apply `program_max_spout_send`; returns whether it changed.
     pub fn set_spout_send(&self, mode: SpoutSend) -> bool {
         let mut queue = self.lock_queue();
@@ -169,21 +123,19 @@ impl MaxOut {
         self.lock_queue().max_size
     }
 
-    /// #279 P1b: who wants the compositor ([`Wants`]), read under one lock.
+    /// #279: which Spout outputs are wanted ([`Wants`]), read under one lock.
     pub fn wants(&self) -> Wants {
-        self.lock_queue().wants()
+        let queue = self.lock_queue();
+        Wants {
+            max: queue.enabled,
+            fhd: fhd_off_reason(queue.fhd_enabled, queue.enabled).is_none(),
+        }
     }
 
     /// #279 P1b: the `ndi` block of `GET /api/v1/program`.
     pub fn ndi_status(&self) -> NdiStatus {
-        self.ndi.status(self.ndi_source())
+        self.ndi.status()
     }
-}
-
-/// #279 P1b: read `program_ndi_source` (`sp_core::config`'s rule).
-pub async fn load_ndi_source(pool: &SqlitePool) -> Result<NdiSource, sqlx::Error> {
-    let raw = crate::db::models::get_setting(pool, SETTING_PROGRAM_NDI_SOURCE).await?;
-    Ok(program_ndi_source(raw.as_deref()))
 }
 
 /// #251: read `program_max_spout_send` (`sp_core::config`'s rule).
@@ -262,17 +214,6 @@ pub(super) async fn apply_phase_settings(pool: &SqlitePool, max: &MaxOut) {
             }
         }
         Err(e) => warn!(%e, "program output: reading the video quiet window failed"),
-    }
-    match load_ndi_source(pool).await {
-        Ok(source) => {
-            if max.set_ndi_source(source) {
-                info!(
-                    source = source.as_str(),
-                    "program output: NDI source setting applied"
-                );
-            }
-        }
-        Err(e) => warn!(%e, "program output: reading the NDI source setting failed"),
     }
     match load_spout_send(pool).await {
         Ok(mode) => {

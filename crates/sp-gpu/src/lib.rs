@@ -4,8 +4,8 @@
 //! every picture fills its whole width ([`MAX_FIT`],
 //! `sp_core::fit::fill_width`: a picture narrower than 16:9 is cropped top
 //! and bottom, never pillarboxed; a wider one is letterboxed as by
-//! `sp_core::fit::aspect_fit`, the rule `SP-program`'s 1920×1080 canvas and
-//! the preview use), and a fade blends two pictures of any sizes. On the CPU
+//! `sp_core::fit::aspect_fit`, the rule the 1920×1080 `SP-program` and the
+//! preview use), and a fade blends two pictures of any sizes. On the CPU
 //! a 4K fade costs ~40–45 ms per boundary, over the 33.3 ms slot (revision
 //! 3), so it is drawn on the GPU:
 //!

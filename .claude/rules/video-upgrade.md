@@ -21,7 +21,8 @@ rejected precedent).
    `format_spec(format::live_cap)` and `FORMAT_PROBE_PRINT`. It downloads
    nothing and has no yt-dlp lock, like the probe.
 2. **Old facts.** `steps::Real::facts` runs `facts_of` through Media
-   Foundation, in the playback mode (`video_decode::global().mode()`), on a
+   Foundation, in the playback mode (GPU-resident, on a producer device of its
+   own; software without one: `steps::mode`), on a
    decode thread (`spawn_decode_thread`, COM's STA rule). It reads:
    - the first picture's size and time;
    - the rate and the length;
@@ -157,20 +158,17 @@ Logs: INFO `video upgrade: start` and `video upgrade: done`, or a WARN
 ## Nastavenia "Video: sťahovanie a 4K" (S13, design comment 6104191449)
 
 - `sp-ui/src/components/video_settings.rs`, inside the main settings form
-  and saved by its Save. It has three controls:
-  - the cap select `settings-max-resolution`: `""` = "Automaticky (4K s
-    dekódovaním na GPU, inak 1440)", then 2160 / 1440 / 1080 / 720; a value
+  and saved by its Save. It has two controls:
+  - the cap select `settings-max-resolution`: `""` = "Automaticky (4K)", then 2160 / 1440 / 1080 / 720; a value
     set through the API shows as "N (vlastné)", never as automatic. #282:
     its label is "Najvyššie rozlíšenie (sťahovanie aj prehrávanie)" and the
     hint `settings-max-resolution-hint` says a taller video is scaled at
     playback, from the next song, without a restart (the owner, verbatim,
     17.10.2026: "musi byt sposob to zmenit", a switch per site when 4K is
     a problem; ROZHODNUTÉ on #282);
-  - `settings-video-hw-decode` → `video_hw_decode`;
   - `settings-video-upgrade` → `video_upgrade_enabled`.
 - Each control is sent only when it differs from what the page loaded
-  (`sp_core::config::{max_resolution_to_send, video_hw_decode_to_send,
-  video_upgrade_to_send}`, #229's rule).
+  (`sp_core::config::{max_resolution_to_send, video_upgrade_to_send}`, #229's rule).
 - The status line `settings-video-upgrade-status` comes from `GET
   /api/v1/video-upgrade`, read once:
   `sp_core::video_upgrade_view::VideoUpgradeView::summary_sk`, with the

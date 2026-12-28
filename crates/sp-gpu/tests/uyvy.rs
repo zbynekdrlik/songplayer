@@ -319,7 +319,6 @@ fn a_removed_target_takes_its_uyvy_pass_with_it() {
     ));
     let stats = compositor.compose(&narrow).expect("MAX composes on");
     assert_eq!(stats.uyvy_us, None, "no pass after its target went");
-    assert!(!compositor.disable_uyvy(), "nothing left to disable");
 }
 
 /// The pass belongs to its own target: removing ANOTHER target keeps it
@@ -352,35 +351,16 @@ fn removing_another_target_keeps_the_pass() {
     assert_uyvy_matches(&uyvy, &bgra, FHD, "after the other target went");
 }
 
-/// Disabled, the pass reads nothing and costs nothing; enabled again (or
-/// enabled over a pass) it starts afresh: nothing to read before the next
+/// Enabled over a pass, it starts afresh: nothing to read before the next
 /// compose.
 #[test]
-fn a_pass_disabled_or_enabled_again_starts_afresh() {
+fn a_pass_enabled_again_starts_afresh() {
     let mut compositor = fhd_with_uyvy();
     let (stride, data) = pattern(1280, 720, 17);
     let plain = Composition::Picture(picture(1, 1280, 720, stride, &data));
     compose_and_read(&mut compositor, TargetId::PRIMARY, &plain);
 
-    assert!(compositor.disable_uyvy());
-    assert!(!compositor.disable_uyvy(), "disabled once");
     let mut out = Vec::new();
-    assert!(matches!(
-        compositor.read_uyvy(&mut out),
-        Err(GpuError::NoObject { .. })
-    ));
-    let stats = compositor.compose(&plain).expect("compose with no pass");
-    assert_eq!(stats.uyvy_us, None);
-
-    compositor
-        .enable_uyvy(TargetId::PRIMARY)
-        .expect("enabled again");
-    assert_eq!(
-        compositor.read_uyvy(&mut out),
-        Ok(false),
-        "no compose since"
-    );
-    compose_and_read(&mut compositor, TargetId::PRIMARY, &plain);
     compositor
         .enable_uyvy(TargetId::PRIMARY)
         .expect("enabled over the pass");

@@ -10,16 +10,12 @@
 //! draws either kind (`MaxPicture::side`: an upload, or the slot sampled in
 //! place).
 //!
-//! Production is still all [`Picture::Cpu`] in P2. The consumers that read
-//! the bytes on the CPU (`SP-program`'s canvas fit and fade, a held step's
-//! preview tap) take a CPU picture only: a GPU one reaching one of them is
-//! a MISS ([`Picture::cpu_for`]): counted by the consumer
-//! ([`CpuMisses`]), WARNed at most once a minute with the count, and the
-//! consumer shows black (the canvas) or no picture (the preview), never a
-//! panic. The preview gets its GPU path in P3b; the canvas never does (NDI
-//! can take the compositor's readback since P1b, `program_ndi_source=gpu`,
-//! default `cpu`; P5 deletes the canvas), so a GPU picture there stays
-//! black whenever NDI sends the canvas (#279: a P3a precondition).
+//! The preview is the one consumer that reads a picture's bytes on the CPU.
+//! Of a ring frame it reads the small picture the card makes for it (#279
+//! P3b, `paced_producer.rs`), darkened by the frame's own fade (P5,
+//! `GpuFrame::gain_q8`); one that was asked for and cannot be read is
+//! a MISS ([`PreviewMisses`]): counted, WARNed at most once a minute with
+//! the count, and no picture is offered, its audio still is.
 
 use std::fmt;
 
@@ -30,9 +26,9 @@ use crate::playback::fleet_shift;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::stat_window::WarnLimiter;
 
-/// A consumer's misses are WARNed at most once per this (100 ns of the
+/// The preview's misses are WARNed at most once per this (100 ns of the
 /// timeline: a minute).
-pub const CPU_MISS_WARN_EVERY_100NS: i64 = 600_000_000;
+pub const PREVIEW_MISS_WARN_EVERY_100NS: i64 = 600_000_000;
 
 /// One boundary's picture: NV12 bytes in CPU memory, or a decoded picture
 /// in a ring slot on the GPU.
@@ -48,8 +44,7 @@ pub enum Picture {
 }
 
 impl Picture {
-    /// The CPU picture's bytes; `None` for a GPU picture (a consumer that
-    /// must read bytes takes [`cpu_for`](Self::cpu_for), which counts it).
+    /// The CPU picture's bytes; `None` for a GPU picture.
     pub fn cpu(&self) -> Option<&SharedFrame> {
         match self {
             Picture::Cpu(frame) => Some(frame),
@@ -94,19 +89,6 @@ impl Picture {
             _ => false,
         }
     }
-
-    /// The bytes for the CPU consumer `consumer`: a CPU picture's; a GPU
-    /// picture is a miss, counted (and WARNed, rate-limited) in `misses`,
-    /// and `None`: the consumer shows black or nothing, never a panic.
-    pub fn cpu_for(&self, consumer: CpuUse, misses: &mut CpuMisses) -> Option<&SharedFrame> {
-        match self {
-            Picture::Cpu(frame) => Some(frame),
-            Picture::Gpu(frame) => {
-                misses.note_now(consumer, frame);
-                None
-            }
-        }
-    }
 }
 
 impl From<SharedFrame> for Picture {
@@ -132,34 +114,9 @@ impl fmt::Debug for Picture {
     }
 }
 
-/// A consumer that reads a picture's bytes on the CPU (P2: the ones a GPU
-/// picture can reach once P3a makes them).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CpuUse {
-    /// `SP-program`'s canvas fit and fade (`program_output.rs`): black.
-    Canvas,
-    /// The preview taps (`paced_producer.rs`), when the picture's small one
-    /// cannot be read: no picture, the audio still offered.
-    Preview,
-}
-
-impl CpuUse {
-    /// What the consumer shows of a GPU picture, for its WARN.
-    pub fn shows(self) -> &'static str {
-        match self {
-            CpuUse::Canvas => {
-                "shown as black: the canvas never reads ring frames (#279 P3a precondition)"
-            }
-            CpuUse::Preview => {
-                "no picture offered, its audio kept: its small one could not be read (#279 P3b)"
-            }
-        }
-    }
-}
-
-/// A CPU consumer's misses: GPU pictures it could not read.
+/// The preview's misses: the GPU pictures it could not read.
 #[derive(Debug)]
-pub struct CpuMisses {
+pub struct PreviewMisses {
     count: u64,
     warn: WarnLimiter,
     /// The timeline the WARN's rate limit reads
@@ -167,7 +124,7 @@ pub struct CpuMisses {
     clock: fn() -> i64,
 }
 
-impl Default for CpuMisses {
+impl Default for PreviewMisses {
     fn default() -> Self {
         Self {
             count: 0,
@@ -177,35 +134,32 @@ impl Default for CpuMisses {
     }
 }
 
-impl CpuMisses {
+impl PreviewMisses {
     /// [`note`](Self::note) at the timeline's now (the misses' clock).
-    pub fn note_now(&mut self, consumer: CpuUse, frame: &GpuFrame) -> bool {
+    pub fn note_now(&mut self, frame: &GpuFrame) -> bool {
         let now_100ns = (self.clock)();
-        self.note(consumer, frame, now_100ns)
+        self.note(frame, now_100ns)
     }
 
-    /// `frame` reached the CPU consumer `consumer` at `at_100ns` (the
-    /// timeline): counted; a WARN at most once per
-    /// [`CPU_MISS_WARN_EVERY_100NS`], with the misses held back since and
-    /// the total (a GPU picture there is a P3a / P3b gap: never a
-    /// per-boundary flood, never silent for long). Whether it was WARNed.
-    pub fn note(&mut self, consumer: CpuUse, frame: &GpuFrame, at_100ns: i64) -> bool {
+    /// The preview could not read `frame` at `at_100ns` (the timeline):
+    /// counted; a WARN at most once per [`PREVIEW_MISS_WARN_EVERY_100NS`],
+    /// with the misses held back since and the total (never a per-boundary
+    /// flood, never silent for long). Whether it was WARNed.
+    pub fn note(&mut self, frame: &GpuFrame, at_100ns: i64) -> bool {
         self.count += 1;
-        let Some(held_back) = self.warn.admit(at_100ns, CPU_MISS_WARN_EVERY_100NS) else {
+        let Some(held_back) = self.warn.admit(at_100ns, PREVIEW_MISS_WARN_EVERY_100NS) else {
             return false;
         };
         warn!(
-            ?consumer,
-            shows = consumer.shows(),
             frame = ?frame,
             held_back,
             total = self.count,
-            "a GPU picture reached a CPU-only consumer"
+            "preview: a picture's small one could not be read - no picture offered, its audio kept"
         );
         true
     }
 
-    /// How many GPU pictures the consumer missed.
+    /// How many GPU pictures the preview missed.
     pub fn count(&self) -> u64 {
         self.count
     }
