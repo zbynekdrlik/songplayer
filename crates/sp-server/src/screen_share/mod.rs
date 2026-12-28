@@ -30,7 +30,6 @@ pub mod decode;
 pub mod input;
 pub mod phone;
 pub mod playout;
-pub mod rtsp;
 pub mod session;
 pub mod video;
 
@@ -128,8 +127,6 @@ pub struct ShareShared {
     stop: AtomicBool,
     /// #364: the AirPlay receiver's last status.
     airplay: Mutex<Option<sp_core::screen_share_airplay::AirplayStatus>>,
-    /// #364: Android phones' last status.
-    rtsp: Mutex<Option<sp_core::screen_share_rtsp::RtspStatus>>,
 }
 
 impl Default for ShareShared {
@@ -152,7 +149,6 @@ impl Default for ShareShared {
             running: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             airplay: Mutex::new(None),
-            rtsp: Mutex::new(None),
         }
     }
 }
@@ -465,11 +461,6 @@ impl ShareShared {
         *lock(&self.airplay) = Some(status);
     }
 
-    /// #364: Android phones' status, as their task last made it.
-    pub fn set_rtsp(&self, status: sp_core::screen_share_rtsp::RtspStatus) {
-        *lock(&self.rtsp) = Some(status);
-    }
-
     /// `share` on `GET /api/v1/program`.
     pub fn status(&self) -> ShareStatus {
         let session = self.session();
@@ -529,7 +520,6 @@ impl ShareShared {
                 .as_ref()
                 .is_some_and(|s| s.path == audio_stage::SharePath::Tunnel),
             airplay: lock(&self.airplay).clone(),
-            rtsp: lock(&self.rtsp).clone(),
         }
     }
 }

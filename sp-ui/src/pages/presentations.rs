@@ -48,16 +48,16 @@ use crate::api;
 use crate::components::app_window;
 use crate::components::player::Player;
 use crate::components::playlist_picker::PlaylistPicker;
+use crate::components::presentation_ndi::{EditedNdi, PresentationNdi};
 use crate::components::presentation_slideshow::PresentationSlideshow;
 use crate::components::presentation_trim::{PresentationTrim, Save, TrimItem};
-use crate::components::presentation_ndi::{EditedNdi, PresentationNdi};
+use crate::components::presentation_upload::Source;
 use crate::components::presentation_view_data::{Item, View};
 use crate::components::presentation_web::{Edited, PresentationWeb};
 use crate::components::program::{CutButton, Program};
 use crate::components::selection;
 use crate::components::share_inbox::ShareInbox;
 use crate::components::task_queue::{ItemQueues, TAP_WAITS_MS};
-use crate::components::presentation_upload::Source;
 use crate::components::uploads::Uploads;
 use crate::store::DashboardStore;
 

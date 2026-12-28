@@ -195,7 +195,11 @@ pub fn App() -> impl IntoView {
 
     // #248: the phone's "Viac" sheet (the rail's other pages).
     let more = RwSignal::new(false);
-    let item = move |target: Page, testid: &'static str, icon: &'static str, label: &'static str, class: &'static str| {
+    let item = move |target: Page,
+                     testid: &'static str,
+                     icon: &'static str,
+                     label: &'static str,
+                     class: &'static str| {
         view! {
             <button
                 class=format!("nav-item {class}")

@@ -1,10 +1,5 @@
-//! #364: the phones on `/zdielat`: the switch and the PIN of all of them
-//! with the AirPlay block, and [`AndroidPanel`], a guest's steps on an
-//! Android phone (`share.rtsp`; testids `share-android`,
-//! `share-android-status`, `share-android-steps`).
-//!
-//! The AirPlay block: an iPhone / iPad casts its screen with sound to the
-//! share source. It says how to cast (the name and the PIN the phone asks for, from `GET /api/v1/program` →
+//! #364: the AirPlay block on `/zdielat`: an iPhone / iPad casts its screen
+//! with sound to the share source. It says how to cast (the name and the PIN the phone asks for, from `GET /api/v1/program` →
 //! `share.airplay`, the app's one poll) and switches the receiver on or
 //! off, names it and sets its PIN (the settings PATCH of the fields that
 //! changed, sent on "Uložiť"; the keys read back after it).
@@ -19,7 +14,6 @@ use leptos::task::spawn_local;
 use sp_core::screen_share_airplay::{
     self as cfg, PanelValues, SETTING_AIRPLAY_ENABLED, SETTING_AIRPLAY_NAME, SETTING_AIRPLAY_PIN,
 };
-use sp_core::screen_share_rtsp as rtsp;
 
 use crate::components::program::Program;
 
@@ -146,7 +140,7 @@ pub fn AirplayPanel() -> impl IntoView {
                     prop:checked=move || enabled.get()
                     on:change=move |ev| enabled.set(event_target_checked(&ev))
                 />
-                " Prijímať telefóny (iPhone, iPad aj Android) na Wi-Fi sály"
+                " Prijímať iPhone a iPad na Wi-Fi sály"
             </label>
             <label class="share-airplay-row">
                 "Názov v iPhone "
@@ -187,31 +181,6 @@ pub fn AirplayPanel() -> impl IntoView {
                     _ => message.get().unwrap_or_default(),
                 }}
             </p>
-        </div>
-    }
-}
-
-#[component]
-pub fn AndroidPanel() -> impl IntoView {
-    let program = expect_context::<Program>();
-    let status = Memo::new(move |_| {
-        program
-            .state
-            .with(|s| s.as_ref().and_then(|s| s.share.rtsp.clone()))
-    });
-    // only the texts, so the counts moving every second redraw nothing
-    let steps = Memo::new(move |_| status.with(|s| rtsp::steps_sk(s.as_ref())));
-    let line = move || status.with(|s| rtsp::status_line_sk(s.as_ref()));
-    let reason = move || status.get().and_then(|s| s.reason).unwrap_or_default();
-    view! {
-        <div class="share-airplay" data-testid="share-android">
-            <h3>"Z telefónu s Androidom"</h3>
-            <p class="share-airplay-status" data-testid="share-android-status" title=reason>
-                {line}
-            </p>
-            <ol class="share-android-steps" data-testid="share-android-steps">
-                {move || steps.get().into_iter().map(|s| view! { <li>{s}</li> }).collect_view()}
-            </ol>
         </div>
     }
 }

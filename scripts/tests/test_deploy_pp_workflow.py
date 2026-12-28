@@ -340,7 +340,6 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
         "**/post-deploy-block-songs.spec.ts",
         "**/post-deploy-resolume-reach.spec.ts",
         "**/post-deploy-web-tls.spec.ts",
-        "**/post-deploy-rtsp.spec.ts",
     ]
 
 

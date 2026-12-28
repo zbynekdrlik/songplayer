@@ -23,39 +23,39 @@ pub mod playlist_audio; // #242 a playlist's own volume + EQ (#278: live, a real
 pub mod playlist_audio_band; // #278 one EQ band's card
 pub mod playlist_audio_curve; // #278 the EQ's curve, grid and draggable handles
 pub mod playlist_audio_profile; // #355 Nastavenia "Zvuk playlistov" (SNV own / PP's set)
-pub mod presentation_gain_field; // #389 Nastavenia: one volume for every presentation
-pub mod program_ndi_gain_field; // #403 Nastavenia: NDI SP-program audio's own gain
 pub mod playlist_card;
 pub mod playlist_picker;
 pub mod playlist_workspace;
+pub mod presentation_gain_field; // #389 Nastavenia: one volume for every presentation
+pub mod presentation_ndi; // #415 the editor of an NDI input item
+pub mod presentation_slideshow; // #378 a presentation's slideshow row
+pub mod presentation_trim; // #376 an item's start, end and fade
+pub mod presentation_upload; // #362 a file sent in parts
+pub mod presentation_view_data;
+pub mod presentation_web; // #415 the editor of a web page item
 pub mod preview_video;
-pub mod web_page_view;
 pub mod program; // #379 the program for the whole app: one poll, one cut, one cut button
 pub mod program_control; // #209 / #379 the program bar, on every page
+pub mod program_ndi_gain_field; // #403 Nastavenia: NDI SP-program audio's own gain
 pub mod resolume_hosts;
+pub mod rig_machine_field; // #405 Nastavenia: this PC's name on the rig
 pub mod scrub_picture; // #380 the pictures of scrubbing
 pub mod seek_bar; // #380 the Player's seek row and keys
 pub mod selection;
 pub mod settings_cat;
 pub mod settings_form;
+pub mod share_airplay; // #364 the share page's AirPlay block
+pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
 pub mod song_row;
 pub mod state_block;
 pub mod status_chips;
-pub mod ui_usage_line; // #256 Nastavenia's line about the usage log
-pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
-pub mod share_airplay; // #364 the share page's AirPlay block
-pub mod video_list;
-pub mod presentation_slideshow; // #378 a presentation's slideshow row
-pub mod presentation_trim; // #376 an item's start, end and fade
-pub mod presentation_upload; // #362 a file sent in parts
-pub mod presentation_ndi; // #415 the editor of an NDI input item
-pub mod presentation_view_data;
-pub mod presentation_web; // #415 the editor of a web page item
-pub mod uploads; // #377 the app's upload queue + its top-bar indicator
 pub mod task_queue; // #376 an item's changes in order, then its tap
+pub mod ui_usage_line; // #256 Nastavenia's line about the usage log
+pub mod uploads; // #377 the app's upload queue + its top-bar indicator
+pub mod video_list;
 pub mod video_list_stems;
+pub mod video_settings; // #223 S13 Nastavenia "Video: sťahovanie a 4K"
 pub mod web_logout; // #415 Nastavenia: sign out of every web page
 pub mod web_page_ask; // #415 what a page asks, over its picture
-pub mod video_settings; // #223 S13 Nastavenia "Video: sťahovanie a 4K"
-pub mod rig_machine_field; // #405 Nastavenia: this PC's name on the rig
+pub mod web_page_view;
 pub mod web_tls_fields; // #404 Nastavenia: the node's own HTTPS (name, token, state)

@@ -398,6 +398,10 @@ fn opens_its_own(ev: &web_sys::MouseEvent) -> bool {
     use wasm_bindgen::JsCast;
     ev.target()
         .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-        .and_then(|el| el.closest(".health-audio, .audio-faults-panel, a").ok().flatten())
+        .and_then(|el| {
+            el.closest(".health-audio, .audio-faults-panel, a")
+                .ok()
+                .flatten()
+        })
         .is_some()
 }
