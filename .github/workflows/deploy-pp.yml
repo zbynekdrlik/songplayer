@@ -494,6 +494,19 @@ jobs:
             scripts/prepare-e2e.ps1
           sparse-checkout-cone-mode: false
 
+      # #272: numpy and SpoutGL for e2e/post-deploy-pp-wall.spec.ts.
+      - name: Prepare the wall gate's own Python (#272)
+        shell: powershell
+        run: |
+          # An older build dispatched on purpose (a rollback) has no such gate.
+          $prepare = "$env:GITHUB_WORKSPACE\scripts\prepare-measure-venv.ps1"
+          if (-not (Test-Path $prepare)) {
+            Write-Host "::warning::this build predates PP's wall frame gate (issue 272)"
+            exit 0
+          }
+          & $prepare
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       # e2e/post-deploy-pp.config.ts: e2e/post-deploy-pp.spec.ts (the version
       # in the DOM, PP's identity and its peer snv with a Cloudflare token, a
       # playlist on program, the live read of SNV's catalog, a real transfer of
