@@ -1,6 +1,7 @@
-# cargo-nextest configuration (songplayer). nextest runs only the mutation
-# gate's per-mutant test suites (`.cargo/mutants.toml` `test_tool = "nextest"`);
-# the plain Test job uses `cargo test`.
+# cargo-nextest configuration (songplayer). nextest runs the mutation gate's
+# per-mutant test suites (`.cargo/mutants.toml` `test_tool = "nextest"`) and,
+# with the profile `coverage` at the end, the Coverage job; the plain Test job
+# uses `cargo test`.
 #
 # A mutant that makes one test wait forever (a loop or a wait whose exit a
 # flipped comparison removes) is a DETECTED change in behaviour, but without a
@@ -46,3 +47,11 @@ priority = 100
 [[profile.default.overrides]]
 filter = 'test(/^screen_share::airplay::/)'
 priority = 90
+
+# The Coverage job (`NEXTEST_PROFILE=coverage`): unoptimised and instrumented,
+# so the long simulations are several times slower than under `mutants`. No
+# healthy test may be ended by the bound that catches a hanging mutant, and
+# every failure is wanted, not the first.
+[profile.coverage]
+slow-timeout = { period = "60s", terminate-after = 15 }
+fail-fast = false
