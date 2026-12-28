@@ -92,8 +92,8 @@ def flips_up(index: int) -> bool:
 
 
 def program_level(shown: int, later: int, q8: int) -> float:
-    """A strip cell's level after the program's byte blend (``nv12_mix.rs``:
-    ``(f·(256 − w) + t·w + 128) >> 8``) of black / white luma."""
+    """A strip cell's level after the program's blend at 8 bits
+    (``(f·(256 − w) + t·w + 128) >> 8``) of black / white luma."""
     f = clip.Y_WHITE if shown else clip.Y_BLACK
     t = clip.Y_WHITE if later else clip.Y_BLACK
     y = (f * (256 - q8) + t * q8 + 128) >> 8

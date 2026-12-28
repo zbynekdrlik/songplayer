@@ -28,16 +28,14 @@ export interface GpuClocks {
 
 /** The fields of `GET /api/v1/status` `video_decode` the gate reads. */
 export interface VideoDecode {
-  hw_decode: boolean;
   hw_requested: number;
   open_fallbacks: number;
   mid_stream_fallbacks: number;
   mf_software: number;
-  /** #279: `gpu` = the pictures stay on the card. */
-  video_decode?: string;
-  gpu_resident_opens?: number;
-  gpu_resident_blocked?: string | null;
-  vram_refusals?: number;
+  /** #279: songs whose pictures stay on the card, and those it had no
+   *  memory left for. */
+  gpu_resident_opens: number;
+  vram_refusals: number;
 }
 
 /** The counters that rise when a song ended up decoded in software: its
@@ -130,18 +128,13 @@ export interface Round {
   pausedAtMs: number;
 }
 
-/** #279: what kept the round's pictures from staying on the card, while the
- *  setting says they shall. */
+/** #279: what kept the round's pictures from staying on the card. */
 export function residentFailures(before: VideoDecode, playing: VideoDecode): string[] {
-  if (playing.video_decode !== "gpu") return [];
-  if (playing.gpu_resident_blocked) {
-    return [`video_decode = gpu does not take effect: ${playing.gpu_resident_blocked}`];
-  }
-  if ((playing.vram_refusals ?? 0) > (before.vram_refusals ?? 0)) {
+  if (playing.vram_refusals > before.vram_refusals) {
     return ["the card had no memory for the song (vram_refusals rose)"];
   }
-  if ((playing.gpu_resident_opens ?? 0) > (before.gpu_resident_opens ?? 0)) return [];
-  return ["video_decode = gpu, but the song's pictures did not stay on the card"];
+  if (playing.gpu_resident_opens > before.gpu_resident_opens) return [];
+  return ["the song's pictures did not stay on the card"];
 }
 
 /** Why a round is no round (it proves nothing); empty when the clocks were
@@ -150,9 +143,6 @@ export function residentFailures(before: VideoDecode, playing: VideoDecode): str
 export function roundFailures(round: Round): string[] {
   const failures = heldFailures(round.clocks);
   const { decodeBefore, decodePlaying, maxBefore, maxAfter } = round;
-  if (!decodePlaying.hw_decode) {
-    failures.push("video_hw_decode is off: no 4K hardware decode ended, nothing is proven");
-  }
   if (decodePlaying.hw_requested <= decodeBefore.hw_requested) {
     failures.push("no song was opened on the GPU path: no 4K decode ended, nothing is proven");
   }

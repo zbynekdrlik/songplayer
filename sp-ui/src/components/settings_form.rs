@@ -117,10 +117,9 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
     // #239: the program's Spout outputs, both on unless they say "false".
     let max_enabled = RwSignal::new(config::DEFAULT_PROGRAM_MAX_ENABLED);
     let spout_fhd_enabled = RwSignal::new(config::DEFAULT_PROGRAM_SPOUT_FHD_ENABLED);
-    // #223 S13: the downloads' cap ("" = automatic), GPU decoding, the 4K
-    // upgrade; #317: the GPU's clocks held while video plays (off by default).
+    // #223 S13: the downloads' cap ("" = automatic), the 4K upgrade;
+    // #317: the GPU's clocks held while video plays (off by default).
     let max_resolution = RwSignal::new(String::new());
-    let hw_decode = RwSignal::new(false);
     let gpu_clocks = RwSignal::new(DEFAULT_GPU_CLOCKS_HOLD);
     let upgrade_enabled = RwSignal::new(false);
     let save_status = RwSignal::new(String::new());
@@ -199,11 +198,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
         max_resolution.set(config::max_resolution_choice(
             settings
                 .get(config::SETTING_MAX_RESOLUTION)
-                .map(String::as_str),
-        ));
-        hw_decode.set(config::video_hw_decode(
-            settings
-                .get(config::SETTING_VIDEO_HW_DECODE)
                 .map(String::as_str),
         ));
         gpu_clocks.set(gpu_clocks_hold(
@@ -296,20 +290,15 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             settings.insert(config::SETTING_PROGRAM_SPOUT_FHD_ENABLED.to_string(), value);
         }
         // #223 S13: each video setting only when it was changed here (#229's rule).
-        let (loaded_cap, loaded_hw, loaded_upgrade) = store.settings.with_untracked(|s| {
+        let (loaded_cap, loaded_upgrade) = store.settings.with_untracked(|s| {
             (
                 s.get(config::SETTING_MAX_RESOLUTION).cloned(),
-                s.get(config::SETTING_VIDEO_HW_DECODE).cloned(),
                 s.get(config::SETTING_VIDEO_UPGRADE_ENABLED).cloned(),
             )
         });
         let cap = max_resolution.get();
         if let Some(value) = config::max_resolution_to_send(loaded_cap.as_deref(), &cap) {
             settings.insert(config::SETTING_MAX_RESOLUTION.to_string(), value);
-        }
-        if let Some(value) = config::video_hw_decode_to_send(loaded_hw.as_deref(), hw_decode.get())
-        {
-            settings.insert(config::SETTING_VIDEO_HW_DECODE.to_string(), value);
         }
         let loaded_clocks = store
             .settings
@@ -536,7 +525,6 @@ pub fn SettingsForm(loaded: RwSignal<Option<bool>>) -> impl IntoView {
             <SettingsCat key="video">
                 <VideoSettings
                     max_resolution=max_resolution
-                    hw_decode=hw_decode
                     gpu_clocks=gpu_clocks
                     upgrade_enabled=upgrade_enabled
                 />

@@ -1,12 +1,10 @@
 //! #223 S13: Nastavenia "Video: sťahovanie a 4K" — the resolution cap
 //! (`max_resolution`: the download's and, since #282, the decode's too),
-//! GPU decoding (`video_hw_decode`), #317: the GPU's clocks held while
-//! video plays (`gpu_clocks_hold`), and the in-place 4K upgrade
-//! (`video_upgrade_enabled`). The settings form owns the four
-//! signals and saves them with its own Save, each only when changed
+//! #317: the GPU's clocks held while video plays (`gpu_clocks_hold`), and
+//! the in-place 4K upgrade (`video_upgrade_enabled`). The settings form owns
+//! the three signals and saves them with its own Save, each only when changed
 //! (`sp_core::config::*_to_send`, `sp_core::gpu_clocks`). The upgrade's
-//! progress
-//! (`GET /api/v1/video-upgrade`) is read once when the section shows.
+//! progress (`GET /api/v1/video-upgrade`) is read once when the section shows.
 
 use leptos::prelude::*;
 use sp_core::config;
@@ -15,11 +13,10 @@ use sp_core::video_upgrade_view::{VideoUpgradeView, cap_label};
 use crate::api;
 
 /// The fieldset; `max_resolution` holds the select's value (`""` =
-/// automatic), the three flags the checkboxes.
+/// automatic), the two flags the checkboxes.
 #[component]
 pub fn VideoSettings(
     max_resolution: RwSignal<String>,
-    hw_decode: RwSignal<bool>,
     gpu_clocks: RwSignal<bool>,
     upgrade_enabled: RwSignal<bool>,
 ) -> impl IntoView {
@@ -66,17 +63,8 @@ pub fn VideoSettings(
                 </select>
             </label>
             <span class="settings-hint" data-testid="settings-max-resolution-hint">
-                "Vyššie video sa pri prehrávaní zmenší na túto výšku (grafikou). Platí od ďalšej piesne, bez reštartu. Automaticky = 2160 s GPU dekódovaním."
+                "Vyššie video sa pri prehrávaní zmenší na túto výšku (grafikou). Platí od ďalšej piesne, bez reštartu. Automaticky = 2160."
             </span>
-            <label>
-                <input
-                    type="checkbox"
-                    data-testid="settings-video-hw-decode"
-                    prop:checked=move || hw_decode.get()
-                    on:change=move |ev| hw_decode.set(event_target_checked(&ev))
-                />
-                "Dekódovať video na GPU"
-            </label>
             // #317: the end of a 4K song made the driver set the clocks anew
             // and the wall stood still 40-190 ms.
             <label>
