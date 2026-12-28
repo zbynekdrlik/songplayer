@@ -371,6 +371,27 @@ fn a_lost_device_pushes_nothing_and_the_rebuilt_compositor_reads_back_again() {
     assert_eq!(taken(&max, 2), Some(fake_uyvy(2)));
 }
 
+/// Arena can keep Spout's sender list, and then both senders are refused
+/// (resolume-pp, 28.12.2026): NDI's picture is composed and read back all the
+/// same, at the refusal and while the senders wait to be tried again.
+#[test]
+fn with_both_spout_senders_refused_ndi_goes_on() {
+    let max = ndi_on(true);
+    max.set_fhd_enabled(true);
+    let gpu = FakeGpu::default();
+    gpu.script().sender.push_back(not_registered());
+    gpu.script().fhd_sender.push_back(not_registered());
+    let mut worker = MaxWorker::new(&max, gpu.clone());
+    let a = picture(4, 2);
+    let t0 = Instant::now();
+    worker.serve(&plain(1, &a), t0);
+    worker.serve(&plain(2, &a), t0 + Duration::from_millis(33));
+    assert_eq!(taken(&max, 1), Some(fake_uyvy(1)), "at the refusal");
+    assert_eq!(taken(&max, 2), Some(fake_uyvy(2)), "in the backoff");
+    let log = gpu.log();
+    assert_eq!((log.sent, log.fhd_sent), (0, 0), "nothing over Spout");
+}
+
 /// With MAX off, NDI's readback is the only boundary that "goes out": it
 /// proves the device works, so a later loss rebuilds at once — like a
 /// sent MAX boundary (`lost_unsent`). A failed readback proves nothing.
