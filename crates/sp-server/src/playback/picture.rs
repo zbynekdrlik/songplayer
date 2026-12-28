@@ -12,7 +12,8 @@
 //!
 //! The preview is the one consumer that reads a picture's bytes on the CPU.
 //! Of a ring frame it reads the small picture the card makes for it (#279
-//! P3b, `paced_producer.rs`); one that was asked for and cannot be read is
+//! P3b, `paced_producer.rs`), darkened by the frame's own fade (P5,
+//! `GpuFrame::gain_q8`); one that was asked for and cannot be read is
 //! a MISS ([`PreviewMisses`]): counted, WARNed at most once a minute with
 //! the count, and no picture is offered, its audio still is.
 

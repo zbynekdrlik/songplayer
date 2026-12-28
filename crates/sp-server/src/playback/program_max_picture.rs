@@ -23,8 +23,9 @@ impl MaxPicture {
     /// labelled `id` (#388 / #392 gap 3: placed by its item's mode on every
     /// target, `SharedFrame::place`; #388 review: with the gain it was
     /// faded over black at, `SharedFrame::gain_q8`, so the compositor counts
-    /// the rest as black over the whole target); #279 P2: a ring frame sampled in
-    /// place, labelled by its own id (`id` unused).
+    /// the rest as black over the whole target); #279 P2: a ring frame
+    /// sampled in place, labelled by its own id (`id` unused), with its own
+    /// placement and gain.
     pub fn side(&self, id: u64) -> Side<'_> {
         match &self.video {
             Picture::Cpu(frame) => Side::Cpu(Nv12Picture {

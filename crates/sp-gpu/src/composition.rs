@@ -176,12 +176,24 @@ impl<'a> Side<'a> {
     }
 
     /// #388 review: its own fade over black, Q8 (256 = none): an uploaded
-    /// picture's [`Nv12Picture::gain_q8`] (capped at 256), a ring frame's
-    /// 256 (an item that fades decodes into RAM).
+    /// picture's [`Nv12Picture::gain_q8`] (capped at 256), #279 P5: a ring
+    /// frame's [`GpuFrame::gain_q8`].
     pub fn gain_q8(&self) -> u32 {
         match self {
             Side::Cpu(picture) => picture.gain_q8.min(Q8_ONE),
-            Side::Gpu(_) => Q8_ONE,
+            Side::Gpu(frame) => frame.gain_q8(),
+        }
+    }
+
+    /// The Q8 share of its weight its COLOUR is drawn at: 256 for a picture
+    /// in CPU memory, whose bytes the producer darkened; #279 P5: a ring
+    /// frame's [`gain_q8`](Self::gain_q8), whose slot nobody darkens. The
+    /// target is cleared to black, so that is the same picture faded towards
+    /// black.
+    fn colour_q8(&self) -> u32 {
+        match self {
+            Side::Cpu(_) => Q8_ONE,
+            Side::Gpu(frame) => frame.gain_q8(),
         }
     }
 
@@ -280,13 +292,19 @@ pub struct Layer<'a> {
     /// picture). The shader and the CPU reference both read it.
     pub uv_rect: [f32; 4],
     /// Its blend weight: the shader's RGB is multiplied by it and ADDED to
-    /// the target.
+    /// the target. #279 P5: times its side's own gain for a ring frame, whose
+    /// pixels are not darkened (`Side::colour_q8`).
     pub weight: f32,
     /// #388: the alpha its quad ADDS where it reaches: its weight times its
     /// side's own gain ([`Side::gain_q8`]); the rest of its weight is black
     /// over the whole target, in [`Composition::clear_alpha`]. The weight
     /// itself for a picture that is not faded.
     pub alpha: f32,
+}
+
+/// The product of two Q8 weights, as a fraction.
+fn weighted(a_q8: u32, b_q8: u32) -> f32 {
+    (a_q8 * b_q8) as f32 / (Q8_ONE * Q8_ONE) as f32
 }
 
 impl<'a> Composition<'a> {
@@ -323,8 +341,8 @@ impl<'a> Composition<'a> {
                     side,
                     place: fill.place,
                     uv_rect: uv_in_texture(uv_rect(fill), picture, side.texture_size()),
-                    weight: q8 as f32 / Q8_ONE as f32,
-                    alpha: (q8 * side.gain_q8()) as f32 / (Q8_ONE * Q8_ONE) as f32,
+                    weight: weighted(q8, side.colour_q8()),
+                    alpha: weighted(q8, side.gain_q8()),
                 }
             })
             .collect()

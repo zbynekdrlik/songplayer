@@ -22,8 +22,8 @@ use crate::playback::media::Media;
 use crate::playback::ndi_health::PlaybackStateLabel;
 use crate::playback::paced_output::{InstalledBus, PacedFeed, PipelineOutput, SharedHandoff};
 use crate::playback::paced_producer::{
-    DecodeProducer, LATE_POLL, Next, QueuedFrame, fades_its_picture, picture_is_late, play_from,
-    preroll_is_over, start_song,
+    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late, play_from, preroll_is_over,
+    start_song,
 };
 use crate::playback::pacer::{
     Pacer, PrerollGate, ServiceOutcome, Standby, StandbyBlack, open_paced_decoder, plan_sleep_100ns,
@@ -529,13 +529,9 @@ pub(crate) fn decode_and_send_paced(
     };
     let producer = match media {
         Media::Files { video, audio } => {
-            // #279: GPU-resident. #376 / #392: an item whose pictures fade
-            // needs them in RAM.
-            let mode = if fades_its_picture(&start.1, from_black_ms) {
-                sp_decoder::DecodeMode::Software
-            } else {
-                output.gpu().song_mode()
-            };
+            // #279: on the graphics card whatever the item does (its fade
+            // travels with its pictures, `Held::at_gain`).
+            let mode = output.gpu().song_mode();
             let song = SongInput {
                 video_path: video,
                 audio_path: audio,
