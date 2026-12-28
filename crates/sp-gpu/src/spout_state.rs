@@ -257,8 +257,8 @@ pub const RELIST_EVERY: u64 = 30;
 pub enum ListCheck {
     /// Not this send.
     Skip,
-    /// Listed, or the list could not be read now (the next check reads it
-    /// again).
+    /// Listed, or the list could not be read now, or another program has its
+    /// lock (the next check reads it again).
     Fine,
     /// The list lost the name: register it again (same sender, same shared
     /// texture).
@@ -267,14 +267,19 @@ pub enum ListCheck {
 
 /// After the `sends`-th send of a confirmed sender: every
 /// [`RELIST_EVERY`]th send asks `listed` (only then: the list's lock is
-/// never taken per frame).
+/// never taken per frame), and only while no other thread has the lock
+/// (`held`, a query that never waits): the read would wait 67 ms for it on
+/// the composing thread, and learn nothing.
 pub fn list_check(
     sends: u64,
-    _held: impl FnOnce() -> bool,
+    held: impl FnOnce() -> bool,
     listed: impl FnOnce() -> Listed,
 ) -> ListCheck {
     if !sends.is_multiple_of(RELIST_EVERY) {
         return ListCheck::Skip;
+    }
+    if held() {
+        return ListCheck::Fine;
     }
     match listed() {
         Listed::No => ListCheck::Relist,
