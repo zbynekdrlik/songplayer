@@ -1,14 +1,10 @@
 //! #279 P3a: the picture in a DXGI surface, a child module of
 //! `mf_reader.rs` (split out for the 1000-line cap; as a child it reaches
-//! the reader's private fields): on a `GpuResident` reader it is copied
-//! into a slot of the pipeline's ring (`DxgiSurface::copy_into`, no bytes
-//! read back), else read back into a `frame_pool` buffer (#223 S3b,
-//! `DxgiSurface::read`). Either way at the size `hw_decode::visible_size`
-//! cuts it to. A RETIRED producer's surfaces (`video_decode` = gpu stopped
-//! taking effect while the song played) are read back from that picture
-//! on, like a `Hardware` reader's: the GPU decoder goes on, no reopen, no
-//! gap in the program.
+//! the reader's private fields): copied into a slot of the pipeline's ring
+//! (`DxgiSurface::copy_into`), at the size `hw_decode::visible_size` cuts
+//! it to. No bytes are read back.
 
+use sp_core::nv12::nv12_chroma_row;
 use sp_gpu::GpuFrame;
 use windows::Win32::Media::MediaFoundation::IMFMediaType;
 
@@ -18,20 +14,20 @@ use crate::hw_decode::{DecodePath, visible_size};
 use crate::video::dxgi_frame::DxgiSurface;
 use crate::video::hw_session::HwSession;
 
-/// A surface's picture: its bytes (empty on the GPU), width, height,
-/// stride, path, and the ring frame it lies in (GPU-resident).
-pub(super) type SurfacePicture = (Vec<u8>, u32, u32, u32, DecodePath, Option<GpuFrame>);
+/// A picture as the reader hands it over: its bytes (empty on the GPU),
+/// width, height, stride, path, and the ring frame it lies in (on the GPU).
+pub(super) type Picture = (Vec<u8>, u32, u32, u32, DecodePath, Option<GpuFrame>);
 
 impl MediaFoundationVideoReader {
-    /// The picture in `surface`, at the size the current type gives
-    /// (`visible_size`: never the decoder's padded rows): copied into the
-    /// session's producer ring on a GPU-resident reader whose producer is
-    /// not retired, else read back (`DxgiSurface::picture`, the choice
-    /// `hw_decode::SurfaceUse::of`).
+    /// The picture in `surface`, copied into `session`'s producer ring at
+    /// the size the current type gives (`visible_size`: never the decoder's
+    /// padded rows). Its stride is one chroma row, as a CPU picture of that
+    /// size would have.
     pub(super) fn surface_picture(
         &self,
         surface: &DxgiSurface,
-    ) -> Result<SurfacePicture, DecoderError> {
+        session: &HwSession,
+    ) -> Result<Picture, DecoderError> {
         let media_type: IMFMediaType = unsafe {
             self.reader
                 .GetCurrentMediaType(VIDEO_STREAM)
@@ -39,15 +35,9 @@ impl MediaFoundationVideoReader {
         };
         let (width, height) = visible_size(frame_size(&media_type), self.reference);
         let scaled = self.scaled_from.is_some();
-        let producer = self.hw.as_ref().and_then(HwSession::producer);
-        let picture = surface.picture(producer, width, height, scaled)?;
-        Ok((
-            picture.data,
-            width,
-            height,
-            picture.stride,
-            picture.path,
-            picture.gpu,
-        ))
+        let (frame, path) = surface.copy_into(session.producer(), width, height, scaled)?;
+        // A chroma row of a picture the ring took fits a `u32` (≤ 16384).
+        let stride = nv12_chroma_row(width) as u32;
+        Ok((Vec::new(), width, height, stride, path, Some(frame)))
     }
 }

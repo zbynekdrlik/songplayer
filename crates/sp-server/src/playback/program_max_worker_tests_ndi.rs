@@ -1,9 +1,8 @@
-//! #279 P1b: the `program-max` thread reads NDI `SP-program`'s picture
-//! back, on the fake GPU: the UYVY pass on the compositor's primary (FHD)
-//! target while NDI comes from the GPU, its readback pushed into the feed
-//! after the compose and BEFORE MAX's send, a Black boundary's cached black
-//! (nothing mapped), MAX off composing the FHD target alone, the pass off
-//! with NDI, a failed enable's backoff, a device lost at the enable, the
+//! #279: the `program-max` thread reads NDI `SP-program`'s picture back, on
+//! the fake GPU: the UYVY pass on the compositor's primary (FHD) target, its
+//! readback pushed into the feed after the compose and BEFORE MAX's send, a
+//! Black boundary's cached black (nothing mapped), MAX off composing the FHD
+//! target alone, a failed enable's backoff, a device lost at the enable, the
 //! pass's log (a release says off), and what a failed readback, a lost
 //! device or a coalesced job leave in the feed (nothing: the `SP-program`
 //! sender repeats). The thread never lets the feed's pictures go: the
@@ -13,7 +12,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sp_core::config::NdiSource;
 use sp_gpu::{GpuError, MAX_TARGET};
 
 use super::tests::{
@@ -23,11 +21,10 @@ use super::{LogLine, MAX_LOG_EVERY_100NS, MAX_RETRY_BACKOFF, MaxWorker, PassLine
 use crate::playback::ndi_feed::{UYVY_BLACK_PAIR, uyva_len};
 use crate::playback::program_max::{MaxJob, MaxOut};
 
-/// MAX on or off, NDI from the GPU.
+/// MAX on or off.
 fn ndi_on(max_enabled: bool) -> MaxOut {
     let max = MaxOut::new();
     max.set_enabled(max_enabled);
-    max.set_ndi_source(NdiSource::Gpu);
     max
 }
 
@@ -104,7 +101,7 @@ fn a_black_boundary_pushes_the_cached_black_and_maps_nothing() {
 }
 
 #[test]
-fn max_off_with_ndi_on_composes_the_fhd_target_alone() {
+fn max_off_composes_the_fhd_target_alone() {
     let max = ndi_on(false);
     let gpu = FakeGpu::default();
     let mut worker = MaxWorker::new(&max, gpu.clone());
@@ -157,7 +154,7 @@ fn max_off_with_ndi_on_composes_the_fhd_target_alone() {
 /// compositor): the backoff goes with MAX's output, so MAX on again builds
 /// at once.
 #[test]
-fn switching_max_off_with_ndi_on_forgets_max_s_backoff() {
+fn switching_max_off_forgets_max_s_backoff() {
     let max = ndi_on(true);
     let gpu = FakeGpu::default();
     gpu.script().sender.push_back(not_registered());
@@ -184,38 +181,6 @@ fn switching_max_off_with_ndi_on_forgets_max_s_backoff() {
     );
     drop(log);
     assert_eq!(max.ndi.newest_stamp(), Some(3), "NDI read every boundary");
-}
-
-#[test]
-fn ndi_back_on_the_canvas_disables_the_pass() {
-    let max = ndi_on(true);
-    let gpu = FakeGpu::default();
-    let mut worker = MaxWorker::new(&max, gpu.clone());
-    let a = picture(4, 2);
-    let t0 = Instant::now();
-    worker.serve(&plain(1, &a), t0);
-    max.set_ndi_source(NdiSource::Cpu);
-    worker.serve(&plain(2, &a), t0);
-    max.set_ndi_source(NdiSource::Gpu);
-    worker.serve(&plain(3, &a), t0);
-    let log = gpu.log();
-    assert_eq!(
-        log.order,
-        [
-            "ndi on", "fhd draw", "max draw", "ndi read", "max send", // NDI on
-            "ndi off", "fhd draw", "max draw", "max send", // off: no readback
-            "ndi on", "fhd draw", "max draw", "ndi read", "max send", // on again
-        ]
-    );
-    assert_eq!(log.uyvy_enabled, 2);
-    drop(log);
-    assert_eq!(
-        taken(&max, 1),
-        Some(fake_uyvy(1)),
-        "the pass went off, the picture stays: the SP-program sender lets it go (review round 5)"
-    );
-    assert_eq!(taken(&max, 2), None, "boundary 2 was not read back");
-    assert_eq!(taken(&max, 3), Some(fake_uyvy(3)));
 }
 
 #[test]
@@ -325,10 +290,10 @@ fn a_quick_recovery_of_the_enable_is_said_after_the_window_and_a_new_failure_war
 }
 
 /// The pass has ONE log (review round 4): its first enable says "on", a
-/// pass rebuilt with the device says nothing new, and NDI's switch to the
-/// canvas says "off", once. No line is written outside it.
+/// pass rebuilt with the device says nothing new, and a release says "off",
+/// so the next enable is news. No line is written outside it.
 #[test]
-fn the_pass_log_says_on_and_off_once_and_nothing_for_a_rebuilt_pass() {
+fn the_pass_log_says_on_once_nothing_for_a_rebuilt_pass_and_off_at_a_release() {
     let max = ndi_on(true);
     let gpu = FakeGpu::default();
     let mut worker = MaxWorker::new(&max, gpu.clone());
@@ -344,12 +309,14 @@ fn the_pass_log_says_on_and_off_once_and_nothing_for_a_rebuilt_pass() {
     let lines = worker.serve_lines(&plain(3, &a), t1, t1);
     assert_eq!(gpu.log().uyvy_enabled, 2, "rebuilt and enabled again");
     assert_eq!(lines.ndi_pass, None, "on again: nothing new to say");
-    max.set_ndi_source(NdiSource::Cpu);
-    let t2 = t1 + window;
+    worker.release(t1 + window);
+    let t2 = t1 + 2 * window;
     let lines = worker.serve_lines(&plain(4, &a), t2, t2);
-    assert_eq!(lines.ndi_pass, Some((PassLine::Off, 0)), "off");
-    let lines = worker.serve_lines(&plain(5, &a), t2, t2);
-    assert_eq!(lines.ndi_pass, None, "said once");
+    assert_eq!(
+        lines.ndi_pass,
+        Some((PassLine::On, 0)),
+        "the release said off, so on again is said"
+    );
 }
 
 /// MAX off and the pass refused: nothing wants a compose (no output can go
@@ -404,6 +371,27 @@ fn a_lost_device_pushes_nothing_and_the_rebuilt_compositor_reads_back_again() {
     assert_eq!(taken(&max, 2), Some(fake_uyvy(2)));
 }
 
+/// Arena can keep Spout's sender list, and then both senders are refused
+/// (resolume-pp, 28.12.2026): NDI's picture is composed and read back all the
+/// same, at the refusal and while the senders wait to be tried again.
+#[test]
+fn with_both_spout_senders_refused_ndi_goes_on() {
+    let max = ndi_on(true);
+    max.set_fhd_enabled(true);
+    let gpu = FakeGpu::default();
+    gpu.script().sender.push_back(not_registered());
+    gpu.script().fhd_sender.push_back(not_registered());
+    let mut worker = MaxWorker::new(&max, gpu.clone());
+    let a = picture(4, 2);
+    let t0 = Instant::now();
+    worker.serve(&plain(1, &a), t0);
+    worker.serve(&plain(2, &a), t0 + Duration::from_millis(33));
+    assert_eq!(taken(&max, 1), Some(fake_uyvy(1)), "at the refusal");
+    assert_eq!(taken(&max, 2), Some(fake_uyvy(2)), "in the backoff");
+    let log = gpu.log();
+    assert_eq!((log.sent, log.fhd_sent), (0, 0), "nothing over Spout");
+}
+
 /// With MAX off, NDI's readback is the only boundary that "goes out": it
 /// proves the device works, so a later loss rebuilds at once — like a
 /// sent MAX boundary (`lost_unsent`). A failed readback proves nothing.
@@ -447,57 +435,10 @@ fn an_ndi_readback_proves_the_device_and_a_failed_one_does_not() {
     assert_eq!(max.ndi.newest_stamp(), Some(5));
 }
 
-/// A job served when nothing wants the compositor any more (MAX off and
-/// NDI on the canvas: a setting changed after the thread took it) builds
-/// nothing and composes nothing. MAX's 4K target and its `SP-program-MAX`
-/// Spout sender never appear for one stray boundary while MAX is off; the
-/// thread's next step releases the GPU.
-#[test]
-fn a_job_served_when_nothing_wants_the_compositor_builds_nothing() {
-    let a = picture(4, 2);
-    let t0 = Instant::now();
-    let max = MaxOut::new();
-    let gpu = FakeGpu::default();
-    let mut worker = MaxWorker::new(&max, gpu.clone());
-    let lines = worker.serve_lines(&plain(1, &a), t0, t0);
-    assert_eq!((lines.max, lines.fhd, lines.ndi), (None, None, None));
-    let log = gpu.log();
-    assert_eq!(
-        (
-            log.compositors_built,
-            log.senders_built,
-            log.composes,
-            log.sent
-        ),
-        (0, 0, 0, 0),
-        "MAX off, NDI on the canvas: nothing is built"
-    );
-    drop(log);
-    assert!(!worker.holds_gpu());
-
-    // NDI from the GPU with MAX off, then NDI back on the canvas while a
-    // job is in flight.
-    let max = ndi_on(false);
-    let gpu = FakeGpu::default();
-    let mut worker = MaxWorker::new(&max, gpu.clone());
-    worker.serve(&plain(1, &a), t0);
-    max.set_ndi_source(NdiSource::Cpu);
-    worker.serve(&plain(2, &a), t0);
-    let log = gpu.log();
-    assert!(log.targets_added.is_empty(), "no MAX target");
-    assert_eq!(
-        (log.senders_built, log.sent, log.composes),
-        (0, 0, 1),
-        "boundary 1 composed for NDI alone, boundary 2 not at all"
-    );
-    drop(log);
-    assert_eq!(max.status().submitted, 0, "nothing sent as MAX");
-}
-
-/// A release (nothing wants the compositor, a quiesce, the thread's end)
+/// A release (a quiesce, the thread's end)
 /// leaves the read-back pictures in the feed (review round 5 F1): the
-/// `SP-program` sender may still flush its held pair with the newest one,
-/// and it lets them go itself once NDI is on the canvas.
+/// `SP-program` sender may still send its held pair with the newest one, and
+/// it lets them go itself as it serves.
 #[test]
 fn a_release_leaves_the_read_back_pictures_to_the_sender() {
     let max = ndi_on(false);
@@ -508,34 +449,6 @@ fn a_release_leaves_the_read_back_pictures_to_the_sender() {
     worker.release(Instant::now());
     assert_eq!(gpu.log().drops, ["compositor"], "released");
     assert_eq!(taken(&max, 1), Some(fake_uyvy(1)), "the picture stays");
-}
-
-/// Review round 5 F2: with MAX off nothing composes once NDI is on the
-/// canvas (`serve_lines` returns before the pass), so the thread's release
-/// is where the pass's log says "off"; NDI back on the GPU is then news.
-#[test]
-fn with_max_off_the_release_says_the_pass_is_off() {
-    let max = ndi_on(false);
-    let gpu = FakeGpu::default();
-    let mut worker = MaxWorker::new(&max, gpu.clone());
-    let a = picture(4, 2);
-    let t0 = Instant::now();
-    let window = Duration::from_nanos(MAX_LOG_EVERY_100NS as u64 * 100);
-    let lines = worker.serve_lines(&plain(1, &a), t0, t0);
-    assert_eq!(lines.ndi_pass, Some((PassLine::On, 0)));
-    max.set_ndi_source(NdiSource::Cpu);
-    let t1 = t0 + window;
-    let lines = worker.serve_lines(&plain(2, &a), t1, t1);
-    assert_eq!(lines.ndi_pass, None, "nothing wants the compositor");
-    worker.release(t1);
-    max.set_ndi_source(NdiSource::Gpu);
-    let t2 = t1 + window;
-    let lines = worker.serve_lines(&plain(3, &a), t2, t2);
-    assert_eq!(
-        lines.ndi_pass,
-        Some((PassLine::On, 0)),
-        "the release said off, so on again is said"
-    );
 }
 
 /// Review round 5 B5-1: with MAX off nothing composes before the pass is
@@ -575,24 +488,25 @@ fn with_max_off_a_device_lost_at_the_pass_s_enable_is_rebuilt_after_the_backoff(
 }
 
 /// Review round 6: a device lost at the enable of a compositor that was
-/// already up (NDI flipped to the GPU while MAX runs) is lost like one a
-/// compose finds. The boundary fails (MAX's too: one event, no refused
-/// sender, so no MAX backoff), and since a boundary went out after the
-/// last loss the next job rebuilds at once, the pass with it. Only a
-/// compositor built for the boundary (the test above) waits the backoff.
+/// already up (a refused enable tried again after its backoff, while MAX
+/// runs) is lost like one a compose finds. The boundary fails (MAX's too:
+/// one event, no refused sender, so no MAX backoff), and since a boundary
+/// went out after the last loss the next job rebuilds at once, the pass with
+/// it. Only a compositor built for the boundary (the test above) waits the
+/// backoff.
 #[test]
 fn a_device_lost_at_the_enable_of_a_running_compositor_is_rebuilt_at_once() {
-    let max = MaxOut::new();
-    max.set_enabled(true);
+    let max = ndi_on(true);
     let gpu = FakeGpu::default();
+    gpu.script().enable_uyvy.push_back(gpu_refusal());
     let mut worker = MaxWorker::new(&max, gpu.clone());
     let a = picture(4, 2);
     let t0 = Instant::now();
     worker.serve(&plain(1, &a), t0);
     assert_eq!(gpu.log().sent, 1, "MAX went out: the device works");
-    max.set_ndi_source(NdiSource::Gpu);
     gpu.script().enable_uyvy.push_back(device_lost());
-    let lines = worker.serve_lines(&plain(2, &a), t0, t0);
+    let retry = t0 + Duration::from_nanos(MAX_LOG_EVERY_100NS as u64 * 100);
+    let lines = worker.serve_lines(&plain(2, &a), retry, retry);
     let lost = PassLine::Failing(Arc::from(device_lost().to_string()));
     assert_eq!(lines.ndi_pass, Some((lost, 0)));
     assert_eq!(lines.max, Some(LogLine::Failing { held_back: 0 }));
@@ -603,7 +517,7 @@ fn a_device_lost_at_the_enable_of_a_running_compositor_is_rebuilt_at_once() {
         (1, 1, 0),
         "one device event, no MAX backoff"
     );
-    worker.serve(&plain(3, &a), t0);
+    worker.serve(&plain(3, &a), retry);
     let log = gpu.log();
     assert_eq!(
         (log.compositors_built, log.uyvy_enabled, log.sent),
@@ -626,9 +540,7 @@ fn a_coalesced_job_leaves_a_gap_in_the_feed() {
     assert_eq!(max.status().coalesced, 1, "boundary 1 dropped");
     let gpu = FakeGpu::default();
     let mut worker = MaxWorker::new(&max, gpu.clone());
-    while let Some(crate::playback::program_max::MaxNext::Job(job, offered)) =
-        max.try_next(worker.holds_gpu())
-    {
+    while let Some(crate::playback::program_max::MaxNext::Job(job, offered)) = max.try_next() {
         worker.serve_offered(&job, offered, offered);
     }
     assert!(max.ndi.take(1).is_none(), "the gap");

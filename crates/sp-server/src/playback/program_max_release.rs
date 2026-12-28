@@ -11,11 +11,10 @@ use tracing::{info, warn};
 use super::{MaxGpu, MaxWorker};
 
 impl<G: MaxGpu> MaxWorker<'_, G> {
-    /// Nothing wants the compositor (MAX off and NDI on the CPU), or the
-    /// thread stops: drop both senders (Spout unregisters the names), then
-    /// the compositor, and forget every backoff; the UYVY pass's log says
-    /// off at `now`. NDI's read-back pictures are the `SP-program` sender's
-    /// to let go (#279 P1b review round 5: it may still flush the held pair).
+    /// The thread stops or quiesces: drop both senders (Spout unregisters the
+    /// names), then the compositor, and forget every backoff; the UYVY pass's
+    /// log says off at `now`. The read-back pictures stay in the feed: the
+    /// `SP-program` sender may still send the held pair's.
     pub fn release(&mut self, now: Instant) {
         if self.holds_gpu() {
             info!("program max: the Spout senders and the compositor are released");

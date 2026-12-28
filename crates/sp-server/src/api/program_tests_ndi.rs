@@ -1,10 +1,10 @@
-//! #279 P1b: `GET /api/v1/program` and the cut answer carry `ndi`, NDI
-//! `SP-program`'s source and its delay line (`playback::ndi_feed`), next to
+//! #279: `GET /api/v1/program` and the cut answer carry `ndi`, NDI
+//! `SP-program`'s delay line and readback (`playback::ndi_feed`), next to
 //! the other blocks. Through the real axum router.
 //! Wired via `#[cfg(test)] #[path = "program_tests_ndi.rs"] mod tests_ndi;`.
 
 use axum::http::StatusCode;
-use sp_core::config::NdiSource;
+use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 
 use super::tests::{add_playlist, call};
 use crate::api::routes::tests::test_state;
@@ -34,15 +34,13 @@ async fn get_program_reports_the_ndi_block() {
     assert_eq!(
         json["ndi"],
         serde_json::json!({
-            "setting": "cpu",
-            "source": "cpu",
-            "delay_slots": 0,
+            "delay_slots": 1,
             "fourcc": "UYVA",
+            "stale": false,
             "repeats": 0,
             "readback_late": 0,
             "readback_late_events": [],
             "feed_coalesced": 0,
-            "switches": 0,
             "readback_us_p99": 0,
             "uyvy_us_p99": 0,
             "discoverable": starting(),
@@ -50,14 +48,13 @@ async fn get_program_reports_the_ndi_block() {
             "gain_db": 0.0,
             "gain_limited_frames": 0,
         }),
-        "the default: the CPU canvas, nothing read back"
+        "the start: nothing read back"
     );
 
-    // The GPU readback, as the threads report it: a switch and a repeat,
-    // a readback with its pass, a picture past the depth and a late one.
+    // The readback, as the threads report it: a repeat, a readback with its
+    // pass, a picture past the depth and a late one.
     let max = state.program_bus.max().clone();
-    max.set_ndi_source(NdiSource::Gpu);
-    max.ndi.record_boundary(NdiSource::Gpu, true, true);
+    max.ndi.record_boundary(1, true);
     max.ndi.record_readback(1_700, Some(450));
     for k in 1..=4 {
         max.ndi.push(k, SharedFrame::new(vec![0; 4]));
@@ -79,15 +76,13 @@ async fn get_program_reports_the_ndi_block() {
     assert_eq!(
         json["ndi"],
         serde_json::json!({
-            "setting": "gpu",
-            "source": "gpu",
             "delay_slots": 1,
             "fourcc": "UYVA",
+            "stale": false,
             "repeats": 1,
             "readback_late": 1,
             "readback_late_events": [{ "utc_ms": 0, "behind_slots": 0, "late_us": 250 }],
             "feed_coalesced": 1,
-            "switches": 1,
             "readback_us_p99": 1700,
             "uyvy_us_p99": 450,
             "discoverable": starting(),
@@ -260,4 +255,54 @@ async fn an_ndi_alpha_request_without_its_switch_is_refused() {
     let (status, _) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", body).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(state.program_bus.item().ndi_alpha());
+}
+
+/// #279 P5: NDI `SP-program` has no second source: when no picture comes back
+/// from the graphics card for more than `NDI_FEED_STALE_SLOTS` boundaries the
+/// receivers see a standing picture, and `degraded_reason` says so (also on
+/// the rig-service status, in Slovak); the next one that comes back clears it.
+#[tokio::test]
+async fn get_program_names_a_picture_that_no_longer_comes_back_from_the_card() {
+    const REASON: &str = "SP-program's picture does not come back from the graphics card";
+    let state = test_state().await;
+    let max = state.program_bus.max().clone();
+    let backend = std::sync::Arc::new(sp_ndi::test_util::MockNdiBackend::new());
+    let sender = sp_ndi::NdiSender::new_with_clocking(backend, "SP-program", false, false)
+        .expect("mock sender");
+    let mut out =
+        crate::playback::program_output::ProgramOutput::new(sender, 4, 2).with_max(max.clone());
+    let boundaries: Vec<i64> = std::iter::successors(
+        Some(floor_boundary_100ns(
+            17_900_000_000_000_000,
+            GENLOCK_GRID_FPS,
+        )),
+        |&b| Some(strict_next_boundary_100ns(b, GENLOCK_GRID_FPS)),
+    )
+    .take(33)
+    .collect();
+    let at = |k: usize| boundaries[k];
+    let whole = || SharedFrame::new(vec![7; 24]);
+    let reason = || async {
+        let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+        json["degraded_reason"].clone()
+    };
+    let mut serve = |k: usize| {
+        out.submit(crate::playback::program_bus::ProgramJob::Standby { stamp_100ns: at(k) })
+    };
+
+    max.ndi.push(at(0), whole());
+    (0..=30).for_each(|k| {
+        serve(k);
+    });
+    assert_eq!(reason().await, serde_json::Value::Null, "30 behind: fresh");
+    serve(31);
+    assert_eq!(reason().await, REASON, "31 behind: it stands");
+    assert_eq!(
+        crate::rig::status::degraded_sk(REASON),
+        "Obraz NDI SP-program stojí: z grafickej karty sa nevracia"
+    );
+
+    max.ndi.push(at(32), whole());
+    serve(32);
+    assert_eq!(reason().await, serde_json::Value::Null, "it came back");
 }

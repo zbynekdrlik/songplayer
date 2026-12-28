@@ -8,8 +8,8 @@
 //! The timing half: an NDI send that advances a settable wall by a fixed
 //! cost shows as `submit_us`, never in the VBAN hand-off, on `serve`'s
 //! marks and on the bus's `health.timing` through the sender thread.
-//! #279 P1b: from the GPU readback NDI sends the boundary before, and VBAN
-//! still has every block before any NDI call. The rig's `at`, `samples`,
+//! #279: NDI sends the boundary before, inside the next one's serve, and
+//! VBAN has both blocks before any NDI call. The rig's `at`, `samples`,
 //! `pair` and `interleaved` serve `program_output_tests_ndi.rs` too.
 //! Wired via `#[cfg(test)] #[path = "program_output_tests_order.rs"] mod tests_order;`.
 
@@ -17,7 +17,6 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use sp_core::config::NdiSource;
 use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 use sp_ndi::test_util::MockNdiBackend;
 use sp_ndi::{AudioFrame, FourCCVideoType, NdiBackend, NdiError, NdiSender};
@@ -26,7 +25,6 @@ use super::{ProgramOutput, run_program_loop};
 use crate::playback::audio_out_block::ProgramBlock;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::program_bus::{PROGRAM_NDI_NAME, ProgramBus, ProgramJob};
-use crate::playback::program_max::MaxOut;
 use crate::playback::program_output_timing::{BoundaryMarks, BoundarySample, BoundaryTimingStatus};
 use crate::playback::program_transition::{MixJob, crossfade_gains};
 use crate::playback::submit_handoff::SubmitJob;
@@ -175,10 +173,10 @@ impl Drop for Opener {
     }
 }
 
-/// What VBAN and NDI got for one boundary submitted over a held NDI send.
+/// What VBAN and NDI got for one boundary whose NDI send is held.
 struct Seen {
     /// Blocks in the VBAN queue WHILE the NDI submit was held in its first
-    /// send.
+    /// send: the boundary's and the next one's.
     queued_while_held: usize,
     /// The block VBAN got.
     block: ProgramBlock,
@@ -190,9 +188,10 @@ struct Seen {
     ndi_planar: Vec<f32>,
 }
 
-/// Submit `job` on its own thread over an NDI backend whose first send waits
-/// behind a gate, read the VBAN queue while it waits, then open the gate and
-/// collect what VBAN and NDI got.
+/// Submit `job`, then the standby of the next boundary (whose serve sends
+/// `job`'s pair), on their own thread over an NDI backend whose first send
+/// waits behind a gate, read the VBAN queue while it waits, then open the
+/// gate and collect what VBAN and NDI got.
 fn submit_with_ndi_held(job: ProgramJob) -> Seen {
     let gate = Arc::new(Gate::default());
     let _opener = Opener(gate.clone());
@@ -212,6 +211,9 @@ fn submit_with_ndi_held(job: ProgramJob) -> Seen {
     let submit = std::thread::spawn(move || {
         let mut out = out;
         let stamp = out.submit(job);
+        out.submit(ProgramJob::Standby {
+            stamp_100ns: strict_next_boundary_100ns(stamp, GENLOCK_GRID_FPS),
+        });
         // Hand the output back so its sender outlives the reads below.
         (out, stamp)
     });
@@ -284,8 +286,8 @@ fn a_forwarded_pairs_block_reaches_vban_while_its_ndi_submit_is_held() {
     let data = samples(0.25, 1e-4);
     let seen = submit_with_ndi_held(ProgramJob::Source(pair(4, stamp, stamp + 77, data.clone())));
     assert_eq!(
-        seen.queued_while_held, 1,
-        "VBAN has the pair's block before its NDI submit returns"
+        seen.queued_while_held, 2,
+        "VBAN has the pair's block (and the next one's) before its NDI submit returns"
     );
     assert_eq!(
         seen.block,
@@ -313,7 +315,7 @@ fn the_standby_silence_reaches_vban_while_its_ndi_submit_is_held() {
     let stamp = at(1);
     let seen = submit_with_ndi_held(ProgramJob::Standby { stamp_100ns: stamp });
     assert_eq!(
-        seen.queued_while_held, 1,
+        seen.queued_while_held, 2,
         "VBAN has the standby silence before its NDI submit returns"
     );
     assert_eq!(seen.block, ProgramBlock::silence(stamp));
@@ -331,10 +333,6 @@ fn the_standby_silence_reaches_vban_while_its_ndi_submit_is_held() {
 
 #[test]
 fn a_mixed_boundarys_block_reaches_vban_while_its_ndi_submit_is_held() {
-    // The two pictures differ in size, so the video side also fits and
-    // blends the outgoing picture. This test sees only the held NDI send;
-    // that the picture comes after the hand-off too is `serve`'s structure
-    // (the audio side has no video work, `submit_video` runs after the feed).
     let stamp = at(2);
     let mix = MixJob {
         stamp_100ns: stamp,
@@ -345,7 +343,7 @@ fn a_mixed_boundarys_block_reaches_vban_while_its_ndi_submit_is_held() {
     };
     let seen = submit_with_ndi_held(ProgramJob::Mix(mix));
     assert_eq!(
-        seen.queued_while_held, 1,
+        seen.queued_while_held, 2,
         "VBAN has the crossfaded block before its NDI submit returns"
     );
     assert_eq!(
@@ -368,68 +366,6 @@ fn a_mixed_boundarys_block_reaches_vban_while_its_ndi_submit_is_held() {
     assert_eq!(
         (seen.stamp, seen.video_timecodes, seen.audio_timecodes),
         (stamp, vec![stamp], vec![stamp])
-    );
-}
-
-/// #279 P1b: from the GPU readback NDI sends each boundary one boundary
-/// late, and VBAN still has every block before any NDI call: b0's serve
-/// sends nothing (the switch holds it), and when b0's pair goes out, inside
-/// b1's serve, VBAN already has both blocks.
-#[test]
-fn from_the_gpu_vban_has_each_block_before_any_ndi_call() {
-    let gate = Arc::new(Gate::default());
-    let _opener = Opener(gate.clone());
-    let (entered_tx, entered_rx) = mpsc::channel();
-    let held = gate.clone();
-    let backend = Arc::new(HookedNdi {
-        inner: MockNdiBackend::new(),
-        on_audio: Box::new(move |_: &MockNdiBackend| {
-            let _ = entered_tx.send(());
-            held.wait();
-        }),
-    });
-    let sender = NdiSender::new_with_clocking(backend.clone(), PROGRAM_NDI_NAME, false, false)
-        .expect("mock sender");
-    let vban = Arc::new(VbanOut::new());
-    let max = Arc::new(MaxOut::new());
-    max.set_ndi_source(NdiSource::Gpu);
-    max.ndi.push(at(0), SharedFrame::new(vec![7; 2 * 2 * 2]));
-    let out = ProgramOutput::new(sender, 2, 2)
-        .with_vban(vban.clone())
-        .with_max(max);
-    let (first, second) = (samples(0.25, 1e-4), samples(0.5, 1e-4));
-    let submit = std::thread::spawn(move || {
-        let mut out = out;
-        out.submit(ProgramJob::Source(pair(2, at(0), at(0), first)));
-        out.submit(ProgramJob::Source(pair(2, at(1), at(1), second)));
-        // Hand the output back so its sender outlives the reads below.
-        out
-    });
-    entered_rx
-        .recv_timeout(Duration::from_secs(20))
-        .expect("b0's NDI submit started, in b1's serve");
-    assert_eq!(
-        vban.queued(),
-        2,
-        "VBAN has b0's and b1's blocks before b0's NDI submit returns"
-    );
-    gate.open();
-    let _out = submit.join().expect("the submit thread");
-    assert_eq!(
-        (
-            backend.inner.video_timecodes(),
-            backend.inner.audio_timecodes()
-        ),
-        (vec![at(0)], vec![at(0)]),
-        "b0's pair, one boundary late"
-    );
-    assert_eq!(
-        interleaved(&backend.inner.last_audio_planar()),
-        samples(0.25, 1e-4)
-    );
-    assert_eq!(
-        backend.inner.last_async_video_fourcc(),
-        Some(FourCCVideoType::UYVA)
     );
 }
 
@@ -461,6 +397,7 @@ fn every_output_has_the_block_before_the_ndi_submit() {
     let submit = std::thread::spawn(move || {
         let mut out = out;
         let s = out.submit(ProgramJob::Standby { stamp_100ns: stamp });
+        out.submit(ProgramJob::Standby { stamp_100ns: at(5) });
         (out, s)
     });
     entered_rx
@@ -468,7 +405,7 @@ fn every_output_has_the_block_before_the_ndi_submit() {
         .expect("the pair's NDI submit started");
     assert_eq!(
         (a.queued(), b.queued()),
-        (1, 1),
+        (2, 2),
         "both outputs before the NDI submit"
     );
     gate.open();
@@ -509,11 +446,17 @@ fn a_slow_ndi_submit_is_timed_and_never_in_the_vban_hand_off() {
         submitted_100ns: b + taken + 200_000,
     };
 
+    // The first boundary is only held: no NDI call in its serve.
+    let first = out.serve(ProgramJob::Standby { stamp_100ns: at(0) }, None, now);
+    assert_eq!(BoundarySample::of(&first).submit_us, 0, "nothing sent yet");
+
     // Taken 1 ms after its boundary: handed to VBAN at once, 1 ms late.
-    let standby = out.serve(ProgramJob::Standby { stamp_100ns: at(0) }, None, now);
-    assert_eq!(standby, marks(at(0), 10_000));
+    clock.set(at(1) + 10_000);
+    let source = ProgramJob::Source(pair(4, at(1), at(1), samples(0.25, 0.0)));
+    let forwarded = out.serve(source, None, now);
+    assert_eq!(forwarded, marks(at(1), 10_000));
     assert_eq!(
-        BoundarySample::of(&standby),
+        BoundarySample::of(&forwarded),
         BoundarySample {
             ready_late_us: 1_000,
             vban_feed_late_us: 1_000,
@@ -522,11 +465,7 @@ fn a_slow_ndi_submit_is_timed_and_never_in_the_vban_hand_off() {
         "the 20 ms NDI submit is timed on its own; VBAN got the block 1 ms late, not 21"
     );
 
-    clock.set(at(1) + 20_000);
-    let source = ProgramJob::Source(pair(4, at(1), at(1), samples(0.25, 0.0)));
-    assert_eq!(out.serve(source, None, now), marks(at(1), 20_000));
-
-    clock.set(at(2) + 30_000);
+    clock.set(at(2) + 20_000);
     let mix = MixJob {
         stamp_100ns: at(2),
         from: Some(pair(4, at(2), at(2), samples(0.25, 0.0))),
@@ -536,19 +475,23 @@ fn a_slow_ndi_submit_is_timed_and_never_in_the_vban_hand_off() {
     };
     assert_eq!(
         out.serve(ProgramJob::Mix(mix), None, now),
-        marks(at(2), 30_000),
-        "a mixed boundary: VBAN had its block at the take and its 20 ms NDI call is submit_us \
-         (the picture costs nothing on this wall, so this cannot see where it is painted)"
+        marks(at(2), 20_000)
     );
-    assert_eq!(vban.queued(), 3, "one block per boundary");
+    clock.set(at(3) + 30_000);
+    assert_eq!(
+        out.serve(ProgramJob::Standby { stamp_100ns: at(3) }, None, now),
+        marks(at(3), 30_000),
+        "a mixed boundary's NDI submit is timed the same"
+    );
+    assert_eq!(vban.queued(), 4, "one block per boundary");
 }
 
 #[test]
 fn the_sender_thread_puts_each_boundarys_timing_on_the_bus() {
-    let b0 = at(0);
-    // The sourceless program's boundary is reached 15 ms late, and its NDI
-    // submit takes 10 ms (it ends before the next boundary, so the sender
-    // serves exactly one).
+    let (b0, b1) = (at(0), at(1));
+    // The sourceless program's boundaries are reached 15 ms late, and an
+    // NDI submit takes 10 ms (it ends before the next boundary, so the
+    // sender serves exactly two): b0's goes out in b1's serve.
     let (wall, clock) = WallClock::settable(b0 + 150_000);
     let bus = Arc::new(ProgramBus::new());
     let out = slow_output(&clock, 100_000).with_outputs(bus.outputs().clone());
@@ -562,27 +505,32 @@ fn the_sender_thread_puts_each_boundarys_timing_on_the_bus() {
             out
         })
     };
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while bus.status().health.submitted < 1 && Instant::now() < deadline {
-        std::thread::yield_now();
-    }
+    let wait_for = |n: u64| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while bus.status().health.submitted < n && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+    };
+    wait_for(1);
+    clock.set(b1 + 150_000);
+    wait_for(2);
     bus.stop();
     done_rx
         .recv_timeout(Duration::from_secs(20))
         .expect("the sender thread exits once the bus is stopped");
     let _out = thread.join().unwrap();
-    assert_eq!(clock.get(), b0 + 250_000, "one NDI submit moved the wall");
+    assert_eq!(clock.get(), b1 + 250_000, "one NDI submit moved the wall");
     assert_eq!(
         bus.status().health.timing,
         BoundaryTimingStatus {
-            boundaries: 1,
+            boundaries: 2,
             ready_late_us_max: 15_000,
             vban_feed_late_us_max: 15_000,
             submit_us_max: 10_000,
-            ready_late_over_5ms: 1,
-            vban_feed_late_over_5ms: 1,
+            ready_late_over_5ms: 2,
+            vban_feed_late_over_5ms: 2,
             submit_over_5ms: 1,
-            vban_feed_late_over_10ms: 1,
+            vban_feed_late_over_10ms: 2,
             vban_feed_late_over_budget: 0,
             warned: 0,
         },

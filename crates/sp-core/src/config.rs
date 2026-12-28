@@ -125,45 +125,6 @@ pub fn program_spout_fhd_to_send(loaded: Option<&str>, checked: bool) -> Option<
     (program_spout_fhd_enabled(loaded) != checked).then(|| checked.to_string())
 }
 
-/// #279 P1b: where NDI `SP-program`'s picture is made ([`program_ndi_source`]):
-/// `gpu` = the `program-max` compositor's UYVY readback of its FHD target,
-/// sent one boundary late with that boundary's audio; `cpu` = the CPU canvas
-/// (`program_canvas.rs`). Temporary, for P1b's wall A/B (deleted in P5);
-/// read with MAX's settings every 5 s, no restart.
-pub const SETTING_PROGRAM_NDI_SOURCE: &str = "program_ndi_source";
-
-/// #279 P1b: the two sources of NDI `SP-program`'s picture (the default:
-/// the CPU canvas).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NdiSource {
-    /// The CPU canvas: the fit / the fade on the band pool, NV12.
-    #[default]
-    Cpu,
-    /// The GPU readback of the compositor's FHD target, UYVY.
-    Gpu,
-}
-
-impl NdiSource {
-    /// The setting's and the telemetry's word: `cpu` or `gpu`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            NdiSource::Cpu => "cpu",
-            NdiSource::Gpu => "gpu",
-        }
-    }
-}
-
-/// #279 P1b: a stored `program_ndi_source`: exactly `gpu` (trimmed) is the
-/// GPU readback; anything else, absent included, is the CPU canvas — the
-/// default, so a deploy changes nothing on air.
-pub fn program_ndi_source(raw: Option<&str>) -> NdiSource {
-    if raw.is_some_and(|v| v.trim() == "gpu") {
-        NdiSource::Gpu
-    } else {
-        NdiSource::Cpu
-    }
-}
-
 /// #251 (19.10.2026): how `SP-program-MAX` and `SP-program` hand each frame
 /// to Spout ([`program_max_spout_send`]). Measured on SNV: while Arena
 /// receives `SP-program-MAX`, its own 30 fps clip lost 38–58 % of its frames
@@ -247,7 +208,7 @@ pub fn program_max_compose_phase_us(raw: Option<&str>) -> u64 {
 
 /// #251 step 4: the quiet window of the `SP-program` video side, in ms after
 /// each vblank of the primary display (decimals allowed): a boundary whose
-/// video side (the canvas fit, the NDI submit) would start inside
+/// video side (the NDI submit) would start inside
 /// [`program_video_quiet_from_us`, `program_video_quiet_to_us`) waits until
 /// its end, so it never loads the memory bus while Arena reads Spout. A
 /// window whose start is not before its end, or that ends past one refresh
@@ -285,30 +246,6 @@ pub(crate) fn phase_ms_as_us(raw: Option<&str>, default: u64) -> u64 {
         .map_or(default, |ms| (ms * 1000.0).round() as u64)
 }
 
-/// #223 S3b: hardware video decode for playback — Media Foundation's decoder
-/// on the GPU (a Direct3D 11 device manager) instead of in software. The
-/// paced decode producer reads it when it opens a song, so a change applies
-/// from the next song ([`video_hw_decode`]).
-pub const SETTING_VIDEO_HW_DECODE: &str = "video_hw_decode";
-/// #223 S3b: OFF until the main session's box gate passes (4K decode mean
-/// ≤ 50 % of 1/f, 1440p not slower); the decode bench measures it with
-/// `"hw": true` meanwhile.
-pub const DEFAULT_VIDEO_HW_DECODE: bool = false;
-
-/// #223 S3b: whether a stored `video_hw_decode` turns hardware decode on: ON
-/// only for an explicit `"true"` (trimmed), else
-/// [`DEFAULT_VIDEO_HW_DECODE`]. The ONE rule the startup read and the
-/// settings task share.
-pub fn video_hw_decode(raw: Option<&str>) -> bool {
-    raw.map_or(DEFAULT_VIDEO_HW_DECODE, |v| v.trim() == "true")
-}
-
-// #279 P3a: the setting `video_decode` (where the GPU's pictures stay), in
-// its own file for the 1000-line cap.
-#[path = "config_video_decode.rs"]
-mod video_decode_setting;
-pub use video_decode_setting::{SETTING_VIDEO_DECODE, VideoDecode, video_decode};
-
 /// #223 S12: the automatic in-place video upgrade (`video_upgrade::worker`).
 /// OFF until its safety net is on the box; read at every tick.
 pub const SETTING_VIDEO_UPGRADE_ENABLED: &str = "video_upgrade_enabled";
@@ -321,7 +258,7 @@ pub fn video_upgrade_enabled(raw: Option<&str>) -> bool {
 
 /// #223 S13: what Nastavenia's "Najvyššie rozlíšenie (sťahovanie aj
 /// prehrávanie)" offers (#282: the cap scales playback too);
-/// `""` = automatic (2160 with GPU decoding, else 1440).
+/// `""` = automatic ([`DEFAULT_MAX_RESOLUTION`]).
 pub const MAX_RESOLUTION_CHOICES: [&str; 5] = ["", "2160", "1440", "1080", "720"];
 
 /// #223 S13: the select's value for a stored `max_resolution`: the stored
@@ -336,12 +273,6 @@ pub fn max_resolution_choice(loaded: Option<&str>) -> String {
 pub fn max_resolution_to_send(loaded: Option<&str>, chosen: &str) -> Option<String> {
     let chosen = chosen.trim();
     (max_resolution_choice(loaded) != chosen).then(|| chosen.to_string())
-}
-
-/// #223 S13: the `video_hw_decode` a Nastavenia save sends: only when the
-/// checkbox differs from the value the page loaded.
-pub fn video_hw_decode_to_send(loaded: Option<&str>, checked: bool) -> Option<String> {
-    (video_hw_decode(loaded) != checked).then(|| checked.to_string())
 }
 
 /// #223 S13: the `video_upgrade_enabled` a Nastavenia save sends: only
@@ -468,12 +399,9 @@ pub fn is_blank_scene(scene: &str) -> bool {
 pub const DEFAULT_OBS_WEBSOCKET_URL: &str = "ws://127.0.0.1:4455";
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
 pub const DEFAULT_CACHE_DIR: &str = "cache";
-/// #223 S10b: a download's height cap when `max_resolution` is unset and
-/// hardware video decode is on (G3, comment 6102650616).
+/// #223 S10b: the height cap of downloads and playback when `max_resolution`
+/// is unset (G3, comment 6102650616).
 pub const DEFAULT_MAX_RESOLUTION: u32 = 2160;
-/// #223 S10b: the cap when `max_resolution` is unset and hardware video
-/// decode is off: software decodes 4K at 77–85 % of the period.
-pub const DEFAULT_MAX_RESOLUTION_SOFTWARE: u32 = 1440;
 /// The `dub_voice` value meaning "the speaker's own voice" (no `speech_config`).
 pub const DUB_VOICE_SPEAKER: &str = "speaker";
 /// The default dub voice — the speaker's own voice (#184 round H step 2).
@@ -632,26 +560,6 @@ mod tests {
         assert!(!program_spout_fhd_enabled(Some("\tfalse ")), "trimmed");
     }
 
-    /// #279 P1b: NDI `SP-program` comes from the GPU readback only for an
-    /// explicit `gpu`; the default (and anything else) is the CPU canvas.
-    #[test]
-    fn the_ndi_source_is_the_cpu_canvas_unless_the_setting_says_gpu() {
-        assert_eq!(SETTING_PROGRAM_NDI_SOURCE, "program_ndi_source");
-        assert_eq!(program_ndi_source(None), NdiSource::Cpu, "no setting");
-        assert_eq!(program_ndi_source(Some("gpu")), NdiSource::Gpu);
-        assert_eq!(
-            program_ndi_source(Some(" gpu\n")),
-            NdiSource::Gpu,
-            "trimmed"
-        );
-        for other in ["cpu", "", "GPU", "gpu2", "true"] {
-            assert_eq!(program_ndi_source(Some(other)), NdiSource::Cpu, "{other:?}");
-        }
-        assert_eq!(NdiSource::Cpu.as_str(), "cpu");
-        assert_eq!(NdiSource::Gpu.as_str(), "gpu");
-        assert_eq!(NdiSource::default(), NdiSource::Cpu, "nothing applied yet");
-    }
-
     /// #251: the Spout hand-off is today's `synced` unless the setting names
     /// one of the other two exactly (trimmed).
     #[test]
@@ -764,21 +672,6 @@ mod tests {
         assert_eq!(program_video_quiet_to_us(Some("12")), 12_000);
     }
 
-    /// #223 S3b: hardware decode is OFF unless the setting says exactly
-    /// "true" — playback stays on the measured software path until the box
-    /// gate passes, so a missing or mangled value keeps it off.
-    #[test]
-    fn video_hw_decode_is_off_unless_the_setting_says_true() {
-        assert_eq!(SETTING_VIDEO_HW_DECODE, "video_hw_decode");
-        assert!(!video_hw_decode(None), "no setting = OFF");
-        assert!(video_hw_decode(Some("true")));
-        assert!(video_hw_decode(Some(" true\n")), "trimmed");
-        assert!(!video_hw_decode(Some("false")));
-        assert!(!video_hw_decode(Some("")), "an empty value = OFF");
-        assert!(!video_hw_decode(Some("TRUE")), "only the exact word");
-        assert!(!video_hw_decode(Some("yes")), "a mangled value = OFF");
-    }
-
     #[test]
     fn the_cap_choice_shows_the_stored_value_and_sends_only_a_change() {
         assert_eq!(MAX_RESOLUTION_CHOICES, ["", "2160", "1440", "1080", "720"]);
@@ -798,17 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn the_video_switches_are_sent_only_when_changed() {
-        assert_eq!(video_hw_decode_to_send(None, false), None);
-        assert_eq!(video_hw_decode_to_send(Some("true"), true), None);
-        assert_eq!(
-            video_hw_decode_to_send(None, true),
-            Some("true".to_string())
-        );
-        assert_eq!(
-            video_hw_decode_to_send(Some("true"), false),
-            Some("false".to_string())
-        );
+    fn the_video_upgrade_switch_is_sent_only_when_changed() {
         assert_eq!(video_upgrade_to_send(None, false), None);
         assert_eq!(video_upgrade_to_send(Some("true"), true), None);
         assert_eq!(video_upgrade_to_send(None, true), Some("true".to_string()));

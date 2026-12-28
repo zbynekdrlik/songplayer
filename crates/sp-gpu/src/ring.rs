@@ -19,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Serialize;
+use sp_core::blend::Q8_ONE;
 use sp_core::fit::Place;
 use tracing::warn;
 
@@ -321,7 +322,7 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
         keep: written.keep,
         small: written.small,
     });
-    GpuFrame(inner, Place::Target)
+    GpuFrame(inner, Place::Target, Q8_ONE)
 }
 
 /// One decoded picture in a ring slot (VRAM), shared by `Arc`: a clone is a
@@ -331,9 +332,10 @@ pub(crate) fn hand_over(core: &Arc<RingCore>, written: Written) -> GpuFrame {
 /// so it labels the picture for the compositor (sp-server's `PictureIds`).
 /// #388 / #392 gap 3: the second field is how it is placed on every target
 /// ([`into_placed`](Self::into_placed)), the mark a CPU picture carries in
-/// its own `Nv12Picture::place`.
+/// its own `Nv12Picture::place`. #279 P5: the third is its fade over black,
+/// Q8 ([`into_faded`](Self::into_faded)).
 #[derive(Clone)]
-pub struct GpuFrame(Arc<FrameInner>, Place);
+pub struct GpuFrame(Arc<FrameInner>, Place, u32);
 
 struct FrameInner {
     core: Arc<RingCore>,
@@ -415,18 +417,18 @@ impl GpuFrame {
     }
 
     /// Whether `other` is a clone of this frame (an `Arc` identity; the
-    /// placement aside).
+    /// placement and the fade aside).
     pub fn ptr_eq(&self, other: &GpuFrame) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// #388 / #392 gap 3: this frame placed by `place` on every target: a
-    /// presentation item's picture decoded GPU-resident (`video_decode` =
-    /// gpu), which every target must place as it does the CPU picture of the
-    /// same item (a photo whole, never MAX's fill of its width, #267). The
-    /// same slot and id: a clone, not another picture.
+    /// presentation item's picture decoded GPU-resident, which every target
+    /// must place as it does the CPU picture of the same item (a photo whole,
+    /// never MAX's fill of its width, #267). The same slot and id: a clone,
+    /// not another picture.
     pub fn into_placed(self, place: Place) -> Self {
-        GpuFrame(self.0, place)
+        GpuFrame(self.0, place, self.2)
     }
 
     /// #388 / #392 gap 3: how it is placed on every target
@@ -434,6 +436,21 @@ impl GpuFrame {
     /// own rule).
     pub fn place(&self) -> Place {
         self.1
+    }
+
+    /// #279 P5: this frame faded over black to `gain_q8` / 256 (capped at
+    /// 256 = no fade): a presentation item's fade (#376), or its fade in from
+    /// black (#392). The slot stays as the decoder wrote it; whoever shows
+    /// the frame applies the gain (the compositor to its quad,
+    /// `Composition::layers`). The same slot and id: a clone.
+    pub fn into_faded(self, gain_q8: u32) -> Self {
+        GpuFrame(self.0, self.1, gain_q8.min(Q8_ONE))
+    }
+
+    /// #279 P5: its fade over black, Q8 ([`into_faded`](Self::into_faded); a
+    /// decoded frame: 256, none).
+    pub fn gain_q8(&self) -> u32 {
+        self.2
     }
 
     /// The compositor found the slot's key abandoned (a device was lost
@@ -462,6 +479,7 @@ impl fmt::Debug for GpuFrame {
             .field("ring", &self.0.core.id())
             .field("slot", &self.0.slot)
             .field("place", &self.1)
+            .field("gain_q8", &self.2)
             .finish()
     }
 }

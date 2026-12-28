@@ -5,8 +5,8 @@
 //!
 //! * [`audio::SymphoniaAudioReader`] — pure-Rust FLAC decoder (cross-platform)
 //! * [`video::mf_reader::MediaFoundationVideoReader`] — Windows-only video
-//!   reader backed by Media Foundation, in software or (#223 S3b, opt-in) on
-//!   the GPU ([`hw_decode`]).
+//!   reader backed by Media Foundation, on the GPU or in software
+//!   ([`hw_decode`]).
 //!
 //! [`split_sync::SplitSyncedDecoder`] drives them with audio-as-master-clock.
 
@@ -16,7 +16,7 @@ mod types;
 pub mod audio;
 pub mod frame_pool;
 pub mod h264; // #360: one H.264 access unit at a time (the screen share; MFT on Windows)
-pub mod hw_decode; // #223 S3b: the hardware decode decisions (pure, Linux-tested)
+pub mod hw_decode; // #223 S3b, #279: the GPU decode decisions (pure, Linux-tested)
 pub mod level_probe;
 pub mod nv12_fade;
 pub mod nv12_visible; // #388 review: a software decode's visible picture (pure, Linux-tested)
@@ -36,7 +36,7 @@ pub use audio::{
 pub use error::DecoderError;
 pub use frame_pool::PooledBuf;
 pub use hw_decode::{
-    DecodeMode, DecodePath, FallbackStage, HwDecodeStats, HwFallback, SurfaceUse, hw_counters,
+    DecodeMode, DecodePath, FallbackStage, HwDecodeStats, HwFallback, hw_counters,
 };
 pub use level_probe::{LevelProbe, LevelReading, PROBE_INTERVAL};
 pub use nv12_fade::{fade_nv12_into, fade_weight};
@@ -52,6 +52,4 @@ pub use video_thread::{
 pub use video::MediaFoundationVideoReader;
 #[cfg(windows)]
 #[doc(hidden)]
-pub use video::{
-    DxgiPicture, Surfaced, copy_texture_as_decoded_sample, read_texture_as_decoded_sample,
-};
+pub use video::copy_texture_as_decoded_sample;

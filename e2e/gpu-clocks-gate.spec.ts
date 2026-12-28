@@ -50,18 +50,22 @@ function max(submitted: number, late_events: LateEvent[] = []): MaxRead {
 }
 
 const DECODE: VideoDecode = {
-  hw_decode: true,
   hw_requested: 4,
   open_fallbacks: 0,
   mid_stream_fallbacks: 2,
   mf_software: 1,
+  gpu_resident_opens: 3,
+  vram_refusals: 1,
 };
+
+/** The song of a round opened on the card. */
+const OPENED: VideoDecode = { ...DECODE, hw_requested: 5, gpu_resident_opens: 4 };
 
 /** A round on a PC that holds its clocks. */
 function round(over: Partial<Round> = {}): Round {
   return {
     decodeBefore: DECODE,
-    decodePlaying: { ...DECODE, hw_requested: 5 },
+    decodePlaying: OPENED,
     clocks: HELD,
     maxBefore: max(1000),
     maxAfter: max(1150),
@@ -167,7 +171,7 @@ test("only the steps after the pause are new, whatever the ring dropped (#317)",
  *  hardware decode's end. */
 test("a song that fell back to software fails the round (#317)", () => {
   for (const counter of ["open_fallbacks", "mid_stream_fallbacks", "mf_software"] as const) {
-    const playing = { ...DECODE, hw_requested: 5, [counter]: DECODE[counter] + 1 };
+    const playing = { ...OPENED, [counter]: DECODE[counter] + 1 };
     const failures = roundFailures(round({ decodePlaying: playing }));
     expect(failures, counter).toHaveLength(1);
     expect(failures[0], counter).toContain(`(${counter} rose)`);
@@ -176,9 +180,6 @@ test("a song that fell back to software fails the round (#317)", () => {
 
 test("a round that proves nothing fails (#317)", () => {
   expect(roundFailures(round({ decodePlaying: DECODE }))[0]).toContain("no song was opened");
-  expect(
-    roundFailures(round({ decodePlaying: { ...DECODE, hw_requested: 5, hw_decode: false } }))[0],
-  ).toContain("video_hw_decode is off");
   expect(roundFailures(round({ maxAfter: max(1000 + MIN_WATCHED - 1) }))[0]).toContain(
     `only ${MIN_WATCHED - 1} MAX boundaries`,
   );
@@ -245,16 +246,11 @@ test("a 4K song is picked at random; none is a failure that says where it looked
   expect(pickUhdSong([])).toContain("looked at none");
 });
 
-test("while video_decode is gpu, the round's song must stay on the card (#279)", () => {
-  const before = { ...DECODE, video_decode: "gpu", gpu_resident_opens: 3, vram_refusals: 1 };
-  const failures = (playing: object) => residentFailures(before, { ...before, ...playing });
+test("the round's song must stay on the card (#279)", () => {
+  const failures = (playing: object) => residentFailures(DECODE, { ...DECODE, ...playing });
   expect(failures({ gpu_resident_opens: 4 })).toEqual([]);
   expect(failures({})).toHaveLength(1);
   expect(failures({ gpu_resident_opens: 4, vram_refusals: 2 })[0]).toContain("no memory");
-  expect(failures({ gpu_resident_opens: 4, gpu_resident_blocked: "ndi_source_cpu" })[0]).toContain(
-    "ndi_source_cpu",
-  );
-  expect(failures({ video_decode: "software" })).toEqual([]);
-  const playing = { ...before, hw_requested: DECODE.hw_requested + 1 };
-  expect(roundFailures(round({ decodeBefore: before, decodePlaying: playing }))).toHaveLength(1);
+  const playing = { ...DECODE, hw_requested: DECODE.hw_requested + 1 };
+  expect(roundFailures(round({ decodePlaying: playing }))).toHaveLength(1);
 });

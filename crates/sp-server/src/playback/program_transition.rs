@@ -10,18 +10,11 @@
 //! - **audio**: an equal-power crossfade, `a = a_from·cos θ + a_to·sin θ`, with
 //!   θ running 0 → π/2 continuously over all `n × 1600` samples of the window
 //!   ([`crossfade_gains`]), so the gain never steps at a boundary edge;
-//! - **video**: a per-pixel linear blend of the two NV12 frames at the
-//!   boundary's midpoint fraction α = (k + ½)/n, in integer Q8 math
-//!   ([`weight_q8`]). #223: the blend is drawn in the `SP-program` canvas
-//!   (FHD, `program_canvas.rs`). A picture that is not a canvas picture is
-//!   FITTED into it ([`FitPlan`]: bilinear, aspect kept, centred,
-//!   studio-black bars), so the picture dissolves whatever the catalog's
-//!   resolutions (#215 addendum A). Both sides' fits and the blend are ONE
-//!   pass, split into row bands on the sender's persistent band workers
-//!   ([`mix_nv12_into`], the child module `nv12_mix.rs`, #215 addendum 3 and
-//!   the #223 follow-up, `band_pool.rs`); the two-pass form (each side
-//!   `FitPlan::apply`'d, then `blend_nv12_into`) is kept as the test-only
-//!   reference it is pinned against;
+//! - **video**: a per-pixel linear blend of the two pictures at the
+//!   boundary's midpoint fraction α = (k + ½)/n, in Q8 ([`weight_q8`]). The
+//!   compositor draws it (`program_max.rs`: `MaxJob::Fade`), each picture
+//!   fitted into the target first (aspect kept, centred), so the picture
+//!   dissolves whatever the catalog's resolutions (#215 addendum A);
 //! - a side that is missing on a boundary (its source stalled past the fill
 //!   grace) is the standby: the black picture and silence. There is never a
 //!   hole.
@@ -48,7 +41,7 @@
 //! This file also holds the transition SPEC, meaning what the next cut does:
 //! the operator's `program_transition` setting, else the default fade
 //! ([`effective_spec`]), plus the telemetry types. The window bookkeeping
-//! lives in `program_bus.rs`, the mixing call in `program_output.rs`, and the
+//! lives in `program_bus.rs`, the audio crossfade's call in `program_audio.rs`, and the
 //! task that keeps the spec in step with the settings in
 //! `program_transition_settings.rs` (#221 L5 deleted the OBS follow, and
 //! with it cg OBS's transition as a source of the spec).
@@ -57,20 +50,9 @@ use std::f64::consts::FRAC_PI_2;
 
 use serde::Serialize;
 use sp_core::genlock::{GENLOCK_GRID_FPS, grid_boundary_100ns, grid_index_100ns};
-use sp_core::nv12::{nv12_chroma_row, nv12_len};
 use sp_ndi::AudioFrame;
 
-use crate::playback::nv12_fit::{Fill, Place, aspect_fit};
 use crate::playback::submit_handoff::SubmitJob;
-
-// #215 addendum 3 + #223: the fused, row-banded fit of both sides + blend —
-// a child module, so it reads `FitPlan`'s private rectangle and taps
-// (1000-line cap).
-#[path = "nv12_mix.rs"]
-mod nv12_mix;
-pub use nv12_mix::{
-    MAX_MIX_BANDS, MIX_THREAD_NAME, Paint, Side, cover_of, mix_bands, mix_nv12_into,
-};
 
 /// The longest window a transition may take: 300 slots (10 s at 30 fps). A
 /// longer configured duration is clamped to it.
@@ -84,10 +66,6 @@ pub use sp_core::blend::Q8_ONE;
 /// many boundaries (15 at 30 fps) for the incoming source's first live pair,
 /// then starts anyway ([`Cue::Waiting`]).
 pub const CUE_WAIT_MAX_SLOTS: u32 = 15;
-
-/// Half a pixel in Q8: a fitted picture samples its source at the destination
-/// pixel CENTRES ([`FitPlan`]).
-const HALF_PIXEL_Q8: u64 = 128;
 
 /// What a cut does on `SP-program`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -360,301 +338,6 @@ pub fn weight_q8(slot: u32, n_slots: u32) -> u32 {
     let n = u64::from(n_slots.max(1));
     let w = (u64::from(Q8_ONE) * (2 * u64::from(slot) + 1) + n) / (2 * n);
     w.min(u64::from(Q8_ONE)) as u32
-}
-
-/// Blend two NV12 frames of the SAME layout into `out` (appended): per byte
-/// `(f·(256 − w) + t·w + 128) >> 8`. Y and the interleaved UV plane blend
-/// alike, since both are linear in the same weight. Test-only since #215
-/// addendum 3: the reference [`mix_nv12_into`] is pinned against (the sender
-/// blends in its one fused pass).
-#[cfg(test)]
-pub fn blend_nv12_into(from: &[u8], to: &[u8], weight: u32, out: &mut Vec<u8>) {
-    let weight = weight.min(Q8_ONE);
-    let keep = Q8_ONE - weight;
-    out.extend(
-        from.iter()
-            .zip(to)
-            .map(|(&f, &t)| ((u32::from(f) * keep + u32::from(t) * weight + 128) >> 8) as u8),
-    );
-}
-
-/// A picture's memory layout; two pictures blend byte for byte only when these
-/// are equal. Since #223 a fade is drawn in the 1920×1080 `SP-program` canvas:
-/// every side that is not a canvas picture is fitted into the canvas as it is
-/// read ([`FitPlan`], `program_canvas.rs`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Layout {
-    pub width: u32,
-    pub height: u32,
-    pub stride: u32,
-    pub len: usize,
-}
-
-impl Layout {
-    /// The layout of a source's boundary picture.
-    pub fn of(job: &SubmitJob) -> Self {
-        Self {
-            width: job.width,
-            height: job.height,
-            stride: job.stride,
-            len: job.video.len(),
-        }
-    }
-}
-
-/// The NV12 studio black of `layout`, appended to `out`: Y 16 over the
-/// `stride × height` luma plane, then 128 (neutral chroma) for the rest of the
-/// buffer: the canvas a [`FitPlan`] draws the fitted picture on (the bars).
-/// Test-only since #223: `FitPlan::apply`'s canvas, and a missing side, in
-/// the two-pass reference. The kernel draws the same bytes as
-/// [`Side::Black`] without a buffer (a fade's missing side, the
-/// `SP-program` canvas black).
-#[cfg(test)]
-pub fn black_nv12_into(layout: Layout, out: &mut Vec<u8>) {
-    let luma = (layout.stride as usize * layout.height as usize).min(layout.len);
-    out.extend(std::iter::repeat_n(16u8, luma));
-    out.extend(std::iter::repeat_n(128u8, layout.len - luma));
-}
-
-/// One bilinear tap along an axis: the two neighbouring source pixels and the
-/// Q8 weight of the second.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Tap {
-    i0: usize,
-    i1: usize,
-    w: u32,
-}
-
-/// The tap of destination pixel `d` of a `fitted`-pixel run that shows a
-/// `src`-pixel source run: the pixel CENTRES line up, so the source position
-/// is `(d + ½) · src / fitted − ½` (in Q8, floored), clamped to the source's
-/// first and last pixel.
-fn tap(d: u32, fitted: u32, src: u32) -> Tap {
-    let q = ((2 * u64::from(d) + 1) * u64::from(src) * HALF_PIXEL_Q8 / u64::from(fitted.max(1)))
-        .saturating_sub(HALF_PIXEL_Q8);
-    let i0 = (q >> 8) as usize;
-    let last = src.saturating_sub(1) as usize;
-    if i0 >= last {
-        return Tap {
-            i0: last,
-            i1: last,
-            w: 0,
-        };
-    }
-    Tap {
-        i0,
-        i1: i0 + 1,
-        w: (q & 0xff) as u32,
-    }
-}
-
-/// One bilinear sample in Q8: each row `a·(256 − wx) + b·wx`, then the two
-/// rows `top·(256 − wy) + bottom·wy`, rounded.
-fn bilinear(p00: u8, p01: u8, p10: u8, p11: u8, wx: u32, wy: u32) -> u8 {
-    let top = u32::from(p00) * (Q8_ONE - wx) + u32::from(p01) * wx;
-    let bottom = u32::from(p10) * (Q8_ONE - wx) + u32::from(p11) * wx;
-    ((top * (Q8_ONE - wy) + bottom * wy + (1 << 15)) >> 16) as u8
-}
-
-/// Whether `layout` is an NV12 picture a buffer of `len` bytes holds whole:
-/// a stride that fits a row of chroma pairs, and a luma plane + a half-height
-/// chroma plane of `stride` bytes per row. (A zero-size picture passes, and
-/// draws nothing: its placement, or its capped destination, is empty.) The
-/// two sizes are `sp_core::nv12`'s, which the `SP-program-MAX` compositor
-/// checks its pictures by too (#223 S1a).
-fn nv12_whole(layout: Layout, len: usize) -> bool {
-    let stride = layout.stride as usize;
-    stride >= nv12_chroma_row(layout.width) && len >= nv12_len(layout.stride, layout.height)
-}
-
-/// How a picture is fitted into another layout (#215 addendum A; since #223
-/// always the `SP-program` canvas, `program_canvas.rs`): its aspect kept,
-/// scaled until it fills one axis, centred, with studio-black bars (Y 16,
-/// UV 128) on the other. Bilinear in Q8 fixed point, the luma plane and the
-/// half-resolution chroma plane each on their own grid. The rectangle is
-/// even in every coordinate (unless the destination is under 2×2), so each
-/// chroma sample covers exactly its 2×2 luma block. Built ONCE per pair of
-/// layouts (the column taps are precomputed, the row taps are one per row)
-/// and drawn by [`mix_nv12_into`] as one [`Side::Fitted`] of a picture: alone
-/// for a plain fit, or blended with the fade's other side as it is fitted
-/// (#215 addendum 3; both sides in the one pass since the #223 follow-up).
-///
-/// #392 gap 3: a presentation item's picture is placed by its mode
-/// ([`FitPlan::placed`]): whole as above (`Fit`, and a song's
-/// `Target`: the canvas's own rule), or covering the destination with the
-/// overflow cut off (`Fill`: the taps sample the picture's middle part,
-/// columns as well as rows), or stretched over it (`Stretch`). The fitted
-/// rectangle is then the whole destination: no bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FitPlan {
-    src: Layout,
-    dst: Layout,
-    /// #392 gap 3: the mode it places by.
-    place: Place,
-    /// The fitted picture's rectangle in the destination, in luma pixels.
-    x0: usize,
-    y0: usize,
-    width: u32,
-    height: u32,
-    /// #392 gap 3: the rows of the picture scaled to `scaled` rows (the
-    /// rectangle's own height unless a cover cuts rows off) that the
-    /// rectangle shows from `crop` on.
-    rows: Crop,
-    /// Per column of the rectangle: the luma tap.
-    luma: Vec<Tap>,
-    /// Per column of the rectangle's chroma (half its width): the chroma tap.
-    chroma: Vec<Tap>,
-}
-
-/// #392 gap 3: which part of a picture scaled to `scaled` pixels along an
-/// axis a run of the fitted rectangle shows: from pixel `crop` on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Crop {
-    crop: u32,
-    scaled: u32,
-}
-
-impl Crop {
-    /// Along an axis of `fill` whose placement covers `placed` pixels, of
-    /// which the destination keeps `kept` (under a 2×2 destination, its
-    /// size): the scaled size less what the cap took (the whole picture's
-    /// taps are then exactly the capped rectangle's, as before).
-    fn of(crop: u32, scaled: u32, placed: u32, kept: u32) -> Self {
-        Self {
-            crop,
-            scaled: scaled - (placed - kept),
-        }
-    }
-
-    /// The tap of pixel `d` of the rectangle's run along this axis of a
-    /// `src`-pixel source run; `halve` = on the half-size chroma grid (the
-    /// crop and the scaled size halved, both even).
-    fn tap(self, d: u32, src: u32, halve: bool) -> Tap {
-        let (crop, scaled) = if halve {
-            (self.crop / 2, self.scaled / 2)
-        } else {
-            (self.crop, self.scaled)
-        };
-        tap(crop + d, scaled, src)
-    }
-}
-
-impl FitPlan {
-    /// The plan that fits a `src` picture into `dst`: placed like the preview
-    /// letterbox places it (`nv12_fit::aspect_fit`), capped at a destination
-    /// too small for its 2×2 minimum. A song's picture: [`FitPlan::placed`]
-    /// by [`Place::Target`].
-    pub fn new(src: Layout, dst: Layout) -> Self {
-        Self::placed(src, dst, Place::Target)
-    }
-
-    /// #392 gap 3: the plan that places a `src` picture into `dst` by
-    /// `place` (`sp_core::fit::Place::fill`; [`Place::Target`] = the
-    /// canvas's own rule, `aspect_fit`), capped at a destination too small
-    /// for its 2×2 minimum.
-    pub fn placed(src: Layout, dst: Layout, place: Place) -> Self {
-        let rule = |fill: Option<Fill>| {
-            fill.unwrap_or_else(|| {
-                Fill::whole(aspect_fit(src.width, src.height, dst.width, dst.height))
-            })
-        };
-        let fill = rule(place.fill(src.width, src.height, dst.width, dst.height));
-        let at = fill.place;
-        let (width, height) = (at.w.min(dst.width), at.h.min(dst.height));
-        let cols = Crop::of(fill.crop_left, fill.scaled_w, at.w, width);
-        let luma = (0..width).map(|x| cols.tap(x, src.width, false)).collect();
-        let chroma = (0..width / 2)
-            .map(|x| cols.tap(x, src.width.div_ceil(2), true))
-            .collect();
-        Self {
-            src,
-            dst,
-            place,
-            x0: at.off_x as usize,
-            y0: at.off_y as usize,
-            width,
-            height,
-            rows: Crop::of(fill.crop_top, fill.scaled_h, at.h, height),
-            luma,
-            chroma,
-        }
-    }
-
-    /// Whether this plan places a `src` picture into `dst` by `place` (#223:
-    /// the canvas keeps the plans used last, `program_canvas.rs`, and builds
-    /// one for another layout; #392 gap 3: or another mode).
-    pub fn fits(&self, src: Layout, dst: Layout, place: Place) -> bool {
-        self.src == src && self.dst == dst && self.place == place
-    }
-
-    /// The luma tap of the rectangle's row `y`.
-    fn luma_row(&self, y: u32) -> Tap {
-        self.rows.tap(y, self.src.height, false)
-    }
-
-    /// The chroma tap of the rectangle's chroma row `y`.
-    fn chroma_row(&self, y: u32) -> Tap {
-        self.rows.tap(y, self.src.height.div_ceil(2), true)
-    }
-
-    /// The fitted rectangle `(x0, y0, width, height)` in destination pixels.
-    pub fn rect(&self) -> (usize, usize, u32, u32) {
-        (self.x0, self.y0, self.width, self.height)
-    }
-
-    /// Fit `src` (the plan's source layout) into the destination layout,
-    /// appended to `out`: exactly `dst.len` bytes, the bars studio black. A
-    /// source (or destination) buffer that is not a whole NV12 picture of its
-    /// layout gives the black canvas alone, never a panic. Test-only since
-    /// #215 addendum 3: with `blend_nv12_into`, the two-pass reference the
-    /// fused [`mix_nv12_into`] is pinned against, byte for byte.
-    #[cfg(test)]
-    pub fn apply(&self, src: &[u8], out: &mut Vec<u8>) {
-        let base = out.len();
-        black_nv12_into(self.dst, out);
-        if !nv12_whole(self.src, src.len()) || !nv12_whole(self.dst, self.dst.len) {
-            return;
-        }
-        let out = &mut out[base..];
-        let (ss, ds) = (self.src.stride as usize, self.dst.stride as usize);
-        let (sh, dh) = (self.src.height as usize, self.dst.height as usize);
-        let width = self.width as usize;
-        for y in 0..self.height {
-            let row = self.luma_row(y);
-            let (r0, r1) = (&src[row.i0 * ss..], &src[row.i1 * ss..]);
-            let at = (self.y0 + y as usize) * ds + self.x0;
-            for (o, c) in out[at..at + width].iter_mut().zip(&self.luma) {
-                *o = bilinear(r0[c.i0], r0[c.i1], r1[c.i0], r1[c.i1], c.w, row.w);
-            }
-        }
-        // The interleaved UV plane: half the rows, pairs of bytes per column.
-        let (s_uv, d_uv) = (ss * sh, ds * dh);
-        for y in 0..self.height / 2 {
-            let row = self.chroma_row(y);
-            let (r0, r1) = (&src[s_uv + row.i0 * ss..], &src[s_uv + row.i1 * ss..]);
-            let at = d_uv + (self.y0 / 2 + y as usize) * ds + self.x0;
-            for (uv, c) in out[at..at + width]
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .zip(&self.chroma)
-            {
-                for (k, o) in uv.iter_mut().enumerate() {
-                    let (a, b) = (2 * c.i0 + k, 2 * c.i1 + k);
-                    *o = bilinear(r0[a], r0[b], r1[a], r1[b], c.w, row.w);
-                }
-            }
-        }
-    }
-}
-
-/// Fit the NV12 picture `src` of `src_layout` into `dst_layout` (appended to
-/// `out`, [`FitPlan::apply`]), building the plan every call. Test-only (#215
-/// addendum 3): the sender keeps its plans (`program_canvas.rs`) and draws
-/// them with [`mix_nv12_into`].
-#[cfg(test)]
-pub fn fit_nv12_into(src: &[u8], src_layout: Layout, dst_layout: Layout, out: &mut Vec<u8>) {
-    FitPlan::new(src_layout, dst_layout).apply(src, out);
 }
 
 /// The equal-power gains `(cos θ, sin θ)` of sample `j` of a `total`-sample

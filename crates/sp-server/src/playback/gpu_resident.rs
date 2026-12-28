@@ -1,35 +1,21 @@
-//! #279 P3a: GPU-resident decode in sp-server: the precondition, each
-//! pipeline's producer lease, and the process-wide table of the pipelines
-//! that decode on the GPU. Design: #279 comment 6244390810 (main session),
+//! #279 P3a: GPU-resident decode in sp-server: each pipeline's producer
+//! lease, and the process-wide table of the pipelines that decode on the
+//! GPU. Design: #279 comments 6244390810 and 8142563232 (main session),
 //! plan `docs/superpowers/plans/2026-10-16-gpu-video-path.md` §5.1-§5.3.
 //!
-//! - **The precondition** ([`Resident::of`]): `video_decode` = `gpu` takes
-//!   effect only while NDI `SP-program` comes from the GPU
-//!   (`program_ndi_source` = `gpu`), because the CPU canvas shows a GPU
-//!   picture as black (`Picture::cpu_for`'s miss). Otherwise a song opens
-//!   in today's mode (`video_hw_decode`'s), and
-//!   `status.video_decode.gpu_resident_blocked` says why
-//!   ([`BLOCKED_NDI_CPU`]); each change of that state is logged once
-//!   ([`resident_log`]: a WARN into a block), and when `gpu` stops taking
-//!   effect every live producer is retired ([`precondition_changed`]; one
-//!   being made meanwhile is retired at its own open, [`take_for_open`]): a
-//!   song playing GPU-resident reads its pictures back from its next one
-//!   (the GPU decoder goes on: no reopen, no gap), and the pipeline's next
-//!   GPU-resident song gets a new producer at once.
 //! - **The producer lease** ([`Lease`], [`PipelineGpu`]): one producer
 //!   device and ring per pipeline (`sp_gpu::ProducerGpu`), made at the
-//!   pipeline's first GPU-resident open, kept across its songs, let go
+//!   pipeline's first song, kept across its songs, let go
 //!   [`PRODUCER_IDLE_RELEASE`] (10 min) after the pipeline went idle with no
 //!   such open since (its idle fill's heartbeats measure it, so a long song
 //!   never counts as idle), and when the pipeline ends (it lives in the
-//!   pipeline's `PipelineOutput`); a song that opens while `gpu` does not
-//!   take effect lets it go at once (the switch off, or NDI back on the
-//!   canvas: nothing else would while songs keep playing). A producer
-//!   whose ring died (its device was lost, or a slot's key abandoned) is
-//!   dropped at the next open: a GPU-resident one waits [`PRODUCER_REBUILD_BACKOFF`]
-//!   (30 s) for a new producer (a failed build too), its songs in the base mode;
-//!   one while `gpu` does not take effect lets it go, no WARN, no backoff. The song whose copy
-//!   met the loss goes on in software by the reader's own fall back.
+//!   pipeline's `PipelineOutput`). A producer whose ring died (its device
+//!   was lost, or a slot's key abandoned) is dropped at the next open, which
+//!   waits [`PRODUCER_REBUILD_BACKOFF`] (30 s) for a new producer (a failed
+//!   build too); a song the card has no memory for lets the producer go
+//!   ([`Leased::NoRoom`]). A song that gets no producer decodes in
+//!   software; the song whose copy met the loss goes on in software by the
+//!   reader's own fall back.
 //! - **The table** ([`pipelines`]): per playlist, whether its pipeline
 //!   decodes its song on the GPU (the decode producer reports each change of
 //!   a frame's kind, [`note_song_path`]) and its producer's ring:
@@ -42,17 +28,10 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sp_core::config::{NdiSource, VideoDecode};
 use sp_decoder::DecodeMode;
 use sp_gpu::probe::Vram;
 use sp_gpu::{ProducerGpu, RingStats};
 use tracing::{debug, info, warn};
-
-use crate::playback::video_decode::HwDecodeSetting;
-
-/// `status.video_decode.gpu_resident_blocked` while `video_decode` = `gpu`
-/// waits for NDI `SP-program` to come from the GPU.
-pub const BLOCKED_NDI_CPU: &str = "ndi_source_cpu";
 
 /// A pipeline's producer is let go after this long idle (no song) with no
 /// GPU-resident open.
@@ -66,83 +45,6 @@ pub const PRODUCER_REBUILD_BACKOFF: Duration = Duration::from_secs(30);
 /// of 11.9), and the surfaces of its decoder.
 const SONG_VRAM_MB: u64 = 520;
 
-/// Whether a song opened now decodes GPU-resident.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Resident {
-    /// `video_decode` = `software`.
-    Off,
-    /// `video_decode` = `gpu` and NDI from the GPU.
-    On,
-    /// `video_decode` = `gpu`, but blocked (why).
-    Blocked(&'static str),
-}
-
-impl Resident {
-    /// The precondition: `gpu` takes effect only while NDI `SP-program`
-    /// comes from the GPU readback.
-    pub fn of(decode: VideoDecode, ndi: NdiSource) -> Self {
-        match (decode, ndi) {
-            (VideoDecode::Software, _) => Resident::Off,
-            (VideoDecode::Gpu, NdiSource::Gpu) => Resident::On,
-            (VideoDecode::Gpu, NdiSource::Cpu) => Resident::Blocked(BLOCKED_NDI_CPU),
-        }
-    }
-
-    /// Why `gpu` does not take effect, if it is blocked.
-    pub fn blocked(self) -> Option<&'static str> {
-        match self {
-            Resident::Blocked(why) => Some(why),
-            Resident::Off | Resident::On => None,
-        }
-    }
-}
-
-/// What a change of the precondition logs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResidentLog {
-    /// No change.
-    Quiet,
-    /// It went (or stays, for another reason) blocked: a WARN with why.
-    Warn(&'static str),
-    /// It went on or off: an INFO.
-    Info,
-}
-
-/// The line a change from `before` to `after` logs: one per change.
-pub fn resident_log(before: Resident, after: Resident) -> ResidentLog {
-    if before == after {
-        return ResidentLog::Quiet;
-    }
-    match after {
-        Resident::Blocked(why) => ResidentLog::Warn(why),
-        Resident::Off | Resident::On => ResidentLog::Info,
-    }
-}
-
-/// Log a change of the precondition into `after` ([`resident_log`]).
-/// Glue: the decision is tested, the lines are the logger's.
-#[cfg_attr(test, mutants::skip)]
-pub fn log_resident(change: ResidentLog, after: Resident) {
-    match change {
-        ResidentLog::Quiet => {}
-        ResidentLog::Warn(why) => warn!(
-            blocked = why,
-            "video decode: video_decode=gpu does not take effect - NDI SP-program comes from \
-             the CPU canvas, which shows a GPU picture as black; the songs decode as before \
-             (#279 P3a)"
-        ),
-        ResidentLog::Info => info!(
-            resident = ?after,
-            "video decode: GPU-resident decode is now {} (#279 P3a)",
-            if after == Resident::On {
-                "on (from the next song)"
-            } else {
-                "off"
-            }
-        ),
-    }
-}
-
 /// What a pipeline's lease needs of its producer.
 pub trait Producer: Send + Sync + 'static {
     /// Whether its ring is dead (its device was lost, or a slot's key
@@ -153,11 +55,6 @@ pub trait Producer: Send + Sync + 'static {
     fn ring(&self) -> RingStats;
     /// The card's memory now, when Windows says it.
     fn vram(&self) -> Option<Vram>;
-    /// Stop its copies: its songs read their pictures back from their next
-    /// one (`sp_gpu::ProducerGpu::retire`).
-    fn retire(&self);
-    /// Whether it was retired.
-    fn retired(&self) -> bool;
 }
 
 impl Producer for ProducerGpu {
@@ -178,56 +75,6 @@ impl Producer for ProducerGpu {
     fn vram(&self) -> Option<Vram> {
         ProducerGpu::vram(self)
     }
-
-    /// Glue, as `lost`.
-    #[cfg_attr(test, mutants::skip)]
-    fn retire(&self) {
-        ProducerGpu::retire(self);
-    }
-
-    /// Glue, as `lost`.
-    #[cfg_attr(test, mutants::skip)]
-    fn retired(&self) -> bool {
-        ProducerGpu::retired(self)
-    }
-}
-
-/// Whether a change of the precondition from `before` to `after` retires
-/// the producers: `gpu` stopped taking effect (switched off, or NDI back on
-/// the CPU canvas, which shows a GPU picture as black).
-pub fn retires(before: Resident, after: Resident) -> bool {
-    before == Resident::On && after != Resident::On
-}
-
-/// A change of the precondition (the video-decode settings task, every
-/// 5 s): logged once ([`resident_log`]), and when `gpu` stopped taking
-/// effect every live producer of `table` is retired, so a song playing
-/// GPU-resident reads its pictures back from its next one (what the next
-/// songs do): with NDI back on the canvas it would otherwise be black
-/// there for the rest of the song. How many were retired. A producer
-/// being made while this runs is retired by its own open
-/// ([`take_for_open`]).
-pub fn precondition_changed(table: &Pipelines, before: Resident, after: Resident) -> usize {
-    log_resident(resident_log(before, after), after);
-    if !retires(before, after) {
-        return 0;
-    }
-    let retired = table.retire_producers();
-    log_retired(retired);
-    retired
-}
-
-/// Log the producers a change retired: one INFO, only when it retired
-/// any. Glue: the count is [`precondition_changed`]'s tested answer.
-#[cfg_attr(test, mutants::skip)]
-fn log_retired(producers: usize) {
-    if producers > 0 {
-        info!(
-            producers,
-            "gpu resident: video_decode=gpu stopped taking effect - the GPU-resident songs read \
-             their pictures back from their next one (#279 P3a)"
-        );
-    }
 }
 
 /// What a song's open got of its pipeline's lease.
@@ -244,9 +91,6 @@ pub enum Leased<T> {
     Lost,
     /// The build failed (why); tried again after the backoff.
     Failed(String),
-    /// `gpu` stopped taking effect while the producer was taken: retired
-    /// at once ([`take_for_open`]); the song opens in the base mode.
-    Retired,
     /// The card has no memory left for the song: the producer is let go,
     /// and the next open asks again.
     NoRoom(Vram),
@@ -257,11 +101,7 @@ impl<T> Leased<T> {
     pub fn producer(&self) -> Option<&Arc<T>> {
         match self {
             Leased::Kept(producer) | Leased::Made(producer) => Some(producer),
-            Leased::Waiting { .. }
-            | Leased::Lost
-            | Leased::Failed(_)
-            | Leased::Retired
-            | Leased::NoRoom(_) => None,
+            Leased::Waiting { .. } | Leased::Lost | Leased::Failed(_) | Leased::NoRoom(_) => None,
         }
     }
 }
@@ -289,13 +129,10 @@ impl<T> Default for Lease<T> {
 }
 
 impl<T: Producer> Lease<T> {
-    /// The producer for a GPU-resident open at `now`: the held one while it
-    /// lives and is not retired. A dead one, retired or not, is dropped
-    /// (`Lost`, the backoff starts); a retired one whose device lives (`gpu`
-    /// stopped taking effect, then took effect again before a song opened)
-    /// is replaced at once. With none held, `make` builds one unless the
-    /// backoff runs (`Waiting`); a failed build starts the backoff
-    /// (`Failed`).
+    /// The producer for a song's open at `now`: the held one while it lives.
+    /// A dead one is dropped (`Lost`, the backoff starts). With none held,
+    /// `make` builds one unless the backoff runs (`Waiting`); a failed build
+    /// starts the backoff (`Failed`).
     pub fn take(&mut self, now: Instant, make: impl FnOnce() -> Result<T, String>) -> Leased<T> {
         if let Some(held) = &self.held {
             if held.lost() {
@@ -303,11 +140,8 @@ impl<T: Producer> Lease<T> {
                 self.retry_at = Some(now + PRODUCER_REBUILD_BACKOFF);
                 return Leased::Lost;
             }
-            if !held.retired() {
-                self.idle_since = None;
-                return Leased::Kept(Arc::clone(held));
-            }
-            self.held = None;
+            self.idle_since = None;
+            return Leased::Kept(Arc::clone(held));
         }
         if let Some(at) = self.retry_at
             && now < at
@@ -350,12 +184,11 @@ impl<T: Producer> Lease<T> {
         false
     }
 
-    /// Let go of the held producer now (a song opened with the
-    /// precondition off); whether one was held. No backoff follows: the
-    /// next GPU-resident open makes one at once.
-    pub fn release(&mut self) -> bool {
+    /// Let go of the held producer now. No backoff follows: the next song's
+    /// open makes one at once.
+    fn release(&mut self) {
         self.idle_since = None;
-        self.held.take().is_some()
+        self.held = None;
     }
 
     /// The producer held now.
@@ -372,54 +205,25 @@ fn no_room<T: Producer>(producer: &T) -> Option<Vram> {
     (!vram.has_room(SONG_VRAM_MB.saturating_sub(has))).then_some(vram)
 }
 
-/// The producer for playlist `playlist_id`'s GPU-resident open at `now`
-/// (review round 4): [`Lease::take`], the held producer written into
-/// `table`'s row, then the precondition asked again (`resident`). The
-/// settings task writes the setting before its retire scan takes the
-/// table's lock, and the row is written under that lock before this second
-/// read, so the scan sees the producer or this read sees the change. A
-/// producer made while `gpu` stopped taking effect would otherwise escape
-/// the retire, and its song would be black on NDI for its whole length:
-/// here it is retired (`Retired`), and the song opens in the base mode.
+/// The producer for playlist `playlist_id`'s song that opens at `now`:
+/// [`Lease::take`], unless the card has no memory left for the song
+/// (`NoRoom`: counted, the producer let go). The held producer is written
+/// into `table`'s row.
 pub fn take_for_open<T: Producer>(
     lease: &mut Lease<T>,
     table: &Pipelines,
     playlist_id: i64,
     now: Instant,
     make: impl FnOnce() -> Result<T, String>,
-    resident: impl FnOnce() -> Resident,
 ) -> Leased<T> {
-    let leased = lease.take(now, make);
-    table.set_producer(playlist_id, lease.held());
-    if let Some(producer) = leased.producer()
-        && resident() != Resident::On
-    {
-        producer.retire();
-        return Leased::Retired;
-    }
+    let mut leased = lease.take(now, make);
     if let Some(vram) = leased.producer().and_then(|producer| no_room(&**producer)) {
-        release_at_open(lease, table, playlist_id);
+        lease.release();
         table.vram_refusals.fetch_add(1, Ordering::Relaxed);
-        return Leased::NoRoom(vram);
+        leased = Leased::NoRoom(vram);
     }
+    table.set_producer(playlist_id, lease.held());
     leased
-}
-
-/// A song of playlist `playlist_id` opens while `gpu` does not take effect
-/// (review round 7): the producer is for GPU-resident songs, so `lease`
-/// lets it go now (no idle fill runs while songs keep playing) and its row
-/// in `table` forgets it, so no later retire scan or status read finds it;
-/// whether one was held.
-pub fn release_at_open<T: Producer>(
-    lease: &mut Lease<T>,
-    table: &Pipelines,
-    playlist_id: i64,
-) -> bool {
-    if !lease.release() {
-        return false;
-    }
-    table.set_producer::<T>(playlist_id, None);
-    true
 }
 
 /// Playlist `playlist_id`'s pipeline is idle at `now` (review round 7):
@@ -455,57 +259,28 @@ impl PipelineGpu {
         }
     }
 
-    /// The mode the pipeline's next song opens in, from `setting` (the
-    /// process's, read at each song's open): GPU-resident on the lease's
-    /// producer while the precondition holds and the lease gives one, else
-    /// `video_hw_decode`'s. Glue: the production producer
+    /// The mode the pipeline's next song opens in: GPU-resident on the
+    /// lease's producer, else software. Glue: the production producer
     /// (`ProducerGpu::new`, which cannot be built off Windows) over
-    /// [`decode_mode_with`](Self::decode_mode_with).
+    /// [`song_mode_with`](Self::song_mode_with).
     #[cfg_attr(test, mutants::skip)]
-    pub fn decode_mode(&mut self, setting: &HwDecodeSetting, now: Instant) -> DecodeMode {
-        self.decode_mode_with(setting, now, || {
+    pub fn song_mode(&mut self) -> DecodeMode {
+        self.song_mode_with(Instant::now(), || {
             ProducerGpu::new().map_err(|e| e.to_string())
         })
     }
 
-    /// The mode the pipeline's next song opens in, from the process's
-    /// setting now (`pipeline_paced`'s song open). Glue over
-    /// [`decode_mode`](Self::decode_mode).
-    #[cfg_attr(test, mutants::skip)]
-    pub fn song_mode(&mut self) -> DecodeMode {
-        self.decode_mode(&crate::playback::video_decode::global(), Instant::now())
-    }
-
-    /// [`decode_mode`](Self::decode_mode) with the producer made by `make`.
-    pub fn decode_mode_with(
+    /// [`song_mode`](Self::song_mode) at `now`, the producer made by `make`.
+    pub fn song_mode_with(
         &mut self,
-        setting: &HwDecodeSetting,
         now: Instant,
         make: impl FnOnce() -> Result<ProducerGpu, String>,
     ) -> DecodeMode {
-        let base = setting.mode();
-        if setting.resident() != Resident::On {
-            if release_at_open(&mut self.lease, pipelines(), self.playlist_id) {
-                info!(
-                    playlist_id = self.playlist_id,
-                    "gpu resident: the producer device let go - video_decode=gpu does not take \
-                     effect (#279 P3a)"
-                );
-            }
-            return base;
-        }
-        let leased = take_for_open(
-            &mut self.lease,
-            pipelines(),
-            self.playlist_id,
-            now,
-            make,
-            || setting.resident(),
-        );
+        let leased = take_for_open(&mut self.lease, pipelines(), self.playlist_id, now, make);
         log_leased(self.playlist_id, &leased);
         match leased.producer() {
             Some(producer) => DecodeMode::GpuResident(Arc::clone(producer)),
-            None => base,
+            None => DecodeMode::Software,
         }
     }
 
@@ -546,30 +321,25 @@ fn log_leased<T: std::fmt::Debug>(playlist_id: i64, leased: &Leased<T>) {
         Leased::Waiting { retry_in } => debug!(
             playlist_id,
             retry_in_s = retry_in.as_secs(),
-            "gpu resident: no producer device yet - this song decodes as before"
+            "gpu resident: no producer device yet - this song decodes in software"
         ),
         Leased::Lost => warn!(
             playlist_id,
-            "gpu resident: the producer device was lost - this song decodes as before, a new \
-             device in 30 s (#279 P3a)"
+            "gpu resident: the producer device was lost - this song decodes in software, a \
+             new device in 30 s (#279 P3a)"
         ),
         Leased::Failed(why) => warn!(
             playlist_id,
             %why,
-            "gpu resident: the producer device could not be made - this song decodes as \
-             before, tried again in 30 s (#279 P3a)"
-        ),
-        Leased::Retired => info!(
-            playlist_id,
-            "gpu resident: video_decode=gpu stopped taking effect while the producer device \
-             was taken - retired, this song decodes as before (#279 P3a)"
+            "gpu resident: the producer device could not be made - this song decodes in \
+             software, tried again in 30 s (#279 P3a)"
         ),
         Leased::NoRoom(vram) => warn!(
             playlist_id,
             budget_mb = vram.budget_mb,
             used_mb = vram.used_mb,
-            "gpu resident: the card has no memory left for this song - it decodes as before \
-             (#279 P4)"
+            "gpu resident: the card has no memory left for this song - it decodes in \
+             software (#279 P4)"
         ),
     }
 }
@@ -586,7 +356,7 @@ pub struct RingStatus {
     pub waits: u64,
     /// Copies that waited the whole bound and failed.
     pub full: u64,
-    /// The ring is dead (its pipeline's songs decode as before).
+    /// The ring is dead (its pipeline's songs decode in software).
     pub dead: bool,
     /// The last copies' p99, µs.
     pub copy_us_p99: Option<u64>,
@@ -680,30 +450,6 @@ impl Pipelines {
         self.rows().entry(playlist_id).or_default().producer = weak;
     }
 
-    /// Retire every live producer not retired yet ([`Producer::retire`]);
-    /// how many. One retired already (by an earlier change, or at its own
-    /// open) is still held by its lease until the next open, and is not
-    /// counted again.
-    ///
-    /// The producers are read after the table's lock (as [`status`](Self::status)
-    /// does): an `Arc` upgraded here can be the last one, and a producer's
-    /// drop (its device, its ring) never runs under the lock.
-    pub fn retire_producers(&self) -> usize {
-        let live: Vec<Arc<dyn Producer>> = self
-            .rows()
-            .values()
-            .filter_map(|row| row.producer.as_ref().and_then(Weak::upgrade))
-            .collect();
-        let fresh: Vec<Arc<dyn Producer>> = live
-            .into_iter()
-            .filter(|producer| !producer.retired())
-            .collect();
-        for producer in &fresh {
-            producer.retire();
-        }
-        fresh.len()
-    }
-
     /// Playlist `playlist_id`'s pipeline ended.
     pub fn forget(&self, playlist_id: i64) {
         self.rows().remove(&playlist_id);
@@ -752,8 +498,7 @@ pub fn note_song_path(
     ring: Option<RingStats>,
 ) {
     pipelines().set_gpu_decoding(playlist_id, gpu);
-    // `ram`: the pictures lie in CPU memory (decoded in software, or on
-    // the GPU and read back).
+    // `ram`: the pictures lie in CPU memory (decoded in software).
     let path = if gpu { "gpu_resident" } else { "ram" };
     if first {
         info!(
@@ -772,7 +517,7 @@ pub fn note_song_path(
             codec = codec.unwrap_or("?"),
             ring = ?ring,
             "paced producer: the song's pictures changed kind mid-song (a fall back to \
-             software, or its producer retired)"
+             software)"
         );
     }
 }

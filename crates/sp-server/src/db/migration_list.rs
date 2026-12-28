@@ -65,6 +65,7 @@ pub(super) const MIGRATIONS: &[(i32, &str)] = &[
     (57, migration_v57::MIGRATION_V57),
     (58, migration_v58::MIGRATION_V58),
     (59, migration_v59::MIGRATION_V59),
+    (60, migration_v60::MIGRATION_V60),
 ];
 
 #[path = "migration_v46.rs"]
@@ -95,3 +96,5 @@ mod migration_v57;
 mod migration_v58;
 #[path = "migration_v59.rs"]
 mod migration_v59;
+#[path = "migration_v60.rs"]
+mod migration_v60;

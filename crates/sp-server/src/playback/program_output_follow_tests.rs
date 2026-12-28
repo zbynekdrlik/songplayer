@@ -229,6 +229,7 @@ fn the_first_sender_is_made_off_the_grid_once_a_span_is_published() {
             out.submit(ProgramJob::Standby { stamp_100ns: b });
         }
         assert!(!attached(&out), "no span, no sender");
+        // The last pair is held for the next boundary's submit (#279).
         let skipped = out.ndi_skipped();
         link.publish(Arc::new(1));
         pass_until(&mut out, attached);
@@ -243,8 +244,8 @@ fn the_first_sender_is_made_off_the_grid_once_a_span_is_published() {
         (skipped, counts.unwrap(), ndi.events())
     });
     assert_eq!(
-        skipped, 5,
-        "every pair with no sender is skipped and counted"
+        skipped, 4,
+        "every pair due with no sender is skipped and counted"
     );
     assert_eq!(counts, (0, 1));
     assert_eq!(events.len(), 1);
@@ -264,11 +265,13 @@ fn a_moved_epoch_destroys_the_old_sender_before_the_new_one_exists_and_never_on_
     let (counts, events, sent): ((u64, u64), Events, usize) = on_grid(move || {
         let mut out = ProgramOutput::fhd_detached().with_follow(follow);
         pass_until(&mut out, attached);
+        // Each pair goes out in the next one's submit (#279).
         out.submit(ProgramJob::Standby { stamp_100ns: 1 });
+        out.submit(ProgramJob::Standby { stamp_100ns: 2 });
         link.drain();
         out.follow_ndi();
         assert!(!attached(&out), "let go at the first pass after the drain");
-        out.submit(ProgramJob::Standby { stamp_100ns: 2 });
+        out.submit(ProgramJob::Standby { stamp_100ns: 3 });
         assert_eq!(out.ndi_skipped(), 1);
         // The supervisor publishes only once the old span is gone, i.e.
         // after the destroy: wait for it as it does.
@@ -283,7 +286,7 @@ fn a_moved_epoch_destroys_the_old_sender_before_the_new_one_exists_and_never_on_
         }
         link.publish(Arc::new(2));
         pass_until(&mut out, attached);
-        out.submit(ProgramJob::Standby { stamp_100ns: 3 });
+        out.submit(ProgramJob::Standby { stamp_100ns: 4 });
         // Read before the rig's own teardown drops the output here.
         let counts = out.follow.as_ref().map(SpanFollow::counts);
         (
@@ -308,7 +311,7 @@ fn a_moved_epoch_destroys_the_old_sender_before_the_new_one_exists_and_never_on_
         vec![None, Some(1)],
         "the second open waits for a span newer than the one let go"
     );
-    assert_eq!(sent, 2, "the pair while detached was never sent");
+    assert_eq!(sent, 2, "the pair due while detached was never sent");
 }
 
 #[test]
@@ -397,11 +400,12 @@ fn the_program_output_reads_no_receiver_while_detached() {
     assert_eq!(out.connections(), 0, "no sender, no receiver");
     assert_eq!(out.ndi_skipped(), 0);
     out.submit(ProgramJob::Standby { stamp_100ns: 1 });
-    assert_eq!(out.ndi_skipped(), 1);
+    out.submit(ProgramJob::Standby { stamp_100ns: 2 });
+    assert_eq!(out.ndi_skipped(), 1, "pair 1, due with pair 2's submit");
     rig.link.publish(Arc::new(1));
     pass_until(&mut out, |o| o.connections() != 0);
     assert_eq!(out.connections(), 2);
-    out.submit(ProgramJob::Standby { stamp_100ns: 2 });
+    out.submit(ProgramJob::Standby { stamp_100ns: 3 });
     assert_eq!(out.ndi_skipped(), 1, "sent once attached");
 }
 

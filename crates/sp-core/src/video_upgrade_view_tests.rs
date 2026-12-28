@@ -68,10 +68,7 @@ fn every_upgrade_wait_has_its_slovak_reason() {
 
 #[test]
 fn every_cap_choice_has_its_label() {
-    assert_eq!(
-        cap_label(""),
-        "Automaticky (4K s dekódovaním na GPU, inak 1440)"
-    );
+    assert_eq!(cap_label(""), "Automaticky (4K)");
     assert_eq!(cap_label("2160"), "2160 (4K)");
     for plain in ["1440", "1080", "720"] {
         assert_eq!(cap_label(plain), plain);

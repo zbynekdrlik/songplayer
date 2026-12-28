@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { commitSettings, openCategory, submitSettings } from "./settings-save";
 
 // #223 S13: the Nastavenia "Video: sťahovanie a 4K" fieldset — the download
-// cap select ("" = Automaticky), GPU decoding, the GPU's clocks held while
+// cap select ("" = Automaticky), the GPU's clocks held while
 // video plays (#317, off unless "true") and the in-place 4K upgrade,
 // saved by the form's own Save, each ONLY when changed (#229's rule: a tab
 // opened before a change elsewhere never sends the old value back). Its
@@ -21,7 +21,6 @@ const ALLOWED_CONSOLE = [
 
 const VIDEO_KEYS = [
   "max_resolution",
-  "video_hw_decode",
   "gpu_clocks_hold",
   "video_upgrade_enabled",
 ];
@@ -78,7 +77,7 @@ test.afterEach(async ({ request }) => {
   await request.post("/__mock/settings-reset");
 });
 
-test("the defaults show automatic, both switches off, and the upgrade's status (#223 S13)", async ({
+test("the defaults show automatic, the upgrade off, and the upgrade's status (#223 S13)", async ({
   page,
 }) => {
   await openSettings(page);
@@ -88,20 +87,22 @@ test("the defaults show automatic, both switches off, and the upgrade's status (
     "Najvyššie rozlíšenie (sťahovanie aj prehrávanie)",
   );
   await expect(page.locator('[data-testid="settings-max-resolution-hint"]')).toHaveText(
-    "Vyššie video sa pri prehrávaní zmenší na túto výšku (grafikou). Platí od ďalšej piesne, bez reštartu. Automaticky = 2160 s GPU dekódovaním.",
+    "Vyššie video sa pri prehrávaní zmenší na túto výšku (grafikou). Platí od ďalšej piesne, bez reštartu. Automaticky = 2160.",
   );
   await expect(select).toHaveValue("");
   await expect(select.locator("option:checked")).toHaveText(
-    "Automaticky (4K s dekódovaním na GPU, inak 1440)",
+    "Automaticky (4K)",
   );
   await expect(select.locator("option")).toHaveText([
-    "Automaticky (4K s dekódovaním na GPU, inak 1440)",
+    "Automaticky (4K)",
     "2160 (4K)",
     "1440",
     "1080",
     "720",
   ]);
-  await expect(page.locator('[data-testid="settings-video-hw-decode"]')).not.toBeChecked();
+  // #279 P5: GPU decoding is no setting (a song that cannot decodes in
+  // software by itself): the clocks' hold and the upgrade are the only two.
+  await expect(page.locator('[data-testid="settings-video"] input[type="checkbox"]')).toHaveCount(2);
   await expect(page.locator('[data-testid="settings-video-upgrade"]')).not.toBeChecked();
   await expect(page.locator('[data-testid="settings-video-upgrade-status"]')).toHaveText(
     "vylepšené 3 · bez vyššej kvality 4 · čaká 339 — vypnuté",
@@ -130,24 +131,24 @@ test("a picked cap saves only the cap and survives a reload; a save with nothing
   expect(realConsoleErrors()).toEqual([]);
 });
 
-test("GPU decoding and the 4K upgrade save only when clicked; the status follows the switch (#223 S13)", async ({
+test("the clocks' hold and the 4K upgrade save only when clicked; the status follows the switch (#223 S13)", async ({
   page,
 }) => {
   const patches = settingsPatches(page);
   await openSettings(page);
   // #248: each click saves at once, and only what it changed.
-  await page.locator('[data-testid="settings-video-hw-decode"]').check();
+  await page.locator('[data-testid="settings-gpu-clocks-hold"]').check();
   await save(page);
   await page.locator('[data-testid="settings-video-upgrade"]').check();
   await save(page);
   expect(patches.map(videoKeys)).toEqual([
-    { video_hw_decode: "true" },
+    { gpu_clocks_hold: "true" },
     { video_upgrade_enabled: "true" },
   ]);
 
   await page.reload();
   await openSettings(page);
-  await expect(page.locator('[data-testid="settings-video-hw-decode"]')).toBeChecked();
+  await expect(page.locator('[data-testid="settings-gpu-clocks-hold"]')).toBeChecked();
   await expect(page.locator('[data-testid="settings-video-upgrade"]')).toBeChecked();
   await expect(page.locator('[data-testid="settings-video-upgrade-status"]')).toHaveText(
     "vylepšené 3 · bez vyššej kvality 4 · čaká 339",
@@ -166,7 +167,7 @@ test("the GPU's clocks are held only when switched on, saved only when clicked (
   await openSettings(page);
   const hold = page.locator('[data-testid="settings-gpu-clocks-hold"]');
   await expect(hold).not.toBeChecked();
-  await expect(page.locator('[data-testid="settings-video"] label').nth(2)).toContainText(
+  await expect(page.locator('[data-testid="settings-video"] label').nth(1)).toContainText(
     "Držať takty grafiky, kým hrá video",
   );
   await expect(page.locator('[data-testid="settings-gpu-clocks-hold-hint"]')).toHaveText(

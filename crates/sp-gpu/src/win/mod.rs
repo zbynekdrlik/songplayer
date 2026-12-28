@@ -85,7 +85,7 @@ const NO_TARGET: GpuError = GpuError::NoObject {
     call: "the compositor's target (no such id)",
 };
 
-/// #279 P1a: a UYVY readback with no UYVY pass (never enabled, disabled,
+/// #279 P1a: a UYVY readback with no UYVY pass (never enabled,
 /// or its target removed): the caller's bug.
 const NO_UYVY: GpuError = GpuError::NoObject {
     call: "the UYVY pass (not enabled)",
@@ -286,15 +286,6 @@ impl Compositor {
             "sp-gpu: UYVY pass enabled (read back without a wait)"
         );
         Ok(())
-    }
-
-    /// #279 P1a: stop the UYVY pass; whether one was enabled.
-    pub fn disable_uyvy(&mut self) -> bool {
-        let disabled = self.uyvy.take().is_some();
-        if disabled {
-            info!("sp-gpu: UYVY pass disabled");
-        }
-        disabled
     }
 
     /// #279 P1a: the UYVY of the last compose that finished, into `out`

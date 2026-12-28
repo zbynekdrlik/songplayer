@@ -47,6 +47,10 @@ const BOUNDARY: [&str; 4] = ["fhd draw", "max draw", "max send", "fhd send"];
 /// compose still draws the primary.
 const MAX_ALONE: [&str; 3] = ["fhd draw", "max draw", "max send"];
 
+/// A new compositor's first boundary, MAX's alone: NDI's pass is enabled on
+/// it first (#279).
+const FIRST: [&str; 4] = ["ndi on", "fhd draw", "max draw", "max send"];
+
 /// The FHD output's build: its sender of the compositor's primary.
 const FHD_BUILD: [&str; 1] = ["fhd sender built"];
 
@@ -104,9 +108,11 @@ fn the_fhd_output_is_built_after_max_s_send_then_drawn_by_the_same_compose() {
         log.fhd_drawn, drawn,
         "the FHD target, the primary, drawn by the same composes: the same pictures, ids and weight"
     );
-    let mut want = MAX_ALONE.to_vec();
+    // `plain`'s picture is read back too.
+    let mut want = vec!["ndi on", "fhd draw", "max draw", "ndi read", "max send"];
     want.extend(FHD_BUILD);
-    want.extend(BOUNDARY);
+    // The fade is read back for NDI between the compose and the sends.
+    want.extend(["fhd draw", "max draw", "ndi read", "max send", "fhd send"]);
     want.extend(BOUNDARY);
     assert_eq!(
         log.order, want,
@@ -206,7 +212,7 @@ fn both_targets_are_composed_at_the_compose_instant_then_sent_max_first() {
     };
     let mut worker = worker.with_vblank(Box::new(Grid(grid)));
     worker.serve_offered(&black(1), offered, offered + 4 * MS);
-    let mut built = MAX_ALONE.to_vec();
+    let mut built = FIRST.to_vec();
     built.extend(FHD_BUILD);
     assert_eq!(
         gpu.log().order,
@@ -284,10 +290,10 @@ fn the_fhd_build_never_delays_max_s_send() {
     assert_eq!(waits(&list), [offered + 12 * MS], "only MAX's send waited");
     assert_eq!(
         orders(&at_wait),
-        [vec!["fhd draw", "max draw"]],
+        [vec!["ndi on", "fhd draw", "max draw"]],
         "nothing of the FHD sender before MAX's send"
     );
-    let mut want = MAX_ALONE.to_vec();
+    let mut want = FIRST.to_vec();
     want.extend(FHD_BUILD);
     assert_eq!(gpu.log().order, want);
     let status = max.status();
@@ -313,7 +319,7 @@ fn with_max_s_sender_refused_the_fhd_target_still_goes_out_at_the_due_instant() 
         [offered + 12 * MS],
         "the FHD send's due instant"
     );
-    let mut want = vec!["max target removed"];
+    let mut want = vec!["ndi on", "max target removed"];
     want.extend(FHD_BUILD);
     want.extend(["fhd draw", "fhd send"]);
     assert_eq!(gpu.log().order, want);
@@ -513,7 +519,7 @@ fn switching_the_fhd_sender_off_drops_it_at_the_next_boundary() {
     let log = gpu.log();
     assert_eq!(log.drops, ["fhd sender"]);
     assert_eq!(log.targets_removed, 0, "the primary stays");
-    let mut want = MAX_ALONE.to_vec();
+    let mut want = FIRST.to_vec();
     want.extend(FHD_BUILD);
     want.extend(BOUNDARY);
     want.extend(MAX_ALONE);
@@ -570,7 +576,7 @@ fn not_wanted_the_fhd_sender_is_never_built() {
     let log = gpu.log();
     assert_eq!(log.targets_added, [MAX_TARGET], "MAX's alone");
     assert_eq!((log.fhd_senders_built, log.sent), (0, 1));
-    assert_eq!(log.order, MAX_ALONE);
+    assert_eq!(log.order, FIRST);
     assert_eq!(log.fhd_sent, 0);
     drop(log);
     let fhd = max.status().fhd;
@@ -677,7 +683,7 @@ fn an_unreadable_listing_is_read_again_until_it_answers() {
 }
 
 #[test]
-fn the_loop_releases_both_while_max_is_off() {
+fn the_loop_drops_both_senders_once_max_is_off() {
     let max = Arc::new(fhd_on());
     let gpu = FakeGpu::default();
     let thread = spawn_loop(&max, &gpu);
@@ -690,8 +696,13 @@ fn the_loop_releases_both_while_max_is_off() {
     wait_until("both went out", || max.status().fhd.submitted == 1);
     assert_eq!(max.status().submitted, 2);
     max.set_enabled(false);
-    wait_until("off releases both", || gpu.log().drops.len() == 3);
-    assert_eq!(gpu.log().drops, ["sender", "fhd sender", "compositor"]);
+    max.offer_with(|| black(3));
+    wait_until("off drops both", || gpu.log().drops.len() == 2);
+    assert_eq!(
+        gpu.log().drops,
+        ["fhd sender", "sender"],
+        "NDI keeps the compositor (#279)"
+    );
     let fhd = max.status().fhd;
     assert_eq!(
         (fhd.state.as_str(), fhd.reason),
@@ -701,6 +712,7 @@ fn the_loop_releases_both_while_max_is_off() {
     max.stop();
     wait_until("the loop exits on stop", || thread.is_finished());
     thread.join().expect("the loop");
+    assert_eq!(gpu.log().drops[2..], ["compositor"]);
 }
 
 /// #243 follow-up: a quiesce drops both senders, then the compositor,

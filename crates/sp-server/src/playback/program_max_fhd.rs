@@ -4,15 +4,15 @@
 //!
 //! The FHD program goes out over Spout too, as `SP-program` (Arena lists
 //! `SPOUT_SP-program`): the same native picture(s) and weight as MAX's
-//! boundary, aspect-fitted into a 1920×1080 target, the picture the NDI
-//! `SP-program` carries. It rides MAX's `program-max` thread, queue,
-//! pacing and (#251 step 2) compositor (`program_max_worker.rs`): a second
-//! target of MAX's compositor (`FHD_TARGET`, drawn by the same compose from
-//! the same uploaded pictures) and a second sender of it
-//! (`SpoutSender::new_fhd`), the sender built, backed off and rebuilt on its
-//! own, sent right after MAX at the same paced instant. So it needs MAX:
-//! with `program_max_enabled` off it is off too ([`fhd_off_reason`] =
-//! [`FHD_OFF_MAX`]).
+//! boundary, aspect-fitted into a 1920×1080 target, the picture NDI
+//! `SP-program` carries (#279: this target read back). It rides MAX's
+//! `program-max` thread, queue, pacing and (#251 step 2) compositor
+//! (`program_max_worker.rs`): a second target of MAX's compositor
+//! (`FHD_TARGET`, drawn by the same compose from the same uploaded pictures)
+//! and a second sender of it (`SpoutSender::new_fhd`), the sender built,
+//! backed off and rebuilt on its own, sent right after MAX at the same paced
+//! instant. So it needs MAX: with `program_max_enabled` off it is off too
+//! ([`fhd_off_reason`] = [`FHD_OFF_MAX`]).
 //!
 //! The setting `program_spout_fhd_enabled` (`sp_core::config`, ON unless it
 //! says `"false"`) is applied with MAX's (`apply_fhd_setting`, every

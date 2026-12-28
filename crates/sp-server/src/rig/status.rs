@@ -22,6 +22,7 @@ use crate::mdns::is_real_lan_ipv4;
 use crate::playback::audio_out::{OutputStatus, STATE_RUNNING, STATE_WAITING};
 use crate::playback::failure_backoff::FIRST_PAUSED;
 use crate::playback::ndi_discover::{NOT_DISCOVERABLE_REASON, ON_DANTE_REASON};
+use crate::playback::ndi_feed::READBACK_STALE_REASON;
 use crate::playback::ndi_health::PipelineHealthSnapshot;
 use crate::playback::ndi_health_expect::PROGRAM_NO_RECEIVER_REASON;
 use crate::playback::program_bus::PROGRAM_NDI_NAME;
@@ -161,9 +162,10 @@ pub fn source_problem(source: Option<i64>, row: Option<&PipelineHealthSnapshot>)
     ))
 }
 
-fn degraded_sk(reason: &'static str) -> &'static str {
+pub(crate) fn degraded_sk(reason: &'static str) -> &'static str {
     match reason {
         PROGRAM_NO_RECEIVER_REASON => "NDI SP-program nikto neprijíma",
+        READBACK_STALE_REASON => "Obraz NDI SP-program stojí: z grafickej karty sa nevracia",
         NOT_DISCOVERABLE_REASON => "NDI SP-program nie je v sieti viditeľné",
         ON_DANTE_REASON => "NDI SP-program sa ohlasuje v sieti Dante",
         other => other,

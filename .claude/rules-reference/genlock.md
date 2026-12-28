@@ -138,7 +138,7 @@ delivery to the program bus; `SP-program`'s own NDI submit is timed on
   DELETED with the per-playlist senders (#221 lane 3, the top section). Box
   test 6 had shown the NDI SDK `send_video_async` costing ~25 ms median /
   75 ms p99 per 2560×1440 frame with a stems child resident: since #223
-  `SP-program` sends one 1920×1080 canvas, and its cost is
+  `SP-program` sends one 1920×1080 picture, and its cost is
   `health.timing.submit_us` on `GET /api/v1/program`.
 - Dashboard genlock indicator (#150→#164→#176): the header `GlobalLockBadge`
   (`sp-ui/src/components/ndi_health.rs`) is **ALWAYS visible** — grey
@@ -214,8 +214,7 @@ so the OS fault + TLB-shootdown cost is unchanged):
   allocation flows the whole playing path by Arc bump: `to_paced_frame` wraps
   once → `PacedFrame.video` → the pacer's `last_frame` starvation repeat →
   `SubmitJob::from_paced` (the handoff, `frame.video.clone()`) → the program
-  bus → `SP-program`'s `prev_frame` holdover (when the canvas passes it
-  through; a fit or a fade paints a pooled buffer, #223). No pixel copy on the
+  bus → MAX's queue (NDI's own holdover is the pooled readback, #279). No pixel copy on the
   pipeline side.
 - **SDK-holdover safety invariant (unchanged from 2a):** a recycled buffer may
   be reused ONLY after every `Arc` is gone. Recycling fires exactly in
@@ -1963,10 +1962,10 @@ juddered on the LED wall): a boundary between two source frames shows both.
   DEFAULT is `emit` (a sink that only shows frames sees what it always
   saw). `HandoffSink` puts the blend on `SubmitJob::blend` (an `Arc` bump of
   the next frame, live like any decoder pair).
-- The PROGRAM paints it (`program-transition.md`'s fade machinery, no new
-  kernel): `ProgramOutput::source_picture` = `Canvas::fade(shown, next, w)`
-  (one fused pass on the band pool), MAX = `MaxJob::Fade { from: shown, to:
-  next }` (the GPU's two quads). A transition window ignores the partners.
+- The COMPOSITOR draws it, as it draws a program fade (no new
+  machinery): the boundary's job is `MaxJob::Fade { from: shown, to:
+  next }` (the GPU's two quads, on every target), and NDI reads it
+  back. A transition window ignores the partners.
 - `repeats` still counts the boundaries with no fresh frame (the lock
   rule's 25/30 conversion allowance is unchanged); a blended repeat is no
   longer a frozen picture.

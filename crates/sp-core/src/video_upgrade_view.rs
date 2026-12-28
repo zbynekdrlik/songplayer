@@ -84,7 +84,7 @@ pub fn waiting_sk(waiting: &str) -> &str {
 /// (`config::MAX_RESOLUTION_CHOICES`, or a value set through the API).
 pub fn cap_label(choice: &str) -> String {
     match choice {
-        "" => "Automaticky (4K s dekódovaním na GPU, inak 1440)".to_string(),
+        "" => "Automaticky (4K)".to_string(),
         "2160" => "2160 (4K)".to_string(),
         "1440" | "1080" | "720" => choice.to_string(),
         other => format!("{other} (vlastné)"),

@@ -24,7 +24,7 @@ established split patterns:
 - **A merge of dev that pushes a file over the cap** (#279 P3a round 8:
   sp-core `config.rs` 974 on dev + the lane's 63 = 1037): move the LANE's
   own new items into a child module re-exported from the file
-  (`config_video_decode.rs`, `pub use video_decode_setting::{…}`), so
+  (a `#[path]` child, `pub use child::{…}`), so
   dev's lines stay put and the next integration has no conflict surface;
   and do the split INSIDE the merge commit (resolve, split, `wc -l`, then
   commit), so no commit in the history is over the cap (a separate split
@@ -562,8 +562,7 @@ failed on them (`36438006665`):
   `MaxWorker::new(&max, gpu)` (it owns a fake compositor that implements
   `Drop`) cannot return `max` in its tail expression while the worker
   is still in scope (it is dropped after the tail is evaluated). Write
-  `drop(worker);` before the tail
-  (`program_output_tests_ndi_switch.rs::switch_with_the_thread_first`).
+  `drop(worker);` before the tail.
 - **A closure that returns an async method's future borrowing the
   closure's own argument is E0515** (#229 follow-up lane, caught by
   reading): `let wait = |why: PeerError| self.after_failed_fetch(.., &why);`
@@ -595,9 +594,9 @@ new sample on the OLD tree. The census stays in the scratchpad, its result on
 the ticket. A Bash call over ~3 min moves to the background: wait on a long
 mutants run with a ≤ 170 s wait script.
 
-## A persistent worker pool with borrowed jobs (#223 follow-up, `playback/band_pool.rs`)
+## A persistent worker pool with borrowed jobs (#223 follow-up; the pool left with the CPU picture path, #279 P5)
 
-The kernel's row bands run on persistent workers (no thread per picture).
+Row bands of a picture ran on persistent workers (no thread per picture).
 A job borrows the caller's buffers, so the pool erases the painter's
 lifetime (a thin `*const ()` + a monomorphic `unsafe fn` shim, `unsafe impl
 Send` on a `Sync` painter) and `run` must not return NOR unwind before
@@ -883,7 +882,7 @@ old real-loop pin that expected `warned: 1`).
 
 **A fix that replaces a field the tests read (#223).** The RED tests must
 compile against both trees, but GREEN deletes the field (`out.fit_plans`
-moved into the new `Canvas`). Add a `#[cfg(test)]` seam METHOD with the
+moved into another struct; both left with #279 P5). Add a `#[cfg(test)]` seam METHOD with the
 GREEN name in RED, returning the old field (`fn fit_plans(&self) -> u64 {
 self.fit_plans }`; a field and a method may share a name), write every test
 against the method, and let GREEN change only its body (`self.canvas.built()`).
@@ -1080,9 +1079,9 @@ the test that kills each one BEFORE CI's mutation gate runs.
   `Arc` drops, the stale row reads as gone anyway. The test of a release
   that must forget its row keeps a strong ref (as a playing song's
   reader does) and asserts the row is gone (#279 P3a review round 7,
-  `gpu_resident_tests.rs::a_song_opened_while_gpu_does_not_take_effect_lets_the_producer_go`).
+  a producer let go at a song's open).
   A `mutants::skip` glue fn that also writes state moves that write
-  into a tested generic fn (`release_at_open` / `release_when_idle`
+  into a tested generic fn (`take_for_open` / `release_when_idle`
   over the fake producer), leaving the glue only its log line.
 - **Resuming a stopped lane** (#279 P3a, 19.10.2026): its scratch dir
   (`lane-<n>/edits/`) may hold anchor-asserted edit scripts written but
@@ -1154,7 +1153,7 @@ the test that kills each one BEFORE CI's mutation gate runs.
   edge): the `-`→`+` mutant gives the SAME remainder, so it is equivalent
   and survives. Subtract ONCE into a local (`let offset = …; (offset / ds,
   offset % ds)`), so the mutant also moves the quotient, which a test sees
-  (#215 addendum 3, `nv12_mix.rs`).
+  (#215 addendum 3).
 - The same trap inside a modular difference (#251, `compose_offset`):
   `(a % p + p - b % p) % p` lists `a % p` → `a + p`, and the outer `% p`
   makes it EQUIVALENT (it adds a whole p). Do not reduce a term the outer
@@ -1541,10 +1540,10 @@ other thread is still publishing can flake there. What held up across five revie
 - **A held call proves only what happened BEFORE it** (#210 review round
   1). Holding one call (the NDI send) and reading state while it waits
   shows that step X already ran; it cannot order two steps that BOTH run
-  before the held call (the mix picture was painted before the NDI submit
+  before the held call (the mix picture, then made on the CPU, was painted before the NDI submit
   in either order, so "VBAN before the picture" was an unfalsifiable
   claim). Make such an order structural instead (`serve` = `split` → feed
-  → `submit_video`: the early function cannot reach the later work) and
+  → `submit_ndi`: the early function cannot reach the later work) and
   let the test's name and messages claim only the held point.
 - **Use "must NOT happen yet" windows only in the safe direction.** For
   example, `recv_timeout(200 ms).is_err()` while the gate is held. Correct

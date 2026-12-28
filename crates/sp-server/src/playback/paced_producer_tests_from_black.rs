@@ -9,7 +9,7 @@
 use sp_core::presentation_trim::Part;
 
 use super::{decoder, every, items, taps};
-use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, fades_its_picture, start_song};
+use crate::playback::paced_producer::{DecodeProducer, QueuedFrame, start_song};
 
 /// An item's position, its picture's first luma byte and first chroma byte.
 fn look(item: &QueuedFrame) -> (u64, u8, u8) {
@@ -91,20 +91,6 @@ fn the_darker_of_its_own_fade_in_and_the_fade_from_black_rules() {
     // The fade from black darker at 500 ms: 0.25 against its own 0.5.
     // (6·64 + 16·192 + 128) >> 8 and (6·64 + 128·192 + 128) >> 8.
     assert_eq!(look(&play(1_000, 2_000)[5]), (500, 14, 98));
-}
-
-#[test]
-fn an_item_that_fades_its_picture_is_decoded_into_ram() {
-    let own = Part {
-        fade_ms: 1_000,
-        ..Part::default()
-    };
-    assert!(fades_its_picture(&own, 0), "its own fade (#376)");
-    assert!(fades_its_picture(&Part::default(), 1_000), "in from black");
-    assert!(
-        !fades_its_picture(&Part::default(), 0),
-        "a song, a photo with no fade"
-    );
 }
 
 /// #388 review: a darkened picture carries the gain it was darkened at

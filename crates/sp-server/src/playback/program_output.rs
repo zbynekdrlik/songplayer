@@ -3,12 +3,10 @@
 //! [`ProgramOutput`] owns the program's own paced [`FrameSubmitter`] (NDI
 //! sender [`PROGRAM_NDI_NAME`], `clock_video = false` like every paced output)
 //! and submits each [`ProgramJob`] the [`ProgramBus`] queued: a forwarded source
-//! boundary (the same audio block, the same stamps, and its picture as a
-//! 1920×1080 canvas picture, #223 below; #388: sent as UYVA, its bars
-//! transparent, `program_output_canvas.rs`), or the program's own #147
-//! standby pair (the cached opaque UYVA black + one 1600-sample silent
-//! block) for a missed boundary — audio first, then the async video,
-//! exactly like a source boundary.
+//! boundary (the same audio block, the same stamps), or the program's own
+//! #147 standby pair (black + one 1600-sample silent block) for a missed
+//! boundary — audio first, then the async video, exactly like a source
+//! boundary. Its picture is always the compositor's (#279 P5, below).
 //!
 //! [`run_program_loop`] is the sender thread: once per boundary (1 ms after it,
 //! [`next_check_wait`]) it releases the missed boundaries, and it submits every
@@ -27,7 +25,7 @@
 //! `audio_out.rs`, one queue + thread per output, VBAN per destination)
 //! BEFORE its NDI submit — ONE shared copy, the NDI submit still borrows the
 //! pair — so FOH audio never waits for the video side of its own boundary (a
-//! slow NDI send, a mixed picture; a video side longer than a slot still
+//! slow NDI send; a video side longer than a slot still
 //! delays the NEXT boundary's take, which `health.timing` shows as
 //! `ready_late_us`), and `start_program` also starts the outputs task. Every
 //! block first goes through the program's ONE peak limiter (#210, after the
@@ -50,31 +48,22 @@
 //!
 //! #215: a [`ProgramJob::Mix`] (one boundary inside a transition window) is
 //! crossfaded: the audio per sample with the equal-power curve by the audio
-//! side (#289 step 2: on the `program-audio` thread), the picture here, on
-//! the sender thread, blended into a `frame_pool` buffer, painted
-//! in row bands (`program_transition::mix_nv12_into`, #215 addendum 3) on the
-//! sender's persistent band workers (`band_pool.rs`, #223 follow-up: started
-//! once with the output, never per picture). `start_program` also starts the
+//! side (#289 step 2: on the `program-audio` thread), the picture by the
+//! compositor (`MaxJob::Fade`). `start_program` also starts the
 //! transition-settings task (`program_transition_settings.rs`, #221 L5) and
 //! hands the bus to the engine for the deferred scene-go-off pause.
 //!
-//! #223: `SP-program` is ALWAYS 1920×1080 (the owner's rule). Every picture
-//! the sender submits is in its canvas (`program_canvas.rs`, the standby's own
-//! 1920×1080 in production): a forwarded source's (the screen share's included)
-//! is passed through when it already is one, else fitted into it; a fade's
-//! picture is painted in ONE pass from both sides (#223 follow-up, design
-//! record 5973498519), each fitted into the canvas as it is read when it is
-//! not a canvas picture, the incoming one blended over the outgoing one; a
-//! missing side is the canvas black. The fit is video-side work in
-//! `submit_video`, after the VBAN hand-off, and inside the `submit_us` span
-//! (`health.timing`), so the box shows its cost.
+//! #223: `SP-program` is ALWAYS 1920×1080 (the owner's rule).
 //!
-//! #223 S2: after VBAN's hand-off and before the video side, each boundary is
-//! offered to `SP-program-MAX` (`program_max.rs`) as a `MaxJob` of its NATIVE
-//! picture(s) — a forwarded source's own picture, both sides of a fade with
-//! the weight, the standby as black — never the canvas. The offer is `Arc`
-//! bumps into a 2-deep coalescing queue; the `program-max` thread composes
-//! and sends on its own time, so it never delays VBAN or the NDI submit.
+//! #223 S2 + #279: after VBAN's hand-off and before the NDI submit, each
+//! boundary is offered to the `program-max` thread (`program_max.rs`) as a
+//! `MaxJob` of its NATIVE picture(s): a forwarded source's own picture,
+//! both sides of a fade with the weight, the standby as black. The offer is
+//! `Arc` bumps into a 2-deep coalescing queue; the thread composes on its
+//! own time, so it never delays VBAN or the NDI submit. It reads the
+//! 1920×1080 target back as UYVA (#388: the bars transparent), and the NDI
+//! submit sends the boundary BEFORE with that picture: one slot late,
+//! picture and audio together (`program_output_ndi.rs`, `ndi_feed.rs`).
 //!
 //! #147: once a boundary's NDI submit returned, `serve` writes its record
 //! into the program trace (`program_trace.rs`): its five instants, the
@@ -86,14 +75,9 @@
 //! the item on air (`program_item.rs`: its source, the frame's media time,
 //! its wire stamp; marks and the publish only `try_lock`ed), and while the
 //! burn switch is on, a boundary that shows a frame of the item carries the
-//! 911014 burn-id QR (`program_burn.rs`): painted into a copy of its canvas
-//! picture just before the NDI submit — never into the picture
+//! 911014 burn-id QR (`program_burn.rs`): painted into a copy of its
+//! read-back picture just before the NDI submit — never into the picture
 //! `SP-program-MAX` and the Spout FHD sender got.
-//!
-//! #279 P1b: while `program_ndi_source` = `gpu` and the `program-max`
-//! thread's UYVY readback is fresh, the video side sends the boundary
-//! BEFORE with its readback instead of a canvas picture: one slot late,
-//! picture and audio together (`program_output_ndi.rs`, `ndi_feed.rs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,8 +92,6 @@ use tracing::{info, warn};
 
 #[cfg(test)]
 use crate::playback::audio_out::AudioOutputs;
-use crate::playback::band_pool::BandPool;
-use crate::playback::picture::CpuMisses;
 use crate::playback::process_load;
 use crate::playback::program_audio::{
     AudioLine, AudioSide, LINE_WAIT, Limited, hold_to_stamp, silent_block, take_audio,
@@ -117,27 +99,24 @@ use crate::playback::program_audio::{
 use crate::playback::program_bus::{
     PROGRAM_NDI_NAME, ProgramBus, ProgramJob, Take, install, restore_selected_source,
 };
-use crate::playback::program_canvas::Canvas;
 use crate::playback::program_item::{ItemFrame, ItemTrack, ProgramItem};
 use crate::playback::program_loop_watch::{LoopWatch, Step};
 use crate::playback::program_max::{MaxJob, MaxOut, MaxPicture};
 use crate::playback::program_max_send::{NoWait, SendClock};
 use crate::playback::program_output_timing::{BoundaryMarks, BoundarySample, warn_late_boundary};
 use crate::playback::program_trace::{JobShape, ProgramTrace, TraceWriter};
-use crate::playback::program_transition::{MIX_THREAD_NAME, MixJob, mix_bands};
+use crate::playback::program_transition::MixJob;
 use crate::playback::submit_handoff::SubmitJob;
 use crate::playback::submitter::FrameSubmitter;
 use crate::playback::wallclock::WallClock;
-#[path = "program_output_canvas.rs"]
-mod canvas; // #388: the CPU canvas side, sent as UYVA
 #[path = "program_output_follow.rs"]
-pub mod follow;
+pub mod follow; // #357: the sender follows the NDI runtime span
 #[path = "program_output_ndi.rs"]
-mod ndi; // #357: the sender follows the NDI runtime span
+mod ndi; // #279: the NDI submit, one boundary late
 
 /// The program's picture size, 1080p (the paced idle size): #223, every
-/// picture `SP-program` sends is this canvas, its standby black included
-/// (`program_canvas.rs`). The screen share's standby black is this size too.
+/// picture `SP-program` sends, its black included. The screen share's
+/// standby black is this size too.
 pub const PROGRAM_STANDBY_W: u32 = 1920;
 pub const PROGRAM_STANDBY_H: u32 = 1080;
 
@@ -154,22 +133,17 @@ pub struct ProgramOutput<B: NdiBackend> {
     submitter: FrameSubmitter<B>,
     /// The ONE silent block every standby pair carries (built once).
     silence: Vec<AudioFrame>,
-    /// #223: the program's ONE picture layout, every picture it sends (the
-    /// standby black included), with the fit plans into it.
-    canvas: Canvas,
+    /// #223: the ONE size of every picture it sends.
+    width: u32,
+    height: u32,
     /// #289 step 2: where its audio side runs (`program_audio.rs`).
     audio: AudioPath,
-    /// #215 addendum 3 + #223 follow-up: the row bands a mixed or fitted
-    /// picture is painted in (`mix_bands` of the box's logical processors):
-    /// this thread and the persistent `program-mix-<i>` workers, started
-    /// with the output and joined when it is dropped.
-    bands: BandPool,
     /// The run of mixed boundaries being sent (a window), logged once when
     /// the next unmixed boundary ends it.
     mix_run: MixRun,
-    /// #223 S2: the `SP-program-MAX` hand-off each boundary is offered to,
-    /// after VBAN's block and before the video side.
-    max: Option<Arc<MaxOut>>,
+    /// #223 S2 + #279: the `program-max` hand-off: each boundary is offered
+    /// to it after VBAN's block, and its feed gives NDI's pictures back.
+    max: Arc<MaxOut>,
     /// #251 step 4: the clock the video side waits out the quiet window on.
     video_clock: Box<dyn SendClock + Send>,
     /// #147: the program trace's writer: one record per served boundary.
@@ -180,25 +154,17 @@ pub struct ProgramOutput<B: NdiBackend> {
     track: ItemTrack,
     /// #279 P1b: NDI's delay line (`program_output_ndi.rs`).
     ndi: ndi::NdiLine,
-    /// #279 P2: GPU pictures the canvas could not fit (shown black).
-    canvas_misses: CpuMisses,
     /// #357: the sender's follow of the NDI runtime span (production).
     follow: Option<follow::SenderFollow<B>>,
 }
 
-/// #215: one run of mixed boundaries as the `SP-program` sender saw it: how
-/// many, how many had a side fitted into the canvas (#223: a side not already
-/// a canvas picture), and the worst time the picture (the fits + blend, all
-/// their row bands) took, measured on this thread — the cost the review asked
-/// to see on the box, next to `health.coalesced`. #210: also how many frames
-/// the program's peak limiter scaled while the run went out: its mixed
-/// boundaries and the boundary that ended it (where the release tail
-/// starts), so the box shows the limiter working through a fade.
+/// #215: one run of mixed boundaries as the `SP-program` sender saw it. #210:
+/// also how many frames the program's peak limiter scaled while the run went
+/// out: its mixed boundaries and the boundary that ended it (where the
+/// release tail starts), so the box shows the limiter working through a fade.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct MixRun {
     pub(crate) boundaries: u64,
-    pub(crate) fitted: u64,
-    pub(crate) max_picture_us: u64,
     pub(crate) limited: u64,
 }
 
@@ -209,15 +175,13 @@ fn log_mix_run(run: &MixRun) {
     if run.boundaries > 0 {
         info!(
             boundaries = run.boundaries,
-            fitted = run.fitted,
-            max_picture_us = run.max_picture_us,
             limited_frames = run.limited,
             "program transition: the fade's mixed boundaries went out"
         );
     }
 }
 
-/// #215: whether a window boundary has a picture to mix: either side is
+/// #215: whether a window boundary has a side to mix: either one is
 /// here. A mix with neither side (the bus never queues one) is the standby
 /// pair.
 fn has_picture(mix: &MixJob) -> bool {
@@ -244,15 +208,15 @@ enum AudioPath {
 }
 
 /// #210: one program boundary at the VBAN hand-off ([`Pair::of`]): its
-/// audio is decided and limited, its video work is still to do
-/// ([`ProgramOutput::submit_video`]).
+/// audio is decided and limited, its NDI submit is still to do
+/// ([`ProgramOutput::submit_ndi`]).
 enum Pair {
     /// A forwarded source pair, as it came.
     Source(SubmitJob),
     /// The program's own standby pair (the black + one silent block).
     Standby,
-    /// #215: a window boundary: its crossfaded block, and the mix whose
-    /// picture is painted in the canvas.
+    /// #215: a window boundary: its crossfaded block, and the mix the
+    /// compositor draws.
     Mix { mix: MixJob, audio: Vec<AudioFrame> },
 }
 
@@ -277,19 +241,8 @@ impl Pair {
         }
     }
 
-    /// #425: a picture of it is on the graphics card, where the canvas cannot
-    /// read it.
-    fn on_the_card(&self) -> bool {
-        let card = |job: &SubmitJob| job.video.cpu().is_none();
-        match self {
-            Pair::Source(job) => card(job),
-            Pair::Standby => false,
-            Pair::Mix { mix, .. } => [&mix.from, &mix.to].into_iter().flatten().any(card),
-        }
-    }
-
     /// #223 S2: what `SP-program-MAX` shows for the boundary on
-    /// `stamp_100ns`: the native picture(s) (`Arc` bumps), never the canvas.
+    /// `stamp_100ns`: the native picture(s) (`Arc` bumps).
     fn max_job(&self, stamp_100ns: i64) -> MaxJob {
         match self {
             // #251: a pair the pacer blended is a fade of its two frames.
@@ -333,10 +286,10 @@ impl Pair {
 }
 
 impl<B: NdiBackend> ProgramOutput<B> {
-    /// Wrap the program's NDI sender. #223: every picture it sends, the
-    /// standby black included, is a `width`×`height` NV12 canvas picture,
-    /// stride `width` ([`PROGRAM_STANDBY_W`] × [`PROGRAM_STANDBY_H`] =
-    /// 1920×1080 in production; the tests use small canvases).
+    /// Wrap the program's NDI sender. #223: every picture it sends, its
+    /// black included, is `width`×`height` ([`PROGRAM_STANDBY_W`] ×
+    /// [`PROGRAM_STANDBY_H`] = 1920×1080 in production; the tests use small
+    /// pictures).
     pub fn new(sender: NdiSender<B>, width: u32, height: u32) -> Self {
         let submitter = FrameSubmitter::new(sender, GENLOCK_GRID_FPS as i32, 1);
         Self::with_submitter(submitter, width, height)
@@ -354,26 +307,22 @@ impl<B: NdiBackend> ProgramOutput<B> {
         Self {
             submitter,
             silence,
-            canvas: Canvas::new(width, height),
+            width,
+            height,
             audio: AudioPath::Inline(AudioSide::new()),
-            bands: BandPool::new(
-                MIX_THREAD_NAME,
-                mix_bands(crate::lyrics::heavy_slot::logical_cores()),
-            ),
             mix_run: MixRun::default(),
-            max: None,
+            max: Arc::new(MaxOut::new()),
             video_clock: Box::new(NoWait),
             trace: None,
             item: None,
             track: ItemTrack::default(),
             ndi: ndi::NdiLine::default(),
-            canvas_misses: CpuMisses::default(),
             follow: None,
         }
     }
 
-    /// The `SP-program` output as production builds it (#223): the 1920×1080
-    /// canvas ([`PROGRAM_STANDBY_W`] × [`PROGRAM_STANDBY_H`]).
+    /// The `SP-program` output as production builds it (#223): 1920×1080
+    /// ([`PROGRAM_STANDBY_W`] × [`PROGRAM_STANDBY_H`]).
     pub fn fhd(sender: NdiSender<B>) -> Self {
         Self::new(sender, PROGRAM_STANDBY_W, PROGRAM_STANDBY_H)
     }
@@ -409,9 +358,11 @@ impl<B: NdiBackend> ProgramOutput<B> {
         self.with_outputs(Arc::new(AudioOutputs::single_vban(vban)))
     }
 
-    /// #223 S2: also offer every boundary to `SP-program-MAX`.
+    /// #223 S2 + #279: offer every boundary to `max`, and send the pictures
+    /// its thread reads back (before this: a hand-off no thread serves, so
+    /// the black).
     pub fn with_max(mut self, max: Arc<MaxOut>) -> Self {
-        self.max = Some(max);
+        self.max = max;
         self
     }
 
@@ -458,12 +409,10 @@ impl<B: NdiBackend> ProgramOutput<B> {
         shown
     }
 
-    /// #223 S2: offer the boundary to `SP-program-MAX` (never waits for the
-    /// `program-max` thread; nothing is built while MAX takes nothing).
+    /// #223 S2: offer the boundary to the `program-max` thread (never waits
+    /// for it; nothing is built while no thread takes jobs).
     fn offer_max(&self, pair: &Pair, stamp_100ns: i64) {
-        if let Some(max) = &self.max {
-            max.offer_with(|| pair.max_job(stamp_100ns));
-        }
+        self.max.offer_with(|| pair.max_job(stamp_100ns));
     }
 
     /// Serve one program boundary: its audio side (`AudioSide::process`,
@@ -472,10 +421,10 @@ impl<B: NdiBackend> ProgramOutput<B> {
     /// audio outputs (VBAN, #233) FIRST, then the
     /// boundary is offered to
     /// `SP-program-MAX` (#223 S2, [`offer_max`](Self::offer_max)), then (#251
-    /// step 4) it waits out the quiet window after the vblank, then the
-    /// video side and the NDI pair ([`submit_video`](Self::submit_video)) —
+    /// step 4) it waits out the quiet window after the vblank, then the NDI
+    /// pair of the boundary before (`submit_ndi`, #279) —
     /// #210: FOH audio never waits for the video side of its own boundary
-    /// (the NDI submit, a mixed picture). A forwarded source job keeps its
+    /// (the NDI submit). A forwarded source job keeps its
     /// own stamps. What the program makes itself (a standby pair, a mixed
     /// block) is stamped on its boundary, the audio too: the block belongs
     /// to that boundary's timeline instant, never the submit instant — a
@@ -485,8 +434,7 @@ impl<B: NdiBackend> ProgramOutput<B> {
     /// served at, read off `now` (the sender's wall: the stamps' timeline),
     /// for `health.timing` (`program_output_timing.rs`). #147: once the NDI
     /// submit returned, the boundary is written into the trace with
-    /// `source`, the source the bus queued it with. #279 P1b: the video side
-    /// is `submit_ndi` (from the GPU: the boundary before goes out).
+    /// `source`, the source the bus queued it with.
     pub fn serve(
         &mut self,
         mut job: ProgramJob,
@@ -535,10 +483,8 @@ impl<B: NdiBackend> ProgramOutput<B> {
     /// the quiet window after the primary's vblank (`program_video_quiet.rs`).
     fn wait_video_quiet(&mut self) {
         // #279 P1b: with MAX off nothing goes out over Spout for Arena.
-        if let Some(max) = &self.max
-            && max.enabled()
-        {
-            super::program_video_quiet::wait_out(&max.video, &mut *self.video_clock);
+        if self.max.enabled() {
+            super::program_video_quiet::wait_out(&self.max.video, &mut *self.video_clock);
         }
     }
 
@@ -781,15 +727,11 @@ fn spawn_program_thread(
                 .with_video_clock(Box::new(super::program_max_send::SpinClock))
                 .with_item(bus.item().clone())
                 .with_trace(bus.trace());
-            // #215 addendum 3 + #223 follow-up: how many threads paint a mixed
-            // or fitted picture (this one + the persistent band workers).
             info!(
                 ndi_name = PROGRAM_NDI_NAME,
                 width = PROGRAM_STANDBY_W,
                 height = PROGRAM_STANDBY_H,
-                mix_bands = out.bands.bands(),
-                mix_workers = out.bands.workers(),
-                "program output thread started (#223: every picture is this canvas)"
+                "program output thread started (#223: every picture is this size)"
             );
             let mut wall = WallClock::system();
             run_program_loop(&mut out, &bus, &mut wall);
@@ -810,9 +752,6 @@ mod tests_audio;
 #[path = "program_output_tests_burn.rs"]
 mod tests_burn;
 #[cfg(test)]
-#[path = "program_output_tests_fhd.rs"]
-mod tests_fhd;
-#[cfg(test)]
 #[path = "program_output_tests_limit.rs"]
 mod tests_limit;
 #[cfg(test)]
@@ -822,8 +761,8 @@ mod tests_max;
 #[path = "program_output_tests_ndi.rs"]
 mod tests_ndi;
 #[cfg(test)]
-#[path = "program_output_tests_ndi_switch.rs"]
-mod tests_ndi_switch;
+#[path = "program_output_tests_ndi_thread.rs"]
+mod tests_ndi_thread;
 #[cfg(test)]
 #[path = "program_output_tests_order.rs"]
 mod tests_order;

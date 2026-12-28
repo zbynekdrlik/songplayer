@@ -2357,13 +2357,11 @@ function rtspBody() {
 // it), and the answer is 204 with NO body.
 // #223 S13: GET /api/v1/video-upgrade — the in-place 4K upgrade's status as
 // the server answers it (`video_upgrade::worker::counts` + its state): the
-// switch and the live cap follow the stored settings (unset cap = 2160 with
-// GPU decoding, else 1440), the counts are a fixed fixture.
+// switch and the live cap follow the stored settings (unset cap = 2160), the counts are a fixed fixture.
 app.get("/api/v1/video-upgrade", (_req, res) => {
   const enabled = String(settings.video_upgrade_enabled ?? "").trim() === "true";
-  const hw = String(settings.video_hw_decode ?? "").trim() === "true";
   const stored = String(settings.max_resolution ?? "").trim();
-  const cap = stored === "" ? (hw ? 2160 : 1440) : Math.min(2160, Math.max(480, Number(stored)));
+  const cap = stored === "" ? 2160 : Math.min(2160, Math.max(480, Number(stored)));
   res.json({
     enabled,
     cap,
@@ -3435,20 +3433,16 @@ function programBody() {
         source_changes: 0,
       },
     },
-    // #279 P1b: NDI SP-program's source (mirrors `ndi_feed::NdiStatus`).
-    // `program_ndi_source` is `gpu` only when it says so (trimmed); the mock
-    // has no GPU, like the Linux server: nothing is read back, so NDI stays
-    // on the CPU canvas.
+    // #279: NDI SP-program's feed (mirrors `ndi_feed::NdiStatus`). The mock
+    // sends nothing, so no picture is late.
     ndi: {
-      setting: String(settings.program_ndi_source ?? "").trim() === "gpu" ? "gpu" : "cpu",
-      source: "cpu",
-      delay_slots: 0,
-      fourcc: "NV12",
+      delay_slots: 1,
+      fourcc: "UYVA",
+      stale: false,
       repeats: 0,
       readback_late: 0,
       readback_late_events: [],
       feed_coalesced: 0,
-      switches: 0,
       readback_us_p99: 0,
       uyvy_us_p99: 0,
       // #403: NDI SP-program audio's own gain (`program_ndi_gain_db`).

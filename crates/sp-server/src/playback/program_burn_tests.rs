@@ -114,7 +114,7 @@ fn the_payload_is_151_s_wire_format() {
 // ---- The place ----
 
 #[test]
-fn the_burn_sits_top_right_four_px_a_module_on_the_program_canvas() {
+fn the_burn_sits_top_right_four_px_a_module_on_the_program() {
     assert_eq!(BURN_MODULES, QR_MODULES + 2 * QUIET_MODULES);
     assert_eq!(
         geometry(W, H),

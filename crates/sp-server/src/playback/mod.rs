@@ -21,7 +21,6 @@ pub mod audio_out_migrate; // #233: vban_* → the output list, once (the old ke
 pub mod audio_out_queue; // #233: every output's bounded drop-oldest block queue (VBAN and ASIO)
 pub mod audio_out_seed; // #289 step 4: the stored delays, once, from the stamp
 pub mod audio_out_task; // #233: the outputs' settings task (keep / build / stop, DNS, migration)
-pub mod band_pool; // #223: the SP-program sender's persistent row-band workers (no thread per picture)
 mod clear_lyrics;
 pub mod clock_health;
 pub mod dante_device; // #285: the native Dante output — the stack behind the ASIO worker's device seam
@@ -38,7 +37,7 @@ mod failure_retry; // #229: the engine's retry of a playlist whose opens fail
 pub mod fleet_shift; // #224 part 2: a date step relabels (pure split + the relabel registry)
 pub mod frame_buf; // #203 shared-frame seam: Arc<Vec<u8>> holdover, no pixel copy
 pub mod gpu_clocks; // #317: the NVIDIA GPU's clocks held while video plays
-pub mod gpu_resident; // #279 P3a: the precondition, the producer lease, the GPU pipelines' table
+pub mod gpu_resident; // #279 P3a: the producer lease, the GPU pipelines' table
 mod handle_pipeline_event;
 pub mod input_grid; // the grid rule of an input thread (the screen share's)
 pub mod lock_state;
@@ -48,7 +47,7 @@ pub mod media; // #415: what a Play plays: files or a web page
 mod mix; // #184 round G set_mix (impl PlaybackEngine, 1000-line cap split)
 pub mod mmcss; // #210 part 2: a real-time sender thread as an MMCSS "Pro Audio" thread
 pub mod ndi_discover; // #305 item 3: is SP-program discoverable on the network (one long-lived finder)
-pub mod ndi_feed; // #279 P1b: NDI SP-program from the GPU readback (the feed + the source rule, pure)
+pub mod ndi_feed; // #279 P1b: NDI SP-program from the GPU readback (the feed + the stale rule, pure)
 pub mod ndi_health;
 pub(crate) mod ndi_health_expect; // #221: SP-program's receiver (the program's degraded reason + log)
 mod ndi_health_transport; // #201 round 2: pure reported-label -> TransportState (Linux-tested)
@@ -90,7 +89,6 @@ pub mod program_audio; // #289 step 2: the program audio side on its own thread,
 mod program_authority; // #221 L4b: SP-program's playlist drives playback
 pub mod program_burn; // #228: SP-program's burn-id QR 911014 (payload, place, paint; pure)
 pub mod program_bus; // #209: the program bus (SongPlayer = master switcher, NDI SP-program)
-pub mod program_canvas; // #223: SP-program's ONE picture layout (FHD) + the fit into it
 pub mod program_item; // #228: the item on air (marks, the sender's track) + the burn switch
 pub mod program_loop_watch; // #425: where the sender's thread stood still
 pub mod program_max; // #223 S2: SP-program-MAX hand-off, setting + telemetry
@@ -132,7 +130,7 @@ pub mod vban_out; // #210: the program's VBAN audio output (queue, paced thread,
 pub mod vban_packet; // #210: the pure VBAN packet encoder (header, INT24, 8×200 split)
 pub mod vban_rate; // #233: a VBAN destination's fixed-ratio rate conversion (rubato Fft)
 pub mod vban_stall; // #210 part 2: the VBAN thread's late packets (ring, window max, WARN)
-pub mod video_decode; // #223 S3b: `video_hw_decode` (read at each song open) + its status
+pub mod video_decode; // #282: the decode cap (read at each song open), the GPU decode's status
 pub mod wallclock;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;

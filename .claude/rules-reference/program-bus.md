@@ -104,10 +104,9 @@ output of its own and feeds this bus alone (`pipeline-testability.md`).
   `mutants::skip`) wakes 1 ms after every grid boundary (`next_check_wait`) to
   release missed boundaries, and submits every queued job at once.
 - #210: `ProgramOutput::serve` hands each boundary's audio block to VBAN
-  FIRST, then does the video side (#223: a source picture's canvas fit, a
-  mixed boundary's picture, the NDI submit), for every job kind — by
+  FIRST, then the video side (the NDI submit), for every job kind — by
   structure: `split` (the audio side, no
-  video work) → `feed_outputs` → `submit_video` (`vban-out.md` "Data path"; pinned by
+  video work) → `feed_outputs` → `submit_ndi` (`vban-out.md` "Data path"; pinned by
   `program_output_tests_order.rs` with a held NDI send). It returns the
   boundary's `BoundaryMarks`, which the loop records
   (`ProgramBus::record_timing` → `health.timing`, the rate-limited WARN of a
@@ -116,24 +115,23 @@ output of its own and feeds this bus alone (`pipeline-testability.md`).
   (`split` → `limit` → `feed_outputs` = `program_audio::AudioSide::process`)
   runs on the `program-audio` thread, the sender holds each job (now one
   slot early) to its stamp and takes its limited block from the line
-  (`audio-outputs.md` "step 2"). #403: `AudioSide::process` then applies NDI's own gain (`program_ndi_gain_db`, after the outputs took their copy) to the limited block, which both NDI paths send (`audio-outputs.md` "A gain per output").
+  (`audio-outputs.md` "step 2"). #403: `AudioSide::process` then applies NDI's own gain (`program_ndi_gain_db`, after the outputs took their copy) to the limited block, which NDI sends (`audio-outputs.md` "A gain per output").
   `ProgramOutput::submit` is only the tests' shorthand
-  (`#[cfg(test)]`, no clock, returns the stamp). #279 P1b: the video side
-  is `submit_ndi` — the canvas (`submit_video`), or, from the GPU
-  readback, the delay line ("NDI from the GPU readback" below).
-- #251 step 4: right before `submit_video`, `serve` waits while the
+  (`#[cfg(test)]`, no clock, returns the stamp). #279: the video side
+  is `submit_ndi`, the delay line of the GPU readback ("NDI from the GPU
+  readback" below).
+- #251 step 4: right before `submit_ndi`, `serve` waits while the
   boundary lies in the quiet window after the PRIMARY display's vblank
   (`program_video_quiet.rs`: `video_start`, `VideoQuiet`, `wait_out` on the
   output's `SendClock`, `SpinClock` in production, `NoWait` by default).
   Arena reads Spout ~8 ms after the vblank, and memory-bus load there makes
   it show its older buffer (a +6 ms burst: 15-50x the wall's jumps back,
-  #251 comment 6206181014); the video side (the canvas fit / a 24/25 fps
-  blend, the NDI submit, the SDK encode and cg OBS's decode after it) is
-  such load. The window is `program_video_quiet_from_ms` / `_to_ms` (3 /
+  #251 comment 6206181014); the video side (the NDI submit, the SDK
+  encode and a receiver's decode after it) is such load. The window is `program_video_quiet_from_ms` / `_to_ms` (3 /
   10.5 ms, applied with MAX's phases, `from >= to` or `to` past a refresh =
   off); the grid is the one the `program-max` thread paced MAX on
-  (`MaxOut::video.publish_grid` in `pace`), none fresh (MAX off, a dark
-  output) = no wait. VBAN and MAX already have the boundary; an NDI pair's
+  (`MaxOut::video.publish_grid` in `pace`), none fresh (a dark output) or
+  MAX off = no wait. VBAN and MAX already have the boundary; an NDI pair's
   audio waits with its video, its timestamps unchanged. At most 7.5 ms of
   delay: cg OBS's SP receivers latch their shallow FIFO depth from the
   ARRIVAL lag (camera-box, p90 + 15 ms budget; a swing over ~8-10 ms would
@@ -148,11 +146,10 @@ output of its own and feeds this bus alone (`pipeline-testability.md`).
   refresh) was measured with no effect (paced 339-468 vs continuous
   362-445 jumps back per 60 s) and REMOVED; the disturbance is SongPlayer's
   own GPU uploads (`gpu-max.md` "Uploads"). Do not bring it back.
-- #223 S2: between `feed_outputs` and `submit_video`, `serve` offers the
+- #223 S2: between `feed_outputs` and `submit_ndi`, `serve` offers the
   boundary to `SP-program-MAX` (`offer_max` → `program_max::MaxOut`, on
   `ProgramBus::max()`): the NATIVE picture of a forwarded pair, both native
-  pictures + the weight of a fade, black for the standby, never the
-  1920×1080 canvas. `Arc` bumps into a 2-deep coalescing queue; the
+  pictures + the weight of a fade, black for the standby. `Arc` bumps into a 2-deep coalescing queue; the
   `program-max` thread composes on the GPU and sends over Spout on its own
   time, so a stalled MAX never delays VBAN or the NDI submit
   (`program_output_tests_max.rs`). `start_program` calls
@@ -194,308 +191,103 @@ fade. Before, it carried the on-air source's own size (2560×1440, 2560×1080,
 #223 comment 5972302641 (this slice; the full design, `SP-program-MAX`
 included, is comment 5872871751).
 
-- **The canvas** (`playback/program_canvas.rs`, `Canvas`): the program's ONE
-  picture layout, w×h NV12, stride w, w·h·3/2 bytes. Production builds the
-  sender with `ProgramOutput::fhd(sender)`: `PROGRAM_STANDBY_W/H` =
-  1920×1080, 3 110 400 B (the standby's own constant; the FHD tests use the
-  same constructor). `ProgramOutput::new(sender, w, h)` takes any size: the
-  unit tests use small canvases, so they stay fast.
-- **Every picture** `ProgramOutput::submit_video` sends is a canvas picture
-  (#279 P1b: from the GPU readback NDI sends the compositor's FHD target
-  instead, still 1920×1080; "NDI from the GPU readback" below), #388 sent
-  as UYVA ("Transparent bars on NDI" below):
-  - a forwarded source pair's picture (a paced source's, the NDI input
-    "OBS manuál"'s, a paced standby/fill pair's);
-  - the program's standby black (the canvas black itself);
-  - a fade's picture, in ONE pass from both sides (`Canvas::fade`, #223
-    follow-up, design record 5973498519): each side as it is when it is a
-    canvas picture, fitted into the canvas as it is read when it is not, the
-    canvas black when it is missing, the incoming side blended over the
-    outgoing one (`program-transition.md`, "The mix"). The mix is exactly the
-    canvas's bytes.
-- **Pass-through.** A picture with the canvas's size and stride and AT LEAST
-  its bytes (a decoder buffer may carry slack; the buffer's OWN length
-  counts, not what its layout claims) is a canvas picture as it is: no
-  fit (`Canvas::fit` returns the SAME allocation). #388: NDI then gets it
-  converted to UYVA, a copy. The paced idle black, the program standby
-  and a 1920×1080 song decoded on a 1920 stride are all canvas pictures.
-- **The fit.** Any other picture is fitted into the canvas: placed by
-  `nv12_fit::aspect_fit` (aspect kept, centred on even offsets, bars Y 16 /
-  UV 128; #267: `SP-program-MAX`, the wall's feed, fills its width instead,
-  `gpu-max.md` — this canvas keeps the bars), scaled bilinear by the #215 fused kernel as a plain fit
-  (`mix_nv12_into` with `Paint::Fit(Side::Fitted)`: ONE side, every byte the
-  fitted picture's, nothing else read — #223 follow-up; before, it also
-  read the 3.1 MB canvas black as an unused second side) — in the sender's
-  `mix_bands` row bands on its band pool, into a `frame_pool` buffer.
-  A larger picture is scaled down, a smaller one up (the 720p dabing songs),
-  a 16:9 one fills the canvas; 2560×1080 sits on rows 134 to 943. A padded
-  stride at 1920×1080 is a repack (a fit at scale 1 copies every visible
-  byte). A buffer short of the canvas's bytes is not whole NV12: it is drawn
-  as the canvas black, never read past its end.
-- **#392 gap 3: an item's mode** (`SharedFrame::place`, a fade side's third
-  element `FadeSide = (Layout, &[u8], Place)`): `FitPlan::placed(src, dst,
-  place)` places by `Place::fill` (`Target` / `Fit` = `aspect_fit` above;
-  `Fill` = `sp_core::fit::cover`, `Stretch` = `stretch`: the rectangle is
-  the whole canvas, so `cover_of` / NDI's alpha read no bar). The crop is in
-  the taps: each axis is a `Crop { crop, scaled }` and a tap is `tap(crop +
-  d, scaled, src)` (chroma: both halved, even), the scaled size less what the
-  2×2 cap took, so a whole picture's taps are exactly the old ones. A
-  canvas-sized picture passes through whatever its mode (every mode is the
-  whole picture there). Pins: `program_transition_tests_place.rs` (scratch
-  model), `program_output_tests_fhd_place.rs` (fill / stretch on NDI: alpha
-  255 throughout, the quadrants where the mode puts them).
-- **Plans.** One `FitPlan` per source layout and mode; the canvas keeps the
-  `FIT_PLANS_KEPT` = 2 used last (both sides of a fade fit every boundary and
-  rebuild nothing) and logs ONE INFO line per new plan: `program output: a
-  picture of a new size — fitted into the SP-program canvas` (`width`,
-  `height`, `stride`, `canvas_width`, `canvas_height`, `place`, `plans_built`). The
-  thread-start INFO line names the canvas (`width`, `height`, `mix_bands`,
-  `mix_workers`).
-- **Cost, on the box.** The fit is video-side work: `serve` = `split` →
-  `feed_outputs` → `submit_video`, so VBAN gets the boundary's block before any
-  fit. `submit_video` reads `submit_start` BEFORE the picture work, so
-  `health.timing.submit_us` (`vban-out.md`) is the fit (or the fade's
-  picture) + the NDI submit.
-  - **Row bands from the first deploy.** The lane's dispatch said to reuse
-    the kernel's row bands; the slice's design record named them as the
-    first lever only AFTER a box measurement (main session to confirm). A
-    single band is likely over budget: box run 3 measured a fitted 1440p
-    fade picture at 13.2–20.0 ms on 6 bands (#215 comment 5860381820).
-  - **What it costs.** One pass per picture on EVERY forwarded boundary of
-    a source that is not 1920×1080 (most of the catalog is 1440p), and one
-    pass per fade boundary whatever its sides. The bands run on the
-    sender's persistent band pool (`band_pool.rs`, #223 follow-up): band 0
-    on the `SP-program` thread, band i on `program-mix-<i>`, the K − 1 = 5
-    workers started once with the output and joined when it is dropped —
-    no thread start per picture. Before the follow-up each painted pass
-    spawned K − 1 scoped threads (~150 thread starts a second with a 1440p
-    song on program), a fade with a non-canvas incoming side took two
-    passes, and a plain fit also read the canvas black. SpeedHQ now encodes
-    FHD, not 1440p (44 % fewer pixels), which pays part of it back.
-  - **Box check, a 1440p song on program, then a 1920×1080 one:**
-    - the program's `submit_us_max` / `submit_over_5ms`;
-    - the size a receiver gets: any NDI receiver of `SP-program` (NDI Studio
-      Monitor on the box) reads 1920×1080 with a 1440p and with a 2560×1080
-      song on program (the thread-start INFO line prints only the configured
-      canvas; #223's planned plain-receiver probe, slice S2, automates it);
-    - the collateral on the other threads (on Windows every thread start
-      runs each loaded DLL's thread attach under the loader lock): the
-      on-program source's paced `pipeline: loop-stats … submit_call_us_max`
-      and its `ndi: genlock … late=` line, against the same reads before
-      this deploy;
-    - a 300 ms AND a 1 s fade between two 1440p songs, the regression case:
-      a fade between two same-size non-FHD songs was one byte-for-byte
-      blend before #223, two passes after it (10.7–30.7 ms per boundary,
-      `submit_us_max` up to 86 ms in the E2E's fades, #223 comment
-      5973492929), and is ONE pass on the band pool since the follow-up
-      (design record 5973498519). Its acceptance: `max_picture_us` under
-      ~12 000 for a 9-boundary fade, steady `submit_us_max` near the
-      pre-#223 15 ms, and `health.filled` / `late_dropped` / `coalesced`
-      (and `cue_timeouts`) +0 over the fades.
-  - **Levers, in order**, if `submit_us_max` passes one slot (33 333) or the
-    collateral moves: the first two are built (#223 follow-up: persistent
-    band workers, a one-pass fade); next, one band for a plain fit if the
-    band hand-off (K − 1 worker wakes per picture) ever dominates; then the
-    output buffer's memset (`out.resize` in `mix_nv12_into`: one serial
-    3.1 MB write on the `SP-program` thread before the bands start, ~0.3 ms
-    at FHD, ~4× that on a 4K canvas) — the bands could initialise their own
-    part instead (it needs `MaybeUninit` slices, i.e. `unsafe`).
-- **Out of this slice** (later #223 slices, comment 5872871751; revision
-  3, 5979609879): `SP-program-MAX` is a fixed 3840×2160 picture composed on
-  the GPU and sent over Spout since S2 (`gpu-max.md` "Runtime wiring"); its
-  `MaxSide` holder plumbing (S3), the source FHD stage, the zero-receiver
-  gate, NDI MAX and downloads above 1440p are later slices.
-- Tests: `program_output_tests_fhd.rs` (the production canvas: 2560×1440,
-  1280×720 and 2560×1080 sources → 1920×1080 stride 1920, the quadrants
-  scaled not cropped, the 21:9 bars; pass-through as the same allocation,
-  with slack; a padded stride repacked, a short buffer drawn black; a fade
-  between two sizes drawn in the canvas; a 1440p↔1440p fade, one plan, both
-  sides scaled), `program_canvas_tests.rs` (the layout, the pass-through
-  rule, the two kept plans, the fit at every band count reading its picture
-  alone, `Canvas::fade`'s one-pass pins and its plan order),
-  `band_pool_tests.rs` (the persistent workers: where each band runs, the
-  waits, a panic, the shutdown), `program_output_tests.rs` (small
-  canvases), and
-  `ndi_input_tests_fhd.rs` (the input's 4×2 picture goes out 1920×1080). The
-  wire picture's bytes are read through `FrameSubmitter::held_frame`, the
-  async holdover the SDK still points at.
+- **Where the size comes from.** NDI sends the compositor's FHD target
+  (`sp_gpu::FHD_TARGET`, read back as UYVA), and the opaque black before
+  any picture has `PROGRAM_STANDBY_W/H` = 1920×1080 (a const assert in
+  `program_output_ndi.rs` keeps the two equal). No picture of another size
+  reaches the submit: a read-back picture shorter than a whole UYVA one
+  repeats the last. The placement (aspect kept, bars; an item's mode, #392
+  gap 3) is the compositor's (`gpu-max.md`, "What one boundary draws").
+- #279 P5 deleted the CPU canvas that made this picture before (the fit in
+  row bands, the NV12 blend, the UYVA conversion): there is no second path.
+- Tests: `program_output_tests.rs::the_production_output_sends_1920x1080`;
+  `ProgramOutput::new(sender, w, h)` takes a small size for the unit tests,
+  which feed the readback by hand.
 
-## A boundary's picture: CPU or a ring frame (#279 P2)
+## A boundary's picture: in RAM or a ring frame (#279 P2)
 
 Every hop of the program path carries a `Picture` (`playback/picture.rs`):
-`Cpu(SharedFrame)`, or `Gpu(GpuFrame)`, a decoded picture in a ring slot
-(from #279 P3a; production is all CPU in P2). The bus only clones it and
-forwards it, so a ring frame reaches MAX by `Arc` and MAX samples it in
-place (`gpu-max.md`, "The picture ring"). `SP-program`'s canvas reads
-bytes, so it takes a CPU picture only (`Picture::cpu_for`): a ring frame
-there is drawn as the canvas black (a blend partner's side as black),
-counted (`canvas_misses`) and WARNed at most once a minute with the
-count, with the source's
-own audio and stamps unchanged: never a panic, never a hole. The canvas
-never gets a GPU path (NDI can take the compositor's readback since P1b,
-with `program_ndi_source=gpu`, default `cpu`; P5 deletes the canvas), so
-P3a must keep a ring frame off the canvas: whenever NDI sends the canvas
-(`CpuWhy` `setting` / `no_readback` / `stale` / `settling`), a
-GPU-decoded song would show black on NDI `SP-program` (#279 P3a
-precondition). Since #425 only `setting` is left of these: under `gpu` a
-boundary with a picture on the card stays on the GPU path, and a missing
-readback repeats the last picture. Tests:
-`program_bus_tests.rs::a_ring_frame_crosses_the_bus_by_arc_and_the_canvas_shows_black`,
-`program_output_tests_max.rs::a_ring_frame_goes_to_max_itself_and_the_canvas_counts_a_miss`.
+`Cpu(SharedFrame)`, or `Gpu(GpuFrame)`, a decoded picture in a ring slot.
+The bus only clones it and forwards it, so a ring frame reaches the
+compositor by `Arc`, which samples it in place (`gpu-max.md`, "The picture
+ring"). Nobody on the program path reads a picture's bytes: NDI gets the
+compositor's readback. Both kinds carry their item's placement and fade
+(`gain_q8`). Tests: `program_bus_tests.rs` (a ring frame crosses the bus by
+`Arc`),
+`program_output_tests_max.rs::a_ring_frame_goes_to_the_compositor_itself`.
 
-## NDI from the GPU readback: the one-slot delay line (#279 P1b)
+## NDI from the GPU readback: the one-slot delay line (#279 P1b, P5)
 
-Design: #279 comment 6218637444; the whole mechanism (the compositor's
-topology, the readback, the feed, the tests, the box gates) is in
-`gpu-max.md`, "NDI `SP-program` from the GPU readback". What the program
-side does (`program_output_ndi.rs`, an impl split of `ProgramOutput`;
-`ndi_feed.rs`, pure):
+Design: #279 comments 6218637444 and 8142563232; the whole mechanism (the
+compositor's topology, the readback, the feed, the tests, the box gates) is
+in `gpu-max.md`, "NDI `SP-program` from the GPU readback". It is NDI's ONLY
+source: the setting `program_ndi_source` and the CPU canvas are deleted
+(P5). What the program side does (`program_output_ndi.rs`, an impl split of
+`ProgramOutput`; `ndi_feed.rs`, pure):
 
-- **The effective source, per boundary.** `submit_ndi` asks
-  `ndi_source_for(setting, feed newest, b)`: the GPU while
-  `program_ndi_source` = `gpu` AND the readback's newest picture KEPT (a
-  late one never counts) is at
-  most 30 grid slots (1 s) behind b, else the CPU canvas (`setting` /
-  `no_readback` / `stale`). Without a `MaxOut` (the unit tests' outputs)
-  it is always the canvas. A compositor that cannot run never freezes NDI.
-  After an automatic fallback the way back is gated (`ReturnGate`,
-  ROZHODNUTÉ 6232669201 item 3): each canvas boundary takes the boundary
-  before's readback as the GPU would, and only 30 on time in a row bring
-  NDI back (`CpuWhy::Settling` until then) — never a boundary-by-boundary
-  flap. The setting's flip to `gpu` is a first entry: at once. Any switch
-  to the GPU takes the boundary before's readback as the last picture,
-  so a picture missing right after it repeats that boundary (the black
-  only when the boundary before was not read back); every canvas boundary
-  forgets it. The feed's pictures are let go by THIS side alone (review
-  round 5): at every canvas boundary under the setting, after the held
-  pair's flush took its picture. The `program-max` thread never clears
-  the feed: it usually reads the setting's switch first, and its clear
-  made the held pair repeat the picture before.
-- **From the canvas**: `submit_video`, stamped b, exactly as before
-  (#388: UYVA).
-- **From the GPU**: the pair HELD at b − 1 goes out with `feed.take(b −
-  1)` (its limited audio moved in, the standby silence for a standby
-  pair, its stamps and its item frame), and b is held. NDI is one slot
-  late, picture and audio together, the stamps unchanged: camera-box's
-  receivers latch a constant arrival lag. A missing picture repeats the
-  last one (`ndi.repeats`), the constant opaque UYVA black before any; a
-  picture not whole UYVA for the canvas is never sent. VBAN and MAX still get b at
-  b (`program_output_tests_order.rs`: VBAN before any NDI call).
-- **A switch**: to the GPU, b is held and nothing goes to NDI (one missing
-  frame). Back to the canvas NO audio block is lost (ROZHODNUTÉ 6232669201
-  item 1): the held pair goes out first (its readback, else the last
-  picture, else the black: a repeat), then b on the canvas — two submits,
-  contiguous stamps. Logged once, rate-limited (a
-  `stat_window::StateLog` of the source: a change held back is said after
-  the window, as the source is then), counted (`ndi.switches`). An
-  automatic fallback is a WARN with its reason, the way back to the GPU
-  and the setting's switch an INFO (ROZHODNUTÉ 6233825414;
-  `program_output_tests_ndi_switch.rs`).
-- `health.timing.submit_us` is the NDI submit alone from the GPU (both
-  submits at a switch to the canvas); the trace's `wire_100ns` names the
-  stamp NDI got (b − 1's; b's own at a switch to the GPU, where nothing
-  went out, and at a switch to the canvas, where b − 1 went out just
-  before b; `TraceWriter::record_sent`).
-- `GET /api/v1/program` → `ndi {setting, source, delay_slots, fourcc,
-  repeats, readback_late, feed_coalesced, switches, readback_us_p99,
-  uyvy_us_p99, discoverable, runtime}` (`api/program_tests_ndi.rs`; #388:
-  `fourcc` is `UYVA` from both sources; #357: `runtime` = the
-  `ndi-runtime` supervisor `{state, epoch, reinits, last_reason,
-  last_gap_ms, start_failures, bound}`, `null` without the NDI SDK, also on
-  `GET /api/v1/program/ndi-runtime`); the mock serves the shape with
-  `source: "cpu"`.
+- **Every boundary**: the pair HELD at b − 1 goes out with
+  `MaxOut::ndi.take(b − 1)` (its limited audio moved in, the standby silence
+  for a standby pair, its stamps and its item frame), and b is held. NDI is
+  one slot late, picture and audio together, the stamps unchanged:
+  camera-box's receivers latch a constant arrival lag. The first boundary
+  only holds. VBAN and MAX still get b at b (`program_output_tests_order.rs`:
+  VBAN before any NDI call).
+- **A missing picture** (the worker late, a coalesce, a failed compose) or
+  one not whole UYVA repeats the last one sent (`ndi.repeats`), the constant
+  opaque UYVA black before any: never a wait, never a lost audio block.
+- **A stale readback** (`ndi_feed::readback_stale`): no picture kept for
+  more than `NDI_FEED_STALE_SLOTS` = 30 boundaries (1 s; a late one never
+  counts). NDI then stands on its last picture (#425: no fall back). It is
+  `ndi.stale`, a WARN with an INFO at its end (a `stat_window::StateLog`, at
+  most one line per 5 s), and `degraded_reason` =
+  `ndi_feed::READBACK_STALE_REASON`, a reason of its own ("SP-program's
+  receiver" below).
+- `health.timing.submit_us` is the NDI submit alone; the trace's
+  `wire_100ns` names the stamp NDI got (b − 1's; b's own at the first
+  boundary, where nothing went out; `TraceWriter::record_sent`).
+- `GET /api/v1/program` → `ndi {delay_slots, fourcc, stale, repeats,
+  readback_late, readback_late_events, feed_coalesced, readback_us_p99,
+  uyvy_us_p99, gain_db, gain_limited_frames, discoverable, runtime}`
+  (`api/program_tests_ndi.rs`; `delay_slots` is the constant 1; #357:
+  `runtime` = the `ndi-runtime` supervisor `{state, epoch, reinits,
+  last_reason, last_gap_ms, start_failures, bound}`, `null` without the NDI
+  SDK, also on `GET /api/v1/program/ndi-runtime`); the mock serves the shape.
 
 ### Transparent bars on NDI (#388)
 
 The owner's ROZHODNUTÉ 15.12.2026 on #388: the letterbox / pillarbox bars
 arrive TRANSPARENT on Spout (`gpu-max.md`, the compositor's alpha) AND on
 NDI `SP-program`, always, no setting. Design: #388 comments 7708837424 +
-7740697304. NV12 has no alpha form in NDI, so `SP-program` sends UYVA from
-BOTH sources (`PixelFormat::Uyva`, stride `width · 2`): the NDI SDK's
+7740697304. NV12 has no alpha form in NDI, so `SP-program` sends UYVA
+(`PixelFormat::Uyva`, stride `width · 2`): the NDI SDK's
 4:2:2:4 ("Frame types"), the UYVY plane, then at `p_data + stride ·
 height` the alpha plane, `stride / 2` = `width` bytes a row, full range,
 not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
 
-- **The alpha is coverage**, the compositor's rule: the composition's
-  black weight (the standby, Blank, a fade's missing side: opaque) plus
-  the weight of every picture that covers the pixel. `uyva::Cover`
-  (`program_uyva.rs`, a child of `program_canvas`, pure) holds the black's
-  Q8 weight and each side's rectangle + Q8 weight; `alpha8` =
-  round(q · 255 / 256). It is built from the kernel's OWN sides
-  (`program_transition::cover_of(dst, Paint)`, in `nv12_mix.rs`): a
-  `Side::Same` covers the canvas, a `Side::Fitted` its `FitPlan::rect`
-  (even offsets and sizes: a UYVY pair never straddles an edge), a
-  `Side::Black` and a fitted side the fit cannot draw (not whole NV12:
-  painted all black) add to the black's weight. `Canvas::fit_cover` /
-  `fade_cover` ask it for the picture `fit` / `fade` just made.
-  #388 review item 2 (ROZHODNUTÉ on #388): a side faded over black on the
-  producer (a presentation item's fade, `SharedFrame::faded` / `gain_q8`)
-  is that much black over the WHOLE canvas: `Cover::faded(gains)` moves
-  each side's q·(256 − g)/256 to the black's weight
-  (`program_output_canvas.rs`: the fit's picture, a blend's two, a mix's
-  two), so its bars fade in opaque black with it and its picture stays
-  opaque, the compositor's rule (`gpu-max.md`).
-- **The colour is straight.** The fused kernel still paints the NV12
-  premultiplied composite (its pins untouched); where 0 < α < 1 — a pixel
-  only one side of a two-picture fade covers — `uyva::straight` divides it
-  around its black: Y′ = 16 + (Y′ − 16) / α, C = 128 + (C − 128) / α,
-  rounded half up, saturated. NDI tells a receiver that cannot use alpha
-  to "multiply the image against black": that gives back today's picture.
-  The GPU readback does the same in its shader (`gpu-max.md`). Review item
-  8 (camera-box): at α 0 the colour is the black, Y 16 / C 128, whatever
-  was painted (`straight` returns the centre; the shader multiplies by 0),
-  so a receiver that drops the alpha (vdisplay, cg OBS at low latency)
-  shows black bars. Pinned on the wire:
-  `program_output_tests_fhd.rs::the_bars_on_ndi_stay_studio_black_in_the_uyvy_plane`.
-- **The conversion** `uyva::nv12_to_uyva_into(canvas, nv12, cover, pool,
-  out)`: each UYVY row takes its luma row and the NV12 chroma row `y / 2`
-  (4:2:0 → 4:2:2), a pair's chroma divided by its left pixel's α, in the
-  sender's band pool (band i: rows `h·i/K .. h·(i+1)/K` of both planes).
-  A picture that is not whole NV12 for the canvas converts as the black;
-  an odd last column is the black. Review item 4: the bands write `out`'s
-  spare capacity (`MaybeUninit::write`, every byte of their rows) and the
-  length is set once every band counted its rows done: no 6.2 MB memset
-  per boundary; the band slots are a fixed array (`MAX_UYVA_BANDS` 16),
-  each thread's row alphas a thread-local `Vec`: no allocation per
-  boundary.
-- **Where** (`program_output_canvas.rs`, an impl split of `ProgramOutput`,
-  #388 moved the video side out of program_output.rs, at the cap):
-  `submit_video` → `source_picture` / `paint_mix` (the canvas picture +
-  its cover) → `uyva` (a `frame_pool` buffer) → `burn` (`burned_uyva`, its
-  square opaque) → `send` (the ONE UYVA submit, the delay line's too).
-  The standby is a cached opaque UYVA black (`ndi_feed::BlackUyva`, held in
-  the delay line's `NdiLine::black`). `mix_picture` (tests) stays the NV12
-  canvas picture.
-- **Cost**: one banded byte shuffle per boundary (`width · height · 3`
-  written) after the fit / fade, inside `health.timing.submit_us`; a
-  canvas picture is no longer zero copy.
+- **The alpha is coverage, the colour straight**: both are the
+  compositor's and its UYVY pass's (`gpu-max.md`, "#388: the pass writes
+  UYVA"). NDI tells a receiver that cannot use alpha to "multiply the image
+  against black". Review item 8 (camera-box): at α 0 the colour is the
+  black, Y 16 / C 128, so a receiver that drops the alpha (vdisplay, cg OBS
+  at low latency) shows black bars.
+- **The black before any picture** is a cached opaque UYVA black
+  (`ndi_feed::BlackUyva`, `NdiLine::black`).
 - **#407: the alpha's cost, measured with an in-memory switch.**
   `POST /api/v1/program/ndi-alpha {"on": bool}` → `{"ndi_alpha"}`
   (`ProgramItem::set_ndi_alpha`, next to the burn switch; never persisted,
   a restart sends UYVA: the owner's #388 rule holds). OFF sends the SAME
   UYVA buffer as `PixelFormat::Uyvy` (NDI reads the first plane, the alpha
-  plane after it is never read), chosen ONCE per boundary for both NDI
-  paths (`program_output_canvas::wire_format`, the one `send`).
+  plane after it is never read), chosen once per boundary
+  (`program_output_ndi::wire_format`).
   `GET /api/v1/program` carries `ndi_alpha`, and `ndi.fourcc` names the
   FourCC on the wire (`ndi_feed::wire_fourcc`). While OFF a pixel only one
   side of a two-size fade covers shows its straight colour undimmed: a
   measurement tool, never left off. Tests: `program_item_tests.rs`,
-  `program_output_tests_burn.rs` (canvas), `program_output_tests_ndi.rs`
-  (the readback, no copy), `api/program_tests_ndi.rs`.
+  `program_output_tests_burn.rs`, `program_output_tests_ndi.rs` (no copy),
+  `api/program_tests_ndi.rs`.
 - **Consumers**: the A/V gate's own recorder (#415; it takes the luma of
-  UYVY and UYVA alike), a cg OBS where there is one, the Presenter and PP read `SP-program` over NDI: the
-  format change is camera-box's contract (heads-up on #388). The size,
-  rate and timecodes are unchanged.
-- **Tests**: `program_uyva_tests.rs` (exact pins worked by hand: the
-  layout, `alpha8`, `straight`, the cover, an opaque picture, a
-  pillarbox, the straight one-side fade, any band count, a picture that
-  is not whole, an odd width, `cover_of` of every kind of side), and the
-  wire re-pinned in `program_output_tests*.rs` / `program_bus_tests.rs`
-  (the tests read the UYVA back as NV12, `uyva::nv12_of_uyva`, exact where
-  it is opaque or a bar, and its alpha plane;
-  `program_output_tests_fhd.rs::a_4_by_3_picture_s_bars_reach_ndi_transparent`,
-  the fade between sizes: the 21:9 side's bars at α 128 with the incoming
-  side's own colour).
+  UYVY and UYVA alike), a cg OBS where there is one, the Presenter and PP read `SP-program` over NDI: a
+  format change is camera-box's contract.
 
 ## API + UI
 
@@ -507,7 +299,7 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
   audio_network_rate + outputs_problems (#233, `audio-outputs.md`; #210's
   top-level vban{…} moved into outputs[i].vban), input{…}
   (#212), transition{…} (#215), max{…} (#223 S2,
-  `gpu-max.md`), ndi{…} (#279 P1b, below), cut_refused[{source, reason}]
+  `gpu-max.md`), ndi{…} (#279, above), cut_refused[{source, reason}]
   (#221, below)}`;
   `POST /api/v1/program/cut {"source": pid}` → 200 + that body, 404
   unknown playlist, 409 for a playlist that is inactive or whose scene
@@ -615,8 +407,8 @@ not premultiplied — `width · height · 3` bytes, 6 220 800 at 1920×1080.
 - `PROGRAM_BLANK_ID` = -2, scene and label `PROGRAM_BLANK_LABEL` = "Blank"
   (`sp_core::config`, `is_blank_scene`: ASCII case ignored). NOTHING ever
   offers under -2, so the bus's standby fill does it all, on time
-  (`fill_due`: never offered → missed once reached): the canvas black on
-  `SP-program`, `MaxJob::Black` on MAX, silence to every audio output. No
+  (`fill_due`: never offered → missed once reached): `MaxJob::Black` to the
+  compositor, so black on every picture output, silence to every audio output. No
   producer, no thread — never add one.
 - `{"source": -2}` (always accepted) cuts with the scene `Blank`; cg OBS
   is told nothing. A playlist whose NDI name is "Blank" names no scene (a
@@ -893,7 +685,7 @@ per-boundary SEQUENCE. It fixes nothing: the cause is a later unit.
   `late` rows followed by `close` ones is a clump the sender made:
   `taken_us` large with `submitted_us − submit_start_us` small is upstream
   of the sender (a late source or release); `submitted_us −
-  submit_start_us` large is the video side (a fit, a fade, the NDI call).
+  submit_start_us` large is the NDI submit.
   `wire_100ns` is the stamp strih's FIFO sees. Rows with no clump in a
   bursty strih window put the cause after the sender.
 
@@ -914,7 +706,9 @@ have is SP-program's:
   `program_degraded_reason(source, polled count)`: `"no NDI receiver on
   SP-program"` while a source (a playlist or -1) is on program and the
   polled count is `< 1`, else `null` — also before the first poll (review
-  round 1: it used to name the initial 0 for about a second after a start);
+  round 1: it used to name the initial 0 for about a second after a start).
+  #279 P5: with a receiver, a stale readback names itself there
+  (`ndi_feed::READBACK_STALE_REASON`, `ndi.stale` above);
 - `ProgramCore::set_connections` logs `log_program_receivers`: a WARN when
   SP-program turns dark (a source on program with no receiver: the first
   poll, the last receiver gone, or a source come on program with none —
@@ -933,17 +727,15 @@ have is SP-program's:
 
 `program_bus_tests.rs` drives `ProgramCore` + a real `ProgramOutput` over
 `MockNdiBackend`: source A frames are 4×2 NV12, B 8×2, the program's standby
-black 2×2. Since #223 the sender puts every picture on the wire in its 2×2
-canvas, so the wire size no longer names a boundary's owner: the rig's
+black 2×2. Every picture on the wire is the sender's own 2×2 (the readback,
+or the black), so the wire size never names a boundary's owner: the rig's
 `Program` records the size of the job each boundary handed the sender
 (`shown_dims`: a source's own size, the standby's 2×2, a mix's incoming side
 else its outgoing side), and `shown_dims` also asserts that every wire
-picture IS the 2×2 canvas. Keep that pattern for any new case. Its rig
+picture IS 2×2. Keep that pattern for any new case. Its rig
 helpers (`b`, `job`, `frame`, `program`, `drain`, `shown_dims`, …) are
 `pub(super)` and reused by the #215 siblings `program_bus_tests_transition.rs`
-and `program_bus_tests_cue.rs`. A source whose own allocation must reach the
-wire (`a_cut_to_an_idle_source_carries_its_standby_pair`) uses a canvas-sized
-picture, as the paced idle black is FHD in production.
+and `program_bus_tests_cue.rs`.
 
 - **A held or slow `SP-program` NDI submit (#210):** `program_output_tests_order.rs`
   `HookedNdi` wraps `MockNdiBackend` and runs a hook inside every `send_audio`

@@ -79,7 +79,6 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   - 233: A seek never skips a boundary (#392, SNV walk 15.12.2026: ONE black picture on MAX after a paused seek).
   - 245: Seek, pause, resume (the rule):
   - 252: **Fade:** `Part::gain(position, played from, file end)`, the same function for each picture's time and each sample's, so they cannot drift.
-  - 272: **`video_decode` = gpu:** an item with a fade opens in the base mode (`video_hw_decode`): a ring frame has no bytes to scale.
   - 275: **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a…
   - 280: **No item named** (a page opened before #376, ⏮ on the Dashboard's Player): the first item of that video.
   - 282: **The bar while paused** (#380): the pipeline reports the picture a pause holds (`PipelineEvent::PausedOn`) and a paused seek's landing is…
@@ -92,21 +91,21 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   - 326: From the one picture at 0 the held steps go out at the 30 fps fallback (1 fps is under the steps' 10 fps floor), the second of silence with…
   - 332: An old 2 h file plays the same part: its own pictures to the end point.
   - 333: #392 gap 3: Fit / Fill / Stretch per item.
-  - 379: #388: a photo is placed WHOLE on every target
-  - 397: **Tests:** `split_sync_tests_still.rs` (5 s and 2 h holds, every sample once, the resume, past the end point), `pacer_tests_trim.rs`…
-- 403: The slideshow (#378)
-  - 408: **Settings:** V49 `playlists.slideshow` / `slide_ms` (5000) / `slide_fade_ms` (1000) / `slide_loop`, every row off…
-  - 417: **What a tap plays:** `store::part_of` reads the slideshow: a photo's hold = `slide_ms` while on (else `STILL_MS`), every item's…
-  - 424: **The advance** (`PlaybackEngine::advance_slideshow`, `engine_play.rs`): ONLY the `Ended` arm of `handle_pipeline_event` calls it, after…
-  - 443: **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source, no new kernel): the pipeline that ended a presentation item, or…
-  - 475: A hand switch never shows black (#391).
-  - 505: From black, the item fades in (#392, SNV walk 15.12.2026).
-  - 524: An item's own transition (#392 gap 2).
-  - 544: A video item's held end (#392 gap 5).
-  - 611: **Page** (`components/presentation_slideshow.rs`, under the tiles): "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola"…
-  - 618: **Tests:** sp-core `presentation_slideshow_tests.rs`; `presentation/slideshow_tests.rs`, `api/presentations_tests_slideshow.rs`…
-- 628: The page's view rules (deep review, 8.12.2026)
-- 643: Android "Zdieľať → SongPlayer" (Web Share Target)
+  - 376: #388: a photo is placed WHOLE on every target
+  - 393: **Tests:** `split_sync_tests_still.rs` (5 s and 2 h holds, every sample once, the resume, past the end point), `pacer_tests_trim.rs`…
+- 399: The slideshow (#378)
+  - 404: **Settings:** V49 `playlists.slideshow` / `slide_ms` (5000) / `slide_fade_ms` (1000) / `slide_loop`, every row off…
+  - 413: **What a tap plays:** `store::part_of` reads the slideshow: a photo's hold = `slide_ms` while on (else `STILL_MS`), every item's…
+  - 420: **The advance** (`PlaybackEngine::advance_slideshow`, `engine_play.rs`): ONLY the `Ended` arm of `handle_pipeline_event` calls it, after…
+  - 439: **The crossfade seam** (`playback/pacer_crossfade.rs`, inside ONE source, no new kernel): the pipeline that ended a presentation item, or…
+  - 468: A hand switch never shows black (#391).
+  - 498: From black, the item fades in (#392, SNV walk 15.12.2026).
+  - 516: An item's own transition (#392 gap 2).
+  - 536: A video item's held end (#392 gap 5).
+  - 603: **Page** (`components/presentation_slideshow.rs`, under the tiles): "Automaticky prepínať" · "čas na fotku" s · "prelínanie" s · "dookola"…
+  - 610: **Tests:** sp-core `presentation_slideshow_tests.rs`; `presentation/slideshow_tests.rs`, `api/presentations_tests_slideshow.rs`…
+- 620: The page's view rules (deep review, 8.12.2026)
+- 635: Android "Zdieľať → SongPlayer" (Web Share Target)
 
 <!-- rules-split 529e4954 0a7bf85a 5b793339 9ce6bc9e 14a95b7c 35fb40ba 7279b54c b87df4bb 9c12f8e7 e019d12b 9a5b6bab a1f94923 848f6d63 8df91246 f95162d2 bc8dddbb ebb6b053 32262eec df145ce5 cfd739fa -->
 
@@ -125,9 +124,8 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   (a crossfade, a cut, a song). `pipeline_paced` arms the switch BEFORE it
   spawns the producer and hands it the length:
   `DecodeProducer::fading_in_from_black` darkens the item's pictures over
-  it from where the item starts (`nv12_fade`, the darker of it and the
-  item's own fade-in, the sound untouched, a seek forgets it), and such an
-  item decodes into RAM (`paced_producer::fades_its_picture`). Darkened
+  it from where the item starts (`Held::at_gain`, the darker of it and the
+  item's own fade-in, the sound untouched, a seek forgets it). Darkened
   pictures, never a pacer blend toward the black: inside a program
   transition window (a tap right after "Na program") the bus's Mix takes
   the sources' plain pictures and MAX's Fade has one weight, so a blend

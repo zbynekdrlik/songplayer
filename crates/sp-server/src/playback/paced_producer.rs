@@ -53,13 +53,13 @@ use sp_decoder::{
     DecodedAudioFrame, DecodedVideoFrame, DecoderError, SplitSyncedDecoder, Synced, fade_nv12_into,
     fade_weight,
 };
-use sp_gpu::{GpuFrame, SmallRead};
+use sp_gpu::{GpuFrame, Q8_ONE, SmallRead};
 use tracing::info;
 
 use crate::playback::early_end::EarlyEnd;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::pacer::{PacedFrame, Pacer};
-use crate::playback::picture::{CpuMisses, CpuUse, Picture};
+use crate::playback::picture::{Picture, PreviewMisses};
 use crate::playback::pipeline::{real_seek_ms, real_start_ms};
 use crate::playback::preview::preview_stream::DecodeTaps;
 
@@ -163,14 +163,6 @@ pub fn preroll_is_over(primed: bool, part: Part, command_waits: bool) -> bool {
     primed || (command_waits && part != Part::default())
 }
 
-/// Whether an item's pictures are darkened on the producer, so they must
-/// be decoded into RAM (a ring frame has no bytes to scale): its own fade
-/// (#376), or #392 a fade in from black (`from_black_ms`,
-/// `Pacer::arm_switch`).
-pub fn fades_its_picture(part: &Part, from_black_ms: u64) -> bool {
-    part.fade_ms > 0 || from_black_ms > 0
-}
-
 /// Whether the sound that plays from `from_ms` was cut there (#376): a
 /// presentation item from inside its file. Never a song's, whose samples stay
 /// as they are.
@@ -233,23 +225,27 @@ impl Held {
         }
     }
 
-    /// The picture at `gain` of its item's fade (#376): itself at full gain,
-    /// else a darker copy. The held one stays whole, so a picture that stands
-    /// goes through a fade in either direction with the sound. #388 / #392
-    /// gap 3: the copy is placed by its item's mode too; #388 review: and
-    /// carries the gain it was faded at, so its outputs fade the WHOLE canvas
-    /// to black with it (its bars too), never only the picture's own
-    /// rectangle.
+    /// The picture at `gain` of its item's fade (#376): itself at full gain;
+    /// else one in CPU memory as a darker copy, #279 P5: one on the graphics
+    /// card as the same slot carrying the gain, which the compositor and the
+    /// preview apply. The held one stays whole, so a picture that stands goes
+    /// through a fade in either direction with the sound. #388 / #392 gap 3:
+    /// it keeps its item's placement; #388 review: and carries the gain
+    /// either way, so its outputs fade the WHOLE target to black with it (its
+    /// bars too), never only the picture's own rectangle.
     pub fn at_gain(&self, gain: f32) -> Picture {
+        if gain >= 1.0 {
+            return self.video.clone();
+        }
+        let gain_q8 = u32::from(fade_weight(gain));
         match &self.video {
-            Picture::Cpu(nv12) if gain < 1.0 => {
+            Picture::Cpu(nv12) => {
                 let mut faded = sp_decoder::frame_pool::take(nv12.len());
                 let luma = (self.stride * self.height) as usize;
                 fade_nv12_into(nv12, luma, gain, &mut faded);
-                let gain_q8 = u32::from(fade_weight(gain));
                 Picture::Cpu(SharedFrame::faded(faded, nv12.place(), gain_q8))
             }
-            video => video.clone(),
+            Picture::Gpu(frame) => Picture::Gpu(frame.clone().into_faded(gain_q8)),
         }
     }
 }
@@ -277,7 +273,7 @@ pub struct DecodeProducer {
     early: Option<EarlyEnd>,
     /// #279 P3b: the watched GPU pictures whose small one could not be read
     /// (their audio still offered).
-    preview_misses: CpuMisses,
+    preview_misses: PreviewMisses,
     small: SmallPictures,
     /// #279 P3a: whether the last decoded frame lay on the GPU.
     gpu_kind: Option<bool>,
@@ -331,7 +327,7 @@ impl DecodeProducer {
             epoch: 0,
             held: None,
             early: None,
-            preview_misses: CpuMisses::default(),
+            preview_misses: PreviewMisses::default(),
             small: SmallPictures::default(),
             gpu_kind: None,
             kind_change: None,
@@ -602,6 +598,8 @@ const SMALL_LATER: usize = 6;
 struct SmallPictures {
     line: VecDeque<(GpuFrame, Vec<DecodedAudioFrame>)>,
     bytes: Vec<u8>,
+    /// #279 P5: a fading one, darkened by its frame's gain.
+    faded: Vec<u8>,
 }
 
 impl SmallPictures {
@@ -609,7 +607,7 @@ impl SmallPictures {
     /// makes no small pictures.
     fn offer(
         &mut self,
-        misses: &mut CpuMisses,
+        misses: &mut PreviewMisses,
         taps: &DecodeTaps,
         frame: &GpuFrame,
         audio: &[DecodedAudioFrame],
@@ -627,7 +625,7 @@ impl SmallPictures {
 
     /// Every picture still in the line (one from CPU memory follows, or the
     /// song is over).
-    fn hand_on_all(&mut self, misses: &mut CpuMisses, taps: &DecodeTaps) {
+    fn hand_on_all(&mut self, misses: &mut PreviewMisses, taps: &DecodeTaps) {
         while !self.line.is_empty() {
             self.hand_on(misses, taps);
         }
@@ -636,16 +634,25 @@ impl SmallPictures {
     /// The oldest one to the taps. One that was asked for and cannot be read
     /// is a miss, counted in `misses` (and WARNed, rate-limited), its sound
     /// still offered; one written before somebody watched is none.
-    fn hand_on(&mut self, misses: &mut CpuMisses, taps: &DecodeTaps) {
+    fn hand_on(&mut self, misses: &mut PreviewMisses, taps: &DecodeTaps) {
         let Some((frame, audio)) = self.line.pop_front() else {
             return;
         };
         match frame.read_small(&mut self.bytes) {
             SmallRead::Read((w, h)) => {
-                return taps.offer_picture(w, h, w, &self.bytes, &audio);
+                let gain_q8 = frame.gain_q8();
+                // As it is: only the copy is saved, a gain is never above one.
+                let shown = if gain_q8 == Q8_ONE {
+                    &self.bytes
+                } else {
+                    let gain = gain_q8 as f32 / Q8_ONE as f32;
+                    fade_nv12_into(&self.bytes, (w * h) as usize, gain, &mut self.faded);
+                    &self.faded
+                };
+                return taps.offer_picture(w, h, w, shown, &audio);
             }
             SmallRead::Missed => {
-                misses.note_now(CpuUse::Preview, &frame);
+                misses.note_now(&frame);
             }
             SmallRead::NotAsked => {}
         }
@@ -688,8 +695,8 @@ pub fn to_paced_frame(
 
 /// [`to_paced_frame`], #388 / #392 gap 3: a presentation item's picture
 /// placed by its mode (`place`) on every target: `SharedFrame::placed` in
-/// CPU memory, `GpuFrame::into_placed` in a ring slot (`video_decode` =
-/// gpu); a song's is `Place::Target`, each target's own rule.
+/// CPU memory, `GpuFrame::into_placed` in a ring slot;
+/// a song's is `Place::Target`, each target's own rule.
 fn to_paced_frame_as(
     video: DecodedVideoFrame,
     audio: Vec<DecodedAudioFrame>,

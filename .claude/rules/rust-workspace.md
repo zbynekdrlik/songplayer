@@ -72,103 +72,103 @@ The full text of this rule is in `.claude/rules-reference/rust-workspace.md`, wh
   - 535: An enum variant that gains a field breaks every PATTERN of it: E0023
   - 543: A single-writer ring that a reader must never block: a seqlock of atomics per slot
   - 551: An opaque `impl Fn` bound to a local keeps its borrow to the end of the scope → E0505 on a later move
-  - 567: A closure that returns an async method's future borrowing the closure's own argument is E0515
-  - 573: A borrow returned from ONE branch lives for the whole function → E0502 on a later mutation of the same field
-- 582: A sweep test too slow for the mutation gate: census it, then sample (#381)
-- 598: A persistent worker pool with borrowed jobs (#223 follow-up, `playback/band_pool.rs`)
-- 628: Spawn order is not execution order — never order work by spawning it (#221)
-- 647: A unit test that hardcodes a PLATFORM-specific value fails on the Windows job (#189)
-  - 659: A file's time or size read through `read_dir` can lag on NTFS
-  - 667: A WARP (runner) premise is proven in CI before a test rests on it
-  - 674: A `#[cfg(windows)]` OS-thread spawn reached from a unit-tested fn RUNS on the Windows job
-  - 683: A fix in `#[cfg(windows)]` code still gets its RED
-  - 690: Proving a wait PUMPS the thread's window messages, with no window
-  - 700: An engine test must not count the test pipeline's replies (release 0.68.0 blockers).
-  - 713: Never key a "stale event" check on a tokio task id.
-  - 718: A "nothing was sent while X" test must use a NEW value.
-- 723: Doc-comment lists: blank `//!`/`///` line before the paragraph that follows
-- 749: A long-lived `JoinSet` must be JOINED, not only spawned and aborted (#219)
-- 763: Format BEFORE every commit, RED commits included
-- 773: Staying under the 1000-line cap when adding a big trait method (#203)
-- 789: `use super::*` in a `#[path]` test submodule: import what the test uses explicitly
-- 800: RED for a REFACTOR (not just a wrong constant) — #203
-  - 814: A LOCK-SCOPE refactor uses the same pattern (#147 r11, `sp-ndi/handle_table.rs`).
-  - 829: A RED for a new state machine or a restructure (#217 addendum 3, three rounds).
-  - 857: A RED whose new tests call a CHANGED signature (#215 review rounds 3–5).
-  - 873: A fix that moves a threshold which existing tests pin, or adds a field to a status struct that tests compare as a literal (#210 part 2).
-  - 884: A fix that replaces a field the tests read (#223).
-  - 894: When a production output's picture size becomes fixed, tests that named a boundary's owner by the wire size go blind (#223).
-  - 900: When the fix makes a parameter DEAD (it removes, not adds, an input) — RED → GREEN → refactor (#224).
-  - 909: Changing what a shared counter means (#224 review rounds 1–2).
-  - 918: `cargo fmt` can take minutes on a loaded box.
-  - 924: A RED for a wire-protocol feature runs against the OLD code (#221 L2).
-  - 946: `cargo mutants --in-diff <range> --list` compiles nothing (#215).
-    - 950: In a worktree lane, and after merging origin/dev into it
-    - 962: Give a review dispatch the merged base SHA, not `origin/dev`
-    - 967: The worktree Bash guard refuses `cd <wt> && python3 - <<EOF` edits
-    - 983: A recursive grep over the repo's `.claude` dir trips the credential-store hook
-    - 989: The worktree guard also refuses any command that NAMES `.git`
-    - 997: A fast killer test helps only if it RUNS early
-    - 1006: A test's own wait must end well under the mutant's timeout
-    - 1010: Run the local diff gate in shards from a worktree lane
-    - 1022: A large diff's local gate: filter the per-mutant tests
-    - 1030: A new `PacingStats` field must read its `Default` until the pacer's first emit
-    - 1035: An in-process lock serializes nothing under nextest
-    - 1055: A NEW file is missing from `git diff <base>` until git tracks it
-    - 1059: cargo-mutants 27 turns `|=` only into `&=`, not `^=`.
-    - 1060: It turns a match guard into `true` / `false`, and `==` into `!=`.
-    - 1061: `a && b && c` parses as `(a && b) && c`, so its two `&&`→`||` mutants are `(a || b) && c` and `(a && b) || c` — never `a || (b && c)`.
-    - 1064: It generates NO mutant inside a macro's arguments (#144): `format!("key {} of {total}", key_index + 1)` lists no `+` mutant, and neither…
-    - 1069: It generates NO mutant for a plain assignment (`self.flag = false;`) or for an `if` condition that is a bare variable (`if…
-    - 1075: The same holds for a CALL STATEMENT whose result is discarded (`self.finish_push("hide_title_now", result);`): no mutant, so pin its effect…
-    - 1087: **Resuming a stopped lane** (#279 P3a, 19.10.2026): its scratch dir (`lane-<n>/edits/`) may hold anchor-asserted edit scripts written but…
-    - 1092: A comment added INSIDE a fn body puts that whole fn in the diff's list
-    - 1099: It never SWAPS a method or a field for its sibling (`pop_front` ↔ `pop_back`, `front()` ↔ `back()`, `first` ↔ `last`) — #221 review round…
-    - 1105: A ring of N slots is tested with N distinct values in turn
-    - 1112: A branch whose ONLY effect is a log line survives the gate
-    - 1122: A timing pin at ONE phase can be phase-lucky
-    - 1130: A clamp or a cap's bound is visible only where it BINDS
-    - 1137: A match GUARD that is always true where it sits (`ShowTitle { .. } if self.recovery_sent_this_step` when the step has always fired an event…
-    - 1143: A mutation that cannot compile (`&&`→`||` inside a let-chain) is "unviable": it costs a build but cannot fail the gate.
-    - 1145: A binary op inside a `const` initializer IS mutated
-    - 1153: `(at - plane) % ds` where `plane` is a multiple of `ds` (a plane or row edge): the `-`→`+` mutant gives the SAME remainder, so it is…
-    - 1158: The same trap inside a modular difference (#251, `compose_offset`): `(a % p + p - b % p) % p` lists `a % p` → `a + p`, and the outer `% p`…
-    - 1165: Key the harness by `line:col`, not by hand-named switches (#233 lane 2).
-    - 1174: A Python mutation harness for a pure kernel (#215 addendum 3).
-    - 1184: Two levels that both chunk the same run make the inner index always 0
-    - 1191: A new early return in front of pinned comparisons can silently orphan their killers
-    - 1201: A tightened gate in FRONT of another one makes that one's test vacuous
-    - 1216: A HANG fails the gate exactly like a survivor
-  - 1254: `tokio::select!` drops the branch futures before a handler runs
-- 1260: Untrusted input never goes through `serde_json::Value`'s own `Deserialize` (#221 L2b review)
-- 1279: Binary test fixtures: byte-string literals, not long hex strings (#221 L2b)
-- 1289: `-D warnings` rejects `temporary.as_ptr()` in tests — bind the value first (#203 r2b)
-- 1300: Diff-scoped mutation gate runs PER PACKAGE — a `test_util` accessor needs a test in ITS OWN crate (#203)
-- 1312: Diff-scoped mutation gate: a new `pub fn` reachable only from `#[cfg(windows)]` needs a direct Linux test (#203)
-- 1381: Inserting a `mod` before a `#[cfg(test)]` test module STEALS the gate (#192 r5)
-- 1396: An HTTP handler test goes through the real router, never a copy of its SQL (#144)
-- 1404: A cross-crate test-only helper must be `#[doc(hidden)] pub`, NOT `#[cfg(test)]` (#203 2b)
-- 1416: Testing a process-global static pool shared across a whole test binary (#203 2b)
-- 1443: A test-only serial lock held across `.await` must be a `tokio::sync::Mutex` (#184 G2 + G0.1, twice in one night)
-- 1455: Which windows-sys feature a Win32 call needs: read the crate source (#210 part 2)
-- 1488: Scripted edits after `cargo fmt`: assert the anchor, never a silent `str.replace` (#212)
-- 1518: "Never blocks / never waits" tests: gates and thread names, never wall-time thresholds (#212 follow-up)
-  - 1525: **Prove WHERE a call ran.** Have the mock record `thread::current().name()` per call and assert…
-  - 1529: Prove the caller does not WAIT.
-  - 1533: An awaited `mpsc` send to a queue that drains only while a peer is connected (cg OBS's command queue) is a stall
-  - 1541: A held call proves only what happened BEFORE it
-  - 1549: Use "must NOT happen yet" windows only in the safe direction.
-  - 1552: Pace virtual time for loop tests.
-  - 1555: On a paused clock a helper's OWN timeout is a timer too
-  - 1560: A production bound a wire test must never reach is a parameter
-  - 1566: A spin / wait loop on a real clock: witness each step, never time it
-  - 1580: **FFI lock scope** (`mutants::skip` code that needs a runtime).
-  - 1586: A value published by another thread is read only after waiting for THIS event's value
-  - 1589: A server-side deadline is tested with a WITNESS, not a sleep window
-- 1604: A test that asks whether a process-wide wake-up was rung: count it per thread (#392 review)
-- 1614: A log-capture test: never the only registered dispatcher (#229 review round 14)
-- 1630: A paused-clock test that awaits SQLite: hold auto-advance off (#229)
-- 1664: Mutants of one sp-server area in minutes: a small crate of its own (#364)
+  - 566: A closure that returns an async method's future borrowing the closure's own argument is E0515
+  - 572: A borrow returned from ONE branch lives for the whole function → E0502 on a later mutation of the same field
+- 581: A sweep test too slow for the mutation gate: census it, then sample (#381)
+- 597: A persistent worker pool with borrowed jobs (#223 follow-up; the pool left with the CPU picture path, #279 P5)
+- 627: Spawn order is not execution order — never order work by spawning it (#221)
+- 646: A unit test that hardcodes a PLATFORM-specific value fails on the Windows job (#189)
+  - 658: A file's time or size read through `read_dir` can lag on NTFS
+  - 666: A WARP (runner) premise is proven in CI before a test rests on it
+  - 673: A `#[cfg(windows)]` OS-thread spawn reached from a unit-tested fn RUNS on the Windows job
+  - 682: A fix in `#[cfg(windows)]` code still gets its RED
+  - 689: Proving a wait PUMPS the thread's window messages, with no window
+  - 699: An engine test must not count the test pipeline's replies (release 0.68.0 blockers).
+  - 712: Never key a "stale event" check on a tokio task id.
+  - 717: A "nothing was sent while X" test must use a NEW value.
+- 722: Doc-comment lists: blank `//!`/`///` line before the paragraph that follows
+- 748: A long-lived `JoinSet` must be JOINED, not only spawned and aborted (#219)
+- 762: Format BEFORE every commit, RED commits included
+- 772: Staying under the 1000-line cap when adding a big trait method (#203)
+- 788: `use super::*` in a `#[path]` test submodule: import what the test uses explicitly
+- 799: RED for a REFACTOR (not just a wrong constant) — #203
+  - 813: A LOCK-SCOPE refactor uses the same pattern (#147 r11, `sp-ndi/handle_table.rs`).
+  - 828: A RED for a new state machine or a restructure (#217 addendum 3, three rounds).
+  - 856: A RED whose new tests call a CHANGED signature (#215 review rounds 3–5).
+  - 872: A fix that moves a threshold which existing tests pin, or adds a field to a status struct that tests compare as a literal (#210 part 2).
+  - 883: A fix that replaces a field the tests read (#223).
+  - 893: When a production output's picture size becomes fixed, tests that named a boundary's owner by the wire size go blind (#223).
+  - 899: When the fix makes a parameter DEAD (it removes, not adds, an input) — RED → GREEN → refactor (#224).
+  - 908: Changing what a shared counter means (#224 review rounds 1–2).
+  - 917: `cargo fmt` can take minutes on a loaded box.
+  - 923: A RED for a wire-protocol feature runs against the OLD code (#221 L2).
+  - 945: `cargo mutants --in-diff <range> --list` compiles nothing (#215).
+    - 949: In a worktree lane, and after merging origin/dev into it
+    - 961: Give a review dispatch the merged base SHA, not `origin/dev`
+    - 966: The worktree Bash guard refuses `cd <wt> && python3 - <<EOF` edits
+    - 982: A recursive grep over the repo's `.claude` dir trips the credential-store hook
+    - 988: The worktree guard also refuses any command that NAMES `.git`
+    - 996: A fast killer test helps only if it RUNS early
+    - 1005: A test's own wait must end well under the mutant's timeout
+    - 1009: Run the local diff gate in shards from a worktree lane
+    - 1021: A large diff's local gate: filter the per-mutant tests
+    - 1029: A new `PacingStats` field must read its `Default` until the pacer's first emit
+    - 1034: An in-process lock serializes nothing under nextest
+    - 1054: A NEW file is missing from `git diff <base>` until git tracks it
+    - 1058: cargo-mutants 27 turns `|=` only into `&=`, not `^=`.
+    - 1059: It turns a match guard into `true` / `false`, and `==` into `!=`.
+    - 1060: `a && b && c` parses as `(a && b) && c`, so its two `&&`→`||` mutants are `(a || b) && c` and `(a && b) || c` — never `a || (b && c)`.
+    - 1063: It generates NO mutant inside a macro's arguments (#144): `format!("key {} of {total}", key_index + 1)` lists no `+` mutant, and neither…
+    - 1068: It generates NO mutant for a plain assignment (`self.flag = false;`) or for an `if` condition that is a bare variable (`if…
+    - 1074: The same holds for a CALL STATEMENT whose result is discarded (`self.finish_push("hide_title_now", result);`): no mutant, so pin its effect…
+    - 1086: **Resuming a stopped lane** (#279 P3a, 19.10.2026): its scratch dir (`lane-<n>/edits/`) may hold anchor-asserted edit scripts written but…
+    - 1091: A comment added INSIDE a fn body puts that whole fn in the diff's list
+    - 1098: It never SWAPS a method or a field for its sibling (`pop_front` ↔ `pop_back`, `front()` ↔ `back()`, `first` ↔ `last`) — #221 review round…
+    - 1104: A ring of N slots is tested with N distinct values in turn
+    - 1111: A branch whose ONLY effect is a log line survives the gate
+    - 1121: A timing pin at ONE phase can be phase-lucky
+    - 1129: A clamp or a cap's bound is visible only where it BINDS
+    - 1136: A match GUARD that is always true where it sits (`ShowTitle { .. } if self.recovery_sent_this_step` when the step has always fired an event…
+    - 1142: A mutation that cannot compile (`&&`→`||` inside a let-chain) is "unviable": it costs a build but cannot fail the gate.
+    - 1144: A binary op inside a `const` initializer IS mutated
+    - 1152: `(at - plane) % ds` where `plane` is a multiple of `ds` (a plane or row edge): the `-`→`+` mutant gives the SAME remainder, so it is…
+    - 1157: The same trap inside a modular difference (#251, `compose_offset`): `(a % p + p - b % p) % p` lists `a % p` → `a + p`, and the outer `% p`…
+    - 1164: Key the harness by `line:col`, not by hand-named switches (#233 lane 2).
+    - 1173: A Python mutation harness for a pure kernel (#215 addendum 3).
+    - 1183: Two levels that both chunk the same run make the inner index always 0
+    - 1190: A new early return in front of pinned comparisons can silently orphan their killers
+    - 1200: A tightened gate in FRONT of another one makes that one's test vacuous
+    - 1215: A HANG fails the gate exactly like a survivor
+  - 1253: `tokio::select!` drops the branch futures before a handler runs
+- 1259: Untrusted input never goes through `serde_json::Value`'s own `Deserialize` (#221 L2b review)
+- 1278: Binary test fixtures: byte-string literals, not long hex strings (#221 L2b)
+- 1288: `-D warnings` rejects `temporary.as_ptr()` in tests — bind the value first (#203 r2b)
+- 1299: Diff-scoped mutation gate runs PER PACKAGE — a `test_util` accessor needs a test in ITS OWN crate (#203)
+- 1311: Diff-scoped mutation gate: a new `pub fn` reachable only from `#[cfg(windows)]` needs a direct Linux test (#203)
+- 1380: Inserting a `mod` before a `#[cfg(test)]` test module STEALS the gate (#192 r5)
+- 1395: An HTTP handler test goes through the real router, never a copy of its SQL (#144)
+- 1403: A cross-crate test-only helper must be `#[doc(hidden)] pub`, NOT `#[cfg(test)]` (#203 2b)
+- 1415: Testing a process-global static pool shared across a whole test binary (#203 2b)
+- 1442: A test-only serial lock held across `.await` must be a `tokio::sync::Mutex` (#184 G2 + G0.1, twice in one night)
+- 1454: Which windows-sys feature a Win32 call needs: read the crate source (#210 part 2)
+- 1487: Scripted edits after `cargo fmt`: assert the anchor, never a silent `str.replace` (#212)
+- 1517: "Never blocks / never waits" tests: gates and thread names, never wall-time thresholds (#212 follow-up)
+  - 1524: **Prove WHERE a call ran.** Have the mock record `thread::current().name()` per call and assert…
+  - 1528: Prove the caller does not WAIT.
+  - 1532: An awaited `mpsc` send to a queue that drains only while a peer is connected (cg OBS's command queue) is a stall
+  - 1540: A held call proves only what happened BEFORE it
+  - 1548: Use "must NOT happen yet" windows only in the safe direction.
+  - 1551: Pace virtual time for loop tests.
+  - 1554: On a paused clock a helper's OWN timeout is a timer too
+  - 1559: A production bound a wire test must never reach is a parameter
+  - 1565: A spin / wait loop on a real clock: witness each step, never time it
+  - 1579: **FFI lock scope** (`mutants::skip` code that needs a runtime).
+  - 1585: A value published by another thread is read only after waiting for THIS event's value
+  - 1588: A server-side deadline is tested with a WITNESS, not a sleep window
+- 1603: A test that asks whether a process-wide wake-up was rung: count it per thread (#392 review)
+- 1613: A log-capture test: never the only registered dispatcher (#229 review round 14)
+- 1629: A paused-clock test that awaits SQLite: hold auto-advance off (#229)
+- 1663: Mutants of one sp-server area in minutes: a small crate of its own (#364)
 
 <!-- rules-split aad97afd 3d19003d 9ce6bc9e d48eb1f0 c5fc4aa7 447037a4 618a4a11 275cc0aa 773aa23c cc976d19 ace8df74 e115e6bb 7b97faa8 2d845f73 7c4ccec4 76a5c1f2 0ec8dc76 -->
 

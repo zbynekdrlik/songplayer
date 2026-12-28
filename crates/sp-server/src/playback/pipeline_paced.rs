@@ -22,8 +22,8 @@ use crate::playback::media::Media;
 use crate::playback::ndi_health::PlaybackStateLabel;
 use crate::playback::paced_output::{InstalledBus, PacedFeed, PipelineOutput, SharedHandoff};
 use crate::playback::paced_producer::{
-    DecodeProducer, LATE_POLL, Next, QueuedFrame, fades_its_picture, picture_is_late, play_from,
-    preroll_is_over, start_song,
+    DecodeProducer, LATE_POLL, Next, QueuedFrame, picture_is_late, play_from, preroll_is_over,
+    start_song,
 };
 use crate::playback::pacer::{
     Pacer, PrerollGate, ServiceOutcome, Standby, StandbyBlack, open_paced_decoder, plan_sleep_100ns,
@@ -156,8 +156,8 @@ pub(crate) fn sleep_to_boundary(pacer: &Pacer, until_100ns: i64) {
 /// [`DecodeProducer`] (`paced_producer.rs`, Linux-tested) — off the
 /// time-critical emit/submit path (`preview.md`). Exits on a Stop from the
 /// consumer, dropping the decoder on this thread. #223 S3b: the reader opens in
-/// `mode` (`video_hw_decode`'s as applied when the song opens, or #279 P3a
-/// GPU-resident on the pipeline's producer: `gpu_resident::PipelineGpu`);
+/// `mode` (#279: GPU-resident on the pipeline's producer,
+/// `gpu_resident::PipelineGpu`, or software);
 /// #282: under the decode cap applied then (`max_resolution`), so a picture
 /// larger than the cap's box is decoded scaled.
 #[cfg_attr(test, mutants::skip)]
@@ -175,9 +175,8 @@ fn run_decode_producer(
 ) {
     use sp_decoder::MediaFoundationVideoReader;
 
-    // #223 S3b: a change of the mode applies from the next song. The reader
-    // falls back to software on its own (WARN).
-    // #282: the decode cap too (a refused scaled open plays unscaled, WARN).
+    // #282: a change of the decode cap applies from the next song (a refused
+    // scaled open plays unscaled, WARN).
     let decode = crate::playback::video_decode::global();
     let cap = Some(decode.max_height());
     // #279 P3a: the producer's ring, for the song's INFO line.
@@ -522,8 +521,6 @@ pub(crate) fn decode_and_send_paced(
     // item with nothing on the wall to crossfade from fades in from black,
     // its first pictures darkened by the producer.
     let from_black_ms = pacer.arm_switch(&start.1);
-    // #279 P3a: GPU-resident when `video_decode` = gpu takes effect.
-    // #376 / #392: an item whose pictures fade needs them in RAM.
     let page = |feed: &Arc<Feed>| PageInput {
         feed: feed.clone(),
         start_ms: start.0.unwrap_or(0),
@@ -533,11 +530,9 @@ pub(crate) fn decode_and_send_paced(
     };
     let producer = match media {
         Media::Files { video, audio } => {
-            let mode = if fades_its_picture(&start.1, from_black_ms) {
-                crate::playback::video_decode::global().mode()
-            } else {
-                output.gpu().song_mode()
-            };
+            // #279: on the graphics card whatever the item does (its fade
+            // travels with its pictures, `Held::at_gain`).
+            let mode = output.gpu().song_mode();
             let song = SongInput {
                 video_path: video,
                 audio_path: audio,

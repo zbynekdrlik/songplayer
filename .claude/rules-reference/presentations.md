@@ -254,24 +254,24 @@ file twice plays two parts. A picture has none of them.
   on the position, never on an event: no new fade-in at a resume or a seek.
   It ends at the end point, else at the later of sound and picture. A range
   shorter than both fades gives each half. Played from before the start
-  point there is no fade-in (it would dip). The picture is scaled
-  (`nv12_fade`, towards Y 16 / UV 128) on the producer thread,
-  so the canvas, the blend, MAX, the preview and a program transition take
-  an ordinary picture. #388 review item 2 (ROZHODNUTÉ on #388): the
-  darkened copy carries its gain (`SharedFrame::faded`, the weight
-  `sp_decoder::fade_weight` gave it), so every output fades the WHOLE
-  canvas to black with it, bars included (Spout: `Nv12Picture::gain_q8`
-  into `Composition::clear_alpha`; NDI: `Cover::faded`): a pillarboxed
+  point there is no fade-in (it would dip). The producer sets the fade on
+  each picture (`Held::at_gain`): a picture in RAM is scaled
+  (`nv12_fade`, towards Y 16 / UV 128) into a copy that carries its gain
+  (`SharedFrame::faded`, the weight `sp_decoder::fade_weight` gave it, #388
+  review item 2); a picture on the graphics card carries the gain alone
+  (`GpuFrame::into_faded`, #279 P5) and the compositor applies it
+  (`gpu-max.md`), so an item with a fade decodes on the card like any
+  other. Either way every output fades the WHOLE
+  picture to black with it, bars included
+  (`Composition::clear_alpha`): a pillarboxed
   photo fading out never leaves an opaque black box over transparent
   bars; at the fade's end the frame is the standby black. A fade in from
   black (#392) carries it the same way. Pinned:
   `paced_producer_tests_from_black.rs::a_darkened_picture_carries_the_gain_it_was_darkened_at`,
-  `program_output_tests_fhd.rs::a_faded_4_by_3_picture_fades_its_bars_in_black_on_ndi`.
+  `paced_producer_tests_gpu.rs::an_item_s_ring_frames_carry_the_fade_its_ram_pictures_have`,
+  sp-gpu `composition_tests.rs`.
   The producer holds the WHOLE picture and fades a copy per step, so one that stands goes through a fade either way. Measured on dev1 (Ryzen 7 5800X): 0.18 ms for a
   1080p picture, 0.78 ms for 4K, only inside the fades.
-- **`video_decode` = gpu:** an item with a fade opens in the base mode
-  (`video_hw_decode`): a ring frame has no bytes to scale. Fade 0 stays
-  GPU-resident.
 - **A cut sound** (a seek, a resume, an end point) fades over 10 ms at least
   (`EDGE_FADE_MS`), also with fade 0: a step in the middle of a tone clicks.
   At an end point the decoder does it; where a sound STARTS the pacer does
@@ -341,8 +341,8 @@ file twice plays two parts. A picture has none of them.
   (`SplitSyncedDecoder::place`), the producer marks every picture with it
   (`to_paced_frame_as(.., place)` → `SharedFrame::placed` /
   `GpuFrame::into_placed`, a faded copy keeps it), and every output places
-  it the same: MAX and the FHD Spout target (`gpu-max.md`), the CPU canvas
-  (`FitPlan::placed`, `program-bus.md`), so NDI's GPU readback too. `fill`
+  it the same: MAX and the FHD Spout target (`gpu-max.md`), so NDI's
+  readback of the FHD target too. `fill`
   covers the target with the overflow cut off evenly (no bar, alpha 255),
   `stretch` covers it whole with the aspect not kept, `fit` = the whole
   picture with transparent bars (#388). A presentation VIDEO was MAX-filled
@@ -354,10 +354,7 @@ file twice plays two parts. A picture has none of them.
   from the one in force; it applies from the item's NEXT start (a tap, the
   advance, Previous): a picture on the wall, a paused or a looping item
   keeps its mode until then, as a trim (the row's note
-  `PLACE_NEXT_PLAY_SK` after a save). The canvas and the compositor crop
-  by ONE geometry: `program_transition_tests_place.rs`
-  `the_canvas_crops_a_filled_picture_where_the_compositor_does` (the
-  canvas's taps vs the layer's `uv_rect`, 2/256 px). Tests: sp-core `fit_tests_place.rs`,
+  `PLACE_NEXT_PLAY_SK` after a save). Tests: sp-core `fit_tests_place.rs`,
   `api/presentations_tests_fit.rs`, `db/mod_tests_v53.rs`, the producer's
   `an_item_s_pictures_carry_its_mode_photo_or_video` /
   `an_item_s_ring_frames_carry_its_mode`, the decoder's
@@ -387,8 +384,7 @@ file twice plays two parts. A picture has none of them.
   compositor places a `Fit` picture by `aspect_fit` on every target: the
   photo keeps its old geometry on the wall (a portrait photo pillarboxed,
   never cropped), its bars now transparent. A song keeps MAX's fill. An
-  item decoded on the GPU (`video_decode` = gpu, off by default, never on
-  PP) is a ring frame placed the same (`GpuFrame::into_placed`, review item
+  item decoded on the GPU is a ring frame placed the same (`GpuFrame::into_placed`, review item
   1). Pinned: `paced_producer_tests_trim.rs::an_item_s_pictures_carry_its_mode_photo_or_video`,
   `frame_buf` `only_an_item_s_picture_carries_its_mode`,
   `program_max_tests.rs::a_picture_is_the_jobs_own_frame_and_layout`,
@@ -452,18 +448,15 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   (never a picture from before a black: a stop, the last item, an expired
   bridge, review round 1); the pre-roll holds that picture instead of the black, and
   `emit_shown` blends each boundary's picture under it through the #251
-  `FrameBlend` (`PacedSink::emit_blended` → the canvas fade, MAX's two
+  `FrameBlend` (`PacedSink::emit_blended` → the compositor's two
   quads) at `cross_weight_q8(boundary − the item's first boundary, fade)`:
   255 falling to 0. The weight runs on the BOUNDARY, never the picture's
   pts (an old 2 h photo has one picture a second). A picture of another
   size or stride crossfades too (#392, SNV walk 15.12.2026: a 1920×1080
   photo into a 1280×720 video cut to the video's dark first picture):
-  `FrameBlend` carries the blended picture's own layout, the canvas fits
-  each side on its own and MAX draws each at its own place
-  (`pacer_crossfade_tests.rs`
+  `FrameBlend` carries the blended picture's own layout and the
+  compositor draws each side at its own place (`pacer_crossfade_tests.rs`
   `no_slideshow_and_a_seek_cut_and_another_size_crossfades`,
-  `program_output_tests_fhd.rs`
-  `a_pair_blended_toward_a_picture_of_another_size_fits_it_on_its_own`,
   `program_output_tests_max.rs`
   `a_blend_toward_a_picture_of_another_size_offers_it_in_its_own_layout`;
   #251's next-frame blend keeps its same-size rule); a seek forgets both; `arm_crossfade(0)` holds a bridge and
@@ -511,9 +504,8 @@ automatic advance, a time per photo (5 s), a fade between photos (1 s), loop.
   (a crossfade, a cut, a song). `pipeline_paced` arms the switch BEFORE it
   spawns the producer and hands it the length:
   `DecodeProducer::fading_in_from_black` darkens the item's pictures over
-  it from where the item starts (`nv12_fade`, the darker of it and the
-  item's own fade-in, the sound untouched, a seek forgets it), and such an
-  item decodes into RAM (`paced_producer::fades_its_picture`). Darkened
+  it from where the item starts (`Held::at_gain`, the darker of it and the
+  item's own fade-in, the sound untouched, a seek forgets it). Darkened
   pictures, never a pacer blend toward the black: inside a program
   transition window (a tap right after "Na program") the bus's Mix takes
   the sources' plain pictures and MAX's Fade has one weight, so a blend

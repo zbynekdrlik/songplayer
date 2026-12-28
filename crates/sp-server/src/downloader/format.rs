@@ -29,10 +29,7 @@
 //! alone would let 4K60 through the 1440 tier. A 4K30/60 video lands at
 //! 1440 rows, as before S10b.
 
-use sp_core::config::{
-    DEFAULT_MAX_RESOLUTION, DEFAULT_MAX_RESOLUTION_SOFTWARE, SETTING_MAX_RESOLUTION,
-    SETTING_VIDEO_HW_DECODE, video_hw_decode,
-};
+use sp_core::config::{DEFAULT_MAX_RESOLUTION, SETTING_MAX_RESOLUTION};
 
 /// The lowest cap a download takes.
 pub const MIN_RESOLUTION: u32 = 480;
@@ -77,31 +74,20 @@ pub(crate) fn format_spec(cap: u32) -> String {
 
 /// The cap of a download from the stored `max_resolution`: a whole number,
 /// clamped to [`MIN_RESOLUTION`]..=[`MAX_RESOLUTION`]; unset or unreadable
-/// is [`DEFAULT_MAX_RESOLUTION`] while hardware video decode is on, else
-/// [`DEFAULT_MAX_RESOLUTION_SOFTWARE`] (#223 S10b, comment 6102693285).
-pub(crate) fn max_resolution(raw: Option<&str>, hw_decode: bool) -> u32 {
-    let default = if hw_decode {
-        DEFAULT_MAX_RESOLUTION
-    } else {
-        DEFAULT_MAX_RESOLUTION_SOFTWARE
-    };
+/// is [`DEFAULT_MAX_RESOLUTION`].
+pub(crate) fn max_resolution(raw: Option<&str>) -> u32 {
     raw.and_then(|value| value.trim().parse::<u32>().ok())
-        .map_or(default, |height| {
+        .map_or(DEFAULT_MAX_RESOLUTION, |height| {
             height.clamp(MIN_RESOLUTION, MAX_RESOLUTION)
         })
 }
 
-/// The cap a download takes now: the stored `max_resolution` and
-/// `video_hw_decode` ([`max_resolution`]). A setting that cannot be read
-/// counts as unset (hardware decode then off, the producer's own rule).
-/// The download and the YouTube probe both read it here.
+/// The cap a download takes now: the stored `max_resolution`
+/// ([`max_resolution`]); one that cannot be read counts as unset. The
+/// download and the YouTube probe both read it here.
 pub(crate) async fn live_cap(pool: &sqlx::SqlitePool) -> u32 {
     let stored = crate::db::models::get_setting(pool, SETTING_MAX_RESOLUTION).await;
-    let hw = crate::db::models::get_setting(pool, SETTING_VIDEO_HW_DECODE).await;
-    max_resolution(
-        stored.ok().flatten().as_deref(),
-        video_hw_decode(hw.ok().flatten().as_deref()),
-    )
+    max_resolution(stored.ok().flatten().as_deref())
 }
 
 /// A settings PATCH value of `key`: `max_resolution` takes "" (back to the
@@ -120,8 +106,7 @@ pub(crate) fn checked(key: &str, value: &str) -> Result<String, String> {
         Ok(height) if (MIN_RESOLUTION..=MAX_RESOLUTION).contains(&height) => Ok(height.to_string()),
         _ => Err(format!(
             "{SETTING_MAX_RESOLUTION} must be a whole number of pixels from {MIN_RESOLUTION} to \
-             {MAX_RESOLUTION}, or empty for the default ({DEFAULT_MAX_RESOLUTION} with hardware \
-             video decode, else {DEFAULT_MAX_RESOLUTION_SOFTWARE})"
+             {MAX_RESOLUTION}, or empty for the default ({DEFAULT_MAX_RESOLUTION})"
         )),
     }
 }

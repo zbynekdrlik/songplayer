@@ -100,55 +100,38 @@ fn h264_is_only_ever_asked_over_hls() {
     }
 }
 
-/// #223 S10b: unset or unreadable = 2160 with hardware decode, 1440
-/// without; a stored cap wins either way (comment 6102693285).
+/// Unset or unreadable = 2160; a stored cap is clamped.
 #[test]
-fn the_cap_is_the_setting_clamped_or_the_decode_paths_default() {
+fn the_cap_is_the_setting_clamped_or_2160() {
     for raw in [None, Some(""), Some("abc")] {
-        assert_eq!(max_resolution(raw, true), 2160, "{raw:?}");
-        assert_eq!(max_resolution(raw, false), 1440, "{raw:?}");
+        assert_eq!(max_resolution(raw), 2160, "{raw:?}");
     }
-    for hw in [true, false] {
-        assert_eq!(max_resolution(Some("2160"), hw), 2160);
-        assert_eq!(max_resolution(Some(" 1080 "), hw), 1080);
-        assert_eq!(max_resolution(Some("4320"), hw), 2160);
-        assert_eq!(max_resolution(Some("100"), hw), 480);
-        assert_eq!(max_resolution(Some("480"), hw), 480);
-    }
+    assert_eq!(max_resolution(Some("2160")), 2160);
+    assert_eq!(max_resolution(Some(" 1080 ")), 1080);
+    assert_eq!(max_resolution(Some("4320")), 2160);
+    assert_eq!(max_resolution(Some("100")), 480);
+    assert_eq!(max_resolution(Some("480")), 480);
 }
 
-/// The download's and the probe's cap read from the database: both
-/// settings, each read as `max_resolution` reads it.
+/// The download's and the probe's cap read from the database. #279 P5: songs
+/// always decode on the graphics card, so nothing stored = 2160.
 #[tokio::test]
-async fn the_live_cap_follows_the_stored_settings() {
+async fn the_live_cap_follows_the_stored_setting() {
     let pool = crate::db::create_memory_pool().await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
-    let set = |key: &'static str, value: &'static str| {
+    let set = |value: &'static str| {
         let pool = pool.clone();
         async move {
-            crate::db::models::set_setting(&pool, key, value)
+            crate::db::models::set_setting(&pool, "max_resolution", value)
                 .await
                 .unwrap()
         }
     };
-    assert_eq!(
-        live_cap(&pool).await,
-        1440,
-        "nothing stored: hardware decode off"
-    );
-    set("video_hw_decode", "true").await;
-    assert_eq!(live_cap(&pool).await, 2160);
-    set("max_resolution", "1080").await;
+    assert_eq!(live_cap(&pool).await, 2160, "nothing stored");
+    set("1080").await;
     assert_eq!(live_cap(&pool).await, 1080, "a stored cap wins");
-    set("video_hw_decode", "false").await;
-    set("max_resolution", "2160").await;
-    assert_eq!(
-        live_cap(&pool).await,
-        2160,
-        "a stored cap wins with decode off too"
-    );
-    set("max_resolution", "").await;
-    assert_eq!(live_cap(&pool).await, 1440);
+    set("").await;
+    assert_eq!(live_cap(&pool).await, 2160, "back to automatic");
 }
 
 #[test]

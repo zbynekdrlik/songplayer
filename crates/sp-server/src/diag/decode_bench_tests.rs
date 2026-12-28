@@ -644,10 +644,10 @@ fn the_end_log_line_names_the_stats_and_the_gate() {
 // The decode path (#223 S3b)
 // ---------------------------------------------------------------------------
 
-/// What a `"hw": true` run on the box's RTX reports.
+/// What a `"resident": true` run on the box's RTX reports, its ring aside.
 fn on_the_gpu() -> DecodeFacts {
     DecodeFacts {
-        mode: BenchMode::Hardware,
+        mode: BenchMode::Resident,
         path: Some(DecodePath::Hardware),
         path_changes: 0,
         adapter: Some("NVIDIA GeForce RTX 3070 Ti".to_string()),
@@ -659,24 +659,24 @@ fn on_the_gpu() -> DecodeFacts {
 }
 
 #[test]
-fn a_software_run_reports_no_hardware_request() {
+fn a_software_run_reports_no_gpu_resident_run() {
     let report = clean_report();
-    assert!(!report.hw_requested);
+    assert!(!report.gpu_resident);
     assert_eq!(report.decode_path, None, "before the reader said");
     let report = report.with_decode(DecodeFacts {
         path: Some(DecodePath::Software),
         ..DecodeFacts::default()
     });
-    assert!(!report.hw_requested);
+    assert!(!report.gpu_resident);
     assert_eq!(report.decode_path, Some("software"));
     assert_eq!(report.adapter, None);
     assert_eq!(report.hw_fallback, None);
 }
 
 #[test]
-fn a_hardware_run_on_the_gpu_names_its_adapter() {
+fn a_resident_run_on_the_gpu_names_its_adapter() {
     let report = clean_report().with_decode(on_the_gpu());
-    assert!(report.hw_requested);
+    assert!(report.gpu_resident);
     assert_eq!(report.decode_path, Some("hardware"));
     assert_eq!(
         report.adapter.as_deref(),
@@ -689,13 +689,13 @@ fn a_hardware_run_on_the_gpu_names_its_adapter() {
 }
 
 #[test]
-fn a_hardware_run_that_decoded_in_software_names_no_adapter() {
+fn a_resident_run_that_decoded_in_software_names_no_adapter() {
     // Media Foundation's decoder fell back on its own on the GPU's device.
     let silent = clean_report().with_decode(DecodeFacts {
         path: Some(DecodePath::Software),
         ..on_the_gpu()
     });
-    assert!(silent.hw_requested);
+    assert!(silent.gpu_resident);
     assert_eq!(silent.decode_path, Some("software"));
     assert_eq!(silent.adapter, None, "it did not decode on that adapter");
     // A mid-stream fall back: the adapter it left, and why; the run mixed
@@ -715,13 +715,13 @@ fn a_hardware_run_that_decoded_in_software_names_no_adapter() {
 }
 
 #[test]
-fn a_hardware_run_with_no_picture_has_no_path() {
+fn a_resident_run_with_no_picture_has_no_path() {
     let report = BenchReport::open_failed("x.mp4", "open: no video".to_string(), 3, None)
         .with_decode(DecodeFacts {
-            mode: BenchMode::Hardware,
+            mode: BenchMode::Resident,
             ..DecodeFacts::default()
         });
-    assert!(report.hw_requested);
+    assert!(report.gpu_resident);
     assert_eq!(report.decode_path, None);
     assert_eq!(report.adapter, None);
     assert!(report.failed(), "still the open's 500");
@@ -730,19 +730,19 @@ fn a_hardware_run_with_no_picture_has_no_path() {
 #[test]
 fn the_decode_path_serializes_to_the_documented_json() {
     let json = serde_json::to_value(clean_report().with_decode(on_the_gpu())).unwrap();
-    assert_eq!(json["hw_requested"], true);
+    assert_eq!(json["gpu_resident"], true);
     assert_eq!(json["decode_path"], "hardware");
     assert_eq!(json["adapter"], "NVIDIA GeForce RTX 3070 Ti");
     assert!(json["hw_fallback"].is_null());
     assert_eq!(json["path_changes"], 0);
     let json = serde_json::to_value(clean_report()).unwrap();
-    assert_eq!(json["hw_requested"], false);
+    assert_eq!(json["gpu_resident"], false);
     assert!(json["decode_path"].is_null());
     assert!(json["adapter"].is_null());
 }
 
 #[test]
-fn a_hardware_runs_end_line_names_its_path() {
+fn a_resident_runs_end_line_names_its_path() {
     // A software run's line stays the S0 baseline's (the test above).
     assert_eq!(
         clean_report().with_decode(on_the_gpu()).summary(),
@@ -750,12 +750,12 @@ fn a_hardware_runs_end_line_names_its_path() {
          wall_ms=15000 ended=TimeLimit \
          mean_us=16683 p50_us=16366 p99_us=17000 max_us=17000 \
          frame_period_us=33367 mean_over_half_period=false \
-         hw=requested decode_path=hardware path_changes=0 adapter=NVIDIA GeForce RTX 3070 Ti \
-         hw_fallback=-"
+         gpu_resident decode_path=hardware path_changes=0 adapter=NVIDIA GeForce RTX 3070 Ti \
+         hw_fallback=- ring=-"
     );
     let failed = BenchReport::open_failed("x.mp4", "open: no video".to_string(), 3, None)
         .with_decode(DecodeFacts {
-            mode: BenchMode::Hardware,
+            mode: BenchMode::Resident,
             fallback: Some("open: no video device".to_string()),
             ..DecodeFacts::default()
         });
@@ -763,8 +763,8 @@ fn a_hardware_runs_end_line_names_its_path() {
         failed.summary(),
         "file=x.mp4 0x0 codec=? fps=? open_ms=3 frames=0 wall_ms=0 ended=Error \
          mean_us=0 p50_us=0 p99_us=0 max_us=0 budget=unknown \
-         hw=requested decode_path=? path_changes=0 adapter=- \
-         hw_fallback=open: no video device \
+         gpu_resident decode_path=? path_changes=0 adapter=- \
+         hw_fallback=open: no video device ring=- \
          error=open: no video"
     );
 }
@@ -825,7 +825,7 @@ fn a_scaled_run_names_its_cap_and_the_streams_own_size() {
     assert!(
         scaled
             .summary()
-            .ends_with(" hw_fallback=- scaled_from=3840x2160 max_height=1080"),
+            .ends_with(" hw_fallback=- ring=- scaled_from=3840x2160 max_height=1080"),
         "{}",
         scaled.summary()
     );
@@ -834,7 +834,7 @@ fn a_scaled_run_names_its_cap_and_the_streams_own_size() {
     assert_eq!(json["max_height"], 2160);
     assert!(json["scaled_from"].is_null());
     assert!(
-        unscaled.summary().ends_with(" hw_fallback=-"),
+        unscaled.summary().ends_with(" hw_fallback=- ring=-"),
         "an unscaled run's line is unchanged: {}",
         unscaled.summary()
     );

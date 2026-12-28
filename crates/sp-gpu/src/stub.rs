@@ -3,7 +3,7 @@
 //! the Windows API (`new`, `with_size`, `new_warp`, `compose`, `read_back`,
 //! `adapter`, `size`, #251 step 2's `add_target` / `remove_target` /
 //! `target_size` / `draw_us` / `read_back_target`, #279 P1a's
-//! `enable_uyvy` / `disable_uyvy` / `read_uyvy`; the sender's `new`,
+//! `enable_uyvy` / `read_uyvy`; the sender's `new`,
 //! `new_fhd`, `for_target`, `send`, `size`, `name`, `registration`; the
 //! registry readers), so a cross-platform caller
 //! compiles everywhere. The Direct3D accessors (`device`, `render_target`,
@@ -118,13 +118,6 @@ impl Compositor {
     /// `compose`.
     #[cfg_attr(test, mutants::skip)]
     pub fn enable_uyvy(&mut self, _target: TargetId) -> Result<(), GpuError> {
-        match self.0 {}
-    }
-
-    /// #279 P1a. Never runs (no value exists). `mutants::skip`: as
-    /// `compose`.
-    #[cfg_attr(test, mutants::skip)]
-    pub fn disable_uyvy(&mut self) -> bool {
         match self.0 {}
     }
 
@@ -313,18 +306,6 @@ impl ProducerGpu {
     /// Never runs (no value exists). `mutants::skip`: as `adapter`.
     #[cfg_attr(test, mutants::skip)]
     pub fn ring_dead(&self) -> bool {
-        match self.0 {}
-    }
-
-    /// Never runs (no value exists). `mutants::skip`: as `adapter`.
-    #[cfg_attr(test, mutants::skip)]
-    pub fn retire(&self) {
-        match self.0 {}
-    }
-
-    /// Never runs (no value exists). `mutants::skip`: as `adapter`.
-    #[cfg_attr(test, mutants::skip)]
-    pub fn retired(&self) -> bool {
         match self.0 {}
     }
 }

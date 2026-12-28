@@ -62,7 +62,7 @@ fn tone(k: usize, hz: f64, amplitude: f32) -> AudioFrame {
     }
 }
 
-/// Source `pid`'s pair for boundary `k`: a 2×2 picture (the test canvas)
+/// Source `pid`'s pair for boundary `k`: a 2×2 picture
 /// and its tone, hot (over the limiter's ceiling) where the script says.
 fn pair(pid: i64, k: usize) -> SubmitJob {
     let (hz, hot) = if pid == SRC_A {
@@ -196,6 +196,7 @@ fn the_sender_alone_gives_the_pinned_audio() {
     let mut all = Vec::new();
     for job in jobs {
         out.submit(job);
+        out.send_held_now();
         all.push(heard(&vban, &backend));
     }
     assert_eq!(all.len(), PIN_BOUNDARIES, "every boundary served once");
@@ -246,6 +247,7 @@ fn the_audio_side_on_its_own_gives_the_pinned_audio() {
                 assert!(source.audio.is_empty(), "the job's audio was moved out");
             }
             out.submit(job);
+            out.send_held_now();
             all.push(heard(&vban, &backend));
         }
     });
@@ -273,12 +275,14 @@ fn a_block_missing_from_the_line_is_the_silence_on_ndi() {
     let _lost = take_audio(&mut job);
     line.push(side.process(take_audio(&mut next), &|| 0));
     out.submit(job);
+    out.send_held_now();
     assert!(
         backend.last_audio_planar().iter().all(|&s| s == 0.0),
         "the silence"
     );
     assert_eq!(backend.last_audio_planar().len(), 3200);
     out.submit(next);
+    out.send_held_now();
     assert!(
         backend.last_audio_planar().iter().any(|&s| s != 0.0),
         "its own block"
@@ -330,6 +334,9 @@ fn a_job_ahead_is_held_to_its_stamp_before_its_ndi_submit() {
     let mut out = ProgramOutput::new(sender, 2, 2)
         .with_audio_line(line.clone())
         .with_video_clock(Box::new(clock));
+    let mut before = ProgramJob::Source(pair(SRC_A, 2));
+    line.push(side.process(take_audio(&mut before), &|| 0));
+    out.serve(before, Some(SRC_A), || b(2));
     let mut job = ProgramJob::Source(pair(SRC_A, 3));
     let block = side.process(take_audio(&mut job), &|| 0);
     let sent_block = block.audio.as_ref().unwrap()[0].data.clone();
@@ -348,9 +355,10 @@ fn a_job_ahead_is_held_to_its_stamp_before_its_ndi_submit() {
     assert_eq!(
         held,
         Some((std::time::Duration::from_millis(30), 0)),
-        "held 30 ms to its stamp, before any NDI send"
+        "held 30 ms to its stamp, before the NDI submit of its serve"
     );
     assert_eq!(marks.taken_100ns, b(3) + 40, "taken after the hold");
+    out.send_held_now();
     let ndi = backend.last_audio_planar();
     let left: Vec<f32> = sent_block.iter().step_by(2).copied().collect();
     assert_eq!(

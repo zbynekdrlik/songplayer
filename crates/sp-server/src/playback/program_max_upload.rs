@@ -181,8 +181,8 @@ pub fn tenth(x: f64) -> f64 {
 }
 
 /// #279 P3a: `GET /api/v1/program` → `gpu`: how the compositor drew the
-/// program's pictures. The rates cover the window above (read them with
-/// `max.state` `running`, or with NDI from the GPU); the counts run since
+/// program's pictures. The rates cover the window above (MAX on or
+/// off: the compositor always runs); the counts run since
 /// the start. A GPU-resident song on program reads `gpu_sides_per_s` at
 /// the program's rate (up to two per boundary for a song the pacer blends:
 /// a ring slot per side) and `cpu_sides_per_s` (and `max.upload_mb_s`) 0.

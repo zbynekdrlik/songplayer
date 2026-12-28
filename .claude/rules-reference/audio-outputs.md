@@ -32,8 +32,8 @@ stay, as relative balances.
   program's limiter. The fan-out (`AudioOutputs::offer`) keeps one stage
   per output id (a removed id's goes; a new output starts AT its gain), the
   NDI stage acts in `AudioSide::process` right after the outputs got their
-  copy, on `Limited::audio`, which the CPU canvas and the GPU readback NDI
-  paths both send.
+  copy, on `Limited::audio`, which NDI
+  sends.
   - 0 dB = the SAME `Arc` (passthrough: unity, no ramp, its limiter at
     rest), bit-identical by construction.
   - A change ramps linearly over `GAIN_RAMP_FRAMES` = 2400 (50 ms, the

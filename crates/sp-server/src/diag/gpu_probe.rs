@@ -23,7 +23,7 @@ use super::decode_bench::{BenchMode, BenchSlot};
 pub enum BenchAsk<'a> {
     /// `{"probe": true}`: the GPU capability probe.
     Probe,
-    /// `{"file", "seconds", "hw"?, "resident"?}`: a decode run.
+    /// `{"file", "seconds", "resident"?}`: a decode run.
     Decode {
         file: &'a str,
         seconds: u64,
@@ -32,27 +32,22 @@ pub enum BenchAsk<'a> {
 }
 
 /// The request's shape, or why it has none: a probe names no file, no
-/// seconds, no `hw` and no `resident`; a decode run names a file and its
-/// seconds, and at most one of `hw` / `resident` (#279 P3a: two modes).
+/// seconds and no `resident`; a decode run names a file and its seconds.
 pub fn ask(
     probe: bool,
     file: Option<&str>,
     seconds: Option<u64>,
-    hw: bool,
     resident: bool,
 ) -> Result<BenchAsk<'_>, &'static str> {
     if probe {
-        if file.is_some() || seconds.is_some() || hw || resident {
-            return Err("a probe takes no file, seconds, hw or resident");
+        if file.is_some() || seconds.is_some() || resident {
+            return Err("a probe takes no file, seconds or resident");
         }
         return Ok(BenchAsk::Probe);
     }
-    if hw && resident {
-        return Err("hw and resident are two modes: send one of them");
-    }
     match (file, seconds) {
         (Some(file), Some(seconds)) => {
-            let mode = BenchMode::of(hw, resident);
+            let mode = BenchMode::of(resident);
             Ok(BenchAsk::Decode {
                 file,
                 seconds,
