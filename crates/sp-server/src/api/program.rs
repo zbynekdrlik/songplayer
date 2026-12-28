@@ -125,7 +125,7 @@ pub struct ProgramResponse {
     /// #360: the notebook screen share (source `-3`).
     pub share: ShareStatus,
     pub max: MaxStatus,
-    /// #279 P1b: NDI `SP-program`'s source and its delay line; #403: its
+    /// #279 P1b: NDI `SP-program`'s delay line; #403: its
     /// audio's gain.
     pub ndi: NdiAnswer,
     /// #279 P3a: how the compositor drew the pictures (ring slots in place

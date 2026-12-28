@@ -75,7 +75,7 @@ The full text of this rule is in `.claude/rules-reference/rust-workspace.md`, wh
   - 567: A closure that returns an async method's future borrowing the closure's own argument is E0515
   - 573: A borrow returned from ONE branch lives for the whole function → E0502 on a later mutation of the same field
 - 582: A sweep test too slow for the mutation gate: census it, then sample (#381)
-- 598: A persistent worker pool with borrowed jobs (#223 follow-up, `playback/band_pool.rs`)
+- 598: A persistent worker pool with borrowed jobs (#223 follow-up; the pool left with the CPU picture path, #279 P5)
 - 628: Spawn order is not execution order — never order work by spawning it (#221)
 - 647: A unit test that hardcodes a PLATFORM-specific value fails on the Windows job (#189)
   - 659: A file's time or size read through `read_dir` can lag on NTFS

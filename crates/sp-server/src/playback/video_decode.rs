@@ -2,9 +2,8 @@
 //! #279).
 //!
 //! - Every song opens GPU-resident on its pipeline's producer
-//!   (`gpu_resident::PipelineGpu`), in software when it gets none, or (an
-//!   item whose picture fades) when its pictures must lie in RAM. There is
-//!   no setting for it (#279 P5).
+//!   (`gpu_resident::PipelineGpu`), in software when it gets none. There
+//!   is no setting for it (#279 P5).
 //! - The decode cap ([`DecodeCap`]) is `max_resolution` through the
 //!   download's own rule (`downloader::format::max_resolution`: automatic =
 //!   2160). It is applied before any pipeline opens a song ([`start`], from

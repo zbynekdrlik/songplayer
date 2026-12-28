@@ -146,9 +146,7 @@ the box.
 - The cap is the `max_resolution` setting, read at EVERY download (one INFO
   names it) and by the YouTube probe, both through `format::live_cap`:
   480..=2160; unset/unreadable = `DEFAULT_MAX_RESOLUTION` (2160, #223
-  S10b after G3) while the stored `video_hw_decode` is ON, else
-  `DEFAULT_MAX_RESOLUTION_SOFTWARE` (1440: software decodes 4K at 77–85 %
-  of the period), comment 6102693285. A stored cap wins either way. A
+  S10b after G3; every PC decodes on its graphics card, #279 P5). A
   settings PATCH refuses anything but 480..=2160 or "" (`format::checked`).
 - Check a selector change through the box's own yt-dlp and cookies before
   the push: `yt-dlp --cookies C:\ProgramData\SongPlayer\cookies.txt

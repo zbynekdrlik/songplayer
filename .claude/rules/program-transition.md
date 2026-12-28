@@ -10,11 +10,7 @@ paths:
   - "crates/sp-server/src/playback/engine_play.rs"
   - "crates/sp-server/src/playback/program_bus*.rs"
   - "crates/sp-server/src/playback/program_output*.rs"
-  - "crates/sp-server/src/playback/program_canvas*.rs"
   - "crates/sp-server/src/playback/pacer_tests_live.rs"
-  - "crates/sp-server/src/playback/nv12_fit.rs"
-  - "crates/sp-server/src/playback/nv12_mix*.rs"
-  - "crates/sp-server/src/playback/band_pool*.rs"
   - "crates/sp-server/src/api/program*.rs"
   - "sp-ui/src/components/program_control.rs"
   - "sp-ui/src/components/settings_form.rs"
@@ -44,64 +40,64 @@ The full text of this rule is in `.claude/rules-reference/program-transition.md`
   - 17: `ProgramCore::cut` still records the `(first_stamp, pid)` segment of #209: `to` owns every boundary from the cut boundary on.
   - 25: The window half of the core is the child module `program_bus_window.rs` (`window_at`, `on_air`, `window_step`, `open_cue`, `commit_held`…
   - 28: On each window boundary the outgoing source's pair goes to `from_pending`, the incoming one to `pending`.
-  - 38: A Cut is a zero-length window
-  - 41: A second cut: a window that has not started at the new boundary is replaced (a cut back to the source that still owns it cancels it); a…
-  - 57: `prune` drops a window once its last boundary is served (`transitions_done`, a Cut included; a frozen window too, a same-slot replaced one…
-  - 63: Grid math is exact: `sp_core::genlock::{grid_index_100ns, grid_boundary_100ns}` (tested in sp-core `genlock_tests_grid_index.rs`).
-- 67: The cue gate (#215 addendum B2, `program_bus_window.rs`)
-  - 75: `SubmitJob::live` marks a pair of the source's OWN content: the pacer's `PacedSink::emit` (a decoded frame with its song audio, a stall…
-  - 83: A Fade window starts `Cue::Waiting { deadline }` (`Window::cued`), with `deadline` = the cut + `CUE_WAIT_MAX_SLOTS` (15 = the design's…
-  - 88: While it waits, a boundary is decided once the INCOMING pair is here or missed (its first live pair may be the one): - `to`'s pair is live…
-  - 99: `open_cue` drops `from`'s pairs past the window's new end (they belonged to the wait's worst case and would count toward the reorder bound…
-  - 101: `transition.cue_wait_boundaries` = the LAST opened window's wait (0 = live on the cut boundary, 15 = timed out; more only if a > 8-slot…
-  - 113: A WAITING cue opens only on its own window's live pair: once a later cut froze it, a live pair of its incoming source inside it is held…
-  - 133: Logs: INFO `the incoming source is live — the fade starts` (from, to, waited) / WARN `… sent no live pair in time …` per opened cue, INFO…
-  - 144: `hold_for` reports a waiting window's LATEST end, so `scene_off.rs` keeps the outgoing playlist playing through the wait with no new timer…
-  - 148: B1: the silence before a new song is its PRE-ROLL, not a defect
-- 162: The mix (`program_transition.rs` pure, `program_output.rs` on the sender thread)
-  - 164: Audio: equal power, `a = a_from·cos θ + a_to·sin θ`, θ = π/2 · (j + ½)/N over the WHOLE window (N = n · 1600 samples, j runs across…
-  - 173: Picture: Q8 weight `w = round(256 · (k + ½)/n)`, blended `(f·(256 − w) + t·w + 128) >> 8` on Y and UV alike into a `frame_pool` buffer…
-  - 208: Both fits + the blend are ONE fused pass in K row bands on persistent workers (#215 addendum 3, design record 5858472395; #223 follow-up…
-  - 302: `mix_audio_block` collects its samples instead of pre-sizing the `Vec`: a capacity formula is an equivalent mutant.
-- 305: The outgoing playlist keeps playing (`scene_off.rs`)
-  - 311: `Hold::Until(t)`: `pid` is the `from` of a window (or a Cut) not served yet.
-  - 313: `None`: pause now, exactly as before.
-  - 315: #221 L4b deleted `Hold::OnProgram` + `CUT_SETTLE` (a 500 ms wait for the program's own source, whose cut away could follow cg OBS's scene…
-  - 323: The re-check is `PipelineEvent::SceneOffDue` on the engine's own channel (a spawned sleep).
-  - 328: The wall after an OFF (`wall_after_scene_off`, #221 L4b review rounds 3-4)
-    - 340: "Another playlist on program" = `scene_active` AND in the authority's diffed set (`on_air_contains`).
-    - 344: None on program: `HideTitle` (a fade, through `title::push_hide`, which also clears cg OBS's `#sp-title` text: round 6, the OFF cancelled…
-    - 347: One on program: the title from `decide_wall_title` — a due title is a `Resync`; none due (the incoming playlist just started its song, the…
-    - 357: The title candidates and the re-sent lines are the wall owner's only (release 0.69.0 review 🟡 2, `program-bus.md` "One wall owner"); with…
-    - 361: An OFF that leaves NO owner (a cut to Blank) also clears the stage display (`presenter::push_empty`, in `scene_off`, the OFF half…
-    - 371: The stage display (#221 review round 3): with another playlist on program, the OFF ends with `resync_presenter(owner)` — the wall owner's…
-    - 380: The other half, an ON: the wall owner's ON re-syncs the title, the line and the stage display to it (`scene_off::wall_after_owner_on`…
-    - 384: Pinned in `tests_scene_off_wall.rs` (`going_off_program_*`, a child module of `tests_scene_change.rs` that reuses its rig) and, for the…
-  - 391: A held playlist has no side effects (release 0.68.0 blockers)
-    - 399: **The hold is a marker.** `PlaylistPipeline::scene_off_due` keeps the pending `SceneOffDue`'s id and the abort handle of its sleeping task…
-    - 411: A re-check names its hold.
-    - 423: Its end, a failure or a skip never start a song off program.
-    - 443: `clear_lyrics_display` follows the dispatch gates.
-    - 451: A `Started` a pause overtook shows nothing.
-    - 459: The bus needs nothing new.
-    - 464: Both title timers fire only on program
-    - 476: The stage display at a scene change.
-    - 482: The lyrics survive the hold.
-    - 499: Pinned in `tests_hold.rs`. The hold there is real: the bus cuts a minute ahead on the live clock. "No Play was sent" is read from the title…
-- 507: The transition settings (`program_transition_settings.rs`, #221 L5)
-- 546: API + UI
-- 565: Tests
-  - 567: `program_transition_tests.rs` (pure, exact pins; the fit's from a scratch Python model of `FitPlan`), `program_bus_tests_transition.rs`…
-  - 598: Pins were derived with scratch Python models of `ProgramCore` and the weight / blend math (rust-workspace.md).
-  - 601: A blend pin at weight 128 cannot tell the sides apart (`f·128 + t·128` is symmetric): a call site that swapped `from` / `to` passes it.
-  - 605: The settings task's effect is proven by the spec it puts on the bus (`spec_becomes`, bounded at 20 s), never by a sleep; its start is…
-  - 609: The engine tests never assert a "not yet" against the wall clock: the bus runs on fixed stamps, the steps are driven at chosen instants…
-- 613: Box acceptance (the supervisor's job, after the event)
-- 642: What the operator sees at a cut, and the gate that listens to it (#347)
-  - 649: A Companion button that presses `Blank` before its scene
-  - 660: A Companion scene press freezes Arena's output 0.8–1.1 s from the press
-  - 668: Never read a Spout sender from a diagnostic script on the box: on 20.11.2026 a SpoutGL reader's exit damaged Spout's sender list…
-  - 673: **The gate** `e2e/post-deploy-transition.spec.ts` (SNV), verdict `e2e/transition-gate.ts` (unit spec `transition-gate.spec.ts`):
+  - 37: A Cut is a zero-length window
+  - 40: A second cut: a window that has not started at the new boundary is replaced (a cut back to the source that still owns it cancels it); a…
+  - 56: `prune` drops a window once its last boundary is served (`transitions_done`, a Cut included; a frozen window too, a same-slot replaced one…
+  - 62: Grid math is exact: `sp_core::genlock::{grid_index_100ns, grid_boundary_100ns}` (tested in sp-core `genlock_tests_grid_index.rs`).
+- 66: The cue gate (#215 addendum B2, `program_bus_window.rs`)
+  - 74: `SubmitJob::live` marks a pair of the source's OWN content: the pacer's `PacedSink::emit` (a decoded frame with its song audio, a stall…
+  - 82: A Fade window starts `Cue::Waiting { deadline }` (`Window::cued`), with `deadline` = the cut + `CUE_WAIT_MAX_SLOTS` (15 = the design's…
+  - 87: While it waits, a boundary is decided once the INCOMING pair is here or missed (its first live pair may be the one): - `to`'s pair is live…
+  - 98: `open_cue` drops `from`'s pairs past the window's new end (they belonged to the wait's worst case and would count toward the reorder bound…
+  - 100: `transition.cue_wait_boundaries` = the LAST opened window's wait (0 = live on the cut boundary, 15 = timed out; more only if a > 8-slot…
+  - 112: A WAITING cue opens only on its own window's live pair: once a later cut froze it, a live pair of its incoming source inside it is held…
+  - 132: Logs: INFO `the incoming source is live — the fade starts` (from, to, waited) / WARN `… sent no live pair in time …` per opened cue, INFO…
+  - 140: `hold_for` reports a waiting window's LATEST end, so `scene_off.rs` keeps the outgoing playlist playing through the wait with no new timer…
+  - 144: B1: the silence before a new song is its PRE-ROLL, not a defect
+- 158: The mix (`program_transition.rs` pure, the picture on the GPU)
+  - 160: Audio: equal power, `a = a_from·cos θ + a_to·sin θ`, θ = π/2 · (j + ½)/N over the WHOLE window (N = n · 1600 samples, j runs across…
+  - 169: Picture: Q8 weight `w = round(256 · (k + ½)/n)` (`program_transition::weight_q8`).
+  - 176: #279 P5 deleted the CPU mix (`nv12_mix.rs`, `band_pool.rs`, `program_canvas.rs`): no picture is blended in RAM.
+  - 178: `mix_audio_block` collects its samples instead of pre-sizing the `Vec`: a capacity formula is an equivalent mutant.
+- 181: The outgoing playlist keeps playing (`scene_off.rs`)
+  - 187: `Hold::Until(t)`: `pid` is the `from` of a window (or a Cut) not served yet.
+  - 189: `None`: pause now, exactly as before.
+  - 191: #221 L4b deleted `Hold::OnProgram` + `CUT_SETTLE` (a 500 ms wait for the program's own source, whose cut away could follow cg OBS's scene…
+  - 199: The re-check is `PipelineEvent::SceneOffDue` on the engine's own channel (a spawned sleep).
+  - 204: The wall after an OFF (`wall_after_scene_off`, #221 L4b review rounds 3-4)
+    - 216: "Another playlist on program" = `scene_active` AND in the authority's diffed set (`on_air_contains`).
+    - 220: None on program: `HideTitle` (a fade, through `title::push_hide`, which also clears cg OBS's `#sp-title` text: round 6, the OFF cancelled…
+    - 223: One on program: the title from `decide_wall_title` — a due title is a `Resync`; none due (the incoming playlist just started its song, the…
+    - 233: The title candidates and the re-sent lines are the wall owner's only (release 0.69.0 review 🟡 2, `program-bus.md` "One wall owner"); with…
+    - 237: An OFF that leaves NO owner (a cut to Blank) also clears the stage display (`presenter::push_empty`, in `scene_off`, the OFF half…
+    - 247: The stage display (#221 review round 3): with another playlist on program, the OFF ends with `resync_presenter(owner)` — the wall owner's…
+    - 256: The other half, an ON: the wall owner's ON re-syncs the title, the line and the stage display to it (`scene_off::wall_after_owner_on`…
+    - 260: Pinned in `tests_scene_off_wall.rs` (`going_off_program_*`, a child module of `tests_scene_change.rs` that reuses its rig) and, for the…
+  - 267: A held playlist has no side effects (release 0.68.0 blockers)
+    - 275: **The hold is a marker.** `PlaylistPipeline::scene_off_due` keeps the pending `SceneOffDue`'s id and the abort handle of its sleeping task…
+    - 287: A re-check names its hold.
+    - 299: Its end, a failure or a skip never start a song off program.
+    - 319: `clear_lyrics_display` follows the dispatch gates.
+    - 327: A `Started` a pause overtook shows nothing.
+    - 335: The bus needs nothing new.
+    - 340: Both title timers fire only on program
+    - 352: The stage display at a scene change.
+    - 358: The lyrics survive the hold.
+    - 375: Pinned in `tests_hold.rs`. The hold there is real: the bus cuts a minute ahead on the live clock. "No Play was sent" is read from the title…
+- 383: The transition settings (`program_transition_settings.rs`, #221 L5)
+- 422: API + UI
+- 441: Tests
+  - 443: `program_transition_tests.rs` (pure, exact pins), `program_bus_tests_transition.rs`…
+  - 458: Pins were derived with scratch Python models of `ProgramCore` and the weight / blend math (rust-workspace.md).
+  - 461: A blend pin at weight 128 cannot tell the sides apart (`f·128 + t·128` is symmetric): a call site that swapped `from` / `to` passes it.
+  - 465: The settings task's effect is proven by the spec it puts on the bus (`spec_becomes`, bounded at 20 s), never by a sleep; its start is…
+  - 469: The engine tests never assert a "not yet" against the wall clock: the bus runs on fixed stamps, the steps are driven at chosen instants…
+- 473: Box acceptance (the supervisor's job, after the event)
+- 498: What the operator sees at a cut, and the gate that listens to it (#347)
+  - 505: A Companion button that presses `Blank` before its scene
+  - 516: A Companion scene press freezes Arena's output 0.8–1.1 s from the press
+  - 524: Never read a Spout sender from a diagnostic script on the box: on 20.11.2026 a SpoutGL reader's exit damaged Spout's sender list…
+  - 529: **The gate** `e2e/post-deploy-transition.spec.ts` (SNV), verdict `e2e/transition-gate.ts` (unit spec `transition-gate.spec.ts`):
 
 <!-- rules-split 19676520 f74ec367 3f274d44 9ce6bc9e 2e357962 86ad16ef 8e5fbb90 268b64c7 47c30810 2d2f2173 630ef553 8b1a2bca 424609d2 ecc0fd1e 8341a6dc d35bf586 9332a355 5bd162aa 551f0bcc 4d9fa23f 762bf0cc 8f7f724d 399857e4 bf224136 7f465107 335d591c 5fefedf6 67f8997c 7e1ead9d c428005d 37220787 0dfeec52 9769c763 1d8bdeaa -->
 
@@ -146,32 +142,16 @@ The full text of this rule is in `.claude/rules-reference/program-transition.md`
 
 ## Tests
 
-- `program_transition_tests.rs` (pure, exact pins; the fit's from a scratch
-  Python model of `FitPlan`), `program_bus_tests_transition.rs`
+- `program_transition_tests.rs` (pure, exact pins), `program_bus_tests_transition.rs`
   (the #209 rig: A 4×2, B 8×2, C 6×2, standby 2×2; `take_all` renders each job as
   `src W` / `fill` / `mix k/n F>T`; its helpers are `pub(super)`),
   `program_bus_tests_cue.rs` (the cue gate: `standby()` is a non-live pair;
   it reads `core.pending` / `core.from_pending` directly),
   `pacer_tests_live.rs` (which pacer pairs are `emit` vs `emit_standby`, and
-  the B1 pin), `program_output_tests.rs` (the mixed
-  boundary on the mock sender, the fitted blend, the plan reuse at every
-  band count, on small canvases), `program_output_tests_fhd.rs` (#223: a
-  fade between two sizes drawn in the 1920×1080 canvas; the follow-up's
-  1440p↔1440p fade, one plan, both sides scaled),
-  `nv12_mix_tests.rs` (addendum 3 + #223 follow-up: the fused kernel against
-  the two-pass reference on fixed-seed SplitMix64 frames at every weight
-  and K = 1..=6 — every pair of sides, black / canvas picture / fitted, in
-  the one pass — odd and short row counts, a sweep of small and broken
-  layouts with both sides fitted, as they are and black, arbitrary run
-  cuts for every kind of side, exact scratch-model pins of a fade between
-  two fitted sizes and of plain fits, the exact `band_bounds`, K threads
-  for K bands; the `blend` / `fitted` helpers of
-  `program_transition_tests.rs` also run the kernel, so every blend and fit
-  pin pins it), `program_canvas_tests.rs` (`Canvas::fade`'s pins and its
-  plan order), `band_pool_tests.rs` (#223 follow-up: where each band runs
-  picture after picture — `ThreadId` + name — a run that waits for a held
-  band, a worker's panic named in the caller's own with the worker alive, an
-  unwinding caller that waits, no worker left after the drop),
+  the B1 pin), `program_output_tests.rs` (the mixed boundary's audio and
+  stamps on the mock sender), `program_output_tests_max.rs` (both sides and
+  the weight offered to the compositor); the picture itself is pinned in
+  sp-gpu (`composition_tests.rs`, `reference.rs`, the WARP tests),
   `scene_off_tests.rs`, `program_transition_settings_tests.rs` (#221 L5:
   the settings and their spec, one read onto a real bus, an unreadable
   store keeps the spec, the task at start and on its poll). Then
@@ -198,8 +178,7 @@ Two playing playlists, a press via Companion with a 300 ms Nastavenia
 fade: `mixed_boundaries` +9, audio RMS never more than 3 dB below the quieter
 source, a dev1 VBAN capture with no zero-run ≥ 5 ms across the change, and the
 owner confirms on the PA and the wall. Addendum (run 2): no `differ in size`
-WARN (since #223 the fit logs only the canvas's INFO line `a picture of a new
-size — fitted into the SP-program canvas`, once per new layout), the
+WARN, the
 incoming song's FLAC block 0 inside the
 window, no true-zero run between the outgoing fade and the incoming song, and
 `cue_wait_boundaries` ≤ 15 with `cue_timeouts` +0 — about 10–11 for a paused
@@ -214,12 +193,9 @@ pre-roll standby pairs (black + silence) — none of them live, so the cue gate
 HOLDS those boundaries (the outgoing song on program at full level) and the
 fade starts on the first live pair. The wait shows up as
 `cue_wait_boundaries` (~10–11, see B1) and must stay under the 15-boundary
-bound (`cue_timeouts` +0). During a 2560×1440 ↔ 1920×1080 fade also read the
-sender's `max_picture_us` line (≤ 15 000 since addendum 3, one pass into a
-1440p output; run 2 read ~56 000 before it; since #223 a fade is drawn in the
-1920×1080 canvas, and since the #223 follow-up in one pass on the band pool:
-under ~12 000 for a 1440p↔1440p 9-boundary fade, see `program-bus.md`) and
-`health.coalesced` +0, for a 300 ms AND a 1 s fade, with 0 late drops.
+bound (`cue_timeouts` +0). During the fade `max.compose_us_p99` stays inside
+the slot and `health.coalesced`, `ndi.repeats` and `max.coalesced` do not
+rise, for a 300 ms AND a 1 s fade, with 0 late drops.
 
 ## What the operator sees at a cut, and the gate that listens to it (#347)
 

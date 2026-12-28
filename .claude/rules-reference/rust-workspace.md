@@ -24,7 +24,7 @@ established split patterns:
 - **A merge of dev that pushes a file over the cap** (#279 P3a round 8:
   sp-core `config.rs` 974 on dev + the lane's 63 = 1037): move the LANE's
   own new items into a child module re-exported from the file
-  (`config_video_decode.rs`, `pub use video_decode_setting::{…}`), so
+  (a `#[path]` child, `pub use child::{…}`), so
   dev's lines stay put and the next integration has no conflict surface;
   and do the split INSIDE the merge commit (resolve, split, `wc -l`, then
   commit), so no commit in the history is over the cap (a separate split
@@ -595,9 +595,9 @@ new sample on the OLD tree. The census stays in the scratchpad, its result on
 the ticket. A Bash call over ~3 min moves to the background: wait on a long
 mutants run with a ≤ 170 s wait script.
 
-## A persistent worker pool with borrowed jobs (#223 follow-up, `playback/band_pool.rs`)
+## A persistent worker pool with borrowed jobs (#223 follow-up; the pool left with the CPU picture path, #279 P5)
 
-The kernel's row bands run on persistent workers (no thread per picture).
+Row bands of a picture ran on persistent workers (no thread per picture).
 A job borrows the caller's buffers, so the pool erases the painter's
 lifetime (a thin `*const ()` + a monomorphic `unsafe fn` shim, `unsafe impl
 Send` on a `Sync` painter) and `run` must not return NOR unwind before
@@ -1080,9 +1080,9 @@ the test that kills each one BEFORE CI's mutation gate runs.
   `Arc` drops, the stale row reads as gone anyway. The test of a release
   that must forget its row keeps a strong ref (as a playing song's
   reader does) and asserts the row is gone (#279 P3a review round 7,
-  `gpu_resident_tests.rs::a_song_opened_while_gpu_does_not_take_effect_lets_the_producer_go`).
+  a producer let go at a song's open).
   A `mutants::skip` glue fn that also writes state moves that write
-  into a tested generic fn (`release_at_open` / `release_when_idle`
+  into a tested generic fn (`take_for_open` / `release_when_idle`
   over the fake producer), leaving the glue only its log line.
 - **Resuming a stopped lane** (#279 P3a, 19.10.2026): its scratch dir
   (`lane-<n>/edits/`) may hold anchor-asserted edit scripts written but
@@ -1154,7 +1154,7 @@ the test that kills each one BEFORE CI's mutation gate runs.
   edge): the `-`→`+` mutant gives the SAME remainder, so it is equivalent
   and survives. Subtract ONCE into a local (`let offset = …; (offset / ds,
   offset % ds)`), so the mutant also moves the quotient, which a test sees
-  (#215 addendum 3, `nv12_mix.rs`).
+  (#215 addendum 3).
 - The same trap inside a modular difference (#251, `compose_offset`):
   `(a % p + p - b % p) % p` lists `a % p` → `a + p`, and the outer `% p`
   makes it EQUIVALENT (it adds a whole p). Do not reduce a term the outer

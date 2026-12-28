@@ -155,8 +155,9 @@ on this check's verdict).
   `degraded_reason` = `"SP-program not discoverable on the network"` while
   `not_discoverable`, `"SP-program listed on the Dante network"`
   (`ON_DANTE_REASON`) while `on_dante_network` — whatever is on program,
-  a receiver count never hides it — with the receiver reason first when
-  both hold.
+  a receiver count never hides it. Order: the receiver reason, then the
+  stale readback's (`READBACK_STALE_REASON`, `gpu-max.md` "The feed": NDI
+  stands on its last picture), then these.
 - The dashboard (#357): the HealthBar's red `health-ndi` segment while
   `ndi.discoverable.state` is `on_dante_network` ("NDI: SP-program na
   sieti Dante") or `not_discoverable` ("NDI: SP-program v sieti nevidno"),

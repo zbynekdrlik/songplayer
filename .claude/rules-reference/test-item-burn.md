@@ -28,8 +28,7 @@ audio" and "SongPlayer holds the rig lease" stay parked on camera-box.
   COPY: the source's own picture is what `SP-program-MAX` and the Spout FHD
   sender draw, and the read-back picture is the feed's — they never carry
   it.
-- #388: NDI `SP-program` is UYVA from BOTH sources (the CPU canvas and,
-  #279 P1b, the GPU readback): the UYVY plane (`U Y0 V Y1` per pixel pair,
+- #388: NDI `SP-program` is UYVA, the GPU readback (#279): the UYVY plane (`U Y0 V Y1` per pixel pair,
   rows of `width · 2` bytes), then the alpha plane (`width` bytes a row).
   `ProgramOutput::burn` (`program_output_ndi.rs`) burns every boundary
   that shows an item frame with `burned_uyva(video, width, height, frame,
@@ -38,8 +37,7 @@ audio" and "SongPlayer holds the rig lease" stay parked on camera-box.
   square by module, 16 / 235; the U and V of every pair the square covers
   128, at a 1 px module the pair its odd edge ends in too — and alpha 255
   over the square, so the burn reads even over a pillarbox's transparent
-  bar: it sits top-right). On the canvas the burn is painted after the
-  UYVA conversion. From the GPU it goes out with the boundary it shows:
+  bar: it sits top-right). It goes out with the boundary it shows:
   its item frame and wire stamp travel with the held pair, one slot late.
   The NV12 painter (`paint` / `burned`) and `burned_uyvy` are deleted.
 - `program_burn_tests_uyvy.rs`: `paint_uyvy`'s bytes pixel by pixel, the
@@ -239,8 +237,7 @@ the pacer's rule, the capture's timing). Run it from the repo checkout's
     most `MAX_COPIES` (4) copies, the middle ones (`capture_region`). Nothing found → exit 4, the reason on stderr.
   - The report's `located`: copies, `cell_px`, `region`.
 - **One picture = within `SAME_PICTURE`** (8 Q8 + the 0.04 level edge):
-  the program's own 8-bit blend (`nv12_mix.rs`, `(f(256 − w) + tw + 128)
-  >> 8` on 16 / 235) rounds a weight near 0 or 256 to either side of the
+  the program's own 8-bit blend (the compositor's two quads, 8-bit after each) rounds a weight near 0 or 256 to either side of the
   edge, so one picture can read grey or plain. Two boundaries are ≥ 0.8
   frames apart.
 - `analyse`, per step vs `fps / 30`: slack = 8 Q8 + the larger of the
@@ -697,7 +694,7 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
 
 `program_burn_tests.rs` (payload, place vs the slots and the clip, paint,
 copy, rqrr round trips, the notice), `program_item_tests.rs`,
-`program_output_tests_burn.rs` (FHD canvas over the mock: off = the same
+`program_output_tests_burn.rs` (over the mock: off = the same
 allocation, on = the burn in a copy, the source untouched, standby unburned,
 a fade, the published item), `handle_pipeline_event_tests_item.rs`,
 `api/program_tests_burn.rs`, `test_item_tests.rs` (args, sha gate, import
