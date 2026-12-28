@@ -34,7 +34,10 @@ Its one user is the NDI item of a presentation (`playback/ndi_item.rs`,
   `ndi.runtime.library` of `GET /api/v1/program` names the one in use, its
   version and nstack's error. Its own notes come into the log as `nstack: …`.
   Only a version that keeps `adapters.allowed` (0.4.0 or newer) may lie there:
-  NDI must never appear on the Dante network.
+  NDI must never appear on the Dante network. That line names the PC's address:
+  a PC that gets another one for good needs it changed there by hand, a restart
+  alone leaves nstack on no network (its log: `this machine is on none of them
+  now`).
 - `RealNdiReceiveBackend::new(runtime)` shares the sender's ONE
   `NdiRuntime` span (#357, `sp-ndi/src/runtime.rs`): its last holder's drop is
   its `NDIlib_destroy`.
