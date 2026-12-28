@@ -991,11 +991,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
-      - name: Install cargo-tarpaulin
-        run: cargo install cargo-tarpaulin --version 0.37.0 --locked
+      - name: Install the coverage tools (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
+      # The compiler counts the lines, no debugger: cargo-tarpaulin ran the
+      # tests under ptrace and died twice with a segfault of its own (runs
+      # 50456995442 and 52324255542) with every test green. nextest runs each
+      # test in its own process, so a real crash names its test.
       - name: Run coverage
-        run: cargo tarpaulin --workspace --exclude-files "src-tauri/*" --exclude-files "sp-ui/*" --fail-under 40 --skip-clean --timeout 300
+        env:
+          NEXTEST_PROFILE: coverage
+        run: >-
+          cargo llvm-cov nextest --workspace --fail-under-lines 80
+          --ignore-filename-regex '(_tests[^/]*|/tests)\.rs$|/tests/'
 
   mutation-plan:
     name: Mutation Plan

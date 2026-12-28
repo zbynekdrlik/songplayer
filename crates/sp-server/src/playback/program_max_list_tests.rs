@@ -14,7 +14,9 @@ use sp_gpu::{GpuError, LockHolder, SentinelEnd};
 
 use super::{LIST_HELD_AFTER, ListHolderStatus, ListSide, ListWatch, Named, SpoutList};
 use crate::playback::program_max::MaxOut;
-use crate::playback::program_max_worker::tests::{FakeGpu, picture, plain, wait_until};
+use crate::playback::program_max_worker::tests::{
+    FakeGpu, fake_uyvy, not_registered, picture, plain, wait_until,
+};
 use crate::playback::program_max_worker::{MAX_RETRY_BACKOFF, MaxWorker, run_max_loop};
 
 /// This process, as the pure watch is told it.
@@ -346,6 +348,67 @@ fn the_worker_reads_the_list_after_every_boundary() {
     assert_eq!(list.state().stops, 0, "a release leaves the sentinel");
     worker.quiesce();
     assert_eq!(list.state().stops, 1, "a quiesce stops it");
+}
+
+/// resolume-pp, 28.12.2026: every new sender is refused while Arena keeps the
+/// list, and each try held the thread for seconds, NDI's picture with it. Once
+/// the holder is named no sender is made until the list is free; NDI goes on.
+#[test]
+fn no_new_sender_is_tried_while_a_program_keeps_the_list() {
+    let max = MaxOut::new();
+    max.set_enabled(true);
+    max.set_fhd_enabled(true);
+    let gpu = FakeGpu::default();
+    gpu.script()
+        .sender
+        .extend([not_registered(), not_registered()]);
+    gpu.script()
+        .fhd_sender
+        .extend([not_registered(), not_registered()]);
+    let list = FakeList::default();
+    list.held_by(Some(arena(other_pid())));
+    let mut worker = MaxWorker::new(&max, gpu.clone()).with_list(Box::new(list.clone()));
+    let built = || {
+        let log = gpu.log();
+        (log.senders_built, log.fhd_senders_built)
+    };
+    let a = picture(4, 2);
+    let t0 = Instant::now();
+    worker.serve(&plain(1, &a), t0);
+    worker.serve(&plain(2, &a), t0 + THREE_S);
+    assert_eq!(built(), (2, 2), "tried again after the backoff, then named");
+
+    worker.serve(&plain(3, &a), t0 + 3 * THREE_S);
+    assert_eq!(built(), (2, 2), "Arena keeps the list: none is tried");
+    assert_eq!(
+        max.ndi.take(3).map(|picture| picture.to_vec()),
+        Some(fake_uyvy(3)),
+        "NDI's picture is made"
+    );
+
+    list.held_by(None);
+    worker.serve(&plain(4, &a), t0 + 4 * THREE_S);
+    worker.serve(&plain(5, &a), t0 + 4 * THREE_S + 33 * MS);
+    assert_eq!(built(), (3, 3), "free: made at the next boundary");
+    assert_eq!(gpu.log().sent, 1, "and it goes out");
+}
+
+/// A sender Spout already lists needs no list any more: it goes on.
+#[test]
+fn a_listed_sender_goes_on_while_a_program_keeps_the_list() {
+    let max = MaxOut::new();
+    max.set_enabled(true);
+    let gpu = FakeGpu::default();
+    let list = FakeList::default();
+    list.held_by(Some(arena(other_pid())));
+    let mut worker = MaxWorker::new(&max, gpu.clone()).with_list(Box::new(list.clone()));
+    let a = picture(4, 2);
+    let t0 = Instant::now();
+    for n in 0..4 {
+        worker.serve(&plain(i64::from(n), &a), t0 + n * THREE_S);
+    }
+    assert!(max.status().list_holder.is_some(), "Arena is named");
+    assert_eq!(gpu.log().sent, 4);
 }
 
 /// The loop watches the list it is given, and its quiesce stops the

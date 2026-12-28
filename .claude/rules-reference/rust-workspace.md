@@ -1516,8 +1516,8 @@ own.
 
 ## "Never blocks / never waits" tests: gates and thread names, never wall-time thresholds (#212 follow-up)
 
-The gating Coverage job runs every test under `cargo tarpaulin`'s ptrace, and
-under ptrace a thread can stall for a long time on a breakpoint. So a
+A loaded CI runner can stall a thread for a long time (the Coverage job ran
+the tests under ptrace until 28.12.2026, which made it worse). So a
 real-time grid, a "this call took < N ms" budget, or a read of a value some
 other thread is still publishing can flake there. What held up across five review rounds:
 

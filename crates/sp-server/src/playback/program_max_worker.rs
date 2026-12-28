@@ -602,15 +602,16 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
         }
     }
 
-    /// Make `which`'s sender (MAX's target first) unless it is there or its
-    /// backoff runs; a failure is recovered from at once
+    /// Make `which`'s sender (MAX's target first) unless it is there, its
+    /// backoff runs or another program keeps Spout's list; a failure is recovered from at once
     /// ([`output_failed`](Self::output_failed)).
     fn build(&mut self, which: Which, now: Instant) -> Result<(), Skip> {
         let output = self.output(which);
         if output.sender.is_some() {
             return Ok(());
         }
-        if output.retry_at.is_some_and(|at| now < at) {
+        // #279: refused for sure while another program keeps Spout's list.
+        if self.list.kept() || output.retry_at.is_some_and(|at| now < at) {
             return Err(Skip::Backoff);
         }
         let made = match which {
