@@ -22,7 +22,7 @@ fn a_requests_flag_names_its_mode() {
 fn only_a_resident_run_makes_a_producer_device() {
     let never = || -> Result<sp_gpu::ProducerGpu, GpuError> { panic!("made for no reason") };
     let (mode, producer) = decode_mode(BenchMode::Software, never).expect("software");
-    assert_eq!(mode, DecodeMode::Software);
+    assert!(matches!(mode, DecodeMode::Software));
     assert!(producer.is_none());
     // A device that cannot be made is the run's error (off Windows always).
     let refused = decode_mode(BenchMode::Resident, || Err(GpuError::Unsupported));

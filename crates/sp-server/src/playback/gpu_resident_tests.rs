@@ -250,11 +250,13 @@ fn a_pipeline_s_song_with_no_producer_decodes_in_software() {
         Err("no adapter".to_string())
     });
     assert_eq!(asked, 1, "the first song asks for the producer");
-    assert_eq!(mode, DecodeMode::Software, "a failed build");
+    assert!(matches!(mode, DecodeMode::Software), "a failed build");
     let never_made = || -> Result<sp_gpu::ProducerGpu, String> { panic!("the backoff runs") };
-    assert_eq!(
-        gpu.song_mode_with(t0 + Duration::from_secs(29), never_made),
-        DecodeMode::Software,
+    assert!(
+        matches!(
+            gpu.song_mode_with(t0 + Duration::from_secs(29), never_made),
+            DecodeMode::Software
+        ),
         "the backoff: no producer asked for"
     );
     pipelines().set_gpu_decoding(27_905, true);
