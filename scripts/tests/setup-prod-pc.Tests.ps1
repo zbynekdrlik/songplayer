@@ -73,6 +73,7 @@ BeforeAll {
                 }
                 'power' { $Facts.power.cpmincores_ac = $action.Wanted }
                 'ndi_config' { $Facts.ndi.rudp_send = $action.Wanted }
+                'pnp_disable' { @($Facts.audio_dsp | Where-Object { $_.instance_id -eq $action.InstanceId })[0].enabled = $action.Wanted }
                 'defender' { $Facts.defender.preferences.($action.Name) = $action.Wanted }
                 default { throw "no fake apply for $($action.Kind)" }
             }
@@ -1520,6 +1521,56 @@ Describe 'NDI: reliable UDP off for senders (issue 416)' {
         $now[-1].Code | Should -BeExactly 'unreadable:ndi'
         $now[-1].Text | Should -Match 'not valid JSON'
         $now[-1].Text | Should -Not -Match 'blob'
+    }
+}
+
+Describe 'The notebook''s Intel audio DSP (issue 432)' {
+    BeforeAll {
+        # resolume-pp's, read on 28.12.2026 (the instance id's tail made up).
+        $script:DspId = 'PCI\VEN_8086&DEV_51C8&SUBSYS_380E17AA&REV_01\3&0&0&FB'
+        function New-DspFacts {
+            param($Enabled)
+            $facts = Read-Fixture 'pp'
+            $facts | Add-Member -NotePropertyName 'audio_dsp' -NotePropertyValue @([pscustomobject]@{ name = 'Intel Smart Sound Technology BUS'; instance_id = $script:DspId; enabled = $Enabled })
+            return $facts
+        }
+    }
+
+    It 'plans to disable it, last, until it is disabled' {
+        $before = @(Get-ProdPcPlan -Facts (Read-Fixture 'pp')).Count
+        $facts = New-DspFacts $true
+        $plan = @(Get-ProdPcPlan -Facts $facts)
+        $plan.Count | Should -Be ($before + 1)
+        $plan[-1].Area | Should -BeExactly 'audio'
+        $plan[-1].Kind | Should -BeExactly 'pnp_disable'
+        $plan[-1].InstanceId | Should -BeExactly $script:DspId
+        Set-FactsAsApplied -Facts $facts -Actions @($plan[-1])
+        @(Get-ProdPcPlan -Facts $facts).Count | Should -Be $before
+    }
+
+    It 'plans nothing on a PC with none' {
+        $facts = Read-Fixture 'snv'
+        $before = @(Get-ProdPcPlan -Facts $facts).Count
+        $facts | Add-Member -NotePropertyName 'audio_dsp' -NotePropertyValue @()
+        @(Get-ProdPcPlan -Facts $facts).Count | Should -Be $before
+    }
+
+    It 'reads only the DSP''s bus, and problem 22 as disabled' {
+        function Get-PnpDevice {
+            [pscustomobject]@{ FriendlyName = 'Speakers'; Service = 'IntcAzAudAddService'; Problem = 0; InstanceId = 'A' }
+            [pscustomobject]@{ FriendlyName = 'BUS'; Service = 'IntcAudioBus'; Problem = 0; InstanceId = 'B' }
+            [pscustomobject]@{ FriendlyName = 'BUS'; Service = 'IntcAudioBus'; Problem = 22; InstanceId = 'C' }
+        }
+        $read = @(Read-ProdPcAudioDsp)
+        @($read | ForEach-Object { $_.instance_id }) | Should -Be @('B', 'C')
+        @($read | ForEach-Object { $_.enabled }) | Should -Be @($true, $false)
+    }
+
+    It 'disables exactly that device' {
+        $script:Disabled = @()
+        function Disable-PnpDevice { param([string]$InstanceId, [switch]$Confirm) $script:Disabled += $InstanceId }
+        Invoke-ProdPcAction -Action @(Get-ProdPcPlan -Facts (New-DspFacts $true))[-1]
+        $script:Disabled | Should -Be @($script:DspId)
     }
 }
 
