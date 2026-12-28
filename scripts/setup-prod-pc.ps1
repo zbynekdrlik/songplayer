@@ -72,6 +72,12 @@
 #      here, read at a program's start); every receiver then takes TCP by
 #      itself. One key is set, the rest of the file stays (it holds the
 #      operator's own settings), and its text is never logged or saved.
+#   8. The notebook's own audio DSP (issue 432): Intel Smart Sound's bus
+#      device disabled where there is one (PP; SNV has none), and with it the
+#      notebook's speakers and microphones. Each time a program opened the
+#      default sound device after a pause, its driver held CPU 0 for 7 ms and
+#      the Dante output lost 5-6 blocks (resolume-pp, 28.12.2026: 3 of 3
+#      with it on, 0 of 4 with it disabled).
 # Not here: the NIC driver swap (lane 3), a radio (a PC may use it on purpose),
 # CPU reservation (unmeasured), the Windows edition.
 #
@@ -1110,6 +1116,15 @@ function Add-ProdPcNdiReview {
     $Actions.Add((New-ProdPcAction -Area 'ndi' -Name 'rudp.send.enable' -Current $current -Wanted $false -Reason 'NDI over reliable UDP stops for 0.4 s when packets overtake each other (issue 416)' -Kind 'ndi_config' -Target @{ Path = (Get-ProdPcField $ndi 'path') }))
 }
 
+# The notebook's audio DSP, disabled (issue 432; facts without it: nothing).
+function Add-ProdPcAudioDspReview {
+    param($Facts, $Actions)
+    foreach ($device in @(Get-ProdPcList $Facts 'audio_dsp')) {
+        if ($true -ne (Get-ProdPcField $device 'enabled')) { continue }
+        $Actions.Add((New-ProdPcAction -Area 'audio' -Name "$(Get-ProdPcField $device 'name') enabled" -Current $true -Wanted $false -Reason "its driver holds CPU 0 for 7 ms when it wakes and Dante loses blocks (issue 432)" -Kind 'pnp_disable' -Target @{ InstanceId = [string](Get-ProdPcField $device 'instance_id') }))
+    }
+}
+
 # Every action the profile needs on this PC (only what differs, in the
 # order of the header) and every blocker.
 function Get-ProdPcReview {
@@ -1171,6 +1186,7 @@ function Get-ProdPcReview {
     Add-ProdPcFirewallReview -Facts $Facts -Blockers $blockers
     Add-ProdPcEveryNicReview -Facts $Facts -Actions $actions -Blockers $blockers
     Add-ProdPcNdiReview -Facts $Facts -Actions $actions -Blockers $blockers
+    Add-ProdPcAudioDspReview -Facts $Facts -Actions $actions
     return [pscustomobject]@{ Actions = $actions.ToArray(); Blockers = $blockers.ToArray() }
 }
 
@@ -1597,6 +1613,13 @@ function Read-ProdPcNdi {
     }
 }
 
+# Intel's audio DSP by its bus driver's service; problem 22 = disabled.
+function Read-ProdPcAudioDsp {
+    foreach ($device in @(Get-PnpDevice | Where-Object { $_.Service -eq 'IntcAudioBus' })) {
+        [ordered]@{ name = [string]$device.FriendlyName; instance_id = [string]$device.InstanceId; enabled = ([int]$device.Problem -ne 22) }
+    }
+}
+
 # Written beside the file and swapped in, so NDI never reads half of it;
 # the file as it was before the first change stays as *.before-setup.json.
 function Set-ProdPcNdiRudpOff {
@@ -1634,6 +1657,7 @@ function Read-ProdPcFacts {
         firewall = Read-ProdPcFirewall
         firewall_standard = Read-ProdPcFirewallStandard
         ndi = Read-ProdPcNdi
+        audio_dsp = @(Read-ProdPcAudioDsp)
     }
     $back = ConvertTo-Json -InputObject $facts -Depth 20 | ConvertFrom-Json
     # The plan reads only this shape: a list that did not come back as a
@@ -1684,6 +1708,7 @@ function Invoke-ProdPcAction {
             Set-MpPreference @preference
         }
         'ndi_config' { Set-ProdPcNdiRudpOff -Path $Action.Path }
+        'pnp_disable' { Disable-PnpDevice -InstanceId $Action.InstanceId -Confirm:$false }
         default { throw "unknown action kind '$($Action.Kind)'" }
     }
 }
