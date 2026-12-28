@@ -16,7 +16,11 @@
 //!   capture stamp is at most the stamp of the sound leaving now
 //!   (`AudioStage`), the same capture clock; it holds the last one when the
 //!   next is not due (a 30 fps share on the 30 fps grid, a slower one
-//!   repeats). With no sound (a window share) the play stamp is the arrival
+//!   repeats). Of two due pictures the newer waits one boundary when it is
+//!   just due ([`JUST_DUE_US`]): the phase between a share and the grid is
+//!   chance, and where pictures come due right at the boundary their stamps'
+//!   jitter put none in one boundary and two in the next, a stand and a skip
+//!   (#364, 28.12.2026: 1366 of 1802 shown). With no sound (a window share) the play stamp is the arrival
 //!   clock less the smallest arrival offset seen ([`ArrivalClock`]) less the
 //!   target delay.
 
@@ -31,6 +35,12 @@ pub const MAX_QUEUED_AUS: usize = 300;
 /// Bytes of access units queued at most (32 MiB: over 40 s of the page's
 /// 6 Mb/s; a unit may be 4 MiB, so a count alone bounds nothing).
 pub const MAX_QUEUED_BYTES: usize = 32 * 1024 * 1024;
+/// A picture due for less than this is just due, µs: half a boundary, the
+/// most jitter either way that a share on the grid's rate can carry.
+pub const JUST_DUE_US: i64 = 16_667;
+/// Pictures closer together than this come faster than the grid, µs: some
+/// are dropped whatever is done, so the newest goes.
+pub const PACED_GAP_US: i64 = 20_000;
 /// The arrival clock's window, µs: the smallest offset of the last two
 /// windows of this length is used.
 pub const ARRIVAL_WINDOW_US: i64 = 5_000_000;
@@ -131,13 +141,24 @@ impl VideoQueue {
     }
 
     /// The newest picture captured at or before `play_ts_us`, taken out
-    /// with every older one (`None`: none is due yet).
+    /// with every older one (`None`: none is due yet). One that came due only
+    /// just now waits for the next boundary while the one before it was not
+    /// shown (module doc, [`JUST_DUE_US`]).
     pub fn take_due(&mut self, play_ts_us: i64) -> Option<Picture> {
-        let mut due = None;
-        while self.pictures.front().is_some_and(|p| p.ts_us <= play_ts_us) {
-            due = self.pictures.pop_front();
+        let ts = |i: usize| self.pictures.get(i).map(|p| p.ts_us);
+        let due = self
+            .pictures
+            .iter()
+            .take_while(|p| p.ts_us <= play_ts_us)
+            .count();
+        let mut last = due.checked_sub(1)?;
+        if let (Some(newest), Some(before)) = (ts(last), last.checked_sub(1).and_then(ts))
+            && play_ts_us - newest < JUST_DUE_US
+            && newest - before >= PACED_GAP_US
+        {
+            last -= 1;
         }
-        due
+        self.pictures.drain(..=last).next_back()
     }
 
     /// Session `generation`'s unit went through the decoder: `ok`, or
