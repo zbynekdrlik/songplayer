@@ -683,6 +683,16 @@ impl Test {
             self.refused(&format!("a redirect to {host} is refused"), &url, this_pc)
                 .await?;
         }
+        // A program on this PC, named outright by a page's own address.
+        self.server.said.clear();
+        self.open(&self.url("127.0.0.1", "/form")).await?;
+        let host = json!(format!("127.0.0.1:{}", self.server.port));
+        self.said("a program on this PC is shown", "host", host)
+            .await;
+        let url = self.url("127.0.0.1", &to("127.0.0.1"));
+        self.refused("its redirect to another port is refused", &url, this_pc)
+            .await?;
+
         // The name leads to this PC only when the browser looks.
         let url = format!("http://rebind.test:{trap}/");
         self.refused("a name that changes its mind is refused", &url, |_| true)

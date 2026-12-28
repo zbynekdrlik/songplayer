@@ -58,7 +58,8 @@ impl Network for Net {
         if server.ip() == SILENT.parse::<IpAddr>().unwrap() {
             std::future::pending::<()>().await;
         }
-        assert_eq!(server.ip(), FAR.parse::<IpAddr>().unwrap(), "dialled");
+        let known = server.ip() == FAR.parse::<IpAddr>().unwrap() || server.ip().is_loopback();
+        assert!(known, "dialled {server}");
         TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).await
     }
 }
@@ -229,6 +230,35 @@ async fn nothing_leads_to_this_pc() {
         }
     }
     assert_eq!(rig.dialled(), 0);
+}
+
+/// Only by the spelling and the port that a page's own address has.
+#[tokio::test]
+async fn a_program_here_that_was_let_in_is_reached() {
+    let rig = rig(&[("loop.sk", &[&["127.0.0.1"]])]).await;
+    let named = [
+        format!("127.0.0.1:{}", rig.server),
+        format!("localhost:{}", rig.server),
+    ];
+    assert_eq!(rig.tunnel(&named[0]).await.0, 502, "not let in yet");
+    rig.proxy.let_in(rig.server);
+    for server in &named {
+        assert_eq!(rig.tunnel(server).await.0, 200, "{server}");
+        assert!(rig.get(server).await.contains(server.as_str()), "{server}");
+    }
+    let dialled = rig.dialled();
+    for server in [
+        format!("127.0.0.1:{}", rig.proxy.port()),
+        format!("127.0.0.2:{}", rig.server),
+        format!("a.localhost:{}", rig.server),
+        format!("[::1]:{}", rig.server),
+        format!("{OWN}:{}", rig.server),
+        format!("loop.sk:{}", rig.server),
+    ] {
+        assert_eq!(rig.tunnel(&server).await.0, 502, "{server}");
+        assert_eq!(rig.proxy.why(&server, -111), THIS_PC, "{server}");
+    }
+    assert_eq!(rig.dialled(), dialled);
 }
 
 #[tokio::test]

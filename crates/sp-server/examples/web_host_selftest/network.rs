@@ -48,7 +48,8 @@ impl Network for Net {
     }
 
     async fn connect(&self, server: SocketAddr) -> io::Result<TcpStream> {
-        if server.ip().to_string() != FAR || SERVER.load(Ordering::Relaxed) != server.port() {
+        let known = server.ip().to_string() == FAR || server.ip() == Ipv4Addr::LOCALHOST;
+        if !known || SERVER.load(Ordering::Relaxed) != server.port() {
             return Err(io::ErrorKind::ConnectionRefused.into());
         }
         TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).await

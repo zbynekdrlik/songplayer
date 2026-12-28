@@ -436,6 +436,21 @@ async fn an_address_that_leads_to_this_pc_never_reaches_the_host() {
 }
 
 #[tokio::test]
+async fn a_page_of_a_program_here_lets_the_browser_reach_that_port() {
+    let quiz = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = quiz.local_addr().unwrap().port();
+    let mut rig = rig(&[&format!("http://127.0.0.1:{port}/live")], &[]).await;
+    rig.load(0, Why::Live(9));
+    let mut host = rig.host().await;
+    host.hello().await;
+    let (_, url, _) = host.opened().await;
+    assert_eq!(url, format!("http://127.0.0.1:{port}/live"));
+    let server = format!("127.0.0.1:{port}");
+    assert_eq!(host.connect(&server).await, "HTTP/1.1 200");
+    assert_eq!(host.connect("127.0.0.1:8920").await, "HTTP/1.1 502");
+}
+
+#[tokio::test]
 async fn an_edit_in_the_store_reaches_the_loaded_page() {
     let mut rig = rig(&["https://a.sk/"], &[]).await;
     rig.load(0, Why::Clicked);

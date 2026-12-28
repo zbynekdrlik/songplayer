@@ -82,7 +82,8 @@ pub enum WebPageError {
     Address,
     /// Longer than [`MAX_URL_CHARS`].
     TooLong,
-    /// It leads to this PC (or to a link-local address).
+    /// It leads to this PC (or to a link-local address), and does not name a
+    /// program there outright.
     ThisPc,
     /// Its name has no address in the network.
     NotFound,
@@ -99,7 +100,9 @@ impl WebPageError {
             Self::Scheme => "Adresa musí začínať http:// alebo https://.",
             Self::Address => "Adresa sa nedá prečítať.",
             Self::TooLong => "Adresa je dlhšia ako 2048 znakov.",
-            Self::ThisPc => "Adresa vedie na tento počítač, takú stránku nemožno otvoriť.",
+            Self::ThisPc => {
+                "Adresa vedie na tento počítač. Program, ktorý na ňom beží, sa otvára len ako http://127.0.0.1:port (port od 1024, nie 8920)."
+            }
             Self::NotFound => "Adresa sa v sieti nenašla.",
             Self::Size => "Šírka je 320 až 2560 a výška 180 až 1440 bodov, obe párne.",
             Self::Zoom => "Zväčšenie je 25 až 500 %.",

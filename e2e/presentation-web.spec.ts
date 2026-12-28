@@ -193,6 +193,17 @@ for (const [label, size] of [
   });
 }
 
+test("a program on this PC is added by the address that names it (#415)", async ({ page, request }) => {
+  await request.post("/__mock/web-host", { data: { on: true } });
+  await presentation(page, request);
+  await page.getByTestId("presentation-web-add").click();
+  await page.getByTestId("presentation-web-url").fill("http://127.0.0.1:8777/live");
+  await page.getByTestId("presentation-web-title").fill("Kvíz");
+  await page.getByTestId("presentation-web-save").click();
+  await expect(page.getByTestId("presentation-item-title")).toHaveText("Kvíz");
+  expect((await stored(request))[0].web_page.url).toBe("http://127.0.0.1:8777/live");
+});
+
 test("an address only the server knows leads to this PC is refused with its reason (#415)", async ({ page, request }) => {
   await request.post("/__mock/web-host", { data: { on: true } });
   await presentation(page, request);
@@ -201,7 +212,7 @@ test("an address only the server knows leads to this PC is refused with its reas
   await page.getByTestId("presentation-web-title").fill("Ovládanie");
   await page.getByTestId("presentation-web-save").click();
   await expect(page.getByTestId("presentation-web-note")).toHaveText(
-    "Neuložené: Adresa vedie na tento počítač, takú stránku nemožno otvoriť.",
+    "Neuložené: Adresa vedie na tento počítač. Program, ktorý na ňom beží, sa otvára len ako http://127.0.0.1:port (port od 1024, nie 8920).",
   );
   await expect(page.getByTestId("presentation-web-title")).toHaveValue("Ovládanie");
   expect(await stored(request)).toEqual([]);

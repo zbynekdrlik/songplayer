@@ -72,7 +72,8 @@ No page reaches anything else on this PC, because SongPlayer's API listens there
 PC still gets through. In SongPlayer's form the browser has one way to the
 network: SongPlayer's proxy on 127.0.0.1, which looks each server up, judges it
 and connects to the very address it judged
-(`crates/sp-server/src/web_host/proxy.rs`).
+(`crates/sp-server/src/web_host/proxy.rs`), and lets a page reach a program on
+this PC only by the port that a page's own address names outright.
 
 ## A script of clicks and text
 
