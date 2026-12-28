@@ -5,6 +5,7 @@
 
 use axum::http::StatusCode;
 use sp_core::config::NdiSource;
+use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 
 use super::tests::{add_playlist, call};
 use crate::api::routes::tests::test_state;
@@ -260,4 +261,54 @@ async fn an_ndi_alpha_request_without_its_switch_is_refused() {
     let (status, _) = call(state.clone(), "POST", "/api/v1/program/ndi-alpha", body).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(state.program_bus.item().ndi_alpha());
+}
+
+/// #279 P5: NDI `SP-program` has no second source: when no picture comes back
+/// from the graphics card for more than `NDI_FEED_STALE_SLOTS` boundaries the
+/// receivers see a standing picture, and `degraded_reason` says so (also on
+/// the rig-service status, in Slovak); the next one that comes back clears it.
+#[tokio::test]
+async fn get_program_names_a_picture_that_no_longer_comes_back_from_the_card() {
+    const REASON: &str = "SP-program's picture does not come back from the graphics card";
+    let state = test_state().await;
+    let max = state.program_bus.max().clone();
+    let backend = std::sync::Arc::new(sp_ndi::test_util::MockNdiBackend::new());
+    let sender = sp_ndi::NdiSender::new_with_clocking(backend, "SP-program", false, false)
+        .expect("mock sender");
+    let mut out =
+        crate::playback::program_output::ProgramOutput::new(sender, 4, 2).with_max(max.clone());
+    let boundaries: Vec<i64> = std::iter::successors(
+        Some(floor_boundary_100ns(
+            17_900_000_000_000_000,
+            GENLOCK_GRID_FPS,
+        )),
+        |&b| Some(strict_next_boundary_100ns(b, GENLOCK_GRID_FPS)),
+    )
+    .take(33)
+    .collect();
+    let at = |k: usize| boundaries[k];
+    let whole = || SharedFrame::new(vec![7; 24]);
+    let reason = || async {
+        let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+        json["degraded_reason"].clone()
+    };
+    let mut serve = |k: usize| {
+        out.submit(crate::playback::program_bus::ProgramJob::Standby { stamp_100ns: at(k) })
+    };
+
+    max.ndi.push(at(0), whole());
+    (0..=30).for_each(|k| {
+        serve(k);
+    });
+    assert_eq!(reason().await, serde_json::Value::Null, "30 behind: fresh");
+    serve(31);
+    assert_eq!(reason().await, REASON, "31 behind: it stands");
+    assert_eq!(
+        crate::rig::status::degraded_sk(REASON),
+        "Obraz NDI SP-program stojí: z grafickej karty sa nevracia"
+    );
+
+    max.ndi.push(at(32), whole());
+    serve(32);
+    assert_eq!(reason().await, serde_json::Value::Null, "it came back");
 }

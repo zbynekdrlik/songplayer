@@ -161,7 +161,7 @@ pub fn source_problem(source: Option<i64>, row: Option<&PipelineHealthSnapshot>)
     ))
 }
 
-fn degraded_sk(reason: &'static str) -> &'static str {
+pub(crate) fn degraded_sk(reason: &'static str) -> &'static str {
     match reason {
         PROGRAM_NO_RECEIVER_REASON => "NDI SP-program nikto neprijíma",
         NOT_DISCOVERABLE_REASON => "NDI SP-program nie je v sieti viditeľné",

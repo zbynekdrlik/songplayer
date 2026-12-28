@@ -76,6 +76,29 @@ fn ndi_from_the_gpu_keeps_the_thread_taking_jobs_with_max_off() {
     assert_eq!(max.ndi_status().setting, "cpu");
 }
 
+/// #279 P5: NDI `SP-program`'s picture is the compositor's readback and
+/// nothing else, so the compositor runs whatever the two Spout switches say:
+/// with both off every boundary is still taken, a flip of either drops no
+/// queued job, and MAX itself reads `off`.
+#[test]
+fn the_compositor_takes_every_boundary_with_both_spout_switches_off() {
+    let max = MaxOut::new();
+    let _consumer = max.attach();
+    assert!(!max.set_enabled(false), "off is the start");
+    assert!(!max.set_fhd_enabled(false));
+    assert!(max.accepting(), "NDI wants the compositor");
+    assert!(max.offer_with(|| black(1)));
+    assert_eq!(max.status().state, "off", "MAX reads off");
+
+    max.set_enabled(true);
+    max.set_fhd_enabled(true);
+    max.set_fhd_enabled(false);
+    max.set_enabled(false);
+    assert_eq!(max.queued(), 1, "the flips drop nothing");
+    assert_eq!(job_stamp(max.try_next(true)), 1);
+    assert!(max.try_next(true).is_none(), "it waits, it never releases");
+}
+
 /// With MAX on, NDI's switch to the canvas drops nothing.
 #[test]
 fn ndi_back_on_the_canvas_keeps_max_s_jobs() {
