@@ -248,3 +248,53 @@ fn the_arrival_window_counts_from_the_first_unit() {
     let t2 = t1 + ARRIVAL_WINDOW_US;
     assert_eq!(c.note(t2, t2 - 90), 70);
 }
+
+/// Pictures shown of a share of 30 a second over 20 s of boundaries, its
+/// pictures due `phase_us` before a boundary, their stamps ±3 ms off.
+fn shown_at_phase(phase_us: i64) -> usize {
+    let mut q = VideoQueue::new(1);
+    let at = |k: i64| k * 100_000 / 3 + [0, 3_000, -3_000, 1_000, -2_000][k as usize % 5];
+    q.push_picture(1, pic(at(0)));
+    q.push_picture(1, pic(at(1)));
+    let mut shown = 0;
+    for k in 0..600 {
+        q.push_picture(1, pic(at(k + 2)));
+        shown += usize::from(q.take_due(k * 100_000 / 3 + phase_us).is_some());
+    }
+    shown
+}
+
+/// #364 (resolume-snv, 28.12.2026: 1366 of 1802 pictures shown): the phase
+/// between a share and the grid is chance; no phase may drop pictures.
+#[test]
+fn a_share_at_the_grids_rate_shows_every_picture_at_any_phase() {
+    for ms in 0..34 {
+        let shown = shown_at_phase(ms * 1_000);
+        assert!(shown >= 597, "{ms} ms: {shown} of 600 shown");
+    }
+}
+
+/// The picture that waited goes out at the next boundary, also when the
+/// share stands still after it.
+#[test]
+fn a_picture_just_due_waits_one_boundary_for_the_one_before_it() {
+    let mut q = VideoQueue::new(1);
+    q.push_picture(1, pic(0));
+    q.push_picture(1, pic(33_333));
+    assert_eq!(q.take_due(33_400).map(|p| p.ts_us), Some(0));
+    assert_eq!(q.take_due(66_733).map(|p| p.ts_us), Some(33_333));
+    assert!(q.take_due(100_066).is_none());
+}
+
+/// Behind by more than half a boundary, or a stream of over 50 pictures a
+/// second: the newest, as before.
+#[test]
+fn a_share_that_is_behind_catches_up_with_its_newest_picture() {
+    let mut q = VideoQueue::new(1);
+    q.push_picture(1, pic(0));
+    q.push_picture(1, pic(33_333));
+    assert_eq!(q.take_due(50_000).map(|p| p.ts_us), Some(33_333));
+    q.push_picture(1, pic(66_666));
+    q.push_picture(1, pic(86_665));
+    assert_eq!(q.take_due(86_700).map(|p| p.ts_us), Some(86_665));
+}
