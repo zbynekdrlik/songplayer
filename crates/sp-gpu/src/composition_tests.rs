@@ -514,11 +514,6 @@ fn a_faded_picture_s_black_covers_the_whole_target() {
             .collect::<Vec<_>>(),
         [(0.75, 0.75), (0.25, 0.125)]
     );
-    // A ring frame is never faded (an item that fades decodes into RAM).
-    let ring = FakeRing::new(1);
-    let frame = ring_frame(&ring, 1920, 1080);
-    assert_eq!(Side::Gpu(&frame).gain_q8(), 256);
-    assert_eq!(Composition::Picture(Side::Gpu(&frame)).clear_alpha(), 0.0);
 }
 
 /// #279 P2: a ring frame of `width`×`height` in a fake ring.
@@ -576,6 +571,45 @@ fn a_ring_frame_marked_whole_is_aspect_fitted_on_every_target() {
     assert_eq!(summary(&fhd), [(Slot::Outgoing, id, bars, WHOLE, 1.0)]);
     let song = Composition::Picture(Side::Gpu(&frame)).layers();
     assert_eq!(summary(&song), [(Slot::Outgoing, id, FULL, CROP_4_3, 1.0)]);
+}
+
+/// #279 P5: a ring frame faded over black (`GpuFrame::into_faded`): its
+/// slot stays as the decoder wrote it, so its quad's colour is weighted by
+/// the gain too, like its alpha; the rest is black over the whole target, as
+/// for a CPU picture. At 0 the opaque black, at 256 as an unfaded frame.
+#[test]
+fn a_faded_ring_frame_is_weighted_by_its_gain() {
+    let ring = FakeRing::new(1);
+    let frame = ring_frame(&ring, 1440, 1080);
+    let seen = |composition: &Composition<'_>| -> (f32, Vec<(f32, f32)>) {
+        let layers = composition.layers();
+        (
+            composition.clear_alpha(),
+            layers.iter().map(|l| (l.weight, l.alpha)).collect(),
+        )
+    };
+    assert_eq!(Side::Gpu(&frame).gain_q8(), 256);
+    for (gain, clear, part) in [(256, 0.0, 1.0), (64, 0.75, 0.25), (0, 1.0, 0.0)] {
+        let faded = frame.clone().into_faded(gain);
+        let side = Side::Gpu(&faded);
+        assert_eq!(side.gain_q8(), gain);
+        assert_eq!(
+            seen(&Composition::Picture(side)),
+            (clear, vec![(part, part)]),
+            "gain {gain}"
+        );
+        // A crossfade of an unfaded song (3/4) into it (1/4).
+        let fade = Composition::Fade {
+            from: Some(picture(8, 1920, 1080)),
+            to: Some(side),
+            weight_q8: 64,
+        };
+        assert_eq!(
+            seen(&fade),
+            (0.25 * clear, vec![(0.75, 0.75), (0.25 * part, 0.25 * part)]),
+            "gain {gain}, crossfaded"
+        );
+    }
 }
 
 /// #279 P2: a ring frame is placed by the target's rule like any picture,

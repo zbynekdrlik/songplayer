@@ -435,6 +435,17 @@ impl GpuFrame {
         self.1
     }
 
+    /// #279 P5: this frame faded over black to `gain_q8` / 256 (capped at
+    /// 256 = no fade).
+    pub fn into_faded(self, _gain_q8: u32) -> Self {
+        self
+    }
+
+    /// #279 P5: its fade over black, Q8.
+    pub fn gain_q8(&self) -> u32 {
+        256
+    }
+
     /// The compositor found the slot's key abandoned (a device was lost
     /// holding it: the producer's, or its own before its rebuild), or the
     /// slot failed on a healthy compositor (`ring_state::slot_draw`): the

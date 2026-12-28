@@ -102,6 +102,24 @@ fn a_frame_prints_its_id_size_and_slot_only() {
     assert!(whole.contains("place: Fill"), "{whole}");
 }
 
+/// #279 P5: a frame's fade is a mark of the clone, like its placement: the
+/// same slot and id, each mark kept beside the other, capped at no fade.
+#[test]
+fn a_faded_frame_is_the_same_slot_with_its_gain() {
+    let ring = FakeRing::new(1);
+    let whole = frame(&ring, 1280, 720);
+    assert_eq!(whole.gain_q8(), 256, "as decoded");
+    let faded = whole.clone().into_placed(Place::Fit).into_faded(64);
+    assert_eq!((faded.gain_q8(), faded.place()), (64, Place::Fit));
+    assert!(faded.ptr_eq(&whole) && faded.id() == whole.id());
+    let placed = whole.clone().into_faded(64).into_placed(Place::Fill);
+    assert_eq!((placed.gain_q8(), placed.place()), (64, Place::Fill));
+    assert_eq!(whole.gain_q8(), 256, "the other clone is not faded");
+    assert_eq!(whole.into_faded(300).gain_q8(), 256, "capped");
+    let text = format!("{faded:?}");
+    assert!(text.contains("gain_q8: 64"), "{text}");
+}
+
 #[test]
 fn a_write_waits_for_a_frame_to_drop() {
     let ring = FakeRing::new(1);

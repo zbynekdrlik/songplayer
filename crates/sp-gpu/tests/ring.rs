@@ -35,8 +35,8 @@ use std::time::{Duration, Instant};
 
 use common::{assert_matches_reference_in, pattern, picture, warp_fhd};
 use sp_gpu::{
-    ComposeStats, Composition, Compositor, FHD_TARGET, GpuError, GpuFrame, PictureRing,
-    ProducerGpu, RING_WAIT, Side, SmallRead, small,
+    ComposeStats, Composition, Compositor, FHD_TARGET, GpuError, GpuFrame, Nv12Picture,
+    PictureRing, ProducerGpu, RING_WAIT, Side, SmallRead, small,
 };
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
@@ -387,6 +387,77 @@ fn two_ring_slots_fade_in_one_compose() {
         weight_q8: 64,
     };
     assert_matches_reference_in(&bgra, &cpu, FHD_TARGET, "two slots, 25 %");
+}
+
+/// #279 P5: a ring frame at gain g (the compositor weights it) reads like
+/// the same picture darkened in RAM at g (sp-decoder's `fade_nv12_into`:
+/// `(byte * w + black * (256 - w) + 128) >> 8`, black 16 and 128) and
+/// uploaded: every byte within 2 of 255, alone and inside a crossfade. The
+/// picture stays inside the RGB range (over it the card cuts at white before
+/// the gain, the RAM path after it).
+#[test]
+fn a_faded_ring_slot_reads_like_the_picture_darkened_in_ram() {
+    let (w, h, stride) = (1280u32, 720u32, 1280u32);
+    let luma = (stride * h) as usize;
+    let data: Vec<u8> = (0..stride * (h + h / 2))
+        .map(|i| {
+            let (x, y) = (i % stride, i / stride);
+            if (i as usize) < luma {
+                60 + ((x + 2 * y) % 120) as u8
+            } else {
+                118 + ((x / 2 + y) % 20) as u8
+            }
+        })
+        .collect();
+    let mut ring = ring(2);
+    let source = nv12_source(&ring, (w, h), (stride, &data[..]));
+    let frame = ring.copy_from(&source, 0, (w, h)).expect("the copy");
+    let mut compositor = warp_fhd();
+    let (other_stride, other) = pattern(1440, 1080, 31);
+    for gain in [0u32, 1, 64, 128, 200, 255, 256] {
+        let toward = |black: u32| {
+            move |&byte: &u8| ((u32::from(byte) * gain + black * (256 - gain) + 128) >> 8) as u8
+        };
+        let (y, uv) = data.split_at(luma);
+        let dark: Vec<u8> = y
+            .iter()
+            .map(toward(16))
+            .chain(uv.iter().map(toward(128)))
+            .collect();
+        let in_ram = Side::Cpu(Nv12Picture {
+            id: 1_000 + u64::from(gain),
+            width: w,
+            height: h,
+            stride,
+            data: &dark,
+            place: sp_core::fit::Place::Target,
+            gain_q8: gain,
+        });
+        let faded = frame.clone().into_faded(gain);
+        let on_card = Side::Gpu(&faded);
+        for crossfade in [false, true] {
+            let shown = |to| {
+                if !crossfade {
+                    return Composition::Picture(to);
+                }
+                Composition::Fade {
+                    from: Some(picture(1, 1440, 1080, other_stride, &other)),
+                    to: Some(to),
+                    weight_q8: 128,
+                }
+            };
+            let (_, card) = compose(&mut compositor, &shown(on_card));
+            let (_, ram) = compose(&mut compositor, &shown(in_ram));
+            let worst = card.iter().zip(&ram).map(|(a, b)| a.abs_diff(*b)).max();
+            log(format!(
+                "gain {gain}, crossfade {crossfade}: worst {worst:?}"
+            ));
+            assert!(
+                worst.is_some_and(|worst| worst <= 2),
+                "gain {gain}, crossfade {crossfade}: {worst:?}"
+            );
+        }
+    }
 }
 
 /// A keyed mutex's `AcquireSync`, its raw HRESULT (the binding's `Result`

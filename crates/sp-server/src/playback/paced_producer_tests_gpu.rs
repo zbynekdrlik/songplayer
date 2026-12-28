@@ -310,3 +310,71 @@ fn an_item_s_ring_frames_carry_its_mode() {
         }
     }
 }
+
+/// #279 P5: an item that fades (its own fade, #376, or in from black, #392)
+/// stays on the graphics card: its ring frames carry, picture by picture, the
+/// gain its pictures in RAM are darkened at, the slot itself untouched; a
+/// placement stays with it, and the held picture past the fade is whole.
+#[test]
+fn an_item_s_ring_frames_carry_the_fade_its_ram_pictures_have() {
+    use sp_core::fit::Place;
+    use sp_core::presentation_trim::Part;
+
+    use crate::playback::paced_producer::start_song;
+
+    let play = |on_gpu: usize, fade_ms: u64, from_black_ms: u64| {
+        let mut dec = decoder_to(&FakeRing::new(40), on_gpu, 3_000);
+        let part = Part {
+            item: Some(3),
+            fade_ms,
+            place: Place::Fit,
+            ..Part::default()
+        };
+        let from = start_song(&mut dec, (None, part), 7).expect("opens");
+        let mut p = DecodeProducer::new(from).fading_in_from_black(from_black_ms);
+        super::items(&mut p, &mut dec)
+    };
+    for (fade_ms, from_black_ms) in [(1_000, 0), (0, 1_000), (1_000, 2_000), (0, 0)] {
+        let what = format!("fade {fade_ms}, from black {from_black_ms}");
+        let ram: Vec<(u64, u32)> = play(0, fade_ms, from_black_ms)
+            .iter()
+            .map(|(f, ms, _)| (*ms, f.video.expect_cpu().gain_q8()))
+            .collect();
+        let card: Vec<(u64, u32)> = play(40, fade_ms, from_black_ms)
+            .iter()
+            .map(|(f, ms, _)| {
+                let frame = f.video.gpu().expect("a ring frame");
+                assert_eq!(frame.place(), Place::Fit, "{what}");
+                (*ms, frame.gain_q8())
+            })
+            .collect();
+        assert_eq!(card, ram, "{what}");
+        assert_eq!(
+            ram.iter().any(|&(_, gain)| gain < 256),
+            fade_ms + from_black_ms > 0,
+            "{what}: {ram:?}"
+        );
+    }
+}
+
+/// #279 P5: the preview's small picture is the slot's, so the producer
+/// darkens it by the frame's gain: half way in from black (gain 128) half
+/// way to black, whole after the fade.
+#[test]
+fn a_watched_preview_shows_a_gpu_picture_s_fade() {
+    let mut dec = decoder_to(&FakeRing::new(16), 9, 800);
+    let mut p = DecodeProducer::new(0).fading_in_from_black(400);
+    let taps = taps();
+    let (_viewer, _relay) = ViewerGuard::subscribe(&taps.stream);
+    let video = taps.stream.shared().video_receiver();
+    while p.next_item(&mut dec, &taps).unwrap().is_some() {}
+    let (middle, colour) = (640 * 180 + 320, 640 * 360 + 640 * 90 + 320);
+    let seen: Vec<(u8, u8)> = video
+        .try_iter()
+        .map(|v| (v.nv12[middle], v.nv12[colour]))
+        .collect();
+    // The first picture was not asked for; then gains 64, 128, 192:
+    // (77 * 64 + 16 * 192 + 128) >> 8 and (77 * 64 + 128 * 192 + 128) >> 8, ...
+    assert_eq!(seen[..4], [(31, 115), (47, 103), (62, 90), SMALL]);
+    assert!(seen[3..].iter().all(|&got| got == SMALL), "{seen:?}");
+}
