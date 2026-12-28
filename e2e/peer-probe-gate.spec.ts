@@ -10,11 +10,11 @@ import {
   type TransferProbe,
 } from "./peer-probe-gate";
 
-const HOST = "sp.newlevel.media";
+const HOST = "spsnv.newlevel.media";
 
 const ok: ProbeResult = {
   name: "snv",
-  base_url: "https://sp.newlevel.media",
+  base_url: "https://spsnv.newlevel.media",
   ok: true,
   artifacts: 4211,
   jobs: 0,
@@ -25,7 +25,7 @@ const ok: ProbeResult = {
 const setUp: ExchangeStatusView = {
   node_name: "pp",
   config_error: null,
-  peers: [{ name: "snv", base_url: "https://sp.newlevel.media", has_key: true, cf_access: true }],
+  peers: [{ name: "snv", base_url: "https://spsnv.newlevel.media", has_key: true, cf_access: true }],
 };
 
 test.describe("peer probe gate (#229)", () => {
@@ -40,18 +40,18 @@ test.describe("peer probe gate (#229)", () => {
   test("a read over the LAN is not the Cloudflare path", () => {
     const lan = { ...ok, base_url: "http://10.77.9.201:8920" };
     expect(probeFailures([lan], "snv", HOST)).toEqual([
-      "peer snv is not read through https://sp.newlevel.media (base_url http://10.77.9.201:8920)",
+      "peer snv is not read through https://spsnv.newlevel.media (base_url http://10.77.9.201:8920)",
     ]);
   });
 
   test("a host that only starts with the public name is not it", () => {
-    const other = { ...ok, base_url: "https://sp.newlevel.media.example.com" };
+    const other = { ...ok, base_url: "https://spsnv.newlevel.media.example.com" };
     expect(probeFailures([other], "snv", HOST)).toHaveLength(1);
-    const plain = { ...ok, base_url: "http://sp.newlevel.media" };
+    const plain = { ...ok, base_url: "http://spsnv.newlevel.media" };
     expect(probeFailures([plain], "snv", HOST)).toHaveLength(1);
-    const port = { ...ok, base_url: "https://sp.newlevel.media:8443" };
+    const port = { ...ok, base_url: "https://spsnv.newlevel.media:8443" };
     expect(probeFailures([port], "snv", HOST)).toHaveLength(1);
-    const path = { ...ok, base_url: "https://sp.newlevel.media/songplayer" };
+    const path = { ...ok, base_url: "https://spsnv.newlevel.media/songplayer" };
     expect(probeFailures([path], "snv", HOST)).toEqual([]);
     const junk = { ...ok, base_url: "not a url" };
     expect(probeFailures([junk], "snv", HOST)).toHaveLength(1);
@@ -94,7 +94,7 @@ const SHA = "ab".repeat(32);
 
 const moved: TransferProbe = {
   name: "snv",
-  base_url: "https://sp.newlevel.media",
+  base_url: "https://spsnv.newlevel.media",
   ok: true,
   artifact: { youtube_id: "aaaaaaaaaaa", kind: "lyrics", size: 4321, sha256: SHA },
   bytes: 4321,
@@ -117,7 +117,7 @@ test.describe("PP's real transfer from SNV (#229)", () => {
   test("a transfer off the public host is not the Cloudflare path", () => {
     const lan = { ...moved, base_url: "http://10.77.9.201:8920" };
     expect(transferFailures([lan], "snv", HOST)).toEqual([
-      "peer snv is not read through https://sp.newlevel.media (base_url http://10.77.9.201:8920)",
+      "peer snv is not read through https://spsnv.newlevel.media (base_url http://10.77.9.201:8920)",
     ]);
   });
 
@@ -204,7 +204,7 @@ test.describe("PP's identity and its peer (#229)", () => {
   test("a peer snv off the public host fails", () => {
     const lan = { ...setUp.peers[0], base_url: "http://10.77.9.201:8920" };
     expect(peerSetupFailures({ ...setUp, peers: [lan] }, "pp", "snv", HOST)).toEqual([
-      "peer snv is not read through https://sp.newlevel.media (base_url http://10.77.9.201:8920)",
+      "peer snv is not read through https://spsnv.newlevel.media (base_url http://10.77.9.201:8920)",
     ]);
   });
 

@@ -1239,8 +1239,9 @@ function presWebPage(body, res) {
   } catch {
     return refuse("Adresa sa nedá prečítať.");
   }
-  if (/^(localhost|127\..*|tento-pocitac\.test)$/.test(url.hostname)) {
-    return refuse("Adresa vedie na tento počítač, takú stránku nemožno otvoriť.");
+  const local = /^(localhost|127\.0\.0\.1)$/.test(url.hostname) && Number(url.port) >= 1024 && url.port !== "8920";
+  if (!local && /^(localhost|127\..*|tento-pocitac\.test)$/.test(url.hostname)) {
+    return refuse("Adresa vedie na tento počítač. Program, ktorý na ňom beží, sa otvára len ako http://127.0.0.1:port (port od 1024, nie 8920).");
   }
   const size = (v, min, max) => Number.isInteger(v) && v >= min && v <= max && v % 2 === 0;
   if (!size(page.width, 320, 2560) || !size(page.height, 180, 1440)) {

@@ -693,7 +693,7 @@ area. Do NOT regress them:
 
 ## #184 round G — transport lag: ping/pong RTT + dropping a backlog
 
-The owner's fader → audible change took ~70 s through `sp.newlevel.media`. The
+The owner's fader → audible change took ~70 s through the tunnel. The
 control path was fine; the PREVIEW TRANSPORT was the lag. On the public URL the
 preview WS goes box → `cloudflared` (http2/TCP) → Cloudflare edge → back into the
 same LAN. When the tunnel dips below the stream rate the backlog builds INSIDE

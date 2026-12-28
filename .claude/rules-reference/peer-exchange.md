@@ -400,7 +400,7 @@ wait for a peer that has the song", below).
   at the same size within one NTFS 100 ns tick would slip through.
 - The Cloudflare Access service token for PP is MAIN SESSION OPS (plan task
   5.3 step 8, pending the owner on 7.10.2026, #229 comment 6031719797):
-  until it exists the probe of `https://sp.newlevel.media` answers
+  until it exists the probe of `https://spsnv.newlevel.media` answers
   `AccessRefused(302)`, and PP's post-deploy subset fails naming the
   missing token (below).
 
@@ -429,7 +429,7 @@ wait for a peer that has the song", below).
   tested. Never for main: its required SNV checks stay, so the release PR
   waits until resolume-snv is back and green. Cancel the queued run in any
   case: left alone it deploys the moment resolume-snv powers on.
-  - PP's suite then ends RED by design, never green: `sp.newlevel.media`
+  - PP's suite then ends RED by design, never green: `spsnv.newlevel.media`
     is SNV's own tunnel, so exactly three tests fail while SNV is off —
     "PP reads SNV's catalog live through Cloudflare", "PP pushes its
     playlist sound to SNV through Cloudflare (#355)" and "PP transfers a
@@ -520,7 +520,7 @@ wait for a peer that has the song", below).
   - the version in the DOM, a clean console;
   - PP's identity and its peer (`peer-probe-gate.ts::peerSetupFailures`):
     `node_name` `pp`, settings that hold, a peer `snv` with its key at
-    `https://sp.newlevel.media` (that host exactly, TLS, the default port)
+    `https://spsnv.newlevel.media` (that host exactly, TLS, the default port)
     with a Cloudflare Access token — a peer without one fails naming
     `cf_client_id + cf_client_secret`;
   - the live probe (`probeFailures`): the read worked, the catalog lists at
@@ -528,7 +528,7 @@ wait for a peer that has the song", below).
   - the real transfer (`transferFailures`, `POST
     /api/v1/exchange/probe/transfer`, a 6 min test bound): SNV's smallest
     file artifact arrived whole (the catalog's byte count) with the
-    catalog's sha256, through `https://sp.newlevel.media`; a refusal, a
+    catalog's sha256, through `https://spsnv.newlevel.media`; a refusal, a
     metadata or empty artifact, a short transfer or another sha fails it,
     naming the cause;
   - a playlist cut through SongPlayer's API plays on program (#410:

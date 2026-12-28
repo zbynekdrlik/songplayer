@@ -101,6 +101,42 @@ async fn this_pc_is_refused_however_it_is_written() {
     }
 }
 
+/// The quiz of the crew runs on this PC: its address, written outright.
+#[tokio::test]
+async fn a_program_on_this_pc_is_taken_when_its_address_names_it() {
+    for (typed, read, port) in [
+        (
+            "http://127.0.0.1:8777/live",
+            "http://127.0.0.1:8777/live",
+            8777,
+        ),
+        ("http://LOCALHOST:1024", "http://localhost:1024/", 1024),
+        ("https://localhost:8921/", "https://localhost:8921/", 8921),
+    ] {
+        assert_eq!(asked(typed).await, Ok(read.to_string()), "{typed}");
+        assert_eq!(local_program(&Url::parse(typed).unwrap()), Some(port));
+    }
+    // A service's port, none, SongPlayer's own, or another way to say it.
+    for address in [
+        "http://127.0.0.1/",
+        "https://localhost/",
+        "http://127.0.0.1:1023/",
+        "http://localhost:8920/",
+        "http://127.0.0.2:8777/",
+        "http://localhost.:8777/",
+        "http://a.localhost:8777/",
+        "http://[::1]:8777/",
+        "http://10.0.0.9:8777/",
+        "http://loopback.example:8777/",
+    ] {
+        assert_eq!(asked(address).await, Err(WebPageError::ThisPc), "{address}");
+        assert_eq!(local_program(&Url::parse(address).unwrap()), None);
+    }
+    // Elsewhere no port is a program here.
+    let far = Url::parse("http://neighbour.example:8777/").unwrap();
+    assert_eq!(local_program(&far), None);
+}
+
 #[tokio::test]
 async fn an_address_that_cannot_be_opened_is_refused() {
     for (address, why) in [
