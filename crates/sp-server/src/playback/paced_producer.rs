@@ -641,12 +641,13 @@ impl SmallPictures {
         match frame.read_small(&mut self.bytes) {
             SmallRead::Read((w, h)) => {
                 let gain_q8 = frame.gain_q8();
-                let shown = if gain_q8 < Q8_ONE {
+                // As it is: only the copy is saved, a gain is never above one.
+                let shown = if gain_q8 == Q8_ONE {
+                    &self.bytes
+                } else {
                     let gain = gain_q8 as f32 / Q8_ONE as f32;
                     fade_nv12_into(&self.bytes, (w * h) as usize, gain, &mut self.faded);
                     &self.faded
-                } else {
-                    &self.bytes
                 };
                 return taps.offer_picture(w, h, w, shown, &audio);
             }
