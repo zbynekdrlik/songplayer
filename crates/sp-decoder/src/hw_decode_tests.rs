@@ -12,29 +12,9 @@ use crate::error::DecoderError;
 // Mode and path
 // ---------------------------------------------------------------------------
 
-/// #279 P3a review round 1: GPU-resident modes compare by their producer
-/// (on Windows, where one can be made: WARP producers).
-#[cfg(windows)]
-#[test]
-fn gpu_resident_modes_compare_by_their_producer() {
-    use std::sync::Arc;
-    let a = Arc::new(sp_gpu::ProducerGpu::new_warp().expect("a WARP producer"));
-    let b = Arc::new(sp_gpu::ProducerGpu::new_warp().expect("another"));
-    let on_a = DecodeMode::GpuResident(Arc::clone(&a));
-    assert_eq!(
-        on_a,
-        DecodeMode::GpuResident(Arc::clone(&a)),
-        "the same producer"
-    );
-    assert_ne!(on_a, DecodeMode::GpuResident(b), "another producer");
-    assert_ne!(on_a, DecodeMode::Software);
-    assert_ne!(DecodeMode::Software, on_a);
-    assert_eq!(on_a.as_str(), "gpu_resident");
-}
-
 #[test]
 fn the_default_mode_is_software() {
-    assert_eq!(DecodeMode::default(), DecodeMode::Software);
+    assert!(matches!(DecodeMode::default(), DecodeMode::Software));
     assert_eq!(DecodeMode::Software.as_str(), "software");
 }
 

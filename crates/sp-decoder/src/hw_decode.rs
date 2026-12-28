@@ -59,20 +59,6 @@ pub enum DecodeMode {
     GpuResident(Arc<ProducerGpu>),
 }
 
-/// Two modes are equal when they are the same kind and, GPU-resident, on
-/// the same producer (an `Arc` identity).
-impl PartialEq for DecodeMode {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (DecodeMode::Software, DecodeMode::Software) => true,
-            (DecodeMode::GpuResident(a), DecodeMode::GpuResident(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for DecodeMode {}
-
 impl DecodeMode {
     /// `"software"` or `"gpu_resident"` (the logs, the decode bench).
     pub fn as_str(&self) -> &'static str {

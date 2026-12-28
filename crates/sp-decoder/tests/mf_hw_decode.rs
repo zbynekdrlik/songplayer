@@ -106,7 +106,7 @@ fn decode_all(reader: &mut MediaFoundationVideoReader, what: &str) -> Vec<(u64, 
 
 fn software_pictures() -> Vec<(u64, Vec<u8>)> {
     let mut reader = MediaFoundationVideoReader::open(&fixture()).expect("software open");
-    assert_eq!(reader.decode_mode(), DecodeMode::Software);
+    assert!(matches!(reader.decode_mode(), DecodeMode::Software));
     let pictures = decode_all(&mut reader, "software");
     assert_eq!(reader.decode_path(), Some(DecodePath::Software));
     assert_eq!(reader.hw_adapter(), None);
@@ -131,10 +131,14 @@ fn open_on_a_dead_producer() -> MediaFoundationVideoReader {
     let producer =
         ProducerGpu::new_warp().unwrap_or_else(|e| panic!("WARP must make the producer: {e}"));
     producer.kill_ring_for_test();
-    let mode = DecodeMode::GpuResident(Arc::new(producer));
-    let reader = MediaFoundationVideoReader::open_with(&fixture(), mode.clone(), None)
+    let producer = Arc::new(producer);
+    let mode = DecodeMode::GpuResident(Arc::clone(&producer));
+    let reader = MediaFoundationVideoReader::open_with(&fixture(), mode, None)
         .expect("a GPU open never fails on a file software opens");
-    assert_eq!(reader.decode_mode(), mode, "what was asked for");
+    assert!(
+        matches!(reader.decode_mode(), DecodeMode::GpuResident(asked) if Arc::ptr_eq(&asked, &producer)),
+        "what was asked for"
+    );
     reader
 }
 
