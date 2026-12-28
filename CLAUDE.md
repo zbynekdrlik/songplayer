@@ -61,7 +61,7 @@ Linux run says nothing about it.
   hang. A job that stays `queued` over 2 minutes means the runner or the PC is off: tell the owner.
 - Proof: `GET http://10.77.9.21:8920/api/v1/status` reports the new version, the job
   `E2E Tests (win-resolume)` is green, and the changed feature works on the box.
-- `https://spsnv.newlevel.media` answers 302 to a Cloudflare login. That is the healthy answer.
+- `https://spsnv.newlevel.media`: from outside 302 to a Cloudflare login, on the church LAN (dev1 too) the box itself with 200. Both are healthy.
 
 ## Limits and owner decisions
 

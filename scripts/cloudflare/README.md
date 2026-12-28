@@ -117,9 +117,11 @@ per-e-mail entries here — the point of the ticket is per-person control.
 ## Verify
 
 ```bash
-# Public hostname must 302 to the Access login (no dashboard bytes):
-curl -sI https://spsnv.newlevel.media/            | grep -iE '^HTTP|^location'
-curl -sI https://spsnv.newlevel.media/api/v1/status | grep -iE '^HTTP|^location'
+# Through a Cloudflare address: 302 to the Access login (no dashboard bytes).
+# Without --resolve the church LAN's DNS leads the name to the box: 200.
+CFIP=$(dig +short A spsnv.newlevel.media @1.1.1.1 | head -1)
+curl -sI --resolve "spsnv.newlevel.media:443:$CFIP" https://spsnv.newlevel.media/ | grep -iE '^HTTP|^location'
+curl -sI --resolve "spsnv.newlevel.media:443:$CFIP" https://spsnv.newlevel.media/api/v1/status | grep -iE '^HTTP|^location'
 
 # LAN path must still be 200 (run on win-resolume, read-only):
 #   Invoke-WebRequest http://127.0.0.1:8920/api/v1/status  -> 200

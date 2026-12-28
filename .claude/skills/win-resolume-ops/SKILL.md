@@ -61,8 +61,9 @@ Restart-Service Cloudflared -Force
 Read the token from that file — never type or echo it. Confirm with
 `Test-NetConnection region1.v2.argotunnel.com -Port 7844` (TCP reachable while
 QUIC is not) and expect four `Registered tunnel connection … protocol=http2`
-lines within seconds. Verify from the dev side, not the box:
-`curl -s -o /dev/null -w '%{http_code}' https://spsnv.newlevel.media/` → **`302`**
+lines within seconds. Verify the tunnel from dev1 through a Cloudflare address,
+because the LAN's DNS leads the name straight to the box (200, tunnel untouched):
+`curl -s -o /dev/null -w '%{http_code}' --resolve "spsnv.newlevel.media:443:$(dig +short A spsnv.newlevel.media @1.1.1.1 | head -1)" https://spsnv.newlevel.media/` → **`302`**
 (since #155 the public hostname is behind Cloudflare Access — a 302 to
 `newlevelchurch.cloudflareaccess.com` is the healthy "tunnel up" signal, NOT a
 `200`; see the Cloudflare Access subsection below). To confirm the ORIGIN behind
@@ -81,17 +82,18 @@ a One-time PIN identity provider and an e-mail allowlist (the 3 owners). Only th
 **public hostname** is gated — the LAN path (`http://10.77.9.21:8920`,
 `sp.local`) is untouched. So the healthy signals differ by path:
 
-- **Public** `curl -sI https://spsnv.newlevel.media/` → **302** to
+- **Public** (the `--resolve` form above) `https://spsnv.newlevel.media/` → **302** to
   `newlevelchurch.cloudflareaccess.com/cdn-cgi/access/login/...` is now the
-  CORRECT "up" signal, **not** a fault. A `200` from the public hostname without a
+  CORRECT "up" signal, **not** a fault. A `200` through a Cloudflare address without a
   logged-in `CF_Authorization` cookie would mean Access is OFF (the #155 bug).
 - **LAN / on-box** `Invoke-WebRequest http://127.0.0.1:8920/api/v1/status` → **200**
   is the origin-health check (Access does not sit on the local port).
-- Access covers the whole hostname with **no path exclusions**, so the dashboard
+- Access covers the whole hostname; `/api/v1/peer` has an app of its own that
+  takes PP's service token (#404), never remove it alone. The dashboard
   WebSocket `/api/v1/ws` also rides the `CF_Authorization` cookie once logged in.
 
-Full config (app/policy ids, add/remove an email, rollback, the service-token
-option for automated public-hostname checks) is in `scripts/cloudflare/README.md`.
+Full config (app/policy ids, add/remove an email, rollback, the
+peer app) is in `scripts/cloudflare/README.md`.
 The Cloudflare API token lives at `~/.secrets/cloudflare-newlevel-access` on the
 dev box — never echo or commit it.
 

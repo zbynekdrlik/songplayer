@@ -1,14 +1,14 @@
 //! LAN `sp.local` advertisement over mDNS (#51).
 //!
-//! `spsnv.newlevel.media` resolves only through the Cloudflare tunnel, so when
+//! The internet name resolved only through the Cloudflare tunnel, so when
 //! the church LAN loses upstream internet mid-event the dashboard becomes
 //! unreachable even though the phone and the SongPlayer host share the local
 //! network — a live single-point-of-failure. This module makes sp-server
 //! advertise its own LAN-local hostname `sp.local` (an mDNS A record pointing
 //! at the box's routable LAN IPv4), so the dashboard is reachable at
 //! `http://sp.local:<port>` with no internet and no router changes (owner
-//! ROZHODNUTÉ 2026-09-13). The internet name `spsnv.newlevel.media` is handled
-//! separately behind Cloudflare Access (#155) and is out of scope here.
+//! ROZHODNUTÉ 2026-09-13). The https name
+//! (`web_tls`, #404) needs the LAN router's DNS, this one needs nothing.
 //!
 //! IP selection keeps to non-APIPA / non-loopback addresses (the intent of
 //! #60's network-ready gate, deleted by #357) so the record never binds the
