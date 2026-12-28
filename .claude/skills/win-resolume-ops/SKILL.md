@@ -33,7 +33,7 @@ triggers:
   `MediaPlayer.exe` and the task `MediaPlayer`; `C:\Program Files\SongPlayer\`
   and the task `SongPlayer` until the first deploy after the rename removes them)
 
-## Public URL `sp.newlevel.media` — Cloudflare Tunnel, TCP-only on this network
+## Public URL `spsnv.newlevel.media` — Cloudflare Tunnel, TCP-only on this network
 
 The dashboard is published through a token-run Cloudflare Tunnel (`Cloudflared`
 Windows service, tunnel `0242c8d3-…`, token file
@@ -62,7 +62,7 @@ Read the token from that file — never type or echo it. Confirm with
 `Test-NetConnection region1.v2.argotunnel.com -Port 7844` (TCP reachable while
 QUIC is not) and expect four `Registered tunnel connection … protocol=http2`
 lines within seconds. Verify from the dev side, not the box:
-`curl -s -o /dev/null -w '%{http_code}' https://sp.newlevel.media/` → **`302`**
+`curl -s -o /dev/null -w '%{http_code}' https://spsnv.newlevel.media/` → **`302`**
 (since #155 the public hostname is behind Cloudflare Access — a 302 to
 `newlevelchurch.cloudflareaccess.com` is the healthy "tunnel up" signal, NOT a
 `200`; see the Cloudflare Access subsection below). To confirm the ORIGIN behind
@@ -76,12 +76,12 @@ discards cloudflared's real output.
 
 ### Public dashboard is behind Cloudflare Access (email OTP) — since 2026-09-14 (#155)
 
-`sp.newlevel.media` is protected by a **Cloudflare Access** (Zero Trust) app with
+`spsnv.newlevel.media` is protected by a **Cloudflare Access** (Zero Trust) app with
 a One-time PIN identity provider and an e-mail allowlist (the 3 owners). Only the
 **public hostname** is gated — the LAN path (`http://10.77.9.21:8920`,
 `sp.local`) is untouched. So the healthy signals differ by path:
 
-- **Public** `curl -sI https://sp.newlevel.media/` → **302** to
+- **Public** `curl -sI https://spsnv.newlevel.media/` → **302** to
   `newlevelchurch.cloudflareaccess.com/cdn-cgi/access/login/...` is now the
   CORRECT "up" signal, **not** a fault. A `200` from the public hostname without a
   logged-in `CF_Authorization` cookie would mean Access is OFF (the #155 bug).

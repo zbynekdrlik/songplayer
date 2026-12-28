@@ -240,7 +240,7 @@ fn a_second_stall_as_long_as_the_first_is_covered_by_the_grown_buffer() {
     assert!(o.max_step <= ramp_step_bound(), "{}", o.max_step);
 }
 
-/// #360 (live 14.12.2026, the public path `sp.newlevel.media`): a share that
+/// #360 (live 14.12.2026, the public path): a share that
 /// came through the Cloudflare tunnel met stalls of about 0.6 and 0.9 s in its
 /// first minute and gapped three times at the LAN's 400 ms target (400 → 850
 /// → 1375 ms). A tunnel session starts at the deepest target, so such stalls

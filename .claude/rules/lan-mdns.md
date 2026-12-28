@@ -11,7 +11,7 @@ IPv4) so the dashboard stays reachable at `http://sp.local:8920` when the
 church LAN loses internet. `crates/sp-server/src/mdns.rs`, wired in
 `lib.rs::start()`, surfaced on `/api/v1/status` as `lan_url` / `lan_ip`, shown
 by the HealthBar's LAN segment. Two other names are SEPARATE concerns: the
-internet name `sp.newlevel.media` (the tunnel, behind Cloudflare Access, #155)
+internet name `spsnv.newlevel.media` (the tunnel, behind Cloudflare Access, #155)
 and the node's own https name on :443 (`web_tls_name`, #404, `web-tls.md`:
 resolved by the LAN router's DNS, not by mDNS). `sp.local` stays plain http, so
 it is no secure context (no screen sharing from it).

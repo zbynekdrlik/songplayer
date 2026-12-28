@@ -63,7 +63,7 @@ const SONGPLAYER_URL = process.env.SONGPLAYER_URL || "http://localhost:8920";
 const EXPECTED_VERSION = (process.env.SP_EXPECTED_VERSION || "").trim();
 const NODE = "pp";
 const PEER = "snv";
-const PEER_HOST = "sp.newlevel.media";
+const PEER_HOST = "spsnv.newlevel.media";
 
 /** A bounded read that never throws (`expect.poll` aborts on a throw). */
 async function getJson<T>(request: APIRequestContext, url: string): Promise<T | null> {

@@ -42,7 +42,7 @@ async fn store(pool: &SqlitePool, key: &str, value: &str) {
 fn snv(cf: bool) -> PeerConfig {
     PeerConfig {
         name: "snv".into(),
-        base_url: "https://sp.newlevel.media".into(),
+        base_url: "https://spsnv.newlevel.media".into(),
         key: KEY.into(),
         cf_client_id: cf.then(|| "client-id.access".into()),
         cf_client_secret: cf.then(|| CF_SECRET.into()),
@@ -85,7 +85,7 @@ async fn status_shows_the_node_and_its_peers_without_secrets() {
         s.peers,
         vec![PeerStatus {
             name: "snv".into(),
-            base_url: "https://sp.newlevel.media".into(),
+            base_url: "https://spsnv.newlevel.media".into(),
             has_key: true,
             cf_access: true,
             last_read: None,
@@ -208,7 +208,7 @@ async fn a_peer_without_a_cloudflare_token_has_no_cf_access() {
         s.peers,
         vec![PeerStatus {
             name: "snv".into(),
-            base_url: "https://sp.newlevel.media".into(),
+            base_url: "https://spsnv.newlevel.media".into(),
             has_key: true,
             cf_access: false,
             last_read: None,

@@ -122,5 +122,6 @@ tooltip). The share page names `web_tls.name` with a link
    the status over https with `:8920`'s version. PP's subset does not run it yet.
 4. A request that came straight from the LAN has no `cf-ray` header.
 
-`sp.newlevel.media` is NOT this: PP's node exchange reads SNV through it, its
-Access service token is bound to that name (`peer-exchange.md`).
+PP's node exchange reads SNV through `spsnv.newlevel.media` too, but from Poprad
+it goes over the tunnel; its Access service token opens only `/api/v1/peer`
+there (`peer-exchange.md`).

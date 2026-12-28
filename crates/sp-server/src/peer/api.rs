@@ -1,7 +1,7 @@
 //! #229: the peer API — `/api/v1/peer/…`, for other SongPlayer nodes only.
 //!
 //! - Every request carries this node's `peer_api_key` as `X-SP-Peer-Key`
-//!   (compared as sha256 digests); on the public path (`sp.newlevel.media`)
+//!   (compared as sha256 digests); on the public path (`spsnv.newlevel.media`)
 //!   Cloudflare Access sits in front too. Keys are never logged.
 //! - A node that does not serve (no `node_name` or no `peer_api_key`, or
 //!   exchange settings that do not hold) answers 404: the API is off.
