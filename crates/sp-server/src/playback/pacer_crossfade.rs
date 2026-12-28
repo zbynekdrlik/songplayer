@@ -1,8 +1,8 @@
 //! #378: the slideshow's crossfade from one presentation item into the next,
 //! inside ONE source, through the machinery a 25 fps song's frame blend
 //! already uses (#251): the pacer only decides it, `PacedSink::emit_blended`
-//! carries both pictures, the `SP-program` canvas paints `Canvas::fade` and
-//! `SP-program-MAX` its two quads. No new kernel, no new job kind.
+//! carries both pictures and the compositor draws its two quads. No new
+//! kernel, no new job kind.
 //!
 //! Across the item change the old picture never leaves the screen:
 //!
@@ -27,7 +27,7 @@
 //! #392: a picture of another size or stride crossfades too (the SNV walk
 //! 15.12.2026: a 1920×1080 photo into a 1280×720 video cut to the video's
 //! dark first picture): the blend carries the old picture's own layout
-//! ([`FrameBlend`]), and the canvas and MAX each fit every side on its own.
+//! ([`FrameBlend`]), and every target fits each side on its own.
 //! A seek forgets both (the operator moved on); one
 //! before the item's first picture keeps the old picture as its refill
 //! (#391 review, `Pacer::anchor_seek`).

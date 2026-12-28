@@ -27,7 +27,8 @@
 //! `outputs_problems` (stored entries this version could not run);
 //! `share`, the screen share's (#360), and `degraded_reason` (#221
 //! B4 step 6: "no NDI receiver on SP-program" while a source is on program
-//! and nothing receives `SP-program`, `ndi_health_expect`). The program
+//! and nothing receives `SP-program`, `ndi_health_expect`; #279: NDI's
+//! picture no longer comes back from the graphics card). The program
 //! state itself carries `transition` (#215): the transition the next cut
 //! uses, the running window and the transition counters. #223 S2: `max`, the
 //! `SP-program-MAX` output (`playback::program_max::MaxStatus`: the setting,
@@ -59,12 +60,10 @@
 //! alpha costs on the wire, never a setting. Both answers carry `ndi_alpha`,
 //! and `ndi.fourcc` names the FourCC on the wire.
 //!
-//! #279 P1b: both answers also carry `ndi`
-//! (`playback::ndi_feed::NdiStatus`): `program_ndi_source` as applied
-//! (`setting`), where the last boundary's NDI picture came from (`source`,
-//! `gpu` = the compositor's UYVY readback one slot late, `cpu` = the
-//! canvas), `delay_slots`, `fourcc`, the delay line's counters and the
-//! readback's p99s.
+//! #279: both answers also carry `ndi` (`playback::ndi_feed::NdiStatus`):
+//! NDI's picture is the compositor's readback, one slot late: `delay_slots`,
+//! `fourcc`, `stale` (no picture comes back), the delay line's counters and
+//! the readback's p99s.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -78,7 +77,7 @@ use sp_core::screen_share::ShareStatus;
 
 use crate::AppState;
 use crate::playback::audio_out::OutputStatus;
-use crate::playback::ndi_feed::{self, NdiStatus};
+use crate::playback::ndi_feed::{self, NdiStatus, READBACK_STALE_REASON};
 use crate::playback::ndi_health_expect::program_degraded_reason;
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
 use crate::playback::program_item::ItemStatus;
@@ -112,8 +111,9 @@ pub struct ProgramResponse {
     pub program: ProgramStatus,
     /// #221 B4 step 6: SP-program's degraded reason — a source is on
     /// program and nothing receives `SP-program` (`null` otherwise, and
-    /// before the sender polled its receivers); #305 item 3: else
-    /// `ndi.discoverable`'s: "SP-program not discoverable on the network",
+    /// before the sender polled its receivers); #279: else that NDI's
+    /// picture does not come back from the graphics card (`ndi.stale`);
+    /// #305 item 3: else `ndi.discoverable`'s: "SP-program not discoverable on the network",
     /// or (#357) "SP-program listed on the Dante network".
     pub degraded_reason: Option<&'static str>,
     /// #233: every audio output, in list order.
@@ -234,12 +234,14 @@ impl ProgramResponse {
 }
 
 /// `degraded_reason` (also the rig-service status's, #405): the receiver
-/// reason first, else #305 item 3 the discoverability's (not discoverable,
-/// or #357 listed on the Dante network).
+/// reason first, else #279 the stale readback's (the receivers see a
+/// standing picture), else #305 item 3 the discoverability's (not
+/// discoverable, or #357 listed on the Dante network).
 pub(crate) fn degraded_reason(bus: &ProgramBus, program: &ProgramStatus) -> Option<&'static str> {
     let health = &program.health;
     let polled = health.receivers_polled.then_some(health.connections);
     program_degraded_reason(program.source, polled)
+        .or_else(|| bus.max().ndi.stale().then_some(READBACK_STALE_REASON))
         .or_else(|| bus.max().ndi_status().discoverable.degraded_reason())
 }
 

@@ -68,8 +68,7 @@ impl SharedFrame {
     }
 
     /// #392 gap 3: a presentation item's picture (`Part::place`), placed by
-    /// its mode on every target (`Nv12Picture::place`, the CPU canvas's
-    /// plan): whole (#388: a photo, whose import no longer pads it to 16:9,
+    /// its mode on every target (`Nv12Picture::place`): whole (#388: a photo, whose import no longer pads it to 16:9,
     /// stays pillarboxed on the wall, never cropped by MAX's fill of its
     /// width, #267), covering the target cut to it, or stretched over it.
     /// `Place::Target` is [`Self::new`]'s: each target's own rule.
@@ -81,7 +80,7 @@ impl SharedFrame {
     /// `gain_q8` (Q8: a presentation item's fade, #376, or its fade in
     /// from black, #392, `sp_decoder::fade_nv12_into`), placed by `place`
     /// like the picture it was faded from. Its outputs count the rest of
-    /// it, 256 − `gain_q8`, as black over the whole canvas (its alpha), so a
+    /// it, 256 − `gain_q8`, as black over the whole target (its alpha), so a
     /// faded photo's bars fade with it instead of staying transparent next
     /// to an opaque black box.
     pub fn faded(data: Vec<u8>, place: Place, gain_q8: u32) -> Self {

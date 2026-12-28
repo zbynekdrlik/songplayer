@@ -1,5 +1,5 @@
 //! The burn-id QR of `SP-program` (#228): SongPlayer's fleet origin burn
-//! 911014, painted onto the program's canvas picture before its NDI submit.
+//! 911014, painted onto the program's picture before its NDI submit.
 //!
 //! The payload is #151's, byte for byte: `P{run}.{frame}.{gen_ts_ns}.{crc}`,
 //! the CRC-32 (ISO-HDLC) of the dotted body — camera-box's
@@ -26,15 +26,14 @@
 //! The paint is #151's: luma 16 for a dark module, 235 for a light one and
 //! the quiet zone, neutral chroma 128 over the square, nothing outside it.
 //!
-//! #388: NDI `SP-program` is UYVA from both sources (the canvas and, #279
-//! P1b, the GPU readback): the UYVY plane (`U Y0 V Y1` per pixel pair, rows
+//! #388: NDI `SP-program` is UYVA (#279: the GPU readback): the UYVY plane (`U Y0 V Y1` per pixel pair, rows
 //! of `width · 2` bytes), then the alpha plane. [`burned_uyva`] paints the
 //! square into a COPY of the picture ([`paint_uyvy`]: the luma bytes by
 //! module, the chroma of every pair under the square neutral; and the
 //! square's alpha 255, so it reads even over a transparent bar,
-//! [`paint_uyva`]). A copy: the read-back picture is the feed's, and the
-//! source's own picture is what `SP-program-MAX` and the Spout FHD sender
-//! draw — they never carry the burn.
+//! [`paint_uyva`]). A copy: the read-back picture is the feed's
+//! (a repeat sends it again), and the two Spout senders never carry the
+//! burn.
 
 use qrcode::{Color, EcLevel, QrCode, Version};
 

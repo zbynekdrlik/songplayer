@@ -93,8 +93,7 @@ pub struct StatusResponse {
     /// health (`api::metadata::status_block`). Missing key → default.
     #[serde(default)]
     pub metadata: crate::metadata::health::MetadataStatus,
-    /// #223 S3b: the `video_hw_decode` setting and what the hardware decode
-    /// path did (`playback::video_decode::status`). Missing key → default.
+    /// #223 S3b: what the hardware decode path did (`playback::video_decode::status`). Missing key → default.
     #[serde(default)]
     pub video_decode: crate::playback::video_decode::VideoDecodeStatus,
     /// #229 item C: this node's exchange name (`node_name`, trimmed; `None`

@@ -135,8 +135,8 @@ pub struct TraceRecord {
     /// Its wire stamp, what a receiver sees (100 ns, under the fleet shift
     /// K_F read when the record is written, just after the submit: only a
     /// date step registered in between makes it differ from the sent one).
-    /// #279 P1b: the wire stamp of the stamp NDI got: from the GPU readback
-    /// the boundary before's.
+    /// #279 P1b: the wire stamp of the stamp NDI got: the
+    /// boundary before's.
     pub wire_100ns: i64,
     /// UTC of the submit return (ms): the fleet label of that reading.
     pub utc_ms: i64,
@@ -423,9 +423,8 @@ impl TraceWriter {
     }
 
     /// [`record`](Self::record) a boundary whose NDI submit carried the
-    /// stamp `sent_100ns` (#279 P1b: from the GPU readback the boundary
-    /// before goes out; a switch to it sends nothing, and the boundary's
-    /// own stamp is written): the record's `wire_100ns` is that stamp's.
+    /// stamp `sent_100ns` (#279 P1b: the boundary before's goes out;
+    /// the first boundary sends nothing, and its own stamp is written): the record's `wire_100ns` is that stamp's.
     pub fn record_sent(
         &mut self,
         marks: &BoundaryMarks,

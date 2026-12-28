@@ -10,17 +10,14 @@
 //! (`playback::decode_thread`), is unpaced (as fast as it decodes), and
 //! stops after `seconds` of wall time or at the end of the stream.
 //!
-//! #223 S3b: an optional `"hw": true` opens the reader in `Hardware` mode
-//! (Media Foundation's decoder on the GPU), so the box measures hardware
-//! against software on the same samples; the report says which path really
-//! decoded ([`DecodeFacts`]).
-//!
-//! #279 P3a: an optional `"resident": true` opens it GPU-resident instead,
-//! on a producer device of the run's own (`sp_gpu::ProducerGpu`, made on
-//! the production adapter like a pipeline's): every GPU-decoded picture is
-//! copied into the producer's ring and never comes to RAM, so the timings
-//! are what a GPU-resident song pays (the decode and the ring copy). The
-//! report adds `gpu_resident` and the ring after the run ([`BenchMode`],
+//! #279 P3a: an optional `"resident": true` opens the reader GPU-resident,
+//! as playback does, on a producer device of the run's own
+//! (`sp_gpu::ProducerGpu`, made on the production adapter like a
+//! pipeline's): every GPU-decoded picture is copied into the producer's
+//! ring and never comes to RAM, so the timings are what a GPU-resident song
+//! pays (the decode and the ring copy). Without it the run decodes in
+//! software. The report says which path really decoded ([`DecodeFacts`]),
+//! and a resident run's names its ring after the run ([`BenchMode`],
 //! [`decode_mode`]).
 //!
 //! This file is the cross-platform part, Linux-tested:
@@ -357,42 +354,31 @@ pub struct StreamFacts {
     pub codec: Option<String>,
 }
 
-/// The decode mode a run asks for: `"hw": true` (#223 S3b) or
-/// `"resident": true` (#279 P3a), never both (`gpu_probe::ask`).
+/// The decode mode a run asks for (`"resident"`, #279 P3a).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BenchMode {
     /// Media Foundation's software decoder.
     #[default]
     Software,
-    /// The GPU decoder, each picture read back to RAM (`DecodeMode::Hardware`).
-    Hardware,
-    /// #279 P3a: the GPU decoder, each picture copied into a producer's ring
+    /// The GPU decoder, each picture copied into a producer's ring
     /// (`DecodeMode::GpuResident`).
     Resident,
 }
 
 impl BenchMode {
-    /// The mode of a request's two flags (`resident` first).
-    pub fn of(hw: bool, resident: bool) -> Self {
+    /// The mode of a request's `resident` flag.
+    pub fn of(resident: bool) -> Self {
         if resident {
             Self::Resident
-        } else if hw {
-            Self::Hardware
         } else {
             Self::Software
         }
-    }
-
-    /// The run decodes on the GPU.
-    pub fn on_gpu(self) -> bool {
-        self != Self::Software
     }
 
     /// The mode's name in the logs (`DecodeMode::as_str`'s).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Software => "software",
-            Self::Hardware => "hardware",
             Self::Resident => "gpu_resident",
         }
     }
@@ -411,7 +397,6 @@ where
 {
     match mode {
         BenchMode::Software => Ok((DecodeMode::Software, None)),
-        BenchMode::Hardware => Ok((DecodeMode::Hardware, None)),
         BenchMode::Resident => {
             let producer = Arc::new(make()?);
             let mode = DecodeMode::GpuResident(Arc::clone(&producer));
@@ -477,8 +462,6 @@ pub struct BenchReport {
     pub thread_priority: Option<i32>,
     pub decode_us: DecodeUs,
     pub budget: Option<Budget>,
-    /// #223 S3b: the request asked for hardware decode (`"hw": true`).
-    pub hw_requested: bool,
     /// The path the LAST picture came out of: `"hardware"` (the GPU
     /// decoder's surfaces, `D3D11_BIND_DECODER`) or `"software"`; `null`
     /// with no picture. The run's timings are one path's only when
@@ -500,7 +483,7 @@ pub struct BenchReport {
     /// NVDEC decoded it: judge that by the timings.
     pub scaled_from: Option<(u32, u32)>,
     /// #279 P3a: the request asked for a GPU-resident run (`"resident":
-    /// true`; `hw_requested` is then true too). Its `decode_path`
+    /// true`). Its `decode_path`
     /// `"hardware"` = the pictures were copied into the ring.
     pub gpu_resident: bool,
     /// #279 P3a: a resident run's ring after the run (its slots, waits,
@@ -541,7 +524,6 @@ impl BenchReport {
             thread_priority,
             decode_us: DecodeUs::of(&run.decode_us),
             budget: Budget::check(frame_rate, &run.decode_us),
-            hw_requested: false,
             decode_path: None,
             adapter: None,
             hw_fallback: None,
@@ -560,7 +542,6 @@ impl BenchReport {
     pub fn with_decode(self, decode: DecodeFacts) -> Self {
         let hardware = decode.path == Some(DecodePath::Hardware);
         Self {
-            hw_requested: decode.mode.on_gpu(),
             gpu_resident: decode.mode == BenchMode::Resident,
             ring: decode.ring.map(RingStatus::of),
             decode_path: decode.path.map(DecodePath::as_str),
@@ -597,7 +578,6 @@ impl BenchReport {
             thread_priority,
             decode_us: DecodeUs::default(),
             budget: None,
-            hw_requested: false,
             decode_path: None,
             adapter: None,
             hw_fallback: None,
@@ -647,7 +627,7 @@ impl BenchReport {
             self.decode_us.p50,
             self.decode_us.p99,
             self.decode_us.max,
-            self.hw_summary(),
+            self.resident_summary(),
             self.scaled_summary(),
         )
     }
@@ -664,25 +644,20 @@ impl BenchReport {
         }
     }
 
-    /// The end line's hardware part (#223 S3b), only for a `"hw": true`
-    /// run, so a software run's line is the S0 baseline's; #279 P3a: a
-    /// resident run's adds its ring.
-    fn hw_summary(&self) -> String {
-        if !self.hw_requested {
+    /// The end line's part of a GPU-resident run (#279 P3a): its path and
+    /// its ring. A software run's line is the S0 baseline's.
+    fn resident_summary(&self) -> String {
+        if !self.gpu_resident {
             return String::new();
         }
-        let line = format!(
-            " hw=requested decode_path={} path_changes={} adapter={} hw_fallback={}",
+        format!(
+            " gpu_resident decode_path={} path_changes={} adapter={} hw_fallback={}{}",
             self.decode_path.unwrap_or("?"),
             self.path_changes,
             self.adapter.as_deref().unwrap_or("-"),
             self.hw_fallback.as_deref().unwrap_or("-"),
-        );
-        if self.gpu_resident {
-            line + &ring_summary(self.ring.as_ref())
-        } else {
-            line
-        }
+            ring_summary(self.ring.as_ref()),
+        )
     }
 }
 
@@ -690,8 +665,7 @@ impl BenchReport {
 fn ring_summary(ring: Option<&RingStatus>) -> String {
     match ring {
         Some(r) => format!(
-            " gpu_resident ring_slots={} ring_waits={} ring_full={} ring_dead={} \
-             copy_us_p99={} vram_mb={}",
+            " ring_slots={} ring_waits={} ring_full={} ring_dead={} copy_us_p99={} vram_mb={}",
             r.slots,
             r.waits,
             r.full,
@@ -700,7 +674,7 @@ fn ring_summary(ring: Option<&RingStatus>) -> String {
                 .map_or_else(|| "-".to_string(), |us| us.to_string()),
             r.vram_mb,
         ),
-        None => " gpu_resident ring=-".to_string(),
+        None => " ring=-".to_string(),
     }
 }
 

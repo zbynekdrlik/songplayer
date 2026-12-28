@@ -301,21 +301,17 @@ fn a_producer_copies_a_slice_into_its_ring_and_counts_it() {
     assert_eq!(producer.stats().in_use, 0, "the slot freed with its frame");
 }
 
-/// #279 P3a review round 2: a retired producer says so; its device is
-/// healthy, so its ring lives (`ring_dead` asks the device and finds it
-/// there). The reader's readback of a retired producer's surface is
-/// sp-decoder's `tests/mf_gpu_resident.rs`.
+/// A healthy producer's ring lives (`ring_dead` asks the device and finds it
+/// there); a killed one is dead for good.
 #[test]
-fn a_retired_producer_says_so_and_its_ring_lives() {
+fn a_producers_ring_lives_until_it_is_killed() {
     let producer =
         ProducerGpu::new_warp().unwrap_or_else(|e| panic!("WARP must make the producer: {e}"));
-    assert!(!producer.retired());
     assert!(!producer.ring_dead(), "a healthy device: the ring lives");
-    producer.retire();
-    assert!(producer.retired());
-    assert!(!producer.ring_dead(), "retired, not dead");
+    producer.kill_ring_for_test();
+    assert!(producer.ring_dead());
     let shown = format!("{producer:?}");
-    assert!(shown.contains("retired: true"), "{shown}");
+    assert!(shown.contains("dead: true"), "{shown}");
 }
 
 /// #279 P3a: production's producer takes the adapter `pick_adapter`

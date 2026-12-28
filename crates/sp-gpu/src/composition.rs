@@ -4,7 +4,7 @@
 //! The canvas is fixed: 3840×2160, the owner's rule (#223 revision 3: "4k",
 //! "both outputs static"). #239: the same boundary also goes out as the
 //! `SP-program` Spout sender, drawn into a fixed 1920×1080 target
-//! ([`FHD_WIDTH`] × [`FHD_HEIGHT`], `SP-program`'s NDI canvas), so the
+//! ([`FHD_WIDTH`] × [`FHD_HEIGHT`], NDI `SP-program`'s size), so the
 //! layers take their target's size ([`Composition::layers_in`]). A boundary
 //! is the black (a genuine standby), one picture, or a fade of two. Each
 //! picture is placed into the target by the target's [`Fit`] and drawn as
@@ -12,7 +12,7 @@
 //! outgoing side at 1 − w first, then the incoming one at w, with w the
 //! boundary's Q8 weight from `SP-program` (`program_transition::weight_q8`).
 //! Where a side's quad does not reach (its bars), it adds nothing, so the
-//! result is the CPU fade's `from·(1 − w) + to·w` with each side's bars
+//! result is `from·(1 − w) + to·w` with each side's bars
 //! black.
 //!
 //! #251 step 2: both targets are drawn by ONE compositor from ONE upload of
@@ -27,9 +27,8 @@
 //! here. MAX is the LED wall's feed: [`MAX_FIT`] fills the canvas's whole
 //! width (`sp_core::fit::fill_width`; a 4:3 picture is cropped top and
 //! bottom, never pillarboxed — Arena's Fill would carry the bars onto the
-//! wall). The `SP-program` sender carries the FHD program the NDI
-//! `SP-program` carries: [`FHD_FIT`] keeps `sp_core::fit::aspect_fit`, the
-//! rule of `SP-program`'s 1920×1080 canvas. A cropped picture's quad covers
+//! wall). The `SP-program` sender and NDI `SP-program` carry the FHD
+//! program: [`FHD_FIT`] keeps `sp_core::fit::aspect_fit`. A cropped picture's quad covers
 //! the part of the target inside it, and its texture coordinates
 //! ([`Layer::uv_rect`]) show the part of the picture that lands there.
 //!
@@ -59,8 +58,7 @@ pub const CANVAS_WIDTH: u32 = 3840;
 pub const CANVAS_HEIGHT: u32 = 2160;
 
 /// #239: the target width of the `SP-program` Spout sender: the FHD
-/// program's fixed canvas (sp-server's `program_canvas.rs`, the picture the
-/// NDI `SP-program` carries).
+/// program's fixed size (#279: NDI `SP-program` is this target read back).
 pub const FHD_WIDTH: u32 = 1920;
 
 /// #239: the target height of the `SP-program` Spout sender.

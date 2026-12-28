@@ -100,21 +100,17 @@ fn h264_is_only_ever_asked_over_hls() {
     }
 }
 
-/// #223 S10b: unset or unreadable = 2160 with hardware decode, 1440
-/// without; a stored cap wins either way (comment 6102693285).
+/// Unset or unreadable = 2160; a stored cap is clamped.
 #[test]
-fn the_cap_is_the_setting_clamped_or_the_decode_paths_default() {
+fn the_cap_is_the_setting_clamped_or_2160() {
     for raw in [None, Some(""), Some("abc")] {
-        assert_eq!(max_resolution(raw, true), 2160, "{raw:?}");
-        assert_eq!(max_resolution(raw, false), 1440, "{raw:?}");
+        assert_eq!(max_resolution(raw), 2160, "{raw:?}");
     }
-    for hw in [true, false] {
-        assert_eq!(max_resolution(Some("2160"), hw), 2160);
-        assert_eq!(max_resolution(Some(" 1080 "), hw), 1080);
-        assert_eq!(max_resolution(Some("4320"), hw), 2160);
-        assert_eq!(max_resolution(Some("100"), hw), 480);
-        assert_eq!(max_resolution(Some("480"), hw), 480);
-    }
+    assert_eq!(max_resolution(Some("2160")), 2160);
+    assert_eq!(max_resolution(Some(" 1080 ")), 1080);
+    assert_eq!(max_resolution(Some("4320")), 2160);
+    assert_eq!(max_resolution(Some("100")), 480);
+    assert_eq!(max_resolution(Some("480")), 480);
 }
 
 /// The download's and the probe's cap read from the database. #279 P5: songs

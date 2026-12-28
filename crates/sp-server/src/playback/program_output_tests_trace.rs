@@ -36,7 +36,7 @@ fn output() -> ProgramOutput<MockNdiBackend> {
     ProgramOutput::new(sender, 2, 2)
 }
 
-/// A 2×2 pair (the canvas, passed through) stamped on `stamp`.
+/// A 2×2 pair stamped on `stamp`.
 fn pair(stamp: i64, live: bool) -> SubmitJob {
     SubmitJob {
         width: 2,
@@ -58,15 +58,21 @@ fn pair(stamp: i64, live: bool) -> SubmitJob {
 }
 
 /// The record a served boundary should leave: its instants `us` µs after
-/// it, its wire stamp and its submit return's UTC under the process's
+/// it, the wire stamp of the boundary `sent` in its serve (#279: the one
+/// before) and its submit return's UTC under the process's
 /// fleet shift (`serve` reads it; tests never register into it, but never
 /// assume it is 0 either).
-fn expected(index: u64, stamp: i64, us: [i64; 4], source: Option<i64>) -> TraceRecord {
+fn expected(
+    index: u64,
+    (stamp, sent): (i64, i64),
+    us: [i64; 4],
+    source: Option<i64>,
+) -> TraceRecord {
     let k = fleet_shift::global().slots();
     TraceRecord {
         index,
         stamp_100ns: stamp,
-        wire_100ns: fleet_shift::wire_stamp_100ns(stamp, k),
+        wire_100ns: fleet_shift::wire_stamp_100ns(sent, k),
         utc_ms: (stamp + us[3] * 10 + fleet_shift::shift_100ns(k)).div_euclid(10_000),
         taken_us: us[0],
         fed_us: us[1],
@@ -115,16 +121,16 @@ fn every_served_boundary_is_written_into_the_trace_after_its_submit() {
             TraceRecord {
                 kind: TraceKind::Cut,
                 song: Some(9),
-                ..expected(0, b(0), [500, 1_500, 2_500, 3_500], Some(A))
+                ..expected(0, (b(0), b(0)), [500, 1_500, 2_500, 3_500], Some(A))
             },
             TraceRecord {
                 kind: TraceKind::Fill,
                 live: false,
-                ..expected(1, b(1), [200, 1_200, 2_200, 3_200], Some(A))
+                ..expected(1, (b(1), b(0)), [200, 1_200, 2_200, 3_200], Some(A))
             },
             TraceRecord {
                 kind: TraceKind::Fade,
-                ..expected(2, b(2), [100, 1_100, 2_100, 3_100], Some(B))
+                ..expected(2, (b(2), b(1)), [100, 1_100, 2_100, 3_100], Some(B))
             },
         ]
     );

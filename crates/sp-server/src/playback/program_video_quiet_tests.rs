@@ -5,7 +5,6 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sp_core::config::NdiSource;
 use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns};
 use sp_gpu::{VBLANK_STALE, VblankGrid};
 use sp_ndi::NdiSender;
@@ -214,7 +213,6 @@ fn serve_waits_after_the_vban_hand_off_and_before_the_ndi_submit() {
     let max = Arc::new(MaxOut::new());
     max.set_enabled(true);
     let v = Instant::now();
-    max.video.publish_grid(Some(grid_through(v)), v);
     let log = Arc::new(Mutex::new(Vec::new()));
     let clock = Recording {
         now: v + us(5_000),
@@ -226,21 +224,24 @@ fn serve_waits_after_the_vban_hand_off_and_before_the_ndi_submit() {
         .with_vban(vban.clone())
         .with_max(max.clone())
         .with_video_clock(Box::new(clock));
+    let b0 = floor_boundary_100ns(17_900_000_000_000_000, GENLOCK_GRID_FPS);
+    // No grid yet, so no wait; its pair is sent in the next boundary's serve.
+    out.submit(ProgramJob::Standby { stamp_100ns: b0 });
+    max.video.publish_grid(Some(grid_through(v)), v);
     out.submit(ProgramJob::Standby {
-        stamp_100ns: floor_boundary_100ns(17_900_000_000_000_000, GENLOCK_GRID_FPS),
+        stamp_100ns: b0 + 333_333,
     });
     let waits = log.lock().unwrap().clone();
     assert_eq!(waits.len(), 1, "one wait: {waits:?}");
     let (due, ndi_sends, vban_queued) = waits[0];
     assert_eq!(due, v + us(10_500), "until the window's end");
-    assert_eq!(vban_queued, 1, "VBAN had its block before the wait");
+    assert_eq!(vban_queued, 2, "VBAN had its block before the wait");
     assert_eq!(ndi_sends, 0, "the NDI submit came after the wait");
     assert_eq!(backend.audio_timecodes().len(), 1, "then the NDI submit");
     assert_eq!(max.video.status(v).waits, 1);
 }
 
-/// #279 P1b: with MAX off and NDI from the GPU the compositor still paces
-/// (a fresh grid), but no Spout output goes out for Arena to read: the
+/// #279 P1b: with MAX off the compositor still paces (a fresh grid), but no Spout output goes out for Arena to read: the
 /// video side never waits. With MAX on it waits as before.
 #[test]
 fn with_max_off_the_video_side_never_waits_for_arena() {
@@ -249,7 +250,6 @@ fn with_max_off_the_video_side_never_waits_for_arena() {
         .expect("mock sender");
     let vban = Arc::new(VbanOut::new());
     let max = Arc::new(MaxOut::new());
-    max.set_ndi_source(NdiSource::Gpu);
     let v = Instant::now();
     max.video.publish_grid(Some(grid_through(v)), v);
     let log = Arc::new(Mutex::new(Vec::new()));

@@ -61,9 +61,8 @@ pub struct SubmitJob {
     pub height: u32,
     pub stride: u32,
     /// The picture, shared by `Arc` — Arc-cloned from the paced frame at the
-    /// handoff (no pixel copy, #203 2b), moved on to the program bus, MAX and
-    /// (a CPU picture) `SP-program`'s canvas. #279 P2: a ring frame
-    /// (`Picture::Gpu`) is drawn by MAX in place; the canvas shows black.
+    /// handoff (no pixel copy, #203 2b), moved on to the program bus and the
+    /// compositor. #279 P2: a ring frame (`Picture::Gpu`) is drawn in place.
     pub video: Picture,
     /// The boundary's audio chunk (0 or 1 frame of exactly
     /// `samples_per_boundary` samples, #148).
@@ -86,7 +85,7 @@ pub struct SubmitJob {
     pub media_pts_100ns: Option<i64>,
     /// #251: the next decoded frame this boundary's picture is blended toward
     /// (the pacer's `emit_blended`, a source the grid does not divide); `None`
-    /// shows `video` alone. `SP-program` paints it in its canvas, MAX draws it.
+    /// shows `video` alone. The compositor draws it.
     pub blend: Option<FrameBlend>,
 }
 

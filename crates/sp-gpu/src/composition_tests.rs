@@ -551,7 +551,7 @@ fn a_side_is_an_uploaded_picture_or_a_ring_frame() {
     assert!(matches!(Side::from(nv12(9, 2, 2)), Side::Cpu(p) if p.id == 9));
 }
 
-/// #388 review: a photo decoded GPU-resident (`video_decode` = gpu) is a
+/// #388 review: a photo decoded GPU-resident is a
 /// ring frame placed whole (`GpuFrame::into_placed`): MAX pillarboxes it as
 /// it does the CPU picture of the same photo, never filling its width; an
 /// unmarked ring frame keeps MAX's fill (#267). The mark is the frame's

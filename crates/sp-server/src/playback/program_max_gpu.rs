@@ -37,8 +37,6 @@ pub trait MaxCompositor {
     /// #279 P1b: convert `target` to UYVY in every later compose (P1a's
     /// pass), read back by [`read_uyvy`](Self::read_uyvy).
     fn enable_uyvy(&mut self, target: TargetId) -> Result<(), GpuError>;
-    /// #279 P1b: stop the UYVY pass.
-    fn disable_uyvy(&mut self);
     /// #279 P1b: the UYVY of the last compose into `out` (`Ok(false)`:
     /// none since the pass was enabled; never a wait).
     fn read_uyvy(&mut self, out: &mut Vec<u8>) -> Result<bool, GpuError>;
@@ -152,12 +150,6 @@ impl MaxCompositor for sp_gpu::Compositor {
     #[cfg_attr(test, mutants::skip)]
     fn enable_uyvy(&mut self, target: TargetId) -> Result<(), GpuError> {
         sp_gpu::Compositor::enable_uyvy(self, target)
-    }
-
-    /// `mutants::skip`: as `compose`.
-    #[cfg_attr(test, mutants::skip)]
-    fn disable_uyvy(&mut self) {
-        sp_gpu::Compositor::disable_uyvy(self);
     }
 
     /// `mutants::skip`: as `compose`.

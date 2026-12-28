@@ -719,7 +719,7 @@ pub async fn start(
 
     // #14 karaoke: seed the process-global live control before pipelines spawn.
     crate::stems::control::init_from_settings(&pool).await;
-    // #223 S3b: `video_hw_decode` applied before any pipeline opens a song.
+    // #282: the decode cap applied before any pipeline opens a song.
     crate::playback::video_decode::start(&pool, &shutdown_tx).await;
     // #317: the GPU's clocks held while anything plays; freed at the exit.
     let clocks = playback::gpu_clocks::start(&pool, &ndi_health_registry, &shutdown_tx);

@@ -39,7 +39,7 @@ pub struct MockNdiBackend {
     /// (`width * height * 4`) so a wrong size arithmetic cannot survive.
     last_sync_video_len: StdMutex<Option<usize>>,
     /// #279 P1b: the FourCC of the LAST `send_video_async` call (`SP-program`
-    /// sends NV12 from the CPU canvas, UYVY from the GPU readback). `None`
+    /// sends UYVA, or UYVY while its alpha is off, #407). `None`
     /// until the first async video send.
     last_async_video_fourcc: StdMutex<Option<FourCCVideoType>>,
 }

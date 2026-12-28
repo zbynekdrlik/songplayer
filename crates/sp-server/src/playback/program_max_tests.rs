@@ -49,7 +49,7 @@ fn lost(call: &'static str) -> GpuError {
 }
 
 #[test]
-fn a_new_max_is_off_and_builds_no_job() {
+fn a_new_max_is_off_and_builds_no_job_before_its_thread_runs() {
     let max = MaxOut::new();
     assert!(!max.enabled());
     assert!(!max.accepting());
@@ -78,7 +78,7 @@ fn a_new_max_is_off_and_builds_no_job() {
 }
 
 #[test]
-fn an_offer_is_taken_only_while_on_with_a_thread_and_not_stopped() {
+fn an_offer_is_taken_with_a_thread_and_until_the_stop() {
     let max = MaxOut::new();
     assert!(max.set_enabled(true), "off → on is a change");
     assert!(!max.set_enabled(true), "on → on is not");
@@ -104,63 +104,37 @@ fn a_full_queue_drops_its_oldest_job_and_counts_it() {
     assert_eq!(max.queued(), MAX_HANDOFF_BOUND);
     assert_eq!(MAX_HANDOFF_BOUND, 2, "revision 2's D4: two deep");
     assert_eq!(max.status().coalesced, 3, "stamps 1, 2 and 3 were dropped");
-    assert_eq!(job_stamp(max.try_next(false)), 4, "the oldest kept first");
-    assert_eq!(job_stamp(max.try_next(false)), 5);
+    assert_eq!(job_stamp(max.try_next()), 4, "the oldest kept first");
+    assert_eq!(job_stamp(max.try_next()), 5);
     assert_eq!(max.queued(), 0);
-    assert!(max.try_next(false).is_none(), "nothing left: it would wait");
+    assert!(max.try_next().is_none(), "nothing left: it would wait");
 }
 
 #[test]
-fn switching_off_drops_the_queued_jobs_and_asks_a_holding_thread_to_release() {
-    let max = MaxOut::new();
-    let _consumer = taking(&max);
-    max.offer_with(|| black(1));
-    max.offer_with(|| black(2));
-    assert!(max.set_enabled(false), "on → off is a change");
-    assert_eq!(max.queued(), 0, "off drops what waits");
-    assert!(!max.accepting());
-    assert!(matches!(max.try_next(true), Some(MaxNext::Release)));
-    assert!(
-        max.try_next(false).is_none(),
-        "off and holding nothing: it waits"
-    );
-    assert!(max.set_enabled(true));
-    assert_eq!(max.queued(), 0, "nothing came back on");
-    max.offer_with(|| black(3));
-    assert_eq!(
-        job_stamp(max.try_next(true)),
-        3,
-        "on: a holding thread gets jobs"
-    );
-}
-
-#[test]
-fn a_stop_wins_over_a_queued_job_and_over_a_release() {
+fn a_stop_wins_over_a_queued_job() {
     let max = MaxOut::new();
     let _consumer = taking(&max);
     max.offer_with(|| black(1));
     max.stop();
-    assert!(matches!(max.try_next(false), Some(MaxNext::Stop)));
-    max.set_enabled(false);
-    assert!(matches!(max.try_next(true), Some(MaxNext::Stop)));
+    assert!(matches!(max.try_next(), Some(MaxNext::Stop)));
 }
 
 /// `next` on its own thread; the step it returned comes on the channel.
-fn next_on_thread(max: &Arc<MaxOut>, holding: bool) -> mpsc::Receiver<MaxNext> {
+fn next_on_thread(max: &Arc<MaxOut>) -> mpsc::Receiver<MaxNext> {
     let (tx, rx) = mpsc::channel();
     let max = max.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(max.next(holding));
+        let _ = tx.send(max.next());
     });
     rx
 }
 
 #[test]
-fn a_waiting_thread_wakes_for_a_job_an_off_setting_and_a_stop() {
+fn a_waiting_thread_wakes_for_a_job_and_a_stop() {
     let max = Arc::new(MaxOut::new());
     let _consumer = taking(&max);
 
-    let job = next_on_thread(&max, false);
+    let job = next_on_thread(&max);
     assert!(
         job.recv_timeout(Duration::from_millis(100)).is_err(),
         "nothing to do: it waits"
@@ -169,15 +143,7 @@ fn a_waiting_thread_wakes_for_a_job_an_off_setting_and_a_stop() {
     let next = job.recv_timeout(Duration::from_secs(20)).expect("woken");
     assert_eq!(job_stamp(Some(next)), 7);
 
-    let release = next_on_thread(&max, true);
-    assert!(release.recv_timeout(Duration::from_millis(100)).is_err());
-    max.set_enabled(false);
-    let next = release
-        .recv_timeout(Duration::from_secs(20))
-        .expect("woken");
-    assert!(matches!(next, MaxNext::Release), "{next:?}");
-
-    let stop = next_on_thread(&max, false);
+    let stop = next_on_thread(&max);
     assert!(stop.recv_timeout(Duration::from_millis(100)).is_err());
     max.stop();
     let next = stop.recv_timeout(Duration::from_secs(20)).expect("woken");
@@ -620,7 +586,7 @@ async fn the_settings_task_applies_every_change_and_stops_max_at_shutdown() {
         .expect("the task ends on shutdown")
         .unwrap();
     assert!(!max.accepting(), "stopped");
-    assert!(matches!(max.try_next(false), Some(MaxNext::Stop)));
+    assert!(matches!(max.try_next(), Some(MaxNext::Stop)));
     assert_eq!(MAX_SETTINGS_POLL, Duration::from_secs(5));
 }
 
@@ -687,7 +653,7 @@ fn an_offered_job_carries_the_instant_it_was_offered() {
     let before = Instant::now();
     assert!(max.offer_with(|| black(7)));
     let after = Instant::now();
-    match max.try_next(false) {
+    match max.try_next() {
         Some(MaxNext::Job(job, offered)) => {
             assert_eq!(job.stamp_100ns(), 7);
             assert!(
@@ -855,19 +821,16 @@ fn a_quiesce_is_the_next_step_once_and_nothing_is_offered_while_it_holds() {
     );
     max.set_enabled(false);
     assert!(
-        matches!(max.try_next_at(true, t0), Some(MaxNext::Quiesce)),
+        matches!(max.try_next_at(t0), Some(MaxNext::Quiesce)),
         "over a release while off"
     );
+    assert!(max.try_next_at(t0).is_none(), "quiesced: the thread waits");
     assert!(
-        max.try_next_at(false, t0).is_none(),
-        "quiesced: the thread waits"
-    );
-    assert!(
-        max.try_next_at(true, t0).is_none(),
+        max.try_next_at(t0).is_none(),
         "no release while quiesced either"
     );
     max.stop();
-    assert!(matches!(max.try_next_at(false, t0), Some(MaxNext::Stop)));
+    assert!(matches!(max.try_next_at(t0), Some(MaxNext::Stop)));
 }
 
 /// #243 follow-up: a thread waiting for its next step wakes for a quiesce.
@@ -875,7 +838,7 @@ fn a_quiesce_is_the_next_step_once_and_nothing_is_offered_while_it_holds() {
 fn a_waiting_thread_wakes_for_a_quiesce() {
     let max = Arc::new(MaxOut::new());
     let _consumer = taking(&max);
-    let next = next_on_thread(&max, false);
+    let next = next_on_thread(&max);
     assert!(
         next.recv_timeout(Duration::from_millis(100)).is_err(),
         "nothing to do: it waits"

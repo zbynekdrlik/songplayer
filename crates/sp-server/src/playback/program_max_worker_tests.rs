@@ -416,11 +416,6 @@ impl MaxCompositor for FakeCompositor {
         Ok(())
     }
 
-    fn disable_uyvy(&mut self) {
-        log_of(&self.shared).order.push("ndi off");
-        self.uyvy = None;
-    }
-
     /// The pass's newest copy: `fake_uyvy(n)` of the compositor's n-th
     /// compose (`Ok(false)` before a compose since the enable).
     fn read_uyvy(&mut self, out: &mut Vec<u8>) -> Result<bool, GpuError> {

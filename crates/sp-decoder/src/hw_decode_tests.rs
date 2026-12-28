@@ -2,10 +2,9 @@
 //! Wired via `#[cfg(test)] #[path = "hw_decode_tests.rs"] mod tests;`.
 
 use super::{
-    D3D11_BIND_DECODER, DXGI_FORMAT_NV12, DecodeMode, DecodePath, FallbackGate, FallbackStage,
-    HwCounters, HwDecodeStats, HwFallback, OnDecodeError, PathNote, PathTracker, Resume,
-    SurfaceError, SurfaceLayout, SurfaceUse, hw_counters, mapped_from_scanline0, on_decode_error,
-    visible_size,
+    D3D11_BIND_DECODER, DecodeMode, DecodePath, FallbackGate, FallbackStage, HwCounters,
+    HwDecodeStats, HwFallback, OnDecodeError, PathNote, PathTracker, Resume, hw_counters,
+    on_decode_error, visible_size,
 };
 use crate::error::DecoderError;
 
@@ -28,44 +27,15 @@ fn gpu_resident_modes_compare_by_their_producer() {
         "the same producer"
     );
     assert_ne!(on_a, DecodeMode::GpuResident(b), "another producer");
-    assert_ne!(on_a, DecodeMode::Hardware);
-    assert!(on_a.on_gpu());
+    assert_ne!(on_a, DecodeMode::Software);
+    assert_ne!(DecodeMode::Software, on_a);
     assert_eq!(on_a.as_str(), "gpu_resident");
 }
 
-/// #279 P3a review round 3: a surface goes into the ring only for a
-/// GPU-resident reader whose producer is not retired; anything else is
-/// read back (a retired producer's songs: never a reopen in software).
 #[test]
-fn a_surface_goes_into_the_ring_only_for_a_live_producer() {
-    assert_eq!(SurfaceUse::of(true, false), SurfaceUse::Ring);
-    assert_eq!(SurfaceUse::of(true, true), SurfaceUse::ReadBack, "retired");
-    assert_eq!(
-        SurfaceUse::of(false, false),
-        SurfaceUse::ReadBack,
-        "Hardware"
-    );
-    assert_eq!(SurfaceUse::of(false, true), SurfaceUse::ReadBack);
-}
-
-#[test]
-fn the_mode_is_software_unless_hardware_is_asked_for() {
+fn the_default_mode_is_software() {
     assert_eq!(DecodeMode::default(), DecodeMode::Software);
-    assert_eq!(DecodeMode::from_hw_flag(false), DecodeMode::Software);
-    assert_eq!(DecodeMode::from_hw_flag(true), DecodeMode::Hardware);
-}
-
-/// #279 P3a: the D3D path is asked for in `Hardware` (and `GpuResident`,
-/// whose producer exists only on Windows) mode; the modes' words; a kind
-/// equals only itself.
-#[test]
-fn the_modes_say_their_path_and_compare_by_kind() {
-    assert!(!DecodeMode::Software.on_gpu());
-    assert!(DecodeMode::Hardware.on_gpu());
     assert_eq!(DecodeMode::Software.as_str(), "software");
-    assert_eq!(DecodeMode::Hardware.as_str(), "hardware");
-    assert_ne!(DecodeMode::Software, DecodeMode::Hardware);
-    assert_eq!(DecodeMode::Hardware.clone(), DecodeMode::Hardware);
 }
 
 #[test]
@@ -108,7 +78,7 @@ fn a_fallback_names_its_stage_and_reason() {
 fn a_decode_error_on_the_d3d_path_reopens_in_software() {
     for error in [
         DecoderError::ReadSample("device removed".into()),
-        DecoderError::BufferLock("Lock2DSize failed".into()),
+        DecoderError::BufferLock("GPU ring: the ring is dead".into()),
         DecoderError::Decode("bad bitstream".into()),
     ] {
         assert_eq!(
@@ -313,272 +283,6 @@ fn a_seek_then_pictures_reopen_at_the_last_picture() {
     assert_eq!(resume.reopen(), Some(4_833));
     assert!(!take(&mut resume, 4_833));
     assert!(take(&mut resume, 4_866));
-}
-
-// ---------------------------------------------------------------------------
-// The mapped surface
-// ---------------------------------------------------------------------------
-
-/// A 6×3 picture on a surface of 4 rows, 8 bytes apart: the luma rows at 0,
-/// 8, 16; the UV plane at 8 × 4 = 32, its ⌈3/2⌉ = 2 rows at 32 and 40.
-const SMALL: SurfaceLayout = SurfaceLayout {
-    pitch: 8,
-    surface_rows: 4,
-    surface_cols: 8,
-    width: 6,
-    height: 3,
-};
-
-/// Bytes up to the last UV row's last byte: 32 + 8 + 6.
-const SMALL_NEEDED: usize = 46;
-
-/// Mapped bytes that each say where they are.
-fn mapped(len: usize) -> Vec<u8> {
-    (0..len).map(|i| (i % 251) as u8).collect()
-}
-
-#[test]
-fn a_surface_is_packed_row_by_row_from_both_planes() {
-    let copy = SMALL
-        .check(DXGI_FORMAT_NV12, SMALL_NEEDED)
-        .expect("a whole NV12 surface");
-    assert_eq!(copy.stride, 6);
-    assert_eq!(copy.len, 30, "6 × (3 + 2)");
-    assert_eq!(copy.needed, SMALL_NEEDED);
-    let src = mapped(SMALL_NEEDED);
-    let mut dst = Vec::new();
-    copy.copy(&src, &mut dst).expect("a whole mapping");
-    let mut want = Vec::new();
-    for start in [0, 8, 16, 32, 40] {
-        want.extend_from_slice(&src[start..start + 6]);
-    }
-    assert_eq!(dst, want);
-    assert_eq!(dst.len(), copy.len);
-}
-
-#[test]
-fn the_copy_appends_to_what_the_buffer_holds() {
-    let copy = SMALL.check(DXGI_FORMAT_NV12, SMALL_NEEDED).unwrap();
-    let mut dst = Vec::with_capacity(copy.len + 4);
-    dst.extend_from_slice(&[9, 9]);
-    copy.copy(&mapped(SMALL_NEEDED), &mut dst).unwrap();
-    assert_eq!(dst.len(), 2 + copy.len);
-    assert_eq!(&dst[..3], &[9, 9, 0]);
-}
-
-#[test]
-fn an_odd_width_packs_a_whole_chroma_row() {
-    // 5 pixels = 3 U/V pairs = 6 bytes per row, as the software path's rows.
-    let layout = SurfaceLayout { width: 5, ..SMALL };
-    let copy = layout.check(DXGI_FORMAT_NV12, SMALL_NEEDED).unwrap();
-    assert_eq!((copy.stride, copy.len), (6, 30));
-    let too_narrow = SurfaceLayout { pitch: 5, ..layout };
-    assert_eq!(
-        too_narrow.check(DXGI_FORMAT_NV12, 1 << 20),
-        Err(SurfaceError::Pitch { pitch: 5, row: 6 })
-    );
-}
-
-#[test]
-fn a_surface_as_tall_as_the_picture_has_its_uv_plane_right_after_it() {
-    // 4×2 on a 2-row surface, pitch = row: the packed picture IS the mapping.
-    let layout = SurfaceLayout {
-        pitch: 4,
-        surface_rows: 2,
-        surface_cols: 4,
-        width: 4,
-        height: 2,
-    };
-    let copy = layout.check(DXGI_FORMAT_NV12, 12).unwrap();
-    assert_eq!((copy.stride, copy.len), (4, 12));
-    let src = mapped(12);
-    let mut dst = Vec::new();
-    copy.copy(&src, &mut dst).unwrap();
-    assert_eq!(dst, src);
-}
-
-#[test]
-fn only_nv12_surfaces_are_read() {
-    // P010 (104) is what a 10-bit stream decodes into.
-    assert_eq!(SMALL.check(104, 1 << 20), Err(SurfaceError::Format(104)));
-    assert!(
-        SMALL.check(103, 1 << 20).is_ok(),
-        "DXGI_FORMAT_NV12 is 103 (dxgiformat.h)"
-    );
-}
-
-#[test]
-fn an_empty_or_oversized_picture_is_refused() {
-    for (width, height) in [(0, 3), (6, 0), (16_385, 3), (6, 16_385)] {
-        let layout = SurfaceLayout {
-            pitch: 32_768,
-            surface_rows: 16_385,
-            surface_cols: 16_385,
-            width,
-            height,
-        };
-        assert_eq!(
-            layout.check(DXGI_FORMAT_NV12, usize::MAX),
-            Err(SurfaceError::Size { width, height }),
-            "{width}x{height}"
-        );
-    }
-}
-
-#[test]
-fn a_picture_16384_on_a_side_is_read() {
-    let wide = SurfaceLayout {
-        pitch: 16_384,
-        surface_rows: 2,
-        surface_cols: 16_384,
-        width: 16_384,
-        height: 2,
-    };
-    let copy = wide.check(DXGI_FORMAT_NV12, 16_384 * 3).unwrap();
-    assert_eq!((copy.stride, copy.len), (16_384, 16_384 * 3));
-    let tall = SurfaceLayout {
-        pitch: 2,
-        surface_rows: 16_384,
-        surface_cols: 2,
-        width: 2,
-        height: 16_384,
-    };
-    let copy = tall
-        .check(DXGI_FORMAT_NV12, 2 * 16_384 + 2 * 8_192)
-        .unwrap();
-    assert_eq!((copy.stride, copy.len), (2, 2 * (16_384 + 8_192)));
-}
-
-#[test]
-fn the_surface_must_be_as_wide_as_the_picture() {
-    let exact = SurfaceLayout {
-        surface_cols: 6,
-        ..SMALL
-    };
-    assert!(exact.check(DXGI_FORMAT_NV12, 1 << 20).is_ok());
-    // A pitch that holds the row is not enough: past the texture's width
-    // the copy would read the row's padding as pixels.
-    let narrow = SurfaceLayout {
-        surface_cols: 5,
-        ..SMALL
-    };
-    assert_eq!(
-        narrow.check(DXGI_FORMAT_NV12, 1 << 20),
-        Err(SurfaceError::Cols {
-            surface_cols: 5,
-            width: 6
-        })
-    );
-}
-
-#[test]
-fn a_pitch_must_hold_a_row() {
-    let exact = SurfaceLayout { pitch: 6, ..SMALL };
-    assert!(exact.check(DXGI_FORMAT_NV12, 1 << 20).is_ok());
-    let short = SurfaceLayout { pitch: 5, ..SMALL };
-    assert_eq!(
-        short.check(DXGI_FORMAT_NV12, 1 << 20),
-        Err(SurfaceError::Pitch { pitch: 5, row: 6 })
-    );
-}
-
-#[test]
-fn the_surface_must_hold_the_pictures_rows() {
-    let exact = SurfaceLayout {
-        surface_rows: 3,
-        ..SMALL
-    };
-    assert!(exact.check(DXGI_FORMAT_NV12, 1 << 20).is_ok());
-    let short = SurfaceLayout {
-        surface_rows: 2,
-        ..SMALL
-    };
-    assert_eq!(
-        short.check(DXGI_FORMAT_NV12, 1 << 20),
-        Err(SurfaceError::Rows {
-            surface_rows: 2,
-            height: 3
-        })
-    );
-}
-
-#[test]
-fn the_mapping_must_reach_the_last_uv_rows_last_byte() {
-    assert!(SMALL.check(DXGI_FORMAT_NV12, SMALL_NEEDED).is_ok());
-    assert_eq!(
-        SMALL.check(DXGI_FORMAT_NV12, SMALL_NEEDED - 1),
-        Err(SurfaceError::Short {
-            len: SMALL_NEEDED - 1,
-            needed: SMALL_NEEDED
-        })
-    );
-}
-
-#[test]
-fn a_surface_no_mapping_could_hold_is_short() {
-    // pitch × rows overflows.
-    let huge = SurfaceLayout {
-        pitch: usize::MAX,
-        surface_rows: 3,
-        ..SMALL
-    };
-    assert_eq!(
-        huge.check(DXGI_FORMAT_NV12, usize::MAX),
-        Err(SurfaceError::Short {
-            len: usize::MAX,
-            needed: usize::MAX
-        })
-    );
-    // pitch × rows fits, the UV row after it does not.
-    let edge = SurfaceLayout {
-        pitch: usize::MAX / 2,
-        surface_rows: 2,
-        surface_cols: 6,
-        width: 6,
-        height: 2,
-    };
-    assert_eq!(
-        edge.check(DXGI_FORMAT_NV12, usize::MAX),
-        Err(SurfaceError::Short {
-            len: usize::MAX,
-            needed: usize::MAX
-        })
-    );
-}
-
-#[test]
-fn a_copy_from_a_shorter_slice_than_checked_is_refused_and_appends_nothing() {
-    // The checked mapping is 46 bytes; the copy is handed fewer (a caller
-    // bug): an error, never a panic in the decode thread.
-    let copy = SMALL.check(DXGI_FORMAT_NV12, SMALL_NEEDED).unwrap();
-    for len in [SMALL_NEEDED - 1, 40, 10, 0] {
-        let mut dst = vec![9];
-        assert_eq!(
-            copy.copy(&mapped(len), &mut dst),
-            Err(SurfaceError::Short {
-                len,
-                needed: SMALL_NEEDED
-            }),
-            "{len}"
-        );
-        assert_eq!(dst, vec![9], "{len}: nothing appended");
-    }
-    let mut dst = Vec::new();
-    assert_eq!(copy.copy(&mapped(SMALL_NEEDED + 9), &mut dst), Ok(()));
-    assert_eq!(dst.len(), 30, "a longer mapping copies the same picture");
-}
-
-#[test]
-fn the_mapped_bytes_count_from_scanline_0_to_the_mappings_end() {
-    assert_eq!(mapped_from_scanline0(1_000, 1_000, 46), Some(46));
-    assert_eq!(mapped_from_scanline0(1_000, 1_010, 46), Some(36));
-    assert_eq!(mapped_from_scanline0(1_000, 1_046, 46), Some(0));
-    assert_eq!(
-        mapped_from_scanline0(1_000, 1_047, 46),
-        None,
-        "past its end"
-    );
-    assert_eq!(mapped_from_scanline0(1_000, 999, 46), None, "before it");
 }
 
 // ---------------------------------------------------------------------------

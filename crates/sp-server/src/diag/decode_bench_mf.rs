@@ -2,9 +2,9 @@
 //!
 //! It opens the sample with `sp_decoder::MediaFoundationVideoReader` on this
 //! thread (COM's STA rule: the thread that opens a reader decodes and drops
-//! it), in the request's mode (#223 S3b: `"hw": true` = `Hardware`; #279
-//! P3a: `"resident": true` = GPU-resident on a producer device of the
-//! run's own, whose ring is read after the run) and
+//! it), in the request's mode (software, or #279 P3a: `"resident": true` =
+//! GPU-resident on a producer device of the run's own, whose ring is read
+//! after the run) and
 //! under the decode cap in force (#282, `max_resolution`: what playback
 //! runs; set it back to automatic to measure a 4K sample at 4K), reads
 //! the stream's facts, runs [`measure`] unpaced, reads the path the pictures

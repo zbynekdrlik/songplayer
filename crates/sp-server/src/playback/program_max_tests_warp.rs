@@ -15,7 +15,7 @@
 //! width (no black column at either side), while the FHD sender keeps the
 //! NDI `SP-program`'s bars. #279 P1b: then NDI `SP-program` from the GPU
 //! readback ([`check_ndi_from_the_readback`]): a 1920×1080 `ProgramOutput`
-//! in gpu mode sends each boundary one boundary late as UYVA (#388), the FHD
+//! sends each boundary one boundary late as UYVA (#388), the FHD
 //! target's own picture, for a Source boundary and a fade.
 //!
 //! The readback takes no Spout mutex, so each picture is served until both
@@ -30,7 +30,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sp_core::config::NdiSource;
 use sp_core::genlock::{GENLOCK_GRID_FPS, floor_boundary_100ns, strict_next_boundary_100ns};
 use sp_gpu::uyvy::{UYVY_TOLERANCE, reference as uyvy_reference};
 use sp_gpu::{
@@ -292,7 +291,7 @@ impl NdiRig {
     }
 }
 
-/// #279 P1b: switch NDI to the GPU readback and serve `job` on `rig` from
+/// #279 P1b: serve `job` on `rig` from
 /// boundary `*next` on, each boundary once the one before was read back
 /// AND sent on the FHD Spout sender (so its picture is in the feed and the
 /// shared texture holds the same picture), three boundaries: the third
@@ -308,7 +307,6 @@ fn check_ndi_from_the_readback(
     what: &str,
     next: &mut usize,
 ) {
-    max.set_ndi_source(NdiSource::Gpu);
     for _ in 0..3 {
         let before = max.status().fhd.submitted;
         let stamp = at(*next);
@@ -507,8 +505,8 @@ fn the_program_output_composes_on_warp_and_shares_it_over_spout() {
     check_ndi_from_the_readback(&max, &mut rig, mix, "a fade boundary", &mut next);
     let ndi = max.ndi_status();
     assert_eq!(
-        (ndi.source, ndi.fourcc, ndi.delay_slots, ndi.switches),
-        ("gpu", "UYVA", 1, 1),
+        (ndi.fourcc, ndi.delay_slots, ndi.stale),
+        ("UYVA", 1, false),
         "{ndi:?}"
     );
     assert_eq!(

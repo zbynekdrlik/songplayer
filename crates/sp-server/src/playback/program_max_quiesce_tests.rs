@@ -44,20 +44,20 @@ fn a_quiesce_holds_for_a_minute_then_the_thread_resumes() {
     let _consumer = taking(&max);
     let t0 = Instant::now();
     assert!(max.quiesce_at(t0));
-    assert!(matches!(max.try_next_at(false, t0), Some(MaxNext::Quiesce)));
+    assert!(matches!(max.try_next_at(t0), Some(MaxNext::Quiesce)));
     assert!(
-        max.try_next_at(false, t0 + secs(60) - MS).is_none(),
+        max.try_next_at(t0 + secs(60) - MS).is_none(),
         "it holds: the thread waits"
     );
     assert!(!max.accepting(), "nothing is offered while it holds");
     assert!(
-        matches!(max.try_next_at(false, t0 + secs(60)), Some(MaxNext::Resume)),
+        matches!(max.try_next_at(t0 + secs(60)), Some(MaxNext::Resume)),
         "a minute after the ask"
     );
     assert!(max.accepting(), "jobs are taken again");
     assert!(max.offer_with(|| black(1)));
     assert!(matches!(
-        max.try_next_at(true, t0 + secs(61)),
+        max.try_next_at(t0 + secs(61)),
         Some(MaxNext::Job(..))
     ));
 }
@@ -71,11 +71,11 @@ fn an_ask_seen_only_after_its_end_still_quiesces_once() {
     let t0 = Instant::now();
     max.quiesce_at(t0);
     assert!(matches!(
-        max.try_next_at(false, t0 + secs(61)),
+        max.try_next_at(t0 + secs(61)),
         Some(MaxNext::Quiesce)
     ));
     assert!(matches!(
-        max.try_next_at(false, t0 + secs(61)),
+        max.try_next_at(t0 + secs(61)),
         Some(MaxNext::Resume)
     ));
 }
@@ -88,23 +88,20 @@ fn a_repeated_ask_renews_the_quiesce() {
     let _consumer = taking(&max);
     let t0 = Instant::now();
     assert!(max.quiesce_at(t0));
-    assert!(matches!(max.try_next_at(false, t0), Some(MaxNext::Quiesce)));
+    assert!(matches!(max.try_next_at(t0), Some(MaxNext::Quiesce)));
     assert!(!max.quiesce_at(t0 + secs(50)), "renewed, not new");
     assert!(
-        max.try_next_at(false, t0 + secs(60)).is_none(),
+        max.try_next_at(t0 + secs(60)).is_none(),
         "renewed: it still holds"
     );
-    assert!(max.try_next_at(false, t0 + secs(110) - MS).is_none());
+    assert!(max.try_next_at(t0 + secs(110) - MS).is_none());
     assert!(matches!(
-        max.try_next_at(false, t0 + secs(110)),
+        max.try_next_at(t0 + secs(110)),
         Some(MaxNext::Resume)
     ));
     assert!(max.quiesce_at(t0 + secs(120)), "a new quiesce");
     assert!(
-        matches!(
-            max.try_next_at(false, t0 + secs(120)),
-            Some(MaxNext::Quiesce)
-        ),
+        matches!(max.try_next_at(t0 + secs(120)), Some(MaxNext::Quiesce)),
         "the thread quiesces again"
     );
 }
@@ -118,11 +115,11 @@ fn a_quiesced_thread_wakes_by_itself_at_the_end() {
     max.set_quiesce_expiry(Duration::from_millis(200));
     let t0 = Instant::now();
     max.quiesce_at(t0);
-    assert!(matches!(max.try_next_at(false, t0), Some(MaxNext::Quiesce)));
+    assert!(matches!(max.try_next_at(t0), Some(MaxNext::Quiesce)));
     let (step, step_rx) = mpsc::channel();
     let waiting = max.clone();
     std::thread::spawn(move || {
-        let _ = step.send(waiting.next(false));
+        let _ = step.send(waiting.next());
     });
     let step = step_rx
         .recv_timeout(Duration::from_secs(20))

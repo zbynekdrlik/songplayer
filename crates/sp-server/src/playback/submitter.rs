@@ -197,7 +197,7 @@ impl<B: NdiBackend> FrameSubmitter<B> {
     /// double-buffer holdover with NO pixel copy (#168 + #203). The send is by
     /// borrowed slice and the same handle becomes `prev_frame`, so the SDK's
     /// pointer stays valid with zero copies. #279 P1b: `format` is the
-    /// picture's: NV12 from the CPU canvas, UYVY from the GPU readback.
+    /// picture's: `SP-program` sends UYVA, or UYVY with its alpha off (#407).
     #[allow(clippy::too_many_arguments)]
     pub fn submit_frame_at_boundary_owned(
         &mut self,

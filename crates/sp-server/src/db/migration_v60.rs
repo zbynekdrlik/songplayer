@@ -4,7 +4,7 @@
 //! them.
 
 pub(super) const MIGRATION_V60: &str = "
-SELECT 1
+DELETE FROM settings WHERE key IN ('program_ndi_source', 'video_decode', 'video_hw_decode')
 ";
 
 #[cfg(test)]

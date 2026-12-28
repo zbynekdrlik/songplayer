@@ -10,23 +10,12 @@ use super::{clean_report, on_the_gpu};
 use crate::playback::gpu_resident::RingStatus;
 
 #[test]
-fn a_requests_flags_name_its_mode() {
-    assert_eq!(BenchMode::of(false, false), BenchMode::Software);
-    assert_eq!(BenchMode::of(true, false), BenchMode::Hardware);
-    assert_eq!(BenchMode::of(false, true), BenchMode::Resident);
+fn a_requests_flag_names_its_mode() {
+    assert_eq!(BenchMode::of(false), BenchMode::Software);
+    assert_eq!(BenchMode::of(true), BenchMode::Resident);
     assert_eq!(BenchMode::default(), BenchMode::Software);
-    assert!(!BenchMode::Software.on_gpu());
-    assert!(BenchMode::Hardware.on_gpu());
-    assert!(BenchMode::Resident.on_gpu());
-    let names = [
-        BenchMode::Software.as_str(),
-        BenchMode::Hardware.as_str(),
-        BenchMode::Resident.as_str(),
-    ];
-    assert_eq!(names, ["software", "hardware", "gpu_resident"]);
-    // The reader's own names for the same modes.
-    assert_eq!(names[0], DecodeMode::Software.as_str());
-    assert_eq!(names[1], DecodeMode::Hardware.as_str());
+    assert_eq!(BenchMode::Software.as_str(), DecodeMode::Software.as_str());
+    assert_eq!(BenchMode::Resident.as_str(), "gpu_resident");
 }
 
 #[test]
@@ -34,9 +23,6 @@ fn only_a_resident_run_makes_a_producer_device() {
     let never = || -> Result<sp_gpu::ProducerGpu, GpuError> { panic!("made for no reason") };
     let (mode, producer) = decode_mode(BenchMode::Software, never).expect("software");
     assert_eq!(mode, DecodeMode::Software);
-    assert!(producer.is_none());
-    let (mode, producer) = decode_mode(BenchMode::Hardware, never).expect("hardware");
-    assert_eq!(mode, DecodeMode::Hardware);
     assert!(producer.is_none());
     // A device that cannot be made is the run's error (off Windows always).
     let refused = decode_mode(BenchMode::Resident, || Err(GpuError::Unsupported));
@@ -81,7 +67,6 @@ fn a_resident_run_reports_its_ring() {
         ring: Some(a_4k_ring()),
         ..on_the_gpu()
     });
-    assert!(report.hw_requested, "a resident run decodes on the GPU");
     assert!(report.gpu_resident);
     assert_eq!(
         report.ring,
@@ -106,9 +91,9 @@ fn a_resident_run_reports_its_ring() {
     assert_eq!(json["ring"]["vram_mb"], 249);
     assert!(
         report.summary().ends_with(
-            " hw=requested decode_path=hardware path_changes=0 \
+            " gpu_resident decode_path=hardware path_changes=0 \
              adapter=NVIDIA GeForce RTX 3070 Ti hw_fallback=- \
-             gpu_resident ring_slots=20 ring_waits=3 ring_full=0 ring_dead=false \
+             ring_slots=20 ring_waits=3 ring_full=0 ring_dead=false \
              copy_us_p99=410 vram_mb=249"
         ),
         "{}",
@@ -148,12 +133,16 @@ fn a_resident_run_with_no_producer_says_so() {
     assert!(
         failed
             .summary()
-            .ends_with(" hw_fallback=- gpu_resident ring=- error=producer device: no adapter"),
+            .ends_with(" hw_fallback=- ring=- error=producer device: no adapter"),
         "{}",
         failed.summary()
     );
     // Any other run has no ring, and says nothing of one.
-    for report in [clean_report(), clean_report().with_decode(on_the_gpu())] {
+    let software = DecodeFacts {
+        mode: BenchMode::Software,
+        ..on_the_gpu()
+    };
+    for report in [clean_report(), clean_report().with_decode(software.clone())] {
         assert!(!report.gpu_resident);
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["gpu_resident"], false);
@@ -164,7 +153,7 @@ fn a_resident_run_with_no_producer_says_so() {
     // but the end line names it only for a resident run.
     let odd = clean_report().with_decode(DecodeFacts {
         ring: Some(a_4k_ring()),
-        ..on_the_gpu()
+        ..software
     });
     assert!(odd.ring.is_some() && !odd.gpu_resident);
 }

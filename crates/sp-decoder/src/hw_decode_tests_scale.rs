@@ -1,5 +1,5 @@
 //! #282: the decode cap's decisions (`hw_decode.rs`), on Linux: the box, the
-//! scaled size, the readback's reference size, whether Media Foundation took
+//! scaled size, the copy's reference size, whether Media Foundation took
 //! the scaled open, the output type's pixel aspect, and the path of a scaled
 //! picture. Wired via
 //! `#[cfg(test)] #[path = "hw_decode_tests_scale.rs"] mod tests_scale;`.
@@ -142,7 +142,7 @@ fn the_largest_sizes_do_not_overflow() {
 }
 
 /// The bug a native reference would cause: a 1920×804 scaled surface never
-/// holds the 3840×1606 native rect, so the readback would hand over the
+/// holds the 3840×1606 native rect, so the copy would hand over the
 /// whole (maybe padded) surface; with the requested size it cuts the
 /// padding exactly as it does for an unscaled file.
 #[test]
@@ -169,7 +169,7 @@ fn a_scaled_open_cuts_its_surface_to_the_requested_size() {
 type TookCase = ((u32, u32), (u32, u32), bool);
 
 /// Review round 1: behind the video processor the output type is ours, so
-/// only the exact size counts; a padded type would be picture the readback
+/// only the exact size counts; a padded type would be picture the copy
 /// cuts off (a silent crop), on the D3D11 path as in software.
 #[test]
 fn a_scaled_open_counts_only_when_media_foundation_negotiated_the_exact_size() {

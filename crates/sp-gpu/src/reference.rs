@@ -7,8 +7,7 @@
 //! `SP-program-MAX`'s 3840×2160 and, #239, the `SP-program` sender's
 //! 1920×1080 alike.
 //!
-//! It follows the GPU's own semantics step by step, not the CPU NV12 fit
-//! (`sp-server`'s `nv12_mix`, which writes NV12 at the canvas's resolution):
+//! It follows the GPU's own semantics step by step:
 //!
 //! - **Coverage.** A quad covers the pixels whose centres lie inside its
 //!   place (`Layer::place`, inside the target; its edges are on pixel edges,
@@ -22,8 +21,7 @@
 //! - **Sampling.** Direct3D 11's bilinear filter on a texture of `size`
 //!   texels: texel coordinate `u·size − ½`, the floor and the next texel
 //!   weighted by the fraction, both clamped to the edge (CLAMP addressing).
-//!   This is the pixel-centre rule of `program_transition::tap`. Luma is
-//!   sampled on its own grid, the UV plane on its half-size grid, both at the
+//!   Luma is sampled on its own grid, the UV plane on its half-size grid, both at the
 //!   same u, v, so chroma is interpolated at every output pixel.
 //! - **Colour.** [`yuv_to_rgb`]: the f32 rows of
 //!   [`BT709_LIMITED_TO_FULL`](crate::BT709_LIMITED_TO_FULL), saturated.

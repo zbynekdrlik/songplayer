@@ -59,7 +59,7 @@ use tracing::info;
 use crate::playback::early_end::EarlyEnd;
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::pacer::{PacedFrame, Pacer};
-use crate::playback::picture::{CpuMisses, CpuUse, Picture};
+use crate::playback::picture::{Picture, PreviewMisses};
 use crate::playback::pipeline::{real_seek_ms, real_start_ms};
 use crate::playback::preview::preview_stream::DecodeTaps;
 
@@ -277,7 +277,7 @@ pub struct DecodeProducer {
     early: Option<EarlyEnd>,
     /// #279 P3b: the watched GPU pictures whose small one could not be read
     /// (their audio still offered).
-    preview_misses: CpuMisses,
+    preview_misses: PreviewMisses,
     small: SmallPictures,
     /// #279 P3a: whether the last decoded frame lay on the GPU.
     gpu_kind: Option<bool>,
@@ -331,7 +331,7 @@ impl DecodeProducer {
             epoch: 0,
             held: None,
             early: None,
-            preview_misses: CpuMisses::default(),
+            preview_misses: PreviewMisses::default(),
             small: SmallPictures::default(),
             gpu_kind: None,
             kind_change: None,
@@ -609,7 +609,7 @@ impl SmallPictures {
     /// makes no small pictures.
     fn offer(
         &mut self,
-        misses: &mut CpuMisses,
+        misses: &mut PreviewMisses,
         taps: &DecodeTaps,
         frame: &GpuFrame,
         audio: &[DecodedAudioFrame],
@@ -627,7 +627,7 @@ impl SmallPictures {
 
     /// Every picture still in the line (one from CPU memory follows, or the
     /// song is over).
-    fn hand_on_all(&mut self, misses: &mut CpuMisses, taps: &DecodeTaps) {
+    fn hand_on_all(&mut self, misses: &mut PreviewMisses, taps: &DecodeTaps) {
         while !self.line.is_empty() {
             self.hand_on(misses, taps);
         }
@@ -636,7 +636,7 @@ impl SmallPictures {
     /// The oldest one to the taps. One that was asked for and cannot be read
     /// is a miss, counted in `misses` (and WARNed, rate-limited), its sound
     /// still offered; one written before somebody watched is none.
-    fn hand_on(&mut self, misses: &mut CpuMisses, taps: &DecodeTaps) {
+    fn hand_on(&mut self, misses: &mut PreviewMisses, taps: &DecodeTaps) {
         let Some((frame, audio)) = self.line.pop_front() else {
             return;
         };
@@ -645,7 +645,7 @@ impl SmallPictures {
                 return taps.offer_picture(w, h, w, &self.bytes, &audio);
             }
             SmallRead::Missed => {
-                misses.note_now(CpuUse::Preview, &frame);
+                misses.note_now(&frame);
             }
             SmallRead::NotAsked => {}
         }
@@ -688,8 +688,8 @@ pub fn to_paced_frame(
 
 /// [`to_paced_frame`], #388 / #392 gap 3: a presentation item's picture
 /// placed by its mode (`place`) on every target: `SharedFrame::placed` in
-/// CPU memory, `GpuFrame::into_placed` in a ring slot (`video_decode` =
-/// gpu); a song's is `Place::Target`, each target's own rule.
+/// CPU memory, `GpuFrame::into_placed` in a ring slot;
+/// a song's is `Place::Target`, each target's own rule.
 fn to_paced_frame_as(
     video: DecodedVideoFrame,
     audio: Vec<DecodedAudioFrame>,

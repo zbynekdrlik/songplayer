@@ -1,14 +1,15 @@
-//! Hardware video decode (#223 S3b): every decision of
-//! `MediaFoundationVideoReader`'s opt-in Direct3D 11 path, pure and tested
-//! on Linux. The Windows glue (`video/`, outside the mutation gate) only
-//! calls Media Foundation and Direct3D.
+//! GPU-resident video decode (#223 S3b, #279): every decision of
+//! `MediaFoundationVideoReader`'s Direct3D 11 path, pure and tested on
+//! Linux. The Windows glue (`video/`, outside the mutation gate) only calls
+//! Media Foundation and Direct3D.
 //!
-//! A reader opens a file in a [`DecodeMode`]. `Software` (the default) is the
-//! path every song took before S3b. `Hardware` hands Media Foundation a
-//! Direct3D 11 device (`sp_gpu::VideoDevice`) through a DXGI device manager,
-//! so the decoder MFT decodes on the GPU (DXVA) and hands each picture over
-//! as a DXGI surface, which the reader copies back into system memory in the
-//! same NV12 layout as the software path ([`SurfaceLayout`]).
+//! A reader opens a file in a [`DecodeMode`]. `GpuResident`, what every
+//! song opens in, hands Media Foundation a pipeline's producer device
+//! (`sp_gpu::ProducerGpu`) through a DXGI device manager, so the decoder MFT
+//! decodes on the GPU (DXVA) and hands each picture over as a DXGI surface,
+//! which the reader copies into a slot of the producer's ring: the picture
+//! stays on the GPU, no byte is read back. `Software` (the default) is for a
+//! song with no producer device, and what every fall back ends in.
 //!
 //! The path really used is read per picture, not from the mode: a picture in
 //! a decoder texture (a DXGI surface whose texture carries
@@ -19,33 +20,26 @@
 //! bench timings are its proof. Media Foundation's decoder falls back to
 //! software on its own when the GPU has no decoder for the stream
 //! (Microsoft's "Supporting Direct3D 11 Video Decoding in Media Foundation",
-//! "Fallback to Software Decoding"), so a `Hardware` reader can decode in
-//! software without any error.
+//! "Fallback to Software Decoding"), so a `GpuResident` reader can decode
+//! in software without any error (its pictures are then CPU ones).
 //!
-//! The hardware path never kills a song:
+//! The GPU path never kills a song:
 //!
-//! - a `Hardware` open that fails (no hardware adapter, no device, Media
-//!   Foundation refusing the device manager) opens the file in software, with
-//!   a WARN ([`FallbackStage::Open`]);
-//! - a decode error on the D3D path (a lost device, a surface the readback
-//!   refuses) reopens the file in software where the last picture handed over
-//!   was, once per file, with a WARN ([`on_decode_error`], [`Resume`],
-//!   [`FallbackStage::MidStream`]).
+//! - an open that fails on it (a dead producer ring, Media Foundation
+//!   refusing the device manager) opens the file in software, with a WARN
+//!   ([`FallbackStage::Open`]);
+//! - a decode error on it (a lost device, a surface the ring refuses such as
+//!   a 10-bit one, a ring full past its bound or dead) reopens the file in
+//!   software where the last picture handed over was, once per file, with a
+//!   WARN ([`on_decode_error`], [`Resume`], [`FallbackStage::MidStream`]).
 //!
 //! [`HwCounters`] counts what the hardware path did across the process; the
 //! decode bench reports one reader's, `GET /api/v1/status` the process's.
-//!
-//! #279 P3a: [`DecodeMode::GpuResident`] opens the D3D path on a
-//! pipeline's producer device and keeps each GPU-decoded picture on the
-//! GPU, in a slot of the producer's ring, instead of reading it back; its
-//! fall backs are the ones above (a ring that is full past its bound or
-//! dead, or a lost producer device, is a decode error on the D3D path).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use sp_core::nv12::{nv12_chroma_row, nv12_len};
-use sp_gpu::{MAX_PICTURE_SIDE, ProducerGpu, mapped_len, unpad_rows_into};
+use sp_gpu::ProducerGpu;
 
 use crate::error::DecoderError;
 
@@ -55,16 +49,13 @@ pub enum DecodeMode {
     /// Media Foundation's software decoders (no Direct3D device).
     #[default]
     Software,
-    /// A Direct3D 11 device on the GPU for the decoder MFT (DXVA), with a
-    /// software fallback; each GPU-decoded picture is read back to the CPU.
-    Hardware,
-    /// #279 P3a: the decoder MFT decodes on a pipeline's producer device
+    /// #279: the decoder MFT decodes on a pipeline's producer device
     /// (`sp_gpu::ProducerGpu`, the picked adapter) and each picture it
     /// hands over in a DXGI surface STAYS on the GPU: copied into a slot of
     /// the producer's ring and handed over as `DecodedVideoFrame::gpu`, no
     /// bytes read back. A picture Media Foundation hands over in system
-    /// memory stays a CPU picture; the fall backs are `Hardware`'s (a
-    /// refused open, a decode error or a lost device: software).
+    /// memory stays a CPU picture. A refused open, a decode error or a lost
+    /// device falls back to software.
     GpuResident(Arc<ProducerGpu>),
 }
 
@@ -72,69 +63,22 @@ pub enum DecodeMode {
 /// the same producer (an `Arc` identity).
 impl PartialEq for DecodeMode {
     fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
+        match (self, other) {
+            (DecodeMode::Software, DecodeMode::Software) => true,
+            (DecodeMode::GpuResident(a), DecodeMode::GpuResident(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 
 impl Eq for DecodeMode {}
 
 impl DecodeMode {
-    /// `Hardware` when `hw` is set (the setting `video_hw_decode`, the
-    /// decode bench's `hw`), else `Software`.
-    pub fn from_hw_flag(hw: bool) -> Self {
-        if hw {
-            DecodeMode::Hardware
-        } else {
-            DecodeMode::Software
-        }
-    }
-
-    /// Whether the reader asks for the D3D path (`Hardware` or
-    /// `GpuResident`).
-    pub fn on_gpu(&self) -> bool {
-        !matches!(self, DecodeMode::Software)
-    }
-
-    /// `"software"`, `"hardware"` or `"gpu_resident"` (the logs, the
-    /// decode bench).
+    /// `"software"` or `"gpu_resident"` (the logs, the decode bench).
     pub fn as_str(&self) -> &'static str {
         match self {
             DecodeMode::Software => "software",
-            DecodeMode::Hardware => "hardware",
             DecodeMode::GpuResident(_) => "gpu_resident",
-        }
-    }
-
-    /// The kind, and a GPU-resident mode's producer by address.
-    fn key(&self) -> (u8, usize) {
-        match self {
-            DecodeMode::Software => (0, 0),
-            DecodeMode::Hardware => (1, 0),
-            DecodeMode::GpuResident(producer) => (2, Arc::as_ptr(producer) as usize),
-        }
-    }
-}
-
-/// #279 P3a: what a DXGI surface becomes on the D3D path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SurfaceUse {
-    /// Copied into the producer's ring: a GPU-resident reader whose
-    /// producer is not retired.
-    Ring,
-    /// Read back into CPU memory: a `Hardware` reader, or a retired
-    /// producer's (its songs read their pictures back from the next one,
-    /// the GPU decoder going on: never a reopen in software).
-    ReadBack,
-}
-
-impl SurfaceUse {
-    /// The use of a surface of a reader that decodes on a producer
-    /// (`resident`) which was `retired`, or not.
-    pub fn of(resident: bool, retired: bool) -> Self {
-        if resident && !retired {
-            SurfaceUse::Ring
-        } else {
-            SurfaceUse::ReadBack
         }
     }
 }
@@ -192,10 +136,10 @@ impl DecodePath {
     }
 }
 
-/// Where the hardware path gave up for a file.
+/// Where the GPU path gave up for a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FallbackStage {
-    /// The `Hardware` open failed; the file was opened in software.
+    /// The open on the D3D path failed; the file was opened in software.
     Open,
     /// A decode error on the D3D path; the file was reopened in software.
     MidStream,
@@ -353,7 +297,7 @@ impl Resume {
 
     /// Whether the decoded picture at `timestamp_ms` is dropped: after a
     /// reopen, the pictures up to and including the last one handed over.
-    /// Asked before the picture is read back, so a dropped one costs no copy.
+    /// Asked before the picture is copied, so a dropped one costs no copy.
     pub fn skips(&self, timestamp_ms: u64) -> bool {
         self.skip_through_ms
             .is_some_and(|last| timestamp_ms <= last)
@@ -379,148 +323,6 @@ impl Resume {
     }
 }
 
-/// `DXGI_FORMAT_NV12`: the only surface format the readback takes.
-pub const DXGI_FORMAT_NV12: u32 = 103;
-
-/// A decoded picture as Media Foundation mapped its DXGI surface
-/// (`IMF2DBuffer2::Lock2DSize`): luma rows `pitch` bytes apart for the
-/// texture's `surface_rows` rows, then the UV plane (Direct3D's NV12
-/// layout), and the picture's size (the negotiated type's `MF_MT_FRAME_SIZE`,
-/// as the software path reads it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SurfaceLayout {
-    /// The mapped surface's row pitch, bytes.
-    pub pitch: usize,
-    /// The texture's height (`D3D11_TEXTURE2D_DESC::Height`): the UV plane
-    /// starts `pitch × surface_rows` bytes after row 0.
-    pub surface_rows: usize,
-    /// The texture's width in pixels (`D3D11_TEXTURE2D_DESC::Width`).
-    pub surface_cols: usize,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// Why a mapped surface cannot be read back (the reader then reopens the
-/// file in software).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum SurfaceError {
-    #[error("the surface is DXGI format {0}, not NV12 (103)")]
-    Format(u32),
-    #[error("a {width}x{height} picture is empty or over 16384 on a side")]
-    Size { width: u32, height: u32 },
-    #[error("a surface {surface_cols} pixels wide cannot hold a {width}-pixel picture")]
-    Cols { surface_cols: usize, width: u32 },
-    #[error("a pitch of {pitch} bytes cannot hold a row of {row} bytes")]
-    Pitch { pitch: usize, row: usize },
-    #[error("a surface of {surface_rows} rows cannot hold a {height}-row picture")]
-    Rows { surface_rows: usize, height: u32 },
-    #[error("the mapped surface holds {len} bytes, the picture needs {needed}")]
-    Short { len: usize, needed: usize },
-}
-
-/// How a checked surface is copied into the packed picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SurfaceCopy {
-    /// The packed picture's row stride: one chroma row (the width rounded up
-    /// to even, `sp_core::nv12::nv12_chroma_row`), as the software path's
-    /// NV12 rows.
-    pub stride: u32,
-    /// The packed picture's bytes: `nv12_len(stride, height)`.
-    pub len: usize,
-    /// The mapped bytes the copy reads, up to the last UV row's last byte.
-    pub needed: usize,
-    pitch: usize,
-    luma_rows: usize,
-    chroma_rows: usize,
-    /// Where the UV plane starts in the mapped bytes.
-    chroma_offset: usize,
-}
-
-impl SurfaceLayout {
-    /// Check the surface before anything is read: the format is NV12, the
-    /// picture is not empty nor over Direct3D's 16384 side, the surface is as
-    /// wide and as tall as the picture (else the copy would read a row's
-    /// padding as pixels), a pitch holds a packed row, and the `mapped` bytes
-    /// (from scanline 0 to the end of the mapping) hold every row the copy
-    /// reads, up to the last UV row's last byte.
-    pub fn check(&self, format: u32, mapped: usize) -> Result<SurfaceCopy, SurfaceError> {
-        if format != DXGI_FORMAT_NV12 {
-            return Err(SurfaceError::Format(format));
-        }
-        let (width, height) = (self.width, self.height);
-        if width == 0 || height == 0 || width > MAX_PICTURE_SIDE || height > MAX_PICTURE_SIDE {
-            return Err(SurfaceError::Size { width, height });
-        }
-        if width as usize > self.surface_cols {
-            return Err(SurfaceError::Cols {
-                surface_cols: self.surface_cols,
-                width,
-            });
-        }
-        let row = nv12_chroma_row(width);
-        if self.pitch < row {
-            return Err(SurfaceError::Pitch {
-                pitch: self.pitch,
-                row,
-            });
-        }
-        let luma_rows = height as usize;
-        if self.surface_rows < luma_rows {
-            return Err(SurfaceError::Rows {
-                surface_rows: self.surface_rows,
-                height,
-            });
-        }
-        let chroma_rows = luma_rows.div_ceil(2);
-        // Overflow means no mapping could hold it: as short as can be.
-        let short = SurfaceError::Short {
-            len: mapped,
-            needed: usize::MAX,
-        };
-        let chroma_offset = self.pitch.checked_mul(self.surface_rows).ok_or(short)?;
-        let chroma = mapped_len(self.pitch, row, chroma_rows).ok_or(short)?;
-        let needed = chroma_offset.checked_add(chroma).ok_or(short)?;
-        if mapped < needed {
-            return Err(SurfaceError::Short {
-                len: mapped,
-                needed,
-            });
-        }
-        // `row` ≤ 16384, so it fits a `u32`.
-        let stride = row as u32;
-        Ok(SurfaceCopy {
-            stride,
-            len: nv12_len(stride, height),
-            needed,
-            pitch: self.pitch,
-            luma_rows,
-            chroma_rows,
-            chroma_offset,
-        })
-    }
-}
-
-impl SurfaceCopy {
-    /// Append the packed picture to `dst`: the first `stride` bytes of each
-    /// luma row, then of each UV row (`sp_gpu::unpad_rows_into`, the rows
-    /// the compositor's readback packs). A `mapped` shorter than
-    /// [`SurfaceCopy::needed`] is refused before anything is appended.
-    pub fn copy(&self, mapped: &[u8], dst: &mut Vec<u8>) -> Result<(), SurfaceError> {
-        let short = SurfaceError::Short {
-            len: mapped.len(),
-            needed: self.needed,
-        };
-        if mapped.len() < self.needed {
-            return Err(short);
-        }
-        let row = self.stride as usize;
-        let (luma, chroma) = mapped.split_at(self.chroma_offset);
-        unpad_rows_into(luma, self.pitch, row, self.luma_rows, dst).ok_or(short)?;
-        unpad_rows_into(chroma, self.pitch, row, self.chroma_rows, dst).ok_or(short)?;
-        Ok(())
-    }
-}
-
 /// The size a D3D11-decoded picture is handed over at: the stream's own
 /// size (the native media type's `MF_MT_FRAME_SIZE`, read at open), the
 /// top-left of the decoded surface, when it fits on both sides; else the
@@ -537,26 +339,18 @@ pub fn visible_size(decoded: (u32, u32), native: Option<(u32, u32)>) -> (u32, u3
     }
 }
 
-/// The bytes from scanline 0 to the end of a mapping that starts at `start`
-/// and is `len` bytes long (`Lock2DSize`'s bounds). `None` when scanline 0
-/// lies outside it.
-pub fn mapped_from_scanline0(start: usize, scanline0: usize, len: usize) -> Option<usize> {
-    let offset = scanline0.checked_sub(start)?;
-    len.checked_sub(offset)
-}
-
 // ---------------------------------------------------------------------------
 // The decode cap (#282)
 // ---------------------------------------------------------------------------
 //
 // The setting `max_resolution` caps download AND decode: the operator's
 // switch per site (the owner's ruling on #282: a permanent switch, set
-// lower while 4K is a problem, e.g. until #279's GPU-resident path). A
+// lower while 4K is a problem). A
 // picture larger than the cap's 16:9 box is opened scaled: Media
 // Foundation's video processor
 // (`MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING` + the NV12 output
 // type's `MF_MT_FRAME_SIZE`) scales it at decode, on the GPU on the D3D11
-// path, so the readback, the frame pool, the MAX upload and the canvas all
+// path, so the ring, the frame pool and the compositor's upload all
 // carry the smaller picture. A picture inside the box opens exactly as
 // before.
 
@@ -618,7 +412,7 @@ pub fn scaled_size(native: (u32, u32), cap: u32) -> Option<(u32, u32)> {
     Some((sw.max(2) as u32, sh.max(2) as u32))
 }
 
-/// The size a D3D11 picture's readback cuts the decoded surface to
+/// The size a D3D11 picture's copy cuts the decoded surface to
 /// ([`visible_size`]): the size asked of the video processor when the file
 /// was opened `scaled` (the stream's own size would never fit the scaled
 /// surface), else the stream's own size (`native`, #223 follow-up).
@@ -632,12 +426,12 @@ pub fn visible_reference(
 /// Whether Media Foundation took a scaled open: the type it negotiated is
 /// exactly the `requested` size. Behind the video processor the output
 /// type is ours and the processor draws the picture into all of it, so a
-/// larger type (even by NVDEC's padding) would be picture the readback
+/// larger type (even by NVDEC's padding) would be picture the copy
 /// cuts off, and a reader that kept the native size would hand over the
 /// top-left of the native picture on the D3D11 path. Anything but the
 /// exact size is a refusal: the file plays at its own size, counted in
 /// `scale_refusals`. (A padded TEXTURE with an exact type is fine: the
-/// readback takes the UV plane's offset from the texture's height.)
+/// copy takes only the visible box.)
 pub fn scale_took(requested: (u32, u32), negotiated: (u32, u32)) -> bool {
     requested == negotiated
 }
@@ -702,7 +496,7 @@ pub fn video_area(blob: &[u8]) -> Option<VideoArea> {
 /// type's display aperture (reasoned in review round 2, not measured). So
 /// a `decoded` type larger than the `native` picture is safe only with an
 /// aperture of exactly the native picture at the origin; otherwise the
-/// scaled open is refused (the file plays at its own size, the readback
+/// scaled open is refused (the file plays at its own size, the copy
 /// cutting the padding as before).
 pub fn padding_reaches_processor(
     decoded: (u32, u32),
@@ -815,14 +609,14 @@ pub fn scaled_pixel_aspect(
     ))
 }
 
-/// What the hardware path did across the process, every open asked for in
-/// `Hardware` (or, #279 P3a, `GpuResident`) mode (the decode bench's
-/// included); and (#282) the scaled opens of any mode.
+/// What the GPU path did across the process, every open asked for in
+/// `GpuResident` mode (the decode bench's included); and (#282) the scaled
+/// opens of any mode.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HwDecodeStats {
-    /// Opens asked for on the D3D path (`Hardware` or `GpuResident` mode),
-    /// counted before the open: a file that then opened nowhere (no reader
-    /// at all) counts here and in none of the counts below.
+    /// Opens asked for on the D3D path (`GpuResident` mode), counted before
+    /// the open: a file that then opened nowhere (no reader at all) counts
+    /// here and in none of the counts below.
     pub requested: u64,
     /// Of those, the ones whose first picture came out of the GPU decoder
     /// (a scaled open's never counts here nor in `mf_software`:
@@ -832,7 +626,7 @@ pub struct HwDecodeStats {
     /// Foundation's decoder made in software (it found no decoder on the
     /// GPU for the stream).
     pub mf_software: u64,
-    /// Of those, the ones whose `Hardware` open failed and that opened in
+    /// Of those, the ones whose open there failed and that opened in
     /// software.
     pub open_fallbacks: u64,
     /// Reopens in software after a decode error on the D3D path.
@@ -861,7 +655,7 @@ pub struct HwDecodeStats {
 }
 
 /// The process's [`HwDecodeStats`], counted as the readers go (every
-/// `Hardware` open, and the scaled opens of any mode).
+/// `GpuResident` open, and the scaled opens of any mode).
 #[derive(Debug, Default)]
 pub struct HwCounters {
     requested: AtomicU64,
@@ -908,7 +702,7 @@ impl HwCounters {
         self.scale_refusals.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// A `Hardware` open was asked for (counted before the open).
+    /// A `GpuResident` open was asked for (counted before the open).
     pub fn requested(&self) {
         self.requested.fetch_add(1, Ordering::Relaxed);
     }
