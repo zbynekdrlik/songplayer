@@ -27,6 +27,12 @@
 //!   again: the recovery after an Arena restart no longer races the new
 //!   Arena for the abandoned lock.
 //!
+//! - **Left alone meanwhile** (#279). While that program is named, the thread
+//!   makes no new sender ([`ListSide::kept`]): each try would hold it for
+//!   seconds, and NDI's picture, composed on the same thread, with it (PP,
+//!   28.12.2026: 11 180 of ~16 000 pictures repeated in nine minutes). A
+//!   sender Spout already lists goes on.
+//!
 //! Every decision is [`ListWatch`] (pure); the reads and the sentinel are
 //! sp-gpu's, behind [`SpoutList`], so the tests drive a fake. The thread's
 //! part ([`ListSide`]) also stops the sentinel when it quiesces.
@@ -193,6 +199,11 @@ impl ListWatch {
         })
     }
 
+    /// Whether a named program keeps the list (as of the last read).
+    pub fn kept(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.named)
+    }
+
     /// The sentinel ended (or did not start): the next naming starts one.
     pub fn sentinel_ended(&mut self) {
         self.sentinel = false;
@@ -241,6 +252,12 @@ impl ListSide {
             log_named(&named.holder, started.as_ref());
         }
         out.record_list_holder(self.watch.shown(now));
+    }
+
+    /// Whether a named program kept the list at the last boundary: Spout
+    /// refuses every new sender then, after waiting for the lock each time.
+    pub fn kept(&self) -> bool {
+        self.watch.kept()
     }
 
     /// MAX is off, or the thread ends: the holder is forgotten
