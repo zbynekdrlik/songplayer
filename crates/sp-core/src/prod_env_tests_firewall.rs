@@ -3,8 +3,8 @@
 
 use super::super::firewall::{
     ACTION_ALLOW, ACTION_BLOCK, ACTION_NOT_CONFIGURED, DANTE_LEG_GROUP, DANTE_LEG_RULE_NAMES,
-    DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults, FirewallMode, MDNS_HUB, NDI_OFF_LEG,
-    RuleHome, SIDE_GROUPS, action_sk, names_sk, rule_home,
+    FirewallDefaults, FirewallMode, MDNS_HUB, NDI_OFF_LEG, RuleHome, SIDE_GROUPS, action_sk,
+    names_sk, rule_home,
 };
 use super::super::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -45,7 +45,6 @@ fn every_firewall_problem() -> Vec<EnvProblem> {
 fn the_standards_values_are_dstacks() {
     assert_eq!(DANTE_LEG_GROUP, "dstack Dante leg");
     assert_eq!(DANTE_LEG_RULE_NAMES.len(), 12);
-    assert_eq!(DANTE_LEG_RULE_NAMES_BEFORE_0_6_295.len(), 10);
     assert_eq!(
         (ACTION_NOT_CONFIGURED, ACTION_ALLOW, ACTION_BLOCK),
         (0, 2, 4)
@@ -288,30 +287,14 @@ fn an_incomplete_group_names_only_what_differs() {
 }
 
 /// dstack's `dante-leg.ps1` names every rule `<group>: <what>`, each name
-/// once, in either set; v0.6.295 only added rules (#401).
+/// once.
 #[test]
 fn every_generic_rule_is_named_after_its_group() {
-    for (set, len) in [
-        (&DANTE_LEG_RULE_NAMES[..], 12),
-        (&DANTE_LEG_RULE_NAMES_BEFORE_0_6_295[..], 10),
-    ] {
-        for name in set {
-            assert!(name.starts_with("dstack Dante leg: "), "{name}");
-        }
-        let mut unique = set.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), len);
+    for name in DANTE_LEG_RULE_NAMES {
+        assert!(name.starts_with("dstack Dante leg: "), "{name}");
     }
-    let added: Vec<&str> = DANTE_LEG_RULE_NAMES
-        .into_iter()
-        .filter(|n| !DANTE_LEG_RULE_NAMES_BEFORE_0_6_295.contains(n))
-        .collect();
-    assert_eq!(
-        added,
-        [
-            "dstack Dante leg: UDP out",
-            "dstack Dante leg: UDP out, from Dante's ports"
-        ]
-    );
+    let mut unique = DANTE_LEG_RULE_NAMES.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), 12);
 }

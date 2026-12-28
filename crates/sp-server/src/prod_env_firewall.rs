@@ -7,9 +7,8 @@
 //!   the group's Block rules filter nothing while the profiles are off);
 //! - dstack's generic Dante-leg filter (#322): every profile on, its default
 //!   actions Allow, every enabled Block rule in the group `dstack Dante
-//!   leg`, whose rules are, by name, exactly one set dstack's
-//!   `dante-leg.ps1` makes (#401: `DANTE_LEG_RULE_SETS`, the 12 of v0.6.295+
-//!   and, until dstack re-applies it everywhere, the older 10). The per-box
+//!   leg`, whose rules are, by name, exactly those dstack's
+//!   `dante-leg.ps1` makes (#401: `DANTE_LEG_RULE_NAMES`, 12). The per-box
 //!   group `dstack155` is no longer accepted: a rule of it is a Block rule
 //!   outside the group. Beside it dstack's side groups (#409, `SIDE_GROUPS`:
 //!   Arena's mDNS off the Dante leg, dstack#609; the leg's 5353 left to the
@@ -24,7 +23,7 @@
 //! judged fact by fact, every profile in order (`firewall_off` for one that
 //! is off, the default actions of one that is on), then the rules.
 
-use sp_core::prod_env::firewall::{DANTE_LEG_RULE_SETS, FirewallMode, RuleHome, SIDE_GROUPS};
+use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES, FirewallMode, RuleHome, SIDE_GROUPS};
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
 use super::EnvFacts;
@@ -52,28 +51,13 @@ impl BlockRules {
     }
 }
 
-/// #401: how the group's rule names differ from the closest set of
-/// `DANTE_LEG_RULE_SETS` (the names missing from it, the rules it does not
-/// hold), or `None` when they are exactly one set. A name matches with its
-/// padding and ASCII case ignored, as the group's own name does; a second
-/// rule of one name is one the set does not hold. The closest set is the one
-/// with the fewest differences, the first of equally close ones.
+/// #401: how the group's rule names differ from `DANTE_LEG_RULE_NAMES` (the
+/// names missing from it, the rules it does not hold), or `None` when they
+/// are exactly those. A name matches with its padding and ASCII case
+/// ignored, as the group's own name does; a second rule of one name is one
+/// the set does not hold.
 pub fn group_difference(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    let mut closest: Option<(Vec<String>, Vec<String>)> = None;
-    for set in DANTE_LEG_RULE_SETS {
-        let (missing, unexpected) = set_difference(set, names);
-        if missing.is_empty() && unexpected.is_empty() {
-            return None;
-        }
-        let differences = missing.len() + unexpected.len();
-        if closest
-            .as_ref()
-            .is_none_or(|(m, u)| differences < m.len() + u.len())
-        {
-            closest = Some((missing, unexpected));
-        }
-    }
-    closest
+    difference(&DANTE_LEG_RULE_NAMES, names)
 }
 
 /// #409: how a side group's rule names differ from its `rules`, or `None`
@@ -82,13 +66,12 @@ fn side_group_difference(rules: &[&str], names: &[String]) -> Option<(Vec<String
     if names.is_empty() {
         return None;
     }
-    let (missing, unexpected) = set_difference(rules, names);
-    (!missing.is_empty() || !unexpected.is_empty()).then_some((missing, unexpected))
+    difference(rules, names)
 }
 
 /// The names of `set` no rule has, and the rules no name of `set` is left
-/// for (each name of the set matches one rule).
-fn set_difference(set: &[&str], names: &[String]) -> (Vec<String>, Vec<String>) {
+/// for (each name of the set matches one rule); `None` with neither.
+fn difference(set: &[&str], names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let mut matched = vec![false; set.len()];
     let mut unexpected = Vec::new();
     for name in names {
@@ -98,11 +81,11 @@ fn set_difference(set: &[&str], names: &[String]) -> (Vec<String>, Vec<String>) 
             None => unexpected.push(name.clone()),
         }
     }
-    let missing = (0..set.len())
+    let missing: Vec<String> = (0..set.len())
         .filter(|&i| !matched[i])
         .map(|i| set[i].to_string())
         .collect();
-    (missing, unexpected)
+    (!missing.is_empty() || !unexpected.is_empty()).then_some((missing, unexpected))
 }
 
 /// A rule's name is `wanted`, padding and ASCII case ignored.

@@ -96,13 +96,10 @@ process for this.
     4 Block, 0 not configured), every ENABLED Block rule in one of dstack's
     side groups (#409, below) or in the group `dstack Dante leg`
     (`DANTE_LEG_GROUP`), whose rules are, BY NAME,
-    exactly one set of `DANTE_LEG_RULE_SETS` (#401, dstack#616): the 12 of
-    dstack v0.6.295+ (`DANTE_LEG_RULE_NAMES`, the script's order) or the 10
-    made before it (`DANTE_LEG_RULE_NAMES_BEFORE_0_6_295`: resolume-snv
-    since 13.11.2026, resolume-pp since 18.11.2026; both read 19.11.2026:
-    10 in the group, none outside; SNV still 10 on 16.12.2026). The older
-    set is accepted only until dstack re-applies its v0.6.295+ script on
-    every PC; then it is deleted (from sp-core and the setup script).
+    exactly the 12 of `DANTE_LEG_RULE_NAMES` (#401, dstack#616: dstack
+    v0.6.295+, the script's order; on resolume-snv and resolume-pp, read
+    27.12.2026). The 10 made before it, without the two UDP out rules, are
+    a problem since #409.
     A name matches with padding and ASCII case ignored; a second rule of
     one name is an extra. dstack (never SongPlayer) re-applies its script;
     we make no firewall rule.
@@ -194,17 +191,15 @@ process for this.
     `firewall_side_group_incomplete` (#409, one per side group), or instead
     of the three
     `unreadable:firewall_rules`. `firewall_group_incomplete` (#401)
-    carries `missing` (the names of the closest set no rule has) and
-    `unexpected` (the group's rules that set does not hold); the closest set
-    is the one with the fewest differences, the current (12) on a tie, so
-    11 rules short of `UDP out` name it missing. Slovak: "skupina pravidiel
+    carries `missing` (the set's names no rule has) and `unexpected` (the
+    group's rules the set does not hold). Slovak: "skupina pravidiel
     „dstack Dante leg“ nemá pravidlá, aké vytvára skript dstack
     dante-leg.ps1; chýbajúce pravidlá: …; pravidlá navyše: …" (each part
     only when not empty). The reader (`block_rules`) collects the group's
     names (`BlockRules.dante_leg: Vec<String>`: `DisplayName`, else
     `InstanceID`); the status's `dante_leg_group_rules` is their count.
-    Tests: `prod_env_firewall_tests.rs` (`dstack_v0_6_295s_twelve_rules_hold`,
-    `the_ten_rules_before_v0_6_295_still_hold`,
+    Tests: `prod_env_firewall_tests.rs` (`dstacks_twelve_rules_hold`,
+    `the_ten_rules_before_v0_6_295_no_longer_hold`,
     `an_eleven_rule_group_names_its_missing_udp_out`,
     `an_unknown_rule_in_the_group_is_named`,
     `the_group_holds_exactly_dstacks_rules_by_name`,
@@ -605,8 +600,8 @@ every problem (`code: text`), on every fact that is not the production one
 whatever `ok` says (`edition_allowed` true; `defender_realtime`,
 `defender_passive` false; the firewall by its `mode`: `off` with every profile
 false and (#340) `two_networks.dante_ips` empty or null, or `dante_leg` (#322) with every profile true, each
-`defaults` entry 2 / 2, `dante_leg_group_rules` one of
-`DANTE_LEG_GROUP_COUNTS` (#401: 12 or 10, the sizes of dstack's sets; the
+`defaults` entry 2 / 2, `dante_leg_group_rules`
+`DANTE_LEG_GROUP_COUNT` (#401: 12, the size of dstack's set; the
 names are the server's `firewall_group_incomplete`) and
 `block_rules_outside_group` `[]` (any other mode, null and the old
 `dstack155` included, fails: `firewallFailures`); `antivirus_on` and
@@ -694,14 +689,12 @@ shell; ASCII only, it is read as cp1252) and pwsh 7 (the Linux tests).
   both groups: `Test-ProdPcRuleInGroup`; an enabled Block rule of the old
   group `dstack155` is one), `firewall_side_group_incomplete` (#409:
   `Get-ProdPcSideGroups`, judged from the enabled Block rules alone),
-  `firewall_group_incomplete` (#401: by display name exactly one of
-  `Get-ProdPcDanteLegRuleNames`' 12 (v0.6.295+) or
-  `Get-ProdPcDanteLegRuleNamesBefore0_6_295`' 10, every one enabled Block;
-  `Get-ProdPcRuleSetDifference` against the closest set, the current one on
-  a tie, lists the missing and foreign names (a second rule of one name is
-  foreign), padding and case ignored; a Rust test pins both lists to
-  `DANTE_LEG_RULE_NAMES` / `DANTE_LEG_RULE_NAMES_BEFORE_0_6_295` and the
-  group's name to `DANTE_LEG_GROUP`),
+  `firewall_group_incomplete` (#401: by display name exactly
+  `Get-ProdPcDanteLegRuleNames`' 12, every one enabled Block;
+  `Get-ProdPcRuleSetDifference` lists the missing and foreign names (a
+  second rule of one name is foreign), padding and case ignored; a Rust
+  test pins the list to `DANTE_LEG_RULE_NAMES` and the group's name to
+  `DANTE_LEG_GROUP`),
   `unreadable:firewall:<p>`, `unreadable:firewall_rules` (a profile on and
   no `firewall_standard`, or a group rule read with no group or another
   one: facts an older `-SaveFacts` wrote, read the box again),

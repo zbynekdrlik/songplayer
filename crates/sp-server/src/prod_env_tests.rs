@@ -5,7 +5,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES_BEFORE_0_6_295, FirewallDefaults};
+use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES, FirewallDefaults};
 use sp_core::prod_env::network::NetProblem;
 use sp_core::prod_env::{
     EnvProblem, EnvironmentStatus, FirewallProfile, FirewallState, Unreadable,
@@ -17,7 +17,7 @@ use super::*;
 /// A production box: IoT Enterprise LTSC, Defender real-time off,
 /// resolume-snv's two networks as dstack set them up (#255 item D) and,
 /// since it has a Dante leg (#340), the firewall on dstack's standard
-/// (every profile on, Allow both ways, the group's 10 rules).
+/// (every profile on, Allow both ways, the group's 12 rules).
 fn production() -> EnvFacts {
     EnvFacts {
         edition_id: Some("IoTEnterpriseS".to_string()),
@@ -32,9 +32,7 @@ fn production() -> EnvFacts {
         firewall: [Some(true); 3],
         firewall_defaults: [Some(ALLOW_DEFAULTS); 3],
         firewall_rules: Some(firewall::BlockRules {
-            dante_leg: DANTE_LEG_RULE_NAMES_BEFORE_0_6_295
-                .map(str::to_string)
-                .to_vec(),
+            dante_leg: DANTE_LEG_RULE_NAMES.map(str::to_string).to_vec(),
             ..firewall::BlockRules::default()
         }),
         audio: audio::production_example(),

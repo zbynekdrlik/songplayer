@@ -8,8 +8,8 @@
 //! - **dante_leg** (#322, dstack#264: the generic Dante-leg filter, the
 //!   same on every PC): every profile on, each default action (inbound and
 //!   outbound) Allow, every enabled Block rule in the group
-//!   [`DANTE_LEG_GROUP`], whose rules are, by name, exactly one set of
-//!   [`DANTE_LEG_RULE_SETS`] (#401), or in one of dstack's side groups
+//!   [`DANTE_LEG_GROUP`], whose rules are, by name, exactly
+//!   [`DANTE_LEG_RULE_NAMES`] (#401), or in one of dstack's side groups
 //!   [`SIDE_GROUPS`] (#409: [`NDI_OFF_LEG`], dstack#609, and
 //!   [`MDNS_HUB`], dstack#612), each holding none or exactly its rules.
 //!
@@ -30,7 +30,7 @@ pub const DANTE_LEG_GROUP: &str = "dstack Dante leg";
 /// alone (#401: v0.6.295 added `UDP out` and `UDP out, from Dante's ports`,
 /// dstack#609's allow list). The in-process check and
 /// `scripts/setup-prod-pc.ps1` judge the group by these names (a test pins
-/// the script's lists to these), dstack's own `dante-leg.ps1 -Mode check`
+/// the script's list to these), dstack's own `dante-leg.ps1 -Mode check`
 /// by their shapes.
 pub const DANTE_LEG_RULE_NAMES: [&str; 12] = [
     "dstack Dante leg: TCP in",
@@ -46,28 +46,6 @@ pub const DANTE_LEG_RULE_NAMES: [&str; 12] = [
     "dstack Dante leg: mDNSResponder.exe (x86) UDP inbound",
     "dstack Dante leg: mDNSResponder.exe (x86) UDP outbound",
 ];
-
-/// The group's rules as `dante-leg.ps1` made them before dstack v0.6.295
-/// (v0.6.123 to v0.6.294: no UDP out rule). Accepted only until dstack
-/// re-applies its v0.6.295+ script on every PC (resolume-snv still held
-/// this set on 16.12.2026); then this set is deleted.
-pub const DANTE_LEG_RULE_NAMES_BEFORE_0_6_295: [&str; 10] = [
-    "dstack Dante leg: TCP in",
-    "dstack Dante leg: TCP out",
-    "dstack Dante leg: UDP in",
-    "dstack Dante leg: UDP in, ephemeral ports",
-    "dstack Dante leg: svchost.exe UDP inbound",
-    "dstack Dante leg: svchost.exe UDP outbound",
-    "dstack Dante leg: mDNSResponder.exe UDP inbound",
-    "dstack Dante leg: mDNSResponder.exe UDP outbound",
-    "dstack Dante leg: mDNSResponder.exe (x86) UDP inbound",
-    "dstack Dante leg: mDNSResponder.exe (x86) UDP outbound",
-];
-
-/// #401: the rule sets [`DANTE_LEG_GROUP`] may hold, by name, the current
-/// one first (a group equally close to two sets is told against the first).
-pub const DANTE_LEG_RULE_SETS: &[&[&str]] =
-    &[&DANTE_LEG_RULE_NAMES, &DANTE_LEG_RULE_NAMES_BEFORE_0_6_295];
 
 /// #409: a group of dstack's beside [`DANTE_LEG_GROUP`], installed by its
 /// own mode of `dante-leg.ps1` so the generic group keeps exactly its set. A
