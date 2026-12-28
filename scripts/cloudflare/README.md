@@ -9,10 +9,7 @@ any request reaches the origin. The LAN path (`http://10.77.9.21:8920`,
 
 Issue: zbynekdrlik/songplayer#155.
 
-## The old name `sp.newlevel.media` (created 2026-09-14)
-
-Nothing uses it since the node exchange moved to `spsnv` (#404); airuleset takes
-it away (airuleset#1489). The policy below was the model for the two names after it.
+## The account and the settings of both Access apps
 
 | Object | Value |
 |---|---|
@@ -20,11 +17,8 @@ it away (airuleset#1489). The policy below was the model for the two names after
 | Team domain | `newlevelchurch.cloudflareaccess.com` |
 | Zone | `newlevel.media` — `b9019ca528e573e62c2a110a45f45c74` |
 | Identity provider | One-time PIN (`onetimepin`) — `ac173e30-7766-4130-9449-0ea169928aef` (pre-existing, reused) |
-| Access application | `SongPlayer dashboard · claude` — `0561e037-7321-4347-8930-e7b0cfeed7eb` |
-| Application AUD | `6be724b849d6d467a432b1abac921d7e0048783dc86d995fd3d8040acd6b742a` |
-| Policy | `SongPlayer owners (OTP email) · claude` — `131644e6-20a5-4917-a465-8f5774491692` |
 
-Application settings: `type: self_hosted`, `domain: sp.newlevel.media`,
+Application settings: `type: self_hosted`, `domain:` the name,
 `session_duration: 720h` (30 days), `auto_redirect_to_identity: true`,
 `allowed_idps` = the OTP IdP, **no path exclusions** (the whole hostname is
 protected, so the `/api/v1/ws` WebSocket rides the same `CF_Authorization`
@@ -41,11 +35,11 @@ through `spsnv.newlevel.media/api/v1/peer`: an Access app of its own
 
 | Hostname | Tunnel | Connector | Origin | Access app |
 |---|---|---|---|---|
-| `spsnv.newlevel.media` | `sp-player` `0242c8d3-aa90-43e9-bbe3-897f53f86d03` (the one the old name uses) | win-resolume service `Cloudflared` | `http://localhost:8920` | `f60304f6-ccc1-440b-9330-78a23314b493` |
+| `spsnv.newlevel.media` | `sp-player` `0242c8d3-aa90-43e9-bbe3-897f53f86d03` | win-resolume service `Cloudflared` | `http://localhost:8920` | `f60304f6-ccc1-440b-9330-78a23314b493` |
 | `sppp.newlevel.media` | `sp-player-pp` `72c060fd-bff8-4470-90cc-d55be2296f83` (created 9.10.2026) | resolume-pp service `Cloudflared` (winget `Cloudflare.cloudflared`, `C:\Program Files (x86)\cloudflared`; token in `C:\ProgramData\cloudflared_tunnel_token.txt`, `--protocol http2` like SNV) | `http://localhost:8920` | `d8ca9d07-a044-4167-9e2a-7862f45aeb82` |
 
-Both Access apps copy `sp.newlevel.media`'s settings and its policy's
-`include` (the same three owners). Tunnel routes and DNS need the account's
+Both Access apps have the settings above and the same three owners in their
+policy's `include`. Tunnel routes and DNS need the account's
 full token (Cloudflare Tunnel + DNS edit), not the Access token below: the
 Access token answers DNS with 403 and lists no tunnel. A route is the tunnel's
 remote config (`GET`/`PUT /accounts/$ACC/cfd_tunnel/<id>/configurations`, insert
