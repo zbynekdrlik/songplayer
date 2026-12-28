@@ -1006,7 +1006,7 @@ jobs:
         env:
           NEXTEST_PROFILE: coverage
         run: >-
-          cargo llvm-cov nextest --workspace --fail-under-lines 80
+          cargo llvm-cov nextest --workspace --fail-under-lines 87
           --ignore-filename-regex '(_tests[^/]*|/tests)\.rs$|/tests/'
 
   mutation-plan:

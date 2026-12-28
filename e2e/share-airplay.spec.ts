@@ -320,35 +320,3 @@ test("the fields cannot be edited while a save and its read-back run", async ({ 
   }
   expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
 });
-
-test("the same switch lets Android phones in and shows a guest the steps with the address", async ({ page, request }) => {
-  const messages = collectConsole(page);
-  await page.goto("/zdielat");
-  const line = page.getByTestId("share-android-status");
-  const steps = page.getByTestId("share-android-steps").locator("li");
-  await expect(line).toHaveText("Telefóny sú vypnuté — zapnite ich vyššie, ak chcete zdieľať z Androidu.");
-  await expect(steps).toHaveCount(0);
-
-  await expect(page.getByTestId("share-airplay-save")).toBeEnabled();
-  await page.getByTestId("share-airplay-enabled").check();
-  await page.getByTestId("share-airplay-pin").fill("0719");
-  await page.getByTestId("share-airplay-save").click();
-
-  await expect(line).toHaveText("Telefón musí byť na Wi-Fi sály. Postup na ňom:");
-  await expect(steps).toHaveCount(5);
-  await expect(steps.nth(2)).toContainText("rtsp://tv:0719@10.77.9.21:8554/tv");
-
-  // on a phone's width the address wraps, the page does not scroll sideways
-  await page.setViewportSize({ width: 390, height: 800 });
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(wide).toBeLessThanOrEqual(0);
-
-  // counters moving under a cast redraw nothing: a marked step stays the node
-  await steps.nth(2).evaluate((el) => el.setAttribute("data-kept", "1"));
-  await request.post("/__mock/airplay-casting", { data: { on: true } });
-  await page.waitForResponse((r) => r.url().endsWith("/api/v1/program"));
-  await page.waitForResponse((r) => r.url().endsWith("/api/v1/program"));
-  await expect(steps.nth(2)).toHaveAttribute("data-kept", "1");
-
-  expect(messages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
-});

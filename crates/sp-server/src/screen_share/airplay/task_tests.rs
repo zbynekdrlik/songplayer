@@ -104,7 +104,6 @@ fn the_status_carries_every_part() {
         stale_frames: 6,
         relays: 7,
         new_streams: 1,
-        sound_moves: 0,
     };
     let depay = DepayCounts {
         units: 8,

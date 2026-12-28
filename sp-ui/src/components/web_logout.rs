@@ -19,7 +19,9 @@ pub fn WebLogout() -> impl IntoView {
         runs.set(true);
         told.set("Odhlasuje sa…".to_string());
         leptos::task::spawn_local(async move {
-            let done = api::send_json_told(false, "/api/v1/web-pages/logout", &serde_json::json!({})).await;
+            let done =
+                api::send_json_told(false, "/api/v1/web-pages/logout", &serde_json::json!({}))
+                    .await;
             let _ = told.try_set(match done {
                 Ok(()) => "Odhlásené zo všetkých stránok.".to_string(),
                 Err(why) => why,

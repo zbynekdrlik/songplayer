@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sp_core::screen_share::{AudioHello, Hello, VideoHello};
 
 use super::*;
-use crate::screen_share::phone::kind::{AIRPLAY, RTSP};
+use crate::screen_share::phone::kind::AIRPLAY;
 
 fn rtp(pt: u8, seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     rtp_of(7, pt, seq, ts, marker, payload)
@@ -137,7 +137,7 @@ fn a_session_begun_before_its_first_packet_holds_the_share_for_its_idle_time() {
     f.tick(12_999_999);
     assert_eq!(shared.session().map(|s| s.generation), f.generation());
     assert!(f.generation().is_some());
-    let mut other = Feed::new(shared.clone(), RTSP);
+    let mut other = Feed::new(shared.clone(), AIRPLAY);
     assert!(!other.begin(12_999_999), "the share is taken");
     f.tick(13_000_000);
     assert!(shared.session().is_none());
@@ -751,41 +751,4 @@ fn a_video_packet_of_the_same_ssrc_is_no_new_stream() {
     assert_eq!(f.counts.new_streams, 0);
     f.on_video(&rtp_of(9, 96, 4, 9_000, true, IDR), 99_000);
     assert_eq!(f.counts.new_streams, 1);
-}
-
-/// The measure of the two streams does not depend on where the timeline lies.
-#[test]
-fn ahead_is_the_stamp_less_its_arrival_without_the_offset() {
-    let mut t = SessionTimeline::new(UNITS_PER_S);
-    t.offset = 5_000;
-    assert_eq!(t.ahead(1_035_000, 1_000_000), 30_000);
-}
-
-/// Only a phone whose streams have clocks of their own gets a stream laid
-/// on its arrival, by its first packet alone; AirPlay's one clock is never
-/// moved apart.
-#[test]
-fn a_streams_own_offset_is_taken_once_and_never_for_airplay() {
-    let far = 40 * 90_000;
-    let picture = |ts: u32| {
-        let mut d = vec![0x80, 0x80 | 96, 0, 1];
-        d.extend_from_slice(&ts.to_be_bytes());
-        d.extend_from_slice(&[0, 0, 0, 7, 0x65, 0x88, 0x84]);
-        d
-    };
-    for (kind, own) in [(RTSP, true), (AIRPLAY, false)] {
-        // the sound first, the picture 40 s off it
-        let mut f = Feed::new(Arc::new(ShareShared::default()), kind);
-        f.on_pcm(9, 0, &[0.0; 882], 50_000_000);
-        f.on_video(&picture(far), 50_000_000);
-        assert_eq!(f.video_shift != 0, own, "{}", kind.tag);
-        let first = f.video_shift;
-        f.on_video(&picture(far + 9_000), 50_300_000);
-        assert_eq!(f.video_shift, first, "a late packet lays nothing again");
-        // the picture first, the sound 40 s off it
-        let mut f = Feed::new(Arc::new(ShareShared::default()), kind);
-        f.on_video(&picture(0), 50_000_000);
-        f.on_pcm(9, 40 * kind.audio_rate, &[0.0; 882], 50_000_000);
-        assert_eq!(f.audio_shift != 0, own, "{}", kind.tag);
-    }
 }

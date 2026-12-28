@@ -20,6 +20,11 @@ fn never_listed() -> Listed {
     panic!("the names list must not be read here")
 }
 
+/// A `held` question that must not be asked.
+fn never_held() -> bool {
+    panic!("the list's holder must not be read here")
+}
+
 /// The first-send facts that must not be gathered.
 fn never_facts() -> FirstSendFacts {
     panic!("the first-send facts must not be gathered here")
@@ -355,11 +360,15 @@ fn a_texture_lock_held_without_costing_the_send_its_wait_is_not_counted() {
 fn a_confirmed_sender_checks_the_list_every_thirtieth_send() {
     assert_eq!(RELIST_EVERY, 30);
     for sends in [1, 29, 31, 59] {
-        assert_eq!(list_check(sends, never_listed), ListCheck::Skip, "{sends}");
+        assert_eq!(
+            list_check(sends, never_held, never_listed),
+            ListCheck::Skip,
+            "{sends}"
+        );
     }
     for sends in [0, 30, 60, 300] {
         assert_eq!(
-            list_check(sends, || Listed::Yes),
+            list_check(sends, || false, || Listed::Yes),
             ListCheck::Fine,
             "{sends}"
         );
@@ -369,13 +378,23 @@ fn a_confirmed_sender_checks_the_list_every_thirtieth_send() {
 /// The check that finds the name gone puts it back.
 #[test]
 fn a_name_dropped_from_the_list_is_listed_again() {
-    assert_eq!(list_check(30, || Listed::No), ListCheck::Relist);
-    assert_eq!(list_check(60, || Listed::No), ListCheck::Relist);
+    assert_eq!(list_check(30, || false, || Listed::No), ListCheck::Relist);
+    assert_eq!(list_check(60, || false, || Listed::No), ListCheck::Relist);
+}
+
+/// #279 (resolume-pp, 28.12.2026): while another program keeps the list its
+/// read would wait 67 ms on the thread that composes the wall's picture.
+#[test]
+fn a_list_another_program_holds_is_not_waited_for() {
+    assert_eq!(list_check(30, || true, never_listed), ListCheck::Fine);
 }
 
 /// A list that cannot be read now (its 67 ms lock) is read again at the
 /// next check, never taken for a lost name.
 #[test]
 fn an_unreadable_list_is_left_until_the_next_check() {
-    assert_eq!(list_check(30, || Listed::Unknown), ListCheck::Fine);
+    assert_eq!(
+        list_check(30, || false, || Listed::Unknown),
+        ListCheck::Fine
+    );
 }

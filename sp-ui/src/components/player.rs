@@ -94,13 +94,15 @@ pub fn Player(
     // seek and the volume are the page's own.
     let page = Memo::new(move |_| {
         let rows = store.ndi_health.get().into_iter();
-        rows.filter(|o| o.playlist_id == pid).find_map(|o| o.web_page)
+        rows.filter(|o| o.playlist_id == pid)
+            .find_map(|o| o.web_page)
     });
     let page_item = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.item_id)));
     // #415: the computer over NDI that plays: nothing to pause or seek.
     let ndi = Memo::new(move |_| {
         let rows = store.ndi_health.get().into_iter();
-        rows.filter(|o| o.playlist_id == pid).find_map(|o| o.ndi_input)
+        rows.filter(|o| o.playlist_id == pid)
+            .find_map(|o| o.ndi_input)
     });
     let live = Memo::new(move |_| page_item.get().is_some() || ndi.with(|n| n.is_some()));
     let still = move || live.get() || presentation.is_some_and(|s| s.get());
