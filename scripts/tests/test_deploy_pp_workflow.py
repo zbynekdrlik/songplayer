@@ -340,7 +340,31 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
         "**/post-deploy-block-songs.spec.ts",
         "**/post-deploy-resolume-reach.spec.ts",
         "**/post-deploy-web-tls.spec.ts",
+        "**/post-deploy-pp-wall.spec.ts",
     ]
+
+
+def test_both_venues_judge_the_senders_pictures_with_one_reader():
+    # #272: PP has no wall-bridge, so its gate is SNV's take 2 alone: one
+    # module, one reader, one script that prepares the reader's Python.
+    e2e = _REPO / "e2e"
+    for spec in ("post-deploy-wall-frames.spec.ts", "post-deploy-pp-wall.spec.ts"):
+        text = (e2e / spec).read_text(encoding="utf-8")
+        assert 'from "./wall-take"' in text, spec
+        assert "senderTake(" in text, spec
+        assert "wall_frames.py" not in text.split("*/", 1)[1], spec
+    assert "8930" not in (e2e / "wall-take.ts").read_text(encoding="utf-8")
+    ci = (_WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    for text, name in (
+        (ci, "Prepare the A/V gate's own Python"),
+        (_deploy_pp(), "Prepare the wall gate's own Python"),
+    ):
+        assert "scripts\\prepare-measure-venv.ps1" in _step(text, name), name
+        assert "pip install" not in _step(text, name), name
+    pp = _deploy_pp()
+    assert pp.index("Prepare the wall gate's own Python") < pp.index(
+        "Post-deploy Playwright (PP subset)"
+    )
 
 
 def test_pp_runs_its_preview_gate_in_edge_and_never_reinstalls_edge():
