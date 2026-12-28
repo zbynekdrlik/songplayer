@@ -268,7 +268,11 @@ pub enum ListCheck {
 /// After the `sends`-th send of a confirmed sender: every
 /// [`RELIST_EVERY`]th send asks `listed` (only then: the list's lock is
 /// never taken per frame).
-pub fn list_check(sends: u64, listed: impl FnOnce() -> Listed) -> ListCheck {
+pub fn list_check(
+    sends: u64,
+    _held: impl FnOnce() -> bool,
+    listed: impl FnOnce() -> Listed,
+) -> ListCheck {
     if !sends.is_multiple_of(RELIST_EVERY) {
         return ListCheck::Skip;
     }

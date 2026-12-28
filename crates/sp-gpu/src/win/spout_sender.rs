@@ -335,7 +335,8 @@ impl SpoutSender {
     /// check, 1 s later.
     fn relist_if_dropped(&mut self) -> bool {
         self.confirmed_sends += 1;
-        match list_check(self.confirmed_sends, || listed_now(&self.shim)) {
+        let held = || held_elsewhere(&map_mutex_name(SENDER_NAMES_MAP)).is_some();
+        match list_check(self.confirmed_sends, held, || listed_now(&self.shim)) {
             ListCheck::Skip | ListCheck::Fine => false,
             ListCheck::Relist => {
                 let raw = self.shim.raw();
