@@ -2,7 +2,7 @@
 
 [package]
 name = "sp-ui"
-version = "1.5.3"
+version = "1.5.4"
 edition = "2024"
 license = "MIT"
 rust-version = "1.94"
