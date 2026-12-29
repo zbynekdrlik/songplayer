@@ -1,0 +1,32 @@
+[package]
+name = "sp-cast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# #429 / #364: `sp-cast.exe`, the Miracast receiver (Win+K on a Windows
+# notebook, "cast" on an Android phone). It hands the stream to SongPlayer as
+# one more sharer. The exe itself is a `[[bin]]` of src-tauri, so the
+# installer ships it.
+[dependencies]
+serde_json = { workspace = true }
+sp-core = { path = "../sp-core" }
+tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "ApplicationModel_Core",
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Core",
+    "Media_Miracast",
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[dev-dependencies]
+# The `mutants::skip` attribute as a no-op (see sp-ndi).
+mutants = "0.0.4"

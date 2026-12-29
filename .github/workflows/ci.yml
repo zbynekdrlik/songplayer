@@ -374,7 +374,7 @@ jobs:
             Where-Object { $_.FullName -like '*\x64\mt.exe' } |
             Sort-Object FullName | Select-Object -Last 1
           if (-not $mt) { throw "mt.exe (Windows SDK) not found under $kits" }
-          foreach ($name in @('MediaPlayer.exe', 'sp-audio-host.exe', 'sp-keeper.exe')) {
+          foreach ($name in @('MediaPlayer.exe', 'sp-audio-host.exe', 'sp-keeper.exe', 'sp-cast.exe')) {
             $exe = "src-tauri\target\release\$name"
             if (-not (Test-Path $exe)) { throw "$exe was not built" }
             & $mt.FullName -nologo "-inputresource:$exe;#1" '-out:embedded.manifest'
@@ -388,13 +388,14 @@ jobs:
             if (-not $cc6) { throw "$exe's embedded manifest does not declare Microsoft.Windows.Common-Controls 6.0.0.0" }
             Write-Host "${name}: the embedded manifest declares Common-Controls 6.0."
           }
-      - name: Check the installer ships sp-audio-host.exe and sp-keeper.exe (#233, #414)
+      - name: Check the installer ships sp-audio-host.exe, sp-keeper.exe and sp-cast.exe (#233, #414, #429)
         # #233: every ASIO output runs in the ASIO host process, which
         # SongPlayer starts from next to its own exe. Tauri's NSIS bundle
         # installs every non-main binary of the package there; read the
         # installer's file list with 7-Zip (it lists NSIS installers) and fail
         # when the host is missing, so a box can never be deployed without it.
         # #414: the keeper likewise, which starts MediaPlayer again after a crash.
+        # #429: the Miracast receiver likewise.
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -402,7 +403,7 @@ jobs:
           if (-not $installer) { throw 'no NSIS installer was built' }
           $listing = & 7z l $installer.FullName
           if ($LASTEXITCODE -ne 0) { throw "7z could not list $($installer.Name) (exit $LASTEXITCODE)" }
-          foreach ($exe in @('sp-audio-host.exe', 'sp-keeper.exe')) {
+          foreach ($exe in @('sp-audio-host.exe', 'sp-keeper.exe', 'sp-cast.exe')) {
             $hits = @($listing | Select-String -Pattern ([regex]::Escape($exe)))
             if ($hits.Count -lt 1) { throw "$($installer.Name) does not ship $exe" }
             $hits | ForEach-Object { Write-Host $_.Line }

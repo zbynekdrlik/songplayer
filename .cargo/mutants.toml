@@ -33,6 +33,10 @@ exclude_globs = [
   "crates/sp-server/src/audio_host/client_win.rs",
   "crates/sp-server/src/audio_host/host_win.rs",
   "crates/sp-server/src/screen_share/airplay/child_win.rs",
+  "crates/sp-server/src/screen_share/cast/child_win.rs",
+  "crates/sp-server/src/screen_share/child_win.rs",
+  "crates/sp-cast/src/receiver.rs",
+  "crates/sp-cast/src/reader.rs",
 ]
 
 # === STRUCTURAL exclusions ==================================================

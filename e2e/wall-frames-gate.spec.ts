@@ -160,6 +160,35 @@ test("an unresolved boundary counts as a slip (#272, CI 41227214102)", () => {
   expect(wallFramesFailures("wall-25", EXIT_DEFECTS, report)).toHaveLength(1);
 });
 
+test("where the sender's own clock is read, it decides what the reader left open (#272, PP run 52426102752)", () => {
+  // resolume-pp, 29.12.2026: 33 and 24 open, the read-back waits up to 22 ms on its GPU.
+  const take = { ...clean(), verdict: "incomplete" as const };
+  take.refreshes = { judged: 1175, uneven: 0, unresolved: 24 };
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take)).toHaveLength(1);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 0)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 3)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 4)).toEqual([
+    "wall-25: 4 late step(s) on SongPlayer's own clock beside 0 slip(s) read (at most 3 in all), 24 boundary(ies) unresolved",
+  ]);
+  const slip = oneSlip();
+  slip.refreshes!.unresolved = 33;
+  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip)).toHaveLength(1);
+  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip, null, 2)).toEqual([]);
+  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip, null, 3)).not.toEqual([]);
+});
+
+test("the sender's own clock excuses nothing else (#272)", () => {
+  const take = { ...clean(), verdict: "defects" as const };
+  take.refreshes = { judged: 1175, uneven: 0, unresolved: 24 };
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, { ...take, lost_frames: 1 }, null, 0)).toHaveLength(1);
+  // Over a tenth of the take open: the take says too little.
+  take.verdict = "incomplete";
+  take.refreshes = { judged: 1079, uneven: 0, unresolved: 121 };
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 0)).toHaveLength(1);
+  take.refreshes = { judged: 1080, uneven: 0, unresolved: 120 };
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 0)).toEqual([]);
+});
+
 test("an incomplete take with a contradiction or a short decode still fails", () => {
   const incomplete = { ...clean(), verdict: "incomplete" as const };
   incomplete.refreshes = { judged: 1197, uneven: 0, unresolved: 1, inconsistent: 1 };

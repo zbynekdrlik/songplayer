@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/sp-cast",
     "crates/sp-core",
     "crates/sp-ndi",
     "crates/sp-decoder",
@@ -17,7 +18,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "1.5.4"
+version = "1.6.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.94"

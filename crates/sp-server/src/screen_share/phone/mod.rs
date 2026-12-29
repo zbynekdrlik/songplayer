@@ -16,13 +16,14 @@ use tokio::sync::broadcast;
 
 use super::ShareShared;
 
-/// Start the phones' receiver.
-#[cfg_attr(test, mutants::skip)] // a spawn of the receiver's own task
+/// Start the phones' receivers.
+#[cfg_attr(test, mutants::skip)] // a spawn of the receivers' own tasks
 pub fn spawn(
     pool: &SqlitePool,
     share: Arc<ShareShared>,
     tools_dir: PathBuf,
     shutdown: &broadcast::Sender<()>,
 ) {
-    super::airplay::task::spawn(pool.clone(), share, tools_dir, shutdown.subscribe());
+    super::airplay::task::spawn(pool.clone(), share.clone(), tools_dir, shutdown.subscribe());
+    super::cast::spawn(pool.clone(), share, shutdown.subscribe());
 }

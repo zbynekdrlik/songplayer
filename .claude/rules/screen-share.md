@@ -13,6 +13,8 @@ paths:
   - "scripts/uxplay/**"
   - ".github/workflows/uxplay-build.yml"
   - "sp-ui/src/components/share_airplay.rs"
+  - "sp-ui/src/components/share_cast.rs"
+  - "crates/sp-cast/**"
   - "e2e/*airplay*.ts"
 ---
 
@@ -484,9 +486,27 @@ the phone, asked again every 2 s, and the other way round).
   and its `_airplay._tcp` entry (`airplay-advert.ts`, multicast DNS asked from
   `lan_ip`) names the LAN address alone.
 
-## Android has no way yet (#364)
+## Win+K and Android: Miracast, a third sharer of `-3` (#429, #364)
 
-The owner rejected ScreenStream over RTSP on 28.12.2026: installing an app,
-typing an address and changing settings is no way for a guest. Its receiver
-is deleted (the last release with it: 1.5.1, commit 59436ed5). The bar is the iPhone's: pick
-"SongPlayer SNV" in the phone's own menu, or one tap.
+ScreenStream over RTSP was rejected by the owner on 28.12.2026 (an app to
+install, an address to type). The bar is the iPhone's: pick "SongPlayer SNV"
+in the device's own menu.
+
+- `sp-cast.exe` (`crates/sp-cast`) is Windows' own receiver
+  (`Windows.Media.Miracast`) in a process of its own. It hands the cast over
+  the notebook share's WebSocket, so the server has no media path for it;
+  `screen_share/cast/` only starts it (`supervisor.rs`, shared with UxPlay) and
+  reads its `state …` lines. It can run on another PC: `--server host:port`.
+- It needs the optional feature "Wireless Display"
+  (`App.WirelessDisplay.Connect~~~~0.0.1.0`) AND a Wi-Fi card that is on,
+  no network needed. Without them: `MiracastNotSupported`. With them Windows'
+  `CastSrv` also listens on TCP 7250, so a sender on the LAN needs no radio
+  once it knows the address; finding the hall in Win+K goes over the radio.
+- The WinRT `MediaSource` offers no Media Foundation interface. Its address
+  (`mcrecv://…`), opened with `IMFSourceResolver` IN THE SAME process and not
+  opened through `MediaSource` before, is an `IMFMediaSource`.
+- That source delivers NOTHING, with no error, until it has a RUNNING
+  presentation clock (`IMFClockConsumer::SetPresentationClock`, `Start(0)`).
+- Every unit comes marked a clean point: `wire::is_key` reads the NAL units.
+- resolume-snv's Wi-Fi card (AX200) hears no network at all, most likely it
+  has no antenna: there it proves the LAN way only.

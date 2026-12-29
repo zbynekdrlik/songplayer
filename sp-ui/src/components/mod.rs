@@ -45,6 +45,7 @@ pub mod selection;
 pub mod settings_cat;
 pub mod settings_form;
 pub mod share_airplay; // #364 the share page's AirPlay block
+pub mod share_cast; // #429 the share page's Win+K / Android block
 pub mod share_inbox; // #362 Android "Zdieľať → SongPlayer"
 pub mod song_row;
 pub mod state_block;

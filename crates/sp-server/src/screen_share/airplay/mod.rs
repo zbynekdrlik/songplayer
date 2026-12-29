@@ -21,7 +21,7 @@ pub fn child_launcher(
     bundle: child::Bundle,
     tools_dir: &std::path::Path,
     mirrors: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Option<Box<dyn child::Launcher>> {
+) -> Option<Box<dyn super::supervisor::Launcher>> {
     #[cfg(windows)]
     {
         Some(Box::new(child_win::WinLauncher::new(

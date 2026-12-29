@@ -13,12 +13,13 @@ use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-use super::child::{Bundle, ChildStatus, Launcher, Supervisor, Wanted};
+use super::child::{Bundle, UXPLAY};
 use super::receiver::ReceiverState;
 use crate::screen_share::ShareShared;
 use crate::screen_share::phone::feed::{Feed, FeedCounts};
 use crate::screen_share::phone::h264_depay::DepayCounts;
 use crate::screen_share::phone::kind::AIRPLAY;
+use crate::screen_share::supervisor::{ChildStatus, Launcher, Running, Supervisor, Wanted};
 
 /// What the settings ask for now, the PIN empty while none is stored.
 pub async fn read_stored(pool: &SqlitePool) -> Result<Wanted, sqlx::Error> {
@@ -86,7 +87,7 @@ pub fn status_of(
 pub struct Refusing(pub String);
 
 impl Launcher for Refusing {
-    fn launch(&mut self, _args: &[String]) -> Result<Box<dyn super::child::Running>, String> {
+    fn launch(&mut self, _args: &[String]) -> Result<Box<dyn Running>, String> {
         Err(self.0.clone())
     }
 }
@@ -108,7 +109,7 @@ pub fn spawn(
         let feed = Arc::new(Mutex::new(feed));
         let state = Arc::new(ReceiverState::default());
         let mut receiving = false;
-        let mut supervisor = Supervisor::default();
+        let mut supervisor = Supervisor::new(UXPLAY);
         let mut launcher: Option<Box<dyn Launcher>> = None;
         // The bundle is installed on a task of its own: a slow download
         // never holds this loop (the switch, the status, the shutdown).

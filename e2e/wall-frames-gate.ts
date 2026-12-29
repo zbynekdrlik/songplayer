@@ -72,6 +72,9 @@ const MAX_SLIPS = 3;
 /** #272: the steps of Arena's clock a take may show in the sends that follow
  *  it: twice the most seen in 40 s (2; resolume-snv, 23.12.2026, 9 takes). */
 export const MAX_CLOCK_MOVES = 4;
+/** The most boundaries the sender's own clock may decide (`lateSteps`), as a
+ *  share of the take: 12-92 of 1201 at resolume-pp (29.12.2026, 8 takes). */
+const MAX_OPEN_SHARE = 0.1;
 /** A slip holds a picture one refresh over the clip's longest even hold on a
  *  60 Hz wall (the capture's rate on resolume-snv): wall-30 3, wall-25 and
  *  wall-24 4. More is a stall, which never passes as a slip. */
@@ -138,8 +141,9 @@ function takenOff(report: WallFramesReport, periodNs: number | null): number {
 
 /** Whether the take's only defect is at most `limit` slips, with
  *  everything a clean verdict needs besides. A boundary the capture left
- *  unresolved may be a slip, so it counts as one. */
-function slipsOnly(report: WallFramesReport, limit: number): boolean {
+ *  unresolved may be a slip, so it counts as one, unless the sender's own
+ *  clock was read: then its late steps count (`lateSteps`). */
+function slipsOnly(report: WallFramesReport, limit: number, lateSteps: number | null): boolean {
   const r = report.refreshes;
   const uneven = r?.uneven_boundaries ?? [];
   return (
@@ -147,7 +151,8 @@ function slipsOnly(report: WallFramesReport, limit: number): boolean {
     r.uneven + r.unresolved > 0 &&
     uneven.length === r.uneven &&
     uneven.every((b) => b.refreshes <= maxSlipRefreshes(report.fps)) &&
-    slipCount(uneven.map((b) => b.boundary)) + r.unresolved <= limit &&
+    slipCount(uneven.map((b) => b.boundary)) + (lateSteps ?? r.unresolved) <= limit &&
+    (lateSteps === null || r.unresolved <= MAX_OPEN_SHARE * report.boundaries) &&
     (r.inconsistent ?? 0) === 0 &&
     r.judged >= MIN_JUDGED &&
     report.unverified.steps === 0 &&
@@ -160,13 +165,16 @@ function slipsOnly(report: WallFramesReport, limit: number): boolean {
  * The gate's failures for one clip's take: `exitCode` and `report` (null
  * when stdout held no report). Empty = the take passed. `arenaPeriodNs`:
  * Arena's period where the sends followed its frames (null: they did not), so the
- * refreshes it lost are taken off (`takenOff`).
+ * refreshes it lost are taken off (`takenOff`). `lateSteps`: what SongPlayer
+ * counted late or dropped at its own sender in the take, for a box whose GPU
+ * keeps the reader waiting (PP); null = the reader alone decides.
  */
 export function wallFramesFailures(
   clip: string,
   exitCode: number | null,
   report: WallFramesReport | null,
   arenaPeriodNs: number | null = null,
+  lateSteps: number | null = null,
 ): string[] {
   const where = `${clip}:`;
   if (exitCode === EXIT_NOTHING_DECODED) {
@@ -188,7 +196,7 @@ export function wallFramesFailures(
   const arenaSlips = takenOff(report, arenaPeriodNs);
   const judged = exitCode === EXIT_DEFECTS && report.verdict === "defects";
   const unresolved = exitCode === EXIT_INCOMPLETE && report.verdict === "incomplete";
-  if ((judged || unresolved) && slipsOnly(report, MAX_SLIPS + arenaSlips)) {
+  if ((judged || unresolved) && slipsOnly(report, MAX_SLIPS + arenaSlips, lateSteps)) {
     return [];
   }
   const failures = defects(where, report, arenaSlips);
@@ -199,6 +207,12 @@ export function wallFramesFailures(
     return failures;
   }
   if (exitCode === EXIT_INCOMPLETE || report.verdict === "incomplete") {
+    const slips = slipCount((report.refreshes?.uneven_boundaries ?? []).map((b) => b.boundary));
+    if (lateSteps !== null && lateSteps + slips > MAX_SLIPS) {
+      return [
+        `${where} ${lateSteps} late step(s) on SongPlayer's own clock beside ${slips} slip(s) read (at most ${MAX_SLIPS} in all), ${report.refreshes?.unresolved ?? 0} boundary(ies) unresolved`,
+      ];
+    }
     return [incomplete(where, report)];
   }
   if (exitCode !== EXIT_CLEAN || report.verdict !== "clean") {
