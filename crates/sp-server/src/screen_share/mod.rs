@@ -26,11 +26,15 @@
 
 pub mod airplay;
 pub mod audio_stage;
+pub mod cast;
+#[cfg(windows)]
+mod child_win;
 pub mod decode;
 pub mod input;
 pub mod phone;
 pub mod playout;
 pub mod session;
+pub mod supervisor;
 pub mod video;
 
 use std::collections::VecDeque;
@@ -127,6 +131,8 @@ pub struct ShareShared {
     stop: AtomicBool,
     /// #364: the AirPlay receiver's last status.
     airplay: Mutex<Option<sp_core::screen_share_airplay::AirplayStatus>>,
+    /// #429: the Miracast receiver's last status.
+    cast: Mutex<Option<sp_core::screen_share_cast::CastStatus>>,
 }
 
 impl Default for ShareShared {
@@ -149,6 +155,7 @@ impl Default for ShareShared {
             running: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             airplay: Mutex::new(None),
+            cast: Mutex::new(None),
         }
     }
 }
@@ -456,6 +463,11 @@ impl ShareShared {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// #429: the Miracast receiver's status, as its task last made it.
+    pub fn set_cast(&self, status: sp_core::screen_share_cast::CastStatus) {
+        *lock(&self.cast) = Some(status);
+    }
+
     /// #364: the AirPlay receiver's status, as its task last made it.
     pub fn set_airplay(&self, status: sp_core::screen_share_airplay::AirplayStatus) {
         *lock(&self.airplay) = Some(status);
@@ -520,6 +532,7 @@ impl ShareShared {
                 .as_ref()
                 .is_some_and(|s| s.path == audio_stage::SharePath::Tunnel),
             airplay: lock(&self.airplay).clone(),
+            cast: lock(&self.cast).clone(),
         }
     }
 }

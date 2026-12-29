@@ -37,6 +37,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::components::program::{CutButton, Program, source_name};
 use crate::components::share_airplay::AirplayPanel;
+use crate::components::share_cast::CastPanel;
 use crate::components::web_tls_fields::WebTlsRead;
 use crate::store::DashboardStore;
 
@@ -217,6 +218,7 @@ pub fn SharePage() -> impl IntoView {
                 </Show>
             </div>
             <AirplayPanel/>
+            <CastPanel/>
         </section>
     }
 }

@@ -98,13 +98,13 @@ def test_the_exe_installer_and_install_dir_are_mediaplayer():
     cargo = _text("src-tauri/Cargo.toml")
     assert 'default-run = "MediaPlayer"' in cargo
     bins = re.findall(r'\[\[bin\]\]\nname = "([^"]+)"', cargo)
-    assert bins == ["MediaPlayer", "sp-audio-host", "sp-keeper"], bins
+    assert bins == ["MediaPlayer", "sp-audio-host", "sp-keeper", "sp-cast"], bins
 
 
 def test_ci_checks_and_keeps_the_mediaplayer_build():
     ci = _ci()
     manifest = _step(ci, "Check our exes declare Common-Controls 6.0")
-    exes = "@('MediaPlayer.exe', 'sp-audio-host.exe', 'sp-keeper.exe')"
+    exes = "@('MediaPlayer.exe', 'sp-audio-host.exe', 'sp-keeper.exe', 'sp-cast.exe')"
     assert f"foreach ($name in {exes})" in manifest
     pdb = _step(ci, "Upload MediaPlayer PDB")
     assert "path: src-tauri/target/release/MediaPlayer.pdb" in pdb

@@ -439,6 +439,9 @@ pub struct ShareStatus {
     /// #364: the AirPlay receiver (`None` before its task ran once).
     #[serde(default)]
     pub airplay: Option<crate::screen_share_airplay::AirplayStatus>,
+    /// #429: the Miracast receiver (`None` before its task ran once).
+    #[serde(default)]
+    pub cast: Option<crate::screen_share_cast::CastStatus>,
 }
 
 impl ShareStatus {

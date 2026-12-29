@@ -2288,6 +2288,38 @@ function gpuClocksStatus() {
   };
 }
 
+// #429: the Miracast switch, as `sp_core::screen_share_cast::checked`.
+function castRefusal(body) {
+  const e = body.cast_enabled;
+  return e === undefined || ["", "true", "false"].includes(String(e).trim().toLowerCase())
+    ? null
+    : "cast_enabled must be true or false";
+}
+
+// #429: `share.cast` from the stored settings, as its task makes it: it
+// listens while switched on, or waits with `/__mock/cast-waiting {reason}`
+// (cleared by `/__mock/settings-reset`).
+let castWaiting = null;
+app.post("/__mock/cast-waiting", (req, res) => {
+  castWaiting = req.body?.reason ?? null;
+  res.json({ ok: true });
+});
+function castBody() {
+  const enabled = String(settings.cast_enabled ?? "").trim() === "true";
+  const running = enabled && castWaiting === null;
+  return {
+    enabled,
+    state: enabled ? (running ? "running" : "waiting") : "off",
+    ready: running,
+    reason: enabled ? castWaiting : null,
+    name: airplayBody().name,
+    pid: running ? 4343 : null,
+    starts: running ? 1 : 0,
+    exits: 0,
+    casts: 0,
+  };
+}
+
 // #364: a phone casting (`/__mock/airplay-casting {on}`, cleared by
 // `/__mock/settings-reset`): the packet counters move on every read, so the
 // status the page polls changes every second, as on the box.
@@ -2384,6 +2416,7 @@ app.patch("/api/v1/settings", (req, res) => {
     presentationGainRefusal(req.body) ??
     ndiGainRefusal(req.body) ??
     airplayRefusal(req.body) ??
+    castRefusal(req.body) ??
     webTlsRefusal(req.body) ??
     rigMachineRefusal(req.body) ??
     maxResolutionRefusal(req.body);
@@ -2406,7 +2439,7 @@ app.patch("/api/v1/settings", (req, res) => {
       settings[key] = String(value).trim().toLowerCase();
     } else if (aiTaskValue(key, value) !== undefined) {
       settings[key] = aiTaskValue(key, value);
-    } else if (key === "airplay_enabled") {
+    } else if (key === "airplay_enabled" || key === "cast_enabled") {
       settings[key] = String(value).trim().toLowerCase();
     } else if (
       key === "max_resolution" ||
@@ -2447,6 +2480,7 @@ app.post("/__mock/settings-reset", (_req, res) => {
   failModes.settings = false;
   failModes["asio-drivers"] = false;
   airplayCastingSince = null;
+  castWaiting = null;
   webTlsOverride = {};
   settingsNextGet = null;
   outputsSkipped.clear();
@@ -3769,6 +3803,7 @@ function shareBody() {
     boundaries: 0,
     resyncs: 0,
     airplay: airplayBody(),
+    cast: castBody(),
   };
 }
 app.get("/__mock/share-stats", (_req, res) => {

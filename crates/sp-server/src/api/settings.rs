@@ -140,6 +140,7 @@ pub async fn prepare_with(
         let value = sp_core::presentation_gain::checked(key, &value)?; // #389
         let value = sp_core::output_gain::checked(key, &value)?; // #403
         let value = sp_core::screen_share_airplay::checked(key, &value)?; // #364
+        let value = sp_core::screen_share_cast::checked(key, &value)?; // #429
         let value = sp_core::web_tls::checked(key, &value)?; // #404
         let value = sp_core::rig::checked(key, &value)?; // #405
         let value = crate::downloader::format::checked(key, &value)?;

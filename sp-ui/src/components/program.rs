@@ -136,6 +136,9 @@ pub struct ProgramShare {
     /// #364: the AirPlay receiver (`None` from a server before it).
     #[serde(default)]
     pub airplay: Option<sp_core::screen_share_airplay::AirplayStatus>,
+    /// #429: the Miracast receiver (`None` from a server before it).
+    #[serde(default)]
+    pub cast: Option<sp_core::screen_share_cast::CastStatus>,
 }
 
 /// The on-program source's name: a playlist's name, Blank's or the
