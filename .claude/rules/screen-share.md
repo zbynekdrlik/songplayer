@@ -329,6 +329,11 @@ the phone, asked again every 2 s, and the other way round).
   Not covered without a phone: UxPlay's own `video_process` /
   `audio_process` (the shared offset, the AAC-ELD path and the estimated
   sound timing before the phone's first sync packet).
+- **A Suno link in a phone's browser sounds muffled by Suno itself** (read
+  29.12.2026): logged out on the mobile web its player adds `muffleAfter=10`
+  to the stream (low-pass, default 200 Hz, gain 0.35, after 10 s), in Chrome
+  and Safari alike, not on a desktop. Not a fault of the share; the Suno app
+  plays clean.
 - **The bundle** is NOT in the installer: `.github/workflows/uxplay-build.yml`
   builds it in MSYS2 UCRT64 (`scripts/uxplay/build-bundle.sh`: uxplay.exe,
   its DLL closure from the prefix only, only the GStreamer plugins its
