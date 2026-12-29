@@ -573,6 +573,13 @@ def capture(args: argparse.Namespace) -> dict:
         blind = poll_blind(times, polls)
         late = [max(0.0, e - t) for t, e in zip(times, ended)]
         spout = args.spout is not None
+        known = sorted((b + w) * 1000 for b, w in zip(blind, late))
+        if known:
+            print(
+                f"wall_frames: {len(known)} pictures, each known within"
+                f" {known[0]:.2f} ms at best, {known[len(known) // 2]:.2f} ms median",
+                file=sys.stderr,
+            )
         check_present_rate(
             times, args.refresh_hz, blind, late, moving_clock=args.moving_clock
         )

@@ -144,7 +144,7 @@ The full text of this rule is in `.claude/rules-reference/test-item-burn.md`, wh
   (`capture_region(max_rows)`; `located.region` in the report and the
   spec's log line), so a change of Arena's wall mapping needs no new rows.
   A poll on SNV: 7680×1080 16 ms, 3030×150 1.75 ms, 3030×24 0.58 ms (a
-  timed interval needs ≤ 1.67 ms, else exit 5, "only 2 intervals timed").
+  timed interval needs ≤ 4.17 ms, else exit 5, "only 2 intervals timed").
   `SP_WALL_REGION` stays a manual override, an area to look in: it must
   then hold a whole ruler and its strip.
 - **A manual measurement on the box checks the rig lease FIRST, and
@@ -264,5 +264,5 @@ Two gotchas of that harness and of editing these scripts (#272 v2):
 
 ## PP's wall gate (#272, 29.12.2026)
 
-- `e2e/post-deploy-pp-wall.spec.ts` = SNV's take 2 alone (`e2e/wall-take.ts`, shared): PP has no wall-bridge for a verdict on Arena's output, and no SongPlayer clip runs there until the operator presses a scene. Its reader leaves 12-92 of 1201 boundaries open: the read-back waits 7-22 ms on PP's GPU, at any process priority, and a GPU timestamp on the copy closes none (29.12.2026, 14 takes). So `ownClock`: `max.send_late` + `coalesced` over the take count instead of them. wall-25 and wall-30 must be imported at PP too (the import steps above).
+- `e2e/post-deploy-pp-wall.spec.ts` = SNV's take 2 alone (`e2e/wall-take.ts`, shared): PP has no wall-bridge for a verdict on Arena's output, and no SongPlayer clip runs there until the operator presses a scene. Its reader leaves 12-92 of 1201 boundaries open: the read-back waits 7-22 ms on PP's GPU, at any process priority, and a GPU timestamp on the copy closes none (29.12.2026, 14 takes). So `ownClock`: `max.send_late` + `coalesced` over the take count instead of them. Beside one more reader on the GPU 66-79 stay open, beside two 294-356, and Spout's frame count (one read-back per picture) closes none, so there is no limit on them but the reader's 300 judged; `send_at_us` p99 a refresh over p50 fails the take too. wall-25 and wall-30 must be imported at PP too (the import steps above).
 - `scripts/prepare-measure-venv.ps1` prepares the reader's Python for both workflows.

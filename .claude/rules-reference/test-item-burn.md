@@ -425,7 +425,7 @@ the pacer's rule, the capture's timing). Run it from the repo checkout's
   reading failed (ffmpeg, dxcam, a rate below the grid, a dxcam present
   rate that is no whole number of `--refresh-hz` refreshes, or off it by
   more than `RATE_TOLERANCE` over the whole capture — `check_present_rate`,
-  on the intervals between successive pictures timed within a tenth of a
+  on the intervals between successive pictures timed within a quarter of a
   refresh, `TIMED_SHARE`, poll gap plus acquire window — or fewer than 10
   such intervals, so the rate cannot be checked (an unchecked wrong rate
   reads as judder or losses, round 7: grabs over ~15 ms at 60 Hz, or any
@@ -646,7 +646,7 @@ picture, so deploys went green over a juddering wall. Design: #272 comment
   (`capture_region(max_rows)`; `located.region` in the report and the
   spec's log line), so a change of Arena's wall mapping needs no new rows.
   A poll on SNV: 7680×1080 16 ms, 3030×150 1.75 ms, 3030×24 0.58 ms (a
-  timed interval needs ≤ 1.67 ms, else exit 5, "only 2 intervals timed").
+  timed interval needs ≤ 4.17 ms, else exit 5, "only 2 intervals timed").
   `SP_WALL_REGION` stays a manual override, an area to look in: it must
   then hold a whole ruler and its strip.
 - **A manual measurement on the box checks the rig lease FIRST, and

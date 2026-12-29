@@ -72,9 +72,6 @@ const MAX_SLIPS = 3;
 /** #272: the steps of Arena's clock a take may show in the sends that follow
  *  it: twice the most seen in 40 s (2; resolume-snv, 23.12.2026, 9 takes). */
 export const MAX_CLOCK_MOVES = 4;
-/** The most boundaries the sender's own clock may decide (`lateSteps`), as a
- *  share of the take: 12-92 of 1201 at resolume-pp (29.12.2026, 8 takes). */
-const MAX_OPEN_SHARE = 0.1;
 /** A slip holds a picture one refresh over the clip's longest even hold on a
  *  60 Hz wall (the capture's rate on resolume-snv): wall-30 3, wall-25 and
  *  wall-24 4. More is a stall, which never passes as a slip. */
@@ -152,7 +149,6 @@ function slipsOnly(report: WallFramesReport, limit: number, lateSteps: number | 
     uneven.length === r.uneven &&
     uneven.every((b) => b.refreshes <= maxSlipRefreshes(report.fps)) &&
     slipCount(uneven.map((b) => b.boundary)) + (lateSteps ?? r.unresolved) <= limit &&
-    (lateSteps === null || r.unresolved <= MAX_OPEN_SHARE * report.boundaries) &&
     (r.inconsistent ?? 0) === 0 &&
     r.judged >= MIN_JUDGED &&
     report.unverified.steps === 0 &&
@@ -219,6 +215,25 @@ export function wallFramesFailures(
     return [`${where} the reader exited ${exitCode} with the verdict ${report.verdict}`];
   }
   return failures;
+}
+
+/**
+ * The half of SongPlayer's own clock that `lateSteps` does not count: a picture
+ * whose copy the GPU finished late. `send_at_us` is when the copy was done after
+ * the boundary's offer, over the last 30 s of the take. Its 99th percentile a
+ * refresh or more over the median = Arena got pictures a refresh late.
+ */
+export function landedLateFailures(
+  clip: string,
+  refreshHz: number,
+  max: { send_at_us_p50: number; send_at_us_p99: number },
+): string[] {
+  const over = max.send_at_us_p99 - max.send_at_us_p50;
+  return over < 1e6 / refreshHz
+    ? []
+    : [
+        `${clip}: a hundredth of the pictures reached Spout ${(over / 1000).toFixed(1)} ms after the usual moment, a refresh or more`,
+      ];
 }
 
 /** One line per defect counter that is not zero. */

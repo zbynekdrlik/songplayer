@@ -8,7 +8,7 @@
 import { expect, APIRequestContext } from "@playwright/test";
 import { spawn } from "child_process";
 import * as path from "path";
-import { WallFramesReport, wallFramesFailures } from "./wall-frames-gate";
+import { WallFramesReport, landedLateFailures, wallFramesFailures } from "./wall-frames-gate";
 
 /** The e2e venv's Python (numpy + SpoutGL, ci.yml "Prepare the A/V gate's own Python"). */
 export const PYTHON =
@@ -42,6 +42,8 @@ export interface ProgramRead {
     arena?: { grid: string; period_ns: number };
     send_late: number;
     coalesced: number;
+    send_at_us_p50: number;
+    send_at_us_p99: number;
   };
   source: number | null;
   on_air_item: OnAirItem | null;
@@ -205,8 +207,8 @@ function lateSteps(read: ProgramRead): number {
 
 /** One frame-exact take of SongPlayer's sender on the clip now playing:
  *  its failures, and its span in ms. `ownClock`: SongPlayer's own count of late
- *  sends decides the boundaries the reader leaves open (PP: its GPU keeps the
- *  reader's read-back waiting up to 22 ms, #272, 29.12.2026). */
+ *  sends decides the boundaries the reader leaves open, however many (PP: its
+ *  GPU keeps the reader's read-back waiting up to 22 ms, #272, 29.12.2026). */
 export async function senderTake(
   request: APIRequestContext,
   clip: { name: string; fps: number },
@@ -229,5 +231,8 @@ export async function senderTake(
     arenaPeriodNs,
     late,
   );
+  if (ownClock) {
+    failures.push(...landedLateFailures(`${clip.name} sender`, Number(REFRESH_HZ), after.max!));
+  }
   return { failures, from, to: Date.now() };
 }
