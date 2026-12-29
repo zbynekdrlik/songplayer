@@ -405,7 +405,8 @@ test("a narrow window with a mouse: every source without a swipe", async ({ page
 test("with real scrollbars a long page does not move the cut buttons", async ({ playwright, baseURL }) => {
   const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
   try {
-    const page = await browser.newPage({ baseURL, viewport: DESKTOP });
+    // Tall enough for the whole share page: the test starts without a scrollbar.
+    const page = await browser.newPage({ baseURL, viewport: { ...DESKTOP, height: 1400 } });
     await page.goto("/zdielat");
     await expect(page.getByTestId("program-source")).toHaveText("Worship", { timeout: 10000 });
     const long = () => page.evaluate(() => document.documentElement.scrollHeight > innerHeight);

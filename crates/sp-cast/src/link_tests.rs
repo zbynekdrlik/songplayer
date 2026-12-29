@@ -100,3 +100,17 @@ fn a_dead_server_is_an_error() {
     thread.join().unwrap();
     assert!(end_of(&mut link).contains("the connection to SongPlayer ended"));
 }
+
+/// A socket dropped with data unread is reset: the read fails with an error
+/// of the system, which is no "nothing there yet".
+#[test]
+fn a_reset_connection_ends_the_session() {
+    let (addr, thread) = server(|ws| while ws.get_ref().peek(&mut [0]).unwrap() == 0 {});
+    let mut link = Link::open(&addr).unwrap();
+    link.send(Out::Text("hello".into())).unwrap();
+    thread.join().unwrap();
+    assert!(
+        link.poll().is_err(),
+        "seen at the first look, not at a later one"
+    );
+}

@@ -422,6 +422,21 @@ fn the_status_carries_the_airplay_receivers_last_status() {
 }
 
 #[test]
+fn the_status_carries_the_miracast_receivers_last_status() {
+    use sp_core::screen_share_cast::CastStatus;
+    let s = ShareShared::default();
+    assert_eq!(s.status().cast, None);
+    let c = CastStatus {
+        enabled: true,
+        ready: true,
+        name: "Sála".into(),
+        ..CastStatus::default()
+    };
+    s.set_cast(c.clone());
+    assert_eq!(s.status().cast, Some(c));
+}
+
+#[test]
 fn a_gap_makes_this_sessions_queue_wait_for_a_key_unit_and_a_stale_one_says_nothing() {
     let shared = ShareShared::default();
     let g = shared.claim(&hello("a", None)).unwrap();
