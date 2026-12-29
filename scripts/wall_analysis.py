@@ -78,8 +78,10 @@ SEAM_HOLD_S = 1.0
 # are 5 ms; at half a refresh the instants' own error hid 1 real slip in 30.
 LATE_MAX_S = 0.0067
 # dxcam: a picture whose poll came within this share of a refresh after the
-# poll before it is timed to its present (check_present_rate).
-TIMED_SHARE = 0.1
+# poll before it is timed to its present (check_present_rate). Two instants, each
+# at most a quarter late, are off by under a quarter together: their interval
+# rounds to its whole refreshes. A tenth left 3 of 1200 at PP (#272, 29.12.2026).
+TIMED_SHARE = 0.25
 # The wall's period is known to this share: the given --refresh-hz may be
 # its nominal rate (60 for a 60/1.001 wall, 0.1 %); dxcam's measured
 # present rate must agree to it (check_present_rate).
