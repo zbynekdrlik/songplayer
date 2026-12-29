@@ -13,7 +13,7 @@ A standalone Windows desktop application that plays YouTube playlists continuous
 - **sp-gpu** — the Direct3D 11 compositor and Spout senders (Windows; a stub elsewhere)
 - **yt-dlp + FFmpeg** — video download and -14 LUFS loudness normalization
 
-Project rules for contributors and agents: `CLAUDE.md` and `.claude/rules/`.
+Project rules for contributors and agents: `AGENTS.md` (`CLAUDE.md` imports it) and `.claude/rules/`.
 
 ## Development
 
