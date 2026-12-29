@@ -23,7 +23,7 @@ mod reader;
 mod receiver;
 
 /// The program: its exit code (2: a wrong command line, 1: it could not
-/// receive, 0: its parent closed its input).
+/// receive; SongPlayer ends it by a kill).
 #[cfg_attr(test, mutants::skip)]
 pub fn run_main() -> i32 {
     let args = match args::parse(std::env::args().skip(1)) {
@@ -42,7 +42,8 @@ fn run(args: args::Args) -> i32 {
     match receiver::run(&args) {
         Ok(()) => 0,
         Err(why) => {
-            eprintln!("sp-cast: {why}");
+            // SongPlayer shows this line as the reason (`share.cast`).
+            println!("state ended: {why}");
             1
         }
     }

@@ -85,7 +85,10 @@ pub fn status_of(wanted: &Wanted, child: &ChildStatus, heard: &Heard) -> CastSta
         enabled: wanted.enabled,
         state: child.state.to_string(),
         ready: child.state == "running" && heard.ready,
-        reason: child.reason.clone().or_else(|| heard.ended.clone()),
+        reason: match (&child.reason, &heard.ended) {
+            (Some(why), Some(said)) => Some(format!("{why} ({said})")),
+            (why, said) => why.clone().or_else(|| said.clone()),
+        },
         name: wanted.name.clone(),
         pid: child.pid,
         starts: child.starts,
