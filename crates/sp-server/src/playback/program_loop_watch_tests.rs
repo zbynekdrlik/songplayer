@@ -110,3 +110,24 @@ fn a_slow_boundary_names_the_library_s_calls() {
         assert!(lines[0].contains(part), "{part} in {lines:?}");
     }
 }
+
+/// #432: a hold of the sender's own thread drops the boundaries it would have
+/// made late, so the pass itself says how long it stood (resolume-pp,
+/// 29.12.2026: 328 ms in `Take`, and no late boundary).
+#[test]
+fn a_pass_tells_its_longest_stand_and_the_next_starts_from_nothing() {
+    let mut watch = LoopWatch::default();
+    let ms = Duration::from_millis;
+    watch.time(Step::Take, Duration::ZERO, 0, || std::thread::sleep(ms(20)));
+    watch.served(ms(328), NdiCalls::default(), 0);
+    watch.served(ms(77), NdiCalls::default(), 0);
+    let timed = watch.timed;
+    assert_eq!(watch.end_pass(timed, 0), ms(328));
+    assert_eq!(watch.end_pass(ms(120), 0), ms(120), "the rest counts too");
+    assert_eq!(watch.end_pass(Duration::ZERO, 0), Duration::ZERO);
+    // The wait a step asked for is no stand.
+    let hour = Duration::from_secs(3600);
+    watch.time(Step::Take, hour, 0, || std::thread::sleep(ms(2)));
+    let timed = watch.timed;
+    assert_eq!(watch.end_pass(timed, 0), Duration::ZERO);
+}
