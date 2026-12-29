@@ -45,6 +45,8 @@ pub struct SlowStep {
 pub struct LoopWatch {
     /// What the pass's steps took so far.
     timed: Duration,
+    /// The pass's longest step so far, beyond the wait it asked for (#432).
+    longest: Duration,
     limiters: [WarnLimiter; 5],
 }
 
@@ -68,13 +70,16 @@ impl LoopWatch {
         let result = f();
         let took = start.elapsed();
         self.timed += took;
-        self.log(step, took.saturating_sub(asked), now);
+        let over = took.saturating_sub(asked);
+        self.longest = self.longest.max(over);
+        self.log(step, over, now);
         result
     }
 
     /// A boundary was served: `took` in all, `calls` of it in the NDI library.
     pub fn served(&mut self, took: Duration, calls: NdiCalls, now: i64) {
         self.timed += took;
+        self.longest = self.longest.max(took);
         if let Some(slow) = self.observe(Step::Serve, took, now) {
             warn!(
                 step = ?slow.step,
@@ -88,10 +93,12 @@ impl LoopWatch {
         }
     }
 
-    /// One pass of the loop ended, `pass` long: what no step was timed for.
-    pub fn end_pass(&mut self, pass: Duration, now: i64) {
-        let timed = std::mem::take(&mut self.timed);
-        self.log(Step::Rest, pass.saturating_sub(timed), now);
+    /// One pass of the loop ended, `pass` long: what no step was timed for is
+    /// its rest. The longest the thread stood in one step of it (#432).
+    pub fn end_pass(&mut self, pass: Duration, now: i64) -> Duration {
+        let rest = pass.saturating_sub(std::mem::take(&mut self.timed));
+        self.log(Step::Rest, rest, now);
+        std::mem::take(&mut self.longest).max(rest)
     }
 
     fn log(&mut self, step: Step, took: Duration, now: i64) {
