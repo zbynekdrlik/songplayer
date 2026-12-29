@@ -261,3 +261,8 @@ Two gotchas of that harness and of editing these scripts (#272 v2):
   AttributeError: pass`. The airuleset pre-write hook refuses a whole-file
   Write that contains it: change the file with Edit, or splice the new
   parts around the untouched functions with an anchor-asserted script.
+
+## PP's wall gate (#272, 29.12.2026)
+
+- `e2e/post-deploy-pp-wall.spec.ts` = SNV's take 2 alone (`e2e/wall-take.ts`, shared): PP has no wall-bridge for a verdict on Arena's output, and no SongPlayer clip runs there until the operator presses a scene. wall-25 and wall-30 must be imported at PP too (the import steps above).
+- `scripts/prepare-measure-venv.ps1` prepares the reader's Python for both workflows.

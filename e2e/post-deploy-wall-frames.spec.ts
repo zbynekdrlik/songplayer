@@ -39,141 +39,26 @@
  */
 
 import { test, expect, APIRequestContext } from "@playwright/test";
-import { spawn, spawnSync } from "child_process";
+import { spawnSync } from "child_process";
 import * as path from "path";
-import {
-  ArenaLayer,
-  WallFramesReport,
-  coveringLayers,
-  inFrontNotes,
-  refreshRateFailures,
-  wallFramesFailures,
-} from "./wall-frames-gate";
+import { ArenaLayer, coveringLayers, inFrontNotes, refreshRateFailures } from "./wall-frames-gate";
 import { ENGINE_TAKE_S, coversTake, engineFailures, parseWindows, takeCounts } from "./wall-bridge-gate";
+import {
+  CLIPS,
+  PYTHON,
+  REFRESH_HZ,
+  TAKE_S,
+  program,
+  restoreProgram,
+  senderTake,
+  startClip,
+  wallClipPlaylist,
+} from "./wall-take";
 
-/** The e2e venv's Python (numpy + SpoutGL, ci.yml "Prepare the A/V gate's own Python"). */
-const PYTHON =
-  process.env.SP_WALL_PYTHON ||
-  process.env.SP_AVSYNC_PYTHON ||
-  "C:\\ProgramData\\SongPlayer\\e2e\\avsync_venv\\Scripts\\python.exe";
-/** The runner's checkout of the reader. */
-const READER = path.resolve(__dirname, "..", "scripts", "wall_frames.py");
 /** Names the window in front of the PC. */
 const IN_FRONT = path.resolve(__dirname, "..", "scripts", "window_in_front.py");
 /** wall-bridge's engine on the box (#272: wall-bridge#36). */
 const WALL_BRIDGE = process.env.SP_WALL_BRIDGE_URL || "http://127.0.0.1:8930";
-/** SongPlayer's own sender, the picture Arena reads. */
-const INPUT_SENDER = "SP-program-MAX";
-/** The primary display's 60.000 Hz, Arena's own rate too when it loses no
- *  refresh (`gpu-max.md`). */
-const REFRESH_HZ = "60";
-/** Seconds captured per clip: ~1200 boundaries, 4× the reader's floor. */
-const TAKE_S = 40;
-/** The clips, in order: one picture per boundary, then the #251 blend. */
-const CLIPS: Array<{ name: string; fps: number; row: string }> = [
-  { name: "wall-30", fps: 30, row: "wallclip-30" },
-  { name: "wall-25", fps: 25, row: "wallclip-25" },
-];
-
-interface OnAirItem {
-  playlist_id: number;
-  youtube_id: string;
-  position_ms: number;
-}
-
-interface ProgramRead {
-  max?: { vblank_period_ns?: number | null; arena?: { grid: string; period_ns: number } };
-  source: number | null;
-  on_air_item: OnAirItem | null;
-}
-
-interface TestItemRead {
-  imported: boolean;
-  item: { playlist_id: number } | null;
-  clips: Array<{ name: string; imported: boolean }>;
-}
-
-async function program(request: APIRequestContext): Promise<ProgramRead> {
-  const resp = await request.get("/api/v1/program");
-  expect(resp.status(), "GET /api/v1/program").toBe(200);
-  return (await resp.json()) as ProgramRead;
-}
-
-async function cut(request: APIRequestContext, source: number): Promise<void> {
-  const resp = await request.post("/api/v1/program/cut", { data: { source } });
-  expect(resp.status(), `POST /api/v1/program/cut ${source}: ${await resp.text()}`).toBe(200);
-}
-
-/** A take starts once its clip has played this long (its open settled)... */
-const TAKE_FROM_MS = 3_000;
-/** ...and no later than this: a 40 s take from 15 s ends before the 60 s
- *  clip's loop seam, whose open hold would read as a stall (#272). */
-const TAKE_UNTIL_MS = 15_000;
-
-/** Wait until `row` is on program at a position in [TAKE_FROM_MS,
- *  TAKE_UNTIL_MS), so the take that follows never crosses the loop seam;
- *  bounded. */
-async function waitOnAir(request: APIRequestContext, row: string): Promise<void> {
-  const deadline = Date.now() + 25_000;
-  let last = "";
-  while (Date.now() < deadline) {
-    const item = (await program(request)).on_air_item;
-    last = item ? `${item.youtube_id} at ${item.position_ms} ms` : "nothing";
-    if (
-      item &&
-      item.youtube_id === row &&
-      item.position_ms >= TAKE_FROM_MS &&
-      item.position_ms < TAKE_UNTIL_MS
-    ) {
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error(`the clip ${row} did not play on program within 25 s (on air: ${last})`);
-}
-
-interface Take {
-  code: number | null;
-  report: WallFramesReport | null;
-  stderr: string;
-}
-
-/** One Spout take of `sender` on `fps`'s clip, so two can read the same span. */
-function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take> {
-  const args = [
-    READER,
-    "--fps",
-    String(fps),
-    "--spout",
-    sender,
-    "--refresh-hz",
-    REFRESH_HZ,
-    "--seconds",
-    String(TAKE_S),
-    ...(onArenasClock ? ["--moving-clock"] : []),
-  ];
-  return new Promise((resolve) => {
-    const child = spawn(PYTHON, args, {
-      cwd: path.dirname(READER),
-      timeout: (TAKE_S + 90) * 1000,
-      windowsHide: true,
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", (err) => (stderr += `${err}`));
-    child.on("close", (code) => {
-      let report: WallFramesReport | null = null;
-      try {
-        report = JSON.parse(stdout) as WallFramesReport;
-      } catch {
-        report = null;
-      }
-      resolve({ code, report, stderr });
-    });
-  });
-}
 
 /** The window in front of the PC now, or why it was not read. */
 function windowInFront(): string {
@@ -182,26 +67,6 @@ function windowInFront(): string {
   return read.status === 0 && line !== ""
     ? line
     : `not read: exit ${read.status} ${(read.stderr ?? "").trim() || (read.error ?? "")}`;
-}
-
-/** The one log line of a take. */
-function logTake(label: string, result: Take): void {
-  const r = result.report;
-  console.log(
-    `wall frames ${label}: exit ${result.code}, verdict ${r?.verdict ?? "-"}, ` +
-      `boundaries ${r?.boundaries ?? "-"}, judged ${r?.refreshes?.judged ?? "-"}, ` +
-      `uneven ${r?.refreshes?.uneven ?? "-"} ${JSON.stringify(r?.refreshes?.uneven_boundaries ?? [])}, ` +
-      `unresolved ${r?.refreshes?.unresolved ?? "-"}, inconsistent ${r?.refreshes?.inconsistent ?? "-"}, ` +
-      `clock moves ${r?.refreshes?.clock_moves ?? "-"}, ` +
-      `unverified steps ${r?.unverified?.steps ?? "-"}, ` +
-      `jumps back ${r?.jumps_back ?? "-"}, ` +
-      `lost ${r?.lost_frames ?? "-"}, lost boundaries ${r?.lost_boundaries ?? "-"} ` +
-      `${JSON.stringify(r?.lost_boundary_list ?? [])}, decoded ${r?.decoded ?? "-"}/${r?.samples ?? "-"}, ` +
-      `located ${JSON.stringify(r?.located ?? null)}`,
-  );
-  if (result.stderr.trim()) {
-    console.log(`wall frames ${label} stderr: ${result.stderr.trim().slice(0, 2000)}`);
-  }
 }
 
 /** wall-bridge's engine windows since `since` (ms), or why there are none. */
@@ -279,27 +144,14 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
 
   test.afterAll(async ({ request }) => {
     test.setTimeout(60_000);
-    if (startSource !== null && testPlaylist !== null && startSource !== testPlaylist) {
-      await cut(request, startSource);
-    }
     if (started) {
-      // Leave camera-box's clip as the one a bare `sp-test` press plays.
-      await request.post("/api/v1/test-item/start", { data: {} });
-      await request.post("/api/v1/test-item/stop");
+      await restoreProgram(request, startSource, testPlaylist);
     }
   });
 
   test("wall-30 and wall-25 read back frame-exact from Arena's wall output", async ({ request }) => {
     test.setTimeout(CLIPS.length * (2 * TAKE_S + 150) * 1000);
-    const item = await request.get("/api/v1/test-item");
-    expect(item.status(), "GET /api/v1/test-item").toBe(200);
-    const state = (await item.json()) as TestItemRead;
-    expect(state.item, "the test item playlist exists").not.toBeNull();
-    testPlaylist = state.item!.playlist_id;
-    for (const clip of CLIPS) {
-      const listed = state.clips.find((c) => c.name === clip.name);
-      expect(listed?.imported, `the wall clip ${clip.name} is imported on the box`).toBe(true);
-    }
+    testPlaylist = await wallClipPlaylist(request);
     const on = await program(request);
     startSource = on.source;
 
@@ -313,14 +165,8 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       // Before the clip starts, so the read lies in no take.
       inFront.push(windowInFront());
       console.log(`wall frames ${clip.name}: in front of the PC ${inFront.at(-1)}`);
-      const start = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
-      // The route answers 204 No Content (`api/test_item.rs::post_start`).
-      expect(start.status(), `POST /api/v1/test-item/start ${clip.name}`).toBe(204);
       started = true;
-      if ((await program(request)).source !== testPlaylist) {
-        await cut(request, testPlaylist);
-      }
-      await waitOnAir(request, clip.row);
+      await startClip(request, clip, testPlaylist);
       const running = await songplayerClip(request);
       if (running !== "running") {
         failures.push(
@@ -344,24 +190,12 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       // Take 2: SongPlayer's own sender, frame-exact, after take 1, on the
       // clip started again so it crosses no loop seam either and its
       // logged engine windows compare with take 1's.
-      const again = await request.post("/api/v1/test-item/start", { data: { clip: clip.name } });
-      expect(again.status(), `POST /api/v1/test-item/start ${clip.name} (take 2)`).toBe(204);
-      await waitOnAir(request, clip.row);
-      const onArenasClock = (await program(request)).max?.arena?.grid === "arena";
-      const senderFrom = Date.now();
-      const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
-      const arena = (await program(request)).max?.arena;
-      const arenaPeriodNs =
-        onArenasClock && arena?.grid === "arena" ? arena.period_ns : null;
-      console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns`);
-      logTake(`${clip.name} sender`, input);
-      failures.push(
-        ...wallFramesFailures(`${clip.name} sender`, input.code, input.report, arenaPeriodNs),
-      );
-      const senderTo = Date.now();
-      const during = await takeWindows(senderFrom, senderTo);
+      await startClip(request, clip, testPlaylist);
+      const sender = await senderTake(request, clip);
+      failures.push(...sender.failures);
+      const during = await takeWindows(sender.from, sender.to);
       if (typeof during !== "string") {
-        const counts = takeCounts(during, senderFrom, senderTo);
+        const counts = takeCounts(during, sender.from, sender.to);
         console.log(
           `wall frames ${clip.name} sender take, Arena's output meanwhile (logged, not judged): ${JSON.stringify(counts)}`,
         );
