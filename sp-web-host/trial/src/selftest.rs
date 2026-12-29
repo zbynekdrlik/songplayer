@@ -424,13 +424,15 @@ impl Selftest {
 
     fn what_a_page_may_not_do(&mut self) {
         let page = "asks";
-        let Some(ran) = self.page(page, "/asks", 7000, None, |c| {
+        let Some(ran) = self.page(page, "/asks", 10_000, None, |c| {
             c.fake_camera = true;
             c.steps = vec![
                 at(2000, click(640, 400)),
                 at(3000, click(640, 400)),
                 at(4000, click(640, 400)),
-                at(6000, probe("popup", 640, 400)),
+                // The first two clicks change no picture and wait 2 s each for
+                // one: the third comes at 6 s, its page after that.
+                at(9000, probe("popup", 640, 400)),
             ];
         }) else {
             return;
