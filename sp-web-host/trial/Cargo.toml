@@ -11,7 +11,7 @@ png = "0.17"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sp-web = { path = "../../crates/sp-web" }
-tiny_http = "0.12"
+tiny_http = "0.12.2" # RUSTSEC-2026-0729
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
