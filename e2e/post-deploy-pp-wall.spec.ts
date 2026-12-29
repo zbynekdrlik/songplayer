@@ -1,7 +1,9 @@
 /**
  * #272: the wall frame gate at PP. Plays the wall clips on program and reads
  * SongPlayer's own sender, the picture Arena takes, frame by frame: any lost
- * frame, jump back, wrong hold or freeze fails, with SNV's limits.
+ * frame, jump back, wrong hold or freeze fails, with SNV's limits. How long a
+ * picture was held is SongPlayer's own word where PP's busy GPU left the reader
+ * unsure (`ownClock`).
  *
  * Arena's output is not judged here: PP has no wall-bridge, whose engine gives
  * SNV's verdict, our own reader of Arena's sender disturbs it (#272,
@@ -46,7 +48,7 @@ test.describe("PP's Arena gets every frame, in order, on its cadence (#272)", ()
     for (const clip of CLIPS) {
       started = true;
       await startClip(request, clip, testPlaylist);
-      failures.push(...(await senderTake(request, clip)).failures);
+      failures.push(...(await senderTake(request, clip, true)).failures);
     }
     expect(failures, "SongPlayer's sender must show every clip frame, in order, on its cadence").toEqual(
       [],

@@ -264,5 +264,5 @@ Two gotchas of that harness and of editing these scripts (#272 v2):
 
 ## PP's wall gate (#272, 29.12.2026)
 
-- `e2e/post-deploy-pp-wall.spec.ts` = SNV's take 2 alone (`e2e/wall-take.ts`, shared): PP has no wall-bridge for a verdict on Arena's output, and no SongPlayer clip runs there until the operator presses a scene. wall-25 and wall-30 must be imported at PP too (the import steps above).
+- `e2e/post-deploy-pp-wall.spec.ts` = SNV's take 2 alone (`e2e/wall-take.ts`, shared): PP has no wall-bridge for a verdict on Arena's output, and no SongPlayer clip runs there until the operator presses a scene. Its reader leaves 12-92 of 1201 boundaries open: the read-back waits 7-22 ms on PP's GPU, at any process priority, and a GPU timestamp on the copy closes none (29.12.2026, 14 takes). So `ownClock`: `max.send_late` + `coalesced` over the take count instead of them. wall-25 and wall-30 must be imported at PP too (the import steps above).
 - `scripts/prepare-measure-venv.ps1` prepares the reader's Python for both workflows.

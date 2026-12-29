@@ -37,7 +37,12 @@ export interface OnAirItem {
 }
 
 export interface ProgramRead {
-  max?: { vblank_period_ns?: number | null; arena?: { grid: string; period_ns: number } };
+  max?: {
+    vblank_period_ns?: number | null;
+    arena?: { grid: string; period_ns: number };
+    send_late: number;
+    coalesced: number;
+  };
   source: number | null;
   on_air_item: OnAirItem | null;
 }
@@ -192,19 +197,37 @@ export async function restoreProgram(
   await request.post("/api/v1/test-item/stop");
 }
 
+/** SongPlayer's own count of pictures it sent late or not at all. */
+function lateSteps(read: ProgramRead): number {
+  expect(read.max, "GET /api/v1/program reports max").toBeTruthy();
+  return read.max!.send_late + read.max!.coalesced;
+}
+
 /** One frame-exact take of SongPlayer's sender on the clip now playing:
- *  its failures, and its span in ms. */
+ *  its failures, and its span in ms. `ownClock`: SongPlayer's own count of late
+ *  sends decides the boundaries the reader leaves open (PP: its GPU keeps the
+ *  reader's read-back waiting up to 22 ms, #272, 29.12.2026). */
 export async function senderTake(
   request: APIRequestContext,
   clip: { name: string; fps: number },
+  ownClock = false,
 ): Promise<{ failures: string[]; from: number; to: number }> {
-  const onArenasClock = (await program(request)).max?.arena?.grid === "arena";
+  const before = await program(request);
+  const onArenasClock = before.max?.arena?.grid === "arena";
   const from = Date.now();
   const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
-  const arena = (await program(request)).max?.arena;
+  const after = await program(request);
+  const arena = after.max?.arena;
+  const late = ownClock ? lateSteps(after) - lateSteps(before) : null;
   const arenaPeriodNs = onArenasClock && arena?.grid === "arena" ? arena.period_ns : null;
-  console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns`);
+  console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns, late or dropped at the sender ${late}`);
   logTake(`${clip.name} sender`, input);
-  const failures = wallFramesFailures(`${clip.name} sender`, input.code, input.report, arenaPeriodNs);
+  const failures = wallFramesFailures(
+    `${clip.name} sender`,
+    input.code,
+    input.report,
+    arenaPeriodNs,
+    late,
+  );
   return { failures, from, to: Date.now() };
 }
