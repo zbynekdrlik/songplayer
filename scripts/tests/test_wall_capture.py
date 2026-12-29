@@ -368,9 +368,9 @@ def test_main_reads_a_dxcam_capture_by_its_polls(monkeypatch, capsys):
     asked.append("slow")
     assert wf.main(args) == 5
     assert "60 Hz refresh rate cannot be checked" in capsys.readouterr().err
-    # Every acquire window 2 ms: no picture is timed to a tenth of a refresh.
+    # Every acquire window 5 ms: no picture is timed to a quarter of a refresh.
     times, sampled, polls, _, located = dxcam_capture()
-    windows = [t + 0.002 for t in times]
+    windows = [t + 0.005 for t in times]
     captures["windows"] = (times, sampled, polls, windows, located)
     asked.append("windows")
     assert wf.main(args) == 5
@@ -445,12 +445,12 @@ def test_a_dxcam_present_rate_must_be_whole_refreshes():
     # Only pictures timed within TIMED_SHARE of a refresh count (successive
     # ones, untimed between), the acquire window included; too few cannot
     # check the rate, and an unchecked rate is refused too (review round 7).
-    for untimed in ([0.02] * 30, [0.003] * 30):  # 0.003 = 0.18 of a refresh
+    for untimed in ([0.02] * 30, [0.006] * 30):  # 0.006 = 0.27 of a refresh
         with pytest.raises(ValueError, match="cannot be checked"):
             wa.check_present_rate(every, 45, untimed)
     with pytest.raises(ValueError, match="cannot be checked"):
-        wa.check_present_rate(every, 60, timed, [0.002] * 30)
-    wa.check_present_rate(every, 60, timed, [0.001] * 30)
+        wa.check_present_rate(every, 60, timed, [0.004] * 30)
+    wa.check_present_rate(every, 60, timed, [0.003] * 30)
     wa.check_present_rate(every, 60, [0.02, 0.0005] * 15)
     with pytest.raises(ValueError, match="not in whole"):
         wa.check_present_rate(every, 45, [0.02, 0.0005] * 15)
@@ -488,6 +488,25 @@ def test_a_noisy_capture_updating_every_refresh_is_not_refused():
         rng = random.Random(seed)
         times = sorted(n / 60 + rng.uniform(-0.009, 0.009) for n in range(1200))
         wa.check_present_rate(times, 60, [0.0005] * len(times))
+
+
+def test_a_busy_gpu_still_lets_the_rate_be_checked():
+    """#272, PP deploy 52454545993: "only 3 intervals timed within 1.67 ms". On
+    PP's GPU a poll takes 1.3-3 ms, so few pictures are timed to a tenth of a
+    refresh. Known to a quarter, two instants still tell their whole refreshes."""
+
+    def seen(seed: int, rate: float) -> tuple[list[float], list[float]]:
+        rng = random.Random(seed)
+        spans = [rng.uniform(0.0018, 0.004) for _ in range(1200)]
+        return [n * 2 / rate + rng.uniform(0, s) for n, s in enumerate(spans)], spans
+
+    for seed in range(20):
+        times, spans = seen(seed, 60)
+        wa.check_present_rate(times, 60, spans)
+        for wrong in (57, 59.7, 60.3, 75):
+            times, spans = seen(seed, wrong)
+            with pytest.raises(ValueError, match="not in whole 60 Hz"):
+                wa.check_present_rate(times, 60, spans)
 
 
 def test_pictures_far_faster_than_the_refresh_are_a_wrong_rate_not_a_crash():
