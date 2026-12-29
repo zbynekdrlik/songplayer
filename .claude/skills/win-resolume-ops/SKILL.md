@@ -594,7 +594,7 @@ Arena's REST `/composition` lists only the SELECTED deck's clips. The wall gates
 Outside an event, run the gate like this:
 1. Ask the owner before you change his deck.
 2. Select NewLevel: `POST /api/v1/composition/decks/by-id/1681477814115/select`.
-3. Press ytfast through Companion (`POST http://companion-snv.lan:8000/api/location/10/0/0/press`; Companion moved from .205 to 10.77.9.25 on 9.12.2026, #369).
+3. **Never press a Companion scene for a check** (owner through fohmixer, 29.12.2026: a scene is for the whole hall, `ytfast` lifts CG at FOH from -30 to -20 dB while people work there). The weekday scene `tyzden` already runs the clip `Yt music` (`SP-program-MAX`); check it with `GET /api/v1/wall` → `songplayer_clip.state` = `running`. The scene that is on: `GET http://10.77.9.25:8000/api/custom-variable/scena/value`. No clip running = ask fohmixer, do not press.
 4. Rerun the failed job.
 5. Select the operator's deck again once the main CI and the SNV gates are done.
 
