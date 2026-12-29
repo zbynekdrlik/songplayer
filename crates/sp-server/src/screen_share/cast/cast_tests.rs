@@ -106,7 +106,17 @@ fn the_status_is_ready_only_while_it_runs() {
     child.reason = Some("sp-cast exited: exit code: 1".into());
     let s = status_of(&wanted, &child, &heard);
     assert!(!s.ready);
-    assert_eq!(s.reason.as_deref(), Some("sp-cast exited: exit code: 1"));
+    // The exit alone says nothing: what the receiver said last goes with it.
+    assert_eq!(
+        s.reason.as_deref(),
+        Some("sp-cast exited: exit code: 1 (the last end)")
+    );
+    assert_eq!(
+        status_of(&wanted, &child, &Heard::default())
+            .reason
+            .as_deref(),
+        Some("sp-cast exited: exit code: 1")
+    );
     assert!(
         !status_of(
             &wanted,
