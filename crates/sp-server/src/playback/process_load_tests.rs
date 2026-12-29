@@ -91,6 +91,24 @@ fn a_hold_up_is_asked_for_once_and_again_when_a_longer_one_comes() {
     assert_eq!(asks(8_000, 120), Some(120_000));
 }
 
+/// #432, resolume-pp, 29.12.2026: every CPU taken for 400 ms, 251 Dante blocks
+/// short, and no line: the late boundaries were dropped, the next was on time.
+#[test]
+fn a_stand_of_the_senders_thread_is_a_hold_up_without_a_late_boundary() {
+    let ms = Duration::from_millis;
+    let mut hold_ups = HoldUps::default();
+    assert_eq!(hold_ups.stood(0, ms(99)), None);
+    assert_eq!(hold_ups.stood(0, ms(328)), Some(328_000));
+    // The same hold-up, by the boundary it left waiting; one limit for both.
+    let sample = BoundarySample {
+        ready_late_us: 300_000,
+        vban_feed_late_us: 0,
+        submit_us: 0,
+    };
+    assert_eq!(hold_ups.observe(330_000, &sample), None);
+    assert_eq!(hold_ups.stood(50_000_000, ms(100)), Some(100_000));
+}
+
 #[test]
 fn every_process_but_the_idle_one_is_read_with_its_name() {
     let buf = answer(&[

@@ -3,8 +3,8 @@
 //! SongPlayer's threads were held for about 0.2 s twice in a service at
 //! Poprad (20.12.2026), and nothing on the PC said by what. A thread of its
 //! own ([`run`]) keeps the last [`KEPT`] samples of Windows' process list and
-//! core times, one a [`EVERY`]. A program boundary [`HELD_UP_US`] or more late
-//! ([`HoldUps`]) asks it ([`held_up`]) for the difference to the newest sample taken before
+//! core times, one a [`EVERY`]. A program boundary [`HELD_UP_US`] or more late,
+//! or a stand that long of the sender's own thread ([`HoldUps`]), asks it ([`held_up`]) for the difference to the newest sample taken before
 //! the boundary was due, and one line names it:
 //!
 //! - threads above ours took the CPUs: a process with much time, high `busy_pct`
@@ -53,7 +53,19 @@ impl HoldUps {
     /// The boundary at `stamp_100ns`: how late (µs) when it is to be asked
     /// about. The boundaries a hold-up left waiting are no later than it.
     pub fn observe(&mut self, stamp_100ns: i64, sample: &BoundarySample) -> Option<u64> {
-        let late = held_up_us(sample)?;
+        self.admit(stamp_100ns, held_up_us(sample)?)
+    }
+
+    /// The sender's thread stood for `took` in one pass of its loop: the
+    /// boundaries it would have made late are dropped, so none tells of it.
+    pub fn stood(&mut self, at_100ns: i64, took: Duration) -> Option<u64> {
+        let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        (took >= HELD_UP_US).then_some(())?;
+        self.admit(at_100ns, took)
+    }
+
+    /// One limit for both.
+    fn admit(&mut self, stamp_100ns: i64, late: u64) -> Option<u64> {
         if let Some((at, told)) = self.last
             && stamp_100ns < at + ASK_EVERY_100NS
             && late <= told

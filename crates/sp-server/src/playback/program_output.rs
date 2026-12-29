@@ -612,7 +612,10 @@ pub fn run_program_loop<B: NdiBackend + 'static>(
             Take::Idle => {}
             Take::Stopped => break,
         }
-        watch.end_pass(pass.elapsed(), now);
+        let stood = watch.end_pass(pass.elapsed(), now);
+        if let Some(late_us) = hold_ups.stood(now, stood) {
+            process_load::held_up(late_us); // #432: its late boundaries are dropped
+        }
     }
     out.flush();
     info!(
