@@ -7,6 +7,7 @@
 
 import { test, expect } from "@playwright/test";
 import {
+  landedLateFailures,
   EXIT_CAPTURE_FAILED,
   EXIT_CLEAN,
   EXIT_DEFECTS,
@@ -181,12 +182,30 @@ test("the sender's own clock excuses nothing else (#272)", () => {
   const take = { ...clean(), verdict: "defects" as const };
   take.refreshes = { judged: 1175, uneven: 0, unresolved: 24 };
   expect(wallFramesFailures("wall-25", EXIT_DEFECTS, { ...take, lost_frames: 1 }, null, 0)).toHaveLength(1);
-  // Over a tenth of the take open: the take says too little.
-  take.verdict = "incomplete";
-  take.refreshes = { judged: 1079, uneven: 0, unresolved: 121 };
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 0)).toHaveLength(1);
-  take.refreshes = { judged: 1080, uneven: 0, unresolved: 120 };
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 0)).toEqual([]);
+  // Four slips the reader is sure of fail, whatever the clock says.
+  take.refreshes = { judged: 1000, uneven: 8, unresolved: 200, uneven_boundaries: held(8, 9, 708, 709, 900, 901, 1000, 1001) };
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, take, null, 0)).not.toEqual([]);
+});
+
+test("a busy GPU leaves many boundaries to the sender's own clock (#272, PP run 52454545993)", () => {
+  // resolume-pp, 29.12.2026, beside 0, 1 and 2 more readers: 10-28, 66-79 and 346-356 of 1201 open.
+  const take = { ...clean(), verdict: "incomplete" as const };
+  take.refreshes = { judged: 843, uneven: 0, unresolved: 356 };
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 0)).toEqual([]);
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 4)).toHaveLength(1);
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take)).toHaveLength(1);
+  // Under the reader's own floor it says too little.
+  take.refreshes = { judged: 299, uneven: 0, unresolved: 900 };
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 0)).toHaveLength(1);
+});
+
+test("pictures the GPU finished a refresh late fail the sender's own clock (#272)", () => {
+  // resolume-pp, run 52454545993: 19.4 ms after the offer, 23.6 at the 99th percentile.
+  expect(landedLateFailures("wall-30", 60, { send_at_us_p50: 19_411, send_at_us_p99: 23_575 })).toEqual([]);
+  expect(landedLateFailures("wall-30", 60, { send_at_us_p50: 19_411, send_at_us_p99: 36_077 })).toEqual([]);
+  expect(landedLateFailures("wall-30", 60, { send_at_us_p50: 19_411, send_at_us_p99: 36_078 })).toEqual([
+    "wall-30: a hundredth of the pictures reached Spout 16.7 ms after the usual moment, a refresh or more",
+  ]);
 });
 
 test("an incomplete take with a contradiction or a short decode still fails", () => {
