@@ -19,7 +19,7 @@ It runs on two PCs, each with its own database and settings:
 | SNV | `win-resolume` = `resolume-snv`, 10.77.9.21 | every green push to `dev` and `main` |
 | PP (Poprad) | `resolume-pp` | `main` releases only |
 
-Both PCs also run Resolume Arena; PP also runs OBS (retired on `win-resolume`, 22.12.2026). The app is installed as `MediaPlayer`: exe, installer,
+Both PCs also run Resolume Arena. Neither runs OBS any more (SNV 22.12., PP 30.12.2026). The app is installed as `MediaPlayer`: exe, installer,
 Windows task and `C:\Program Files\MediaPlayer`. Its data stays in `C:\ProgramData\SongPlayer`
 (`songplayer.db`, `cache\`, `tls\`).
 

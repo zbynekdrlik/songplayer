@@ -163,9 +163,11 @@ eval fixtures at `C:\ProgramData\SongPlayer\eval-cache\`, eval scaffolding at
 The Windows machine running Resolume + SongPlayer is the LIVE event PC.
 Demucs, Gemini processing, and heavy subprocess work cause hardware overload and
 reboots (2026-04-21 incident). Always use `BELOW_NORMAL` priority for background
-subprocesses. Leave headroom for Resolume (on PP also for cg OBS).
+subprocesses. Leave headroom for Resolume.
 
-## OBS (PP only since 22.12.2026) — never kill
+## OBS — retired (SNV 22.12.2026, PP 30.12.2026)
+
+No start script starts it on either PC. Should one run anyway:
 
 NEVER `taskkill /F` OBS. Doing so causes a "restore dialog" on next start that
 gets stuck. Use OBS's graceful shutdown only. If OBS is unresponsive and needs
@@ -211,7 +213,7 @@ When user reports "no lyrics on Resolume" / "no title" in the morning:
    via MCP). A hotkey script normally relaunches it — wait ~30 s and check
    `Get-Process Arena` before starting it yourself (`Start-Process
    'C:\Program Files\Resolume Arena*\Arena.exe'`). Never a second instance.
-   PP's OBS stays never-kill. Root cause of the hang: #157 (light polling).
+   Root cause of the hang: #157 (light polling).
 5. After Arena restart, SongPlayer clip mapping refreshes automatically —
    confirm `/api/v1/product` answers and the `no Resolume subtitle clips found`
    warnings stop before re-running E2E.
@@ -456,14 +458,19 @@ graphics, 9501 MHz memory) are right.
 ## PP site — resolume-pp (#229 phase 0, 6.10.2026)
 
 SongPlayer's second node, in Poprad. Wired like SNV: SongPlayer is the program, the
-Arena "bridge" takes `SP-program-MAX`. PP still has a cg OBS; SongPlayer takes nothing from it.
+Arena "bridge" takes `SP-program-MAX`. No OBS runs there since 30.12.2026 (#446).
+
+- **Volume (#447):** the level difference to the desk is set in dsg (`gains.toml`, `songplayer-pp`
+  -11 dB, dasio's), not in SongPlayer: its main output stays at 0 dB and the playlists only say how
+  loud they are to each other. The whole louder or quieter = the number in dsg, asked through
+  dcontroller. SNV has no such offset.
 
 - **Reach it:**
   - The MCP server `win-resolume-pp`, from `.mcp.json`. When the session did not
     load its tools, call it over JSON-RPC with a small client that reads
     `.mcp.json`; never print the key.
   - From SNV / dev1 the PP LAN 10.77.8.x is NATed as 10.76.8.x, e.g. the Companion
-    `10.76.8.205:8000` and cg OBS `10.76.8.201:4455`.
+    `10.76.8.205:8000`.
   - Never print a process command line on the box: RemoteOS's own carries its
     auth key.
 - **Machine:**
@@ -471,17 +478,12 @@ Arena "bridge" takes `SP-program-MAX`. PP still has a cg OBS; SongPlayer takes n
   - Arena "Bridge PP": `Arena-Bridge.exe` as user `bridge`, REST 8090, Arena 7.22.
     The composition is 1792×384, deck "Poprad", file
     `C:\Users\bridge\Documents\Resolume Arena\Compositions\Bridge PP.avc`.
-  - Arena "Songs PP": `Arena.exe`, REST 8091. Leave it alone.
-  - cg OBS: the INSTALLED OBS 32.1.2 (`%APPDATA%\obs-studio`, collection
-    `Untitled`), websocket 4455 with no auth, NDI output `cg-obs`. The portable
-    `_APPS\cg_obs` is a leftover.
-- **PP's AHK safe loop (`NL_STARTUP.ahk`) relaunches Arena-Bridge, Arena and OBS
-  one second after any of them is gone.** resolume-snv has no OBS to relaunch
-  (#415).
+  - Arena "Songs PP": `Arena.exe`, REST 8100. Leave it alone.
+  - OBS 32 is installed but not started: `app3_run := 0` in `NL_STARTUP.ahk`.
+- **PP's AHK safe loop (`NL_STARTUP.ahk`) relaunches Arena-Bridge and Arena
+  one second after either is gone.**
   - Alt+Q pauses the loop and kills nothing; Alt+L resumes it and starts whatever
     is missing. Send them with the MCP `Shortcut` tool.
-  - To edit OBS's scene collection: Alt+Q, `(Get-Process obs64).CloseMainWindow()`,
-    edit the JSON, then Alt+L.
   - Never print the `.ahk` file: it holds a credential. Read it with those lines
     masked.
 - **No VP9 / AV1 decoder out of the box.** LTSC ships without the Video
