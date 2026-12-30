@@ -185,7 +185,13 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
       } else {
         const counts = takeCounts(windows, from, to);
         console.log(`wall frames ${clip.name} (wall-bridge engine): ${JSON.stringify(counts)}`);
-        failures.push(...engineFailures(clip.name, counts));
+        const uneven = engineFailures(clip.name, counts);
+        failures.push(...uneven);
+        // CG or a video over the clip moves on its own cadence and reads as
+        // judder of ours, so the failure names what lay above it.
+        if (uneven.length > 0) {
+          failures.push(`${clip.name} (Arena's output): layers above SongPlayer's clip: ${await whatCovers()}`);
+        }
       }
       // Take 2: SongPlayer's own sender, frame-exact, after take 1, on the
       // clip started again so it crosses no loop seam either and its
