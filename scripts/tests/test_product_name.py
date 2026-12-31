@@ -182,10 +182,12 @@ def test_every_deploy_stop_stops_both_names_by_their_exact_names():
 def test_snv_installs_mediaplayer_and_registers_its_task_with_the_old_settings():
     deploy = _job(_ci(), "deploy-resolume", "e2e-resolume")
     install = _code(_step(deploy, "Deploy SongPlayer"))
-    assert '$InstallDir = "C:\\Program Files\\MediaPlayer"' in install
-    assert "Program Files\\SongPlayer" not in install
+    # #448: on songs-snv the app lives on E: (dstack's list names its path).
+    assert '$InstallDir = "E:\\SongPlayer\\app"' in install
+    assert "Program Files" not in install
     launch = _code(_step(deploy, "Configure auto-start and launch"))
-    assert '$ExePath = "C:\\Program Files\\MediaPlayer\\MediaPlayer.exe"' in launch
+    assert '$InstallDir = "E:\\SongPlayer\\app"' in launch
+    assert '$ExePath = "$InstallDir\\MediaPlayer.exe"' in launch
     assert '$TaskName = "MediaPlayer"' in launch
     # Both old tasks by their exact names, then MediaPlayer anew, with every
     # setting the SongPlayer task had (#147 r11: Highest; priority 4).
@@ -193,33 +195,27 @@ def test_snv_installs_mediaplayer_and_registers_its_task_with_the_old_settings()
     assert "Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue" in launch
     assert "Register-ScheduledTask -TaskName $TaskName" in launch
     assert "-Settings $settings -Force | Out-Null" in launch
-    assert 'New-ScheduledTaskTrigger -AtLogon -User "Resolume"' in launch
+    assert 'New-ScheduledTaskTrigger -AtLogon -User "newlevel"' in launch
     assert (
-        'New-ScheduledTaskPrincipal -UserId "Resolume" -LogonType Interactive -RunLevel Highest'
+        'New-ScheduledTaskPrincipal -UserId "newlevel" -LogonType Interactive -RunLevel Highest'
         in launch
     )
     assert (
         "New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
         "-StartWhenAvailable -ExecutionTimeLimit 0 -Priority 4"
     ) in launch
-    # The cut-over runs as a child process before the start, bounded (a
-    # hung NSIS uninstaller must not keep the box dark: review of #361), and
-    # its failure fails the step only AFTER the start (never a dark box).
-    cutover = launch.index(
-        "$cutoverRun = New-Object System.Diagnostics.ProcessStartInfo('powershell.exe', "
-        '"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
-        '`"$env:GITHUB_WORKSPACE\\scripts\\product-cutover.ps1`" -Product MediaPlayer")'
-    )
-    assert "$cutoverRun.UseShellExecute = $false" in launch
+    # #448: on processors 4-11 only (0-3 are dasio's sound), and the health
+    # check reads it back.
     assert (
-        "if ($cutover.WaitForExit(300000)) { $cutoverExit = $cutover.ExitCode } "
-        "else { $cutover.Kill(); $cutoverExit = 124;"
+        '$startArgs = "--headless cmd.exe /c start `"`" /D $InstallDir '
+        '/affinity FF0 $ExePath"'
     ) in launch
+    health = _code(_step(deploy, "Health checks"))
+    assert "if ([int64]$proc.ProcessorAffinity -ne 0xFF0) {" in health
     register = launch.index("Register-ScheduledTask -TaskName $TaskName")
     start = launch.index("schtasks.exe /run /tn $TaskName")
-    failed = launch.index("if ($cutoverExit -ne 0) { throw")
     task_failed = launch.index("if ($taskErrors.Count -gt 0) { throw")
-    assert register < cutover < start < task_failed < failed
+    assert register < start < task_failed
 
 
 def test_snv_never_touches_the_old_task_before_mediaplayer_is_installed():
@@ -231,8 +227,8 @@ def test_snv_never_touches_the_old_task_before_mediaplayer_is_installed():
     deploy = _job(_ci(), "deploy-resolume", "e2e-resolume")
     install = _code(_step(deploy, "Deploy SongPlayer"))
     assert (
-        '$p = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait -PassThru'
-        in install
+        '$p = Start-Process -FilePath $installer.FullName '
+        '-ArgumentList "/S /D=E:\\SongPlayer\\app" -Wait -PassThru' in install
     )
     assert (
         'Add-Content -Path $env:GITHUB_OUTPUT -Value "install_exit=$installExit"'

@@ -1,14 +1,14 @@
-"""#255 lane 2: every deploy path applies the production PC profile between
+"""#255 lane 2: the PP deploy applies the production PC profile between
 SongPlayer's stop and its start.
 
 `scripts/setup-prod-pc.ps1` applies what SongPlayer's environment check
 (lane 1) and the post-deploy gate read: Windows Update, MMCSS, the SoundGrid
 adapter, power, Defender and the firewall. SongPlayer itself never changes a
 system setting; the script does, while SongPlayer is stopped (an adapter
-restart costs nothing then). So in every workflow, each time SongPlayer is
+restart costs nothing then). So in deploy-pp.yml, each time SongPlayer is
 started again after a stop, the script ran in between. And a failed or hung
 profile step must never leave the box without SongPlayer: the start still
-runs, the job still fails.
+runs, the job still fails. SNV's jobs never call it (#448).
 
 The stop / start vocabulary is the Spout quiesce guard's
 (`test_spout_quiesce_workflows.py`): one reading of what a step does to
@@ -172,11 +172,12 @@ def test_the_walk_finds_a_start_with_no_profile_since_the_stop():
     assert _unprofiled_starts(dead) == []
 
 
-def test_every_start_after_a_stop_on_snv_runs_the_profile_first():
-    text = _workflow("ci.yml")
-    assert _unprofiled_starts(text) == []
-    # The deploy (its step), the E2E restart and the restart's fallback.
-    assert len(_SETUP.findall(text)) >= 4
+def test_no_snv_job_touches_the_windows_settings():
+    # #448: songs-snv's Windows settings are dasio's: the profile would switch
+    # MMCSS on there and set the network card its sound runs on.
+    ci = _workflow("ci.yml")
+    box = ci.split("\n  deploy-resolume:", 1)[1]
+    assert not _SETUP.findall(box)
 
 
 def test_every_start_after_a_stop_at_pp_runs_the_profile_first():
@@ -185,53 +186,11 @@ def test_every_start_after_a_stop_at_pp_runs_the_profile_first():
     assert len(_SETUP.findall(text)) == 1
 
 
-def test_the_old_workflows_would_fail_the_walk():
-    # The walk is no tautology: without the profile steps, the deploy's
-    # launch, the restart's relaunch and PP's start are each a gap.
-    for name, starts in (("ci.yml", 2), ("deploy-pp.yml", 1)):
-        text = _workflow(name)
-        stripped = "\n".join(
-            line for line in text.split("\n") if not _SETUP.search(line)
-        )
-        assert len(_unprofiled_starts(stripped)) >= starts, name
-
-
-def test_snv_starts_songplayer_after_a_failed_profile_step():
-    ci = _workflow("ci.yml")
-    deploy = ci.split("\n  deploy-resolume:", 1)[1].split("\n  e2e-resolume:", 1)[0]
-    names = _step_names(deploy)
-    stop = _index(names, "Deploy SongPlayer")
-    profile = _index(names, "Apply the production PC profile")
-    launch = _index(names, "Configure auto-start and launch")
-    assert stop < profile < launch
-    assert "id: deploy" in _step(deploy, "Deploy SongPlayer")
-    step = _step(deploy, "Apply the production PC profile")
-    assert _CHILD in step, "a child process: a throw in it never ends the job's steps"
-    assert "timeout-minutes: 5" in step, "a hang fails the step, the launch still runs"
-    assert "$LASTEXITCODE" in step and "exit 1" in step
-    assert "if:" not in step
-    launch_step = _step(deploy, "Configure auto-start and launch")
-    assert "if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}" in launch_step
-
-
-def test_the_e2e_restart_relaunches_songplayer_before_it_fails_on_the_profile():
-    restart = _step(_workflow("ci.yml"), "Restart SongPlayer")
-    assert (
-        "$setupRun = New-Object System.Diagnostics.ProcessStartInfo('powershell.exe', "
-        '"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
-        '`"$env:GITHUB_WORKSPACE\\scripts\\setup-prod-pc.ps1`"")'
-    ) in restart
-    assert "$setupRun.UseShellExecute = $false" in restart, "no window on the live box"
-    # Bounded: this step has no timeout of its own, a hang must not keep
-    # SongPlayer down.
-    assert restart.count(".WaitForExit(300000)") == 2
-    assert restart.count("$setup.Kill()") == 2
-    relaunch = restart.index("schtasks.exe /run /tn MediaPlayer")
-    checked = restart.index("if ($prodPcExit -ne 0)")
-    # The first `exit 0` after the relaunch (an earlier one is the #196
-    # skip, before anything is stopped).
-    ok = restart.index("exit 0", relaunch)
-    assert restart.index("$prodPcExit = $setup.ExitCode") < relaunch < checked < ok
+def test_the_old_workflow_would_fail_the_walk():
+    # The walk is no tautology: without the profile step PP's start is a gap.
+    text = _workflow("deploy-pp.yml")
+    stripped = "\n".join(line for line in text.split("\n") if not _SETUP.search(line))
+    assert len(_unprofiled_starts(stripped)) >= 1
 
 
 def test_pp_starts_songplayer_after_a_failed_profile_step():

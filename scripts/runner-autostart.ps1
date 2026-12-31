@@ -25,13 +25,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# On songs-snv (#448) CI's work stays off processors 0-3 (Windows and dasio's
+# sound) and below every program of the hall; what a job starts inherits both.
 function Get-RunnerStartBat {
-    param([string]$RunnerDir)
+    param([string]$RunnerDir, [string]$Computer = $env:COMPUTERNAME)
+    $run = '.\run.cmd'
+    if ($Computer -ieq 'SONGS-SNV') { $run = 'start "" /b /wait /belownormal /affinity FF0 cmd.exe /c .\run.cmd' }
     return (@(
             '@echo off',
             'title GitHub Actions Runner (songplayer)',
             "cd /d $RunnerDir",
-            '.\run.cmd'
+            $run
         ) -join "`r`n")
 }
 

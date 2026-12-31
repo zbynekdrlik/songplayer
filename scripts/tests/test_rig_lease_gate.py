@@ -434,17 +434,17 @@ def test_only_an_http_url_with_a_host_and_a_valid_port_is_one():
 
 def test_a_box_scoped_lease_url_is_accepted():
     """camera-box issue 1450: the lease server answers a box-scoped view
-    (`?resources=resolume-snv`), so a holder of only the cameras never
+    (`?resources=songs-snv`), so a holder of only the cameras never
     blocks SongPlayer's deploy."""
     assert gate_mod.is_http_url(
-        "http://10.77.9.200:8890/rig-lease.json?resources=resolume-snv"
+        "http://10.77.9.200:8890/rig-lease.json?resources=songs-snv"
     )
     assert gate_mod.is_http_url(
-        "http://dev1:8890/rig-lease.json?resources=resolume-snv"
+        "http://dev1:8890/rig-lease.json?resources=songs-snv"
     )
 
 
-def test_every_ci_lease_wait_asks_the_resolume_snv_view():
+def test_every_ci_lease_wait_asks_the_songs_snv_view():
     ci = (
         Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
@@ -454,7 +454,7 @@ def test_every_ci_lease_wait_asks_the_resolume_snv_view():
         urls = re.findall(r'--url "([^"]+)"', line)
         assert urls, line
         assert all(
-            u.endswith("/rig-lease.json?resources=resolume-snv") for u in urls
+            u.endswith("/rig-lease.json?resources=songs-snv") for u in urls
         ), urls
 
 
