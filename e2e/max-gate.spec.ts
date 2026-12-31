@@ -16,6 +16,7 @@ import {
   SEND_PHASE_SLACK_US,
   fhdGateFailures,
   maxGateFailures,
+  maxSlotRepicks,
 } from "./max-gate";
 
 /** #239: the SP-program Spout sender running next to MAX, listed at 1080p. */
@@ -285,6 +286,15 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
     expect(maxGateFailures(running(100), { ...running(160), slot_repicks: 4 })).toEqual([
       "the send slot was picked anew 2 times between the reads",
     ]);
+  });
+
+  test("a display 30 fps does not divide picks slots anew by its own rate (#448)", () => {
+    // 60 Hz and the vdisplay's drift: only the fixed limit.
+    for (const periodNs of [16_666_667, 16_666_700, 0]) expect(maxSlotRepicks(1000, periodNs)).toBe(MAX_SLOT_REPICKS);
+    // songs-snv, 1.1.2027: 57 boundaries at 164.9 Hz, 16 slots picked anew.
+    expect(maxSlotRepicks(57, 6_064_371)).toBe(MAX_SLOT_REPICKS + 28);
+    // Every boundary would be a grid that holds nothing.
+    expect(maxSlotRepicks(57, 6_064_371)).toBeLessThan(57);
   });
 });
 

@@ -170,6 +170,17 @@ function arrivalFailures(max: MaxStatus): string[] {
   ];
 }
 
+/** How many slots may be picked anew over `boundaries` on a grid of
+ *  `periodNs`: `MAX_SLOT_REPICKS`, and what the grid itself asks where a
+ *  30 fps boundary is no whole number of its refreshes. At 60 Hz that is
+ *  nothing; songs-snv's 165 Hz display has 5.497 of them a boundary, so the
+ *  lead leaves its window at up to every second one (#448). */
+export function maxSlotRepicks(boundaries: number, periodNs: number): number {
+  if (!(periodNs > 0)) return MAX_SLOT_REPICKS;
+  const refreshes = 1e9 / 30 / periodNs;
+  return MAX_SLOT_REPICKS + Math.floor(boundaries * Math.abs(refreshes - Math.round(refreshes)));
+}
+
 /**
  * Why the box fails the gate between two reads of `max` (`first` before
  * `second`); empty when it passes: the setting on, the 3840×2160 canvas under
@@ -179,7 +190,7 @@ function arrivalFailures(max: MaxStatus): string[] {
  * boundaries a second: a 2-deep queue drops the oldest only when it falls
  * behind), none failed and no device lost; and every boundary in between
  * sent on the grid (Arena's frames or the display's refresh), the median at the phase setting,
- * the slot picked anew at most `MAX_SLOT_REPICKS` times; and (#251) while
+ * the slot picked anew at most `maxSlotRepicks` times; and (#251) while
  * the grid ticks, the median compose start at the compose phase setting; and
  * (#272) on Arena's own frames, the sends where its pictures ask for them.
  * `wallState` is `GET /api/v1/wall`'s `state` (#365: `noDisplayToPaceOn`).
@@ -257,7 +268,7 @@ export function maxGateFailures(
   }
   failures.push(...arrivalFailures(second));
   const repicks = second.slot_repicks - first.slot_repicks;
-  if (repicks > MAX_SLOT_REPICKS) {
+  if (repicks > maxSlotRepicks(second.submitted - first.submitted, second.vblank_period_ns)) {
     failures.push(`the send slot was picked anew ${repicks} times between the reads`);
   }
   return failures;
