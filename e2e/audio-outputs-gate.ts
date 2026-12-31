@@ -97,9 +97,10 @@ export interface DanteThread {
   mmcss_task: number | null;
 }
 
-/** #325: the scheduling the Dante pump must run at (MMCSS "Pro Audio" at
- * AVRT_PRIORITY_HIGH, what resolume-snv's log read on 13.11.2026). */
-export const DANTE_PUMP_SCHEDULING = "mmcss_high";
+/** #325: the scheduling the Dante pump must run at: MMCSS "Pro Audio" at
+ * AVRT_PRIORITY_HIGH, or, where the MMCSS service is off (songs-snv, #448),
+ * the main audio's own level above every ordinary program (dstack #694). */
+export const DANTE_PUMP_SCHEDULING = ["mmcss_high", "realtime"];
 
 /** The pump thread's line, if the stack lists one. */
 function pumpThread(d: DanteTelemetry): DanteThread | undefined {
@@ -143,7 +144,7 @@ export const DANTE_LATE_TOP_BINS = 2;
  * runs; at the second a receiver holds a flow (FOH); the packets sent grew
  * (the `late_bins` sum); no packet 2 ms or more late (the last two bins) and
  * no pump late / missed / overrun in the minute, and (#325) the pump thread
- * at `mmcss_high` at the second read. `late_max_us` is NOT gated:
+ * at one of `DANTE_PUMP_SCHEDULING` at the second read. `late_max_us` is NOT gated:
  * it is a since-start maximum, so a start-up spike would fail every deploy.
  * Each failure names the figure and both reads.
  */
@@ -193,12 +194,12 @@ export function danteGateFailures(first: OutputStatus, second: OutputStatus): st
   const lostA = a.tx_send_errors ?? 0;
   const lostB = b.tx_send_errors ?? 0;
   if (lostB > lostA) f.push(`${at}: tx_send_errors ${lostA} -> ${lostB} (packets lost)`);
-  // #325: a regression guard — the pump must run in MMCSS at HIGH (an
+  // #325: a regression guard — the pump must run above ordinary programs (an
   // MMCSS-HIGH pump still woke 7 ms late once under load; one that lost
   // MMCSS would starve under SongPlayer's own HIGH_PRIORITY_CLASS threads).
   const pump = pumpThread(b);
-  if (pump?.scheduling !== DANTE_PUMP_SCHEDULING) {
-    f.push(`${at}: pump scheduling ${pump ? pump.scheduling : "not listed"}, want ${DANTE_PUMP_SCHEDULING}`);
+  if (!pump || !DANTE_PUMP_SCHEDULING.includes(pump.scheduling)) {
+    f.push(`${at}: pump scheduling ${pump ? pump.scheduling : "not listed"}, want ${DANTE_PUMP_SCHEDULING.join(" or ")}`);
   }
   return f;
 }
