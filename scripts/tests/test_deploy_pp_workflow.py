@@ -340,20 +340,20 @@ def test_snv_never_runs_the_pp_subset_and_pp_runs_it_with_max():
         "**/post-deploy-block-songs.spec.ts",
         "**/post-deploy-resolume-reach.spec.ts",
         "**/post-deploy-web-tls.spec.ts",
-        "**/post-deploy-pp-wall.spec.ts",
+        "**/post-deploy-wall-frames.spec.ts",
     ]
 
 
 def test_both_venues_judge_the_senders_pictures_with_one_reader():
-    # #272: PP has no wall-bridge, so its gate is SNV's take 2 alone: one
-    # module, one reader, one script that prepares the reader's Python.
+    # #272, #448: one spec, one module, one reader and one script that prepares
+    # the reader's Python; no reader of Arena's own output on either PC.
     e2e = _REPO / "e2e"
-    for spec in ("post-deploy-wall-frames.spec.ts", "post-deploy-pp-wall.spec.ts"):
-        text = (e2e / spec).read_text(encoding="utf-8")
-        assert 'from "./wall-take"' in text, spec
-        assert "senderTake(" in text, spec
-        assert "wall_frames.py" not in text.split("*/", 1)[1], spec
-    assert "8930" not in (e2e / "wall-take.ts").read_text(encoding="utf-8")
+    text = (e2e / "post-deploy-wall-frames.spec.ts").read_text(encoding="utf-8")
+    assert 'from "./wall-take"' in text
+    assert "senderTake(" in text
+    assert "wall_frames.py" not in text
+    snv = (e2e / "post-deploy.config.ts").read_text(encoding="utf-8")
+    assert "post-deploy-wall-frames" not in snv, "SNV's project ignores it"
     ci = (_WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     for text, name in (
         (ci, "Prepare the A/V gate's own Python"),

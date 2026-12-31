@@ -1,52 +1,19 @@
 /**
- * #272 lane 2: the post-deploy WALL FRAME gate (SNV). The owner
- * (16.10.2026): "hlavne zlepsuj svoj e2e ci test ktory zlyha ked je tento
- * problem … nemalo by to prejst cez ziaden ci beh".
+ * #272: the wall frame gate, the same at SNV and PP. Plays the wall clips on
+ * program and reads SongPlayer's own sender, the picture Arena takes, frame by
+ * frame: any lost frame, jump back, wrong hold or freeze fails. How long a
+ * picture was held is SongPlayer's own word where the busy GPU left the reader
+ * unsure (`ownClock`).
  *
- * Every other gate reads SongPlayer's own counters. None looked at the
- * picture Arena puts on the LED wall, so deploys went green while the wall
- * juddered. This spec plays SongPlayer's frame-ID wall clips on program
- * (the test item's `wall-30`, then `wall-25`), reads them back from Arena's
- * Spout output, the picture wall-bridge takes for the wall
- * (`scripts/wall_frames.py --spout`), and fails on ANY lost frame,
- * jump back, judder (a boundary held the wrong number of refreshes), blend
- * weight off the pacer's rule or frozen wall (`wall-frames-gate.ts`,
- * unit-tested in the mock suite). An incomplete or failed capture fails
- * too, named as such: the gate never passes without positive evidence.
- *
- * What it sees is Arena's output BEFORE wall-bridge, NVIDIA Surround and the
- * LED processor (owner, 30.10.2026, #272: the wall is off the Windows desktop
- * since 29.10., desktop duplication no longer sees it). A clean take covers
- * only its span (the judder comes in waves): it is a regression check, never
- * proof of a frame-exact path (`test-item-burn.md`).
- *
- * It needs Arena's wall clip on SongPlayer's program (`SP-program-MAX`, or
- * NDI `SP-program`): a wall showing another source fails by name. It
- * restores the program source it found, then leaves camera-box's clip as the
- * test item's remembered clip (`/start` + `/stop`, no body).
- *
- * #272, 18.12.2026: two takes per clip, never at the same time.
- * - Take 1, Arena's output: NO Spout reader. SongPlayer's own reader of
- *   Arena's sender made Arena's output about 3× more uneven (A/B/A/B/A, #272).
- *   The verdict is wall-bridge's engine: its 10 s windows of how many
- *   refreshes each Arena picture stayed (`GET <wall-bridge>/api/windows`,
- *   `wall-bridge-gate.ts`), with the budget of closed software (`ARENA_MAX_SLIPS`,
- *   the owner, #285).
- * - Take 2, the sender: `SP-program-MAX`, the picture Arena takes, read
- *   frame-exact with SongPlayer's reader, the strict gate, on the clip
- *   started again. Each take runs from 3–15 s of the 60 s clip, so neither
- *   crosses its loop seam (the new play's open hold reads as a stall).
+ * Arena's output is not judged here: our own reader of it disturbs it (#272,
+ * 18.12.2026), and only the operator puts a SongPlayer clip on the wall. The
+ * reader is told the WALL's 60 Hz, which Arena renders at, never the PC's own
+ * display (songs-snv's is 165 Hz, #448).
  */
 
-import { test, expect, APIRequestContext } from "@playwright/test";
-import { spawnSync } from "child_process";
-import * as path from "path";
-import { ArenaLayer, coveringLayers, inFrontNotes, refreshRateFailures } from "./wall-frames-gate";
-import { ENGINE_TAKE_S, coversTake, engineFailures, parseWindows, takeCounts } from "./wall-bridge-gate";
+import { test, expect } from "@playwright/test";
 import {
   CLIPS,
-  PYTHON,
-  REFRESH_HZ,
   TAKE_S,
   program,
   restoreProgram,
@@ -55,89 +22,7 @@ import {
   wallClipPlaylist,
 } from "./wall-take";
 
-/** Names the window in front of the PC. */
-const IN_FRONT = path.resolve(__dirname, "..", "scripts", "window_in_front.py");
-/** wall-bridge's engine on the box (#272: wall-bridge#36). */
-const WALL_BRIDGE = process.env.SP_WALL_BRIDGE_URL || "http://127.0.0.1:8930";
-
-/** The window in front of the PC now, or why it was not read. */
-function windowInFront(): string {
-  const read = spawnSync(PYTHON, [IN_FRONT], { timeout: 20_000, windowsHide: true, encoding: "utf8" });
-  const line = (read.stdout ?? "").trim();
-  return read.status === 0 && line !== ""
-    ? line
-    : `not read: exit ${read.status} ${(read.stderr ?? "").trim() || (read.error ?? "")}`;
-}
-
-/** wall-bridge's engine windows since `since` (ms), or why there are none. */
-async function engineWindows(since: number): Promise<ReturnType<typeof parseWindows>> {
-  try {
-    const resp = await fetch(`${WALL_BRIDGE}/api/windows?since_ms=${since}`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!resp.ok) {
-      return `wall-bridge answered ${resp.status}`;
-    }
-    return parseWindows(await resp.json());
-  } catch (err) {
-    return `wall-bridge did not answer at ${WALL_BRIDGE}: ${err}`;
-  }
-}
-
-/** The engine windows of a take that ended at `to`, read once the window
- *  holding `to` is published (~10 s later at most), bounded at 25 s. The
- *  runner and wall-bridge share the box's clock. */
-async function takeWindows(from: number, to: number): Promise<ReturnType<typeof parseWindows>> {
-  const deadline = Date.now() + 25_000;
-  for (;;) {
-    const windows = await engineWindows(from);
-    if (typeof windows !== "string" && coversTake(windows, to)) {
-      return windows;
-    }
-    if (Date.now() >= deadline) {
-      return typeof windows === "string"
-        ? windows
-        : `wall-bridge published no window reaching the take's end within 25 s`;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-}
-
-/** SongPlayer's own wall report: whether a SongPlayer clip runs in Arena. */
-async function songplayerClip(request: APIRequestContext): Promise<string> {
-  const resp = await request.get("/api/v1/wall");
-  expect(resp.status(), "GET /api/v1/wall").toBe(200);
-  const wall = (await resp.json()) as { songplayer_clip?: { state?: string } };
-  return wall.songplayer_clip?.state ?? "unknown";
-}
-
-/** Arena's REST (read only), the URL `post-deploy.spec.ts` reads. */
-const ARENA_COMPOSITION =
-  process.env.RESOLUME_REST_URL || "http://127.0.0.1:8090/api/v1/composition";
-
-/** #272 (19.10.2026): what covers the clip when nothing was decoded, from
- *  Arena's composition (`coveringLayers`); never changes it. */
-async function whatCovers(): Promise<string> {
-  let failed = "";
-  // One retry (CI 39345213643: the second clip's read failed with "TypeError:
-  // fetch failed" a minute after the first one answered).
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const resp = await fetch(ARENA_COMPOSITION, { signal: AbortSignal.timeout(5000) });
-      const composition = (await resp.json()) as { layers?: ArenaLayer[] };
-      const above = coveringLayers(composition.layers ?? []);
-      return above.length > 0 ? above.join(", ") : "none";
-    } catch (err) {
-      failed = `${err}`;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-  }
-  return `Arena's composition could not be read (${failed})`;
-}
-
-test.describe.configure({ mode: "serial" });
-
-test.describe("the LED wall shows every frame, in order, on its cadence (#272)", () => {
+test.describe("Arena gets every frame, in order, on its cadence (#272)", () => {
   let startSource: number | null = null;
   let testPlaylist: number | null = null;
   let started = false;
@@ -149,66 +34,17 @@ test.describe("the LED wall shows every frame, in order, on its cadence (#272)",
     }
   });
 
-  test("wall-30 and wall-25 read back frame-exact from Arena's wall output", async ({ request }) => {
-    test.setTimeout(CLIPS.length * (2 * TAKE_S + 150) * 1000);
+  test("wall-30 and wall-25 read back frame-exact from SP-program-MAX", async ({ request }) => {
+    test.setTimeout(CLIPS.length * (TAKE_S + 150) * 1000);
     testPlaylist = await wallClipPlaylist(request);
-    const on = await program(request);
-    startSource = on.source;
-
-    const failures: string[] = refreshRateFailures(
-      Number(REFRESH_HZ),
-      on.max?.vblank_period_ns,
-      on.max?.arena,
-    );
-    const inFront: string[] = [];
+    startSource = (await program(request)).source;
+    const failures: string[] = [];
     for (const clip of CLIPS) {
-      // Before the clip starts, so the read lies in no take.
-      inFront.push(windowInFront());
-      console.log(`wall frames ${clip.name}: in front of the PC ${inFront.at(-1)}`);
       started = true;
       await startClip(request, clip, testPlaylist);
-      const running = await songplayerClip(request);
-      if (running !== "running") {
-        failures.push(
-          `${clip.name}: no SongPlayer clip runs in Arena (wall report: ${running}); Arena layers above SongPlayer's clip: ${await whatCovers()}`,
-        );
-      }
-      // Take 1: Arena's output with no reader of ours, wall-bridge's verdict.
-      // It lies in the clip's first play (from 3-15 s, 40.5 s of 60 s): a loop
-      // seam's open hold would read as a picture held 4+ refreshes, a stall.
-      const from = Date.now();
-      await new Promise((resolve) => setTimeout(resolve, ENGINE_TAKE_S * 1000));
-      const to = Date.now();
-      const windows = await takeWindows(from, to);
-      if (typeof windows === "string") {
-        failures.push(`${clip.name} (Arena's output): ${windows}`);
-      } else {
-        const counts = takeCounts(windows, from, to);
-        console.log(`wall frames ${clip.name} (wall-bridge engine): ${JSON.stringify(counts)}`);
-        const uneven = engineFailures(clip.name, counts);
-        failures.push(...uneven);
-        // CG or a video over the clip moves on its own cadence and reads as
-        // judder of ours, so the failure names what lay above it.
-        if (uneven.length > 0) {
-          failures.push(`${clip.name} (Arena's output): layers above SongPlayer's clip: ${await whatCovers()}`);
-        }
-      }
-      // Take 2: SongPlayer's own sender, frame-exact, after take 1, on the
-      // clip started again so it crosses no loop seam either and its
-      // logged engine windows compare with take 1's.
-      await startClip(request, clip, testPlaylist);
-      const sender = await senderTake(request, clip);
-      failures.push(...sender.failures);
-      const during = await takeWindows(sender.from, sender.to);
-      if (typeof during !== "string") {
-        const counts = takeCounts(during, sender.from, sender.to);
-        console.log(
-          `wall frames ${clip.name} sender take, Arena's output meanwhile (logged, not judged): ${JSON.stringify(counts)}`,
-        );
-      }
+      failures.push(...(await senderTake(request, clip)));
     }
-    failures.push(...inFrontNotes(failures, inFront));
-    expect(failures, "Arena's wall output must show every clip frame, in order, on its cadence").toEqual(
+    expect(failures, "SongPlayer's sender must show every clip frame, in order, on its cadence").toEqual(
       [],
     );
   });

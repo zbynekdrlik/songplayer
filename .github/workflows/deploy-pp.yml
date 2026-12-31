@@ -494,7 +494,7 @@ jobs:
             scripts/prepare-e2e.ps1
           sparse-checkout-cone-mode: false
 
-      # #272: numpy and SpoutGL for e2e/post-deploy-pp-wall.spec.ts.
+      # #272: numpy and SpoutGL for e2e/post-deploy-wall-frames.spec.ts.
       - name: Prepare the wall gate's own Python (#272)
         shell: powershell
         run: |

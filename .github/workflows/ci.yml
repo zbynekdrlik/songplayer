@@ -159,9 +159,9 @@ jobs:
       - name: Install Python eval dependencies (ruff + pytest + jsonschema + requests + numpy + soundfile + pyyaml)
         run: pip install ruff==0.5.7 pytest==8.3.2 jsonschema==4.23.0 requests==2.32.3 numpy==2.1.1 soundfile==0.12.1 pyyaml==6.0.2
       - name: Lint with ruff
-        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/window_in_front.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
+        run: ruff check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
       - name: Format check with ruff
-        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/window_in_front.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
+        run: ruff format --check eval/ scripts/tests/ scripts/audio_window.py scripts/dub_worker.py scripts/dub_live_session.py scripts/dub_voice_check.py scripts/dub_loudness.py scripts/win_replace.py scripts/analyze_minidump.py scripts/stem_worker.py scripts/av_sync_check.py scripts/av_sync_drift.py scripts/av_sync_warp.py scripts/check_workflow_ps_ascii.py scripts/check_lan_dns.py scripts/rig_lease_gate.py scripts/rig_lease_hold.py scripts/pp_deploy_pick.py scripts/program_transport.py scripts/wall_clip.py scripts/wall_frames.py scripts/wall_spout.py scripts/wall_locate.py scripts/wall_analysis.py scripts/wall_spans.py scripts/mutation_shards.py scripts/cef_pin_check.py
       - name: Run pytest
         run: pytest eval/lyrics/tests -v
       - name: Run scripts pytest (#171 segment stitch / additivity, #156 minidump helpers)
@@ -2711,12 +2711,7 @@ jobs:
           SP_FFMPEG: C:\ProgramData\SongPlayer\cache\tools\ffmpeg.exe
           # #415: what records SP-program for that gate (crates/sp-recorder).
           SP_PROGRAM_RECORDER: ${{ github.workspace }}\sp-recorder\sp_program_recorder.exe
-          # #272 (e2e/post-deploy-wall-frames.spec.ts): Arena's output of the
-          # wall is judged from wall-bridge's engine windows on the box
-          # (wall-bridge#36), never read by SongPlayer: its own Spout reader
-          # made Arena about 3x more uneven (A/B/A/B/A, 18.12.2026). The
-          # reader of SP-program-MAX runs on SP_AVSYNC_PYTHON's venv.
-          SP_WALL_BRIDGE_URL: "http://127.0.0.1:8930"
+          # The wall frame gate's reader (#272) runs on SP_AVSYNC_PYTHON's venv.
           # #233 lane 3: how many enabled ASIO outputs the box must run
           # (e2e/post-deploy-audio-asio.spec.ts). SNV runs one: since
           # 31.10.2026 the native Dante output, on the same worker and gates.

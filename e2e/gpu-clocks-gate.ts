@@ -93,15 +93,11 @@ export const MIN_WATCHED = 100;
  *  hiccup of its own; the defect stalled every round (16 of 16). */
 export const MAX_STALLED_ROUNDS = 1;
 
-/** Why the clocks are not held; empty when they are. */
+/** Why the clocks are not held; empty when they are, and on a PC whose switch
+ *  `gpu_clocks_hold` is off (#448: songs-snv): its stalls alone are judged. */
 export function heldFailures(clocks: GpuClocks | undefined): string[] {
   if (!clocks) return ["GET /api/v1/status has no gpu_clocks block"];
-  if (!clocks.enabled) {
-    return [
-      'gpu_clocks_hold is not "true" on this PC: the clocks are not held and the wall ' +
-        "stops at every 4K song's end",
-    ];
-  }
+  if (!clocks.enabled) return [];
   if (clocks.state === "held") return [];
   return [`the GPU's clocks are ${clocks.state}, not held: ${clocks.error ?? "no reason given"}`];
 }

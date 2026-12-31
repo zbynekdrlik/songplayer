@@ -1,8 +1,6 @@
 /**
  * #272: one take of SongPlayer's own sender, `SP-program-MAX`, read frame by
- * frame while a wall clip plays on program. Shared by the wall frame gates of
- * SNV (`post-deploy-wall-frames.spec.ts`, its take 2) and PP
- * (`post-deploy-pp-wall.spec.ts`).
+ * frame while a wall clip plays on program (`post-deploy-wall-frames.spec.ts`).
  */
 
 import { expect, APIRequestContext } from "@playwright/test";
@@ -19,9 +17,8 @@ export const PYTHON =
 const READER = path.resolve(__dirname, "..", "scripts", "wall_frames.py");
 /** SongPlayer's own sender, the picture Arena reads. */
 const INPUT_SENDER = "SP-program-MAX";
-/** The primary display's 60.000 Hz, Arena's own rate too when it loses no
- *  refresh (`gpu-max.md`). */
-export const REFRESH_HZ = "60";
+/** The wall's rate: Arena renders 60 pictures a second. */
+const REFRESH_HZ = "60";
 /** Seconds captured per clip: ~1200 boundaries, 4× the reader's floor. */
 export const TAKE_S = 40;
 /** The clips, in order: one picture per boundary, then the #251 blend. */
@@ -38,7 +35,6 @@ export interface OnAirItem {
 
 export interface ProgramRead {
   max?: {
-    vblank_period_ns?: number | null;
     arena?: { grid: string; period_ns: number };
     send_late: number;
     coalesced: number;
@@ -119,6 +115,10 @@ function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take
       cwd: path.dirname(READER),
       timeout: (TAKE_S + 90) * 1000,
       windowsHide: true,
+      // #448: on a laptop with two graphics cards the reader must open its
+      // window on NVIDIA's, where SongPlayer's sender lies (songs-snv: on AMD's
+      // it opens no sender at all). For this process only, no Windows setting.
+      env: { ...process.env, SHIM_MCCOMPAT: "0x800000001" },
     });
     let stdout = "";
     let stderr = "";
@@ -205,34 +205,26 @@ function lateSteps(read: ProgramRead): number {
   return read.max!.send_late + read.max!.coalesced;
 }
 
-/** One frame-exact take of SongPlayer's sender on the clip now playing:
- *  its failures, and its span in ms. `ownClock`: SongPlayer's own count of late
- *  sends decides the boundaries the reader leaves open, however many (PP: its
- *  GPU keeps the reader's read-back waiting up to 22 ms, #272, 29.12.2026). */
+/** One frame-exact take of SongPlayer's sender on the clip now playing: its
+ *  failures. SongPlayer's own count of late sends decides the boundaries the
+ *  reader leaves open, however many (the GPU keeps its read-back waiting: PP up
+ *  to 22 ms, #272, 29.12.2026; songs-snv 26 ms, 1.1.2027). */
 export async function senderTake(
   request: APIRequestContext,
   clip: { name: string; fps: number },
-  ownClock = false,
-): Promise<{ failures: string[]; from: number; to: number }> {
+): Promise<string[]> {
   const before = await program(request);
   const onArenasClock = before.max?.arena?.grid === "arena";
-  const from = Date.now();
   const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
   const after = await program(request);
   const arena = after.max?.arena;
-  const late = ownClock ? lateSteps(after) - lateSteps(before) : null;
+  const late = lateSteps(after) - lateSteps(before);
   const arenaPeriodNs = onArenasClock && arena?.grid === "arena" ? arena.period_ns : null;
   console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns, late or dropped at the sender ${late}`);
   logTake(`${clip.name} sender`, input);
-  const failures = wallFramesFailures(
-    `${clip.name} sender`,
-    input.code,
-    input.report,
-    arenaPeriodNs,
-    late,
-  );
-  if (ownClock) {
-    failures.push(...landedLateFailures(`${clip.name} sender`, Number(REFRESH_HZ), after.max!));
-  }
-  return { failures, from, to: Date.now() };
+  const label = `${clip.name} sender`;
+  return [
+    ...wallFramesFailures(label, input.code, input.report, arenaPeriodNs, late),
+    ...landedLateFailures(label, Number(REFRESH_HZ), after.max!),
+  ];
 }

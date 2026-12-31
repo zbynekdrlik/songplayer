@@ -44,6 +44,9 @@ export default defineConfig({
         "**/post-deploy-owner-path.spec.ts",
         "**/post-deploy-screen-share.spec.ts",
         "**/post-deploy-pp*.spec.ts",
+        // #448: the Windows and network settings of songs-snv are dasio's, not
+        // the production profile this gate checks. It runs at PP.
+        "**/post-deploy-environment.spec.ts",
       ],
     },
     // The #178 live preview <video> must decode real H.264/AAC on the box.

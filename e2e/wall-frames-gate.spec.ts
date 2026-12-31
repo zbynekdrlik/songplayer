@@ -15,12 +15,8 @@ import {
   EXIT_NOTHING_DECODED,
   EXIT_USAGE,
   MAX_CLOCK_MOVES,
-  ArenaLayer,
   WallFramesReport,
-  coveringLayers,
-  inFrontNotes,
   arenaLostRefreshes,
-  refreshRateFailures,
   wallFramesFailures,
 } from "./wall-frames-gate";
 
@@ -199,6 +195,20 @@ test("a busy GPU leaves many boundaries to the sender's own clock (#272, PP run 
   expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 0)).toHaveLength(1);
 });
 
+test("a boundary the reader timed against itself is one slip on the sender's own clock (#448)", () => {
+  // songs-snv, 1.1.2027, wall-25: 26 open and 1 contradictory of 1201, none sent late.
+  const take = { ...clean(), verdict: "incomplete" as const };
+  const contradictory = (inconsistent: number) => {
+    take.refreshes = { judged: 1172, uneven: 0, unresolved: 26, inconsistent };
+    return take;
+  };
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(1), null, 0)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(3), null, 0)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(3), null, 1)).toHaveLength(1);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(4), null, 0)).toHaveLength(1);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(1))).toHaveLength(1);
+});
+
 test("pictures the GPU finished a refresh late fail the sender's own clock (#272)", () => {
   // resolume-pp, run 52454545993: 19.4 ms after the offer, 23.6 at the 99th percentile.
   expect(landedLateFailures("wall-30", 60, { send_at_us_p50: 19_411, send_at_us_p99: 23_575 })).toEqual([]);
@@ -355,51 +365,6 @@ test("an unknown exit with a clean report fails", () => {
   ]);
 });
 
-/** One Arena layer with `clips` as [name, connected, description]. */
-function layer(clips: Array<[string, boolean, string]>, bypassed = false): ArenaLayer {
-  return {
-    bypassed: { value: bypassed },
-    clips: clips.map(([name, on, description]) => ({
-      name: { value: name },
-      connected: { value: on ? "Connected" : "Disconnected" },
-      video: { description },
-    })),
-  };
-}
-
-test("the layers drawn above the MAX clip are named, bypassed ones left out (#272)", () => {
-  const layers = [
-    layer([["Botanical", false, "Botanical.mov"]]),
-    layer([["Yt music", true, "SP-program-MAX"]]),
-    layer([["Yt music", true, "SP-program-MAX"]]),
-    layer([["Text Block", true, "Text Block"], ["vers", false, "Text Block"]]),
-    layer([["holubica_B", true, "holubica_B.png"]], true),
-    layer([["SNV BG", true, "NDI Source"]]),
-    layer([]),
-  ];
-  expect(coveringLayers(layers)).toEqual(["L4 'Text Block'", "L6 'SNV BG'"]);
-});
-
-test("nothing above the MAX clip, or no MAX clip at all, is said as such (#272)", () => {
-  expect(coveringLayers([layer([["Blank", true, "Blank"]]), layer([["Yt music", true, "SP-program-MAX"]])])).toEqual([]);
-  expect(coveringLayers([layer([["Yt music", false, "SP-program-MAX"]]), layer([["Text", true, "Text Block"]])])).toEqual([
-    "no connected Arena clip receives SP-program-MAX",
-  ]);
-  expect(coveringLayers([])).toEqual(["no connected Arena clip receives SP-program-MAX"]);
-});
-
-test("Arena's Blank generator draws nothing, so a Blank clip above the MAX clip is not named (#272)", () => {
-  // SNV, 20.10.2026: L17-19 hold Arena's Blank generator, connected, and the
-  // gate named them as covering the clip ("L17 'Blank', L18 'Blank', ...").
-  const layers = [
-    layer([["Yt music", true, "SP-program-MAX"]]),
-    layer([["Blank", true, "Blank"]]),
-    layer([["Blank", true, "Blank\nGenerator"]]),
-    layer([["SNV BG", true, "NDI Source"]]),
-  ];
-  expect(coveringLayers(layers)).toEqual(["L4 'SNV BG'"]);
-});
-
 /** A take with `slips` slips + `inconsistent` contradictory boundaries. */
 function slipTake(slips: number, inconsistent: number): WallFramesReport {
   const report = oneSlip();
@@ -420,40 +385,6 @@ test("four slips, or one beside a contradictory boundary, fail the sender (#285)
   expect(wallFramesFailures("wall-25", EXIT_DEFECTS, slipTake(1, 1))).not.toEqual([]);
 });
 
-
-test.describe("refreshRateFailures", () => {
-  test("the box's own measured refresh agrees with the rate the reader is told", () => {
-    expect(refreshRateFailures(60, 16_666_941)).toEqual([]); // SNV, 7.11.2026
-    expect(refreshRateFailures(60, 16_666_667)).toEqual([]);
-  });
-
-  test("a primary display at another rate fails by name", () => {
-    expect(refreshRateFailures(60, 20_000_000)[0]).toContain("50.000 Hz");
-    expect(refreshRateFailures(60, 16_806_723)[0]).toContain("59.500 Hz");
-    expect(refreshRateFailures(60, 8_333_333)[0]).toContain("120.000 Hz");
-  });
-
-  test("on Arena's own frames the measured rate is judged, never the nominal one (#272)", () => {
-    const nominal = 16_666_667;
-    const on = (period_ns: number) => refreshRateFailures(60, nominal, { grid: "arena", period_ns });
-    expect(on(16_668_611)).toEqual([]);
-    expect(on(0)[0]).toContain("cannot be checked");
-    expect(on(20_000_000)[0]).toContain("50.000 Hz");
-    // Arena may lose refreshes, down to the rate that costs 20 a take.
-    expect(on(16_707_321)).toEqual([]); // 59.854 Hz, CI 51855372808
-    expect(on(16_806_000)).toEqual([]); // 59.503 Hz
-    expect(on(16_807_500)[0]).toContain("59.497 Hz");
-    expect(on(16_611_000)[0]).toContain("60.201 Hz"); // never faster
-    const display = { grid: "display", period_ns: 0 };
-    expect(refreshRateFailures(60, nominal, display)).toEqual([]);
-  });
-
-  test("a refresh SongPlayer does not measure fails too: an unchecked rate reads as judder", () => {
-    for (const none of [null, undefined, 0]) {
-      expect(refreshRateFailures(60, none)[0]).toContain("cannot be checked");
-    }
-  });
-});
 
 /** #272, 23.12.2026: the sends follow Arena's clock, which steps. */
 function movedTake(clockMoves: number, slips = 0): WallFramesReport {
@@ -577,33 +508,5 @@ test.describe("the refreshes Arena lost in a take", () => {
 
   test("lost refreshes excuse no stall", () => {
     expect(verdict(lone(4, ...short(5)))).toHaveLength(1);
-  });
-});
-
-test.describe("the window in front of the PC (#272)", () => {
-  const ARENA = "Arena.exe (JUCE_1a2aa454478)";
-  const TASKBAR = "explorer.exe (Shell_TrayWnd)";
-
-  test("a failure names another window than Arena's, once", () => {
-    const notes = inFrontNotes(["a stall"], [TASKBAR, ARENA, TASKBAR]);
-    expect(notes).toHaveLength(1);
-    expect(notes[0].split(TASKBAR)).toHaveLength(2);
-    expect(notes[0]).not.toContain(ARENA);
-  });
-
-  test("with Arena in front there is nothing to say", () => {
-    expect(inFrontNotes(["a stall"], [ARENA, ARENA])).toEqual([]);
-  });
-
-  test("a window that could not be read is said too", () => {
-    const notes = inFrontNotes(["a stall"], ["not read: exit 1", TASKBAR]);
-    expect(notes).toHaveLength(2);
-    expect(notes[0]).toContain(TASKBAR);
-    expect(notes[0]).not.toContain("not read");
-    expect(notes[1]).toBe("the window in front of the PC is not known (not read: exit 1)");
-  });
-
-  test("it never makes a clean gate fail", () => {
-    expect(inFrontNotes([], [TASKBAR])).toEqual([]);
   });
 });

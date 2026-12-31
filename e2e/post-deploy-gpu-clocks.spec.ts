@@ -12,8 +12,8 @@
  * playlist that is off program and does not play, then is paused, and for
  * 5 s MAX's late steps are read (`max.late_events`). A step 20 ms late in
  * two of the three rounds fails the gate; a single one is logged with its
- * time. The clocks must read `held` while it plays (the setting
- * `gpu_clocks_hold` is OFF unless `true`, stored on resolume-snv), and a
+ * time. Where the setting `gpu_clocks_hold` is on, the clocks must read `held`
+ * while it plays; where it is off the stalls alone are judged (#448), and a
  * song that fell back to software makes its round fail. A PC with no such
  * song fails by name, never skips. The decisions are `gpu-clocks-gate.ts`'s,
  * unit-tested in the mock suite.
