@@ -439,9 +439,7 @@ def test_a_box_scoped_lease_url_is_accepted():
     assert gate_mod.is_http_url(
         "http://10.77.9.200:8890/rig-lease.json?resources=songs-snv"
     )
-    assert gate_mod.is_http_url(
-        "http://dev1:8890/rig-lease.json?resources=songs-snv"
-    )
+    assert gate_mod.is_http_url("http://dev1:8890/rig-lease.json?resources=songs-snv")
 
 
 def test_every_ci_lease_wait_asks_the_songs_snv_view():

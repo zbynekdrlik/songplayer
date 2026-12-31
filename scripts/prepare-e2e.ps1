@@ -1,11 +1,12 @@
 # Makes the post-deploy suite's folder (the current one, e2e) ready to run:
-# its packages, bundled Chromium and Microsoft Edge. Used by ci.yml (SNV) and
-# deploy-pp.yml (PP).
-#
-# The specs with a live preview <video> run in Edge, since bundled Chromium has
-# no H.264/AAC. The PC's own Edge is used and only a missing one is installed:
+# its packages, bundled Chromium and a browser with H.264/AAC, which bundled
+# Chromium lacks and the specs with a live preview <video> need: Edge at PP
+# (deploy-pp.yml), the PC's own Chrome at SNV (ci.yml `-Browser chrome`:
+# songs-snv has no Edge and gets none, #448).
+# The PC's own Edge is used and only a missing one is installed:
 # with CI=true "playwright install msedge" downloads and installs Edge again on
 # every run, and on 25.12.2026 a failed download stopped the whole suite.
+param([ValidateSet("msedge", "chrome")][string]$Browser = "msedge")
 $ErrorActionPreference = "Stop"
 
 function Invoke-Checked([string]$what, [scriptblock]$command, [int]$lines) {
@@ -20,6 +21,16 @@ function Invoke-Checked([string]$what, [scriptblock]$command, [int]$lines) {
 
 Invoke-Checked "npm ci" { npm ci } 5
 Invoke-Checked "npx playwright install chromium" { npx playwright install chromium } 3
+
+if ($Browser -eq "chrome") {
+  $chrome = "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe"
+  if (-not (Test-Path -LiteralPath $chrome)) {
+    Write-Host "FAIL: no Google Chrome on this PC ($chrome) for the preview specs"
+    exit 1
+  }
+  Write-Host "Google Chrome for the preview specs: $chrome"
+  exit 0
+}
 
 # The places Playwright's msedge channel looks for msedge.exe.
 $edge = @(

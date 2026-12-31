@@ -5,8 +5,8 @@
  *
  * It runs against the REAL deployed SongPlayer, so it must decode real H.264/AAC
  * — which Playwright's bundled Chromium cannot. It therefore runs ONLY under the
- * `edge` project in `post-deploy.config.ts` (channel 'msedge' — Edge is always
- * present on the Windows box and carries the proprietary codecs); the default
+ * `chrome` project in `post-deploy.config.ts` (Google Chrome on the box carries
+ * the proprietary codecs); the default
  * `chromium` project ignores this file.
  *
  * It does NOT drive OBS at all (safest for the shared live wall — no scene

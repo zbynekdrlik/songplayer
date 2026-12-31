@@ -50,14 +50,14 @@ export default defineConfig({
       ],
     },
     // The #178 live preview <video> must decode real H.264/AAC on the box.
-    // Edge is always present on the Windows runner and carries the proprietary
-    // codecs. Runs ONLY the two preview specs: post-deploy-preview.spec.ts and
+    // Google Chrome (#448: songs-snv has it, and no Edge) carries the
+    // proprietary codecs. Runs ONLY the two preview specs: post-deploy-preview.spec.ts and
     // the #184 round-G2 owner-path acceptance (post-deploy-owner-path.spec.ts —
     // it listens to the preview audio, so it needs the codecs too).
     {
-      name: "edge",
-      use: { browserName: "chromium", channel: "msedge" },
-      // #360: the screen share gate needs Edge's H.264 encoder too.
+      name: "chrome",
+      use: { browserName: "chromium", channel: "chrome" },
+      // #360: the screen share gate needs Chrome's H.264 encoder too.
       testMatch: [
         "**/post-deploy-preview.spec.ts",
         "**/post-deploy-owner-path.spec.ts",

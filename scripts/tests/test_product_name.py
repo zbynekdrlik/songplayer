@@ -227,7 +227,7 @@ def test_snv_never_touches_the_old_task_before_mediaplayer_is_installed():
     deploy = _job(_ci(), "deploy-resolume", "e2e-resolume")
     install = _code(_step(deploy, "Deploy SongPlayer"))
     assert (
-        '$p = Start-Process -FilePath $installer.FullName '
+        "$p = Start-Process -FilePath $installer.FullName "
         '-ArgumentList "/S /D=E:\\SongPlayer\\app" -Wait -PassThru' in install
     )
     assert (

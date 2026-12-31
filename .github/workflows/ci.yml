@@ -2725,7 +2725,7 @@ jobs:
           # It includes the #147 gate: a recording of SP-program compared
           # with the original sidecars (|A/V| <= 40 ms, zero dropouts).
           Set-Location $env:GITHUB_WORKSPACE\e2e
-          & "$env:GITHUB_WORKSPACE\scripts\prepare-e2e.ps1"
+          & "$env:GITHUB_WORKSPACE\scripts\prepare-e2e.ps1" -Browser chrome
           if ($LASTEXITCODE -ne 0) {
             Write-Error "FAIL: the suite could not be prepared (scripts/prepare-e2e.ps1 names the step above)"
             exit 1

@@ -381,9 +381,11 @@ def test_pp_runs_its_preview_gate_in_edge_and_never_reinstalls_edge():
     assert 'channel: "msedge"' in edge, edge
     assert 'testMatch: ["**/post-deploy-pp-preview.spec.ts"]' in edge, edge
     # SNV's suite never runs it: its chromium project ignores post-deploy-pp*
-    # and its edge project names only SNV's two preview specs.
+    # and its chrome project names only SNV's own preview specs.
     snv = (_REPO / "e2e" / "post-deploy.config.ts").read_text(encoding="utf-8")
     assert "post-deploy-pp-preview" not in snv
+    # #448: songs-snv has Chrome and no Edge, and none is installed there.
+    assert 'channel: "chrome"' in snv and "msedge" not in snv
     # Both suites are prepared by one script, PP's from the workflow's commit.
     ci = (_REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     for text, name, script in (
@@ -395,13 +397,15 @@ def test_pp_runs_its_preview_gate_in_edge_and_never_reinstalls_edge():
         assert call < step.index("npx playwright test"), step
         assert "playwright install" not in step, step
     assert "            scripts/prepare-e2e.ps1\n" in _deploy_pp()
+    assert 'prepare-e2e.ps1" -Browser chrome' in ci
+    assert "-Browser" not in _deploy_pp()
     # It takes the Edge the PC has and installs it only when it is missing:
     # with CI=true `playwright install msedge` re-installs Edge every run
     # (25.12.2026: its download failed at SNV, and no spec ran).
     script = (_REPO / "scripts" / "prepare-e2e.ps1").read_text(encoding="utf-8")
     code = "\n".join(x for x in script.splitlines() if not x.startswith("#"))
     install = code.index("playwright install msedge")
-    looked = code.index("Test-Path -LiteralPath")
+    looked = code.index("Test-Path -LiteralPath $_")
     assert looked < code.index("} else {") < install, code
     assert code.count("playwright install msedge }") == 1, code
 
