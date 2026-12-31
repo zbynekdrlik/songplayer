@@ -185,6 +185,17 @@ fn a_half_written_frame_waits_for_its_other_half() {
     assert_eq!(counts.consumed.load(Ordering::Relaxed), 4);
 }
 
+/// #448: SongPlayer is its PC's main audio. On a PC whose MMCSS service is
+/// off (every dasio PC, songs-snv 31.12.2026: `scheduling: refused`, 189
+/// blocks lost in a running song) only this lifts the media threads above
+/// ordinary programs.
+#[test]
+fn the_device_is_its_pcs_main_audio() {
+    let config = params(Path::new("x"), Ipv4Addr::LOCALHOST).config();
+    assert!(config == config.clone().main_audio(true));
+    assert!(config != config.clone().main_audio(false));
+}
+
 /// dstack's numbers for program audio: a 15 ms budget for the whole TX
 /// path (dlink v0.6.28+), block 128, the device's latency and margin as
 /// dlink's own `Config::split` sizes them.
