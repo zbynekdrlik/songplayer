@@ -6,7 +6,7 @@
 //! Dante media clock.
 //!
 //! Two TX channels on dlink's defaults: 24-bit, block 128, a 15 ms budget, a
-//! pump margin of 2/5 of the budget, no real-time setup. The worker writes the
+//! pump margin of 2/5 of the budget, its PC's main audio (#448). The worker writes the
 //! program's 48 kHz; the device runs at the network's rate and dlink converts
 //! on the device's clock (`Config::network_rate`, #285 step 2, dstack #90).
 //! The stack pulls and never stretches time; the servo keeps the ring's fill.
@@ -176,6 +176,9 @@ impl DanteParams {
             .tx(["01", "02"])
             .sample_rate(self.rate)
             .network_rate(self.network_rate)
+            // #448: where MMCSS is off (every dasio PC) only this lifts the
+            // media threads above Arena and the other programs.
+            .main_audio(true)
             .product("New Level", "SongPlayer");
         // #334: the entry's Dante latency P is dlink's network latency (its
         // 1 ms) + the receive buffer.
