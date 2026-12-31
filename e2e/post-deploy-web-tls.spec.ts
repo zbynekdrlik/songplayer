@@ -1,8 +1,8 @@
 /**
  * Post-deploy gate (#404): the node's own HTTPS on :443, as the box is set.
  *
- * Read-only. `web_tls_name` empty (the default) → HTTPS must be off and
- * nothing may listen on :443. A name set → the box's :443 itself is asked, with
+ * Read-only. `web_tls_name` empty (the default) → SongPlayer's HTTPS must be
+ * off (:443 may be another program's, wall-songs' on songs-snv). A name set → the box's :443 itself is asked, with
  * the name as SNI and Host (so neither the LAN's DNS nor the Cloudflare tunnel
  * can answer for it): the certificate it presents, and `/api/v1/status` over
  * https. Polls ≤ 90 s after the restart. The verdict is `web-tls-gate.ts`;

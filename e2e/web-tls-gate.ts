@@ -5,8 +5,8 @@
  *
  * The box's own `web_tls_name` decides what must hold:
  *
- * - **empty:** HTTPS is off — `web_tls.state` is `off` and nothing accepts on
- *   :443 (nothing may be bound while no name is set);
+ * - **empty:** SongPlayer's HTTPS is off: `web_tls.state` is `off` and it
+ *   listens on nothing (:443 may be another program's, #448);
  * - **set:** `web_tls.state` is `serving` for that very name with no
  *   `last_error` (a certificate that could not be stored is served, but the
  *   next start has none), the certificate
@@ -100,7 +100,6 @@ export function webTlsFailures(read: WebTlsRead, nowMs: number): string[] {
       failures.push(`web_tls_name is empty, but web_tls.state is ${shown.state}`);
     }
     if (shown.listening) failures.push("web_tls_name is empty, but web_tls.listening is true");
-    if (read.accepts) failures.push("web_tls_name is empty, but something accepts on :443");
     return failures;
   }
   const name = read.configured;
