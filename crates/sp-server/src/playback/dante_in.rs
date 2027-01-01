@@ -20,7 +20,7 @@ use crate::playback::ndi_item::LiveNdi;
 use crate::playback::vban_packet::{VBAN_CHANNELS, VBAN_SAMPLE_RATE_HZ};
 
 /// The receive channels' names, as Dante Controller shows them.
-pub const CHANNELS: [&str; 2] = ["Music L", "Music R"];
+pub const CHANNELS: [&str; 2] = ["MUSIC L", "MUSIC R"];
 /// The ring: 200 ms of stereo.
 const RING: usize = 19_200;
 /// So often the thread takes what came.

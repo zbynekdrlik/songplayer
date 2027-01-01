@@ -392,7 +392,7 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   socket for all its items: a paused item keeps its place there, and a socket
   of its own would leave the item on program silent.
 - With `dante` (#449) its sound is what arrives on the Dante device's receive
-  channels `Music L` / `Music R` (`playback/dante_in.rs`): dstack's Windows
+  channels `MUSIC L` / `MUSIC R` (`playback/dante_in.rs`): dstack's Windows
   output "Speakers (dsend)", or whatever dcontroller patches there. Never rename
   them or the TX `01` / `02`: the patches go by name. An unpatched channel gives
   zeros, so "neprichádza" is read from the channel's status, not from its sound.

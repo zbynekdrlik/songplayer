@@ -209,7 +209,7 @@ fn the_device_is_two_tx_two_rx_on_dlinks_defaults_at_the_network_rate() {
     assert_eq!(cfg.name, "SongPlayer-test");
     // #449: the desk is subscribed to the TX names; the RX have their own.
     let rx: Vec<_> = cfg.rx.iter().map(|ch| ch.to_string()).collect();
-    assert_eq!(rx, ["Music L", "Music R"]);
+    assert_eq!(rx, ["MUSIC L", "MUSIC R"]);
     assert_eq!(cfg.tx.len(), 2);
     // The device runs at the network's rate; the app writes the program's.
     assert_eq!(cfg.sample_rate, 96_000);
