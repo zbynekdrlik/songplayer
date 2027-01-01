@@ -197,6 +197,7 @@ fn mmcss_reads_its_values_and_says_why_one_cannot_be() {
     assert_eq!(
         mmcss(&pp(), &mut errors),
         MmcssFacts {
+            service_off: false,
             system_responsiveness: Reading::Value(0),
             network_throttling_index: Reading::Value(u32::MAX),
             pro_audio_priority: Reading::Value(6),
@@ -212,6 +213,7 @@ fn mmcss_reads_its_values_and_says_why_one_cannot_be() {
     assert_eq!(
         mmcss(&reg, &mut errors),
         MmcssFacts {
+            service_off: false,
             system_responsiveness: Reading::Unread,
             network_throttling_index: Reading::Unread,
             pro_audio_priority: Reading::Absent,
@@ -300,6 +302,7 @@ fn pp_s_profile_reads_as_its_facts_and_holds() {
             drivers_excluded: Some(true),
             store_auto_updates_off: Some(true),
             mmcss: MmcssFacts {
+                service_off: false,
                 system_responsiveness: Reading::Value(0),
                 network_throttling_index: Reading::Value(u32::MAX),
                 pro_audio_priority: Reading::Value(6),
