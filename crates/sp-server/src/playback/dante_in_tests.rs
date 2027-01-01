@@ -124,3 +124,8 @@ fn a_subscribed_channel_that_waits_receives_nothing() {
     ]));
     assert!(!DanteIn::default().receives(), "no device runs");
 }
+
+#[test]
+fn the_device_and_the_items_share_one_input() {
+    assert!(Arc::ptr_eq(global(), global()));
+}
