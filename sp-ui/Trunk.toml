@@ -1,6 +1,9 @@
 [build]
 target = "index.html"
 dist = "../dist"
+# #448: the page and its files come from one server; a hash on the preload and
+# none on the import is an error in Chromium (e2e/page-integrity.spec.ts).
+no_sri = true
 
 [watch]
 watch = ["src", "index.html", "style.css"]
