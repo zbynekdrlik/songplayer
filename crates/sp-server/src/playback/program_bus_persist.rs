@@ -50,7 +50,11 @@ async fn restored_sound(pool: &SqlitePool) -> Option<i64> {
         .await
         .inspect_err(|e| warn!(%e, "program bus: reading the persisted sound failed"))
         .ok()??;
-    let pid = raw.trim().parse::<i64>().ok().filter(|&pid| pid > 0)?;
+    let pid = raw
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|pid| !pid.is_negative())?;
     crate::playback::scene_catalog::scene_of_source(pool, pid)
         .await
         .map(|_| pid)
