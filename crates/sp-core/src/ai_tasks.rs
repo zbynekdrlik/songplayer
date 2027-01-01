@@ -27,6 +27,12 @@ pub const OPENROUTER_API_URL: &str = "https://openrouter.ai/api/v1";
 /// The OpenRouter key's setting (a secret: masked by its `_key` suffix).
 pub const SETTING_OPENROUTER_API_KEY: &str = "openrouter_api_key";
 
+/// The purpose of a check after a deploy (#454, [`AiTask::purpose`]).
+pub const PURPOSE_DEPLOY_CHECK: &str = "deploy_check";
+
+/// The purpose of a blind comparison of models.
+pub const PURPOSE_COMPARISON: &str = "model_comparison";
+
 /// The text AI tasks (#321), in the order Nastavenia lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AiTask {
@@ -58,6 +64,19 @@ impl AiTask {
             Self::Description => "description",
             Self::Cleanup => "cleanup",
             Self::Spotify => "spotify",
+        }
+    }
+
+    /// What a call of the task is for, as the owner's page of costs shows it
+    /// (#454): the request's `user` and the log line of its price.
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::Translate => "song_translation",
+            Self::Register => "lyrics_register",
+            Self::Metadata => "song_metadata",
+            Self::Description => "lyrics_from_description",
+            Self::Cleanup => "lyrics_cleanup",
+            Self::Spotify => "spotify_search",
         }
     }
 

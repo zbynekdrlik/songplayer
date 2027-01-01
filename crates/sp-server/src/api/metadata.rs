@@ -128,7 +128,7 @@ async fn probe_one(
     limit: Duration,
 ) -> ProbeOutcome {
     let started = Instant::now();
-    let result = tokio::time::timeout(limit, provider.extract(youtube_id, title)).await;
+    let result = tokio::time::timeout(limit, provider.check(youtube_id, title)).await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let name = provider.name().to_string();
     let error = match result {

@@ -37,6 +37,23 @@ fn every_task_has_a_slovak_label_of_its_own() {
     );
 }
 
+/// #454: fixed words, by which the costs are grouped.
+#[test]
+fn every_task_says_what_it_costs_for() {
+    let words: Vec<&str> = AiTask::ALL.into_iter().map(AiTask::purpose).collect();
+    assert_eq!(
+        words,
+        vec![
+            "song_translation",
+            "lyrics_register",
+            "song_metadata",
+            "lyrics_from_description",
+            "lyrics_cleanup",
+            "spotify_search",
+        ]
+    );
+}
+
 #[test]
 fn a_blank_model_is_the_newest_gemini() {
     assert_eq!(DEFAULT_OPENROUTER_MODEL, "google/gemini-4-hydrogen");

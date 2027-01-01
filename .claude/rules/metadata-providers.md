@@ -171,8 +171,8 @@ answered correctly), and nothing ever ran the real providers.
     (`a_correction_made_during_the_download_names_the_fresh_pair`).
     `process_next` needs yt-dlp, so its calls are pinned by its source
     (`manual_tests.rs::the_download_worker_takes_the_title_from_download_title`).
-- `POST /api/v1/metadata/probe {youtube_id, title}` runs EACH provider on its
-  own (concurrently, each bounded by `PROBE_TIMEOUT` = 180 s, below the spec's
+- `POST /api/v1/metadata/probe {youtube_id, title}` runs EACH provider's `check` (its
+  `extract`, for less where it can, #454) on its own (concurrently, each bounded by `PROBE_TIMEOUT` = 180 s, below the spec's
   220 s so a hung provider fails the gate WITH its name), returns each
   outcome, writes nothing. 400 on an empty id / title or one over 64 / 500
   characters (refused before it is logged or sent to the paid providers); a

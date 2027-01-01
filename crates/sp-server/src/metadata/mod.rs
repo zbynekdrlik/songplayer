@@ -38,6 +38,12 @@ pub trait MetadataProvider: Send + Sync {
     /// Try to extract metadata for the given video.
     async fn extract(&self, video_id: &str, title: &str) -> Result<VideoMetadata, MetadataError>;
 
+    /// [`Self::extract`] as a check after a deploy: for less, where the
+    /// provider can (#454).
+    async fn check(&self, video_id: &str, title: &str) -> Result<VideoMetadata, MetadataError> {
+        self.extract(video_id, title).await
+    }
+
     /// Human-readable provider name (for logging).
     fn name(&self) -> &str;
 }

@@ -10,13 +10,13 @@ const KEY: &str = "example-openrouter-key-for-tests";
 
 fn ask<'a>(system: &'a str, user: &'a str) -> Ask<'a> {
     Ask {
-        purpose: "translate",
-        key: KEY,
+        purpose: "song_translation",
         model: "google/gemini-4-hydrogen",
         system,
         user,
         max_tokens: 64,
         timeout: Duration::from_secs(10),
+        effort: None,
     }
 }
 
@@ -48,14 +48,15 @@ async fn a_completion_sends_the_tasks_prompt_with_the_key_and_reads_the_text() {
                 {"role": "user", "content": "hello"}
             ],
             "temperature": 0.1,
-            "max_tokens": 64
+            "max_tokens": 64,
+            "user": "song_translation"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(answer("ahoj")))
         .expect(1)
         .mount(&server)
         .await;
     let got = client(&server)
-        .complete(&ask("sys", "hello"))
+        .complete(KEY, &ask("sys", "hello"))
         .await
         .unwrap();
     assert_eq!(
@@ -78,13 +79,17 @@ async fn an_empty_system_prompt_sends_the_users_message_alone() {
             "model": "google/gemini-4-hydrogen",
             "messages": [{"role": "user", "content": "only"}],
             "temperature": 0.1,
-            "max_tokens": 64
+            "max_tokens": 64,
+            "user": "song_translation"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(answer("x")))
         .expect(1)
         .mount(&server)
         .await;
-    let got = client(&server).complete(&ask("", "only")).await.unwrap();
+    let got = client(&server)
+        .complete(KEY, &ask("", "only"))
+        .await
+        .unwrap();
     assert_eq!(got.text, "x");
 }
 
@@ -101,7 +106,7 @@ async fn a_refusal_the_policy_retries_is_asked_again() {
         .respond_with(ResponseTemplate::new(200).set_body_json(answer("again")))
         .mount(&server)
         .await;
-    let got = client(&server).complete(&ask("", "q")).await.unwrap();
+    let got = client(&server).complete(KEY, &ask("", "q")).await.unwrap();
     assert_eq!(got.text, "again");
 }
 
@@ -116,7 +121,7 @@ async fn a_call_refused_every_time_gives_up_after_its_retries() {
         .mount(&server)
         .await;
     let err = client(&server)
-        .complete(&ask("", "q"))
+        .complete(KEY, &ask("", "q"))
         .await
         .unwrap_err()
         .to_string();
@@ -137,7 +142,7 @@ async fn a_refused_key_fails_at_once_and_never_names_the_key() {
         .mount(&server)
         .await;
     let err = client(&server)
-        .complete(&ask("", "q"))
+        .complete(KEY, &ask("", "q"))
         .await
         .unwrap_err()
         .to_string();
@@ -158,7 +163,10 @@ async fn a_moderation_refusal_is_a_content_filter_refusal() {
         .expect(1)
         .mount(&server)
         .await;
-    let err = client(&server).complete(&ask("", "q")).await.unwrap_err();
+    let err = client(&server)
+        .complete(KEY, &ask("", "q"))
+        .await
+        .unwrap_err();
     assert!(crate::ai::retry::content_filtered(&err));
     let text = format!("{err:#}");
     assert!(!text.contains(KEY));
@@ -194,7 +202,7 @@ async fn an_answer_with_no_text_is_an_error() {
         .mount(&server)
         .await;
     let err = client(&server)
-        .complete(&ask("", "q"))
+        .complete(KEY, &ask("", "q"))
         .await
         .unwrap_err()
         .to_string();
@@ -246,7 +254,7 @@ async fn an_answer_with_no_text_is_asked_again() {
         .respond_with(ResponseTemplate::new(200).set_body_json(answer("druhý pokus")))
         .mount(&server)
         .await;
-    let got = client(&server).complete(&ask("", "q")).await.unwrap();
+    let got = client(&server).complete(KEY, &ask("", "q")).await.unwrap();
     assert_eq!(got.text, "druhý pokus");
 }
 
@@ -263,7 +271,7 @@ async fn an_answer_with_no_text_every_time_fails_naming_the_model_not_the_key() 
         .mount(&server)
         .await;
     let err = client(&server)
-        .complete(&ask("", "q"))
+        .complete(KEY, &ask("", "q"))
         .await
         .unwrap_err()
         .to_string();
@@ -298,14 +306,14 @@ async fn every_answered_call_logs_what_it_cost_and_what_for() {
     let cap = crate::test_log::Captured::default();
     let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
     let client = client(&server);
-    client.complete(&ask("", "q")).await.unwrap();
-    client.complete(&ask("", "q")).await.unwrap();
+    client.complete(KEY, &ask("", "q")).await.unwrap();
+    client.complete(KEY, &ask("", "q")).await.unwrap();
     let lines = cap.lines_with("openrouter: paid call");
     assert_eq!(lines.iter().filter(|l| l.contains("INFO")).count(), 3);
     for (line, cost) in lines.iter().zip(["cost_usd=0.00025", "cost_usd=0.0005"]) {
         for part in [
             cost,
-            "translate",
+            "song_translation",
             "prompt_tokens=210",
             "completion_tokens=35",
         ] {
@@ -331,7 +339,7 @@ async fn an_empty_count_leaves_the_price_and_the_question_stays_out_of_the_log()
     let cap = crate::test_log::Captured::default();
     let _log = tracing::subscriber::set_default(crate::test_log::capturing(&cap));
     let asked = ask("tajny pokyn", "tajna piesen");
-    client(&server).complete(&asked).await.unwrap();
+    client(&server).complete(KEY, &asked).await.unwrap();
     let lines = cap.lines_with("openrouter: paid call");
     assert_eq!(lines.len(), 1);
     for part in ["cost_usd=0.0005", "prompt_tokens=210"] {

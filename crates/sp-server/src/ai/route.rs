@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
-use sp_core::ai_tasks::{AiTask, SETTING_OPENROUTER_API_KEY, openrouter_model};
+use sp_core::ai_tasks::{
+    AiTask, PURPOSE_DEPLOY_CHECK, SETTING_OPENROUTER_API_KEY, openrouter_model,
+};
 use sqlx::SqlitePool;
 use tracing::warn;
 
@@ -28,6 +30,16 @@ use crate::ai::openrouter::{Ask, Completion};
 
 /// The most a task's completion may write.
 pub const MAX_TOKENS: u32 = 32_000;
+
+/// The most a check after a deploy may write, its thinking included.
+pub const CHECK_MAX_TOKENS: u32 = 1_000;
+
+/// An answer as JSON, its markdown fences stripped.
+fn json_of<T: DeserializeOwned>(raw: &str) -> Result<T> {
+    let cleaned = strip_markdown_fences(raw);
+    serde_json::from_str(&cleaned)
+        .with_context(|| format!("failed to parse LLM response as JSON: {cleaned}"))
+}
 
 /// The OpenRouter model of `task`, read from the database now. A failed read
 /// WARNs and sends the default model.
@@ -72,7 +84,16 @@ impl AiClient {
         user: &str,
         timeout_secs: u64,
     ) -> Result<String> {
-        self.openrouter_chat(task.as_str(), model, system, user, timeout_secs, MAX_TOKENS)
+        let ask = Ask {
+            purpose: task.purpose(),
+            model,
+            system,
+            user,
+            max_tokens: MAX_TOKENS,
+            timeout: Duration::from_secs(timeout_secs),
+            effort: None,
+        };
+        self.openrouter_chat(&ask)
             .await
             .map(|c| c.text)
             .with_context(|| format!("{} via OpenRouter ({model})", task.as_str()))
@@ -85,24 +106,36 @@ impl AiClient {
         system: &str,
         user: &str,
     ) -> Result<T> {
-        let raw = self.chat_for(task, system, user, 300).await?;
-        let cleaned = strip_markdown_fences(&raw);
-        serde_json::from_str(&cleaned)
-            .with_context(|| format!("failed to parse LLM response as JSON: {cleaned}"))
+        json_of(&self.chat_for(task, system, user, 300).await?)
     }
 
-    /// One OpenRouter completion with `model`: refused (nothing sent) while
-    /// paid AI is off or with no key. `purpose` names it in the log line of
-    /// its price (#352).
-    pub async fn openrouter_chat(
+    /// [`Self::chat_json_for`] as a check after a deploy (#454): the same path
+    /// and model, for next to nothing. The default model thinks always, so
+    /// the least effort is asked for, not none.
+    pub async fn check_json_for<T: DeserializeOwned>(
         &self,
-        purpose: &str,
-        model: &str,
+        task: AiTask,
         system: &str,
         user: &str,
-        timeout_secs: u64,
-        max_tokens: u32,
-    ) -> Result<Completion> {
+    ) -> Result<T> {
+        let model = self.model(task).await;
+        let ask = Ask {
+            purpose: PURPOSE_DEPLOY_CHECK,
+            model: &model,
+            system,
+            user,
+            max_tokens: CHECK_MAX_TOKENS,
+            timeout: Duration::from_secs(60),
+            effort: Some("low"),
+        };
+        let answer = self.openrouter_chat(&ask).await;
+        let answer = answer.with_context(|| format!("the check of OpenRouter ({model})"))?;
+        json_of(&answer.text)
+    }
+
+    /// One OpenRouter completion: refused (nothing sent) while paid AI is off
+    /// or with no key.
+    pub async fn openrouter_chat(&self, ask: &Ask<'_>) -> Result<Completion> {
         if !crate::paid_ai::enabled(&self.pool).await {
             anyhow::bail!(crate::paid_ai::OFF_REASON);
         }
@@ -114,16 +147,7 @@ impl AiClient {
         if key.is_empty() {
             anyhow::bail!("{SETTING_OPENROUTER_API_KEY} is not set: nothing was sent");
         }
-        let ask = Ask {
-            purpose,
-            key,
-            model,
-            system,
-            user,
-            max_tokens,
-            timeout: Duration::from_secs(timeout_secs),
-        };
-        self.openrouter.complete(&ask).await
+        self.openrouter.complete(key, ask).await
     }
 }
 

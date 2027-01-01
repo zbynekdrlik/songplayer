@@ -1,5 +1,4 @@
-//! #321: the OpenRouter text path's routes — the live probe and the blind
-//! translation A/B (`ai::openrouter_probe`, `ai::translate_ab`).
+//! #321: the routes of the blind translation A/B (`ai::translate_ab`).
 
 use axum::Json;
 use axum::extract::State;
@@ -8,25 +7,7 @@ use axum::response::IntoResponse;
 use tracing::{info, warn};
 
 use crate::AppState;
-use crate::ai::openrouter_probe::{ProbeRequest, run_probe};
 use crate::ai::translate_ab::{self, AbRequest};
-
-/// `POST /api/v1/ai/openrouter/probe {"model"?}`: one tiny completion,
-/// always 200 with the report (`ok: false` + why when it failed).
-pub async fn probe(
-    State(state): State<AppState>,
-    body: Option<Json<ProbeRequest>>,
-) -> impl IntoResponse {
-    // The body is optional (`{"model"?}`): none = the default model.
-    let body = body.map(|Json(b)| b).unwrap_or_default();
-    let report = run_probe(&state.ai_client, body.model.as_deref()).await;
-    if report.ok {
-        info!(model = %report.model, latency_ms = report.latency_ms, "openrouter probe: answered");
-    } else {
-        warn!(model = %report.model, error = ?report.error, "openrouter probe: failed");
-    }
-    Json(report)
-}
 
 /// `GET /api/v1/ai/translate-ab`: the last A/B run's state.
 pub async fn ab_status() -> impl IntoResponse {

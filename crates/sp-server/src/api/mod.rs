@@ -387,11 +387,7 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
             axum::routing::get(screen_share::get_share_ws),
         )
         .route("/api/v1/ws", axum::routing::get(websocket::ws_handler))
-        // #321: the OpenRouter text path's live gate and the translation A/B
-        .route(
-            "/api/v1/ai/openrouter/probe",
-            axum::routing::post(ai_openrouter::probe),
-        )
+        // #321: the translation A/B
         .route(
             "/api/v1/ai/translate-ab",
             axum::routing::get(ai_openrouter::ab_status).post(ai_openrouter::ab_start),
