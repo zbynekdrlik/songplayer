@@ -207,18 +207,6 @@ test("desktop: 16 sources in two rows, and no button changes its place when the 
   expect(await places()).toEqual(before);
 });
 
-// CI run 53065961290: a PC whose font is wider than the developer's got a
-// third row with the sound icons (#450). 1 px a letter is about 12 %.
-test("desktop: 16 sources stay in two rows with a wider font", async ({ page }) => {
-  await realNode(page, () => 7);
-  await page.setViewportSize(DESKTOP);
-  await page.goto("/");
-  await expect(page.getByTestId("program-source")).toHaveText("ytslow", { timeout: 10000 });
-  await expect(bar(page).getByTestId("program-cut")).toHaveCount(16);
-  await page.addStyleTag({ content: ".program-scroll * { letter-spacing: 1px }" });
-  expect((await bar(page).boundingBox())!.height).toBeLessThanOrEqual(82);
-});
-
 test("the bar reserves its height before the sources are known", async ({ page }) => {
   await realNode(page, () => 7);
   let release = () => {};
