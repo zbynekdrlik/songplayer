@@ -2,10 +2,11 @@
 //!
 //! - `POST /api/v1/presentations/{id}/ndi-inputs` `{title?, input: {source,
 //!   crop_left?, crop_top?, crop_right?, crop_bottom?, gain_db?,
-//!   vban?: {stream, from?, port?}}}` → 201
+//!   vban?: {stream, from?, port?}, dante?: bool}}` → 201
 //!   `{item_id, video_id, title}`: the last item. Without a title it takes
-//!   the source's name. With `vban` its sound comes from that stream; then
-//!   `source` may be empty (sound alone).
+//!   the source's name. With `vban` its sound comes from that stream, with
+//!   `dante` from SongPlayer's Dante input (#449); then `source` may be
+//!   empty (sound alone).
 //! - `PUT /api/v1/presentations/{id}/items/{item}/ndi-input` the same `input`
 //!   → 204: the whole settings replaced, on the program at once when it plays;
 //!   404 when the item is no NDI input.

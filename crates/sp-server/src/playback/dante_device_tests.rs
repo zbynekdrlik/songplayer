@@ -52,14 +52,15 @@ struct Slot {
 
 impl Slot {
     /// Every port the slot's device binds: its ARC, CMC and flow-control
-    /// ports and its whole TX flow block, which dstack places by the slot
+    /// ports and its RX and TX flow blocks, which dstack places by the slot
     /// (`slot_bases`, dstack #264), where a granted flow sends from.
     fn bound_ports(ports: &dlink::Ports, id: u16) -> impl Iterator<Item = u16> {
-        let (_rx, tx) = dstack::device::ports::slot_bases(id);
-        let tx_block = (0..dstack::media::tx::MAX_FLOWS as u16).map(move |i| tx + i);
+        let (rx, tx) = dstack::device::ports::slot_bases(id);
+        let block = 0..dstack::media::tx::MAX_FLOWS as u16;
+        let flow_ports = block.flat_map(move |i| [rx + i, tx + i]);
         [ports.arc, ports.cmc, ports.flows]
             .into_iter()
-            .chain(tx_block)
+            .chain(flow_ports)
     }
 }
 
@@ -200,13 +201,15 @@ fn the_device_is_its_pcs_main_audio() {
 /// path (dlink v0.6.28+), block 128, the device's latency and margin as
 /// dlink's own `Config::split` sizes them.
 #[test]
-fn the_device_is_two_tx_no_rx_on_dlinks_defaults_at_the_network_rate() {
+fn the_device_is_two_tx_two_rx_on_dlinks_defaults_at_the_network_rate() {
     let cfg = params(Path::new("x"), Ipv4Addr::LOCALHOST)
         .config()
         .device()
         .unwrap();
     assert_eq!(cfg.name, "SongPlayer-test");
-    assert!(cfg.rx.is_empty());
+    // #449: the desk is subscribed to the TX names; the RX have their own.
+    let rx: Vec<_> = cfg.rx.iter().map(|ch| ch.to_string()).collect();
+    assert_eq!(rx, ["Music L", "Music R"]);
     assert_eq!(cfg.tx.len(), 2);
     // The device runs at the network's rate; the app writes the program's.
     assert_eq!(cfg.sample_rate, 96_000);
@@ -948,3 +951,6 @@ fn the_stacks_line_names_a_changed_name() {
     assert_eq!(names(line), ["a (2).local.", "b (2)"]);
     assert!(names(r#"{"clock":{"ready":1}}"#).is_empty());
 }
+
+#[path = "dante_device_tests_input.rs"]
+mod input;

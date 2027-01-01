@@ -292,6 +292,11 @@ fn a_vban_stream_takes_the_place_of_ndis_sound() {
     live.set(settings());
     live.set(vbans);
     assert!(live.is_quiet(now), "a stream set anew");
+    live.set(NdiItem {
+        dante: true,
+        ..settings()
+    });
+    assert!(live.is_quiet(now), "no Dante device runs here");
 }
 
 /// A sender of a still picture gives the same one when it is back.

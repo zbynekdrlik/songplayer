@@ -22,6 +22,7 @@
 //!   and `SP-program` with it. After [`LET_GO`] it disconnects.
 //! - An item that names a VBAN stream takes its sound from there (`vban_in`),
 //!   NDI's is not read. Without an NDI source it is that sound over black.
+//! - Or from what arrives on the Dante device (`dante_in`, #449), likewise.
 //! - A change of the settings is taken at the next ask ([`LiveNdi::set`]).
 
 use std::net::Ipv4Addr;
@@ -37,6 +38,7 @@ use sp_ndi::receive::{
 use sp_ndi::{CapturedVideo, NdiFrameSync, NdiReceiveBackend};
 use tracing::{info, warn};
 
+use crate::playback::dante_in::{self, Listening};
 use crate::playback::frame_buf::SharedFrame;
 use crate::playback::ndi_discover::NdiDiscover;
 use crate::playback::ndi_runtime::holders::{self, InputFollow};
@@ -141,9 +143,18 @@ impl LiveNdi {
         }
     }
 
-    /// Its sound is a VBAN stream's, and none comes.
+    /// Sound came over Dante (`dante_in`).
+    pub fn dante(&self, at_100ns: i64, samples: Vec<f32>) {
+        self.feed.heard(at_100ns, samples);
+    }
+
+    /// Its sound is a VBAN stream's or the Dante input's, and none comes.
     pub fn is_quiet(&self, now: Instant) -> bool {
-        self.settings().vban.is_some() && self.coming().is_quiet(now)
+        let settings = self.settings();
+        if settings.dante {
+            return !dante_in::global().receives();
+        }
+        settings.vban.is_some() && self.coming().is_quiet(now)
     }
 
     fn note(&self, shows: Shows) {
@@ -172,11 +183,13 @@ impl LiveNdi {
 /// The thread's body.
 fn receive(shared: &Shared, live: &Arc<LiveNdi>, place: Place, follow: Option<InputFollow>) {
     let mut vban = VbanIn::new(live.clone());
+    let mut dante = Listening::new(live.clone(), dante_in::global().clone());
     let mut receiving = Receiving::new(live, place, follow);
     let mut asked = Instant::now();
     loop {
         // Also while paused: the port is shared, so it is in nobody's way.
         vban.follow();
+        dante.follow();
         match shared.asked_within(REST) {
             Ask::Asked => asked = Instant::now(),
             Ask::None => {
@@ -254,12 +267,10 @@ impl<'a> Receiving<'a> {
             return (None, None);
         };
         let video = sync.capture_video();
-        let sound = match settings.vban {
-            None => take_sound(sync, &mut self.sound, now),
-            Some(_) => None,
-        };
+        let own = settings.vban.is_none() && !settings.dante;
+        let sound = own.then(|| take_sound(sync, &mut self.sound, now));
         let picture = picture(&video, self.live, &settings, self.place, &mut self.last);
-        (picture, sound)
+        (picture, sound.flatten())
     }
 
     /// Nothing was asked for `idle`.

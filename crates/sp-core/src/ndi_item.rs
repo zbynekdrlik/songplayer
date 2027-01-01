@@ -1,5 +1,5 @@
 //! #415: a computer's picture and sound over NDI as an item of a
-//! presentation (or a VBAN stream's sound), WASM-safe: its settings, their limits and the Slovak reasons
+//! presentation (or a sound alone: a VBAN stream's, the Dante input's), WASM-safe: its settings, their limits and the Slovak reasons
 //! one is refused, shared by the server and the editor.
 
 use serde::{Deserialize, Serialize};
@@ -52,12 +52,15 @@ impl VbanSound {
     }
 }
 
+/// What an item that is the Dante input's sound alone is called.
+const DANTE_NAME: &str = "Dante";
+
 /// An NDI input's settings (V56 `ndi_inputs`); only the source has no default.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NdiItem {
     /// The name as the network shows it, "COMPUTER (name)"; empty = no
-    /// picture, only the VBAN sound.
+    /// picture, only the sound of `vban` or `dante`.
     pub source: String,
     /// What is cut off each side, points of the source's picture.
     #[serde(default)]
@@ -73,6 +76,10 @@ pub struct NdiItem {
     /// Its sound comes from here and not from NDI.
     #[serde(default)]
     pub vban: Option<VbanSound>,
+    /// #449: its sound is what arrives on SongPlayer's Dante input, and not
+    /// NDI's or VBAN's.
+    #[serde(default)]
+    pub dante: bool,
 }
 
 /// Why the settings are refused.
@@ -124,8 +131,9 @@ impl NdiItem {
     pub fn checked(self) -> Result<Self, NdiItemError> {
         let source = self.source.trim().to_string();
         let chars = source.chars().count();
-        let vban = self.vban.map(VbanSound::checked).transpose()?;
-        if (chars == 0 && vban.is_none())
+        let vban = self.vban.filter(|_| !self.dante);
+        let vban = vban.map(VbanSound::checked).transpose()?;
+        if (chars == 0 && vban.is_none() && !self.dante)
             || chars > MAX_SOURCE_CHARS
             || source.chars().any(char::is_control)
         {
@@ -150,11 +158,13 @@ impl NdiItem {
         })
     }
 
-    /// What it is called: its source, else its sound's stream.
+    /// What it is called: its source, else where its sound comes from.
     pub fn name(&self) -> &str {
         match &self.vban {
-            Some(vban) if self.source.is_empty() => &vban.stream,
-            _ => &self.source,
+            _ if !self.source.is_empty() => &self.source,
+            _ if self.dante => DANTE_NAME,
+            Some(vban) => &vban.stream,
+            None => &self.source,
         }
     }
 
@@ -194,7 +204,7 @@ pub struct PlayingNdi {
     /// [`NdiItem::name`].
     pub source: String,
     pub shows: Shows,
-    /// Its VBAN sound does not come.
+    /// Its VBAN or Dante sound does not come.
     #[serde(default)]
     pub quiet: bool,
 }
@@ -204,7 +214,7 @@ impl PlayingNdi {
     pub fn note(&self) -> Option<String> {
         let source = &self.source;
         match self.shows {
-            Shows::Picture if self.quiet => Some(format!("Zvuk VBAN pre „{source}“ neprichádza.")),
+            Shows::Picture if self.quiet => Some(format!("Zvuk pre „{source}“ neprichádza.")),
             Shows::Picture => None,
             Shows::Waiting => Some(format!("Čaká sa na „{source}“ v sieti NDI.")),
             Shows::Unreadable => Some(format!("Obraz z „{source}“ sa nedá prečítať.")),
@@ -229,6 +239,8 @@ pub struct Typed {
     pub stream: String,
     pub from: String,
     pub port: String,
+    /// The sound is the Dante input's; the stream is then not read.
+    pub dante: bool,
 }
 
 impl From<&NdiItem> for Typed {
@@ -244,6 +256,7 @@ impl From<&NdiItem> for Typed {
             stream: vban.map(|v| v.stream.clone()).unwrap_or_default(),
             from: vban.map(|v| v.from.clone()).unwrap_or_default(),
             port: vban.map_or(VBAN_PORT, |v| v.port).to_string(),
+            dante: item.dante,
         }
     }
 }
@@ -263,7 +276,7 @@ impl Typed {
             })
         };
         let item = || {
-            let has_vban = !self.stream.trim().is_empty();
+            let has_vban = !self.dante && !self.stream.trim().is_empty();
             NdiItem {
                 source: self.source.clone(),
                 crop_left: cut(&self.left)?,
@@ -272,6 +285,7 @@ impl Typed {
                 crop_bottom: cut(&self.bottom)?,
                 gain_db: gain.parse().map_err(|_| NdiItemError::Gain)?,
                 vban: has_vban.then(vban).transpose()?,
+                dante: self.dante,
             }
             .checked()
         };
@@ -293,6 +307,7 @@ mod tests {
             crop_bottom: 155,
             gain_db: -3.5,
             vban: None,
+            dante: false,
         }
     }
 
@@ -353,6 +368,32 @@ mod tests {
         };
         assert_eq!(both.name(), "A (b)");
         assert_eq!(alex().name(), alex().source);
+    }
+
+    /// #449: the Dante input takes the place of NDI's sound and VBAN's.
+    #[test]
+    fn the_dante_input_is_a_sound_of_its_own() {
+        let alone = NdiItem {
+            vban: Some(cg()),
+            dante: true,
+            ..NdiItem::default()
+        };
+        let alone = alone.checked().unwrap();
+        assert_eq!((alone.name(), &alone.vban), ("Dante", &None));
+        let typed = Typed::from(&alone);
+        assert_eq!(typed.item(), Ok(alone.clone()));
+        let beside_a_stream = Typed {
+            stream: "ž".into(),
+            ..typed
+        };
+        assert_eq!(beside_a_stream.item(), Ok(alone));
+        let both = NdiItem {
+            dante: true,
+            ..alex()
+        };
+        assert_eq!(both.name(), alex().source);
+        let before: NdiItem = serde_json::from_str(r#"{"source":"x"}"#).unwrap();
+        assert!(!before.dante);
     }
 
     #[test]
@@ -423,7 +464,7 @@ mod tests {
             ..of(shows)
         };
         let told = quiet(Shows::Picture).note().unwrap();
-        assert_eq!(told, "Zvuk VBAN pre „A (b)“ neprichádza.");
+        assert_eq!(told, "Zvuk pre „A (b)“ neprichádza.");
         assert_eq!(quiet(Shows::Waiting).note(), waits.note());
         let bad = of(Shows::Unreadable).note().unwrap();
         assert_eq!(bad, "Obraz z „A (b)“ sa nedá prečítať.");

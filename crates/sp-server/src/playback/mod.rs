@@ -24,6 +24,7 @@ pub mod audio_out_task; // #233: the outputs' settings task (keep / build / stop
 mod clear_lyrics;
 pub mod clock_health;
 pub mod dante_device; // #285: the native Dante output — the stack behind the ASIO worker's device seam
+pub mod dante_in; // #449: the Dante device's receive channels as an item's sound
 pub mod dante_slots; // #324: the Dante output's control ports from dstack's first free slot
 #[cfg(windows)]
 mod dante_slots_win; // #324: a UDP port's holder (IP Helper), Windows glue

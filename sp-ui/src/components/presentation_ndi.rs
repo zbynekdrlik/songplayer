@@ -1,8 +1,8 @@
 //! #415: the editor of an NDI input item, opened under the tiles by "Počítač
 //! cez NDI" (a new one) or its tile's ⋯ "Upraviť vstup": the source (typed, or
 //! picked from those the server sees on the network, read again every 5 s),
-//! what is cut off each side, the sound level, a VBAN stream the sound comes
-//! from instead (then the source may be empty); a new one's title too. The
+//! what is cut off each side, the sound level, a VBAN stream or
+//! the Dante input (#449) the sound comes from instead (then the source may be empty); a new one's title too. The
 //! limits and the texts are `sp_core::ndi_item`, the server's own. A refused
 //! input keeps what was typed, with the reason under it. What is saved shows
 //! on the program at once when the item plays.
@@ -188,6 +188,16 @@ fn Editor(
             {number("zdola", "bodov", "presentation-ndi-bottom", |t| &t.bottom, |t, v| t.bottom = v)}
             {number("Hlasitosť", "dB", "presentation-ndi-gain", |t| &t.gain, |t, v| t.gain = v)}
             <label class="pres-web-wide">
+                <input
+                    type="checkbox"
+                    data-testid="presentation-ndi-dante"
+                    prop:checked=move || typed.with(|t| t.dante)
+                    on:change=move |ev| typed.update(|t| t.dante = event_target_checked(&ev))
+                />
+                "Zvuk z Dante (hudba z Windows)"
+            </label>
+            <Show when=move || typed.with(|t| !t.dante)>
+            <label class="pres-web-wide">
                 "Zvuk z VBAN"
                 <input
                     class="pres-input"
@@ -197,7 +207,8 @@ fn Editor(
                     on:input=move |ev| typed.update(|t| t.stream = event_target_value(&ev))
                 />
             </label>
-            <Show when=move || typed.with(|t| !t.stream.trim().is_empty())>
+            </Show>
+            <Show when=move || typed.with(|t| !t.dante && !t.stream.trim().is_empty())>
                 <label>
                     "od počítača"
                     <input

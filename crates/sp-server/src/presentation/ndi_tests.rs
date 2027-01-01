@@ -30,6 +30,7 @@ fn alex() -> NdiItem {
             from: "10.77.9.212".to_string(),
             port: 6_982,
         }),
+        dante: false,
     }
 }
 
@@ -66,6 +67,7 @@ async fn an_ndi_input_is_an_item_with_its_settings() {
         crop_bottom: 40,
         gain_db: 6.0,
         vban: None,
+        dante: true,
     };
     assert!(!set_ndi(&pool, id, web, &other).await.unwrap());
     assert!(!set_ndi(&pool, id + 1, item, &other).await.unwrap());
