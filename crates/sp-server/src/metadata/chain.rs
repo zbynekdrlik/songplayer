@@ -148,11 +148,14 @@ struct Recorded {
     health: Arc<MetadataHealth>,
 }
 
-#[async_trait]
-impl MetadataProvider for Recorded {
-    async fn extract(&self, video_id: &str, title: &str) -> Result<VideoMetadata, MetadataError> {
-        let started = Instant::now();
-        let outcome = self.inner.extract(video_id, title).await;
+impl Recorded {
+    /// Takes down how a call begun at `started` went, and hands it on.
+    fn recorded(
+        &self,
+        video_id: &str,
+        started: Instant,
+        outcome: Result<VideoMetadata, MetadataError>,
+    ) -> Result<VideoMetadata, MetadataError> {
         let elapsed_ms = started.elapsed().as_millis() as u64;
         let provider = self.inner.name();
         match &outcome {
@@ -171,6 +174,21 @@ impl MetadataProvider for Recorded {
             }
         }
         outcome
+    }
+}
+
+#[async_trait]
+impl MetadataProvider for Recorded {
+    async fn extract(&self, video_id: &str, title: &str) -> Result<VideoMetadata, MetadataError> {
+        let started = Instant::now();
+        let outcome = self.inner.extract(video_id, title).await;
+        self.recorded(video_id, started, outcome)
+    }
+
+    async fn check(&self, video_id: &str, title: &str) -> Result<VideoMetadata, MetadataError> {
+        let started = Instant::now();
+        let outcome = self.inner.check(video_id, title).await;
+        self.recorded(video_id, started, outcome)
     }
 
     fn name(&self) -> &str {
