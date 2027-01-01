@@ -396,5 +396,8 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   output "Speakers (dsend)", or whatever dcontroller patches there. Never rename
   them or the TX `01` / `02`: the patches go by name. An unpatched channel gives
   zeros, so "neprichádza" is read from the channel's status, not from its sound.
+  A presentation whose ONLY item is such a sound without a picture starts it on
+  a cut (`lone_sound_starts`), the one exception to "nothing starts by itself":
+  after a restart its sound icon would play silence. Paused by hand, it waits.
 - `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
   an edit reaches it through the PUT handler at once.

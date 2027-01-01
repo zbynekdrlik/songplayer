@@ -48,6 +48,19 @@ pub async fn ndi_input(pool: &SqlitePool, video_id: i64) -> Result<Option<NdiIte
     row.map_or(Ok(None), |r| ndi_of(&r))
 }
 
+/// #449: the video of the only item of presentation `id` when that item is a
+/// sound that arrives on the network, with no picture of its own.
+pub async fn lone_sound(pool: &SqlitePool, id: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT i.video_id FROM presentation_items i JOIN ndi_inputs n ON n.id = i.ndi_input_id \
+         WHERE i.playlist_id = ?1 AND n.source = '' \
+           AND (SELECT COUNT(*) FROM presentation_items WHERE playlist_id = ?1) = 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
 /// Add an NDI input titled `title` as the last item of presentation `id`:
 /// `(the item's id, its video's id)`. The rows are as a web page's
 /// (`store::add_web_page`).
