@@ -85,7 +85,7 @@ config directly on the box:
 (thread the `data_dir/cookies.txt` into `fetch_video_metadata`, ~5 LoC) is #141
 cookie-gate work, tracked separately.
 
-**Producing the file on win-resolume (all via MCP GUI, no human at the PC):**
+**Producing the file on songs-snv (all via MCP GUI, no human at the PC):**
 
 1. Use a Chrome profile that is *currently* logged into YouTube — check with
    the profile's own `Network\Cookies` DB (`LOGIN_INFO` + `SAPISID` present is

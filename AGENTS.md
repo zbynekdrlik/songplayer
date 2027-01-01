@@ -16,12 +16,16 @@ It runs on two PCs, each with its own database and settings:
 
 | Node | Box | Gets |
 |---|---|---|
-| SNV | `win-resolume` = `resolume-snv`, 10.77.9.21 | every green push to `dev` and `main` |
+| SNV | `songs-snv`, 10.77.9.26 (`songs-snv.lan`) | every green push to `dev` and `main` |
 | PP (Poprad) | `resolume-pp` | `main` releases only |
 
-Both PCs also run Resolume Arena. Neither runs OBS any more (SNV 22.12., PP 30.12.2026). The app is installed as `MediaPlayer`: exe, installer,
-Windows task and `C:\Program Files\MediaPlayer`. Its data stays in `C:\ProgramData\SongPlayer`
-(`songplayer.db`, `cache\`, `tls\`).
+SNV moved to `songs-snv` on 31.12.2026; its old PC, `resolume-snv` (`win-resolume`), is erased and sold, so
+what a rule measured there is history. Both PCs also run Resolume Arena. Neither runs OBS any more. The app is
+`MediaPlayer` (exe, installer, Windows task): `C:\Program Files\MediaPlayer` on PP, `E:\SongPlayer\app` on
+`songs-snv`. Its data is in `C:\ProgramData\SongPlayer` (`songplayer.db`, `cache\`, `tls\`).
+
+`songs-snv` is shared with wall-songs, wall-bridge and dasio's Dante card: no restart of it without the owner's
+yes, its Windows settings are dasio's (`setup-prod-pc.ps1` never runs there), SongPlayer keeps to processors 4-11.
 
 ## Commands
 
@@ -58,8 +62,8 @@ Linux run says nothing about it.
   workflow with the CI run id.
 - The deploy job first waits for the rig lease shared with camera-box, so a long wait there is not a
   hang. A job that stays `queued` over 2 minutes means the runner or the PC is off: tell the owner.
-- Proof: `GET http://10.77.9.21:8920/api/v1/status` reports the new version, the job
-  `E2E Tests (win-resolume)` is green, and the changed feature works on the box.
+- Proof: `GET http://10.77.9.26:8920/api/v1/status` reports the new version, the job
+  `E2E Tests (songs-snv)` is green, and the changed feature works on the box.
 - `https://spsnv.newlevel.media`: from outside 302 to a Cloudflare login, on the church LAN (dev1 too) the box itself with 200. Both are healthy.
 
 ## Limits and owner decisions
@@ -69,7 +73,7 @@ Linux run says nothing about it.
 - **Never force-kill OBS** (its restore dialog then blocks the next start). Force-killing SongPlayer
   needs the owner's approval, because the wall can go dark. A killed SongPlayer comes back by itself
   unless `sp-keeper.exe` is ended first. A hung Arena may be killed.
-- **Local models run on `win-resolume`**, in the venvs under `cache\tools\`, not on another machine.
+- **Local models run on `songs-snv`**, in the venvs under `cache\tools\`, not on another machine.
 - **Never recreate an NDI sender to "recover" a receiver.** NDI runtime mDNS binding is
   process-global and two senders cannot share a name in one process, so it cannot work. Only the
   `ndi-runtime` supervisor re-initialises NDI, and only when the PC's addresses change.
@@ -167,6 +171,6 @@ Dashboard, CI and tests
 - OBS MCP gateway → `.claude/rules/obs-mcp-gateway.md`
 - rig-service contract for dcontroller → `.claude/rules/rig-service.md`
 
-Skills (`.claude/skills/<name>/SKILL.md`), loaded by name: `win-resolume-ops` before any work on either box, `lyrics-pipeline` for lyrics
+Skills (`.claude/skills/<name>/SKILL.md`), loaded by name: `resolume-pc-ops` before any work on either box, `lyrics-pipeline` for lyrics
 processing, `lyrics-verify` for checking songs on the wall, `lyrics-eval` for comparing models,
 `ci-discipline` for CI jobs and tests. Older text: `.claude/rules-reference/claude-md-2026-12.md`.

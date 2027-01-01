@@ -68,7 +68,7 @@ The target design is in §5.12: about 0.4 GB/s of RAM traffic, no upload, and ~0
    - the 911014 burn (#228);
    - anything else that needs CPU program pixels.
 4. **R4:** genlock pacing, A/V sync and every audio path unchanged in behaviour.
-5. **R5:** runs on SNV (RTX 3070 Ti) and PP (RTX 3070 Ti Laptop GPU, Win 11 IoT LTSC 24H2, per `.claude/skills/win-resolume-ops/SKILL.md:462`).
+5. **R5:** runs on SNV (RTX 3070 Ti) and PP (RTX 3070 Ti Laptop GPU, Win 11 IoT LTSC 24H2, per `.claude/skills/resolume-pc-ops/SKILL.md:462`).
 6. **R6:** a defined path for any codec or file the hardware cannot decode. Never a dead song (`video-decode.md`, "Never a dead song").
 
 **Non-functional**
@@ -698,7 +698,7 @@ Owner rule: superseded paths are deleted, not kept as a fallback (memory "Delete
 
 - Every `file:line` cited in §3 and §5.
 - The rules `.claude/rules/gpu-max.md`, `video-decode.md`, `program-bus.md`, `program-transition.md`, `genlock.md` (#251 blend, #203 pool), `preview.md`, `test-item-burn.md`.
-- `.claude/skills/win-resolume-ops/SKILL.md:462` (PP machine).
+- `.claude/skills/resolume-pc-ops/SKILL.md:462` (PP machine).
 - `windows` 0.58 bindings (`~/.cargo/registry/.../windows-0.58.0/src/Windows/Win32/`):
   - `Media/MediaFoundation/mod.rs`: `IMFDXGIBuffer` 6971–6979, `IMFDXGIDeviceManager` 7005–7029, `MF_SA_D3D11_*` 19732–19744, `MF_SOURCE_READER_D3D11_BIND_FLAGS` 19813, `IMFSourceReaderEx` 12927;
   - `Graphics/Direct3D11/mod.rs`: `ID3D11Device1::OpenSharedResource1` 816, `ID3D11Device5` 1024–1032, `CopySubresourceRegion` 1270, `ID3D11DeviceContext4` 1935–1942, `ID3D11Fence` 1980–1992, `ID3D11Multithread` 2573, `MISC_SHARED_KEYEDMUTEX` / `NTHANDLE` 6869–6870;

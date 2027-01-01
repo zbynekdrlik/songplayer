@@ -690,7 +690,7 @@ every cached video fails to open in both modes: the GPU open falls back,
 then software fails with "No video: SetCurrentMediaType failed: No suitable
 transform". Before blaming the reader, check `Get-AppxPackage -AllUsers` for
 `Microsoft.VP9VideoExtensions` / `Microsoft.AV1VideoExtension`. SNV runs VP9
-1.2.20.0 and AV1 2.0.35.0. `win-resolume-ops` "PP site" has the winget
+1.2.20.0 and AV1 2.0.35.0. `resolume-pc-ops` "PP site" has the winget
 install.
 
 
@@ -815,7 +815,7 @@ memory_mhz, running_graphics_mhz, running_memory_mhz, since_ms, error}`:
 `graphics_mhz` / `memory_mhz` are what SongPlayer FIXED, `running_*` what the
 card last said it runs at (never the set clocks claimed as running). State
 `off` | `idle` | `held` | `held_partly` | `throttled` | `moved` | `refused` |
-`no_nvidia`. By hand: `win-resolume-ops`, "The GPU's clocks".
+`no_nvidia`. By hand: `resolume-pc-ops`, "The GPU's clocks".
 
 **The switch** `gpu_clocks_hold`: OFF unless exactly `"true"`, read every 5 s;
 Nastavenia "Držať takty grafiky, kým hrá video" (unchecked by default, "Zapnúť

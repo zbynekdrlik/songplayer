@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Rig-lease gate for SongPlayer's win-resolume deploy (#221 L4a).
+"""Rig-lease gate for SongPlayer's SNV deploy (#221 L4a).
 
-The CI job "Deploy to win-resolume" STOPS SongPlayer before it installs the
+The CI job "Deploy to songs-snv" STOPS SongPlayer before it installs the
 new build, and SongPlayer drives the shared rig (SP-program, the API
 Companion's module talks to). Other repos (camera-box's
 full-path E2E, the A/V soak) hold a cross-repo "rig lease" on dev1 while they
@@ -26,7 +26,7 @@ stops SongPlayer:
   two unreachable reads are a blip and the lease still counts as held; the
   `OUTAGE_READS`-th (3rd) in a row is the outage (review round 1).
 
-Stdlib only: it runs on win-resolume's `C:\\Program Files\\Python312`.
+Stdlib only: it runs on songs-snv's `C:\\Program Files\\Python312`.
 Usage:
   python rig_lease_gate.py --own-repo OWNER/NAME --url URL [--url URL ...]
       [--poll-seconds 30] [--max-wait-seconds 3600]

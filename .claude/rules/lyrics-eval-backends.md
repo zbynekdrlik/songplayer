@@ -66,9 +66,9 @@ catalog).
   more. `heart_asr.py` defaults to 1 (the batch only groups independent
   chunks, the transcript is unchanged).
 
-## Driving win-resolume from a backend session
+## Driving songs-snv from a backend session
 
-- **`mcp__win-resolume__FileWrite` SILENTLY TRUNCATES content over ~20,000
+- **`mcp__fleet__Call(win-songs-snv, FileWrite)` SILENTLY TRUNCATES content over ~20,000
   characters.** No error — it writes less than you gave it and reports the
   smaller count. Two dispatched agents lost significant time to this. Write
   large files in `append: true` chunks and verify the remote size/line count
@@ -91,7 +91,7 @@ catalog).
 - To store a NEW key without it ever touching the transcript: `airuleset.py
   secret request <NAME>` for a one-shot encrypted URL, then `secret exec <NAME>
   -- python3 store.py` where the script PATCHes
-  `http://10.77.9.21:8920/api/v1/settings` (a dict of `{name: value}`, returns
+  `http://10.77.9.26:8920/api/v1/settings` (a dict of `{name: value}`, returns
   204), then `secret forget <NAME>`. `airuleset.py upload` is a FILE uploader —
   wrong tool for a credential.
 
@@ -285,7 +285,7 @@ raw outputs re-scored on the SAME manifest.
 - `vpwDdb8r9Bk` / `fHYLw-2tTx4` have no cached `_vocal16k.wav` (and no mtl
   output) → error rows on BOTH sides, gold kept in the denominator.
 
-**Run on win-resolume** (PowerShell, lyrics venv has google-genai 2.24.0; the
+**Run on songs-snv** (PowerShell, lyrics venv has google-genai 2.24.0; the
 key CSV goes ONLY into the process env — never echoed, never on argv; invalid
 key #1 and 429s rotate automatically). Since #229 `GET …/api/v1/settings`
 shows `gemini_api_key` as `********` (`settings-masking.md`), so the key CSV

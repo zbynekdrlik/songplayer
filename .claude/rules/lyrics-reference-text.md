@@ -42,7 +42,7 @@ paths:
   - complete texts: 0.64–0.977 coverage (0.64–0.97 against g35t transcripts), runs ≤ 20.6 s;
   - ★ rows whose wall held one line over other singing: runs ≥ 34.9 s.
 - To re-measure, use the gate's own transcripts: `{yt}_g35t_words.json` (kept) and `{yt}_g35t_words_used.json` (retired) in the box cache. The v20 WhisperX `{yt}_whisperx_track.json` files are deleted by #261's cache sweep (`cache-sweep.md`, a retired output, 7 days after its last write). `eval/lyrics/reports/2026-09-12-raw/` has real g35t transcripts plus the eval gold texts.
-- On the box, run a read-only Python script: write it to `%TEMP%` with the win-resolume MCP `FileWrite`, open the DB `file:...songplayer.db?mode=ro`, print only a compact table, then delete the script and its `__pycache__`.
+- On the box, run a read-only Python script: write it to `%TEMP%` with the songs-snv MCP `FileWrite`, open the DB `file:...songplayer.db?mode=ro`, print only a compact table, then delete the script and its `__pycache__`.
 
 ## One transcript per song, one pass
 

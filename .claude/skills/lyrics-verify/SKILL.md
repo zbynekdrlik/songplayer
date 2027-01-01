@@ -102,7 +102,7 @@ verification. Detect: `curl 127.0.0.1:8090/api/v1/composition` returns error
 or `Get-Process Arena | Format-List Responding` shows `False`.
 
 When wall is dark: halt the verify loop, surface the issue to the user. Ask
-to restart Resolume (never force-kill — see win-resolume-ops skill).
+to restart Resolume (never force-kill — see resolume-pc-ops skill).
 
 ## Unrecoverable ASR miss → quarantine first
 

@@ -220,7 +220,7 @@ Tests: `scripts/tests/test_dub_worker_trim.py`.
 so put the deployed commit's `scripts/dub_worker.py`, `dub_live_session.py`,
 `dub_loudness.py` and `win_replace.py` into a fresh directory `$t` on the
 box first (the four import each other at module load), then, in the
-win-resolume MCP `Shell` (PowerShell):
+songs-snv MCP `Shell` (PowerShell):
 
 ```powershell
 $dub = (Invoke-RestMethod http://127.0.0.1:8920/api/v1/dabing).videos |
@@ -268,7 +268,7 @@ ebur128 of the new `<base>_dub.flac` against the vocals stem on the same slice
 itself: it holds `cli-proxy-api-config.yaml` (may carry `claude-api-key`) and the
 `.cli-proxy-api\` OAuth tokens (`ai/proxy.rs` works in `cache_dir`), and
 `http.server` lists and serves dotfiles to the whole LAN. Copy the ONE file into
-a fresh empty temp dir and serve only that, via the win-resolume MCP `Shell`
+a fresh empty temp dir and serve only that, via the songs-snv MCP `Shell`
 (PowerShell), detached, on the box's LAN address:
 
 ```powershell
@@ -277,12 +277,12 @@ $d = New-Item -ItemType Directory (Join-Path $env:TEMP "sp-evlog-$(Get-Random)")
 Copy-Item -LiteralPath $src (Join-Path $d 'events.jsonl')
 $py = 'C:\ProgramData\SongPlayer\cache\tools\lyrics_venv\Scripts\python.exe'
 $p = Start-Process -FilePath $py -WindowStyle Hidden -PassThru `
-  -ArgumentList @('-m', 'http.server', '8931', '--bind', '10.77.9.21',
+  -ArgumentList @('-m', 'http.server', '8931', '--bind', '10.77.9.26',
                   '--directory', "`"$d`"")
 $p.Id; $d.FullName   # note both
 ```
 
-From dev1: `curl -fo 344_dub_events.jsonl http://10.77.9.21:8931/events.jsonl`.
+From dev1: `curl -fo 344_dub_events.jsonl http://10.77.9.26:8931/events.jsonl`.
 Then STOP that server and remove the copy on the box: `Stop-Process -Id <pid>;
 Remove-Item -Recurse -LiteralPath '<temp dir>'` (only the pid you started). t0 in
 the log = the `send_start` event's `t`; each `input_transcription` /

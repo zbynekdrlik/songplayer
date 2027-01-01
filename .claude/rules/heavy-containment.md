@@ -188,13 +188,13 @@ frame once, recycle the decoder/handoff/SDK-holdover `Vec<u8>` through a pool).
 Read `\Process(songplayer)\Page Faults/sec` BEFORE and AFTER any change on this
 path; the target is a flat, near-zero steady state while playing.
 
-## Reading the applied containment on win-resolume (no DB access)
+## Reading the applied containment on songs-snv (no DB access)
 
 - `GET http://127.0.0.1:8920/api/v1/status` → `heavy_containment` (the cap +
   mask the process WILL apply to the next child) + the log line `heavy child
   contained (pid …): mem_limit=…B cpu_cap=…% affinity=0x… mem_priority_low=…`
   (once per child spawn).
-- Live OS truth while a child runs (`mcp__win-resolume__Shell`, ≤ 30 s):
+- Live OS truth while a child runs (`mcp__fleet__Call(win-songs-snv, Shell)`, ≤ 30 s):
   `Get-Process python | Select ProcessorAffinity, PriorityClass` — affinity
   should be the 3-core block (24-core box → `14680064` = `0xE00000`; #168 round
   8, was `15728640` = `0xF00000` round 5), class `BelowNormal`; `Get-Process MediaPlayer |

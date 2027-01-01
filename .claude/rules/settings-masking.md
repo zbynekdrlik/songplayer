@@ -115,7 +115,7 @@ never shows a secret; only the database holds it in clear.
 ## Eval and ops scripts never read a key through GET
 
 - GET shows `********`, so a key read through it is the mask.
-- On win-resolume: read the key read-only from the database inside Python
+- On songs-snv: read the key read-only from the database inside Python
   (`eval-run\read_gemini_key.py`, written with `FileWrite`: PowerShell
   mangles an inline `python -c`), straight into the process env (never
   echoed, never on a command line).

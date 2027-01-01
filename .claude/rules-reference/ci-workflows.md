@@ -399,7 +399,7 @@ List the diff's mutants (`rust-workspace.md`) instead of trusting the table.
   a rationale naming the pure fns that carry its decisions.
 
 ## A queued job on an OFFLINE self-hosted runner blocks the branch's concurrency group
-With win-resolume offline, `Deploy to win-resolume` stays `queued`, the run never
+With win-resolume offline, `Deploy to songs-snv` stays `queued`, the run never
 completes, and the next dev push sits `pending` with ZERO jobs —
 `cancel-in-progress` and `gh run cancel` do NOT clear a run in that state
 (19.9.2026). It looks like a GitHub runner backlog; it is not. Clear it with
@@ -493,7 +493,7 @@ finished leaves that push range without a mutation verdict — re-run its failed
 jobs before trusting the diff, and expect the old commit's already-known
 survivors to fail again there (read only the shard you need).
 
-**Never cancel a run once its `Deploy to win-resolume` job has started**
+**Never cancel a run once its `Deploy to songs-snv` job has started**
 (29.9.2026 03:15Z, run `36514244587`). The deploy stops SongPlayer BEFORE
 it installs, and a cancel that lands mid-job leaves the new build installed
 but SongPlayer STOPPED (it was down ~45 s until a manual
@@ -525,11 +525,11 @@ a cancel after the stop still brings SongPlayer back.
 ## The deploy waits for the rig lease (#221 L4a, `scripts/rig_lease_gate.py`)
 
 Other repos (camera-box's full-path E2E, the A/V soak) hold a cross-repo rig
-lease on dev1 while they drive the shared rig. "Deploy to win-resolume" runs
+lease on dev1 while they drive the shared rig. "Deploy to songs-snv" runs
 "Wait for the rig lease" right after checkout, before "Deploy SongPlayer"
 stops SongPlayer:
 
-- `GET /rig-lease.json?resources=resolume-snv` (camera-box issue 1450: the box-scoped view, so a holder of only SNV's cameras / strih / stream never blocks SongPlayer's deploy; today's server ignores the query and answers the whole-rig view, schema 1 unchanged; pinned by `test_every_ci_lease_wait_asks_the_resolume_snv_view`) (camera-box `scripts/rig-lease-server.py`, :8890;
+- `GET /rig-lease.json?resources=songs-snv` (camera-box issue 1450: the box-scoped view, so a holder of only SNV's cameras / strih / stream never blocks SongPlayer's deploy; today's server ignores the query and answers the whole-rig view, schema 1 unchanged; pinned by `test_every_ci_lease_wait_asks_the_resolume_snv_view`) (camera-box `scripts/rig-lease-server.py`, :8890;
   `held`, `stale`, `holder.repo`, `expected_release_at`, `ttl_s`), trying
   `http://dev1.lan:8890` (the router's name for dev1, #420; its LAN address
   moved four times until 23.12.2026) and then `http://dev1:8890` (the mDNS name `dev1.local`: it

@@ -65,7 +65,7 @@ PP may still process. The rule is "ask first, then process".
 Every value is read on site. Any setting copied from SNV that points at an SNV machine is changed or cleared, so that PP never drives SNV's devices.
 
 **5. Rework at PP** (backups first: `Bridge PP.avc`, cg OBS's config dir):
-- Arena "bridge": clips on `cg-obs` / `cg_obs` (Spout) and `OBS-*(CG_Obs)` (NDI) move to `SP-program-MAX`, by the offline `.avc` method proven at SNV (`win-resolume-ops` skill);
+- Arena "bridge": clips on `cg-obs` / `cg_obs` (Spout) and `OBS-*(CG_Obs)` (NDI) move to `SP-program-MAX`, by the offline `.avc` method proven at SNV (`resolume-pc-ops` skill);
 - add SongPlayer's `#sp-title`, `#sp-subs`, `#sp-subssk` clips as at SNV;
 - cg OBS: stop the legacy YouTube player and its outputs (scripts, scenes, VBAN);
 - Companion at PP → SongPlayer's facade (:4456).

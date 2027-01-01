@@ -1,37 +1,42 @@
 ---
-name: win-resolume-ops
+name: resolume-pc-ops
 description: >
-  Songplayer operations on the win-resolume machine (10.77.9.21). Load when
-  doing deployments, CI monitoring, runner checks, Resolume diagnostics, or any
-  work that touches the live Windows machine — covers OBS/Resolume safety rules,
-  runner health, CI cancel policy, and shared-machine discipline.
+  Work on SongPlayer's two Windows PCs, songs-snv (10.77.9.26) and resolume-pp.
+  Load before a deployment, a runner check, Resolume diagnostics or any work that
+  touches a live PC: access, what belongs to whom, Arena, CI cancel policy.
 user-invocable: false
 triggers:
-  - win-resolume
-  - resolume.lan
-  - OBS
+  - songs-snv
+  - resolume-pp
+  - win-songs-snv
   - Resolume Arena
-  - 10.77.9.21
+  - 10.77.9.26
   - CI deploy
   - runner
-  - SongPlayer.exe
   - MediaPlayer.exe
 ---
 
-# win-resolume Machine Operations
+# SongPlayer's Windows PCs
 
-## Machine config
+## songs-snv, the SNV PC since 31.12.2026
 
-- **IP:** 10.77.9.21 (resolume.lan)
-- **User:** Resolume
-- **Services:** Resolume Arena, RemoteOS MCP (port 8090), GitHub Actions runner,
-  SongPlayer (port 8920; also its own HTTPS on :443 while `web_tls_name` is set,
-  #404). No OBS: the owner retired cg OBS on this PC on 22.12.2026 (#415).
-  `obs_connected: false` is normal here; never start OBS "to repair" it.
-- **SongPlayer data:** `C:\ProgramData\SongPlayer\`
-- **SongPlayer install:** `C:\Program Files\MediaPlayer\` (#361: the exe
-  `MediaPlayer.exe` and the task `MediaPlayer`; `C:\Program Files\SongPlayer\`
-  and the task `SongPlayer` until the first deploy after the rename removes them)
+- **Reach it:** the `fleet` gateway, machine `win-songs-snv`, user `newlevel`; HTTP on
+  `http://songs-snv.lan:8920` (10.77.9.26).
+- **SongPlayer:** `E:\SongPlayer\app`, data `C:\ProgramData\SongPlayer` (its `cache` is a junction to
+  `E:\SongPlayer\cache`). Started at logon by the task `MediaPlayer` on processors 4-11 (affinity
+  0xFF0) at High priority. Another path of the exe must be told to dstack first: its Dante filter
+  refuses an unknown one (error 10013).
+- **Runner:** `C:\actions-runner`, BelowNormal, processors 4-11. Python
+  `C:\Program Files\Python312\python.exe`. Chrome, no Edge.
+- **Not ours on it:** wall-songs (443, 8940), dasio's Dante sound card on processors 2 and 3 and the
+  Windows settings (MMCSS stays off on purpose), `dsend` (dstack), Arena (REST 8090), Process Lasso.
+- **A restart of this PC needs the owner's yes.** Copies at most 400 Mbit/s, one at a time.
+- Arena's output goes over NDI to vdisplay on cam3; no wall display hangs on this PC.
+- wall-songs keeps 443, so SongPlayer serves no HTTPS of its own here (`web_tls_name` empty).
+
+What the sections below say of `win-resolume` / `resolume-snv` was learned on the old SNV PC (RTX
+3070 Ti, its displays, Surround and GPU clocks are gone with it). The tool traps and Arena's
+behaviour hold on.
 
 ## Public URL `spsnv.newlevel.media` — Cloudflare Tunnel, TCP-only on this network
 
@@ -79,7 +84,7 @@ discards cloudflared's real output.
 
 `spsnv.newlevel.media` is protected by a **Cloudflare Access** (Zero Trust) app with
 a One-time PIN identity provider and an e-mail allowlist (the 3 owners). Only the
-**public hostname** is gated — the LAN path (`http://10.77.9.21:8920`,
+**public hostname** is gated — the LAN path (`http://10.77.9.26:8920`,
 `sp.local`) is untouched. So the healthy signals differ by path:
 
 - **Public** (the `--resolve` form above) `https://spsnv.newlevel.media/` → **302** to
@@ -143,7 +148,7 @@ works, how to switch it on and the LAN DNS rule: `.claude/rules/web-tls.md`.
 - MCP is the ONLY sanctioned channel here — never ssh/scp to this box. If an MCP
   call fails with a connection/timeout error, STOP and tell the user.
 
-## This box IS the local-model machine (not dev2)
+## The SNV PC is the local-model machine (not dev2)
 
 Local ML models run HERE, not on any other box. Established venvs under
 `C:\ProgramData\SongPlayer\cache\tools\`: `lyrics_venv`, `mtl_aligner_venv`, plus
@@ -195,7 +200,7 @@ Force-kill and machine reboot still always require approval.
   - Arena's REST answers before its composition loads, and every param gets a new id. SongPlayer handles this (see `.claude/rules/resolume-driver.md`).
   - An Arena launch triggers Process Lasso's gaming mode, which once flipped the power plan to Balanced. camera-box fixed prolasso.ini, but tell camera-box the relaunch time.
 - **DMX/ArtNet** is bound to `Localhost`. The old `ethernet_32775` adapter does not exist and made Arena retry every 1.5 s.
-- **Screenshots.** MCP `Snapshot` shows the black output monitors. For the UI, use a PowerShell `CopyFromScreen` of the region (0,0 is the 3840×2160 UI screen), served via a fresh temp dir + `python -m http.server --bind 10.77.9.21`.
+- **Screenshots.** MCP `Snapshot` shows the black output monitors. For the UI, use a PowerShell `CopyFromScreen` of the region (0,0 is the 3840×2160 UI screen), served via a fresh temp dir + `python -m http.server --bind 10.77.9.26`.
 
 ## Resolume Arena — overnight hang pattern
 
@@ -251,8 +256,8 @@ re-run CI.
 
 ## CI deploy monitoring — runner health
 
-When `Deploy to win-resolume` stays `queued` for >2 minutes:
-1. `ping 10.77.9.21` — is the machine up?
+When `Deploy to songs-snv` stays `queued` for >2 minutes:
+1. `ping 10.77.9.26` — is the machine up?
 2. `gh api repos/zbynekdrlik/songplayer/actions/runners` — is the runner online?
 3. If ping fails or runner offline: tell user IMMEDIATELY. Do NOT wait silently.
 
@@ -262,7 +267,7 @@ queued = machine powered off or runner service stopped.
 ## CI cancel policy — event window only
 
 In this repo, during **active live-wall events** (user has explicitly said an
-event is running), cancel remaining CI jobs the moment `Deploy to win-resolume`
+event is running), cancel remaining CI jobs the moment `Deploy to songs-snv`
 reports `success`:
 ```bash
 gh run cancel <run_id>
@@ -370,7 +375,7 @@ an idle check; Claude during active prompts can too.
   `GET /api/v1/ndi/health`: `frames_submitted_total` is MONOTONIC and stalls/
   resets on a decoder reopen, `observed_fps` dips on a dropout. Pair it with a log
   grep for the absence of the reopen message and the presence of the feature's
-  own `info!` lines. curl to the box HTTP API (`http://10.77.9.21:8920/...`) is
+  own `info!` lines. curl to the box HTTP API (`http://10.77.9.26:8920/...`) is
   the sanctioned read path (the post-deploy suite uses the same), not ssh.
 
 ## Arena REST: switching a clip's NDI source (#221, 29.9.2026)
@@ -570,7 +575,7 @@ only IPv4 + QoS + Npcap bound, metric 900; `Ethernet` metric 10). Before
   pktmon capture of VBAN (`pktmon filter add -t UDP -p 6980`), not only the
   API/MCP (inbound).
 - **NDI** is pinned to the main NIC: `C:\ProgramData\NDI\ndi-config.v1.json`
-  `adapters.allowed = ["10.77.9.21"]` (applies when OBS, Arena, SongPlayer
+  `adapters.allowed = ["10.77.9.26"]` (applies when OBS, Arena, SongPlayer
   restart). With an empty list NDI opens mDNS/SSDP sockets on every NIC.
   `ndi.rudp.send.enable = false` in the same file (#416, set by
   `scripts/setup-prod-pc.ps1`): over reliable UDP a starting receiver cost
