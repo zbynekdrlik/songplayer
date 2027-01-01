@@ -6,7 +6,8 @@
 //! `accept` hands out finished handshakes only. Each handshake runs on a task
 //! of its own, so a client that stalls in one holds up nobody: it is dropped
 //! after [`HANDSHAKE_LIMIT`]. At most [`MAX_HANDSHAKES`] are open at once;
-//! further connections wait before the port until one ends. A failed
+//! further ones wait until one ends. Until a client has said its whole
+//! ClientHello it is wstack's: 10 s too, and no bound on their number. A failed
 //! handshake (a port scan, a client that refuses the certificate) is a debug
 //! line.
 

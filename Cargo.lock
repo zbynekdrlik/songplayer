@@ -4392,7 +4392,7 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 [[package]]
 name = "wstack-https"
 version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+source = "git+https://github.com/zbynekdrlik/wstack?rev=4c63daf7187aa12c5ad3565fce9c71345b624f8e#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
 dependencies = [
  "axum",
  "bytes",

@@ -39,7 +39,8 @@ notebook could share its screen only through the Cloudflare tunnel.
   direction (the process's one refused set; counted and named as its own listener:
   `Side::Https`, `dante_refusals.https`). `Shared`'s `allow` asks it by the addresses
   last read; the handshake's task asks again with `judge`, which reads them anew
-  for an address that is not listed yet.
+  for an address that is not listed yet. A visitor of another program's page is asked
+  for only by the addresses last read: that program has a guard of its own or none.
 - **`keep` + `config` + `Shared` of wstack are used, never its `serve`:** that one
   has no Dante guard.
 - **No child process may hold the port.** wstack listens with the standard library's
@@ -67,7 +68,8 @@ notebook could share its screen only through the Cloudflare tunnel.
   Cloudflare until wstack's next attempt removes it.
 - `listener.rs` `TlsListener`: an `axum::serve::Listener`. Handshakes run in a
   `JoinSet` INSIDE the listener, so `accept` stays cancel safe and dropping it
-  closes the socket at once; 10 s a handshake, 64 open at most. ALPN is
+  closes the socket at once; 10 s a handshake, 64 open at most, both
+  counted from the whole ClientHello on (before it: wstack's 10 s, no bound on the number). ALPN is
   `http/1.1` only: a WebSocket is an HTTP/1.1 upgrade.
 - `cert.rs`: the store (`<data dir>/tls/<name>/{certificate,account}.sealed`,
   on Windows sealed for the user SongPlayer runs as: another user or PC cannot
