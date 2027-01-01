@@ -292,7 +292,7 @@ fn a_keyword_the_driver_does_not_offer_is_named() {
 #[test]
 fn the_entrys_absent_decides_an_every_nic_keyword_on_the_leg() {
     let all: Vec<&str> = leg_values().into_iter().map(|(k, _)| k).collect();
-    let power = ["EnableExtraPowerSaving", "GigaLite", "AdvancedEEE"];
+    let power = ["AdvancedEEE", "EnableExtraPowerSaving", "GigaLite"];
     let entry = embedded().unwrap().values_for(RTL8156).unwrap();
     for keyword in power {
         let named = entry.iter().find(|v| v.keyword == keyword);
