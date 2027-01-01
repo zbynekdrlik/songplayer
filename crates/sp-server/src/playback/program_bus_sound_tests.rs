@@ -280,3 +280,15 @@ fn the_status_carries_the_sounds_dropped_jobs() {
     );
     assert_eq!(bus.status().health.audio.coalesced, 2);
 }
+
+/// Nobody takes the sound core's boundaries: none of them stays queued, by
+/// an offer or by a release.
+#[test]
+fn the_sound_core_queues_no_picture() {
+    let bus = bus();
+    offer(&bus, 1..=3, &[]);
+    bus.release_due(b(4) + grace() + MS);
+    let mut st = bus.lock();
+    assert!(st.sound.as_mut().unwrap().take_queued().is_none());
+    assert!(st.core.take_queued().is_some(), "the picture's do");
+}
