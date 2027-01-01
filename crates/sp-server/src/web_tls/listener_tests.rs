@@ -222,22 +222,43 @@ async fn a_stalled_or_failed_handshake_does_not_hold_up_the_next_client() {
     assert!(answer.unwrap().ends_with("ok"));
 }
 
+/// A client that says a whole ClientHello and nothing after it. Before that the
+/// connection is wstack's, with a limit of its own.
+async fn stalled(server: &Server) -> TcpStream {
+    use tokio_rustls::rustls::{ClientConfig, ClientConnection, RootCertStore};
+    let config = ClientConfig::builder()
+        .with_root_certificates(RootCertStore::empty())
+        .with_no_client_auth();
+    let mut client = ClientConnection::new(Arc::new(config), NAME.try_into().unwrap()).unwrap();
+    let mut hello = Vec::new();
+    client.write_tls(&mut hello).unwrap();
+    let mut stream = TcpStream::connect(server.addr).await.unwrap();
+    stream.write_all(&hello).await.unwrap();
+    // The server's answer: the handshake has begun and has its place.
+    stream.readable().await.unwrap();
+    stream
+}
+
 #[tokio::test]
-async fn a_stalled_handshake_ends_at_its_limit_and_frees_its_place() {
-    let limit = Duration::from_millis(300);
-    let server = server(&[], limit, 2).await;
-    let mut silent = Vec::new();
-    for _ in 0..2 {
-        silent.push(TcpStream::connect(server.addr).await.unwrap());
-    }
-    // Both places are taken: the next client waits until one is free again.
-    assert!(get_root(&server).await.unwrap().ends_with("ok"));
-    for mut client in silent {
-        let mut rest = Vec::new();
-        let closed = tokio::time::timeout(BOUND, client.read_to_end(&mut rest));
-        let _ = closed.await.expect("closed by the server");
-        assert!(rest.is_empty());
-    }
+async fn a_stalled_handshake_ends_at_its_limit() {
+    let server = server(&[], Duration::from_millis(300), MAX_HANDSHAKES).await;
+    let mut client = stalled(&server).await;
+    let mut rest = Vec::new();
+    // Well before wstack's own 10 s.
+    let closed = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut rest));
+    let _ = closed.await.expect("closed by the server");
+}
+
+#[tokio::test]
+async fn more_handshakes_than_the_most_wait_for_a_free_place() {
+    let server = server(&[], Duration::from_secs(60), 2).await;
+    let mut open = vec![stalled(&server).await, stalled(&server).await];
+    let waits = tokio::time::timeout(Duration::from_secs(1), get_root(&server)).await;
+    assert!(waits.is_err(), "both places are taken");
+    open.pop();
+    let served = tokio::time::timeout(Duration::from_secs(5), get_root(&server));
+    let answer = served.await.expect("the place is free");
+    assert!(answer.unwrap().ends_with("ok"));
 }
 
 /// A program without the port asks for it from the port's own address, which
@@ -254,13 +275,14 @@ fn free_local() -> SocketAddr {
 async fn two_programs_share_one_port_by_their_names() {
     const OTHER: &str = "wall.example.org";
     let ca = TestCa::make();
-    let (addr, guard) = (free_local(), Arc::new(DanteGuard::default()));
+    let addr = free_local();
     let mut callers = Vec::new();
     for name in [OTHER, NAME] {
         let dir = tempfile::tempdir().unwrap();
         let pair = ca.stored(dir.path(), name, 90);
         let slot = Arc::new(Slot::default());
         slot.set(Some(keep_of(&dir, name).await));
+        let guard = Arc::new(DanteGuard::default());
         let port = opened(addr, name, &guard).await;
         let mut listener = TlsListener::new(port, addr, guard.clone(), acceptor(&slot));
         let (tell, caller) = tokio::sync::mpsc::unbounded_channel();
@@ -270,17 +292,20 @@ async fn two_programs_share_one_port_by_their_names() {
                 let _ = tell.send((from, stream));
             }
         });
-        callers.push((name, pair.der, caller, dir));
+        callers.push((name, pair.der, caller, guard, dir));
     }
-    for (name, der, caller, _) in &mut callers {
+    for (name, der, caller, ..) in &mut callers {
         assert_eq!(&handshake(addr, name, &ca.pem).await.unwrap(), der);
         caller.recv().await.unwrap();
         let visitor = connect(addr, name, &ca.pem).await.unwrap();
         let (from, _) = caller.recv().await.unwrap();
         assert_eq!(from, visitor.get_ref().0.local_addr().unwrap());
     }
-    // The guard is asked for the address the visitor reached, also for one who
-    // was passed on.
+    // The first has the port and refuses nobody. The second's own guard is asked
+    // for the address the visitor reached, before they were passed on.
+    let (_, _, _, guard, _) = &callers[1];
     guard.set_subnets(vec![Cidr::parse("127.0.0.0/8").unwrap()]);
     assert!(handshake(addr, NAME, &ca.pem).await.is_err());
+    assert_eq!(guard.refusals(), DanteRefusals { http: 0, https: 1 });
+    assert!(handshake(addr, OTHER, &ca.pem).await.is_ok());
 }
