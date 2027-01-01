@@ -95,6 +95,21 @@ mod tests {
         assert_eq!(provider.name(), "openrouter");
     }
 
+    #[test]
+    fn an_answer_without_a_song_or_an_artist_is_none() {
+        for (song, artist) in [("", "Artist"), ("Song", ""), ("", "")] {
+            let answer = TitleAnswer {
+                song: Some(song.into()),
+                artist: Some(artist.into()),
+            };
+            let got = metadata_of(Ok(answer));
+            assert!(
+                matches!(got, Err(MetadataError::InvalidResponse(_))),
+                "{song:?} {artist:?}: {got:?}"
+            );
+        }
+    }
+
     /// #454: the check after a deploy names the video through the cheap call.
     #[tokio::test]
     async fn a_video_is_named_and_the_check_says_what_it_is_for() {
