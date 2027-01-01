@@ -273,12 +273,12 @@ body {
 /* #450: a scene and its sound icon are one piece. The icon is lit softly
    while its sound goes with its own picture, red while it is held alone. */
 .program-pair { display: inline-flex; flex: none; max-width: 100%; }
-.program-pair .program-cut { flex: 0 1 auto; min-width: 0; padding: 0 8px; border-radius: var(--radius) 0 0 var(--radius); }
+.program-pair .program-cut { flex: 0 1 auto; min-width: 0; padding: 0 6px; font-size: 12px; border-radius: var(--radius) 0 0 var(--radius); }
 .program-sound {
     flex: none;
     display: grid;
     place-items: center;
-    width: 26px; /* 16 sources still fit in two rows */
+    width: 22px; /* 16 sources fit in two rows, also with a wide font */
     height: 30px;
     padding: 0;
     border-left: 0;
@@ -335,7 +335,7 @@ body {
         scrollbar-width: none;
     }
     .program-cut { height: 44px; padding: 0 14px; font-size: 14px; }
-    .program-pair .program-cut { padding: 0 14px; }
+    .program-pair .program-cut { padding: 0 14px; font-size: 14px; }
     .program-sound { width: 44px; height: 44px; }
 }
 
