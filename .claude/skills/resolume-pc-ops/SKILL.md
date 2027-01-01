@@ -31,6 +31,9 @@ triggers:
 - **Not ours on it:** wall-songs (443, 8940), dasio's Dante sound card on processors 2 and 3 and the
   Windows settings (MMCSS stays off on purpose), `dsend` (dstack), Arena (REST 8090), Process Lasso.
 - **A restart of this PC needs the owner's yes.** Copies at most 400 Mbit/s, one at a time.
+  **Downloads by hand at most 20 Mbit/s** (`curl.exe --limit-rate 2500K`; pip has no limit, so fetch its
+  wheels with curl first), none in a service: the church's line has about 85 Mbit/s and a full one costs
+  the others 6 to 25 % of their packets (mikrotik-nlm#125).
 - Arena's output goes over NDI to vdisplay on cam3; no wall display hangs on this PC.
 - wall-songs keeps 443, so SongPlayer serves no HTTPS of its own here (`web_tls_name` empty).
 
