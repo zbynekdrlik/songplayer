@@ -13,6 +13,9 @@
 //!   opens the port and asks for its certificate, a cleared one closes it, a
 //!   new token is used at once.
 //!
+//! - **The port is shared** (#448): wstack's `Shared` opens it, or lets another
+//!   program of this PC that has it pass this name's visitors on.
+//!
 //! The certificate itself is `wstack-https`'s (#427): it asks Let's Encrypt,
 //! renews and stores. The parts here: `cert.rs` (its store and its token),
 //! `listener.rs` (the TLS listener over the Dante guard's), `state.rs` (the
@@ -33,34 +36,28 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use socket2::{Domain, Socket, Type};
 use sp_core::web_tls::{
     HTTPS_PORT, SETTING_ACME_CF_TOKEN, SETTING_WEB_TLS_NAME, configured_name, configured_token,
 };
 use sqlx::SqlitePool;
-use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, info, warn};
-use wstack_https::{Https, Kept, Store};
+use wstack_https::{Https, Kept, Shared, Store};
 
-use crate::dante_guard::{DanteGuard, GuardedListener, Side};
+use crate::dante_guard::{DanteGuard, Side};
 use cert::Slot;
 use listener::TlsListener;
 
 /// How often the two settings are read again.
 pub const SETTINGS_EVERY: Duration = Duration::from_secs(5);
-/// How long after a failed bind the port is tried again.
-pub const BIND_RETRY: Duration = Duration::from_secs(60);
 /// The longest a stopped name's open requests are waited for (its port is
 /// closed at once).
 const DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// The longest the app's exit waits for the task's end
 /// (`exit_wait::wait_ended`): its own wait above, and a little.
 pub const EXIT_WAIT: Duration = Duration::from_secs(3);
-/// The connections the system queues before they are accepted (as `:8920`).
-const BACKLOG: i32 = 128;
 
 /// What wstack is told as the application: the challenge records an attempt
 /// left at Cloudflare are known by it.
@@ -80,7 +77,6 @@ pub struct Node {
     pub state: Arc<WebTls>,
     pub addr: SocketAddr,
     pub settings_every: Duration,
-    pub bind_retry: Duration,
     pub keep: Arc<Keep>,
 }
 
@@ -101,7 +97,6 @@ pub fn start(
         state: global().clone(),
         addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, HTTPS_PORT)),
         settings_every: SETTINGS_EVERY,
-        bind_retry: BIND_RETRY,
         keep: Arc::new(|name, store, tell| {
             wstack_https::keep(name.into(), APP, state::NO_TOKEN.into(), store, tell)
         }),
@@ -241,11 +236,11 @@ impl Serving {
         let (stop, stop_rx) = watch::channel(false);
         let port = Port {
             addr: node.addr,
+            name: name.clone(),
             guard: node.guard.clone(),
             acceptor: TlsAcceptor::from(Arc::new(config)),
             router: node.router.clone(),
             state: node.state.clone(),
-            retry: node.bind_retry,
             stop: stop_rx,
         };
         Self {
@@ -320,64 +315,53 @@ impl Serving {
 /// The port of one name.
 struct Port {
     addr: SocketAddr,
+    name: String,
     guard: Arc<DanteGuard>,
     acceptor: TlsAcceptor,
     router: Router,
     state: Arc<WebTls>,
-    retry: Duration,
     stop: watch::Receiver<bool>,
 }
 
-/// Opens `addr`. Through `socket2`, as `lib.rs` opens `:8920`: its socket is
-/// not inheritable. tokio's own bind (mio) makes an inheritable one on
-/// Windows, so every child SongPlayer starts (yt-dlp, FFmpeg, the ASIO host,
-/// UxPlay) would hold the port open after the name was cleared or SongPlayer
-/// was killed.
-fn open(addr: SocketAddr) -> std::io::Result<TcpListener> {
-    let socket = Socket::new(Domain::for_address(addr), Type::STREAM, None)?;
-    // On Unix only (a restart need not wait out TIME_WAIT). On Windows it
-    // would let this bind succeed on a port another program listens on, and
-    // a taken port could not be told.
-    #[cfg(unix)]
-    socket.set_reuse_address(true)?;
-    socket.set_nonblocking(true)?;
-    socket.bind(&addr.into())?;
-    socket.listen(BACKLOG)?;
-    TcpListener::from_std(socket.into())
-}
-
 impl Port {
-    /// Opens the port (a taken one is tried again every `retry`) and serves
-    /// the router on it until the stop.
-    async fn serve(mut self) {
-        let listener = loop {
-            let opened =
-                open(self.addr).and_then(|listener| Ok((listener.local_addr()?, listener)));
-            match opened {
-                Ok((addr, listener)) => {
+    /// Serves the router on the port until the stop. wstack opens the port, or has another
+    /// program of this PC that has it pass this name's visitors on, and goes
+    /// on trying while neither works.
+    async fn serve(self) {
+        let Port {
+            addr,
+            name,
+            guard,
+            acceptor,
+            router,
+            state,
+            mut stop,
+        } = self;
+        let asked = guard.clone();
+        let allow = move |from, to| !asked.refuse(Side::Https, Ok(to), from);
+        let (told, stopping) = (state.clone(), stop.clone());
+        let tell = move |why: Option<String>| {
+            // What is told while the port closes counts for nothing.
+            if *stopping.borrow() {
+                return;
+            }
+            match why {
+                None => {
                     info!(%addr, "https: listening");
-                    self.state.bound(addr);
-                    break listener;
+                    told.bound(addr);
                 }
-                Err(e) => {
-                    let why = format!("port {} cannot be opened: {e}", self.addr.port());
-                    if self.state.bind_failed(why.clone()) {
-                        warn!(retry_s = self.retry.as_secs(), "https: {why}");
+                Some(why) => {
+                    let why = format!("port {} cannot be opened: {why}", addr.port());
+                    if told.bind_failed(why.clone()) {
+                        warn!("https: {why}");
                     }
                 }
             }
-            tokio::select! {
-                () = stopped(&mut self.stop) => return,
-                () = tokio::time::sleep(self.retry) => {}
-            }
         };
-        let guarded = GuardedListener::new(listener, self.guard, Side::Https);
-        let tls = TlsListener::new(guarded, self.acceptor);
-        let (state, mut stop) = (self.state, self.stop);
+        let shared = Shared::open(addr, vec![name], allow, tell);
+        let tls = TlsListener::new(shared, addr, guard, acceptor);
         // #405: the caller's address, as on :8920.
-        let service = self
-            .router
-            .into_make_service_with_connect_info::<crate::rig::caller::Caller>();
+        let service = router.into_make_service_with_connect_info::<crate::rig::caller::Caller>();
         let served = axum::serve(tls, service)
             .with_graceful_shutdown(async move {
                 stopped(&mut stop).await;

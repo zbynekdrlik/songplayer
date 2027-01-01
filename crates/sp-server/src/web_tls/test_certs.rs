@@ -2,7 +2,7 @@
 //! that trusts only it, so a finished handshake proves which certificate was
 //! served.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -109,4 +109,15 @@ pub async fn connect(
 pub async fn handshake(addr: SocketAddr, name: &str, ca_pem: &str) -> Result<Vec<u8>, String> {
     let stream = connect(addr, name, ca_pem).await?;
     Ok(stream.get_ref().1.peer_certificates().unwrap()[0].to_vec())
+}
+
+/// An address nobody listens at. Each call has an IP of its own in 127.0.0.0/8, so no other test
+/// takes the port meanwhile.
+pub fn free_addr() -> SocketAddr {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let (pid, next) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let ip = Ipv4Addr::new(127, (pid >> 8) as u8 | 1, pid as u8, next as u8);
+    let free = std::net::TcpListener::bind((ip, 0)).unwrap();
+    free.local_addr().unwrap()
 }

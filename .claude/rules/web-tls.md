@@ -30,17 +30,20 @@ notebook could share its screen only through the Cloudflare tunnel.
 - **Off with no name** (`web_tls_name` empty, the default): nothing is bound,
   no task does network I/O, no folder is made. A stored value that is no valid
   name counts as none (the name is also the store's folder name).
-- **Every connection passes the Dante guard** (`GuardedListener` under the TLS
-  listener, the process's one refused set; counted and named as its own
-  listener: `Side::Https`, `dante_refusals.https`).
-- **Only `keep` + `config` of wstack are used, never its `serve`:** that listener
-  has neither the Dante guard nor a socket no child inherits.
-- **No child process may hold the port.** The socket comes from `socket2`
-  (`mod.rs` `open`, as `:8920`'s): tokio's own bind made an inheritable
-  one on Windows before mio 1.2.6, and a yt-dlp started meanwhile would keep :443 open after the
-  name was cleared or SongPlayer was killed. No `SO_REUSEADDR` on Windows: it
-  lets a bind succeed on a port another program listens on, so a taken port
-  would not be seen.
+- **The port is shared** (#448, wstack#86): on songs-snv wall-songs serves its page on
+  :443 too. wstack's `Shared` opens the port, or says our name to the program that has
+  it, which then passes our visitors on before the handshake. Either may hold it, and
+  the other takes it when that one ends. A program with an older wstack or none does not
+  share: the status then says the port cannot be opened, tried again every 5 s.
+- **Every connection passes the Dante guard**, also one that is passed on, in either
+  direction (the process's one refused set; counted and named as its own listener:
+  `Side::Https`, `dante_refusals.https`). `Shared`'s `allow` asks it by the addresses
+  last read; the handshake's task asks again with `judge`, which reads them anew
+  for an address that is not listed yet.
+- **`keep` + `config` + `Shared` of wstack are used, never its `serve`:** that one
+  has no Dante guard.
+- **No child process may hold the port.** wstack listens with the standard library's
+  sockets, which no child inherits (`a_running_child_process_does_not_keep_the_port_open`).
 - **No secret in a log, an error or on the API.** The token's `Debug` is
   `Token(..)`; never print the files below `tls\`.
 
@@ -60,8 +63,7 @@ notebook could share its screen only through the Cloudflare tunnel.
 - `mod.rs` `run`: follows the settings; one `Serving` (its port task + wstack's
   `Kept`) per name, stopped (open requests ≤ 2 s) before the next name starts.
   The port is opened at once, before there is a certificate (a taken port shows
-  early; a handshake without a certificate is refused at once), tried again
-  every minute. A challenge record of an attempt the exit cut off stays at
+  early; a handshake without a certificate is refused at once). A challenge record of an attempt the exit cut off stays at
   Cloudflare until wstack's next attempt removes it.
 - `listener.rs` `TlsListener`: an `axum::serve::Listener`. Handshakes run in a
   `JoinSet` INSIDE the listener, so `accept` stays cancel safe and dropping it
@@ -98,7 +100,8 @@ tooltip). The share page names `web_tls.name` with a link
   (`tests.rs` `presented` waits for it).
 - WHICH certificate is served is proven by a handshake with a client that
   trusts one CA only (`test_certs::handshake`), never by a flag.
-- `tests.rs` runs the whole node on port 0 with a real settings table.
+- `tests.rs` runs the whole node with a real settings table; `Shared` takes no port 0,
+  so `test_certs::free_addr` finds a free one on an IP of the test's own.
 - `a_running_child_process_does_not_keep_the_port_open` can fail on the Windows
   job only (on Unix both binds are close-on-exec).
 

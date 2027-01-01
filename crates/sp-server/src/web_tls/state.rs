@@ -81,7 +81,7 @@ impl WebTls {
         self.inner().error = Some(why);
     }
 
-    /// The port is open at `addr`.
+    /// Visitors get in at `addr`.
     pub fn bound(&self, addr: SocketAddr) {
         let mut inner = self.inner();
         inner.bound = Some(addr);
@@ -98,11 +98,12 @@ impl WebTls {
         self.inner().bound
     }
 
-    /// The port could not be opened: whether the reason is a new one.
+    /// Nobody gets in at the port: whether the reason is a new one.
     pub fn bind_failed(&self, why: String) -> bool {
         let mut inner = self.inner();
         let new = inner.bind_error.as_ref() != Some(&why);
         inner.bind_error = Some(why);
+        inner.bound = None;
         new
     }
 
