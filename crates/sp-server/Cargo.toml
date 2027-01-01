@@ -110,9 +110,9 @@ roxmltree = "=0.21.1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 # #427: the certificate of that name: asked for at Let's Encrypt (DNS-01 through
 # Cloudflare), renewed and stored; shared with fohmixer, iemmixer and smixer.
-# On `ring` too. MIT OR Apache-2.0, ours. v0.31.0, by its commit: src-tauri has
+# On `ring` too. MIT OR Apache-2.0, ours. v0.32.0, by its commit: src-tauri has
 # no lock file, so a moved tag would ship other code.
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", rev = "4c63daf7187aa12c5ad3565fce9c71345b624f8e", features = ["serve"] }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", rev = "5e7e4409cb890726ef475af6b40466ab60bf6411", features = ["serve"] }
 
 # #162: the box-overload guard's Windows OS calls — GlobalMemoryStatusEx for the
 # pre-spawn memory-headroom read + a per-child Job Object (JOB_OBJECT_LIMIT_

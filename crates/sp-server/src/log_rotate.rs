@@ -9,8 +9,8 @@
 //! - the ASIO host's own log, `sp-audio-host.log` (a [`RotatingFile`],
 //!   checked when it is opened and before each write, `audio_host/host_win.rs`).
 //!
-//! The daily logs (`songplayer.<date>.log`) keep their own bound of 14
-//! files (`src-tauri/src/lib.rs`). A rotation that fails (the `.1` name
+//! The daily logs (`songplayer.<date>.log`) are wstack-log's, 30 days
+//! (`src-tauri/src/lib.rs`). A rotation that fails (the `.1` name
 //! taken by a directory, a file held open elsewhere) never loses a line: the
 //! log goes on in the same file and a later write tries again (once the
 //! file grew by another sixteenth of the limit, never on every line).

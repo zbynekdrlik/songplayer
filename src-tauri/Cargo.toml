@@ -41,8 +41,8 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
+# #455: the same commit as sp-server's wstack-https.
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", rev = "5e7e4409cb890726ef475af6b40466ab60bf6411" }
 local-ip-address = "0.6"
 dirs = "6"
 sp-cast = { path = "../crates/sp-cast" }
@@ -52,9 +52,6 @@ sp-server = { path = "../crates/sp-server" }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-
-[dev-dependencies]
-tempfile = "3"
 
 # #285: src-tauri is its own top workspace, so the root's overrides do not reach
 # it. dlink's converter runs unoptimised otherwise and overruns its blocks in a

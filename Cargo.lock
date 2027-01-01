@@ -696,7 +696,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1168,7 +1168,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.3",
+ "socket2 0.5.10",
  "tokio",
  "tower-service",
  "tracing",
@@ -1186,7 +1186,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.58.0",
 ]
 
 [[package]]
@@ -1705,7 +1705,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1928,7 +1928,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.6.3",
+ "socket2 0.5.10",
  "thiserror",
  "tokio",
  "tracing",
@@ -1966,9 +1966,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.3",
+ "socket2 0.5.10",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2282,7 +2282,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2340,7 +2340,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3163,7 +3163,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4391,8 +4391,8 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 
 [[package]]
 name = "wstack-https"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?rev=4c63daf7187aa12c5ad3565fce9c71345b624f8e#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?rev=5e7e4409cb890726ef475af6b40466ab60bf6411#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "axum",
  "bytes",
@@ -4409,7 +4409,18 @@ dependencies = [
  "tower-service",
  "tracing",
  "windows 0.62.2",
+ "wstack-keep",
  "x509-parser",
+]
+
+[[package]]
+name = "wstack-keep"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?rev=5e7e4409cb890726ef475af6b40466ab60bf6411#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

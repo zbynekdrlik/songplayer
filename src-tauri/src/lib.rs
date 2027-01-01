@@ -3,10 +3,10 @@
 //! Embeds `sp-server` and runs it in the background while providing
 //! a system-tray icon and a WebView window pointing at the dashboard.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use tauri::Manager;
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 mod picker;
 mod tray;
@@ -14,18 +14,21 @@ mod tray_icons;
 
 /// Run the Tauri application.
 pub fn run() {
-    // Hold the worker guard for the process lifetime so the background log
-    // writer thread keeps draining buffered messages until shutdown.
-    let _log_guard = setup_logging();
+    // `songplayer.<date>.log`, 30 days (#455). Every way this process ends by
+    // itself flushes it. Without it the app runs all the same.
+    let data_dir = data_directory();
+    let filter = "info,sp_server=debug";
+    let log = wstack_log::start("songplayer", env!("BUILD_VERSION"), Some(&data_dir), filter);
+    let log = Arc::new(log.inspect_err(|e| eprintln!("{e}")).ok());
 
     // Install the panic hook as early as possible so a startup-phase panic is
     // captured to a durable crash file before release `panic = "abort"` aborts
     // the process (#156). Idempotent with sp_server::start()'s own call.
-    sp_server::install_panic_hook(data_directory().join("songplayer-panic.log"));
+    // It hands on to the log's own, which waits for the disk.
+    sp_server::install_panic_hook(data_dir.join("songplayer-panic.log"));
 
     tracing::info!("SongPlayer v{} starting", env!("BUILD_VERSION"));
 
-    let data_dir = data_directory();
     std::fs::create_dir_all(&data_dir).expect("Failed to create data directory");
 
     // #414: the keeper first, so it covers the rest of the start too. A start
@@ -63,6 +66,7 @@ pub fn run() {
     // Exit handler can await its completion before exiting the process.
     let server_data_dir = data_dir.clone();
     let server_shutdown = shutdown_tx.subscribe();
+    let server_log = log.clone();
     let server_join = runtime.spawn(async move {
         // Look for dist/ next to the executable (NSIS install puts it there).
         let exe_dir = std::env::current_exe()
@@ -83,10 +87,9 @@ pub fn run() {
         if let Err(e) = sp_server::start(config, server_shutdown).await {
             // #229: a server that failed must not leave the shell up without
             // it — the tray and the single-instance lock would hide the
-            // failure and turn a relaunch into a focus of this window. Log,
-            // give the non-blocking log writer a moment, and exit 1.
+            // failure and turn a relaunch into a focus of this window.
             tracing::error!("Server error: {e} — SongPlayer exits so a relaunch starts afresh");
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            flush(&server_log);
             std::process::exit(1);
         }
     });
@@ -138,8 +141,20 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(move |_, event| {
+            if let tauri::RunEvent::Exit = event {
+                flush(&log);
+            }
+        });
+}
+
+/// What was said is on the disk before the process ends.
+fn flush(log: &Option<wstack_log::Log>) {
+    if let Some(log) = log {
+        log.flush();
+    }
 }
 
 fn data_directory() -> PathBuf {
@@ -154,111 +169,5 @@ fn data_directory() -> PathBuf {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("songplayer")
-    }
-}
-
-/// Build the rolling file appender used for `songplayer.log.<DATE>` files.
-///
-/// Daily rotation, retains the last 14 files. Always opens in append mode —
-/// previous-session logs are NEVER truncated. This is critical for diagnosing
-/// failures where the operator restarts the app before logs can be collected
-/// (e.g. the 2026-04-27 dark-wall incident, where the morning's failure log
-/// was destroyed when the process restarted).
-fn build_file_appender(log_dir: &Path) -> std::io::Result<RollingFileAppender> {
-    RollingFileAppender::builder()
-        .rotation(Rotation::DAILY)
-        .filename_prefix("songplayer")
-        .filename_suffix("log")
-        .max_log_files(14)
-        .build(log_dir)
-        .map_err(|e| std::io::Error::other(e.to_string()))
-}
-
-fn setup_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-    use tracing_subscriber::{EnvFilter, fmt};
-
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,sp_server=debug"));
-
-    // Log to file so we can diagnose issues on win-resolume across restarts.
-    let log_dir = data_directory();
-    let _ = std::fs::create_dir_all(&log_dir);
-
-    let (file_layer, guard) = match build_file_appender(&log_dir) {
-        Ok(appender) => {
-            let (non_blocking, guard) = tracing_appender::non_blocking(appender);
-            let layer = fmt::layer()
-                .with_target(true)
-                .with_ansi(false)
-                .with_writer(non_blocking);
-            (Some(layer), Some(guard))
-        }
-        Err(_) => (None, None),
-    };
-
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(fmt::layer().with_target(true))
-        .with(file_layer)
-        .init();
-
-    guard
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Regression test for the 2026-04-27 dark-wall log-loss incident.
-    ///
-    /// Two consecutive sessions in the same log directory must both end up in
-    /// the on-disk log file. The previous implementation used `File::create`
-    /// which truncates, destroying the prior session's evidence.
-    #[test]
-    fn rolling_appender_preserves_previous_session_content() {
-        use std::io::Write;
-
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let dir = tmp.path();
-
-        // Session 1
-        {
-            let appender = build_file_appender(dir).expect("build session 1");
-            let mut w = appender;
-            w.write_all(b"session-1-line\n").expect("write session 1");
-            w.flush().expect("flush appender");
-        }
-
-        // Session 2 — same directory, same prefix.
-        {
-            let appender = build_file_appender(dir).expect("build session 2");
-            let mut w = appender;
-            w.write_all(b"session-2-line\n").expect("write session 2");
-            w.flush().expect("flush appender");
-        }
-
-        // Daily rotation means both writes go into the same dated file.
-        let entries: Vec<_> = std::fs::read_dir(dir)
-            .expect("read_dir")
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().starts_with("songplayer"))
-            .collect();
-        assert_eq!(
-            entries.len(),
-            1,
-            "expected exactly one rolled file under daily rotation, got {}",
-            entries.len()
-        );
-        let content = std::fs::read_to_string(entries[0].path()).expect("read log");
-        assert!(
-            content.contains("session-1-line"),
-            "session 1 content was truncated: {content:?}"
-        );
-        assert!(
-            content.contains("session-2-line"),
-            "session 2 content missing: {content:?}"
-        );
     }
 }

@@ -3,12 +3,10 @@
 //!
 //! Under the release `panic = "abort"` profile any Rust panic calls `abort()`
 //! (Windows fast-fail `0xc0000409`) with no unwinding, so the default hook's
-//! stderr output is discarded by the scheduled task, and the
-//! `tracing_appender::non_blocking` file writer never flushes (its
-//! `WorkerGuard` drains only on Drop, which `abort()` skips). This hook
-//! therefore writes the panic record SYNCHRONOUSLY to a dedicated crash file
-//! with an explicit flush, in addition to a best-effort `tracing::error!`, so
-//! the next occurrence leaves a diagnosable record.
+//! stderr output is discarded by the scheduled task. This hook writes the
+//! panic record SYNCHRONOUSLY to a dedicated crash file with an explicit
+//! flush: the build, the thread, the place and the backtrace. It also says it
+//! to the log, whose own hook (`wstack_log`, in the app) waits for the disk.
 
 use std::backtrace::Backtrace;
 use std::io::Write;
@@ -122,9 +120,7 @@ fn handle_panic(info: &PanicHookInfo<'_>, crash_log_path: &Path) {
     //    non_blocking tracing writer whose flush-on-Drop the abort skips.
     let _ = write_crash_record(crash_log_path, &record);
 
-    // 2. Best-effort structured tracing — the record operators watching the
-    //    main log will see whenever the writer does drain (unwind/debug, or a
-    //    lucky flush before abort). Greppable via `target=panic`.
+    // 2. The same in the log. Greppable via `target=panic`.
     let log_line = format!(
         "SongPlayer panic: thread={thread} location={} message={message} (crash record: {})",
         location.as_deref().unwrap_or("<unknown>"),
