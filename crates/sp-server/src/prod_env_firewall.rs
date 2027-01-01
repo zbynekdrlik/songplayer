@@ -23,7 +23,9 @@
 //! judged fact by fact, every profile in order (`firewall_off` for one that
 //! is off, the default actions of one that is on), then the rules.
 
-use sp_core::prod_env::firewall::{DANTE_LEG_RULE_NAMES, FirewallMode, RuleHome, SIDE_GROUPS};
+use sp_core::prod_env::firewall::{
+    DANTE_LEG_RULE_NAMES, FirewallMode, RuleHome, SIDE_GROUPS, known_program_block,
+};
 use sp_core::prod_env::{EnvProblem, FirewallProfile, Unreadable};
 
 use super::EnvFacts;
@@ -36,7 +38,8 @@ pub struct BlockRules {
     /// #409: the names of those in each of dstack's side groups, in the
     /// order of `SIDE_GROUPS`.
     pub side: [Vec<String>; SIDE_GROUPS.len()],
-    /// The names of those outside every group.
+    /// The names of those outside every group, without the known ones
+    /// (#448, `KNOWN_PROGRAM_BLOCKS`).
     pub outside: Vec<String>,
 }
 
@@ -46,6 +49,7 @@ impl BlockRules {
         match home {
             RuleHome::DanteLeg => self.dante_leg.push(name),
             RuleHome::Side(i) => self.side[i].push(name),
+            RuleHome::Outside if known_program_block(&name) => {}
             RuleHome::Outside => self.outside.push(name),
         }
     }

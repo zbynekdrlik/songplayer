@@ -115,6 +115,20 @@ pub fn rule_home(rule_group: Option<&str>, display_group: Option<&str>) -> RuleH
         .map_or(RuleHome::Outside, RuleHome::Side)
 }
 
+/// #448: Block rules outside dstack's groups that stay, by `DisplayName`.
+/// Windows wrote them for that one program when nobody allowed it in, so they
+/// cut off nothing else. Companion Satellite on songs-snv: dasio, who owns
+/// that PC's Windows settings, keeps them (dcontroller#464, 1.1.2027).
+pub const KNOWN_PROGRAM_BLOCKS: [&str; 1] = ["Companion Satellite"];
+
+/// Whether a Block rule of this name is one of [`KNOWN_PROGRAM_BLOCKS`]
+/// (padding and ASCII case ignored).
+pub fn known_program_block(name: &str) -> bool {
+    KNOWN_PROGRAM_BLOCKS
+        .iter()
+        .any(|known| name.trim().eq_ignore_ascii_case(known))
+}
+
 /// A default action's value (`MSFT_NetFirewallProfile`
 /// `DefaultInboundAction` / `DefaultOutboundAction`): Allow.
 pub const ACTION_ALLOW: u32 = 2;
