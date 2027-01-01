@@ -300,6 +300,8 @@ impl Test {
         self.colour("under the closed list", &feed, UNDER_LIST, BLUE)
             .await;
         self.click(id, LIST_AT);
+        self.said("the page opened its list", "open", json!(true))
+            .await;
         self.colour("the open list is in the picture", &feed, UNDER_LIST, LIST)
             .await;
         self.input(id, Input::Key { key: Key::Down });
@@ -871,6 +873,8 @@ pub async fn run() -> Result<(), String> {
     t.colour("the page is in the picture", &feed, BESIDE, BLUE)
         .await;
     t.click(id, LIST_AT);
+    t.said("the page opened its list", "open", json!(true))
+        .await;
     t.colour("the open list is in the picture", &feed, UNDER_LIST, LIST)
         .await;
     t.close_all().await?;

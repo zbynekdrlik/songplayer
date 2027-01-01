@@ -26,7 +26,9 @@
   addEventListener("dblclick", (e) => say("double", [e.clientX, e.clientY]));
   addEventListener("keydown", (e) => { if (e.target === document.body) say("key", e.key); });
   document.getElementById("text").addEventListener("input", (e) => say("typed", e.target.value));
-  document.getElementById("list").addEventListener("change", (e) => say("chosen", e.target.value));
+  const list = document.getElementById("list");
+  list.addEventListener("change", (e) => say("chosen", e.target.value));
+  list.addEventListener("mousedown", () => setTimeout(() => say("open", list.matches(":open")), 500));
   say("cookie", document.cookie);
   document.cookie = "kept=yes; max-age=86400";
   say("host", location.host);
