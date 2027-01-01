@@ -1141,6 +1141,10 @@ thread), comment 5979609879; revision 2's D4 hand-off (5872871751). Anchors:
   `no_display_output`) skips the grid checks and keeps every other one;
   resolume-snv has no monitor either but its LED-wall output ticks, so
   it keeps the whole gate. Never ask the owner to open the lid.
+- **A display paces the sends only where a 30 fps boundary lasts a whole number of its refreshes**
+  (`program_max_vblank::holds_a_boundary`, #448). songs-snv's virtual display runs at 165 Hz, 5.5 a boundary:
+  sent in its slots, 28 of 1177 boundaries of wall-30 were held one refresh instead of two (1.1.2027).
+  Such a display reads `vblank_state` `other_rate`, the sends go at the constant lead.
 - **The display's refresh is not Arena's clock (#272).** From 22.12.2026 to 1.1.2027 the sends
   followed Arena's own frames, read from wall-bridge's engine on resolume-snv. Neither PC has that
   engine any more, so it was deleted (#448; `git log -- '*program_max_arena*'`).

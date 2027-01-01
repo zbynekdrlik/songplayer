@@ -108,21 +108,12 @@ export const MAX_SLOT_REPICKS = 1;
  * Spout on its own clock). Measured there: DWM composes on demand, its
  * refresh count moves once per query, so no 60 Hz grid exists to send on.
  * The grid checks are not judged on such a PC; every other check is.
- * resolume-snv's wall output ticks, so it keeps the whole gate.
+ * #448: nor is there one where 30 fps does not divide the display's rate
+ * (`other_rate`: songs-snv's 165 Hz), whatever Arena draws on.
  */
 export function noDisplayToPaceOn(second: MaxStatus, wallState: string | null): boolean {
+  if (second.vblank_state === "other_rate") return true;
   return second.vblank_state === "not_ticking" && wallState === "no_display_output";
-}
-
-/** How many slots may be picked anew over `boundaries` on a grid of
- *  `periodNs`: `MAX_SLOT_REPICKS`, and what the grid itself asks where a
- *  30 fps boundary is no whole number of its refreshes. At 60 Hz that is
- *  nothing; songs-snv's 165 Hz display has 5.497 of them a boundary, so the
- *  lead leaves its window at up to every second one (#448). */
-export function maxSlotRepicks(boundaries: number, periodNs: number): number {
-  if (!(periodNs > 0)) return MAX_SLOT_REPICKS;
-  const refreshes = 1e9 / 30 / periodNs;
-  return MAX_SLOT_REPICKS + Math.floor(boundaries * Math.abs(refreshes - Math.round(refreshes)));
 }
 
 /**
@@ -134,7 +125,7 @@ export function maxSlotRepicks(boundaries: number, periodNs: number): number {
  * boundaries a second: a 2-deep queue drops the oldest only when it falls
  * behind), none failed and no device lost; and every boundary in between
  * sent on the grid (the display's refresh), the median at the phase setting,
- * the slot picked anew at most `maxSlotRepicks` times; and (#251) while
+ * the slot picked anew at most `MAX_SLOT_REPICKS` times; and (#251) while
  * the grid ticks, the median compose start at the compose phase setting.
  * `wallState` is `GET /api/v1/wall`'s `state` (#365: `noDisplayToPaceOn`).
  */
@@ -207,7 +198,7 @@ export function maxGateFailures(
     }
   }
   const repicks = second.slot_repicks - first.slot_repicks;
-  if (repicks > maxSlotRepicks(second.submitted - first.submitted, second.vblank_period_ns)) {
+  if (repicks > MAX_SLOT_REPICKS) {
     failures.push(`the send slot was picked anew ${repicks} times between the reads`);
   }
   return failures;

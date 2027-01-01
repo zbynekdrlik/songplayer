@@ -255,7 +255,8 @@ pub struct MaxStatus {
     /// start).
     pub vblank_output: Option<String>,
     /// #243: that output's state at the last boundary — `measuring`,
-    /// `ticking`, `not_ticking` (its waits do not wait: a dark panel) —
+    /// `ticking`, `not_ticking` (its waits do not wait: a dark panel),
+    /// `other_rate` (#448: 30 fps does not divide its refresh) —
     /// `None` with no tracker.
     pub vblank_state: Option<&'static str>,
     /// The last boundary was sent on that output's refresh grid (else at

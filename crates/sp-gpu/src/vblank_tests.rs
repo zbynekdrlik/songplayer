@@ -279,6 +279,7 @@ fn the_states_names() {
     assert_eq!(VblankState::Measuring.as_str(), "measuring");
     assert_eq!(VblankState::Ticking.as_str(), "ticking");
     assert_eq!(VblankState::NotTicking.as_str(), "not_ticking");
+    assert_eq!(VblankState::OtherRate.as_str(), "other_rate");
 }
 
 /// #243: a refresh more than [`VBLANK_RESTART`] (1 s) after the last
