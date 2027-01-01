@@ -549,3 +549,37 @@ fn a_late_send_is_kept_and_an_on_time_boundary_adds_nothing() {
         }]
     );
 }
+
+/// #448, songs-snv 1.1.2027: a 165 Hz display came, 5.5 of its refreshes a
+/// boundary. Sent in its slots the boundaries lay unevenly (CI 53090605781:
+/// 28 of 1177 held one refresh instead of two). Such a display paces
+/// nothing: every boundary goes at the constant lead, composed at once.
+#[test]
+fn a_display_whose_refresh_does_not_divide_a_boundary_paces_nothing() {
+    let max = MaxOut::new();
+    max.set_enabled(true);
+    let first = Instant::now();
+    let grid = VblankGrid {
+        at: first,
+        period: Duration::from_nanos(6_060_606),
+    };
+    let (clock, list) = FakeClock::at(first);
+    let mut worker = MaxWorker::new(&max, FakeGpu::default())
+        .with_clock(Box::new(clock))
+        .with_vblank(Box::new(FakeVblank(Some(grid))));
+    let offers: Vec<Instant> = (0..12)
+        .map(|n| first + n * Duration::from_nanos(33_333_333))
+        .collect();
+    for (n, &offered) in offers.iter().enumerate() {
+        worker.serve_offered(&job(n as i64), offered, offered);
+    }
+    let even: Vec<Instant> = offers.iter().map(|&o| o + 12 * MS).collect();
+    assert_eq!(waits(&list), even);
+    let status = max.status();
+    assert_eq!((status.vblank_tracking, status.slot_repicks), (false, 0));
+    assert_eq!(status.vblank_state, Some("other_rate"));
+    assert!(
+        !max.video.status(first).grid,
+        "no quiet window on it either"
+    );
+}
